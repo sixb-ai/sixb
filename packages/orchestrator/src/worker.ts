@@ -1,4 +1,5 @@
 import type { DomainEvent } from "@sixb/core"
+import { reportOrchestratorEventsMissed } from "@sixb/core/internal/error-reporting"
 import { createSixbError } from "@sixb/core/internal/errors"
 import type { StoredDomainEvent } from "@sixb/core/internal/events"
 import { evaluateEventSchedule } from "@sixb/core/internal/schedules"
@@ -91,14 +92,27 @@ async function consumeRetainedEventSchedules(
 
 /**
  * Keep only the current batch in flight. The provider owns the unread backlog. A batch ends once
- * each of its jobs was dispatched or left to retry on its own.
+ * each of its jobs was dispatched or left to retry on its own. Events the log discarded before this
+ * subscription read them are reported: what they would have started never starts.
  */
 async function consumeBatches(
   options: OrchestratorRuntimeOptions,
-  input: Parameters<OrchestratorRuntimeOptions["events"]["subscribe"]>[0],
+  subscribed: Parameters<OrchestratorRuntimeOptions["events"]["subscribe"]>[0],
   jobsOf: (events: readonly StoredDomainEvent[]) => readonly DispatchJob[],
   signal: AbortSignal
 ): Promise<void> {
+  const input = {
+    ...subscribed,
+    onTrimmed: ({ lastTrimmedCursor }: { readonly lastTrimmedCursor: string }) => {
+      for (const eventType of subscribed.types ?? []) {
+        reportOrchestratorEventsMissed(options.reporter, {
+          projectId: options.projectId,
+          eventType,
+          lastTrimmedCursor,
+        })
+      }
+    },
+  }
   const dispatch = new JobDispatch({
     projectId: options.projectId,
     reporter: options.reporter,

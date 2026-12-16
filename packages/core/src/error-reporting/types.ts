@@ -202,6 +202,20 @@ export interface SixbOrchestratorDispatchFailedContext
 }
 
 /**
+ * An orchestrator subscription fell behind the events log's retention, so it never saw some events
+ * of `eventType`: the runs and schedules they would have started did not start. It continues with
+ * the oldest retained event. A burst larger than the log's byte limit, or an orchestrator stopped
+ * for longer than its age limit, causes this.
+ */
+export interface SixbOrchestratorEventsMissedContext
+  extends SixbFailureContext<"orchestrator.events.missed"> {
+  readonly failure: SixbFailure<"internal.unexpected">
+  readonly eventType: string
+  /** The newest event the log discarded before the subscription read it. */
+  readonly lastTrimmedCursor: string
+}
+
+/**
  * One automatic lake retention run failed. The lake keeps what that run would have removed; the
  * next interval's run tries again.
  */
@@ -275,6 +289,7 @@ export type SixbErrorContext =
   | SixbEventDeliveryFailedContext
   | SixbMaintenancePassFailedContext
   | SixbOrchestratorDispatchFailedContext
+  | SixbOrchestratorEventsMissedContext
 
 /** Observes runtime failures without changing their outcome. */
 export type SixbErrorHandler = (error: Error, context: SixbErrorContext) => void | Promise<void>

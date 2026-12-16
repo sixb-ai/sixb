@@ -79,7 +79,7 @@ Without a cursor, a new event connection starts with live changes. To resume, se
 }
 ```
 
-Treat cursors as opaque. Events have bounded retention: when a cursor has expired, the server sends an `error` frame and continues with live events, so refetch current state. Tolerate repeated events by their ID. For paginated history over HTTP, use `GET /api/events` in your API's `/docs` reference.
+Treat cursors as opaque. Events have bounded retention, by age and by size: when a cursor has expired, or live delivery fell behind what retention kept, the server sends an `error` frame and continues with live events, so refetch current state. Tolerate repeated events by their ID. For paginated history over HTTP, use `GET /api/events` in your API's `/docs` reference.
 
 ## Run logs
 

@@ -1103,6 +1103,7 @@ export type {
   SixbLakeRetentionFailedContext,
   SixbMaintenancePassFailedContext,
   SixbOrchestratorDispatchFailedContext,
+  SixbOrchestratorEventsMissedContext,
   SixbRunFailedContext,
   SixbRunFailureByKind,
   SixbRunIdentityByKind,

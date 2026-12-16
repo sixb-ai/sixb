@@ -20,6 +20,7 @@ export {
   reportLakeRetentionFailure,
   reportMaintenancePassFailure,
   reportOrchestratorDispatchFailure,
+  reportOrchestratorEventsMissed,
   reportRunFailure,
   shareSixbErrorReporter,
 } from "./capability"

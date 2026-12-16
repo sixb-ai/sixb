@@ -49,6 +49,49 @@ describe("NatsBroker", () => {
     }
   })
 
+  // The shared contract's busy subscriber fits in the client's prefetch, so JetStream hands it every
+  // record before retention discards one. Past the prefetch, records go unseen.
+  // Removal proof: drop the `onTrimmed` call from `TrimWatch`; no trim is reported.
+  test("tells a subscriber when records past its prefetch were discarded", async () => {
+    const { broker, projectId, cleanup } = createTestBroker()
+    const stream = { id: "__trimmed_past_prefetch", retention: { maxRecords: 2 } }
+    let release!: () => void
+    const busy = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const delivered: number[] = []
+    const trims: string[] = []
+    try {
+      await broker.ensureStream({ projectId, stream })
+      const unsubscribe = await broker.subscribe(
+        { projectId, streamId: stream.id },
+        async (records) => {
+          delivered.push(...records.map((record) => Number(record.payload)))
+          await busy
+        },
+        { onTrimmed: (trim) => trims.push(trim.lastTrimmedCursor) }
+      )
+      const append = (from: number, count: number) =>
+        broker.append({
+          projectId,
+          streamId: stream.id,
+          records: Array.from({ length: count }, (_, n) => ({ payload: from + n })),
+        })
+      await append(0, 1)
+      await waitUntil(() => delivered.length === 1, 5_000)
+      await append(1, 300)
+      release()
+      await waitUntil(() => delivered.includes(300), 5_000)
+      unsubscribe()
+
+      expect(delivered.length).toBeLessThan(301)
+      expect(trims.length).toBeGreaterThan(0)
+    } finally {
+      release()
+      await cleanup()
+    }
+  })
+
   test("close drains active subscriptions and rejects later operations", async () => {
     const { broker, projectId } = createTestBroker()
     const stream = { id: "__events" }

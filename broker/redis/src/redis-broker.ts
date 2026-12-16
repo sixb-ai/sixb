@@ -6,6 +6,7 @@ import {
   type BrokerRecordInput,
   type BrokerStreamDefinition,
   type BrokerStreamRetention,
+  type BrokerSubscribeOptions,
   createStreamRetentionResolver,
 } from "@sixb/core/broker"
 import {
@@ -379,7 +380,8 @@ export class RedisBroker implements Broker {
       names?: readonly string[]
       keys?: readonly string[]
     },
-    handler: (records: readonly BrokerRecord[]) => unknown
+    handler: (records: readonly BrokerRecord[]) => unknown,
+    options: BrokerSubscribeOptions = {}
   ): Promise<() => void> {
     this.assertOpen()
     validateProjectId(params.projectId)
@@ -408,6 +410,7 @@ export class RedisBroker implements Broker {
       batchSize: this.subscribeBatchSize,
       blockMs: this.subscribeBlockMs,
       handler,
+      onTrimmed: options.onTrimmed,
     })
     const unsubscribe = this.subscriptionRegistry.register(pump)
 

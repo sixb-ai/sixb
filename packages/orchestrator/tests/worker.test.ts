@@ -321,6 +321,58 @@ test("retained event schedules catch up with backpressure and replay a failed di
   }
 })
 
+// Removal proof: drop `onTrimmed` from consumeBatches' subscription; the busy schedule misses the
+// events retention discarded under it and nothing is reported.
+test("reports events an event schedule missed while retention discarded them", async () => {
+  const broker = new InMemoryBroker({ streamRetention: { __events: { maxRecords: 2 } } })
+  const eventRuntime = createEvents(PROJECT_ID, broker)
+  const dispatched = new TestRuns()
+  const reporter = {}
+  const reported: SixbErrorContext[] = []
+  attachSixbErrorReporter(reporter, (_error, context) => void reported.push(context), null)
+  let release!: () => void
+  const busy = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const queue = dispatched.workflowRuns.queue.bind(dispatched.workflowRuns)
+  let enqueued = 0
+  dispatched.workflowRuns.queue = async (runId) => {
+    enqueued += 1
+    await busy
+    return queue(runId)
+  }
+
+  try {
+    await startWorker(
+      eventRuntime,
+      dispatched,
+      eventWorkflowRoutes(),
+      PROJECT_ID,
+      undefined,
+      createTestWorkflowRunDispatcher(dispatched),
+      reporter
+    )
+    await eventRuntime.publishEnvelopes([makeInvoiceUpdatedEvent(400, 700)])
+    await waitFor(() => enqueued === 1)
+    for (const amount of [1, 2, 3, 4]) {
+      await eventRuntime.publishEnvelopes([makeInvoiceUpdatedEvent(amount, amount + 1)])
+    }
+    release()
+    await waitFor(() => reported.length > 0)
+    await flushSixbErrors(reporter)
+
+    expect(reported).toEqual([
+      expect.objectContaining({
+        type: "orchestrator.events.missed",
+        projectId: PROJECT_ID,
+        eventType: "object.updated",
+      }),
+    ])
+  } finally {
+    release()
+  }
+})
+
 afterEach(async () => {
   for (const worker of workers) await worker.stop().catch(() => {})
   workers.length = 0

@@ -4,6 +4,7 @@ import {
   jetstreamManager,
   RetentionPolicy,
   StorageType,
+  type StreamInfo,
 } from "@nats-io/jetstream"
 import type { BrokerRetention, BrokerStreamDefinition } from "@sixb/core/broker"
 import type { NatsConnectionManager } from "./connection"
@@ -28,8 +29,8 @@ export function streamNameFor(namespace: string, projectId: string, streamId: st
  * Each Sixb project and broker stream id maps to its own JetStream stream.
  * That gives events, future agent messages, and any other broker-backed lanes
  * independent retention, replay, and purging semantics. The manager caches
- * stream names it has already verified so repeat append/read/subscribe calls
- * do not pay a JetStream admin round trip.
+ * stream names it has already verified, with their limits, so repeat
+ * append/read/subscribe calls do not pay a JetStream admin round trip.
  *
  * Concurrency: `ensureStream` may be called concurrently for the same
  * projectId and stream id. `jsm.streams.add()` is idempotent on the server, so
@@ -39,7 +40,8 @@ export function streamNameFor(namespace: string, projectId: string, streamId: st
 export class StreamManager {
   private readonly connectionManager: NatsConnectionManager
   private readonly namespace: string
-  private readonly knownStreams = new Set<string>()
+  /** Verified stream names, with the limits this process ensured them with when it did. */
+  private readonly knownStreams = new Map<string, RetentionConfig | undefined>()
   private jsmPromise: Promise<JetStreamManager> | undefined
 
   constructor(options: { connectionManager: NatsConnectionManager; namespace: string }) {
@@ -50,51 +52,52 @@ export class StreamManager {
   /**
    * Ensures the broker stream exists and returns its JetStream stream name.
    *
-   * If a stream with the same name already exists with a different
-   * configuration, we leave the existing configuration untouched. This lets
-   * operators pre-provision streams with custom retention/storage settings and
-   * keeps provider startup from unexpectedly rewriting production streams.
+   * An existing stream takes the retention limits it is ensured with, so a limit added later
+   * applies to streams earlier runtimes created; its other settings are left as they are. Set
+   * limits through the broker's `streamRetention` rather than on the stream.
    */
   async ensureStream(projectId: string, stream: BrokerStreamDefinition): Promise<string> {
     validateProjectId(projectId)
     assertStream(stream)
     const name = streamNameFor(this.namespace, projectId, stream.id)
+    const limits = toRetentionConfig(stream.retention)
 
-    if (this.knownStreams.has(name)) {
+    const known = this.knownStreams.get(name)
+    if (known !== undefined && sameLimits(known, limits)) {
       return name
     }
 
     const jsm = await this.getJsm()
+    const existing = await this.inspect(jsm, name)
 
-    try {
-      await jsm.streams.info(name)
-      // Stream exists; bind to it as-is.
-      this.knownStreams.add(name)
-      return name
-    } catch (error) {
-      if (!isStreamNotFoundError(error)) {
-        throw new NatsBrokerError(`Failed to inspect stream "${name}"`, { cause: error })
+    if (existing === null) {
+      try {
+        await jsm.streams.add({
+          name,
+          subjects: [buildStreamSubject(this.namespace, projectId, stream.id)],
+          storage: StorageType.File,
+          retention: RetentionPolicy.Limits,
+          discard: DiscardPolicy.Old,
+          ...limits,
+        })
+      } catch (error) {
+        // A concurrent call may have created the stream between info() and add().
+        // Accept that and proceed; genuine creation failures are rethrown.
+        if (!isStreamAlreadyExistsError(error)) {
+          throw new NatsBrokerError(`Failed to create stream "${name}"`, { cause: error })
+        }
+      }
+    } else if (!sameLimits(existing.config, limits)) {
+      try {
+        await jsm.streams.update(name, limits)
+      } catch (error) {
+        throw new NatsBrokerError(`Failed to update the retention of stream "${name}"`, {
+          cause: error,
+        })
       }
     }
 
-    try {
-      await jsm.streams.add({
-        name,
-        subjects: [buildStreamSubject(this.namespace, projectId, stream.id)],
-        storage: StorageType.File,
-        retention: RetentionPolicy.Limits,
-        discard: DiscardPolicy.Old,
-        ...toRetentionConfig(stream.retention),
-      })
-    } catch (error) {
-      // A concurrent call may have created the stream between info() and add().
-      // Accept that and proceed; genuine creation failures are rethrown.
-      if (!isStreamAlreadyExistsError(error)) {
-        throw new NatsBrokerError(`Failed to create stream "${name}"`, { cause: error })
-      }
-    }
-
-    this.knownStreams.add(name)
+    this.knownStreams.set(name, limits)
     return name
   }
 
@@ -107,15 +110,18 @@ export class StreamManager {
       return name
     }
 
-    const jsm = await this.getJsm()
+    const existing = await this.inspect(await this.getJsm(), name)
+    if (existing === null) return null
+    this.knownStreams.set(name, undefined)
+    return name
+  }
+
+  /** The stream's info, or null when it does not exist. */
+  private async inspect(jsm: JetStreamManager, name: string): Promise<StreamInfo | null> {
     try {
-      await jsm.streams.info(name)
-      this.knownStreams.add(name)
-      return name
+      return await jsm.streams.info(name)
     } catch (error) {
-      if (isStreamNotFoundError(error)) {
-        return null
-      }
+      if (isStreamNotFoundError(error)) return null
       throw new NatsBrokerError(`Failed to inspect stream "${name}"`, { cause: error })
     }
   }
@@ -149,11 +155,21 @@ function assertStreamId(streamId: string): void {
   }
 }
 
-function toRetentionConfig(retention: BrokerRetention | undefined): {
-  readonly max_age?: number
-  readonly max_bytes?: number
-  readonly max_msgs?: number
-} {
+interface RetentionConfig {
+  readonly max_age: number
+  readonly max_bytes: number
+  readonly max_msgs: number
+}
+
+function sameLimits(left: RetentionConfig, right: RetentionConfig): boolean {
+  return (
+    left.max_age === right.max_age &&
+    left.max_bytes === right.max_bytes &&
+    left.max_msgs === right.max_msgs
+  )
+}
+
+function toRetentionConfig(retention: BrokerRetention | undefined): RetentionConfig {
   // JetStream uses 0/-1 as "unlimited" sentinels. Broker retention stays
   // optional so callers can choose unbounded streams, but events runtime usage
   // passes an explicit short maxAgeMs by default.

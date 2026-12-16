@@ -1,5 +1,10 @@
-import { type BrokerRecord, waitForSubscriber } from "@sixb/core/broker"
+import {
+  type BrokerRecord,
+  type BrokerSubscribeOptions,
+  waitForSubscriber,
+} from "@sixb/core/broker"
 import type { RedisBrokerClient, RedisConnectionManager } from "./connection"
+import { compareStreamIds } from "./cursor"
 import { RedisBrokerError } from "./errors"
 import { decodeRecord } from "./serialization"
 import type { EnsuredStream } from "./stream-manager"
@@ -29,6 +34,8 @@ export interface RedisSubscriptionPumpOptions {
   readonly batchSize: number
   readonly blockMs: number
   readonly handler: (records: readonly BrokerRecord[]) => unknown
+  /** When given, each batch read checks whether retention passed the cursor first. */
+  readonly onTrimmed?: BrokerSubscribeOptions["onTrimmed"]
 }
 
 /** Owns one retained XREAD cursor and replaces its disposable client after connection failure. */
@@ -67,8 +74,10 @@ export class RedisSubscriptionPump implements ActiveSubscription {
     try {
       while (!signal.aborted) {
         let entries: readonly RedisStreamEntry[]
+        let trimmedThrough: string | undefined
         try {
           entries = await this.xread(signal)
+          trimmedThrough = entries.length > 0 ? await this.trimmedPastCursor(signal) : undefined
           retryAttempt = 0
         } catch (error) {
           if (signal.aborted) break
@@ -83,6 +92,8 @@ export class RedisSubscriptionPump implements ActiveSubscription {
           continue
         }
 
+        if (trimmedThrough !== undefined && !signal.aborted) this.reportTrim(trimmedThrough)
+
         const records = this.decode(entries)
         try {
           if (records.length > 0 && !signal.aborted) {
@@ -91,7 +102,13 @@ export class RedisSubscriptionPump implements ActiveSubscription {
         } catch {
           // Handler failures are swallowed per the Broker subscribe contract.
         }
-        if (!signal.aborted) this.cursor = entries.at(-1)?.id ?? this.cursor
+        if (signal.aborted) continue
+        this.cursor = entries.at(-1)?.id ?? this.cursor
+        // Records up to the trim boundary may still be present until the trim after an append
+        // removes them; they are out of retention, so the next read starts after the boundary.
+        if (trimmedThrough !== undefined && compareStreamIds(this.cursor, trimmedThrough) < 0) {
+          this.cursor = trimmedThrough
+        }
       }
     } finally {
       this.options.connectionManager.closeClient(this.client)
@@ -127,21 +144,58 @@ export class RedisSubscriptionPump implements ActiveSubscription {
   }
 
   private async xread(signal: AbortSignal): Promise<readonly RedisStreamEntry[]> {
-    const timeoutMs = this.options.blockMs + WATCHDOG_GRACE_MS
+    const reply = await this.watched(
+      this.client.send("XREAD", [
+        "COUNT",
+        String(this.options.batchSize),
+        "BLOCK",
+        String(this.options.blockMs),
+        "STREAMS",
+        this.options.stream.keys.streamKey,
+        this.cursor,
+      ]),
+      this.options.blockMs + WATCHDOG_GRACE_MS,
+      signal
+    )
+    return parseXReadEntries(reply)
+  }
+
+  /**
+   * The stream's trim boundary when retention has passed this subscription's cursor: a read after
+   * the cursor would be rejected as expired. Checked only for a subscriber that asked to be told.
+   */
+  private async trimmedPastCursor(signal: AbortSignal): Promise<string | undefined> {
+    if (this.options.onTrimmed === undefined) return undefined
+
+    const [lastTrimmedId] = await this.watched(
+      this.client.hmget(this.options.stream.keys.metaKey, ["lastTrimmedId"]),
+      WATCHDOG_GRACE_MS,
+      signal
+    )
+    if (lastTrimmedId === null || lastTrimmedId === undefined) return undefined
+    return compareStreamIds(this.cursor, lastTrimmedId) < 0 ? lastTrimmedId : undefined
+  }
+
+  private reportTrim(lastTrimmedCursor: string): void {
+    try {
+      this.options.onTrimmed?.({ lastTrimmedCursor })
+    } catch (error) {
+      console.error("[RedisBroker] onTrimmed threw:", error)
+    }
+  }
+
+  /** Bounds one command on the subscription's connection, which a stall would hold forever. */
+  private async watched<T>(
+    command: Promise<T>,
+    timeoutMs: number,
+    signal: AbortSignal
+  ): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined
     let onAbort: (() => void) | undefined
 
     try {
-      const reply = await Promise.race([
-        this.client.send("XREAD", [
-          "COUNT",
-          String(this.options.batchSize),
-          "BLOCK",
-          String(this.options.blockMs),
-          "STREAMS",
-          this.options.stream.keys.streamKey,
-          this.cursor,
-        ]),
+      return await Promise.race([
+        command,
         new Promise<never>((_resolve, reject) => {
           timer = setTimeout(() => {
             reject(
@@ -156,7 +210,6 @@ export class RedisSubscriptionPump implements ActiveSubscription {
           signal.addEventListener("abort", onAbort, { once: true })
         }),
       ])
-      return parseXReadEntries(reply)
     } catch (error) {
       if (signal.aborted) throw error
       if (error instanceof RedisBrokerError) throw error

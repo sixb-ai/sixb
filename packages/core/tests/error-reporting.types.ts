@@ -38,6 +38,7 @@ type _errorContextIsDiscriminated = Expect<
     | "agent.turn_indexing.failed"
     | "maintenance.pass.failed"
     | "orchestrator.dispatch.failed"
+    | "orchestrator.events.missed"
     | "lake.retention.failed"
     | "branch.failed"
     | "dataset.ingest.flush.failed"

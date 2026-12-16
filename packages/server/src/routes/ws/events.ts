@@ -63,7 +63,8 @@ export function registerEventStreamRoutes(app: Elysia, server: SixbServer, share
   const events = server.getHost().events
   const states = new WeakMap<object, EventSocketState>()
   const hub = new SubscriptionHub<StoredDomainEvent>({
-    subscribe: (deliver) => events.subscribe({ from: "latest" }, deliver),
+    subscribe: (deliver, trimmed) =>
+      events.subscribe({ from: "latest", onTrimmed: trimmed }, deliver),
     frames: (batch) => batch.map((event) => ({ type: "event", event })),
     expired: async () => ({
       type: "error",

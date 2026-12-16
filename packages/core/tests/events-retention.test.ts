@@ -12,6 +12,7 @@ import {
 } from "../src"
 import { BrokerCursorExpiredError, BrokerError } from "../src/broker"
 import { DEFAULT_EVENTS_RETENTION_MS, EVENTS_STREAM } from "../src/events"
+import { DEFAULT_EVENTS_MAX_BYTES } from "../src/events/service"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
 
 const hosts: SixbHost[] = []
@@ -91,7 +92,10 @@ test("custom age is applied and configuration is copied at construction", async 
   expect(await runtime.events.read()).toHaveLength(2)
   now += 101
   expect(await runtime.events.read()).toEqual([])
-  expect(EVENTS_STREAM.retention).toEqual({ maxAgeMs: DEFAULT_EVENTS_RETENTION_MS })
+  expect(EVENTS_STREAM.retention).toEqual({
+    maxAgeMs: DEFAULT_EVENTS_RETENTION_MS,
+    maxBytes: DEFAULT_EVENTS_MAX_BYTES,
+  })
 })
 
 test("broker retention rejects invalid limits before use", () => {

@@ -236,6 +236,30 @@ describe("SubscriptionHub", () => {
 
   // Reproduce: drop the `sending` check from `flush` in subscription-hub.ts; the second batch is
   // sent while the first one still waits for its view.
+  // Reproduce: ignore `trimmed` in the hub's `start`; neither socket learns it missed records.
+  test("tells every socket it missed records when retention passed the hub", async () => {
+    const { deliver, trim, hub } = await createManualHub()
+    const sockets = [new TestRecordSocket(), new TestRecordSocket()]
+
+    try {
+      for (const socket of sockets) {
+        await hub.subscribe({}, socket, { matches: () => true }, () => undefined)
+      }
+      trim()
+      await advanceUntil(() => sockets.every((socket) => socket.messages.length === 1))
+      deliver([{ cursor: "9", value: "after the gap" }])
+      await advanceUntil(() => sockets.every((socket) => socket.values.length === 1))
+
+      for (const socket of sockets) {
+        expect(socket.messages).toEqual([{ type: "expired" }])
+        expect(socket.values).toEqual(["after the gap"])
+        expect(socket.closeCode).toBeUndefined()
+      }
+    } finally {
+      await hub.close()
+    }
+  })
+
   test("sends batches in order while a view waits", async () => {
     const { deliver, hub } = await createManualHub()
     const socket = new TestRecordSocket()
@@ -346,14 +370,19 @@ class TestRecordSocket {
 /** A hub over a source whose records the test delivers itself. */
 async function createManualHub(): Promise<{
   readonly deliver: (records: readonly TestRecord[]) => void
+  /** The source's retention passed the hub's subscription. */
+  readonly trim: () => void
   readonly hub: SubscriptionHub<TestRecord>
 }> {
   let deliverTo: ((records: readonly TestRecord[]) => void) | undefined
+  let trimmedTo: (() => void) | undefined
   const hub = new SubscriptionHub<TestRecord>({
-    subscribe: async (deliver) => {
+    subscribe: async (deliver, trimmed) => {
       deliverTo = deliver
+      trimmedTo = trimmed
       return () => {
         deliverTo = undefined
+        trimmedTo = undefined
       }
     },
     frames: (records) => [{ type: "records", records }],
@@ -364,6 +393,10 @@ async function createManualHub(): Promise<{
     deliver: (records) => {
       if (!deliverTo) throw new Error("[Test] The hub is not subscribed.")
       deliverTo(records)
+    },
+    trim: () => {
+      if (!trimmedTo) throw new Error("[Test] The hub is not subscribed.")
+      trimmedTo()
     },
     hub,
   }

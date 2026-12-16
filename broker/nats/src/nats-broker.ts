@@ -10,6 +10,7 @@ import {
   type BrokerRecordInput,
   type BrokerStreamDefinition,
   type BrokerStreamRetention,
+  type BrokerSubscribeOptions,
   createStreamRetentionResolver,
   waitForSubscriber,
 } from "@sixb/core/broker"
@@ -307,7 +308,8 @@ export class NatsBroker implements Broker {
       names?: readonly string[]
       keys?: readonly string[]
     },
-    handler: (records: readonly BrokerRecord[]) => unknown
+    handler: (records: readonly BrokerRecord[]) => unknown,
+    options: BrokerSubscribeOptions = {}
   ): Promise<() => void> {
     this.assertOpen()
     validateProjectId(params.projectId)
@@ -339,9 +341,19 @@ export class NatsBroker implements Broker {
     const consumer = await js.consumers.get(streamName, consumerOptions)
     // Bound the client's prefetch too: awaiting the handler alone is insufficient.
     const messages = await consumer.consume({ max_messages: 100, threshold_messages: 1 })
+    const trims =
+      options.onTrimmed === undefined
+        ? undefined
+        : new TrimWatch(streamName, params.afterCursor, options.onTrimmed, (name) =>
+            this.fetchStreamInfo(name)
+          )
     const pump = (async () => {
       try {
         for await (const msg of messages) {
+          if (stopped) {
+            break
+          }
+          await trims?.check(msg.info.streamSequence)
           if (stopped) {
             break
           }
@@ -665,6 +677,48 @@ function assertCursor(cursor: string | undefined): void {
 function assertStreamId(streamId: string): void {
   if (streamId.trim().length === 0) {
     throw new NatsBrokerError("streamId must be a non-empty string")
+  }
+}
+
+/**
+ * Tells a subscriber when retention passes its position. JetStream skips discarded messages without
+ * a word, and a filtered consumer skips non-matching ones the same way, so a jump in sequence is
+ * only a hint: the stream's first retained message decides, read once per jump.
+ */
+class TrimWatch {
+  private position: bigint | undefined
+
+  constructor(
+    private readonly streamName: string,
+    afterCursor: string | undefined,
+    private readonly onTrimmed: NonNullable<BrokerSubscribeOptions["onTrimmed"]>,
+    private readonly streamInfo: (name: string) => Promise<StreamInfo>
+  ) {
+    this.position = afterCursor === undefined ? undefined : BigInt(afterCursor)
+  }
+
+  async check(sequence: number): Promise<void> {
+    const next = BigInt(sequence)
+    const position = this.position
+    this.position = next
+    if (position === undefined || next <= position + 1n) return
+
+    let first: bigint
+    try {
+      first = firstAvailableSequenceFor(await this.streamInfo(this.streamName))
+    } catch (error) {
+      // Delivery goes on; the next jump checks again.
+      console.error("[NatsBroker] Could not tell whether retention passed a subscription:", error)
+      return
+    }
+    if (first <= position + 1n) return
+
+    const lastTrimmed = first - 1n < next - 1n ? first - 1n : next - 1n
+    try {
+      this.onTrimmed({ lastTrimmedCursor: String(lastTrimmed) })
+    } catch (error) {
+      console.error("[NatsBroker] onTrimmed threw:", error)
+    }
   }
 }
 

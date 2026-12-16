@@ -18,11 +18,17 @@ interface HubRecord {
 
 /** One retained broker stream, as the hub consumes and frames it. */
 export interface HubSource<T extends HubRecord> {
-  /** Delivers records appended after the call. */
-  subscribe(deliver: (records: readonly T[]) => void): Promise<() => void>
+  /**
+   * Delivers records appended after the call. `trimmed` is called when the stream's retention
+   * passed the subscription before it delivered every record.
+   */
+  subscribe(deliver: (records: readonly T[]) => void, trimmed: () => void): Promise<() => void>
   /** Socket frames for one flushed batch, in order. */
   frames(records: readonly T[]): readonly unknown[]
-  /** Frame for a client whose replay cursor left retention. Live delivery continues after it. */
+  /**
+   * Frame for a client that missed records: its replay cursor left retention, or live delivery
+   * fell behind it. Live delivery continues after it.
+   */
   expired(): Promise<unknown>
 }
 
@@ -164,7 +170,10 @@ export class SubscriptionHub<T extends HubRecord> {
   private start(): Promise<() => void> {
     if (this.closed) return Promise.reject(new Error("Subscription hub is closed"))
     if (!this.started) {
-      const started = this.source.subscribe((records) => this.deliverLive(records))
+      const started = this.source.subscribe(
+        (records) => this.deliverLive(records),
+        () => void this.trimmed()
+      )
       started.catch(() => {
         if (this.started === started) this.started = null
       })
@@ -190,6 +199,19 @@ export class SubscriptionHub<T extends HubRecord> {
         else this.enqueue(state, record)
       }
     }
+  }
+
+  /** Every client missed the records retention discarded before the hub delivered them. */
+  private async trimmed(): Promise<void> {
+    let frame: unknown
+    try {
+      frame = await this.source.expired()
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      for (const state of this.clients.values()) this.fail(state, message, 1011)
+      return
+    }
+    for (const state of this.clients.values()) this.send(state, frame)
   }
 
   private async catchUp(

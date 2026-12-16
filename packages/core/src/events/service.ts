@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto"
-import type { Broker, BrokerCursor, BrokerRecord, BrokerStreamDefinition } from "../broker"
+import type {
+  Broker,
+  BrokerCursor,
+  BrokerRecord,
+  BrokerStreamDefinition,
+  BrokerTrim,
+} from "../broker"
 import { type ErrorReporter, SixbErrorReporter } from "../error-reporting/reporter"
 import { reportEventDeliveryFailure } from "../error-reporting/reports"
 import { getInvalidJsonValueReason, type JsonValue } from "../json"
@@ -26,9 +32,13 @@ import type {
 // Keep domain events as a short recent log. This is 2 days in milliseconds.
 export const DEFAULT_EVENTS_RETENTION_MS = 2 * 24 * 60 * 60 * 1000
 
+// However much one burst writes, the log holds at most this many bytes of events: several hundred
+// thousand object events, so two days of ordinary writes stay well under it.
+export const DEFAULT_EVENTS_MAX_BYTES = 256 * 1024 * 1024
+
 export const EVENTS_STREAM: BrokerStreamDefinition = {
   id: "__events",
-  retention: { maxAgeMs: DEFAULT_EVENTS_RETENTION_MS },
+  retention: { maxAgeMs: DEFAULT_EVENTS_RETENTION_MS, maxBytes: DEFAULT_EVENTS_MAX_BYTES },
 }
 
 export interface DomainEventServiceOptions {
@@ -62,6 +72,11 @@ export interface EventsSubscribeInput {
   readonly from?: "latest" | "earliest"
   readonly afterCursor?: BrokerCursor
   readonly types?: readonly DomainEvent["type"][]
+  /**
+   * Called when the log's retention passed the subscription before it delivered every event:
+   * events were missed, and delivery continues with the oldest retained one.
+   */
+  readonly onTrimmed?: (trim: BrokerTrim) => void
 }
 
 export interface ObjectEventBeforeInput {
@@ -319,7 +334,8 @@ export class DomainEventService
         } catch {
           // Preserve fire-and-forget subscriber semantics.
         }
-      }
+      },
+      { onTrimmed: input.onTrimmed }
     )
   }
 

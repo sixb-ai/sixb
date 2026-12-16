@@ -62,40 +62,57 @@ local function expire_idle_stream(stream_key, meta_key, max_age_ms, newest_ms, n
 end
 `
 
-// Creates the metadata hash that represents an ensured broker stream.
+// Creates the metadata hash that represents an ensured broker stream, or gives an existing one the
+// retention it is ensured with. Its byte count is kept from creation, so a byte limit added later
+// is exact; the next append trims to it. Returns 1 when it created the stream, 0 otherwise.
 export const ENSURE_STREAM_SCRIPT = `
 local stream_key = KEYS[1]
 local meta_key = KEYS[2]
 ${STREAM_HELPERS}
 
-if redis.call("EXISTS", meta_key) == 1 then
-  return 0
+local created = 0
+if redis.call("EXISTS", meta_key) == 0 then
+  redis.call(
+    "HSET",
+    meta_key,
+    "projectId", ARGV[1],
+    "streamId", ARGV[2],
+    "createdAt", ARGV[3],
+    "retainedBytes", "0"
+  )
+  created = 1
 end
 
-redis.call(
-  "HSET",
-  meta_key,
-  "projectId", ARGV[1],
-  "streamId", ARGV[2],
-  "createdAt", ARGV[3],
-  "retainedBytes", "0"
-)
-
-if ARGV[4] ~= "" then
-  redis.call("HSET", meta_key, "maxAgeMs", ARGV[4])
-  local now = server_time_ms()
-  expire_idle_stream(stream_key, meta_key, tonumber(ARGV[4]), now, now)
+local function set_limit(field, value)
+  if value == "" then
+    redis.call("HDEL", meta_key, field)
+  else
+    redis.call("HSET", meta_key, field, value)
+  end
 end
 
-if ARGV[5] ~= "" then
-  redis.call("HSET", meta_key, "maxRecords", ARGV[5])
+local previous_max_age = redis.call("HGET", meta_key, "maxAgeMs") or ""
+set_limit("maxAgeMs", ARGV[4])
+set_limit("maxRecords", ARGV[5])
+set_limit("maxBytes", ARGV[6])
+
+-- A stream's idle expiry follows its age limit, dated from its newest record.
+if ARGV[4] ~= previous_max_age then
+  if ARGV[4] == "" then
+    redis.call("PERSIST", stream_key)
+    redis.call("PERSIST", meta_key)
+  else
+    local now = server_time_ms()
+    local newest = now
+    local last_id = redis.call("HGET", meta_key, "lastId")
+    if last_id then
+      newest = tonumber(string.match(last_id, "^(%d+)%-"))
+    end
+    expire_idle_stream(stream_key, meta_key, tonumber(ARGV[4]), newest, now)
+  end
 end
 
-if ARGV[6] ~= "" then
-  redis.call("HSET", meta_key, "maxBytes", ARGV[6])
-end
-
-return 1
+return created
 `
 
 // Enforces age retention for idle streams and keeps exact encoded-body byte
