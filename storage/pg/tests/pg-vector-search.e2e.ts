@@ -5,7 +5,7 @@ import { PostgresStorage } from "../src"
 import { compilePgObjectQuery } from "../src/objects/query-compiler"
 import { hasPgVectorIndex, pgVectorIndexName } from "../src/objects/vector-indexes"
 import { createPgClient } from "../src/pg-client"
-import { createTestStorage, disposeTestStorage } from "./helpers"
+import { createTestStorage, disposeTestStorage, waitForLockWait } from "./helpers"
 
 test("PostgreSQL vector search ranks exactly up to the cutoff and along the profile index past it", async () => {
   // The test's own database, so installing pgvector reaches no other test.
@@ -90,17 +90,84 @@ test("PostgreSQL vector search ranks exactly up to the cutoff and along the prof
     expect(missing.code).toBe("vector_index_missing")
 
     // A build the server ended leaves an invalid index behind, which the next preparation
-    // rebuilds. Regression proof: skip the drop in createVectorIndex → still invalid.
+    // rebuilds although it already recorded this plan. Regression proof: skip the drop in
+    // createVectorIndex, or return the recorded preparation without lacksPgVectorIndexes → still
+    // invalid.
     const changed = { ...key, configuration: "changed" }
+    const name = pgVectorIndexName(changed)
     await data.unsafe(
-      `UPDATE pg_index SET indisvalid = false WHERE indexrelid = to_regclass('${pgVectorIndexName(changed)}')`
+      `UPDATE pg_index SET indisvalid = false WHERE indexrelid = to_regclass('${name}')`
     )
-    await data`DELETE FROM object_query_preparation`
     expect(await hasPgVectorIndex(data, changed)).toBe(false)
     await storage.prepareObjectQueries(preparation)
     expect(await hasPgVectorIndex(data, changed)).toBe(true)
+
+    // A build that fails is a warning, not a failed preparation, and leaves no invalid index for
+    // writes to maintain. The next preparation builds it. Regression proof: let the error out of
+    // buildVectorIndex → the preparation fails.
+    await data.unsafe(`DROP INDEX ${name}`)
+    await data`UPDATE object_vectors SET configuration = 'changed', embedding = ARRAY[1, 0, 0, 0]::real[]
+      WHERE primary_id = 'c'`
+    const failed = await storage.prepareObjectQueries(preparation)
+    expect(failed.warnings).toContainEqual(expect.stringContaining("could not be indexed"))
+    const [left] = await data<{ name: string | null }[]>`SELECT to_regclass(${name})::text AS name`
+    expect(left?.name).toBeNull()
+    await data`UPDATE object_vectors SET embedding = ARRAY[1, 0, 0]::real[] WHERE primary_id = 'c'`
+    await storage.prepareObjectQueries(preparation)
+    expect(await hasPgVectorIndex(data, changed)).toBe(true)
+
+    // A statement timeout set for queries does not cut a build short: here the build waits on a
+    // writer's transaction past it. Regression proof: drop `SET statement_timeout = 0` from
+    // preparePgVectorIndexes → the build is canceled.
+    const timed = new PostgresStorage({
+      connectionString,
+      schemaName,
+      max: 2,
+      statementTimeoutMillis: 200,
+    })
+    try {
+      await data.unsafe(`DROP INDEX ${name}`)
+      let preparing: ReturnType<typeof timed.prepareObjectQueries> | undefined
+      await data.begin(async (tx) => {
+        await tx`LOCK TABLE object_vectors IN ROW EXCLUSIVE MODE`
+        preparing = timed.prepareObjectQueries(preparation)
+        await waitForLockWait(connectionString, preparing)
+        await waitForLockWaitLongerThan(connectionString, preparing, 400)
+      })
+      const result = await preparing!
+      expect(result.warnings).not.toContainEqual(expect.stringContaining("could not be indexed"))
+      expect(await hasPgVectorIndex(data, changed)).toBe(true)
+    } finally {
+      await timed.close()
+    }
   } finally {
     await Promise.all([data.end(), storage.close()])
     await disposeTestStorage(created.storage)
   }
 }, 60000)
+
+/** Resolves once a session has waited on a lock for `millis`, or once `competing` settles. */
+async function waitForLockWaitLongerThan(
+  connectionString: string,
+  competing: Promise<unknown>,
+  millis: number
+): Promise<void> {
+  let settled = false
+  competing.then(
+    () => (settled = true),
+    () => (settled = true)
+  )
+  const sql = createPgClient({ connectionString, schemaName: "public", max: 1 })
+  try {
+    for (const deadline = Date.now() + 10_000; !settled; await Bun.sleep(20)) {
+      const [row] = await sql<{ waiting: number }[]>`
+        SELECT count(*)::int AS waiting FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'
+          AND now() - query_start > make_interval(secs => ${millis / 1000})`
+      if ((row?.waiting ?? 0) > 0) return
+      if (Date.now() > deadline) throw new Error(`No session waited on a lock for ${millis} ms.`)
+    }
+  } finally {
+    await sql.end()
+  }
+}
