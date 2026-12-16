@@ -29,10 +29,9 @@ export function assertKeepsBrowserDomain(live: ProcessManifest, release: DeployR
   const domain = served[0]
   throw new Error(
     `[SshTarget] This deploy would stop serving ${kept.domain}, where the live release's ` +
-      `${kept.service} answers${domain ? `, and serve ${domain} instead` : ""}: its links, ` +
-      "sign-in redirects and webhooks point there. Set `services.web.domain` to " +
-      `"${kept.domain}" in sixb.deploy.ts to keep it. To move to another domain, deploy once ` +
-      "with this one, then change it."
+      `${kept.service} answers${domain ? `, and serve ${domain} instead` : ""}. Set ` +
+      `\`services.web.domain\` to "${kept.domain}" in sixb.deploy.ts to keep it. To move to ` +
+      "another domain, deploy once with this one, then change it."
   )
 }
 
