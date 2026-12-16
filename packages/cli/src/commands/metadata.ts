@@ -18,8 +18,7 @@ const DISCOVERY_COMMANDS = `Discovery:
   sixb status                         Check API connection, project, and runtime
   sixb project show                   Show project metadata
   sixb ontology list                  Compact visible type and relationship catalog
-  sixb ontology get <type>            Inspect one object type, properties, links, and actions
-  sixb ontology retry-vectors <type>  Retry objects whose vector indexing failed`
+  sixb ontology get <type>            Inspect one object type, properties, links, and actions`
 
 const API_COMMANDS = `Objects:
   sixb objects inspect <type> <id>    Inspect an object and its related graph in one command
@@ -54,6 +53,7 @@ Data:
   sixb pipelines list|get|run ...     Pipelines you may run, each with its latest run
   sixb pipeline-runs list|get ...
   sixb schedules run <schedule-id>    Run a cron schedule now
+  sixb ontology retry-vectors <type>  Retry objects whose vector indexing failed
 
 Files:
   sixb files upload|download ...
