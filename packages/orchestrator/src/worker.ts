@@ -94,6 +94,9 @@ async function consumeRetainedEventSchedules(
  * Keep only the current batch in flight. The provider owns the unread backlog. A batch ends once
  * each of its jobs was dispatched or left to retry on its own. Events the log discarded before this
  * subscription read them are reported: what they would have started never starts.
+ *
+ * A subscription that stays behind retention is told again before each batch it reads. That is
+ * one gap, reported once: the next is reported after a batch arrives with nothing missed before it.
  */
 async function consumeBatches(
   options: OrchestratorRuntimeOptions,
@@ -101,9 +104,15 @@ async function consumeBatches(
   jobsOf: (events: readonly StoredDomainEvent[]) => readonly DispatchJob[],
   signal: AbortSignal
 ): Promise<void> {
+  let inGap = false
+  let trimmedBeforeBatch = false
   const input = {
     ...subscribed,
     onTrimmed: ({ lastTrimmedCursor }: { readonly lastTrimmedCursor: string }) => {
+      trimmedBeforeBatch = true
+      if (inGap) return
+
+      inGap = true
       for (const eventType of subscribed.types ?? []) {
         reportOrchestratorEventsMissed(options.reporter, {
           projectId: options.projectId,
@@ -125,6 +134,8 @@ async function consumeBatches(
     let unsubscribe: (() => void) | undefined
     try {
       unsubscribe = await options.events.subscribe(input, (events) => {
+        if (!trimmedBeforeBatch) inGap = false
+        trimmedBeforeBatch = false
         pending = dispatch.all(jobsOf(events))
         return pending
       })

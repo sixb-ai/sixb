@@ -110,6 +110,29 @@ describe("evaluateEventSchedule", () => {
     expect(evaluateEventSchedule(schedule, beforeTheRule!)).toBeNull()
   })
 
+  // Removal proof: return the values as they are from ruleValues in events/legacy.ts; the old
+  // creation, whose whole object has no amount, holds no amount and fires nothing.
+  test("an event retained from before events named their changes is decided on its object", async () => {
+    const schedule = defineSchedule("invoice.unpriced")
+      .on(events.object(Invoice).created())
+      .where((event) => event.object.p.amount.isMissing())
+    const runtime = new DomainEventService({ projectId: "test", broker: new InMemoryBroker() })
+    const wholeObject = (primaryId: string, properties: Record<string, unknown>) =>
+      objectUpdatedFact(
+        `event-${primaryId}`,
+        { objectTypeId: Invoice.id, primaryId, properties } as never,
+        "object.created"
+      )
+    await runtime.publishEnvelopes([
+      wholeObject("inv-1", { id: "inv-1" }),
+      wholeObject("inv-2", { id: "inv-2", amount: 120 }),
+    ])
+    const [unpriced, priced] = await runtime.read()
+
+    expect(evaluateEventSchedule(schedule, unpriced!)).not.toBeNull()
+    expect(evaluateEventSchedule(schedule, priced!)).toBeNull()
+  })
+
   test("a property an update sets was unset before it", async () => {
     const schedule = defineSchedule("invoice.priced")
       .on(events.object(Invoice).updated())

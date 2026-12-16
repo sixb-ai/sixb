@@ -373,6 +373,94 @@ test("reports events an event schedule missed while retention discarded them", a
   }
 })
 
+// Removal proof: report on every onTrimmed call in consumeBatches, and the gap the schedule stays
+// in across two batches is reported twice. Never end a gap on a clean batch, and the second gap is
+// not reported.
+test("reports a gap the schedule stays behind in once, and the next gap again", async () => {
+  const broker = new InMemoryBroker({ streamRetention: { __events: { maxRecords: 2 } } })
+  const eventRuntime = createEvents(PROJECT_ID, broker)
+  const dispatched = new TestRuns()
+  const reporter = {}
+  const reported: SixbErrorContext[] = []
+  attachSixbErrorReporter(reporter, (_error, context) => void reported.push(context), null)
+
+  // Every queued run waits for the gate, so the schedule stays on one batch while events arrive.
+  // An invoice's runs are queued one at a time: each release lets exactly one more through.
+  let release = () => {}
+  let gate = Promise.resolve()
+  let enqueued = 0
+  const queue = dispatched.workflowRuns.queue.bind(dispatched.workflowRuns)
+  dispatched.workflowRuns.queue = async (runId) => {
+    enqueued += 1
+    await gate
+    return queue(runId)
+  }
+  const close = () => {
+    gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+  }
+  const letOneThrough = () => {
+    const opened = release
+    close()
+    opened()
+  }
+  // Each event crosses the schedule's threshold, so each one queues a run.
+  const publish = async (...events: number[]) => {
+    for (const n of events) {
+      await eventRuntime.publishEnvelopes([makeInvoiceUpdatedEvent(400 + n, 700 + n)])
+    }
+  }
+
+  await startWorker(
+    eventRuntime,
+    dispatched,
+    eventWorkflowRoutes(),
+    PROJECT_ID,
+    undefined,
+    createTestWorkflowRunDispatcher(dispatched),
+    reporter
+  )
+  try {
+    close()
+    await publish(0)
+    await waitFor(() => enqueued === 1)
+
+    // Retention keeps the last two events. Behind before two batches in a row: one gap.
+    await publish(1, 2, 3, 4)
+    letOneThrough()
+    await waitFor(() => enqueued === 2)
+    await publish(5, 6, 7, 8)
+    letOneThrough()
+    await waitFor(() => enqueued === 3)
+    letOneThrough()
+    await waitFor(() => enqueued === 4)
+    expect(reported).toHaveLength(1)
+
+    // A batch with nothing missed before it ends the gap.
+    letOneThrough()
+    await waitFor(() => enqueued === 5)
+    letOneThrough()
+    await publish(9)
+    await waitFor(() => enqueued === 6)
+    expect(reported).toHaveLength(1)
+
+    // Behind again: a second gap.
+    await publish(10, 11, 12, 13)
+    letOneThrough()
+    await waitFor(() => enqueued === 7)
+    await flushSixbErrors(reporter)
+
+    expect(reported.map((context) => context.type)).toEqual([
+      "orchestrator.events.missed",
+      "orchestrator.events.missed",
+    ])
+  } finally {
+    gate = Promise.resolve()
+    release()
+  }
+})
+
 afterEach(async () => {
   for (const worker of workers) await worker.stop().catch(() => {})
   workers.length = 0

@@ -234,8 +234,6 @@ describe("SubscriptionHub", () => {
     await advanceUntil(() => broker.active === 0)
   })
 
-  // Reproduce: drop the `sending` check from `flush` in subscription-hub.ts; the second batch is
-  // sent while the first one still waits for its view.
   // Reproduce: ignore `trimmed` in the hub's `start`; neither socket learns it missed records.
   test("tells every socket it missed records when retention passed the hub", async () => {
     const { deliver, trim, hub } = await createManualHub()
@@ -260,6 +258,46 @@ describe("SubscriptionHub", () => {
     }
   })
 
+  // Reproduce: send the frame of `trimmed` in subscription-hub.ts at once, past the client's
+  // queue; it arrives before the record the view still holds.
+  test("tells a socket it missed records after what it was sent before the gap", async () => {
+    const { deliver, trim, hub } = await createManualHub()
+    const socket = new TestRecordSocket()
+    const firstView = new Deferred<void>()
+    let views = 0
+
+    try {
+      await hub.subscribe(
+        {},
+        socket,
+        {
+          matches: () => true,
+          view: async (records) => {
+            views += 1
+            if (views === 1) await firstView.promise
+            return records
+          },
+        },
+        () => undefined
+      )
+
+      deliver([{ cursor: "1", value: "before the gap" }])
+      await advanceUntil(() => views === 1)
+      trim()
+      deliver([{ cursor: "9", value: "after the gap" }])
+      await advanceFlushes(100)
+      expect(socket.sent).toEqual([])
+
+      firstView.resolve()
+      await advanceUntil(() => socket.sent.length === 3)
+      expect(socket.sent).toEqual(["before the gap", "expired", "after the gap"])
+    } finally {
+      await hub.close()
+    }
+  })
+
+  // Reproduce: drop the `sending` check from `flush` in subscription-hub.ts; the second batch is
+  // sent while the first one still waits for its view.
   test("sends batches in order while a view waits", async () => {
     const { deliver, hub } = await createManualHub()
     const socket = new TestRecordSocket()
@@ -354,12 +392,19 @@ class TestRecordSocket {
   readonly values: string[] = []
   /** Frames other than records. */
   readonly messages: unknown[] = []
+  /** Everything sent, in order: each record's value, and the type of every other frame. */
+  readonly sent: string[] = []
   closeCode: number | undefined
 
   send(message: string): void {
-    const frame = JSON.parse(message) as { readonly records?: readonly TestRecord[] }
+    const frame = JSON.parse(message) as {
+      readonly type?: string
+      readonly records?: readonly TestRecord[]
+    }
     if (!frame.records) this.messages.push(frame)
-    this.values.push(...(frame.records ?? []).map((record) => record.value))
+    const values = (frame.records ?? []).map((record) => record.value)
+    this.values.push(...values)
+    this.sent.push(...(frame.records ? values : [String(frame.type)]))
   }
 
   close(code?: number): void {

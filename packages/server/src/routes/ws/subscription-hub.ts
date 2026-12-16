@@ -69,6 +69,13 @@ interface ClientState<T extends HubRecord> {
   sending: boolean
   readonly queueProgressWaiters: Set<() => void>
   catchingUp: boolean
+  /**
+   * Live delivery missed records: the frame that says so, sent after the records queued before the
+   * gap and before those after it. One frame stands for every gap before it.
+   */
+  expired: { after: number; readonly frame: Promise<unknown> } | undefined
+  /** The frame for a gap live delivery hit while this client replayed, sent when replay ends. */
+  expiredAfterReplay: Promise<unknown> | undefined
   closed: boolean
 }
 
@@ -122,6 +129,8 @@ export class SubscriptionHub<T extends HubRecord> {
       sending: false,
       queueProgressWaiters: new Set(),
       catchingUp: subscription.replay !== undefined,
+      expired: undefined,
+      expiredAfterReplay: undefined,
       closed: false,
     }
     this.clients.set(key, state)
@@ -172,7 +181,7 @@ export class SubscriptionHub<T extends HubRecord> {
     if (!this.started) {
       const started = this.source.subscribe(
         (records) => this.deliverLive(records),
-        () => void this.trimmed()
+        () => this.trimmed()
       )
       started.catch(() => {
         if (this.started === started) this.started = null
@@ -201,17 +210,24 @@ export class SubscriptionHub<T extends HubRecord> {
     }
   }
 
-  /** Every client missed the records retention discarded before the hub delivered them. */
-  private async trimmed(): Promise<void> {
-    let frame: unknown
-    try {
-      frame = await this.source.expired()
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      for (const state of this.clients.values()) this.fail(state, message, 1011)
-      return
+  /**
+   * Every client missed the records retention discarded before the hub delivered them. Each is told
+   * in order: after the records it was sent before the gap, before those after it.
+   */
+  private trimmed(): void {
+    const frame = this.source.expired()
+    // Each client's flush reports a failure, by closing its stream.
+    frame.catch(() => undefined)
+
+    for (const state of this.clients.values()) {
+      if (state.closed) continue
+      if (state.catchingUp) {
+        state.expiredAfterReplay = frame
+        continue
+      }
+      state.expired = { after: state.queue.length, frame }
+      this.scheduleFlush(state)
     }
-    for (const state of this.clients.values()) this.send(state, frame)
   }
 
   private async catchUp(
@@ -242,6 +258,10 @@ export class SubscriptionHub<T extends HubRecord> {
       }
 
       state.catchingUp = false
+      if (state.expiredAfterReplay) {
+        state.expired = { after: state.queue.length, frame: state.expiredAfterReplay }
+        state.expiredAfterReplay = undefined
+      }
       const pendingLive = [...state.pendingLive]
       const replayedPendingCursors = new Set(state.replayedPendingCursors)
       state.pendingLive.length = 0
@@ -260,6 +280,7 @@ export class SubscriptionHub<T extends HubRecord> {
       state.pendingBytes = 0
 
       if (error instanceof BrokerCursorExpiredError) {
+        state.expiredAfterReplay = undefined
         try {
           this.send(state, await this.source.expired())
         } catch (resetError) {
@@ -337,13 +358,22 @@ export class SubscriptionHub<T extends HubRecord> {
   }
 
   private flush(state: ClientState<T>): void {
-    if (state.closed || state.sending || state.queue.length === 0) return
+    if (state.closed || state.sending) return
+    if (state.expired?.after === 0) {
+      void this.sendExpired(state, state.expired)
+      return
+    }
+    if (state.queue.length === 0) return
     if (socketBufferedAmount(state.ws) > MAX_SOCKET_BUFFERED_BYTES) {
       this.scheduleFlush(state)
       return
     }
 
-    const records = state.queue.splice(0, MAX_BATCH_RECORDS)
+    const records = state.queue.splice(
+      0,
+      Math.min(MAX_BATCH_RECORDS, state.expired?.after ?? Infinity)
+    )
+    if (state.expired) state.expired.after -= records.length
     for (const record of records) {
       state.queuedCursors.delete(record.cursor)
       state.queuedBytes -= encodedBytes(record)
@@ -353,15 +383,36 @@ export class SubscriptionHub<T extends HubRecord> {
     const view = state.subscription.view
     if (!view) {
       this.sendFrames(state, records)
-      if (state.queue.length > 0) this.scheduleFlush(state)
+      this.flushRest(state)
       return
     }
 
     state.sending = true
     void this.sendViewed(state, records, view).finally(() => {
       state.sending = false
-      if (state.queue.length > 0) this.scheduleFlush(state)
+      this.flushRest(state)
     })
+  }
+
+  private flushRest(state: ClientState<T>): void {
+    if (state.queue.length > 0 || state.expired?.after === 0) this.scheduleFlush(state)
+  }
+
+  private async sendExpired(
+    state: ClientState<T>,
+    expired: NonNullable<ClientState<T>["expired"]>
+  ): Promise<void> {
+    state.sending = true
+    try {
+      this.send(state, await expired.frame)
+    } catch (error) {
+      this.fail(state, error instanceof Error ? error.message : String(error), 1011)
+    } finally {
+      state.sending = false
+      // A gap that came while the frame was read has its own frame, after the records before it.
+      if (state.expired === expired) state.expired = undefined
+      this.flushRest(state)
+    }
   }
 
   private async sendViewed(

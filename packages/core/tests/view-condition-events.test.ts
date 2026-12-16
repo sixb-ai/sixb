@@ -66,6 +66,14 @@ const roles = [
     grantedTo: [defineGroup("noted")],
     grants: [can.view(Ticket).where((ticket) => ticket.p.notes.eq("vip")), can.view(Team)],
   }),
+  defineRole("annotated-tickets", {
+    grantedTo: [defineGroup("annotated")],
+    grants: [can.view(Ticket).where((ticket) => ticket.p.notes.exists()), can.view(Team)],
+  }),
+  defineRole("bare-tickets", {
+    grantedTo: [defineGroup("bare")],
+    grants: [can.view(Ticket).where((ticket) => ticket.p.notes.exists(false)), can.view(Team)],
+  }),
 ]
 
 const alice = { type: "user", id: "usr_alice" } as const
@@ -237,6 +245,36 @@ describe("events follow view conditions", () => {
 
     const [shown] = await sixbFor(["open"]).events.visible([clearing])
     expect(shown?.topic === "objects" ? shown.payload.changes : undefined).toEqual({
+      status: "created",
+    })
+  })
+
+  // Reproduce: pass the stored values to matchesPredicate unchanged in matchesStored() of
+  // events/view-conditions.ts; an unset property is stored as null, which exists() counts, so the
+  // reader of annotated tickets is shown t-1 and the reader of bare ones is shown nothing.
+  test("a property an event stores as unset does not exist for a condition", async () => {
+    const deployment = await deploy()
+    const { trusted, sixbFor } = deployment
+
+    await createTicket(deployment, { id: "t-1", status: "open" })
+    await trusted
+      .objects(Ticket)
+      .upsert({ properties: { id: "t-2", status: "open", notes: "first" } })
+    await trusted
+      .objects(Ticket)
+      .upsert({ properties: { id: "t-1", status: "closed", notes: "added" } })
+    await logged(deployment, ["object.created t-1", "object.created t-2", "object.updated t-1"])
+
+    expect(await shown(sixbFor(["annotated"]))).toEqual([
+      "object.created t-2",
+      "object.updated t-1",
+    ])
+    expect(await shown(sixbFor(["bare"]))).toEqual(["object.created t-1"])
+
+    // t-1 had no notes before the update, so this reader did not see it: it appears as created.
+    const events = await sixbFor(["annotated"]).events.read({ types: ["object.updated"] })
+    expect(events[0]?.topic === "objects" ? events[0].payload.changes : undefined).toEqual({
+      notes: "created",
       status: "created",
     })
   })

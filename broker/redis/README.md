@@ -141,11 +141,15 @@ Supplied limits must be positive safe integers; omitted limits keep the runtime'
 `XTRIM MINID`. Trimming happens during append. `ensureStream()` gives an existing
 stream the retention it is called with, so a limit added later applies to streams
 an earlier version created; a lowered limit takes effect at the next append. The
-stream's byte count is kept from creation, so a `maxBytes` added later is exact.
+stream's byte count is kept from creation, so a `maxBytes` added later is exact. That
+first append trims everything over the new limit in one script, which holds Redis for
+as long as the deletes take, in proportion to what it removes.
 
 A subscriber that passes `onTrimmed` is told when retention passed its cursor
 before it read the records after it. The check reads the stream's trim boundary
-once per batch, and only for such a subscriber.
+before each read and again after one that returns records, and only for such a
+subscriber. Records trimmed after the read began, behind what it returned, are
+not reported.
 
 A stream with `maxAgeMs` also expires once idle, so one nobody writes or reads
 again, such as a finished agent run's, does not hold memory. Each append sets the

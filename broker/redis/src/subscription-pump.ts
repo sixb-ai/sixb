@@ -76,8 +76,10 @@ export class RedisSubscriptionPump implements ActiveSubscription {
         let entries: readonly RedisStreamEntry[]
         let trimmedThrough: string | undefined
         try {
+          const before = await this.trimBoundary(signal)
           entries = await this.xread(signal)
-          trimmedThrough = entries.length > 0 ? await this.trimmedPastCursor(signal) : undefined
+          const after = entries.length > 0 ? await this.trimBoundary(signal) : undefined
+          trimmedThrough = missedThrough(this.cursor, before, after, entries[0]?.id)
           retryAttempt = 0
         } catch (error) {
           if (signal.aborted) break
@@ -160,11 +162,8 @@ export class RedisSubscriptionPump implements ActiveSubscription {
     return parseXReadEntries(reply)
   }
 
-  /**
-   * The stream's trim boundary when retention has passed this subscription's cursor: a read after
-   * the cursor would be rejected as expired. Checked only for a subscriber that asked to be told.
-   */
-  private async trimmedPastCursor(signal: AbortSignal): Promise<string | undefined> {
+  /** The id of the newest record retention discarded, read only for a subscriber that asked. */
+  private async trimBoundary(signal: AbortSignal): Promise<string | undefined> {
     if (this.options.onTrimmed === undefined) return undefined
 
     const [lastTrimmedId] = await this.watched(
@@ -172,8 +171,7 @@ export class RedisSubscriptionPump implements ActiveSubscription {
       WATCHDOG_GRACE_MS,
       signal
     )
-    if (lastTrimmedId === null || lastTrimmedId === undefined) return undefined
-    return compareStreamIds(this.cursor, lastTrimmedId) < 0 ? lastTrimmedId : undefined
+    return lastTrimmedId ?? undefined
   }
 
   private reportTrim(lastTrimmedCursor: string): void {
@@ -250,6 +248,31 @@ export class RedisSubscriptionPump implements ActiveSubscription {
 
 function retryDelay(attempt: number): number {
   return Math.min(RETRY_INITIAL_DELAY_MS * 2 ** attempt, RETRY_MAX_DELAY_MS)
+}
+
+/**
+ * Through which record a read missed what retention discarded, from the trim boundary read before
+ * and after it. Records after the cursor discarded before the read were never read. A boundary that
+ * moved during the read only counts below the first record it returned: past that, retention
+ * discarded records this subscriber just received.
+ */
+function missedThrough(
+  cursor: string,
+  before: string | undefined,
+  after: string | undefined,
+  firstRead: string | undefined
+): string | undefined {
+  let missed = before !== undefined && compareStreamIds(cursor, before) < 0 ? before : undefined
+  if (
+    after !== undefined &&
+    firstRead !== undefined &&
+    compareStreamIds(cursor, after) < 0 &&
+    compareStreamIds(after, firstRead) < 0 &&
+    (missed === undefined || compareStreamIds(missed, after) < 0)
+  ) {
+    missed = after
+  }
+  return missed
 }
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {

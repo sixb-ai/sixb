@@ -94,7 +94,9 @@ an earlier version created; the stream's other settings are left as they are. Se
 A subscriber that passes `onTrimmed` is told when retention passed its position before it read the
 messages after it. JetStream skips discarded messages without a word, and a filtered consumer skips
 non-matching ones the same way, so a jump in sequence reads the stream's first retained message
-once to tell the two apart.
+once to tell the two apart. It does so only while the subscriber has a backlog: a caught-up
+subscriber of other types' messages is not told of ones retention dropped after it had read up to
+them.
 
 ## Behavior Notes
 

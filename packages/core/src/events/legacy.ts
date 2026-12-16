@@ -1,6 +1,11 @@
 import { compareStrings, type JsonValue } from "../json"
-import type { OntologyMaterializationEventDraft } from "../materialization/events"
+import type {
+  OntologyMaterializationEvent,
+  OntologyMaterializationEventDraft,
+  StoredRuleValues,
+} from "../materialization/events"
 import type { PropertyChangeOperation, PropertyChanges } from "./property-changes"
+import type { RuleProperties } from "./rule-properties"
 import type { StoredDomainEvent } from "./types"
 
 /**
@@ -9,9 +14,9 @@ import type { StoredDomainEvent } from "./types"
  * stream still retains. These read them as events written now. Remove them in the release after
  * the one that ships them.
  *
- * Their values become the stored rule values, every property included. A property such an event
- * did not set reads as one no rule read then, so rules that read it decide as for an event written
- * before the rule existed.
+ * Their values become the stored rule values: the whole object, so a property one lacks was
+ * unset. {@link ruleValues} reads it so, and the outbox keeps only the properties rules read
+ * ({@link withRuleValuesOnly}) before it publishes one.
  */
 export function currentDraft(
   draft: OntologyMaterializationEventDraft
@@ -19,6 +24,72 @@ export function currentDraft(
   if (!isLegacyPayload(draft)) return draft
   const payload = currentPayload(draft.type, draft.payload)
   return { type: draft.type, payload } as OntologyMaterializationEventDraft
+}
+
+/**
+ * The values of events converted here, each its whole object. Known by identity, in this process
+ * only: nothing stores the mark.
+ */
+const wholeObjects = new WeakSet<object>()
+
+/**
+ * Stored values as a rule reading these properties sees them. A converted event holds its whole
+ * object, so a property it lacks was unset and reads as null, as an event written now stores it.
+ * Any other event's values are returned as they are.
+ */
+export function ruleValues(
+  values: Readonly<Record<string, JsonValue>>,
+  read: readonly string[]
+): Readonly<Record<string, JsonValue>> {
+  if (!wholeObjects.has(values) || read.every((propertyId) => propertyId in values)) return values
+
+  const known: Record<string, JsonValue> = { ...values }
+  for (const propertyId of read) known[propertyId] ??= null
+  return known
+}
+
+/**
+ * A converted event as one written now stores it: with the values of the properties rules read,
+ * not its whole object. The outbox publishes old drafts through this, so they reach the log at the
+ * size of an event written now.
+ */
+export function withRuleValuesOnly(
+  event: OntologyMaterializationEvent,
+  rules: RuleProperties
+): OntologyMaterializationEvent {
+  switch (event.topic) {
+    case "objects": {
+      const { values, previous, ...payload } = event.payload
+      if (values === undefined || !wholeObjects.has(values)) return event
+      const read = rules.object(payload.objectTypeId)
+      return { ...event, payload: { ...payload, ...readValues(read, values, previous) } }
+    }
+    case "links": {
+      const { values, previous, ...payload } = event.payload
+      if (values === undefined || !wholeObjects.has(values)) return event
+      const read = rules.link(payload.sourceTypeId, payload.linkId)
+      return { ...event, payload: { ...payload, ...readValues(read, values, previous) } }
+    }
+    default:
+      return event
+  }
+}
+
+/** Of a whole object's values, and those it held before, the ones these rules read. */
+function readValues(
+  read: readonly string[] | undefined,
+  values: Readonly<Record<string, JsonValue>>,
+  previous: Readonly<Record<string, JsonValue>> | undefined
+): StoredRuleValues {
+  if (read === undefined) return {}
+
+  const kept: Record<string, JsonValue> = {}
+  const before: Record<string, JsonValue> = {}
+  for (const propertyId of read) {
+    kept[propertyId] = values[propertyId] ?? null
+    if (previous !== undefined && propertyId in previous) before[propertyId] = previous[propertyId]!
+  }
+  return Object.keys(before).length > 0 ? { values: kept, previous: before } : { values: kept }
 }
 
 /** A retained broker record as an event written now, without the attribution events dropped. */
@@ -87,11 +158,12 @@ function currentChangesPayload(type: string, payload: unknown): Record<string, u
   const values = deleted ? beforeValues(changed) : properties
   const previous = type.endsWith(".updated") ? beforeValues(changed) : {}
 
+  wholeObjects.add(values)
   const current: Record<string, unknown> = {
     ...identity,
     changes: changes satisfies PropertyChanges,
+    values,
   }
-  if (Object.keys(values).length > 0) current.values = values
   if (Object.keys(previous).length > 0) current.previous = previous
   return current
 }

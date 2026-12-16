@@ -1,3 +1,4 @@
+import { ruleValues } from "../events/legacy"
 import type { PropertyChanges } from "../events/property-changes"
 import { predicateProperties } from "../events/rule-properties"
 import { buildEventSelectorPredicate, type EventSelectorSpec } from "../events/selectors"
@@ -57,8 +58,9 @@ export function evaluateEventSchedule(
     }
   }
 
-  const stored = storedRuleValues(event, condition.scope)
-  if (!stored || !holdsEvery(stored.values, conditionProperties(condition))) return null
+  const read = conditionProperties(condition)
+  const stored = storedRuleValues(event, condition.scope, read)
+  if (!stored || !holdsEvery(stored.values, read)) return null
 
   // A deletion leaves no state for a condition to hold in.
   const after = event.type.endsWith(".deleted") ? {} : stored.values
@@ -145,7 +147,8 @@ interface StoredValues {
 /** The rule values an object or link event of the condition's scope stores. */
 function storedRuleValues(
   event: DomainEvent,
-  scope: EventScheduleConditionScope
+  scope: EventScheduleConditionScope,
+  read: readonly string[]
 ): StoredValues | undefined {
   if (scope === "event.object" && event.topic !== "objects") return undefined
   if (scope === "event.link" && event.topic !== "links") return undefined
@@ -158,7 +161,7 @@ function storedRuleValues(
   } = event.payload as StoredRuleValues & {
     readonly changes: PropertyChanges
   }
-  return { values, previous, changes }
+  return { values: ruleValues(values, read), previous, changes }
 }
 
 /** The rule values before an update: those it changed as they were, and created ones unset. */

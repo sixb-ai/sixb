@@ -923,7 +923,9 @@ export function runBrokerContractSuite<TBroker extends Broker>(
 
       // Removal proof: drop the `onTrimmed` call from the provider's subscription (the in-memory
       // broker's `skipTrimmed`, Redis's `reportTrim`, or NATS's `TrimWatch`); the records
-      // retention discarded under the busy subscriber are missed without a word.
+      // retention discarded under the busy subscriber are missed without a word. NATS passes it
+      // either way, because the client prefetches the records before retention drops them; its
+      // e2e suite drives the backlog that makes the check reachable.
       test("tells a subscriber that retention passed it, and keeps delivering", async () => {
         await withBroker(async (broker) => {
           const stream = { id: "__trimmed", retention: { maxRecords: 2 } }

@@ -92,6 +92,44 @@ describe("NatsBroker", () => {
     }
   })
 
+  // A filtered consumer is never handed the other types' messages, so it jumps over them. When
+  // retention discarded them, the jump is no gap of its own.
+  // Removal proof: drop the `waited` check from `TrimWatch`; the jump over discarded `other`
+  // records is reported.
+  test("does not tell a caught-up subscriber of other types' records retention discarded", async () => {
+    const { broker, projectId, cleanup } = createTestBroker()
+    const stream = { id: "__trimmed_other_types", retention: { maxRecords: 2 } }
+    const delivered: number[] = []
+    const trims: string[] = []
+    try {
+      await broker.ensureStream({ projectId, stream })
+      const unsubscribe = await broker.subscribe(
+        { projectId, streamId: stream.id, names: ["wanted"] },
+        (records) => {
+          delivered.push(...records.map((record) => Number(record.payload)))
+        },
+        { onTrimmed: (trim) => trims.push(trim.lastTrimmedCursor) }
+      )
+      const append = (name: string, payloads: readonly number[]) =>
+        broker.append({
+          projectId,
+          streamId: stream.id,
+          records: payloads.map((payload) => ({ name, payload })),
+        })
+      await append("wanted", [0])
+      await waitUntil(() => delivered.length === 1, 5_000)
+      await append("other", [1, 2, 3, 4, 5])
+      await append("wanted", [6])
+      await waitUntil(() => delivered.length === 2, 5_000)
+      unsubscribe()
+
+      expect(delivered).toEqual([0, 6])
+      expect(trims).toEqual([])
+    } finally {
+      await cleanup()
+    }
+  })
+
   test("close drains active subscriptions and rejects later operations", async () => {
     const { broker, projectId } = createTestBroker()
     const stream = { id: "__events" }

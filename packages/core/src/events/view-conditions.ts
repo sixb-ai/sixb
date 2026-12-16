@@ -8,6 +8,7 @@ import type { JsonValue } from "../json"
 import type { ObjectQueryPredicate } from "../objects/query/ir"
 import { matchesPredicate } from "../objects/query/matches-predicate"
 import { type ObjectBatchKey, objectBatchKey } from "../storage"
+import { ruleValues } from "./legacy"
 import type { PropertyChangeOperation, PropertyChanges } from "./property-changes"
 import { queryPredicateProperties } from "./rule-properties"
 import type {
@@ -176,7 +177,10 @@ export function withoutHiddenPriorState(
   const condition = conditions.get(stored.payload.objectTypeId)
   if (!condition) return shown
 
-  const { values, previous, changes } = stored.payload
+  const { previous, changes } = stored.payload
+  const values =
+    stored.payload.values &&
+    ruleValues(stored.payload.values, conditionProperties(condition.predicate))
   if (matchesStored(values && priorValues(values, previous, changes), condition)) return shown
 
   const shownChanges: Record<string, PropertyChangeOperation> = {}
@@ -203,16 +207,26 @@ function priorValues(
 /**
  * Whether stored rule values match a condition: undefined when they lack a property it reads,
  * because the event was written before the rule that reads it.
+ *
+ * An event stores an unset property as null, to tell it from one it never recorded. An object
+ * holds no such key, so the values are matched without them: `exists()` decides the same way on
+ * the event as on the object.
  */
 function matchesStored(
   values: Readonly<Record<string, JsonValue>> | undefined,
   condition: ReaderViewCondition
 ): boolean | undefined {
   const reads = conditionProperties(condition.predicate)
-  if (reads.length > 0 && (values === undefined || reads.some((id) => !(id in values)))) {
+  const known = values && ruleValues(values, reads)
+  if (reads.length > 0 && (known === undefined || reads.some((id) => !(id in known)))) {
     return undefined
   }
-  return matchesPredicate({ properties: values ?? {} }, condition.predicate)
+
+  const properties: Record<string, JsonValue> = {}
+  for (const [propertyId, value] of Object.entries(known ?? {})) {
+    if (value !== null) properties[propertyId] = value
+  }
+  return matchesPredicate({ properties }, condition.predicate)
 }
 
 const propertiesRead = new WeakMap<ObjectQueryPredicate, readonly string[]>()
