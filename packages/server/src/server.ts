@@ -140,7 +140,7 @@ export interface SixbServerOptions {
   /**
    * Whether this server delivers the events a commit left undelivered and purges expired records,
    * every minute. Defaults to true; set it to false when an orchestrator runs for the project.
-   * Only these: schedules, jobs and agent repairs run in the orchestrator alone.
+   * Schedules, jobs and agent repairs run only in the orchestrator.
    */
   ontologyMaintenance?: boolean
   /**

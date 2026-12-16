@@ -305,8 +305,7 @@ describe("upkeep on a branch", () => {
   // `this.cron` back unconditionally in `startMaintenance`, return the directory pass whatever the
   // branch in `directoryPasses` (`runtime/host.ts`). Lake retention runs: on a branch's lake it
   // never deletes production's files (`storage/ducklake` README, Branches), and its finished jobs
-  // are purged with the rest of the branch's. The agent passes repair the branch's own turns, as
-  // its agent worker did. The notice leaves out
+  // are purged with the rest of the branch's. The agent passes repair the branch's own turns. The notice leaves out
   // 'nightly-import', which starts a sync: drop the sync filter from `announceBranchMaintenance`
   // and it names it.
   test("runs no cron schedule and no directory check", async () => {
@@ -315,7 +314,7 @@ describe("upkeep on a branch", () => {
     try {
       expect(await passesOf(await upkeepHost())).toEqual([
         "agent-liveness",
-        "agents",
+        "agent-work",
         "jobs",
         "lake-retention",
         "ontology",

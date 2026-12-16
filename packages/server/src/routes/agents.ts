@@ -654,7 +654,7 @@ async function namePrincipals(
   return new Map(named)
 }
 
-export function principalKey(principal: Principal): string {
+function principalKey(principal: Principal): string {
   return `${principal.type}:${principal.id}`
 }
 

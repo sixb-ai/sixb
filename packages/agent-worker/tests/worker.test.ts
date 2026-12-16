@@ -89,7 +89,6 @@ import {
   publishAgentRunCancel,
   readAgentRunDelegation,
   readAgentRunPlan,
-  repairAgentLiveness,
   type WorkflowAgentNodeSession,
 } from "@sixb/core/internal/agents"
 import { agentRunStreamId } from "@sixb/core/internal/agents/streams"
@@ -200,7 +199,7 @@ import type {
 import { workflowStepTools } from "../src/workflow-node-execution"
 import * as workspaceFiles from "../src/workspace-files"
 import { WorkspaceRunFilesConflictError } from "../src/workspace-files"
-import { startAgentRepairs } from "./agent-repairs"
+import { repairAgentsOnce, startAgentRepairs } from "./agent-repairs"
 import { realLoopTurn, settleUnderFakeTime, underFakeTime } from "./fake-time"
 import { expectReplayedPrefix, withJsonbKeyOrder } from "./replay-bytes"
 import { STATUS_SCRIPT, sandboxStatus } from "./sandbox-status"
@@ -18309,7 +18308,7 @@ runRunRecoveryContractSuite("Agent", async () => {
 
     // No worker takes a turn up again: the orchestrator's repairs end it.
     async redeliver() {
-      await repairAgentLiveness(sixb)
+      await repairAgentsOnce(sixb)
       await waitFor(isOver, { label: "the run ended" })
     },
 

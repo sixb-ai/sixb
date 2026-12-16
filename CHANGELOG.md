@@ -35,8 +35,9 @@ Sixb packages are versioned independently. Each release entry names the packages
 - `SIXB_VECTOR_CONCURRENCY` and `--vector-concurrency` are gone: vector indexing runs as jobs on
   the orchestrator.
 - `sixb check` no longer prints a Queues row.
-- `services.orchestrator: false` is refused in `sixb.deploy.ts`: the orchestrator now also
-  repairs agent turns, approvals and computer sessions, which the API and agent workers used to.
+- The orchestrator now repairs agent turns, held calls and computer sessions, which the API and
+  agent workers used to: a project that runs agents runs `sixb serve orchestrator`. In
+  `sixb.deploy.ts`, `services.orchestrator` takes only an object; `true` or `false` is refused.
   Remove the setting.
 - Run `sixb db migrate`: it adds the `jobs` table and renames each run's lease column. Work held
   by workers of the previous release is redone after its lease.

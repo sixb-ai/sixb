@@ -35,6 +35,8 @@ export async function repairAgentApprovals(input: {
   readonly host: AgentApprovalRepairHost
   readonly agents: AgentStorage
   readonly now?: Date
+  /** Stops before the next turn: each one can run an action. */
+  readonly signal?: AbortSignal
 }): Promise<void> {
   const { host, agents } = input
   const now = input.now ?? new Date()
@@ -69,6 +71,7 @@ export async function repairAgentApprovals(input: {
   }
 
   for (const [runId, approvals] of turns) {
+    input.signal?.throwIfAborted()
     try {
       await repairTurn({ host, agents, runId, approvals, now, staleBefore })
     } catch (error) {

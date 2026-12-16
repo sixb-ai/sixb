@@ -48,9 +48,9 @@ export function agentRunSessionHost(host: AgentRepairsHost): AgentRunSessionHost
 }
 
 /**
- * Ends what nobody renews any more, in the orchestrator, whether or not an agent worker runs: a
- * runner on a computer has none behind it. Kept apart from `repairAgentWork`, whose held calls run
- * actions that can take minutes, so a slow one never keeps a lapsed turn running.
+ * Ends what nobody renews any more, in the orchestrator's `agent-liveness` pass, whether or not an
+ * agent worker runs: a runner on a computer has none behind it. Kept apart from `repairAgentWork`,
+ * whose held calls run actions that can take minutes, so a slow one never keeps a turn running.
  *
  * - Turns and children whose lease lapsed end interrupted: nothing claims a running turn again.
  * - Children whose parent ended are cancelled.
@@ -58,10 +58,9 @@ export function agentRunSessionHost(host: AgentRepairsHost): AgentRunSessionHost
  */
 export async function repairAgentLiveness(
   host: AgentRepairsHost,
+  sessions: AgentRunSessionHost,
   signal?: AbortSignal
 ): Promise<void> {
-  const sessions = agentRunSessionHost(host)
-  if (!sessions) return
   const agents = sessions.storage.agents
 
   await runRepairs(signal, [
@@ -69,8 +68,8 @@ export async function repairAgentLiveness(
       "end lapsed agent runs",
       async () => {
         // Runs whose runner stopped renewing them first: their children's parents end with them.
-        await endLapsedAgentRuns(sessions, { leaseMs: RUN_LEASE_MS })
-        await cancelOrphanedSubagents(sessions)
+        await endLapsedAgentRuns(sessions, { leaseMs: RUN_LEASE_MS, signal })
+        await cancelOrphanedSubagents(sessions, signal)
       },
     ],
     ["end lapsed computer sessions", () => endLapsedComputerSessions(host, agents)],
@@ -78,21 +77,23 @@ export async function repairAgentLiveness(
 }
 
 /**
- * Finishes what a turn's end, or a crash, left undone, in the orchestrator, whether or not an agent
- * worker runs.
+ * Finishes what a turn's end, or a crash, left undone, in the orchestrator's `agent-work` pass,
+ * whether or not an agent worker runs.
  *
  * - Held calls are repaired: expired, run after a crash, and their turns resumed.
  * - What a turn's end did not start from a thread's inbox, it starts.
  * - Every conversation whose turn vectors are behind is asked for, which is how existing
  *   conversations get indexed.
  */
-export async function repairAgentWork(host: AgentRepairsHost, signal?: AbortSignal): Promise<void> {
-  const sessions = agentRunSessionHost(host)
-  if (!sessions) return
+export async function repairAgentWork(
+  host: AgentRepairsHost,
+  sessions: AgentRunSessionHost,
+  signal?: AbortSignal
+): Promise<void> {
   const agents = sessions.storage.agents
 
   await runRepairs(signal, [
-    ["repair Agent approvals", () => repairAgentApprovals({ host, agents })],
+    ["repair Agent approvals", () => repairAgentApprovals({ host, agents, signal })],
     ["repair Agent thread inboxes", () => repairAgentInboxes(sessions)],
     [
       "ask to index Agent threads",
@@ -123,9 +124,10 @@ async function runRepairs(
   }
 
   if (failures.length === 0) return
+  const failed = failures.map(({ what, error }) => `${what} (${errorText(error)})`).join("; ")
   throw new AggregateError(
-    failures.map((failure) => failure.error),
-    `[Sixb] Could not ${failures.map((failure) => `${failure.what} (${errorText(failure.error)})`).join("; ")}.`
+    failures.map(({ error }) => error),
+    `[Sixb] Could not ${failed}.`
   )
 }
 
@@ -134,12 +136,16 @@ function errorText(error: unknown): string {
 }
 
 /** Cancels the queued and running children whose parent is no longer an active conversation. */
-async function cancelOrphanedSubagents(sessions: AgentRunSessionHost): Promise<void> {
+async function cancelOrphanedSubagents(
+  sessions: AgentRunSessionHost,
+  signal: AbortSignal | undefined
+): Promise<void> {
   const { projectId } = sessions
   const runs = sessions.storage.agents.runs
   let offset = 0
 
   for (;;) {
+    signal?.throwIfAborted()
     const active = await runs.list({
       projectId,
       kinds: ["subagent"],

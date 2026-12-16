@@ -104,8 +104,9 @@ export interface DeployProcessDefinition {
 
 export interface DeployProcessOptions {
   /**
-   * How long a stopping process may take before it is killed. Defaults to 10000, and to 70000 for
-   * the API, which first lets the Actions it is running and their effects finish.
+   * How long a stopping process may take before it is killed. Defaults to 70000 for a service,
+   * which first lets the Actions it is running and their effects finish, and 10000 for a process
+   * of your own.
    */
   readonly killTimeoutMs?: number
   /** Wait before restarting a process that exited, growing with each restart. Defaults to 1000. */

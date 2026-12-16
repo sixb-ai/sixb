@@ -62,8 +62,8 @@ type AgentWork =
  *
  * A turn is never run twice: one its runner lost, by a crash or a lapsed lease, already streamed
  * and billed, so the orchestrator's repairs end it interrupted and the user chooses whether to run
- * it again. A node is replayed: one that failed is handed back to wait, and one whose runner stopped
- * is handed back at no cost.
+ * it again. A node is replayed: one that failed is handed back to wait, and one whose runner
+ * stopped is handed back at no cost.
  */
 export class AgentWorker extends ClaimWorker<AgentWork> {
   private readonly host: AgentWorkerHost

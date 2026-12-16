@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { SixbHost } from "../src"
 import { createAgentRunExecutionToken } from "../src/agents"
-import { repairAgentWork } from "../src/agents/repairs"
+import { agentRunSessionHost, repairAgentWork } from "../src/agents/repairs"
 import { AGENT_ACTIVITY_STREAM_ID } from "../src/agents/streams/protocol"
 import type { InMemoryStorage } from "../src/storage"
 import { createTestAgentExecution } from "../src/testing"
@@ -71,7 +71,7 @@ async function queuedChild(
 }
 
 describe("the orchestrator's agent repairs", () => {
-  // Reproduce: drop the agent passes from `SixbHost.startMaintenance`, or a step from
+  // Reproduce: drop `agentPasses` from `SixbHost.startMaintenance`, or a step from
   // `repairAgentLiveness`; the child stays queued, the turn running, or the computer online.
   test("cancel an orphaned child, end a lapsed turn and take a lapsed computer offline, with no agent worker", async () => {
     const { sixb, storage, broker } = setup()
@@ -159,7 +159,9 @@ describe("the orchestrator's agent repairs", () => {
       return listWaiting(input)
     }
 
-    const error = await repairAgentWork(sixb).catch((caught: unknown) => caught)
+    const sessions = agentRunSessionHost(sixb)
+    if (!sessions) throw new Error("The test host has agent storage.")
+    const error = await repairAgentWork(sixb, sessions).catch((caught: unknown) => caught)
 
     expect(String(error)).toContain("Could not repair Agent approvals (storage is down)")
     expect(inboxesRepaired).toBe(true)

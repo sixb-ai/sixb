@@ -23,8 +23,8 @@ interface ResumeOwner {
 
 /**
  * Let code without a request resume a paused turn with a bound SDK's authority: the worker, after a
- * turn paused on calls already decided, and the orchestrator's `agents` pass. The call side of a decision is the
- * host's approval executor.
+ * turn paused on calls already decided, and the orchestrator's `agent-work` pass. The call side of a
+ * decision is the host's approval executor.
  */
 export function registerAgentTurnResume(
   agent: object,

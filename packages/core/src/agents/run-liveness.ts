@@ -92,11 +92,12 @@ export async function endInterruptedAgentRun(
  */
 export async function endLapsedAgentRuns(
   host: AgentRunSessionHost,
-  input: { readonly leaseMs: number }
+  input: { readonly leaseMs: number; readonly signal?: AbortSignal }
 ): Promise<number> {
   let ended = 0
   let offset = 0
   for (;;) {
+    input.signal?.throwIfAborted()
     const page = await host.storage.agents.runs.list({
       projectId: host.projectId,
       kinds: ["conversation", "subagent"],
