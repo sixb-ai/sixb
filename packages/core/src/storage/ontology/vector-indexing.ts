@@ -101,4 +101,15 @@ export interface OntologyVectorIndexingStorage {
     error?: SixbFailure<VectorIndexingFailureCode>
   }): Promise<boolean>
   remove(input: { projectId: string; id: string }): Promise<void>
+  /**
+   * Puts an object type's failed work back to `pending`, due at `now`, optionally only the
+   * failures of one code. Each row gets a new id, and the members of one group a new group id
+   * together, so no queue job under an old id stands in for them. Returns how many rows moved.
+   */
+  retryFailed(input: {
+    projectId: string
+    objectTypeId: string
+    code?: VectorIndexingFailureCode
+    now: string
+  }): Promise<number>
 }

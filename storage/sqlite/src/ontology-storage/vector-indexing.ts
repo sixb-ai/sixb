@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite"
+import { randomUUID } from "node:crypto"
 import { parseSixbFailure } from "@sixb/core/internal/errors"
 import {
   type MaterializationSession,
@@ -171,6 +172,45 @@ export class SqliteVectorIndexingStorage implements OntologyVectorIndexingStorag
           ).changes === 1
     )
   }
+  async retryFailed(input: Parameters<OntologyVectorIndexingStorage["retryFailed"]>[0]) {
+    return this.run(() =>
+      this.db.transaction(() => {
+        const failed = this.db
+          .query<{ id: string; batch_id: string | null; error: string | null }, [string, string]>(
+            `SELECT id, batch_id, error FROM object_vector_indexing
+            WHERE project_id = ? AND status = 'failed' AND object_type_id = ?`
+          )
+          .all(input.projectId, input.objectTypeId)
+          .filter(
+            (row) =>
+              input.code === undefined ||
+              (row.error !== null &&
+                parseSixbFailure(row.error, VECTOR_INDEXING_FAILURE_CODES).code === input.code)
+          )
+        const retry = this.db.query(`UPDATE object_vector_indexing SET
+          id = ?, request = json_set(request, '$.id', ?), batch_id = ?, status = 'pending',
+          values_json = NULL, error = NULL, available_at = ?, dispatch_at = ?
+          WHERE project_id = ? AND id = ?`)
+        const groups = new Map<string, string>()
+        for (const row of failed) {
+          if (row.batch_id !== null && !groups.has(row.batch_id))
+            groups.set(row.batch_id, randomUUID())
+          const id = randomUUID()
+          retry.run(
+            id,
+            id,
+            row.batch_id === null ? null : groups.get(row.batch_id)!,
+            input.now,
+            input.now,
+            input.projectId,
+            row.id
+          )
+        }
+        return failed.length
+      })()
+    )
+  }
+
   async remove(input: Parameters<OntologyVectorIndexingStorage["remove"]>[0]) {
     await this.run(() => {
       this.db

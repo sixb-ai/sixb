@@ -618,6 +618,9 @@ import type {
   RetryAgentRunData,
   RetryAgentRunErrors,
   RetryAgentRunResponses,
+  RetryFailedVectorIndexingData,
+  RetryFailedVectorIndexingErrors,
+  RetryFailedVectorIndexingResponses,
   RetryWorkflowRunData,
   RetryWorkflowRunErrors,
   RetryWorkflowRunResponses,
@@ -2799,6 +2802,32 @@ export const getObjectType = <ThrowOnError extends boolean = false>(
     ],
     url: "/api/object-types/{objectTypeId}",
     ...options,
+  })
+
+/**
+ * Retry failed vector indexing
+ *
+ * Puts the object type's objects whose automatic vector indexing failed back in line, all of them or only those that failed with `code`, and answers how many. The next maintenance pass, within a minute, sends them to the embedding model again. Whoever may edit the type may ask.
+ */
+export const retryFailedVectorIndexing = <ThrowOnError extends boolean = false>(
+  options: Options<RetryFailedVectorIndexingData, ThrowOnError>
+) =>
+  (options.client ?? client).post<
+    RetryFailedVectorIndexingResponses,
+    RetryFailedVectorIndexingErrors,
+    ThrowOnError
+  >({
+    security: [
+      { name: "x-sixb-csrf", type: "apiKey" },
+      { scheme: "bearer", type: "http" },
+      { scheme: "bearer", type: "http" },
+    ],
+    url: "/api/object-types/{objectTypeId}/vectors/retry",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
   })
 
 /**

@@ -974,6 +974,17 @@ describe("SixbServer HTTP contract", () => {
         params: [{ id: "speed", nullable: true }],
       })
 
+      const retry = (objectTypeId: string, body: unknown = {}) =>
+        fetch(`${baseUrl}/api/object-types/${objectTypeId}/vectors/retry`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        })
+      const retried = await retry("device", { code: "vector.rate_limited" })
+      expect(retried.status).toBe(200)
+      expect(await retried.json()).toEqual({ retried: 0 })
+      expect((await retry("missing")).status).toBe(404)
+
       const actionsResponse = await fetch(`${baseUrl}/api/actions`)
       expect(actionsResponse.status).toBe(200)
       expect(await actionsResponse.json()).toEqual([

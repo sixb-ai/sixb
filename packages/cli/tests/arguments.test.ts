@@ -27,6 +27,7 @@ describe("instance command argument admission", () => {
       ["objects", "links", "Customer", "alice", "--link", "a", "--link", "b"],
       ["objects", "get", "Customer", "alice", "--unknown"],
       ["ontology", "get", "--unknown"],
+      ["ontology", "retry-vectors"],
       ["actions", "get", "--unknown"],
       ["workflows", "get", "--unknown"],
       ["action-runs", "get", "--unknown"],

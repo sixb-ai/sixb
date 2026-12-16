@@ -48,5 +48,22 @@ export async function ontology(api: ApiClient, args: readonly string[]): Promise
     const { positionals } = parseCommandArgs(rest, {}, "ontology get", 1)
     return writeJson(await api.get(`/api/object-types/${idSegment(positionals[0])}`))
   }
+  if (sub === "retry-vectors") {
+    const usage = "Usage: sixb ontology retry-vectors <object-type> [--code <failure-code>]"
+    if (requestsHelp(rest)) return writeText(usage)
+    const { positionals, options } = parseCommandArgs(
+      rest,
+      { "--code": "string" },
+      "ontology retry-vectors",
+      1
+    )
+    const code = options["--code"]
+    return writeJson(
+      await api.post(
+        `/api/object-types/${idSegment(positionals[0])}/vectors/retry`,
+        code === undefined ? {} : { code }
+      )
+    )
+  }
   fail(`Unknown ontology command '${sub}'.`)
 }

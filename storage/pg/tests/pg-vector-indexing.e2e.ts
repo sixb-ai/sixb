@@ -10,7 +10,11 @@ import {
 } from "@sixb/core"
 import { getVectorIndexingRuntime } from "@sixb/core/internal/runtime"
 import { createTestSixb } from "@sixb/core/testing"
-import { assertVectorBatchTransitions, seedVectorBatch } from "../../tests/vector-batching-contract"
+import {
+  assertVectorBatchTransitions,
+  assertVectorRetry,
+  seedVectorBatch,
+} from "../../tests/vector-batching-contract"
 import { createTestStorage, disposeTestStorage } from "./helpers"
 
 test("PostgreSQL persists coalesced indexing and project-accounted vector commits", async () => {
@@ -131,6 +135,15 @@ test("PostgreSQL batch admission is atomic across competing claims", async () =>
     await seedVectorBatch(storage)
     await seedVectorBatch(storage, "isolated-project")
     await assertVectorBatchTransitions(storage)
+  } finally {
+    await disposeTestStorage(storage)
+  }
+})
+
+test("PostgreSQL retries failed work under new ids", async () => {
+  const { storage } = await createTestStorage()
+  try {
+    await assertVectorRetry(storage)
   } finally {
     await disposeTestStorage(storage)
   }

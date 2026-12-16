@@ -146,6 +146,33 @@ export class PgVectorIndexingStorage implements OntologyVectorIndexingStorage {
         ).length === 1
     )
   }
+  async retryFailed(input: Parameters<OntologyVectorIndexingStorage["retryFailed"]>[0]) {
+    return this.run(async (sql) => {
+      const rows = await sql<{ id: string }[]>`
+        WITH failed AS MATERIALIZED (
+          SELECT id, batch_id FROM object_vector_indexing
+          WHERE project_id = ${input.projectId} AND status = 'failed'
+            AND object_type_id = ${input.objectTypeId}
+            AND (${input.code ?? null}::text IS NULL OR error::jsonb->>'code' = ${input.code ?? null})
+          FOR UPDATE
+        ), groups AS (
+          SELECT batch_id, gen_random_uuid()::text AS new_batch_id
+          FROM failed WHERE batch_id IS NOT NULL GROUP BY batch_id
+        ), retried AS (
+          SELECT failed.id, gen_random_uuid()::text AS new_id, groups.new_batch_id
+          FROM failed LEFT JOIN groups ON groups.batch_id = failed.batch_id
+        )
+        UPDATE object_vector_indexing AS work SET
+          id = retried.new_id, request = jsonb_set(work.request, '{id}', to_jsonb(retried.new_id)),
+          batch_id = retried.new_batch_id, status = 'pending', values_json = NULL, error = NULL,
+          available_at = ${input.now}::timestamptz, dispatch_at = ${input.now}::timestamptz
+        FROM retried
+        WHERE work.project_id = ${input.projectId} AND work.id = retried.id
+        RETURNING work.id`
+      return rows.length
+    })
+  }
+
   async remove(input: Parameters<OntologyVectorIndexingStorage["remove"]>[0]) {
     await this.run(async (sql) => {
       await sql`DELETE FROM object_vector_indexing WHERE project_id = ${input.projectId} AND id = ${input.id}`

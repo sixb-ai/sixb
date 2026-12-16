@@ -80,5 +80,7 @@ token estimate; they do not reject or truncate a text that can still be sent ind
 Terminal failures persist a canonical `SixbFailure` before `onError`: `vector.model_unavailable`,
 `vector.response_invalid`, `vector.provider_failed` for any other provider rejection,
 `vector.rate_limited` once the 429 deadline passes, or `vector.outcome_unknown` for interrupted
-calls. Unclassified failures use `internal.unexpected`. A failed row never retries by itself.
-Accounting uses `ModelExecutionSession`.
+calls. Unclassified failures use `internal.unexpected`. A failed row never retries by itself:
+`retryFailed` puts a type's failed rows back to pending under new ids, because the job store keeps
+a finished job's key for a day, and members of one group share a new group. Accounting uses
+`ModelExecutionSession`.
