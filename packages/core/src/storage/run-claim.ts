@@ -119,16 +119,18 @@ type ClaimCandidate = ClaimableRun & {
 
 export interface ClaimCandidateOptions {
   /**
-   * Set for projection runs: the sweeper ends only their queued runs, so a claim resumes a running
-   * one however long ago its lease lapsed, and releases what it staged.
+   * Set for projection runs, which no age ends: a run for a newer dataset version supersedes them
+   * instead. A claim takes one however long ago it was queued or its lease lapsed, and only its
+   * token releases what it staged.
    */
-  readonly resumesLapsedRuns?: boolean
+  readonly neverStale?: boolean
 }
 
 /**
  * `claimNext`'s candidates, over rows held in memory: queued runs, and running runs whose lease
  * ended, unless a hand-back holds them back. Oldest first. A run the sweeper ends
- * (`STALE_RUN_AFTER_MS`) is no candidate. Stores that query say the same in SQL.
+ * (`STALE_RUN_AFTER_MS`) is no candidate, unless its table's runs are `neverStale`. Stores that
+ * query say the same in SQL.
  */
 export function selectClaimCandidates<TRun extends ClaimCandidate>(
   runs: Iterable<TRun>,
@@ -136,13 +138,11 @@ export function selectClaimCandidates<TRun extends ClaimCandidate>(
   now: Date,
   options: ClaimCandidateOptions = {}
 ): readonly TRun[] {
-  const stale = now.getTime() - STALE_RUN_AFTER_MS
-  const leaseEnded = (run: TRun) =>
-    run.execution !== undefined && run.execution.leaseExpiresAt.getTime() <= now.getTime()
-  const lapsedLongAgo = (run: TRun) =>
-    !options.resumesLapsedRuns &&
+  const stale = options.neverStale ? Number.NEGATIVE_INFINITY : now.getTime() - STALE_RUN_AFTER_MS
+  const leaseLapsed = (run: TRun) =>
     run.execution !== undefined &&
-    run.execution.leaseExpiresAt.getTime() <= stale
+    run.execution.leaseExpiresAt.getTime() <= now.getTime() &&
+    run.execution.leaseExpiresAt.getTime() > stale
 
   return [...runs]
     .filter(
@@ -150,7 +150,7 @@ export function selectClaimCandidates<TRun extends ClaimCandidate>(
         run.projectId === projectId &&
         (run.availableAt === undefined || run.availableAt.getTime() <= now.getTime()) &&
         ((run.status === "queued" && run.queuedAt.getTime() > stale) ||
-          (run.status === "running" && leaseEnded(run) && !lapsedLongAgo(run)))
+          (run.status === "running" && leaseLapsed(run)))
     )
     .sort(
       (left, right) =>

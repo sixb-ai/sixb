@@ -42,10 +42,11 @@ export interface PgRunTable<TRow extends PgRunExecutionColumns, TRun> {
    */
   readonly wakes?: boolean
   /**
-   * Set for projection runs: the sweeper ends only their queued runs, so a claim resumes a running
-   * one however long ago its lease lapsed, and releases what it staged.
+   * Set for projection runs, which no age ends: a run for a newer dataset version supersedes them
+   * instead. A claim takes one however long ago it was queued or its lease lapsed, and only its
+   * token releases what it staged.
    */
-  readonly resumesLapsedRuns?: boolean
+  readonly neverStale?: boolean
   toRun(row: TRow): TRun
   notFound(projectId: string, id: string): Error
   staleExecution(id: string): Error
@@ -98,7 +99,7 @@ const CLAIM_CANDIDATES = 8
  * locked alone and locked rows are skipped, so concurrent claims take different runs. A run whose
  * group has a running run is not ready: its sibling's lease, even a lapsed one, holds the group
  * until the sibling resumes or ends. A run lost for `STALE_RUN_AFTER_MS` is not: the sweeper ends
- * it.
+ * it, unless the table's runs are `neverStale`.
  */
 export function claimNextPgRun<TRow extends PgRunExecutionColumns, TRun extends ClaimableRun>(
   sql: PgStoreClient,
@@ -106,6 +107,8 @@ export function claimNextPgRun<TRow extends PgRunExecutionColumns, TRun extends 
   projectId: string
 ): Promise<TakenRun<TRun> | null> {
   const { group } = table
+  // A never-stale table's query has no age bound, so no `$3` either.
+  const staleness = table.neverStale ? [] : [STALE_RUN_AFTER_MS]
 
   return runPgTransaction(sql, async (tx) => {
     const passed: string[] = []
@@ -121,7 +124,7 @@ export function claimNextPgRun<TRow extends PgRunExecutionColumns, TRun extends 
          ORDER BY queued_at, id
          LIMIT 1
          FOR UPDATE OF r SKIP LOCKED`,
-        [projectId, passed, STALE_RUN_AFTER_MS]
+        [projectId, passed, ...staleness]
       )
       if (!row) return null
 
@@ -146,16 +149,15 @@ export function claimNextPgRun<TRow extends PgRunExecutionColumns, TRun extends 
 
 /**
  * Queued, or held by a lease that ended, and not lost for longer than `$3` milliseconds, as the
- * sweeper's `isLostRun` counts it.
+ * sweeper's `isLostRun` counts it. A never-stale table's runs are ready however long ago.
  */
-function readySql(table: Pick<PgRunTable<never, never>, "resumesLapsedRuns">): string {
-  const stale = "now() - $3 * interval '1 millisecond'"
+function readySql(table: Pick<PgRunTable<never, never>, "neverStale">): string {
   const leaseEnded = "execution_lease_expires_at <= now()"
-  const lapsed = table.resumesLapsedRuns
-    ? `(status = 'running' AND ${leaseEnded})`
-    : `(status = 'running' AND ${leaseEnded} AND execution_lease_expires_at > ${stale})`
+  if (table.neverStale) return `(status = 'queued' OR (status = 'running' AND ${leaseEnded}))`
 
-  return `((status = 'queued' AND (queued_at IS NULL OR queued_at > ${stale})) OR ${lapsed})`
+  const stale = "now() - $3 * interval '1 millisecond'"
+  return `((status = 'queued' AND (queued_at IS NULL OR queued_at > ${stale}))
+    OR (status = 'running' AND ${leaseEnded} AND execution_lease_expires_at > ${stale}))`
 }
 
 /** The candidate `r`'s group has a running run that holds a lease. */

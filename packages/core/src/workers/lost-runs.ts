@@ -30,7 +30,7 @@ export interface EndLostRunsInput {
   readonly projectId: string
   readonly storage: Pick<
     Storage,
-    "executions" | "syncRuns" | "pipelineRuns" | "workflowRuns" | "projectionRuns" | "transaction"
+    "executions" | "syncRuns" | "pipelineRuns" | "workflowRuns" | "transaction"
   >
   readonly events: Pick<DomainEventLog, "emit">
   readonly now: Date
@@ -50,7 +50,7 @@ interface EndLostRunsResult {
 
 /** How many of one primitive's runs the next pass would end. */
 export interface LostRunCount {
-  readonly primitive: "sync" | "pipeline" | "workflow" | "projection"
+  readonly primitive: "sync" | "pipeline" | "workflow"
   readonly end: number
 }
 
@@ -94,22 +94,21 @@ interface RunKind<TRun extends LostRunCandidate> {
  * - A run lost for a week (queued, or with a lease that lapsed) ends `cancelled`, whatever it was:
  *   nothing it was asked for should happen by surprise that late, least of all a workflow's side
  *   effects. A waiting workflow run due for a week, which no worker of this version could resume,
- *   ends `cancelled` with what it waits for. A projection's queued runs end this way too. Its
- *   running ones are its claim's: ending one needs the token that releases what it staged.
+ *   ends `cancelled` with what it waits for.
  * - A running run with no lease, from a version that held none, is given time to end on its old
  *   worker, then ends `cancelled`.
  *
  * It also ends the children of a workflow run that ended before they did, which the run's own
  * cascade did not reach. A cancelled run does not count as having read its inputs, so the triggers
  * that were waiting on it fire again. Lapsed agent turns are the agent worker's: it ends them
- * `interrupted`.
+ * `interrupted`. Projection runs are not here: no age ends them, since a run for a newer dataset
+ * version supersedes one instead, and a late run only brings its objects to the version it was for.
  */
 export async function endLostRuns(input: EndLostRunsInput): Promise<EndLostRunsResult> {
   const kinds = [
     endKind(input, syncRuns(input)),
     endKind(input, pipelineRuns(input)),
     endKind(input, workflowRuns(input)),
-    endKind(input, projectionRuns(input)),
   ]
 
   // A kind that fails must not hold the others, and still has to reach the caller.
@@ -133,7 +132,6 @@ export async function countLostRuns(
     countKind(input, syncRuns(input)),
     countKind(input, pipelineRuns(input)),
     countKind(input, workflowRuns(input)),
-    countKind(input, projectionRuns(input)),
   ])
 
   return counts.filter((count) => count !== null)
@@ -407,22 +405,6 @@ function workflowRuns({ projectId, storage, events, now, workflowConcurrencyLimi
       }
 
       return settled
-    },
-  } satisfies RunKind<NonNullable<Awaited<ReturnType<typeof runs.getById>>>>
-}
-
-/** A projection announces no run's end. */
-function projectionRuns({ projectId, storage }: KindInput) {
-  const runs = storage.projectionRuns
-  if (!runs) return undefined
-
-  return {
-    primitive: "projection",
-    listLost: ({ queuedBefore, limit }) => runs.listQueued({ projectId, queuedBefore, limit }),
-
-    async cancel(run, failure) {
-      const cancelled = await runs.cancelQueued({ projectId, id: run.id, error: failure })
-      return cancelled && {}
     },
   } satisfies RunKind<NonNullable<Awaited<ReturnType<typeof runs.getById>>>>
 }

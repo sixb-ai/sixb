@@ -40,10 +40,11 @@ export interface SqliteRunTable<TRow extends SqliteRunExecutionColumns, TRun> {
    */
   readonly wakes?: boolean
   /**
-   * Set for projection runs: the sweeper ends only their queued runs, so a claim resumes a running
-   * one however long ago its lease lapsed, and releases what it staged.
+   * Set for projection runs, which no age ends: a run for a newer dataset version supersedes them
+   * instead. A claim takes one however long ago it was queued or its lease lapsed, and only its
+   * token releases what it staged.
    */
-  readonly resumesLapsedRuns?: boolean
+  readonly neverStale?: boolean
   toRun(row: TRow): TRun
   notFound(projectId: string, id: string): Error
   staleExecution(id: string): Error
@@ -93,7 +94,8 @@ const CLAIM_CANDIDATES = 8
  * database's one write lock from its first read and no other claim can interleave. A run whose
  * group has a running run is not ready: its sibling's lease, even a lapsed one, holds the group
  * until the sibling resumes or ends. A run lost for `STALE_RUN_AFTER_MS` is not: the sweeper ends
- * it. A run with no queue time sorts last, as PostgreSQL sorts it.
+ * it, unless the table's runs are `neverStale`. A run with no queue time sorts last, as PostgreSQL
+ * sorts it.
  */
 export function claimNextSqliteRun<
   TRow extends SqliteRunExecutionColumns,
@@ -119,7 +121,8 @@ export function claimNextSqliteRun<
         .all(
           projectId,
           now.toISOString(),
-          new Date(now.getTime() - STALE_RUN_AFTER_MS).toISOString()
+          // A never-stale table's query has no age bound, so no `?3` either.
+          ...(table.neverStale ? [] : [new Date(now.getTime() - STALE_RUN_AFTER_MS).toISOString()])
         ) as TRow[]
 
       for (const row of rows) {
@@ -137,15 +140,14 @@ export function claimNextSqliteRun<
 
 /**
  * Queued, or held by a lease that ended, and not lost since before `?3`, as the sweeper's
- * `isLostRun` counts it.
+ * `isLostRun` counts it. A never-stale table's runs are ready however long ago.
  */
-function readySql(table: Pick<SqliteRunTable<never, never>, "resumesLapsedRuns">): string {
+function readySql(table: Pick<SqliteRunTable<never, never>, "neverStale">): string {
   const leaseEnded = "execution_lease_expires_at <= ?2"
-  const lapsed = table.resumesLapsedRuns
-    ? `(status = 'running' AND ${leaseEnded})`
-    : `(status = 'running' AND ${leaseEnded} AND execution_lease_expires_at > ?3)`
+  if (table.neverStale) return `(status = 'queued' OR (status = 'running' AND ${leaseEnded}))`
 
-  return `((status = 'queued' AND (queued_at IS NULL OR queued_at > ?3)) OR ${lapsed})`
+  return `((status = 'queued' AND (queued_at IS NULL OR queued_at > ?3))
+    OR (status = 'running' AND ${leaseEnded} AND execution_lease_expires_at > ?3))`
 }
 
 /** The candidate `r`'s group has a running run that holds a lease. */

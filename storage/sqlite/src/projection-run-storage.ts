@@ -27,7 +27,6 @@ import {
 } from "@sixb/core/internal/projection-run-storage-provider"
 import type {
   AdvanceProjectionTelemetryCheckpointInput,
-  CancelQueuedProjectionRunInput,
   ClaimedProjectionRun,
   ClaimNextRunInput,
   ExecutionStorage,
@@ -38,7 +37,6 @@ import type {
   ListLatestProjectionRunsResult,
   ListProjectionRunsInput,
   ListProjectionRunsResult,
-  ListQueuedProjectionRunsInput,
   LockProjectionRunForMaterializationInput,
   ProjectionKind,
   ProjectionRunProgress,
@@ -297,43 +295,6 @@ export class SqliteProjectionRunStorage implements ProjectionRunStorage {
   async getById(params: { projectId: string; id: string }): Promise<ProjectionRunRecord | null> {
     const row = this.findRow(params.projectId, params.id)
     return row ? rowToProjectionRunRecord(row) : null
-  }
-
-  async listQueued(input: ListQueuedProjectionRunsInput): Promise<readonly ProjectionRunRecord[]> {
-    const rows = this.db
-      .query(
-        `
-        SELECT * FROM projection_runs
-        WHERE project_id = ? AND status = 'queued' AND queued_at <= ?
-        ORDER BY queued_at, id
-        LIMIT ?
-      `
-      )
-      .all(input.projectId, input.queuedBefore.toISOString(), input.limit) as DatabaseRow[]
-
-    return rows.map(rowToProjectionRunRecord)
-  }
-
-  async cancelQueued(input: CancelQueuedProjectionRunInput): Promise<ProjectionRunRecord | null> {
-    const now = new Date().toISOString()
-    const result = this.db
-      .query(
-        `
-        UPDATE projection_runs
-        SET status = 'cancelled', started_at = ?, finished_at = ?, error = ?
-        WHERE project_id = ? AND id = ? AND status = 'queued'
-      `
-      )
-      .run(
-        now,
-        now,
-        serializeSixbFailure(input.error, PROJECTION_RUN_FAILURE_CODES),
-        input.projectId,
-        input.id
-      )
-    if (result.changes !== 1) return null
-
-    return rowToProjectionRunRecord(this.requireRow(input.projectId, input.id))
   }
 
   async list(input: ListProjectionRunsInput): Promise<ListProjectionRunsResult> {
@@ -599,7 +560,7 @@ const PROJECTION_RUNS: SqliteRunTable<
   ProjectionRunRecord & { readonly execution?: RunExecution }
 > = {
   name: "projection_runs",
-  resumesLapsedRuns: true,
+  neverStale: true,
   keepsAttemptError: true,
   toRun: (row) => {
     const record = restoreProjectionRunRow(row)

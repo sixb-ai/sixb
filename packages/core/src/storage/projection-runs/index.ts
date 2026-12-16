@@ -2,7 +2,6 @@ export { ProjectionRunError } from "./errors"
 export { InMemoryProjectionRunStorage } from "./in-memory"
 export type {
   AdvanceProjectionTelemetryCheckpointInput,
-  CancelQueuedProjectionRunInput,
   ClaimedProjectionRun,
   FindSupersedingProjectionRunInput,
   FinishProjectionRunInput,
@@ -12,7 +11,6 @@ export type {
   ListLatestProjectionRunsResult,
   ListProjectionRunsInput,
   ListProjectionRunsResult,
-  ListQueuedProjectionRunsInput,
   LockProjectionRunForMaterializationInput,
   ObjectProjectionRunRecord,
   ObjectProjectionTarget,

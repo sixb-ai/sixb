@@ -27,7 +27,6 @@ import {
 } from "@sixb/core/internal/projection-run-storage-provider"
 import type {
   AdvanceProjectionTelemetryCheckpointInput,
-  CancelQueuedProjectionRunInput,
   ClaimedProjectionRun,
   ClaimNextRunInput,
   ExecutionStorage,
@@ -38,7 +37,6 @@ import type {
   ListLatestProjectionRunsResult,
   ListProjectionRunsInput,
   ListProjectionRunsResult,
-  ListQueuedProjectionRunsInput,
   LockProjectionRunForMaterializationInput,
   ProjectionKind,
   ProjectionRunRecord,
@@ -288,34 +286,6 @@ export class PgProjectionRunStorage implements ProjectionRunStorage {
     return row ? rowToProjectionRunRecord(row) : null
   }
 
-  async listQueued(input: ListQueuedProjectionRunsInput): Promise<readonly ProjectionRunRecord[]> {
-    const rows = await this.sql<DatabaseRow[]>`
-      SELECT * FROM projection_runs
-      WHERE project_id = ${input.projectId}
-        AND status = ${"queued"}
-        AND queued_at <= ${input.queuedBefore}
-      ORDER BY queued_at, id
-      LIMIT ${input.limit}
-    `
-
-    return rows.map(rowToProjectionRunRecord)
-  }
-
-  async cancelQueued(input: CancelQueuedProjectionRunInput): Promise<ProjectionRunRecord | null> {
-    const [updated] = await this.sql<DatabaseRow[]>`
-      UPDATE projection_runs
-      SET
-        status = ${"cancelled"},
-        started_at = now(),
-        finished_at = now(),
-        error = ${serializeSixbFailure(input.error, PROJECTION_RUN_FAILURE_CODES)}::text::jsonb
-      WHERE project_id = ${input.projectId} AND id = ${input.id} AND status = ${"queued"}
-      RETURNING *
-    `
-
-    return updated ? rowToProjectionRunRecord(updated) : null
-  }
-
   async list(input: ListProjectionRunsInput): Promise<ListProjectionRunsResult> {
     assertProjectionRunNonEmpty(input.projectId, "projectId")
 
@@ -512,7 +482,7 @@ const PROJECTION_RUNS: PgRunTable<
   name: "projection_runs",
   returning: "*",
   keepsAttemptError: true,
-  resumesLapsedRuns: true,
+  neverStale: true,
   toRun: (row) => {
     const record = restoreProjectionRunRow(row)
     return { ...publicProjectionRunRecord(record), execution: projectionRunExecution(record) }
