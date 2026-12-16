@@ -12,7 +12,12 @@ import type {
   ProjectionSourceRef,
 } from "../../materialization/model"
 import { projectionEntityKey, utf8JsonByteLength } from "../../materialization/refs"
-import type { LiveSourceRoot, StageSourceAssertion, StageSourceRoot } from "../../storage/ontology"
+import type {
+  ListLiveSourceRootsInput,
+  LiveSourceRoot,
+  StageSourceAssertion,
+  StageSourceRoot,
+} from "../../storage/ontology"
 import { sourceEntityFromKey } from "../../storage/ontology/provider"
 import type { MaterializerContext } from "../context"
 import { throwIfAborted } from "../shared/abort"
@@ -78,14 +83,18 @@ export async function stageProjectionMaterialization(
   })
 
   const resolved = context.projectionRegistry.resolveSource(input.source.projectionId)
-  const live = input.wholeVersion ? await readLiveRoots(context, input.source) : undefined
+  // A whole-version read is a delta only under the same ownership, which names this type.
+  const { definition } = resolved
+  const roots =
+    definition._tag === "ObjectProjectionDefinition"
+      ? ({ kind: "object", objectTypeId: definition.objectTypeId } as const)
+      : ({ kind: "link", objectTypeId: definition.sourceObjectTypeId } as const)
+  const live = input.wholeVersion ? await readLiveRoots(context, input.source, roots) : undefined
   const changed = live ? changedRoots(context.ontology, live) : undefined
   let rootCount = 0
   let assertionCount = 0
 
-  function* deletion(raw: ProjectionEntityRef): Iterable<StageSourceRoot> {
-    const root = normalizeProjectionEntity(raw)
-    validateProjectionRootRef(resolved, root)
+  function* deletion(root: ProjectionEntityRef): Iterable<StageSourceRoot> {
     const stagingOrdinal = rootCount++
     if (stagingOrdinal >= input.resumeStagingOrdinal) yield { root, stagingOrdinal }
   }
@@ -104,7 +113,9 @@ export async function stageProjectionMaterialization(
             "A read of the whole version deletes what it does not hold; it has no deletions."
           )
         }
-        yield* deletion(rawEntry.root)
+        const root = normalizeProjectionEntity(rawEntry.root)
+        validateProjectionRootRef(resolved, root)
+        yield* deletion(root)
         continue
       }
       const entry = input.validateEntry(normalizeProjectionSourceEntry(rawEntry))
@@ -117,9 +128,11 @@ export async function stageProjectionMaterialization(
         yield { root: entry.root, assertion, stagingOrdinal, assertionsHash }
       }
     }
-    // The live roots a read of the whole version did not see are no longer in the dataset.
+    // The live roots a read of the whole version did not see are no longer in the dataset. They
+    // are the source's own, so they go even where the definition no longer owns them: a link
+    // projection's ownership leaves out the target type, which a release may change.
     if (live) {
-      for await (const page of liveRootPages(context, input.source)) {
+      for await (const page of liveRootPages(context, input.source, roots)) {
         throwIfAborted(input.signal)
         for (const { rootKey } of page) {
           if (!live.seen(rootKey)) yield* deletion(sourceEntityFromKey(rootKey))
@@ -158,11 +171,11 @@ export async function stageProjectionMaterialization(
 
 /**
  * What every assertion of a root hashes to, in whatever order the projection made them. A
- * migration that rewrites a root's stored rows leaves the hash: the definition it migrates to
- * makes assertions of the new shape, which hash otherwise, so the root is staged again. A stale
- * hash can only make a root look changed.
+ * migration that rewrites a root's stored rows clears its hash: a later definition that maps a
+ * removed property back would make assertions that hash as the old ones did, and the root, which
+ * lost the property, would be left out.
  */
-export function hashSourceRootAssertions(assertions: readonly ProjectionSourceAssertion[]): string {
+function hashSourceRootAssertions(assertions: readonly ProjectionSourceAssertion[]): string {
   return sha256Canonical(
     [...assertions]
       .map((assertion) => ({ key: projectionEntityKey(assertion), assertion }))
@@ -177,7 +190,8 @@ export function hashSourceRootAssertions(assertions: readonly ProjectionSourceAs
  */
 async function* liveRootPages(
   context: Pick<MaterializerContext, "projectId" | "storage" | "batching">,
-  source: ProjectionSourceRef
+  source: ProjectionSourceRef,
+  roots: ListLiveSourceRootsInput["roots"]
 ): AsyncIterable<readonly LiveSourceRoot[]> {
   const limit = context.batching.statePageRows
   let after: string | undefined
@@ -185,6 +199,7 @@ async function* liveRootPages(
     const page = await context.storage.ontology.sources.listLiveRoots({
       projectId: context.projectId,
       source,
+      roots,
       ...(after === undefined ? {} : { after }),
       limit,
     })
@@ -196,10 +211,11 @@ async function* liveRootPages(
 
 async function readLiveRoots(
   context: Pick<MaterializerContext, "projectId" | "storage" | "batching">,
-  source: ProjectionSourceRef
+  source: ProjectionSourceRef,
+  roots: ListLiveSourceRootsInput["roots"]
 ): Promise<LiveRoots> {
   const live = new LiveRoots()
-  for await (const page of liveRootPages(context, source)) {
+  for await (const page of liveRootPages(context, source, roots)) {
     for (const root of page) live.add(root.rootKey, root.assertionsHash)
   }
   return live

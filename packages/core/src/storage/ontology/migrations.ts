@@ -4,6 +4,7 @@
  */
 
 import type { JsonValue } from "../../json"
+import { projectionEntityKeyRange } from "../../materialization/refs"
 import { vectorSources } from "../../objects/vectors/profile"
 import type { TypeShape } from "../../ontology/type-shapes"
 import type { OntologyCommitRecord } from "./commits"
@@ -540,11 +541,11 @@ export function migrationRunType(
  * excluded, byte by byte: a key is `["object","<type>","<primary id>"]`.
  */
 export function rootKeyPrefix(objectTypeId: string): string {
-  return `${JSON.stringify(["object", objectTypeId]).slice(0, -1)},`
+  return projectionEntityKeyRange("object", objectTypeId).from
 }
 
 export function rootKeyEnd(objectTypeId: string): string {
-  return `${rootKeyPrefix(objectTypeId).slice(0, -1)}-`
+  return projectionEntityKeyRange("object", objectTypeId).to
 }
 
 export function addMigrationCounts(

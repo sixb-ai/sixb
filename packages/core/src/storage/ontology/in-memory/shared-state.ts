@@ -30,7 +30,8 @@ export interface InMemorySourceRoot {
   readonly stagingOrdinal: number
   readonly deleted: boolean
   readonly entityKeys: Set<string>
-  readonly assertionsHash: string | null
+  /** Null once a migration rewrites the root's rows. */
+  assertionsHash: string | null
   active: boolean
   retiredAt: string | null
 }

@@ -10,9 +10,10 @@ const SEEN = 4
 export type LiveRootMatch = "new" | "unchanged" | "changed" | "repeated"
 
 /**
- * The live roots of a source as a read of the whole version compares them, in about 50 bytes a
- * root whatever the length of its key: a source of millions of roots would otherwise hold their
- * keys, at some 240 bytes a root, for the length of the read. A root is found by its key's digest
+ * The live roots of a source as a read of the whole version compares them, in 50 to 100 bytes a
+ * root whatever the length of its key: 25 a slot, with a quarter to a half of the slots in use. A
+ * source of millions of roots would otherwise hold their keys, at some 240 bytes a root, for the
+ * length of the read. A root is found by its key's digest
  * and compared by a prefix of its assertions hash; at 128 and 64 bits, a mistaken match is not a
  * practical concern.
  *

@@ -535,7 +535,13 @@ async function giveBackPlanSpace(client: SQLClient): Promise<void> {
       if (!locked!.planned) await sql`TRUNCATE ${sql(PG_PLAN_WORK_TABLE)}, ${sql(IDENTITIES)}`
     })
   } catch (error) {
-    if (!isLockConflict(error)) throw error
+    // The plans are purged already; the space waits for a pass that can take the locks.
+    if (isLockConflict(error)) return
+    console.warn(
+      `[SixbPg] The replacement plan tables are empty, but giving their space back failed: ${
+        error instanceof Error ? error.message : String(error)
+      }`
+    )
   }
 }
 

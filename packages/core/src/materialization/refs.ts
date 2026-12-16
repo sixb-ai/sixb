@@ -57,6 +57,18 @@ export function projectionEntityKey(entity: ProjectionEntityRef): string {
       ])
 }
 
+/**
+ * Every key of an object of the type, or of a link from it, sorts from `from` to `to`, excluded,
+ * byte by byte: such a key starts `["object","<type>",` or `["link","<type>",`.
+ */
+export function projectionEntityKeyRange(
+  kind: ProjectionEntityRef["kind"],
+  objectTypeId: string
+): { readonly from: string; readonly to: string } {
+  const from = `${JSON.stringify([kind, objectTypeId]).slice(0, -1)},`
+  return { from, to: `${from.slice(0, -1)}-` }
+}
+
 export function linkOwnershipKey(sourceObjectTypeId: string, linkId: string): string {
   return JSON.stringify([sourceObjectTypeId, linkId])
 }

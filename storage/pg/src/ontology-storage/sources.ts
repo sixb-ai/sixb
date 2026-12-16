@@ -7,6 +7,7 @@ import {
   assertSourceWriteIdentity as assertWriteIdentity,
   sourceEntityColumns as entityColumns,
   isExactStagingManifest,
+  projectionEntityKeyRange,
   reconcileSourceStageRows,
   type SourceStageRow,
   sourceAssertionPayload,
@@ -252,7 +253,8 @@ export class PgOntologySourceStorage implements OntologySourceStorage {
     return this.runRootOperation(async (sql) => {
       assertProjectAndSource(input)
       assertPositiveInteger(input.limit, "Live source root limit")
-      // Walks the live-root index in key order, keeping the source's roots.
+      // Walks the live-root index in key order over the roots' range, keeping the source's.
+      const range = projectionEntityKeyRange(input.roots.kind, input.roots.objectTypeId)
       const rows = await sql<
         { readonly root_key: string; readonly assertions_hash: string | null }[]
       >`
@@ -262,7 +264,8 @@ export class PgOntologySourceStorage implements OntologySourceStorage {
         WHERE roots.project_id = ${input.projectId} AND roots.retired_at IS NULL
           AND NOT roots.deleted AND versions.source_id = ${input.source.projectionId}
           AND versions.status IN ${sql.unsafe(PUBLISHED)}
-          ${input.after === undefined ? sql`` : sql`AND roots.root_key > ${input.after}`}
+          AND roots.root_key ${input.after === undefined ? sql`>= ${range.from}` : sql`> ${input.after}`}
+          AND roots.root_key < ${range.to}
         ORDER BY roots.root_key
         LIMIT ${input.limit}
       `

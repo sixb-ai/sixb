@@ -1510,7 +1510,8 @@ export function runMaterializerStorageContractSuite<TStorage extends Storage>(
   // Removal proof: stage every entry of a whole-version read, and the unchanged one stages three
   // roots; skip the unseen roots, and c stays. Drop the check for repeated live roots, and a repeat
   // whose first copy is unchanged publishes. Keep the hash on a staged row, and SQLite and
-  // Postgres refuse the resumed stage as a repeat.
+  // Postgres refuse the resumed stage as a repeat. Let a retry never adopt a whole-version
+  // candidate (`sameSourceBase`), and the source published is another.
   test(`${name} stages from a whole-version read only the roots it changes or no longer holds`, async () => {
     const createdStorage = await provider.createStorage()
     const storage = requireContractStorage(createdStorage)
@@ -1520,10 +1521,7 @@ export function runMaterializerStorageContractSuite<TStorage extends Storage>(
     const replace = async (
       version: number,
       values: readonly ProjectionSourceEntry[],
-      options: {
-        readonly execution?: ProjectionExecution
-        readonly beforeSeal?: () => Promise<void>
-      } = {}
+      options: { readonly execution?: ProjectionExecution } = {}
     ) => {
       const execution = options.execution ?? (await claimDevices(storage, version))
       const bound = await projectionMaterializer(
@@ -1536,13 +1534,24 @@ export function runMaterializerStorageContractSuite<TStorage extends Storage>(
         source,
         datasetVersion: deviceVersion(version),
         execution,
-        entries: (async function* () {
-          yield* entries(values)
-          await options.beforeSeal?.()
-        })(),
+        entries: entries(values),
       })
     }
     const active = () => storage.ontology.sources.getActive({ projectId, source })
+
+    // Fails the first stage of a deletion once armed, after the roots before it are staged.
+    const sources = storage.ontology.sources
+    const stageRows = sources.stageRows.bind(sources)
+    let interrupt = false
+    let interrupted: string | undefined
+    sources.stageRows = async (input) => {
+      if (interrupt && (input.deletions?.length ?? 0) > 0) {
+        interrupt = false
+        interrupted = input.materializationId
+        throw new Error("interrupted while deleting")
+      }
+      return stageRows(input)
+    }
     const names = (...ids: readonly string[]) =>
       Promise.all(
         ids.map(
@@ -1568,26 +1577,32 @@ export function runMaterializerStorageContractSuite<TStorage extends Storage>(
       // b changes its name, c is gone and d is new; a's root stays as it was.
       const second = [sourceEntry("a", "A"), sourceEntry("b", "B2", "a"), sourceEntry("d", "D")]
       const execution = await claimDevices(storage, 2)
-      const interrupted = await replace(2, second, {
-        execution,
-        beforeSeal: async () => {
-          throw new Error("interrupted before seal")
-        },
-      }).catch((error: unknown) => error)
-      expect(interrupted).toMatchObject({ message: "interrupted before seal" })
+      interrupt = true
+      const failure = await replace(2, second, { execution }).catch((error: unknown) => error)
+      expect(failure).toMatchObject({ message: "interrupted while deleting" })
       expect(await names("b", "c")).toEqual(["B", "C"])
 
-      // The next delivery of the same run resumes the candidate the first one staged.
+      // The next delivery of the same run resumes the candidate the first one staged, at c.
       await replace(2, second, { execution })
-      expect(await active()).toMatchObject({ rootCount: 3, wholeVersion: true })
+      expect(await active()).toMatchObject({
+        materializationId: interrupted,
+        rootCount: 3,
+        wholeVersion: true,
+      })
       expect(await names("a", "b", "c", "d")).toEqual(["A", "B2", null, "D"])
       expect(await parentOf("b")).toEqual(["a"])
 
-      // a's root lives on in the first version; c's are retired and deleted. In key order, paged.
-      const liveRoots = async (after?: string, projectionId: string = devices.id) =>
+      // a's root lives on in the first version; c's are retired and deleted. In key order, paged,
+      // and only the source's, of the type named.
+      const liveRoots = async (
+        after?: string,
+        projectionId: string = devices.id,
+        objectTypeId: string = Device.id
+      ) =>
         storage.ontology.sources.listLiveRoots({
           projectId,
           source: { projectionId },
+          roots: { kind: "object", objectTypeId },
           limit: 2,
           ...(after === undefined ? {} : { after }),
         })
@@ -1596,7 +1611,8 @@ export function runMaterializerStorageContractSuite<TStorage extends Storage>(
       expect(first.map((root) => root.rootKey)).toEqual([key("a"), key("b")])
       expect((await liveRoots(key("b"))).map((root) => root.rootKey)).toEqual([key("d")])
       expect(first.every((root) => typeof root.assertionsHash === "string")).toBe(true)
-      expect(await liveRoots(undefined, customerProjection.id)).toEqual([])
+      expect(await liveRoots(undefined, customerProjection.id, Customer.id)).toEqual([])
+      expect(await liveRoots(undefined, devices.id, Customer.id)).toEqual([])
 
       // An unchanged version stages nothing and keeps every object.
       await replace(3, second)
