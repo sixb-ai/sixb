@@ -7,6 +7,7 @@ import {
   claimProjectionExecution,
   createMaterializerFixture,
   entries,
+  replacement,
   sourceEntry,
 } from "./materializer-fixture"
 
@@ -323,7 +324,34 @@ describe("OntologyMaintenance", () => {
     expect(outboxRows(storage)).toHaveLength(0)
   })
 
-  test("deletes an abandoned candidate on the next pass, whatever the retention", async () => {
+  // Reproduce: give the pass a single `cleanupTerminal` call at `cleanupLimit`, or a cutoff a day
+  // before it started; the superseded version outlives the pass.
+  test("deletes what a re-read retired on the next pass, past the cleanup limit", async () => {
+    const { materializer, storage } = createMaterializerFixture()
+    const names = (suffix: string) =>
+      ["one", "two", "three"].map((id) => sourceEntry(id, `${id}${suffix}`))
+    await materializer.projections.replace(replacement("v1", "2026-01-01T00:00:00.000Z", names("")))
+    await materializer.projections.replace(
+      replacement("v2", "2026-01-02T00:00:00.000Z", names(" again"))
+    )
+    expect(
+      sourceVersions(storage)
+        .map((version) => version.status)
+        .sort()
+    ).toEqual(["active", "superseded"])
+
+    const maintenance = new OntologyMaintenance({
+      projectId: "project",
+      storage,
+      dispatcher: new CountingDispatcher(storage),
+      options: { cleanupLimit: 1 },
+    })
+    await maintenance.runNow()
+
+    expect(sourceVersions(storage).map((version) => version.status)).toEqual(["active"])
+  })
+
+  test("deletes an abandoned candidate on the next pass", async () => {
     const storage = new InMemoryStorage()
     // One row per stage call: the first root is durable before the duplicate fails.
     const { materializer, projections } = createMaterializerFixture({
@@ -362,7 +390,6 @@ describe("OntologyMaintenance", () => {
       projectId: "project",
       storage,
       dispatcher: new CountingDispatcher(storage),
-      options: { terminalSourceRetentionMs: 24 * 60 * 60_000 },
     })
     await maintenance.runNow()
 

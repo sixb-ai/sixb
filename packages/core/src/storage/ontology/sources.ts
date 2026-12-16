@@ -231,7 +231,10 @@ export interface OntologySourceStorage {
   adopt(input: AdoptSourceMaterializationInput): Promise<AdoptedSourceMaterialization | null>
   abandon(input: AbandonSourceMaterializationCandidateInput): Promise<OntologySourceRecord>
   abandon(input: AbandonRunSourceMaterializationInput): Promise<OntologySourceRecord | null>
-  /** Retired roots of superseded manifests, after their retention. */
+  /**
+   * Roots retired before `terminalBefore`, with their rows, then the superseded manifests they
+   * drained. Nothing reads a retired root, so maintenance passes the time its pass started.
+   */
   cleanupTerminal(
     input: CleanupTerminalSourceMaterializationsInput
   ): Promise<CleanupTerminalSourceMaterializationsResult>
