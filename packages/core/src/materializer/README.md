@@ -143,16 +143,19 @@ describe a different change. Staging resumes by reading the entries again from t
 sound because they are deterministic for the pinned dataset version and definition.
 
 Projection runs finish only through `projections.finishRun(...)`, including a failure found before
-materialization began. Its serializable transaction reads the authoritative ontology commit before
-replacement success, rejects failure after commit, releases the run's candidate, and then applies
-the fenced run transition. Success must match the deployed definition; failure only has to hold
-the run's execution token, so a run pinned to a definition a deploy has since replaced can still
-end.
+materialization began. For a replacement run, its serializable transaction reads the run's ontology
+commit first, and the commit decides: a run whose commit landed ends `succeeded`, whatever the
+caller asked, and one without a commit cannot succeed. The commit is checked against the identity
+stored on the run, not the deployed definition, so a run pinned to a definition a deploy has since
+replaced can still end. Any other end releases the run's candidate before the fenced run
+transition. Only a telemetry success must match the deployed definition.
 
 A replacement run ends `superseded`, without materializing, when a run of the same projection
-pinned to a later dataset version is queued, running, or succeeded. The worker checks this on every
-delivery after its claim; `finishRun` checks it again under its transaction, since a newer run that
-failed in between replaces nothing, and releases the candidate like any other end without success.
+pinned to a later dataset version is queued, running, or succeeded, and the run has nothing worth
+finishing: it has read nothing new yet, or its last two attempts read nothing new (`maySupersede`
+in the projection worker). The worker checks this on every claim; `finishRun` checks it again under
+its transaction, since a newer run that failed in between replaces nothing, and releases the
+candidate like any other end without success.
 
 ## Managed edits and Actions
 

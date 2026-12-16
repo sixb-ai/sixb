@@ -84,6 +84,11 @@ export interface ProjectionMissingTarget {
   readonly firstSeenAt: Date
 }
 
+export interface ProjectionRunLastProgress {
+  readonly at: Date
+  readonly attempt: number
+}
+
 interface ProjectionRunRecordBase {
   readonly id: string
   readonly projectId: string
@@ -93,6 +98,12 @@ interface ProjectionRunRecordBase {
   /** Until when the execution holding the run is known to live. */
   readonly leaseExpiresAt?: Date
   readonly progress: ProjectionRunProgress
+  /**
+   * When the run last read further than it had before, and in which attempt. An attempt reads its
+   * version again from the start, so only what it reads past that point counts. Absent until the
+   * run first gets that far; a telemetry run's checkpoint says how far it got instead.
+   */
+  readonly lastProgress?: ProjectionRunLastProgress
   readonly queuedAt: Date
   readonly startedAt?: Date
   readonly finishedAt?: Date
@@ -284,7 +295,10 @@ export interface ProjectionRunStorage {
   lockForMaterialization(
     input: LockProjectionRunForMaterializationInput
   ): Promise<ProjectionRunRecord>
-  /** Updates physical source progress only. */
+  /**
+   * Updates physical source progress only. Progress past what the run had read records when, and
+   * in which attempt, the run last got further (`lastProgress`).
+   */
   update(input: UpdateProjectionRunInput): Promise<ProjectionRunRecord>
   /**
    * Advances telemetry progress atomically with the corresponding ontology commit.

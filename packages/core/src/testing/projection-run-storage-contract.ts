@@ -655,6 +655,46 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
       })
     })
 
+    // Reproduce: drop `last_progress_attempt` from the store's progress update; the second
+    // attempt's progress is recorded under the first.
+    test("records when a run last read further, and in which attempt", async () => {
+      await withStorage(async (context) => {
+        const storage = context.projectionRuns
+        const input = replacementInput("last-progress-run")
+        await admitProjectionRun(context, input)
+        const first = await takeTestProjectionRun(storage, input)
+        expect(first.run.lastProgress).toBeUndefined()
+
+        const before = Date.now()
+        const read = await storage.update({
+          ...executionInput(first),
+          progress: { sourceRowsRead: 3 },
+        })
+        expect(read.lastProgress?.attempt).toBe(1)
+        const at = read.lastProgress?.at.getTime() ?? 0
+        expect(at).toBeGreaterThanOrEqual(before - 1_000)
+
+        // Reading again what it had read is no progress.
+        const again = await storage.update({
+          ...executionInput(first),
+          progress: { sourceRowsRead: 3 },
+        })
+        expect(again.lastProgress).toEqual(read.lastProgress)
+
+        const second = await reclaimTestProjectionRun(storage, {
+          projectId,
+          execution: first.execution,
+        })
+        expect(second.run).toMatchObject({ attempt: 2, lastProgress: read.lastProgress })
+
+        const further = await storage.update({
+          ...executionInput(second),
+          progress: { sourceRowsRead: 4 },
+        })
+        expect(further.lastProgress?.attempt).toBe(2)
+      })
+    })
+
     test("persists independent incremental progress across reclaim without a physical-row floor", async () => {
       await withStorage(async (context) => {
         const storage = context.projectionRuns

@@ -65,9 +65,9 @@ hands nothing back.
 
 `ClaimWorker` is what the three share: the slots and the claim loop. Each says only what it claims
 and how it holds it. A worker with nothing to take looks again a second later, or as soon as a run
-it held ends, since that may leave the next run of the same sync ready. Runs of one pipeline or
-projection have no such rule: a pipeline's run side by side, each step committing against the
-version it read, and a projection's each replace against their own dataset version.
+it held ends, since that may leave the next run of the same sync or object or link projection ready. Runs of
+one pipeline have no such rule: they run side by side, each step committing against the version it
+read. A telemetry projection's runs do too, each appending its own version's readings.
 
 A claim is bounded at 60 s: a database client can leave a query pending for good after its server
 restarts. What a claim takes after that is held by no one: its lease lapses as a lost worker's does,
@@ -105,8 +105,13 @@ What stays specific, and why:
   many tries as a run gets the run ends `failed`. A run's `attempt` starts over at each park, so a
   workflow with ten agent steps is not ten attempts in. Everything that ends a wait, the resume
   included, takes its locks in one order: the agent step's row, the node, then the run.
-- **Projections** fence every materializer commit with the token their claim made. A run that fails
-  transiently retries without a cap, because each attempt keeps its candidate and its progress. A run
+- **Projections** fence every materializer commit with the token their claim made. An attempt reads
+  its version again from the start, so a replacement run records when one reads past the last
+  (`lastProgress`), and gives way or gives up only once it stops getting further
+  (`replacement-stall.ts` in the projection worker): two attempts in a row that read nothing new let
+  a newer version's run take over; five over an hour end the run `failed`, reported once. Its commit,
+  if it landed, still makes it `succeeded`. Telemetry runs retry without a cap: a batch waiting for
+  the objects its readings name retries on purpose. A run
   whose projection changed since it was queued fails on its claim, with the identity it no longer
   matches; the projections pass admits a run for the current revision from the lake.
 - **Agents** claim queued conversation turns with `claimNextAgentRun`, which starts the oldest one
@@ -259,7 +264,7 @@ trigger join one: a join is kept for good, and that run never reads what the tri
 | Sync, pipeline, workflow | queued, or its lease lapsed, 7 days ago (`STALE_RUN_AFTER_MS`); running with no lease 24 h after its start (`ORPHANED_RUN_AFTER_MS`). `cancelLost` ends it only if it is still lost, with the row locked, and its running steps or nodes in the same transaction | the next claim, before then |
 | Waiting workflow run | due 7 days ago (`listDue`), with what it waits for | the next claim of a worker that can resume it, before then |
 | Workflow child | its parent ended and its cascade did not reach it (`children.listOrphaned`) | the parent's cascade (`endWorkflowRunChildren`, a bounded batch inline) |
-| Projection | never here: a run for a newer dataset version supersedes it instead (`superseded`, on its claim) | its claim, however long ago it was queued or its lease lapsed (`neverStale`): a late run only brings its objects to the version it was for, only the token releases its candidate, and a run whose commit landed must not fail |
+| Projection | never here: a newer dataset version's run supersedes one that stopped getting further (`superseded`, on its claim), and a run stuck for an hour gives up (`failed`) | its claim, however long ago it was queued or its lease lapsed (`neverStale`): a late run only brings its objects to the version it was for, only the token releases its candidate, and a run whose commit landed must not fail |
 | Agent turn | never here | the orchestrator's `agent-liveness` pass, which ends a lapsed turn `cancelled` (`interrupted`) with its children and held approvals, through a run session (`repairAgentLiveness`) |
 
 It asks each store for those runs alone (`listLost`, `listDue`), from the

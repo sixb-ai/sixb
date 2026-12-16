@@ -1626,6 +1626,157 @@ describe("runProjectionJob", () => {
       expect(redelivered).toMatchObject({ replayedTerminal: false, run: { status: "succeeded" } })
       expect(failures).toEqual([])
     })
+
+    test("succeeds when it gives up after its finish was lost", async () => {
+      // Removal proof: in `replacementDecision` (core finish-run.ts), return the caller's decision
+      // when the commit exists; the run that gives up ends failed and is reported.
+      const deps = createDeps()
+      const sixb = createSixb({ datasets: [roomsDataset], projections: [roomProjection] }, deps)
+      const runtime = createRuntime(sixb)
+      const version = await commitDatasetVersion(deps.lakeStorage, roomsDataset, [
+        { room_id: "r1", room_name: "Kitchen", building_ref: null },
+      ])
+      await commitAndLoseFinish(deps, runtime, job("projrun-gives-up", version.versionId))
+
+      // Five attempts in a row then read nothing new, as attempts that keep failing do.
+      const runs = deps.storage.projectionRuns
+      const committed = await runs.getById({
+        projectId: sixb.id,
+        id: canonicalRunId("projrun-gives-up"),
+      })
+      if (!committed) throw new Error("Expected the committed run.")
+      let claim = await claimForDelivery(runs, committed)
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        claim = await reclaimTestProjectionRun(runs, {
+          projectId: sixb.id,
+          execution: claim.execution,
+        })
+      }
+      const failures: unknown[] = []
+      const lastProgress = claim.run.lastProgress?.at.getTime() ?? 0
+
+      const result = await runCanonicalProjectionJob({
+        runtime: await bindRuntimeToRun(runtime, claim.run),
+        claim,
+        now: () => lastProgress + 60 * 60_000,
+        onRunFailed: (error) => failures.push(error),
+      })
+
+      expect(result).toMatchObject({ replayedTerminal: false, run: { status: "succeeded" } })
+      expect(failures).toEqual([])
+    })
+  })
+
+  describe("a started run that reads nothing new", () => {
+    const job = (id: string, versionId: string) => ({
+      id,
+      projectionId: roomProjection.id,
+      projectionKind: "object" as const,
+      datasetId: roomsDataset.id,
+      versionId,
+    })
+
+    /**
+     * Queues an older version's run, and a newer one's unless told not to, and takes the older
+     * through the attempts a worker would: the first reads a row past where it was, the `stuck` ones
+     * after it read nothing new, and each fails. Returns the claim of the attempt that comes next.
+     */
+    async function startedRun(stuck: number, options: { readonly newer?: boolean } = {}) {
+      const deps = createDeps()
+      const sixb = createSixb({ datasets: [roomsDataset], projections: [roomProjection] }, deps)
+      const runtime = createRuntime(sixb)
+      const older = await commitDatasetVersion(deps.lakeStorage, roomsDataset, [
+        { room_id: "older", room_name: "Older room", building_ref: null },
+      ])
+      const newer = await commitDatasetVersion(deps.lakeStorage, roomsDataset, [
+        { room_id: "newer", room_name: "Newer room", building_ref: null },
+      ])
+      // The older run waits longest, so it is the one a worker claims first.
+      setSystemTime(new Date(Date.now() - 60_000))
+      try {
+        await queueProjectionJob({ runtime, job: job("projrun-older", older.versionId) })
+      } finally {
+        setSystemTime()
+      }
+      if (options.newer !== false) {
+        await queueProjectionJob({ runtime, job: job("projrun-newer", newer.versionId) })
+      }
+
+      const runs = deps.storage.projectionRuns
+      const id = canonicalRunId("projrun-older")
+      let claim = await takeTestProjectionRun(runs, { projectId: sixb.id, id })
+      await runs.update({
+        projectId: sixb.id,
+        id,
+        identity: claim.run.identity,
+        executionToken: claim.execution.executionToken,
+        progress: { sourceRowsRead: 1 },
+      })
+      for (let attempt = 0; attempt <= stuck; attempt += 1) {
+        claim = await reclaimTestProjectionRun(runs, {
+          projectId: sixb.id,
+          execution: claim.execution,
+        })
+      }
+
+      const room = (primaryId: string) =>
+        deps.storage.objects.getByPrimaryId({
+          projectId: sixb.id,
+          objectTypeId: Room.id,
+          primaryId,
+        })
+      return { runtime: await bindRuntimeToRun(runtime, claim.run), claim, room }
+    }
+
+    test("finishes while a later version waits, as long as it still gets further", async () => {
+      // Removal proof: drop the `maySupersede` check from `supersedeStaleRun`; the run that read
+      // further one attempt ago is superseded and its room never lands.
+      const { runtime, claim, room } = await startedRun(1)
+
+      const result = await runCanonicalProjectionJob({ runtime, claim })
+
+      expect(result).toMatchObject({ replayedTerminal: false, run: { status: "succeeded" } })
+      expect(await room("older")).toMatchObject({ properties: { name: "Older room" } })
+    })
+
+    test("gives way to a later version once two attempts in a row read nothing new", async () => {
+      // Removal proof: raise `STUCK_AFTER_ATTEMPTS` to 3; the stuck run is materialized.
+      const { runtime, claim, room } = await startedRun(2)
+
+      const result = await runCanonicalProjectionJob({ runtime, claim })
+
+      expect(result).toMatchObject({ replayedTerminal: false, run: { status: "superseded" } })
+      expect(await room("older")).toBeNull()
+    })
+
+    test("gives up after five attempts and an hour that read nothing new, and says so once", async () => {
+      // Removal proof: make `giveUpStalledRun` return null; the run is materialized instead.
+      const { runtime, claim } = await startedRun(5, { newer: false })
+      const lastProgress = claim.run.lastProgress?.at.getTime() ?? 0
+      const failures: unknown[] = []
+      const run = (now: number) =>
+        runCanonicalProjectionJob({
+          runtime,
+          claim,
+          now: () => now,
+          onRunFailed: (error) => failures.push(error),
+        })
+
+      const result = await run(lastProgress + 60 * 60_000)
+
+      expect(result).toMatchObject({
+        replayedTerminal: false,
+        run: {
+          status: "failed",
+          error: {
+            code: "projection.execution_failed",
+            message:
+              "Projection execution failed. It stopped making progress: 5 attempts in a row over 60 minutes read nothing new.",
+          },
+        },
+      })
+      expect(failures).toHaveLength(1)
+    })
   })
 
   test("keeps the failure of each retried attempt until the run recovers", async () => {

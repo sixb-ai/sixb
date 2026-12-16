@@ -38,7 +38,7 @@ export interface RunProjectionJobInput {
   readonly claim: ProjectionRunClaim
   readonly signal?: AbortSignal
   /**
-   * Clock for the missing-target grace window, measured from the run's own `startedAt`.
+   * Clock for the missing-target grace window and for how long a stuck run has tried.
    *
    * A test seam: production reads `Date.now()`. Nothing else here needs a clock, so it is
    * not a general injection point.

@@ -65,6 +65,8 @@ export interface PersistedProjectionRunRecord {
   readonly missingTargetBatchOrdinal?: number
   readonly missingTargetFirstSeenAt?: Date
   readonly progress: ProjectionRunProgress
+  readonly lastProgressAt?: Date
+  readonly lastProgressAttempt?: number
   readonly error?: unknown
 }
 
@@ -266,6 +268,14 @@ export function mergeProjectionRunProgress(
   return progress
 }
 
+/** Whether `next` reads past `current`: what counts as a run getting further. */
+export function projectionRunProgressed(
+  current: ProjectionRunProgress,
+  next: ProjectionRunProgress
+): boolean {
+  return PROJECTION_RUN_PROGRESS_KEYS.some((key) => (next[key] ?? 0) > (current[key] ?? 0))
+}
+
 export function assertGenericProgressDoesNotAdvanceTelemetry(
   record: Pick<ProjectionRunRecord, "id" | "identity" | "progress">,
   patch: Partial<ProjectionRunProgress>
@@ -459,6 +469,7 @@ export function restoreProjectionRun(row: PersistedProjectionRunRecord): StoredP
     finishedAt: row.finishedAt ? new Date(row.finishedAt) : undefined,
     attempt: row.attempt,
     progress: { ...row.progress },
+    lastProgress: restoreLastProgress(row),
     error:
       row.error === undefined
         ? undefined
@@ -506,6 +517,20 @@ export function restoreProjectionRun(row: PersistedProjectionRunRecord): StoredP
   }
   assertNoCheckpoint(row)
   return { ...base, identity, target: { objectTypeId: row.objectTypeId } }
+}
+
+function restoreLastProgress(
+  row: PersistedProjectionRunRecord
+): ProjectionRunRecord["lastProgress"] {
+  if (row.lastProgressAt === undefined && row.lastProgressAttempt === undefined) return undefined
+  if (row.lastProgressAt === undefined || row.lastProgressAttempt === undefined) {
+    throw new ProjectionRunError(
+      `[Sixb] Projection run '${row.id}' records when it last progressed without the attempt, or the reverse.`
+    )
+  }
+  assertValidDate(row.lastProgressAt, "lastProgressAt")
+  assertProjectionRunCounter(row.lastProgressAttempt, "lastProgressAttempt")
+  return { at: new Date(row.lastProgressAt), attempt: row.lastProgressAttempt }
 }
 
 export function publicProjectionRunRecord(record: StoredProjectionRunRecord): ProjectionRunRecord {

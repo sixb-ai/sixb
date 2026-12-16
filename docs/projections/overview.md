@@ -175,10 +175,13 @@ only decides from data read after the Action last wrote the object:
 
 ## Runs
 
-Each committed dataset version starts one run per projection that reads it. A run that fails for a
-transient reason, such as a lost database connection, is retried. While it retries, the run is
-`running` and its `error` says why the last attempt failed. The error is cleared if the run
-succeeds.
+Each committed dataset version starts one run per projection that reads it. An object or link
+projection runs one version at a time: a version committed while a run is in progress waits for it.
+
+A run that fails for a transient reason, such as a lost database connection, is retried. While it
+retries, the run is `running` and its `error` says why the last attempt failed. The error is
+cleared if the run succeeds. An object or link run whose attempts read nothing new five times in a
+row, over an hour, ends `failed`.
 
 A run usually applies only the rows that changed since the version the projection last applied.
 On DuckLake, an object projection whose primary property maps to the dataset's primary key reads
@@ -190,8 +193,12 @@ objects, or to an object while another holds it, fails without writing anything:
 previous values. With the default conflict strategy, a value an app edit set stays with its object
 until the edit is reset.
 
-If a newer dataset version is committed before an older run starts or retries, the older run ends
-`superseded` without writing anything, because its output would be stale. This applies to object
-and link projections only: telemetry runs append readings, so every version is projected. The
-latest run shown for a projection is never a superseded run.
+When several versions wait, only the newest runs. The others end `superseded` without writing
+anything, because their output would be stale.
+
+A run that has started finishes, even when a deploy interrupts it, as long as it keeps reading
+further. One whose attempts read nothing new twice in a row gives way to the newest waiting version.
+
+Telemetry runs append readings, so every version is projected, side by side. The latest run shown
+for a projection is never a superseded run.
 
