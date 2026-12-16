@@ -20,7 +20,7 @@ import {
   isDeploySingletonService,
 } from "@sixb/core/internal/deploy"
 import { SixbCliError } from "./errors"
-import { type ProductionRole, productionRoleFacts } from "./production-roles"
+import type { ProductionRole } from "./production-roles"
 
 /**
  * The service that deploys each production role. Total over the role union: a new role does not
@@ -113,6 +113,12 @@ export function buildDeployRelease(
   }
 }
 
+/** Whether the web service serves the API without the app. */
+function servesApiOnly(config: DeployConfig): boolean {
+  const web = config.services?.web
+  return typeof web === "object" && web.apiOnly === true
+}
+
 /** The share domain proxies to the web service under a hostname of its own. */
 function resolveShares(
   config: DeployConfig,
@@ -121,9 +127,7 @@ function resolveShares(
   if (!config.shares) return undefined
 
   const { domain } = config.shares
-  const webOverride = config.services?.web
-  const webApiOnly = typeof webOverride === "object" && webOverride.apiOnly === true
-  if (!http.has("web") || webApiOnly) {
+  if (!http.has("web") || servesApiOnly(config)) {
     throw new SixbCliError(
       "[SixbDeploy] shares.domain needs the web service with the app enabled.",
       {
@@ -170,13 +174,8 @@ function sixbService(
   const override = config.services?.[service]
   const options = typeof override === "object" ? override : {}
   const address = isDeployHttpService(service) ? http.get(service) : undefined
-  // The release migrates storage once, before any service starts, so no service races it.
-  const noMigrate = productionRoleFacts(role).usesStorageSchema ? ["--no-migrate"] : []
-
   const workers = config.services?.workers
-  const webOverride = config.services?.web
-  const apiOnly =
-    service === "web" && typeof webOverride === "object" && webOverride.apiOnly === true
+  const apiOnly = service === "web" && servesApiOnly(config)
   const args = address
     ? [
         role,
@@ -194,7 +193,8 @@ function sixbService(
   return {
     name: service,
     kind: address ? "http" : isDeploySingletonService(service) ? "singleton" : "workers",
-    command: { program: "sixb", args: ["serve", ...args, ...noMigrate] },
+    // The release migrates storage once, before any service starts, so no service races it.
+    command: { program: "sixb", args: ["serve", ...args, "--no-migrate"] },
     env: { ...env, ...options.env },
     instances: processOptions.instances ?? 1,
     ...(address ? { http: address } : {}),

@@ -14,7 +14,7 @@ import {
 import { parseCliArgs } from "../src/lib/command-line"
 import { buildDeployRelease, deployPublicOrigins, lakeWorkChecks } from "../src/lib/deploy-release"
 import { packSource, resolveBunVersion } from "../src/lib/deploy-source"
-import { type ProductionRole, productionRoleFacts } from "../src/lib/production-roles"
+import type { ProductionRole } from "../src/lib/production-roles"
 import { FAST_CLI_TIMEOUT_MS, runCliToCompletion } from "./shared/cli-process"
 import { runInProcess } from "./shared/in-process"
 
@@ -162,9 +162,8 @@ describe("deploy release", () => {
       const parsed = parseCliArgs(entry.command.args)
       expect(parsed).toMatchObject({ kind: "command", id: `serve:${role}` })
       if (parsed.kind !== "command") continue
-      expect(parsed.options["no-migrate"] === true).toBe(
-        productionRoleFacts(role).usesStorageSchema
-      )
+      // The release migrates once, before any of them starts.
+      expect(parsed.options["no-migrate"]).toBe(true)
     }
     for (const step of [...built.steps.build, ...built.steps.beforeStart]) {
       expect(parseCliArgs(step.args).kind).toBe("command")

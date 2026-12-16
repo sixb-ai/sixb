@@ -1,6 +1,6 @@
 import { SixbCliError } from "./errors"
 import type { LoadedSixbHost } from "./loadSixb"
-import { type ProductionRole, productionRoleFacts } from "./production-roles"
+import type { ProductionRole } from "./production-roles"
 
 /**
  * The provider slots that can hold state no other process sees.
@@ -50,8 +50,6 @@ export function findProcessLocalProviders(sixb: LoadedSixbHost): readonly Proces
  * Throws rather than warns, because an inert deployment is indistinguishable from an idle one.
  */
 export function assertShareableProviders(sixb: LoadedSixbHost, role: ProductionRole): void {
-  if (!productionRoleFacts(role).onEventPlane) return
-
   for (const offender of findProcessLocalProviders(sixb)) {
     throw new SixbCliError(
       `[SixbCLI] \`sixb serve ${role}\` requires a ${offender.slot} provider that can be shared ` +
