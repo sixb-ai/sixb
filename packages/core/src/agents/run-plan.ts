@@ -61,6 +61,11 @@ export interface AgentRunPlan {
    * embedding model, and its storage searches vectors (see readAgentRunConversationSearch).
    */
   readonly conversationSearch: boolean
+  /**
+   * The branch the project runs as, which its prompt names: there, an action's writeback is
+   * simulated. Absent in production.
+   */
+  readonly branch?: string
 }
 
 /** The web tools a run offers, and the domains they reach. */

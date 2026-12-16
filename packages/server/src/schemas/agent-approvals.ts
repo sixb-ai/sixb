@@ -41,7 +41,10 @@ export const AgentApprovalCallSchema = z.discriminatedUnion("kind", [
     /** What the call decided for the writeback on a branch, when it decided. */
     simulate: ActionRunSimulationSchema.optional(),
     actionRunId: z.string(),
-    /** `external` when the action has a writeback or effects. */
+    /**
+     * `external` when the call reaches outside: a writeback or effects. Never on a branch, which
+     * simulates writebacks and skips effects.
+     */
     effect: z.enum(["ontology", "external"]),
   }),
   z.object({

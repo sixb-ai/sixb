@@ -375,6 +375,7 @@ function conversationEstimateShape(
         ...(plan.sandboxModels ? { sandboxModels: plan.sandboxModels } : {}),
         ...(plan.conversationSearch ? { conversationSearch: true } : {}),
         ...(memory ? { memory: memory.prompt } : {}),
+        ...(plan.branch === undefined ? {} : { branch: plan.branch }),
         runningModel: plan.model,
       }),
       authors ? conversationAuthorsText(authors) : "",

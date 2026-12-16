@@ -33,6 +33,7 @@ import {
   SelectValue,
   Textarea,
 } from "@sixb/ui/components"
+import { cn } from "@sixb/ui/lib/utils"
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query"
 import {
   AlertCircle,
@@ -67,6 +68,7 @@ import {
   stringifyFileRefFormValue,
 } from "./components/file-ref-upload-field"
 import { UserPicker } from "./components/user-picker"
+import { useAppBranch, WritebackNotice } from "./components/writeback-notice"
 import {
   type ActionParamFormValue,
   type ActionParamFormValues,
@@ -447,6 +449,9 @@ function ActionRequestDialog({
   const [subjectPrimaryId, setSubjectPrimaryId] = useState(subject?.primaryId ?? "")
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [pendingFileUploads, setPendingFileUploads] = useState<ReadonlySet<string>>(() => new Set())
+  // On a branch, the writeback is simulated: the form says so.
+  const branch = useAppBranch()
+  const simulatesWriteback = branch !== null && action.phases.writeback
   const requestAction = useActionRunMutation({
     invalidateOnCommit: true,
     onSuccess: (run) => {
@@ -550,8 +555,16 @@ function ActionRequestDialog({
 
         <form className="space-y-5" onSubmit={handleSubmit}>
           {/* p-1 insets the fields so focus rings (drawn outside the input) aren't
-              clipped by the scroll container's overflow. */}
-          <section className="max-h-[min(33rem,calc(100vh-17rem))] space-y-4 overflow-y-auto p-1">
+              clipped by the scroll container's overflow. The writeback notice below them takes
+              room of its own. */}
+          <section
+            className={cn(
+              "space-y-4 overflow-y-auto p-1",
+              simulatesWriteback
+                ? "max-h-[min(33rem,calc(100vh-23rem))]"
+                : "max-h-[min(33rem,calc(100vh-17rem))]"
+            )}
+          >
             {action.objectTypeId ? (
               <div className="space-y-1.5">
                 <Label htmlFor={`action-${action.id}-subject`} className="text-xs">
@@ -579,6 +592,8 @@ function ActionRequestDialog({
               onFileUploadPendingChange={handleFileUploadPendingChange}
             />
           </section>
+
+          {simulatesWriteback ? <WritebackNotice branch={branch} /> : null}
 
           {apiErrorMessage ? (
             <Alert variant="destructive">

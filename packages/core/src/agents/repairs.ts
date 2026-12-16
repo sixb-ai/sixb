@@ -16,6 +16,7 @@ export type AgentRepairsHost = AgentApprovalRepairHost & {
   readonly storage: Storage
   readonly events: Pick<DomainEventLog, "emit">
   readonly definitions: AgentRunPlanDefinitions & AgentApprovalRepairHost["definitions"]
+  readonly branch?: AgentRunSessionHost["branch"]
   readonly logging?: LoggingService
 }
 
@@ -40,6 +41,7 @@ export function agentRunSessionHost(host: AgentRepairsHost): AgentRunSessionHost
     security: host.definitions.security,
     sdk: host,
     definitions: host.definitions,
+    branch: host.branch,
     logging: host.logging,
     // A turn ended here stops its children and resumes on calls already decided.
     afterFinish: (run) => afterAgentRunFinished(sessions, run),

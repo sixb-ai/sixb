@@ -12,6 +12,7 @@ import {
   IconTile,
   PageSection,
   Panel,
+  Pill,
   RunStatusPill,
   Stats,
   useFormat,
@@ -133,6 +134,7 @@ export function ConsoleActionRunPage() {
       meta={
         <>
           <RunStatusPill status={run.status} />
+          <SimulatedWritebackPill run={run} />
           <span className="font-mono text-xs">{run.id}</span>
         </>
       }
@@ -209,6 +211,22 @@ export function ConsoleActionRunPage() {
 
       <RunLogs kind="action" runId={run.id} />
     </SectionPage>
+  )
+}
+
+/** A writeback a branch simulated: nothing in production, where every writeback is real. */
+export function SimulatedWritebackPill({ run }: { readonly run: Pick<ActionRun, "writeback"> }) {
+  const messages = useConsoleMessages().action.simulatedWriteback
+  if (run.writeback?.status !== "simulated") return null
+
+  const hint = run.writeback.source === "request" ? messages.byRequest : messages.byAction
+  return (
+    <span title={hint} className="inline-flex">
+      <Pill tone="info">
+        {messages.label}
+        <span className="sr-only">. {hint}</span>
+      </Pill>
+    </span>
   )
 }
 

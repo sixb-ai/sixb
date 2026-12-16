@@ -426,6 +426,21 @@ describe("describeBash", () => {
     expect(workflowRun.detail).toBe("failed")
   })
 
+  // On a branch, the step says the writeback was simulated. Guard proof: drop it from
+  // `actionRunDetail`; the run reads as the subject alone.
+  test("says an action run's writeback was simulated on a branch", () => {
+    const request = (run: string) =>
+      describeBash(classifyCommand("sixb actions request dispatchWorkOrder"), output(run)).detail
+    const subject = '"subject":{"kind":"object","objectTypeId":"ServiceCase","primaryId":"sc-1"}'
+
+    expect(request(`{"status":"succeeded",${subject},"writeback":{"status":"simulated"}}`)).toBe(
+      "service case sc-1 · simulated writeback"
+    )
+    expect(request(`{"status":"succeeded",${subject},"writeback":{"status":"succeeded"}}`)).toBe(
+      "service case sc-1"
+    )
+  })
+
   test("says what a memory save remembered, and when it saved nothing", () => {
     const intent = classifyCommand('sixb memory save user -m "Prefers short bullet summaries"')
     const saved = describeBash(

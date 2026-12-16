@@ -30,4 +30,35 @@ describe("ActionRunView", () => {
 
     expect(run).toContain("Succeeded")
   })
+
+  // On a branch, the run says its writeback was simulated. Guard proof: drop `simulatedWriteback`
+  // from `ActionRunView`: the label is gone.
+  test("labels a writeback a branch simulated", () => {
+    const run = render({
+      id: "act_1",
+      status: "succeeded",
+      startedAt: "2026-01-01T00:00:00.000Z",
+      finishedAt: "2026-01-01T00:00:01.000Z",
+      writeback: {
+        status: "simulated",
+        source: "declared",
+        completedAt: "2026-01-01T00:00:01.000Z",
+        result: null,
+      },
+    })
+
+    expect(run).toContain("Simulated writeback")
+  })
+
+  test("labels nothing in production, where every writeback is real", () => {
+    const run = render({
+      id: "act_1",
+      status: "succeeded",
+      startedAt: "2026-01-01T00:00:00.000Z",
+      finishedAt: "2026-01-01T00:00:01.000Z",
+      writeback: { status: "succeeded", completedAt: "2026-01-01T00:00:01.000Z", result: null },
+    })
+
+    expect(run).not.toContain("writeback")
+  })
 })

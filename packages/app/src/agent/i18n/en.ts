@@ -761,6 +761,8 @@ export const en = {
       checking: "Checking the action run",
       succeeded: (action: string) => `${capitalize(action) || "Action"} succeeded`,
       failed: (action: string) => `${capitalize(action) || "Action"} failed`,
+      /** On a branch: the run's writeback was simulated. */
+      simulatedWriteback: "simulated writeback",
     },
     listActionRuns: { title: "Listed action runs", running: "Listing action runs" },
     listWorkflows: { title: "Listed workflows", running: "Listing workflows" },
@@ -893,6 +895,8 @@ export const en = {
     finishedAgo: (time: string) => `finished ${time}`,
     onSubject: (subject: string) => `on ${subject}`,
     actionFailed: "The action failed.",
+    /** On a branch: the run's writeback was simulated. */
+    writebackSimulated: "Simulated writeback",
     inputs: "Inputs",
     noOutput: "No output.",
     outputTruncated: "Output truncated.",
@@ -1185,6 +1189,8 @@ export const en = {
       writeback: "Also updates the system this record comes from",
       external: "Also acts outside this app",
       workflow: (name: string) => `Starts the ${name} workflow`,
+      /** On a branch, where a writeback answers with a simulated reply. */
+      simulated: "Its writeback is simulated on this branch: the real system isn't called",
     },
     noInput: "No details to review",
     stopWaiting: "Stop waiting",

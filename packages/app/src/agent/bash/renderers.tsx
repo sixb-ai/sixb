@@ -28,6 +28,7 @@ import {
   isRecord,
   type ParsedBashOutput,
   runStatus,
+  simulatedWriteback,
   subjectLabel,
 } from "./interpret"
 
@@ -269,6 +270,7 @@ export function ActionRunView({ parsed }: CommandViewProps) {
   const subject = subjectLabel(run.subject)
   const error = isRecord(run.error) ? run.error : null
   const params = isRecord(run.params) ? Object.entries(run.params) : []
+  const simulated = simulatedWriteback(run)
 
   return (
     <div className="space-y-3">
@@ -281,6 +283,11 @@ export function ActionRunView({ parsed }: CommandViewProps) {
         </span>
         {subject ? (
           <span className="text-muted-foreground/60">{messages.results.onSubject(subject)}</span>
+        ) : null}
+        {simulated ? (
+          <span className="rounded-full bg-sky-500/10 px-1.5 py-px text-[10px] font-medium text-sky-800 dark:text-sky-300">
+            {messages.results.writebackSimulated}
+          </span>
         ) : null}
         <span className="ml-auto text-[11px] text-muted-foreground/60">
           {runTiming(run, messages, locale)}

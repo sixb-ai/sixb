@@ -150,6 +150,8 @@ export interface RenderAgentSystemPromptInput {
   readonly inParentWorkspace?: boolean
   /** A child with no `edit` and no `write`. */
   readonly readOnly?: boolean
+  /** The branch the project runs as, where writebacks are simulated. Absent in production. */
+  readonly branch?: string
 }
 
 /** What the prompt reads of the run's model: its identity, and its name when it has one. */
@@ -459,10 +461,16 @@ function renderCli(input: RenderAgentSystemPromptInput): string[] {
     "With exact object references, keep each objectTypeId and primaryId byte for byte, and start with `sixb objects get`. Use `objects inspect` only when you need related objects, and skip broad listings when you know the ids.",
     'Before you request an action, read its inputSchema with `sixb actions get <id>`. Send its params as one JSON object on stdin. An object reference is {"objectTypeId":"Type","primaryId":"opaque:id"} and a user is {"type":"user","id":"<user-id>"}, found with `sixb users search <name>`, never a bare id.',
     "Find object and user ids with `sixb`, never from environment variables.",
+    ...(input.branch === undefined ? [] : [renderBranchRule(input.branch)]),
     ...renderModelCommands(input.sandboxModels ?? [], input.runningModel, contextDirectory),
     ...files,
     ...(conversationSearch ? [CONVERSATION_SEARCH_RULE] : []),
   ]
+}
+
+/** On a branch, an action's writeback answers with a simulated reply, and the agent says so. */
+function renderBranchRule(branch: string): string {
+  return `This project runs as branch ${JSON.stringify(branch)}: a copy of production's data, where changes stay. An action's writeback, its call to a system outside Sixb, is simulated here and never reaches that system: the run's \`writeback.status\` is \`"simulated"\`. Tell the user the reply was simulated. Only production reaches that system: once the branch is merged, the action is requested there again, since nothing done on the branch is replayed.`
 }
 
 /** The skills the run has, each with where its SKILL.md is. */

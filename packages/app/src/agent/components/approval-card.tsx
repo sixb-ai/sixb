@@ -1,4 +1,9 @@
-import { getActionOptions, getObjectTypeOptions, getWorkflowOptions } from "@sixb/client/hooks"
+import {
+  getActionOptions,
+  getObjectTypeOptions,
+  getProjectInfoOptions,
+  getWorkflowOptions,
+} from "@sixb/client/hooks"
 import { Button, Spinner } from "@sixb/ui/components"
 import { useLocale } from "@sixb/ui/lib/i18n"
 import { cn } from "@sixb/ui/lib/utils"
@@ -12,6 +17,7 @@ import {
   CircleSlash,
   Clock3,
   Database,
+  FlaskConical,
   Globe,
   type LucideIcon,
   RefreshCw,
@@ -138,7 +144,9 @@ export function ApprovalCard({
 
   const definition = useCallDefinition(call)
   const title = definition.name
-  const effect = effectOf(call, definition, messages)
+  const onBranch =
+    useQuery({ ...getProjectInfoOptions(), enabled: false }).data?.branch !== undefined
+  const effect = effectOf(call, definition, messages, onBranch)
   // A sub-agent's call says which one asked; its own card comes with the sub-agent's.
   const caller = underCaller ? undefined : (approval?.caller ?? reported?.caller)
 
@@ -679,11 +687,22 @@ interface CallEffect {
 function effectOf(
   call: CardCall,
   definition: CallDefinition,
-  messages: AgentMessages
+  messages: AgentMessages,
+  onBranch: boolean
 ): CallEffect | null {
   const effects = messages.approvals.effects
   if (call.kind === "workflow") {
     return { Icon: Workflow, text: effects.workflow(sentence(call.workflowId)), reach: "outside" }
+  }
+  // A branch sends no effects, and answers in a writeback's place: with the request's reply,
+  // `.simulate()`'s, or none for a writeback that returns nothing. Nothing leaves it. Until the
+  // record loads, the card says nothing yet.
+  if (onBranch) {
+    if (call.effect === undefined) return null
+    if (definition.writeback) {
+      return { Icon: FlaskConical, text: effects.simulated, reach: "records" }
+    }
+    return { Icon: Database, text: effects.ontology, reach: "records" }
   }
   const effect = call.effect ?? (definition.external ? "external" : undefined)
   if (effect === undefined) return null

@@ -10,6 +10,7 @@ import {
 } from "../../src"
 import { drainActionRuns } from "../../src/actions"
 import { flushSixbErrors } from "../../src/error-reporting/internal"
+import { prepareBoundActionRequest } from "../../src/execution/preparation"
 import { createTestSixb } from "../../src/testing"
 import { onBranch } from "../helpers/branchable"
 import { createTestRuntimeDeps } from "../test-runtime-deps"
@@ -474,5 +475,32 @@ describe("a request that decides the writeback on a branch", () => {
       .catch((error: unknown) => error)
 
     expect((refused as Error).message).toContain("Action 'rename' has no writeback")
+  })
+})
+
+describe("an approval on a branch", () => {
+  // Guard check: return the production rule whatever the branch in `reachesOutside`
+  // (`actions/request.ts`): a simulated call asks as one reaching outside, and the agent's
+  // accept-edits mode holds it.
+  test("counts no action as reaching outside, its writeback and effects included", async () => {
+    const calls = { writebacks: 0, simulations: 0, effects: 0 }
+    const host = await branchHost({ actions: [sendInvoiceAction(calls)] })
+    const sixb = createTestSixb(host)
+    const subject = { kind: "object", objectTypeId: "Invoice", primaryId: "inv-1" } as const
+
+    const simulated = await prepareBoundActionRequest(sixb, {
+      actionId: "sendInvoice",
+      subject,
+      params: {},
+    })
+    const decided = await prepareBoundActionRequest(sixb, {
+      actionId: "sendInvoice",
+      subject,
+      params: {},
+      simulate: { fail: "Ledger down" },
+    })
+
+    expect(simulated.effect).toBe("ontology")
+    expect(decided.effect).toBe("ontology")
   })
 })
