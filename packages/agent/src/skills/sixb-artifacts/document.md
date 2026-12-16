@@ -88,8 +88,8 @@ work/proposal/
   columns, `::before` numbering, `<svg>`. No scripts, `on…` handlers, `<iframe>`, `<form>`, or
   `<base>`: publishing refuses them. Images are files in the artifact (or another artifact's,
   `artifact:<id>/<path>`); stylesheets are files in the artifact or Google Fonts.
-- **Style by class**, not by `body > …`: as pages, the body's content is moved into the flow that
-  is cut into pages, so a selector on the body's children stops matching.
+- **Style by class**, not by `body > …`: as pages, the body's content is moved onto the pages it
+  is cut into, so a selector on the body's children stops matching.
 - **Pages break where you say.** `break-before: page` starts a section on a new page;
   `break-inside: avoid` keeps a table row, a figure, or the signature block whole; `thead { display:
   table-header-group; }` repeats a table's header on each page it runs onto. Nothing may be wider

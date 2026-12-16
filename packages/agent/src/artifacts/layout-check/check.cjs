@@ -558,55 +558,39 @@ async function checkDocument({ page, load, settle, send }, port, probe, themes, 
   const sheets = await page.$$(".sixb-paper")
   for (const [index, each] of sheets.slice(0, MAX_PAGES).entries()) {
     const file = path.join(out, `page-${String(index + 1).padStart(2, "0")}.png`)
-    // A sheet shows its page once it is in view.
-    await each.scrollIntoViewIfNeeded({ timeout: STEP_MS })
-    await each.waitForSelector(".sixb-flow", { state: "attached", timeout: STEP_MS })
     await each.screenshot({ path: file, timeout: STEP_MS })
     screenshots.push(file)
   }
 }
 
 /**
- * What runs past a page's content box, which cuts it off: on each page, each fragment of an element
- * that sits on the page and reaches past its right or bottom edge, such as a table too wide or an
- * image too tall for the page. Only the outermost of what nests: what it holds runs past with it,
- * and the box that runs past is the one to fit. Run in the page, on the first sheet's flow, which
- * lays out every page side by side, each its column.
+ * What runs past a page's content box, which cuts it off: on each page, each element on it that
+ * reaches past its right or bottom edge, such as a table too wide or an image too tall for the page.
+ * Only the outermost of what nests: what it holds runs past with it, and the box that runs past is
+ * the one to fit.
  */
 function pastPageEdges() {
   const problems = []
-  const flow = document.querySelector(".sixb-paper .sixb-flow")
-  const box = flow?.parentElement?.getBoundingClientRect()
-  if (!flow || !box) return problems
-  // In CSS pixels, and as the sheets are zoomed to fit.
-  const style = getComputedStyle(flow)
-  const scale = box.width / Number.parseFloat(style.width) || 1
-  const stride = box.width + (Number.parseFloat(style.columnGap) || 0) * scale
-  const pages = new Map()
-  for (const element of flow.querySelectorAll("*")) {
-    for (const rect of element.getClientRects()) {
-      if (rect.width < 1 || rect.height < 1) continue
-      const index = Math.max(0, Math.floor((rect.left - box.left + 1) / stride))
-      const left = box.left + index * stride
-      if (rect.right > left + box.width + 1 || rect.bottom > box.bottom + 1) {
-        const past = pages.get(index) ?? []
-        pages.set(index, past)
-        past.push({ element, rect, left })
-        break
+  for (const [index, content] of document.querySelectorAll(".sixb-paper-content").entries()) {
+    const box = content.getBoundingClientRect()
+    const past = []
+    for (const element of content.querySelectorAll("*")) {
+      if (past.some((outer) => outer.element.contains(element))) continue
+      for (const rect of element.getClientRects()) {
+        if (rect.width < 1 || rect.height < 1) continue
+        if (rect.right > box.right + 1 || rect.bottom > box.bottom + 1) {
+          past.push({ element, rect })
+          break
+        }
       }
     }
-  }
-  for (const [index, past] of [...pages].sort(([a], [b]) => a - b)) {
-    const outermost = past.filter(
-      ({ element }) => !past.some((other) => other.element !== element && other.element.contains(element))
-    )
-    for (const { element, rect, left } of outermost.slice(0, 5)) {
+    for (const { element, rect } of past.slice(0, 5)) {
       const classes = Array.from(element.classList)
       problems.push({
         code: "outside",
         page: index + 1,
         rect: {
-          x: Math.round(rect.left - left),
+          x: Math.round(rect.left - box.left),
           y: Math.round(rect.top - box.top),
           width: Math.round(rect.width),
           height: Math.round(rect.height),

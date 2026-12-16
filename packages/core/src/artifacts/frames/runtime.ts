@@ -22,12 +22,12 @@ import type {
  * near its view as it scrolls, and its height as it changes.
  *
  * A designed document scrolls as a page does, as one sheet of its paper (`data-sixb-paper`). With
- * `sixb-pages` it is cut into pages instead, once its fonts and images have loaded: its content
- * goes into a flow laid out in columns as wide and tall as the paper's content box, a forced page
- * break becomes a column break, and each column shows on a sheet of its own. The first sheet keeps
- * the original, which is what assistive technology reads; a sheet in view, or next to one, holds
- * a copy of it, made as it comes near and dropped once it is far. It reports how many pages it
- * made. `sixb-section=<slug>` opens it at the heading publishing named so.
+ * `sixb-pages` it is cut into pages instead, once its fonts and images have loaded: its nodes move
+ * onto sheets as tall as the paper's content box, in order, and only what straddles a sheet's end
+ * is split, continuing on the next. Each part of the document is on one sheet, so links,
+ * selection, find and focus work on every page as on any web page. An image that loads after the
+ * cut has it cut again. It reports how many pages it made. `sixb-section=<slug>` opens it at the
+ * heading publishing named so.
  *
  * Its fields and repeated elements show live data, as `documentData`, which the runtime is given,
  * walks them: once it has read the object that holds the document and the queries they name, as
@@ -232,8 +232,7 @@ export function frameRuntime(data?: () => DocumentData): void {
         (element) => {
           const id = idOf(element)
           const rect = element.getBoundingClientRect()
-          // Cut into pages, every page holds every embed: only the one its page shows counts.
-          return near(rect) && (!paged || shownOnItsPage(element))
+          return near(rect)
             ? [
                 {
                   id,
@@ -254,69 +253,25 @@ export function frameRuntime(data?: () => DocumentData): void {
 
   // ── A designed document's pages ─────────────────────────────────────
 
-  /** Break values that start a new page, each a column break in the flow. */
+  /** Break values that start a new page. */
   const PAGE_BREAKS = ["page", "left", "right", "recto", "verso"]
-  /** Between columns of the flow, so nothing on one page bleeds into the next. */
-  const COLUMN_GAP = 64
-
-  /**
-   * Whether an element in a page's copy of the flow is on that page: inside its content box, which
-   * clips the rest. Anything not in a page is shown.
-   */
-  const shownOnItsPage = (element: Element): boolean => {
-    const box = element.closest(".sixb-paper-content")
-    if (!box) return true
-    const rect = element.getBoundingClientRect()
-    const page = box.getBoundingClientRect()
-    return (
-      rect.right > page.left &&
-      rect.left < page.right &&
-      rect.bottom > page.top &&
-      rect.top < page.bottom
-    )
-  }
-
-  /** How many sheets on each side of one in view hold their copy of the flow too. */
-  const NEAR_PAGES = 1
-
-  /** The flow the first sheet holds, the document as published; null until it is cut. */
-  let flow: HTMLElement | null = null
-  /** How far apart the flow's columns are, one a page. */
-  let stride = 0
-  /** Which sheets are in view, which keeps a copy of the flow in each sheet near them. */
-  let sheetsInView: IntersectionObserver | null = null
-
-  /** The sheet of page `index`'s copy of the flow, made if it has none: moved to show its column. */
-  const pageCopy = (index: number): Element | null => {
-    if (index === 0 || !flow) return flow
-    const content = document.querySelector(`.sixb-paper[data-page="${index + 1}"] > div`)
-    if (!content) return null
-    if (content.firstElementChild) return content.firstElementChild
-    const copy = flow.cloneNode(true) as HTMLElement
-    copy.style.transform = `translateX(${-index * stride}px)`
-    copy.setAttribute("aria-hidden", "true")
-    copy.inert = true
-    content.append(copy)
-    return copy
-  }
-
-  /** What a selector finds where a reader sees it: cut into pages, the copy on the page it is on. */
-  const shownCopy = (selector: string): Element | null => {
-    const found = (flow ?? document).querySelector(selector)
-    if (!found || !flow) return found
-    // Its first fragment's column, which is its page.
-    const box = flow.getBoundingClientRect()
-    const scale = box.width / flow.offsetWidth || 1
-    const left = (found.getClientRects()[0] ?? found.getBoundingClientRect()).left
-    const copy = pageCopy(Math.max(0, Math.floor((left - box.left) / scale / stride)))
-    if (!copy || copy === flow) return found
-    // The same element in the copy, by where it sits in the flow.
-    const path: number[] = []
-    for (let at: Element = found; at !== flow && at.parentElement; at = at.parentElement) {
-      path.unshift(Array.prototype.indexOf.call(at.parentElement.children, at))
-    }
-    return path.reduce<Element | undefined>((node, index) => node?.children[index], copy) ?? found
-  }
+  /** What is never split, even when it is taller than a page: it is cut off at the page's edge. */
+  const ATOMIC = new Set(["img", "svg", "picture", "video", "canvas", "math", "sixb-embed", "tr"])
+  /** What a table repeats, or holds besides its rows: never all a page shows of it. */
+  const TABLE_PARTS = new Set(["thead", "colgroup", "caption"])
+  /** What a page breaks before or after but not inside, unless it is taller than a page. */
+  const WHOLE = new Set([
+    ...ATOMIC,
+    ...TABLE_PARTS,
+    "figure",
+    "pre",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+  ])
 
   /** The pages, scaled down to fit a frame narrower than the paper, never up. */
   const fitPages = () => {
@@ -325,67 +280,300 @@ export function frameRuntime(data?: () => DocumentData): void {
     root.style.setProperty("--sixb-zoom", String(width > room ? Math.max(0.2, room / width) : 1))
   }
 
+  /** The body as it was before it was last cut into pages, which cutting again starts from. */
+  let uncut: Node | null = null
+  let recutting = false
+
+  /** Cuts the pages again, from the body as it was, once an image that came late has loaded. */
+  const recut = () => {
+    if (recutting || !uncut) return
+    recutting = true
+    requestAnimationFrame(() => {
+      recutting = false
+      if (!uncut) return
+      document.body.replaceChildren(...Array.from(uncut.cloneNode(true).childNodes))
+      settled().then(() => {
+        paginate()
+        reportSize()
+        reportEmbeds()
+      })
+    })
+  }
+
   /**
-   * Cuts the document into pages. The first sheet holds the flow; each other sheet holds a copy of
-   * it, moved to show its column, only while it is in view or next to a sheet that is: a long
-   * document holds a few copies at a time, never one a page.
+   * Cuts the body into pages, each a sheet of the paper holding its own part of the document. Its
+   * nodes move onto the sheets in order, and only what straddles a page's end is split: a text at
+   * the last word that fits, an element into itself, which keeps what fits, and a shallow copy of it
+   * that continues on the next page. Nothing is shown twice, so links, selection, find and focus
+   * work as they do on any page.
    */
   const paginate = () => {
-    sheetsInView?.disconnect()
     const body = document.body
+    uncut = body.cloneNode(true)
+    // Measured as the paper is, not as it is scaled to fit.
+    root.style.removeProperty("--sixb-zoom")
     const [width = 0, height = 0, top = 0, right = 0, bottom = 0, left = 0] = paper
     const contentWidth = Math.max(1, width - left - right)
     const contentHeight = Math.max(1, height - top - bottom)
-    const cut = document.createElement("div")
-    cut.className = "sixb-flow"
-    cut.style.cssText = `width:${contentWidth}px;height:${contentHeight}px;column-width:${contentWidth}px;column-gap:${COLUMN_GAP}px;column-fill:auto;`
-    cut.append(...Array.from(body.childNodes))
-    body.append(cut)
-    // Every style read before any is written, so the flow is laid out once.
-    const breaks = Array.from(cut.querySelectorAll<HTMLElement>("*")).map((element) => {
+
+    // Every style is read before any node moves, the body laid out as wide as a page's content.
+    const flow = document.createElement("div")
+    flow.style.width = `${contentWidth}px`
+    flow.append(...Array.from(body.childNodes))
+    body.replaceChildren(flow)
+    const breaksBefore = new Set<Node>()
+    const breaksAfter = new Set<Node>()
+    const whole = new Set<Node>()
+    const keepWithNext = new Set<Node>()
+    const tall = new Set<Node>()
+    const hidden = new Set<Node>()
+    const read = Array.from(flow.querySelectorAll("*"), (element) => {
       const style = getComputedStyle(element)
-      return [element, style.breakBefore, style.breakAfter] as const
+      return { element, style, height: element.getBoundingClientRect().height }
     })
-    for (const [element, before, after] of breaks) {
-      if (PAGE_BREAKS.includes(before)) element.style.breakBefore = "column"
-      if (PAGE_BREAKS.includes(after)) element.style.breakAfter = "column"
+    for (const { element, style, height } of read) {
+      if (PAGE_BREAKS.includes(style.breakBefore)) breaksBefore.add(element)
+      if (PAGE_BREAKS.includes(style.breakAfter)) breaksAfter.add(element)
+      if (WHOLE.has(element.localName) || style.breakInside.startsWith("avoid")) whole.add(element)
+      if (/^h[1-6]$/.test(element.localName) || style.breakAfter.startsWith("avoid")) {
+        keepWithNext.add(element)
+      }
+      if (height > contentHeight) tall.add(element)
+      if (style.display === "none") hidden.add(element)
     }
-    flow = cut
-    stride = contentWidth + COLUMN_GAP
-    const count = Math.max(1, Math.ceil((cut.scrollWidth + COLUMN_GAP - 1) / stride))
+    pinColumns(flow)
+
     const pages = document.createElement("div")
     pages.className = "sixb-pages"
-    const sheets = Array.from({ length: count }, (_, index) => {
-      const page = document.createElement("article")
-      page.className = "sixb-paper"
-      page.dataset.page = String(index + 1)
-      page.setAttribute("aria-label", `Page ${index + 1} of ${count}`)
-      const content = document.createElement("div")
-      content.className = "sixb-paper-content"
-      if (index === 0) content.append(cut)
-      page.append(content)
-      return page
-    })
-    pages.append(...sheets)
     body.replaceChildren(pages)
-    fitPages()
 
-    const shown = new Set<number>()
-    sheetsInView = new IntersectionObserver((entries) => {
-      for (const entry of entries) {
-        const index = Number((entry.target as HTMLElement).dataset.page) - 1
-        if (entry.isIntersecting) shown.add(index)
-        else shown.delete(index)
+    /** The content box of the sheet being filled. */
+    let content = document.createElement("div")
+    /** The first thing on it that shows, once there is one. */
+    let first: Node | null = null
+    /** Whether it starts where the page before ran out, rather than at a forced break. */
+    let continued = false
+    /** Whether what was placed last breaks the page after it. */
+    let breakNext = false
+    /** Whether the page being filled ended at a forced break, rather than running out. */
+    let forced = false
+
+    const newPage = (startsContinued: boolean) => {
+      const sheet = document.createElement("article")
+      sheet.className = "sixb-paper"
+      content = document.createElement("div")
+      content.className = "sixb-paper-content"
+      sheet.append(content)
+      pages.append(sheet)
+      first = null
+      continued = startsContinued
+      breakNext = false
+    }
+
+    const fits = () => content.scrollHeight <= content.clientHeight
+    /** Whether `node` shows nothing of its own: white space, what is hidden, a table's header. */
+    const blank = (node: Node) =>
+      node instanceof Text
+        ? !node.data.trim()
+        : !(node instanceof Element) || hidden.has(node) || TABLE_PARTS.has(node.localName)
+    const shown = (node: Node) => {
+      if (!first && !blank(node)) first = node
+    }
+
+    /**
+     * The words of `text` that fit stay; the rest goes on the next page. It breaks between words,
+     * or within one only when it is wider than the page. At the top of a page what fits stays
+     * however little it is, so every page holds something.
+     */
+    const splitText = (text: Text): Text | null => {
+      const words = text.data
+      let low = 0
+      let high = words.length
+      while (low < high) {
+        const middle = Math.ceil((low + high) / 2)
+        text.data = words.slice(0, middle)
+        if (fits()) low = middle
+        else high = middle - 1
       }
-      for (const [index, sheet] of sheets.entries()) {
-        if (index === 0) continue
-        if ([...shown].some((each) => Math.abs(each - index) <= NEAR_PAGES)) pageCopy(index)
-        else sheet.firstElementChild?.replaceChildren()
+      let end = low
+      while (end > 0 && /\S/.test(words[end - 1] ?? "") && /\S/.test(words[end] ?? " ")) end -= 1
+      if (end === 0 && !first) end = low || words.length
+      // Never between the halves of a character outside the Basic Multilingual Plane.
+      if (end > 0 && end < words.length && /[\uDC00-\uDFFF]/.test(words[end] ?? "")) end -= 1
+      text.data = words.slice(0, end)
+      if (end > 0) shown(text)
+      if (end >= words.length) return null
+      forced = false
+      if (end === 0) {
+        text.remove()
+        text.data = words
+        return text
       }
-      reportEmbeds()
+      return document.createTextNode(words.slice(end))
+    }
+
+    /** What continues `element` on the next page: a shallow copy, its numbering carried on. */
+    const continuation = (element: Element): Element => {
+      const next = element.cloneNode(false) as Element
+      next.removeAttribute("id")
+      next.removeAttribute("name")
+      next.setAttribute("data-sixb-continued", "")
+      element.setAttribute("data-sixb-split", "")
+      if (breaksAfter.has(element)) breaksAfter.add(next)
+      if (element instanceof HTMLOListElement && next instanceof HTMLOListElement) {
+        next.start =
+          element.start + element.querySelectorAll(":scope > li:not([data-sixb-split])").length
+      }
+      // A table repeats its columns and its header on each page it runs onto.
+      if (element instanceof HTMLTableElement) {
+        const repeated = [element.querySelector(":scope > colgroup"), element.tHead]
+        next.prepend(...repeated.flatMap((part) => (part ? [part.cloneNode(true)] : [])))
+      }
+      return next
+    }
+
+    /**
+     * Places `node` at the end of `parent`, on the page being filled, split when it straddles the
+     * page's end. Returns what goes on the next page, or null when it all fits.
+     */
+    const place = (node: Node, parent: Node): Node | null => {
+      const onEmptyPage = !first
+      // At the top of a page that continues the one before, it has no margin above it, as in print.
+      if (onEmptyPage && continued && node instanceof Element) {
+        for (let at: Element | null = node; at; at = at.firstElementChild) {
+          at.setAttribute("data-sixb-page-top", "")
+        }
+      }
+      // What is taller than a page cannot fit whole, so it is not laid out whole to find out.
+      const tooTall =
+        node instanceof Element &&
+        tall.has(node) &&
+        !!node.firstChild &&
+        !ATOMIC.has(node.localName)
+      if (!tooTall) {
+        parent.appendChild(node)
+        if (fits()) {
+          shown(node)
+          if (breaksAfter.has(node)) breakNext = true
+          return null
+        }
+        if (node instanceof Text) return splitText(node)
+      }
+      if (!(node instanceof Element)) return null
+
+      // What may not be split goes on the next page whole; at the top of one, taller than it, it
+      // stays and is cut off, or is split after all when it holds what can be.
+      const element = node
+      const atomic = ATOMIC.has(element.localName) || !element.firstChild
+      if (!onEmptyPage && (whole.has(element) || atomic)) {
+        element.remove()
+        forced = false
+        return element
+      }
+      if (atomic) {
+        shown(element)
+        return null
+      }
+
+      const children = Array.from(element.childNodes)
+      element.replaceChildren()
+      parent.appendChild(element)
+      const rest = fill(children, element)
+      if (rest.length === 0) {
+        if (breaksAfter.has(element)) breakNext = true
+        return null
+      }
+      // Nothing of it stayed but its table's header: it goes on the next page whole.
+      const kept = Array.from(element.childNodes).some((child) => !blank(child))
+      if (!kept && !onEmptyPage) {
+        element.remove()
+        element.append(...rest)
+        return element
+      }
+      const next = continuation(element)
+      next.append(...rest)
+      return next
+    }
+
+    /**
+     * Places `nodes` in order at the end of `parent`. Returns those that go on the next page: from
+     * the first a forced break starts, or the first that does not all fit, with the headings
+     * before it that would otherwise end the page.
+     */
+    const fill = (nodes: Node[], parent: Node): Node[] => {
+      for (const [index, node] of nodes.entries()) {
+        if (first && !blank(node) && (breakNext || breaksBefore.has(node))) {
+          forced = true
+          return nodes.slice(index)
+        }
+        const rest = place(node, parent)
+        if (!rest) continue
+
+        // A heading never ends a page: it goes on with what follows it, unless it is all the page
+        // holds.
+        let from = index
+        if (rest === node) {
+          for (let before = index - 1; before >= 0; before -= 1) {
+            const previous = nodes[before]
+            if (!previous || blank(previous)) continue
+            if (!keepWithNext.has(previous) || previous === first || previous.contains(first)) break
+            from = before
+          }
+          for (const moved of nodes.slice(from, index)) moved.parentNode?.removeChild(moved)
+        }
+        return [...nodes.slice(from, index), rest, ...nodes.slice(index + 1)]
+      }
+      return []
+    }
+
+    newPage(false)
+    let rest = fill(Array.from(flow.childNodes), content)
+    while (rest.length > 0) {
+      newPage(!forced)
+      rest = fill(rest, content)
+    }
+
+    const sheets = Array.from(pages.children)
+    for (const [index, sheet] of sheets.entries()) {
+      sheet.setAttribute("data-page", String(index + 1))
+      sheet.setAttribute("aria-label", `Page ${index + 1} of ${sheets.length}`)
+    }
+    fitPages()
+    root.setAttribute("data-sixb-pages", String(sheets.length))
+    // An image still loading when the pages were cut changes what fits on its page once it has.
+    for (const image of Array.from(document.images)) {
+      if (!image.complete) image.addEventListener("load", recut, { once: true })
+    }
+  }
+
+  /**
+   * Fixes each table's column widths as the whole table lays them out, so a table cut across pages
+   * keeps them on each. A table that sets its own columns keeps them.
+   */
+  const pinColumns = (flow: Element) => {
+    const tables = Array.from(flow.querySelectorAll("table")).flatMap((table) => {
+      if (table.querySelector(":scope > colgroup, :scope > col")) return []
+      const columns = Math.max(0, ...Array.from(table.rows, (row) => row.cells.length))
+      const row = Array.from(table.rows).find(
+        (each) =>
+          each.cells.length === columns &&
+          Array.from(each.cells).every((cell) => cell.colSpan === 1)
+      )
+      if (!row) return []
+      const widths = Array.from(row.cells, (cell) => cell.getBoundingClientRect().width)
+      return [{ table, widths, width: table.getBoundingClientRect().width }]
     })
-    for (const sheet of sheets) sheetsInView.observe(sheet)
-    root.setAttribute("data-sixb-pages", String(count))
+    for (const { table, widths, width } of tables) {
+      const group = document.createElement("colgroup")
+      for (const each of widths) {
+        const column = document.createElement("col")
+        column.style.width = `${each}px`
+        group.append(column)
+      }
+      table.prepend(group)
+      table.style.tableLayout = "fixed"
+      table.style.width = `${width}px`
+    }
   }
 
   /**
@@ -430,11 +618,13 @@ export function frameRuntime(data?: () => DocumentData): void {
     return Promise.race([loaded, new Promise<void>((resolve) => setTimeout(resolve, 5000))])
   }
 
-  /** Scrolls to the section the start names, in the page that shows it. */
+  /** Scrolls to the section the start names. */
   const openSection = () => {
     const section = start.get("sixb-section")
     if (!section) return
-    shownCopy(`[data-sixb-section="${CSS.escape(section)}"]`)?.scrollIntoView({ block: "start" })
+    document
+      .querySelector(`[data-sixb-section="${CSS.escape(section)}"]`)
+      ?.scrollIntoView({ block: "start" })
   }
 
   /**
@@ -1269,17 +1459,6 @@ export function frameRuntime(data?: () => DocumentData): void {
     const link = target?.closest<HTMLAnchorElement>("a[href]")
     if (link) {
       const href = link.getAttribute("href") ?? ""
-      // Cut into pages, what a link within the document names is on every page: it moves to the
-      // copy its page shows.
-      if (paged && href.length > 1 && href.startsWith("#") && !event.defaultPrevented) {
-        const id = decodeURIComponent(href.slice(1))
-        const shown = shownCopy(`[id="${CSS.escape(id)}"], [name="${CSS.escape(id)}"]`)
-        if (shown) {
-          event.preventDefault()
-          shown.scrollIntoView({ block: "start" })
-        }
-        return
-      }
       // A link within the page moves through it, and one the page's own script handled is its.
       if (href.startsWith("#") || event.defaultPrevented) return
 

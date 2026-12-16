@@ -1,0 +1,406 @@
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test"
+import { FRAME_ASSETS, injectFrameAssets } from "../src/artifacts/frames/assets"
+
+// A designed document cut into pages, in a real browser, through Playwright: at the module
+// SIXB_PLAYWRIGHT names, in the engine SIXB_BROWSER names (chromium, webkit or firefox; chromium
+// by default), and with SIXB_CHROMIUM naming a Chrome when Playwright has none of its own.
+// Without SIXB_PLAYWRIGHT it skips.
+//
+//   SIXB_PLAYWRIGHT=<dir>/node_modules/playwright-core \
+//   SIXB_CHROMIUM="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
+//   bun test ./packages/core/tests/artifact-document-pages.e2e.ts
+const playwright = process.env.SIXB_PLAYWRIGHT ?? ""
+const engine = process.env.SIXB_BROWSER ?? "chromium"
+
+/** Letter, with 0.75in margins: a content box 672 by 912 pixels. */
+const PAPER = { width: 816, height: 1056, margin: { top: 72, right: 72, bottom: 72, left: 72 } }
+
+const paragraph = (label: string) =>
+  `<p>${label}. Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris.</p>`
+const paragraphs = (count: number, label: string) =>
+  Array.from({ length: count }, (_, index) => paragraph(`${label} ${index + 1}`)).join("\n")
+
+const section = (number: number) => `
+<section class="part">
+  <h2 id="part-${number}">Part ${number}</h2>
+  ${paragraphs(3, `Part ${number} opening`)}
+  <ol>${Array.from({ length: 14 }, (_, index) => `<li>Step ${index + 1} of part ${number}, long enough to wrap onto a second line of the page.</li>`).join("")}</ol>
+  <table><thead><tr><th>Item</th><th>Description</th><th>Amount</th></tr></thead><tbody>
+  ${Array.from({ length: 24 }, (_, index) => `<tr><td>Row ${number}.${index + 1}</td><td>${index % 3 ? "Short" : "A much longer description of this line item"}</td><td>$${(index + 1) * 125}</td></tr>`).join("")}
+  </tbody></table>
+  <figure><svg width="480" height="200"><rect width="480" height="200" fill="#ddd"/></svg><figcaption>Figure ${number}</figcaption></figure>
+  <pre>${Array.from({ length: 12 }, (_, index) => `line ${index + 1} of part ${number}`).join("\n")}</pre>
+  ${paragraphs(4, `Part ${number} closing`)}
+  <p>See <a class="web" href="https://example.com/part-${number}">the part's source</a>, or go <a class="back" href="#cover">back to the cover</a>.</p>
+</section>`
+
+/** A proposal of a cover and three parts, each starting a page; in a grid box when `grid`. */
+const proposal = (grid = false) => `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Proposal</title>
+<style>
+  @page { size: letter; margin: 0.75in }
+  body { font: 15px/1.5 Georgia, serif }
+  .part { break-before: page }
+  .doc { display: grid }
+  table { width: 100%; border-collapse: collapse }
+  td, th { border: 1px solid #999; padding: 4px }
+  figure { margin: 16px 0 }
+  pre { background: #f4f4f4; padding: 8px }
+</style></head>
+<body>${grid ? '<div class="doc">' : ""}
+  <h1 id="cover">Proposal</h1>
+  ${paragraphs(6, "Introduction")}
+  ${[1, 2, 3].map(section).join("")}
+${grid ? "</div>" : ""}</body></html>`
+
+/**
+ * A heading that would end a page: the block before it leaves room for the heading and not one
+ * line after it.
+ */
+const HEADING_AT_THE_END = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<style>body { font: 16px/24px Georgia, serif } h2 { margin: 0; font-size: 20px; line-height: 30px } p { margin: 0 }</style>
+</head><body>
+  <div style="height: 860px"></div>
+  <h2 id="kept">Kept with its text</h2>
+  ${paragraphs(2, "Following")}
+</body></html>`
+
+/** What is taller than a page: an image, a word wider than a line, and a table row. */
+const TOO_TALL = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><style>body { font: 16px/24px Georgia, serif }</style></head><body>
+  <p>Before the image.</p>
+  <img alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'/%3E" style="display: block; width: 600px; height: 1400px">
+  <p>${"x".repeat(400)}</p>
+  <table><thead><tr><th>Head</th></tr></thead><tbody><tr><td style="height: 1500px">Tall row</td></tr><tr><td>After</td></tr></tbody></table>
+  <p id="end">The end.</p>
+</body></html>`
+
+/** A list of what a query returns, long enough to run onto several pages. */
+const LIVE = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><style>body { font: 16px/24px Georgia, serif }</style></head><body>
+  <h1>Phases</h1>
+  <ol><li data-sixb-each="query:phases"><span data-sixb-field="title">Phase</span></li></ol>
+</body></html>`
+
+/** What a query returns: one row for each title. */
+const rows = (count: number) => ({
+  kind: "objects",
+  objects: Array.from({ length: count }, (_, index) => ({
+    primaryId: `p${index}`,
+    properties: { title: `Phase ${index + 1}` },
+  })),
+  total: count,
+})
+
+type Browser = {
+  newPage(options?: object): Promise<Page>
+  close(): Promise<void>
+}
+type Page = {
+  goto(url: string): Promise<unknown>
+  waitForSelector(selector: string, options?: object): Promise<unknown>
+  evaluate<T, A = undefined>(fn: (arg: A) => T | Promise<T>, arg?: A): Promise<T>
+  waitForFunction<A>(fn: (arg: A) => boolean, arg?: A, options?: object): Promise<unknown>
+  addInitScript(fn: () => void): Promise<void>
+  mouse: { click(x: number, y: number): Promise<void> }
+  keyboard: { press(key: string): Promise<void> }
+  close(): Promise<void>
+}
+
+let browser: Browser
+let server: ReturnType<typeof Bun.serve>
+const documents = new Map<string, string>()
+/** What each query answers, served beside the runtime as a page opened alone reads it. */
+const queries = new Map<string, unknown>()
+
+beforeAll(async () => {
+  if (!playwright) return
+  const module = (await import(playwright)) as Record<
+    string,
+    { launch(options: object): Promise<Browser> }
+  >
+  const type = module[engine]
+  if (!type) throw new Error(`[Sixb] No browser engine "${engine}" in ${playwright}`)
+  browser = await type.launch(
+    engine === "chromium" && process.env.SIXB_CHROMIUM
+      ? { executablePath: process.env.SIXB_CHROMIUM }
+      : {}
+  )
+  server = Bun.serve({
+    port: 0,
+    fetch(request) {
+      const path = new URL(request.url).pathname.slice(1)
+      const html = documents.get(path)
+      if (html) {
+        const page = injectFrameAssets(html, "document", "document.html", PAPER)
+        return new Response(page, { headers: { "content-type": "text/html; charset=utf-8" } })
+      }
+      const query = /^__sixb\/queries\/([a-z0-9-]+)\.json$/.exec(path)?.[1]
+      if (query)
+        return Response.json(queries.get(query) ?? null, { status: queries.has(query) ? 200 : 404 })
+      const asset = FRAME_ASSETS[path]
+      if (!asset) return new Response("Not found", { status: 404 })
+      return new Response(asset.body, { headers: { "content-type": asset.type } })
+    },
+  })
+})
+
+afterAll(async () => {
+  await browser?.close()
+  server?.stop(true)
+})
+
+/** Opens `html` as its pages, the links it asks the app to open collected in `window.links`. */
+async function open(name: string, html: string, hash = "sixb-pages"): Promise<Page> {
+  documents.set(name, html)
+  const page = await browser.newPage({ viewport: { width: 1000, height: 1200 } })
+  await page.addInitScript(() => {
+    const links: string[] = []
+    Object.assign(window, { links })
+    window.addEventListener("message", (event) => {
+      if (event.data?.event === "link") links.push(event.data.params.url)
+    })
+  })
+  await page.goto(`${server.url}${name}#${hash}`)
+  // Bounded below the test's own timeout, so a cut that never ends fails by name.
+  if (hash.includes("sixb-pages"))
+    await page.waitForSelector("html[data-sixb-pages]", { timeout: 10_000 })
+  return page
+}
+
+/** The text of the document as one sheet, before anything is cut. */
+async function wordsUncut(name: string, html: string): Promise<string> {
+  const page = await open(`${name}-sheet`, html, "")
+  const words = await page.evaluate(() => document.body.innerText.replace(/\s+/g, ""))
+  await page.close()
+  return words
+}
+
+/** Where `selector` is, on the first sheet that shows it. */
+function pointAt(page: Page, selector: string, index = 0) {
+  return page.evaluate(
+    ({ selector, index }) => {
+      const element = document.querySelectorAll(selector)[index] as HTMLElement
+      element.scrollIntoView({ block: "center" })
+      const rect = element.getBoundingClientRect()
+      const sheet = element.closest(".sixb-paper")?.getAttribute("data-page")
+      return { x: rect.left + 4, y: rect.top + rect.height / 2, page: Number(sheet) }
+    },
+    { selector, index }
+  )
+}
+
+setDefaultTimeout(20_000)
+
+describe.skipIf(!playwright)(`a designed document's pages in ${engine}`, () => {
+  test("holds every part of the document once, each page within its paper", async () => {
+    // Reproduce by returning null from place() whatever fits: everything piles onto one page and
+    // runs past its edge.
+    for (const grid of [false, true]) {
+      const html = proposal(grid)
+      const page = await open(`proposal-${grid}.html`, html)
+      const pages = await page.evaluate(() => {
+        const contents = Array.from(document.querySelectorAll(".sixb-paper-content"))
+        const ids = Array.from(document.querySelectorAll("[id]"), (element) => element.id)
+        // A table's header repeats on each page it runs onto: counted once.
+        for (const header of Array.from(
+          document.querySelectorAll("table[data-sixb-continued] > thead")
+        )) {
+          header.remove()
+        }
+        return {
+          count: Number(document.documentElement.dataset.sixbPages),
+          sheets: contents.length,
+          overflowing: contents.filter((content) => content.scrollHeight > content.clientHeight)
+            .length,
+          duplicateIds: ids.length - new Set(ids).size,
+          words: (document.querySelector(".sixb-pages") as HTMLElement).innerText.replace(
+            /\s+/g,
+            ""
+          ),
+        }
+      })
+      expect(pages.sheets).toBe(pages.count)
+      // The cover, then each part on pages of its own, its forced break kept inside the grid too.
+      expect(pages.count).toBeGreaterThanOrEqual(7)
+      expect(pages.overflowing).toBe(0)
+      expect(pages.duplicateIds).toBe(0)
+      expect(pages.words).toBe(await wordsUncut(`proposal-${grid}`, html))
+      for (const number of [1, 2, 3]) {
+        const first = await page.evaluate(
+          (number) =>
+            document
+              .querySelector(`#part-${number}`)
+              ?.closest(".sixb-paper-content")
+              ?.firstElementChild?.textContent?.trim()
+              .startsWith(`Part ${number}`),
+          number
+        )
+        expect(first).toBe(true)
+      }
+      await page.close()
+    }
+  })
+
+  test("follows a web link and a link within the document on a later page", async () => {
+    // Reproduce by marking every sheet past the first inert: the click lands on the sheet, and no
+    // link is followed.
+    const page = await open("links.html", proposal())
+    const web = await pointAt(page, "a.web", 2)
+    expect(web.page).toBeGreaterThan(1)
+    await page.mouse.click(web.x, web.y)
+    expect(await page.evaluate(() => (window as unknown as { links: string[] }).links)).toEqual([
+      "https://example.com/part-3",
+    ])
+
+    const back = await pointAt(page, "a.back", 2)
+    await page.mouse.click(back.x, back.y)
+    const cover = await page.evaluate(
+      () => document.querySelector("#cover")?.getBoundingClientRect().top ?? -1
+    )
+    expect(cover).toBeGreaterThanOrEqual(0)
+    expect(cover).toBeLessThan(200)
+    await page.close()
+  })
+
+  test("selects text on any page, and across pages once", async () => {
+    // Reproduce by marking every sheet past the first inert: nothing past the first page selects.
+    const page = await open("select.html", proposal())
+    const selected = await page.evaluate(() => {
+      const heading = document.querySelector("#part-3") as HTMLElement
+      const range = document.createRange()
+      range.selectNodeContents(heading)
+      getSelection()?.removeAllRanges()
+      getSelection()?.addRange(range)
+      return getSelection()?.toString()
+    })
+    expect(selected).toBe("Part 3")
+
+    await page.keyboard.press("ControlOrMeta+a")
+    const all = await page.evaluate(() => getSelection()?.toString() ?? "")
+    for (const heading of ["Proposal", "Part 1", "Part 2", "Part 3"]) {
+      expect(all.split("\n").filter((line) => line.trim() === heading)).toHaveLength(1)
+    }
+    await page.close()
+  })
+
+  test("carries a table's header and columns, and a list's numbering, onto the next page", async () => {
+    // Reproduce by dropping the colgroup and thead from continuation(): the table goes on with no
+    // header and columns of other widths.
+    const page = await open("tables.html", proposal())
+    const cut = await page.evaluate(() => {
+      const widths = (table: HTMLTableElement) =>
+        Array.from(table.tBodies[0]?.rows[0]?.cells ?? [], (cell) =>
+          Math.round(cell.getBoundingClientRect().width)
+        )
+      const tables = Array.from(
+        document.querySelectorAll<HTMLTableElement>("table[data-sixb-continued]")
+      ).map((table) => {
+        const before = table.closest(".sixb-paper")?.previousElementSibling
+        const original = Array.from(before?.querySelectorAll<HTMLTableElement>("table") ?? []).at(
+          -1
+        )
+        return {
+          header: table.tHead?.textContent?.replace(/\s+/g, ""),
+          same: original ? widths(original).join() === widths(table).join() : false,
+        }
+      })
+      const lists = Array.from(
+        document.querySelectorAll<HTMLOListElement>("ol[data-sixb-continued]")
+      ).map((list) => {
+        const items = Array.from(list.children)
+        const step = items
+          .find((item) => !item.hasAttribute("data-sixb-continued"))
+          ?.textContent?.match(/Step (\d+)/)?.[1]
+        const shown =
+          list.start + items.findIndex((item) => !item.hasAttribute("data-sixb-continued"))
+        return { step: Number(step), shown }
+      })
+      return { tables, lists }
+    })
+    expect(cut.tables.length).toBeGreaterThan(0)
+    for (const table of cut.tables)
+      expect(table).toEqual({ header: "ItemDescriptionAmount", same: true })
+    for (const list of cut.lists) expect(list.shown).toBe(list.step)
+    await page.close()
+  })
+
+  test("keeps a heading with what follows it", async () => {
+    // Reproduce by leaving out the headings fill() moves on: the heading ends the first page.
+    const page = await open("heading.html", HEADING_AT_THE_END)
+    const placed = await page.evaluate(() => {
+      const sheet = (element: Element | null) =>
+        element?.closest(".sixb-paper")?.getAttribute("data-page")
+      return {
+        heading: sheet(document.querySelector("#kept")),
+        text: sheet(document.querySelector("p")),
+      }
+    })
+    expect(placed).toEqual({ heading: "2", text: "2" })
+    await page.close()
+  })
+
+  test("cuts its pages again when the data it shows changes", async () => {
+    // Reproduce by having paginate() start from the body it cut last rather than the one the new
+    // data was shown in: the 80 rows read first stay.
+    queries.set("phases", rows(80))
+    const page = await open("live.html", LIVE)
+    await page.waitForFunction(
+      () => document.querySelectorAll("li:not([data-sixb-continued])").length === 80,
+      undefined,
+      { timeout: 10_000 }
+    )
+    const before = await page.evaluate(() => Number(document.documentElement.dataset.sixbPages))
+    expect(before).toBeGreaterThan(1)
+
+    queries.set("phases", rows(140))
+    await page.evaluate(() =>
+      window.dispatchEvent(new CustomEvent("sixb:query", { detail: { name: "phases" } }))
+    )
+    await page.waitForFunction(
+      () => document.querySelectorAll("li:not([data-sixb-continued])").length === 140,
+      undefined,
+      { timeout: 10_000 }
+    )
+    const after = await page.evaluate(() => {
+      const contents = Array.from(document.querySelectorAll(".sixb-paper-content"))
+      const titles = Array.from(document.querySelectorAll("li"), (item) =>
+        item.textContent?.trim()
+      ).filter(Boolean)
+      return {
+        pages: Number(document.documentElement.dataset.sixbPages),
+        sheets: contents.length,
+        overflowing: contents.filter((content) => content.scrollHeight > content.clientHeight)
+          .length,
+        titles: new Set(titles).size,
+      }
+    })
+    expect(after.pages).toBeGreaterThan(before)
+    expect(after.sheets).toBe(after.pages)
+    expect(after.overflowing).toBe(0)
+    expect(after.titles).toBe(140)
+    await page.close()
+  })
+
+  test("places what is taller than a page alone on one, and goes on after it", async () => {
+    // Reproduce by moving a whole element on even at the top of a page: it never finds one it
+    // fits, the cut never ends, and the pages never show.
+    const page = await open("tall.html", TOO_TALL)
+    const placed = await page.evaluate(() => {
+      const sheet = (selector: string) =>
+        Number(document.querySelector(selector)?.closest(".sixb-paper")?.getAttribute("data-page"))
+      const cells = Array.from(document.querySelectorAll("td"), (cell) => cell.textContent)
+      return {
+        pages: Number(document.documentElement.dataset.sixbPages),
+        image: sheet("img"),
+        end: sheet("#end"),
+        cells,
+      }
+    })
+    expect(placed.image).toBe(2)
+    expect(placed.cells).toEqual(["Tall row", "After"])
+    expect(placed.end).toBe(placed.pages)
+    await page.close()
+  })
+})

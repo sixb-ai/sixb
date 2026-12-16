@@ -559,7 +559,7 @@ article { max-width: 600px; padding: 2rem } div { position: static; padding: 12p
         ".sixb/agent/checks/designed/page-02.png",
         ".sixb/agent/checks/designed/page-03.png",
       ])
-      // Reproduce by making no sheet's copy of the flow in the runtime's paginate: every sheet
+      // Reproduce by placing nothing past the first sheet in the runtime's paginate: every sheet
       // past the first is blank, and pages 2 and 3 are the same picture.
       const shot = (name: string) => readFileSync(join(root, ".sixb/agent/checks/designed", name))
       expect(shot("page-02.png").equals(shot("page-03.png"))).toBe(false)

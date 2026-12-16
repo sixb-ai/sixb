@@ -637,7 +637,7 @@ export const FRAME_DOCUMENT_CSS = kit(`  :root {
   }
   /* Until the content is cut into pages, it shows as nothing: never as one long column. */
   html.sixb-pages:not([data-sixb-pages]) body { visibility: hidden !important; }
-  .sixb-pages, .sixb-paper, .sixb-paper-content, .sixb-flow {
+  .sixb-pages, .sixb-paper, .sixb-paper-content {
     box-sizing: content-box !important;
     max-width: none !important;
     margin: 0 !important;
@@ -657,7 +657,7 @@ export const FRAME_DOCUMENT_CSS = kit(`  :root {
     flex: none !important;
     width: var(--sixb-paper-width) !important;
     height: var(--sixb-paper-height) !important;
-    overflow: hidden !important;
+    overflow: clip !important;
     background: #fff;
     box-shadow: 0 0 0 1px var(--sixb-stage-border), 0 1px 3px rgb(0 0 0 / 0.06);
   }
@@ -666,8 +666,15 @@ export const FRAME_DOCUMENT_CSS = kit(`  :root {
     inset: var(--sixb-paper-margin-top) var(--sixb-paper-margin-right) var(--sixb-paper-margin-bottom) var(--sixb-paper-margin-left) !important;
     width: auto !important;
     height: auto !important;
-    overflow: hidden !important;
+    /* Clipped, never scrolled: focusing or finding what is past its edge cannot move the page. */
+    overflow: clip !important;
   }
+  /* Where a page cuts an element, the cut has no edge of its own: the page's edge is its edge. */
+  [data-sixb-split] { margin-bottom: 0 !important; padding-bottom: 0 !important; border-bottom-width: 0 !important; }
+  [data-sixb-continued] { margin-top: 0 !important; padding-top: 0 !important; border-top-width: 0 !important; text-indent: 0 !important; }
+  li[data-sixb-continued] { list-style-type: none !important; }
+  /* A page that goes on from the one before starts at its top, as a printed page does. */
+  [data-sixb-page-top] { margin-top: 0 !important; }
 
   /* Printed, the sheet is the paper: its @page rule gives the margins, and nothing is the stage. */
   @media print {
