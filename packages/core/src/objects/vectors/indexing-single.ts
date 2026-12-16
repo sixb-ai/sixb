@@ -27,7 +27,7 @@ export async function processVector(
     return
   }
   if (Date.parse(work.availableAt) > Date.now()) throw new VectorIndexingDeferred(work.availableAt)
-  const paused = work.status === "pending" ? await waitOutPause(runtime, [work]) : undefined
+  const paused = work.status === "pending" ? waitOutPause(runtime, work) : undefined
   if (paused) throw paused
   const prepared = await prepare(runtime, work)
   if (!prepared) {

@@ -32,7 +32,7 @@ export async function processVectorBatch(
   if (interrupted.length) await failInterrupted(runtime, interrupted)
 
   const pending = batch.filter((work) => work.status === "pending")
-  const waiting = pending.length ? await notYetDue(runtime, pending) : undefined
+  const waiting = pending.length ? notYetDue(runtime, pending) : undefined
   const deferred =
     waiting ??
     (pending.length ? await generateBatch(runtime, batchId, pending, attempt, signal) : undefined)
@@ -49,16 +49,16 @@ export async function processVectorBatch(
 }
 
 /** The deferral of pending members not due yet: their own wait, or their model's pause. */
-async function notYetDue(
+function notYetDue(
   runtime: SixbHostContext,
   pending: readonly VectorIndexingWork[]
-): Promise<VectorIndexingDeferred | undefined> {
+): VectorIndexingDeferred | undefined {
   const availableAt = pending.reduce(
     (latest, work) => (work.availableAt > latest ? work.availableAt : latest),
     ""
   )
   if (Date.parse(availableAt) > Date.now()) return new VectorIndexingDeferred(availableAt)
-  return waitOutPause(runtime, pending)
+  return waitOutPause(runtime, pending[0]!)
 }
 
 /** Embeds pending members in provider-sized groups; returns the deferral that stopped it. */

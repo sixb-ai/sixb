@@ -507,13 +507,10 @@ describe("provider rate limits", () => {
     expect(paused).toBeInstanceOf(VectorIndexingDeferred)
     expect(paused.availableAt >= refusedGroup.availableAt).toBe(true)
     expect(f.embed).toHaveBeenCalledTimes(1)
-    // Nothing was claimed: the paused group only waits, with the refusal it waits out.
+    // Nothing was claimed or written: the paused group only waits.
     expect(
       (await f.indexing.getBatch({ projectId: f.host.id, batchId: second! })).every(
-        (work) =>
-          work.status === "pending" &&
-          work.error?.code === "vector.rate_limited" &&
-          work.error.at === new Date(T0).toISOString()
+        (work) => work.status === "pending" && work.error === undefined
       )
     ).toBe(true)
 
@@ -525,9 +522,9 @@ describe("provider rate limits", () => {
     expect(f.embed.mock.calls.map(([input]) => input.texts.length)).toEqual([32, 32, 32, 1])
   })
 
-  test("a group the pause holds back fails with the refused one after a day", async () => {
-    // Removal proof: drop the refusal waitOutPause records; the second group's day starts at its
-    // own first call, so it waits again instead of failing.
+  test("a group the pause holds back fails once its model has refused every call for a day", async () => {
+    // Removal proof: date the deadline from the group's own refusals only; the second group's
+    // first refusal comes after a day of pauses, and it waits again instead of failing.
     setSystemTime(T0)
     const f = fixture()
     await f.project(Array.from({ length: 65 }, (_, index) => `Object ${index}`))
@@ -536,6 +533,11 @@ describe("provider rate limits", () => {
     await deliver(f, first!)
     await deliver(f, second!)
 
+    // The refused group keeps the model paused all day; the other one is never sent.
+    for (let at = T0; at < T0 + 24 * 60 * 60_000; at += 5 * 60_000) {
+      setSystemTime(at)
+      await deliver(f, first!)
+    }
     setSystemTime(T0 + 24 * 60 * 60_000)
     await f.process(second!)
     expect(
@@ -543,6 +545,34 @@ describe("provider rate limits", () => {
         (work) => work.status
       )
     ).toEqual(["failed"])
+  })
+
+  test("an accepted call ends the model's run of refusals", async () => {
+    // Removal proof: drop resumeModel after a successful call; the next refusal is dated from the
+    // day-long run before it, and the second group fails at once.
+    setSystemTime(T0)
+    const f = fixture()
+    await f.project(Array.from({ length: 65 }, (_, index) => `Object ${index}`))
+    const [first, second] = await groupsBySize(f)
+
+    // Refused for almost a day, then accepted.
+    for (let at = T0; at < T0 + 24 * 60 * 60_000 - 8 * 60_000; at += 8 * 60_000) {
+      setSystemTime(at)
+      f.embed.mockRejectedValueOnce(refused(1_000))
+      await deliver(f, first!)
+    }
+    setSystemTime(T0 + 24 * 60 * 60_000 - 10_000)
+    await f.process(first!)
+    expect(await f.indexing.getBatch({ projectId: f.host.id, batchId: first! })).toEqual([])
+
+    setSystemTime(T0 + 24 * 60 * 60_000 + 60_000)
+    f.embed.mockRejectedValueOnce(refused(1_000))
+    expect(await deliver(f, second!)).toBeInstanceOf(VectorIndexingDeferred)
+    expect(
+      (await f.indexing.getBatch({ projectId: f.host.id, batchId: second! })).map(
+        (work) => work.status
+      )
+    ).toEqual(["pending"])
   })
 
   test("a budget wait keeps the refusal a group is waiting out", async () => {

@@ -50,8 +50,9 @@ their `error`, dated from the first one, through budget waits too; a group still
 day fails as `vector.rate_limited`.
 
 The refusal also pauses its model in the process (`rate-limit-pause.ts`) until the refused group is
-due again. Other groups for that model wait without a claim, admission or call; the first wait
-records the same refusal on their rows, so a lasting limit reaches each group's deadline.
+due again. Other groups for that model wait without a claim, admission, write or call. The pause
+remembers when the model began refusing, until a call is accepted; a group fails once either it or
+its model has been refused for a day, so a lasting limit fails the groups the pause held back too.
 
 Persist `ready` values before committing. On unrelated edits, reprepare the object revision and reuse
 those values. Source changes, deletion/recreation, or configuration mismatch discard obsolete work.
