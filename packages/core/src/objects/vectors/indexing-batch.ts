@@ -10,7 +10,7 @@ import {
   VectorIndexingDeferred,
 } from "./indexing-shared"
 import { storeVectorBatch } from "./indexing-store-batch"
-import { modelPausedUntil } from "./rate-limit-pause"
+import { waitOutPause } from "./rate-limit-pause"
 
 /**
  * Membership was persisted by one projection commit; there is no fill timer or memory queue.
@@ -32,7 +32,7 @@ export async function processVectorBatch(
   if (interrupted.length) await failInterrupted(runtime, interrupted)
 
   const pending = batch.filter((work) => work.status === "pending")
-  const waiting = pending.length ? notYetDue(runtime, pending) : undefined
+  const waiting = pending.length ? await notYetDue(runtime, pending) : undefined
   const deferred =
     waiting ??
     (pending.length ? await generateBatch(runtime, batchId, pending, attempt, signal) : undefined)
@@ -49,15 +49,16 @@ export async function processVectorBatch(
 }
 
 /** The deferral of pending members not due yet: their own wait, or their model's pause. */
-function notYetDue(
+async function notYetDue(
   runtime: SixbHostContext,
   pending: readonly VectorIndexingWork[]
-): VectorIndexingDeferred | undefined {
-  const until = [...pending.map((work) => work.availableAt), modelPausedUntil(runtime, pending[0]!)]
-    .filter((at) => at !== undefined)
-    .reduce((latest, at) => (at > latest ? at : latest))
-
-  return Date.parse(until) > Date.now() ? new VectorIndexingDeferred(until) : undefined
+): Promise<VectorIndexingDeferred | undefined> {
+  const availableAt = pending.reduce(
+    (latest, work) => (work.availableAt > latest ? work.availableAt : latest),
+    ""
+  )
+  if (Date.parse(availableAt) > Date.now()) return new VectorIndexingDeferred(availableAt)
+  return waitOutPause(runtime, pending)
 }
 
 /** Embeds pending members in provider-sized groups; returns the deferral that stopped it. */

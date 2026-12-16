@@ -8,7 +8,7 @@ import {
   storeVector,
   VectorIndexingDeferred,
 } from "./indexing-shared"
-import { modelPausedUntil } from "./rate-limit-pause"
+import { waitOutPause } from "./rate-limit-pause"
 
 export async function processVector(
   runtime: SixbHostContext,
@@ -27,8 +27,8 @@ export async function processVector(
     return
   }
   if (Date.parse(work.availableAt) > Date.now()) throw new VectorIndexingDeferred(work.availableAt)
-  const paused = work.status === "pending" ? modelPausedUntil(runtime, work) : undefined
-  if (paused) throw new VectorIndexingDeferred(paused)
+  const paused = work.status === "pending" ? await waitOutPause(runtime, [work]) : undefined
+  if (paused) throw paused
   const prepared = await prepare(runtime, work)
   if (!prepared) {
     await indexing.remove({ projectId, id })

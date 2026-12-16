@@ -285,6 +285,24 @@ describe("embedding execution accounting", () => {
     await f.search()
     expect(f.embed).toHaveBeenCalledTimes(2)
   })
+
+  test("a 5xx may have been billed, so its usage stays unknown", async () => {
+    // Removal proof: record any HTTP failure with zero usage; the status reads complete.
+    const f = setup()
+    await f.storage.aiLimits.createPolicy({
+      id: "tokens",
+      projectId: f.host.id,
+      subject: { type: "project" },
+      limit: { meter: "tokens.total", amount: 100 },
+    })
+    f.embed.mockRejectedValueOnce(
+      new ModelProviderError("bad gateway", "test", "embedding", { status: 502, retryable: true })
+    )
+    await expect(f.search()).rejects.toMatchObject({ status: 502 })
+
+    const [status] = await f.storage.aiLimits.listPolicyStatuses({ projectId: f.host.id })
+    expect(status?.accountingStatus).not.toBe("complete")
+  })
 })
 
 test("resolved representation drift fails before provider inference or budget admission", async () => {

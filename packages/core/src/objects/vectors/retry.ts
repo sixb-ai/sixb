@@ -1,3 +1,4 @@
+import { AuthorizationError } from "../../authorization/errors"
 import {
   formatUnknownObjectTypeMessage,
   OntologyNotFoundError,
@@ -18,7 +19,7 @@ export interface RetryFailedVectorsInput {
 
 /**
  * Puts an object type's failed automatic indexing back to pending, to be dispatched by the next
- * maintenance pass. Whoever may edit the type may ask, as for explicit indexing.
+ * maintenance pass. Whoever may edit the type and see all of its objects may ask.
  */
 export async function retryFailedVectors(
   runtime: SixbRuntimeContext,
@@ -33,6 +34,13 @@ export async function retryFailedVectors(
     )
   }
   await assertCanEditType(runtime, input.objectTypeId)
+  // The retry reaches every failed object of the type, so it is for whoever sees all of them.
+  if (runtime.objectReader.viewsThroughCondition(input.objectTypeId)) {
+    throw new AuthorizationError(
+      `view:object:${input.objectTypeId}`,
+      `[Sixb] Retrying failed vector indexing of '${input.objectTypeId}' requires seeing every object of the type.`
+    )
+  }
 
   const indexing = runtime.storage.ontology.vectorIndexing
   if (!indexing) return { retried: 0 }

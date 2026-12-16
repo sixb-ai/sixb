@@ -7,6 +7,7 @@ import {
   type SixbErrorContext,
   SixbHost,
 } from "../src"
+import { AuthorizationError, emptyGrantIndex } from "../src/authorization"
 import { createDomainEventService } from "../src/events"
 import { createKernelScope } from "../src/execution/scopes"
 import { createOntologyMaterializer } from "../src/materializer/materializer"
@@ -429,6 +430,12 @@ describe("provider rate limits", () => {
     })
   const deliver = (f: ReturnType<typeof fixture>, id: string) =>
     f.process(id).catch((error: unknown) => error)
+  /** The projected groups' ids, largest first: due order follows random row ids. */
+  const groupsBySize = async (f: ReturnType<typeof fixture>) => {
+    const sizes = new Map<string, number>()
+    for (const work of await f.due()) sizes.set(work.batchId!, (sizes.get(work.batchId!) ?? 0) + 1)
+    return [...sizes].sort(([, a], [, b]) => b - a).map(([id]) => id)
+  }
 
   afterEach(() => {
     setSystemTime()
@@ -492,7 +499,7 @@ describe("provider rate limits", () => {
     setSystemTime(T0)
     const f = fixture()
     await f.project(Array.from({ length: 65 }, (_, index) => `Object ${index}`))
-    const [first, second] = [...new Set((await f.due()).map((work) => work.batchId!))]
+    const [first, second] = await groupsBySize(f)
     f.embed.mockRejectedValueOnce(refused(30_000))
 
     const refusedGroup = (await deliver(f, first!)) as VectorIndexingDeferred
@@ -500,10 +507,13 @@ describe("provider rate limits", () => {
     expect(paused).toBeInstanceOf(VectorIndexingDeferred)
     expect(paused.availableAt >= refusedGroup.availableAt).toBe(true)
     expect(f.embed).toHaveBeenCalledTimes(1)
-    // Nothing was claimed or recorded for the paused group.
+    // Nothing was claimed: the paused group only waits, with the refusal it waits out.
     expect(
       (await f.indexing.getBatch({ projectId: f.host.id, batchId: second! })).every(
-        (work) => work.status === "pending" && work.error === undefined
+        (work) =>
+          work.status === "pending" &&
+          work.error?.code === "vector.rate_limited" &&
+          work.error.at === new Date(T0).toISOString()
       )
     ).toBe(true)
 
@@ -513,6 +523,53 @@ describe("provider rate limits", () => {
     expect(await f.due()).toEqual([])
     // The model takes 32 inputs a call: the refused first call, the first group, then the second.
     expect(f.embed.mock.calls.map(([input]) => input.texts.length)).toEqual([32, 32, 32, 1])
+  })
+
+  test("a group the pause holds back fails with the refused one after a day", async () => {
+    // Removal proof: drop the refusal waitOutPause records; the second group's day starts at its
+    // own first call, so it waits again instead of failing.
+    setSystemTime(T0)
+    const f = fixture()
+    await f.project(Array.from({ length: 65 }, (_, index) => `Object ${index}`))
+    const [first, second] = await groupsBySize(f)
+    f.embed.mockRejectedValue(refused(30_000))
+    await deliver(f, first!)
+    await deliver(f, second!)
+
+    setSystemTime(T0 + 24 * 60 * 60_000)
+    await f.process(second!)
+    expect(
+      (await f.indexing.getBatch({ projectId: f.host.id, batchId: second! })).map(
+        (work) => work.status
+      )
+    ).toEqual(["failed"])
+  })
+
+  test("a budget wait keeps the refusal a group is waiting out", async () => {
+    // Removal proof: let transitionWork drop the error on its way back to pending; the refusal
+    // is gone and the group's day starts over.
+    setSystemTime(T0)
+    const f = fixture()
+    await f.project(["Alpha", "Beta"])
+    const id = (await f.due())[0]!.batchId!
+    f.embed.mockRejectedValueOnce(refused(1_000))
+    const deferred = (await deliver(f, id)) as VectorIndexingDeferred
+
+    await f.storage.aiLimits.createPolicy({
+      id: "tokens",
+      projectId: f.host.id,
+      subject: { type: "project" },
+      limit: { meter: "tokens.total", amount: 1 },
+    })
+    setSystemTime(Date.parse(deferred.availableAt))
+    expect(await deliver(f, id)).toBeInstanceOf(VectorIndexingDeferred)
+    expect(
+      (await f.indexing.getBatch({ projectId: f.host.id, batchId: id })).map((work) => [
+        work.status,
+        work.error?.at,
+      ])
+    ).toEqual(Array(2).fill(["pending", new Date(T0).toISOString()]))
+    expect(f.embed).toHaveBeenCalledTimes(1)
   })
 
   test("a lasting limit is asked less often, and a group refused for a day fails", async () => {
@@ -585,6 +642,25 @@ describe("retrying failed indexing", () => {
     expect(f.embed.mock.calls.map(([input]) => input.texts.length)).toEqual([2, 2])
     expect(await f.due()).toEqual([])
     expect(await f.vectors("1")).toHaveLength(1)
+  })
+
+  test("is for whoever sees every object of the type", async () => {
+    // Removal proof: drop the viewsThroughCondition check in retry.ts; this reader retries.
+    const f = fixture()
+    const reader = createTestSixb(f.host, {
+      authorization: {
+        principal: { type: "user", id: "conditional" },
+        groupIds: [],
+        roleIds: [],
+        grants: { ...emptyGrantIndex(), "edit:object": new Set([Device.id]) },
+        viewConditions: new Map([[Device.id, [{ op: "eq", propertyId: "name", value: "Alpha" }]]]),
+      },
+    })
+
+    const refused = await reader.objects
+      .retryFailedVectors({ objectTypeId: Device.id })
+      .catch((error: unknown) => error)
+    expect(refused).toBeInstanceOf(AuthorizationError)
   })
 
   test("rejects an unknown type or failure code", async () => {

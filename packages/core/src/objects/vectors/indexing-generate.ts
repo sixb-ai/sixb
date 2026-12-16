@@ -17,10 +17,7 @@ import {
 } from "../../storage/ontology/vector-indexing"
 import { fail, retryAt, VectorIndexingDeferred } from "./indexing-shared"
 import { INDEXING_EMBEDDING_TIMEOUT_MS, normalizeVector } from "./profile"
-import { pauseModel } from "./rate-limit-pause"
-
-/** How long a provider may keep refusing a row before it fails, visibly, as rate limited. */
-const RATE_LIMIT_DEADLINE_MS = 24 * 60 * 60_000
+import { firstRefusedAt, pauseModel, RATE_LIMIT_DEADLINE_MS } from "./rate-limit-pause"
 
 export interface PreparedIndexingWork {
   readonly work: VectorIndexingWork
@@ -208,12 +205,8 @@ async function deferRateLimited(
     })),
   })
   generation.phase = "pending"
-  pauseModel(runtime, entries[0]!.work, availableAt)
+  pauseModel(runtime, entries[0]!.work, availableAt, refusal)
   return new VectorIndexingDeferred(availableAt)
-}
-
-function firstRefusedAt(work: VectorIndexingWork): number | undefined {
-  return work.error?.code === "vector.rate_limited" ? Date.parse(work.error.at) : undefined
 }
 
 /** The durable code for a failed call; anything unrecognized stays internal.unexpected. */
@@ -242,6 +235,13 @@ function transitionWork(
   return runtime.storage.ontology.vectorIndexing!.updateBatch({
     projectId: runtime.projectId,
     requireAll: options.requireAll ?? false,
-    updates: entries.map(({ work }) => ({ id: work.id, expectedStatus, status, availableAt })),
+    // Back to pending, work keeps the rate-limit refusal it waits out, and with it its deadline.
+    updates: entries.map(({ work }) => ({
+      id: work.id,
+      expectedStatus,
+      status,
+      availableAt,
+      ...(status === "pending" && work.error ? { error: work.error } : {}),
+    })),
   })
 }
