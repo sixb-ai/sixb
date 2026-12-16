@@ -16,6 +16,7 @@ import {
 } from "../src/agents/turn-vectors/turns"
 import type { UserPrincipal } from "../src/auth"
 import type { FileRef } from "../src/blob-storage/types"
+import { ModelProviderError } from "../src/models"
 import type { AgentMessageRecord } from "../src/storage/agents"
 import type { ClaimedJob } from "../src/storage/jobs"
 import { createTestAgentExecution } from "../src/testing"
@@ -448,6 +449,35 @@ describe("agent turn indexing", () => {
     await f.index("thr_1")
     expect(await f.progress("thr_1")).toMatchObject({ current: true, failures: 0 })
     expect((await f.progress("thr_1"))!.deferredUntil).toBeUndefined()
+  })
+
+  test("a rate limit waits minutes, however long it has lasted", async () => {
+    // Removal proof: back off from a 429 as from any other failure; it waits six hours.
+    const f = fixture()
+    await f.conversation("thr_1")
+    await f.turn("thr_1", 1)
+    for (let refusals = 0; refusals < 3; refusals++) {
+      await f.agents.turnVectors.defer({
+        projectId: f.projectId,
+        threadId: "thr_1",
+        configuration: f.configuration,
+        until: new Date(Date.now() - 1000),
+        failed: true,
+      })
+    }
+    f.embed.mockRejectedValueOnce(
+      new ModelProviderError("rate limited", "test", "embedding", { status: 429, retryable: true })
+    )
+
+    const before = Date.now()
+    expect(await f.index("thr_1").catch((error: unknown) => error)).toBeInstanceOf(
+      AgentTurnIndexingDeferred
+    )
+    const progress = await f.progress("thr_1")
+    expect(progress!.failures).toBe(4)
+    expect(progress!.deferredUntil!.getTime()).toBeGreaterThanOrEqual(before + 5 * 60_000)
+    expect(progress!.deferredUntil!.getTime()).toBeLessThanOrEqual(Date.now() + 7.5 * 60_000)
+    expect(f.failures).toEqual([])
   })
 
   test("a failure no retry fixes is reported once, and waits for the thread to change", async () => {
