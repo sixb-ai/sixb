@@ -15,8 +15,10 @@ function telemetryEvent(cursor: string): SixbEvent {
       objectTypeId: "device",
       objectId: "fan-1",
       propertyId: "rpm",
-      value: 1,
-      at: "2026-01-01T00:00:00.000Z",
+      count: 1,
+      from: "2026-01-01T00:00:00.000Z",
+      to: "2026-01-01T00:00:00.000Z",
+      latest: { value: 1, at: "2026-01-01T00:00:00.000Z" },
     },
   } as SixbEvent
 }

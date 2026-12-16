@@ -44,6 +44,22 @@ export interface BrokerRecord {
   readonly publishedAt: string
 }
 
+/** Retention passed a subscription's position before it delivered the records after it. */
+export interface BrokerTrim {
+  /** The newest record retention discarded. Records after it are still delivered. */
+  readonly lastTrimmedCursor: BrokerCursor
+}
+
+export interface BrokerSubscribeOptions {
+  /**
+   * Called when retention passes the subscription's position: a `read` after that position would
+   * be rejected as expired. Delivery then continues with the oldest retained record, so the
+   * subscriber has missed records and should recover from current state. A provider may only
+   * check for this when the option is given.
+   */
+  readonly onTrimmed?: (trim: BrokerTrim) => void
+}
+
 /** One directional broker page plus the opaque cursor to continue from. */
 export interface BrokerPage {
   readonly records: readonly BrokerRecord[]
@@ -54,7 +70,11 @@ export interface BrokerPage {
 }
 
 export interface Broker {
-  /** Ensures a retained stream exists for the given project. */
+  /**
+   * Ensures a retained stream exists for the given project, with the stream's retention: an
+   * existing stream takes the retention it is ensured with, so a limit added later applies to it.
+   * A lowered limit takes effect by the next append.
+   */
   ensureStream(params: { projectId: string; stream: BrokerStreamDefinition }): Promise<void>
 
   /** Appends records to an ensured stream. */
@@ -120,6 +140,8 @@ export interface Broker {
    * Unsubscribe stops further delivery, not an already running callback. Its
    * owner must cancel/drain that work; provider close must not wait indefinitely
    * for an uncooperative handler. Return values other than promises are ignored.
+   *
+   * A subscriber that falls behind retention is told through `options.onTrimmed`.
    */
   subscribe(
     params: {
@@ -130,7 +152,8 @@ export interface Broker {
       names?: readonly string[]
       keys?: readonly string[]
     },
-    handler: (records: readonly BrokerRecord[]) => unknown
+    handler: (records: readonly BrokerRecord[]) => unknown,
+    options?: BrokerSubscribeOptions
   ): Promise<() => void>
 
   /**

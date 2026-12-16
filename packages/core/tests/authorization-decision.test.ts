@@ -277,10 +277,7 @@ const envelope = {
   occurredAt: "2026-01-01T00:00:00.000Z",
   correlationId: "correlation-1",
   cursor: "c1",
-  origin: { kind: "runtime" as const, requestId: "request-1" },
-  executor: { type: "request" as const, requestId: "request-1" },
   commitId: "commit-1",
-  commitOrdinal: 0,
 }
 
 const objectEvent: StoredObjectMutationEvent = {
@@ -288,7 +285,7 @@ const objectEvent: StoredObjectMutationEvent = {
   type: "object.created",
   topic: "objects",
   partitionKey: "note/n1",
-  payload: { objectTypeId: "note", primaryId: "n1", properties: {}, propertyChanges: {} },
+  payload: { objectTypeId: "note", primaryId: "n1", changes: {} },
 }
 
 const telemetryEvent: StoredTelemetryAppendedEvent = {
@@ -300,8 +297,10 @@ const telemetryEvent: StoredTelemetryAppendedEvent = {
     objectTypeId: "note",
     objectId: "n1",
     propertyId: "temp",
-    value: 1,
-    at: envelope.occurredAt,
+    count: 1,
+    from: envelope.occurredAt,
+    to: envelope.occurredAt,
+    latest: { value: 1, at: envelope.occurredAt },
   },
 }
 
@@ -316,7 +315,7 @@ const linkEvent: StoredLinkMutationEvent = {
     linkId: "author",
     targetTypeId: "user",
     targetId: "u1",
-    propertyChanges: {},
+    changes: {},
   },
 }
 

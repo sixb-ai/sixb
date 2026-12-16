@@ -1,5 +1,10 @@
-import { type BrokerRecord, waitForSubscriber } from "@sixb/core/broker"
+import {
+  type BrokerRecord,
+  type BrokerSubscribeOptions,
+  waitForSubscriber,
+} from "@sixb/core/broker"
 import type { RedisBrokerClient, RedisConnectionManager } from "./connection"
+import { compareStreamIds } from "./cursor"
 import { RedisBrokerError } from "./errors"
 import { decodeRecord } from "./serialization"
 import type { EnsuredStream } from "./stream-manager"
@@ -29,6 +34,8 @@ export interface RedisSubscriptionPumpOptions {
   readonly batchSize: number
   readonly blockMs: number
   readonly handler: (records: readonly BrokerRecord[]) => unknown
+  /** When given, each batch read checks whether retention passed the cursor first. */
+  readonly onTrimmed?: BrokerSubscribeOptions["onTrimmed"]
 }
 
 /** Owns one retained XREAD cursor and replaces its disposable client after connection failure. */
@@ -67,8 +74,12 @@ export class RedisSubscriptionPump implements ActiveSubscription {
     try {
       while (!signal.aborted) {
         let entries: readonly RedisStreamEntry[]
+        let trimmedThrough: string | undefined
         try {
+          const before = await this.trimBoundary(signal)
           entries = await this.xread(signal)
+          const after = entries.length > 0 ? await this.trimBoundary(signal) : undefined
+          trimmedThrough = missedThrough(this.cursor, before, after, entries[0]?.id)
           retryAttempt = 0
         } catch (error) {
           if (signal.aborted) break
@@ -83,6 +94,8 @@ export class RedisSubscriptionPump implements ActiveSubscription {
           continue
         }
 
+        if (trimmedThrough !== undefined && !signal.aborted) this.reportTrim(trimmedThrough)
+
         const records = this.decode(entries)
         try {
           if (records.length > 0 && !signal.aborted) {
@@ -91,7 +104,13 @@ export class RedisSubscriptionPump implements ActiveSubscription {
         } catch {
           // Handler failures are swallowed per the Broker subscribe contract.
         }
-        if (!signal.aborted) this.cursor = entries.at(-1)?.id ?? this.cursor
+        if (signal.aborted) continue
+        this.cursor = entries.at(-1)?.id ?? this.cursor
+        // Records up to the trim boundary may still be present until the trim after an append
+        // removes them; they are out of retention, so the next read starts after the boundary.
+        if (trimmedThrough !== undefined && compareStreamIds(this.cursor, trimmedThrough) < 0) {
+          this.cursor = trimmedThrough
+        }
       }
     } finally {
       this.options.connectionManager.closeClient(this.client)
@@ -127,21 +146,54 @@ export class RedisSubscriptionPump implements ActiveSubscription {
   }
 
   private async xread(signal: AbortSignal): Promise<readonly RedisStreamEntry[]> {
-    const timeoutMs = this.options.blockMs + WATCHDOG_GRACE_MS
+    const reply = await this.watched(
+      this.client.send("XREAD", [
+        "COUNT",
+        String(this.options.batchSize),
+        "BLOCK",
+        String(this.options.blockMs),
+        "STREAMS",
+        this.options.stream.keys.streamKey,
+        this.cursor,
+      ]),
+      this.options.blockMs + WATCHDOG_GRACE_MS,
+      signal
+    )
+    return parseXReadEntries(reply)
+  }
+
+  /** The id of the newest record retention discarded, read only for a subscriber that asked. */
+  private async trimBoundary(signal: AbortSignal): Promise<string | undefined> {
+    if (this.options.onTrimmed === undefined) return undefined
+
+    const [lastTrimmedId] = await this.watched(
+      this.client.hmget(this.options.stream.keys.metaKey, ["lastTrimmedId"]),
+      WATCHDOG_GRACE_MS,
+      signal
+    )
+    return lastTrimmedId ?? undefined
+  }
+
+  private reportTrim(lastTrimmedCursor: string): void {
+    try {
+      this.options.onTrimmed?.({ lastTrimmedCursor })
+    } catch (error) {
+      console.error("[RedisBroker] onTrimmed threw:", error)
+    }
+  }
+
+  /** Bounds one command on the subscription's connection, which a stall would hold forever. */
+  private async watched<T>(
+    command: Promise<T>,
+    timeoutMs: number,
+    signal: AbortSignal
+  ): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined
     let onAbort: (() => void) | undefined
 
     try {
-      const reply = await Promise.race([
-        this.client.send("XREAD", [
-          "COUNT",
-          String(this.options.batchSize),
-          "BLOCK",
-          String(this.options.blockMs),
-          "STREAMS",
-          this.options.stream.keys.streamKey,
-          this.cursor,
-        ]),
+      return await Promise.race([
+        command,
         new Promise<never>((_resolve, reject) => {
           timer = setTimeout(() => {
             reject(
@@ -156,7 +208,6 @@ export class RedisSubscriptionPump implements ActiveSubscription {
           signal.addEventListener("abort", onAbort, { once: true })
         }),
       ])
-      return parseXReadEntries(reply)
     } catch (error) {
       if (signal.aborted) throw error
       if (error instanceof RedisBrokerError) throw error
@@ -197,6 +248,31 @@ export class RedisSubscriptionPump implements ActiveSubscription {
 
 function retryDelay(attempt: number): number {
   return Math.min(RETRY_INITIAL_DELAY_MS * 2 ** attempt, RETRY_MAX_DELAY_MS)
+}
+
+/**
+ * Through which record a read missed what retention discarded, from the trim boundary read before
+ * and after it. Records after the cursor discarded before the read were never read. A boundary that
+ * moved during the read only counts below the first record it returned: past that, retention
+ * discarded records this subscriber just received.
+ */
+function missedThrough(
+  cursor: string,
+  before: string | undefined,
+  after: string | undefined,
+  firstRead: string | undefined
+): string | undefined {
+  let missed = before !== undefined && compareStreamIds(cursor, before) < 0 ? before : undefined
+  if (
+    after !== undefined &&
+    firstRead !== undefined &&
+    compareStreamIds(cursor, after) < 0 &&
+    compareStreamIds(after, firstRead) < 0 &&
+    (missed === undefined || compareStreamIds(missed, after) < 0)
+  ) {
+    missed = after
+  }
+  return missed
 }
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {

@@ -7,12 +7,6 @@ import { join } from "node:path"
 import { checkStorageSchema, InMemoryStorage, migrateStorage } from "@sixb/core"
 import { parseActionRunFailure } from "@sixb/core/internal/action-run-storage"
 import { parseSixbFailure } from "@sixb/core/internal/errors"
-import {
-  materializationEvent,
-  type OntologyMaterializationEventAttribution,
-  type OntologyMaterializationEventCommit,
-  type OntologyMaterializationEventDraft,
-} from "@sixb/core/internal/materialization"
 import { canonicalJson } from "@sixb/core/internal/ontology-storage-provider"
 import {
   AGENT_RUN_FAILURE_CODES,
@@ -24,6 +18,7 @@ import {
   WORKFLOW_RUN_FAILURE_CODES,
 } from "@sixb/core/storage"
 import { legacySourceFixture } from "../../tests/legacy-source-fixture"
+import { envelopesAt053, eventsAfter054, outboxAt053 } from "../../tests/outbox-053-fixture"
 import { SqliteStorage } from "../src"
 import { SqliteActionRunStorage } from "../src/action-run-storage"
 import { SqliteArtifactStorage } from "../src/artifact-storage"
@@ -1923,61 +1918,8 @@ describe("SQLite storage migrations", () => {
   })
 
   describe("054 slim ontology outbox", () => {
-    const commit: OntologyMaterializationEventCommit = {
-      projectId: "p",
-      id: "c-1",
-      committedAt: "2026-10-01T08:00:00.000Z",
-      origin: { kind: "runtime", requestId: "req-1" },
-    }
-    /** What the execution below says, and what 053 copied onto the commit. */
-    const attribution: OntologyMaterializationEventAttribution = {
-      correlationId: "correlation-1",
-      requestedBy: { type: "user", id: "alice" },
-      executor: { type: "request", requestId: "req-1" },
-    }
-    const drafts: readonly OntologyMaterializationEventDraft[] = [
-      {
-        type: "object.created",
-        payload: { objectTypeId: "Device", primaryId: "d-1", properties: { b: 2, a: [1] } },
-      },
-      {
-        type: "object.updated",
-        payload: {
-          objectTypeId: "Device",
-          primaryId: "d-1",
-          properties: { a: true },
-          propertyChanges: { a: { operation: "updated", before: [1], after: true } },
-        },
-      },
-      {
-        type: "link.created",
-        payload: {
-          sourceTypeId: "Device",
-          sourceId: "d-1",
-          linkId: "owner",
-          targetTypeId: "User",
-          targetId: "u-1",
-        },
-      },
-      {
-        type: "telemetry.appended",
-        payload: {
-          objectTypeId: "Device",
-          objectId: "d-1",
-          propertyId: "temperature",
-          value: 21.5,
-          at: "2026-10-01T07:59:00.000Z",
-        },
-      },
-    ]
-    const envelopes = drafts.map((draft, ordinal) =>
-      materializationEvent(
-        draft,
-        { id: `e-${ordinal}`, commitOrdinal: ordinal },
-        commit,
-        attribution
-      )
-    )
+    const { commit, execution, drafts } = outboxAt053
+    const envelopes = envelopesAt053()
 
     /** A database at 053 holding `commit` and its events as 053 stored them. */
     function databaseAt053(stored = envelopes): Database {
@@ -1997,8 +1939,8 @@ describe("SQLite storage migrations", () => {
            'revision', json('{}'), json('{}'), '2026-10-01T08:00:00.000Z')`,
         [
           canonicalJson(commit.origin),
-          canonicalJson(attribution.requestedBy),
-          canonicalJson(attribution.executor),
+          canonicalJson(execution.requestedBy),
+          canonicalJson(execution.executor),
         ]
       )
       for (const envelope of stored) {
@@ -2018,9 +1960,9 @@ describe("SQLite storage migrations", () => {
       return db
     }
 
-    // Removal proof: keep `propertyChanges` in a created draft, or drop a context field from the
-    // rebuild; the claimed events no longer equal what 053 stored.
-    test("keeps every pending event exactly as consumers would have received it", async () => {
+    // Removal proof: keep `propertyChanges` in a created draft; the stored events no longer equal
+    // the drafts, and the claimed ones no longer equal the events written now.
+    test("keeps every pending event and delivers it as an event written now", async () => {
       const db = databaseAt053()
       try {
         await migration("054-slim-ontology-outbox").up(db)
@@ -2040,7 +1982,7 @@ describe("SQLite storage migrations", () => {
           leaseId: "lease",
           leaseExpiresAt: "2026-10-01T09:01:00.000Z",
         })
-        expect(claimed.map((row) => row.envelope)).toStrictEqual(envelopes)
+        expect(claimed.map((row) => row.envelope)).toStrictEqual(eventsAfter054())
       } finally {
         db.close()
       }

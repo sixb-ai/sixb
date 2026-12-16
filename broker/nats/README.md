@@ -72,8 +72,8 @@ NATS names or subjects.
 
 ## Retention
 
-`streamRetention` overrides individual limits by stream id when creating a stream.
-Omitted limits keep the defaults supplied by the runtime:
+`streamRetention` overrides individual limits by stream id. Omitted limits keep the
+defaults supplied by the runtime:
 
 ```typescript
 new NatsBroker({
@@ -86,8 +86,17 @@ new NatsBroker({
 
 Supplied limits must be positive safe integers. `maxAgeMs`, `maxRecords`, and `maxBytes`
 map to JetStream `max_age`, `max_msgs`, and `max_bytes`. Streams use `discard: old`, so bounded
-streams drop the oldest records when retention limits are reached. Existing
-stream configurations are not rewritten by the provider.
+streams drop the oldest records when retention limits are reached. `ensureStream()` updates an
+existing stream's limits to the ones it is called with, so a limit added later applies to streams
+an earlier version created; the stream's other settings are left as they are. Set limits through
+`streamRetention`, not on the stream.
+
+A subscriber that passes `onTrimmed` is told when retention passed its position before it read the
+messages after it. JetStream skips discarded messages without a word, and a filtered consumer skips
+non-matching ones the same way, so a jump in sequence reads the stream's first retained message
+once to tell the two apart. It does so only while the subscriber has a backlog: a caught-up
+subscriber of other types' messages is not told of ones retention dropped after it had read up to
+them.
 
 ## Behavior Notes
 

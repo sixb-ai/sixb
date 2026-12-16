@@ -1,43 +1,38 @@
-import type { Redactions } from "../../security/types"
 import type { EventEnvelope } from "../envelope"
-import type { PropertyChangeMap } from "../property-changes"
+import type { PropertyChanges } from "../property-changes"
 
-export interface ObjectMutationEventPayload<TValue = unknown> {
+/**
+ * An object event names the object and the properties that changed. It carries no values: a
+ * consumer that needs them reads the object.
+ */
+export interface ObjectEventPayload {
   objectTypeId: string
   primaryId: string
-  properties: Record<string, TValue>
-  propertyChanges: PropertyChangeMap<TValue>
-  /** Properties omitted for this reader, which lacks their clearance. Never stored. */
-  redactions?: Redactions
-}
-
-export interface ObjectDeletedEventPayload<TValue = unknown> {
-  objectTypeId: string
-  primaryId: string
-  propertyChanges: PropertyChangeMap<TValue>
-  /** Properties omitted for this reader, which lacks their clearance. Never stored. */
-  redactions?: Redactions
+  changes: PropertyChanges
 }
 
 export interface ObjectCreatedEvent extends EventEnvelope {
   type: "object.created"
   topic: "objects"
   partitionKey: string
-  payload: ObjectMutationEventPayload
+  commitId: string
+  payload: ObjectEventPayload
 }
 
 export interface ObjectUpdatedEvent extends EventEnvelope {
   type: "object.updated"
   topic: "objects"
   partitionKey: string
-  payload: ObjectMutationEventPayload
+  commitId: string
+  payload: ObjectEventPayload
 }
 
 export interface ObjectDeletedEvent extends EventEnvelope {
   type: "object.deleted"
   topic: "objects"
   partitionKey: string
-  payload: ObjectDeletedEventPayload
+  commitId: string
+  payload: ObjectEventPayload
 }
 
 export type ObjectEvent = ObjectCreatedEvent | ObjectUpdatedEvent | ObjectDeletedEvent

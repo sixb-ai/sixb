@@ -30,9 +30,9 @@ import { ProjectionWorker } from "../src"
 
 // A step computed `title` from the marked `amount`, and `Invoice.title` declared the marking. The
 // step is fixed and the marking removed; the pipeline reruns and the projection applies a version
-// whose titles are real. Objects then hold real titles, but events still hold the amounts: in the
-// `before` values the projection replaced, in the rows it deleted, and in what a user's edit
-// recorded of the object. No event names the version those values came from.
+// whose titles are real. Objects then hold real titles. Events name what changed and carry no
+// values, so none holds an amount: not the `before` values the projection replaced, not the rows
+// it deleted, not what a user's edit changed.
 //
 // Pipeline versions are committed as the pipeline worker commits them (producer, inputs, lineage):
 // the in-memory lake cannot analyze SQL.
@@ -213,10 +213,9 @@ function amountsIn(events: readonly StoredDomainEvent[]): string[] {
   return found
 }
 
-describe("events keep the markings of the versions their values came from", () => {
+describe("events hold no values a marking covered", () => {
   let app: Deployment
   let stored: readonly StoredDomainEvent[]
-  let fixed: DatasetVersion
 
   beforeAll(async () => {
     const shared = {
@@ -242,21 +241,21 @@ describe("events keep the markings of the versions their values came from", () =
     // and with a new inv-3, and the projection applies the fixed version.
     app = deploy(shared, false)
     const dayThree = [RAW[0]!, { id: "inv-3", title: "Pump service", amount: "75" }]
-    fixed = await runPipeline(shared.lake, dayThree, dayThree, "title")
+    const fixed = await runPipeline(shared.lake, dayThree, dayThree, "title")
     expect((await project(app, fixed)).status).toBe("succeeded")
 
     stored = await app.host.events.read()
   })
 
-  const fromFixedVersion = (type: StoredDomainEvent["type"], primaryId: string) => {
-    const event = stored.find(
-      (candidate) =>
-        candidate.type === type &&
-        candidate.origin?.kind === "projection" &&
-        candidate.origin.datasetVersionId === fixed.versionId &&
-        candidate.topic === "objects" &&
-        candidate.payload.primaryId === primaryId
-    )
+  const last = (type: StoredDomainEvent["type"], primaryId: string) => {
+    const event = [...stored]
+      .reverse()
+      .find(
+        (candidate) =>
+          candidate.type === type &&
+          candidate.topic === "objects" &&
+          candidate.payload.primaryId === primaryId
+      )
     if (!event) throw new Error(`[Test] No ${type} event for '${primaryId}'.`)
     return event
   }
@@ -266,56 +265,28 @@ describe("events keep the markings of the versions their values came from", () =
     expect(invoice?.properties.title).toBe("July maintenance")
   })
 
-  // Reproduce: in events/execution.ts, return `earlier: false` from `eventSources` for every event;
-  // the update delivers `propertyChanges.title.before`, the deletion `propertyChanges.title.before`
-  // and the user's edit `properties.title`, each an amount.
-  test("an update the fixed version applied does not deliver the title it replaced", async () => {
-    const [update] = await app.sales.events.visible([fromFixedVersion("object.updated", "inv-1")])
-    expect(amountsIn([update!])).toEqual([])
-    expect(update?.topic === "objects" && update.payload.redactions).toHaveProperty("title")
-  })
-
-  test("an object the fixed version created delivers its own title", async () => {
-    const [created] = await app.sales.events.visible([fromFixedVersion("object.created", "inv-3")])
-    expect(created?.type === "object.created" && created.payload.properties).toEqual({
-      id: "inv-3",
-      title: "Pump service",
-    })
-  })
-
-  test("a row the fixed version deleted does not deliver its values", async () => {
-    const [deleted] = await app.sales.events.visible([fromFixedVersion("object.deleted", "inv-2")])
-    expect(amountsIn([deleted!])).toEqual([])
-  })
-
-  test("a user's edit does not deliver the projected values it recorded", async () => {
-    const edit = stored.find(
-      (event) =>
-        event.type === "object.updated" &&
-        event.origin?.kind !== "projection" &&
-        event.payload.primaryId === "inv-1"
-    )
-    if (!edit) throw new Error("[Test] The user's edit was not recorded.")
-
-    const [delivered] = await app.sales.events.visible([edit])
-    expect(amountsIn([delivered!])).toEqual([])
-    expect(delivered?.type === "object.updated" && delivered.payload.properties).toMatchObject({
-      notes: "Checked",
-    })
-  })
-
-  test("no event a reader without the marking reads holds an amount", async () => {
+  // Reproduce: store each event's properties in its draft, in buildObjectEventDraft of
+  // materializer/effective/build-events.ts; the day-1 titles and the replaced values are amounts.
+  test("no event holds an amount, as stored or as delivered", async () => {
+    expect(amountsIn(stored)).toEqual([])
     expect(amountsIn(await app.sales.events.read())).toEqual([])
+    expect(amountsIn(await app.finance.events.read())).toEqual([])
   })
 
-  test("a reader with the marking reads every value", async () => {
-    const read = await app.finance.events.read()
-    expect(read).toHaveLength(stored.length)
-    expect(amountsIn(read).length).toBeGreaterThan(0)
+  test("events name what the fixed version changed, to readers with and without the marking", async () => {
+    const changes = async (reader: Deployment["sales"], event: StoredDomainEvent) => {
+      const [delivered] = await reader.events.visible([event])
+      return delivered?.topic === "objects" ? delivered.payload.changes : undefined
+    }
 
-    const [update] = await app.finance.events.visible([fromFixedVersion("object.updated", "inv-1")])
-    expect(update?.topic === "objects" && update.payload).toMatchObject({
-      propertyChanges: { title: { before: "120", after: "July maintenance" } },
-    })
+    for (const reader of [app.sales, app.finance]) {
+      expect(await changes(reader, last("object.updated", "inv-1"))).toEqual({ title: "updated" })
+      expect(await changes(reader, last("object.created", "inv-3"))).toMatchObject({
+        title: "created",
+      })
+      expect(await changes(reader, last("object.deleted", "inv-2"))).toMatchObject({
+        title: "cleared",
+      })
+    }
   })
 })

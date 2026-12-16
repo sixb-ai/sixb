@@ -47,9 +47,10 @@ const telemetryEvent = event({
     objectTypeId: "Sensor",
     objectId: "sensor-1",
     propertyId: "indoorTemperature",
-    value: 21.5,
-    unit: "celsius",
-    at: "2026-01-01T00:00:00.000Z",
+    count: 12,
+    from: "2025-12-31T23:00:00.000Z",
+    to: "2026-01-01T00:00:00.000Z",
+    latest: { value: 21.5, unit: "celsius", at: "2026-01-01T00:00:00.000Z" },
   },
 })
 
@@ -162,40 +163,28 @@ describe("events builder filter spec", () => {
 })
 
 describe("buildEventPredicate", () => {
-  test("property selectors match propertyChanges", () => {
+  test("property selectors match the changes an event names", () => {
     const matches = buildEventPredicate(events.object(Sensor).p.status.updated().ir)
     const changed = event({
       type: "object.updated",
       topic: "objects",
-      payload: {
-        objectTypeId: "Sensor",
-        primaryId: "sensor-1",
-        properties: { status: "online" },
-        propertyChanges: {
-          status: { operation: "updated", before: "offline", after: "online" },
-        },
-      },
+      payload: { objectTypeId: "Sensor", primaryId: "sensor-1", changes: { status: "updated" } },
     })
 
     expect(matches(changed)).toBe(true)
     expect(
       matches(
-        event({
-          ...changed,
-          payload: {
-            ...changed.payload,
-            propertyChanges: {
-              status: { operation: "created", after: "online" },
-            },
-          },
-        })
+        event({ ...changed, payload: { ...changed.payload, changes: { status: "created" } } })
       )
+    ).toBe(false)
+    expect(
+      matches(event({ ...changed, payload: { ...changed.payload, changes: { name: "updated" } } }))
     ).toBe(false)
   })
 })
 
 describe("telemetryUpdateFromEvent", () => {
-  test("maps the appended payload field-by-field and normalizes non-primitive values to JSON", () => {
+  test("maps the newest appended point and normalizes non-primitive values to JSON", () => {
     expect(telemetryUpdateFromEvent(telemetryEvent as never)).toEqual({
       type: "telemetryUpdate",
       projectId: "proj",
@@ -212,7 +201,15 @@ describe("telemetryUpdateFromEvent", () => {
       event({
         type: "telemetry.appended",
         topic: "telemetry",
-        payload: { objectTypeId: "S", objectId: "o", propertyId: "p", value: { a: 1 }, at: "t" },
+        payload: {
+          objectTypeId: "S",
+          objectId: "o",
+          propertyId: "p",
+          count: 1,
+          from: "t",
+          to: "t",
+          latest: { value: { a: 1 }, at: "t" },
+        },
       }) as never
     )
     expect(update.value).toBe('{"a":1}')

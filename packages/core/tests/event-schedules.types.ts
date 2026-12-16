@@ -80,7 +80,6 @@ const reviewPayment = defineWorkflowStep("review-payment")
   .input({
     invoice: ref(Invoice),
     payment: ref(Payment),
-    amount: "double",
   })
   .output({})
   .run(() => ({}))
@@ -89,21 +88,19 @@ defineWorkflow("review-high-payment")
   .input({
     invoice: ref(Invoice),
     payment: ref(Payment),
-    amount: "double",
   })
   .when(highValuePayment, ({ event }) => {
     const invoice: ObjectRef<"Invoice"> = event.source
     const payment: ObjectRef<"Payment"> = event.target
-    const amount: number = event.link.p.amount
+    event.link.id satisfies "payments"
+
+    // @ts-expect-error a mapper reads ids; a step reads the link's values when it runs
+    event.link.p
 
     // @ts-expect-error before/after are not part of the public event mapper context
     event.link.after
 
-    return {
-      invoice,
-      payment,
-      amount,
-    }
+    return { invoice, payment }
   })
   .then(reviewPayment)
 

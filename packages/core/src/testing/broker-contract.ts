@@ -893,6 +893,90 @@ export function runBrokerContractSuite<TBroker extends Broker>(
         })
       })
 
+      // Removal proof: keep a stream's first retention in `ensureStream` (the in-memory broker's
+      // `getOrCreateStream`, Redis's ensure script, or NATS's `ensureStream`); every record stays.
+      test("applies a limit added to an existing stream", async () => {
+        await withBroker(async (broker) => {
+          const stream = { id: "__capped_later" }
+          const record = (label: string) => ({ payload: { label, body: "x".repeat(600) } })
+          const [first] = await appendRecords(broker, {
+            projectId: "project-a",
+            stream,
+            records: [record("one"), record("two"), record("three")],
+          })
+
+          await appendRecords(broker, {
+            projectId: "project-a",
+            stream: { ...stream, retention: { maxBytes: 1_024 } },
+            records: [record("four")],
+          })
+
+          const retained = await broker.read({ projectId: "project-a", streamId: stream.id })
+          expect(retained.records.length).toBeLessThan(4)
+          expect(retained.records.at(-1)?.payload).toMatchObject({ label: "four" })
+          const expired = await broker
+            .read({ projectId: "project-a", streamId: stream.id, afterCursor: first?.cursor })
+            .catch((error) => error)
+          expect(expired).toBeInstanceOf(BrokerError)
+        })
+      })
+
+      // Removal proof: drop the `onTrimmed` call from the provider's subscription (the in-memory
+      // broker's `skipTrimmed`, Redis's `reportTrim`, or NATS's `TrimWatch`); the records
+      // retention discarded under the busy subscriber are missed without a word. NATS passes it
+      // either way, because the client prefetches the records before retention drops them; its
+      // e2e suite drives the backlog that makes the check reachable.
+      test("tells a subscriber that retention passed it, and keeps delivering", async () => {
+        await withBroker(async (broker) => {
+          const stream = { id: "__trimmed", retention: { maxRecords: 2 } }
+          await broker.ensureStream({ projectId: "project-a", stream })
+          let release!: () => void
+          const busy = new Promise<void>((resolve) => {
+            release = resolve
+          })
+          const delivered: string[] = []
+          const trims: string[] = []
+          const unsubscribe = await broker.subscribe(
+            { projectId: "project-a", streamId: stream.id },
+            async (records) => {
+              delivered.push(...records.map((record) => String(record.payload)))
+              await busy
+            },
+            { onTrimmed: (trim) => trims.push(trim.lastTrimmedCursor) }
+          )
+          const wait = (predicate: () => boolean) =>
+            waitUntil(predicate, {
+              timeoutMs: subscriptionDeliveryTimeoutMs,
+              intervalMs: subscriptionPollIntervalMs,
+              message: "Trimmed broker subscription did not progress",
+            })
+          try {
+            if (subscriptionSetupMs > 0) await sleep(subscriptionSetupMs)
+            const append = (payload: string) =>
+              broker.append({
+                projectId: "project-a",
+                streamId: stream.id,
+                records: [{ payload }],
+              })
+            await append("one")
+            await wait(() => delivered.length === 1)
+            for (const payload of ["two", "three", "four", "five"]) await append(payload)
+            release()
+            await wait(() => delivered.includes("five"))
+
+            // A provider that fetched records ahead delivers them; any it missed, it reported.
+            const missed = ["two", "three", "four"].filter(
+              (payload) => !delivered.includes(payload)
+            )
+            expect(missed.length === 0 || trims.length > 0).toBe(true)
+            expect(delivered.slice(-2)).toEqual(["four", "five"])
+          } finally {
+            release()
+            unsubscribe()
+          }
+        })
+      })
+
       test("retains only records within maxAgeMs", async () => {
         await withBroker(async (broker) => {
           const stream = { id: "__age_retained", retention: { maxAgeMs } }

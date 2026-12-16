@@ -7,6 +7,7 @@ import {
 } from "../src"
 import { DomainEventService, OntologyOutboxDispatcher, type StoredDomainEvent } from "../src/events"
 import type { OntologyMaterializationEvent, OntologyOutboxFailure } from "../src/storage"
+import type { InMemoryOntologyStorage } from "../src/storage/ontology/in-memory"
 import { getInMemoryOntologyStorageTestingAdapter } from "../src/storage/ontology/in-memory/testing"
 import { decorateOperationScopedMethodForTesting } from "../src/storage/operation-scope"
 import { createMaterializerFixture } from "./materializer-fixture"
@@ -84,6 +85,53 @@ describe("OntologyOutboxDispatcher", () => {
         publishedAt: NOW.toISOString(),
       })
     }
+  })
+
+  // Removal proof: publish the claimed rows as they are in publishClaim's caller; the old draft
+  // reaches the log with its whole object.
+  test("publishes a draft stored before events named their changes at the size of one written now", async () => {
+    const storage = new InMemoryStorage()
+    const events = new DomainEventService({ projectId: "project", broker: new InMemoryBroker() })
+    const { materializer } = createMaterializerFixture({ storage })
+    await seedObjectCreated(materializer, "request-old", "old")
+
+    // Store its draft as an earlier release did: the whole object.
+    const ontology = storage.ontology as InMemoryOntologyStorage
+    const state = ontology.snapshot()
+    for (const [id, row] of state.outbox) {
+      state.outbox.set(id, {
+        ...row,
+        event: {
+          type: "object.created",
+          payload: {
+            objectTypeId: "Device",
+            primaryId: "old",
+            properties: { name: "old", notes: "x".repeat(10_000) },
+          },
+        } as never,
+      })
+    }
+    ontology.restore(state)
+
+    const dispatcher = new OntologyOutboxDispatcher({
+      projectId: "project",
+      storage,
+      events,
+      ruleProperties: {
+        object: (objectTypeId) => (objectTypeId === "Device" ? ["name", "owner"] : undefined),
+        link: () => undefined,
+      },
+    })
+    await dispatcher.drain()
+    await dispatcher.stop()
+
+    const [published] = await events.read()
+    expect(published?.payload).toEqual({
+      objectTypeId: "Device",
+      primaryId: "old",
+      changes: { name: "created", notes: "created" },
+      values: { name: "old", owner: null },
+    })
   })
 
   test("reschedules publication failures with deterministic bounded exponential jitter", async () => {
@@ -439,19 +487,11 @@ function objectCreatedEnvelope(id: string): OntologyMaterializationEvent {
     projectId: "project",
     occurredAt: NOW.toISOString(),
     correlationId: "correlation-1",
-    origin: { kind: "runtime", requestId: "request-1" },
-    executor: { type: "request", requestId: "request-1" },
     commitId: "commit-1",
-    commitOrdinal: 0,
     type: "object.created",
     topic: "objects",
     partitionKey: "Device:one",
-    payload: {
-      objectTypeId: "Device",
-      primaryId: "one",
-      properties: { name: "one" },
-      propertyChanges: { name: { operation: "created", after: "one" } },
-    },
+    payload: { objectTypeId: "Device", primaryId: "one", changes: { name: "created" } },
   }
 }
 

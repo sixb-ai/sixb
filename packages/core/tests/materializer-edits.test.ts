@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { emptyGrantIndex } from "../src/authorization"
 import { createTestingScope } from "../src/execution/scopes"
+import { eventAttribution } from "../src/materialization/event-envelopes"
 import { createEventId } from "../src/materializer"
 import { InMemoryStorage, type Storage, type StoredLinkSlotOverride } from "../src/storage"
 import { getInMemoryOntologyStorageTestingAdapter } from "../src/storage/ontology/in-memory/testing"
@@ -86,16 +87,15 @@ describe("ontology materializer edits", () => {
       leaseId: "principal-events",
       leaseExpiresAt: "2027-01-01T01:00:00.000Z",
     })
-    expect(event.envelope).toMatchObject({
-      correlationId: "principal-correlation",
-      requestedBy: { type: "user", id: "user-1" },
-      executor: { type: "request", requestId: "principal-request" },
-    })
+    expect(event.envelope.correlationId).toBe("principal-correlation")
+    // Who asked is the execution's to say, as lineage reads it: the event does not repeat it.
+    expect(event.envelope).not.toHaveProperty("requestedBy")
+    expect(event.envelope).not.toHaveProperty("executor")
   })
 
   test("attributes an Action write to its requester and its exact run", async () => {
-    // An Action runs with trusted-primitive authority: its events name the user who asked for it
-    // and the exact run, both read from the execution the commit references.
+    // An Action runs with trusted-primitive authority: its commit's lineage names the user who
+    // asked for it and the exact run, both read from the execution the commit references.
     // Reproduce by dropping `requestedBy` from `eventAttribution` in `materialization/event-envelopes.ts`.
     const storage = new InMemoryStorage()
     await storage.auth.users.create({ projectId: "project", id: "alice", email: "a@example.com" })
@@ -126,14 +126,11 @@ describe("ontology materializer edits", () => {
     })
     expect(commit).not.toHaveProperty("requestedBy")
     expect(commit).not.toHaveProperty("executor")
-    const [event] = await storage.ontology.outbox.claim({
+    const execution = await storage.executions.getById({
       projectId: "project",
-      now: "2027-01-01T00:00:00.000Z",
-      limit: 10,
-      leaseId: "action-events",
-      leaseExpiresAt: "2027-01-01T01:00:00.000Z",
+      id: commit!.executionId,
     })
-    expect(event.envelope).toMatchObject(attribution)
+    expect(eventAttribution(execution!)).toMatchObject(attribution)
   })
 
   test("rejects replaying one request id from a different execution", async () => {
@@ -1473,16 +1470,15 @@ describe("ontology materializer edits", () => {
       leaseId: "event-lease",
       leaseExpiresAt: "2027-01-01T01:00:00.000Z",
     })
+    // The outbox hands a commit's events over in their order in it, which their ids record.
     const envelopes = rows
       .map((row) => row.envelope)
       .filter((event) => event.commitId === created.commitId)
-      .sort((left, right) => left.commitOrdinal - right.commitOrdinal)
     expect(envelopes.map((event) => event.type)).toEqual([
       "object.created",
       "object.created",
       "link.created",
     ])
-    expect(envelopes.map((event) => event.commitOrdinal)).toEqual([0, 1, 2])
     expect(envelopes.map((event) => event.partitionKey)).toEqual([
       "Device:a",
       "Device:b",
@@ -1521,12 +1517,7 @@ describe("ontology materializer edits", () => {
       id: createEventId("project", updated.commitId, 0),
       type: "object.updated",
       partitionKey: "Device:a",
-      payload: {
-        properties: { name: "a" },
-        propertyChanges: {
-          note: { operation: "cleared", before: "remove-me", after: null },
-        },
-      },
+      payload: { objectTypeId: "Device", primaryId: "a", changes: { note: "cleared" } },
     })
 
     // Kind order, not operation order: an object's deletion precedes the deletion of its links.
@@ -1545,10 +1536,9 @@ describe("ontology materializer edits", () => {
     )
       .map((row) => row.envelope)
       .filter((event) => event.commitId === deleted.commitId)
-      .sort((left, right) => left.commitOrdinal - right.commitOrdinal)
-    expect(deletions.map((event) => [event.commitOrdinal, event.type])).toEqual([
-      [0, "object.deleted"],
-      [1, "link.deleted"],
+    expect(deletions.map((event) => [event.id, event.type])).toEqual([
+      [createEventId("project", deleted.commitId, 0), "object.deleted"],
+      [createEventId("project", deleted.commitId, 1), "link.deleted"],
     ])
   })
 })

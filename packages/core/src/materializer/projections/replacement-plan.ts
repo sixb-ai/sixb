@@ -163,7 +163,7 @@ function planReplacementObject(
 }
 
 function appendObjectChangeWork(
-  context: Pick<MaterializerContext, "ontology">,
+  context: Pick<MaterializerContext, "ontology" | "ruleProperties">,
   work: MaterializationWorkRecord[],
   sortKey: string,
   change: EffectiveObjectChange
@@ -173,7 +173,7 @@ function appendObjectChangeWork(
   for (const item of items) work.push(planWork(item, sortKey))
   appendUniqueValueWork(work, change, context.ontology)
   appendArtifactHolderWork(work, change, context.ontology)
-  work.push(eventWork(buildObjectMaterializationEventDraft(change)))
+  work.push(eventWork(buildObjectMaterializationEventDraft(change, context.ruleProperties)))
 }
 
 function planReplacementLink(
@@ -195,7 +195,7 @@ function planReplacementLink(
   const sortKey = linkRefSortKey(state.ref)
   work.push(classificationWork("link", linkRefKey(state.ref), sortKey))
   if (!change) return work
-  appendLinkChangeWork(work, sortKey, change)
+  appendLinkChangeWork(context, work, sortKey, change)
   return work
 }
 
@@ -260,6 +260,7 @@ function cardinalityWork(
 }
 
 function appendLinkChangeWork(
+  context: Pick<MaterializerContext, "ruleProperties">,
   work: MaterializationWorkRecord[],
   sortKey: string,
   change: EffectiveLinkChange
@@ -267,7 +268,7 @@ function appendLinkChangeWork(
   const items: MaterializationPlanWorkItem[] = []
   appendEffectiveLinkWork(items, change)
   for (const item of items) work.push(planWork(item, sortKey))
-  work.push(eventWork(buildLinkMaterializationEventDraft(change)))
+  work.push(eventWork(buildLinkMaterializationEventDraft(change, context.ruleProperties)))
 }
 
 /**

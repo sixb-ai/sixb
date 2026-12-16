@@ -11,6 +11,7 @@ import {
   type ReportLakeRetentionFailureInput,
   type ReportMaintenancePassFailureInput,
   type ReportOrchestratorDispatchFailureInput,
+  type ReportOrchestratorEventsMissedInput,
   type ReportRunFailureInput,
   type ReportVectorIndexingFailureInput,
   reportActionPhaseFailure as reportActionPhaseFailureWith,
@@ -23,6 +24,7 @@ import {
   reportLakeRetentionFailure as reportLakeRetentionFailureWith,
   reportMaintenancePassFailure as reportMaintenancePassFailureWith,
   reportOrchestratorDispatchFailure as reportOrchestratorDispatchFailureWith,
+  reportOrchestratorEventsMissed as reportOrchestratorEventsMissedWith,
   reportRunFailure as reportRunFailureWith,
   reportVectorIndexingFailure as reportVectorIndexingFailureWith,
 } from "./reports"
@@ -114,6 +116,13 @@ export function reportOrchestratorDispatchFailure(
   input: ReportOrchestratorDispatchFailureInput
 ): void {
   reportOrchestratorDispatchFailureWith(resolveSixbErrorReporter(host), error, input)
+}
+
+export function reportOrchestratorEventsMissed(
+  host: unknown,
+  input: ReportOrchestratorEventsMissedInput
+): void {
+  reportOrchestratorEventsMissedWith(resolveSixbErrorReporter(host), input)
 }
 
 export function reportArtifactLiveWriteFailure(

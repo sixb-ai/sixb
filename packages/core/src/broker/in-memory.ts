@@ -9,6 +9,7 @@ import type {
   BrokerRecordInput,
   BrokerStreamDefinition,
   BrokerStreamRetention,
+  BrokerSubscribeOptions,
 } from "./types"
 
 /** As long as Redis and NATS remember a key by default. */
@@ -43,6 +44,7 @@ interface Subscription {
   readonly names?: readonly string[]
   readonly keys?: readonly string[]
   readonly handler: (records: readonly BrokerRecord[]) => unknown
+  readonly onTrimmed?: BrokerSubscribeOptions["onTrimmed"]
   cursor: string
   pumping: boolean
   readonly controller: AbortController
@@ -205,7 +207,8 @@ export class InMemoryBroker implements Broker {
       names?: readonly string[]
       keys?: readonly string[]
     },
-    handler: (records: readonly BrokerRecord[]) => unknown
+    handler: (records: readonly BrokerRecord[]) => unknown,
+    options: BrokerSubscribeOptions = {}
   ): Promise<() => void> {
     assertProjectId(params.projectId)
     assertStreamId(params.streamId)
@@ -227,6 +230,7 @@ export class InMemoryBroker implements Broker {
       names: params.names,
       keys: params.keys,
       handler,
+      onTrimmed: options.onTrimmed,
       cursor:
         params.afterCursor ??
         (startMode === "earliest"
@@ -260,6 +264,9 @@ export class InMemoryBroker implements Broker {
         deduped: new Map(),
       }
       this.streams.set(key, storedStream)
+    } else {
+      // An existing stream takes the retention it is ensured with.
+      storedStream.definition = stream
     }
     this.applyRetention(storedStream)
     return storedStream
@@ -396,7 +403,7 @@ export class InMemoryBroker implements Broker {
     while (this.subscriptions.has(subscription)) {
       const stream = this.getEnsuredStream(subscription.projectId, subscription.streamId)
       this.applyRetention(stream)
-      this.assertCursorInRetainedRange(stream, subscription.cursor)
+      this.skipTrimmed(stream, subscription)
       const page = this.readForward(stream.records, {
         afterCursor: subscription.cursor,
         names: subscription.names,
@@ -416,6 +423,22 @@ export class InMemoryBroker implements Broker {
       }
       if (!this.subscriptions.has(subscription)) return
       subscription.cursor = page.cursor ?? subscription.cursor
+    }
+  }
+
+  /** Moves a subscription retention passed to the oldest retained record, and tells it. */
+  private skipTrimmed(stream: StoredStream, subscription: Subscription): void {
+    const firstRecord = stream.records[0]
+    const firstSequence =
+      firstRecord === undefined ? stream.nextSequence : BigInt(firstRecord.cursor)
+    if (BigInt(subscription.cursor) + 1n >= firstSequence) return
+
+    const lastTrimmedCursor = (firstSequence - 1n).toString()
+    subscription.cursor = lastTrimmedCursor
+    try {
+      subscription.onTrimmed?.({ lastTrimmedCursor })
+    } catch (error) {
+      console.error("[InMemoryBroker] onTrimmed threw:", error)
     }
   }
 

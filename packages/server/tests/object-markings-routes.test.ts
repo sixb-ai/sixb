@@ -199,8 +199,8 @@ describe("object routes with markings", () => {
 
 describe("event stream with markings", () => {
   // To see this fail, drop `view` from the subscription in `src/routes/ws/events.ts`: both events
-  // then arrive with `amount`.
-  test("replayed and live object events omit marked properties", async () => {
+  // then name `amount`.
+  test("replayed and live object events name no marked property", async () => {
     const { host, storage, trusted } = await createHost()
     const headers = await seedSession(storage, "usr_staff", [staff.id])
     const server = new SixbServer({
@@ -234,18 +234,17 @@ describe("event stream with markings", () => {
         .upsert({ properties: { id: "inv-3", title: "September", amount: 450 } })
       const live = await messages.next()
 
-      for (const [message, properties] of [
-        [replayed, { id: "inv-2", title: "August" }],
-        [live, { id: "inv-3", title: "September" }],
+      for (const [message, primaryId] of [
+        [replayed, "inv-2"],
+        [live, "inv-3"],
       ] as const) {
-        expect(message).toMatchObject({
-          type: "event",
-          event: { type: "object.created", payload: { properties } },
-        })
+        expect(message).toMatchObject({ type: "event", event: { type: "object.created" } })
         const { payload } = (message as { event: { payload: Record<string, unknown> } }).event
-        expect(payload.properties).toEqual(properties)
-        expect(payload.propertyChanges).not.toHaveProperty("amount")
-        expect(payload.redactions).toEqual({ amount: { reason: "missing_clearance" } })
+        expect(payload).toEqual({
+          objectTypeId: "Invoice",
+          primaryId,
+          changes: { id: "created", title: "created" },
+        })
       }
     } finally {
       ws.close()

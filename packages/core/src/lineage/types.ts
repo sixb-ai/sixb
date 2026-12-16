@@ -75,7 +75,7 @@ export interface EditLineageSource {
   /** On whose behalf the commit ran; absent for automatic or anonymous work. */
   readonly requestedBy?: AuthorizablePrincipal
   /**
-   * What wrote the commit, as its events name it. Absent when the commit is unknown, and when it
+   * What wrote the commit, as its execution names it. Absent when the commit is unknown, and when it
    * names a run the reader cannot view.
    */
   readonly executor?: EventExecutor

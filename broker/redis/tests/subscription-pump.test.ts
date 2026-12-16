@@ -224,6 +224,76 @@ test("drains promptly when stopped during a pending reconnect", async () => {
   }
 })
 
+// Removal proof: drop the boundary read before XREAD in RedisSubscriptionPump and judge the gap by
+// the read after it alone; the boundary that moved into the records just read reports a gap.
+test("tells a subscriber of the records retention discarded before its read, and no others", async () => {
+  const trims = await trimsReported([
+    // Retention moved into the records just read, after the read: nothing was missed.
+    { before: "3-0", entries: ["5-0", "6-0"], after: "5-0" },
+    // Records after 6-0 were discarded before the read, which starts at 9-0.
+    { before: "8-0", entries: ["9-0"], after: "8-0" },
+    // Records after 9-0 were discarded while the read ran, all of them before what it returned.
+    { before: "8-0", entries: ["12-0"], after: "11-0" },
+  ])
+
+  expect(trims).toEqual(["8-0", "11-0"])
+})
+
+interface ScriptedRead {
+  /** The trim boundary before the read, then after it. */
+  readonly before: string
+  readonly after: string
+  readonly entries: readonly string[]
+}
+
+/** The trims a pump starting at 4-0 reports across these reads, read in turn. */
+async function trimsReported(reads: readonly ScriptedRead[]): Promise<readonly string[]> {
+  let read = 0
+  let boundaryReads = 0
+  const trims: string[] = []
+  const client: RedisBrokerClient = {
+    ...fakeClient(async () => {
+      const next = reads[read++]
+      if (!next) return new Promise(() => {})
+      return [
+        [
+          stream.keys.streamKey,
+          next.entries.map((id) => [
+            id,
+            ["body", encodeRecord({ payload: id }, new Date().toISOString())],
+          ]),
+        ],
+      ]
+    }),
+    hmget: async () => {
+      const scripted = reads[Math.floor(boundaryReads / 2)]
+      const boundary = boundaryReads % 2 === 0 ? scripted?.before : scripted?.after
+      boundaryReads += 1
+      return [boundary ?? null]
+    },
+  }
+  let delivered = 0
+  const pump = new RedisSubscriptionPump({
+    connectionManager: { createSubscriptionClient: async () => client, closeClient: () => {} },
+    client,
+    stream,
+    batchSize: 10,
+    blockMs: 1,
+    handler: () => {
+      delivered += 1
+    },
+    onTrimmed: (trim) => trims.push(trim.lastTrimmedCursor),
+  })
+  try {
+    pump.start("4-0")
+    await waitUntil(() => delivered === reads.length, 250)
+    return trims
+  } finally {
+    pump.stop()
+    await withTimeout(pump.drain(), 250)
+  }
+}
+
 function fakeClient(send: RedisBrokerClient["send"]): RedisBrokerClient {
   return {
     connect: async () => undefined,

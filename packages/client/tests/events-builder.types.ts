@@ -3,7 +3,14 @@
 // and `.upserted()` on a wide object type must survive `Object.entries().map()`
 // WITHOUT tripping TS2589 — the recursion-prone path real components hit.
 // Checked by `cd packages/client && bun run typecheck` (tests are in the program).
-import { col, defineConnector, defineDataset, definePipeline, defineSync } from "@sixb/core"
+import {
+  col,
+  defineConnector,
+  defineDataset,
+  definePipeline,
+  defineSync,
+  type PropertyChangeOperation,
+} from "@sixb/core"
 import { defineObjectType, link, prop } from "@sixb/core/ontology"
 import { events } from "../src/events-builder"
 import { useEvents, useInvalidateOnEvent, useLatest, useLatestByObject } from "../src/events-hooks"
@@ -100,53 +107,40 @@ events
   .object(Sensor)
   .telemetry()
   .subscribe((event) => {
-    const value: unknown = event.payload.value
+    const value: unknown = event.payload.latest.value
     // @ts-expect-error — an untyped telemetry value is `unknown`, not `number`.
-    const narrowed: number = event.payload.value
+    const narrowed: number = event.payload.latest.value
     void [value, narrowed]
   })
 
-// `.upserted()` → ontology-typed `payload.properties`.
+// Object events name the object and the properties that changed, never their values.
 events
   .object(Sensor)
   .upserted()
   .subscribe((event) => {
-    const name: string = event.payload.properties.name
-    void name
-    // @ts-expect-error — `missing` is not a property of Sensor.
-    void event.payload.properties.missing
+    const objectTypeId: "Sensor" = event.payload.objectTypeId
+    const primaryId: string = event.payload.primaryId
+    void [objectTypeId, primaryId]
+    // @ts-expect-error — events carry no values: read the object.
+    void event.payload.properties
   })
 
-// `.deleted()` → identity payload, no `properties`.
 events
   .object(Sensor)
   .deleted()
   .subscribe((event) => {
-    const primaryId: string = event.payload.primaryId
-    // @ts-expect-error — a delete payload carries no `properties`.
-    void event.payload.properties
-    void primaryId
-  })
-
-events
-  .object(Sensor)
-  .created()
-  .subscribe((event) => {
-    const name: string = event.payload.properties.name
-    const change = event.payload.propertyChanges.name
-    void [name, change]
+    const objectTypeId: "Sensor" = event.payload.objectTypeId
+    const change: PropertyChangeOperation | undefined = event.payload.changes.name
+    void [objectTypeId, change]
   })
 
 events
   .object(Sensor)
   .p.name.updated()
   .subscribe((event) => {
-    const change = event.payload.propertyChanges.name
-    if (change?.operation === "updated") {
-      const before: unknown = change.before
-      const after: unknown = change.after
-      void [before, after]
-    }
+    const change: PropertyChangeOperation | undefined = event.payload.changes.name
+    // @ts-expect-error — a change names its operation, not its values.
+    void change?.before
   })
 
 // `.link(token)` validates the token against the type's links and yields the
@@ -166,7 +160,7 @@ events
   .created()
   .subscribe((event) => {
     const linkId: string = event.payload.linkId
-    const change = event.payload.propertyChanges.rank
+    const change: PropertyChangeOperation | undefined = event.payload.changes.rank
     void [linkId, change]
   })
 
@@ -175,7 +169,7 @@ events
   .link(Sensor.l.zone)
   .p.rank.updated()
   .subscribe((event) => {
-    const change = event.payload.propertyChanges.rank
+    const change: PropertyChangeOperation | undefined = event.payload.changes.rank
     void change
   })
 
@@ -240,7 +234,7 @@ events
   .telemetry()
   .byId("sensor-1")
   .subscribe((event) => {
-    const value: unknown = event.payload.value
+    const value: unknown = event.payload.latest.value
     void value
   })
 
@@ -333,8 +327,8 @@ events
   .object(WideThing)
   .upserted()
   .subscribe((event) => {
-    const summary: string[] = Object.entries(event.payload.properties).map(
-      ([key, value]) => `${key}:${String(value)}`
+    const summary: string[] = Object.entries(event.payload.changes).map(
+      ([key, operation]) => `${key}:${operation}`
     )
     void summary
   })
@@ -348,7 +342,7 @@ function useSensorLive(): void {
   })
 
   useEvents(events.object(Sensor).p.name.updated(), (event) => {
-    const change = event.payload.propertyChanges.name
+    const change: PropertyChangeOperation | undefined = event.payload.changes.name
     void change
   })
 

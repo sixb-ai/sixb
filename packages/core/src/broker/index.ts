@@ -12,4 +12,6 @@ export type {
   BrokerRetention,
   BrokerStreamDefinition,
   BrokerStreamRetention,
+  BrokerSubscribeOptions,
+  BrokerTrim,
 } from "./types"

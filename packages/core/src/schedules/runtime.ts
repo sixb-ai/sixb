@@ -1,7 +1,16 @@
+import { ruleValues } from "../events/legacy"
+import type { PropertyChanges } from "../events/property-changes"
+import { predicateProperties } from "../events/rule-properties"
 import { buildEventSelectorPredicate, type EventSelectorSpec } from "../events/selectors"
-import type { DomainEvent, PropertyChange, PropertyChangeMap } from "../events/types"
+import type { DomainEvent } from "../events/types"
+import type { JsonValue } from "../json"
+import type { StoredRuleValues } from "../materialization/events"
 import { evaluatePredicate } from "../predicates"
-import type { EventScheduleConditionScope, EventScheduleTriggerDefinition } from "./types"
+import type {
+  EventScheduleCondition,
+  EventScheduleConditionScope,
+  EventScheduleTriggerDefinition,
+} from "./types"
 
 export type RuntimeEventScheduleContext = Readonly<Record<string, unknown>>
 
@@ -22,6 +31,12 @@ export function eventScheduleSubscribedEventTypes(
   return schedule.trigger.source.types ?? []
 }
 
+/**
+ * The schedule's run for an event, or null when the event does not trigger it. A condition fires
+ * on the edge, when an update makes it true, and is decided on the rule values the event stores.
+ * An event stored before the condition existed holds none of the values it reads, and fires
+ * nothing.
+ */
 export function evaluateEventSchedule(
   schedule: RuntimeEventScheduleDefinition,
   event: DomainEvent
@@ -43,15 +58,20 @@ export function evaluateEventSchedule(
     }
   }
 
-  const afterProperties = propertiesForScope(event, condition.scope)
+  const read = conditionProperties(condition)
+  const stored = storedRuleValues(event, condition.scope, read)
+  if (!stored || !holdsEvery(stored.values, read)) return null
+
+  // A deletion leaves no state for a condition to hold in.
+  const after = event.type.endsWith(".deleted") ? {} : stored.values
   const fields = fieldsForEvent(event)
-  if (!evaluatePredicate(condition.predicate, { properties: afterProperties, fields })) {
+  if (!evaluatePredicate(condition.predicate, { properties: after, fields })) {
     return null
   }
 
   if (isUpdateEvent(event)) {
-    const beforeProperties = previousProperties(afterProperties, event.payload.propertyChanges)
-    if (evaluatePredicate(condition.predicate, { properties: beforeProperties, fields })) {
+    const before = priorValues(stored)
+    if (evaluatePredicate(condition.predicate, { properties: before, fields })) {
       return null
     }
   }
@@ -71,7 +91,6 @@ export function buildEventScheduleContext(event: DomainEvent): RuntimeEventSched
         object: {
           objectTypeId: event.payload.objectTypeId,
           primaryId: event.payload.primaryId,
-          p: currentProperties(event),
         },
       }
     case "link.created":
@@ -86,10 +105,7 @@ export function buildEventScheduleContext(event: DomainEvent): RuntimeEventSched
           objectTypeId: event.payload.targetTypeId,
           primaryId: event.payload.targetId,
         },
-        link: {
-          id: event.payload.linkId,
-          p: currentProperties(event),
-        },
+        link: { id: event.payload.linkId },
       }
     case "dataset.version.committed":
       return { ...event.payload }
@@ -122,75 +138,54 @@ function fieldsForEvent(event: DomainEvent): Readonly<Record<string, unknown>> {
   }
 }
 
-function propertiesForScope(
+interface StoredValues {
+  readonly values: Readonly<Record<string, JsonValue>>
+  readonly previous: Readonly<Record<string, JsonValue>>
+  readonly changes: PropertyChanges
+}
+
+/** The rule values an object or link event of the condition's scope stores. */
+function storedRuleValues(
   event: DomainEvent,
-  scope: EventScheduleConditionScope
-): Readonly<Record<string, unknown>> {
-  if (scope === "event.object" && event.topic !== "objects") {
-    return {}
-  }
+  scope: EventScheduleConditionScope,
+  read: readonly string[]
+): StoredValues | undefined {
+  if (scope === "event.object" && event.topic !== "objects") return undefined
+  if (scope === "event.link" && event.topic !== "links") return undefined
 
-  if (scope === "event.link" && event.topic !== "links") {
-    return {}
+  // Consumers that read the stream raw, as the orchestrator does, see what the event stores.
+  const {
+    values = {},
+    previous = {},
+    changes,
+  } = event.payload as StoredRuleValues & {
+    readonly changes: PropertyChanges
   }
-
-  return currentProperties(event)
+  return { values: ruleValues(values, read), previous, changes }
 }
 
-function currentProperties(event: DomainEvent): Readonly<Record<string, unknown>> {
-  const payload = event.payload
-  if (payload && typeof payload === "object" && "properties" in payload) {
-    return { ...((payload as { properties?: Record<string, unknown> }).properties ?? {}) }
+/** The rule values before an update: those it changed as they were, and created ones unset. */
+function priorValues(stored: StoredValues): Readonly<Record<string, JsonValue>> {
+  const before: Record<string, JsonValue> = { ...stored.values, ...stored.previous }
+  for (const [propertyId, operation] of Object.entries(stored.changes)) {
+    if (operation === "created") delete before[propertyId]
   }
-
-  if (payload && typeof payload === "object" && "propertyChanges" in payload) {
-    return propertiesFromChanges(
-      (payload as { propertyChanges: PropertyChangeMap }).propertyChanges,
-      "after"
-    )
-  }
-
-  return {}
-}
-
-function previousProperties(
-  afterProperties: Readonly<Record<string, unknown>>,
-  changes: PropertyChangeMap
-): Readonly<Record<string, unknown>> {
-  const before: Record<string, unknown> = { ...afterProperties }
-
-  for (const [propertyId, change] of Object.entries(changes)) {
-    if (change.operation === "created") {
-      delete before[propertyId]
-      continue
-    }
-    before[propertyId] = change.before
-  }
-
   return before
 }
 
-function propertiesFromChanges(
-  changes: PropertyChangeMap,
-  side: "before" | "after"
-): Readonly<Record<string, unknown>> {
-  const properties: Record<string, unknown> = {}
-
-  for (const [propertyId, change] of Object.entries(changes)) {
-    const value = propertyChangeValue(change, side)
-    if (value !== undefined) {
-      properties[propertyId] = value
-    }
-  }
-
-  return properties
+function holdsEvery(values: Readonly<Record<string, unknown>>, read: readonly string[]): boolean {
+  return read.every((propertyId) => propertyId in values)
 }
 
-function propertyChangeValue(change: PropertyChange, side: "before" | "after"): unknown {
-  if (side === "before") {
-    return change.operation === "created" ? undefined : change.before
+const propertiesRead = new WeakMap<EventScheduleCondition, readonly string[]>()
+
+function conditionProperties(condition: EventScheduleCondition): readonly string[] {
+  let read = propertiesRead.get(condition)
+  if (!read) {
+    read = [...predicateProperties(condition.predicate)]
+    propertiesRead.set(condition, read)
   }
-  return change.after
+  return read
 }
 
 function isUpdateEvent(

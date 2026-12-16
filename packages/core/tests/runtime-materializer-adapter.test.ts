@@ -129,14 +129,7 @@ describe("runtime object writes", () => {
     await published
     const events = await sixb.events.read()
     expect(events.length).toBeGreaterThan(0)
-    expect(
-      events.every(
-        (event) =>
-          event.correlationId === sixb.execution.correlationId &&
-          "executor" in event &&
-          !("requestedBy" in event)
-      )
-    ).toBe(true)
+    expect(events.every((event) => event.correlationId === sixb.execution.correlationId)).toBe(true)
   })
 
   test("upserts an absent identity as a create and an existing one as a patch", async () => {

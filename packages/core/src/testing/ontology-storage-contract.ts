@@ -21,7 +21,6 @@ import {
   commitExactObject,
   contractEditHeader,
   contractEditResult,
-  contractExecutor,
   ensureContractExecution,
   type OntologyContractStorage,
 } from "./ontology-contract-fixture"
@@ -194,9 +193,9 @@ export function runOntologyStorageContractSuite<TStorage extends OntologyStorage
       })
     })
 
-    // Removal proof: rebuild an event's attribution from anything but its commit's execution; the
-    // requester and correlation id below no longer match.
-    test("attributes events to their commit's execution, which the commit does not copy", async () => {
+    // Removal proof: read an event's correlation id from anything but its commit's execution; the
+    // ids below no longer match.
+    test("correlates events with their commit's execution, which the commit does not copy", async () => {
       await withStorage(async (storage) => {
         // The requester is a real principal: SQL executions reference it by foreign key.
         if (!storage.auth) throw new Error("The attribution contract requires auth storage.")
@@ -226,15 +225,14 @@ export function runOntologyStorageContractSuite<TStorage extends OntologyStorage
           leaseExpiresAt: "2027-01-01T01:00:00.000Z",
         })
         const envelopes = new Map(claimed.map((record) => [record.envelope.commitId, record]))
-        expect(envelopes.get("attributed")?.envelope).toMatchObject({
-          correlationId: "contract-correlation:attributed",
-          requestedBy,
-          executor: contractExecutor("attributed"),
-        })
-        const unattributedEnvelope = envelopes.get("unattributed")?.envelope
-        expect(unattributedEnvelope?.correlationId).toBe("contract-correlation:unattributed")
-        expect(unattributedEnvelope?.executor).toEqual(contractExecutor("unattributed"))
-        expect(unattributedEnvelope).not.toHaveProperty("requestedBy")
+        for (const id of ["attributed", "unattributed"]) {
+          const envelope = envelopes.get(id)?.envelope
+          expect(envelope?.correlationId).toBe(`contract-correlation:${id}`)
+          // Who wrote it is the commit's lineage, not the event's.
+          for (const attribution of ["requestedBy", "executor", "origin", "commitOrdinal"]) {
+            expect(envelope).not.toHaveProperty(attribution)
+          }
+        }
       })
     })
 

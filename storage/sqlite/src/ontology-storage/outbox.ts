@@ -19,22 +19,20 @@ import type {
   SummarizeOntologyOutboxInput,
 } from "@sixb/core/storage"
 import { ONTOLOGY_OUTBOX_FAILURE_CODES } from "@sixb/core/storage"
-import { type SqliteExecutionRow, sqliteExecutionRecord } from "../execution-storage"
 import {
   assertNonblank,
   assertPositiveInteger,
   assertTimestamp,
   claimedOutboxDraft,
-  parseJson,
   type SqliteOntologyOutboxRow,
   type SqliteRootOperation,
 } from "./shared"
 
 /** A commit's own fields, prefixed, beside every column of the execution it ran under. */
-interface SqliteOutboxContextRow extends SqliteExecutionRow {
+interface SqliteOutboxContextRow {
   readonly commit_id: string
   readonly commit_committed_at: string
-  readonly commit_origin: string
+  readonly correlation_id: string
 }
 
 export class SqliteOntologyOutboxStorage implements OntologyOutboxStorage {
@@ -96,11 +94,11 @@ export class SqliteOntologyOutboxStorage implements OntologyOutboxStorage {
           input.leaseExpiresAt,
           JSON.stringify(selected.map((row) => row.rowId))
         ) as SqliteOntologyOutboxRow[]
-      // Each commit and its execution are read once, however many of its events the batch holds.
+      // Each commit is read once, however many of its events the batch holds.
       const contexts = this.db
         .query(
           `SELECT commits.id AS commit_id, commits.committed_at AS commit_committed_at,
-             commits.origin AS commit_origin, executions.*
+             executions.correlation_id
            FROM json_each(?) AS requested
            CROSS JOIN ontology_commits AS commits
              ON commits.project_id = ? AND commits.id = requested.value
@@ -263,9 +261,8 @@ function outboxEventContext(projectId: string, row: SqliteOutboxContextRow): Out
       projectId,
       id: row.commit_id,
       committedAt: row.commit_committed_at,
-      origin: parseJson<OutboxEventContext["commit"]["origin"]>(row.commit_origin),
     },
-    execution: sqliteExecutionRecord(row),
+    correlationId: row.correlation_id,
   }
 }
 

@@ -4,9 +4,13 @@ import type {
 } from "../execution/authorized-object-reader"
 import type { Clearance } from "../execution/object-reader-clearance"
 import { type ObjectKey, visibleObjects } from "../execution/visible-objects"
+import type { JsonValue } from "../json"
+import type { ObjectQueryPredicate } from "../objects/query/ir"
 import { matchesPredicate } from "../objects/query/matches-predicate"
 import { type ObjectBatchKey, objectBatchKey } from "../storage"
-import type { PropertyChangeMap } from "./property-changes"
+import { ruleValues } from "./legacy"
+import type { PropertyChangeOperation, PropertyChanges } from "./property-changes"
+import { queryPredicateProperties } from "./rule-properties"
 import type {
   StoredDomainEvent,
   StoredObjectDeletedEvent,
@@ -32,24 +36,25 @@ export interface ObjectHistory {
  * The events, in order, whose objects a reader sees under the conditions it views their types
  * through. An event that names no conditioned type passes: its grants decided it.
  *
- * - An object's creation or update is decided on the state it carries, its deletion on the last
- *   state the object held.
- * - Link events and telemetry carry no state to decide on. The objects they name
- *   of a conditioned type are read through the reader as they are now, in one call for the batch.
- * - One that no longer exists is decided on the state it held when the event happened, from its
- *   last event before it. A reader who saw an object is told what its deletion removed, and
- *   one who never saw it is told nothing, as for a hidden object.
+ * - An object's creation or update is decided on the values it stores, as it left the object; its
+ *   deletion on the values the object held.
+ * - Link events and telemetry store no object values. The objects they name of a conditioned type
+ *   are read through the reader as they are now, in one call for the batch, and so is an object
+ *   whose event stores no value of a property its condition reads: one written before the rule.
+ * - One that no longer exists is decided on the values it held when the event happened, from its
+ *   last event before it. A reader who saw an object is told of its deletion, and one who never
+ *   saw it is told nothing, as for a hidden object.
  */
 export async function visibleUnderConditions(
   reader: AuthorizedObjectReader,
   events: readonly StoredDomainEvent[],
   conditions: ReadonlyMap<string, ReaderViewCondition>,
-  clearanceFor: (event: StoredDomainEvent) => Clearance,
+  clearance: Clearance,
   history: ObjectHistory
 ): Promise<readonly StoredDomainEvent[]> {
   if (conditions.size === 0) return events
 
-  const decisions = events.map((event) => decide(event, conditions, clearanceFor(event)))
+  const decisions = events.map((event) => decide(event, conditions, clearance))
 
   const named = decisions.flatMap((decision) =>
     typeof decision === "boolean" ? [] : decision.named
@@ -104,12 +109,7 @@ async function seenBeforeDeletion(
       const last = await history.lastEventBefore(events[index]!, object)
       if (!last) return false
 
-      const properties =
-        last.type === "object.deleted"
-          ? lastState(last.payload.propertyChanges)
-          : last.payload.properties
-
-      return matchesPredicate({ properties }, conditions.get(object.objectTypeId)!.predicate)
+      return matchesStored(last.payload.values, conditions.get(object.objectTypeId)!) === true
     })
   )
 
@@ -130,18 +130,16 @@ function decide(
 ): Decision {
   switch (event.topic) {
     case "objects": {
-      const condition = conditions.get(event.payload.objectTypeId)
+      const { objectTypeId, primaryId } = event.payload
+      const condition = conditions.get(objectTypeId)
       if (!condition) return true
       if (condition.hiddenBy(clearance)) return false
 
-      const properties =
-        event.type === "object.deleted"
-          ? lastState(event.payload.propertyChanges)
-          : event.payload.properties
-
-      // The object is visible in the state the event carries. An update after which it no longer
-      // is delivers nothing: the reader's copy stays stale until it reads the object again.
-      return matchesPredicate({ properties }, condition.predicate)
+      // The object is visible in the state the event leaves it in. An update after which it no
+      // longer is delivers nothing: the reader's copy stays stale until it reads the object again.
+      return (
+        matchesStored(event.payload.values, condition) ?? { named: [{ objectTypeId, primaryId }] }
+      )
     }
 
     case "links": {
@@ -179,33 +177,67 @@ export function withoutHiddenPriorState(
   const condition = conditions.get(stored.payload.objectTypeId)
   if (!condition) return shown
 
-  const prior = priorState(stored.payload.properties, stored.payload.propertyChanges)
-  if (matchesPredicate({ properties: prior }, condition.predicate)) return shown
+  const { previous, changes } = stored.payload
+  const values =
+    stored.payload.values &&
+    ruleValues(stored.payload.values, conditionProperties(condition.predicate))
+  if (matchesStored(values && priorValues(values, previous, changes), condition)) return shown
 
-  const propertyChanges = Object.fromEntries(
-    Object.entries(shown.payload.propertyChanges).flatMap(([propertyId, change]) =>
-      change.operation === "cleared"
-        ? []
-        : [[propertyId, { operation: "created" as const, after: change.after }]]
-    )
-  )
-
-  return { ...shown, payload: { ...shown.payload, propertyChanges } }
-}
-
-/** The properties an object held before an update, from its new state and what changed. */
-function priorState(
-  properties: Readonly<Record<string, unknown>>,
-  changes: PropertyChangeMap
-): Record<string, unknown> {
-  const prior: Record<string, unknown> = { ...properties }
-
-  for (const [propertyId, change] of Object.entries(changes)) {
-    if (change.operation === "created") delete prior[propertyId]
-    else prior[propertyId] = change.before
+  const shownChanges: Record<string, PropertyChangeOperation> = {}
+  for (const [propertyId, operation] of Object.entries(shown.payload.changes)) {
+    if (operation !== "cleared") shownChanges[propertyId] = "created"
   }
 
+  return { ...shown, payload: { ...shown.payload, changes: shownChanges } }
+}
+
+/** The rule values an object held before an update, from those it left and what changed. */
+function priorValues(
+  values: Readonly<Record<string, JsonValue>>,
+  previous: Readonly<Record<string, JsonValue>> | undefined,
+  changes: PropertyChanges
+): Record<string, JsonValue> {
+  const prior: Record<string, JsonValue> = { ...values, ...previous }
+  for (const [propertyId, operation] of Object.entries(changes)) {
+    if (operation === "created" && propertyId in prior) prior[propertyId] = null
+  }
   return prior
+}
+
+/**
+ * Whether stored rule values match a condition: undefined when they lack a property it reads,
+ * because the event was written before the rule that reads it.
+ *
+ * An event stores an unset property as null, to tell it from one it never recorded. An object
+ * holds no such key, so the values are matched without them: `exists()` decides the same way on
+ * the event as on the object.
+ */
+function matchesStored(
+  values: Readonly<Record<string, JsonValue>> | undefined,
+  condition: ReaderViewCondition
+): boolean | undefined {
+  const reads = conditionProperties(condition.predicate)
+  const known = values && ruleValues(values, reads)
+  if (reads.length > 0 && (known === undefined || reads.some((id) => !(id in known)))) {
+    return undefined
+  }
+
+  const properties: Record<string, JsonValue> = {}
+  for (const [propertyId, value] of Object.entries(known ?? {})) {
+    if (value !== null) properties[propertyId] = value
+  }
+  return matchesPredicate({ properties }, condition.predicate)
+}
+
+const propertiesRead = new WeakMap<ObjectQueryPredicate, readonly string[]>()
+
+function conditionProperties(predicate: ObjectQueryPredicate): readonly string[] {
+  let read = propertiesRead.get(predicate)
+  if (!read) {
+    read = [...queryPredicateProperties(predicate)]
+    propertiesRead.set(predicate, read)
+  }
+  return read
 }
 
 /** The objects of a conditioned type among these, which the reader must see. */
@@ -222,15 +254,4 @@ function namedObjects(
   }
 
   return { named: conditioned }
-}
-
-/** A deletion records every property the object held as cleared, with the value it had. */
-function lastState(changes: PropertyChangeMap): Record<string, unknown> {
-  const properties: Record<string, unknown> = {}
-
-  for (const [propertyId, change] of Object.entries(changes)) {
-    if (change.operation !== "created") properties[propertyId] = change.before
-  }
-
-  return properties
 }

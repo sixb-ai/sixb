@@ -1,7 +1,7 @@
 /**
  * Telemetry overlay model (exported via `@sixb/client` and `/hooks`).
  *
- * A normalized "latest value" shape derived from a `telemetry.appended` event,
+ * A normalized "latest value" shape derived from a `telemetry.appended` event's newest point,
  * shared by `useLatest`/`useLatestByObject` and the apps that render live
  * telemetry. Previously copy-pasted byte-for-byte across every app's
  * `lib/telemetryEvents.ts`; it lives here once.
@@ -25,6 +25,7 @@ export interface TelemetryUpdate {
 export function telemetryUpdateFromEvent(
   event: SixbEventOfType<"telemetry.appended">
 ): TelemetryUpdate {
+  const { value, at, unit } = event.payload.latest
   return {
     type: "telemetryUpdate",
     projectId: event.projectId,
@@ -32,10 +33,10 @@ export function telemetryUpdateFromEvent(
     objectTypeId: event.payload.objectTypeId,
     objectId: event.payload.objectId,
     propertyId: event.payload.propertyId,
-    value: normalizeTelemetryValue(event.payload.value),
-    timestamp: event.payload.at,
+    value: normalizeTelemetryValue(value),
+    timestamp: at,
     quality: "good",
-    unit: event.payload.unit,
+    unit,
   }
 }
 

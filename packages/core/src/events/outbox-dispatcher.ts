@@ -7,6 +7,8 @@ import type {
   Storage,
 } from "../storage"
 import { ONTOLOGY_OUTBOX_FAILURE_CODES } from "../storage/ontology/outbox"
+import { withRuleValuesOnly } from "./legacy"
+import type { RuleProperties } from "./rule-properties"
 import type { StableEventPublisher } from "./service"
 
 const DEFAULT_BATCH_SIZE = 1_000
@@ -36,6 +38,11 @@ export interface OntologyOutboxDispatcherOptions {
   readonly storage: Storage
   /** Internal publisher port. It cannot author or mutate persisted ontology facts. */
   readonly events: StableEventPublisher
+  /**
+   * The properties rules read. A draft stored before events named their changes holds its whole
+   * object, and is published with only these values. Without them it is published whole.
+   */
+  readonly ruleProperties?: RuleProperties
   readonly batchSize?: number
   readonly leaseDurationMs?: number
   readonly initialRetryDelayMs?: number
@@ -88,6 +95,7 @@ export class OntologyOutboxDispatcher {
   private readonly projectId: string
   private readonly storage: Storage
   private readonly events: StableEventPublisher
+  private readonly ruleProperties: RuleProperties | undefined
   private readonly batchSize: number
   private readonly leaseDurationMs: number
   private readonly initialRetryDelayMs: number
@@ -114,6 +122,7 @@ export class OntologyOutboxDispatcher {
     this.projectId = options.projectId
     this.storage = options.storage
     this.events = options.events
+    this.ruleProperties = options.ruleProperties
     this.batchSize = positiveInteger(options.batchSize ?? DEFAULT_BATCH_SIZE, "batchSize")
     this.leaseDurationMs = positiveInteger(
       options.leaseDurationMs ?? DEFAULT_LEASE_DURATION_MS,
@@ -230,7 +239,7 @@ export class OntologyOutboxDispatcher {
       if (this.stopRequested) return
       const rows = await this.claimBatch()
       if (rows.length === 0) return
-      const publishedCount = await this.publishClaim(rows)
+      const publishedCount = await this.publishClaim(this.withRuleValuesOnly(rows))
       if (this.stopRequested || publishedCount === 0 || rows.length < this.batchSize) return
       // In-memory/SQLite can resolve without I/O. Yield between full batches so catch-up cannot
       // monopolize the event loop, while keeping small post-commit deliveries immediate.
@@ -253,6 +262,18 @@ export class OntologyOutboxDispatcher {
         leaseExpiresAt: new Date(now + this.leaseDurationMs).toISOString(),
       })
     )
+  }
+
+  /** Claimed rows as the log stores them: an old draft keeps only the values rules read. */
+  private withRuleValuesOnly(
+    rows: readonly ClaimedOntologyOutboxRow[]
+  ): readonly ClaimedOntologyOutboxRow[] {
+    const rules = this.ruleProperties
+    if (rules === undefined) return rows
+    return rows.map((row) => {
+      const envelope = withRuleValuesOnly(row.envelope, rules)
+      return envelope === row.envelope ? row : { ...row, envelope }
+    })
   }
 
   private async publishClaim(rows: readonly ClaimedOntologyOutboxRow[]): Promise<number> {

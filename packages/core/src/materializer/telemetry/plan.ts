@@ -24,6 +24,7 @@ import { resolveObject, type WorkingObject, workingObjectFromState } from "../ed
 import {
   buildObjectMaterializationEventDraft,
   buildTelemetryMaterializationEventDraft,
+  type TelemetrySeriesAppend,
 } from "../effective/build-events"
 import { diffEffectiveObject } from "../effective/diff"
 import { loadState, oneStateRequest } from "../effective/load-state"
@@ -63,6 +64,16 @@ interface TelemetryPlanContext {
   readonly input: TelemetryAppend
   readonly identity: TimedCommitIdentity
 }
+
+/** A series' append while its points are counted in. */
+interface SeriesAppend extends TelemetrySeriesAppend {
+  count: number
+  from: string
+  latest: TelemetryPointWrite
+}
+
+/** What one object's points append to each of its series, by property id. */
+type SeriesAppends = Map<string, SeriesAppend>
 
 export async function planTelemetryAppend(
   context: MaterializerContext,
@@ -124,16 +135,17 @@ async function planTelemetryObject(
   counts: MutableTelemetryPlanCounts
 ): Promise<void> {
   const latest = new Map(working.latestTelemetry.map((point) => [point.series.propertyId, point]))
+  const appends: SeriesAppends = new Map()
 
   for (let start = group.start; start < group.end; start += context.batching.statePageRows) {
     const end = Math.min(group.end, start + context.batching.statePageRows)
     const points = planContext.input.points.slice(start, end)
-    const work = planTelemetryChunk(planContext, points, existingPoints, latest, counts)
+    const work = planTelemetryChunk(planContext, points, existingPoints, latest, appends, counts)
     await stageWorkBounded(context, storage, session, work)
   }
 
   working.latestTelemetry = [...latest.values()]
-  await stageTelemetryObjectPlan(context, storage, session, planContext, working, counts)
+  await stageTelemetryObjectPlan(context, storage, session, planContext, working, appends, counts)
 }
 
 async function loadTelemetryObjects(
@@ -159,11 +171,12 @@ function planTelemetryChunk(
   points: readonly TelemetryPointWrite[],
   existingPoints: ReadonlyMap<string, StoredTelemetryPoint>,
   latest: Map<string, StoredTelemetryPoint>,
+  appends: SeriesAppends,
   counts: MutableTelemetryPlanCounts
 ): MaterializationWorkRecord[] {
   const work: MaterializationWorkRecord[] = []
   for (const point of points) {
-    work.push(...planTelemetryPoint(planContext, point, existingPoints, latest, counts))
+    work.push(...planTelemetryPoint(planContext, point, existingPoints, latest, appends, counts))
   }
   return work
 }
@@ -199,6 +212,7 @@ function planTelemetryPoint(
   point: TelemetryPointWrite,
   existingPoints: ReadonlyMap<string, StoredTelemetryPoint>,
   latest: Map<string, StoredTelemetryPoint>,
+  appends: SeriesAppends,
   counts: MutableTelemetryPlanCounts
 ): MaterializationWorkRecord[] {
   const identityKey = telemetryPointKey(point.series, point.at)
@@ -212,11 +226,23 @@ function planTelemetryPoint(
   } else {
     countTelemetryPointChange(counts, existing)
     work.push(planWork(telemetryPointUpsert(point, existing, planContext.identity), sortKey))
-    work.push(eventWork(buildTelemetryMaterializationEventDraft(point)))
+    appendToSeries(appends, point)
   }
 
   updateLatestPoint(latest, point, existing, unchanged, planContext.identity)
   return work
+}
+
+/** Counts a written point into its series' one event, which keeps the span and the newest point. */
+function appendToSeries(appends: SeriesAppends, point: TelemetryPointWrite): void {
+  const append = appends.get(point.series.propertyId)
+  if (!append) {
+    appends.set(point.series.propertyId, { count: 1, from: point.at, latest: point })
+    return
+  }
+  append.count += 1
+  if (point.at < append.from) append.from = point.at
+  if (point.at > append.latest.at) append.latest = point
 }
 
 function telemetryPointUnchanged(
@@ -302,6 +328,7 @@ async function stageTelemetryObjectPlan(
   session: MaterializationSession,
   planContext: TelemetryPlanContext,
   working: WorkingObject,
+  appends: SeriesAppends,
   counts: MutableTelemetryPlanCounts
 ): Promise<void> {
   const resolved = resolveObject(context.ontology, working)
@@ -316,6 +343,9 @@ async function stageTelemetryObjectPlan(
   const work: MaterializationWorkRecord[] = [
     classificationWork("object", objectRefKey(working.ref), sortKey),
   ]
+  for (const append of appends.values()) {
+    work.push(eventWork(buildTelemetryMaterializationEventDraft(append)))
+  }
   if (change) {
     counts.latestObjectsChanged += 1
     const items: MaterializationPlanWorkItem[] = []
@@ -323,7 +353,7 @@ async function stageTelemetryObjectPlan(
     work.push(...items.map((item) => planWork(item, sortKey)))
     appendUniqueValueWork(work, change, context.ontology)
     appendArtifactHolderWork(work, change, context.ontology)
-    work.push(eventWork(buildObjectMaterializationEventDraft(change)))
+    work.push(eventWork(buildObjectMaterializationEventDraft(change, context.ruleProperties)))
   }
   await stageWorkBounded(context, storage, session, work)
 }

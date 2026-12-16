@@ -1,48 +1,24 @@
 import type { DomainEvent } from "@sixb/core"
 import { z } from "zod"
-import { JsonNullSchema, JsonValueSchema, RedactionsSchema } from "./common"
+import { JsonValueSchema } from "./common"
 
-const PropertyChangeSchema = z.discriminatedUnion("operation", [
-  z.object({ operation: z.literal("created"), after: JsonValueSchema }),
-  z.object({
-    operation: z.literal("updated"),
-    before: JsonValueSchema,
-    after: JsonValueSchema,
-  }),
-  z.object({
-    operation: z.literal("cleared"),
-    before: JsonValueSchema,
-    after: JsonNullSchema,
-  }),
-])
-
-const PropertyChangesSchema = z.record(PropertyChangeSchema)
-const ObjectMutationPayloadSchema = z.object({
+const PropertyChangesSchema = z
+  .record(z.enum(["created", "updated", "cleared"]))
+  .describe(
+    "The properties the event changed, and how: a creation names each property it sets, a deletion each the object or link held. Values are not included: read the object."
+  )
+const ObjectPayloadSchema = z.object({
   objectTypeId: z.string(),
   primaryId: z.string(),
-  properties: z.record(JsonValueSchema),
-  propertyChanges: PropertyChangesSchema,
-  redactions: RedactionsSchema.optional(),
+  changes: PropertyChangesSchema,
 })
-const ObjectDeletedPayloadSchema = z.object({
-  objectTypeId: z.string(),
-  primaryId: z.string(),
-  propertyChanges: PropertyChangesSchema,
-  redactions: RedactionsSchema.optional(),
-})
-const LinkSubjectSchema = z.object({
+const LinkPayloadSchema = z.object({
   sourceTypeId: z.string(),
   sourceId: z.string(),
   linkId: z.string(),
   targetTypeId: z.string(),
   targetId: z.string(),
-})
-const LinkMutationPayloadSchema = LinkSubjectSchema.extend({
-  properties: z.record(JsonValueSchema).optional(),
-  propertyChanges: PropertyChangesSchema,
-})
-const LinkDeletedPayloadSchema = LinkSubjectSchema.extend({
-  propertyChanges: PropertyChangesSchema,
+  changes: PropertyChangesSchema,
 })
 
 type OntologyEventType =
@@ -64,18 +40,21 @@ type OntologyEventPayloadSchemas = {
 
 /** Exact public payload shapes for authoritative ontology facts. */
 export const ONTOLOGY_EVENT_PAYLOAD_SCHEMAS = {
-  "object.created": ObjectMutationPayloadSchema,
-  "object.updated": ObjectMutationPayloadSchema,
-  "object.deleted": ObjectDeletedPayloadSchema,
-  "link.created": LinkMutationPayloadSchema,
-  "link.updated": LinkMutationPayloadSchema,
-  "link.deleted": LinkDeletedPayloadSchema,
+  "object.created": ObjectPayloadSchema,
+  "object.updated": ObjectPayloadSchema,
+  "object.deleted": ObjectPayloadSchema,
+  "link.created": LinkPayloadSchema,
+  "link.updated": LinkPayloadSchema,
+  "link.deleted": LinkPayloadSchema,
   "telemetry.appended": z.object({
     objectTypeId: z.string(),
     objectId: z.string(),
     propertyId: z.string(),
-    value: JsonValueSchema,
-    unit: z.string().optional(),
-    at: z.string(),
+    count: z.number().int().positive().describe("How many points the commit appended."),
+    from: z.string().describe("The earliest of those points."),
+    to: z.string().describe("The latest of those points."),
+    latest: z
+      .object({ value: JsonValueSchema, at: z.string(), unit: z.string().optional() })
+      .describe("The newest point. Read the series' history for the others."),
   }),
 } satisfies OntologyEventPayloadSchemas

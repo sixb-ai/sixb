@@ -64,7 +64,7 @@ import type {
 } from "../storage"
 import { assertObjectReadOutputWithinLimit, MAX_OBJECT_READ_FACETS } from "../storage"
 import { captureExecutionScope, resolveExecutionScopeAuthorization } from "./authorization"
-import type { Clearance, EventSources } from "./object-reader-clearance"
+import type { Clearance } from "./object-reader-clearance"
 import { ObjectReaderOntology } from "./object-reader-ontology"
 import { ObjectReaderSecurity } from "./object-reader-security"
 import { attachUserProfiles } from "./object-reader-users"
@@ -167,14 +167,6 @@ class AuthorizedObjectReaderImpl {
   /** What the reader cannot read now, for surfaces such as events that redact on their own. */
   static async clearance(reader: AuthorizedObjectReaderImpl): Promise<Clearance> {
     return reader.#security.clearance.current()
-  }
-
-  /** What the reader cannot read in an object event. */
-  static eventClearance(
-    reader: AuthorizedObjectReaderImpl,
-    sources: EventSources
-  ): Clearance | Promise<Clearance> {
-    return reader.#security.clearance.forEvent(sources)
   }
 
   /** The conditions the reader views object types through, by concrete type. */
@@ -918,18 +910,6 @@ export function getQueryDiscovery(reader: AuthorizedObjectReader): ObjectQueryDi
  */
 export function readerClearance(reader: AuthorizedObjectReader): Promise<Clearance> {
   return AuthorizedObjectReaderImpl.clearance(reader)
-}
-
-/**
- * What a reader cannot read in an object event: the current markings, with those of the versions
- * its values came from. A plain value for a reader those markings cannot affect, which reads no
- * version.
- */
-export function readerEventClearance(
-  reader: AuthorizedObjectReader,
-  sources: EventSources
-): Clearance | Promise<Clearance> {
-  return AuthorizedObjectReaderImpl.eventClearance(reader, sources)
 }
 
 /** A condition a reader views an object type through, for a surface that decides per object. */

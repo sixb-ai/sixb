@@ -14,12 +14,17 @@ import { Invoice } from "../ontology/invoice"
 
 function InvoiceActivity({ invoiceId }: { invoiceId: string }) {
   const state = useEvents(events.object(Invoice).byId(invoiceId).updated(), (event) => {
-    console.log("Invoice changed", event.payload.properties)
+    console.log("Invoice changed", event.payload.changes) // { status: "updated" }
   })
 
   return <span>{state.connected ? "Live" : "Offline"}</span>
 }
 ```
+
+An object or link event says what changed, not the values: its ids, and `changes`, which names
+each property with `"created"`, `"updated"` or `"cleared"`. Read the object for its current values.
+A creation names every property it set, and a deletion every property the object held. You see
+only the properties your grants and markings let you read.
 
 The hook manages subscription cleanup and reconnects. In a Sixb app, every subscription on the page shares one connection. For a standalone browser app, complete [client setup](overview.md#standalone-browser-apps) first, and wrap it in `SixbEventsProvider` to share one connection the same way.
 
@@ -39,6 +44,10 @@ The hook manages subscription cleanup and reconnects. In a Sixb app, every subsc
 Use topic builders such as `events.datasets()` and `events.schedules()` for broader subscriptions. `events.all()` selects all visible events.
 
 ## Read live telemetry
+
+A `telemetry.appended` event summarizes what one write appended to one series: `count` points
+from `from` to `to`, and the newest of them as `latest` (`value`, `at`, `unit`). Read the series'
+history for the other points.
 
 `useLatest` keeps the latest received value for each telemetry property:
 

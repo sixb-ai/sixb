@@ -195,7 +195,7 @@ function LiveDashboard() {
   // Typed telemetry value for one property.
   const { connected } = useEvents(
     events.object(Thermostat).telemetry(Thermostat.p.temperature),
-    (event) => console.log(event.payload.value)
+    (event) => console.log(event.payload.latest.value)
   )
 
   // Latest value per property for a single object.

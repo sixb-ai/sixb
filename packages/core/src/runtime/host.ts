@@ -67,6 +67,7 @@ import {
   type EventsAppendInput,
   OntologyOutboxDispatcher,
 } from "../events"
+import { ruleProperties } from "../events/rule-properties"
 import {
   captureExecutionScope,
   resolveExecutionScopeAuthorization,
@@ -377,16 +378,23 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
     assertWebhookRunStorage(connectors, this.storage)
     this.webhookRegistry = new WebhookRegistry({ connectors })
 
+    const rules = ruleProperties({
+      ontology: definitions.ontology,
+      viewConditions: definitions.security.listViewConditions(),
+      schedules: definitions.schedules.list(),
+    })
     this.materializer = createOntologyMaterializer({
       projectId: this.projectId,
       ontology: definitions.ontology,
       projections: definitions.projections,
       storage: this.storage,
+      ruleProperties: rules,
     })
     this.committedFacts = new OntologyOutboxDispatcher({
       projectId: this.projectId,
       storage: this.storage,
       events: this.eventService,
+      ruleProperties: rules,
       onDeliveryFailure: (error, failure) =>
         reportEventDeliveryFailure(errorReporter, error, {
           projectId: this.projectId,

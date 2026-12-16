@@ -147,7 +147,7 @@ describe("a property keeps the markings of the version it was projected from", (
     expect(await app.finance.objects.count({ query: byTitle })).toMatchObject({ count: 1 })
   })
 
-  test("object events are redacted under the markings applied now", async () => {
+  test("object events name only what the markings applied now let a reader read", async () => {
     const app = await deploy()
     const created = (events: readonly StoredDomainEvent[]) =>
       events.find(
@@ -158,14 +158,11 @@ describe("a property keeps the markings of the version it was projected from", (
       )
 
     const read = created(await app.sales.events.read())
-    expect(read?.type === "object.created" && read.payload.properties).toEqual({
-      id: "inv-1",
-      customerId: "c1",
-      summary: "Boiler",
+    expect(read?.topic === "objects" && read.payload.changes).toEqual({
+      customerId: "created",
+      id: "created",
+      summary: "created",
     })
-    expect(
-      read?.type === "object.created" && Object.keys(read.payload.redactions ?? {}).sort()
-    ).toEqual(["amount", "title"])
 
     const stored = await app.host.events.read()
     expect(await app.sales.events.visible(stored)).toEqual(await app.sales.events.read())
@@ -482,86 +479,5 @@ describe("the clearance of the code alone", () => {
     getAppliedMarkings(app.host).invalidate()
     await app.finance.objects.list({ objectTypeIds: [Invoice.id] })
     expect(app.calls.listActive).toBe(before)
-  })
-})
-
-describe("an object event a projection emitted keeps the markings of its origin version", () => {
-  async function projectionEvents() {
-    const app = await deploy()
-    const stored = (await app.host.events.read()).find(
-      (event) =>
-        event.type === "object.created" &&
-        event.topic === "objects" &&
-        event.payload.objectTypeId === Invoice.id
-    )
-    if (!stored) throw new Error("[Test] The invoice was not created.")
-
-    /** The same event, as the projection would have emitted it from this version. */
-    const from = (versionId: string): StoredDomainEvent => ({
-      ...stored,
-      origin: {
-        kind: "projection",
-        projectionId: "invoices",
-        projectionRunId: "projection-run",
-        datasetId: "invoices_normalized",
-        datasetVersionId: versionId,
-      },
-    })
-
-    const reads: string[] = []
-    const getVersion = app.lake.getVersion.bind(app.lake)
-    app.lake.getVersion = (datasetId, versionId) => {
-      reads.push(versionId)
-      return getVersion(datasetId, versionId)
-    }
-
-    const title = (event: StoredDomainEvent | undefined) =>
-      event?.topic === "objects" && event.type !== "object.deleted"
-        ? event.payload.properties.title
-        : "not an object event"
-
-    return { app, stored, from, reads, title }
-  }
-
-  // Reproduce: redact every event with readerClearance in the events runtime's visible; the
-  // day-1 event delivers the title computed from the amount once the compliant version applies.
-  test("an event from a leaking version stays redacted after a compliant version applies", async () => {
-    const { app, stored, from, reads, title } = await projectionEvents()
-    const leaking = from(app.version.versionId)
-    await app.fix()
-    const compliant = app.active[0]!.datasetVersion.versionId
-
-    // The host reads the compliant version it applied first.
-    await app.sales.objects.get(Invoice.id, "inv-1")
-
-    reads.length = 0
-    const [dayOne, fixed, runtime] = await app.sales.events.visible([
-      leaking,
-      from(compliant),
-      stored,
-    ])
-    expect(title(dayOne)).toBeUndefined()
-    expect(
-      dayOne?.topic === "objects" && Object.keys(dayOne.payload.redactions ?? {}).sort()
-    ).toEqual(["amount", "title"])
-    expect(title(fixed)).toBe("120")
-    // An event no projection emitted is read under the markings applied now.
-    expect(title(runtime)).toBe("120")
-
-    // One read per origin version, then none.
-    expect(reads.sort()).toEqual([app.version.versionId, compliant].sort())
-    await app.sales.events.visible([leaking, leaking])
-    expect(reads).toHaveLength(2)
-    expect(title((await app.finance.events.visible([leaking]))[0])).toBe("120")
-  })
-
-  // Reproduce: make AppliedMarkings.affects return true for any clearances; the cleared reader
-  // reads the origin version.
-  test("no version is read for a reader cleared for every column marking", async () => {
-    const { app, from, reads } = await projectionEvents()
-    reads.length = 0
-    await app.finance.events.visible([from(app.version.versionId)])
-    await app.trusted.events.visible([from(app.version.versionId)])
-    expect(reads).toEqual([])
   })
 })

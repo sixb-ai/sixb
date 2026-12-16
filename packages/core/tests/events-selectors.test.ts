@@ -185,10 +185,7 @@ describe("buildEventSelectorPredicate", () => {
           payload: {
             objectTypeId: "Invoice",
             primaryId: "inv-1",
-            properties: { amount: 700 },
-            propertyChanges: {
-              amount: { operation: "updated", before: 400, after: 700 },
-            },
+            changes: { amount: "updated" },
           },
         })
       )
@@ -202,10 +199,7 @@ describe("buildEventSelectorPredicate", () => {
           payload: {
             objectTypeId: "Invoice",
             primaryId: "inv-1",
-            properties: { status: "paid" },
-            propertyChanges: {
-              status: { operation: "updated", before: "draft", after: "paid" },
-            },
+            changes: { status: "updated" },
           },
         })
       )
@@ -223,8 +217,7 @@ describe("buildEventSelectorPredicate", () => {
           payload: {
             objectTypeId: "Invoice",
             primaryId: "inv-1",
-            properties: { amount: 700 },
-            propertyChanges: {},
+            changes: {},
           },
         })
       )
@@ -238,8 +231,7 @@ describe("buildEventSelectorPredicate", () => {
           payload: {
             objectTypeId: "Invoice",
             primaryId: "inv-2",
-            properties: { amount: 700 },
-            propertyChanges: {},
+            changes: {},
           },
         })
       )
@@ -257,10 +249,7 @@ describe("buildEventSelectorPredicate", () => {
           payload: {
             objectTypeId: "Invoice",
             primaryId: "inv-1",
-            properties: { amount: 700 },
-            propertyChanges: {
-              amount: { operation: "created", after: 700 },
-            },
+            changes: { amount: "created" },
           },
         })
       )
@@ -283,10 +272,7 @@ describe("buildEventSelectorPredicate", () => {
             linkId: "payments",
             targetTypeId: Payment.id,
             targetId: "pay-1",
-            properties: { amount: 700 },
-            propertyChanges: {
-              amount: { operation: "created", after: 700 },
-            },
+            changes: { amount: "created" },
           },
         })
       )
@@ -303,10 +289,7 @@ describe("buildEventSelectorPredicate", () => {
             linkId: "refunds",
             targetTypeId: Payment.id,
             targetId: "pay-1",
-            properties: { amount: 700 },
-            propertyChanges: {
-              amount: { operation: "created", after: 700 },
-            },
+            changes: { amount: "created" },
           },
         })
       )

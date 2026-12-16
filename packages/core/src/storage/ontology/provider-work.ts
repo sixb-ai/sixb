@@ -4,11 +4,8 @@ import {
   UniquePropertyNotPreparedError,
   UniqueValueViolationError,
 } from "../../materialization/errors"
-import { eventAttribution, materializationEvent } from "../../materialization/event-envelopes"
-import type {
-  OntologyMaterializationEventAttribution,
-  OntologyMaterializationEventCommit,
-} from "../../materialization/events"
+import { materializationEvent } from "../../materialization/event-envelopes"
+import type { OntologyMaterializationEventCommit } from "../../materialization/events"
 import { createEventId, materializationEventKindOrdinal } from "../../materialization/identity"
 import type {
   EffectiveChangeCounts,
@@ -252,14 +249,13 @@ export function materializationOutboxWrite(
 export interface ClaimedOutboxDraft extends Omit<ClaimedOntologyOutboxRow, "envelope"> {
   readonly id: string
   readonly commitId: string
-  readonly commitOrdinal: number
   readonly event: OntologyMaterializationEventDraft
 }
 
-/** The commit an event belongs to and the execution that commit ran under. */
+/** The commit an event belongs to, and the correlation id of the execution it ran under. */
 export interface OutboxEventContext {
   readonly commit: OntologyMaterializationEventCommit
-  readonly execution: Parameters<typeof eventAttribution>[0]
+  readonly correlationId: string
 }
 
 /**
@@ -270,20 +266,14 @@ export function claimedOutboxRows(
   rows: readonly ClaimedOutboxDraft[],
   contextOf: (commitId: string) => OutboxEventContext | undefined
 ): ClaimedOntologyOutboxRow[] {
-  const attributions = new Map<string, OntologyMaterializationEventAttribution>()
-  return rows.map(({ id, commitId, commitOrdinal, event, ...row }) => {
+  return rows.map(({ id, commitId, event, ...row }) => {
     const context = contextOf(commitId)
     if (!context) {
       throw new Error(`[Sixb] Ontology outbox event '${id}' has no commit '${commitId}'.`)
     }
-    let attribution = attributions.get(commitId)
-    if (!attribution) {
-      attribution = eventAttribution(context.execution)
-      attributions.set(commitId, attribution)
-    }
     return {
       ...row,
-      envelope: materializationEvent(event, { id, commitOrdinal }, context.commit, attribution),
+      envelope: materializationEvent(event, id, context.commit, context.correlationId),
     }
   })
 }

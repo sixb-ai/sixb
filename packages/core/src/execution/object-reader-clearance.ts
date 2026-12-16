@@ -1,7 +1,6 @@
 import { type PropertyClearance, resolvePropertyClearance } from "../objects/property-clearance"
 import type { OntologyRegistry } from "../ontology"
 import type { AppliedMarkings } from "../security/applied-markings"
-import type { EventOriginRef } from "../security/applied-markings-contribution"
 import type { AppliedMarkingsSnapshot } from "../security/applied-markings-snapshot"
 
 /** What one read may not return; `undefined` when it reads everything. */
@@ -73,26 +72,6 @@ export class ObjectReaderClearance {
       appliedMarkings: pinnedAppliedMarkings(applied, snapshot),
     })
   }
-
-  /**
-   * What the authority cannot read in an object event. Reads the event's origin version only for
-   * an authority its markings affect.
-   */
-  forEvent(sources: EventSources): Clearance | Promise<Clearance> {
-    const applied = this.#applied
-    const clearances = this.#clearances
-    if (!applied || !clearances) return this.#static
-
-    return applied
-      .current()
-      .then((snapshot) =>
-        sources.origin ? applied.forEventOrigin(snapshot, sources.origin) : snapshot
-      )
-      .then((snapshot) =>
-        sources.earlier ? applied.forEarlierValues(snapshot, sources.objectTypeId) : snapshot
-      )
-      .then((snapshot) => resolvePropertyClearance(this.#ontology, clearances, snapshot))
-  }
 }
 
 /** Applied markings that answer `snapshot` as current, and never refresh it. */
@@ -104,19 +83,5 @@ function pinnedAppliedMarkings(
     affects: (clearances) => applied.affects(clearances),
     current: async () => snapshot,
     invalidate: () => {},
-    forEventOrigin: (current, origin) => applied.forEventOrigin(current, origin),
-    forEarlierValues: (current, objectTypeId) => applied.forEarlierValues(current, objectTypeId),
   }
-}
-
-/** Where the values of an object event came from. */
-export interface EventSources {
-  readonly objectTypeId: string
-  /** The projection that emitted the event, and the version it applied. */
-  readonly origin?: EventOriginRef
-  /**
-   * Whether the event holds values from before it, which came from versions applied earlier: an
-   * update or a deletion, or a record an action or a direct write took of projected values.
-   */
-  readonly earlier: boolean
 }

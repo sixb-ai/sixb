@@ -310,7 +310,7 @@ describe("PostgreSQL set-based plan writes", () => {
         sortKey: `6${index}`,
         draft: {
           type: "object.created",
-          payload: { objectTypeId: "Device", primaryId, properties: {} },
+          payload: { objectTypeId: "Device", primaryId, changes: {} },
         },
       })
     )
@@ -367,7 +367,7 @@ describe("PostgreSQL set-based plan writes", () => {
         ordinal,
         event: {
           type: "object.created",
-          payload: { objectTypeId: "Device", primaryId: ["d", "e"][ordinal], properties: {} },
+          payload: { objectTypeId: "Device", primaryId: ["d", "e"][ordinal], changes: {} },
         },
       }))
     )

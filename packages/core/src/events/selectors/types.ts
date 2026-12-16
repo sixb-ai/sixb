@@ -1,5 +1,4 @@
-import type { LinkToken, ObjectRef, ObjectTypeWithTokens, Property } from "../../ontology"
-import type { InferPropertyValue } from "../../ontology/inference"
+import type { LinkToken, ObjectRef, ObjectTypeWithTokens } from "../../ontology"
 import type { PropertyChangeOperation } from "../property-changes"
 import type {
   ConnectorEvent,
@@ -134,24 +133,19 @@ export type EventSelectorEvent<TContext> =
                 ? ConnectorEventSelectorEvent<TOperation>
                 : never
 
+/** The object an event names. A schedule that needs its values reads the object. */
 export interface ObjectEventSelectorEvent<TObjectType extends ObjectTypeWithTokens> {
-  readonly object: {
-    readonly objectTypeId: TObjectType["id"]
-    readonly primaryId: string
-    readonly p: ObjectPropertyValues<TObjectType>
-  }
+  readonly object: ObjectRef<TObjectType["id"]>
 }
 
+/** The link an event names: its source, its target and its id. */
 export interface LinkEventSelectorEvent<
   _TObjectType extends ObjectTypeWithTokens,
   TLink extends LinkToken,
 > {
   readonly source: ObjectRef<TLink["objectTypeId"]>
   readonly target: ObjectRef<ResolveTargetTypeId<TLink["targetObjectTypeId"]>>
-  readonly link: {
-    readonly id: TLink["id"]
-    readonly p: LinkPropertyValues<TLink>
-  }
+  readonly link: { readonly id: TLink["id"] }
 }
 
 export type DatasetEventSelectorEvent<TDataset extends DatasetEventToken = DatasetEventToken> =
@@ -209,19 +203,6 @@ export interface EventSelectorSpec<TContext = EventSelectorContext> {
   readonly runStatus?: RunEventSelectorOperation
   readonly runId?: string
 }
-
-type ObjectPropertyValues<TObjectType extends ObjectTypeWithTokens> = {
-  readonly [TProperty in TObjectType["properties"][number] as TProperty["id"]]: InferPropertyValue<TProperty>
-}
-
-type LinkPropertyValues<TLink extends LinkToken> =
-  NonNullable<TLink["link"]["properties"]> extends readonly Property[]
-    ? {
-        readonly [TProperty in NonNullable<
-          TLink["link"]["properties"]
-        >[number] as TProperty["id"]]: InferPropertyValue<TProperty>
-      }
-    : Record<never, never>
 
 type ResolveTargetTypeId<TTarget> = TTarget extends readonly string[]
   ? TTarget[number]

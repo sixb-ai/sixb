@@ -384,10 +384,7 @@ function telemetryEnvelope(
     projectId,
     occurredAt: at,
     correlationId: `correlation-${objectId}-${at}`,
-    origin: { kind: "runtime", requestId: `seed-${objectId}-${at}` },
-    executor: { type: "request", requestId: `seed-${objectId}-${at}` },
     commitId: `commit-${objectId}-${at}`,
-    commitOrdinal: 0,
     type: "telemetry.appended",
     topic: "telemetry",
     partitionKey: `device:${objectId}:rpm`,
@@ -395,8 +392,10 @@ function telemetryEnvelope(
       objectTypeId: "device",
       objectId,
       propertyId: "rpm",
-      value,
-      at,
+      count: 1,
+      from: at,
+      to: at,
+      latest: { value, at },
     },
   }
 }

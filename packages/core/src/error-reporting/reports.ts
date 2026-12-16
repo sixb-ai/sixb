@@ -186,6 +186,33 @@ export function reportOrchestratorDispatchFailure(
   })
 }
 
+export interface ReportOrchestratorEventsMissedInput {
+  readonly projectId: string
+  readonly eventType: string
+  readonly lastTrimmedCursor: string
+}
+
+export function reportOrchestratorEventsMissed(
+  reporter: ErrorReporter,
+  input: ReportOrchestratorEventsMissedInput
+): void {
+  const occurredAt = resolveOccurredAt()
+  const message = `[SixbOrchestrator] A subscription to '${input.eventType}' fell behind the events log's retention and missed events up to cursor '${input.lastTrimmedCursor}'.`
+  const error = new Error(message)
+  reporter.report(error, {
+    ...input,
+    type: "orchestrator.events.missed",
+    notificationId: `project:${input.projectId}:events-missed:${input.eventType}:${input.lastTrimmedCursor}`,
+    occurredAt,
+    failure: captureSixbFailure(error, {
+      allowedCodes: ["internal.unexpected"],
+      defaultCode: "internal.unexpected",
+      details: { eventType: input.eventType, lastTrimmedCursor: input.lastTrimmedCursor },
+      at: new Date(occurredAt),
+    }),
+  })
+}
+
 export interface ReportArtifactLiveWriteFailureInput {
   readonly projectId: string
   readonly artifactId: string

@@ -236,8 +236,9 @@ const { created } = await sixb.workflows.request(classifyThread, {
 - Requests can be sent many at once; none of them needs retrying.
 
 To start automatically, attach a [schedule](../schedules/overview.md) with `.when()` before the first
-step. For an event schedule, map the event into the workflow's input. Using the `highValueInvoice`
-schedule from the [Schedules guide](../schedules/overview.md#run-on-an-event):
+step. For an event schedule, map the event into the workflow's input. The event carries ids, not
+values: pass the object's ref, and read it in a step. Using the `highValueInvoice` schedule from the
+[Schedules guide](../schedules/overview.md#run-on-an-event):
 
 ```ts
 import { highValueInvoice } from "../schedules/invoices"

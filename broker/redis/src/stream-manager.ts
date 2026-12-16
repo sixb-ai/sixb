@@ -10,9 +10,8 @@ export interface EnsuredStream {
   readonly streamId: string
   readonly keys: RedisStreamKeys
   /**
-   * What to ensure the stream with again once Redis has expired its keys: the stored retention
-   * when this process found the stream, or what it asked `ensureStream()` for, which may differ
-   * from what an earlier runtime stored.
+   * What to ensure the stream with again once Redis has expired its keys: what this process asked
+   * `ensureStream()` for, or the stored retention when it found the stream without ensuring it.
    */
   readonly retention: NormalizedRetention
 }
@@ -42,17 +41,16 @@ export class StreamManager {
     assertStream(stream)
 
     const keys = streamKeysFor(this.prefix, projectId, stream.id)
+    const retention = normalizeRetention(stream.retention)
     const cached = this.knownStreams.get(keys.metaKey)
-    if (cached !== undefined) {
+    if (cached !== undefined && sameRetention(cached.retention, retention)) {
       return cached
     }
 
-    const retention = normalizeRetention(stream.retention)
     await this.connectionManager.useCommandClient(async (client) => {
       try {
-        // The script creates metadata only when absent. That mirrors NATS'
-        // "bind to existing stream config" behavior and avoids changing
-        // production retention if a later runtime starts with different options.
+        // An existing stream takes the retention it is ensured with, so a limit added later
+        // applies to the streams earlier runtimes created.
         await client.send("EVAL", [
           ENSURE_STREAM_SCRIPT,
           "2",
@@ -158,6 +156,14 @@ export class StreamManager {
     }
     return values
   }
+}
+
+function sameRetention(left: NormalizedRetention, right: NormalizedRetention): boolean {
+  return (
+    left.maxAgeMs === right.maxAgeMs &&
+    left.maxRecords === right.maxRecords &&
+    left.maxBytes === right.maxBytes
+  )
 }
 
 function optionalNumber(value: string | null | undefined): number | undefined {

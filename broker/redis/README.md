@@ -41,7 +41,7 @@ default Redis URL.
 | --- | --- | --- | --- |
 | `connection` | `RedisBrokerConnectionOptions` | `undefined` | Redis connection and command settings. Supports `url`, `commandTimeoutMs`, `connectionTimeout`, `idleTimeout`, `autoReconnect`, `maxRetries`, `enableOfflineQueue`, `enableAutoPipelining`, and `tls`. |
 | `prefix` | `string` | `"sixb:broker"` | Redis key prefix. |
-| `streamRetention` | `BrokerStreamRetention` | `{}` | Per-stream retention overrides at creation. |
+| `streamRetention` | `BrokerStreamRetention` | `{}` | Per-stream retention overrides. |
 | `dedupeTtlMs` | `number` | `120000` | Retry dedupe window for `idempotencyKey`. |
 | `readBatchSize` | `number` | `1000` | `XRANGE COUNT` page size for retained reads. |
 | `subscribeBatchSize` | `number` | `100` | `XREAD COUNT` page size for subscriptions. |
@@ -133,12 +133,23 @@ flight; its owner must cancel or drain it. Cursors are process-local, not durabl
 
 ### Retention
 
-Set `streamRetention: { __events: { maxRecords: 100_000 } }` on `RedisBroker` to cap events.
+The events stream keeps two days and at most 256 MB by default. Set
+`streamRetention: { __events: { maxBytes: 64 * 1024 * 1024 } }` on `RedisBroker` to change a limit.
 Supplied limits must be positive safe integers; omitted limits keep the runtime's defaults.
 
 `maxRecords` maps to exact `XTRIM MAXLEN`, and `maxAgeMs` maps to exact
-`XTRIM MINID`. Trimming happens during append. Existing metadata is not rewritten
-by later `ensureStream()` calls with different retention options.
+`XTRIM MINID`. Trimming happens during append. `ensureStream()` gives an existing
+stream the retention it is called with, so a limit added later applies to streams
+an earlier version created; a lowered limit takes effect at the next append. The
+stream's byte count is kept from creation, so a `maxBytes` added later is exact. That
+first append trims everything over the new limit in one script, which holds Redis for
+as long as the deletes take, in proportion to what it removes.
+
+A subscriber that passes `onTrimmed` is told when retention passed its cursor
+before it read the records after it. The check reads the stream's trim boundary
+before each read and again after one that returns records, and only for such a
+subscriber. Records trimmed after the read began, behind what it returned, are
+not reported.
 
 A stream with `maxAgeMs` also expires once idle, so one nobody writes or reads
 again, such as a finished agent run's, does not hold memory. Each append sets the

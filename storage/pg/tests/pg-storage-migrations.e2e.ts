@@ -2,13 +2,6 @@ import { describe, expect, test } from "bun:test"
 import { defineObjectType, migrateStorage, OntologyRegistry, prop } from "@sixb/core"
 import { parseSixbFailure } from "@sixb/core/internal/errors"
 import {
-  materializationEvent,
-  type OntologyMaterializationEvent,
-  type OntologyMaterializationEventAttribution,
-  type OntologyMaterializationEventCommit,
-  type OntologyMaterializationEventDraft,
-} from "@sixb/core/internal/materialization"
-import {
   defineStorageMigrations,
   type MigrationReport,
   ONTOLOGY_OUTBOX_FAILURE_CODES,
@@ -23,6 +16,12 @@ import {
   startTestWebhookRun,
   startTestWorkflowRun,
 } from "@sixb/core/testing"
+import {
+  type EnvelopeAt053,
+  envelopesAt053,
+  eventsAfter054,
+  type OutboxAt053,
+} from "../../tests/outbox-053-fixture"
 import { PostgresStorage } from "../src"
 import {
   createPostgresMigrator,
@@ -1664,57 +1663,53 @@ describe("Postgres storage migrations", () => {
 
   describe("054 slim ontology outbox", () => {
     const index = indexOf("054-slim-ontology-outbox")
-    const commit: OntologyMaterializationEventCommit = {
-      projectId: "p",
-      id: "c-1",
-      committedAt: "2026-10-01T08:00:00.000Z",
-      origin: { kind: "runtime", requestId: "req-1" },
-    }
-    /** What the execution below says, and what 053 copied onto the commit. */
-    const attribution: OntologyMaterializationEventAttribution = {
-      correlationId: "correlation-1",
-      executor: { type: "request", requestId: "req-1" },
-    }
-    const drafts: readonly OntologyMaterializationEventDraft[] = [
-      {
-        type: "object.created",
-        payload: { objectTypeId: "Room", primaryId: "r-1", properties: { b: 2, a: [1] } },
+    const outbox: OutboxAt053 = {
+      commit: {
+        projectId: "p",
+        id: "c-1",
+        committedAt: "2026-10-01T08:00:00.000Z",
+        origin: { kind: "runtime", requestId: "req-1" },
       },
-      {
-        type: "link.updated",
-        payload: {
-          sourceTypeId: "Room",
-          sourceId: "r-1",
-          linkId: "site",
-          targetTypeId: "Site",
-          targetId: "s-1",
-          properties: { since: 2020 },
-          propertyChanges: { since: { operation: "updated", before: 2019, after: 2020 } },
+      /** What the execution below says, and what 053 copied onto the commit. */
+      execution: {
+        correlationId: "correlation-1",
+        executor: { type: "request", requestId: "req-1" },
+      },
+      drafts: [
+        {
+          type: "object.created",
+          payload: { objectTypeId: "Room", primaryId: "r-1", properties: { b: 2, a: [1] } },
         },
-      },
-      {
-        type: "telemetry.appended",
-        payload: {
-          objectTypeId: "Room",
-          objectId: "r-1",
-          propertyId: "temperature",
-          value: 21.5,
-          at: "2026-10-01T07:59:00.000Z",
-          unit: "celsius",
+        {
+          type: "link.updated",
+          payload: {
+            sourceTypeId: "Room",
+            sourceId: "r-1",
+            linkId: "site",
+            targetTypeId: "Site",
+            targetId: "s-1",
+            properties: { since: 2020 },
+            propertyChanges: { since: { operation: "updated", before: 2019, after: 2020 } },
+          },
         },
-      },
-    ]
-    const envelopes = drafts.map((draft, ordinal) =>
-      materializationEvent(
-        draft,
-        { id: `e-${ordinal}`, commitOrdinal: ordinal },
-        commit,
-        attribution
-      )
-    )
+        {
+          type: "telemetry.appended",
+          payload: {
+            objectTypeId: "Room",
+            objectId: "r-1",
+            propertyId: "temperature",
+            value: 21.5,
+            at: "2026-10-01T07:59:00.000Z",
+            unit: "celsius",
+          },
+        },
+      ],
+    }
+    const { commit, execution, drafts } = outbox
+    const envelopes = envelopesAt053(outbox)
 
     /** Stores `commit` and its events as 053 stored them. */
-    async function seedAt053(sql: SQL, stored: readonly OntologyMaterializationEvent[]) {
+    async function seedAt053(sql: SQL, stored: readonly EnvelopeAt053[]) {
       await sql`
         INSERT INTO executions (
           project_id, id, executor_kind, executor_id, source_kind, source_id, correlation_id,
@@ -1730,7 +1725,7 @@ describe("Postgres storage migrations", () => {
           executor, ontology_revision, intent, result, committed_at
         ) VALUES (
           'p', 'c-1', 'runtime:c-1', 'hash', 'x-1', 'runtime',
-          ${jsonParameter(sql, commit.origin)}, ${jsonParameter(sql, attribution.executor)},
+          ${jsonParameter(sql, commit.origin)}, ${jsonParameter(sql, execution.executor)},
           'revision', '{}'::jsonb, '{}'::jsonb, ${commit.committedAt}
         )
       `
@@ -1746,9 +1741,9 @@ describe("Postgres storage migrations", () => {
       }
     }
 
-    // Removal proof: keep `propertyChanges` in a created draft, or drop a context field from the
-    // rebuild; the claimed events no longer equal what 053 stored.
-    test("keeps every pending event exactly as consumers would have received it", async () => {
+    // Removal proof: keep `propertyChanges` in a created draft; the stored events no longer equal
+    // the drafts, and the claimed ones no longer equal the events written now.
+    test("keeps every pending event and delivers it as an event written now", async () => {
       await withDatabase({ migrateThrough: index }, async ({ storage, sql }) => {
         await seedAt053(sql, envelopes)
         await expect(migrateStorage(storage)).resolves.toMatchObject({ status: "migrated" })
@@ -1767,7 +1762,7 @@ describe("Postgres storage migrations", () => {
           leaseId: "lease",
           leaseExpiresAt: "2026-10-01T09:01:00.000Z",
         })
-        expect(claimed.map((row) => row.envelope)).toStrictEqual(envelopes)
+        expect(claimed.map((row) => row.envelope)).toStrictEqual(eventsAfter054(outbox))
       })
     })
 
