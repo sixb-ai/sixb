@@ -81,6 +81,10 @@ the host requirements (`src/check/`) and ships releases.
 A server from before slots runs one unit, `sixb-<name>.service`. The first slot deploy adopts it as
 the live slot, on the ports its manifest records, and retires it once the new slot serves.
 
+A live release from before `web` runs `app` and `api` on two domains. The runner refuses, before it
+builds, a release that would no longer serve the app's (or the lone API's), which it reads from the
+live manifest's `SIXB_APP_PUBLIC_ORIGIN` or `SIXB_API_PUBLIC_ORIGIN` (`src/server/browser-domain.ts`).
+
 ### Testing
 
 `bun test deploy/ssh/tests` runs the unit tests: the rollout against a fake server

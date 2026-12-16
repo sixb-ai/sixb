@@ -14,7 +14,8 @@ Sixb packages are versioned independently. Each release entry names the packages
   are gone. A browser app served elsewhere is admitted through `SIXB_ALLOWED_ORIGINS`.
 - In `sixb.deploy.ts`, `services.web` replaces `services.api` and `services.app`, and its domain
   defaults to `<name>.<domain>`. To keep a deployment's links working:
-  1. Set `services.web.domain` to the app's current domain.
+  1. Set `services.web.domain` to the app's current domain. `sixb deploy` refuses a first `web`
+     release that would stop serving it.
   2. Before deploying, add `https://<domain>/auth/callback` to your identity provider and
      `https://<domain>/auth/connectors/callback` to each connector's OAuth app, next to the
      API domain's.

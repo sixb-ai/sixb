@@ -11,6 +11,7 @@ import {
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
+import type { DeployRelease } from "@sixb/core/deploy"
 import {
   type DeploySlot,
   deploymentLayout,
@@ -233,7 +234,7 @@ class FakeServer implements ReleaseHost {
 }
 
 /** A server whose `blue` slot serves release `r1`, as an earlier slot deploy left it. */
-async function liveInBlue(server: FakeServer): Promise<void> {
+async function liveInBlue(server: FakeServer, live: DeployRelease = release): Promise<void> {
   const layout = deploymentLayout({ home, user: "deploy", name: "northline" })
   const blue = slotLayout(layout, "blue")
   const r1 = releaseLayout(layout, { id: "r1", projectPath: PROJECT, bunVersion: "1.4.2" })
@@ -244,7 +245,7 @@ async function liveInBlue(server: FakeServer): Promise<void> {
   await symlink("releases/r1", layout.currentLink)
   await symlink("current", layout.code)
   await writeFile(layout.liveSlotFile, "blue\n")
-  const manifest = renderProcessManifest(releaseForSlot(release, SLOT_PORTS.blue), {
+  const manifest = renderProcessManifest(releaseForSlot(live, SLOT_PORTS.blue), {
     layout,
     slot: blue,
     release: r1,
@@ -713,6 +714,102 @@ describe("a release with storage migrations", () => {
 
     expect(server.calls).not.toContain("systemctl stop sixb-northline@blue.service")
     expect(server.calls).toContain("systemctl stop --no-block sixb-northline@blue.service")
+  })
+})
+
+describe("the first web release over one with an app and an API", () => {
+  const appOrigin = "https://northline-app.example.com"
+  const apiOrigin = "https://northline-api.example.com"
+  const origins = { SIXB_APP_PUBLIC_ORIGIN: appOrigin, SIXB_API_PUBLIC_ORIGIN: apiOrigin }
+
+  /** What a release from before `web` ran: the app and the API on their default domains. */
+  function appAndApi(services: readonly ("app" | "api")[]): DeployRelease {
+    const [web, ...others] = release.services
+    const http = web?.http
+    if (!web || !http) throw new Error("The fixture's first service is web.")
+
+    return {
+      ...release,
+      env: { ...release.env, ...origins },
+      services: [
+        ...services.map((name, index) => ({
+          ...web,
+          name,
+          command: {
+            program: "sixb" as const,
+            args: ["serve", name, "--port", String(3001 + index)],
+          },
+          env: { ...web.env, ...origins },
+          http: {
+            ...http,
+            port: 3001 + index,
+            domain: `northline-${name}.example.com`,
+            publicOrigin: `https://northline-${name}.example.com`,
+          },
+        })),
+        ...others,
+      ],
+    }
+  }
+
+  function webOn(domain: string): DeployRelease {
+    return {
+      ...release,
+      services: release.services.map((service) =>
+        service.http
+          ? { ...service, http: { ...service.http, domain, publicOrigin: `https://${domain}` } }
+          : service
+      ),
+    }
+  }
+
+  // Reproduce: drop `assertKeepsBrowserDomain` from `runRelease`; the deploy then builds and
+  // moves the routes to example.com, and northline-app.example.com stops answering.
+  test("refuses to move off the app's domain before building or stopping anything", async () => {
+    const server = new FakeServer()
+    await liveInBlue(server, appAndApi(["app", "api"]))
+
+    const error = await runRelease(plan(), server, { home, user: "deploy" }).catch(
+      (caught: unknown) => caught
+    )
+
+    expect(String(error)).toContain("would stop serving northline-app.example.com")
+    expect(String(error)).toContain('`services.web.domain` to "northline-app.example.com"')
+    expect(server.calls).toEqual([])
+    expect(server.active.has("sixb-northline@blue.service")).toBe(true)
+  })
+
+  test("keeps the API's domain when the live release served the API alone", async () => {
+    const server = new FakeServer()
+    await liveInBlue(server, appAndApi(["api"]))
+
+    const error = await runRelease(plan(), server, { home, user: "deploy" }).catch(
+      (caught: unknown) => caught
+    )
+
+    expect(String(error)).toContain("would stop serving northline-api.example.com")
+  })
+
+  test("deploys when web keeps the app's domain", async () => {
+    const server = new FakeServer()
+    await liveInBlue(server, appAndApi(["app", "api"]))
+
+    await runRelease(plan({ release: webOn("northline-app.example.com") }), server, {
+      home,
+      user: "deploy",
+    })
+
+    expect(server.routes).toContain("northline-app.example.com {")
+    expect(server.calls).toContain("systemctl start sixb-northline@green.service")
+  })
+
+  test("lets a web release move to another domain", async () => {
+    const server = new FakeServer()
+    await liveInBlue(server, webOn("northline-app.example.com"))
+
+    await runRelease(plan(), server, { home, user: "deploy" })
+
+    expect(server.routedPort()).toBe("3011")
   })
 })
 
