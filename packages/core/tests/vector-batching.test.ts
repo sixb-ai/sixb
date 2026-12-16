@@ -19,6 +19,7 @@ import { storeVectorBatch } from "../src/objects/vectors/indexing-store-batch"
 import { normalizeVector, vectorSources } from "../src/objects/vectors/profile"
 import { OntologyNotFoundError, OntologyValidationError } from "../src/ontology/errors"
 import type { SixbHostContext } from "../src/runtime/types"
+import { StorageTransactionError } from "../src/storage/errors"
 import { getInMemoryOntologyStorageTestingAdapter } from "../src/storage/ontology/in-memory/testing"
 import type { VectorIndexingWork } from "../src/storage/ontology/vector-indexing"
 import { createTestSixb } from "../src/testing"
@@ -820,6 +821,34 @@ test.each([
   } finally {
     intercepted.mockRestore()
   }
+})
+
+test("a group whose publish loses a serializable commit publishes on the next try", async () => {
+  // Removal proof: drop isStorageSerializationFailure from storeVectorBatch's retry; the failure
+  // escapes to the job, and nothing is published.
+  const f = fixture()
+  await f.project(["Alpha", "Beta"])
+  const { batchId, scope } = await readyBatch(f)
+  const commit = f.writer.edits.commit.bind(f.writer.edits)
+  let commits = 0
+  const intercepted = spyOn(f.writer.edits, "commit").mockImplementation(async (command) => {
+    if (commits++ === 0) {
+      throw new StorageTransactionError("could not serialize access", {
+        code: "serialization_failure",
+      })
+    }
+    return commit(command)
+  })
+  try {
+    await storeVectorBatch(f.runtime, f.writer, batchId, scope, new AbortController().signal)
+  } finally {
+    intercepted.mockRestore()
+  }
+  // Both tries publish the group whole, not member by member.
+  expect(commits).toBe(2)
+  expect(await f.vectors("0")).toHaveLength(1)
+  expect(await f.vectors("1")).toHaveLength(1)
+  expect(await f.indexing.getBatch({ projectId: f.host.id, batchId })).toEqual([])
 })
 
 test("a continuously edited member cannot block publication of stable peers", async () => {
