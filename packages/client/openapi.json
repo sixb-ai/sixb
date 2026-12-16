@@ -38522,7 +38522,7 @@
     "/api/object-types/{objectTypeId}/vectors/retry": {
       "post": {
         "summary": "Retry failed vector indexing",
-        "description": "Puts the object type's objects whose automatic vector indexing failed back in line, all of them or only those that failed with `code`, and answers how many. The next maintenance pass, within a minute, sends them to the embedding model again. Whoever may edit the type may ask.",
+        "description": "Puts the object type's objects whose automatic vector indexing failed back in line, all of them or only those that failed with `code`, and answers how many. The next maintenance pass, within a minute, sends them to the embedding model again. Whoever may edit the type and sees every object of it may ask.",
         "tags": ["Object Types"],
         "operationId": "retryFailedVectorIndexing",
         "security": [

@@ -1,4 +1,4 @@
-import { AuthorizationError } from "../../authorization/errors"
+import { assertCanEdit } from "../../authorization/decision"
 import {
   formatUnknownObjectTypeMessage,
   OntologyNotFoundError,
@@ -9,7 +9,6 @@ import {
   VECTOR_INDEXING_FAILURE_CODES,
   type VectorIndexingFailureCode,
 } from "../../storage/ontology/vector-indexing"
-import { assertCanEditType } from "../conditional-writes"
 
 export interface RetryFailedVectorsInput {
   readonly objectTypeId: string
@@ -33,14 +32,9 @@ export async function retryFailedVectors(
       `[Sixb] Unknown vector indexing failure code: ${input.code}. Use one of ${VECTOR_INDEXING_FAILURE_CODES.join(", ")}.`
     )
   }
-  await assertCanEditType(runtime, input.objectTypeId)
-  // The retry reaches every failed object of the type, so it is for whoever sees all of them.
-  if (runtime.objectReader.viewsThroughCondition(input.objectTypeId)) {
-    throw new AuthorizationError(
-      `view:object:${input.objectTypeId}`,
-      `[Sixb] Retrying failed vector indexing of '${input.objectTypeId}' requires seeing every object of the type.`
-    )
-  }
+  // The retry reaches every failed object of the type: it needs the type's view and edit grants,
+  // and a view through a condition is not one.
+  assertCanEdit(runtime, input.objectTypeId)
 
   const indexing = runtime.storage.ontology.vectorIndexing
   if (!indexing) return { retried: 0 }
