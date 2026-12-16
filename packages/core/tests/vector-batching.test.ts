@@ -487,6 +487,33 @@ describe("provider rate limits", () => {
     expect(await published()).toBe(5)
   })
 
+  test("a 429 pauses the model's other groups until the refused one is due", async () => {
+    // Removal proof: drop pauseModel from deferRateLimited; the second group is sent and refused.
+    setSystemTime(T0)
+    const f = fixture()
+    await f.project(Array.from({ length: 33 }, (_, index) => `Object ${index}`))
+    const [first, second] = [...new Set((await f.due()).map((work) => work.batchId!))]
+    f.embed.mockRejectedValueOnce(refused(30_000))
+
+    const refusedGroup = (await deliver(f, first!)) as VectorIndexingDeferred
+    const paused = (await deliver(f, second!)) as VectorIndexingDeferred
+    expect(paused).toBeInstanceOf(VectorIndexingDeferred)
+    expect(paused.availableAt >= refusedGroup.availableAt).toBe(true)
+    expect(f.embed).toHaveBeenCalledTimes(1)
+    // Nothing was claimed or recorded for the paused group.
+    expect(
+      (await f.indexing.getBatch({ projectId: f.host.id, batchId: second! })).every(
+        (work) => work.status === "pending" && work.error === undefined
+      )
+    ).toBe(true)
+
+    setSystemTime(Date.parse(paused.availableAt))
+    await f.process(first!)
+    await f.process(second!)
+    expect(await f.due()).toEqual([])
+    expect(f.embed).toHaveBeenCalledTimes(3)
+  })
+
   test("a lasting limit is asked less often, and a group refused for a day fails", async () => {
     setSystemTime(T0)
     const f = fixture()
