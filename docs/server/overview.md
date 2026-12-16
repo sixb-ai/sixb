@@ -97,7 +97,7 @@ Create the URL where you call the service, and pass it instead of the file:
 const { url } = await sixb.blobs.createDownloadUrl(fileRef)
 ```
 
-The URL points at your API's public origin, so set `SIXB_PUBLIC_ORIGIN` for the API and every worker that creates URLs. External services cannot reach local addresses such as `localhost`.
+The URL points at your API's public origin, so set `SIXB_PUBLIC_ORIGIN` for every service that creates URLs: the web server, the workers and the orchestrator (`sixb deploy` sets it for each). External services cannot reach local addresses such as `localhost`.
 
 A URL is valid for one hour by default; pass `{ expiresInMs }` to choose another lifetime. Anyone who obtains the URL can read the file until then, so keep it as short as the service allows. Each call creates its own URL; pass its `id` to `sixb.blobs.revokeDownloadUrl()` to stop it early.
 
@@ -138,6 +138,6 @@ Most projects start the API through the [CLI](../cli/overview.md#production-serv
 
 An embedded server delivers the events a commit left undelivered and purges expired records, every minute. Pass `ontologyMaintenance: false` when the project also runs `sixb serve orchestrator`, which does that work.
 
-It also writes what `sixb.datasets.ingest` stores before the call returns, since no lake worker would. A write that fails rejects the call, the changes stay stored, and the next `ingest` of that dataset writes them. Pass `ingestFlush: false` when a lake worker runs for the project. Cron schedules, lake cleanup and the report of changes that wait need an orchestrator.
+It also writes what `sixb.datasets.ingest` stores before the call returns, since no lake worker would. A write that fails rejects the call, the changes stay stored, and the next `ingest` of that dataset writes them. Pass `ingestFlush: false` when a lake worker runs for the project. Cron schedules, lake cleanup, the report of changes that wait, and ending agent turns a crash left running need an orchestrator.
 
 For builds, public origins, and service health checks, see [Deployment](../deployment/overview.md).

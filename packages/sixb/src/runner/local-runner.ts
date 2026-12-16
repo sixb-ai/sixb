@@ -223,7 +223,7 @@ export class LocalRunner {
   /**
    * Claim a turn sent from elsewhere when this computer runs its conversation: its owner's, on this
    * computer and in this folder, and still queued, while the session is open. A running turn is
-   * another sixb's, or one whose sixb closed, which the API ends interrupted: claiming it again
+   * another sixb's, or one whose sixb closed, which the orchestrator ends interrupted: claiming it again
    * would run its commands twice.
    */
   async offer(thread: GetAgentThreadResponses[200], runId?: string): Promise<void> {

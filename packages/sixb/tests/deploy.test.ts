@@ -185,11 +185,11 @@ describe("deploy release", () => {
     )
   })
 
-  // The web server and the workers run Actions in process, and wait for those in flight before
-  // closing storage. Guard proof: drop either service from `ACTION_HOST_SERVICES` in
-  // `src/lib/deploy-release.ts`, or raise the drain bound in core past the default, and a graceful
-  // restart kills Actions that service was still running.
-  test("lets a stopping web server or worker group finish the Actions it is running", () => {
+  // Every service runs Actions in process, the orchestrator for the held calls its agent repairs
+  // run, and waits for those in flight before closing storage. Guard proof: give a service the
+  // default timeout in `src/lib/deploy-release.ts`, or raise the drain bound in core past
+  // `SERVICE_KILL_TIMEOUT_MS`, and a graceful restart kills Actions that service was still running.
+  test("lets every stopping service finish the Actions it is running", () => {
     const built = release()
 
     expect(
@@ -199,7 +199,7 @@ describe("deploy release", () => {
       ])
     ).toEqual([
       ["web", true],
-      ["orchestrator", false],
+      ["orchestrator", true],
       ["workers", true],
     ])
     const overridden = release({
@@ -217,7 +217,6 @@ describe("deploy release", () => {
       env: { SIXB_ERROR_EMAIL_TO: "ops@example.com" },
       services: {
         web: { domain: "ops.example.com", env: { POSTGRES_POOL_MAX: "6" } },
-        orchestrator: false,
       },
     })
 
@@ -235,7 +234,6 @@ describe("deploy release", () => {
       publicOrigin: "https://ops.example.com",
       readinessPath: "/ready",
     })
-    expect(built.services.some((entry) => entry.name === "orchestrator")).toBe(false)
   })
 
   test("tells a desktop build where browsers reach the web service", () => {
@@ -357,9 +355,9 @@ describe("lake retention in a deploy config", () => {
     ])
   })
 
-  test("names turned off workers and a turned off orchestrator together", () => {
-    expect(lakeRetentionDetails({ orchestrator: false, workers: false })).toEqual([
-      "Not deployed: the orchestrator requests it, and a `lake` worker runs it.",
+  test("names turned off workers", () => {
+    expect(lakeRetentionDetails({ workers: false })).toEqual([
+      "Not deployed: a `lake` worker runs it.",
     ])
   })
 })

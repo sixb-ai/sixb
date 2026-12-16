@@ -19,6 +19,7 @@ export { agentMessageSteps, toModelMessages } from "./adapters"
 export type { AgentApprovalResume } from "./approval-continuation"
 export { resumeDecidedAgentTurn } from "./approval-continuation"
 export { getAgentApprovalExecutor } from "./approval-executor"
+export { repairAgentApprovals } from "./approval-repair"
 export type {
   AgentApprovalCallerRun,
   AgentApprovalHold,
@@ -67,6 +68,7 @@ export {
   isAwaitingAnswerRun,
   isChildAskTool,
 } from "./child-question"
+export { announceComputer, announceComputersOffline } from "./computer-presence"
 export type {
   AgentContextEntryInput,
   AgentContextInput,
@@ -183,6 +185,12 @@ export { agentRunConversationShared } from "./participants"
 export { registerAgentQueuedTurn, startQueuedAgentTurn } from "./queued-turn"
 export { agent } from "./reference"
 export {
+  type AgentRepairsHost,
+  agentRunSessionHost,
+  repairAgentLiveness,
+  repairAgentWork,
+} from "./repairs"
+export {
   AGENT_MESSAGE_DELIVERIES,
   type AgentMessageDelivery,
   type AgentQueuedTurnStart,
@@ -205,7 +213,6 @@ export {
 export {
   afterAgentRunFinished,
   repairAgentInboxes,
-  stopAgentRunChild,
 } from "./run-after-finish"
 export type {
   AgentRunArtifactPublish,

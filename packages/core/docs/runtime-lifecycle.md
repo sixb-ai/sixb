@@ -80,7 +80,7 @@ builder. See [Logging](../../../docs/logging/overview.md).
 
 ### Lifecycle
 
-Constructing the host starts no timers. All of a project's upkeep runs as passes on one `MaintenanceLoop`, and `sixb serve orchestrator` hosts that loop. A host embedded without an orchestrator starts what it needs on its own; `createSixbServer` does so for ontology maintenance unless told not to.
+Constructing the host starts no timers. All of a project's upkeep runs as passes on one `MaintenanceLoop`, and `sixb serve orchestrator` hosts that loop. An embedded `createSixbServer` runs ontology maintenance itself unless told not to; everything else, schedules, jobs and agent repairs among them, needs an orchestrator.
 
 | Method | Effect |
 | --- | --- |

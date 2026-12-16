@@ -57,14 +57,13 @@ const DEFAULT_KILL_TIMEOUT_MS = 10_000
 const DEFAULT_RESTART_DELAY_MS = 1_000
 
 /**
- * The web server and the workers run Actions in process: the web server for the requests it serves,
- * the workers for workflow action nodes. Stopping, each first waits up to 65 s for the Actions it
- * is running and their effects (`ACTION_RUN_DRAIN_TIMEOUT_MS` in core), so a graceful restart must
- * not kill it before. A literal keeps the runtime out of the deploy command; `deploy.test.ts` holds
- * the two together.
+ * Every service runs Actions in process: the web server for the requests it serves, the workers for
+ * workflow action nodes, the orchestrator for the held calls its agent repairs run. Stopping, each
+ * first waits up to 65 s for the Actions it is running and their effects
+ * (`ACTION_RUN_DRAIN_TIMEOUT_MS` in core), so a graceful restart must not kill it before. A literal
+ * keeps the runtime out of the deploy command; `deploy.test.ts` holds the two together.
  */
-const ACTION_HOST_KILL_TIMEOUT_MS = 70_000
-const ACTION_HOST_SERVICES: ReadonlySet<DeployServiceName> = new Set(["web", "workers"])
+const SERVICE_KILL_TIMEOUT_MS = 70_000
 
 export interface DeployReleaseOptions {
   /** The Bun version the project runs on, from its `packageManager` or the running Bun. */
@@ -198,52 +197,37 @@ function sixbService(
     env: { ...env, ...options.env },
     instances: processOptions.instances ?? 1,
     ...(address ? { http: address } : {}),
-    process: releaseProcess(processOptions, {
-      killTimeoutMs: ACTION_HOST_SERVICES.has(service)
-        ? ACTION_HOST_KILL_TIMEOUT_MS
-        : DEFAULT_KILL_TIMEOUT_MS,
-    }),
+    process: releaseProcess(processOptions, { killTimeoutMs: SERVICE_KILL_TIMEOUT_MS }),
   }
 }
 
 /**
- * What this config leaves the lake's background work without: its retention, and the changes
+ * What a config without a `lake` worker leaves undone: the lake's retention, and the changes
  * `ingest` stores. Only the project knows whether it has datasets, and this reads the config alone,
  * so it warns and never stops a deploy.
  */
 export function lakeWorkChecks(config: DeployConfig): readonly DeployCheck[] {
-  const { orchestrator, workers } = config.services ?? {}
+  const { workers } = config.services ?? {}
   const types = typeof workers === "object" ? workers.types : undefined
   const lakeWorkerOmitted = workers === false || (Array.isArray(types) && !types.includes("lake"))
 
-  const missing = [
-    ...(orchestrator === false ? ["the orchestrator requests it"] : []),
-    ...(lakeWorkerOmitted ? ["a `lake` worker runs it"] : []),
-  ]
+  if (!lakeWorkerOmitted) return []
 
   return [
-    ...(missing.length > 0
-      ? [
-          {
-            id: "lake-retention",
-            label: "Lake retention",
-            status: "warning" as const,
-            detail: `Not deployed: ${missing.join(", and ")}.`,
-            remedy: "Deploy them, or a project with datasets keeps every replaced version.",
-          },
-        ]
-      : []),
-    ...(lakeWorkerOmitted
-      ? [
-          {
-            id: "dataset-ingestion",
-            label: "Dataset ingestion",
-            status: "warning" as const,
-            detail: "Not deployed: a `lake` worker writes what `ingest` stores.",
-            remedy: "Deploy one, or ingested changes wait and never reach their dataset.",
-          },
-        ]
-      : []),
+    {
+      id: "lake-retention",
+      label: "Lake retention",
+      status: "warning" as const,
+      detail: "Not deployed: a `lake` worker runs it.",
+      remedy: "Deploy one, or a project with datasets keeps every replaced version.",
+    },
+    {
+      id: "dataset-ingestion",
+      label: "Dataset ingestion",
+      status: "warning" as const,
+      detail: "Not deployed: a `lake` worker writes what `ingest` stores.",
+      remedy: "Deploy one, or ingested changes wait and never reach their dataset.",
+    },
   ]
 }
 

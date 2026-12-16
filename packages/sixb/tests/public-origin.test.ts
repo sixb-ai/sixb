@@ -7,7 +7,7 @@ import {
   SixbHost,
 } from "@sixb/core"
 import { createTestSixb } from "@sixb/core/testing"
-import { recordApiPublicOrigin } from "../src/lib/runtime"
+import { recordApiPublicOrigin } from "../src/lib/production"
 
 const previousOrigin = process.env.SIXB_PUBLIC_ORIGIN
 

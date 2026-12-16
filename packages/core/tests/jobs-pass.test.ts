@@ -63,8 +63,14 @@ describe("SixbHost.startMaintenance", () => {
   // Reproduce: drop the jobs pass from `SixbHost.startMaintenance`.
   test("purges finished jobs beside the project's other upkeep", async () => {
     const sixb = new SixbHost({ id: projectId, ontology: [Stub], ...createTestRuntimeDeps() })
+    // Its other passes share the storage, so the purge is awaited rather than counted in turns.
+    const { jobs } = sixb.storage
+    const purge = jobs.purge.bind(jobs)
+    const purged = Promise.withResolvers<void>()
+    jobs.purge = (input) => purge(input).finally(() => purged.resolve())
 
     const maintenance = sixb.startMaintenance([])
+    await purged.promise
     await settle()
     await maintenance.stop()
 

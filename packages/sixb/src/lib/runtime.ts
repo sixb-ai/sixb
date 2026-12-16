@@ -7,7 +7,7 @@ import {
   getProjectionDispatchDescriptors,
   ProjectionRunDispatcher,
 } from "@sixb/core/internal/projections"
-import { getDatasetIngestRuntime, setApiPublicOrigin } from "@sixb/core/internal/runtime"
+import { getDatasetIngestRuntime } from "@sixb/core/internal/runtime"
 import { checkPipelineMarkings, getAppliedMarkings } from "@sixb/core/internal/security"
 import { SyncRunDispatcher } from "@sixb/core/internal/syncs"
 import { JobWorker, type Worker } from "@sixb/core/internal/workers"
@@ -26,7 +26,6 @@ import { RenderWorker } from "@sixb/render-worker"
 import { SyncWorker } from "@sixb/sync-worker"
 import { WorkflowWorker } from "@sixb/workflow-worker"
 import type { LoadedSixbHost } from "./loadSixb"
-import { configuredOrigin } from "./public-origin"
 import { stopQuietly } from "./role-lifecycle"
 import type { WorkerConcurrency } from "./worker-registry"
 import {
@@ -92,16 +91,6 @@ export interface RunningOrchestratorRuntime {
  * overlap cheaply, well below a provider's rate limit.
  */
 const ORCHESTRATOR_JOB_SLOTS = 8
-
-/**
- * Tell a worker process's host where the API is reachable, so the code it runs can hand out URLs
- * a third party will fetch (`blobs.createDownloadUrl()`). The API process needs no call: the
- * server records the origin it serves. Without one, those calls fail and name the variable.
- */
-export function recordApiPublicOrigin(sixb: LoadedSixbHost, value: string | undefined): void {
-  const origin = configuredOrigin(value, "SIXB_PUBLIC_ORIGIN", "public origin")
-  if (origin) setApiPublicOrigin(sixb, origin)
-}
 
 /**
  * `sixb dev`'s migration: there is no old release to protect, so a narrowing whose data fits is

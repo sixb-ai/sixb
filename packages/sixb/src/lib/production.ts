@@ -1,7 +1,9 @@
 import { stat } from "node:fs/promises"
 import { basename, dirname, resolve, sep } from "node:path"
+import { setApiPublicOrigin } from "@sixb/core/internal/runtime"
 import { type LoadedSixbHost, loadSixbFromEntry } from "./loadSixb"
 import type { ProductionRole } from "./production-roles"
+import { configuredOrigin } from "./public-origin"
 import { assertShareableProviders } from "./shareable-providers"
 
 export interface RuntimeEntryOptions {
@@ -15,6 +17,8 @@ export interface ProductionRuntimeOptions extends RuntimeEntryOptions {
    * role union in `shareable-providers` decides whether the guard applies.
    */
   readonly role: ProductionRole
+  /** `--public-origin`, ahead of `SIXB_PUBLIC_ORIGIN`. */
+  readonly publicOrigin?: string
 }
 
 export interface ProductionPaths {
@@ -40,6 +44,8 @@ export async function loadProductionSixb(
   const entry = await resolveRuntimeEntry(options)
   const sixb = await loadSixbFromEntry(entry)
   assertShareableProviders(sixb, options.role)
+  recordApiPublicOrigin(sixb, options.publicOrigin)
+
   const paths = await resolveProductionPaths(entry)
 
   return {
@@ -48,6 +54,17 @@ export async function loadProductionSixb(
     projectRoot: paths.projectRoot,
     buildOutdir: paths.buildOutdir,
   }
+}
+
+/**
+ * Tell a role's host where the API is reachable, so the Actions it runs can hand out URLs a third
+ * party will fetch (`blobs.createDownloadUrl()`): every role runs some, the orchestrator those of
+ * the held calls its repairs finish. The web server records again the origin it serves. Without
+ * one, those calls fail and name the variable.
+ */
+export function recordApiPublicOrigin(sixb: LoadedSixbHost, value: string | undefined): void {
+  const origin = configuredOrigin(value, "SIXB_PUBLIC_ORIGIN", "public origin")
+  if (origin) setApiPublicOrigin(sixb, origin)
 }
 
 export async function resolveProductionPaths(entry: string): Promise<ProductionPaths> {

@@ -67,7 +67,7 @@ A server runs one deployment.
 
 ### Services
 
-Set a service to `false` to turn it off, or pass an object to adjust it:
+Set `web` or `workers` to `false` to turn it off, or pass an object to adjust a service:
 
 ```ts
 export default defineDeploy({
@@ -84,7 +84,7 @@ export default defineDeploy({
 })
 ```
 
-Keep the orchestrator on: it runs cron schedules, delivers events whose first delivery failed, ends runs no worker will take back, and requests [storage maintenance](../datasets/overview.md#storage-maintenance), which runs in the `lake` worker. A worker takes back a run that lost its worker; the orchestrator ends one lost for a week, or left running by an older version. A projection run is never ended that way: a run for a newer dataset version replaces it. Without it such a sync run stays `running`, and later runs of that sync wait behind it. `sixb deploy` warns when a deployment leaves either out. The `lake` worker also writes the changes [`ingest`](../datasets/ingestion.md) stores, with or without the orchestrator; without that worker they wait, and Console › Lake health shows them.
+The orchestrator always runs, and cannot be turned off: it runs cron schedules, delivers events whose first delivery failed, ends runs no worker will take back, repairs agent turns and approvals a crash left behind, and requests [storage maintenance](../datasets/overview.md#storage-maintenance), which runs in the `lake` worker. A worker takes back a run that lost its worker; the orchestrator ends one lost for a week, or left running by an older version. A projection run is never ended that way: a run for a newer dataset version replaces it. The `lake` worker also writes the changes [`ingest`](../datasets/ingestion.md) stores; without it they wait, and Console › Lake health shows them. `sixb deploy` warns when a deployment leaves the `lake` worker out.
 
 | Service | Settings |
 | --- | --- |
@@ -92,7 +92,7 @@ Keep the orchestrator on: it runs cron schedules, delivers events whose first de
 | `orchestrator` | `env`, `process`. It always runs as one process. |
 | `workers` | `types` (default: every type the project registers work for), `concurrency` per type, `env`, `process` |
 
-`process` sets `maxMemory` (restart a process that grows past a size such as `"512M"`), `killTimeoutMs` (how long a stopping process may take; default 10000, and 70000 for `web` and `workers`, which first wait up to 65 seconds for the Actions they are running and their effects), and `restartDelayMs` (the wait before restarting a process that exited, growing with each restart; default 1000). For `workers` and your own processes, `instances` runs several copies.
+`process` sets `maxMemory` (restart a process that grows past a size such as `"512M"`), `killTimeoutMs` (how long a stopping process may take; default 70000 for every service, which first waits up to 65 seconds for the Actions it is running and their effects, and 10000 for your own processes), and `restartDelayMs` (the wait before restarting a process that exited, growing with each restart; default 1000). For `workers` and your own processes, `instances` runs several copies.
 
 ### Your own processes
 

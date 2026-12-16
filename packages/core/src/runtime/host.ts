@@ -91,6 +91,7 @@ import {
 } from "../maintenance/lake-retention"
 import { type MaintenanceFailure, MaintenanceLoop, type MaintenancePass } from "../maintenance/loop"
 import { OntologyMaintenance } from "../maintenance/ontology-maintenance"
+import { agentPasses } from "../maintenance/passes/agent-passes"
 import { cronPass } from "../maintenance/passes/cron-pass"
 import { directoryPass } from "../maintenance/passes/directory-pass"
 import { jobsPass } from "../maintenance/passes/jobs-pass"
@@ -589,6 +590,7 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
         ...this.lakeRetentionPasses(),
         ...this.directoryPasses(),
         ...this.jobPasses(),
+        ...agentPasses(this),
         ...passes,
       ],
       heartbeat: storageHeartbeat(this.projectId, "orchestrator", this.storage),

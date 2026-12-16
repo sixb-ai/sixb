@@ -2,85 +2,22 @@ import { principalsEqual, type SixbHostView, SYSTEM_PRINCIPAL } from "@sixb/core
 import {
   AgentRunRefusedError,
   type AgentRunSessionHost,
-  afterAgentRunFinished,
+  agentRunSessionHost,
   claimAgentRunForRunner,
-  createBrokerStreamSink,
   encodeWireError,
   encodeWireValue,
-  endLapsedAgentRuns,
   isAgentRunnerToken,
-  isolateStreamSink,
   serveAgentRunSession,
-  withAgentActivityStream,
 } from "@sixb/core/internal/agents"
 import type { Elysia } from "elysia"
 import { requestActor, requireRequestSixb } from "../auth/scope"
 import { liftRequestBodyCap } from "../utils/request-body"
-import { computerClaiming, endLapsedComputerSessions } from "./agent-computers"
+import { computerClaiming } from "./agent-computers"
 
 // A runner outside the worker, such as one on a person's computer, runs a turn through the API:
 // it claims the turn as the person who asked for it, then reaches the turn's session with the
 // runner token the claim returns (see serveAgentRunSession). Neither route is part of the public
 // API.
-
-/** The session host the API opens a run's session against: the worker's, without the worker. */
-export function agentRunSessionHost(host: SixbHostView): AgentRunSessionHost | null {
-  const { storage } = host
-  if (!storage.agents || !storage.auth || !storage.aiUsage || !storage.aiCosts) return null
-  const sessions: AgentRunSessionHost = {
-    projectId: host.id,
-    storage: storage as AgentRunSessionHost["storage"],
-    broker: host.broker,
-    events: isolateStreamSink(
-      withAgentActivityStream(
-        createBrokerStreamSink({ broker: host.broker, projectId: host.id }),
-        host.broker
-      )
-    ),
-    domainEvents: host.events,
-    security: host.definitions.security,
-    sdk: host,
-    definitions: host.definitions,
-    logging: host.logging,
-    // A turn a runner finished here stops its children and resumes on calls already decided.
-    afterFinish: (run) => afterAgentRunFinished(sessions, run),
-  }
-  return sessions
-}
-
-/** How often the API ends the runs no runner renews any more. */
-const SWEEP_INTERVAL_MS = 30_000
-/** How long the claim that ends a lapsed run holds it: as long as recording the end takes. */
-const SWEEP_CLAIM_MS = 60_000
-
-/**
- * End the runs whose runner stopped renewing them, as the worker's repair pass does: a runner on
- * a computer has no worker behind it. Several API servers may sweep at once: each run is ended
- * once, by whichever takes it over. Computer sessions that lapsed end too. Returns the stop.
- */
-export function startLapsedRunSweeper(host: SixbHostView): () => void {
-  const sessions = agentRunSessionHost(host)
-  if (!sessions) return () => {}
-  // One sweep of sessions at a time: a slow one is not joined by the next.
-  let sweepingSessions = false
-  const sweep = () => {
-    void endLapsedAgentRuns(sessions, { leaseMs: SWEEP_CLAIM_MS }).catch((error: unknown) => {
-      console.error("[SixbServer] Could not end lapsed agent runs; retrying.", error)
-    })
-    if (sweepingSessions) return
-    sweepingSessions = true
-    void endLapsedComputerSessions(host)
-      .catch((error: unknown) => {
-        console.error("[SixbServer] Could not end lapsed computer sessions; retrying.", error)
-      })
-      .finally(() => {
-        sweepingSessions = false
-      })
-  }
-  sweep()
-  const timer = setInterval(sweep, SWEEP_INTERVAL_MS)
-  return () => clearInterval(timer)
-}
 
 /** The part of Bun's server a session request needs: its per-request idle timeout. */
 export interface RunnerSessionServer {

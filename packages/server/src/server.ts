@@ -61,7 +61,7 @@ import {
 } from "./openapi/security"
 import { OPENAPI_DOCUMENT_TAGS } from "./openapi/tags"
 import { registerHttpRoutes } from "./registerRoutes"
-import { agentRunSessionHandler, startLapsedRunSweeper } from "./routes/agent-runners"
+import { agentRunSessionHandler } from "./routes/agent-runners"
 import { registerAuthRoutes } from "./routes/auth"
 import { registerBranchHandoverRoutes } from "./routes/branch-handover"
 import { BranchPreview, PreviewSocket } from "./routes/branch-preview"
@@ -140,6 +140,7 @@ export interface SixbServerOptions {
   /**
    * Whether this server delivers the events a commit left undelivered and purges expired records,
    * every minute. Defaults to true; set it to false when an orchestrator runs for the project.
+   * Schedules, jobs and agent repairs run only in the orchestrator.
    */
   ontologyMaintenance?: boolean
   /**
@@ -182,7 +183,6 @@ export class SixbServer {
   private readonly hostsOntologyMaintenance: boolean
   private readonly flushesIngestion: boolean
   private maintenance: OntologyMaintenanceHandle | null = null
-  private stopSweeper: (() => void) | null = null
   private inProgressStop: InProgressStop | null = null
 
   constructor(options: SixbServerOptions) {
@@ -313,9 +313,6 @@ export class SixbServer {
       throw new Error(`[SixbServer] Failed to listen on ${this.hostname}:${this.port}: ${message}`)
     }
 
-    // A runner on a computer has no worker behind it: the API ends the runs it stops renewing.
-    this.stopSweeper = startLapsedRunSweeper(this.hostRuntime)
-
     if (!this.quiet) {
       const base = `http://${this.hostname}:${this.getPort()}`
       console.log(`Sixb server running at ${base}`)
@@ -349,8 +346,6 @@ export class SixbServer {
   private async stopUntil(deadline: StopDeadline): Promise<void> {
     this.stopping = true
     this.setIngestFlush(false)
-    this.stopSweeper?.()
-    this.stopSweeper = null
 
     const bunServer = this.bunServer
     const closeWebSockets = this.closeWebSockets

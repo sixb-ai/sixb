@@ -1472,7 +1472,7 @@ async function attachRunViews<TRun extends AgentRunRecord>(
 
 /**
  * Why a resume was refused. An AI limit, or a failure Sixb did not expect, is tried again by the
- * worker's repair pass; a lost grant, a thread left or a sandbox to recreate is not.
+ * orchestrator's repairs; a lost grant, a thread left or a sandbox to recreate is not.
  */
 function refusedResume(error: unknown): Extract<AgentApprovalResume, { status: "refused" }> {
   if (error instanceof AgentRequestError) {
