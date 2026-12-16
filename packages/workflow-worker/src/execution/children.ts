@@ -12,6 +12,7 @@ import type {
 } from "@sixb/core/storage"
 import type { WorkflowNodeExecutionContext, WorkflowNodeOutcome } from "./node-executor"
 import { parkWorkflowRun } from "./park"
+import { childrenFailedByRequest, markRequestedFailure } from "./requested-failure"
 
 /**
  * How often a parent looks at its children on its own while it waits. The last child to end wakes
@@ -142,15 +143,18 @@ async function childrenToReplace(
   }
 }
 
-/** `workflow.child_failed`, naming the child that did not succeed. */
-export function childFailed(input: {
+/**
+ * `workflow.child_failed`, naming the child that did not succeed: a requested failure when the
+ * node's request decided for its children and each that did not succeed failed only by request.
+ */
+export async function childFailed(input: {
   readonly context: WorkflowNodeExecutionContext
   readonly node: WorkflowParentNodeDefinition
   readonly nodeRun: WorkflowNodeRunRecord
   readonly child: WorkflowRunRecord
   /** For a `.forEach()`: how many of its children did not succeed, of how many. */
   readonly failed?: { readonly count: number; readonly total: number }
-}): Error {
+}): Promise<Error> {
   const { child, failed } = input
   const how = child.status === "cancelled" ? "was cancelled" : "failed"
   const message = failed
@@ -172,7 +176,13 @@ export function childFailed(input: {
     }
   )
 
-  return withFailureMessage(error, message)
+  const failure = withFailureMessage(error, message)
+  const { context, node, nodeRun } = input
+  const decided = childStepSimulation(context.job.simulate, node.key) !== undefined
+
+  return decided && (await childrenFailedByRequest(context.runtime, nodeRun.id))
+    ? markRequestedFailure(failure)
+    : failure
 }
 
 function allEnded(counts: WorkflowChildRunCounts, expected: number): boolean {

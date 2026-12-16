@@ -1,5 +1,6 @@
 import type { ActionSubject } from "@sixb/core"
 import { ActionRunFailedError, isObjectActionDefinition } from "@sixb/core"
+import { isRequestedFailure } from "@sixb/core/internal/actions"
 import { createSixbError } from "@sixb/core/internal/errors"
 import type { WorkflowActionNodeDefinition } from "@sixb/core/internal/workflows"
 import {
@@ -8,6 +9,7 @@ import {
   workflowActionRunId,
 } from "@sixb/core/internal/workflows"
 import type { WorkflowNodeExecutor } from "../execution/node-executor"
+import { markRequestedFailure } from "../execution/requested-failure"
 import { isRecord } from "../normalize"
 import { callWorkflowMapper } from "./mapper"
 
@@ -75,13 +77,14 @@ export const actionNodeExecutor: WorkflowNodeExecutor<WorkflowActionNodeDefiniti
       onRequested: () => context.markSideEffectBoundaryPassed(),
     })
     if (run.status === "failed") {
-      throw new ActionRunFailedError({
+      const error = new ActionRunFailedError({
         runId: run.id,
         actionId: run.actionId,
         subject: run.subject,
         error: run.error,
         finishedAt: run.finishedAt.toISOString(),
       })
+      throw isRequestedFailure(run) ? markRequestedFailure(error) : error
     }
 
     return {

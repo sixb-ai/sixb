@@ -6,6 +6,7 @@ import type { CommittedActionRun } from "./edits-commit"
 import { runActionEffects } from "./effects"
 import { isActionPhaseFailure, toActionRunFailure, unwrapActionPhaseError } from "./normalize"
 import { executeActionPhases } from "./phases"
+import { isRequestedFailure } from "./requested-failure"
 import type { ActionRunSignals } from "./signals"
 import { ActionRunState, type FailedActionRunRecord } from "./state"
 import type { ActionRunContext, ActionRunOutcome, RunActionInput } from "./types"
@@ -127,9 +128,11 @@ async function recordFailure(
   error: unknown
 ): Promise<ActionRunOutcome> {
   const outcome = await recordRun(runtime, record)
-  const requested =
-    record.simulate?.fail !== undefined && record.error.details.phase === "writeback"
-  if (outcome.recorded && !requested && !UNREPORTED_FAILURE_CODES.has(record.error.code)) {
+  if (
+    outcome.recorded &&
+    !isRequestedFailure(record) &&
+    !UNREPORTED_FAILURE_CODES.has(record.error.code)
+  ) {
     reportRunFailure(runtime.errorReporterHost, unwrapActionPhaseError(error), {
       projectId: runtime.id,
       runKind: "action",

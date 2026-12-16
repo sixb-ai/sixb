@@ -26,6 +26,7 @@ import type {
 import { WORKFLOW_RUN_FAILURE_CODES } from "@sixb/core/storage"
 import { EventsRuntimeWorkflowRunObserver } from "./events"
 import { isPutBack, type WorkflowPutBackError } from "./execution/definition-check"
+import { isRequestedRunFailure } from "./execution/requested-failure"
 import { failRunThatCannotResume, runWorkflowJob, runWorkflowResumeJob } from "./run-workflow-job"
 import type {
   WorkflowRunFailureReporter,
@@ -275,6 +276,8 @@ export class WorkflowWorker extends RunClaimWorker<WorkflowRunRecord> {
     run: WorkflowRunRecord,
     failure: Parameters<WorkflowRunFailureReporter>[2]
   ): void {
+    if (isRequestedRunFailure(error)) return
+
     reportRunFailure(this.host, error, {
       projectId: this.host.id,
       attempt: run.attempt,
