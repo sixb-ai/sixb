@@ -1416,6 +1416,7 @@ describe("bound Sixb surface", () => {
         "queryLinks",
         "removeLink",
         "resolveType",
+        "retryFailedVectors",
         "upsert",
         "upsertBatch",
         "upsertLink",
