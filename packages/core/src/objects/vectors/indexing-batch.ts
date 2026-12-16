@@ -76,9 +76,11 @@ async function generateBatch(
   assertCompatibleEntries(entries, first.work)
   const scope = await indexingScope(runtime, first.work, batchId)
 
-  for (const group of partition(entries, getBatchLimits(runtime, first.work))) {
+  const groups = [...partition(entries, getBatchLimits(runtime, first.work))]
+  for (const [index, group] of groups.entries()) {
+    const unsent = groups.slice(index + 1).flatMap((later) => later.map(({ work }) => work))
     try {
-      await generateVectors(runtime, group, scope, attempt, signal)
+      if (await generateVectors(runtime, group, scope, attempt, signal, unsent)) return undefined
     } catch (error) {
       if (error instanceof VectorIndexingDeferred) return error
       throw error

@@ -33,24 +33,30 @@ export interface PreparedIndexingWork {
 interface GenerationAttempt {
   readonly runtime: SixbHostContext
   readonly entries: readonly PreparedIndexingWork[]
+  readonly unsent: readonly VectorIndexingWork[]
   readonly signal: AbortSignal
   /** Running means the durable claim succeeded; budget admission may still be pending. */
   phase: "pending" | "claiming" | "running"
 }
 
-/** One accounted provider call, with durable admission and atomic result persistence. */
+/**
+ * One accounted provider call, with durable admission and atomic result persistence. `unsent` is
+ * the group's work after this call: when the provider rejects the model or its credentials, it
+ * fails too, in the same report, and this returns true.
+ */
 export async function generateVectors(
   runtime: SixbHostContext,
   entries: readonly PreparedIndexingWork[],
   scope: ExecutionScope,
   attempt: number,
-  signal: AbortSignal
-): Promise<void> {
+  signal: AbortSignal,
+  unsent: readonly VectorIndexingWork[] = []
+): Promise<boolean> {
   const first = entries[0]!
   const profile = runtime.ontology.resolveObjectType(first.work.ref.objectTypeId).search!.vectors![
     first.work.profile
   ]!
-  const generation: GenerationAttempt = { runtime, entries, signal, phase: "pending" }
+  const generation: GenerationAttempt = { runtime, entries, unsent, signal, phase: "pending" }
 
   const session = new ModelExecutionSession(
     { ...runtime, runtimeAuthorization: scope.authorization },
@@ -98,8 +104,9 @@ export async function generateVectors(
         availableAt: new Date().toISOString(),
       })),
     })
+    return false
   } catch (error) {
-    await handleGenerationFailure(generation, error)
+    return handleGenerationFailure(generation, error)
   }
 }
 
@@ -150,7 +157,7 @@ function normalizeEmbeddingResult(
 async function handleGenerationFailure(
   generation: GenerationAttempt,
   error: unknown
-): Promise<void> {
+): Promise<boolean> {
   // No provider call can start while the storage claim is unresolved. Retry delivery,
   // not inference; an ambiguously committed claim will be fenced as running on redelivery.
   if (generation.phase === "claiming" || error instanceof VectorIndexingDeferred) {
@@ -176,8 +183,18 @@ async function handleGenerationFailure(
   }
 
   const status = generation.phase
-  const works = generation.entries.map(({ work }) => ({ ...work, status }))
+  const rejected = rejectsEveryCall(error)
+  const works = [
+    ...generation.entries.map(({ work }) => ({ ...work, status })),
+    ...(rejected ? generation.unsent : []),
+  ]
   await fail(generation.runtime, works, vectorFailure(error))
+  return rejected
+}
+
+/** The provider rejects the credentials or the model, not the input: every call would fail. */
+function rejectsEveryCall(error: unknown): boolean {
+  return error instanceof ModelProviderError && [401, 403, 404].includes(error.status ?? 0)
 }
 
 /**
