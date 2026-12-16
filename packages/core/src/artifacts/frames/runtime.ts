@@ -259,6 +259,8 @@ export function frameRuntime(data?: () => DocumentData): void {
   const ATOMIC = new Set(["img", "svg", "picture", "video", "canvas", "math", "sixb-embed", "tr"])
   /** What a table repeats, or holds besides its rows: never all a page shows of it. */
   const TABLE_PARTS = new Set(["thead", "colgroup", "caption"])
+  /** Scripts written without spaces between words. */
+  const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u
   /** What a page breaks before or after but not inside, unless it is taller than a page. */
   const WHOLE = new Set([
     ...ATOMIC,
@@ -282,21 +284,36 @@ export function frameRuntime(data?: () => DocumentData): void {
 
   /** The body as it was before it was last cut into pages, which cutting again starts from. */
   let uncut: Node | null = null
-  let recutting = false
+  /** How many cuts were asked for: only the latest is made. */
+  let cuts = 0
 
-  /** Cuts the pages again, from the body as it was, once an image that came late has loaded. */
+  /**
+   * Cuts the pages again from `from`, the body as it is to be shown, once its images and fonts have
+   * settled. Until then nothing shows, never one long column, and the reader keeps their place. A
+   * cut asked for while one waits replaces it.
+   */
+  const cutAgain = async (from: Node) => {
+    const cut = ++cuts
+    const { scrollX, scrollY } = window
+    uncut = from
+    root.removeAttribute("data-sixb-pages")
+    document.body.replaceChildren(...Array.from(from.cloneNode(true).childNodes))
+    await settled()
+    if (cut !== cuts) return
+    paginate()
+    window.scrollTo(scrollX, scrollY)
+    reportSize()
+    reportEmbeds()
+  }
+
+  let recutting = false
+  /** Cuts the pages again once an image that came late has loaded: once a frame, however many. */
   const recut = () => {
-    if (recutting || !uncut) return
+    if (recutting) return
     recutting = true
     requestAnimationFrame(() => {
       recutting = false
-      if (!uncut) return
-      document.body.replaceChildren(...Array.from(uncut.cloneNode(true).childNodes))
-      settled().then(() => {
-        paginate()
-        reportSize()
-        reportEmbeds()
-      })
+      if (uncut) cutAgain(uncut)
     })
   }
 
@@ -318,6 +335,7 @@ export function frameRuntime(data?: () => DocumentData): void {
 
     // Every style is read before any node moves, the body laid out as wide as a page's content.
     const flow = document.createElement("div")
+    flow.className = "sixb-flow"
     flow.style.width = `${contentWidth}px`
     flow.append(...Array.from(body.childNodes))
     body.replaceChildren(flow)
@@ -327,21 +345,40 @@ export function frameRuntime(data?: () => DocumentData): void {
     const keepWithNext = new Set<Node>()
     const tall = new Set<Node>()
     const hidden = new Set<Node>()
-    const read = Array.from(flow.querySelectorAll("*"), (element) => {
-      const style = getComputedStyle(element)
-      return { element, style, height: element.getBoundingClientRect().height }
-    })
-    for (const { element, style, height } of read) {
+    const read = Array.from(flow.querySelectorAll("*"), (element) => ({
+      element,
+      style: getComputedStyle(element),
+      rect: element.getBoundingClientRect(),
+    }))
+    const rects = new Map(read.map(({ element, rect }) => [element, rect]))
+    for (const { element, style, rect } of read) {
       if (PAGE_BREAKS.includes(style.breakBefore)) breaksBefore.add(element)
       if (PAGE_BREAKS.includes(style.breakAfter)) breaksAfter.add(element)
       if (WHOLE.has(element.localName) || style.breakInside.startsWith("avoid")) whole.add(element)
       if (/^h[1-6]$/.test(element.localName) || style.breakAfter.startsWith("avoid")) {
         keepWithNext.add(element)
       }
-      if (height > contentHeight) tall.add(element)
+      if (rect.height > contentHeight) tall.add(element)
       if (style.display === "none") hidden.add(element)
     }
+    // Columns side by side, a grid or flex row of one line, are not cut child by child: what
+    // follows the first column sits beside it, not after it.
+    for (const { element, style } of read) {
+      if (!/flex|grid/.test(style.display)) continue
+      const children = Array.from(element.children).flatMap((child) => {
+        const rect = rects.get(child)
+        return rect && rect.height > 0 ? [rect] : []
+      })
+      const [lead, ...beside] = children
+      if (lead && beside.length > 0 && beside.every((rect) => rect.top < lead.bottom)) {
+        whole.add(element)
+      }
+    }
     pinColumns(flow)
+    // A list numbered down from its length says so, so a page that continues it can count on.
+    for (const list of Array.from(flow.querySelectorAll("ol[reversed]:not([start])"))) {
+      if (list instanceof HTMLOListElement) list.start = list.querySelectorAll(":scope > li").length
+    }
 
     const pages = document.createElement("div")
     pages.className = "sixb-pages"
@@ -381,6 +418,13 @@ export function frameRuntime(data?: () => DocumentData): void {
     }
 
     /**
+     * Whether a line cannot break between the characters `before` and `after`: inside a word, but
+     * not beside Chinese or Japanese, which break between any two characters.
+     */
+    const joined = (before: string, after: string) =>
+      /\S/.test(before) && /\S/.test(after) && !UNSPACED.test(before) && !UNSPACED.test(after)
+
+    /**
      * The words of `text` that fit stay; the rest goes on the next page. It breaks between words,
      * or within one only when it is wider than the page. At the top of a page what fits stays
      * however little it is, so every page holds something.
@@ -396,7 +440,7 @@ export function frameRuntime(data?: () => DocumentData): void {
         else high = middle - 1
       }
       let end = low
-      while (end > 0 && /\S/.test(words[end - 1] ?? "") && /\S/.test(words[end] ?? " ")) end -= 1
+      while (end > 0 && joined(words[end - 1] ?? "", words[end] ?? " ")) end -= 1
       if (end === 0 && !first) end = low || words.length
       // Never between the halves of a character outside the Basic Multilingual Plane.
       if (end > 0 && end < words.length && /[\uDC00-\uDFFF]/.test(words[end] ?? "")) end -= 1
@@ -420,14 +464,23 @@ export function frameRuntime(data?: () => DocumentData): void {
       next.setAttribute("data-sixb-continued", "")
       element.setAttribute("data-sixb-split", "")
       if (breaksAfter.has(element)) breaksAfter.add(next)
+      // What runs on is as tall: it is cut child by child, not laid out whole to find out.
+      if (tall.has(element)) tall.add(next)
       if (element instanceof HTMLOListElement && next instanceof HTMLOListElement) {
-        next.start =
-          element.start + element.querySelectorAll(":scope > li:not([data-sixb-split])").length
+        const placed = element.querySelectorAll(":scope > li:not([data-sixb-split])").length
+        next.start = element.reversed ? element.start - placed : element.start + placed
       }
-      // A table repeats its columns and its header on each page it runs onto.
+      // A table repeats its columns and its header on each page it runs onto, without their ids.
       if (element instanceof HTMLTableElement) {
-        const repeated = [element.querySelector(":scope > colgroup"), element.tHead]
-        next.prepend(...repeated.flatMap((part) => (part ? [part.cloneNode(true)] : [])))
+        for (const part of [element.querySelector(":scope > colgroup"), element.tHead]) {
+          if (!part) continue
+          const copy = part.cloneNode(true) as Element
+          for (const named of [copy, ...Array.from(copy.querySelectorAll("[id], [name]"))]) {
+            named.removeAttribute("id")
+            named.removeAttribute("name")
+          }
+          next.append(copy)
+        }
       }
       return next
     }
@@ -475,11 +528,17 @@ export function frameRuntime(data?: () => DocumentData): void {
         return null
       }
 
+      // Taller than a page, a height it sets cannot hold on one: what it holds decides it.
+      if (tall.has(element) && element instanceof HTMLElement) {
+        element.style.setProperty("height", "auto", "important")
+        element.style.setProperty("min-height", "0", "important")
+      }
       const children = Array.from(element.childNodes)
       element.replaceChildren()
       parent.appendChild(element)
       const rest = fill(children, element)
       if (rest.length === 0) {
+        shown(element)
         if (breaksAfter.has(element)) breakNext = true
         return null
       }
@@ -540,9 +599,11 @@ export function frameRuntime(data?: () => DocumentData): void {
     }
     fitPages()
     root.setAttribute("data-sixb-pages", String(sheets.length))
-    // An image still loading when the pages were cut changes what fits on its page once it has.
+    // An image still loading when the pages were cut changes what fits on its page once it has,
+    // while it is still on one.
     for (const image of Array.from(document.images)) {
-      if (!image.complete) image.addEventListener("load", recut, { once: true })
+      if (image.complete) continue
+      image.addEventListener("load", () => image.isConnected && recut(), { once: true })
     }
   }
 
@@ -1550,12 +1611,10 @@ export function frameRuntime(data?: () => DocumentData): void {
         if (!shown) return
         if (paged) {
           // Not yet cut, it is cut once it first settles; cut, it is cut anew once this has.
-          if (!root.hasAttribute("data-sixb-pages")) return
-          await settled()
-          paginate()
-        } else {
-          markBreaks()
+          if (uncut) await cutAgain(document.body.cloneNode(true))
+          return
         }
+        markBreaks()
         reportSize()
         reportEmbeds()
       })
