@@ -34,7 +34,7 @@ import type {
   StreamReplacementPlanStateInput,
 } from "@sixb/core/storage"
 import type { SQLClient } from "../pg-client"
-import { isUniqueViolation } from "../storage-errors"
+import { isLockConflict, isUniqueViolation } from "../storage-errors"
 import { isWithinPgTransaction, runPgTransaction } from "../transactions"
 import { PgMaterializationStateReader } from "./materialization-state"
 import {
@@ -59,6 +59,9 @@ const SORT_KEY = "encode(convert_to(identity_key, 'UTF8'), 'hex')"
  * up. Below this many rows, those reads cost less than an ANALYZE.
  */
 const ANALYZE_ROWS = 1_000
+
+/** Below this, the plan tables hold little more than their empty pages and are left as they are. */
+const RECLAIMABLE_PLAN_BYTES = 1024 * 1024
 
 /** The plan a session applies: its work rows carry the candidate's source version as `work_id`. */
 export interface PgReplacementPlan {
@@ -460,6 +463,12 @@ export class PgOntologyReplacementPlanStorage implements OntologyReplacementPlan
   async purge(input: PurgeReplacementPlansInput): Promise<number> {
     assertNonblank(input.projectId, "Replacement plan purge project id")
     assertPositiveInteger(input.limit, "Replacement plan purge limit")
+    const purged = await this.purgeSpent(input)
+    if (purged < input.limit) await giveBackPlanSpace(this.sql)
+    return purged
+  }
+
+  private purgeSpent(input: PurgeReplacementPlansInput): Promise<number> {
     return runPgTransaction(this.sql, async (sql) => {
       let deleted = 0
       // A plan's row goes last, so a plan whose rows outlast the budget is found again next time.
@@ -490,6 +499,43 @@ export class PgOntologyReplacementPlanStorage implements OntologyReplacementPlan
       }
       return deleted + (await purgeTouches(sql, input.projectId, input.limit - deleted))
     })
+  }
+}
+
+/**
+ * Every plan fills and empties the same two tables, and DELETE leaves them, and above all their
+ * indexes, as large as the largest plan ever was. Once no plan is left, TRUNCATE gives that space
+ * back to the operating system.
+ *
+ * The first check takes no lock, so a pass while plans exist costs one index probe. The second
+ * runs under a SHARE lock on the plans table, which a session opening or deleting a plan cannot
+ * hold beside it, so no plan appears before the TRUNCATE; rows left without a plan belong to no
+ * one. A snapshot older than the TRUNCATE sees the tables empty, and only a session reading a
+ * plan that is already gone could hold one: its commit fails on the plan anyway. Every lock is
+ * taken with NOWAIT, so a session using the tables keeps them and the next pass tries again.
+ */
+async function giveBackPlanSpace(client: SQLClient): Promise<void> {
+  if (isWithinPgTransaction(client)) return
+  const [unlocked] = await client<{ readonly planned: boolean; readonly bytes: string }[]>`
+    SELECT EXISTS (SELECT 1 FROM ontology_replacement_plans) AS planned,
+      (pg_total_relation_size(${PG_PLAN_WORK_TABLE}::regclass)
+        + pg_total_relation_size(${IDENTITIES}::regclass))::text AS bytes
+  `
+  if (unlocked!.planned || Number(unlocked!.bytes) < RECLAIMABLE_PLAN_BYTES) return
+
+  try {
+    await runPgTransaction(client, async (sql) => {
+      await sql`LOCK TABLE ontology_replacement_plans IN SHARE MODE NOWAIT`
+      await sql`
+        LOCK TABLE ${sql(PG_PLAN_WORK_TABLE)}, ${sql(IDENTITIES)} IN ACCESS EXCLUSIVE MODE NOWAIT
+      `
+      const [locked] = await sql<{ readonly planned: boolean }[]>`
+        SELECT EXISTS (SELECT 1 FROM ontology_replacement_plans) AS planned
+      `
+      if (!locked!.planned) await sql`TRUNCATE ${sql(PG_PLAN_WORK_TABLE)}, ${sql(IDENTITIES)}`
+    })
+  } catch (error) {
+    if (!isLockConflict(error)) throw error
   }
 }
 
