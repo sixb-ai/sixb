@@ -278,7 +278,7 @@ describe("embedding execution accounting", () => {
     f.embed.mockRejectedValueOnce(
       new ModelProviderError("rate limited", "test", "embedding", { status: 429, retryable: true })
     )
-    await expect(f.search()).rejects.toMatchObject({ status: 429 })
+    expect(await f.search().catch((error: unknown) => error)).toMatchObject({ status: 429 })
 
     const [status] = await f.storage.aiLimits.listPolicyStatuses({ projectId: f.host.id })
     expect(status?.accountingStatus).toBe("complete")
@@ -298,7 +298,7 @@ describe("embedding execution accounting", () => {
     f.embed.mockRejectedValueOnce(
       new ModelProviderError("bad gateway", "test", "embedding", { status: 502, retryable: true })
     )
-    await expect(f.search()).rejects.toMatchObject({ status: 502 })
+    expect(await f.search().catch((error: unknown) => error)).toMatchObject({ status: 502 })
 
     const [status] = await f.storage.aiLimits.listPolicyStatuses({ projectId: f.host.id })
     expect(status?.accountingStatus).not.toBe("complete")
