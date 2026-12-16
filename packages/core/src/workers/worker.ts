@@ -33,6 +33,7 @@ export abstract class Worker {
     this.drainController?.abort()
     controller.abort()
     await this.running?.catch(() => {})
+    await this.settle()
     if (this.controller === controller) {
       this.controller = null
       this.drainController = null
@@ -51,18 +52,19 @@ export abstract class Worker {
   }
 
   /**
-   * Stops new work through `drainSignal` and waits for `run` to finish, falling back to `stop()`
-   * when `timeoutMs` elapses first. Returns `true` when `run` finished without aborting `signal`.
+   * Stops new work through `drainSignal` and waits for `run` to finish, and for what it leaves
+   * (`settle`), falling back to `stop()` when `timeoutMs` elapses first. Returns `true` when it all
+   * finished without aborting `signal`.
    */
   protected async drainRunning(timeoutMs?: number): Promise<boolean> {
     const controller = this.controller
     if (!controller) return true
 
     this.drainController?.abort()
-    const running = (this.running ?? Promise.resolve()).then(
-      () => true,
-      () => true
-    )
+    const running = (this.running ?? Promise.resolve())
+      .catch(() => {})
+      .then(() => this.settle())
+      .then(() => true)
 
     if (timeoutMs !== undefined && timeoutMs <= 0) {
       await this.stop()
@@ -100,6 +102,12 @@ export abstract class Worker {
   }
 
   protected abstract run(signal: AbortSignal): Promise<void>
+
+  /**
+   * Waits for the work that outlives `run`, once `run` returned for good: a claim held in a slot
+   * goes on while its claim loop restarts. `stop` and `drainRunning` wait for it. Never rejects.
+   */
+  protected async settle(): Promise<void> {}
 
   private async supervise(signal: AbortSignal, drainSignal: AbortSignal): Promise<void> {
     let restartCount = 0

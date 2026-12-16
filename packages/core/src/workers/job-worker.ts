@@ -1,8 +1,7 @@
 import type { ClaimedJob, JobLeaseInput, JobStorage } from "../storage/jobs"
 import { JOB_MAX_ATTEMPTS } from "../storage/jobs"
-import { claimLoop, normalizeSlots } from "./claim-loop"
+import { ClaimWorker, withinLease } from "./claim-worker"
 import { keepLease, type RunLease } from "./run-claim-worker"
-import { Worker } from "./worker"
 
 /** How a worker runs one kind of job. */
 export interface JobHandler<TJob = ClaimedJob> {
@@ -49,52 +48,28 @@ export interface JobWorkerConfig {
  * that stops hands its jobs back at no cost; one that crashes leaves them to the next claim once
  * their leases end. Recovery is described in this folder's README.
  */
-export class JobWorker extends Worker {
+export class JobWorker extends ClaimWorker<ClaimedJob> {
   private readonly projectId: string
   private readonly jobs: JobWorkerConfig["jobs"]
   private readonly handlers: ReadonlyMap<string, JobHandler>
-  private readonly slots: number
+  private readonly kinds: readonly string[]
 
   constructor(config: JobWorkerConfig) {
-    super()
+    super(config.slots)
     this.projectId = config.projectId
     this.jobs = config.jobs
     this.handlers = new Map(Object.entries(config.kinds))
-    this.slots = normalizeSlots(config.slots)
+    this.kinds = [...this.handlers.keys()]
     if (this.handlers.size === 0) {
       throw new Error("[SixbWorker] A job worker needs a handler for at least one kind.")
     }
   }
 
-  /** Jobs this worker runs at once. */
-  get concurrency(): number {
-    return this.slots
+  protected claim(): Promise<ClaimedJob | null> {
+    return this.jobs.claimNext({ projectId: this.projectId, kinds: this.kinds })
   }
 
-  /**
-   * Stops claiming and waits for the jobs in flight to finish. When `timeoutMs` elapses first, it
-   * stops them, which hands them back, and returns `false`.
-   */
-  async drain(timeoutMs?: number): Promise<boolean> {
-    if (timeoutMs !== undefined && (!Number.isFinite(timeoutMs) || timeoutMs < 0)) {
-      throw new Error("[SixbWorker] Drain timeout must be a non-negative finite number.")
-    }
-    return this.drainRunning(timeoutMs)
-  }
-
-  protected run(signal: AbortSignal): Promise<void> {
-    const kinds = [...this.handlers.keys()]
-
-    return claimLoop({
-      slots: this.slots,
-      claiming: AbortSignal.any([signal, this.drainSignal]),
-      what: "a job",
-      claim: () => this.jobs.claimNext({ projectId: this.projectId, kinds }),
-      hold: (job, claimedAt) => this.hold(job, claimedAt, signal),
-    })
-  }
-
-  private async hold(job: ClaimedJob, claimedAt: number, signal: AbortSignal): Promise<void> {
+  protected async hold(job: ClaimedJob, claimedAt: number, signal: AbortSignal): Promise<void> {
     const handler = this.handlers.get(job.kind)
     if (!handler) throw new Error(`[SixbWorker] No handler for claimed job kind '${job.kind}'.`)
 
@@ -123,7 +98,7 @@ export class JobWorker extends Worker {
         return
       }
 
-      await this.jobs.complete(held).catch((error: unknown) => {
+      await withinLease(this.jobs.complete(held), name).catch((error: unknown) => {
         // Its lease runs out instead, and the job runs again.
         console.error(`[SixbWorker] Could not complete ${name}.`, error)
       })
@@ -150,14 +125,14 @@ export class JobWorker extends Worker {
 
     // A stop may have cut its kind short: the next claim gives the job up again, at no cost.
     if (stopped.aborted) {
-      await this.jobs.handBack(held).catch((error: unknown) => {
+      await withinLease(this.jobs.handBack(held), name).catch((error: unknown) => {
         console.error(`[SixbWorker] Could not hand back ${name}.`, error)
       })
       return
     }
 
     // A retry past the job's last attempt fails it for good.
-    await this.jobs.retry({ ...held, error: reason }).catch((error: unknown) => {
+    await withinLease(this.jobs.retry({ ...held, error: reason }), name).catch((error: unknown) => {
       // Its lease runs out instead, and the next claim gives it up again.
       console.error(`[SixbWorker] Could not fail ${name}.`, error)
     })
@@ -174,17 +149,20 @@ export class JobWorker extends Worker {
   ): Promise<void> {
     try {
       if (stopped) {
-        await this.jobs.handBack(held)
+        await withinLease(this.jobs.handBack(held), name)
         return
       }
 
       if (error instanceof RetryLater) {
         const cause = error.cause ?? error
-        await this.jobs.retry({ ...held, error: errorMessage(cause), delayMs: error.delayMs })
+        await withinLease(
+          this.jobs.retry({ ...held, error: errorMessage(cause), delayMs: error.delayMs }),
+          name
+        )
         return
       }
 
-      if (await this.jobs.retry({ ...held, error: errorMessage(error) })) {
+      if (await withinLease(this.jobs.retry({ ...held, error: errorMessage(error) }), name)) {
         const outcome =
           job.attempt >= JOB_MAX_ATTEMPTS
             ? `it failed for good after ${JOB_MAX_ATTEMPTS} attempts`

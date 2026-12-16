@@ -58,13 +58,24 @@ so a run taken twice is impossible rather than a duplicate to detect.
 | Hand-back after a stop | lease ends now, attempt given back | none |
 
 `keepLease` is the renewal and the giving up, shared by `RunClaimWorker`, `JobWorker` and the agent
-worker; `holdClaim` holds one claimed run or workflow agent node through it, and `claimLoop` runs
-the slots and the idle look. Storage renews only a live lease under the same token, so a renewal
-that returns false means the run is no longer this worker's: another claim took it, or its lease
-ended, or it was handed back. The execution aborts and hands nothing back. A worker with nothing to take looks again a second later, or as soon as a run it held
-ends, since that may leave the next run of the same sync ready. Runs of one pipeline or projection
-have no such rule: a pipeline's run side by side, each step committing against the version it read,
-and a projection's each replace against their own dataset version.
+worker; `holdClaim` holds one claimed run or workflow agent node through it. Storage renews only a
+live lease under the same token, so a renewal that returns false means the run is no longer this
+worker's: another claim took it, or its lease ended, or it was handed back. The execution aborts and
+hands nothing back.
+
+`ClaimWorker` is what the three share: the slots and the claim loop. Each says only what it claims
+and how it holds it. A worker with nothing to take looks again a second later, or as soon as a run
+it held ends, since that may leave the next run of the same sync ready. Runs of one pipeline or
+projection have no such rule: a pipeline's run side by side, each step committing against the
+version it read, and a projection's each replace against their own dataset version.
+
+A claim is bounded at 60 s: a database client can leave a query pending for good after its server
+restarts. What a claim takes after that is held by no one: its lease lapses as a lost worker's does,
+and `abandon` lets go of what it opened in the process, such as an agent turn's session. The writes
+that let go of a claim (`handBack`, `retry`, `complete`) are bounded by a lease's length. Five claims that fail in a row restart the loop, and ten restarts in a row, each within a
+minute of the one before, declare the worker unhealthy, which stops `sixb serve`. The slots belong to the worker, not to its loop: the
+runs it holds go on under their leases while the loop restarts, so a 30-minute agent turn never keeps
+the free slots idle once the database is back. `stop` and `drain` wait for them.
 
 ### What each primitive supplies
 
@@ -311,7 +322,7 @@ concurrent claims take different jobs, and SQLite holds its write lock from the 
 no longer holds the job; nothing is fenced beyond that, so a handler's effects must bear running
 twice.
 
-`JobWorker` runs a handler per kind on `claimLoop`. A handler that returns completes the job; one
+`JobWorker` is a `ClaimWorker` that runs a handler per kind. A handler that returns completes the job; one
 that throws retries it, after its own delay when it throws `RetryLater`; a stop hands it back; a
 lost lease lets go of nothing. A job it could not complete is left to its lease, and runs again.
 The orchestrator's maintenance loop purges finished jobs once an hour (`jobsPass`).

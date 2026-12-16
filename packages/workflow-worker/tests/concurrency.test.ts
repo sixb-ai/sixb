@@ -100,7 +100,7 @@ function mostAtOnce(nodes: readonly WorkflowNodeRunRecord[]): number {
 }
 
 describe("runs of one key", () => {
-  // Reproduce: drop `this.wakeUp()` from `RunClaimWorker.run`. The next run then starts only at
+  // Reproduce: drop `this.wakeUp()` from `ClaimWorker.keep`. The next run then starts only at
   // the worker's next idle look, a second later, past the wait for its step.
   test("run one at a time, oldest first, and each that ends starts the next", async () => {
     const workflow = classifyThread(1)
@@ -127,7 +127,7 @@ describe("runs of one key", () => {
     expect(mostAtOnce(nodes)).toBe(1)
   })
 
-  // Reproduce: drop `this.wakeUp()` from `RunClaimWorker.run`. Runs 3 and 4 then wait for the
+  // Reproduce: drop `this.wakeUp()` from `ClaimWorker.keep`. Runs 3 and 4 then wait for the
   // worker's next idle look with both slots free, past the wait for their steps.
   test("under limit 2, two runs that end together leave no slot idle", async () => {
     const workflow = classifyThread(2)

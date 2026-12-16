@@ -49,7 +49,7 @@ function testRun(id: string, attempt = 1): TestRun {
 class TestWorker extends RunClaimWorker<TestRun> {
   held: HeldRun<TestRun> | undefined
   signal: AbortSignal | undefined
-  private settle: { resolve(): void; reject(error: Error): void } | undefined
+  private ending: { resolve(): void; reject(error: Error): void } | undefined
 
   constructor(
     readonly store: TestRuns,
@@ -63,17 +63,17 @@ class TestWorker extends RunClaimWorker<TestRun> {
     this.signal = signal
 
     return new Promise((resolve, reject) => {
-      this.settle = { resolve, reject }
+      this.ending = { resolve, reject }
       signal.addEventListener("abort", () => reject(signal.reason), { once: true })
     })
   }
 
   finish(): void {
-    this.settle?.resolve()
+    this.ending?.resolve()
   }
 
   fail(error: Error): void {
-    this.settle?.reject(error)
+    this.ending?.reject(error)
   }
 }
 
@@ -206,6 +206,36 @@ describe("RunClaimWorker", () => {
     worker.finish()
     await waitForTurns()
     await worker.stop()
+  })
+
+  // Reproduce: await `input.handBack()` in `holdClaim` without `withinLease`; the hand-back left
+  // pending keeps its slot, and the worker claims nothing more, nor ever stops.
+  test("frees the slot of a run whose hand-back never answers, once its lease has run out", async () => {
+    jest.useFakeTimers()
+    const logged = spyOn(console, "error").mockImplementation(() => {})
+
+    try {
+      const runs = new TestRuns()
+      runs.handBack = () => new Promise<boolean>(() => {})
+      const worker = await startHolding(runs)
+      runs.ready.push(testRun("run-2"))
+
+      worker.fail(new Error("database restarting"))
+      for (let second = 0; second < 61; second += 1) {
+        jest.advanceTimersByTime(1_000)
+        await waitForTurns()
+      }
+      expect(worker.held?.run.id).toBe("run-2")
+
+      const stopping = worker.stop()
+      for (let second = 0; second < 61; second += 1) {
+        jest.advanceTimersByTime(1_000)
+        await waitForTurns()
+      }
+      await stopping
+    } finally {
+      logged.mockRestore()
+    }
   })
 
   // Compare against `maxAttempts + 1` to watch a run get one execution more than it should.
