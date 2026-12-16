@@ -83,6 +83,7 @@ test("a freshly sealed source uses bounded identity reads before autovacuum runs
     await storage.ontology.sources.beginMaterialization({
       ...input,
       ...identity,
+      assertionRevision: "assertion",
       createdAt: identity.datasetVersion.createdAt,
     })
     const refs = Array.from({ length: 5_000 }, (_, i) => ({

@@ -462,6 +462,7 @@ async function stageCandidate() {
   await storage.ontology.sources.beginMaterialization({
     ...input,
     ...identity,
+    assertionRevision: "assertion",
     createdAt: identity.datasetVersion.createdAt,
   })
   await storage.ontology.sources.stageRows({

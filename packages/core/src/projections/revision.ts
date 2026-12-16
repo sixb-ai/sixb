@@ -3,7 +3,8 @@ import { compareStrings, type JsonValue } from "../json"
 import { sha256Canonical } from "../materialization/identity"
 import type { OntologyDefinitionCatalog } from "../ontology"
 import type { ObjectFieldSchema, ObjectType, Property, Schema } from "../ontology/types"
-import type { ProjectionDefinition, ProjectionOwnership } from "./types"
+import type { OntologySourceRecord } from "../storage/ontology/sources"
+import type { ProjectionDefinition, ProjectionOwnership, ResolvedProjection } from "./types"
 
 /** The whole ontology a project runs: every object type and the value types they reference. */
 export function computeOntologyRevision(ontology: OntologyDefinitionCatalog): string {
@@ -36,14 +37,106 @@ export function computeProjectionOntologyRevision(
   const writtenType = ontology.resolveObjectType(writtenObjectTypeId(projection))
   return sha256Canonical({
     objectType: normalizeObjectType(writtenType),
-    linkTargets: [...new Set(linkTargetObjectTypeIds(projection))]
-      .sort(compareStrings)
-      .map((objectTypeId) => ({
-        id: objectTypeId,
-        supertypes: listSupertypeIds(ontology, objectTypeId),
-      })),
+    linkTargets: normalizeLinkTargets(ontology, projection),
     valueTypes: normalizeReferencedValueTypes(ontology, [writtenType]),
   })
+}
+
+function normalizeLinkTargets(
+  ontology: OntologyDefinitionCatalog,
+  projection: ProjectionDefinition
+): JsonValue[] {
+  return [...new Set(linkTargetObjectTypeIds(projection))]
+    .sort(compareStrings)
+    .map((objectTypeId) => ({
+      id: objectTypeId,
+      supertypes: listSupertypeIds(ontology, objectTypeId),
+    }))
+}
+
+/**
+ * What decides the assertions a run of the projection makes, and nothing else: its mapping, the
+ * dataset columns it reads and its ownership (through their revisions), the properties and links
+ * it maps with the value types they reference, the supertypes of its link targets, and which
+ * properties every object must hold.
+ *
+ * A source whose definition changed only outside this, such as a property nothing maps, holds the
+ * assertions a full read would make again, so its next run reads only what the dataset changed.
+ * The type-shape gate holds the objects already stored to the rest of the type. Of that rest, only
+ * the required set is here, so that a full read still checks every object for a property it must
+ * now hold.
+ */
+export function computeProjectionAssertionRevision(
+  projection: ProjectionDefinition,
+  ontology: OntologyDefinitionCatalog,
+  revisions: { readonly projectionRevision: string; readonly ownershipHash: string }
+): string {
+  const writtenType = ontology.resolveObjectType(writtenObjectTypeId(projection))
+  const mapped = new Set(mappedPropertyIds(projection))
+  const properties = writtenType.properties
+    .filter((property) => mapped.has(property.id) || property.primary)
+    .sort((left, right) => compareStrings(left.id, right.id))
+  const linkIds = new Set(mappedLinkIds(projection))
+  const links = writtenType.links
+    .filter((link) => linkIds.has(link.id))
+    .sort((left, right) => compareStrings(left.id, right.id))
+  return sha256Canonical({
+    projectionRevision: revisions.projectionRevision,
+    ownershipHash: revisions.ownershipHash,
+    properties: properties.map(normalizeProperty),
+    required: writtenType.properties
+      .filter((property) => property.required && property.mode !== "telemetry")
+      .map((property) => property.id)
+      .sort(compareStrings),
+    links: links.map(normalizeLink),
+    linkTargets: normalizeLinkTargets(ontology, projection),
+    valueTypes: normalizeValueTypes(ontology, [
+      ...properties.map((property) => property.schema),
+      ...links.flatMap((link) => (link.properties ?? []).map((property) => property.schema)),
+    ]),
+  })
+}
+
+type SourceRevisions = Pick<
+  OntologySourceRecord,
+  "projectionRevision" | "ontologyRevision" | "ownershipHash" | "assertionRevision"
+>
+
+/**
+ * Whether a run of the projection as it is now asserts what the source's definition did, so that
+ * it may apply as a delta of that source. A source written before it kept its assertion revision
+ * needs every revision to match.
+ */
+export function assertsLikeSource(
+  source: SourceRevisions,
+  current: Pick<ResolvedProjection<ProjectionDefinition>, keyof SourceRevisions>
+): boolean {
+  if (source.assertionRevision !== null) {
+    return source.assertionRevision === current.assertionRevision
+  }
+  return (
+    source.projectionRevision === current.projectionRevision &&
+    source.ontologyRevision === current.ontologyRevision &&
+    source.ownershipHash === current.ownershipHash
+  )
+}
+
+function mappedPropertyIds(projection: ProjectionDefinition): readonly string[] {
+  if (projection._tag === "LinkProjectionDefinition") return []
+  if (projection._tag === "TelemetryProjectionDefinition") return Object.keys(projection.properties)
+  return [
+    ...Object.keys(projection.properties),
+    ...Object.values(projection.links).flatMap((link) =>
+      link.sourcePropertyId === undefined ? [] : [link.sourcePropertyId]
+    ),
+  ]
+}
+
+function mappedLinkIds(projection: ProjectionDefinition): readonly string[] {
+  if (projection._tag === "ObjectProjectionDefinition") {
+    return Object.values(projection.links).map((link) => link.linkId)
+  }
+  return projection._tag === "LinkProjectionDefinition" ? [projection.linkId] : []
 }
 
 function writtenObjectTypeId(projection: ProjectionDefinition): string {
@@ -82,7 +175,23 @@ function normalizeReferencedValueTypes(
   ontology: OntologyDefinitionCatalog,
   objectTypes: readonly ObjectType[]
 ): JsonValue[] {
-  return [...collectReferencedValueTypes(ontology, objectTypes)]
+  return normalizeValueTypes(
+    ontology,
+    objectTypes.flatMap((objectType) => [
+      ...objectType.properties.map((property) => property.schema),
+      ...objectType.links.flatMap((link) =>
+        (link.properties ?? []).map((property) => property.schema)
+      ),
+    ])
+  )
+}
+
+/** The value types the schemas reference, transitively, sorted by id. */
+function normalizeValueTypes(
+  ontology: OntologyDefinitionCatalog,
+  schemas: readonly Schema[]
+): JsonValue[] {
+  return [...collectReferencedValueTypes(ontology, schemas)]
     .sort(compareStrings)
     .map((valueTypeId) => ontology.getValueTypesById().get(valueTypeId))
     .filter((valueType) => valueType !== undefined)
@@ -95,19 +204,10 @@ function normalizeReferencedValueTypes(
 
 function collectReferencedValueTypes(
   ontology: OntologyDefinitionCatalog,
-  objectTypes: readonly ObjectType[]
+  schemas: readonly Schema[]
 ): ReadonlySet<string> {
   const referencedValueTypeIds = new Set<string>()
-  for (const objectType of objectTypes) {
-    for (const property of objectType.properties) {
-      collectReferencedValueTypeIds(property.schema, referencedValueTypeIds)
-    }
-    for (const link of objectType.links) {
-      for (const property of link.properties ?? []) {
-        collectReferencedValueTypeIds(property.schema, referencedValueTypeIds)
-      }
-    }
-  }
+  for (const schema of schemas) collectReferencedValueTypeIds(schema, referencedValueTypeIds)
   const pending = [...referencedValueTypeIds]
   const queued = new Set(pending)
   for (let index = 0; index < pending.length; index += 1) {
@@ -134,16 +234,20 @@ function normalizeObjectType(objectType: ObjectType): JsonValue {
       .map(normalizeProperty),
     links: [...objectType.links]
       .sort((left, right) => compareStrings(left.id, right.id))
-      .map((link) => ({
-        id: link.id,
-        targetObjectTypeIds: Array.isArray(link.targetObjectTypeId)
-          ? [...link.targetObjectTypeId].sort()
-          : [link.targetObjectTypeId],
-        cardinality: link.cardinality ?? "many",
-        properties: [...(link.properties ?? [])]
-          .sort((left, right) => compareStrings(left.id, right.id))
-          .map(normalizeProperty),
-      })),
+      .map(normalizeLink),
+  }
+}
+
+function normalizeLink(link: ObjectType["links"][number]): JsonValue {
+  return {
+    id: link.id,
+    targetObjectTypeIds: Array.isArray(link.targetObjectTypeId)
+      ? [...link.targetObjectTypeId].sort()
+      : [link.targetObjectTypeId],
+    cardinality: link.cardinality ?? "many",
+    properties: [...(link.properties ?? [])]
+      .sort((left, right) => compareStrings(left.id, right.id))
+      .map(normalizeProperty),
   }
 }
 

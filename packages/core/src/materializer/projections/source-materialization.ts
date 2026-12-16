@@ -42,6 +42,7 @@ export async function stageProjectionMaterialization(
     readonly ontologyRevision: string
     readonly projectionRevision: string
     readonly ownershipHash: string
+    readonly assertionRevision: string
     readonly createdAt: string
     readonly entries: AsyncIterable<ProjectionSourceEntry | ProjectionSourceDeletion>
     readonly base?: ProjectionSourceBase
@@ -62,6 +63,7 @@ export async function stageProjectionMaterialization(
     projectionRevision: input.projectionRevision,
     ownershipHash: input.ownershipHash,
     ontologyRevision: input.ontologyRevision,
+    assertionRevision: input.assertionRevision,
     createdAt: input.createdAt,
     ...(input.base ? { base: input.base } : {}),
   })

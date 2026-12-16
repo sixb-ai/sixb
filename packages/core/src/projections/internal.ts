@@ -6,6 +6,7 @@ import type { ProjectionDispatchDescriptor } from "./types"
  * What the projection worker needs and an app author does not.
  *
  * `projectionTargetOf` derives the object types a projection writes, to record them on the run.
+ * `assertsLikeSource` decides whether a run may read only what its dataset changed.
  * `validateTelemetryProjectionFieldMapping` re-checks a telemetry mapping against the dataset schema
  * before writing. `parseDatasetTimestamp` keeps worker timestamps aligned with the materializer's
  * authoritative validation. These are plumbing, so they live here instead of on the `@sixb/core`
@@ -18,6 +19,7 @@ export {
   registerProjectionRegistry,
   shareProjectionRegistry,
 } from "./capability"
+export { assertsLikeSource } from "./revision"
 export type {
   ProjectionRunDispatcherDependencies,
   ProjectionRunDispatchInput,

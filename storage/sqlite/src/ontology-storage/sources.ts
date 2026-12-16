@@ -105,10 +105,10 @@ export class SqliteOntologySourceStorage implements OntologySourceStorage {
               project_id, source_id, materialization_id, projection_run_id,
               projection_kind, protocol, status, execution_token,
               dataset_id, dataset_version_id, dataset_version_created_at,
-              projection_revision, ownership_hash, ontology_revision,
+              projection_revision, ownership_hash, ontology_revision, assertion_revision,
               root_count, assertion_count, created_at, ready_at, activated_at,
               terminal_at, last_commit_id, updated_at, base_materialization_id, base_commit_id
-            ) VALUES (?, ?, ?, ?, ?, 'replacement', 'staging', ?, ?, ?, ?, ?, ?, ?,
+            ) VALUES (?, ?, ?, ?, ?, 'replacement', 'staging', ?, ?, ?, ?, ?, ?, ?, ?,
               NULL, NULL, ?, NULL, NULL, NULL, NULL, ?, ?, ?)
           `
         )
@@ -125,6 +125,7 @@ export class SqliteOntologySourceStorage implements OntologySourceStorage {
           input.projectionRevision,
           input.ownershipHash,
           input.ontologyRevision,
+          input.assertionRevision,
           input.createdAt,
           input.createdAt,
           input.base?.materializationId ?? null,

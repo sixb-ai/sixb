@@ -16,6 +16,7 @@ import type {
   ProjectionSourceReplacement,
 } from "../../materialization/model"
 import type { ProjectionRegistry } from "../../projections/registry"
+import { assertsLikeSource } from "../../projections/revision"
 import type {
   AdoptedSourceMaterialization,
   OntologyCommitRecord,
@@ -332,6 +333,7 @@ async function stageOrReuseCandidate(
     ontologyRevision: command.resolved.ontologyRevision,
     projectionRevision: command.resolved.projectionRevision,
     ownershipHash: command.resolved.ownershipHash,
+    assertionRevision: command.resolved.assertionRevision,
     createdAt: candidate.createdAt,
     entries: command.entries,
     ...(command.base ? { base: command.base } : {}),
@@ -607,9 +609,7 @@ function assertDeltaBase(
     (!active ||
       active.materializationId !== command.base.materializationId ||
       active.lastCommitId !== command.base.lastCommitId ||
-      active.projectionRevision !== command.runIdentity.projectionRevision ||
-      active.ontologyRevision !== command.runIdentity.ontologyRevision ||
-      active.ownershipHash !== command.runIdentity.ownershipHash)
+      !assertsLikeSource(active, command.resolved))
   ) {
     throw new MaterializationConflictError(
       "source-materialization",

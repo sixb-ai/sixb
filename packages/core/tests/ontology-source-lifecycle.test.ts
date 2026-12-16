@@ -56,6 +56,7 @@ function beginInput(
     projectionRevision: "projection-revision",
     ownershipHash: "ownership-hash",
     ontologyRevision: "ontology-revision",
+    assertionRevision: "assertion",
     createdAt,
   }
 }

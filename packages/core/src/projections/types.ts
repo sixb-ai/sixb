@@ -205,6 +205,8 @@ export interface ResolvedProjection<TDefinition extends ProjectionDefinition> {
   readonly ontologyRevision: string
   readonly projectionRevision: string
   readonly ownershipHash: string
+  /** What decides the run's assertions; see `computeProjectionAssertionRevision`. */
+  readonly assertionRevision: string
   readonly ownership: ProjectionOwnership
   readonly definition: TDefinition
 }

@@ -33,6 +33,11 @@ export interface OntologySourceRecord {
   readonly projectionRevision: string
   readonly ownershipHash: string
   readonly ontologyRevision: string
+  /**
+   * What decided the source's assertions. A run whose definition has the same one applies as a
+   * delta of this source, whatever else changed. Null for a source written before it was kept.
+   */
+  readonly assertionRevision: string | null
   readonly base?: ProjectionSourceBase
   /** Staged roots, including explicit deletions for a delta; null until sealed by markReady. */
   readonly rootCount: number | null
@@ -95,6 +100,7 @@ export interface BeginSourceMaterializationInput {
   readonly projectionRevision: string
   readonly ownershipHash: string
   readonly ontologyRevision: string
+  readonly assertionRevision: string
   readonly base?: ProjectionSourceBase
   readonly createdAt: string
 }

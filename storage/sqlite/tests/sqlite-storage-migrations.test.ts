@@ -252,6 +252,7 @@ const shippedMigrationIds = [
   "135-action-run-simulations",
   "136-workflow-run-simulations",
   "137-projection-runs-one-at-a-time",
+  "138-source-assertion-revisions",
 ]
 
 afterEach(async () => {

@@ -400,6 +400,7 @@ describe("in-memory ontology storage", () => {
       projectionRevision: resolved.projectionRevision,
       ownershipHash: resolved.ownershipHash,
       ontologyRevision: resolved.ontologyRevision,
+      assertionRevision: "assertion",
       createdAt: "2026-01-01T00:00:00.000Z",
     })
     let release!: () => void
@@ -1634,6 +1635,7 @@ describe("in-memory ontology storage", () => {
       ontologyRevision: identity.ontologyRevision,
       projectionRevision: identity.projectionRevision,
       ownershipHash: identity.ownershipHash,
+      assertionRevision: "assertion",
       createdAt: "2026-01-01T00:00:00.000Z",
     })
     await storage.ontology.sources.stageRows({
@@ -1865,6 +1867,7 @@ describe("in-memory ontology storage", () => {
         projectionRevision: "projection-revision",
         ownershipHash: "ownership-hash",
         ontologyRevision: "ontology-revision",
+        assertionRevision: "assertion",
         createdAt: "2026-01-01T00:00:00.000Z",
       })
       await storage.ontology.sources.stageRows({
