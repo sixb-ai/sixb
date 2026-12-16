@@ -77,7 +77,8 @@ Network calls never hold storage transactions. Applications without projections 
 indexing consumer. Byte bounds are conservative transport eligibility, not the accounting layer's
 token estimate; they do not reject or truncate a text that can still be sent individually.
 
-Terminal failures persist a canonical `SixbFailure` before `onError`: `vector.model_unavailable`,
+Terminal failures persist a canonical `SixbFailure` on each member, then report the group to
+`onError` once, with a `count`: `vector.model_unavailable`,
 `vector.response_invalid`, `vector.provider_failed` for any other provider rejection,
 `vector.rate_limited` once the 429 deadline passes, or `vector.outcome_unknown` for interrupted
 calls. Unclassified failures use `internal.unexpected`. A failed row never retries by itself:

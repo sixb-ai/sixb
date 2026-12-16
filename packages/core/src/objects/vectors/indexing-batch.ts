@@ -22,9 +22,8 @@ export async function processVectorBatch(
   attempt: number,
   signal: AbortSignal
 ): Promise<void> {
-  for (const work of batch) {
-    if (work.status === "running") await failInterrupted(runtime, work)
-  }
+  const interrupted = batch.filter((work) => work.status === "running")
+  if (interrupted.length) await failInterrupted(runtime, interrupted)
 
   const pending = batch.filter((work) => work.status === "pending")
   const deferred = pending.length

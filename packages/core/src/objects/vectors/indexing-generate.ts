@@ -171,13 +171,9 @@ async function handleGenerationFailure(
     if (deferred) throw deferred
   }
 
-  const failure = vectorFailure(error)
-  const { runtime, entries } = generation
-  const indexing = runtime.storage.ontology.vectorIndexing!
-
-  for (const { work } of entries) {
-    await fail(runtime, indexing, { ...work, status: generation.phase }, failure)
-  }
+  const status = generation.phase
+  const works = generation.entries.map(({ work }) => ({ ...work, status }))
+  await fail(generation.runtime, works, vectorFailure(error))
 }
 
 /** A 429 answered before any work was done, so sending the same call again never bills twice. */

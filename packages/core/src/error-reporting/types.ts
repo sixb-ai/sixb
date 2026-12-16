@@ -147,7 +147,10 @@ export interface SixbArtifactLiveWriteFailedContext
   readonly attempts: number
 }
 
-/** A terminal automatic-indexing failure, correlated with its persisted request and profile. */
+/**
+ * A terminal automatic-indexing failure, correlated with its persisted request and profile. Objects
+ * embedded in one call fail together and report once: the context names the first of them.
+ */
 export interface SixbVectorIndexingFailedContext
   extends SixbFailureContext<"vector.indexing.failed"> {
   readonly failure: SixbFailure<VectorIndexingFailureCode>
@@ -155,6 +158,8 @@ export interface SixbVectorIndexingFailedContext
   readonly objectTypeId: string
   readonly primaryId: string
   readonly profile: string
+  /** How many objects failed with it, this one included. */
+  readonly count: number
 }
 
 /**

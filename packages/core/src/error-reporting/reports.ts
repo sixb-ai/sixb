@@ -256,6 +256,7 @@ export interface ReportVectorIndexingFailureInput {
   readonly objectTypeId: string
   readonly primaryId: string
   readonly profile: string
+  readonly count: number
 }
 
 export function reportVectorIndexingFailure(
