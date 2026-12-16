@@ -3,7 +3,12 @@ import type { EmbeddingBatchLimits } from "../../models/embedding-model"
 import type { SixbHostContext } from "../../runtime/types"
 import type { VectorIndexingWork } from "../../storage/ontology/vector-indexing"
 import { generateVectors, type PreparedIndexingWork } from "./indexing-generate"
-import { failInterrupted, indexingScope, prepare, VectorIndexingDeferred } from "./indexing-shared"
+import {
+  failInterrupted,
+  indexingScope,
+  prepareMany,
+  VectorIndexingDeferred,
+} from "./indexing-shared"
 import { storeVectorBatch } from "./indexing-store-batch"
 
 /**
@@ -76,17 +81,19 @@ async function prepareBatch(
   batch: readonly VectorIndexingWork[],
   signal: AbortSignal
 ): Promise<PreparedIndexingWork[]> {
+  signal.throwIfAborted()
+  const inputs = await prepareMany(runtime, batch)
   const entries: PreparedIndexingWork[] = []
-  const indexing = runtime.storage.ontology.vectorIndexing!
 
-  for (const work of batch) {
-    signal.throwIfAborted()
-    const input = await prepare(runtime, work)
-
+  for (const [index, work] of batch.entries()) {
+    const input = inputs[index]
     if (input) {
       entries.push({ work, input })
     } else {
-      await indexing.remove({ projectId: runtime.projectId, id: work.id })
+      await runtime.storage.ontology.vectorIndexing!.remove({
+        projectId: runtime.projectId,
+        id: work.id,
+      })
     }
   }
 
