@@ -42,6 +42,10 @@ provider starts only after both succeed. An admission rejection returns work to 
 `running` work taken over after its worker's lease lapsed has an uncertain provider outcome: fail
 visibly through `onError`, never silently repeat inference. The provider may have billed a lost response. Failures remain inspectable until superseded, explicitly indexed, or retried with `retryFailed`.
 
+A provider that rejects the credentials or the model (401, 403, 404) would reject every call, so
+the group's calls not yet sent fail with the rejected one, in one report. A rejected input (400)
+fails only its own call.
+
 A 429 is the one provider answer that sends the same call again: the provider refused it before
 doing any work, so nothing was billed. The group goes back to `pending`, whole, and waits at least
 the provider's `retry-after` and half as long as it has been refused so far, at most five minutes,

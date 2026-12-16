@@ -664,11 +664,13 @@ describe("provider rate limits", () => {
     expect(f.embed.mock.calls.length).toBeLessThan(300)
   })
 
-  test("a provider rejection fails the group without another call", async () => {
-    const f = fixture()
-    await f.project(["Alpha", "Beta"])
+  test("a provider rejection fails the whole group, unsent calls too, in one report", async () => {
+    // Removal proof: let rejectsEveryCall return false; the group's other calls are sent,
+    // rejected and reported, three calls and three reports.
+    const f = fixture({ limits: { maxInputs: 2, maxInputBytes: 8192, maxTotalInputBytes: 32768 } })
+    await f.project(["A", "B", "C", "D", "E"])
     const id = (await f.due())[0]!.batchId!
-    f.embed.mockRejectedValueOnce(
+    f.embed.mockRejectedValue(
       new ModelProviderError("unauthorized", "test", "embedding", { status: 401 })
     )
 
@@ -678,9 +680,26 @@ describe("provider rate limits", () => {
         work.status,
         work.error?.code,
       ])
-    ).toEqual(Array(2).fill(["failed", "vector.provider_failed"]))
+    ).toEqual(Array(5).fill(["failed", "vector.provider_failed"]))
+    expect(f.failures).toEqual([
+      expect.objectContaining({ type: "vector.indexing.failed", count: 5 }),
+    ])
     await f.process(id)
     expect(f.embed).toHaveBeenCalledTimes(1)
+  })
+
+  test("an input the provider rejects fails only its own call", async () => {
+    // Removal proof: count 400 among the rejections of every call; the second call is never sent.
+    const f = fixture({ limits: { maxInputs: 2, maxInputBytes: 8192, maxTotalInputBytes: 32768 } })
+    await f.project(["A", "B", "C"])
+    const id = (await f.due())[0]!.batchId!
+    f.embed.mockRejectedValueOnce(
+      new ModelProviderError("input too long", "test", "embedding", { status: 400 })
+    )
+
+    await f.process(id)
+    expect(f.embed.mock.calls.map(([input]) => input.texts.length)).toEqual([2, 1])
+    expect(await f.indexing.getBatch({ projectId: f.host.id, batchId: id })).toHaveLength(2)
   })
 })
 
