@@ -199,6 +199,14 @@ export const connectorCatalog: readonly ConnectorEntry[] = [
     icon: "fleetio.ico",
   },
   {
+    id: "samsara",
+    name: "Samsara",
+    description: "Vehicles, drivers, geofences, trips, readings, and safety events",
+    category: "Other",
+    package: "samsara",
+    icon: "samsara.ico",
+  },
+  {
     id: "ace-iot",
     name: "ACE IoT",
     description: "Sites, BACnet points, gateways, and time series",

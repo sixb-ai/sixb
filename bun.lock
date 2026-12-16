@@ -436,6 +436,21 @@
         "@sixb/core": "workspace:^",
       },
     },
+    "connectors/samsara": {
+      "name": "@sixb/connector-samsara",
+      "version": "0.1.0",
+      "dependencies": {
+        "@sixb/connector-rest": "workspace:^",
+      },
+      "devDependencies": {
+        "@sixb/core": "workspace:*",
+        "@types/bun": "latest",
+        "typescript": "^5.7.0",
+      },
+      "peerDependencies": {
+        "@sixb/core": "workspace:^",
+      },
+    },
     "connectors/sftp": {
       "name": "@sixb/connector-sftp",
       "version": "0.2.0",
@@ -1940,6 +1955,8 @@
     "@sixb/connector-quickbooks": ["@sixb/connector-quickbooks@workspace:connectors/quickbooks"],
 
     "@sixb/connector-rest": ["@sixb/connector-rest@workspace:connectors/rest"],
+
+    "@sixb/connector-samsara": ["@sixb/connector-samsara@workspace:connectors/samsara"],
 
     "@sixb/connector-sftp": ["@sixb/connector-sftp@workspace:connectors/sftp"],
 

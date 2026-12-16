@@ -83,6 +83,9 @@
       "path": "connectors/rest/tsconfig.build.json"
     },
     {
+      "path": "connectors/samsara/tsconfig.build.json"
+    },
+    {
       "path": "connectors/sftp/tsconfig.build.json"
     },
     {
