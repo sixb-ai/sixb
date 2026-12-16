@@ -136,8 +136,19 @@ Results are ordered by similarity, highest first, with a `score` on each object.
 `objects(Product)` in [React apps](../apps/querying-data.md).
 
 Projections generate and refresh embeddings in the background. Objects become searchable once
-their embeddings are ready. To index an existing object after adding or changing a profile, or
-to explicitly retry indexing, call this from an action's writeback/effects handler or a workflow step:
+their embeddings are ready. When the embedding provider refuses calls over its rate limit, indexing
+waits and sends them again, for up to a day. Indexing that fails for good, such as a provider
+rejecting the model's credentials, is reported to `onError` as `vector.indexing.failed` with an
+[error code](../errors/overview.md). Once you've fixed the cause, send an object type's failures
+again:
+
+```bash
+sixb ontology retry-vectors Product
+sixb ontology retry-vectors Product --code vector.rate_limited
+```
+
+To index an existing object after adding or changing a profile, or to explicitly retry indexing,
+call this from an action's writeback/effects handler or a workflow step:
 
 ```ts
 await sixb.objects(Product).byId("product-1").vector("content").index()

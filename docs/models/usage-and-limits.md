@@ -67,7 +67,8 @@ cost limit applies.
 
 [Vector indexing and semantic search](../objects/querying.md#search-by-meaning) use the same
 usage accounting and limits. A completed model call can count toward usage even if its result
-cannot be saved. Calling a provider's `embed()` method directly bypasses these controls.
+cannot be saved, and a call the provider refuses, such as over its rate limit, counts as none.
+Calling a provider's `embed()` method directly bypasses these controls.
 
 Automatic projection indexing uses the project's budget. If the budget is exhausted, embedding
 generation waits while projections continue updating objects.
