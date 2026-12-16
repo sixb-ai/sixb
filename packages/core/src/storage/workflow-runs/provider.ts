@@ -126,7 +126,7 @@ export function workflowRunReadyAt(
   const isFresh = (since: Date | undefined) => since === undefined || since.getTime() > stale
 
   if (run.status === "queued") {
-    if (!isInLine(run) || !isFresh(queuedLostSince(run, keyLastEnd))) return undefined
+    if (!isInLine(run) || !isFreshQueuedRun(run, now, keyLastEnd)) return undefined
     return run.queuedAt ?? run.startedAt
   }
 
@@ -136,6 +136,15 @@ export function workflowRunReadyAt(
 
   if (!run.wait || !isKnownWaitReason(run.wait.reason) || !isDueRun(run, now)) return undefined
   return lapsed && isFresh(run.wait.wakeAt) ? run.wait.wakeAt : undefined
+}
+
+/**
+ * Whether a claim may still start a queued run: one lost for `STALE_RUN_AFTER_MS`, as `listLost`
+ * counts it, is the sweeper's to end. `keyLastEnd` is the latest end of a run of its key.
+ */
+export function isFreshQueuedRun(run: WorkflowRunRecord, now: Date, keyLastEnd?: Date): boolean {
+  const since = queuedLostSince(run, keyLastEnd)
+  return since === undefined || since.getTime() > now.getTime() - STALE_RUN_AFTER_MS
 }
 
 /**

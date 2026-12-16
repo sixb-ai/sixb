@@ -183,7 +183,9 @@ decided the same way, in the claim:
   is the arbiter, and each read after it must see what the request before committed, where a
   snapshot (a server defaulting to REPEATABLE READ) would hide it and a serializable predicate
   read would conflict with the requests of other keys. It joins only a run no other run started: a
-  parent's cancel takes its queued children, and a change that joined one would go with them.
+  parent's cancel takes its queued children, and a change that joined one would go with them. Nor
+  does it join a run a claim would no longer start, lost for a week since its key last had room: the
+  sweeper ends that run, as syncs and pipelines bound their joins with `queuedAfter`.
 - **Joins are recorded.** A request that joins records its run id, input and provenance in
   `workflow_run_joins` in the same transaction. Its run id answers with the joined run from then
   on, so a trigger the orchestrator replays from its retained events, or a retried request, starts

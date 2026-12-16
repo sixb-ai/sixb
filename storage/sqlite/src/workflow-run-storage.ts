@@ -496,9 +496,17 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
       .query(
         `
         SELECT * FROM workflow_runs
-        WHERE project_id = ? AND workflow_id = ? AND concurrency_key = ? AND status = 'queued'
+        WHERE project_id = ?1 AND workflow_id = ?2 AND concurrency_key = ?3 AND status = 'queued'
           AND (sibling_limit IS NULL OR admitted_at IS NOT NULL)
-          AND (? = 0 OR (parent_run_id IS NULL AND current_node_index IS NULL))
+          AND (?4 = 0 OR (
+            parent_run_id IS NULL AND current_node_index IS NULL
+            -- From when its key last had room, as the claim and the sweeper count it.
+            AND coalesce(max(queued_at, coalesce(admitted_at, queued_at), coalesce((
+              SELECT max(ended.finished_at) FROM workflow_runs AS ended
+              WHERE ended.project_id = ?1 AND ended.workflow_id = ?2
+                AND ended.concurrency_key = ?3
+            ), queued_at)) > ?5, 1)
+          ))
         ORDER BY queued_at, coalesce(item_index, 0), id
         LIMIT 1
       `
@@ -507,7 +515,8 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
         input.projectId,
         input.workflowId,
         input.concurrencyKey,
-        input.joinable ? 1 : 0
+        input.joinable ? 1 : 0,
+        new Date(Date.now() - STALE_RUN_AFTER_MS).toISOString()
       ) as WorkflowRunDatabaseRow | null
 
     return row ? rowToWorkflowRunRecord(row) : null
