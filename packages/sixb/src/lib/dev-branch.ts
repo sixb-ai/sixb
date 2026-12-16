@@ -4,7 +4,6 @@ import {
   BRANCH_KEY_HEADER,
   BRANCH_STATUS_PATH,
   type BranchRuntimeStatus,
-  isBranchApiPath,
 } from "@sixb/core/internal/branches"
 import {
   type ForwardedHandshake,
@@ -12,6 +11,7 @@ import {
   forwardedHandshake,
   forwardRequest,
   forwardWebSocket,
+  isSixbServerPath,
 } from "@sixb/core/internal/http"
 import type { Server, ServerWebSocket } from "bun"
 import type { DevChildMessage } from "./dev-messages"
@@ -100,7 +100,7 @@ export function startBranchFront(input: {
           requestHeaders: (name) => production || name !== BRANCH_KEY_HEADER,
         })
         const accepted = response.status !== 401 && response.status !== 403
-        if (!production && signedIn && accepted && isBranchApiPath(url.pathname)) used()
+        if (!production && signedIn && accepted && isSixbServerPath(url.pathname)) used()
         return response
       } catch {
         // The generation stopped between the state check and the request.

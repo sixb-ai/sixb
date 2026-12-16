@@ -7,6 +7,7 @@ import { bindAgentRunRequestExecution } from "@sixb/core/internal/agent-executio
 import { ARTIFACT_FRAME_ROUTE_PREFIX } from "@sixb/core/internal/artifacts/frames"
 import { CSRF_HEADER_NAME, setRequestClientAddress } from "@sixb/core/internal/auth"
 import { assertPreviewSiteApart, branchRuntimeOf } from "@sixb/core/internal/branches"
+import { isSixbServerPath } from "@sixb/core/internal/http"
 import { bindRequestExecution } from "@sixb/core/internal/request-execution"
 import { findDatasetIngestRuntime, setApiPublicOrigin } from "@sixb/core/internal/runtime"
 import { checkPipelineMarkings, warmAppliedMarkings } from "@sixb/core/internal/security"
@@ -99,22 +100,18 @@ export interface SixbWebAppAttachRuntime {
 }
 
 /**
- * Optional browser app mounted onto the same `Bun.serve` instance as the Sixb API.
- *
- * Keeps `@sixb/server` free of any `@sixb/app` dependency: callers provide a built-app static
- * handler in production or a dev HTML-bundle mount in `sixb dev`.
+ * A browser app served on the API's `Bun.serve`, its port and its origin: the built app in
+ * production, the dev bundle in `sixb dev`. It answers every path that is not the server's
+ * (`isSixbServerPath`), and whoever made it stops it after the server.
  */
 export interface SixbWebAppMount {
-  /** Enables Bun's development HTML bundling and HMR on the shared server. */
+  /** Turns on Bun's development bundling and hot reload for the whole server. */
   readonly development?: boolean
-  /** Bun static/HTMLBundle routes matched before `fetch` (for example dev bundles and public assets). */
+  /** Routes Bun matches before `fetch`. One on a server path is left out. */
   routes?(): NonNullable<Parameters<typeof Bun.serve>[0]["routes"]>
-  /** Handles any request outside Sixb's API namespaces (`/api`, `/ws`, `/auth`, `/docs`, `/health`, `/ready`). */
   fetch(request: Request): Response | Promise<Response>
-  /** Called once `Bun.serve` is listening, with its loopback origin and a route reload hook. */
+  /** Called once the server listens, with where it can reach itself and how to reload routes. */
   attach?(runtime: SixbWebAppAttachRuntime): void | Promise<void>
-  /** Releases watchers and compilers when the server stops. */
-  stop?(): void | Promise<void>
 }
 
 export interface SixbServerOptions {
@@ -298,8 +295,7 @@ export class SixbServer {
         timing: this.timing,
         preview: new BranchPreview(this.hostRuntime),
         webApp: this.webApp,
-        servesThisComputerOnly:
-          this.hostRuntime.branch !== null && !branchRuntimeOf(this.hostRuntime)?.origin,
+        servesThisComputerOnly: servesThisComputerOnly(this.hostRuntime),
       })
       this.bunServer = started.bunServer
       this.closeWebSockets = started.closeWebSockets
@@ -367,14 +363,10 @@ export class SixbServer {
       }
     }
 
-    try {
-      if (bunServer) {
-        await drainBunServer(bunServer, deadline, stopAppAndSockets)
-      } else {
-        await stopAppAndSockets()
-      }
-    } finally {
-      await this.webApp?.stop?.()
+    if (bunServer) {
+      await drainBunServer(bunServer, deadline, stopAppAndSockets)
+    } else {
+      await stopAppAndSockets()
     }
 
     const maintenance = this.maintenance
@@ -404,12 +396,10 @@ export function createSixbApi(server: SixbServer) {
 
   const app = new Elysia()
 
-  // A branch on a developer's computer serves production's data on this computer only: a page
-  // elsewhere that resolves its own name to 127.0.0.1 is refused by the name it asks for.
-  const servesThisComputerOnly = host.branch !== null && !branchRuntimeOf(host)?.origin
+  const thisComputerOnly = servesThisComputerOnly(host)
 
   app.onRequest(({ request }) => {
-    if (servesThisComputerOnly && !isLoopbackHost(request)) {
+    if (thisComputerOnly && !isLoopbackHost(request)) {
       return jsonForbiddenResponse("A branch answers this computer only")
     }
 
@@ -748,23 +738,6 @@ function rejectDisallowedBrowserOrigin(
 
 export type SixbApp = ReturnType<typeof createSixbApi>
 
-const SERVER_ROUTE_PREFIXES = ["/api/", "/auth/", "/ws/", "/docs/"]
-const SERVER_ROUTE_EXACT = new Set(["/api", "/auth", "/docs", "/health", "/ready"])
-
-/** Whether `pathname` belongs to Sixb's API/WebSocket/Auth/Status server rather than the web app. */
-export function isServerRoutePath(pathname: string): boolean {
-  let decoded = pathname
-  try {
-    decoded = decodeURIComponent(pathname)
-  } catch {
-    // Keep raw pathname when percent-encoding is invalid.
-  }
-  return (
-    SERVER_ROUTE_EXACT.has(decoded) ||
-    SERVER_ROUTE_PREFIXES.some((prefix) => decoded.startsWith(prefix))
-  )
-}
-
 async function startApiServer(
   app: SixbApp,
   options: {
@@ -785,7 +758,7 @@ async function startApiServer(
       port: options.port,
       hostname: options.host,
       ...(options.webApp?.development ? { development: true } : {}),
-      ...(options.webApp?.routes ? { routes: options.webApp.routes() } : {}),
+      ...(options.webApp?.routes ? { routes: appRoutes(options.webApp.routes()) } : {}),
       // No route reads more than a staged upload's content, so Bun rejects anything larger with 413.
       // Every other body is refused below when it declares more than its route reads, and capped by
       // `limitRequestBody` as it streams.
@@ -795,7 +768,8 @@ async function startApiServer(
         const preview = options.preview.fetch(incoming, server)
         if (preview !== null) return preview
 
-        if (options.webApp && !isServerRoutePath(new URL(incoming.url).pathname)) {
+        if (options.webApp && !isSixbServerPath(new URL(incoming.url).pathname)) {
+          // The API refuses the same in `onRequest`.
           if (options.servesThisComputerOnly && !isLoopbackHost(incoming)) {
             return jsonForbiddenResponse("A branch answers this computer only")
           }
@@ -855,6 +829,21 @@ async function startApiServer(
     bunServer,
     closeWebSockets,
   }
+}
+
+/** Bun matches routes before `fetch`, so one on a server path would take it from the API. */
+function appRoutes(
+  routes: NonNullable<Parameters<typeof Bun.serve>[0]["routes"]>
+): NonNullable<Parameters<typeof Bun.serve>[0]["routes"]> {
+  return Object.fromEntries(Object.entries(routes).filter(([path]) => !isSixbServerPath(path)))
+}
+
+/**
+ * A branch on a developer's computer serves production's data on this computer only: a page
+ * elsewhere that resolves its own name to 127.0.0.1 is refused by the name it asks for.
+ */
+function servesThisComputerOnly(host: SixbHostView): boolean {
+  return host.branch !== null && !branchRuntimeOf(host)?.origin
 }
 
 function serverInternalOrigin(host: string, port: number): string {

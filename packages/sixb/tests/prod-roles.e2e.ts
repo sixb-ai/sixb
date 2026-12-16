@@ -164,7 +164,7 @@ describe("role startup connection budget", () => {
         expect(logEntries).toContainEqual({ type: "storage:migrate" })
         // No read-only-probe assertion here: these roles never probe the schema at all
         // (startSchemaValidation hangs off SixbServer.start), so it would pass whatever
-        // the probe does. It lives in the `api` test below, where it bites.
+        // the probe does. It lives in the `web` test below, where it bites.
         // Roles do not open the lake catalog at startup either.
         expect(logEntries.some((entry) => entry.type === "lake:assert")).toBe(false)
         if (role.expectProviderClose) {
@@ -210,10 +210,8 @@ describe("role startup connection budget", () => {
 
       expect(ready).toBe(true)
       expect(healthStatus).toBe(200)
-      expect(runtimeConfig).toMatchObject({
-        api: { baseUrl: `http://localhost:${port}` },
-        auth: { enabled: false },
-      })
+      // No API base URL: the page calls the API on the origin it was opened on.
+      expect(runtimeConfig).toEqual({ auth: { enabled: false }, publicEnv: {} })
       expect(logEntries.some((entry) => entry.type === "lake:assert")).toBe(false)
 
       // `web` is the only role that probes the schema at boot: startSchemaValidation()

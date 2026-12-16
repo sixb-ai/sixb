@@ -3,7 +3,6 @@ export type { SixbAuthExperienceOptions } from "./auth/experience"
 export type { SixbSharedAccessOptions } from "./auth/shared-access"
 export {
   createSixbServer,
-  isServerRoutePath,
   SixbServer,
   type SixbServerOptions,
   type SixbServerStopOptions,

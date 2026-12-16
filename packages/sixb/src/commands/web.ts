@@ -59,15 +59,13 @@ export async function runWeb(options: WebOptions = {}) {
           `[SixbCLI] No built app found in ${appOutdir}. Run \`sixb build\` before \`sixb serve web\`, or pass \`--api-only\` to serve the API without the app.`
         )
       }
+      // No API base URL: the page calls the API on whatever origin it was opened on.
       const customApp = await createCustomApp({
         rootDir: loaded.projectRoot,
-        apiBaseUrl: topology.publicOrigin,
         authEnabled: sixb.auth.isEnabled(),
       })
       webApp = await customApp.createHandler({
         outdir: appOutdir,
-        apiBaseUrl: topology.publicOrigin,
-        authEnabled: sixb.auth.isEnabled(),
         ...(topology.sharePublicOrigin ? { shareOrigin: topology.sharePublicOrigin } : {}),
       })
     }

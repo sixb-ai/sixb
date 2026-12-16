@@ -2,6 +2,7 @@ import { existsSync } from "node:fs"
 import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { createCustomApp } from "../../src/createCustomApp"
+import { devApp, startApp } from "./serve-app"
 
 const scenario = process.argv[2]
 const projectRoot = process.argv[3]
@@ -25,7 +26,7 @@ async function runDev(root: string): Promise<void> {
     authEnabled: false,
     builtInPages: false,
   })
-  const server = await app.dev({ host: "127.0.0.1", port: 0 })
+  const server = await devApp(app)
 
   try {
     const origin = server.url
@@ -151,12 +152,7 @@ async function runProduction(root: string): Promise<void> {
     "production build must emit the unavailable screen"
   )
 
-  const server = await app.start({
-    host: "127.0.0.1",
-    port: 0,
-    outdir,
-    apiBaseUrl: "https://api.example.test/v1",
-  })
+  const server = await startApp(app, { outdir, apiBaseUrl: "https://api.example.test/v1" })
   try {
     const origin = server.url
     const shared = await fetch(`${origin}/s/shr_1/reports/report-1`)

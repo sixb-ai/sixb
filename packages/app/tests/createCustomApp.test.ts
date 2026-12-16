@@ -10,6 +10,7 @@ import {
   generateRouteManifest,
 } from "../src/codegen"
 import { createCustomApp } from "../src/createCustomApp"
+import { devApp, startApp } from "./helpers/serve-app"
 
 async function linkDependencies(projectRoot: string, packages: readonly string[]): Promise<void> {
   // Resolved as this package resolves them.
@@ -101,7 +102,7 @@ describe("createCustomApp.start", () => {
       process.env.SIXB_PRIVATE_TEST_KEY = "server-only-sentinel"
       for (const value of ['quotes" \n </script><script>alert(1)</script> $& $` ', "restarted"]) {
         process.env.SIXB_PUBLIC_TEST_KEY = value
-        const server = await app.start({ host: "127.0.0.1", port: 0 })
+        const server = await startApp(app)
         try {
           process.env.SIXB_PUBLIC_TEST_KEY = "changed-after-start"
           for (const path of ["/", "/index", "/index.html", "/%69ndex.html", "/s/shr_1/page"]) {
@@ -140,7 +141,7 @@ describe("createCustomApp.start", () => {
   // Reproduce: return the requested `port` from start(); it reports 0 and its url answers nothing.
   test("reports the port it bound when asked for port 0", async () => {
     const app = await createCustomApp({ rootDir: tempRoot })
-    const server = await app.start({ host: "127.0.0.1", port: 0 })
+    const server = await startApp(app)
 
     try {
       expect(server.port).toBeGreaterThan(0)
@@ -153,11 +154,7 @@ describe("createCustomApp.start", () => {
 
   test("serves the built app and injects the runtime API base URL", async () => {
     const app = await createCustomApp({ rootDir: tempRoot })
-    const server = await app.start({
-      host: "127.0.0.1",
-      port: 0,
-      apiBaseUrl: "http://127.0.0.1:3000",
-    })
+    const server = await startApp(app, { apiBaseUrl: "http://127.0.0.1:3000" })
     const { port } = server
 
     try {
@@ -186,9 +183,6 @@ describe("createCustomApp.start", () => {
       const missingAssetResponse = await fetch(`http://127.0.0.1:${port}/missing.js`)
       expect(missingAssetResponse.status).toBe(404)
 
-      const apiResponse = await fetch(`http://127.0.0.1:${port}/api/project`)
-      expect(apiResponse.status).toBe(404)
-
       const mutationResponse = await fetch(`http://127.0.0.1:${port}/dashboard/devices`, {
         method: "POST",
       })
@@ -203,8 +197,8 @@ describe("createCustomApp.start", () => {
     // to send them elsewhere is to load another site's address in the frame itself: this policy
     // refuses that navigation. Reproduce by dropping the policy from htmlResponse.
     const app = await createCustomApp({ rootDir: tempRoot })
-    const split = await app.start({ host: "127.0.0.1", port: 0, apiBaseUrl: "https://api.test/v1" })
-    const same = await app.start({ host: "127.0.0.1", port: 0 })
+    const split = await startApp(app, { apiBaseUrl: "https://api.test/v1" })
+    const same = await startApp(app)
 
     try {
       for (const route of ["/", "/dashboard/devices", "/index.html"]) {
@@ -226,9 +220,7 @@ describe("createCustomApp.start", () => {
   // Reproduce: drop the share-host branch from start(), and the share domain serves the member app.
   test("serves the share domain the shared shell and its files, never the member app", async () => {
     const app = await createCustomApp({ rootDir: tempRoot })
-    const server = await app.start({
-      host: "127.0.0.1",
-      port: 0,
+    const server = await startApp(app, {
       apiBaseUrl: "https://api.test",
       shareOrigin: "https://share.test",
     })
@@ -281,11 +273,7 @@ describe("createCustomApp.start", () => {
     const app = await createCustomApp({ rootDir: tempRoot })
     process.env.SIXB_APP_FRAME_ORIGINS =
       "https://Contoso.sharepoint.com/, https://api.test, https://www.youtube-nocookie.com"
-    const server = await app.start({
-      host: "127.0.0.1",
-      port: 0,
-      apiBaseUrl: "https://api.test/v1",
-    })
+    const server = await startApp(app, { apiBaseUrl: "https://api.test/v1" })
     // Read when the server starts, like public env: a change takes a restart.
     process.env.SIXB_APP_FRAME_ORIGINS = "https://changed-after-start.test"
 
@@ -312,7 +300,7 @@ describe("createCustomApp.start", () => {
     const app = await createCustomApp({ rootDir: tempRoot })
     process.env.SIXB_APP_FRAME_ORIGINS = "https://*.sharepoint.com"
 
-    const error = await app.start({ host: "127.0.0.1", port: 0 }).catch((error) => error)
+    const error = await startApp(app).catch((error) => error)
 
     expect(error).toBeInstanceOf(Error)
     expect(error.message).toContain(
@@ -324,7 +312,7 @@ describe("createCustomApp.start", () => {
   // answered as a missing asset.
   test("serves the built-in pages' connector icons from the package", async () => {
     const app = await createCustomApp({ rootDir: tempRoot })
-    const server = await app.start({ host: "127.0.0.1", port: 0 })
+    const server = await startApp(app)
     const { port } = server
 
     try {
@@ -348,7 +336,7 @@ describe("createCustomApp.start", () => {
     await rm(join(outdir, "shared-index.html"))
 
     const app = await createCustomApp({ rootDir: tempRoot })
-    const error = await app.start({ host: "127.0.0.1", port: 0 }).catch((caught) => caught)
+    const error = await startApp(app).catch((caught) => caught)
     expect(error).toBeInstanceOf(Error)
     expect(error.message).toMatch(
       /\[SixbCustomApp\] Built app in .*shared-index\.html; rebuild required/
@@ -357,7 +345,7 @@ describe("createCustomApp.start", () => {
 
   test("serves the manifest with revalidation headers for GET and HEAD", async () => {
     const app = await createCustomApp({ rootDir: tempRoot })
-    const server = await app.start({ host: "127.0.0.1", port: 0 })
+    const server = await startApp(app)
     const { port } = server
 
     try {
@@ -388,11 +376,7 @@ describe("createCustomApp.start", () => {
     await writeFile(join(outdir, "sixb-service-worker.js"), "// worker\n")
 
     const app = await createCustomApp({ rootDir: tempRoot })
-    const server = await app.start({
-      host: "127.0.0.1",
-      port: 0,
-      apiBaseUrl: "http://127.0.0.1:3000",
-    })
+    const server = await startApp(app, { apiBaseUrl: "http://127.0.0.1:3000" })
     const { port } = server
 
     try {
@@ -434,11 +418,7 @@ describe("createCustomApp.start", () => {
 
   test("serves only canonical shared deep links through a nonce-secured shell", async () => {
     const app = await createCustomApp({ rootDir: tempRoot })
-    const server = await app.start({
-      host: "127.0.0.1",
-      port: 0,
-      apiBaseUrl: "https://api.example.test/base",
-    })
+    const server = await startApp(app, { apiBaseUrl: "https://api.example.test/base" })
     const { port } = server
 
     try {
@@ -557,7 +537,7 @@ describe("createCustomApp.dev", () => {
       authEnabled: false,
       builtInPages: false,
     })
-    let server: Awaited<ReturnType<typeof app.dev>> | undefined
+    let server: Awaited<ReturnType<typeof devApp>> | undefined
     try {
       // Unit CI runs from source without building package exports first.
       await writeFile(
@@ -568,7 +548,7 @@ describe("createCustomApp.dev", () => {
         join(tempRoot, "app/page.tsx"),
         'import { publicEnv } from "@sixb/app"\nconst key = publicEnv.SIXB_PUBLIC_TEST_KEY\nexport default function Page() { return <main>{key}</main> }\n'
       )
-      server = await app.dev({ host: "127.0.0.1", port: 0 })
+      server = await devApp(app)
       process.env.SIXB_PUBLIC_TEST_KEY = "changed-after-start"
       const html = await (await fetch(`http://127.0.0.1:${server.port}/`)).text()
       const encoded = html.match(/window\.__SIXB_RUNTIME__ = (.*);<\/script>/)?.[1]
@@ -609,7 +589,7 @@ describe("createCustomApp.dev", () => {
       authEnabled: false,
       builtInPages: false,
     })
-    const server = await app.dev({ host: "127.0.0.1", port: 0 })
+    const server = await devApp(app)
 
     try {
       expect(server.port).toBeGreaterThan(0)
@@ -620,7 +600,7 @@ describe("createCustomApp.dev", () => {
     }
   })
 
-  test("serves the generated manifest and public icons, and keeps API-owned routes off the dev origin", async () => {
+  test("serves the generated manifest and public icons in development", async () => {
     const publicDir = join(tempRoot, "app", "public")
     await mkdir(publicDir, { recursive: true })
     await writeFile(join(publicDir, "favicon.svg"), "<svg></svg>\n")
@@ -632,7 +612,7 @@ describe("createCustomApp.dev", () => {
       authEnabled: false,
       builtInPages: false,
     })
-    const server = await app.dev({ host: "127.0.0.1", port: 0 })
+    const server = await devApp(app)
     const { port } = server
 
     try {
@@ -666,9 +646,6 @@ describe("createCustomApp.dev", () => {
       expect((await fetch(`http://127.0.0.1:${port}/missing-icon.png`)).status).toBe(404)
       expect((await fetch(`http://127.0.0.1:${port}/other.webmanifest`)).status).toBe(404)
 
-      // The Sixb API owns these paths; the dev app origin must not answer them.
-      expect((await fetch(`http://127.0.0.1:${port}/api/project`)).status).toBe(404)
-      expect((await fetch(`http://127.0.0.1:${port}/auth/sign-in`)).status).toBe(404)
       expect((await fetch(`http://127.0.0.1:${port}/devices`, { method: "POST" })).status).toBe(404)
 
       // Regression proof: eagerly calling buildSharedAppDev() at startup makes the global parallel
@@ -1011,7 +988,7 @@ describe("createCustomApp.dev", () => {
       apiBaseUrl: "http://127.0.0.1:3000",
       authEnabled: false,
     })
-    const server = await app.dev({ host: "127.0.0.1", port: 0 })
+    const server = await devApp(app)
 
     try {
       expect((await app.scanRoutes()).map((route) => route.path)).toEqual([
@@ -1085,16 +1062,14 @@ describe("createCustomApp.dev", () => {
       builtInPages: false,
       authEnabled: false,
     })
-    await expect(pagesOff.dev({ host: "127.0.0.1", port: 0 })).rejects.toThrow(
-      "No app routes found"
-    )
+    await expect(devApp(pagesOff)).rejects.toThrow("No app routes found")
 
     const app = await createCustomApp({
       rootDir: tempRoot,
       apiBaseUrl: "http://127.0.0.1:3000",
       authEnabled: false,
     })
-    const server = await app.dev({ host: "127.0.0.1", port: 0 })
+    const server = await devApp(app)
     try {
       // Nothing to watch until the project creates `app/`; `sixb dev` restarts then.
       expect(server.watchesSources).toBe(false)
@@ -1152,7 +1127,7 @@ describe("createCustomApp.dev", () => {
       apiBaseUrl: "http://127.0.0.1:3000",
       authEnabled: false,
     })
-    const server = await app.dev({ host: "127.0.0.1", port: 0 })
+    const server = await devApp(app)
 
     try {
       const manifest = await readFile(join(tempRoot, ".sixb", "generated", "routes.ts"), "utf-8")

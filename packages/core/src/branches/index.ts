@@ -63,7 +63,6 @@ export {
   type BranchRuntimeStatus,
   branchRuntimeFromEnv,
   branchRuntimeOf,
-  isBranchApiPath,
   parseBranchRuntimeStatus,
 } from "./runtime"
 export {

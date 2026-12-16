@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path"
 import { createCustomApp } from "../src/createCustomApp"
 import { resolveCustomAppStylesheet, usesTailwind } from "../src/styles"
 import { createTailwindCssCompiler } from "../src/tailwind"
+import { devApp } from "./helpers/serve-app"
 
 // Links already-installed workspace packages into a fixture project's
 // node_modules, the way a real app would have them installed.
@@ -199,7 +200,7 @@ describe("custom app Tailwind dev server", () => {
   test("dev watches app sources and recompiles Tailwind CSS in-process", async () => {
     const app = await createCustomApp({ rootDir: tempRoot, apiBaseUrl: "http://127.0.0.1:3000" })
     // Nothing is fetched, so the server may bind any free port.
-    const server = await app.dev({ host: "127.0.0.1", port: 0 })
+    const server = await devApp(app)
     const generatedCssPath = join(tempRoot, ".sixb", "generated", "app.css")
     const watchedUtility = "--sixb-watch-sentinel"
 

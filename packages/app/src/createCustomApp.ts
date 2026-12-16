@@ -39,11 +39,6 @@ export interface CreateCustomAppOptions {
   builtInPages?: boolean
 }
 
-export interface CustomAppDevOptions {
-  host?: string
-  port?: number
-}
-
 export interface CustomAppBuildOptions {
   outdir?: string
 }
@@ -67,19 +62,6 @@ export interface CustomAppHandlerOptions {
   shareOrigin?: string
 }
 
-export interface CustomAppStartOptions extends CustomAppHandlerOptions {
-  host?: string
-  port?: number
-}
-
-export interface CustomAppStopOptions {
-  /**
-   * How long in-flight requests may take to finish before remaining connections are closed.
-   * Defaults to 5 seconds; `0` closes them at once.
-   */
-  readonly timeoutMs?: number
-}
-
 export interface CustomAppMount {
   fetch(request: Request): Promise<Response>
 }
@@ -94,19 +76,6 @@ export interface CustomAppDevMount {
   stop(): Promise<void>
 }
 
-export interface CustomAppServer {
-  host: string
-  /** The port it listens on: the one it bound when asked for port 0. */
-  port: number
-  url: string
-  stop(options?: CustomAppStopOptions): Promise<void>
-}
-
-export interface CustomAppDevServer extends CustomAppServer {
-  /** Whether it reloads the app's sources itself: not while the project has no `app/` folder. */
-  watchesSources: boolean
-}
-
 export interface CustomAppInstance {
   scanRoutes(): Promise<PageRoute[]>
   prepareAuthExperience(
@@ -114,9 +83,7 @@ export interface CustomAppInstance {
   ): Promise<CustomAuthExperienceBuildResult | null>
   createDevMount(): Promise<CustomAppDevMount>
   createHandler(options?: CustomAppHandlerOptions): Promise<CustomAppMount>
-  dev(options?: CustomAppDevOptions): Promise<CustomAppDevServer>
   build(options?: CustomAppBuildOptions): Promise<BuildAppResult>
-  start(options?: CustomAppStartOptions): Promise<CustomAppServer>
 }
 
 type BunServeRoutes = NonNullable<Parameters<typeof Bun.serve>[0]["routes"]>
@@ -603,10 +570,6 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
     return {
       async fetch(req: Request): Promise<Response> {
         const url = new URL(req.url)
-        if (isReservedSixbRoute(url.pathname)) {
-          return notFoundResponse()
-        }
-
         if (isFrameworkPrivateRoute(url.pathname)) {
           return notFoundResponse()
         }
@@ -694,49 +657,6 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
 
     createHandler,
 
-    async dev(devOptions: CustomAppDevOptions = {}) {
-      const host = devOptions.host ?? "0.0.0.0"
-      const port = devOptions.port ?? 3000
-      const mount = await createDevMount()
-      const serveOptions = () =>
-        ({
-          port,
-          hostname: host,
-          development: true,
-          routes: {
-            ...reservedSixbRoutes(),
-            ...mount.routes(),
-          },
-          fetch: mount.fetch,
-        }) as Parameters<typeof Bun.serve>[0]
-      let server: ReturnType<typeof Bun.serve> | null = Bun.serve(serveOptions())
-      const boundPort = server.port ?? port
-      mount.attach({
-        internalOrigin: devServerInternalOrigin(host, boundPort),
-        reload: () => {
-          server?.reload(serveOptions())
-        },
-      })
-
-      const displayHost = host === "0.0.0.0" ? "localhost" : host
-
-      return {
-        host,
-        port: boundPort,
-        url: `http://${displayHost}:${boundPort}`,
-        watchesSources: mount.watchesSources,
-        async stop() {
-          const activeServer = server
-          server = null
-          try {
-            await mount.stop()
-          } finally {
-            activeServer?.stop(true)
-          }
-        },
-      }
-    },
-
     async build(buildOptions: CustomAppBuildOptions = {}) {
       const outdir = resolve(rootDir, buildOptions.outdir ?? join(".sixb", "dist", "app"))
       const { htmlPath, mainPath, manifestPath, sharedHtmlPath, sharedMainPath } =
@@ -771,77 +691,7 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
 
       return result
     },
-
-    async start(startOptions: CustomAppStartOptions = {}) {
-      const host = startOptions.host ?? "0.0.0.0"
-      const port = startOptions.port ?? 3000
-      const handler = await createHandler(startOptions)
-      const server = Bun.serve({
-        port,
-        hostname: host,
-        development: false,
-        fetch: handler.fetch,
-      })
-
-      const displayHost = host === "0.0.0.0" ? "localhost" : host
-      const boundPort = server.port ?? port
-
-      return {
-        host,
-        port: boundPort,
-        url: `http://${displayHost}:${boundPort}`,
-        async stop(stopOptions: CustomAppStopOptions = {}) {
-          await stopBunAppServer(server, stopOptions.timeoutMs)
-        },
-      }
-    },
   }
-}
-
-const DEFAULT_APP_STOP_TIMEOUT_MS = 5_000
-
-async function stopBunAppServer(
-  server: ReturnType<typeof Bun.serve>,
-  timeoutMs: number = DEFAULT_APP_STOP_TIMEOUT_MS
-): Promise<void> {
-  if (!Number.isFinite(timeoutMs) || timeoutMs < 0) {
-    throw new Error("[SixbCustomApp] Stop timeout must be a non-negative finite number.")
-  }
-  if (timeoutMs <= 0) {
-    await server.stop(true)
-    return
-  }
-
-  const draining = server.stop(false)
-  const deadline = Date.now() + timeoutMs
-  let settled = false
-  void draining.then(
-    () => {
-      settled = true
-    },
-    () => {
-      settled = true
-    }
-  )
-
-  while (!settled && (server.pendingRequests > 0 || server.pendingWebSockets > 0)) {
-    const remaining = deadline - Date.now()
-    if (remaining <= 0) break
-    let timer: ReturnType<typeof setTimeout> | undefined
-    try {
-      await Promise.race([
-        draining,
-        new Promise<void>((resolve) => {
-          timer = setTimeout(resolve, Math.min(remaining, 25))
-        }),
-      ])
-    } finally {
-      if (timer !== undefined) clearTimeout(timer)
-    }
-  }
-
-  await server.stop(true)
-  await draining
 }
 
 async function pathExists(path: string): Promise<boolean> {
@@ -988,7 +838,6 @@ async function createPublicRoutes(publicDir: string): Promise<BunServeRoutes> {
       .split("\\")
       .join("/")}`
     if (
-      isReservedSixbRoute(routePath) ||
       isSharedNamespace(routePath) ||
       isFrameworkPrivateRoute(routePath) ||
       routePath === customAppManifestRoute
@@ -1017,25 +866,6 @@ function createGeneratedAssetRoutes(
     )
   }
   return routes
-}
-
-function reservedSixbRoutes(): BunServeRoutes {
-  const handler = () => notFoundResponse()
-  return {
-    [internalAppShellRoute]: allMethodsRoute(handler),
-    [`${internalAppShellRoute}/*`]: allMethodsRoute(handler),
-    [internalSharedAppShellRoute]: allMethodsRoute(handler),
-    [`${internalSharedAppShellRoute}/*`]: allMethodsRoute(handler),
-    [`/${SHARED_APP_SHELL_FILE_NAME}`]: allMethodsRoute(handler),
-    "/api": allMethodsRoute(handler),
-    "/api/*": allMethodsRoute(handler),
-    "/auth": allMethodsRoute(handler),
-    "/auth/*": allMethodsRoute(handler),
-    "/ws": allMethodsRoute(handler),
-    "/ws/*": allMethodsRoute(handler),
-    "/docs": allMethodsRoute(handler),
-    "/docs/*": allMethodsRoute(handler),
-  }
 }
 
 function sharedAppDevRoutes(
@@ -1100,21 +930,6 @@ function decodeRoutePathname(pathname: string): string | null {
   } catch {
     return null
   }
-}
-
-function isReservedSixbRoute(pathname: string): boolean {
-  const decoded = decodeRoutePathname(pathname)
-  if (!decoded) return false
-  return (
-    decoded === "/api" ||
-    decoded.startsWith("/api/") ||
-    decoded === "/auth" ||
-    decoded.startsWith("/auth/") ||
-    decoded === "/ws" ||
-    decoded.startsWith("/ws/") ||
-    decoded === "/docs" ||
-    decoded.startsWith("/docs/")
-  )
 }
 
 // Static-asset extensions whose absence should 404 rather than fall back to the
@@ -1494,18 +1309,6 @@ function manifestRoute(manifestPath: string): BunServeRoute {
   )
 }
 
-function devServerInternalOrigin(host: string, port: number): string {
-  if (host === "0.0.0.0") {
-    return `http://127.0.0.1:${port}`
-  }
-  if (host === "::" || host === "[::]") {
-    return `http://[::1]:${port}`
-  }
-
-  const urlHost = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host
-  return `http://${urlHost}:${port}`
-}
-
 function spaHtmlHandler(
   internalOrigin: () => string,
   options: {
@@ -1517,11 +1320,7 @@ function spaHtmlHandler(
 ): (request: Request) => Promise<Response> {
   return async (request) => {
     const publicUrl = new URL(request.url)
-    if (
-      isReservedSixbRoute(publicUrl.pathname) ||
-      isSharedNamespace(publicUrl.pathname) ||
-      isFrameworkPrivateRoute(publicUrl.pathname)
-    ) {
+    if (isSharedNamespace(publicUrl.pathname) || isFrameworkPrivateRoute(publicUrl.pathname)) {
       return notFoundResponse()
     }
     if (publicUrl.pathname !== "/" && isAssetRequest(publicUrl.pathname)) {

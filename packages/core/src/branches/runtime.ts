@@ -83,21 +83,6 @@ export const BRANCH_PRODUCTION_ORIGIN_ENV = "SIXB_BRANCH_PRODUCTION_ORIGIN"
 /** When production copied the branch, as an ISO time: what the branch's bar says of its data. */
 export const BRANCH_COPIED_AT_ENV = "SIXB_BRANCH_COPIED_AT"
 
-/**
- * Paths the front sends to the API; everything else goes to the project's app, the app's own
- * `/__sixb/assets/*` and `/__sixb/dev-reload.js` included. The front answers
- * {@link BRANCH_STATUS_PATH} itself.
- */
-export function isBranchApiPath(pathname: string): boolean {
-  return (
-    BRANCH_API_PREFIXES.some((prefix) => pathname.startsWith(prefix)) ||
-    BRANCH_API_PATHS.includes(pathname)
-  )
-}
-
-const BRANCH_API_PREFIXES = ["/api/", "/auth/", "/ws/", "/docs/"]
-const BRANCH_API_PATHS = ["/api", "/auth", "/docs", "/health", "/ready"]
-
 /** The header production sends the key in. */
 export const BRANCH_KEY_HEADER = "x-sixb-branch-key"
 

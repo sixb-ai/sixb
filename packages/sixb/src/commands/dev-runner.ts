@@ -1,7 +1,13 @@
 import { dirname, relative, resolve, sep } from "node:path"
-import { AppPackagesMissingError, type CustomAppInstance, createCustomApp } from "@sixb/app/server"
+import {
+  AppPackagesMissingError,
+  type CustomAppDevMount,
+  type CustomAppInstance,
+  type CustomAppMount,
+  createCustomApp,
+} from "@sixb/app/server"
 import { branchRuntimeOf } from "@sixb/core/internal/branches"
-import { createSixbServer, requestTimingOptionsFromEnv, type SixbWebAppMount } from "@sixb/server"
+import { createSixbServer, requestTimingOptionsFromEnv } from "@sixb/server"
 import { assertBranchServing, unreachable } from "../lib/branch-runtime"
 import {
   apiDocsUrl,
@@ -50,7 +56,8 @@ export async function runDevRuntime(options: DevOptions = {}) {
   const send = (message: DevChildMessage) => process.send?.(message)
   const task = startTask("dev", "Generating types")
 
-  let devAppMount: SixbWebAppMount | null = null
+  /** The dev bundle's watcher and compilers, stopped after the server that serves them. */
+  let stopDevApp: (() => Promise<void>) | null = null
   let sixb: LoadedSixbHost | null = null
   /** `sixb dev --branch`: a connection the project cannot make is the developer's network. */
   let laptopBranch = false
@@ -102,9 +109,9 @@ export async function runDevRuntime(options: DevOptions = {}) {
     const branch = host.branch ? branchRuntimeOf(host) : null
     abort.signal.throwIfAborted()
 
+    // No API base URL: the page calls the API on whatever origin it was opened on.
     const customApp = await createCustomApp({
       rootDir: projectRoot,
-      apiBaseUrl: topology.publicOrigin,
       authEnabled: host.auth.isEnabled(),
     })
     const authExperience = (await customApp.prepareAuthExperience()) ?? {
@@ -117,7 +124,8 @@ export async function runDevRuntime(options: DevOptions = {}) {
       customApp,
       process.env.SIXB_BRANCH ? { builtIn: resolve(projectRoot, ".sixb", "branch", "app") } : {}
     )
-    devAppMount = devApp.mount
+    const { mount } = devApp
+    if (mount && "stop" in mount) stopDevApp = () => mount.stop()
     abort.signal.throwIfAborted()
 
     const server = createSixbServer({
@@ -211,7 +219,7 @@ export async function runDevRuntime(options: DevOptions = {}) {
     process.env.SIXB_DEV_READY = ""
     task.stop()
     await stopQuietly(() => runtime?.stop() ?? Promise.resolve())
-    await stopQuietly(() => devAppMount?.stop?.() ?? Promise.resolve())
+    await stopQuietly(() => stopDevApp?.() ?? Promise.resolve())
     if (sixb && !runtimeOwnsProviders) await stopSixbProviders(sixb)
     process.off("SIGINT", requestShutdown)
     process.off("SIGTERM", requestShutdown)
@@ -232,7 +240,7 @@ export async function prepareDevApp(
   customApp: Pick<CustomAppInstance, "createDevMount" | "build" | "createHandler">,
   { builtIn }: { readonly builtIn?: string } = {}
 ): Promise<{
-  readonly mount: SixbWebAppMount | null
+  readonly mount: CustomAppDevMount | CustomAppMount | null
   readonly watchesSources: boolean
   readonly warning?: string
 }> {

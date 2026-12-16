@@ -239,15 +239,20 @@ The `sixb` CLI drives this; most projects never call it directly:
 ```typescript
 import { createCustomApp } from "@sixb/app/server"
 
-const app = await createCustomApp({
-  rootDir: process.cwd(),
-  apiBaseUrl: "http://localhost:3001",
-})
+import { createSixbServer } from "@sixb/server"
 
-await app.dev({ port: 3000 })
+const app = await createCustomApp({ rootDir: process.cwd() })
+
+// `sixb dev`: the dev bundle, with hot reload. Stop it after the server.
+const dev = await app.createDevMount()
+createSixbServer({ host, browser, webApp: dev })
+
+// `sixb build`, then `sixb serve web`: the built app.
 await app.build({ outdir: ".sixb/dist/app" })
-await app.start({ port: 3000, outdir: ".sixb/dist/app", apiBaseUrl: "http://localhost:3001" })
+createSixbServer({ host, browser, webApp: await app.createHandler({ outdir: ".sixb/dist/app" }) })
 ```
+
+Either mount answers every path the API does not: the page calls the API on its own origin.
 
 The low-level pipeline (`scanPages`, `generateRouteManifest`, `generateAppEntry`,
 `buildApp`) is internal — `createCustomApp` composes it. Only the surface above is

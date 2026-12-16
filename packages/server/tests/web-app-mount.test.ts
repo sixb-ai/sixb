@@ -6,7 +6,7 @@ import {
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
-import { isServerRoutePath, SixbServer, type SixbWebAppAttachRuntime } from "../src/server"
+import { SixbServer, type SixbWebAppAttachRuntime } from "../src/server"
 import { createTestBrowserPolicy } from "./helpers"
 
 function createHost() {
@@ -20,35 +20,11 @@ function createHost() {
   })
 }
 
-describe("isServerRoutePath", () => {
-  test.each([
-    ["/api", true],
-    ["/api/project", true],
-    ["/api/webhooks/stripe/hook", true],
-    ["/ws/events", true],
-    ["/auth", true],
-    ["/auth/session", true],
-    ["/docs", true],
-    ["/docs/json", true],
-    ["/health", true],
-    ["/ready", true],
-    ["/%61pi/project", true],
-    ["/", false],
-    ["/objects/Customer/1", false],
-    ["/s/secret-link", false],
-    ["/api-docs", false],
-    ["/__sixb/assets/logo.svg", false],
-  ])("%s -> %s", (pathname, expected) => {
-    expect(isServerRoutePath(pathname)).toBe(expected)
-  })
-})
-
 describe("SixbServer webApp mount", () => {
-  // Reproduce: drop the `!isServerRoutePath(...)` branch in `startApiServer`; non-API paths fall
+  // Reproduce: drop the `!isSixbServerPath(...)` branch in `startApiServer`; non-API paths fall
   // through to Elysia and return 404 instead of the mounted web app.
   test("serves API, WebSocket, and mounted webApp routes on one Bun.serve", async () => {
     let attached: SixbWebAppAttachRuntime | undefined
-    let stopped = false
     let version = 1
 
     const server = new SixbServer({
@@ -61,6 +37,8 @@ describe("SixbServer webApp mount", () => {
       webApp: {
         routes: () => ({
           "/__sixb/version": new Response(`v${version}`),
+          // Reproduce: drop `appRoutes` in `startApiServer`; the app's file answers `/health`.
+          "/health": new Response("app's file"),
         }),
         fetch(request) {
           const url = new URL(request.url)
@@ -70,9 +48,6 @@ describe("SixbServer webApp mount", () => {
         },
         attach(runtime) {
           attached = runtime
-        },
-        stop() {
-          stopped = true
         },
       },
     })
@@ -90,6 +65,9 @@ describe("SixbServer webApp mount", () => {
 
       const project = await fetch(`${base}/api/project`)
       expect(project.status).toBe(200)
+      // Decoded as the API reads it: never the app's.
+      expect((await fetch(`${base}/%61pi/project`)).status).not.toBe(200)
+      expect(await (await fetch(`${base}/%61pi/project`)).text()).not.toContain("app:")
 
       // Non-API paths go to the mounted webApp handler and static routes.
       const home = await fetch(`${base}/`)
@@ -111,7 +89,5 @@ describe("SixbServer webApp mount", () => {
     } finally {
       await server.stop({ timeoutMs: 0 })
     }
-
-    expect(stopped).toBe(true)
   })
 })

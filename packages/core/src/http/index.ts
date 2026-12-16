@@ -10,3 +10,4 @@ export {
   forwardWebSocket,
 } from "./forward"
 export { matchesPathPattern, normalizeRoutePath, pathSegmentsFor } from "./route-pattern"
+export { isSixbServerPath } from "./server-paths"
