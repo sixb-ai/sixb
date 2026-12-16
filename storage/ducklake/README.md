@@ -83,11 +83,13 @@ provider therefore:
 - **Frees the catalog copies DuckLake caches.** DuckLake keeps a copy of the catalog, every table
   and column, for each schema version it reads: 1.7 MB for 155 tables and 2,500 columns. A table
   created or altered by any process makes a schema version, and so does a version that claims its
-  table (see [Keyed Merges](#keyed-merges)). Once the copies have grown by
-  `maxCatalogCacheBytes`, the provider attaches the catalog anew when the operation in progress
-  ends and no read is open: detaching is what frees them, and the next operation reads the catalog
-  once more. Writes in progress keep the rows they staged. A DuckDB-file catalog detaches after
-  every operation anyway.
+  table (see [Keyed Merges](#keyed-merges)). Once the copies have grown by `maxCatalogCacheBytes`,
+  the provider detaches the catalog when the operation in progress ends, which frees them, and the
+  next operation attaches it and reads it once more (about 40 ms for 155 tables on a local server).
+  Writes in progress keep the rows they staged, even when the catalog's server cannot be reached for
+  that attach. The copies stay while a streaming read is open, and a single copy larger than the
+  budget is read again whenever reads move between schema versions, so keep the budget well above
+  one copy. A DuckDB-file catalog detaches after every operation anyway.
 
 ```ts
 new DuckLakeStorage({

@@ -15,7 +15,13 @@ import {
   setupDuckLake,
 } from "./duckdb-runtime"
 import { DuckLakeReadGate } from "./ducklake-read-gate"
-import { buildAttachStatements, buildDetachStatements, duckLakeAlias, quoteIdentifier } from "./sql"
+import {
+  buildAttachStatements,
+  buildDetachStatements,
+  duckLakeAlias,
+  quoteIdentifier,
+  withoutCatalogSecrets,
+} from "./sql"
 
 export interface DuckLakeAttachedRuntimeLease {
   readonly runtime: DuckDbRuntime
@@ -23,9 +29,10 @@ export interface DuckLakeAttachedRuntimeLease {
 }
 
 /**
- * How much the copies of the catalog DuckLake keeps may grow before the catalog attaches anew (see
+ * How much the copies of the catalog DuckLake keeps may grow before the catalog detaches (see
  * `freeOutgrownCatalogCache`). A copy of 155 tables and 2,500 columns takes 1.7 MB, so the
- * default holds about 40 of them, and freeing them costs one attach and one read of the catalog.
+ * default holds about 40 of them, and freeing them costs one detach, then one attach and one read
+ * of the catalog for the next operation.
  */
 const DEFAULT_MAX_CATALOG_CACHE_BYTES = 64 * 1024 * 1024
 
@@ -380,6 +387,9 @@ export class DuckLakeConnectionManager {
       return
     }
 
+    // An attach that fails keeps the runtime when it can (see `keepRuntimeAfterFailedAttach`):
+    // the runtime stays this manager's, unattached, and this reset still fails.
+    let failedButKept: { readonly error: unknown } | undefined
     let refreshedPromise: Promise<DuckDbRuntime>
     refreshedPromise = runtimePromise
       .then(async (runtime) => {
@@ -389,8 +399,11 @@ export class DuckLakeConnectionManager {
           return runtime
         } catch (error) {
           this.attached = false
-          await this.closeRuntime(runtime, { detach: false })
-          throw error
+          if (!(await this.keepRuntimeAfterFailedAttach(runtime))) {
+            throw error
+          }
+          failedButKept = { error }
+          return runtime
         }
       })
       .catch((error) => {
@@ -403,6 +416,9 @@ export class DuckLakeConnectionManager {
     this.attached = false
     this.runtimePromise = refreshedPromise
     await refreshedPromise
+    if (failedButKept !== undefined) {
+      throw failedButKept.error
+    }
   }
 
   async refreshForExternalChanges(): Promise<void> {
@@ -499,17 +515,19 @@ export class DuckLakeConnectionManager {
     }
 
     if (this.attachPromise === undefined) {
+      const runtimePromise = this.runtimePromise
       let attachPromise: Promise<void>
       attachPromise = this.attachRuntime(runtime)
         .then(() => {
           this.attached = true
         })
         .catch(async (error) => {
-          if (this.attachPromise === attachPromise) {
+          if (
+            !(await this.keepRuntimeAfterFailedAttach(runtime)) &&
+            this.runtimePromise === runtimePromise
+          ) {
             this.runtimePromise = undefined
-            this.attached = false
           }
-          await this.closeRuntime(runtime, { detach: false })
           throw error
         })
         .finally(() => {
@@ -521,6 +539,24 @@ export class DuckLakeConnectionManager {
     }
 
     await this.attachPromise
+  }
+
+  /**
+   * Keeps a runtime whose catalog could not attach, and with it the rows open writes staged on it
+   * (DuckDB temp tables): it detaches whatever the attachment left behind, and the next lease
+   * attaches again. A catalog server that is briefly unreachable then fails only the operations
+   * that needed it. A runtime that cannot even detach is closed, and the next lease starts anew;
+   * this returns false for it, and the caller forgets it.
+   */
+  private async keepRuntimeAfterFailedAttach(runtime: DuckDbRuntime): Promise<boolean> {
+    try {
+      await runtime.runStatements(buildDetachStatements(this.options, { ifAttached: true }))
+      return true
+    } catch {
+      // The attach's own error is the one to report.
+      await this.closeRuntime(runtime, { detach: false }).catch(() => {})
+      return false
+    }
   }
 
   private async ensureExtensionsInstalled(runtime: DuckDbRuntime): Promise<void> {
@@ -603,9 +639,9 @@ export class DuckLakeConnectionManager {
   }
 
   /**
-   * Attaches the catalog anew once the copies of it DuckLake cached outgrew
-   * `duckdb.maxCatalogCacheBytes`: detaching is what frees them. Staged rows and open change reads
-   * are DuckDB temp tables, and outlive it.
+   * Detaches the catalog once the copies of it DuckLake cached outgrew
+   * `duckdb.maxCatalogCacheBytes`, which frees them; the next lease attaches it again. Staged rows
+   * and open change reads are DuckDB temp tables, and outlive it.
    *
    * DuckLake keeps a copy of the whole catalog, every table and column, for each schema version
    * an attachment reads, until it detaches. Any process creating or altering a table makes one,
@@ -616,11 +652,14 @@ export class DuckLakeConnectionManager {
    *
    * Growth is measured from the first lease that read the catalog on this attachment. The copy in
    * use then never counts, even when a lease that loads none, such as a read of the catalog's own
-   * tables, comes first: a catalog whose one copy is larger than the budget attaches anew once per
+   * tables, comes first: a catalog whose one copy is larger than the budget detaches once per
    * schema version, not after every lease.
    *
-   * As for any attachment that fails, a catalog that cannot attach again loses its runtime, and
-   * with it the rows open writes staged: they fail, and the next lease starts a new runtime.
+   * Only detaching happens here, at the end of a lease whose work is done, and it does not need the
+   * catalog's server. Attaching again is left to the next lease, which needs the catalog anyway: a
+   * catalog that is unreachable then fails that lease as it would have, and the runtime, with the
+   * rows open writes staged on it, stays (see `keepRuntimeAfterFailedAttach`). An open reader
+   * still needs the catalog, so the copies stay until none is left.
    */
   private async freeOutgrownCatalogCache(): Promise<void> {
     const budget = this.maxCatalogCacheBytes
@@ -640,17 +679,19 @@ export class DuckLakeConnectionManager {
       }
 
       if (cached - this.catalogCacheBaseline > budget) {
-        await this.resetRuntimeUnlocked()
+        await this.detachRuntimeUnlocked()
       }
     } catch (error) {
-      // The lease's work is done: never fail it for this. The next lease attaches if this could
-      // not, and tries again.
+      // The lease's work is done: never fail it for this. The next lease tries again.
       if (this.closed || this.catalogCacheWarned) {
         return
       }
 
       this.catalogCacheWarned = true
-      const reason = error instanceof Error ? error.message : String(error)
+      const reason = withoutCatalogSecrets(
+        error instanceof Error ? error.message : String(error),
+        this.options.catalog
+      )
       console.warn(
         `[SixbDuckLake] Could not free the catalog copies DuckLake cached (${reason}). The next operation tries again.`
       )

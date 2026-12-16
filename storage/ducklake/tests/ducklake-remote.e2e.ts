@@ -527,7 +527,7 @@ describe("DuckLakeStorage remote catalogs", () => {
       return runtime.objectCacheBytes()
     }
 
-    // Red check: drop the reset from freeOutgrownCatalogCache; the budgeted reader then keeps as
+    // Red check: drop the detach from freeOutgrownCatalogCache; the budgeted reader then keeps as
     // many copies as the one without a budget.
     test("a reader of versions that claim their table frees them past its budget", async () => {
       const rootDir = await mkdtemp(join(tmpdir(), "sixb-ducklake-catalog-cache-"))

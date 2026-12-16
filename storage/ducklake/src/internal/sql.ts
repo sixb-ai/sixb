@@ -211,14 +211,74 @@ export function buildAttachStatements(options: DuckLakeStorageOptions): readonly
   }
 }
 
-/** Detaches what `buildAttachStatements` attached. */
-export function buildDetachStatements(options: DuckLakeStorageOptions): readonly string[] {
-  const statements = [`DETACH ${quoteIdentifier(duckLakeAlias(options))}`]
+/**
+ * Detaches what `buildAttachStatements` attached. `ifAttached` detaches only what is there, for
+ * cleaning up after an attachment that failed part way.
+ */
+export function buildDetachStatements(
+  options: DuckLakeStorageOptions,
+  { ifAttached = false }: { readonly ifAttached?: boolean } = {}
+): readonly string[] {
+  const detach = ifAttached ? "DETACH DATABASE IF EXISTS" : "DETACH"
+  const statements = [`${detach} ${quoteIdentifier(duckLakeAlias(options))}`]
   if (options.catalog.type === "quack") {
-    statements.push(`DETACH ${quoteIdentifier(metadataReadCatalog(options))}`)
+    statements.push(`${detach} ${quoteIdentifier(metadataReadCatalog(options))}`)
   }
 
   return statements
+}
+
+/**
+ * `message` without the catalog's passwords or token. DuckDB's errors quote the connection string
+ * or the statement they failed with, so one a provider logs passes through this first. A `custom`
+ * catalog's URI is opaque: what looks like a password or URL credentials in it is removed too.
+ */
+export function withoutCatalogSecrets(
+  message: string,
+  catalog: DuckLakeStorageOptions["catalog"]
+): string {
+  const secrets: string[] = []
+  if (catalog.type === "postgres") {
+    if (catalog.password !== undefined) secrets.push(catalog.password)
+    for (const [name, value] of Object.entries(catalog.parameters ?? {})) {
+      if (/pass/i.test(name)) secrets.push(String(value))
+    }
+  }
+  if (catalog.type === "quack") {
+    secrets.push(catalog.token)
+  }
+  if (catalog.type === "custom") {
+    for (const [name, value] of Object.entries(catalog.metadataParameters ?? {})) {
+      if (/pass|secret|token/i.test(name)) secrets.push(value)
+    }
+  }
+
+  // As written, in a libpq string, and either of those in a SQL literal; the longest first, so a
+  // shorter form never leaves part of a longer one behind.
+  const forms = secrets
+    .filter((secret) => secret.length > 0)
+    .flatMap((secret) => {
+      const libpq = quotePostgresConnectionValue(secret).slice(1, -1)
+      return [
+        secret,
+        libpq,
+        quoteSqlString(secret).slice(1, -1),
+        quoteSqlString(libpq).slice(1, -1),
+      ]
+    })
+    .sort((left, right) => right.length - left.length)
+  let redacted = message
+  for (const form of forms) {
+    redacted = redacted.replaceAll(form, "***")
+  }
+
+  if (catalog.type === "custom") {
+    redacted = redacted
+      .replace(/\b((?:ssl)?password\s*=\s*)('(?:[^'\\]|\\.)*'|[^\s']+)/gi, "$1***")
+      .replace(/(\w+:\/\/[^\s:/@]*:)[^\s@]+@/g, "$1***@")
+  }
+
+  return redacted
 }
 
 /**

@@ -16,6 +16,7 @@ import {
   duckLakeMetadataTableName,
   postgresConnectionString,
   requiredExtensions,
+  withoutCatalogSecrets,
 } from "../src/internal/sql"
 
 describe("DuckLake SQL rendering", () => {
@@ -64,6 +65,61 @@ describe("DuckLake SQL rendering", () => {
     ).toBe(
       `SELECT * FROM quack_query_by_name('__sixb_catalog_lake', 'SELECT snapshot_id FROM main."ducklake_snapshot"')`
     )
+  })
+
+  test("detaches only what is attached when cleaning up a failed attachment", () => {
+    expect(
+      buildDetachStatements(
+        { catalog: { type: "postgres", host: "h", database: "d" } },
+        { ifAttached: true }
+      )
+    ).toEqual([`DETACH DATABASE IF EXISTS "sixb_lake"`])
+    expect(
+      buildDetachStatements(
+        { alias: "lake", catalog: { type: "quack", host: "localhost", token: "t" } },
+        { ifAttached: true }
+      )
+    ).toEqual([
+      `DETACH DATABASE IF EXISTS "lake"`,
+      `DETACH DATABASE IF EXISTS "__sixb_catalog_lake"`,
+    ])
+  })
+
+  test("removes a catalog's secrets from a message in every form DuckDB quotes them", () => {
+    const postgres = {
+      type: "postgres",
+      host: "localhost",
+      database: "lake",
+      password: "a'b\\c",
+      parameters: { sslpassword: "k3y", sslmode: "require" },
+    } as const
+    // As libpq reads it, inside the SQL that attaches it, and as given.
+    expect(withoutCatalogSecrets(postgresConnectionString(postgres), postgres)).toBe(
+      "dbname='lake' host='localhost' password='***' sslpassword='***' sslmode='require'"
+    )
+    expect(withoutCatalogSecrets(buildAttachSql({ catalog: postgres }), postgres)).toBe(
+      `ATTACH 'ducklake:postgres:dbname=''lake'' host=''localhost'' password=''***'' sslpassword=''***'' sslmode=''require''' AS "sixb_lake" (CREATE_IF_NOT_EXISTS true)`
+    )
+    expect(withoutCatalogSecrets("raw a'b\\c and k3y", postgres)).toBe("raw *** and ***")
+
+    const quack = { type: "quack", host: "localhost", token: "t'k" } as const
+    expect(withoutCatalogSecrets(buildQuackSetupSql({ catalog: quack })[0]!, quack)).toContain(
+      "TOKEN '***'"
+    )
+
+    const custom = {
+      type: "custom",
+      uri: "postgres:host=db password='hunter2' user=lake",
+      metadataParameters: { secret_token: "zz9" },
+    } as const
+    expect(
+      withoutCatalogSecrets(`failed: ${custom.uri} postgres://lake:hunter2@db/x zz9`, custom)
+    ).toBe("failed: postgres:host=db password=*** user=lake postgres://lake:***@db/x ***")
+
+    // Nothing to remove: an empty password must not blank the message.
+    expect(
+      withoutCatalogSecrets("as is", { type: "postgres", host: "h", database: "d", password: "" })
+    ).toBe("as is")
   })
 
   test("builds PostgreSQL connection strings from typed catalog options", () => {
