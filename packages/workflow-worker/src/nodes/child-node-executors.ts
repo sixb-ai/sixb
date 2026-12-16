@@ -57,7 +57,7 @@ export const workflowNodeExecutor: WorkflowNodeExecutor<WorkflowChildNodeDefinit
       },
       finish: async () => {
         const child = await requireChild(context, nodeRun)
-        if (child.status !== "succeeded") throw childFailed({ context, node, nodeRun, child })
+        if (child.status !== "succeeded") throw await childFailed({ context, node, nodeRun, child })
 
         return succeeded(node.key, childOutput(node, context, child))
       },

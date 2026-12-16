@@ -85,7 +85,7 @@ export const forEachNodeExecutor: WorkflowNodeExecutor<WorkflowForEachNodeDefini
 
         if (failed > 0 && !node.allowFailures) {
           const child = await firstFailedChild(context, nodeRun.id)
-          throw childFailed({
+          throw await childFailed({
             context,
             node,
             nodeRun,

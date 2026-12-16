@@ -3,12 +3,14 @@ import {
   defineAction,
   defineObjectType,
   defineWorkflow,
+  defineWorkflowStep,
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
   InMemoryStorage,
   prop,
   ref,
+  type SixbErrorHandler,
   SixbHost,
   type WorkflowDefinition,
   WorkflowValidationError,
@@ -77,7 +79,10 @@ afterEach(async () => {
   calls.writebacks = 0
 })
 
-async function branchHost(workflows: readonly WorkflowDefinition[] = [billInvoice, remind]) {
+async function branchHost(
+  workflows: readonly WorkflowDefinition[] = [billInvoice, remind],
+  onError: SixbErrorHandler = () => {}
+) {
   const host = new SixbHost(
     await onBranch({
       id: "workflow-simulations",
@@ -88,7 +93,7 @@ async function branchHost(workflows: readonly WorkflowDefinition[] = [billInvoic
       blobStorage: new InMemoryBlobStorage(),
       actions: [sendInvoice, emailCustomer],
       workflows,
-      onError: () => {},
+      onError,
     })
   )
   expect(host.branch).not.toBeNull()
@@ -230,6 +235,64 @@ describe("a workflow run whose request decides its writebacks on a branch", () =
     expect(failed.status).toBe("failed")
     expect(failed.error?.message).toContain("Simulated writeback failure: Customer not found")
     expect((await sixb.objects(Invoice).get("inv-1"))?.properties.externalId).toBeUndefined()
+  })
+
+  // Guard check: drop the `isRequestedRunFailure` return in `WorkflowWorker.reportFailedRun`: each
+  // run the requests failed reaches `onError`. Drop the mark in `action-node-executor.ts`: the runs
+  // whose own step failed do. Drop the mark in `childFailed` (`execution/children.ts`): the two
+  // parents do.
+  test("reports none of the failures it asked for to onError, a child's included", async () => {
+    const remindTwice = defineWorkflow("remind-twice")
+      .input({ invoice: ref(Invoice) })
+      .forEach(remind, ({ input }) => [{ invoice: input.invoice }, { invoice: input.invoice }])
+    const breaks = defineWorkflowStep("breaks", { retry: { attempts: 1 } })
+      .input({})
+      .output({})
+      .run(() => {
+        throw new Error("[Test] The ledger is down.")
+      })
+    const broken = defineWorkflow("broken").input({}).then(breaks)
+
+    const reported: string[] = []
+    const brokenReported = Promise.withResolvers<void>()
+    const { host, sixb } = await branchHost(
+      [billInvoice, remind, remindTwice, broken],
+      (_error, context) => {
+        if (context.type !== "run.failed") return
+        reported.push(context.run.runId)
+        if (context.runKind === "workflow" && context.run.workflowId === "broken") {
+          brokenReported.resolve()
+        }
+      }
+    )
+    await start(host)
+
+    const asked = [
+      await sixb.workflows.request(billInvoice, {
+        input: { invoice },
+        simulate: { sendInvoice: { fail: "Customer not found" } },
+      }),
+      await sixb.workflows.request(billInvoice, {
+        input: { invoice },
+        simulate: {
+          sendInvoice: { writeback: { externalId: "qb_9" } },
+          remind: { emailCustomer: { fail: "Mailbox full" } },
+        },
+      }),
+      await sixb.workflows.request(remindTwice, {
+        input: { invoice },
+        simulate: { remind: { emailCustomer: { fail: "Mailbox full" } } },
+      }),
+    ]
+    for (const { runId } of asked) expect((await ended(host, runId)).status).toBe("failed")
+
+    // A failure nobody asked for is still reported, after the ones asked for ended: the first
+    // report is the one that proves the others were never made.
+    const real = await sixb.workflows.request(broken, { input: {} })
+    expect((await ended(host, real.runId)).status).toBe("failed")
+    await brokenReported.promise
+
+    expect(reported).toEqual([real.runId])
   })
 
   test("refuses a decision the workflow cannot take, and queues nothing", async () => {

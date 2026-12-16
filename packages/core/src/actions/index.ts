@@ -5,6 +5,7 @@ export { ActionRegistry } from "./registry"
 export type { RequestActionInput, RequestActionOptions } from "./request"
 export { requestAction } from "./request"
 export { drainActionRuns } from "./run/executor"
+export { isRequestedFailure } from "./run/requested-failure"
 export { ACTION_RUN_DRAIN_TIMEOUT_MS } from "./run/signals"
 export type {
   ActionBinding,
