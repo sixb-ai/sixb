@@ -307,7 +307,7 @@ export function frameRuntime(data?: () => DocumentData): void {
   }
 
   let recutting = false
-  /** Cuts the pages again once an image that came late has loaded: once a frame, however many. */
+  /** Cuts the pages again once an image or a font that came late has loaded: once a frame. */
   const recut = () => {
     if (recutting) return
     recutting = true
@@ -424,24 +424,82 @@ export function frameRuntime(data?: () => DocumentData): void {
     const joined = (before: string, after: string) =>
       /\S/.test(before) && /\S/.test(after) && !UNSPACED.test(before) && !UNSPACED.test(after)
 
-    /**
-     * The words of `text` that fit stay; the rest goes on the next page. It breaks between words,
-     * or within one only when it is wider than the page. At the top of a page what fits stays
-     * however little it is, so every page holds something.
-     */
-    const splitText = (text: Text): Text | null => {
-      const words = text.data
+    /** The block `node` is a line of: its nearest ancestor that is not laid out inline. */
+    const blockOf = (node: Node): Element | null => {
+      let at = node.parentElement
+      while (at && at !== content && getComputedStyle(at).display.startsWith("inline")) {
+        at = at.parentElement
+      }
+      return at === content ? null : at
+    }
+
+    /** How many lines of its own text `block` shows: its text's boxes, a line where they stack. */
+    const lines = (block: Element) => {
+      const rects: DOMRect[] = []
+      const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT)
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (blockOf(node) !== block) continue
+        const range = document.createRange()
+        range.selectNodeContents(node)
+        rects.push(...Array.from(range.getClientRects()).filter((rect) => rect.height > 0))
+      }
+      let count = 0
+      let bottom = Number.NEGATIVE_INFINITY
+      for (const rect of rects.sort((a, b) => a.top - b.top)) {
+        if (rect.top >= bottom - 1) count += 1
+        bottom = rect.top >= bottom - 1 ? rect.bottom : Math.max(bottom, rect.bottom)
+      }
+      return count
+    }
+
+    /** The fewest lines a block leaves at a page's foot, or takes to the next: CSS's, or two. */
+    const least = (block: Element, side: "orphans" | "widows") =>
+      Number.parseInt(getComputedStyle(block)[side], 10) || 2
+
+    /** The longest start of `words`, up to `most` characters, that `holds` once `text` shows it. */
+    const longest = (text: Text, words: string, most: number, holds: () => boolean) => {
       let low = 0
-      let high = words.length
+      let high = most
       while (low < high) {
         const middle = Math.ceil((low + high) / 2)
         text.data = words.slice(0, middle)
-        if (fits()) low = middle
+        if (holds()) low = middle
         else high = middle - 1
       }
-      let end = low
-      while (end > 0 && joined(words[end - 1] ?? "", words[end] ?? " ")) end -= 1
+      return low
+    }
+
+    /** `end`, moved back to where a line may break. */
+    const atBreak = (words: string, end: number) => {
+      let at = end
+      while (at > 0 && joined(words[at - 1] ?? "", words[at] ?? " ")) at -= 1
+      return at
+    }
+
+    /**
+     * The words of `text` that fit stay; the rest goes on the next page. It breaks between words,
+     * or within one only when it is wider than the page, and takes at least the block's widows of
+     * lines along. At the top of a page what fits stays however little it is, so every page holds
+     * something.
+     */
+    const splitText = (text: Text): Text | null => {
+      const words = text.data
+      const block = blockOf(text)
+      const total = block ? lines(block) : 0
+      const low = longest(text, words, words.length, fits)
+      let end = atBreak(words, low)
       if (end === 0 && !first) end = low || words.length
+      if (block && end > 0 && end < words.length) {
+        text.data = words.slice(0, end)
+        const most = total - least(block, "widows")
+        if (lines(block) > most && most > 0) {
+          end =
+            atBreak(
+              words,
+              longest(text, words, end, () => lines(block) <= most)
+            ) || end
+        }
+      }
       // Never between the halves of a character outside the Basic Multilingual Plane.
       if (end > 0 && end < words.length && /[\uDC00-\uDFFF]/.test(words[end] ?? "")) end -= 1
       text.data = words.slice(0, end)
@@ -542,8 +600,12 @@ export function frameRuntime(data?: () => DocumentData): void {
         if (breaksAfter.has(element)) breakNext = true
         return null
       }
-      // Nothing of it stayed but its table's header: it goes on the next page whole.
-      const kept = Array.from(element.childNodes).some((child) => !blank(child))
+      // Nothing of it stayed but its table's header, or fewer lines than its orphans: it goes on
+      // the next page whole.
+      const shows = lines(element)
+      const kept =
+        Array.from(element.childNodes).some((child) => !blank(child)) &&
+        (shows === 0 || shows >= least(element, "orphans"))
       if (!kept && !onEmptyPage) {
         element.remove()
         element.append(...rest)
@@ -600,11 +662,12 @@ export function frameRuntime(data?: () => DocumentData): void {
     fitPages()
     root.setAttribute("data-sixb-pages", String(sheets.length))
     // An image still loading when the pages were cut changes what fits on its page once it has,
-    // while it is still on one.
+    // while it is still on one. So does a font the pages asked for only as they were laid out.
     for (const image of Array.from(document.images)) {
       if (image.complete) continue
       image.addEventListener("load", () => image.isConnected && recut(), { once: true })
     }
+    if (document.fonts?.status === "loading") document.fonts.ready.then(recut)
   }
 
   /**
@@ -674,7 +737,12 @@ export function frameRuntime(data?: () => DocumentData): void {
       if (paged) image.loading = "eager"
       return image.complete ? Promise.resolve() : image.decode().catch(() => {})
     })
-    const fonts = document.fonts?.ready ?? Promise.resolve()
+    // Fonts are asked for only once the stylesheets that name them apply: after the page loads.
+    const page =
+      document.readyState === "complete"
+        ? Promise.resolve()
+        : new Promise((resolve) => window.addEventListener("load", resolve, { once: true }))
+    const fonts = page.then(() => document.fonts?.ready)
     const loaded = Promise.all([fonts, ...images]).then(() => {})
     return Promise.race([loaded, new Promise<void>((resolve) => setTimeout(resolve, 5000))])
   }
