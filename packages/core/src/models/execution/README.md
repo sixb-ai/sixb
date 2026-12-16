@@ -59,10 +59,11 @@ unknown input usage and unresolved capacity. Inference is never retried here.
 
 ## Failures and boundaries
 
-`AiModelCallRecorder` retries the atomic accounting write three times, at 50, 200 and 600 ms, and
-not at all when the error is one a retry cannot fix (`isPermanentAccountingError`). A call it still
-cannot record fails with `ModelUsageRecordingError`, and its failure state prevents further
-billable calls in the session. Inference is never retried here; see
+`AiModelCallRecorder` retries the atomic accounting write for about a minute, from 50 ms up to
+20 s apart, and not at all when the error is one a retry cannot fix (`isPermanentAccountingError`):
+the provider already billed the call, so a database that fails over or restarts meanwhile does not
+lose it from usage and costs. A call it still cannot record fails with `ModelUsageRecordingError`,
+and its failure state prevents further billable calls in the session. Inference is never retried here; see
 [usage accounting](../../../../agent-worker/docs/usage-accounting.md).
 
 An Agent run binds its own recorder to its SDK, so calls from its tools share the run's admission,

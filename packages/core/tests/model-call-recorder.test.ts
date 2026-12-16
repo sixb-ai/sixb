@@ -183,6 +183,27 @@ describe("AiModelCallRecorder", () => {
     expect(recorded?.cost).toEqual(event.cost)
     expect(recorded?.usage.usage.inputTokens).toBe(12)
   })
+  test("waits about a minute on a storage that keeps failing before it gives a call up", async () => {
+    // Removal proof: go back to retries at 50, 200 and 600 ms; a database failover of a few
+    // seconds loses a call its provider already billed.
+    const delays: number[] = []
+    const usage = recorder(new InMemoryStorage(), {
+      sleep: async (ms) => {
+        delays.push(ms)
+      },
+      recordAccounting: async () => {
+        throw new Error("temporary storage failure")
+      },
+    })
+
+    const failed = await usage.onModelCallEnd(callEndEvent()).catch((error) => error)
+
+    expect(failed).toBeInstanceOf(ModelUsageRecordingError)
+    const waited = delays.reduce((total, delay) => total + delay, 0)
+    expect(waited).toBeGreaterThanOrEqual(60_000)
+    expect(waited).toBeLessThan(90_000)
+  })
+
   test("retries and records one complete provider call with stable identity", async () => {
     // Removal proof: omit providerIds in the recorder's usage input.
     const inputs: ModelCallAccountingInput[] = []

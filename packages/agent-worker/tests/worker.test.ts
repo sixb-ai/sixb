@@ -279,6 +279,10 @@ function stopUnderFakeTime(worker: AgentWorker): Promise<void> {
   return settleUnderFakeTime(worker.stop(), "worker stop")
 }
 
+/** The recorder's storage retries, 50 ms to 20 s apart, and the attempts they make. */
+const RECORDER_RETRIES_MS = 61_350
+const RECORDER_ATTEMPTS = 10
+
 /**
  * Pin a production backoff: the fake time spent since `start` covers the whole backoff and at
  * most a few driver steps more, so a shortened or stretched backoff fails.
@@ -8580,8 +8584,8 @@ describe("AgentWorker", () => {
         () => terminalAgentNode(runs, nodeRunId),
         "workflow accounting failure"
       )
-      // The recorder's storage retries: 50 + 200 + 600ms.
-      expectBackoffSpent(start, 850)
+      // The recorder's storage retries, about a minute in all.
+      expectBackoffSpent(start, RECORDER_RETRIES_MS)
 
       expect(execution.status).toBe("failed")
       expect(execution.error).toMatchObject({
@@ -8603,7 +8607,7 @@ describe("AgentWorker", () => {
         aiUsage.summarizeExecution({ projectId: PROJECT_ID, executionId: agentExecutionId })
       ).resolves.toMatchObject({ modelCallCount: 0 })
       expect(modelCalls).toBe(1)
-      expect(appendAttempts).toBe(4)
+      expect(appendAttempts).toBe(RECORDER_ATTEMPTS)
     } finally {
       await stopUnderFakeTime(worker)
       jest.useRealTimers()
@@ -12435,8 +12439,8 @@ describe("AgentWorker", () => {
         () => terminalRun(storage, request.run.id),
         "unrecorded usage run terminal"
       )
-      // The recorder's storage retries: 50 + 200 + 600ms.
-      expectBackoffSpent(start, 850)
+      // The recorder's storage retries, about a minute in all.
+      expectBackoffSpent(start, RECORDER_RETRIES_MS)
 
       expect(run.status).toBe("failed")
       expect(run.error).toMatchObject({
@@ -12452,7 +12456,7 @@ describe("AgentWorker", () => {
         aiUsage.summarizeExecution({ projectId: PROJECT_ID, executionId: run.executionId })
       ).resolves.toMatchObject({ modelCallCount: 0 })
       expect(modelCalls).toBe(1)
-      expect(appendAttempts).toBe(4)
+      expect(appendAttempts).toBe(RECORDER_ATTEMPTS)
     } finally {
       await stopUnderFakeTime(worker)
       jest.useRealTimers()
@@ -16025,8 +16029,8 @@ describe("agent tools act as the requester", () => {
         () => terminalRun(agentStorageOf(sixb), request.run.id),
         "unaccounted tool call run terminal"
       )
-      // The recorder's storage retries: 50 + 200 + 600ms.
-      expectBackoffSpent(start, 850)
+      // The recorder's storage retries, about a minute in all.
+      expectBackoffSpent(start, RECORDER_RETRIES_MS)
       expect(run.status).toBe("failed")
       expect(run.error?.code).toBe("agent.execution_failed")
       expect(callIds).toHaveLength(2)

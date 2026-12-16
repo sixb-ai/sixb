@@ -25,7 +25,12 @@ import type { AiModelCallLimitController } from "./model-call-limits"
 import type { ModelCallAccountingInput, ModelCallAccountingStorage } from "./types"
 import { aiModelCallUsageFromModel } from "./usage"
 
-const STORAGE_RETRY_DELAYS_MS = [50, 200, 600] as const
+/**
+ * How long a call's record waits on storage, about a minute in all: the provider already billed the
+ * call, so a database that fails over or restarts meanwhile must not lose it from usage and costs.
+ * The execution fails the same way whether the record waits or not; only the record is at stake.
+ */
+const STORAGE_RETRY_DELAYS_MS = [50, 200, 600, 1_500, 3_000, 6_000, 12_000, 18_000, 20_000] as const
 
 export interface AiModelCallRecorderInput {
   readonly storage: ModelCallAccountingStorage
