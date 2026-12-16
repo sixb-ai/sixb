@@ -14,13 +14,13 @@ import {
 } from "@sixb/core/internal/storage"
 import { SixbCliError } from "./errors"
 import type { LoadedSixbHost } from "./loadSixb"
-import type { StorageSchemaRole } from "./production-roles"
+import type { ProductionRole } from "./production-roles"
 
 /** Set to `1` to start a role without bringing the storage schema up to date. */
 const SKIP_ENV_VAR = "SIXB_SKIP_MIGRATION"
 
 export interface RoleStorageMigrationOptions {
-  readonly role: StorageSchemaRole
+  readonly role: ProductionRole
   /** `--no-migrate`. Combines with `SIXB_SKIP_MIGRATION=1`; either one opts out. */
   readonly noMigrate?: boolean
   readonly env?: Record<string, string | undefined>
@@ -161,7 +161,7 @@ async function refuseUnfitShapes(sixb: LoadedSixbHost): Promise<void> {
   await recordTypeShapes(sixb.storage, check)
 }
 
-async function runMigration(sixb: LoadedSixbHost, role: StorageSchemaRole) {
+async function runMigration(sixb: LoadedSixbHost, role: ProductionRole) {
   try {
     return await migrateStorage(sixb.storage, {
       projectId: sixb.id,
@@ -180,7 +180,7 @@ async function runMigration(sixb: LoadedSixbHost, role: StorageSchemaRole) {
  * on the same file collide. The raw `SQLITE_BUSY` says nothing about why or what to do,
  * and it is the one concurrency case the layers below cannot serialize for us.
  */
-function concurrentMigrationError(error: unknown, role: StorageSchemaRole): Error {
+function concurrentMigrationError(error: unknown, role: ProductionRole): Error {
   const detail = error instanceof Error ? error.message : String(error)
 
   return new SixbCliError(

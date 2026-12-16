@@ -121,7 +121,7 @@ environment sets, read again at each start), then branch mode's variables over t
 | Variable | Read by |
 |---|---|
 | `SIXB_BRANCH_PUBLIC_ORIGIN` | The project's app, which sends its API requests to the front |
-| `SIXB_BRANCH_PRODUCTION_ORIGIN` | The runtime (`hosted.productionOrigin`), for the bar on every page: production's app, from the worker's `SIXB_APP_PUBLIC_ORIGIN` |
+| `SIXB_BRANCH_PRODUCTION_ORIGIN` | The runtime (`hosted.productionOrigin`), for the bar on every page: production's app, from the worker's `SIXB_PUBLIC_ORIGIN` |
 | `SIXB_BRANCH_COPIED_AT` | The runtime, which says how old its data is |
 
 `createSixb()` reads `SIXB_BRANCH` and opens the project's storage, lake and blob storage on the

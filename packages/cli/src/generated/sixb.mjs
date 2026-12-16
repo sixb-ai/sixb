@@ -416,7 +416,7 @@ function asRecord(value) {
 var CONFIG_DIRECTORY_MODE = 448;
 var CONFIG_FILE_MODE = 384;
 var PROFILE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-var LOCAL_DEV_API_URL = "http://localhost:3001";
+var LOCAL_DEV_API_URL = "http://localhost:3000";
 function resolveConfigPath(options = {}) {
   const env = options.env ?? process.env;
   const configuredRoot = nonblank2(env.XDG_CONFIG_HOME);
@@ -1469,7 +1469,7 @@ var PROJECT_COMMANDS_HELP = `Project commands, in a Sixb project:
   sixb deploy                         Deploy the project described in sixb.deploy.ts
   sixb deploy check|status|logs ...   Check, inspect and follow a deployment
   sixb deploy restart|start|stop ...  Control its services
-  sixb serve <role>                   Run a production role: api, app, orchestrator, worker,
+  sixb serve <role>                   Run a production role: web, orchestrator, worker,
                                       worker-group
   sixb db migrate|prepare             Manage runtime storage
   sixb lake check|cleanup|rejected    Inspect and maintain lake storage
@@ -5516,8 +5516,8 @@ async function profile(args) {
 async function promptForApiUrl() {
   const rl = createInterface2({ input: process.stdin, output: process.stderr });
   try {
-    const answer = (await rl.question("API URL (default http://localhost:3001): ")).trim();
-    return answer || "http://localhost:3001";
+    const answer = (await rl.question("API URL (default http://localhost:3000): ")).trim();
+    return answer || "http://localhost:3000";
   } finally {
     rl.close();
   }

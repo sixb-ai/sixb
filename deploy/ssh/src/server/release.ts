@@ -37,6 +37,7 @@ import {
   renderProcessManifest,
   renderSlotUnit,
 } from "../render"
+import { assertKeepsBrowserDomain } from "./browser-domain"
 import {
   controlDir,
   isExclusiveService,
@@ -137,6 +138,9 @@ export async function runRelease(
   // What was live when the deploy began, and what still serves: nothing, once it has stopped for
   // a storage migration.
   const live = await findLive(layout, host)
+  // Before anything is built or stopped: the release has to keep answering where people go.
+  if (live) assertKeepsBrowserDomain(live.manifest, release)
+
   let serving = live
   const slot = slotLayout(layout, live ? otherSlot(live.slot) : await idleSlot(layout))
   const undo: Undo[] = []

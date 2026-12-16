@@ -72,7 +72,7 @@ export interface AgentWorkerContext extends AgentRunSettings {
 export interface AgentWorkerOptions {
   /**
    * Sixb server origin the run's commands call with their run token, for example
-   * `http://localhost:3001`.
+   * `http://localhost:3000`.
    */
   /** Not required when the project has no agent work. */
   readonly apiBaseUrl?: string

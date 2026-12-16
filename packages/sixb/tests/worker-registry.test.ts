@@ -21,17 +21,17 @@ import {
 } from "../src/lib/worker-registry"
 
 describe("assertWorkerInputs", () => {
-  const originalOrigin = process.env.SIXB_API_PUBLIC_ORIGIN
+  const originalOrigin = process.env.SIXB_PUBLIC_ORIGIN
 
   beforeEach(() => {
-    delete process.env.SIXB_API_PUBLIC_ORIGIN
+    delete process.env.SIXB_PUBLIC_ORIGIN
   })
 
   afterEach(() => {
     if (originalOrigin === undefined) {
-      delete process.env.SIXB_API_PUBLIC_ORIGIN
+      delete process.env.SIXB_PUBLIC_ORIGIN
     } else {
-      process.env.SIXB_API_PUBLIC_ORIGIN = originalOrigin
+      process.env.SIXB_PUBLIC_ORIGIN = originalOrigin
     }
   })
 
@@ -70,7 +70,7 @@ describe("assertWorkerInputs", () => {
   })
 
   test("passes when the requirement is met by the environment instead of the flag", () => {
-    process.env.SIXB_API_PUBLIC_ORIGIN = "http://localhost:3002"
+    process.env.SIXB_PUBLIC_ORIGIN = "http://localhost:3002"
 
     expect(() =>
       assertWorkerInputs({
@@ -83,10 +83,10 @@ describe("assertWorkerInputs", () => {
   })
 
   test("refuses an origin the browser roles would refuse, at the same moment they would", () => {
-    // `sixb serve api` has always rejected a bare host. The agent worker used to accept it and
-    // fail at its first request instead, so one `SIXB_API_PUBLIC_ORIGIN` could stop one
+    // `sixb serve web` has always rejected a bare host. The agent worker used to accept it and
+    // fail at its first request instead, so one `SIXB_PUBLIC_ORIGIN` could stop one
     // role at startup and start another. Both now read the same definition.
-    process.env.SIXB_API_PUBLIC_ORIGIN = "api.example.com"
+    process.env.SIXB_PUBLIC_ORIGIN = "api.example.com"
 
     expect(() =>
       assertWorkerInputs({
@@ -95,7 +95,7 @@ describe("assertWorkerInputs", () => {
         options: {},
         autoSelected: false,
       })
-    ).toThrow("Invalid API public origin")
+    ).toThrow("Invalid public origin")
   })
 
   test("refuses a full URL where an origin is expected", () => {
@@ -122,7 +122,7 @@ describe("assertWorkerInputs", () => {
       })
     )
 
-    expect(failure.message).toContain("agent requires --api-public-origin")
+    expect(failure.message).toContain("agent requires --public-origin")
     expect(failure.message).toContain("No worker started, including the 2 that were ready")
     expect(failure.message).toContain("(sync, pipeline)")
     // The way forward is a remediation, so the terminal can give it its own place.
@@ -139,7 +139,7 @@ describe("assertWorkerInputs", () => {
       })
     )
 
-    expect(failure.message).toContain("agent requires --api-public-origin")
+    expect(failure.message).toContain("agent requires --public-origin")
     // Someone who typed `sixb serve worker-group sync agent` asked for the agent worker.
     // Suggesting they drop it would be answering a question they did not ask.
     expect(failure.remediation).toBeUndefined()
@@ -355,8 +355,8 @@ describe("renders", () => {
   // Reproduce: drop the render worker's `unmetRequirement`. It starts, prints PDFs, and fails
   // every job whose sandbox fetches a file, each only after its retries.
   test("refuses to start without the API's origin, which its sandboxes fetch files from", () => {
-    const originalOrigin = process.env.SIXB_API_PUBLIC_ORIGIN
-    delete process.env.SIXB_API_PUBLIC_ORIGIN
+    const originalOrigin = process.env.SIXB_PUBLIC_ORIGIN
+    delete process.env.SIXB_PUBLIC_ORIGIN
     try {
       const failure = expectFailure(() =>
         assertWorkerInputs({
@@ -367,7 +367,7 @@ describe("renders", () => {
         })
       )
 
-      expect(failure.message).toContain("render requires --api-public-origin")
+      expect(failure.message).toContain("render requires --public-origin")
       expect(failure.remediation).toContain("`sixb serve worker-group sync`")
       expect(() =>
         assertWorkerInputs({
@@ -378,8 +378,8 @@ describe("renders", () => {
         })
       ).not.toThrow()
     } finally {
-      if (originalOrigin === undefined) delete process.env.SIXB_API_PUBLIC_ORIGIN
-      else process.env.SIXB_API_PUBLIC_ORIGIN = originalOrigin
+      if (originalOrigin === undefined) delete process.env.SIXB_PUBLIC_ORIGIN
+      else process.env.SIXB_PUBLIC_ORIGIN = originalOrigin
     }
   })
 

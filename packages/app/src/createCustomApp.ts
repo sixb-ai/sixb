@@ -39,11 +39,6 @@ export interface CreateCustomAppOptions {
   builtInPages?: boolean
 }
 
-export interface CustomAppDevOptions {
-  host?: string
-  port?: number
-}
-
 export interface CustomAppBuildOptions {
   outdir?: string
 }
@@ -56,9 +51,7 @@ export interface CustomAuthExperienceBuildResult {
   readonly outdir: string
 }
 
-export interface CustomAppStartOptions {
-  host?: string
-  port?: number
+export interface CustomAppHandlerOptions {
   outdir?: string
   apiBaseUrl?: string
   authEnabled?: boolean
@@ -69,25 +62,18 @@ export interface CustomAppStartOptions {
   shareOrigin?: string
 }
 
-export interface CustomAppStopOptions {
-  /**
-   * How long in-flight requests may take to finish before remaining connections are closed.
-   * Defaults to 5 seconds; `0` closes them at once.
-   */
-  readonly timeoutMs?: number
+export interface CustomAppMount {
+  fetch(request: Request): Promise<Response>
 }
 
-export interface CustomAppServer {
-  host: string
-  /** The port it listens on: the one it bound when asked for port 0. */
-  port: number
-  url: string
-  stop(options?: CustomAppStopOptions): Promise<void>
-}
-
-export interface CustomAppDevServer extends CustomAppServer {
+export interface CustomAppDevMount {
+  readonly development: true
   /** Whether it reloads the app's sources itself: not while the project has no `app/` folder. */
-  watchesSources: boolean
+  readonly watchesSources: boolean
+  routes(): BunServeRoutes
+  fetch(request: Request): Promise<Response>
+  attach(runtime: { readonly internalOrigin: string; reload(): void }): void
+  stop(): Promise<void>
 }
 
 export interface CustomAppInstance {
@@ -95,9 +81,9 @@ export interface CustomAppInstance {
   prepareAuthExperience(
     options?: CustomAuthExperienceBuildOptions
   ): Promise<CustomAuthExperienceBuildResult | null>
-  dev(options?: CustomAppDevOptions): Promise<CustomAppDevServer>
+  createDevMount(): Promise<CustomAppDevMount>
+  createHandler(options?: CustomAppHandlerOptions): Promise<CustomAppMount>
   build(options?: CustomAppBuildOptions): Promise<BuildAppResult>
-  start(options?: CustomAppStartOptions): Promise<CustomAppServer>
 }
 
 type BunServeRoutes = NonNullable<Parameters<typeof Bun.serve>[0]["routes"]>
@@ -362,6 +348,302 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
     return { outdir: result.outdir }
   }
 
+  async function createDevMount(): Promise<CustomAppDevMount> {
+    const publicEnv = collectPublicEnv()
+    const frameOrigins = readAppFrameOrigins(process.env)
+    const withRuntime = (html: string) =>
+      injectRuntimeConfig(html, { apiBaseUrl, authEnabled, publicEnv })
+    const { htmlPath, manifestPath, sharedHtmlPath, sharedMainPath } = await prepareGeneratedApp()
+    await prepareAuthExperience()
+    let htmlImportVersion = 0
+    let htmlBundle = await importHtmlBundle(htmlPath, htmlImportVersion)
+    const sharedDevRoot = join(generatedDir, "shared-dev")
+    await rm(sharedDevRoot, { recursive: true, force: true })
+    let sharedBuildVersion = 0
+    let sharedSourceVersion = 0
+    let sharedBuiltSourceVersion = -1
+    let sharedBuild: BuildSharedAppDevResult | null = null
+    let sharedBuildPromise: Promise<BuildSharedAppDevResult> | null = null
+    let sharedAssetRoutes: BunServeRoutes = {}
+    let stopping = false
+    const privateAppShellRoute = `${internalAppShellRoute}-${randomBytes(18).toString("base64url")}`
+    const publicRoutes = (await pathExists(publicDir)) ? await createPublicRoutes(publicDir) : {}
+    let internalOrigin = ""
+    let reloadServer: (() => void) | null = null
+
+    const spaFallback = spaHtmlHandler(() => internalOrigin, {
+      shellRoute: privateAppShellRoute,
+      transformHtml: withRuntime,
+      apiBaseUrl,
+      frameOrigins,
+    })
+
+    const buildRoutes = (): BunServeRoutes => ({
+      ...publicRoutes,
+      ...sharedAssetRoutes,
+      "/__sixb/dev-reload.js": getHeadRoute(devReloadResponse),
+      [`${frameworkAssetsRoute}/*`]: getHeadRoute((request) =>
+        frameworkAssetResponse(request, new URL(request.url).pathname)
+      ),
+      [customAppManifestRoute]: manifestRoute(manifestPath),
+      [privateAppShellRoute]: htmlBundleRoute(htmlBundle),
+      ...sharedAppDevRoutes(
+        async () =>
+          injectRuntimeConfig((await ensureSharedBuild()).html, {
+            apiBaseUrl,
+            authEnabled: false,
+            publicEnv,
+          }),
+        apiBaseUrl,
+        frameOrigins
+      ),
+    })
+
+    // Bun 1.3's programmatic bundler shares native state with HTMLBundle imports. Starting a
+    // second browser build for every ordinary dev server can corrupt later builds in the same
+    // process (EISDIR/Unseekable reads). A shared page is uncommon, so build it only on its first
+    // request and deduplicate concurrent GET/HEAD requests. Watch rebuilds invalidate this cache;
+    // the next shared request gets the new graph while old hashed assets remain reachable.
+    async function ensureSharedBuild(): Promise<BuildSharedAppDevResult> {
+      if (stopping) {
+        throw new Error("[SixbCustomApp] Shared development build requested while stopping.")
+      }
+      if (sharedBuild && sharedBuiltSourceVersion === sharedSourceVersion) {
+        return sharedBuild
+      }
+      if (sharedBuildPromise) {
+        await sharedBuildPromise
+        return await ensureSharedBuild()
+      }
+
+      const sourceVersion = sharedSourceVersion
+      const outdir = join(sharedDevRoot, String(sharedBuildVersion++))
+      const build = buildSharedAppDev({
+        entryPath: sharedHtmlPath,
+        outdir,
+        scriptEntryPath: sharedMainPath,
+      })
+        .then((result) => {
+          sharedAssetRoutes = {
+            ...sharedAssetRoutes,
+            ...createGeneratedAssetRoutes(outdir, result.assetPaths),
+          }
+          sharedBuild = result
+          sharedBuiltSourceVersion = sourceVersion
+          reloadServer?.()
+          return result
+        })
+        .finally(() => {
+          sharedBuildPromise = null
+        })
+      sharedBuildPromise = build
+      const result = await build
+      if (!stopping && sourceVersion !== sharedSourceVersion) {
+        return await ensureSharedBuild()
+      }
+      return result
+    }
+
+    // .ts/.tsx edits can change Tailwind's scanned classes and .css edits
+    // change the stylesheet source, so both regenerate the entry and
+    // recompile CSS. Debounced so a burst of saves builds once.
+    let rebuildTimer: ReturnType<typeof setTimeout> | null = null
+    let rebuildChain: Promise<void> = Promise.resolve()
+    const enqueueRebuild = () => {
+      rebuildChain = rebuildChain
+        .then(async () => {
+          const { htmlPath: nextHtmlPath } = await prepareGeneratedApp()
+          await prepareAuthExperience()
+          htmlImportVersion++
+          htmlBundle = await importHtmlBundle(nextHtmlPath, htmlImportVersion)
+          // prepareGeneratedApp refreshed the stable shared entry paths; invalidate the lazy
+          // browser graph only after the normal HTML bundle also rebuilt successfully.
+          sharedSourceVersion++
+          reloadServer?.()
+        })
+        .catch((error) => {
+          // Keep serving the last good build, but tell the user why styles
+          // or routes are stale instead of failing silently.
+          const message = error instanceof Error ? error.message : String(error)
+          console.error(`[SixbCustomApp] Rebuild failed: ${message}`)
+        })
+    }
+    // A project without an `app/` folder serves the built-in pages alone. Nothing here can
+    // watch a folder that does not exist yet, so `sixb dev` restarts when one is created.
+    const watcher = (await pathExists(appDir))
+      ? watch(appDir, { recursive: true }, (_eventType, filename) => {
+          if (!filename) return
+          if (!/\.(ts|tsx|css)$/.test(String(filename))) return
+
+          if (rebuildTimer) {
+            clearTimeout(rebuildTimer)
+          }
+          rebuildTimer = setTimeout(() => {
+            rebuildTimer = null
+            enqueueRebuild()
+          }, 80)
+        })
+      : null
+
+    // An FSWatcher emits `error` as an event, and an unhandled one takes the whole dev process
+    // down — the `.catch()` above only covers a failed rebuild. Losing file watching should cost
+    // hot reload, not the server: keep serving the last good build and say so.
+    watcher?.on("error", (error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error)
+      console.error(
+        `[SixbCustomApp] Stopped watching ${appDir}: ${message}. ` +
+          "Serving the last build; restart to resume hot reload."
+      )
+    })
+
+    return {
+      development: true,
+      watchesSources: watcher !== null,
+      routes: buildRoutes,
+      async fetch(request: Request): Promise<Response> {
+        if (request.method !== "GET" && request.method !== "HEAD") {
+          return notFoundResponse()
+        }
+        return await spaFallback(request)
+      },
+      attach(runtime) {
+        internalOrigin = runtime.internalOrigin
+        reloadServer = runtime.reload
+      },
+      async stop() {
+        stopping = true
+        reloadServer = null
+        if (rebuildTimer) {
+          clearTimeout(rebuildTimer)
+          rebuildTimer = null
+        }
+        watcher?.close()
+        await rebuildChain
+        await tailwindCompiler?.stop()
+        await authTailwindCompiler?.stop()
+        await frameworkCssCompiler?.stop()
+        await sharedBuildPromise?.catch(() => {})
+        await rm(sharedDevRoot, { recursive: true, force: true })
+      },
+    }
+  }
+
+  async function createHandler(
+    handlerOptions: CustomAppHandlerOptions = {}
+  ): Promise<CustomAppMount> {
+    const publicEnv = collectPublicEnv()
+    const frameOrigins = readAppFrameOrigins(process.env)
+    const outdir = resolve(rootDir, handlerOptions.outdir ?? join(".sixb", "dist", "app"))
+    const indexPath = join(outdir, "index.html")
+    const sharedIndexPath = join(outdir, SHARED_APP_SHELL_FILE_NAME)
+
+    if (!(await pathExists(indexPath))) {
+      throw new Error(`[SixbCustomApp] No built app found in ${outdir}`)
+    }
+    if (!(await pathExists(sharedIndexPath))) {
+      throw new Error(
+        `[SixbCustomApp] Built app in ${outdir} is missing ${SHARED_APP_SHELL_FILE_NAME}; rebuild required.`
+      )
+    }
+
+    const runtimeApiBaseUrl = handlerOptions.apiBaseUrl ?? apiBaseUrl
+    const indexHtml = injectRuntimeConfig(await Bun.file(indexPath).text(), {
+      apiBaseUrl: runtimeApiBaseUrl,
+      authEnabled: handlerOptions.authEnabled ?? authEnabled,
+      publicEnv,
+    })
+    const sharedShell = await Bun.file(sharedIndexPath).text()
+    const sharedIndexHtml = injectRuntimeConfig(sharedShell, {
+      apiBaseUrl: runtimeApiBaseUrl,
+      authEnabled: false,
+      publicEnv,
+    })
+    const shareHost = handlerOptions.shareOrigin ? new URL(handlerOptions.shareOrigin).host : null
+    const shareIndexHtml = handlerOptions.shareOrigin
+      ? injectRuntimeConfig(sharedShell, {
+          apiBaseUrl: handlerOptions.shareOrigin,
+          authEnabled: false,
+          publicEnv,
+        })
+      : null
+
+    return {
+      async fetch(req: Request): Promise<Response> {
+        const url = new URL(req.url)
+        if (isFrameworkPrivateRoute(url.pathname)) {
+          return notFoundResponse()
+        }
+
+        if (req.method !== "GET" && req.method !== "HEAD") {
+          return notFoundResponse()
+        }
+
+        if (url.pathname.startsWith(`${frameworkAssetsRoute}/`)) {
+          return frameworkAssetResponse(req, url.pathname)
+        }
+
+        // The share domain serves the shared shell and the files it loads, never the member
+        // app: every page is the shell, and what installs the app is absent.
+        if (shareIndexHtml && url.host === shareHost) {
+          if (!isAssetRequest(url.pathname)) {
+            return sharedHtmlResponse(req, shareIndexHtml, handlerOptions.shareOrigin, frameOrigins)
+          }
+          const resolvedPath = resolveStaticPath(outdir, url.pathname)
+          if (!resolvedPath || installsMemberApp(url.pathname)) return notFoundResponse()
+          if (!(await Bun.file(resolvedPath).exists())) return notFoundResponse()
+          return staticFileResponse(req, resolvedPath, staticAssetHeaders(url.pathname))
+        }
+
+        if (isSharedAppRoute(url.pathname)) {
+          if (isAssetRequest(url.pathname)) {
+            return notFoundResponse()
+          }
+          return sharedHtmlResponse(req, sharedIndexHtml, runtimeApiBaseUrl, frameOrigins)
+        }
+
+        if (isSharedNamespace(url.pathname)) {
+          return notFoundResponse()
+        }
+
+        if (url.pathname === "/" || url.pathname === "") {
+          return htmlResponse(req, indexHtml, runtimeApiBaseUrl, frameOrigins)
+        }
+
+        const resolvedPath = resolveStaticPath(outdir, url.pathname)
+        if (!resolvedPath) {
+          return notFoundResponse()
+        }
+
+        const directFile = Bun.file(resolvedPath)
+        if (await directFile.exists()) {
+          if (resolvedPath === indexPath) {
+            return htmlResponse(req, indexHtml, runtimeApiBaseUrl, frameOrigins)
+          }
+          return staticFileResponse(req, resolvedPath, staticAssetHeaders(url.pathname))
+        }
+
+        if (isAssetRequest(url.pathname)) {
+          return notFoundResponse()
+        }
+
+        const htmlFile = Bun.file(`${resolvedPath}.html`)
+        if (await htmlFile.exists()) {
+          if (`${resolvedPath}.html` === indexPath) {
+            return htmlResponse(req, indexHtml, runtimeApiBaseUrl, frameOrigins)
+          }
+          return fileResponse(req, htmlFile)
+        }
+
+        const nestedIndexFile = Bun.file(join(resolvedPath, "index.html"))
+        if (await nestedIndexFile.exists()) {
+          return fileResponse(req, nestedIndexFile)
+        }
+
+        return htmlResponse(req, indexHtml, runtimeApiBaseUrl, frameOrigins)
+      },
+    }
+  }
+
   return {
     async scanRoutes() {
       return await scanRoutes()
@@ -371,197 +653,9 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
       return await prepareAuthExperience(options)
     },
 
-    async dev(devOptions: CustomAppDevOptions = {}) {
-      const publicEnv = collectPublicEnv()
-      const frameOrigins = readAppFrameOrigins(process.env)
-      const withRuntime = (html: string) =>
-        injectRuntimeConfig(html, { apiBaseUrl, authEnabled, publicEnv })
-      const host = devOptions.host ?? "0.0.0.0"
-      const port = devOptions.port ?? 3000
-      const { htmlPath, manifestPath, sharedHtmlPath, sharedMainPath } = await prepareGeneratedApp()
-      await prepareAuthExperience()
-      let htmlImportVersion = 0
-      let htmlBundle = await importHtmlBundle(htmlPath, htmlImportVersion)
-      const sharedDevRoot = join(generatedDir, "shared-dev")
-      await rm(sharedDevRoot, { recursive: true, force: true })
-      let sharedBuildVersion = 0
-      let sharedSourceVersion = 0
-      let sharedBuiltSourceVersion = -1
-      let sharedBuild: BuildSharedAppDevResult | null = null
-      let sharedBuildPromise: Promise<BuildSharedAppDevResult> | null = null
-      let sharedAssetRoutes: BunServeRoutes = {}
-      let stopping = false
-      const privateAppShellRoute = `${internalAppShellRoute}-${randomBytes(18).toString("base64url")}`
-      const publicRoutes = (await pathExists(publicDir)) ? await createPublicRoutes(publicDir) : {}
-      let internalOrigin = ""
-      let server: ReturnType<typeof Bun.serve> | null = null
-      const serveOptions = (bundle: Bun.HTMLBundle) =>
-        ({
-          port,
-          hostname: host,
-          development: true,
-          routes: {
-            ...publicRoutes,
-            ...sharedAssetRoutes,
-            ...reservedSixbRoutes(),
-            "/__sixb/dev-reload.js": getHeadRoute(devReloadResponse),
-            [`${frameworkAssetsRoute}/*`]: getHeadRoute((request) =>
-              frameworkAssetResponse(request, new URL(request.url).pathname)
-            ),
-            [customAppManifestRoute]: manifestRoute(manifestPath),
-            [privateAppShellRoute]: htmlBundleRoute(bundle),
-            ...sharedAppDevRoutes(
-              async () =>
-                injectRuntimeConfig((await ensureSharedBuild()).html, {
-                  apiBaseUrl,
-                  authEnabled: false,
-                  publicEnv,
-                }),
-              apiBaseUrl,
-              frameOrigins
-            ),
-            "/": spaHtmlRoute(() => internalOrigin, {
-              shellRoute: privateAppShellRoute,
-              transformHtml: withRuntime,
-              apiBaseUrl,
-              frameOrigins,
-            }),
-            "/*": spaHtmlRoute(() => internalOrigin, {
-              shellRoute: privateAppShellRoute,
-              transformHtml: withRuntime,
-              apiBaseUrl,
-              frameOrigins,
-            }),
-          },
-        }) as Parameters<typeof Bun.serve>[0]
+    createDevMount,
 
-      // Bun 1.3's programmatic bundler shares native state with HTMLBundle imports. Starting a
-      // second browser build for every ordinary dev server can corrupt later builds in the same
-      // process (EISDIR/Unseekable reads). A shared page is uncommon, so build it only on its first
-      // request and deduplicate concurrent GET/HEAD requests. Watch rebuilds invalidate this cache;
-      // the next shared request gets the new graph while old hashed assets remain reachable.
-      async function ensureSharedBuild(): Promise<BuildSharedAppDevResult> {
-        if (stopping) {
-          throw new Error("[SixbCustomApp] Shared development build requested while stopping.")
-        }
-        if (sharedBuild && sharedBuiltSourceVersion === sharedSourceVersion) {
-          return sharedBuild
-        }
-        if (sharedBuildPromise) {
-          await sharedBuildPromise
-          return await ensureSharedBuild()
-        }
-
-        const sourceVersion = sharedSourceVersion
-        const outdir = join(sharedDevRoot, String(sharedBuildVersion++))
-        const build = buildSharedAppDev({
-          entryPath: sharedHtmlPath,
-          outdir,
-          scriptEntryPath: sharedMainPath,
-        })
-          .then((result) => {
-            sharedAssetRoutes = {
-              ...sharedAssetRoutes,
-              ...createGeneratedAssetRoutes(outdir, result.assetPaths),
-            }
-            sharedBuild = result
-            sharedBuiltSourceVersion = sourceVersion
-            server?.reload(serveOptions(htmlBundle))
-            return result
-          })
-          .finally(() => {
-            sharedBuildPromise = null
-          })
-        sharedBuildPromise = build
-        const result = await build
-        if (!stopping && sourceVersion !== sharedSourceVersion) {
-          return await ensureSharedBuild()
-        }
-        return result
-      }
-
-      server = Bun.serve(serveOptions(htmlBundle))
-      const boundPort = server.port ?? port
-      internalOrigin = devServerInternalOrigin(host, boundPort)
-
-      // .ts/.tsx edits can change Tailwind's scanned classes and .css edits
-      // change the stylesheet source, so both regenerate the entry and
-      // recompile CSS. Debounced so a burst of saves builds once.
-      let rebuildTimer: ReturnType<typeof setTimeout> | null = null
-      let rebuildChain: Promise<void> = Promise.resolve()
-      const enqueueRebuild = () => {
-        rebuildChain = rebuildChain
-          .then(async () => {
-            const { htmlPath: nextHtmlPath } = await prepareGeneratedApp()
-            await prepareAuthExperience()
-            htmlImportVersion++
-            htmlBundle = await importHtmlBundle(nextHtmlPath, htmlImportVersion)
-            // prepareGeneratedApp refreshed the stable shared entry paths; invalidate the lazy
-            // browser graph only after the normal HTML bundle also rebuilt successfully.
-            sharedSourceVersion++
-            server?.reload(serveOptions(htmlBundle))
-          })
-          .catch((error) => {
-            // Keep serving the last good build, but tell the user why styles
-            // or routes are stale instead of failing silently.
-            const message = error instanceof Error ? error.message : String(error)
-            console.error(`[SixbCustomApp] Rebuild failed: ${message}`)
-          })
-      }
-      // A project without an `app/` folder serves the built-in pages alone. Nothing here can
-      // watch a folder that does not exist yet, so `sixb dev` restarts when one is created.
-      const watcher = (await pathExists(appDir))
-        ? watch(appDir, { recursive: true }, (_eventType, filename) => {
-            if (!filename) return
-            if (!/\.(ts|tsx|css)$/.test(String(filename))) return
-
-            if (rebuildTimer) {
-              clearTimeout(rebuildTimer)
-            }
-            rebuildTimer = setTimeout(() => {
-              rebuildTimer = null
-              enqueueRebuild()
-            }, 80)
-          })
-        : null
-
-      // An FSWatcher emits `error` as an event, and an unhandled one takes the whole dev process
-      // down — the `.catch()` above only covers a failed rebuild. Losing file watching should cost
-      // hot reload, not the server: keep serving the last good build and say so.
-      watcher?.on("error", (error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error)
-        console.error(
-          `[SixbCustomApp] Stopped watching ${appDir}: ${message}. ` +
-            "Serving the last build; restart to resume hot reload."
-        )
-      })
-
-      const displayHost = host === "0.0.0.0" ? "localhost" : host
-
-      return {
-        host,
-        port: boundPort,
-        url: `http://${displayHost}:${boundPort}`,
-        watchesSources: watcher !== null,
-        async stop() {
-          stopping = true
-          if (rebuildTimer) {
-            clearTimeout(rebuildTimer)
-            rebuildTimer = null
-          }
-          watcher?.close()
-          await rebuildChain
-          await tailwindCompiler?.stop()
-          await authTailwindCompiler?.stop()
-          await frameworkCssCompiler?.stop()
-          const activeServer = server
-          server = null
-          activeServer?.stop(true)
-          await sharedBuildPromise?.catch(() => {})
-          await rm(sharedDevRoot, { recursive: true, force: true })
-        },
-      }
-    },
+    createHandler,
 
     async build(buildOptions: CustomAppBuildOptions = {}) {
       const outdir = resolve(rootDir, buildOptions.outdir ?? join(".sixb", "dist", "app"))
@@ -597,187 +691,7 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
 
       return result
     },
-
-    async start(startOptions: CustomAppStartOptions = {}) {
-      const publicEnv = collectPublicEnv()
-      const frameOrigins = readAppFrameOrigins(process.env)
-      const host = startOptions.host ?? "0.0.0.0"
-      const port = startOptions.port ?? 3000
-      const outdir = resolve(rootDir, startOptions.outdir ?? join(".sixb", "dist", "app"))
-      const indexPath = join(outdir, "index.html")
-      const sharedIndexPath = join(outdir, SHARED_APP_SHELL_FILE_NAME)
-
-      if (!(await pathExists(indexPath))) {
-        throw new Error(`[SixbCustomApp] No built app found in ${outdir}`)
-      }
-      if (!(await pathExists(sharedIndexPath))) {
-        throw new Error(
-          `[SixbCustomApp] Built app in ${outdir} is missing ${SHARED_APP_SHELL_FILE_NAME}; rebuild required.`
-        )
-      }
-
-      const indexHtml = injectRuntimeConfig(await Bun.file(indexPath).text(), {
-        apiBaseUrl: startOptions.apiBaseUrl ?? apiBaseUrl,
-        authEnabled: startOptions.authEnabled ?? authEnabled,
-        publicEnv,
-      })
-      const sharedShell = await Bun.file(sharedIndexPath).text()
-      const sharedIndexHtml = injectRuntimeConfig(sharedShell, {
-        apiBaseUrl: startOptions.apiBaseUrl ?? apiBaseUrl,
-        authEnabled: false,
-        publicEnv,
-      })
-      const runtimeApiBaseUrl = startOptions.apiBaseUrl ?? apiBaseUrl
-      const shareHost = startOptions.shareOrigin ? new URL(startOptions.shareOrigin).host : null
-      const shareIndexHtml = startOptions.shareOrigin
-        ? injectRuntimeConfig(sharedShell, {
-            apiBaseUrl: startOptions.shareOrigin,
-            authEnabled: false,
-            publicEnv,
-          })
-        : null
-      const server = Bun.serve({
-        port,
-        hostname: host,
-        development: false,
-        async fetch(req) {
-          const url = new URL(req.url)
-          if (isReservedSixbRoute(url.pathname)) {
-            return notFoundResponse()
-          }
-
-          if (isFrameworkPrivateRoute(url.pathname)) {
-            return notFoundResponse()
-          }
-
-          if (req.method !== "GET" && req.method !== "HEAD") {
-            return notFoundResponse()
-          }
-
-          if (url.pathname.startsWith(`${frameworkAssetsRoute}/`)) {
-            return frameworkAssetResponse(req, url.pathname)
-          }
-
-          // The share domain serves the shared shell and the files it loads, never the member
-          // app: every page is the shell, and what installs the app is absent.
-          if (shareIndexHtml && url.host === shareHost) {
-            if (!isAssetRequest(url.pathname)) {
-              return sharedHtmlResponse(req, shareIndexHtml, startOptions.shareOrigin, frameOrigins)
-            }
-            const resolvedPath = resolveStaticPath(outdir, url.pathname)
-            if (!resolvedPath || installsMemberApp(url.pathname)) return notFoundResponse()
-            if (!(await Bun.file(resolvedPath).exists())) return notFoundResponse()
-            return staticFileResponse(req, resolvedPath, staticAssetHeaders(url.pathname))
-          }
-
-          if (isSharedAppRoute(url.pathname)) {
-            if (isAssetRequest(url.pathname)) {
-              return notFoundResponse()
-            }
-            return sharedHtmlResponse(req, sharedIndexHtml, runtimeApiBaseUrl, frameOrigins)
-          }
-
-          if (isSharedNamespace(url.pathname)) {
-            return notFoundResponse()
-          }
-
-          if (url.pathname === "/" || url.pathname === "") {
-            return htmlResponse(req, indexHtml, runtimeApiBaseUrl, frameOrigins)
-          }
-
-          const resolvedPath = resolveStaticPath(outdir, url.pathname)
-          if (!resolvedPath) {
-            return notFoundResponse()
-          }
-
-          const directFile = Bun.file(resolvedPath)
-          if (await directFile.exists()) {
-            if (resolvedPath === indexPath) {
-              return htmlResponse(req, indexHtml, runtimeApiBaseUrl, frameOrigins)
-            }
-            return staticFileResponse(req, resolvedPath, staticAssetHeaders(url.pathname))
-          }
-
-          if (isAssetRequest(url.pathname)) {
-            return notFoundResponse()
-          }
-
-          const htmlFile = Bun.file(`${resolvedPath}.html`)
-          if (await htmlFile.exists()) {
-            if (`${resolvedPath}.html` === indexPath) {
-              return htmlResponse(req, indexHtml, runtimeApiBaseUrl, frameOrigins)
-            }
-            return fileResponse(req, htmlFile)
-          }
-
-          const nestedIndexFile = Bun.file(join(resolvedPath, "index.html"))
-          if (await nestedIndexFile.exists()) {
-            return fileResponse(req, nestedIndexFile)
-          }
-
-          return htmlResponse(req, indexHtml, runtimeApiBaseUrl, frameOrigins)
-        },
-      })
-
-      const displayHost = host === "0.0.0.0" ? "localhost" : host
-      const boundPort = server.port ?? port
-
-      return {
-        host,
-        port: boundPort,
-        url: `http://${displayHost}:${boundPort}`,
-        async stop(stopOptions: CustomAppStopOptions = {}) {
-          await stopBunAppServer(server, stopOptions.timeoutMs)
-        },
-      }
-    },
   }
-}
-
-const DEFAULT_APP_STOP_TIMEOUT_MS = 5_000
-
-async function stopBunAppServer(
-  server: ReturnType<typeof Bun.serve>,
-  timeoutMs: number = DEFAULT_APP_STOP_TIMEOUT_MS
-): Promise<void> {
-  if (!Number.isFinite(timeoutMs) || timeoutMs < 0) {
-    throw new Error("[SixbCustomApp] Stop timeout must be a non-negative finite number.")
-  }
-  if (timeoutMs <= 0) {
-    await server.stop(true)
-    return
-  }
-
-  const draining = server.stop(false)
-  const deadline = Date.now() + timeoutMs
-  let settled = false
-  void draining.then(
-    () => {
-      settled = true
-    },
-    () => {
-      settled = true
-    }
-  )
-
-  while (!settled && (server.pendingRequests > 0 || server.pendingWebSockets > 0)) {
-    const remaining = deadline - Date.now()
-    if (remaining <= 0) break
-    let timer: ReturnType<typeof setTimeout> | undefined
-    try {
-      await Promise.race([
-        draining,
-        new Promise<void>((resolve) => {
-          timer = setTimeout(resolve, Math.min(remaining, 25))
-        }),
-      ])
-    } finally {
-      if (timer !== undefined) clearTimeout(timer)
-    }
-  }
-
-  await server.stop(true)
-  await draining
 }
 
 async function pathExists(path: string): Promise<boolean> {
@@ -924,7 +838,6 @@ async function createPublicRoutes(publicDir: string): Promise<BunServeRoutes> {
       .split("\\")
       .join("/")}`
     if (
-      isReservedSixbRoute(routePath) ||
       isSharedNamespace(routePath) ||
       isFrameworkPrivateRoute(routePath) ||
       routePath === customAppManifestRoute
@@ -953,25 +866,6 @@ function createGeneratedAssetRoutes(
     )
   }
   return routes
-}
-
-function reservedSixbRoutes(): BunServeRoutes {
-  const handler = () => notFoundResponse()
-  return {
-    [internalAppShellRoute]: allMethodsRoute(handler),
-    [`${internalAppShellRoute}/*`]: allMethodsRoute(handler),
-    [internalSharedAppShellRoute]: allMethodsRoute(handler),
-    [`${internalSharedAppShellRoute}/*`]: allMethodsRoute(handler),
-    [`/${SHARED_APP_SHELL_FILE_NAME}`]: allMethodsRoute(handler),
-    "/api": allMethodsRoute(handler),
-    "/api/*": allMethodsRoute(handler),
-    "/auth": allMethodsRoute(handler),
-    "/auth/*": allMethodsRoute(handler),
-    "/ws": allMethodsRoute(handler),
-    "/ws/*": allMethodsRoute(handler),
-    "/docs": allMethodsRoute(handler),
-    "/docs/*": allMethodsRoute(handler),
-  }
 }
 
 function sharedAppDevRoutes(
@@ -1036,21 +930,6 @@ function decodeRoutePathname(pathname: string): string | null {
   } catch {
     return null
   }
-}
-
-function isReservedSixbRoute(pathname: string): boolean {
-  const decoded = decodeRoutePathname(pathname)
-  if (!decoded) return false
-  return (
-    decoded === "/api" ||
-    decoded.startsWith("/api/") ||
-    decoded === "/auth" ||
-    decoded.startsWith("/auth/") ||
-    decoded === "/ws" ||
-    decoded.startsWith("/ws/") ||
-    decoded === "/docs" ||
-    decoded.startsWith("/docs/")
-  )
 }
 
 // Static-asset extensions whose absence should 404 rather than fall back to the
@@ -1430,19 +1309,7 @@ function manifestRoute(manifestPath: string): BunServeRoute {
   )
 }
 
-function devServerInternalOrigin(host: string, port: number): string {
-  if (host === "0.0.0.0") {
-    return `http://127.0.0.1:${port}`
-  }
-  if (host === "::" || host === "[::]") {
-    return `http://[::1]:${port}`
-  }
-
-  const urlHost = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host
-  return `http://${urlHost}:${port}`
-}
-
-function spaHtmlRoute(
+function spaHtmlHandler(
   internalOrigin: () => string,
   options: {
     readonly shellRoute?: string
@@ -1450,14 +1317,10 @@ function spaHtmlRoute(
     readonly apiBaseUrl?: string
     readonly frameOrigins: readonly string[]
   }
-): BunServeRoute {
-  return getHeadRoute(async (request) => {
+): (request: Request) => Promise<Response> {
+  return async (request) => {
     const publicUrl = new URL(request.url)
-    if (
-      isReservedSixbRoute(publicUrl.pathname) ||
-      isSharedNamespace(publicUrl.pathname) ||
-      isFrameworkPrivateRoute(publicUrl.pathname)
-    ) {
+    if (isSharedNamespace(publicUrl.pathname) || isFrameworkPrivateRoute(publicUrl.pathname)) {
       return notFoundResponse()
     }
     if (publicUrl.pathname !== "/" && isAssetRequest(publicUrl.pathname)) {
@@ -1503,5 +1366,5 @@ function spaHtmlRoute(
       statusText: bundleResponse.statusText,
       headers: responseHeaders,
     })
-  })
+  }
 }

@@ -1,7 +1,7 @@
 /**
  * The origin the API is reachable at from outside, for features that hand out absolute URLs a
  * third party will fetch. It is deployment topology, not app configuration: the API server
- * records the `publicOrigin` it was started with, and the CLI records `SIXB_API_PUBLIC_ORIGIN`
+ * records the `publicOrigin` it was started with, and the CLI records `SIXB_PUBLIC_ORIGIN`
  * for worker processes. A process that never learns it cannot issue such URLs.
  */
 

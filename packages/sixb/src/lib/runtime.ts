@@ -99,7 +99,7 @@ const ORCHESTRATOR_JOB_SLOTS = 8
  * server records the origin it serves. Without one, those calls fail and name the variable.
  */
 export function recordApiPublicOrigin(sixb: LoadedSixbHost, value: string | undefined): void {
-  const origin = configuredOrigin(value, "SIXB_API_PUBLIC_ORIGIN", "API public origin")
+  const origin = configuredOrigin(value, "SIXB_PUBLIC_ORIGIN", "public origin")
   if (origin) setApiPublicOrigin(sixb, origin)
 }
 

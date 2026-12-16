@@ -266,17 +266,12 @@ async function installDependencies(): Promise<string> {
   return modules
 }
 
-/**
- * Free ports on loopback, for servers whose origins must be known before they start. Found
- * together, so they differ: `sixb dev` binds its app and its API on two.
- */
-async function freePorts(count: number): Promise<number[]> {
-  const listeners = Array.from({ length: count }, () =>
-    Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } })
-  )
-  const ports = listeners.map((listener) => listener.port)
-  for (const listener of listeners) listener.stop(true)
-  return ports
+/** A free port on loopback, for a server whose origin must be known before it starts. */
+async function freePort(): Promise<number> {
+  const listener = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } })
+  const port = listener.port
+  listener.stop(true)
+  return port
 }
 
 beforeAll(async () => {
@@ -326,7 +321,7 @@ beforeAll(async () => {
   }
   await writeFile(join(directory, "prod-values.json"), JSON.stringify(productionValues))
 
-  const [apiPort] = await freePorts(1)
+  const apiPort = await freePort()
   apiUrl = `http://127.0.0.1:${apiPort}`
   production = new SixbHost({
     id: projectId,
@@ -459,14 +454,12 @@ function devOnBranch(env: Record<string, string> = {}): Promise<DevProcess> {
 
 /** `sixb dev` in Ada's checkout, with `args`, signed in to production with her profile. */
 async function sixbDev(args: string[], env: Record<string, string> = {}): Promise<DevProcess> {
-  // Left to its default, the API would take the app's port plus one, which nothing here checked:
-  // it was once taken by the time the API bound it.
-  const [port, apiPort] = await freePorts(2)
+  // One web role serves the app and the API on this port.
+  const port = await freePort()
   const seenFile = join(directory, `seen-${port}.json`)
   const lines: string[] = []
   const waiters = new Set<() => void>()
-  const ports = ["--port", String(port), "--api-port", String(apiPort)]
-  const proc = Bun.spawn(["bun", cliEntry, "dev", ...args, ...ports], {
+  const proc = Bun.spawn(["bun", cliEntry, "dev", ...args, "--port", String(port)], {
     cwd: work,
     env: {
       ...process.env,
@@ -512,7 +505,7 @@ async function sixbDev(args: string[], env: Record<string, string> = {}): Promis
   })
 
   return {
-    apiUrl: `http://127.0.0.1:${apiPort}`,
+    apiUrl: `http://127.0.0.1:${port}`,
     seenFile,
     output: () => lines.join("\n"),
     exited,

@@ -16,7 +16,7 @@ const CONFIG_DIRECTORY_MODE = 0o700
 const CONFIG_FILE_MODE = 0o600
 const PROFILE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 /** Where `sixb dev` serves the project's API unless told otherwise. */
-const LOCAL_DEV_API_URL = "http://localhost:3001"
+const LOCAL_DEV_API_URL = "http://localhost:3000"
 
 export interface SixbProfile {
   readonly apiUrl: string
@@ -141,7 +141,7 @@ export interface SelectedInstance {
 /**
  * The one order every `sixb` command picks its instance in. Null when nothing names one.
  * 1. Explicit `--api-url` or `--profile`
- * 2. `SIXB_API_URL`. Not `SIXB_API_PUBLIC_ORIGIN`, a server setting a project's `.env` holds, which
+ * 2. `SIXB_API_URL`. Not `SIXB_PUBLIC_ORIGIN`, a server setting a project's `.env` holds, which
  *    Bun loads into every command run there.
  * 3. `SIXB_PROFILE`, or the saved `currentProfile` in `~/.config/sixb/config.json`
  */

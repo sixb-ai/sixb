@@ -9,8 +9,7 @@ import type {
 // added to the types does not compile until it is listed here, and validation accepts it.
 
 const SERVICES = {
-  api: "http",
-  app: "http",
+  web: "http",
   orchestrator: "singleton",
   workers: "workers",
 } as const satisfies Record<DeployServiceName, "http" | "singleton" | "workers">

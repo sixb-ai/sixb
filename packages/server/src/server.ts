@@ -7,6 +7,7 @@ import { bindAgentRunRequestExecution } from "@sixb/core/internal/agent-executio
 import { ARTIFACT_FRAME_ROUTE_PREFIX } from "@sixb/core/internal/artifacts/frames"
 import { CSRF_HEADER_NAME, setRequestClientAddress } from "@sixb/core/internal/auth"
 import { assertPreviewSiteApart, branchRuntimeOf } from "@sixb/core/internal/branches"
+import { isSixbServerPath } from "@sixb/core/internal/http"
 import { bindRequestExecution } from "@sixb/core/internal/request-execution"
 import { findDatasetIngestRuntime, setApiPublicOrigin } from "@sixb/core/internal/runtime"
 import { checkPipelineMarkings, warmAppliedMarkings } from "@sixb/core/internal/security"
@@ -91,12 +92,40 @@ export const MAX_WEBSOCKET_MESSAGE_BYTES = 64 * 1024
 /** RFC 6455 Service Restart: tells clients to hand off immediately to the new release. */
 const SERVICE_RESTART_CLOSE_CODE = 1012
 
+export interface SixbWebAppAttachRuntime {
+  /** Loopback URL where this server listens, for dev HTML bundle self-fetches. */
+  readonly internalOrigin: string
+  /** Re-applies the server's routes after an in-place dev rebuild. */
+  reload(): void
+}
+
+/**
+ * A browser app served on the API's `Bun.serve`, its port and its origin: the built app in
+ * production, the dev bundle in `sixb dev`. It answers every path that is not the server's
+ * (`isSixbServerPath`), and whoever made it stops it after the server.
+ */
+export interface SixbWebAppMount {
+  /** Turns on Bun's development bundling and hot reload for the whole server. */
+  readonly development?: boolean
+  /**
+   * Routes Bun matches before `fetch`, so ahead of every check on the request's host: for the dev
+   * bundle, which needs them. A branch serving this computer only refuses them, and one on a
+   * server path is left out.
+   */
+  routes?(): NonNullable<Parameters<typeof Bun.serve>[0]["routes"]>
+  fetch(request: Request): Response | Promise<Response>
+  /** Called once the server listens, with where it can reach itself and how to reload routes. */
+  attach?(runtime: SixbWebAppAttachRuntime): void | Promise<void>
+}
+
 export interface SixbServerOptions {
   host: SixbHostView
   port?: number
   hostname?: string
   quiet?: boolean
   browser: SixbApiBrowserPolicy
+  /** Optional browser app served on the same port and origin as the API. */
+  webApp?: SixbWebAppMount
   /** Optional custom-app auth bundle mounted under the API's `/auth` routes. */
   authExperience?: SixbAuthExperienceOptions
   /** Optional server limits for short-lived shared-access sessions. */
@@ -141,6 +170,7 @@ export class SixbServer {
   private readonly apiBrowserPolicy: ResolvedSixbApiBrowserPolicy
   private readonly authContextResolver: ResolveRequestAuthContext
   private readonly authRedirectContextResolver: ResolveAuthRedirectContext
+  private readonly webApp?: SixbWebAppMount
   private readonly authExperience?: SixbAuthExperienceOptions
   private readonly sharedAccessOptions: SixbSharedAccessOptions
   private readonly resolveClientAddress: ClientAddressResolver
@@ -176,6 +206,7 @@ export class SixbServer {
     this.authRedirectContextResolver = createApiBrowserAuthRedirectContextResolver(
       this.apiBrowserPolicy
     )
+    this.webApp = options.webApp
     this.authExperience = options.authExperience
     this.sharedAccessOptions = options.sharedAccess ?? {}
     this.resolveClientAddress = createClientAddressResolver(
@@ -261,12 +292,14 @@ export class SixbServer {
 
     try {
       this.app = createSixbApi(this)
-      const started = startApiServer(this.app, {
+      const started = await startApiServer(this.app, {
         host: this.hostname,
         port: this.port,
         resolveClientAddress: this.resolveClientAddress,
         timing: this.timing,
         preview: new BranchPreview(this.hostRuntime),
+        webApp: this.webApp,
+        servesThisComputerOnly: servesThisComputerOnly(this.hostRuntime),
       })
       this.bunServer = started.bunServer
       this.closeWebSockets = started.closeWebSockets
@@ -299,7 +332,7 @@ export class SixbServer {
     const timeoutMs = resolveStopTimeoutMs(options.timeoutMs, ACTION_RUN_DRAIN_TIMEOUT_MS)
 
     // A stop that arrives while another one drains joins it, and can only bring its deadline
-    // closer: `sixb serve api` passes `timeoutMs: 0` when SIGINT follows SIGTERM.
+    // closer: `sixb serve web` passes `timeoutMs: 0` when SIGINT follows SIGTERM.
     if (this.inProgressStop) {
       this.inProgressStop.deadline.bringForward(timeoutMs)
       return this.inProgressStop.done
@@ -367,12 +400,10 @@ export function createSixbApi(server: SixbServer) {
 
   const app = new Elysia()
 
-  // A branch on a developer's computer serves production's data on this computer only: a page
-  // elsewhere that resolves its own name to 127.0.0.1 is refused by the name it asks for.
-  const servesThisComputerOnly = host.branch !== null && !branchRuntimeOf(host)?.origin
+  const thisComputerOnly = servesThisComputerOnly(host)
 
   app.onRequest(({ request }) => {
-    if (servesThisComputerOnly && !isLoopbackHost(request)) {
+    if (thisComputerOnly && !isLoopbackHost(request)) {
       return jsonForbiddenResponse("A branch answers this computer only")
     }
 
@@ -711,7 +742,7 @@ function rejectDisallowedBrowserOrigin(
 
 export type SixbApp = ReturnType<typeof createSixbApi>
 
-function startApiServer(
+async function startApiServer(
   app: SixbApp,
   options: {
     readonly host: string
@@ -720,51 +751,124 @@ function startApiServer(
     readonly timing: SixbRequestTimingOptions
     /** Answers a branch's preview host, the branch's and never production's. */
     readonly preview: BranchPreview
+    readonly webApp?: SixbWebAppMount
+    readonly servesThisComputerOnly: boolean
   }
 ) {
+  if (options.servesThisComputerOnly && options.webApp?.routes) {
+    throw new Error(
+      "[SixbServer] A branch on this computer serves its app through fetch only: Bun answers routes before the server checks the name a page asked for."
+    )
+  }
+
   const openSockets = new Set<ServerWebSocket<unknown>>()
-  const bunServer = Bun.serve({
-    port: options.port,
-    hostname: options.host,
-    // No route reads more than a staged upload's content, so Bun rejects anything larger with 413.
-    // Every other body is refused below when it declares more than its route reads, and capped by
-    // `limitRequestBody` as it streams.
-    maxRequestBodySize: MAX_FILE_UPLOAD_BYTES,
-    fetch: (incoming: Request, server: Server<unknown>) => {
-      // A branch's preview host is the branch's, never production's: it goes to the branch whole.
-      const preview = options.preview.fetch(incoming, server)
-      if (preview !== null) return preview
+  const websocket = getElysiaWsHandler(app, openSockets, options.preview)
+  const buildServeOptions = (): Parameters<typeof Bun.serve>[0] =>
+    ({
+      port: options.port,
+      hostname: options.host,
+      ...(options.webApp?.development ? { development: true } : {}),
+      ...(options.webApp?.routes ? { routes: appRoutes(options.webApp.routes()) } : {}),
+      // No route reads more than a staged upload's content, so Bun rejects anything larger with 413.
+      // Every other body is refused below when it declares more than its route reads, and capped by
+      // `limitRequestBody` as it streams.
+      maxRequestBodySize: MAX_FILE_UPLOAD_BYTES,
+      fetch: (incoming: Request, server: Server<unknown>) => {
+        // A branch's preview host is the branch's, never production's: it goes to the branch whole.
+        const preview = options.preview.fetch(incoming, server)
+        if (preview !== null) return preview
 
-      const tooLarge = declaredBodyTooLarge(incoming)
-      if (tooLarge) return Response.json({ error: tooLarge.message }, { status: 413 })
+        if (options.webApp && !isSixbServerPath(new URL(incoming.url).pathname)) {
+          // The API refuses the same in `onRequest`.
+          if (options.servesThisComputerOnly && !isLoopbackHost(incoming)) {
+            return jsonForbiddenResponse("A branch answers this computer only")
+          }
+          return options.webApp.fetch(incoming)
+        }
 
-      const socketAddress = server.requestIP(incoming)?.address
-      // Elysia parses a body before the auth guard runs, so cap it here, as it streams. The capped
-      // request replaces this one before any state is keyed to it.
-      const request = limitRequestBody(incoming)
-      if (socketAddress) {
-        const forwardedFor = request.headers.get("x-forwarded-for")
-        setRequestClientAddress(request, options.resolveClientAddress(socketAddress, forwardedFor))
-      }
-      return timeRequest(request, options.timing, () => app.fetch(request))
-    },
-    websocket: getElysiaWsHandler(app, openSockets, options.preview),
-  } as Parameters<typeof Bun.serve>[0])
+        const tooLarge = declaredBodyTooLarge(incoming)
+        if (tooLarge) return Response.json({ error: tooLarge.message }, { status: 413 })
+
+        const socketAddress = server.requestIP(incoming)?.address
+        // Elysia parses a body before the auth guard runs, so cap it here, as it streams. The capped
+        // request replaces this one before any state is keyed to it.
+        const request = limitRequestBody(incoming)
+        if (socketAddress) {
+          const forwardedFor = request.headers.get("x-forwarded-for")
+          setRequestClientAddress(
+            request,
+            options.resolveClientAddress(socketAddress, forwardedFor)
+          )
+        }
+        return timeRequest(request, options.timing, () => app.fetch(request))
+      },
+      websocket,
+    }) as Parameters<typeof Bun.serve>[0]
+
+  const bunServer = Bun.serve(buildServeOptions())
 
   attachBunServer(app, bunServer)
+  const closeWebSockets = () => {
+    for (const ws of [...openSockets]) {
+      try {
+        ws.close(SERVICE_RESTART_CLOSE_CODE, "Service Restart")
+      } catch {
+        // Already closed.
+      }
+    }
+    openSockets.clear()
+  }
+
+  if (options.webApp?.attach) {
+    try {
+      const boundPort = bunServer.port ?? options.port
+      await options.webApp.attach({
+        internalOrigin: serverInternalOrigin(options.host, boundPort),
+        reload: () => {
+          bunServer.reload(buildServeOptions())
+        },
+      })
+    } catch (error) {
+      closeWebSockets()
+      await bunServer.stop(true)
+      throw error
+    }
+  }
+
   return {
     bunServer,
-    closeWebSockets: () => {
-      for (const ws of [...openSockets]) {
-        try {
-          ws.close(SERVICE_RESTART_CLOSE_CODE, "Service Restart")
-        } catch {
-          // Already closed.
-        }
-      }
-      openSockets.clear()
-    },
+    closeWebSockets,
   }
+}
+
+/** Bun matches routes before `fetch`, so one on a server path would take it from the API. */
+function appRoutes(
+  routes: NonNullable<Parameters<typeof Bun.serve>[0]["routes"]>
+): NonNullable<Parameters<typeof Bun.serve>[0]["routes"]> {
+  return Object.fromEntries(Object.entries(routes).filter(([path]) => !isSixbServerPath(path)))
+}
+
+/**
+ * A branch on a developer's computer serves production's data on this computer only: a page
+ * elsewhere that resolves its own name to 127.0.0.1 is refused by the name it asks for.
+ */
+function servesThisComputerOnly(host: SixbHostView): boolean {
+  return host.branch !== null && !branchRuntimeOf(host)?.origin
+}
+
+function serverInternalOrigin(host: string, port: number): string {
+  const normalized = host.trim()
+  if (
+    normalized === "" ||
+    normalized === "0.0.0.0" ||
+    normalized === "::" ||
+    normalized === "[::]"
+  ) {
+    return `http://127.0.0.1:${port}`
+  }
+  const urlHost =
+    normalized.includes(":") && !normalized.startsWith("[") ? `[${normalized}]` : normalized
+  return `http://${urlHost}:${port}`
 }
 
 function getElysiaWsHandler(

@@ -86,6 +86,7 @@ if (!result.success) throw new Error((result.logs ?? []).join("\\n"))
     await writeFile(
       executeScript,
       `import { createCustomApp } from ${JSON.stringify(join(packageRoot, "src", "createCustomApp.ts"))}
+import { startApp } from ${JSON.stringify(join(packageRoot, "tests", "helpers", "serve-app.ts"))}
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { GlobalWindow } from "happy-dom"
@@ -100,11 +101,7 @@ const api = Bun.serve({
       : new Response(null, { status: 404 }),
 })
 const app = await createCustomApp({ rootDir: ${JSON.stringify(root)}, authEnabled: false })
-const server = await app.start({
-  host: "127.0.0.1",
-  port: 0,
-  apiBaseUrl: "http://127.0.0.1:" + api.port,
-})
+const server = await startApp(app, { apiBaseUrl: "http://127.0.0.1:" + api.port })
 let html
 try {
   html = await (await fetch(server.url)).text()

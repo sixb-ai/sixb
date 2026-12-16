@@ -75,7 +75,7 @@ sixb serve worker branches
 | A sandbox recipe without `env` | A branch runs with production's values only |
 | Production's database and storage reachable from the sandbox | On Vercel, from Vercel's addresses. Use a direct connection: a pooler bound to one user (DigitalOcean's pools) refuses the branch's role |
 | Bun 1.4.2+ in the sandbox | Boot it from the [Sixb agent image](https://github.com/sixb-ai/sixb/tree/main/sandboxes/agent-image#use-with-a-sandbox-provider); otherwise the branch installs Bun first |
-| `SIXB_APP_PUBLIC_ORIGIN` on the worker (optional) | Production's app, which every page of a branch links back to |
+| `SIXB_PUBLIC_ORIGIN` on the worker (optional) | Production's web origin, which every page of a branch links back to |
 
 ## Work on a branch
 
@@ -103,7 +103,7 @@ $ sixb dev --branch
 [SixbDev] ▰ feature/churn · production's data from just now
 
   app      http://localhost:3000
-  api      http://localhost:3001/api
+  api      http://localhost:3000/api
 
 ^C
 [SixbDev] Handed feature/churn back: its data stays next to production.

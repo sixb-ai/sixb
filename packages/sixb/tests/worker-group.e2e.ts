@@ -40,7 +40,7 @@ async function startThenStop(
         ...args,
         "--entry",
         fixtureEntry(fixture),
-        "--api-public-origin",
+        "--public-origin",
         "http://localhost:3002",
       ],
       cwd: repoRoot,

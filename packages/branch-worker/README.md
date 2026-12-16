@@ -56,7 +56,7 @@ The front's status and the handover's prepare refuse any request without the key
 | Production's values | `productionEnv`: the project's `.env` and every variable `sixb.env.ts` declares that the worker's environment sets, read again at each start. A sandbox recipe's own `env` is refused |
 | `SIXB_BRANCH`, `NODE_ENV=production` | Branch mode: `createSixb()` opens every provider on the branch |
 | `SIXB_BRANCH_KEY`, `SIXB_BRANCH_PORT` | The front: the handover's key and where it listens |
-| `SIXB_BRANCH_PUBLIC_ORIGIN`, `SIXB_BRANCH_PRODUCTION_ORIGIN` | The branch's own origin, and production's app (`SIXB_APP_PUBLIC_ORIGIN` on the worker) for the bar on every page |
+| `SIXB_BRANCH_PUBLIC_ORIGIN`, `SIXB_BRANCH_PRODUCTION_ORIGIN` | The branch's own origin, and production's app (`SIXB_PUBLIC_ORIGIN` on the worker) for the bar on every page |
 | `SIXB_BRANCH_COPIED_AT` | When the branch's data was branched |
 
 ## Usage

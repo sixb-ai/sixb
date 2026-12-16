@@ -62,15 +62,15 @@ describe("sixb serve worker-group", () => {
 
     const result = await runInProcess(() => {
       process.env.SIXB_CLI_TEST_LOG = logPath
-      delete process.env.SIXB_API_PUBLIC_ORIGIN
+      delete process.env.SIXB_PUBLIC_ORIGIN
       return runWorkerGroup({ entry: fixtureEntry("worker-group") })
     })
 
     expect(result.exitCode).toBe(1)
     // One line: the panel wraps at the terminal width and draws a border.
     const output = result.output.replace(/[\u2500-\u257f\s]+/g, " ")
-    expect(output).toContain("agent requires --api-public-origin")
-    expect(output).toContain("render requires --api-public-origin")
+    expect(output).toContain("agent requires --public-origin")
+    expect(output).toContain("render requires --public-origin")
     // Agent construction used to throw from inside the `map()` that builds every worker, so the
     // operator saw one line about agents and never learned sync, pipeline and projection were
     // never attempted. The three facts: what blocked, what it cost, and the way out — the last as

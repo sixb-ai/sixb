@@ -23,7 +23,7 @@ Sentinel-6B using public orbital data. Keep the terminal running; locating the s
 an internet connection.
 
 Open **Console** from the user menu to explore your model, or view the
-**[API documentation](http://localhost:3001/docs)**.
+**[API documentation](http://localhost:3000/docs)**.
 
 <div data-build-with-ai></div>
 

@@ -31,18 +31,17 @@ itself as you edit. Stopping `sixb dev` closes it.
 bun sixb desktop build
 ```
 
-The build opens your app where it is deployed: the domains in `sixb.deploy.ts`, or the
-`SIXB_APP_PUBLIC_ORIGIN` and `SIXB_API_PUBLIC_ORIGIN` variables (or the `--app-public-origin` and
-`--api-public-origin` flags). The app must be running there, because the build reads the app's name
-and icon from it.
+The build opens your app where it is deployed: the domain in `sixb.deploy.ts`, or the
+`SIXB_PUBLIC_ORIGIN` variable (or the `--public-origin` flag). The app must be running there,
+because the build reads the app's name and icon from it.
 
 It packages the app for the platform and architecture you build on, into `.sixb/desktop/dist/`: on
 macOS a `.zip` of the app to hand out, elsewhere the app's folder.
 
-To try a build against `sixb dev`, point it at the local app and API:
+To try a build against `sixb dev`, point it at the local server:
 
 ```bash
-bun sixb desktop build --app-public-origin http://localhost:3000 --api-public-origin http://localhost:3001
+bun sixb desktop build --public-origin http://localhost:3000
 ```
 
 ## Name and icon

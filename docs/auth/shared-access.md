@@ -86,7 +86,7 @@ export default defineDeploy({
 })
 ```
 
-Links issued after the deploy use it. Links issued before keep opening on the app's domain. The share domain only opens links: nobody signs in there, and a team member's session doesn't work on it. To run it without `sixb deploy`, see [Configure public origins](../deployment/overview.md#configure-public-origins).
+Links issued after the deploy use it. Links issued before keep opening on the app's domain. The share domain only opens links: nobody signs in there, and a team member's session doesn't work on it. To run it without `sixb deploy`, see [Configure public origin](../deployment/overview.md#configure-public-origin).
 
 ## Share an object's artifacts
 

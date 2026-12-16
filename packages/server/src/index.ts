@@ -6,5 +6,7 @@ export {
   SixbServer,
   type SixbServerOptions,
   type SixbServerStopOptions,
+  type SixbWebAppAttachRuntime,
+  type SixbWebAppMount,
 } from "./server"
 export { requestTimingOptionsFromEnv, type SixbRequestTimingOptions } from "./utils/request-timing"

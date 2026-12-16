@@ -7,7 +7,7 @@
 You need:
 
 - **A server** that meets the [host requirements](host-requirements.md): Ubuntu or Debian with systemd, Caddy, and an account you can reach over SSH. The page has a cloud-init script that sets a new server up.
-- **A domain** whose DNS you control. Each service gets its own name under it, so one wildcard record such as `*.example.com` pointing at the server covers them all. Ports 80 and 443 must be open; the server gets an HTTPS certificate for each name automatically.
+- **A domain** whose DNS you control, with a record pointing at the server for the name your project is served on. Ports 80 and 443 must be open; the server gets an HTTPS certificate for each name automatically.
 - **Production providers.** The services run as separate processes, so they need storage and a broker they can share, such as PostgreSQL and Redis, and [authentication](../auth/authentication.md) configured for production. See [Prepare your configuration](overview.md#prepare-your-configuration). The databases can run on the server or anywhere it can reach.
 
 Add the SSH target to the project:
@@ -34,7 +34,7 @@ export default defineDeploy({
 })
 ```
 
-This serves the API at `shop-api.example.com` and your app at `shop-app.example.com`. It runs the orchestrator and workers alongside them.
+This serves your app and its API at `shop.example.com`, the API under `/api`. It runs the orchestrator and workers alongside them.
 
 Preview what will run, without connecting to the server:
 
@@ -47,14 +47,14 @@ It lists every process with its command, address, and environment.
 | Option | Purpose |
 | --- | --- |
 | `name` | Names the deployment on the server and in default domains. Lowercase letters, numbers, and hyphens. |
-| `domain` | Parent domain for services without their own: `<name>-<service>.<domain>`. |
+| `domain` | Parent domain for the web service when it sets no `domain` of its own: `<name>.<domain>`. |
 | `target` | Where the deployment runs. |
 | `env` | Environment variables for every service. This file is committed, so keep secrets in the [project's settings](#add-the-projects-settings). |
 | `services` | Turn services off or adjust them. |
 | `processes` | Long-running scripts of your own, supervised alongside the services. |
 | `shares` | `{ domain }`: a domain of its own where [shared links](../auth/shared-access.md#open-links-on-a-domain-of-their-own) open. Point it at the server too. |
 
-Every service gets `NODE_ENV=production` and the [public origins](overview.md#configure-public-origins) of the API and the app, so you do not set those yourself.
+Every service gets `NODE_ENV=production` and the [public origin](overview.md#configure-public-origin), so you do not set those yourself.
 
 ### The SSH target
 
@@ -75,7 +75,7 @@ export default defineDeploy({
   domain: "example.com",
   target: new SshTarget({ host: "203.0.113.10" }),
   services: {
-    app: { domain: "shop.example.com" },
+    web: { domain: "shop.example.com" },
     workers: {
       concurrency: { sync: 4 },
       process: { instances: 2, maxMemory: "1G" },
@@ -88,11 +88,11 @@ Keep the orchestrator on: it runs cron schedules, delivers events whose first de
 
 | Service | Settings |
 | --- | --- |
-| `api`, `app` | `domain`, `env`, `process` |
+| `web` | `domain`, `apiOnly` (serve the API without the app), `env`, `process` |
 | `orchestrator` | `env`, `process`. It always runs as one process. |
 | `workers` | `types` (default: every type the project registers work for), `concurrency` per type, `env`, `process` |
 
-`process` sets `maxMemory` (restart a process that grows past a size such as `"512M"`), `killTimeoutMs` (how long a stopping process may take; default 10000, and 70000 for `api` and `workers`, which first wait up to 65 seconds for the Actions they are running and their effects), and `restartDelayMs` (the wait before restarting a process that exited, growing with each restart; default 1000). For `workers` and your own processes, `instances` runs several copies.
+`process` sets `maxMemory` (restart a process that grows past a size such as `"512M"`), `killTimeoutMs` (how long a stopping process may take; default 10000, and 70000 for `web` and `workers`, which first wait up to 65 seconds for the Actions they are running and their effects), and `restartDelayMs` (the wait before restarting a process that exited, growing with each restart; default 1000). For `workers` and your own processes, `instances` runs several copies.
 
 ### Your own processes
 

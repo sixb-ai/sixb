@@ -260,8 +260,8 @@ export async function profile(args: readonly string[]): Promise<void> {
 async function promptForApiUrl(): Promise<string> {
   const rl = createInterface({ input: process.stdin, output: process.stderr })
   try {
-    const answer = (await rl.question("API URL (default http://localhost:3001): ")).trim()
-    return answer || "http://localhost:3001"
+    const answer = (await rl.question("API URL (default http://localhost:3000): ")).trim()
+    return answer || "http://localhost:3000"
   } finally {
     rl.close()
   }

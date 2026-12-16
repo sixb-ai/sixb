@@ -1,4 +1,4 @@
-const defaultApiUrl = "http://localhost:3001/api"
+const defaultApiUrl = "http://localhost:3000/api"
 
 export function apiBaseUrl(): string {
   const value = process.env.SIXB_API_URL ?? defaultApiUrl

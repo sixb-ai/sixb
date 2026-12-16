@@ -22,7 +22,7 @@ const key = publicEnv.SIXB_PUBLIC_GOOGLE_MAPS_API_KEY
 ```
 
 Values are strings, or `undefined` when missing. `publicEnv` is empty outside the browser. Restart
-the app server after changing values; no rebuild is required.
+the server after changing values; no rebuild is required.
 
 Public values are visible to users. Keep backend credentials and secrets out of `SIXB_PUBLIC_`
 variables.

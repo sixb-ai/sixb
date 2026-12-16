@@ -225,7 +225,7 @@ describe("generated shared application bootstrap", () => {
     // Shared links are captured before React Router can open them in a member's document;
     // programmatic navigation gates the page tree while forcing the document boundary.
     expect(runtime).toContain(
-      'const RESERVED_PATH_PREFIXES = ["/api", "/auth", "/ws", "/docs", "/s"]'
+      'const RESERVED_PATH_PREFIXES = ["/api", "/auth", "/ws", "/docs", "/health", "/ready", "/s"]'
     )
     expect(runtime).toContain("if (isReservedPath(appPath)) return")
     expect(runtime).toContain("<SharedDocumentLinkInterceptor basename={basename} />")

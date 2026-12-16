@@ -63,7 +63,9 @@ function shares(value: unknown): void {
 function services(value: unknown): void {
   const config = record(value, "services")
   knownKeys(config, DEPLOY_SERVICES, "services", {
-    atlas: "Atlas's pages are part of the app now; remove the setting and configure `app`.",
+    api: "The API and app are one `web` service now; remove `api` and configure `web`.",
+    app: "The API and app are one `web` service now; remove `app` and configure `web` (`web: { apiOnly: true }` serves the API alone).",
+    atlas: "Atlas's pages are part of the web service now; remove the setting and configure `web`.",
     scheduler: "The orchestrator runs cron schedules now; remove the setting.",
   })
 
@@ -74,10 +76,13 @@ function services(value: unknown): void {
     const options = record(override, path)
 
     if (isDeployHttpService(service)) {
-      knownKeys(options, ["domain", "env", "process"], path, {
+      knownKeys(options, ["domain", "apiOnly", "env", "process"], path, {
         port: "The target picks the ports; remove the setting.",
       })
       if (options.domain !== undefined) domain(options.domain, `${path}.domain`)
+      if (options.apiOnly !== undefined && typeof options.apiOnly !== "boolean") {
+        throw new Error(`[SixbDeploy] ${path}.apiOnly must be a boolean.`)
+      }
       if (options.process !== undefined) {
         processOptions(options.process, `${path}.process`, PROCESS_OPTIONS, {
           instances: "HTTP services run one process each.",

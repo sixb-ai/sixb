@@ -15,22 +15,27 @@ Use shared [infrastructure providers](../infrastructure/overview.md) for storage
 
 Configure [authentication](../auth/authentication.md), and provide the same project ID, credentials, and OAuth encryption key to each service. Keep these settings in your deployment environment.
 
-## Configure public origins
+## Configure public origin
 
-Set the public addresses of the API and your app:
+Set the public address where browsers and clients reach your web server:
 
 ```bash
-export SIXB_API_PUBLIC_ORIGIN=https://api.example.com
-export SIXB_APP_PUBLIC_ORIGIN=https://app.example.com
+export SIXB_PUBLIC_ORIGIN=https://app.example.com
 ```
 
-Origins contain only the scheme, host, and optional port, with no path. They configure browser access and authentication redirects; they are separate from the host and port a process binds to. Without `SIXB_APP_PUBLIC_ORIGIN`, the API admits no browser app, which suits a deployment that runs the API alone.
+An origin contains only the scheme, host, and optional port, with no path. It configures browser access, authentication redirects, and worker callbacks; it is separate from the host and port the process binds to.
 
-Serve these public origins over HTTPS. The app connects to the API; it does not serve API routes itself.
+Serve this public origin over HTTPS. `sixb serve web` serves your built app and the `/api`, `/ws`, `/auth`, and `/docs` routes on it.
 
-To open [shared links](../auth/shared-access.md#open-links-on-a-domain-of-their-own) on a domain of their own, set `SIXB_SHARE_PUBLIC_ORIGIN` for the API and the app server, such as `https://share.example.com`. Its proxy sends `/api/*` and `/ws/*` to the API and every other path to the app, and keeps the request's `Host` header: a shared session's cookies belong to that domain alone, so its pages reach the API through it.
+To call the API from a browser app served somewhere else, list that app's origin, comma-separated with any others:
 
-If your pages show another site in an `<iframe>`, set `SIXB_APP_FRAME_ORIGINS` for the app server as well; see [Embed another site](../apps/overview.md#embed-another-site).
+```bash
+export SIXB_ALLOWED_ORIGINS=https://shop.example.com
+```
+
+To open [shared links](../auth/shared-access.md#open-links-on-a-domain-of-their-own) on a domain of their own, set `SIXB_SHARE_PUBLIC_ORIGIN` on the web server, such as `https://share.example.com`. Proxy that domain straight to the web server and keep the request's `Host` header: a shared session's cookies belong to that domain alone, so its pages reach the API through it.
+
+If your pages show another site in an `<iframe>`, set `SIXB_APP_FRAME_ORIGINS` on the web server as well; see [Embed another site](../apps/overview.md#embed-another-site).
 
 ## Run behind a proxy
 
@@ -67,12 +72,9 @@ Run each needed command as a separate managed process or container:
 
 | Command | Purpose |
 | --- | --- |
-| `bun sixb serve api` | Serve the HTTP API, WebSockets, and API docs. |
-| `bun sixb serve app` | Serve your app, with its built-in pages. |
+| `bun sixb serve web` | Serve your built app, HTTP API, WebSockets, and API docs on one port (pass `--api-only` to serve the API alone). |
 | `bun sixb serve orchestrator` | Run cron schedules, dispatch event-triggered work, and keep the project healthy. |
 | `bun sixb serve worker-group` | Run workers for the project's registered work, [lake cleanup](../datasets/overview.md#storage-maintenance) and [ingested changes](../datasets/ingestion.md) included. |
-
-`app` serves the built bundle without loading `sixb.config.ts`, so it needs only the API's public origin, not the project's secrets or database access.
 
 Keep the orchestrator running even when the project has no schedules: it delivers events that could not be delivered when they were saved, repairs triggers that were lost, purges expired records, and requests lake cleanup. Start workers before the orchestrator. On shutdown, stop producers before workers.
 

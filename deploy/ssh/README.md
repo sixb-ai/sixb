@@ -37,12 +37,12 @@ the host requirements (`src/check/`) and ships releases.
 ~/.sixb/bun/<version>    Bun, shared by releases on the same version
 ```
 
-- **Slots.** A deployment runs in one of two slots, blue (ports 3001/3002) and green (3011/3012).
+- **Slots.** A deployment runs in one of two slots, blue (`web` on port 3001) and green (3011).
   Each is an instance of the template unit `~/.config/systemd/user/sixb-<name>@.service`, whose
   `ExecStart` is the slot's launcher, `deploy/<slot>`: its release's supervisor
   (`src/server/supervisor.ts`) with that release's Bun, over `deploy/<slot>.json`. Lingering starts
   the live slot at boot. Stopping a slot's service signals only the supervisor (`KillMode=mixed`),
-  which gives the API and workers up to five minutes to finish their work; the next deploy gives
+  which gives the web server and workers up to five minutes to finish their work; the next deploy gives
   a slot still draining ten seconds more before it takes the slot over.
 - **The supervisor** restarts a process that exits, waiting `restartDelayMs` times its restart
   count up to a cap, restarts one past `maxMemory`, and rotates logs at 20 MB. A manifest with
@@ -52,7 +52,7 @@ the host requirements (`src/check/`) and ships releases.
   `sudo systemctl reload caddy`, and puts the previous routes back when Caddy rejects the new ones.
   The app answers 502, 503 and 504 with the update page in `src/update-page.ts`. Caddy compresses
   the API's complete JSON responses; it keeps WebSockets open through a reload with
-  `stream_close_delay`, so a retiring API can ask pages to reconnect.
+  `stream_close_delay`, so a retiring server can ask pages to reconnect.
 - **`deploy/ctl`** runs the live release's server half (`src/server/cli.ts`); `status`, `logs`,
   `restart`, `start`, `stop` and `run` go through it.
 
@@ -80,6 +80,10 @@ the host requirements (`src/check/`) and ships releases.
 
 A server from before slots runs one unit, `sixb-<name>.service`. The first slot deploy adopts it as
 the live slot, on the ports its manifest records, and retires it once the new slot serves.
+
+A live release from before `web` runs `app` and `api` on two domains. The runner refuses, before it
+builds, a release that would no longer serve the app's (or the lone API's), which it reads from the
+live manifest's `SIXB_APP_PUBLIC_ORIGIN` or `SIXB_API_PUBLIC_ORIGIN` (`src/server/browser-domain.ts`).
 
 ### Testing
 

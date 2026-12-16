@@ -106,25 +106,20 @@ async function whileServing(
   env: Env,
   whileReady: (send: (id: string) => Promise<Response>) => Promise<void>
 ): Promise<void> {
-  const [appPort, apiPort] = [freePort(), freePort()]
+  const port = freePort()
   const role = [
-    "api",
-    "--port",
-    String(appPort),
+    "web",
+    "--api-only",
     "--host",
     "127.0.0.1",
-    "--api-host",
-    "127.0.0.1",
-    "--api-port",
-    String(apiPort),
-    "--api-public-origin",
-    `http://localhost:${apiPort}`,
-    "--app-public-origin",
-    `http://localhost:${appPort}`,
+    "--port",
+    String(port),
+    "--public-origin",
+    `http://localhost:${port}`,
   ]
 
   const send = (id: string) =>
-    fetch(`http://127.0.0.1:${apiPort}${WEBHOOK_PATH}`, {
+    fetch(`http://127.0.0.1:${port}${WEBHOOK_PATH}`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-delivery": `delivery-${id}` },
       body: JSON.stringify({ id, name: `Person ${id}` }),

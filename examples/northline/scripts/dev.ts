@@ -19,13 +19,9 @@ export function createRuntimeCommand(args: readonly string[]): string[] {
   ]
 }
 
-/**
- * Where `sixb dev` will listen, read from the same `--port` and `--api-port` flags it receives:
- * the app on `--port` (default 3000) and the API on `--api-port` (default one past the app).
- */
-export function resolveDevPorts(args: readonly string[]): { appPort: number; apiPort: number } {
-  const appPort = readPortFlag(args, "port") ?? 3000
-  return { appPort, apiPort: readPortFlag(args, "api-port") ?? appPort + 1 }
+/** Where `sixb dev` will serve the app and the API, read from the same `--port` flag it receives. */
+export function resolveDevPort(args: readonly string[]): number {
+  return readPortFlag(args, "port") ?? 3000
 }
 
 function readPortFlag(args: readonly string[], name: string): number | undefined {
@@ -70,9 +66,9 @@ async function main(): Promise<void> {
   if (initialized) console.log("[Northline] Initialized deterministic demo sources.")
 
   const args = process.argv.slice(2)
-  const { appPort, apiPort } = resolveDevPorts(args)
+  const port = resolveDevPort(args)
   // The demo scripts below reach the API through SIXB_API_URL, so point them at this server.
-  process.env.SIXB_API_URL ??= `http://localhost:${apiPort}/api`
+  process.env.SIXB_API_URL ??= `http://localhost:${port}/api`
 
   const child = Bun.spawn(createRuntimeCommand(args), {
     cwd: resolve(import.meta.dir, ".."),
@@ -107,7 +103,7 @@ async function main(): Promise<void> {
         if (probe.status === "wrong-project") {
           throw new Error(
             `[Northline] Expected project '${northlineProjectId}' at ${baseUrl}, but found ` +
-              `'${probe.projectId}'. Another Sixb dev server is using Northline's API port. ` +
+              `'${probe.projectId}'. Another Sixb dev server is using Northline's port. ` +
               "Stop it before starting Northline."
           )
         }
@@ -135,7 +131,7 @@ async function main(): Promise<void> {
     if (counts.some((count, index) => count < requiredObjects[index][1])) {
       console.log("[Northline] Populating Northline Operations through the Sixb data plane...")
       await synchronizeDemo()
-      console.log(`[Northline] Northline Operations is ready. Open http://localhost:${appPort}`)
+      console.log(`[Northline] Northline Operations is ready. Open http://localhost:${port}`)
     }
   } catch (error) {
     child.kill("SIGTERM")

@@ -100,7 +100,7 @@ Run these from your project root:
 | `sixb lake rejected` | Print, as JSON, the [ingested changes](../datasets/ingestion.md#where-it-runs-and-what-can-fail) refused after `ingest` answered, kept for a week. `--dataset <id>` shows one dataset's. |
 | `sixb lake cleanup --dry-run` | Preview which replaced lake versions and files [retention](../datasets/overview.md#storage-maintenance) would remove; without `--dry-run`, remove them now. It keeps what `lakeMaintenance` keeps unless its flags say otherwise. |
 
-`dev` serves the app on port 3000 and the API on 3001. The app runs even without an `app/`
+`dev` serves the app and the API on port 3000, the API under `/api`. The app runs even without an `app/`
 folder, with its built-in pages. Backend changes restart the local stack; app changes use hot
 reload. Restart manually after changing environment variables. With `--desktop`, `dev` also opens
 the app in a [desktop window](../apps/desktop.md).
@@ -110,9 +110,8 @@ Common project options:
 | Option | Purpose |
 | --- | --- |
 | `--entry <path>` | Use a different configuration file. |
-| `--port <port>` | Set a serving command's port; for `dev`, the app's port, with the API on the next one. |
+| `--port <port>` | Set the HTTP port (default: `3000`). |
 | `--host <host>` | Bind host. Development defaults to loopback. |
-| `--api-port <port>` | Set the development API port. |
 | `--outdir <path>` | Change the build output directory. |
 
 ## Production services
@@ -121,8 +120,7 @@ Each command runs one service. See [Deployment](../deployment/overview.md) for t
 
 | Command | Purpose |
 | --- | --- |
-| `sixb serve api` | HTTP API, WebSockets, and OpenAPI docs. |
-| `sixb serve app` | The app. |
+| `sixb serve web` | Unified web server: built app, HTTP API, WebSockets, and OpenAPI docs on one port (`--api-only` serves the API without the app). |
 | `sixb serve orchestrator` | Run cron schedules, dispatch event-triggered work, and keep the project healthy. |
 | `sixb serve worker <type>` | Execute one kind of background job. |
 | `sixb serve worker-group [types...]` | Run several worker types in one process. |
@@ -133,13 +131,12 @@ Public-origin flags have matching environment variables:
 
 | Flag | Environment variable |
 | --- | --- |
-| `--api-public-origin` | `SIXB_API_PUBLIC_ORIGIN` |
-| `--app-public-origin` | `SIXB_APP_PUBLIC_ORIGIN` |
+| `--public-origin` | `SIXB_PUBLIC_ORIGIN` |
 | `--trusted-proxies` | `SIXB_TRUSTED_PROXIES` |
 
-`sixb serve api` accepts `--trusted-proxies` to choose which proxies identify the client address; see [Run behind a proxy](../deployment/overview.md#run-behind-a-proxy).
+`sixb serve web` accepts `--trusted-proxies` to choose which proxies identify the client address; see [Run behind a proxy](../deployment/overview.md#run-behind-a-proxy).
 
-The API requires the API and app origins. The app server, agent workers, render workers, and workers that create [download URLs](../server/overview.md#share-a-file-with-an-external-service) need the API origin. Flags override environment variables.
+The web server, agent workers, render workers, and workers that create [download URLs](../server/overview.md#share-a-file-with-an-external-service) need `SIXB_PUBLIC_ORIGIN`. Flags override environment variables.
 
 Schema-using services migrate storage and prepare declared query structures at startup. Unchanged query declarations are checked without rebuilding. Use `--no-migrate` or `SIXB_SKIP_MIGRATION=1` when `sixb db migrate` ran both steps in a separate release step. Initial PostgreSQL text backfills can block writes; allow maintenance time or prepare before starting the release.
 
@@ -198,7 +195,7 @@ sixb profile use production
 
 For an authenticated API, login opens the browser for approval and signs the CLI in as you. The sign-in renews itself while you use it and ends after the API's idle timeout (30 days by default) without use. It appears in your sessions on **Settings › Personal** in the app, and `sixb logout` signs it out. Use `--token-stdin` to supply an existing token without browser approval. A local API with authentication disabled needs no token.
 
-Use `--profile <name>` on a remote command to select another saved instance. For automation, set `SIXB_API_URL` and `SIXB_API_TOKEN`. Use `sixb logout` to remove the selected profile. In a project, with none of these, commands talk to the project's `bun sixb dev` at `http://localhost:3001`.
+Use `--profile <name>` on a remote command to select another saved instance. For automation, set `SIXB_API_URL` and `SIXB_API_TOKEN`. Use `sixb logout` to remove the selected profile. In a project, with none of these, commands talk to the project's `bun sixb dev` at `http://localhost:3000`.
 
 A profile's instance commands go to production unless [`sixb use <branch>`](../deployment/branches.md#query-a-branch-from-the-cli) sends them to a branch. Each command then names it on stderr, `→ feature/churn`, never in `--json` output.
 

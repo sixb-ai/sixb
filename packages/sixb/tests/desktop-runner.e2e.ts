@@ -49,7 +49,7 @@ test("the desktop runner tries again after it couldn't read its config", async (
       XDG_CONFIG_HOME: root,
       SIXB_API_URL: undefined,
       SIXB_API_TOKEN: undefined,
-      SIXB_API_PUBLIC_ORIGIN: undefined,
+      SIXB_PUBLIC_ORIGIN: undefined,
       SIXB_PROFILE: undefined,
     },
     stdin: "pipe",

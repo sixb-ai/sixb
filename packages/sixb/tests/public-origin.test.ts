@@ -9,11 +9,11 @@ import {
 import { createTestSixb } from "@sixb/core/testing"
 import { recordApiPublicOrigin } from "../src/lib/runtime"
 
-const previousOrigin = process.env.SIXB_API_PUBLIC_ORIGIN
+const previousOrigin = process.env.SIXB_PUBLIC_ORIGIN
 
 afterEach(() => {
-  if (previousOrigin === undefined) delete process.env.SIXB_API_PUBLIC_ORIGIN
-  else process.env.SIXB_API_PUBLIC_ORIGIN = previousOrigin
+  if (previousOrigin === undefined) delete process.env.SIXB_PUBLIC_ORIGIN
+  else process.env.SIXB_PUBLIC_ORIGIN = previousOrigin
 })
 
 async function downloadUrlFrom(configure: (host: SixbHost) => void): Promise<string> {
@@ -32,7 +32,7 @@ async function downloadUrlFrom(configure: (host: SixbHost) => void): Promise<str
 
 describe("recordApiPublicOrigin", () => {
   test("gives a worker's download URLs the flag's origin over the environment's", async () => {
-    process.env.SIXB_API_PUBLIC_ORIGIN = "https://env.example.com"
+    process.env.SIXB_PUBLIC_ORIGIN = "https://env.example.com"
 
     expect(
       await downloadUrlFrom((host) => recordApiPublicOrigin(host, "https://flag.example.com"))
@@ -43,10 +43,10 @@ describe("recordApiPublicOrigin", () => {
   })
 
   test("leaves the origin unknown when neither is set", async () => {
-    delete process.env.SIXB_API_PUBLIC_ORIGIN
+    delete process.env.SIXB_PUBLIC_ORIGIN
 
     await expect(downloadUrlFrom((host) => recordApiPublicOrigin(host, undefined))).rejects.toThrow(
-      "SIXB_API_PUBLIC_ORIGIN"
+      "SIXB_PUBLIC_ORIGIN"
     )
   })
 

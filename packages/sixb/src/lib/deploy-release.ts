@@ -20,15 +20,14 @@ import {
   isDeploySingletonService,
 } from "@sixb/core/internal/deploy"
 import { SixbCliError } from "./errors"
-import { type ProductionRole, productionRoleFacts } from "./production-roles"
+import type { ProductionRole } from "./production-roles"
 
 /**
  * The service that deploys each production role. Total over the role union: a new role does not
  * compile until it names its service, or `null` for a role a deployment never runs on its own.
  */
 const ROLE_SERVICES = {
-  api: "api",
-  app: "app",
+  web: "web",
   orchestrator: "orchestrator",
   "worker-group": "workers",
   // A deployment co-hosts its workers in one `worker-group`; `workers.process.instances` scales it.
@@ -41,16 +40,14 @@ type RoleOf<Service extends DeployServiceName> = {
 
 /** The role behind each service. A service that no role deploys does not compile. */
 const SERVICE_ROLES: { readonly [Service in DeployServiceName]: RoleOf<Service> } = {
-  api: "api",
-  app: "app",
+  web: "web",
   orchestrator: "orchestrator",
   workers: "worker-group",
 }
 
 /** The variable each role reads for a surface's public origin. */
 const PUBLIC_ORIGIN_ENV = {
-  api: "SIXB_API_PUBLIC_ORIGIN",
-  app: "SIXB_APP_PUBLIC_ORIGIN",
+  web: "SIXB_PUBLIC_ORIGIN",
 } as const satisfies Record<DeployHttpServiceName, string>
 
 /** Answers 200 once storage is reachable and its schema current; see `server/src/routes/status.ts`. */
@@ -60,14 +57,14 @@ const DEFAULT_KILL_TIMEOUT_MS = 10_000
 const DEFAULT_RESTART_DELAY_MS = 1_000
 
 /**
- * The API and the workers run Actions in process: the API for the requests it serves, the workers
- * for workflow action nodes. Stopping, each first waits up to 65 s for the Actions it is running
- * and their effects (`ACTION_RUN_DRAIN_TIMEOUT_MS` in core), so a graceful restart must not kill it
- * before. A literal keeps the runtime out of the deploy command; `deploy.test.ts` holds the two
- * together.
+ * The web server and the workers run Actions in process: the web server for the requests it serves,
+ * the workers for workflow action nodes. Stopping, each first waits up to 65 s for the Actions it
+ * is running and their effects (`ACTION_RUN_DRAIN_TIMEOUT_MS` in core), so a graceful restart must
+ * not kill it before. A literal keeps the runtime out of the deploy command; `deploy.test.ts` holds
+ * the two together.
  */
 const ACTION_HOST_KILL_TIMEOUT_MS = 70_000
-const ACTION_HOST_SERVICES: ReadonlySet<DeployServiceName> = new Set(["api", "workers"])
+const ACTION_HOST_SERVICES: ReadonlySet<DeployServiceName> = new Set(["web", "workers"])
 
 export interface DeployReleaseOptions {
   /** The Bun version the project runs on, from its `packageManager` or the running Bun. */
@@ -116,7 +113,13 @@ export function buildDeployRelease(
   }
 }
 
-/** The share domain proxies to both HTTP services, under a hostname neither of them uses. */
+/** Whether the web service serves the API without the app. */
+function servesApiOnly(config: DeployConfig): boolean {
+  const web = config.services?.web
+  return typeof web === "object" && web.apiOnly === true
+}
+
+/** The share domain proxies to the web service under a hostname of its own. */
 function resolveShares(
   config: DeployConfig,
   http: ReadonlyMap<DeployHttpServiceName, DeployReleaseHttp>
@@ -124,10 +127,13 @@ function resolveShares(
   if (!config.shares) return undefined
 
   const { domain } = config.shares
-  if (!http.has("api") || !http.has("app")) {
-    throw new SixbCliError("[SixbDeploy] shares.domain needs both the API and the app.", {
-      remediation: "Deploy both services, or remove `shares`.",
-    })
+  if (!http.has("web") || servesApiOnly(config)) {
+    throw new SixbCliError(
+      "[SixbDeploy] shares.domain needs the web service with the app enabled.",
+      {
+        remediation: "Deploy the web service without `apiOnly`, or remove `shares`.",
+      }
+    )
   }
   for (const [service, address] of http) {
     if (address.domain.toLowerCase() === domain.toLowerCase()) {
@@ -168,12 +174,17 @@ function sixbService(
   const override = config.services?.[service]
   const options = typeof override === "object" ? override : {}
   const address = isDeployHttpService(service) ? http.get(service) : undefined
-  // The release migrates storage once, before any service starts, so no service races it.
-  const noMigrate = productionRoleFacts(role).usesStorageSchema ? ["--no-migrate"] : []
-
   const workers = config.services?.workers
+  const apiOnly = service === "web" && servesApiOnly(config)
   const args = address
-    ? [role, "--host", address.host, "--port", String(address.port)]
+    ? [
+        role,
+        "--host",
+        address.host,
+        "--port",
+        String(address.port),
+        ...(apiOnly ? ["--api-only"] : []),
+      ]
     : service === "workers"
       ? workerGroupArgs(typeof workers === "object" ? workers : {})
       : [role]
@@ -182,7 +193,8 @@ function sixbService(
   return {
     name: service,
     kind: address ? "http" : isDeploySingletonService(service) ? "singleton" : "workers",
-    command: { program: "sixb", args: ["serve", ...args, ...noMigrate] },
+    // The release migrates storage once, before any service starts, so no service races it.
+    command: { program: "sixb", args: ["serve", ...args, "--no-migrate"] },
     env: { ...env, ...options.env },
     instances: processOptions.instances ?? 1,
     ...(address ? { http: address } : {}),
@@ -295,7 +307,7 @@ function resolveHttpServices(
       ...address,
       domain,
       publicOrigin: `https://${domain}`,
-      ...(service === "api" ? { readinessPath: API_READINESS_PATH } : {}),
+      ...(service === "web" ? { readinessPath: API_READINESS_PATH } : {}),
     })
   }
 
@@ -303,7 +315,7 @@ function resolveHttpServices(
 }
 
 function defaultDomain(config: DeployConfig, service: DeployHttpServiceName): string {
-  const label = `${config.name}-${service}`
+  const label = config.name
   if (config.domain === undefined) {
     throw new SixbCliError(`[SixbDeploy] services.${service} has no domain.`, {
       remediation:

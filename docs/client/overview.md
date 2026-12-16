@@ -31,7 +31,7 @@ The shared client is used by API functions and query builders. Never expose a se
 
 ## Standalone browser apps
 
-For a browser app served outside Sixb, initialize the browser client before rendering. The API must allow the app's [public origin](../deployment/overview.md#configure-public-origins).
+For a browser app served outside Sixb, initialize the browser client before rendering. List the app's origin in the server's [`SIXB_ALLOWED_ORIGINS`](../deployment/overview.md#configure-public-origin).
 
 ```ts
 import {

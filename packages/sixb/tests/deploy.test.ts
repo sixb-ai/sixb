@@ -14,13 +14,13 @@ import {
 import { parseCliArgs } from "../src/lib/command-line"
 import { buildDeployRelease, deployPublicOrigins, lakeWorkChecks } from "../src/lib/deploy-release"
 import { packSource, resolveBunVersion } from "../src/lib/deploy-source"
-import { type ProductionRole, productionRoleFacts } from "../src/lib/production-roles"
+import type { ProductionRole } from "../src/lib/production-roles"
 import { FAST_CLI_TIMEOUT_MS, runCliToCompletion } from "./shared/cli-process"
 import { runInProcess } from "./shared/in-process"
 
 const fixtureProject = resolve(import.meta.dir, "fixtures", "deploy-project")
 
-const ports = { app: 3001, api: 3002 } as const
+const ports = { web: 3001 } as const
 
 const target: DeployTarget = {
   kind: "test",
@@ -120,17 +120,15 @@ describe("deploy release", () => {
     const built = release()
 
     expect(built.services.map((entry) => [entry.name, entry.kind])).toEqual([
-      ["api", "http"],
-      ["app", "http"],
+      ["web", "http"],
       ["orchestrator", "singleton"],
       ["workers", "workers"],
     ])
     expect(built.bunVersion).toBe("1.4.2")
-    expect(commandLine(built, "api")).toBe(
-      "sixb serve api --host 127.0.0.1 --port 3002 --no-migrate"
+    expect(commandLine(built, "web")).toBe(
+      "sixb serve web --host 127.0.0.1 --port 3001 --no-migrate"
     )
-    expect(service(built, "api").http?.readinessPath).toBe("/ready")
-    expect(commandLine(built, "app")).toBe("sixb serve app --host 127.0.0.1 --port 3001")
+    expect(service(built, "web").http?.readinessPath).toBe("/ready")
     expect(commandLine(built, "orchestrator")).toBe("sixb serve orchestrator --no-migrate")
     expect(commandLine(built, "workers")).toBe("sixb serve worker-group --no-migrate")
     // No `env` step: a project without a source keeps its own `.env`.
@@ -145,6 +143,7 @@ describe("deploy release", () => {
   test("starts every Sixb service with a command the CLI accepts", () => {
     const built = release({
       services: {
+        web: { apiOnly: true },
         workers: {
           types: ["sync", "agent"],
           concurrency: { sync: 2, agent: 8 },
@@ -152,8 +151,7 @@ describe("deploy release", () => {
       },
     })
     const roles: Readonly<Record<string, ProductionRole>> = {
-      api: "api",
-      app: "app",
+      web: "web",
       orchestrator: "orchestrator",
       workers: "worker-group",
     }
@@ -164,9 +162,8 @@ describe("deploy release", () => {
       const parsed = parseCliArgs(entry.command.args)
       expect(parsed).toMatchObject({ kind: "command", id: `serve:${role}` })
       if (parsed.kind !== "command") continue
-      expect(parsed.options["no-migrate"] === true).toBe(
-        productionRoleFacts(role).usesStorageSchema
-      )
+      // The release migrates once, before any of them starts.
+      expect(parsed.options["no-migrate"]).toBe(true)
     }
     for (const step of [...built.steps.build, ...built.steps.beforeStart]) {
       expect(parseCliArgs(step.args).kind).toBe("command")
@@ -180,16 +177,19 @@ describe("deploy release", () => {
       kind: "command",
       id: "env:pull",
     })
+    expect(commandLine(built, "web")).toBe(
+      "sixb serve web --host 127.0.0.1 --port 3001 --api-only --no-migrate"
+    )
     expect(commandLine(built, "workers")).toBe(
       "sixb serve worker-group sync agent --concurrency sync=2 --concurrency agent=8 --no-migrate"
     )
   })
 
-  // The API and the workers run Actions in process, and wait for those in flight before closing
-  // storage. Guard proof: drop either service from `ACTION_HOST_SERVICES` in
+  // The web server and the workers run Actions in process, and wait for those in flight before
+  // closing storage. Guard proof: drop either service from `ACTION_HOST_SERVICES` in
   // `src/lib/deploy-release.ts`, or raise the drain bound in core past the default, and a graceful
   // restart kills Actions that service was still running.
-  test("lets a stopping API or worker group finish the Actions it is running", () => {
+  test("lets a stopping web server or worker group finish the Actions it is running", () => {
     const built = release()
 
     expect(
@@ -198,57 +198,55 @@ describe("deploy release", () => {
         entry.process.killTimeoutMs > ACTION_RUN_DRAIN_TIMEOUT_MS,
       ])
     ).toEqual([
-      ["api", true],
-      ["app", false],
+      ["web", true],
       ["orchestrator", false],
       ["workers", true],
     ])
     const overridden = release({
       services: {
-        api: { process: { killTimeoutMs: 60_000 } },
+        web: { process: { killTimeoutMs: 60_000 } },
         workers: { process: { killTimeoutMs: 5_000 } },
       },
     })
-    expect(service(overridden, "api").process.killTimeoutMs).toBe(60_000)
+    expect(service(overridden, "web").process.killTimeoutMs).toBe(60_000)
     expect(service(overridden, "workers").process.killTimeoutMs).toBe(5_000)
   })
 
-  test("gives every service the public origins, then its own environment", () => {
+  test("gives every service the public origin, then its own environment", () => {
     const built = release({
       env: { SIXB_ERROR_EMAIL_TO: "ops@example.com" },
       services: {
-        app: { domain: "ops.example.com" },
-        api: { env: { POSTGRES_POOL_MAX: "6" } },
+        web: { domain: "ops.example.com", env: { POSTGRES_POOL_MAX: "6" } },
         orchestrator: false,
       },
     })
 
     expect(built.env).toEqual({
       NODE_ENV: "production",
-      SIXB_API_PUBLIC_ORIGIN: "https://northline-api.example.com",
-      SIXB_APP_PUBLIC_ORIGIN: "https://ops.example.com",
+      SIXB_PUBLIC_ORIGIN: "https://ops.example.com",
       SIXB_ERROR_EMAIL_TO: "ops@example.com",
     })
-    expect(service(built, "api").env).toEqual({ ...built.env, POSTGRES_POOL_MAX: "6" })
+    expect(service(built, "web").env).toEqual({ ...built.env, POSTGRES_POOL_MAX: "6" })
     expect(service(built, "workers").env).toEqual(built.env)
-    expect(service(built, "app").http).toEqual({
+    expect(service(built, "web").http).toEqual({
       host: "127.0.0.1",
       port: 3001,
       domain: "ops.example.com",
       publicOrigin: "https://ops.example.com",
+      readinessPath: "/ready",
     })
     expect(built.services.some((entry) => entry.name === "orchestrator")).toBe(false)
   })
 
-  test("tells a desktop build where browsers reach the app and the API", () => {
+  test("tells a desktop build where browsers reach the web service", () => {
     expect(
       deployPublicOrigins({
         name: "northline",
         domain: "example.com",
         target,
-        services: { app: { domain: "ops.example.com" } },
+        services: { web: { domain: "ops.example.com" } },
       })
-    ).toEqual({ api: "https://northline-api.example.com", app: "https://ops.example.com" })
+    ).toEqual({ web: "https://ops.example.com" })
   })
 
   test("supervises project processes with Bun", () => {
@@ -273,30 +271,27 @@ describe("deploy release", () => {
     })
   })
 
-  test("opens shared links on the share domain, beside both HTTP services", () => {
+  test("opens shared links on the share domain, beside the web service", () => {
     const built = release({ shares: { domain: "share.example.com" } })
 
     expect(built.shares).toEqual({ domain: "share.example.com" })
     expect(built.env.SIXB_SHARE_PUBLIC_ORIGIN).toBe("https://share.example.com")
-    expect(service(built, "app").env.SIXB_SHARE_PUBLIC_ORIGIN).toBe("https://share.example.com")
+    expect(service(built, "web").env.SIXB_SHARE_PUBLIC_ORIGIN).toBe("https://share.example.com")
 
-    // It proxies to both, under a name of its own.
+    // Needs the web service with the app enabled, under a name of its own.
     expect(() =>
-      release({ shares: { domain: "share.example.com" }, services: { app: false } })
-    ).toThrow("shares.domain needs both the API and the app")
-    expect(() => release({ shares: { domain: "Northline-App.example.com" } })).toThrow(
-      "shares.domain and services.app both use"
+      release({ shares: { domain: "share.example.com" }, services: { web: false } })
+    ).toThrow("shares.domain needs the web service with the app enabled")
+    expect(() =>
+      release({ shares: { domain: "share.example.com" }, services: { web: { apiOnly: true } } })
+    ).toThrow("shares.domain needs the web service with the app enabled")
+    expect(() => release({ shares: { domain: "Northline.example.com" } })).toThrow(
+      "shares.domain and services.web both use"
     )
   })
 
-  test("refuses what would collide or never resolve", () => {
-    expect(() => release({ domain: undefined })).toThrow("services.api has no domain")
-    expect(() => release({ services: { app: { domain: "northline-api.example.com" } } })).toThrow(
-      "services.api and services.app both use northline-api.example.com"
-    )
-    expect(() =>
-      release({ target: { ...target, listenAddress: () => ({ host: "127.0.0.1", port: 3000 }) } })
-    ).toThrow("api and app both listen on port 3000")
+  test("refuses what would never resolve", () => {
+    expect(() => release({ domain: undefined })).toThrow("services.web has no domain")
   })
 })
 
@@ -657,14 +652,9 @@ export default {
     expect(result.error).toBeUndefined()
     const built = JSON.parse(result.output) as DeployRelease
     expect(built.target).toEqual({ kind: "ssh", location: "sixb@203.0.113.10" })
-    expect(built.services.map((entry) => entry.name)).toEqual([
-      "api",
-      "app",
-      "orchestrator",
-      "workers",
-    ])
-    expect(service(built, "api").http?.port).toBe(3002)
-    expect(service(built, "app").http?.publicOrigin).toBe("https://ops.example.com")
+    expect(built.services.map((entry) => entry.name)).toEqual(["web", "orchestrator", "workers"])
+    expect(service(built, "web").http?.port).toBe(3001)
+    expect(service(built, "web").http?.publicOrigin).toBe("https://ops.example.com")
   })
 
   // The flags as `sixb` hands them over. Reproduce: pass `dryRun: false` to runDeploy in
@@ -698,7 +688,7 @@ export default {
     expect(result.error).toBeUndefined()
     expect(result.output).toContain("sixb deploy --dry-run  northline")
     expect(result.output).toContain("ssh sixb@203.0.113.10 · sixb.deploy.ts")
-    expect(result.output).toContain("sixb serve api --host 127.0.0.1 --port 3002 --no-migrate")
+    expect(result.output).toContain("sixb serve web --host 127.0.0.1 --port 3001 --no-migrate")
     expect(result.output).toContain("Nothing was deployed")
   })
 

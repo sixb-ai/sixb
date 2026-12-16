@@ -31,7 +31,7 @@ export interface BlobsRuntime {
   stat(blobId: string): Promise<BlobInfo | null>
   /**
    * A URL anyone can use to read this file until it expires or is revoked, for services that
-   * fetch media themselves. Requires the API's public origin (`SIXB_API_PUBLIC_ORIGIN`).
+   * fetch media themselves. Requires the public origin (`SIXB_PUBLIC_ORIGIN`).
    */
   createDownloadUrl(file: FileRef, options?: CreateFileDownloadUrlOptions): Promise<FileDownloadUrl>
   /** Stop a URL from `createDownloadUrl()` before it expires. */

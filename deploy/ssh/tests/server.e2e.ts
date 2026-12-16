@@ -47,9 +47,9 @@ describe.skipIf(!host || !domain)("sixb deploy to a server", () => {
       expect(status.processes.every((process) => process.status === "running")).toBe(true)
 
       expect((await sixb("deploy", "restart", "workers")).exitCode).toBe(0)
-      expect((await sixb("deploy", "logs", "api", "--tail", "5")).exitCode).toBe(0)
+      expect((await sixb("deploy", "logs", "web", "--tail", "5")).exitCode).toBe(0)
 
-      const ready = await fetch(`https://northline-api.${domain}/ready`)
+      const ready = await fetch(`https://northline.${domain}/ready`)
       expect(ready.status).toBe(200)
     },
     15 * 60_000

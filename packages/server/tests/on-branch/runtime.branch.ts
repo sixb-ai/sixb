@@ -261,6 +261,52 @@ describe("a branch and the websites a browser opens", () => {
     }
   })
 
+  // The app's pages are served beside the API, outside Elysia. Guard check: drop the
+  // `servesThisComputerOnly` refusal from `startApiServer`'s `fetch` in server.ts: a page elsewhere
+  // that resolves its own name to 127.0.0.1 loads the app.
+  test("serves its app to this computer's names only", async () => {
+    const port = await getFreePort()
+    const server = new SixbServer({
+      host: branch.host,
+      hostname: "127.0.0.1",
+      port,
+      quiet: true,
+      browser: createTestBrowserPolicy({ apiOrigin: `http://127.0.0.1:${port}` }),
+      webApp: { fetch: () => new Response("app") },
+    })
+    await server.start()
+    try {
+      const page = (name: string) =>
+        fetch(`http://127.0.0.1:${port}/tickets`, { headers: { host: name } })
+
+      expect((await page("rebound.evil.example")).status).toBe(403)
+      const local = await page(`localhost:${port}`)
+      expect(local.status).toBe(200)
+      expect(await local.text()).toBe("app")
+    } finally {
+      await server.stop()
+    }
+  })
+
+  // Reproduce: drop the routes check in startApiServer; the server starts, and a route answers a
+  // rebound name before the name is checked.
+  test("refuses an app whose routes Bun would answer before the name is checked", async () => {
+    const server = new SixbServer({
+      host: branch.host,
+      hostname: "127.0.0.1",
+      port: await getFreePort(),
+      quiet: true,
+      browser: createTestBrowserPolicy({ apiOrigin: "http://127.0.0.1" }),
+      webApp: {
+        routes: () => ({ "/tickets": new Response("app") }),
+        fetch: () => new Response("app"),
+      },
+    })
+
+    const error = await server.start().catch((caught: unknown) => caught)
+    expect(String(error)).toContain("serves its app through fetch only")
+  })
+
   test("opens its sockets to this machine's pages only", async () => {
     const cookie = await signedIn()
     const port = await getFreePort()

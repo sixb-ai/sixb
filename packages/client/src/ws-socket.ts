@@ -19,7 +19,7 @@ import type { Client } from "./generated/client"
 import { client as generatedClient } from "./generated/client.gen"
 import { getSixbSessionAccessToken, SixbSessionEndedError } from "./session"
 
-const DEFAULT_SIXB_API_BASE_URL = "http://localhost:3002"
+const DEFAULT_SIXB_API_BASE_URL = "http://localhost:3000"
 const DEFAULT_RECONNECT_DELAY_MS = 1000
 const DEFAULT_READY_TIMEOUT_MS = 10_000
 /** RFC 6455 Service Restart: sent when a server drains so clients hop silently to the new slot. */

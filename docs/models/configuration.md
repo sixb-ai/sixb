@@ -643,7 +643,7 @@ it, like a [call's files](#read-a-calls-files-later), and each is priced per sec
 the resolution it ran at.
 
 Input images reach the provider as [download URLs](../server/overview.md#files) when the API has
-a public origin (`SIXB_API_PUBLIC_ORIGIN`), and inline otherwise. Inline, the Vercel AI Gateway
+a public origin (`SIXB_PUBLIC_ORIGIN`), and inline otherwise. Inline, the Vercel AI Gateway
 accepts images up to about 300 KB in all.
 
 ## Speech generation

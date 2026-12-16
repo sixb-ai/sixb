@@ -48,7 +48,12 @@ const SERVICE_KINDS: readonly ProcessServiceKind[] = ["http", "singleton", "work
 /** A service two releases must never run at once: a singleton, or a project script. */
 export function isExclusiveService(service: ProcessServiceManifest): boolean {
   if (service.kind) return service.kind === "singleton" || service.kind === "script"
-  return service.name !== "api" && service.name !== "app" && service.name !== "workers"
+  return (
+    service.name !== "web" &&
+    service.name !== "api" &&
+    service.name !== "app" &&
+    service.name !== "workers"
+  )
 }
 
 export async function loadProcessManifest(path: string): Promise<ProcessManifest> {

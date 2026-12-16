@@ -26,12 +26,12 @@ describe("migrateStorageForRole", () => {
         return { status: "prepared", objectTypes: 0, indexes: 0, warnings: [] }
       },
     })
-    const result = await migrateStorageForRole(sixb, { role: "api", env: {} })
+    const result = await migrateStorageForRole(sixb, { role: "web", env: {} })
     expect(result.outcome).toBe("migrated")
     expect(result.summary).toContain("query indexes")
     expect(plans).toEqual([{ projectId: "migration-test", objectTypes: [] }])
-    await migrateStorageForRole(sixb, { role: "api", noMigrate: true, env: {} })
-    await migrateStorageForRole(sixb, { role: "api", env: { SIXB_SKIP_MIGRATION: "1" } })
+    await migrateStorageForRole(sixb, { role: "web", noMigrate: true, env: {} })
+    await migrateStorageForRole(sixb, { role: "web", env: { SIXB_SKIP_MIGRATION: "1" } })
     expect(plans).toHaveLength(1)
   })
 
@@ -41,7 +41,7 @@ describe("migrateStorageForRole", () => {
       migrator("Lake", ["0001_manifests"]),
     ])
 
-    const migration = await migrateStorageForRole(sixb, { role: "api", env: {} })
+    const migration = await migrateStorageForRole(sixb, { role: "web", env: {} })
 
     expect(migration.outcome).toBe("migrated")
     // Which steps ran is the only part an operator can check against a release note.
@@ -124,7 +124,7 @@ describe("migrateStorageForRole", () => {
     const sixb = runtimeWithMigrators([migrator("Sqlite", ["0001_objects"])])
 
     const migration = await migrateStorageForRole(sixb, {
-      role: "api",
+      role: "web",
       // Only the exact value `1` opts out: an empty or leftover variable must not silently
       // disable migrations for a whole deployment.
       env: { SIXB_SKIP_MIGRATION: "" },
@@ -179,7 +179,7 @@ describe("migrateStorageForRole", () => {
         migrations: [lower],
       })
 
-      await migrateStorageForRole(sixb, { role: "api", noMigrate, env: {} })
+      await migrateStorageForRole(sixb, { role: "web", noMigrate, env: {} })
 
       const settled = await sixb.storage.ontology.migrations?.listSettled({
         projectId: "migration-test",
@@ -206,7 +206,7 @@ describe("migrateStorageForRole", () => {
 
     // A checksum mismatch already says what happened and what to do. Wrapping it would
     // bury the useful message under a story about locks.
-    await expect(migrateStorageForRole(sixb, { role: "api", env: {} })).rejects.toThrow(
+    await expect(migrateStorageForRole(sixb, { role: "web", env: {} })).rejects.toThrow(
       "[Sqlite] 0002_links checksum changed since it was applied."
     )
   })

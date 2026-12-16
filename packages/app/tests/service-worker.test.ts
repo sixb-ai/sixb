@@ -2,8 +2,9 @@ import { describe, expect, test } from "bun:test"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { SIXB_SERVER_ROOTS } from "@sixb/core/internal/http"
 import { startupChunks } from "../src/build"
-import { renderServiceWorker } from "../src/service-worker"
+import { RESERVED_PATH_PREFIXES, renderServiceWorker } from "../src/service-worker"
 
 const ORIGIN = "https://app.example.com"
 
@@ -275,11 +276,20 @@ describe("the app's service worker", () => {
     expect(await (await worker.fetch("/favicon.svg"))?.text()).toBe("network /favicon.svg")
   })
 
-  test("the API, sign-in, shared links and other origins pass through untouched", async () => {
+  // The app cannot import core's internals, so it keeps its own copy of the server's paths.
+  // Reproduce: drop "/ready" from RESERVED_PATH_PREFIXES; this fails, and so does the next test.
+  test("leaves every path of the server's to it, and pages out of them", () => {
+    const reserved: readonly string[] = RESERVED_PATH_PREFIXES
+    for (const root of SIXB_SERVER_ROOTS) expect(reserved).toContain(root)
+  })
+
+  test("the API, sign-in, status checks, shared links and other origins pass through untouched", async () => {
     const worker = startWorker({ network: online })
     for (const url of [
       "/api/v1/objects",
       "/auth/sign-in",
+      "/health",
+      "/ready",
       "/s/abc",
       "https://api.example.com/v1",
     ]) {
