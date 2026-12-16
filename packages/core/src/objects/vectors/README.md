@@ -40,14 +40,18 @@ references the source ontology commit; requester and groups are empty, so only p
 The durable `running` fence precedes admission, so superseded work cannot reserve budget. The
 provider starts only after both succeed. An admission rejection returns work to pending for retry.
 `running` work taken over after its worker's lease lapsed has an uncertain provider outcome: fail
-visibly through `onError`, never silently repeat inference. The provider may have billed a lost response. Failures remain inspectable until superseded or explicitly indexed.
+visibly through `onError`, never silently repeat inference. The provider may have billed a lost response. Failures remain inspectable until superseded, explicitly indexed, or retried with `retryFailed`.
 
 A 429 is the one provider answer that sends the same call again: the provider refused it before
 doing any work, so nothing was billed. The group goes back to `pending`, whole, and waits at least
 the provider's `retry-after` and half as long as it has been refused so far, at most five minutes,
 plus jitter so groups refused together do not return together. The pending rows keep the refusal as
-their `error`, dated from the first one; a group still refused after a day fails as
-`vector.rate_limited`.
+their `error`, dated from the first one, through budget waits too; a group still refused after a
+day fails as `vector.rate_limited`.
+
+The refusal also pauses its model in the process (`rate-limit-pause.ts`) until the refused group is
+due again. Other groups for that model wait without a claim, admission or call; the first wait
+records the same refusal on their rows, so a lasting limit reaches each group's deadline.
 
 Persist `ready` values before committing. On unrelated edits, reprepare the object revision and reuse
 those values. Source changes, deletion/recreation, or configuration mismatch discard obsolete work.
