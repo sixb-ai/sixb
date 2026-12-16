@@ -39,6 +39,12 @@ export interface OntologySourceRecord {
    */
   readonly assertionRevision: string | null
   readonly base?: ProjectionSourceBase
+  /**
+   * Staged from a read of the whole dataset version as a delta of `base`: the roots whose
+   * assertions changed, and a deletion for each of the base's roots the read did not see. A retry
+   * resumes a candidate only from a read of the same kind, whose roots come in the same order.
+   */
+  readonly wholeVersion: boolean
   /** Staged roots, including explicit deletions for a delta; null until sealed by markReady. */
   readonly rootCount: number | null
   /** Null until staging is sealed by markReady; zero explicitly represents an empty output. */
@@ -78,6 +84,20 @@ export interface ListActiveOntologySourcesInput {
   readonly projectId: string
 }
 
+/** A page of a source's live roots, after `after` in root-key order. */
+export interface ListLiveSourceRootsInput {
+  readonly projectId: string
+  readonly source: ProjectionSourceRef
+  readonly after?: string
+  readonly limit: number
+}
+
+export interface LiveSourceRoot {
+  readonly rootKey: string
+  /** Null for a root staged before roots kept their hash. */
+  readonly assertionsHash: string | null
+}
+
 /**
  * What one source applied: the dataset version its active materialization replaced the source
  * with, under which projection revision. A delta applies like a full replacement by its version,
@@ -102,6 +122,8 @@ export interface BeginSourceMaterializationInput {
   readonly ontologyRevision: string
   readonly assertionRevision: string
   readonly base?: ProjectionSourceBase
+  /** See `OntologySourceRecord.wholeVersion`; only with a base. */
+  readonly wholeVersion?: boolean
   readonly createdAt: string
 }
 
@@ -110,6 +132,12 @@ export interface StageSourceAssertion {
   readonly root: ProjectionEntityRef
   readonly assertion: ProjectionSourceAssertion
   readonly stagingOrdinal: number
+  /**
+   * What every assertion of the root hashes to (`hashSourceRootAssertions`), the same on each of
+   * its rows. The root keeps it, so that a read of the whole version stages it again only once
+   * it changes. Absent, the root counts as changed.
+   */
+  readonly assertionsHash?: string
 }
 
 export interface StageSourceRowsInput {
@@ -233,6 +261,11 @@ export interface OntologySourceStorage {
   getActive(input: GetActiveOntologySourceInput): Promise<OntologySourceRecord | null>
   /** Every source of the project with an active materialization, in no particular order. */
   listActive(input: ListActiveOntologySourcesInput): Promise<readonly ActiveOntologySource[]>
+  /**
+   * The source's live roots and their assertions hashes, ordered by root key (by its UTF-8 bytes
+   * where the provider sorts text), in pages. A read of the whole version compares against them.
+   */
+  listLiveRoots(input: ListLiveSourceRootsInput): Promise<readonly LiveSourceRoot[]>
   /** Hands a redelivered run's candidate to its current execution; null when it has none. */
   adopt(input: AdoptSourceMaterializationInput): Promise<AdoptedSourceMaterialization | null>
   abandon(input: AbandonSourceMaterializationCandidateInput): Promise<OntologySourceRecord>

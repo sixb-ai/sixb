@@ -135,15 +135,16 @@ export function stageSourceRoots(
   const existing = db.query(`SELECT staging_ordinal, deleted FROM ontology_source_roots
     WHERE version_id = ? AND root_key = ?`)
   const insert = db.query(`INSERT INTO ontology_source_roots (
-    version_id, project_id, root_key, staging_ordinal, deleted
-  ) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING id`)
+    version_id, project_id, root_key, staging_ordinal, deleted, assertions_hash
+  ) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING id`)
   for (const root of roots) {
     const inserted = insert.get(
       manifest.version_id,
       input.projectId,
       root.rootKey,
       root.stagingOrdinal,
-      Number(root.deleted)
+      Number(root.deleted),
+      root.assertionsHash
     )
     if (inserted) continue
     const previous = existing.get(manifest.version_id, root.rootKey) as {

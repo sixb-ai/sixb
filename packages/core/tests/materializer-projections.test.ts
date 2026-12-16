@@ -197,9 +197,26 @@ describe("ontology materializer projection replacement", () => {
     const { materializer, storage } = createMaterializerFixture({
       dependencies: { batching: { statePageRows: 1 } },
     })
-    const values = [sourceEntryWithParent("one", "one", "two"), sourceEntry("two", "two")]
     await materializer.projections.replace(
-      replacement("unchanged-v1", "2026-01-01T00:00:00Z", values)
+      replacement("unchanged-v1", "2026-01-01T00:00:00Z", [
+        sourceEntryWithParent("one", "one", "two"),
+        sourceEntry("two", "two"),
+      ])
+    )
+    // Edits keep both objects as they are while their source rows change: the run plans every
+    // identity and changes none.
+    await materializer.edits.commit(
+      atomic(
+        "edit",
+        ["one", "two"].map((id) => ({
+          id: `patch-${id}`,
+          kind: "object.patch" as const,
+          ref: ref(id),
+          set: { name: "edited" },
+          unset: [],
+          reset: [],
+        }))
+      )
     )
     const classifications: string[] = []
     getInMemoryOntologyStorageTestingAdapter(storage.ontology).setTestHooks({
@@ -210,7 +227,10 @@ describe("ontology materializer projection replacement", () => {
       },
     })
     const result = await materializer.projections.replace(
-      replacement("unchanged-v2", "2026-01-02T00:00:00Z", values)
+      replacement("unchanged-v2", "2026-01-02T00:00:00Z", [
+        sourceEntryWithParent("one", "one v2", "two"),
+        sourceEntry("two", "two v2"),
+      ])
     )
     expect(result.counts).toMatchObject({ objectsUnchanged: 2, linksUnchanged: 1 })
     expect(classifications).toHaveLength(3)
@@ -563,7 +583,8 @@ describe("ontology materializer projection replacement", () => {
       createdAt: "2026-01-02T03:00:00.000Z",
     })
 
-    // This delivery reads the whole version, so the delta rows cannot complete it.
+    // This delivery reads the whole version against the active source, so the candidate staged
+    // against another base cannot complete it.
     await materializer.projections.replace({
       source: { projectionId: "devices" },
       datasetVersion,
@@ -572,12 +593,18 @@ describe("ontology materializer projection replacement", () => {
     })
 
     expect(candidateStatus(storage, "moved-base-candidate")).toBe("abandoned")
+    // Only "two" changed.
     expect(
       await storage.ontology.sources.getActive({
         projectId: "project",
         source: { projectionId: "devices" },
       })
-    ).toMatchObject({ projectionRunId: "moved-base-run", rootCount: 2 })
+    ).toMatchObject({
+      projectionRunId: "moved-base-run",
+      rootCount: 1,
+      wholeVersion: true,
+      base: { lastCommitId: active.commitId },
+    })
   })
 
   test("ends a run pinned to a definition that is no longer deployed, releasing its candidate", async () => {

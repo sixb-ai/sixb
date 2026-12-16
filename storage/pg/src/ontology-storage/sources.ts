@@ -28,6 +28,8 @@ import type {
   CleanupTerminalSourceMaterializationsResult,
   GetActiveOntologySourceInput,
   ListActiveOntologySourcesInput,
+  ListLiveSourceRootsInput,
+  LiveSourceRoot,
   MarkSourceMaterializationReadyInput,
   OntologySourceRecord,
   OntologySourceStorage,
@@ -53,7 +55,12 @@ import {
   toIsoString,
 } from "./shared"
 import { cleanupSourceVersions, purgeAbandonedSourceVersions } from "./source-cleanup"
-import { assertSourceRootCoverage, sourceAssertionColumns, stageSourceRoots } from "./source-roots"
+import {
+  assertSourceRootCoverage,
+  PUBLISHED,
+  sourceAssertionColumns,
+  stageSourceRoots,
+} from "./source-roots"
 
 export class PgOntologySourceStorage implements OntologySourceStorage {
   constructor(private readonly runRootOperation: PgRootOperation) {}
@@ -102,7 +109,8 @@ export class PgOntologySourceStorage implements OntologySourceStorage {
           dataset_id, dataset_version_id, dataset_version_created_at,
           projection_revision, ownership_hash, ontology_revision, assertion_revision,
           root_count, assertion_count, created_at, ready_at, activated_at,
-          terminal_at, last_commit_id, updated_at, base_materialization_id, base_commit_id
+          terminal_at, last_commit_id, updated_at, base_materialization_id, base_commit_id,
+          whole_version
         ) VALUES (
           ${input.projectId}, ${input.source.projectionId}, ${input.materializationId},
           ${input.execution.projectionRunId}, ${input.projectionKind}, 'replacement',
@@ -110,7 +118,8 @@ export class PgOntologySourceStorage implements OntologySourceStorage {
           ${input.datasetVersion.versionId}, ${input.datasetVersion.createdAt},
           ${input.projectionRevision}, ${input.ownershipHash}, ${input.ontologyRevision},
           ${input.assertionRevision}, NULL, NULL, ${input.createdAt}, NULL, NULL, NULL, NULL, ${input.createdAt},
-          ${input.base?.materializationId ?? null}, ${input.base?.lastCommitId ?? null}
+          ${input.base?.materializationId ?? null}, ${input.base?.lastCommitId ?? null},
+          ${input.wholeVersion ?? false}
         )
         ON CONFLICT DO NOTHING
         RETURNING *
@@ -236,6 +245,28 @@ export class PgOntologySourceStorage implements OntologySourceStorage {
           AND status = 'active'
       `
       return row ? sourceRecord(row) : null
+    })
+  }
+
+  async listLiveRoots(input: ListLiveSourceRootsInput): Promise<readonly LiveSourceRoot[]> {
+    return this.runRootOperation(async (sql) => {
+      assertProjectAndSource(input)
+      assertPositiveInteger(input.limit, "Live source root limit")
+      // Walks the live-root index in key order, keeping the source's roots.
+      const rows = await sql<
+        { readonly root_key: string; readonly assertions_hash: string | null }[]
+      >`
+        SELECT roots.root_key, roots.assertions_hash
+        FROM ontology_source_roots AS roots
+        JOIN ontology_sources AS versions ON versions.version_id = roots.version_id
+        WHERE roots.project_id = ${input.projectId} AND roots.retired_at IS NULL
+          AND NOT roots.deleted AND versions.source_id = ${input.source.projectionId}
+          AND versions.status IN ${sql.unsafe(PUBLISHED)}
+          ${input.after === undefined ? sql`` : sql`AND roots.root_key > ${input.after}`}
+        ORDER BY roots.root_key
+        LIMIT ${input.limit}
+      `
+      return rows.map((row) => ({ rootKey: row.root_key, assertionsHash: row.assertions_hash }))
     })
   }
 

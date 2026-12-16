@@ -30,6 +30,7 @@ export interface InMemorySourceRoot {
   readonly stagingOrdinal: number
   readonly deleted: boolean
   readonly entityKeys: Set<string>
+  readonly assertionsHash: string | null
   active: boolean
   retiredAt: string | null
 }

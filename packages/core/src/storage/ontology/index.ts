@@ -149,6 +149,8 @@ export type {
   CleanupTerminalSourceMaterializationsResult,
   GetActiveOntologySourceInput,
   ListActiveOntologySourcesInput,
+  ListLiveSourceRootsInput,
+  LiveSourceRoot,
   MarkSourceMaterializationReadyInput,
   OntologySourceMaterializationStatus,
   OntologySourceRecord,
