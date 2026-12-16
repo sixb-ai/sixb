@@ -3057,6 +3057,60 @@ describe("SQLite storage migrations", () => {
     }
   })
 
+  test("queues again each projection run that never reached its queue and could be retried", () => {
+    // Removal proof: drop the UPDATE from 132; the retryable run stays failed, and dispatching its
+    // dataset version again finds it by its id and starts nothing.
+    const db = replayedDatabase("132-run-claims")
+    try {
+      const enqueueFailure = (retryable: boolean) =>
+        JSON.stringify({
+          code: "queue.enqueue_failed",
+          message: "The queue was unavailable.",
+          retryable,
+          at: "2026-11-01T12:00:00.000Z",
+        })
+      const insertRun = (id: string, error: string) => {
+        db.run(
+          `INSERT INTO executions (
+            project_id, id, executor_kind, executor_id, source_kind, source_id, correlation_id,
+            authority_kind, authority_primitive_kind, authority_primitive_id, created_at
+          ) VALUES ('p', ?, 'projection', 'rooms', 'datasetVersion', ?, ?, 'trustedPrimitive',
+            'projection', 'rooms', '2026-11-01T12:00:00.000Z')`,
+          [`execution-${id}`, id, `execution-${id}`]
+        )
+        db.run(
+          `INSERT INTO projection_runs (
+            project_id, id, execution_id, projection_id, projection_kind,
+            materialization_protocol, dataset_id, dataset_version_id, dataset_version_created_at,
+            ontology_revision, projection_revision, ownership_hash, object_type_id, status,
+            queued_at, started_at, finished_at, attempt, error
+          ) VALUES ('p', ?, ?, 'rooms', 'object', 'replacement', 'rooms', ?,
+            '2026-11-01T12:00:00.000Z', 'ontology', 'projection', 'ownership', 'Room', 'failed',
+            '2026-11-01T12:00:00.000Z', NULL, '2026-11-01T12:00:01.000Z', 0, ?)`,
+          [id, `execution-${id}`, id, error]
+        )
+      }
+      insertRun("retryable-run", enqueueFailure(true))
+      insertRun("final-run", enqueueFailure(false))
+
+      migration("132-run-claims").up(db)
+
+      expect(
+        db.query("SELECT id, status, finished_at, error FROM projection_runs ORDER BY id").all()
+      ).toEqual([
+        {
+          id: "final-run",
+          status: "failed",
+          finished_at: "2026-11-01T12:00:01.000Z",
+          error: enqueueFailure(false),
+        },
+        { id: "retryable-run", status: "queued", finished_at: null, error: null },
+      ])
+    } finally {
+      db.close()
+    }
+  })
+
   test("backfills canonical workflow outputs by node index", () => {
     const db = new Database(":memory:")
     try {

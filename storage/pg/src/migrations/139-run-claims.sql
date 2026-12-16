@@ -43,6 +43,16 @@ ALTER TABLE projection_runs
     )
   ) NOT VALID;
 
+-- Older versions dispatched again, through the sweeper, a projection run that never reached its
+-- queue and could be retried. Nothing does now, and dispatching its dataset version again finds
+-- the failed run by its id, so the run goes back to the queue: the claim takes it, or ends it
+-- superseded when a newer version came since.
+UPDATE projection_runs
+SET status = 'queued', finished_at = NULL, error = NULL
+WHERE status = 'failed'
+  AND error->>'code' = 'queue.enqueue_failed'
+  AND (error->>'retryable')::boolean;
+
 -- A run's lease is its own, not a queue's. Constraints and indexes on the column follow it.
 ALTER TABLE sync_runs RENAME COLUMN execution_queue_lease_expires_at TO execution_lease_expires_at;
 ALTER TABLE pipeline_runs RENAME COLUMN execution_queue_lease_expires_at TO execution_lease_expires_at;

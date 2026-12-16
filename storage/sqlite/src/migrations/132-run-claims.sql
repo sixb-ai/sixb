@@ -136,6 +136,16 @@ FROM projection_runs;
 DROP TABLE projection_runs;
 ALTER TABLE projection_runs_v3 RENAME TO projection_runs;
 
+-- Older versions dispatched again, through the sweeper, a projection run that never reached its
+-- queue and could be retried. Nothing does now, and dispatching its dataset version again finds
+-- the failed run by its id, so the run goes back to the queue: the claim takes it, or ends it
+-- superseded when a newer version came since.
+UPDATE projection_runs
+SET status = 'queued', finished_at = NULL, error = NULL
+WHERE status = 'failed'
+  AND json_extract(error, '$.code') = 'queue.enqueue_failed'
+  AND json_extract(error, '$.retryable') = 1;
+
 CREATE INDEX idx_projection_runs_project_started
   ON projection_runs(project_id, COALESCE(started_at, queued_at) DESC);
 CREATE INDEX idx_projection_runs_project_projection_started
