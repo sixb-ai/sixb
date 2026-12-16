@@ -7,6 +7,13 @@ import type { MaterializationSession, MaterializationVectorChange } from "../../
 import type { VectorIndexingRequest } from "../../storage/ontology/vector-indexing"
 import type { MaterializerContext } from "../context"
 
+/**
+ * A projected group is embedded, published and failed together. 64 KiB of text is about 16k
+ * tokens, small enough for a deployment with a modest per-minute token quota to accept in one call.
+ */
+const MAX_GROUP_MEMBERS = 64
+const MAX_GROUP_BYTES = 64 * 1024
+
 /** Source assertions are not effective values: schedule only after conflict resolution. */
 export async function scheduleVectorChanges(
   context: Pick<MaterializerContext, "projectId" | "ontology" | "clock">,
@@ -53,7 +60,10 @@ export async function scheduleVectorChanges(
       const bytes = Buffer.byteLength(text)
       const key = JSON.stringify([row.ref.objectTypeId, profile, configuration, row.lastCommitId])
       let group = projection ? groups.get(key) : undefined
-      if (projection && (!group || group.count === 32 || group.bytes + bytes > 32_768)) {
+      if (
+        projection &&
+        (!group || group.count === MAX_GROUP_MEMBERS || group.bytes + bytes > MAX_GROUP_BYTES)
+      ) {
         group = { id: randomUUID(), count: 0, bytes: 0 }
         groups.set(key, group)
       }

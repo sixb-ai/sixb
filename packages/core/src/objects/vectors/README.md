@@ -55,7 +55,7 @@ A vector-only commit never schedules itself. Manual indexing remains available t
 SDK executions; its valid result also makes a waiting job unnecessary.
 
 Projection replacement assigns `batchId` within each materialization page: same object type,
-profile, configuration and source commit, at most 32 members / 32 KiB of serialized source text.
+profile, configuration and source commit, at most 64 members / 64 KiB of serialized source text.
 Membership is stored alongside intent in the activation transaction; there is no fill timer, process
 buffer or cross-run aggregation. An oversized text is isolated, never truncated.
 
