@@ -99,6 +99,7 @@ export class InMemoryOntologySourceStorage implements OntologySourceStorage {
         projectionRevision: input.projectionRevision,
         ownershipHash: input.ownershipHash,
         ontologyRevision: input.ontologyRevision,
+        assertionRevision: input.assertionRevision,
         ...(input.base ? { base: structuredClone(input.base) } : {}),
         rootCount: null,
         assertionCount: null,

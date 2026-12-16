@@ -182,6 +182,7 @@ const SHIPPED_MIGRATIONS = [
   "142-action-run-simulations",
   "143-workflow-run-simulations",
   "144-projection-runs-one-at-a-time",
+  "145-source-assertion-revisions",
 ]
 
 const steps = postgresStorageMigrations.steps

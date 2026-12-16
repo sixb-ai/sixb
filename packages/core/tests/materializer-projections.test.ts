@@ -419,6 +419,7 @@ describe("ontology materializer projection replacement", () => {
       ontologyRevision: resolved.ontologyRevision,
       projectionRevision: resolved.projectionRevision,
       ownershipHash: resolved.ownershipHash,
+      assertionRevision: resolved.assertionRevision,
       createdAt: "2026-01-02T03:04:05.000Z",
     })
     await storage.ontology.sources.markReady({
@@ -490,6 +491,7 @@ describe("ontology materializer projection replacement", () => {
       ontologyRevision: resolved.ontologyRevision,
       projectionRevision: resolved.projectionRevision,
       ownershipHash: resolved.ownershipHash,
+      assertionRevision: resolved.assertionRevision,
       createdAt: "2026-01-02T00:00:00.000Z",
     })
     await storage.ontology.sources.stageRows({
@@ -556,6 +558,7 @@ describe("ontology materializer projection replacement", () => {
       ontologyRevision: resolved.ontologyRevision,
       projectionRevision: resolved.projectionRevision,
       ownershipHash: resolved.ownershipHash,
+      assertionRevision: resolved.assertionRevision,
       base: { materializationId: "an-older-head", lastCommitId: active.commitId },
       createdAt: "2026-01-02T03:00:00.000Z",
     })
@@ -610,6 +613,7 @@ describe("ontology materializer projection replacement", () => {
       ontologyRevision: identity.ontologyRevision,
       projectionRevision: identity.projectionRevision,
       ownershipHash: identity.ownershipHash,
+      assertionRevision: "assertion",
       createdAt: "2026-01-02T00:00:00.000Z",
     })
 
@@ -693,6 +697,7 @@ describe("ontology materializer projection replacement", () => {
       ontologyRevision: stale.ontologyRevision,
       projectionRevision: stale.projectionRevision,
       ownershipHash: stale.ownershipHash,
+      assertionRevision: "assertion",
       createdAt: "2026-01-02T00:00:00.000Z",
     })
     const supersede = () =>

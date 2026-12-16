@@ -793,6 +793,7 @@ export function assertSourceBeginInput(input: BeginSourceMaterializationInput): 
   assertNonblank(input.projectionRevision, "Source projection revision")
   assertNonblank(input.ownershipHash, "Source ownership hash")
   assertNonblank(input.ontologyRevision, "Source ontology revision")
+  assertNonblank(input.assertionRevision, "Source assertion revision")
   assertNonblank(input.datasetVersion.datasetId, "Source dataset id")
   assertNonblank(input.datasetVersion.versionId, "Source dataset version id")
   assertTimestamp(input.datasetVersion.createdAt, "Source dataset version createdAt", true)
@@ -994,7 +995,8 @@ export function isExactStagingManifest(
     row.ownershipHash === input.ownershipHash &&
     row.base?.materializationId === input.base?.materializationId &&
     row.base?.lastCommitId === input.base?.lastCommitId &&
-    row.ontologyRevision === input.ontologyRevision
+    row.ontologyRevision === input.ontologyRevision &&
+    row.assertionRevision === input.assertionRevision
   )
 }
 

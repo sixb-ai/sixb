@@ -100,7 +100,7 @@ export class PgOntologySourceStorage implements OntologySourceStorage {
           project_id, source_id, materialization_id, projection_run_id,
           projection_kind, protocol, status, execution_token,
           dataset_id, dataset_version_id, dataset_version_created_at,
-          projection_revision, ownership_hash, ontology_revision,
+          projection_revision, ownership_hash, ontology_revision, assertion_revision,
           root_count, assertion_count, created_at, ready_at, activated_at,
           terminal_at, last_commit_id, updated_at, base_materialization_id, base_commit_id
         ) VALUES (
@@ -109,7 +109,7 @@ export class PgOntologySourceStorage implements OntologySourceStorage {
           'staging', ${input.execution.executionToken}, ${input.datasetVersion.datasetId},
           ${input.datasetVersion.versionId}, ${input.datasetVersion.createdAt},
           ${input.projectionRevision}, ${input.ownershipHash}, ${input.ontologyRevision},
-          NULL, NULL, ${input.createdAt}, NULL, NULL, NULL, NULL, ${input.createdAt},
+          ${input.assertionRevision}, NULL, NULL, ${input.createdAt}, NULL, NULL, NULL, NULL, ${input.createdAt},
           ${input.base?.materializationId ?? null}, ${input.base?.lastCommitId ?? null}
         )
         ON CONFLICT DO NOTHING

@@ -4,6 +4,7 @@ import { isProjectionDefinition } from "./builders"
 import { ProjectionValidationError } from "./errors"
 import {
   computeOntologyRevision,
+  computeProjectionAssertionRevision,
   computeProjectionOntologyRevision,
   computeProjectionOwnershipHash,
   computeProjectionRevision,
@@ -212,12 +213,18 @@ function createResolvedProjection<TDefinition extends ProjectionDefinition>(
   ontology: OntologyDefinitionCatalog
 ): ResolvedProjection<TDefinition> {
   const { definition, dataset, ownership } = validated
+  const projectionRevision = computeProjectionRevision(definition, dataset)
+  const ownershipHash = computeProjectionOwnershipHash(ownership)
   return deepFreeze({
     projectionId: definition.id,
     datasetId: definition.datasetId,
     ontologyRevision: computeProjectionOntologyRevision(definition, ontology),
-    projectionRevision: computeProjectionRevision(definition, dataset),
-    ownershipHash: computeProjectionOwnershipHash(ownership),
+    projectionRevision,
+    ownershipHash,
+    assertionRevision: computeProjectionAssertionRevision(definition, ontology, {
+      projectionRevision,
+      ownershipHash,
+    }),
     ownership,
     definition,
   })

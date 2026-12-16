@@ -11,6 +11,7 @@ import type {
   ProjectionSourceDeletion,
   ProjectionSourceEntry,
 } from "@sixb/core/internal/materialization"
+import { assertsLikeSource, getProjectionRegistry } from "@sixb/core/internal/projections"
 import { getOntologyMutationRuntime } from "@sixb/core/internal/runtime"
 import type { DatasetChanges } from "@sixb/core/lake-storage"
 import { loadMemberDirectory } from "./member-directory"
@@ -43,12 +44,12 @@ export async function prepareIncrementalReplacement(input: {
     projectionId: projection.id,
   })
   const identity = execution.run.identity
+  // A definition that changed only where no assertion can tell reads what the dataset changed: at
+  // the same dataset version, nothing, and the run records the new revisions on an empty delta.
   if (
     !active?.lastCommitId ||
     active.datasetVersion.datasetId !== identity.datasetVersion.datasetId ||
-    active.projectionRevision !== identity.projectionRevision ||
-    active.ownershipHash !== identity.ownershipHash ||
-    active.ontologyRevision !== identity.ontologyRevision
+    !assertsLikeSource(active, getProjectionRegistry(runtime).resolveSource(projection.id))
   )
     return null
 

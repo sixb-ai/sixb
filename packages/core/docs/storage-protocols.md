@@ -73,8 +73,11 @@ With DuckLake or InMemoryLakeStorage, object and link projections compare pinned
 and recompute changed roots, including their FK links. Unchanged source values remain available
 for conflict resolution and resets. Retention removes only retired root versions.
 
-The first run, changed definitions, unavailable snapshots, or ambiguous identities use a complete
-replacement with the same validation rules. Comparing snapshots can still scan the dataset;
+The first run, unavailable snapshots, ambiguous identities, and a definition change that can alter
+what the projection asserts use a complete replacement with the same validation rules: a new
+mapping, dataset column, ownership, mapped property or link, link target supertype, or property every
+object must hold. Any other change, such as a property nothing maps, reads only what the dataset
+changed; at the same dataset version that is nothing, and the run records the new revisions. Comparing snapshots can still scan the dataset;
 incremental materialization does not imply incremental ingestion. Telemetry keeps its batch protocol.
 
 Run records count **changes read** for incremental attempts and **rows read** for complete reads.

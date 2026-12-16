@@ -98,6 +98,7 @@ async function prepareEmptyCandidate(
     ontologyRevision,
     projectionRevision,
     ownershipHash,
+    assertionRevision: "assertion",
     createdAt: input.candidateCreatedAt,
   })
   await storage.ontology.sources.markReady({

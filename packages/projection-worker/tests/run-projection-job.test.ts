@@ -832,6 +832,7 @@ describe("runProjectionJob", () => {
       projectionRevision: identity.projectionRevision,
       ownershipHash: identity.ownershipHash,
       ontologyRevision: identity.ontologyRevision,
+      assertionRevision: "assertion",
       createdAt: new Date().toISOString(),
     })
 

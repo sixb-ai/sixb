@@ -11,7 +11,9 @@ import {
   InMemoryLakeStorage,
   InMemoryStorage,
   link,
+  type ObjectTypeWithPropertyTokens,
   type ProjectionDefinition,
+  type Property,
   prop,
   SixbHost,
 } from "@sixb/core"
@@ -96,13 +98,14 @@ class InstrumentedLake extends InMemoryLakeStorage {
 function fixture(
   definition: ProjectionDefinition = projection,
   shared?: { readonly lake: InstrumentedLake; readonly storage: InMemoryStorage },
-  sourceDataset: DatasetDefinition = dataset
+  sourceDataset: DatasetDefinition = dataset,
+  objectType: ObjectTypeWithPropertyTokens = Device
 ) {
   const lake = shared?.lake ?? new InstrumentedLake()
   const storage = shared?.storage ?? new InMemoryStorage()
   const host = new SixbHost({
     id: "incremental-worker",
-    ontology: [Device],
+    ontology: [objectType],
     datasets: [sourceDataset],
     projections: [definition],
     broker: new InMemoryBroker(),
@@ -500,6 +503,84 @@ test("a changed mapping rebuilds every root even at the same dataset version", a
     expect(changed.lake.fullReads).toBe(2)
     expect(changed.lake.deltaReads).toBe(0)
     expect(await changed.active()).toMatchObject({ rootCount: 2, assertionCount: 2 })
+  } finally {
+    await original.host.closeBroker()
+    await changed.host.closeBroker()
+  }
+})
+
+/** The device type with one more property, and the projection mapping it as `projection` does. */
+function redefined(extra: Property) {
+  const type: ObjectTypeWithPropertyTokens = {
+    ...Device,
+    properties: [...Device.properties, extra],
+  }
+  const definition = defineProjection(projection.id, Device)
+    .fromDataset(dataset)
+    .properties({ id: "id", name: "name" })
+    .withLinks({ parent: { link: Device.l.parent, sourceField: "parent", target: Device } })
+  return { type, definition }
+}
+
+// Red proof: compare every revision in assertsLikeSource, as before; the run then reads the whole
+// version and stages both roots again.
+test("a property nothing maps records the new revisions without reading the dataset", async () => {
+  const original = fixture()
+  const version = await original.write([
+    { id: "a", name: "A" },
+    { id: "b", name: "B", parent: "a" },
+  ])
+  await original.run(version.versionId)
+  const head = await original.active()
+  const objects = [await original.object("a"), await original.object("b")]
+
+  const { type, definition } = redefined(prop("note", "string"))
+  const changed = fixture(definition, original, dataset, type)
+  try {
+    const result = await changed.run(version.versionId)
+    expect(result.run.progress).toEqual({
+      sourceRowsRead: 0,
+      sourceRowsSkipped: 0,
+      sourceChangesRead: 0,
+    })
+    expect(changed.lake.fullReads).toBe(1)
+    const active = await changed.active()
+    expect(active).toMatchObject({
+      rootCount: 0,
+      assertionCount: 0,
+      base: { materializationId: head!.materializationId },
+      ontologyRevision: getProjectionRegistry(changed.host).resolveSource(projection.id)
+        .ontologyRevision,
+    })
+    expect(active!.ontologyRevision).not.toBe(head!.ontologyRevision)
+    expect([await changed.object("a"), await changed.object("b")]).toEqual(objects)
+
+    // The next version is a delta of that source.
+    await changed.run((await changed.write([{ id: "a", name: "A2" }])).versionId)
+    expect(await changed.object("a")).toMatchObject({ properties: { name: "A2" } })
+    expect(await changed.object("b")).toBeNull()
+    expect(changed.lake.fullReads).toBe(1)
+  } finally {
+    await original.host.closeBroker()
+    await changed.host.closeBroker()
+  }
+})
+
+// Red proof: leave the required set out of computeProjectionAssertionRevision; the run then
+// applies as an empty delta and succeeds.
+test("a property every object must now hold reads the whole version again", async () => {
+  const original = fixture()
+  const version = await original.write([{ id: "a", name: "A" }])
+  await original.run(version.versionId)
+  const head = await original.active()
+
+  const { type, definition } = redefined(prop("serial", "string", { required: true }))
+  const changed = fixture(definition, original, dataset, type)
+  try {
+    const error = await changed.run(version.versionId).catch((error: unknown) => error)
+    expect(String(error)).toContain("Missing required property 'serial'")
+    expect(changed.lake.fullReads).toBe(2)
+    expect(await changed.active()).toEqual(head)
   } finally {
     await original.host.closeBroker()
     await changed.host.closeBroker()

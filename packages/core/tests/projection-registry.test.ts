@@ -9,6 +9,7 @@ import {
   type ObjectTypeWithPropertyTokens,
   OntologyRegistry,
   ProjectionValidationError,
+  type Property,
   prop,
   type ValueType,
   valueTypeRef,
@@ -738,5 +739,120 @@ describe("projection ontology revisions", () => {
     for (const projectionId of Object.keys(before)) {
       expect(after[projectionId], projectionId).not.toBe(before[projectionId])
     }
+  })
+})
+
+// Each test below covers one part of `computeProjectionAssertionRevision`: drop that part from
+// the hash and its test fails.
+describe("projection assertion revisions", () => {
+  const Liters = defineValueType({ id: "Liters", name: "Liters", schema: "double" })
+  const Tank = defineObjectType({
+    id: "Tank",
+    name: "Tank",
+    properties: [prop("id", "string", { primary: true, required: true })],
+  })
+  const feeds = (cardinality: "one" | "many" = "many") =>
+    link("feeds", Tank, { cardinality, properties: [prop("flow", valueTypeRef("Liters"))] })
+  const drains = (cardinality: "one" | "many" = "many") => link("drains", Tank, { cardinality })
+  const Pump = defineObjectType({
+    id: "Pump",
+    name: "Pump",
+    properties: [
+      prop("id", "string", { primary: true, required: true }),
+      prop("label", "string"),
+      prop("comment", "string"),
+    ],
+    links: [feeds(), drains()],
+  })
+  const pumps = defineDataset("pumps", {
+    schema: [col("pump_id", "string"), col("tank_id", "string"), col("label", "string")],
+  })
+  const pumpTanks = defineDataset("pump-tanks", {
+    schema: [col("pump_id", "string"), col("tank_id", "string")],
+  })
+  const projections = [
+    defineProjection("pumps", Pump)
+      .fromDataset(pumps)
+      .properties({ id: "pump_id", label: "label" })
+      .withLinks({ feeds: { link: Pump.l.feeds, sourceField: "tank_id", target: Tank } }),
+    defineProjection("pump-drains", Pump.l.drains)
+      .fromDataset(pumpTanks)
+      .sourceField("pump_id")
+      .targetField("tank_id"),
+  ]
+
+  /** Each source projection's assertion revision, with `changed` types replacing these. */
+  function revisions(
+    changed: readonly ObjectTypeWithPropertyTokens[] = [],
+    valueTypes: readonly ValueType[] = [Liters]
+  ): Record<string, string> {
+    const objectTypes = new Map<string, ObjectTypeWithPropertyTokens>(
+      [Pump, Tank].map((type) => [type.id, type])
+    )
+    for (const type of changed) objectTypes.set(type.id, type)
+    const ontology = new OntologyRegistry({
+      sources: [
+        { id: "revisions", version: "1", objectTypes: [...objectTypes.values()], valueTypes },
+      ],
+    })
+    const registry = new ProjectionRegistry({
+      projections,
+      ontology,
+      datasetsById: datasets(pumps, pumpTanks),
+    })
+    return Object.fromEntries(
+      ["pumps", "pump-drains"].map((id) => [id, registry.resolveSource(id).assertionRevision])
+    )
+  }
+
+  function withProperty(property: Property): ObjectTypeWithPropertyTokens {
+    const kept = Pump.properties.filter((candidate) => candidate.id !== property.id)
+    return { ...Pump, properties: [...kept, property] }
+  }
+
+  const before = revisions()
+
+  test("ignores what no assertion reads: a property nothing maps, or its schema", () => {
+    expect(revisions([withProperty(prop("note", "string"))])).toEqual(before)
+    expect(revisions([withProperty(prop("comment", "integer"))])).toEqual(before)
+  })
+
+  test("changes with a mapped property", () => {
+    const after = revisions([withProperty(prop("label", "string", { nullable: true }))])
+    expect(after.pumps).not.toBe(before.pumps)
+    expect(after["pump-drains"]).toBe(before["pump-drains"])
+  })
+
+  test("changes with the value types a mapped link reaches", () => {
+    const integerLiters = defineValueType({ id: "Liters", name: "Liters", schema: "integer" })
+    const after = revisions([], [integerLiters])
+    expect(after.pumps).not.toBe(before.pumps)
+    expect(after["pump-drains"]).toBe(before["pump-drains"])
+  })
+
+  test("changes with the link each projection maps, and only that one", () => {
+    const feedsOne = revisions([{ ...Pump, links: [feeds("one"), drains()] }])
+    const drainsOne = revisions([{ ...Pump, links: [feeds(), drains("one")] }])
+    expect(feedsOne.pumps).not.toBe(before.pumps)
+    expect(feedsOne["pump-drains"]).toBe(before["pump-drains"])
+    expect(drainsOne.pumps).toBe(before.pumps)
+    expect(drainsOne["pump-drains"]).not.toBe(before["pump-drains"])
+  })
+
+  test("changes with the supertypes of a link target", () => {
+    const Storage = defineObjectType({
+      id: "Storage",
+      name: "Storage",
+      properties: [prop("id", "string", { primary: true, required: true })],
+    })
+    const after = revisions([Storage, { ...Tank, parents: ["Storage"] }])
+    expect(after.pumps).not.toBe(before.pumps)
+    expect(after["pump-drains"]).not.toBe(before["pump-drains"])
+  })
+
+  test("changes with what every object must hold, mapped or not", () => {
+    const after = revisions([withProperty(prop("serial", "string", { required: true }))])
+    expect(after.pumps).not.toBe(before.pumps)
+    expect(after["pump-drains"]).not.toBe(before["pump-drains"])
   })
 })

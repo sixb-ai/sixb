@@ -341,6 +341,7 @@ export function runOntologyStorageContractSuite<TStorage extends OntologyStorage
             projectionRevision: identity.projectionRevision,
             ownershipHash: identity.ownershipHash,
             ontologyRevision: identity.ontologyRevision,
+            assertionRevision: "assertion-contract-revision",
             createdAt: "2026-01-01T00:00:00.000Z",
           })
         ).rejects.toThrow("identity")
@@ -355,6 +356,7 @@ export function runOntologyStorageContractSuite<TStorage extends OntologyStorage
           projectionRevision: identity.projectionRevision,
           ownershipHash: identity.ownershipHash,
           ontologyRevision: identity.ontologyRevision,
+          assertionRevision: "assertion-contract-revision",
           createdAt: "2026-01-01T00:00:00.000Z",
         } as const
         const staging = await storage.ontology.sources.beginMaterialization(begin)
@@ -581,6 +583,7 @@ export function runOntologyStorageContractSuite<TStorage extends OntologyStorage
           projectionRevision: identity.projectionRevision,
           ownershipHash: identity.ownershipHash,
           ontologyRevision: identity.ontologyRevision,
+          assertionRevision: "assertion-contract-revision",
           createdAt: "2026-01-01T00:00:00.000Z",
         } as const
         await storage.ontology.sources.beginMaterialization(begin)
@@ -694,6 +697,7 @@ export function runOntologyStorageContractSuite<TStorage extends OntologyStorage
           projectionRevision: identity.projectionRevision,
           ownershipHash: identity.ownershipHash,
           ontologyRevision: identity.ontologyRevision,
+          assertionRevision: "assertion-contract-revision",
           createdAt: "2026-01-01T00:00:00.000Z",
         })
 
@@ -765,6 +769,7 @@ export function runOntologyStorageContractSuite<TStorage extends OntologyStorage
           projectionRevision: again.identity.projectionRevision,
           ownershipHash: again.identity.ownershipHash,
           ontologyRevision: again.identity.ontologyRevision,
+          assertionRevision: "assertion-contract-revision",
           createdAt: "2026-01-03T00:30:00.000Z",
         })
         await storage.ontology.sources.markReady({
@@ -1358,6 +1363,7 @@ async function createReadyEmptyCandidate(
     projectionRevision: identity.projectionRevision,
     ownershipHash: identity.ownershipHash,
     ontologyRevision: identity.ontologyRevision,
+    assertionRevision: "assertion-contract-revision",
     createdAt: identity.datasetVersion.createdAt,
   })
   await storage.ontology.sources.markReady({

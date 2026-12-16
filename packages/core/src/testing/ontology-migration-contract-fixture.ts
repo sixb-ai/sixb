@@ -340,6 +340,7 @@ export async function openReplacementPlan(storage: Storage, at: string): Promise
       projectionRevision: identity.projectionRevision,
       ownershipHash: identity.ownershipHash,
       ontologyRevision: identity.ontologyRevision,
+      assertionRevision: "assertion-contract-revision",
       createdAt: AT,
     })
     await storage.ontology.sources.markReady({
