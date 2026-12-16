@@ -224,6 +224,7 @@ export async function startOrchestratorRuntime(
             runs: {
               storage: sixb.storage,
               events: sixb.events,
+              broker: sixb.broker,
               workflowConcurrencyLimits: workflowConcurrencyLimits(
                 sixb.definitions.workflows.list()
               ),

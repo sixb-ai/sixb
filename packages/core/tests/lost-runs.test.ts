@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test"
-import { InMemoryStorage } from "../src"
+import { InMemoryBroker, InMemoryStorage } from "../src"
+import { AGENT_RUN_CANCEL_RECORD, agentRunControlStreamId } from "../src/agents/streams/protocol"
 import type { EventsAppendInput } from "../src/events/service"
 import type { PipelineRunRecord, SyncRunRecord, WorkflowRunRecord } from "../src/storage"
 import { ORPHANED_RUN_AFTER_MS, RUN_LEASE_MS } from "../src/storage/run-claim"
@@ -44,6 +45,7 @@ function createFixture() {
 
   return {
     storage,
+    events,
     emitted,
     pass: (limit?: number, at = now) => endLostRuns({ projectId, storage, events, now: at, limit }),
     count: () => countLostRuns({ projectId, storage, events, now }),
@@ -402,6 +404,24 @@ describe("endLostRuns", () => {
     expect(nodes.nodes.map((node) => node.status)).toEqual(["cancelled"])
     expect(fixture.emitted).toMatchObject([
       { type: "workflow.run.finished", payload: { runId: "wf-stale", status: "cancelled" } },
+    ])
+  })
+
+  // Reproduce: drop `broker` from the workflow lane's calls; the agent step goes on calling its
+  // model until its next write, which its ended node refuses.
+  test("tells the agent step of a workflow run it ends to stop", async () => {
+    const fixture = createFixture()
+    const broker = new InMemoryBroker()
+    await fixture.parkWorkflow("wf-stale", new Date(now.getTime() - 7 * 24 * 60 * 60_000))
+
+    await endLostRuns({ projectId, storage: fixture.storage, events: fixture.events, broker, now })
+
+    const control = await broker.read({
+      projectId,
+      streamId: agentRunControlStreamId("wf-stale:node:0"),
+    })
+    expect(control.records).toMatchObject([
+      { name: AGENT_RUN_CANCEL_RECORD, payload: { runId: "wf-stale:node:0" } },
     ])
   })
 

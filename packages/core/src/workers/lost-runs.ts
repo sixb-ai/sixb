@@ -1,3 +1,4 @@
+import type { Broker } from "../broker"
 import { captureSixbFailure, withFailureMessage } from "../errors/internal"
 import type { SixbFailure } from "../errors/types"
 import type { DomainEventLog, EventsAppendInput } from "../events/service"
@@ -7,6 +8,7 @@ import {
   cancelWorkflowChildren,
   cancelWorkflowRunWithWaits,
   endWorkflowRunChildren,
+  signalAgentNodes,
 } from "../workflows/cancel"
 
 const DEFAULT_LIMIT = 100
@@ -33,6 +35,8 @@ export interface EndLostRunsInput {
     "executions" | "syncRuns" | "pipelineRuns" | "workflowRuns" | "transaction"
   >
   readonly events: Pick<DomainEventLog, "emit">
+  /** Tells the workflow agent steps a cancel ends to stop, as a cancel from the API does. */
+  readonly broker?: Broker
   readonly now: Date
   /** Most runs of each primitive one call looks at, longest lost first. */
   readonly limit?: number
@@ -257,7 +261,7 @@ async function endDueRun<TRun extends LostRunCandidate>(
 
 type KindInput = Pick<
   EndLostRunsInput,
-  "projectId" | "storage" | "events" | "now" | "workflowConcurrencyLimits"
+  "projectId" | "storage" | "events" | "broker" | "now" | "workflowConcurrencyLimits"
 >
 
 function syncRuns({ projectId, storage }: KindInput) {
@@ -316,7 +320,14 @@ function pipelineRuns({ projectId, storage }: KindInput) {
   } satisfies RunKind<NonNullable<Awaited<ReturnType<typeof runs.getById>>>>
 }
 
-function workflowRuns({ projectId, storage, events, now, workflowConcurrencyLimits }: KindInput) {
+function workflowRuns({
+  projectId,
+  storage,
+  events,
+  broker,
+  now,
+  workflowConcurrencyLimits,
+}: KindInput) {
   const runs = storage.workflowRuns
   if (!runs) return undefined
 
@@ -332,14 +343,15 @@ function workflowRuns({ projectId, storage, events, now, workflowConcurrencyLimi
     listDue: (filter) => runs.listDue({ ...filter, projectId }),
 
     async cancelDue(run, failure) {
-      const { run: cancelled } = await cancelWorkflowRunWithWaits(storage, {
+      const { run: cancelled, nodes } = await cancelWorkflowRunWithWaits(storage, {
         projectId,
         runId: run.id,
         cancelledAt: now,
         error: failure,
         agentError: () => failure,
       })
-      await endWorkflowRunChildren({ storage, events }, cancelled, { source: SOURCE })
+      await signalAgentNodes(broker, projectId, nodes)
+      await endWorkflowRunChildren({ storage, events, broker }, cancelled, { source: SOURCE })
 
       return {
         type: "workflow.run.finished",
@@ -364,7 +376,7 @@ function workflowRuns({ projectId, storage, events, now, workflowConcurrencyLimi
       })
       if (!finished) return null
 
-      await endWorkflowRunChildren({ storage, events }, finished, { source: SOURCE })
+      await endWorkflowRunChildren({ storage, events, broker }, finished, { source: SOURCE })
 
       return {
         finished: {
@@ -401,6 +413,7 @@ function workflowRuns({ projectId, storage, events, now, workflowConcurrencyLimi
           events,
           source: SOURCE,
         })
+        await signalAgentNodes(broker, projectId, cancelled.nodes)
         settled += cancelled.runs.length
       }
 
