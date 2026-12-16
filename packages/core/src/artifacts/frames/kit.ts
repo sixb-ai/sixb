@@ -637,7 +637,7 @@ export const FRAME_DOCUMENT_CSS = kit(`  :root {
   }
   /* Until the content is cut into pages, it shows as nothing: never as one long column. */
   html.sixb-pages:not([data-sixb-pages]) body { visibility: hidden !important; }
-  .sixb-pages, .sixb-paper, .sixb-paper-content {
+  .sixb-pages, .sixb-paper, .sixb-paper-content, .sixb-flow {
     box-sizing: content-box !important;
     max-width: none !important;
     margin: 0 !important;

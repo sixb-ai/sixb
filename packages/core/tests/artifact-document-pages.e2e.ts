@@ -25,7 +25,7 @@ const section = (number: number) => `
   <h2 id="part-${number}">Part ${number}</h2>
   ${paragraphs(3, `Part ${number} opening`)}
   <ol>${Array.from({ length: 14 }, (_, index) => `<li>Step ${index + 1} of part ${number}, long enough to wrap onto a second line of the page.</li>`).join("")}</ol>
-  <table><thead><tr><th>Item</th><th>Description</th><th>Amount</th></tr></thead><tbody>
+  <table><thead><tr><th id="item-${number}">Item</th><th>Description</th><th>Amount</th></tr></thead><tbody>
   ${Array.from({ length: 24 }, (_, index) => `<tr><td>Row ${number}.${index + 1}</td><td>${index % 3 ? "Short" : "A much longer description of this line item"}</td><td>$${(index + 1) * 125}</td></tr>`).join("")}
   </tbody></table>
   <figure><svg width="480" height="200"><rect width="480" height="200" fill="#ddd"/></svg><figcaption>Figure ${number}</figcaption></figure>
@@ -74,6 +74,31 @@ const TOO_TALL = `<!doctype html>
   <p>${"x".repeat(400)}</p>
   <table><thead><tr><th>Head</th></tr></thead><tbody><tr><td style="height: 1500px">Tall row</td></tr><tr><td>After</td></tr></tbody></table>
   <p id="end">The end.</p>
+</body></html>`
+
+/**
+ * Layouts a page cuts differently from a column of blocks: a cover set taller than a page, columns
+ * side by side, Japanese text, and a list numbered down.
+ */
+const LAYOUTS = `<!doctype html>
+<html lang="ja"><head><meta charset="utf-8">
+<style>
+  body { font: 16px/24px Georgia, serif }
+  p { margin: 0 0 12px }
+  .cover { display: flex; flex-direction: column; justify-content: space-between; min-height: 1400px }
+  .part { break-before: page }
+  .columns { display: grid; grid-template-columns: 1fr 1fr; gap: 16px }
+</style></head><body>
+  <section class="cover"><h1 id="title">Cover</h1><p id="subtitle">Subtitle</p><p id="foot">Foot</p></section>
+  <section class="part">
+    <div style="height: 600px"></div>
+    <div class="columns"><div id="main">${paragraphs(3, "Main")}</div><aside id="side">Beside it</aside></div>
+  </section>
+  <section class="part">
+    <div style="height: 860px"></div>
+    <p id="unspaced">${"日本語の文章です。".repeat(60)}</p>
+  </section>
+  <ol class="part" reversed>${Array.from({ length: 60 }, (_, index) => `<li>Item ${60 - index}</li>`).join("")}</ol>
 </body></html>`
 
 /** A list of what a query returns, long enough to run onto several pages. */
@@ -203,7 +228,7 @@ describe.skipIf(!playwright)(`a designed document's pages in ${engine}`, () => {
       const pages = await page.evaluate(() => {
         const contents = Array.from(document.querySelectorAll(".sixb-paper-content"))
         const ids = Array.from(document.querySelectorAll("[id]"), (element) => element.id)
-        // A table's header repeats on each page it runs onto: counted once.
+        // A table's header repeats on each page it runs onto: its words counted once.
         for (const header of Array.from(
           document.querySelectorAll("table[data-sixb-continued] > thead")
         )) {
@@ -225,6 +250,7 @@ describe.skipIf(!playwright)(`a designed document's pages in ${engine}`, () => {
       // The cover, then each part on pages of its own, its forced break kept inside the grid too.
       expect(pages.count).toBeGreaterThanOrEqual(7)
       expect(pages.overflowing).toBe(0)
+      // Reproduce by repeating a table's header with its ids: each part's header id is doubled.
       expect(pages.duplicateIds).toBe(0)
       expect(pages.words).toBe(await wordsUncut(`proposal-${grid}`, html))
       for (const number of [1, 2, 3]) {
@@ -380,6 +406,44 @@ describe.skipIf(!playwright)(`a designed document's pages in ${engine}`, () => {
     expect(after.sheets).toBe(after.pages)
     expect(after.overflowing).toBe(0)
     expect(after.titles).toBe(140)
+    await page.close()
+  })
+
+  test("cuts a tall cover, side-by-side columns, unspaced text and a list numbered down", async () => {
+    const page = await open("layouts.html", LAYOUTS)
+    const placed = await page.evaluate(() => {
+      const sheet = (selector: string) =>
+        Number(document.querySelector(selector)?.closest(".sixb-paper")?.getAttribute("data-page"))
+      const numbers: number[] = []
+      for (const list of Array.from(document.querySelectorAll<HTMLOListElement>("ol[reversed]"))) {
+        let number = list.start
+        for (const item of Array.from(list.children)) {
+          if (!item.hasAttribute("data-sixb-continued")) numbers.push(number)
+          number -= 1
+        }
+      }
+      const contents = Array.from(document.querySelectorAll(".sixb-paper-content"))
+      return {
+        cover: [sheet("#title"), sheet("#subtitle"), sheet("#foot")],
+        columns: [sheet("#main"), sheet("#side")],
+        part: sheet(".part"),
+        unspaced: [sheet("#unspaced"), sheet("p[data-sixb-continued]")],
+        numbers,
+        overflowing: contents.filter((content) => content.scrollHeight > content.clientHeight)
+          .length,
+      }
+    })
+    // Reproduce by keeping a tall element's own min-height when it is cut: each of the cover's
+    // three parts goes on a page of its own.
+    expect(placed.cover).toEqual([1, 1, 1])
+    // Reproduce by not keeping a one-line grid whole: the first column starts on the part's page
+    // and the one beside it on the next.
+    expect(placed.columns).toEqual([placed.part + 1, placed.part + 1])
+    // Reproduce by breaking text only at spaces: the paragraph moves whole to the next page.
+    expect(placed.unspaced).toEqual([placed.part + 2, placed.part + 3])
+    // Reproduce by counting a reversed list's continuation up rather than down.
+    expect(placed.numbers).toEqual(Array.from({ length: 60 }, (_, index) => 60 - index))
+    expect(placed.overflowing).toBe(0)
     await page.close()
   })
 
