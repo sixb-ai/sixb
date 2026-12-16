@@ -4,8 +4,8 @@ import { AgentExecutionLostError } from "./run-fence"
 import { type AgentRunSessionHost, claimAgentRun } from "./run-session"
 
 // A run is held by whoever renews its lease. Once the lease recorded on the run lapses, its run
-// token fails closed and nothing may write to it any more, so the run can be ended here: by a
-// worker's repair pass, or by a server that runs no agent worker at all.
+// token fails closed and nothing may write to it any more, so the run can be ended here, by the
+// orchestrator's `agent-liveness` pass.
 
 /**
  * The runner running a turn or child stopped, or died, before finishing it. The run is recorded

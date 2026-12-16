@@ -48,42 +48,89 @@ export function agentRunSessionHost(host: AgentRepairsHost): AgentRunSessionHost
 }
 
 /**
- * Repairs what a turn's end, or a crash, left undone, in the orchestrator: no agent worker may be
- * running, and a runner on a computer has none behind it. Each repair goes on when another fails,
- * and the next pass tries that one again.
+ * Ends what nobody renews any more, in the orchestrator, whether or not an agent worker runs: a
+ * runner on a computer has none behind it. Kept apart from `repairAgentWork`, whose held calls run
+ * actions that can take minutes, so a slow one never keeps a lapsed turn running.
  *
  * - Turns and children whose lease lapsed end interrupted: nothing claims a running turn again.
  * - Children whose parent ended are cancelled.
- * - Held calls are repaired: expired, run after a crash, and their turns resumed.
- * - What a turn's end did not start from a thread's inbox, it starts.
- * - Every conversation whose turn vectors are behind is asked for, which is how existing
- *   conversations get indexed.
- * - Computer sessions no `sixb` renewed end.
+ * - Computer sessions no `sixb` renewed end, and their computers go offline.
  */
-export async function repairAgents(host: AgentRepairsHost): Promise<void> {
+export async function repairAgentLiveness(
+  host: AgentRepairsHost,
+  signal?: AbortSignal
+): Promise<void> {
   const sessions = agentRunSessionHost(host)
   if (!sessions) return
   const agents = sessions.storage.agents
 
-  await repair("end lapsed agent runs", async () => {
-    // Runs whose runner stopped renewing them first: their children's parents end with them.
-    await endLapsedAgentRuns(sessions, { leaseMs: RUN_LEASE_MS })
-    await cancelOrphanedSubagents(sessions)
-  })
-  await repair("repair Agent approvals", () => repairAgentApprovals({ host, agents }))
-  await repair("repair Agent thread inboxes", () => repairAgentInboxes(sessions))
-  await repair("ask to index Agent threads", async () => {
-    await getAgentTurnIndexing(host)?.repair()
-  })
-  await repair("end lapsed computer sessions", () => endLapsedComputerSessions(host, agents))
+  await runRepairs(signal, [
+    [
+      "end lapsed agent runs",
+      async () => {
+        // Runs whose runner stopped renewing them first: their children's parents end with them.
+        await endLapsedAgentRuns(sessions, { leaseMs: RUN_LEASE_MS })
+        await cancelOrphanedSubagents(sessions)
+      },
+    ],
+    ["end lapsed computer sessions", () => endLapsedComputerSessions(host, agents)],
+  ])
 }
 
-async function repair(what: string, run: () => Promise<void>): Promise<void> {
-  try {
-    await run()
-  } catch (error) {
-    console.error(`[Sixb] Could not ${what}; retrying.`, error)
+/**
+ * Finishes what a turn's end, or a crash, left undone, in the orchestrator, whether or not an agent
+ * worker runs.
+ *
+ * - Held calls are repaired: expired, run after a crash, and their turns resumed.
+ * - What a turn's end did not start from a thread's inbox, it starts.
+ * - Every conversation whose turn vectors are behind is asked for, which is how existing
+ *   conversations get indexed.
+ */
+export async function repairAgentWork(host: AgentRepairsHost, signal?: AbortSignal): Promise<void> {
+  const sessions = agentRunSessionHost(host)
+  if (!sessions) return
+  const agents = sessions.storage.agents
+
+  await runRepairs(signal, [
+    ["repair Agent approvals", () => repairAgentApprovals({ host, agents })],
+    ["repair Agent thread inboxes", () => repairAgentInboxes(sessions)],
+    [
+      "ask to index Agent threads",
+      async () => {
+        await getAgentTurnIndexing(host)?.repair()
+      },
+    ],
+  ])
+}
+
+/**
+ * Runs every repair, each one whether or not the one before failed, until `signal` stops them.
+ * Then throws once for those that failed, so the pass reports it and the next one tries again.
+ */
+async function runRepairs(
+  signal: AbortSignal | undefined,
+  repairs: readonly (readonly [string, () => Promise<void>])[]
+): Promise<void> {
+  const failures: { readonly what: string; readonly error: unknown }[] = []
+
+  for (const [what, run] of repairs) {
+    signal?.throwIfAborted()
+    try {
+      await run()
+    } catch (error) {
+      failures.push({ what, error })
+    }
   }
+
+  if (failures.length === 0) return
+  throw new AggregateError(
+    failures.map((failure) => failure.error),
+    `[Sixb] Could not ${failures.map((failure) => `${failure.what} (${errorText(failure.error)})`).join("; ")}.`
+  )
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
 }
 
 /** Cancels the queued and running children whose parent is no longer an active conversation. */

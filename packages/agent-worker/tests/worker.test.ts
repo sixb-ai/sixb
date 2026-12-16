@@ -89,7 +89,7 @@ import {
   publishAgentRunCancel,
   readAgentRunDelegation,
   readAgentRunPlan,
-  repairAgents,
+  repairAgentLiveness,
   type WorkflowAgentNodeSession,
 } from "@sixb/core/internal/agents"
 import { agentRunStreamId } from "@sixb/core/internal/agents/streams"
@@ -190,7 +190,6 @@ import { workerChildren } from "../src/child-runner"
 import { MAX_AGENT_DELIVERY_ATTEMPTS } from "../src/delivery-policy"
 import { ephemeralRunSandbox } from "../src/ephemeral-run-sandbox"
 import { runnerContext } from "../src/execution-context"
-import { isTerminalRun } from "../src/run-fate"
 import { childSandbox, conversationSandbox, workflowStepSandbox } from "../src/run-sandboxes"
 import type {
   AgentRunnerContext,
@@ -11482,7 +11481,7 @@ describe("AgentWorker", () => {
       const child = await underFakeTime(
         async () => {
           const run = await storage.runs.getById({ projectId: PROJECT_ID, id: spawned.runId })
-          return run && isTerminalRun(run) ? run : null
+          return run && run.status !== "queued" && run.status !== "running" ? run : null
         },
         "the child's end",
         1_000
@@ -11616,14 +11615,14 @@ describe("AgentWorker", () => {
     true,
     false,
   ])("ends a child its runner left running once its lease lapsed (parent ended: %s)", async (parentEnded) => {
-    // Removal proof: drop endLapsedAgentRuns from repairAgents, and the child is only sent a
+    // Removal proof: drop endLapsedAgentRuns from repairAgentLiveness, and the child is only sent a
     // cancel no runner hears: it never ends.
     const model = answerModel()
     const sixb = buildSixb(model)
     const storage = agentStorageOf(sixb)
     const worker = new AgentWorker(sixb, workerOptions())
     const modelCalls = spyOn(model, "stream")
-    let stopRepairs = () => {}
+    let stopRepairs = async () => {}
 
     jest.useFakeTimers()
     try {
@@ -11668,7 +11667,7 @@ describe("AgentWorker", () => {
       expect(child.completedAt?.getTime()).toBeGreaterThanOrEqual(leaseExpiresAt.getTime())
       expect(modelCalls).not.toHaveBeenCalled()
     } finally {
-      stopRepairs()
+      await stopRepairs()
       await stopUnderFakeTime(worker)
       jest.useRealTimers()
       modelCalls.mockRestore()
@@ -12634,7 +12633,7 @@ describe("AgentWorker", () => {
     const request = await requestAgent(sixb, { text: "recover" })
     jest.useFakeTimers()
     const worker = new AgentWorker(sixb, workerOptions())
-    let stopRepairs = () => {}
+    let stopRepairs = async () => {}
     try {
       await worker.start()
       await underFakeTime(() => started.count === 1, "model stream started", 0)
@@ -12666,7 +12665,7 @@ describe("AgentWorker", () => {
       await reporter.flush()
       expect(reportCount).toBe(0)
     } finally {
-      stopRepairs()
+      await stopRepairs()
       await stopUnderFakeTime(worker)
       jest.useRealTimers()
       logged.mockRestore()
@@ -14508,7 +14507,7 @@ describe("AgentWorker", () => {
   })
 
   test("ends a turn whose runner stopped renewing it once its lease lapses", async () => {
-    // Removal proof: drop endLapsedAgentRuns from repairAgents; the turn stays running and its
+    // Removal proof: drop endLapsedAgentRuns from repairAgentLiveness; the turn stays running and its
     // thread locked.
     const model = answerModel()
     const sixb = buildSixb(model)
@@ -14557,7 +14556,7 @@ describe("AgentWorker", () => {
         .catch((caught: unknown) => caught)
       expect(error).toBeInstanceOf(AgentStorageError)
     } finally {
-      stopRepairs()
+      await stopRepairs()
       await worker.stop()
       modelCalls.mockRestore()
     }
@@ -18310,7 +18309,7 @@ runRunRecoveryContractSuite("Agent", async () => {
 
     // No worker takes a turn up again: the orchestrator's repairs end it.
     async redeliver() {
-      await repairAgents(sixb)
+      await repairAgentLiveness(sixb)
       await waitFor(isOver, { label: "the run ended" })
     },
 

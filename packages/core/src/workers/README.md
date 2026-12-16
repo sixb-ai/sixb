@@ -111,7 +111,7 @@ What stays specific, and why:
   matches; the projections pass admits a run for the current revision from the lake.
 - **Agents** claim queued conversation turns with `claimNextAgentRun`, which starts the oldest one
   the cloud runs through the run session, under a lease on the run's own clock. A running turn is
-  never claimed again: the orchestrator's `agents` pass ends a lost one, children and held
+  never claimed again: the orchestrator's `agent-liveness` pass ends a lost one, children and held
   approvals with it, once its lease lapsed. Turns and workflow agent nodes share the worker's slots, and its
   claims alternate between the two tables. A queued turn's activity on the broker wakes an idle
   worker, so a conversation does not wait for the poll.
@@ -260,7 +260,7 @@ trigger join one: a join is kept for good, and that run never reads what the tri
 | Waiting workflow run | due 7 days ago (`listDue`), with what it waits for | the next claim of a worker that can resume it, before then |
 | Workflow child | its parent ended and its cascade did not reach it (`children.listOrphaned`) | the parent's cascade (`endWorkflowRunChildren`, a bounded batch inline) |
 | Projection | never here: a run for a newer dataset version supersedes it instead (`superseded`, on its claim) | its claim, however long ago it was queued or its lease lapsed (`neverStale`): a late run only brings its objects to the version it was for, only the token releases its candidate, and a run whose commit landed must not fail |
-| Agent turn | never here | the orchestrator's `agents` pass, which ends a lapsed turn `cancelled` (`interrupted`) with its children and held approvals, through a run session (`repairAgents`) |
+| Agent turn | never here | the orchestrator's `agent-liveness` pass, which ends a lapsed turn `cancelled` (`interrupted`) with its children and held approvals, through a run session (`repairAgentLiveness`) |
 
 It asks each store for those runs alone (`listLost`, `listDue`), from the
 `(project_id, status, ...)` index: queued and running rows are few however long the history, so a

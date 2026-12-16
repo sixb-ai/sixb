@@ -1,5 +1,4 @@
 import { AgentExecutionLostError } from "@sixb/core/internal/agents"
-import type { AgentRunRecord } from "@sixb/core/storage"
 import { shouldRetryAgentPreparation } from "./delivery-policy"
 
 // What every run the worker runs shares, a turn's and a child's: its fate, and how its preparation
@@ -9,10 +8,6 @@ import { shouldRetryAgentPreparation } from "./delivery-policy"
 export const PRESTART_RETRY_BACKOFF_MS = 5_000
 /** A run's own preparation retries quickly first, so a storage blip does not delay the answer. */
 export const PREPARATION_RETRY_BACKOFF_MS = [250, 1_000, PRESTART_RETRY_BACKOFF_MS] as const
-
-export function isTerminalRun(run: AgentRunRecord): boolean {
-  return run.status !== "queued" && run.status !== "running"
-}
 
 /** Waits `ms`, or until `signal` aborts. With `ms` not finite, only for the abort. */
 export async function waitForAbort(ms: number, signal: AbortSignal): Promise<void> {

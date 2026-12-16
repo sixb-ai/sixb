@@ -91,7 +91,7 @@ import {
 } from "../maintenance/lake-retention"
 import { type MaintenanceFailure, MaintenanceLoop, type MaintenancePass } from "../maintenance/loop"
 import { OntologyMaintenance } from "../maintenance/ontology-maintenance"
-import { agentsPass } from "../maintenance/passes/agents-pass"
+import { agentsPasses } from "../maintenance/passes/agents-pass"
 import { cronPass } from "../maintenance/passes/cron-pass"
 import { directoryPass } from "../maintenance/passes/directory-pass"
 import { jobsPass } from "../maintenance/passes/jobs-pass"
@@ -606,7 +606,7 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
   }
 
   private agentPasses(): readonly MaintenancePass[] {
-    return this.storage.agents ? [agentsPass(this)] : []
+    return this.storage.agents ? agentsPasses(this) : []
   }
 
   private directoryPasses(): readonly MaintenancePass[] {

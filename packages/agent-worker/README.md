@@ -59,8 +59,8 @@ For agent execution, `sixb` must provide `storage.agents`, `storage.aiUsage`, `s
   children's with it. A turn whose runner stopped renewing it is never run again: it streamed and
   billed already, so the orchestrator's repairs end it `cancelled` with
   `finishReason: "interrupted"` once its lease lapsed, children and held approvals with it, and the
-  user chooses whether to run it again. This worker repairs nothing: none of its kind may be
-  running.
+  user chooses whether to run it again. This worker repairs nothing: the orchestrator does,
+  whether or not an agent worker runs.
 - The jobs an agent's work leaves that need no sandbox, `agent.thread.index` and
   `agent.model-call.check`, are not this worker's: `agentJobHandlers(sixb)` hands them to the
   orchestrator's job worker, so they never take a turn's slot. See

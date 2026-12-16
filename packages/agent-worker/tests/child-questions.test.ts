@@ -772,7 +772,7 @@ describe("a turn that ends while a child waits on its question", () => {
       const endedAfterWest = Number(finished.completedAt) - Number(west.completedAt)
       expect(endedAfterWest).toBeLessThan(1_000)
     } finally {
-      stopRepairs()
+      await stopRepairs()
       await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })

@@ -184,7 +184,12 @@ export { runModelLoop } from "./model-loop"
 export { agentRunConversationShared } from "./participants"
 export { registerAgentQueuedTurn, startQueuedAgentTurn } from "./queued-turn"
 export { agent } from "./reference"
-export { type AgentRepairsHost, agentRunSessionHost, repairAgents } from "./repairs"
+export {
+  type AgentRepairsHost,
+  agentRunSessionHost,
+  repairAgentLiveness,
+  repairAgentWork,
+} from "./repairs"
 export {
   AGENT_MESSAGE_DELIVERIES,
   type AgentMessageDelivery,

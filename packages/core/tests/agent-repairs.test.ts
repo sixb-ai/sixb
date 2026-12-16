@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import { SixbHost } from "../src"
 import { createAgentRunExecutionToken } from "../src/agents"
+import { repairAgentWork } from "../src/agents/repairs"
+import { AGENT_ACTIVITY_STREAM_ID } from "../src/agents/streams/protocol"
 import type { InMemoryStorage } from "../src/storage"
 import { createTestAgentExecution } from "../src/testing"
 import { testLanguageModel } from "./helpers/language-model"
@@ -17,7 +19,7 @@ function setup() {
     models: { language: [testLanguageModel()] },
     ...deps,
   })
-  return { sixb, storage: deps.storage }
+  return { sixb, storage: deps.storage, broker: deps.broker }
 }
 
 /** A turn some runner started, holding it until `leaseExpiresAt`. */
@@ -69,10 +71,10 @@ async function queuedChild(
 }
 
 describe("the orchestrator's agent repairs", () => {
-  // Reproduce: drop the agents pass from `SixbHost.startMaintenance`; the child stays queued, the
-  // turn running, and the session live, since no agent worker runs to repair them.
-  test("cancel an orphaned child, end a lapsed turn and a lapsed session, with no agent worker", async () => {
-    const { sixb, storage } = setup()
+  // Reproduce: drop the agent passes from `SixbHost.startMaintenance`, or a step from
+  // `repairAgentLiveness`; the child stays queued, the turn running, or the computer online.
+  test("cancel an orphaned child, end a lapsed turn and take a lapsed computer offline, with no agent worker", async () => {
+    const { sixb, storage, broker } = setup()
     const runs = storage.agents.runs
     const read = async (id: string) => (await runs.getById({ projectId, id }))?.status
 
@@ -91,24 +93,75 @@ describe("the orchestrator's agent repairs", () => {
       computer: { id: "cmp_laptop", name: "Laptop", folder: "/work/sixb" },
       expiresAt: new Date(Date.now() - 1),
     })
+    const offline = async () => {
+      const { records } = await broker.read({ projectId, streamId: AGENT_ACTIVITY_STREAM_ID })
+      return records.some(({ payload }) => {
+        if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return false
+        return payload.computerId === "cmp_laptop" && payload.online === false
+      })
+    }
 
     const maintenance = sixb.startMaintenance([])
     try {
-      expect(
-        await waitFor(
-          () => read(child.id),
-          (status) => status === "cancelled"
-        )
-      ).toBe("cancelled")
+      // The computer goes offline last, after both runs ended.
+      expect(await waitFor(offline, (announced) => announced)).toBe(true)
+      expect(await read(child.id)).toBe("cancelled")
       expect(await runs.getById({ projectId, id: lapsed.id })).toMatchObject({
         status: "cancelled",
         finishReason: "interrupted",
       })
-      expect(await storage.agents.computers.removeLapsed({ projectId, now: new Date() })).toEqual(
-        []
-      )
     } finally {
       await maintenance.stop()
     }
+  })
+
+  // Reproduce: drop `repairAgentApprovals` from `repairAgentWork`; the call stays pending.
+  test("expire a held call nobody decided in time, with no agent worker", async () => {
+    const { sixb, storage } = setup()
+    const turn = await startedTurn(storage, "run_waiting", new Date(Date.now() + 60_000))
+    await storage.agents.approvals.request({
+      id: "apr_late",
+      projectId,
+      runId: turn.id,
+      callerRunId: turn.id,
+      executionToken: turn.execution?.token ?? "",
+      requestedBy: owner,
+      mode: "manual",
+      call: {
+        kind: "workflow",
+        workflowId: "send-reminders",
+        input: {},
+        workflowRunId: "run_reminders",
+      },
+      createdAt: new Date(Date.now() - 60_000),
+      expiresAt: new Date(Date.now() - 1),
+    })
+    const status = async () =>
+      (await storage.agents.approvals.getById({ projectId, id: "apr_late" }))?.status
+
+    const maintenance = sixb.startMaintenance([])
+    try {
+      expect(await waitFor(status, (value) => value === "expired")).toBe("expired")
+    } finally {
+      await maintenance.stop()
+    }
+  })
+
+  // Reproduce: catch each step's error in `runRepairs` without throwing after; the pass reports
+  // itself healthy while its repairs fail.
+  test("report the repairs that failed, after running the others", async () => {
+    const { sixb, storage } = setup()
+    storage.agents.approvals.expireDue = () => Promise.reject(new Error("storage is down"))
+    let inboxesRepaired = false
+    const listWaiting = storage.agents.inbox.listWaitingThreads.bind(storage.agents.inbox)
+    storage.agents.inbox.listWaitingThreads = (input) => {
+      inboxesRepaired = true
+      return listWaiting(input)
+    }
+
+    const error = await repairAgentWork(sixb).catch((caught: unknown) => caught)
+
+    expect(String(error)).toContain("Could not repair Agent approvals (storage is down)")
+    expect(inboxesRepaired).toBe(true)
   })
 })

@@ -26,8 +26,8 @@ const REPAIR_PAGE_SIZE = 100
 /**
  * The repair pass for held calls, after a crash or a resume held back:
  * - expire the calls nobody decided in time;
- * - run the approved calls whose run was lost, once their claim is stale, so that two workers, or a
- *   worker and the decision still running the call, never both run it;
+ * - run the approved calls whose run was lost, once their claim is stale, so that two repairs, or a
+ *   repair and the decision still running the call, never both run it;
  * - resume the paused turns whose calls are all decided, and stop the ones that never can, so that
  *   no turn is tried again and again. The thread's next message reports their calls.
  */
