@@ -27,9 +27,9 @@ const PENDING_LIMIT_INTERVALS = 2
 // run ahead of the database's; the sweep leaves sessions alone until this long past expiry.
 const ABANDONED_UPLOAD_SWEEP_DELAY_MS = 5 * 60_000
 const ABANDONED_UPLOAD_ABORT_GRACE_MS = 15 * 60_000
-// One abandoned candidate of a large projection holds hundreds of thousands of rows. Batches this
-// size keep each delete short while clearing such a candidate within a pass.
-const ABANDONED_SOURCE_PURGE_BATCH = 50_000
+// A re-read of a large projection retires, and an abandoned candidate leaves, hundreds of thousands
+// of source rows. Batches this size keep each delete short while clearing them within a pass.
+const SOURCE_PURGE_BATCH = 50_000
 // An expired download URL serves nothing, but its grant records which execution exposed which
 // file. It stays this long for that audit trail.
 const EXPIRED_FILE_DOWNLOAD_RETENTION_MS = 7 * 24 * 60 * 60_000
@@ -59,7 +59,6 @@ export class OntologyMaintenance {
   private readonly blobStorage: BlobStorage | undefined
   readonly intervalMs: number
   private readonly publishedOutboxRetentionMs: number
-  private readonly terminalSourceRetentionMs: number
   private readonly cleanupLimit: number
   private readonly now: () => Date
   private readonly owners = new Set<symbol>()
@@ -78,10 +77,6 @@ export class OntologyMaintenance {
     this.publishedOutboxRetentionMs = nonnegativeInteger(
       options.publishedOutboxRetentionMs ?? DEFAULT_RETENTION_MS,
       "publishedOutboxRetentionMs"
-    )
-    this.terminalSourceRetentionMs = nonnegativeInteger(
-      options.terminalSourceRetentionMs ?? DEFAULT_RETENTION_MS,
-      "terminalSourceRetentionMs"
     )
     this.cleanupLimit = positiveInteger(
       options.cleanupLimit ?? DEFAULT_CLEANUP_LIMIT,
@@ -180,17 +175,7 @@ export class OntologyMaintenance {
     )
     // Plans go first: a source version is cleaned only once its plan is gone.
     await captureFailure(() => this.purgeSpentPlans(started, signal), failures)
-    await captureFailure(
-      () =>
-        this.storage.ontology.sources.cleanupTerminal({
-          projectId: this.projectId,
-          terminalBefore: new Date(
-            started.getTime() - this.terminalSourceRetentionMs
-          ).toISOString(),
-          limit: this.cleanupLimit,
-        }),
-      failures
-    )
+    await captureFailure(() => this.purgeRetiredSources(started, signal), failures)
     await captureFailure(() => this.purgeAbandonedSources(started, signal), failures)
     const uploads = this.storage.fileUploadSessions
     if (uploads) {
@@ -226,15 +211,30 @@ export class OntologyMaintenance {
     }
   }
 
+  /**
+   * Deletes the source rows a re-read retired, batch after batch, until none is left or the pass
+   * runs long. Nothing reads a retired row, so it goes at the first pass after its re-read.
+   */
+  private async purgeRetiredSources(started: Date, signal: AbortSignal): Promise<void> {
+    while (true) {
+      const purged = await this.storage.ontology.sources.cleanupTerminal({
+        projectId: this.projectId,
+        terminalBefore: started.toISOString(),
+        limit: SOURCE_PURGE_BATCH,
+      })
+      const exhausted = purged.rowsDeleted + purged.materializationsDeleted < SOURCE_PURGE_BATCH
+      if (exhausted || this.passedInterval(started) || signal.aborted) return
+    }
+  }
+
   /** Deletes abandoned candidates batch after batch, until none is left or the pass runs long. */
   private async purgeAbandonedSources(started: Date, signal: AbortSignal): Promise<void> {
     while (true) {
       const purged = await this.storage.ontology.sources.purgeAbandoned({
         projectId: this.projectId,
-        limit: ABANDONED_SOURCE_PURGE_BATCH,
+        limit: SOURCE_PURGE_BATCH,
       })
-      const exhausted =
-        purged.rowsDeleted + purged.materializationsDeleted < ABANDONED_SOURCE_PURGE_BATCH
+      const exhausted = purged.rowsDeleted + purged.materializationsDeleted < SOURCE_PURGE_BATCH
       if (exhausted || this.passedInterval(started) || signal.aborted) return
     }
   }
@@ -244,9 +244,9 @@ export class OntologyMaintenance {
     while (true) {
       const purged = await this.storage.ontology.replacementPlans.purge({
         projectId: this.projectId,
-        limit: ABANDONED_SOURCE_PURGE_BATCH,
+        limit: SOURCE_PURGE_BATCH,
       })
-      const exhausted = purged < ABANDONED_SOURCE_PURGE_BATCH
+      const exhausted = purged < SOURCE_PURGE_BATCH
       if (exhausted || this.passedInterval(started) || signal.aborted) return
     }
   }
