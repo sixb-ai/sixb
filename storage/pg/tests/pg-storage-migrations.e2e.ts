@@ -2471,6 +2471,67 @@ describe("Postgres storage migrations", () => {
     })
   })
 
+  test("queues again each projection run that never reached its queue and could be retried", async () => {
+    // Removal proof: drop the UPDATE from 139; the retryable run stays failed, and dispatching its
+    // dataset version again finds it by its id and starts nothing.
+    const index = indexOf("139-run-claims")
+    await withDatabase({ migrateThrough: index }, async ({ sql, context }) => {
+      const enqueueFailure = (retryable: boolean) =>
+        JSON.stringify({
+          code: "queue.enqueue_failed",
+          message: "The queue was unavailable.",
+          retryable,
+          at: "2026-11-01T12:00:00.000Z",
+        })
+      const insertRun = async (id: string, error: string) => {
+        await sql.unsafe(
+          `
+            INSERT INTO executions (
+              project_id, id, executor_kind, executor_id, source_kind, source_id,
+              correlation_id, authority_kind, authority_primitive_kind, authority_primitive_id,
+              created_at
+            ) VALUES (
+              'project-a', $1, 'projection', 'rooms', 'datasetVersion', $2, $1,
+              'trustedPrimitive', 'projection', 'rooms', '2026-11-01T12:00:00.000Z'
+            )
+          `,
+          [`execution-${id}`, id]
+        )
+        await sql.unsafe(
+          `
+            INSERT INTO projection_runs (
+              project_id, id, execution_id, projection_id, projection_kind,
+              materialization_protocol, dataset_id, dataset_version_id,
+              dataset_version_created_at, ontology_revision, projection_revision,
+              ownership_hash, object_type_id, status, queued_at, started_at, finished_at,
+              attempt, error
+            ) VALUES (
+              'project-a', $2, $1, 'rooms', 'object', 'replacement', 'rooms', $2,
+              '2026-11-01T12:00:00.000Z', 'ontology', 'projection', 'ownership', 'Room', 'failed',
+              '2026-11-01T12:00:00.000Z', NULL, '2026-11-01T12:00:01.000Z', 0, $3::text::jsonb
+            )
+          `,
+          [`execution-${id}`, id, error]
+        )
+      }
+      await insertRun("retryable-run", enqueueFailure(true))
+      await insertRun("final-run", enqueueFailure(false))
+
+      await steps[index]!.up(context)
+
+      const rows = await sql.unsafe<
+        { id: string; status: string; finished: boolean; error_code: string | null }[]
+      >(
+        `SELECT id, status, finished_at IS NOT NULL AS finished, error->>'code' AS error_code
+         FROM projection_runs ORDER BY id`
+      )
+      expect([...rows]).toEqual([
+        { id: "final-run", status: "failed", finished: true, error_code: "queue.enqueue_failed" },
+        { id: "retryable-run", status: "queued", finished: false, error_code: null },
+      ])
+    })
+  })
+
   test("dirty migration history blocks storage migrations", async () => {
     // A started row above the applied ones: a dirty history has to block a schema that is
     // otherwise current, which is the case an operator actually meets after a migration was
