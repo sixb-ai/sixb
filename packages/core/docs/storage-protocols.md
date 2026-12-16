@@ -82,9 +82,10 @@ records the new revisions. Comparing snapshots can still scan the dataset; incre
 materialization does not imply incremental ingestion. Telemetry keeps its batch protocol.
 
 A read of the whole version writes only what it changes when the active source projects the same
-dataset with the same kind and ownership. Each live root keeps a hash of its assertions; the read
-stages the roots whose hash differs, plus any that lack a property every object must hold so the
-run fails on them, and stages a deletion for each live root it did not see. A root the read
+dataset with the same kind and ownership. Each live root keeps a hash of its assertions, which an
+ontology migration that rewrites the root's rows clears; the read stages the roots whose hash
+differs or is cleared, plus any that lack a property every object must hold so the run fails on
+them, and stages a deletion for each live root it did not see. A root the read
 repeats fails the run. The source then advances as a delta of the active one, and a retry resumes
 only a candidate staged from a read of the same kind. Otherwise the read replaces the source.
 

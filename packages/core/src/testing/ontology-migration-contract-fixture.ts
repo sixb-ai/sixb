@@ -157,6 +157,14 @@ export const v2 = release({ gate: null, contract: null, links: true })
 /** The release that renames `gate` and `contract`, and no longer links jobs to technicians. */
 export const renamed = release({ gate: "gateCode", contract: "agreement", links: false })
 
+/** The release that keeps both properties and no longer links jobs to technicians. */
+export const unlinked = release({ gate: "gate", contract: "contract", links: false })
+
+/** Removes both links, as `unlinked` needs. */
+export const removeLinks = defineMigration("job-links", unlinked.Job)
+  .removeLink("crew")
+  .removeLink("lead")
+
 /** Removes both properties `v2` dropped. */
 export const removeGate = defineMigration("job-gate", v2.Job)
   .removeProperty("gate")

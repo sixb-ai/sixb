@@ -4,6 +4,7 @@ import type {
   OntologyObjectRef,
   ProjectionSourceAssertion,
 } from "../../../materialization/model"
+import { projectionEntityKey } from "../../../materialization/refs"
 import {
   getInMemoryObjectMaterializerAdapter,
   type InMemoryObjectStorage,
@@ -32,6 +33,7 @@ import {
   type SettledMigration,
   type StartOntologyMigrationRunInput,
 } from "../migrations"
+import type { StageSourceAssertion } from "../sources"
 import {
   applyStagedObjects,
   applyStagedUnique,
@@ -44,6 +46,7 @@ import {
   commitKey,
   commitOriginKey,
   type InMemoryOntologyState,
+  type InMemorySourceMaterialization,
   idempotencyKey,
   ontologyCommitOriginSelector,
 } from "./shared-state"
@@ -524,6 +527,7 @@ export class InMemoryOntologyMigrationStorage implements OntologyMigrationStorag
         if (!removed(row.assertion)) continue
         materialization.rowsByEntity.delete(entityKey)
         for (const root of materialization.roots.values()) root.entityKeys.delete(entityKey)
+        forgetAssertionsHash(materialization, row)
         fromVersion += 1
       }
 
@@ -582,6 +586,7 @@ export class InMemoryOntologyMigrationStorage implements OntologyMigrationStorag
         const assertion = rewrite(row.assertion)
         if (!assertion) continue
         materialization.rowsByEntity.set(entityKey, { ...row, assertion })
+        forgetAssertionsHash(materialization, row)
         sources += 1
       }
     }
@@ -597,6 +602,18 @@ export class InMemoryOntologyMigrationStorage implements OntologyMigrationStorag
 
     return { sources }
   }
+}
+
+/**
+ * A rewritten root no longer holds what its hash says, so the next read of the whole version
+ * stages it again: a definition that maps the removed key back makes assertions that hash as the
+ * old ones did.
+ */
+function forgetAssertionsHash(
+  materialization: InMemorySourceMaterialization,
+  row: StageSourceAssertion
+): void {
+  materialization.roots.get(projectionEntityKey(row.root))!.assertionsHash = null
 }
 
 /** The override with the compiled keys dropped and renamed, or itself when it holds none. */

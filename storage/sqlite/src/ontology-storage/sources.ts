@@ -8,6 +8,7 @@ import {
   assertSourceWriteIdentity as assertWriteIdentity,
   sourceEntityColumns as entityColumns,
   isExactStagingManifest,
+  projectionEntityKeyRange,
   reconcileSourceStageRows,
   type SourceStageRow,
   sourceAssertionPayload,
@@ -250,7 +251,8 @@ export class SqliteOntologySourceStorage implements OntologySourceStorage {
     return this.runRootOperation(() => {
       assertProjectAndSource(input)
       assertPositiveInteger(input.limit, "Live source root limit")
-      // Walks the live-root index in key order, keeping the source's roots.
+      // Walks the live-root index in key order over the roots' range, keeping the source's.
+      const range = projectionEntityKeyRange(input.roots.kind, input.roots.objectTypeId)
       const rows = this.db
         .query(
           `SELECT roots.root_key, roots.assertions_hash
@@ -258,11 +260,17 @@ export class SqliteOntologySourceStorage implements OntologySourceStorage {
            JOIN ontology_sources AS versions ON versions.version_id = roots.version_id
            WHERE roots.project_id = ? AND roots.retired_at IS NULL AND roots.deleted = 0
              AND versions.source_id = ? AND versions.status IN ${PUBLISHED}
-             AND roots.root_key > ?
+             AND roots.root_key ${input.after === undefined ? ">=" : ">"} ? AND roots.root_key < ?
            ORDER BY roots.root_key
            LIMIT ?`
         )
-        .all(input.projectId, input.source.projectionId, input.after ?? "", input.limit) as {
+        .all(
+          input.projectId,
+          input.source.projectionId,
+          input.after ?? range.from,
+          range.to,
+          input.limit
+        ) as {
         readonly root_key: string
         readonly assertions_hash: string | null
       }[]

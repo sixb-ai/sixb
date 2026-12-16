@@ -14,6 +14,7 @@ import {
 } from "../storage/migrations/type-shapes"
 import type { OntologyMigrationStorage } from "../storage/ontology"
 import { migrationRunTotals } from "../storage/ontology/migrations"
+import { sourceEntityFromKey } from "../storage/ontology/provider"
 import {
   ARTIFACT,
   closeReleases,
@@ -26,12 +27,14 @@ import {
   PROJECT,
   release,
   removeGate,
+  removeLinks,
   renamed,
   renameGate,
   seedJobs,
   TECHNICIAN,
   TIMEOUT_MS,
   technicianRef,
+  unlinked,
   v1,
   v2,
   wideRelease,
@@ -203,6 +206,54 @@ export function runOntologyMigrationContractSuite<TStorage extends Storage>(
       })
     },
     TIMEOUT_MS
+  )
+
+  // A root keeps the hash of its assertions, so that a read of the whole version skips it while
+  // they stay the same. A run that rewrites its rows clears it: a release that maps `gate` back
+  // would make assertions that hash as before, and the root, which lost `gate`, would be skipped.
+  // Removal proofs: in a provider, drop the hash clear from its sources lane, and the property
+  // case fails; from its source link delete, and the link case does.
+  test(
+    `${name} clears the hash of every source root whose rows a run rewrites`,
+    async () => {
+      // Every projected job holds `gate` or names it absent; only `p-1` and `p-3` have a lead.
+      const cases = [
+        [v2.ontology, removeGate, ["p-1", "p-2", "p-3", "p-4"]],
+        [unlinked.ontology, removeLinks, ["p-1", "p-3"]],
+      ] as const
+      for (const [ontology, migration, rewritten] of cases) {
+        await withSeeded(async (storage) => {
+          const hashes = async () => {
+            const roots = await storage.ontology.sources.listLiveRoots({
+              projectId: PROJECT,
+              source: { projectionId: v1.projection.id },
+              roots: { kind: "object", objectTypeId: JOB },
+              limit: 100,
+            })
+            return new Map(
+              roots.map((root) => {
+                const entity = sourceEntityFromKey(root.rootKey)
+                return [entity.kind === "object" ? entity.ref.primaryId : "", root.assertionsHash]
+              })
+            )
+          }
+          const before = await hashes()
+          expect([...before.keys()]).toEqual(["p-1", "p-2", "p-3", "p-4"])
+          for (const hash of before.values()) expect(hash).toBeString()
+
+          await deploy(storage, ontology, [migration])
+
+          const after = await hashes()
+          for (const [primaryId, hash] of before) {
+            expect([primaryId, after.get(primaryId)]).toEqual([
+              primaryId,
+              (rewritten as readonly string[]).includes(primaryId) ? null : hash,
+            ])
+          }
+        })
+      }
+    },
+    TIMEOUT_MS * 2
   )
 
   test(

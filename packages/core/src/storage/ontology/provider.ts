@@ -51,6 +51,7 @@ import type {
  * from `@sixb/core/storage` instead.
  */
 
+export { projectionEntityKeyRange } from "../../materialization/refs"
 export { materializationApplyPhase } from "./materializations"
 export { assertMaterializationHeader } from "./provider-header-validation"
 export {

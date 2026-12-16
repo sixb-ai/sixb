@@ -749,6 +749,13 @@ export class SqliteOntologyMigrationStorage implements OntologyMigrationStorage 
          WHERE ontology_sources.version_id = removed.version_id`
       )
       .run(batch.ids)
+    // As in `applySources`: a root that loses rows loses its hash.
+    this.db
+      .query(
+        `UPDATE ontology_source_roots SET assertions_hash = NULL
+         WHERE id IN (SELECT root_id FROM ontology_source_rows WHERE rowid IN (${inBatch}))`
+      )
+      .run(batch.ids)
     this.db.query(`DELETE FROM ontology_source_rows WHERE rowid IN (${inBatch})`).run(batch.ids)
 
     const counts = { sources: batch.rows }
@@ -805,27 +812,39 @@ export class SqliteOntologyMigrationStorage implements OntologyMigrationStorage 
       ${moved("coalesce(ontology_source_rows.payload -> '$.properties', '{}')", compiled)})`
     const holds = holdsKey("ontology_source_rows.payload -> '$.properties'", keys)
 
-    const sources = bound.last
-      ? this.db
-          .query(
-            `UPDATE ontology_source_rows
-             SET payload = CASE
-               WHEN json_array_length(${absentKept}) = 0
-                 THEN json_remove(${values}, '$.absentSourcePropertyIds')
-               ELSE json_set(${values}, '$.absentSourcePropertyIds', ${absentKept})
-             END
-             WHERE root_id IN (
-                 SELECT id FROM ontology_source_roots
-                 WHERE version_id = ? AND ${lower} AND root_key <= ?
-               )
-               AND entity_kind = 'object' AND object_type_id = ?
-               AND (${holds} OR EXISTS (
-                 SELECT 1 FROM json_each(payload, '$.absentSourcePropertyIds') AS item
-                 WHERE item.value IN (${removedList})
-               ))`
-          )
-          .run(Number(versionId), lowerKey, bound.last, objectTypeId).changes
-      : 0
+    const rewritten = `root_id IN (
+        SELECT id FROM ontology_source_roots
+        WHERE version_id = ? AND ${lower} AND root_key <= ?
+      )
+      AND entity_kind = 'object' AND object_type_id = ?
+      AND (${holds} OR EXISTS (
+        SELECT 1 FROM json_each(payload, '$.absentSourcePropertyIds') AS item
+        WHERE item.value IN (${removedList})
+      ))`
+    const bounds = [Number(versionId), lowerKey, bound.last, objectTypeId]
+
+    let sources = 0
+    if (bound.last) {
+      // A rewritten root no longer holds what its hash says, so the next read of the whole version
+      // stages it again. Cleared first, while the rows still hold the keys that find them.
+      this.db
+        .query(
+          `UPDATE ontology_source_roots SET assertions_hash = NULL
+           WHERE id IN (SELECT root_id FROM ontology_source_rows WHERE ${rewritten})`
+        )
+        .run(...bounds)
+      sources = this.db
+        .query(
+          `UPDATE ontology_source_rows
+           SET payload = CASE
+             WHEN json_array_length(${absentKept}) = 0
+               THEN json_remove(${values}, '$.absentSourcePropertyIds')
+             ELSE json_set(${values}, '$.absentSourcePropertyIds', ${absentKept})
+           END
+           WHERE ${rewritten}`
+        )
+        .run(...bounds).changes
+    }
 
     if (bound.roots === batchRows && bound.last) {
       return {

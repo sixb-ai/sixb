@@ -340,10 +340,12 @@ describe("OntologyMaintenance", () => {
         .sort()
     ).toEqual(["active", "superseded"])
 
+    // A second after the fixture's clock retired v1: a cutoff a day back would keep it.
     const maintenance = new OntologyMaintenance({
       projectId: "project",
       storage,
       dispatcher: new CountingDispatcher(storage),
+      now: () => new Date("2026-01-02T03:04:06.000Z"),
       options: { cleanupLimit: 1 },
     })
     await maintenance.runNow()

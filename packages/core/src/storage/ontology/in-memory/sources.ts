@@ -1,7 +1,7 @@
 import { compareStrings, stableJsonStringify } from "../../../json"
 import { MaterializationValidationError } from "../../../materialization/errors"
 import type { ProjectionExecution } from "../../../materialization/model"
-import { projectionEntityKey } from "../../../materialization/refs"
+import { projectionEntityKey, projectionEntityKeyRange } from "../../../materialization/refs"
 import {
   assertSourceBeginInput as assertBeginInput,
   assertTimestamp as assertCanonicalTimestamp,
@@ -209,8 +209,13 @@ export class InMemoryOntologySourceStorage implements OntologySourceStorage {
         projectEntityKey(input.projectId, input.source.projectionId)
       )
       if (!live) return []
+      const range = projectionEntityKeyRange(input.roots.kind, input.roots.objectTypeId)
+      const listed = (rootKey: string) =>
+        (input.after === undefined
+          ? compareStrings(rootKey, range.from) >= 0
+          : compareStrings(rootKey, input.after) > 0) && compareStrings(rootKey, range.to) < 0
       return [...live.keys()]
-        .filter((rootKey) => input.after === undefined || compareStrings(rootKey, input.after) > 0)
+        .filter(listed)
         .sort(compareStrings)
         .slice(0, input.limit)
         .map((rootKey) => {

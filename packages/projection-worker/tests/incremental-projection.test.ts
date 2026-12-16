@@ -99,13 +99,13 @@ function fixture(
   definition: ProjectionDefinition = projection,
   shared?: { readonly lake: InstrumentedLake; readonly storage: InMemoryStorage },
   sourceDataset: DatasetDefinition = dataset,
-  objectType: ObjectTypeWithPropertyTokens = Device
+  objectTypes: readonly ObjectTypeWithPropertyTokens[] = [Device]
 ) {
   const lake = shared?.lake ?? new InstrumentedLake()
   const storage = shared?.storage ?? new InMemoryStorage()
   const host = new SixbHost({
     id: "incremental-worker",
-    ontology: [objectType],
+    ontology: objectTypes,
     datasets: [sourceDataset],
     projections: [definition],
     broker: new InMemoryBroker(),
@@ -401,6 +401,81 @@ test("a link projection replaces only changed edge roots and keeps unchanged edg
   expect(f.lake.fullReads).toBe(1)
 })
 
+// Red proof: check the unseen live roots against the definition's scope again, as explicit
+// deletions are; the second run then fails on every edge to a `Tank`.
+test("a link whose target widens to a supertype deletes the edges to the old type", async () => {
+  const Storage = defineObjectType({
+    id: "IncrementalStorage",
+    name: "Storage",
+    properties: [prop("id", "string", { primary: true, required: true })],
+  })
+  const Tank = defineObjectType({
+    id: "IncrementalTank",
+    name: "Tank",
+    extends: Storage,
+    properties: [],
+  })
+  const drains = defineDataset("incremental_drains", {
+    schema: [col("pump_id", "string"), col("tank_id", "string")],
+  })
+  const release = (target: ObjectTypeWithPropertyTokens) => {
+    const Pump = defineObjectType({
+      id: "IncrementalPump",
+      name: "Pump",
+      properties: [prop("id", "string", { primary: true, required: true })],
+      links: [link("drains", target, { cardinality: "many" })],
+    })
+    const definition = defineProjection("incremental_drains", Pump.l.drains)
+      .fromDataset(drains)
+      .sourceField("pump_id")
+      .targetField("tank_id")
+    return { Pump, definition }
+  }
+
+  const tanks = release(Tank)
+  const storages = release(Storage)
+  const types = (Pump: ObjectTypeWithPropertyTokens) => [Storage, Tank, Pump]
+  const original = fixture(tanks.definition, undefined, drains, types(tanks.Pump))
+  const widened = fixture(storages.definition, original, drains, types(storages.Pump))
+  // The same version read by the widened release alone.
+  const complete = fixture(storages.definition, undefined, drains, types(storages.Pump))
+  const edges = async (f: typeof original) => {
+    const rows = []
+    for (const id of ["p1", "p2"]) {
+      const links = await f.storage.objects.listLinks({
+        projectId: f.host.id,
+        objectTypeId: tanks.Pump.id,
+        objectId: id,
+        linkId: "drains",
+      })
+      rows.push(...links.map((row) => [id, row.targetTypeId, row.targetId]))
+    }
+    return rows
+  }
+  try {
+    for (const f of [original, complete]) {
+      const sixb = createTestSixb(f.host)
+      for (const id of ["p1", "p2"]) await sixb.objects(tanks.Pump).upsert({ properties: { id } })
+      for (const id of ["t1", "t2"]) await sixb.objects(Tank).upsert({ properties: { id } })
+    }
+    await original.run((await original.write([{ pump_id: "p1", tank_id: "t1" }])).versionId)
+    expect(await edges(original)).toEqual([["p1", Tank.id, "t1"]])
+
+    const rows = [
+      { pump_id: "p1", tank_id: "t1" },
+      { pump_id: "p2", tank_id: "t2" },
+    ]
+    const result = await widened.run((await widened.write(rows)).versionId)
+    expect(result.run.status).toBe("succeeded")
+    // A delta of the old source: the edge to a `Tank` went, and both edges to a `Storage` came.
+    expect(await widened.active()).toMatchObject({ rootCount: 3, wholeVersion: true })
+    await complete.run((await complete.write(rows)).versionId)
+    expect(await edges(widened)).toEqual(await edges(complete))
+  } finally {
+    for (const f of [original, widened, complete]) await f.host.closeBroker()
+  }
+})
+
 test("creating a missing target resolves a link retained from an older source version", async () => {
   const f = fixture()
   const a = { id: "a", name: "A", parent: "b" }
@@ -535,7 +610,7 @@ test("a property nothing maps records the new revisions without reading the data
   const objects = [await original.object("a"), await original.object("b")]
 
   const { type, definition } = redefined(prop("note", "string"))
-  const changed = fixture(definition, original, dataset, type)
+  const changed = fixture(definition, original, dataset, [type])
   try {
     const result = await changed.run(version.versionId)
     expect(result.run.progress).toEqual({
@@ -575,7 +650,7 @@ test("a property every object must now hold reads the whole version again", asyn
   const head = await original.active()
 
   const { type, definition } = redefined(prop("serial", "string", { required: true }))
-  const changed = fixture(definition, original, dataset, type)
+  const changed = fixture(definition, original, dataset, [type])
   try {
     const error = await changed.run(version.versionId).catch((error: unknown) => error)
     expect(String(error)).toContain("Missing required property 'serial'")

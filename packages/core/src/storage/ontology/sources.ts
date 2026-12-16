@@ -88,13 +88,18 @@ export interface ListActiveOntologySourcesInput {
 export interface ListLiveSourceRootsInput {
   readonly projectId: string
   readonly source: ProjectionSourceRef
+  /**
+   * What every root of the source is: an object of the type, or a link from it. Only keys in its
+   * `projectionEntityKeyRange` are read, so the listing does not walk other types' roots.
+   */
+  readonly roots: { readonly kind: "object" | "link"; readonly objectTypeId: string }
   readonly after?: string
   readonly limit: number
 }
 
 export interface LiveSourceRoot {
   readonly rootKey: string
-  /** Null for a root staged before roots kept their hash. */
+  /** Null for a root staged before roots kept their hash, or whose rows a migration rewrote. */
   readonly assertionsHash: string | null
 }
 

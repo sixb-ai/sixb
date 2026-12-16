@@ -1040,12 +1040,16 @@ async function deleteSourceLinks(
       DELETE FROM ontology_source_rows AS rows USING ontology_source_roots AS roots
       WHERE ${ofLink} ${lower} AND rows.source_primary_id <= ${bound.through}
         AND roots.id = rows.root_id AND roots.project_id = ${projectId}
-      RETURNING roots.version_id
+      RETURNING roots.version_id, rows.root_id
     ), counted AS (
       UPDATE ontology_sources AS versions
       SET assertion_count = versions.assertion_count - removed.rows
       FROM (SELECT version_id, count(*) AS rows FROM deleted GROUP BY version_id) AS removed
       WHERE versions.version_id = removed.version_id
+    ), forgotten AS (
+      -- As in applySources: a root that loses rows loses its hash.
+      UPDATE ontology_source_roots SET assertions_hash = NULL
+      WHERE id IN (SELECT root_id FROM deleted) AND assertions_hash IS NOT NULL
     )
     SELECT count(*) AS sources FROM deleted
   `
@@ -1116,7 +1120,12 @@ async function applySources(
         AND rows.entity_kind = 'object' AND rows.object_type_id = ${objectTypeId}
         AND (rows.payload -> 'properties' ?| ${keys}
           OR rows.payload -> 'absentSourcePropertyIds' ?| ${keys})
-      RETURNING 1
+      RETURNING rows.root_id
+    ), forgotten AS (
+      -- A rewritten root no longer holds what its hash says, so the next read of the whole
+      -- version stages it again.
+      UPDATE ontology_source_roots SET assertions_hash = NULL
+      WHERE id IN (SELECT root_id FROM changed) AND assertions_hash IS NOT NULL
     )
     SELECT (SELECT count(*) FROM batch) AS roots, (SELECT max(root_key) FROM batch) AS last,
       (SELECT count(*) FROM changed) AS sources
