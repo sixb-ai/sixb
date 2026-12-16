@@ -54,8 +54,10 @@ the local estimate is retained separately. `EmbeddingModelResponseError` preserv
 when a provider rejects an invalid response.
 
 Accounting precedes cancellation propagation, vector validation, and the optimistic object write:
-a rejected result or stale write does not erase a billable call. Ambiguous provider failures retain
-unknown input usage and unresolved capacity. Inference is never retried here.
+a rejected result or stale write does not erase a billable call. A provider's HTTP refusal (429,
+4xx, 5xx) did no work and is recorded with zero usage, so it leaves AI limits evaluable. Other
+provider failures are ambiguous: they retain unknown input usage and unresolved capacity.
+Inference is never retried here.
 
 ## Failures and boundaries
 
