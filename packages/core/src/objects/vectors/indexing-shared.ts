@@ -9,7 +9,6 @@ import type { ObjectVectorWrite, PreparedObjectVector } from "../../materializat
 import type { OntologyMaterializerContract } from "../../materializer/materializer"
 import type { SixbHostContext } from "../../runtime/types"
 import {
-  type OntologyVectorIndexingStorage,
   VECTOR_INDEXING_FAILURE_CODES,
   type VectorIndexingWork,
 } from "../../storage/ontology/vector-indexing"
@@ -138,46 +137,56 @@ export async function indexingScope(
   return { execution, authorization }
 }
 
+/**
+ * Fails each member still in the status it was read in, and reports them once: a group fails
+ * together, so one report names the first member and counts the rest.
+ */
 export async function fail(
   runtime: SixbHostContext,
-  indexing: OntologyVectorIndexingStorage,
-  work: VectorIndexingWork,
+  works: readonly VectorIndexingWork[],
   error: unknown
 ): Promise<void> {
+  const indexing = runtime.storage.ontology.vectorIndexing!
   const failure = captureSixbFailure(error, {
     allowedCodes: VECTOR_INDEXING_FAILURE_CODES,
     defaultCode: "internal.unexpected",
   })
+  const availableAt = new Date().toISOString()
 
-  const recorded = await indexing.update({
-    projectId: runtime.projectId,
-    id: work.id,
-    expectedStatus: work.status,
-    status: "failed",
-    availableAt: new Date().toISOString(),
-    error: failure,
-  })
+  const recorded: VectorIndexingWork[] = []
+  for (const work of works) {
+    const updated = await indexing.update({
+      projectId: runtime.projectId,
+      id: work.id,
+      expectedStatus: work.status,
+      status: "failed",
+      availableAt,
+      error: failure,
+    })
+    if (updated) recorded.push(work)
+  }
 
-  if (!recorded) return
+  const [first] = recorded
+  if (!first) return
 
   reportVectorIndexingFailure(runtime, error, {
     projectId: runtime.projectId,
-    indexingId: work.id,
+    indexingId: first.id,
     failure,
-    ...work.ref,
-    profile: work.profile,
+    ...first.ref,
+    profile: first.profile,
+    count: recorded.length,
   })
 }
 
 /** Work left running was interrupted mid-call: the provider may have billed it, so never repeat it. */
 export async function failInterrupted(
   runtime: SixbHostContext,
-  work: VectorIndexingWork
+  works: readonly VectorIndexingWork[]
 ): Promise<void> {
   await fail(
     runtime,
-    runtime.storage.ontology.vectorIndexing!,
-    work,
+    works,
     createSixbError(
       "vector.outcome_unknown",
       "[Sixb] Interrupted embedding call has an unknown outcome; inference was not repeated."

@@ -22,7 +22,7 @@ export async function processVector(
   const work = await indexing.get({ projectId, id })
   if (!work || work.status === "failed") return
   if (work.status === "running") {
-    await failInterrupted(runtime, work)
+    await failInterrupted(runtime, [work])
     return
   }
   if (Date.parse(work.availableAt) > Date.now()) throw new VectorIndexingDeferred(work.availableAt)

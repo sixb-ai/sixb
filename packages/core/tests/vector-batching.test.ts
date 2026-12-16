@@ -305,6 +305,7 @@ describe("durable projection embedding batches", () => {
   })
 
   test("malformed batch responses remain billed once and fail every member without retry", async () => {
+    // Removal proof: report from inside fail()'s loop again; the group reports twice.
     const f = fixture()
     await f.project(["Alpha", "Beta"])
     const id = (await f.due())[0]!.batchId!
@@ -320,7 +321,9 @@ describe("durable projection embedding batches", () => {
         (work) => work.error?.code
       )
     ).toEqual(["vector.response_invalid", "vector.response_invalid"])
-    expect(f.failures).toHaveLength(2)
+    expect(f.failures).toEqual([
+      expect.objectContaining({ type: "vector.indexing.failed", count: 2 }),
+    ])
     await f.process(id)
     expect(f.embed).toHaveBeenCalledTimes(1)
   })
