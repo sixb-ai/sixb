@@ -267,6 +267,21 @@ jobs:
         if: steps.scope.outputs.run != 'false'
         run: bun install --frozen-lockfile
 
+      # Docker Hub can refuse the runners for an hour at a time, with 429s or "authentication
+      # required", and every suite that starts a container then fails before a test runs. Google's
+      # mirror of Docker Hub serves the same images by the same digests, and the daemon falls back to
+      # Docker Hub for one it lacks. The Compose files keep their Docker Hub names, so nothing
+      # changes outside CI.
+      - name: Pull Docker Hub images through a mirror
+        if: steps.scope.outputs.run != 'false'
+        run: |
+          config=/etc/docker/daemon.json
+          sudo test -f "$config" || echo '{}' | sudo tee "$config" > /dev/null
+          sudo jq '. + {"registry-mirrors": ["https://mirror.gcr.io"]}' "$config" > /tmp/daemon.json
+          sudo mv /tmp/daemon.json "$config"
+          sudo systemctl restart docker
+          docker info --format '{{.RegistryConfig.Mirrors}}'
+
       # Outside the suites' startup hooks, with retries: see the script.
       - name: Pull test images
         if: steps.scope.outputs.run != 'false'
