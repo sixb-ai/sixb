@@ -946,7 +946,6 @@ export {
 } from "./pipeline-runs"
 export type {
   AdvanceProjectionTelemetryCheckpointInput,
-  CancelQueuedProjectionRunInput,
   ClaimedProjectionRun,
   FindSupersedingProjectionRunInput,
   FinishProjectionRunInput,
@@ -956,7 +955,6 @@ export type {
   ListLatestProjectionRunsResult,
   ListProjectionRunsInput,
   ListProjectionRunsResult,
-  ListQueuedProjectionRunsInput,
   LockProjectionRunForMaterializationInput,
   ObjectProjectionRunRecord,
   ObjectProjectionTarget,

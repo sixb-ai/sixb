@@ -225,9 +225,10 @@ its start) such a run counts as held: new workers leave it alone, and its old wo
 without a token. After that no claim takes it, and only the sweeper ends it: `cancelled`,
 with an error saying the worker was lost, so the trigger rule fires again.
 
-Rows an older version left can be months old, since nothing swept them. Any run lost for a week ends
-the same way instead of going on, so a queued workflow does not fire its side effects by surprise. A
-week is past any outage of the workers we mean to survive. `sixb check` counts what will end before
+Rows an older version left can be months old, since nothing swept them. Any sync, pipeline or
+workflow run lost for a week ends the same way instead of going on, so a queued workflow does not
+fire its side effects by surprise. A week is past any outage of the workers we mean to survive. A
+projection run has no side effect to fear, and goes on however late. `sixb check` counts what will end before
 the orchestrator starts.
 
 ### Runs no claim should take
@@ -245,10 +246,10 @@ trigger join one: a join is kept for good, and that run never reads what the tri
 | Sync, pipeline, workflow | queued, or its lease lapsed, 7 days ago (`STALE_RUN_AFTER_MS`); running with no lease 24 h after its start (`ORPHANED_RUN_AFTER_MS`). `cancelLost` ends it only if it is still lost, with the row locked, and its running steps or nodes in the same transaction | the next claim, before then |
 | Waiting workflow run | due 7 days ago (`listDue`), with what it waits for | the next claim of a worker that can resume it, before then |
 | Workflow child | its parent ended and its cascade did not reach it (`children.listOrphaned`) | the parent's cascade (`endWorkflowRunChildren`, a bounded batch inline) |
-| Projection | queued 7 days ago (`cancelQueued`, which leaves a run a claim took) | its claim, once running, however long ago its lease lapsed: only the token releases its candidate, and a run whose commit landed must not fail |
+| Projection | never here: a run for a newer dataset version supersedes it instead (`superseded`, on its claim) | its claim, however long ago it was queued or its lease lapsed (`neverStale`): a late run only brings its objects to the version it was for, only the token releases its candidate, and a run whose commit landed must not fail |
 | Agent turn | never here | the agent worker's repair pass, which ends a lapsed turn `cancelled` (`interrupted`) with its children and held approvals, through a run session the orchestrator does not have |
 
-It asks each store for those runs alone (`listLost`, `listDue`, `listQueued`), from the
+It asks each store for those runs alone (`listLost`, `listDue`), from the
 `(project_id, status, ...)` index: queued and running rows are few however long the history, so a
 project with nothing lost reads no row, and live runs cannot use up its limit. Running runs come
 first, because queued ones may only be waiting for a sibling. A run waiting on a person or an agent

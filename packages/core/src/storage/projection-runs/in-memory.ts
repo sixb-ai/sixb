@@ -27,7 +27,6 @@ import {
   assertProjectionRunNonEmpty,
   assertProjectionRunQueueInput,
   assertProjectionRunRunning,
-  cancelQueuedProjectionRunRecord,
   claimableProjectionRun,
   claimedProjectionRun,
   createProjectionRunRecord,
@@ -44,7 +43,6 @@ import {
 } from "./provider"
 import {
   type AdvanceProjectionTelemetryCheckpointInput,
-  type CancelQueuedProjectionRunInput,
   type ClaimedProjectionRun,
   type FindSupersedingProjectionRunInput,
   type FinishProjectionRunInput,
@@ -52,7 +50,6 @@ import {
   type ListLatestProjectionRunsResult,
   type ListProjectionRunsInput,
   type ListProjectionRunsResult,
-  type ListQueuedProjectionRunsInput,
   type LockProjectionRunForMaterializationInput,
   type ProjectionRunRecord,
   type ProjectionRunStorage,
@@ -146,7 +143,7 @@ export class InMemoryProjectionRunStorage implements ProjectionRunStorage {
       const candidates = [...this.rows.values()].map(claimableProjectionRun)
 
       for (const candidate of selectClaimCandidates(candidates, input.projectId, now, {
-        resumesLapsedRuns: true,
+        neverStale: true,
       })) {
         const plan = planRunClaim(candidate, { execution: newRunExecution(now), claimedAt: now })
         if (!plan.take) continue
@@ -306,36 +303,6 @@ export class InMemoryProjectionRunStorage implements ProjectionRunStorage {
       const existing = this.requireExecution(input)
       const next = finishProjectionRunRecord(existing, input)
       this.rows.set(projectionRunKey(input.projectId, input.id), structuredClone(next))
-      return publicProjectionRunRecord(next)
-    })
-  }
-
-  async listQueued(input: ListQueuedProjectionRunsInput): Promise<readonly ProjectionRunRecord[]> {
-    return this.runRootOperation(() =>
-      [...this.rows.values()]
-        .filter(
-          (record) =>
-            record.projectId === input.projectId &&
-            record.status === "queued" &&
-            record.queuedAt.getTime() <= input.queuedBefore.getTime()
-        )
-        .sort(
-          (left, right) =>
-            left.queuedAt.getTime() - right.queuedAt.getTime() || left.id.localeCompare(right.id)
-        )
-        .slice(0, input.limit)
-        .map(publicProjectionRunRecord)
-    )
-  }
-
-  async cancelQueued(input: CancelQueuedProjectionRunInput): Promise<ProjectionRunRecord | null> {
-    return this.runRootOperation(() => {
-      const key = projectionRunKey(input.projectId, input.id)
-      const existing = this.rows.get(key)
-      if (existing?.status !== "queued") return null
-
-      const next = cancelQueuedProjectionRunRecord(existing, input.error)
-      this.rows.set(key, structuredClone(next))
       return publicProjectionRunRecord(next)
     })
   }

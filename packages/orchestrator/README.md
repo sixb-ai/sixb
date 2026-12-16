@@ -75,7 +75,7 @@ What can still be lost:
 | A broker outage that outlasts cron occurrences | All but the one in hand: the `cron` pass retries that one until the broker accepts it, then counts on from then | The next occurrence |
 | A cron occurrence that falls while no orchestrator runs | That occurrence | The next one. It was never emitted |
 | An outage, or a stop, longer than retention (two days by default) | What retention dropped | Projections and `dataset.updated()` pipelines: their passes. Otherwise nothing |
-| A worker that dies holding a run | Nothing: the run is a row | The next claim takes it once its lease lapses. A run lost for a week ends `cancelled` instead: the `runs` pass ends it |
+| A worker that dies holding a run | Nothing: the run is a row | The next claim takes it once its lease lapses. A sync, pipeline or workflow run lost for a week ends `cancelled` instead: the `runs` pass ends it. A projection run never does: a newer dataset version supersedes it |
 | A run of an older version whose worker is gone | The rest of that run, which ends `cancelled` after 24 h | The `runs` pass ends it. For `dataset.updated()` pipelines a cancelled run does not count as having read, so the `triggers` pass fires again |
 
 The cap of 64 is per event type, not per target: one target that always fails with an unclassified

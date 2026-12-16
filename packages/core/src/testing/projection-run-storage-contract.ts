@@ -8,6 +8,7 @@ import type {
   ProjectionRunStorage,
   QueueProjectionRunInput,
 } from "../storage/projection-runs"
+import { STALE_RUN_AFTER_MS } from "../storage/run-claim"
 import { reclaimTestProjectionRun, takeTestProjectionRun } from "./projection-execution"
 
 export interface ProjectionRunStorageContractContext<
@@ -560,61 +561,17 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
       })
     })
 
-    // Reproduce: drop the status filter from `listQueued`; the claimed and the ended runs show up.
-    test("lists the runs no claim took, oldest first, queued by a given time", async () => {
+    // Reproduce: give projection runs the stale bound the other run tables have (drop
+    // `neverStale` from the table, or from `selectClaimCandidates`'s options); the week-old run is
+    // never claimed, and no newer version may ever come to supersede it.
+    test("a claim takes a queued run however long ago it was queued", async () => {
       await withStorage(async (context) => {
-        const storage = context.projectionRuns
-        const at = queuedAt
-        await admitProjectionRun(context, replacementInput("claimed-run"), at(0))
-        await storage.claimNext({ projectId })
-        const runs = [
-          ["newer-run", 3],
-          ["older-run", 1],
-          ["ended-run", 1],
-          ["later-run", 5],
-        ] as const
-        for (const [id, minute] of runs) {
-          const day = `2026-01-0${minute + 1}`
-          await admitProjectionRun(context, versionedReplacementInput(id, id, day), at(minute))
-        }
-        await finishClaimed(
-          context,
-          versionedReplacementInput("ended-run", "ended-run", "2026-01-02"),
-          "cancelled"
-        )
-        await admitProjectionRun(
-          context,
-          { ...replacementInput("elsewhere-run"), projectId: "project-b" },
-          at(0)
-        )
+        const weekOld = new Date(Date.now() - STALE_RUN_AFTER_MS - 60_000)
+        await admitProjectionRun(context, replacementInput("week-old-run"), weekOld)
 
-        const queued = await storage.listQueued({ projectId, queuedBefore: at(4), limit: 10 })
-        expect(queued.map((run) => run.id)).toEqual(["older-run", "newer-run"])
-
-        const first = await storage.listQueued({ projectId, queuedBefore: at(4), limit: 1 })
-        expect(first.map((run) => run.id)).toEqual(["older-run"])
-      })
-    })
-
-    // Reproduce: drop `status = 'queued'` from `cancelQueued`; it ends the run under its claim.
-    test("cancels a run no claim took, and leaves one a claim holds", async () => {
-      await withStorage(async (context) => {
-        const storage = context.projectionRuns
-        await admitProjectionRun(context, replacementInput("held-run"))
-        await storage.claimNext({ projectId })
-        const queued = versionedReplacementInput("queued-run", "version-2", "2026-01-02")
-        await admitProjectionRun(context, queued)
-
-        const cancelled = await storage.cancelQueued({ projectId, id: queued.id, error: failure })
-        expect(cancelled).toMatchObject({ status: "cancelled", attempt: 0, error: failure })
-        // A run that ended has a start: it starts and ends at once.
-        expect(cancelled?.startedAt).toEqual(cancelled?.finishedAt)
-        await expect(storage.getById({ projectId, id: queued.id })).resolves.toEqual(cancelled)
-
-        expect(await storage.cancelQueued({ projectId, id: queued.id, error: failure })).toBeNull()
-        expect(await storage.cancelQueued({ projectId, id: "held-run", error: failure })).toBeNull()
-        await expect(storage.getById({ projectId, id: "held-run" })).resolves.toMatchObject({
-          status: "running",
+        await expect(context.projectionRuns.claimNext({ projectId })).resolves.toMatchObject({
+          outcome: "started",
+          run: { id: "week-old-run" },
         })
       })
     })
@@ -996,10 +953,7 @@ async function admitProjectionRun<TStorage extends ProjectionRunStorage>(
 
 const QUEUED_FROM = Date.now() - 60 * 60_000
 
-/**
- * A queue time `minute` minutes after an hour ago: recent enough for a claim to take the run, which
- * it never does once the run was queued `STALE_RUN_AFTER_MS` ago.
- */
+/** A queue time `minute` minutes after an hour ago. */
 function queuedAt(minute: number): Date {
   return new Date(QUEUED_FROM + minute * 60_000)
 }
