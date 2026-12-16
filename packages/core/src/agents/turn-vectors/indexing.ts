@@ -6,6 +6,7 @@ import type { ExecutionContext, ExecutionScope } from "../../execution/types"
 import type { EmbeddingModel } from "../../models/embedding-model"
 import { bindEmbeddingModels } from "../../models/execution/embedding"
 import { ModelExecutionSession } from "../../models/execution/session"
+import { isRateLimited, rateLimitDelayMs } from "../../models/rate-limit"
 import { retryAt } from "../../objects/vectors/indexing-shared"
 import { INDEXING_EMBEDDING_TIMEOUT_MS, normalizeVector } from "../../objects/vectors/profile"
 import type { SixbHostContext } from "../../runtime/types"
@@ -199,7 +200,7 @@ export function createAgentTurnIndexing(runtime: SixbHostContext): AgentTurnInde
         const limited = error instanceof AgentTurnIndexingDeferred
         const until = limited
           ? new Date(error.availableAt)
-          : new Date(Date.now() + turnIndexingBackoffMs(progress.failures))
+          : new Date(Date.now() + retryDelayMs(error, progress.failures))
         await store.defer({ projectId, threadId, configuration, until, failed: !limited })
 
         throw limited ? error : new AgentTurnIndexingDeferred(until.toISOString(), { cause: error })
@@ -451,9 +452,11 @@ function isDeferred(progress: AgentThreadIndexProgress): boolean {
   return progress.deferredUntil !== undefined && progress.deferredUntil.getTime() > Date.now()
 }
 
-function turnIndexingBackoffMs(failures: number): number {
+/** A provider's rate limit passes within minutes: it waits for that, not for the whole backoff. */
+function retryDelayMs(error: unknown, failures: number): number {
   const index = Math.min(failures, TURN_INDEXING_BACKOFF_MS.length - 1)
-  return TURN_INDEXING_BACKOFF_MS[index]!
+  const backoff = TURN_INDEXING_BACKOFF_MS[index]!
+  return isRateLimited(error) ? rateLimitDelayMs(error, backoff) : backoff
 }
 
 /** What a turn still has to embed: the chunks whose text has no stored vector. */

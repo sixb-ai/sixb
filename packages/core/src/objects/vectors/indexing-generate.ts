@@ -9,6 +9,7 @@ import {
 import { ModelProviderError } from "../../models/errors"
 import { bindEmbeddingModels } from "../../models/execution/embedding"
 import { ModelExecutionSession } from "../../models/execution/session"
+import { isRateLimited, rateLimitDelayMs } from "../../models/rate-limit"
 import type { SixbHostContext } from "../../runtime/types"
 import {
   VECTOR_INDEXING_FAILURE_CODES,
@@ -19,8 +20,6 @@ import { INDEXING_EMBEDDING_TIMEOUT_MS, normalizeVector } from "./profile"
 
 /** How long a provider may keep refusing a row before it fails, visibly, as rate limited. */
 const RATE_LIMIT_DEADLINE_MS = 24 * 60 * 60_000
-const MIN_RATE_LIMIT_DELAY_MS = 1_000
-const MAX_RATE_LIMIT_DELAY_MS = 5 * 60_000
 
 export interface PreparedIndexingWork {
   readonly work: VectorIndexingWork
@@ -176,15 +175,9 @@ async function handleGenerationFailure(
   await fail(generation.runtime, works, vectorFailure(error))
 }
 
-/** A 429 answered before any work was done, so sending the same call again never bills twice. */
-function isRateLimited(error: unknown): error is ModelProviderError {
-  return error instanceof ModelProviderError && error.status === 429
-}
-
 /**
- * Puts a refused group back to pending, whole, to be sent again. It waits at least the provider's
- * retry-after and half as long as it has been refused so far, so a lasting limit is asked less
- * often; jitter spreads groups refused together. A group refused for a day fails instead.
+ * Puts a refused group back to pending, whole, to be sent again. It waits half as long as it has
+ * been refused so far, so a lasting limit is asked less often. A group refused for a day fails.
  */
 async function deferRateLimited(
   generation: GenerationAttempt,
@@ -194,9 +187,7 @@ async function deferRateLimited(
   const since = Math.min(...generation.entries.map(({ work }) => firstRefusedAt(work) ?? now))
   if (now - since >= RATE_LIMIT_DEADLINE_MS) return undefined
 
-  const wait = Math.max(MIN_RATE_LIMIT_DELAY_MS, error.retryAfterMs ?? 0, (now - since) / 2)
-  const delay = Math.min(wait, MAX_RATE_LIMIT_DELAY_MS) * (1 + Math.random() / 2)
-  const availableAt = new Date(now + delay).toISOString()
+  const availableAt = new Date(now + rateLimitDelayMs(error, (now - since) / 2)).toISOString()
 
   // The pending row keeps the refusal it waits out, dated from the first one.
   const refusal = captureSixbFailure(vectorFailure(error), {
