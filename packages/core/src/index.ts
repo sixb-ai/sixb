@@ -1148,6 +1148,7 @@ export type {
   ObjectQueryLinksResult,
   ObjectsRuntime,
 } from "./objects/execution"
+export type { RetryFailedVectorsInput } from "./objects/vectors/retry"
 export type {
   ObjectVectorHandle,
   VectorProfileName,

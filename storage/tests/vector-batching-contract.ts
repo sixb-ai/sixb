@@ -130,3 +130,79 @@ export async function assertVectorBatchTransitions(storage: Storage) {
     )
   ).toEqual(["pending", "pending"])
 }
+
+/** Seeds its own projects: `retry-project` and `retry-together`. */
+export async function assertVectorRetry(storage: Storage) {
+  const indexing = storage.ontology.vectorIndexing!
+  const failure = (code: "vector.rate_limited" | "vector.provider_failed") => ({
+    code,
+    message: "test failure",
+    retryable: code === "vector.rate_limited",
+    at: now,
+  })
+  const fail = (projectId: string, codes: Record<string, Parameters<typeof failure>[0]>) =>
+    indexing.updateBatch({
+      projectId,
+      updates: Object.entries(codes).map(([id, code]) => ({
+        id,
+        expectedStatus: "pending",
+        status: "failed",
+        availableAt: now,
+        error: failure(code),
+      })),
+    })
+  const rows = async (projectId: string) =>
+    [...(await indexing.listDue({ projectId, now: "2100-01-01T00:00:00.000Z", limit: 10 }))].sort(
+      (a, b) => a.ref.primaryId.localeCompare(b.ref.primaryId)
+    )
+  const retriedAt = "2026-01-03T00:00:00.000Z"
+
+  await seedVectorBatch(storage, "retry-project")
+  await fail("retry-project", { a: "vector.rate_limited", b: "vector.provider_failed" })
+  expect(
+    await indexing.retryFailed({
+      projectId: "retry-project",
+      objectTypeId: "Other",
+      now: retriedAt,
+    })
+  ).toBe(0)
+
+  // Only the code asked for; the retried row gets a new id and a new group of its own.
+  expect(
+    await indexing.retryFailed({
+      projectId: "retry-project",
+      objectTypeId: "Product",
+      code: "vector.rate_limited",
+      now: retriedAt,
+    })
+  ).toBe(1)
+  const [a] = await rows("retry-project")
+  expect(a).toMatchObject({ ref: { primaryId: "a" }, status: "pending", availableAt: retriedAt })
+  expect(a!.error).toBeUndefined()
+  expect([a!.id, a!.batchId]).not.toContain("a")
+  expect(a!.batchId).not.toBe("batch")
+  expect(await indexing.get({ projectId: "retry-project", id: "b" })).toMatchObject({
+    status: "failed",
+  })
+  expect(await indexing.get({ projectId: "retry-project", id: a!.id })).toMatchObject({
+    id: a!.id,
+  })
+
+  // Members of one group retried together share their new group.
+  await seedVectorBatch(storage, "retry-together")
+  await fail("retry-together", { a: "vector.rate_limited", b: "vector.provider_failed" })
+  expect(
+    await indexing.retryFailed({
+      projectId: "retry-together",
+      objectTypeId: "Product",
+      now: retriedAt,
+    })
+  ).toBe(2)
+  const together = await rows("retry-together")
+  expect(together.map((work) => work.status)).toEqual(["pending", "pending"])
+  expect(new Set(together.map((work) => work.batchId)).size).toBe(1)
+  expect(together[0]!.batchId).not.toBe("batch")
+  expect(
+    await indexing.getBatch({ projectId: "retry-together", batchId: together[0]!.batchId! })
+  ).toHaveLength(2)
+}

@@ -1,7 +1,21 @@
+import { VECTOR_INDEXING_FAILURE_CODES } from "@sixb/core/storage"
 import { z } from "zod"
 import { DefinitionFolderSchema } from "./common"
 
 export const ObjectTypeParamsSchema = z.object({ objectTypeId: z.string().min(1) })
+
+export const RetryFailedVectorsBodySchema = z
+  .object({
+    code: z
+      .enum(VECTOR_INDEXING_FAILURE_CODES)
+      .optional()
+      .describe("Only failures of this code; every failure when omitted."),
+  })
+  .default({})
+
+export const RetryFailedVectorsResponseSchema = z.object({
+  retried: z.number().int().nonnegative(),
+})
 
 export const PropertyDefinitionSchema = z.object({
   id: z.string(),

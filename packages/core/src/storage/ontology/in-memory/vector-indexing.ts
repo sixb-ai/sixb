@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import type { MaterializationSession } from "../materializations"
 import type { OntologyVectorIndexingStorage, VectorIndexingWork } from "../vector-indexing"
 
@@ -167,6 +168,38 @@ export class InMemoryVectorIndexingStorage implements OntologyVectorIndexingStor
         return true
       }
       return false
+    })
+  }
+
+  async retryFailed(input: Parameters<OntologyVectorIndexingStorage["retryFailed"]>[0]) {
+    return this.run(() => {
+      const groups = new Map<string, string>()
+      let retried = 0
+      for (const [key, work] of this.state) {
+        if (
+          work.projectId !== input.projectId ||
+          work.status !== "failed" ||
+          work.ref.objectTypeId !== input.objectTypeId ||
+          (input.code !== undefined && work.error?.code !== input.code)
+        )
+          continue
+
+        const { batchId, error: _error, values: _values, ...request } = work
+        if (batchId !== undefined && !groups.has(batchId)) groups.set(batchId, randomUUID())
+        this.state.set(
+          key,
+          structuredClone({
+            ...request,
+            id: randomUUID(),
+            ...(batchId === undefined ? {} : { batchId: groups.get(batchId)! }),
+            status: "pending" as const,
+            availableAt: input.now,
+            dispatchAt: input.now,
+          })
+        )
+        retried++
+      }
+      return retried
     })
   }
 

@@ -6,7 +6,13 @@ import { accessTokenSecurityRequirement } from "../auth/access-token-boundary"
 import { requireRequestSixb } from "../auth/scope"
 import { OPENAPI_TAGS } from "../openapi/tags"
 import { ErrorResponseSchema } from "../schemas/common"
-import { ObjectTypeParamsSchema, ObjectTypeSchema } from "../schemas/ontology"
+import {
+  ObjectTypeParamsSchema,
+  ObjectTypeSchema,
+  RetryFailedVectorsBodySchema,
+  RetryFailedVectorsResponseSchema,
+} from "../schemas/ontology"
+import { handleRouteError } from "../utils/http"
 
 function serializeProperty(
   property: ReturnType<
@@ -165,6 +171,38 @@ export function registerOntologyRoutes(app: Elysia, host: SixbHostView) {
           tags: [OPENAPI_TAGS.objectTypes.name],
           operationId: "getObjectType",
           security: accessTokenSecurityRequirement("getObjectType"),
+        },
+      }
+    )
+    .post(
+      "/api/object-types/:objectTypeId/vectors/retry",
+      async (context) => {
+        const { params, body, set } = context
+        try {
+          return await requireRequestSixb(context).objects.retryFailedVectors({
+            objectTypeId: params.objectTypeId,
+            ...(body.code === undefined ? {} : { code: body.code }),
+          })
+        } catch (error) {
+          return handleRouteError(error, set)
+        }
+      },
+      {
+        params: ObjectTypeParamsSchema,
+        body: RetryFailedVectorsBodySchema,
+        response: {
+          200: RetryFailedVectorsResponseSchema,
+          400: ErrorResponseSchema,
+          403: ErrorResponseSchema,
+          404: ErrorResponseSchema,
+        },
+        detail: {
+          summary: "Retry failed vector indexing",
+          description:
+            "Puts the object type's objects whose automatic vector indexing failed back in line, all of them or only those that failed with `code`, and answers how many. The next maintenance pass, within a minute, sends them to the embedding model again. Whoever may edit the type may ask.",
+          tags: [OPENAPI_TAGS.objectTypes.name],
+          operationId: "retryFailedVectorIndexing",
+          security: accessTokenSecurityRequirement("retryFailedVectorIndexing"),
         },
       }
     )

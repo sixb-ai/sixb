@@ -159,6 +159,22 @@ describe("expanded API coverage", () => {
     ])
   })
 
+  test("retries an object type's failed vector indexing, optionally by failure code", async () => {
+    expect((await runCommand(["ontology", "retry-vectors", "Customer"])).requests).toEqual([
+      { method: "POST", path: "/api/object-types/Customer/vectors/retry", body: {} },
+    ])
+    expect(
+      (await runCommand(["ontology", "retry-vectors", "Customer", "--code", "vector.rate_limited"]))
+        .requests
+    ).toEqual([
+      {
+        method: "POST",
+        path: "/api/object-types/Customer/vectors/retry",
+        body: { code: "vector.rate_limited" },
+      },
+    ])
+  })
+
   test("covers artifacts CRUD, shares, logs, activity, and connectors", async () => {
     expect((await runCommand(["artifacts", "list", "--limit", "10"])).requests).toEqual([
       { method: "GET", path: "/api/artifacts?limit=10" },

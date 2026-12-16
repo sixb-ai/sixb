@@ -38519,6 +38519,175 @@
         }
       }
     },
+    "/api/object-types/{objectTypeId}/vectors/retry": {
+      "post": {
+        "summary": "Retry failed vector indexing",
+        "description": "Puts the object type's objects whose automatic vector indexing failed back in line, all of them or only those that failed with `code`, and answers how many. The next maintenance pass, within a minute, sends them to the embedding model again. Whoever may edit the type may ask.",
+        "tags": ["Object Types"],
+        "operationId": "retryFailedVectorIndexing",
+        "security": [
+          {
+            "sixbCsrf": []
+          },
+          {
+            "sixbAccessToken": []
+          },
+          {
+            "sixbSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "objectTypeId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "enum": [
+                      "vector.model_unavailable",
+                      "vector.response_invalid",
+                      "vector.outcome_unknown",
+                      "vector.rate_limited",
+                      "vector.provider_failed",
+                      "internal.unexpected"
+                    ],
+                    "description": "Only failures of this code; every failure when omitted."
+                  }
+                },
+                "additionalProperties": false,
+                "default": {}
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "enum": [
+                      "vector.model_unavailable",
+                      "vector.response_invalid",
+                      "vector.outcome_unknown",
+                      "vector.rate_limited",
+                      "vector.provider_failed",
+                      "internal.unexpected"
+                    ],
+                    "description": "Only failures of this code; every failure when omitted."
+                  }
+                },
+                "additionalProperties": false,
+                "default": {}
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "enum": [
+                      "vector.model_unavailable",
+                      "vector.response_invalid",
+                      "vector.outcome_unknown",
+                      "vector.rate_limited",
+                      "vector.provider_failed",
+                      "internal.unexpected"
+                    ],
+                    "description": "Only failures of this code; every failure when omitted."
+                  }
+                },
+                "additionalProperties": false,
+                "default": {}
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "retried": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": ["retried"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Response for status 404",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/objects/search": {
       "get": {
         "summary": "Search objects",

@@ -12623,6 +12623,62 @@ export type GetObjectTypeResponses = {
 
 export type GetObjectTypeResponse = GetObjectTypeResponses[keyof GetObjectTypeResponses]
 
+export type RetryFailedVectorIndexingData = {
+  body: {
+    /**
+     * Only failures of this code; every failure when omitted.
+     */
+    code?:
+      | "vector.model_unavailable"
+      | "vector.response_invalid"
+      | "vector.outcome_unknown"
+      | "vector.rate_limited"
+      | "vector.provider_failed"
+      | "internal.unexpected"
+  }
+  path: {
+    objectTypeId: string
+  }
+  query?: never
+  url: "/api/object-types/{objectTypeId}/vectors/retry"
+}
+
+export type RetryFailedVectorIndexingErrors = {
+  /**
+   * Response for status 400
+   */
+  400: {
+    error: string
+  }
+  /**
+   * Response for status 403
+   */
+  403: {
+    error: string
+  }
+  /**
+   * Response for status 404
+   */
+  404: {
+    error: string
+  }
+}
+
+export type RetryFailedVectorIndexingError =
+  RetryFailedVectorIndexingErrors[keyof RetryFailedVectorIndexingErrors]
+
+export type RetryFailedVectorIndexingResponses = {
+  /**
+   * Response for status 200
+   */
+  200: {
+    retried: number
+  }
+}
+
+export type RetryFailedVectorIndexingResponse =
+  RetryFailedVectorIndexingResponses[keyof RetryFailedVectorIndexingResponses]
+
 export type SearchObjectsData = {
   body?: never
   path?: never

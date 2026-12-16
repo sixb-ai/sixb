@@ -210,6 +210,7 @@ import {
   restoreAgentThreadSandbox,
   restoreArtifact,
   retryAgentRun,
+  retryFailedVectorIndexing,
   retryWorkflowRun,
   revokeArtifactLink,
   revokeAuthAccessToken,
@@ -833,6 +834,9 @@ import type {
   RetryAgentRunData,
   RetryAgentRunError,
   RetryAgentRunResponse,
+  RetryFailedVectorIndexingData,
+  RetryFailedVectorIndexingError,
+  RetryFailedVectorIndexingResponse,
   RetryWorkflowRunData,
   RetryWorkflowRunError,
   RetryWorkflowRunResponse,
@@ -4208,6 +4212,35 @@ export const getObjectTypeOptions = (options: Options<GetObjectTypeData>) =>
     },
     queryKey: getObjectTypeQueryKey(options),
   })
+
+/**
+ * Retry failed vector indexing
+ *
+ * Puts the object type's objects whose automatic vector indexing failed back in line, all of them or only those that failed with `code`, and answers how many. The next maintenance pass, within a minute, sends them to the embedding model again. Whoever may edit the type may ask.
+ */
+export const retryFailedVectorIndexingMutation = (
+  options?: Partial<Options<RetryFailedVectorIndexingData>>
+): UseMutationOptions<
+  RetryFailedVectorIndexingResponse,
+  RetryFailedVectorIndexingError,
+  Options<RetryFailedVectorIndexingData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    RetryFailedVectorIndexingResponse,
+    RetryFailedVectorIndexingError,
+    Options<RetryFailedVectorIndexingData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const { data } = await retryFailedVectorIndexing({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      })
+      return data
+    },
+  }
+  return mutationOptions
+}
 
 export const searchObjectsQueryKey = (options?: Options<SearchObjectsData>) =>
   createQueryKey("searchObjects", options)

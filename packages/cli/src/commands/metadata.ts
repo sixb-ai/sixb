@@ -18,7 +18,8 @@ const DISCOVERY_COMMANDS = `Discovery:
   sixb status                         Check API connection, project, and runtime
   sixb project show                   Show project metadata
   sixb ontology list                  Compact visible type and relationship catalog
-  sixb ontology get <type>            Inspect one object type, properties, links, and actions`
+  sixb ontology get <type>            Inspect one object type, properties, links, and actions
+  sixb ontology retry-vectors <type>  Retry objects whose vector indexing failed`
 
 const API_COMMANDS = `Objects:
   sixb objects inspect <type> <id>    Inspect an object and its related graph in one command
@@ -356,7 +357,12 @@ it, then save again. Changes others made to other files are brought in by save a
   project: "Usage: sixb project show",
   ontology: `Usage:
   sixb ontology list [--full]
-  sixb ontology get <object-type>`,
+  sixb ontology get <object-type>
+  sixb ontology retry-vectors <object-type> [--code <failure-code>]
+
+\`ontology retry-vectors\` sends objects whose automatic vector indexing failed to the embedding
+model again, within a minute, and prints how many: all of them, or only those that failed with the
+code, such as vector.rate_limited.`,
   telemetry: `Usage:
   sixb telemetry latest <object-type> <primary-id> <property-id>
   sixb telemetry history <object-type> <primary-id> <property-id> [options]

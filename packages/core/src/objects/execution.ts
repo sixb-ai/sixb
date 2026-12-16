@@ -43,6 +43,7 @@ import { createObjectSet } from "./sdk"
 import type { ListObjectsParams } from "./service"
 import * as objectService from "./service"
 import { getLatestTelemetryPoint, getTelemetryHistoryBatch } from "./telemetry"
+import { type RetryFailedVectorsInput, retryFailedVectors } from "./vectors/retry"
 
 export interface ExecutionObjectOperations {
   listTypes(): readonly ObjectTypeWithPropertyTokens[]
@@ -149,6 +150,8 @@ export interface ObjectsRuntime extends ExecutionObjectOperations {
     readonly objectId: string
     readonly propertyId: string
   }): Promise<TimeseriesPoint | null>
+  /** Puts the type's failed automatic vector indexing back to pending. */
+  retryFailedVectors(input: RetryFailedVectorsInput): Promise<{ retried: number }>
 }
 
 export function createObjectsRuntime(
@@ -263,6 +266,8 @@ export function createObjectsRuntime(
           { storage: timeseries, objectReader }
         )
       },
+      retryFailedVectors: (input: RetryFailedVectorsInput) =>
+        retryFailedVectors(capturedRuntime, input),
       list: (params: ListObjectsParams) => objectService.listObjects(capturedRuntime, params),
       get: (objectTypeId: string, primaryId: string) =>
         objectReader.getByPrimaryId({ objectTypeId, primaryId }),

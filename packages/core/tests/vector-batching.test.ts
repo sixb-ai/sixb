@@ -16,6 +16,7 @@ import { getVectorIndexingRuntime } from "../src/objects/vectors/indexing-runtim
 import { commitPreparedVectors, prepare } from "../src/objects/vectors/indexing-shared"
 import { storeVectorBatch } from "../src/objects/vectors/indexing-store-batch"
 import { normalizeVector, vectorSources } from "../src/objects/vectors/profile"
+import { OntologyNotFoundError, OntologyValidationError } from "../src/ontology/errors"
 import type { SixbHostContext } from "../src/runtime/types"
 import { getInMemoryOntologyStorageTestingAdapter } from "../src/storage/ontology/in-memory/testing"
 import type { VectorIndexingWork } from "../src/storage/ontology/vector-indexing"
@@ -83,7 +84,8 @@ function fixture(
     projections: f.projections,
     storage: f.storage,
   })
-  const objects = createTestSixb(host).objects(type)
+  const sixb = createTestSixb(host)
+  const objects = sixb.objects(type)
   const indexing = f.storage.ontology.vectorIndexing!
   let version = 0
   const project = (names: string[]) =>
@@ -112,6 +114,7 @@ function fixture(
     host,
     model,
     embed,
+    sixb,
     objects,
     indexing,
     project,
@@ -520,6 +523,51 @@ describe("provider rate limits", () => {
     ).toEqual(Array(2).fill(["failed", "vector.provider_failed"]))
     await f.process(id)
     expect(f.embed).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("retrying failed indexing", () => {
+  test("puts a type's failed groups back under new ids, and the retry indexes them", async () => {
+    const f = fixture()
+    await f.project(["Alpha", "Beta"])
+    const [first] = await f.due()
+    const id = first!.batchId!
+    f.embed.mockRejectedValueOnce(
+      new ModelProviderError("unauthorized", "test", "embedding", { status: 401 })
+    )
+    await f.process(id)
+    const objectTypeId = first!.ref.objectTypeId
+
+    expect(
+      await f.sixb.objects.retryFailedVectors({ objectTypeId, code: "vector.rate_limited" })
+    ).toEqual({ retried: 0 })
+    expect(await f.sixb.objects.retryFailedVectors({ objectTypeId })).toEqual({ retried: 2 })
+
+    // New ids, so a queue that remembers the failed job still runs the retry.
+    const retried = await f.due()
+    expect(retried.map((work) => work.status)).toEqual(["pending", "pending"])
+    expect(new Set(retried.map((work) => work.batchId)).size).toBe(1)
+    expect(retried[0]!.batchId).not.toBe(id)
+    expect(retried.some((work) => work.id === first!.id)).toBe(false)
+
+    await f.process(retried[0]!.batchId!)
+    expect(f.embed.mock.calls.map(([input]) => input.texts.length)).toEqual([2, 2])
+    expect(await f.due()).toEqual([])
+    expect(await f.vectors("1")).toHaveLength(1)
+  })
+
+  test("rejects an unknown type or failure code", async () => {
+    const f = fixture()
+    const unknownType = await f.sixb.objects
+      .retryFailedVectors({ objectTypeId: "missing" })
+      .catch((error: unknown) => error)
+    expect(unknownType).toBeInstanceOf(OntologyNotFoundError)
+
+    const objectTypeId = Device.id
+    const unknownCode = await f.sixb.objects
+      .retryFailedVectors({ objectTypeId, code: "vector.nope" as "vector.rate_limited" })
+      .catch((error: unknown) => error)
+    expect(unknownCode).toBeInstanceOf(OntologyValidationError)
   })
 })
 

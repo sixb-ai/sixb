@@ -11,7 +11,11 @@ import {
 } from "@sixb/core"
 import { getVectorIndexingRuntime } from "@sixb/core/internal/runtime"
 import { createTestSixb, type TestExecutionHost } from "@sixb/core/testing"
-import { assertVectorBatchTransitions, seedVectorBatch } from "../../tests/vector-batching-contract"
+import {
+  assertVectorBatchTransitions,
+  assertVectorRetry,
+  seedVectorBatch,
+} from "../../tests/vector-batching-contract"
 import { SqliteStorage } from "../src"
 import { freshStorageDirectory } from "./fixtures/fresh-storage-directory"
 
@@ -154,6 +158,17 @@ test("SQLite durable batches survive reopening and transition atomically", async
         batchId: "batch",
       })
     ).toMatchObject([{ id: "b", status: "ready", values: [1, 0] }])
+  } finally {
+    await storage.close()
+    await rm(path, { recursive: true, force: true })
+  }
+})
+
+test("SQLite retries failed work under new ids", async () => {
+  const path = await freshStorageDirectory()
+  const storage = new SqliteStorage({ path })
+  try {
+    await assertVectorRetry(storage)
   } finally {
     await storage.close()
     await rm(path, { recursive: true, force: true })

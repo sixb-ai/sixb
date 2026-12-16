@@ -165,6 +165,14 @@ export const SIXB_API_ROUTES: readonly SixbApiRoute[] = [
     agentApi: true,
     sharedSession: true,
   },
+  // Not for the Agent: it starts paid embedding calls nobody asked it for.
+  {
+    operationId: "retryFailedVectorIndexing",
+    method: "POST",
+    path: "/api/object-types/:objectTypeId/vectors/retry",
+    accessToken: true,
+    agentApi: false,
+  },
   {
     operationId: "listObjects",
     method: "GET",
