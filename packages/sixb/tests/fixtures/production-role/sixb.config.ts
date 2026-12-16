@@ -14,11 +14,13 @@ function shared<Provider extends object>(provider: Provider): Provider {
   return Object.defineProperty(provider, "scope", { value: "shared" })
 }
 
-export const sixb = new SixbHost({
-  id: "cli-production-role",
-  ontology: [],
-  broker: shared(new InMemoryBroker()),
-  storage: shared(new InMemoryStorage()),
-  lakeStorage: new InMemoryLakeStorage(),
-  blobStorage: new InMemoryBlobStorage(),
-})
+/** A new host on every load, so what one role's load records says nothing of the next one's. */
+export const sixb = () =>
+  new SixbHost({
+    id: "cli-production-role",
+    ontology: [],
+    broker: shared(new InMemoryBroker()),
+    storage: shared(new InMemoryStorage()),
+    lakeStorage: new InMemoryLakeStorage(),
+    blobStorage: new InMemoryBlobStorage(),
+  })
