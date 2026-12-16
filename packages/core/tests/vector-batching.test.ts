@@ -178,17 +178,17 @@ describe("durable projection embedding batches", () => {
 
   test("bounds durable membership by count and serialized source bytes", async () => {
     const f = fixture()
-    await f.project(Array.from({ length: 33 }, (_, i) => `item${i}`))
+    await f.project(Array.from({ length: 65 }, (_, i) => `item${i}`))
     const groups = new Map<string, number>()
     for (const work of await f.due())
       groups.set(work.batchId!, (groups.get(work.batchId!) ?? 0) + 1)
-    expect([...groups.values()].sort((a, b) => a - b)).toEqual([1, 32])
+    expect([...groups.values()].sort((a, b) => a - b)).toEqual([1, 64])
     const large = fixture()
-    await large.project(Array.from({ length: 5 }, () => "é".repeat(4000)))
+    await large.project(Array.from({ length: 9 }, () => "é".repeat(4000)))
     const byteGroups = new Map<string, number>()
     for (const work of await large.due())
       byteGroups.set(work.batchId!, (byteGroups.get(work.batchId!) ?? 0) + 1)
-    expect([...byteGroups.values()].sort((a, b) => a - b)).toEqual([1, 4])
+    expect([...byteGroups.values()].sort((a, b) => a - b)).toEqual([1, 8])
   })
 
   test("does not group edits, explicit indexing or search", async () => {
@@ -491,7 +491,7 @@ describe("provider rate limits", () => {
     // Removal proof: drop pauseModel from deferRateLimited; the second group is sent and refused.
     setSystemTime(T0)
     const f = fixture()
-    await f.project(Array.from({ length: 33 }, (_, index) => `Object ${index}`))
+    await f.project(Array.from({ length: 65 }, (_, index) => `Object ${index}`))
     const [first, second] = [...new Set((await f.due()).map((work) => work.batchId!))]
     f.embed.mockRejectedValueOnce(refused(30_000))
 
@@ -511,7 +511,8 @@ describe("provider rate limits", () => {
     await f.process(first!)
     await f.process(second!)
     expect(await f.due()).toEqual([])
-    expect(f.embed).toHaveBeenCalledTimes(3)
+    // The model takes 32 inputs a call: the refused first call, the first group, then the second.
+    expect(f.embed.mock.calls.map(([input]) => input.texts.length)).toEqual([32, 32, 32, 1])
   })
 
   test("a lasting limit is asked less often, and a group refused for a day fails", async () => {
@@ -694,7 +695,7 @@ test("a continuously edited member cannot block publication of stable peers", as
 
 test("batch authority rejects a foreign member and altered persisted values atomically", async () => {
   const f = fixture()
-  await f.project(Array.from({ length: 33 }, (_, i) => `item ${i}`))
+  await f.project(Array.from({ length: 65 }, (_, i) => `item ${i}`))
   const { work } = await readyBatch(f)
   const groups = new Map<string, VectorIndexingWork[]>()
   for (const entry of work) {
