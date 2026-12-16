@@ -37,7 +37,7 @@
     "prepack": "bun run build"
   },
   "dependencies": {
-    "postgres": "^3.4.5"
+    "postgres": "^4.3.0"
   },
   "peerDependencies": {
     "@sixb/core": "workspace:*"

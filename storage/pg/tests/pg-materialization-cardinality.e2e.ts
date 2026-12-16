@@ -15,6 +15,12 @@ import { jsonParameter } from "../src/ontology-storage/shared"
 import { createPgClient, type SQL, type SQLClient } from "../src/pg-client"
 import { createTestStorage, disposeTestStorage } from "./helpers"
 
+/** The `count` a single-row count query answers. */
+async function countOf(query: PromiseLike<readonly { count: number }[]>): Promise<number> {
+  const [row] = await query
+  return row?.count ?? Number.NaN
+}
+
 interface PlanNode {
   readonly "Relation Name"?: string
   readonly "Actual Rows"?: number
@@ -249,9 +255,7 @@ describe("PostgreSQL materialization final cardinality", () => {
         })
         expect(seen.plans).toHaveLength(1)
         expect(linkVisits(seen.plans[0]!)).toBeLessThanOrEqual(4 * (linkCount + scopeCount))
-        expect(await sql`SELECT count(*)::integer AS count FROM ontology_commits`).toMatchObject([
-          { count: 1 },
-        ])
+        expect(await countOf(sql`SELECT count(*)::integer AS count FROM ontology_commits`)).toBe(1)
       })
     }, 30000)
   }
@@ -344,16 +348,18 @@ describe("PostgreSQL materialization final cardinality", () => {
         if (scenario.error) {
           await expect(pending).rejects.toThrow(scenario.error)
           expect(
-            await sql`SELECT count(*)::integer AS count FROM links WHERE project_id = ${projectId}`
-          ).toMatchObject([{ count: 0 }])
-          expect(await sql`SELECT count(*)::integer AS count FROM ontology_commits`).toMatchObject([
-            { count: 0 },
-          ])
+            await countOf(
+              sql`SELECT count(*)::integer AS count FROM links WHERE project_id = ${projectId}`
+            )
+          ).toBe(0)
+          expect(await countOf(sql`SELECT count(*)::integer AS count FROM ontology_commits`)).toBe(
+            0
+          )
         } else {
           await pending
-          expect(await sql`SELECT count(*)::integer AS count FROM ontology_commits`).toMatchObject([
-            { count: 1 },
-          ])
+          expect(await countOf(sql`SELECT count(*)::integer AS count FROM ontology_commits`)).toBe(
+            1
+          )
         }
       })
     }, 15000)
@@ -375,21 +381,21 @@ describe("PostgreSQL materialization final cardinality", () => {
           await insertLinks(tx, [ref(index)])
           await finalize(tx, [occupant(ref(index))], observation())
           expect(
-            await tx`
+            await countOf(tx`
             SELECT count(*)::integer AS count FROM pg_class
             WHERE relnamespace = pg_my_temp_schema() AND relname LIKE 'ontology_cardinality_%'
-          `
-          ).toMatchObject([{ count: 0 }])
+          `)
+          ).toBe(0)
         })
       }
       expect(
-        await sql`
+        await countOf(sql`
         SELECT count(*)::integer AS count FROM pg_prepared_statements
         WHERE statement LIKE '%ontology_cardinality_%'
           AND statement NOT LIKE '%pg_prepared_statements%'
           AND statement NOT LIKE '%pg_class%'
-      `
-      ).toMatchObject([{ count: 0 }])
+      `)
+      ).toBe(0)
     })
   }, 15000)
 })
