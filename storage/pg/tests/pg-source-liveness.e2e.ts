@@ -19,7 +19,7 @@ import { createProjectionRunId, getProjectionRegistry } from "@sixb/core/interna
 import { startTestProjectionRun } from "@sixb/core/testing"
 import type { PostgresStorage } from "../src"
 import { cleanupSourceVersions } from "../src/ontology-storage/source-cleanup"
-import { createPgClient, type SQL } from "../src/pg-client"
+import { createPgClient, type SQL, type SQLClient } from "../src/pg-client"
 import { createTestStorage, disposeTestStorage } from "./helpers"
 
 const Device = defineObjectType({
@@ -210,6 +210,40 @@ test("cleanup keeps a superseded version until its plan is gone", async () => {
   await cleanup()
   expect(await statuses()).toEqual(["active"])
 })
+
+// Removal proof: drop the giveBackPlanSpace call from PgOntologyReplacementPlanStorage.purge; the
+// tables then stay as large as the plan made them.
+test("purging the last plan gives its tables' space back, unless a plan or a session holds them", async () => {
+  const { publish, device } = await devicePublisher()
+  const planBytes = async (client: SQLClient = sql) => {
+    const [row] = await client<{ readonly bytes: number }[]>`SELECT (
+      pg_total_relation_size('ontology_replacement_plan_work')
+      + pg_total_relation_size('ontology_replacement_plan_identities'))::int AS bytes`
+    return row!.bytes
+  }
+  const purge = (projectId: string) =>
+    storage.ontology.replacementPlans.purge({ projectId, limit: 100_000 })
+  const devices = (name: string) =>
+    Array.from({ length: 5_000 }, (_, i) => device(`d${i}`, `${name} ${i}`))
+  const empty = await planBytes()
+  await publish(devices("A"))
+  await publish(devices("B"))
+  const grown = await planBytes()
+  expect(grown).toBeGreaterThan(empty + 2 * 1024 * 1024)
+
+  // Another project's plan shares the tables.
+  expect(await purge("other")).toBe(0)
+  expect(await planBytes()).toBe(grown)
+
+  // A session reading them keeps them, and the next pass gives the space back.
+  await sql.begin(async (tx) => {
+    await tx`SELECT 1 FROM ontology_replacement_plan_identities LIMIT 1`
+    expect(await purge("liveness")).toBeGreaterThan(0)
+    expect(await planBytes(tx)).toBe(grown)
+  })
+  expect(await purge("liveness")).toBe(0)
+  expect(await planBytes()).toBe(empty)
+}, 60_000)
 
 // Removal proof: drop the root_count update from cleanupSourceVersions; v1 then outlives its roots.
 test("cleanup deletes a superseded version once the roots it still holds are gone", async () => {
