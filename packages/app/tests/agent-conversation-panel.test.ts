@@ -83,6 +83,35 @@ test("sandbox recovery remains visible in an empty conversation", () => {
   expect(html).toContain("The agent was interrupted")
 })
 
+// Removal proof: render `{...composer}` in place of `{...composerProps}` in the panel's composer;
+// the sent conversation keeps the row, and the composer drops by its height when its page opens.
+test("the row of choices for a new conversation goes once its first message is sent", () => {
+  const props = {
+    composer: {
+      ...composer,
+      newThreadControls: createElement("span", null, "Repository"),
+      newThreadPlace: "waiting" as const,
+    },
+  }
+  expect(renderPanel(props)).toContain('data-slot="composer-new-thread-controls"')
+
+  const sent = renderPanel(
+    props,
+    conversation({
+      pending: {
+        key: "sent",
+        threadId: null,
+        text: "Summarize the incident.",
+        attachments: [],
+        context: [],
+        messageId: null,
+      },
+    })
+  )
+  expect(sent).toContain("Summarize the incident.")
+  expect(sent).not.toContain('data-slot="composer-place"')
+})
+
 test("replaces an interrupted turn's unsaved stream with a way to run it again", () => {
   // Regression proof: drop the interrupted check from liveReply in conversationMessages; unsaved
   // text renders.

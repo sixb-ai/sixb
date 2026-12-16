@@ -76,6 +76,10 @@ export function ConversationPanel({
     transcript.messages.some((message) => message.id === null)
   const showWelcome =
     !messagesLoading && !messagesError && !hasActivity && transcript.messages.length === 0
+  // What a new conversation starts in is settled once its first message is sent. The row under the
+  // composer goes with the welcome, or the composer would drop by its height when the page opens.
+  const { newThreadControls, newThreadPlace, ...conversationComposer } = composer
+  const composerProps = showWelcome ? composer : conversationComposer
   // A reader who cannot write here cannot answer: the reply shows the question as waiting.
   const asking = readOnly ? null : question
   const renderComposer = (wideClassName?: string) => (
@@ -103,7 +107,7 @@ export function ConversationPanel({
           />
         )}
         <Composer
-          {...composer}
+          {...composerProps}
           // Hidden, it keeps its draft and takes nothing more: not even a file dropped on the page.
           disabled={composer.disabled || readOnly}
           placeholder={composerPlaceholder}
