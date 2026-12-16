@@ -75,6 +75,17 @@ export function resolveBrowserTopology(options: BrowserTopologyOptions): Browser
   }
 }
 
+/**
+ * Where a `sixb dev` page calls the API, or `undefined` for the origin it was opened on. Behind a
+ * tunnel the server signs in and frames artifacts on the public origin, so a page opened on
+ * localhost calls it there too, as an allowed origin.
+ */
+export function devAppApiBaseUrl(topology: BrowserTopology): string | undefined {
+  return topology.publicOrigin === localOrigin("dev", topology.port)
+    ? undefined
+    : topology.publicOrigin
+}
+
 export function servedUrl(topology: BrowserTopology): string {
   return topology.publicOrigin
 }

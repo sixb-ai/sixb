@@ -94,17 +94,17 @@ docker save ghcr.io/sixb-ai/sixb-agent:<version> -o /opt/sixb/agent.tar
 
 Use the current [`VERSION`](../../sandboxes/agent-image/VERSION) for `<version>`.
 
-Then start the hosted example with smolvm selected and an API origin reachable from inside the VM:
+Then start the hosted example with smolvm selected and a public origin reachable from inside the VM:
 
 ```bash
 SIXB_SANDBOX_PROVIDER=smolvm \
 SIXB_AGENT_IMAGE=/opt/sixb/agent.tar \
-SIXB_PUBLIC_ORIGIN=https://api.example.com \
+SIXB_PUBLIC_ORIGIN=https://northline.example.com \
 AI_GATEWAY_API_KEY=your_key \
 bun --filter @sixb/example-northline dev
 ```
 
-Do not use a localhost API origin: inside a microVM, localhost refers to the guest itself. Sandbox
+Do not use a localhost origin: inside a microVM, localhost refers to the guest itself. Sandbox
 egress is restricted to the configured Sixb API hostname. See the
 [smolvm sandbox guide](../../docs/sandboxes/smolvm.md) for installation, cross-building, and image
 options.

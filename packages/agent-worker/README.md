@@ -14,7 +14,7 @@ renews; the worker records each completed provider call and finalizes the conver
 import { AgentWorker } from "@sixb/agent-worker"
 
 const worker = new AgentWorker(sixb, {
-  apiBaseUrl: "http://localhost:3001",
+  apiBaseUrl: "http://localhost:3000",
 })
 
 await worker.start()

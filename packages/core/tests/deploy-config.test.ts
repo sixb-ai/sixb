@@ -70,9 +70,10 @@ describe("deploy config validation", () => {
       config({ services: { api: true } }),
       "The API and app are one `web` service now; remove `api` and configure `web`."
     )
+    // An API-only deployment had `app: false`: it is told how to keep the app off.
     rejects(
-      config({ services: { app: true } }),
-      "The API and app are one `web` service now; remove `app` and configure `web`."
+      config({ services: { app: false } }),
+      "remove `app` and configure `web` (`web: { apiOnly: true }` serves the API alone)."
     )
     rejects(config({ services: { sentinel: true } }), "Unknown deploy setting 'services.sentinel'")
     rejects(

@@ -64,7 +64,7 @@ function services(value: unknown): void {
   const config = record(value, "services")
   knownKeys(config, DEPLOY_SERVICES, "services", {
     api: "The API and app are one `web` service now; remove `api` and configure `web`.",
-    app: "The API and app are one `web` service now; remove `app` and configure `web`.",
+    app: "The API and app are one `web` service now; remove `app` and configure `web` (`web: { apiOnly: true }` serves the API alone).",
     atlas: "Atlas's pages are part of the web service now; remove the setting and configure `web`.",
     scheduler: "The orchestrator runs cron schedules now; remove the setting.",
   })

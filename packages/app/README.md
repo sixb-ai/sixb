@@ -216,12 +216,15 @@ On a branch, every page opens under a thin bar (`src/shell/branch-banner.tsx`) t
 
 `buildApp(options)` runs `Bun.build()` on the generated HTML entry point to produce a minified, browser-targeted bundle with external source maps in `.sixb/dist/app/`. Pass the generated `manifestPath` to copy the framework manifest to the stable output URL. The output directory is build-owned and cleared before each build so stale hashed chunks don't accumulate.
 
-### 4. Start
+### 4. Serve
 
-`createCustomApp().start(options)` serves the built app from `.sixb/dist/app/` on a Bun server. When `apiBaseUrl` is provided, it is injected into the served HTML at runtime so the public custom app shell can call the Sixb API origin with credentials.
+`createHandler(options)` serves the built app from `.sixb/dist/app/`, and `createDevMount()` the
+dev bundle; `@sixb/server` mounts either on its own `Bun.serve` (see Usage). The page calls the API
+on the origin it was opened on, unless `createCustomApp({ apiBaseUrl })` names another: it is
+injected into the served HTML so the shell calls that origin with credentials.
 
-Every app and shared page, in `dev()` too, carries `frame-src` for the API's origin plus the sites
-in `SIXB_APP_FRAME_ORIGINS`, read when `dev()` or `start()` starts. That directive is what keeps an
+Every app and shared page, in development too, carries `frame-src` for the API's origin plus the
+sites in `SIXB_APP_FRAME_ORIGINS`, read when the mount is created. That directive is what keeps an
 artifact frame's own navigations on those origins (its sandbox already denies popups and top
 navigation), so the list takes exact origins only: a wildcard would let an artifact send what it
 reads to any site it matches. When the browser refuses an `<iframe>` the page itself rendered, the

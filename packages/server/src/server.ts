@@ -107,7 +107,11 @@ export interface SixbWebAppAttachRuntime {
 export interface SixbWebAppMount {
   /** Turns on Bun's development bundling and hot reload for the whole server. */
   readonly development?: boolean
-  /** Routes Bun matches before `fetch`. One on a server path is left out. */
+  /**
+   * Routes Bun matches before `fetch`, so ahead of every check on the request's host: for the dev
+   * bundle, which needs them. A branch serving this computer only refuses them, and one on a
+   * server path is left out.
+   */
   routes?(): NonNullable<Parameters<typeof Bun.serve>[0]["routes"]>
   fetch(request: Request): Response | Promise<Response>
   /** Called once the server listens, with where it can reach itself and how to reload routes. */
@@ -751,6 +755,12 @@ async function startApiServer(
     readonly servesThisComputerOnly: boolean
   }
 ) {
+  if (options.servesThisComputerOnly && options.webApp?.routes) {
+    throw new Error(
+      "[SixbServer] A branch on this computer serves its app through fetch only: Bun answers routes before the server checks the name a page asked for."
+    )
+  }
+
   const openSockets = new Set<ServerWebSocket<unknown>>()
   const websocket = getElysiaWsHandler(app, openSockets, options.preview)
   const buildServeOptions = (): Parameters<typeof Bun.serve>[0] =>

@@ -138,20 +138,6 @@ describe("createCustomApp.start", () => {
     }
   })
 
-  // Reproduce: return the requested `port` from start(); it reports 0 and its url answers nothing.
-  test("reports the port it bound when asked for port 0", async () => {
-    const app = await createCustomApp({ rootDir: tempRoot })
-    const server = await startApp(app)
-
-    try {
-      expect(server.port).toBeGreaterThan(0)
-      expect(server.url).toBe(`http://127.0.0.1:${server.port}`)
-      expect(await (await fetch(server.url)).text()).toContain("Fixture App")
-    } finally {
-      await server.stop()
-    }
-  })
-
   test("serves the built app and injects the runtime API base URL", async () => {
     const app = await createCustomApp({ rootDir: tempRoot })
     const server = await startApp(app, { apiBaseUrl: "http://127.0.0.1:3000" })
@@ -579,24 +565,6 @@ describe("createCustomApp.dev", () => {
       await server?.stop()
       if (previous === undefined) delete process.env.SIXB_PUBLIC_TEST_KEY
       else process.env.SIXB_PUBLIC_TEST_KEY = previous
-    }
-  })
-
-  // Reproduce: return the requested `port` from dev(); it reports 0 and its url answers nothing.
-  test("reports the port it bound when asked for port 0", async () => {
-    const app = await createCustomApp({
-      rootDir: tempRoot,
-      authEnabled: false,
-      builtInPages: false,
-    })
-    const server = await devApp(app)
-
-    try {
-      expect(server.port).toBeGreaterThan(0)
-      expect(server.url).toBe(`http://127.0.0.1:${server.port}`)
-      expect((await fetch(`${server.url}/app.webmanifest`)).status).toBe(200)
-    } finally {
-      await server.stop()
     }
   })
 

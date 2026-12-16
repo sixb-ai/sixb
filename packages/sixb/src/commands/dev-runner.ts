@@ -13,6 +13,7 @@ import {
   apiDocsUrl,
   apiEventsUrl,
   apiUrl,
+  devAppApiBaseUrl,
   resolveBrowserTopology,
   servedUrl,
 } from "../lib/browser-topology"
@@ -109,10 +110,11 @@ export async function runDevRuntime(options: DevOptions = {}) {
     const branch = host.branch ? branchRuntimeOf(host) : null
     abort.signal.throwIfAborted()
 
-    // No API base URL: the page calls the API on whatever origin it was opened on.
+    const apiBaseUrl = devAppApiBaseUrl(topology)
     const customApp = await createCustomApp({
       rootDir: projectRoot,
       authEnabled: host.auth.isEnabled(),
+      ...(apiBaseUrl ? { apiBaseUrl } : {}),
     })
     const authExperience = (await customApp.prepareAuthExperience()) ?? {
       outdir: resolve(projectRoot, ".sixb", "generated", "auth"),

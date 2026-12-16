@@ -2,10 +2,19 @@
 export const SERVICE_WORKER_PATH = "/sixb-service-worker.js"
 
 /**
- * Paths the app's origin keeps for the API, sign-in, docs and shared links. The worker leaves them
- * to the network, as the app's link handling does.
+ * Paths the app's origin keeps for the server (core's `SIXB_SERVER_ROOTS`, which a test holds this
+ * to) and shared links. The worker leaves them, and what is under them, to the network, as the
+ * app's link handling does.
  */
-export const RESERVED_PATH_PREFIXES = ["/api", "/auth", "/ws", "/docs", "/s"] as const
+export const RESERVED_PATH_PREFIXES = [
+  "/api",
+  "/auth",
+  "/ws",
+  "/docs",
+  "/health",
+  "/ready",
+  "/s",
+] as const
 
 /**
  * Names `buildApp` gives entries, chunks and assets: a content hash keeps each one's contents fixed

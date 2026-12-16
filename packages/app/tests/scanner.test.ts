@@ -120,7 +120,18 @@ describe("custom app route discovery", () => {
       "resolves to reserved framework path '/Docs'"
     )
 
+    // Reproduce: drop "/health" from RESERVED_PATH_PREFIXES; a reload of the page answers JSON.
     await rm(join(appDir, "Docs"), { recursive: true, force: true })
+    await mkdir(join(appDir, "health"), { recursive: true })
+    await writeFile(
+      join(appDir, "health", "page.tsx"),
+      "export default function Page() { return null }\n"
+    )
+    await expect(scanAppRoutes(appDir)).rejects.toThrow(
+      "resolves to reserved framework path '/health'"
+    )
+
+    await rm(join(appDir, "health"), { recursive: true, force: true })
     await mkdir(join(appDir, "(admin)"), { recursive: true })
     await expect(scanAppRoutes(appDir)).rejects.toThrow("Route groups are not supported yet")
   })

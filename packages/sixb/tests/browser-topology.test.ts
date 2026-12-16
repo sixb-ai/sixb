@@ -3,6 +3,7 @@ import {
   apiDocsUrl,
   apiEventsUrl,
   apiUrl,
+  devAppApiBaseUrl,
   resolveBrowserTopology,
   servedUrl,
 } from "../src/lib/browser-topology"
@@ -118,19 +119,23 @@ describe("browser topology", () => {
     expect(() => resolveBrowserTopology({ role: "web" })).toThrow("SIXB_ALLOWED_ORIGINS")
   })
 
-  // Reproduce: drop `local` from `allowedBrowserOrigins`; a page on localhost behind a tunnel is
-  // refused when it writes.
-  test("keeps admitting localhost in development behind a tunnel", () => {
+  // Reproduce: drop `local` from `allowedBrowserOrigins`, or have devAppApiBaseUrl return
+  // `undefined`. A page on localhost is refused when it writes, or calls the API on localhost while
+  // sign-in and artifact frames answer on the tunnel.
+  test("sends a page on localhost to the tunnel's API in development, and admits it there", () => {
     const topology = resolveBrowserTopology({
       role: "dev",
       publicOrigin: "https://tunnel.example.dev",
     })
 
     expect(topology.publicOrigin).toBe("https://tunnel.example.dev")
+    expect(devAppApiBaseUrl(topology)).toBe("https://tunnel.example.dev")
     expect(topology.allowedBrowserOrigins).toEqual([
       "https://tunnel.example.dev",
       "http://localhost:3000",
     ])
+
+    expect(devAppApiBaseUrl(resolveBrowserTopology({ role: "dev", port: "4310" }))).toBeUndefined()
   })
 
   test("opens shared links on a deployment's share domain, and on the app in development", () => {

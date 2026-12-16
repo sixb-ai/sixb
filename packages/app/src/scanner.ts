@@ -1,8 +1,9 @@
 import { readdir } from "node:fs/promises"
 import { join, relative } from "node:path"
+import { RESERVED_PATH_PREFIXES } from "./service-worker"
 
 const dynamicSegmentPattern = /^\[([\w-]+)\]$/
-const reservedRoutePrefixes = ["/api", "/auth", "/ws", "/docs", "/__sixb", "/s"] as const
+const reservedRoutePrefixes = [...RESERVED_PATH_PREFIXES, "/__sixb"] as const
 const reservedRoutePaths = new Set(["/app.webmanifest"])
 
 export interface PageRoute {
@@ -194,7 +195,7 @@ function assertRouteIsAvailable(path: string, relativePath: string): void {
   if (!reserved) return
 
   throw new Error(
-    `[SixbCustomApp] Page ${displayAppPath(relativePath)} resolves to reserved framework path '${path}'. Choose a route outside /api, /auth, /ws, /docs, /__sixb, /s, and /app.webmanifest.`
+    `[SixbCustomApp] Page ${displayAppPath(relativePath)} resolves to reserved framework path '${path}'. Choose a route outside ${reservedRoutePrefixes.join(", ")} and /app.webmanifest.`
   )
 }
 
