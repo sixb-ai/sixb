@@ -9,6 +9,7 @@ import {
   type EmbeddingModelResult,
   sameEmbeddingModel,
 } from "../embedding-model"
+import { ModelProviderError } from "../errors"
 import { estimateModelCall } from "../pricing"
 import type { AiModelCallRecorder } from "./model-call-recorder"
 import type { ModelExecutionSession } from "./session"
@@ -95,18 +96,26 @@ async function executeEmbedding(
     signal.throwIfAborted()
     result = await model.embed({ texts, purpose, signal })
   } catch (error) {
-    if (error instanceof EmbeddingModelResponseError) {
-      await recordEmbedding(accounting, model, callId, error.metadata)
-    } else {
-      // The provider may have accepted the request. Never retry inference or release its budget.
-      await recordEmbedding(accounting, model, callId, {})
-    }
+    await recordEmbedding(accounting, model, callId, failedCallMetadata(error))
     throw error
   }
   // Account before cancellation, vector validation or the materializer's optimistic write.
   await recordEmbedding(accounting, model, callId, result ?? {})
   signal.throwIfAborted()
   return result
+}
+
+/**
+ * What a failed call is known to have used. A provider's HTTP refusal (429, 4xx, 5xx) answered
+ * before doing any work, so it used nothing; any other failure may have been billed.
+ */
+function failedCallMetadata(error: unknown): EmbeddingModelResponseMetadata {
+  if (error instanceof EmbeddingModelResponseError) return error.metadata
+  if (error instanceof ModelProviderError && error.status !== undefined && error.status >= 400) {
+    return { usage: { inputTokens: 0 } }
+  }
+  // The provider may have accepted the request. Never retry inference or release its budget.
+  return {}
 }
 
 async function recordEmbedding(

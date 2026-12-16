@@ -7,6 +7,7 @@ import {
   type EmbeddingModelRequest,
   EmbeddingModelResponseError,
   type EmbeddingModelResult,
+  ModelProviderError,
 } from "../src/models"
 import { createTestActionExecution } from "../src/testing"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
@@ -262,6 +263,27 @@ describe("embedding execution accounting", () => {
     const statuses = await f.storage.aiLimits.listPolicyStatuses({ projectId: f.host.id })
     const unknown = statuses[0]?.consumption.unknown
     expect(unknown?.meter === "tokens.total" && unknown.amount > 0).toBe(true)
+  })
+
+  // Without the zero-usage record, one 429 leaves the limit's accounting `unavailable` for the rest
+  // of its period and the next call fails with ai.usage_limit_unavailable. Check by recording `{}`.
+  test("an HTTP refusal records zero usage and leaves the limit available", async () => {
+    const f = setup()
+    await f.storage.aiLimits.createPolicy({
+      id: "tokens",
+      projectId: f.host.id,
+      subject: { type: "project" },
+      limit: { meter: "tokens.total", amount: 100 },
+    })
+    f.embed.mockRejectedValueOnce(
+      new ModelProviderError("rate limited", "test", "embedding", { status: 429, retryable: true })
+    )
+    await expect(f.search()).rejects.toMatchObject({ status: 429 })
+
+    const [status] = await f.storage.aiLimits.listPolicyStatuses({ projectId: f.host.id })
+    expect(status?.accountingStatus).toBe("complete")
+    await f.search()
+    expect(f.embed).toHaveBeenCalledTimes(2)
   })
 })
 
