@@ -1,4 +1,4 @@
-import { stableJsonStringify } from "../../../json"
+import { compareStrings, stableJsonStringify } from "../../../json"
 import { MaterializationValidationError } from "../../../materialization/errors"
 import type { ProjectionExecution } from "../../../materialization/model"
 import { projectionEntityKey } from "../../../materialization/refs"
@@ -15,6 +15,7 @@ import {
   sourceMaterializationIdentity,
   sourceStageRoots,
 } from "../provider"
+import { assertPositiveInteger } from "../provider-validation"
 import type {
   AbandonRunSourceMaterializationInput,
   AbandonSourceMaterializationCandidateInput,
@@ -28,6 +29,8 @@ import type {
   CleanupTerminalSourceMaterializationsResult,
   GetActiveOntologySourceInput,
   ListActiveOntologySourcesInput,
+  ListLiveSourceRootsInput,
+  LiveSourceRoot,
   MarkSourceMaterializationReadyInput,
   OntologySourceRecord,
   OntologySourceStorage,
@@ -43,6 +46,7 @@ import {
   type InMemorySourceMaterialization,
   type InMemorySourceRoot,
   insertBounded,
+  projectEntityKey,
   sourceMaterializationKey,
   sourceMaterializationRecord,
 } from "./shared-state"
@@ -101,6 +105,7 @@ export class InMemoryOntologySourceStorage implements OntologySourceStorage {
         ontologyRevision: input.ontologyRevision,
         assertionRevision: input.assertionRevision,
         ...(input.base ? { base: structuredClone(input.base) } : {}),
+        wholeVersion: input.wholeVersion ?? false,
         rootCount: null,
         assertionCount: null,
         createdAt: input.createdAt,
@@ -193,6 +198,27 @@ export class InMemoryOntologySourceStorage implements OntologySourceStorage {
         input.source.projectionId
       )
       return active ? sourceMaterializationRecord(active) : null
+    })
+  }
+
+  async listLiveRoots(input: ListLiveSourceRootsInput): Promise<readonly LiveSourceRoot[]> {
+    return this.runRootOperation(() => {
+      assertProjectAndSource(input)
+      assertPositiveInteger(input.limit, "Live source root limit")
+      const live = this.state.activeSourceRoots.get(
+        projectEntityKey(input.projectId, input.source.projectionId)
+      )
+      if (!live) return []
+      return [...live.keys()]
+        .filter((rootKey) => input.after === undefined || compareStrings(rootKey, input.after) > 0)
+        .sort(compareStrings)
+        .slice(0, input.limit)
+        .map((rootKey) => {
+          const materialization = this.state.sourceMaterializations.get(
+            sourceMaterializationKey(input.projectId, input.source.projectionId, live.get(rootKey)!)
+          )!
+          return { rootKey, assertionsHash: materialization.roots.get(rootKey)!.assertionsHash }
+        })
     })
   }
 
@@ -549,6 +575,7 @@ function stageRowsAtomically(
         stagingOrdinal: root.stagingOrdinal,
         deleted: root.deleted,
         entityKeys: new Set(),
+        assertionsHash: root.assertionsHash,
         active: false,
         retiredAt: null,
       })

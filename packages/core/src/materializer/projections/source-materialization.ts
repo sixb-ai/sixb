@@ -1,19 +1,25 @@
+import { compareStrings } from "../../json"
 import { MaterializationValidationError } from "../../materialization/errors"
+import { sha256Canonical } from "../../materialization/identity"
 import type {
   PinnedDatasetVersion,
+  ProjectionEntityRef,
   ProjectionExecution,
+  ProjectionSourceAssertion,
   ProjectionSourceBase,
   ProjectionSourceDeletion,
   ProjectionSourceEntry,
   ProjectionSourceRef,
 } from "../../materialization/model"
-import { utf8JsonByteLength } from "../../materialization/refs"
-import type { StageSourceAssertion, StageSourceRoot } from "../../storage/ontology"
+import { projectionEntityKey, utf8JsonByteLength } from "../../materialization/refs"
+import type { LiveSourceRoot, StageSourceAssertion, StageSourceRoot } from "../../storage/ontology"
+import { sourceEntityFromKey } from "../../storage/ontology/provider"
 import type { MaterializerContext } from "../context"
 import { throwIfAborted } from "../shared/abort"
 import { chunkBySize } from "../shared/chunking"
 import { normalizeProjectionEntity, normalizeProjectionSourceEntry } from "../shared/normalize"
 import { type ProjectionEntryValidator, validateProjectionRootRef } from "./entry-validator"
+import { LiveRoots } from "./live-roots"
 
 export interface StagedProjectionMaterialization {
   readonly rootCount: number
@@ -31,7 +37,7 @@ export interface StagedProjectionMaterialization {
 export async function stageProjectionMaterialization(
   context: Pick<
     MaterializerContext,
-    "projectId" | "storage" | "batching" | "projectionRegistry" | "clock"
+    "projectId" | "storage" | "batching" | "projectionRegistry" | "ontology" | "clock"
   >,
   input: {
     readonly source: ProjectionSourceRef
@@ -46,6 +52,8 @@ export async function stageProjectionMaterialization(
     readonly createdAt: string
     readonly entries: AsyncIterable<ProjectionSourceEntry | ProjectionSourceDeletion>
     readonly base?: ProjectionSourceBase
+    /** The entries are a read of the whole version, staged as a delta of `base`. */
+    readonly wholeVersion?: boolean
     /** First root ordinal to write; earlier ones are already staged. */
     readonly resumeStagingOrdinal: number
     readonly validateEntry: ProjectionEntryValidator
@@ -66,10 +74,22 @@ export async function stageProjectionMaterialization(
     assertionRevision: input.assertionRevision,
     createdAt: input.createdAt,
     ...(input.base ? { base: input.base } : {}),
+    ...(input.wholeVersion ? { wholeVersion: true } : {}),
   })
 
+  const resolved = context.projectionRegistry.resolveSource(input.source.projectionId)
+  const live = input.wholeVersion ? await readLiveRoots(context, input.source) : undefined
+  const changed = live ? changedRoots(context.ontology, live) : undefined
   let rootCount = 0
   let assertionCount = 0
+
+  function* deletion(raw: ProjectionEntityRef): Iterable<StageSourceRoot> {
+    const root = normalizeProjectionEntity(raw)
+    validateProjectionRootRef(resolved, root)
+    const stagingOrdinal = rootCount++
+    if (stagingOrdinal >= input.resumeStagingOrdinal) yield { root, stagingOrdinal }
+  }
+
   async function* assertions(): AsyncIterable<StageSourceAssertion | StageSourceRoot> {
     for await (const rawEntry of input.entries) {
       throwIfAborted(input.signal)
@@ -79,21 +99,31 @@ export async function stageProjectionMaterialization(
             "Explicit root deletions require a pinned source base."
           )
         }
-        const root = normalizeProjectionEntity(rawEntry.root)
-        validateProjectionRootRef(
-          context.projectionRegistry.resolveSource(input.source.projectionId),
-          root
-        )
-        const stagingOrdinal = rootCount++
-        if (stagingOrdinal >= input.resumeStagingOrdinal) yield { root, stagingOrdinal }
+        if (live) {
+          throw new MaterializationValidationError(
+            "A read of the whole version deletes what it does not hold; it has no deletions."
+          )
+        }
+        yield* deletion(rawEntry.root)
         continue
       }
       const entry = input.validateEntry(normalizeProjectionSourceEntry(rawEntry))
+      const assertionsHash = hashSourceRootAssertions(entry.assertions)
+      if (changed && !changed(entry, assertionsHash)) continue
       const stagingOrdinal = rootCount++
       assertionCount += entry.assertions.length
       if (stagingOrdinal < input.resumeStagingOrdinal) continue
       for (const assertion of entry.assertions) {
-        yield { root: entry.root, assertion, stagingOrdinal }
+        yield { root: entry.root, assertion, stagingOrdinal, assertionsHash }
+      }
+    }
+    // The live roots a read of the whole version did not see are no longer in the dataset.
+    if (live) {
+      for await (const page of liveRootPages(context, input.source)) {
+        throwIfAborted(input.signal)
+        for (const { rootKey } of page) {
+          if (!live.seen(rootKey)) yield* deletion(sourceEntityFromKey(rootKey))
+        }
       }
     }
     throwIfAborted(input.signal)
@@ -124,4 +154,99 @@ export async function stageProjectionMaterialization(
     readyAt: context.clock().toISOString(),
   })
   return { rootCount, assertionCount }
+}
+
+/**
+ * What every assertion of a root hashes to, in whatever order the projection made them. A
+ * migration that rewrites a root's stored rows leaves the hash: the definition it migrates to
+ * makes assertions of the new shape, which hash otherwise, so the root is staged again. A stale
+ * hash can only make a root look changed.
+ */
+export function hashSourceRootAssertions(assertions: readonly ProjectionSourceAssertion[]): string {
+  return sha256Canonical(
+    [...assertions]
+      .map((assertion) => ({ key: projectionEntityKey(assertion), assertion }))
+      .sort((left, right) => compareStrings(left.key, right.key))
+      .map(({ assertion }) => assertion)
+  )
+}
+
+/**
+ * The source's live roots, a page at a time in root-key order. The deletions follow that order, so
+ * a retry that reads the version again stages them at the same ordinals.
+ */
+async function* liveRootPages(
+  context: Pick<MaterializerContext, "projectId" | "storage" | "batching">,
+  source: ProjectionSourceRef
+): AsyncIterable<readonly LiveSourceRoot[]> {
+  const limit = context.batching.statePageRows
+  let after: string | undefined
+  while (true) {
+    const page = await context.storage.ontology.sources.listLiveRoots({
+      projectId: context.projectId,
+      source,
+      ...(after === undefined ? {} : { after }),
+      limit,
+    })
+    if (page.length > 0) yield page
+    if (page.length < limit) return
+    after = page[page.length - 1]!.rootKey
+  }
+}
+
+async function readLiveRoots(
+  context: Pick<MaterializerContext, "projectId" | "storage" | "batching">,
+  source: ProjectionSourceRef
+): Promise<LiveRoots> {
+  const live = new LiveRoots()
+  for await (const page of liveRootPages(context, source)) {
+    for (const root of page) live.add(root.rootKey, root.assertionsHash)
+  }
+  return live
+}
+
+/**
+ * Whether a read of the whole version stages a validated entry. A root the read repeats fails the
+ * run, as a repeated staged root does. One whose assertions hash as its live root's did is left
+ * out, unless its object lacks a property every object must hold: staged, it is planned, and the
+ * run fails on it as a full replacement does.
+ */
+function changedRoots(
+  ontology: MaterializerContext["ontology"],
+  live: LiveRoots
+): (entry: ProjectionSourceEntry, assertionsHash: string) => boolean {
+  const required = new Map<string, readonly string[]>()
+  const requiredOf = (objectTypeId: string): readonly string[] => {
+    let ids = required.get(objectTypeId)
+    if (!ids) {
+      const primaryId = ontology.getPrimaryPropertyId(objectTypeId)
+      ids = ontology
+        .resolveObjectType(objectTypeId)
+        .properties.filter(
+          (property) =>
+            property.required && property.mode !== "telemetry" && property.id !== primaryId
+        )
+        .map((property) => property.id)
+      required.set(objectTypeId, ids)
+    }
+    return ids
+  }
+  const lacksRequired = (entry: ProjectionSourceEntry) =>
+    entry.assertions.some(
+      (assertion) =>
+        assertion.kind === "object" &&
+        requiredOf(assertion.ref.objectTypeId).some(
+          (propertyId) => !Object.hasOwn(assertion.properties, propertyId)
+        )
+    )
+
+  return (entry, assertionsHash) => {
+    const rootKey = projectionEntityKey(entry.root)
+    const match = live.see(rootKey, assertionsHash)
+    if (match === "repeated") {
+      throw new MaterializationValidationError(`Source materialization repeats root ${rootKey}.`)
+    }
+    // A new root the read repeats is staged twice, and staging refuses it.
+    return match !== "unchanged" || lacksRequired(entry)
+  }
 }

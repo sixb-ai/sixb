@@ -653,7 +653,10 @@ export function sourceStageRows(
   })
 }
 
-export function sourceStageRow(row: StageSourceAssertion): SourceStageRow {
+export function sourceStageRow(staged: StageSourceAssertion): SourceStageRow {
+  // The hash belongs to the root, which `sourceStageRoots` holds; a row restaged on resume is
+  // compared with the stored one, which does not carry it.
+  const { assertionsHash: _, ...row } = staged
   return {
     row,
     rootKey: projectionEntityKey(row.root),
@@ -666,6 +669,7 @@ export interface SourceStageRoot {
   readonly rootKey: string
   readonly stagingOrdinal: number
   readonly deleted: boolean
+  readonly assertionsHash: string | null
 }
 
 /** Shared root identity rules, including deletions that deliberately have no assertion rows. */
@@ -698,9 +702,12 @@ export function sourceStageRoots(
       const key = projectionEntityKey(row.root)
       const previous = roots.get(key)
       const otherRoot = ordinals.get(row.stagingOrdinal)
+      const assertionsHash = "assertionsHash" in row ? (row.assertionsHash ?? null) : null
       if (
         (previous &&
-          (previous.deleted !== deleted || previous.stagingOrdinal !== row.stagingOrdinal)) ||
+          (previous.deleted !== deleted ||
+            previous.stagingOrdinal !== row.stagingOrdinal ||
+            previous.assertionsHash !== assertionsHash)) ||
         (otherRoot !== undefined && otherRoot !== key)
       ) {
         throw new MaterializationValidationError(
@@ -712,6 +719,7 @@ export function sourceStageRoots(
         rootKey: key,
         stagingOrdinal: row.stagingOrdinal,
         deleted,
+        assertionsHash,
       })
       ordinals.set(row.stagingOrdinal, key)
     }
@@ -804,6 +812,10 @@ export function assertSourceBeginInput(input: BeginSourceMaterializationInput): 
     if (input.base.materializationId === input.materializationId) {
       throw new MaterializationValidationError("A source candidate cannot be its own base.")
     }
+  } else if (input.wholeVersion) {
+    throw new MaterializationValidationError(
+      "A source candidate read from the whole version needs a base to compare with."
+    )
   }
 }
 
@@ -996,7 +1008,8 @@ export function isExactStagingManifest(
     row.base?.materializationId === input.base?.materializationId &&
     row.base?.lastCommitId === input.base?.lastCommitId &&
     row.ontologyRevision === input.ontologyRevision &&
-    row.assertionRevision === input.assertionRevision
+    row.assertionRevision === input.assertionRevision &&
+    row.wholeVersion === (input.wholeVersion ?? false)
   )
 }
 

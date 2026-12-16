@@ -86,6 +86,10 @@ interface PreparedProjectionReplacement {
 interface ProjectionCandidate {
   readonly materializationId: string
   readonly createdAt: string
+  /** The source the candidate is a delta of. */
+  readonly base?: ProjectionSourceBase
+  /** The entries are a read of the whole version, compared with `base`; see `wholeVersionBase`. */
+  readonly wholeVersion: boolean
   /** Set when a redelivery adopted the candidate a previous execution of this run staged. */
   readonly adopted?: AdoptedSourceMaterialization
   readonly expectedSource: {
@@ -266,23 +270,26 @@ async function prepareProjectionCandidate(
     source: command.source,
   })
   validateProjectionWatermark(active, command.datasetVersion)
-  assertDeltaBase(active, command)
+  const base = command.base ?? wholeVersionBase(active, command)
+  const delta = { ...(base ? { base } : {}), wholeVersion: !command.base && base !== undefined }
+  assertDeltaBase(active, command, delta)
   const expectedSource = {
     source: command.source,
     activeMaterializationId: active?.materializationId ?? null,
     lastCommitId: active?.lastCommitId ?? null,
   }
-  if (adopted && sameSourceBase(adopted.record.base, command.base)) {
+  if (adopted && sameSourceBase(adopted.record, delta)) {
     return {
       materializationId: adopted.record.materializationId,
       createdAt: adopted.record.createdAt,
+      ...delta,
       adopted,
       expectedSource,
     }
   }
   if (adopted) {
-    // Staged against another delta base (the active source moved, or this attempt reads the
-    // whole version): its roots answer a different question, so it cannot be completed.
+    // Staged against another delta base (the active source moved), or from another kind of read
+    // (its changes, or the whole version): its roots answer a different question.
     await context.storage.ontology.sources.abandon({
       kind: "candidate",
       projectId: context.projectId,
@@ -295,8 +302,29 @@ async function prepareProjectionCandidate(
   return {
     materializationId: context.materializationId(),
     createdAt: context.clock().toISOString(),
+    ...delta,
     expectedSource,
   }
+}
+
+/**
+ * A read of the whole version is staged as a delta of the active source when both describe the
+ * same roots: the same dataset, kind and ownership. Only the roots whose assertions changed are
+ * written then, and the live roots the read did not see are deleted. Otherwise it replaces the
+ * source whole.
+ */
+function wholeVersionBase(
+  active: OntologySourceRecord | null,
+  command: PreparedProjectionReplacement
+): ProjectionSourceBase | undefined {
+  if (
+    !active?.lastCommitId ||
+    active.datasetVersion.datasetId !== command.datasetVersion.datasetId ||
+    active.projectionKind !== command.projectionKind ||
+    active.ownershipHash !== command.resolved.ownershipHash
+  )
+    return undefined
+  return { materializationId: active.materializationId, lastCommitId: active.lastCommitId }
 }
 
 async function stageProjectionCandidate(
@@ -336,7 +364,8 @@ async function stageOrReuseCandidate(
     assertionRevision: command.resolved.assertionRevision,
     createdAt: candidate.createdAt,
     entries: command.entries,
-    ...(command.base ? { base: command.base } : {}),
+    ...(candidate.base ? { base: candidate.base } : {}),
+    ...(candidate.wholeVersion ? { wholeVersion: true } : {}),
     resumeStagingOrdinal: candidate.adopted?.resumeStagingOrdinal ?? 0,
     validateEntry: createProjectionEntryValidator(context.ontology, command.resolved),
   }
@@ -425,13 +454,13 @@ async function executeProjectionTransaction(
   )
   if (replay) return { kind: "committed", result: projectionReplayResult(replay, command) }
 
-  if (command.base) {
+  if (ready.base) {
     const active = await storage.ontology.sources.getActive({
       projectId: context.projectId,
       source: command.source,
     })
     validateProjectionWatermark(active, command.datasetVersion)
-    assertDeltaBase(active, command)
+    assertDeltaBase(active, command, ready)
   }
   throwIfAborted(command.signal)
   const status = await refreshProjectionPlan(context, storage, command, commit, plan)
@@ -591,25 +620,32 @@ function validateProjectionWatermark(
 }
 
 function sameSourceBase(
-  left: ProjectionSourceBase | undefined,
-  right: ProjectionSourceBase | undefined
+  candidate: Pick<OntologySourceRecord, "base" | "wholeVersion">,
+  delta: Pick<ProjectionCandidate, "base" | "wholeVersion">
 ): boolean {
   return (
-    left?.materializationId === right?.materializationId &&
-    left?.lastCommitId === right?.lastCommitId
+    candidate.base?.materializationId === delta.base?.materializationId &&
+    candidate.base?.lastCommitId === delta.base?.lastCommitId &&
+    candidate.wholeVersion === delta.wholeVersion
   )
 }
 
+/**
+ * A delta applies only on the source it was staged against. One read from the dataset's changes
+ * also needs the definition to assert what that source's did; a read of the whole version
+ * asserts everything again.
+ */
 function assertDeltaBase(
   active: OntologySourceRecord | null,
-  command: PreparedProjectionReplacement
+  command: PreparedProjectionReplacement,
+  delta: Pick<ProjectionCandidate, "base" | "wholeVersion">
 ): void {
   if (
-    command.base &&
+    delta.base &&
     (!active ||
-      active.materializationId !== command.base.materializationId ||
-      active.lastCommitId !== command.base.lastCommitId ||
-      !assertsLikeSource(active, command.resolved))
+      active.materializationId !== delta.base.materializationId ||
+      active.lastCommitId !== delta.base.lastCommitId ||
+      (!delta.wholeVersion && !assertsLikeSource(active, command.resolved)))
   ) {
     throw new MaterializationConflictError(
       "source-materialization",

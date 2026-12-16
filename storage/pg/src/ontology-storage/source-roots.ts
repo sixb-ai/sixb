@@ -144,12 +144,17 @@ export async function stageSourceRoots(
       root_key: root.rootKey,
       staging_ordinal: root.stagingOrdinal,
       deleted: root.deleted,
+      assertions_hash: root.assertionsHash,
     }))
   )
   const inserted = await sql<{ root_key: string }[]>`
-    INSERT INTO ontology_source_roots (version_id, project_id, root_key, staging_ordinal, deleted)
-    SELECT ${manifest.version_id}, ${input.projectId}, root_key, staging_ordinal, deleted
-    FROM jsonb_to_recordset(${values}) AS input(root_key TEXT, staging_ordinal BIGINT, deleted BOOLEAN)
+    INSERT INTO ontology_source_roots (
+      version_id, project_id, root_key, staging_ordinal, deleted, assertions_hash
+    )
+    SELECT ${manifest.version_id}, ${input.projectId}, root_key, staging_ordinal, deleted,
+      assertions_hash
+    FROM jsonb_to_recordset(${values})
+      AS input(root_key TEXT, staging_ordinal BIGINT, deleted BOOLEAN, assertions_hash TEXT)
     ON CONFLICT DO NOTHING RETURNING root_key
   `
   if (inserted.length === roots.length) return

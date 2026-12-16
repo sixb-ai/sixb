@@ -29,6 +29,8 @@ import type {
   CleanupTerminalSourceMaterializationsResult,
   GetActiveOntologySourceInput,
   ListActiveOntologySourcesInput,
+  ListLiveSourceRootsInput,
+  LiveSourceRoot,
   MarkSourceMaterializationReadyInput,
   OntologySourceRecord,
   OntologySourceStorage,
@@ -53,6 +55,7 @@ import {
 import { cleanupSourceVersions, purgeAbandonedSourceVersions } from "./source-cleanup"
 import {
   assertSourceRootCoverage,
+  PUBLISHED,
   SOURCE_ASSERTION_COLUMNS,
   stageSourceRoots,
 } from "./source-roots"
@@ -107,9 +110,10 @@ export class SqliteOntologySourceStorage implements OntologySourceStorage {
               dataset_id, dataset_version_id, dataset_version_created_at,
               projection_revision, ownership_hash, ontology_revision, assertion_revision,
               root_count, assertion_count, created_at, ready_at, activated_at,
-              terminal_at, last_commit_id, updated_at, base_materialization_id, base_commit_id
+              terminal_at, last_commit_id, updated_at, base_materialization_id, base_commit_id,
+              whole_version
             ) VALUES (?, ?, ?, ?, ?, 'replacement', 'staging', ?, ?, ?, ?, ?, ?, ?, ?,
-              NULL, NULL, ?, NULL, NULL, NULL, NULL, ?, ?, ?)
+              NULL, NULL, ?, NULL, NULL, NULL, NULL, ?, ?, ?, ?)
           `
         )
         .run(
@@ -129,7 +133,8 @@ export class SqliteOntologySourceStorage implements OntologySourceStorage {
           input.createdAt,
           input.createdAt,
           input.base?.materializationId ?? null,
-          input.base?.lastCommitId ?? null
+          input.base?.lastCommitId ?? null,
+          Number(input.wholeVersion ?? false)
         )
       return sourceRecord(
         this.requireManifest(input.projectId, input.source.projectionId, input.materializationId)
@@ -238,6 +243,30 @@ export class SqliteOntologySourceStorage implements OntologySourceStorage {
         )
         .get(input.projectId, input.source.projectionId) as SqliteOntologySourceRow | null
       return row ? sourceRecord(row) : null
+    })
+  }
+
+  async listLiveRoots(input: ListLiveSourceRootsInput): Promise<readonly LiveSourceRoot[]> {
+    return this.runRootOperation(() => {
+      assertProjectAndSource(input)
+      assertPositiveInteger(input.limit, "Live source root limit")
+      // Walks the live-root index in key order, keeping the source's roots.
+      const rows = this.db
+        .query(
+          `SELECT roots.root_key, roots.assertions_hash
+           FROM ontology_source_roots AS roots
+           JOIN ontology_sources AS versions ON versions.version_id = roots.version_id
+           WHERE roots.project_id = ? AND roots.retired_at IS NULL AND roots.deleted = 0
+             AND versions.source_id = ? AND versions.status IN ${PUBLISHED}
+             AND roots.root_key > ?
+           ORDER BY roots.root_key
+           LIMIT ?`
+        )
+        .all(input.projectId, input.source.projectionId, input.after ?? "", input.limit) as {
+        readonly root_key: string
+        readonly assertions_hash: string | null
+      }[]
+      return rows.map((row) => ({ rootKey: row.root_key, assertionsHash: row.assertions_hash }))
     })
   }
 

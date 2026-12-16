@@ -74,11 +74,19 @@ and recompute changed roots, including their FK links. Unchanged source values r
 for conflict resolution and resets. Retention removes only retired root versions.
 
 The first run, unavailable snapshots, ambiguous identities, and a definition change that can alter
-what the projection asserts use a complete replacement with the same validation rules: a new
-mapping, dataset column, ownership, mapped property or link, link target supertype, or property every
-object must hold. Any other change, such as a property nothing maps, reads only what the dataset
-changed; at the same dataset version that is nothing, and the run records the new revisions. Comparing snapshots can still scan the dataset;
-incremental materialization does not imply incremental ingestion. Telemetry keeps its batch protocol.
+what the projection asserts read the whole version, with the same validation rules as a complete
+replacement: a new mapping, dataset column, ownership, mapped property or link, link target
+supertype, or property every object must hold. Any other change, such as a property nothing maps,
+reads only what the dataset changed; at the same dataset version that is nothing, and the run
+records the new revisions. Comparing snapshots can still scan the dataset; incremental
+materialization does not imply incremental ingestion. Telemetry keeps its batch protocol.
+
+A read of the whole version writes only what it changes when the active source projects the same
+dataset with the same kind and ownership. Each live root keeps a hash of its assertions; the read
+stages the roots whose hash differs, plus any that lack a property every object must hold so the
+run fails on them, and stages a deletion for each live root it did not see. A root the read
+repeats fails the run. The source then advances as a delta of the active one, and a retry resumes
+only a candidate staged from a read of the same kind. Otherwise the read replaces the source.
 
 Run records count **changes read** for incremental attempts and **rows read** for complete reads.
 These counters describe input work, not the number of published objects or a recovery cursor.

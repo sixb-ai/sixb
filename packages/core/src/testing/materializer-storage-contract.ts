@@ -17,7 +17,7 @@ import {
   MaterializationConflictError,
   MaterializationValidationError,
 } from "../materialization/errors"
-import { linkRefKey } from "../materialization/refs"
+import { linkRefKey, projectionEntityKey } from "../materialization/refs"
 import type {
   ExpectedLinkRevision,
   ExpectedObjectRevision,
@@ -1502,6 +1502,121 @@ export function runMaterializerStorageContractSuite<TStorage extends Storage>(
         "gone by an Action",
         null,
       ])
+    } finally {
+      await provider.cleanup?.(createdStorage)
+    }
+  })
+
+  // Removal proof: stage every entry of a whole-version read, and the unchanged one stages three
+  // roots; skip the unseen roots, and c stays. Drop the check for repeated live roots, and a repeat
+  // whose first copy is unchanged publishes. Keep the hash on a staged row, and SQLite and
+  // Postgres refuse the resumed stage as a repeat.
+  test(`${name} stages from a whole-version read only the roots it changes or no longer holds`, async () => {
+    const createdStorage = await provider.createStorage()
+    const storage = requireContractStorage(createdStorage)
+    const projectId = CONTRACT_PROJECT
+    const source = { projectionId: devices.id }
+    const materializer = contractMaterializer(storage)
+    const replace = async (
+      version: number,
+      values: readonly ProjectionSourceEntry[],
+      options: {
+        readonly execution?: ProjectionExecution
+        readonly beforeSeal?: () => Promise<void>
+      } = {}
+    ) => {
+      const execution = options.execution ?? (await claimDevices(storage, version))
+      const bound = await projectionMaterializer(
+        materializer,
+        storage,
+        devices.id,
+        execution.projectionRunId
+      )
+      return bound.projections.replace({
+        source,
+        datasetVersion: deviceVersion(version),
+        execution,
+        entries: (async function* () {
+          yield* entries(values)
+          await options.beforeSeal?.()
+        })(),
+      })
+    }
+    const active = () => storage.ontology.sources.getActive({ projectId, source })
+    const names = (...ids: readonly string[]) =>
+      Promise.all(
+        ids.map(
+          async (id) =>
+            (await storage.objects.getByPrimaryId({ projectId, ...deviceRef(id) }))?.properties
+              .name ?? null
+        )
+      )
+    const parentOf = async (id: string) =>
+      (
+        await storage.objects.listLinks({
+          projectId,
+          objectTypeId: Device.id,
+          objectId: id,
+          linkId: "parent",
+        })
+      ).map((link) => link.targetId)
+
+    try {
+      await replace(1, [sourceEntry("a", "A"), sourceEntry("b", "B", "a"), sourceEntry("c", "C")])
+      expect(await active()).toMatchObject({ rootCount: 3, wholeVersion: false })
+
+      // b changes its name, c is gone and d is new; a's root stays as it was.
+      const second = [sourceEntry("a", "A"), sourceEntry("b", "B2", "a"), sourceEntry("d", "D")]
+      const execution = await claimDevices(storage, 2)
+      const interrupted = await replace(2, second, {
+        execution,
+        beforeSeal: async () => {
+          throw new Error("interrupted before seal")
+        },
+      }).catch((error: unknown) => error)
+      expect(interrupted).toMatchObject({ message: "interrupted before seal" })
+      expect(await names("b", "c")).toEqual(["B", "C"])
+
+      // The next delivery of the same run resumes the candidate the first one staged.
+      await replace(2, second, { execution })
+      expect(await active()).toMatchObject({ rootCount: 3, wholeVersion: true })
+      expect(await names("a", "b", "c", "d")).toEqual(["A", "B2", null, "D"])
+      expect(await parentOf("b")).toEqual(["a"])
+
+      // a's root lives on in the first version; c's are retired and deleted. In key order, paged.
+      const liveRoots = async (after?: string, projectionId: string = devices.id) =>
+        storage.ontology.sources.listLiveRoots({
+          projectId,
+          source: { projectionId },
+          limit: 2,
+          ...(after === undefined ? {} : { after }),
+        })
+      const key = (id: string) => projectionEntityKey({ kind: "object", ref: deviceRef(id) })
+      const first = await liveRoots()
+      expect(first.map((root) => root.rootKey)).toEqual([key("a"), key("b")])
+      expect((await liveRoots(key("b"))).map((root) => root.rootKey)).toEqual([key("d")])
+      expect(first.every((root) => typeof root.assertionsHash === "string")).toBe(true)
+      expect(await liveRoots(undefined, customerProjection.id)).toEqual([])
+
+      // An unchanged version stages nothing and keeps every object.
+      await replace(3, second)
+      expect(await active()).toMatchObject({ rootCount: 0, wholeVersion: true })
+      expect(await names("a", "b", "d")).toEqual(["A", "B2", "D"])
+      expect(await parentOf("b")).toEqual(["a"])
+
+      // A version may hold a root once, changed, unchanged or new.
+      const repeats = [
+        [sourceEntry("a", "A"), sourceEntry("a", "A")],
+        [sourceEntry("a", "A"), sourceEntry("a", "A2")],
+        [sourceEntry("e", "E"), sourceEntry("e", "E")],
+      ]
+      for (const [index, values] of repeats.entries()) {
+        const error = await replace(4 + index, [...second.slice(1), ...values]).catch(
+          (failure: unknown) => failure
+        )
+        expect(error).toMatchObject({ message: expect.stringContaining("repeats root") })
+      }
+      expect(await names("a", "e")).toEqual(["A", null])
     } finally {
       await provider.cleanup?.(createdStorage)
     }

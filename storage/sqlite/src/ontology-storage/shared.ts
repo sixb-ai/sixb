@@ -65,6 +65,7 @@ export interface SqliteOntologySourceRow {
   readonly ownership_hash: string
   readonly ontology_revision: string
   readonly assertion_revision: string | null
+  readonly whole_version: number
   readonly root_count: number | null
   readonly base_materialization_id: string | null
   readonly base_commit_id: string | null
@@ -137,6 +138,7 @@ export function sourceRecord(row: SqliteOntologySourceRow): OntologySourceRecord
     ownershipHash: row.ownership_hash,
     ontologyRevision: row.ontology_revision,
     assertionRevision: row.assertion_revision,
+    wholeVersion: row.whole_version === 1,
     ...(row.base_materialization_id === null
       ? {}
       : {
