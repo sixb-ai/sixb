@@ -2807,7 +2807,7 @@ export const getObjectType = <ThrowOnError extends boolean = false>(
 /**
  * Retry failed vector indexing
  *
- * Puts the object type's objects whose automatic vector indexing failed back in line, all of them or only those that failed with `code`, and answers how many. The next maintenance pass, within a minute, sends them to the embedding model again. Whoever may edit the type may ask.
+ * Puts the object type's objects whose automatic vector indexing failed back in line, all of them or only those that failed with `code`, and answers how many. The next maintenance pass, within a minute, sends them to the embedding model again. Whoever may edit the type and sees every object of it may ask.
  */
 export const retryFailedVectorIndexing = <ThrowOnError extends boolean = false>(
   options: Options<RetryFailedVectorIndexingData, ThrowOnError>

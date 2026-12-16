@@ -140,7 +140,7 @@ their embeddings are ready. When the embedding provider refuses calls over its r
 waits and sends them again, for up to a day. Indexing that fails for good, such as a provider
 rejecting the model's credentials, is reported to `onError` as `vector.indexing.failed` with an
 [error code](../errors/overview.md). Once you've fixed the cause, send an object type's failures
-again:
+again. It takes permission to edit the type and to view all of its objects:
 
 ```bash
 sixb ontology retry-vectors Product

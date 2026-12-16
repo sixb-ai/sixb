@@ -734,23 +734,36 @@ describe("retrying failed indexing", () => {
     expect(await f.vectors("1")).toHaveLength(1)
   })
 
-  test("is for whoever sees every object of the type", async () => {
-    // Removal proof: drop the viewsThroughCondition check in retry.ts; this reader retries.
+  test("is for whoever may edit the type and sees every object of it", async () => {
+    // Removal proof: drop assertCanEdit from retry.ts; both readers retry.
     const f = fixture()
-    const reader = createTestSixb(f.host, {
-      authorization: {
-        principal: { type: "user", id: "conditional" },
-        groupIds: [],
-        roleIds: [],
-        grants: { ...emptyGrantIndex(), "edit:object": new Set([Device.id]) },
-        viewConditions: new Map([[Device.id, [{ op: "eq", propertyId: "name", value: "Alpha" }]]]),
-      },
-    })
+    const asReader = (grants: Partial<ReturnType<typeof emptyGrantIndex>>, conditional: boolean) =>
+      createTestSixb(f.host, {
+        authorization: {
+          principal: { type: "user", id: "reader" },
+          groupIds: [],
+          roleIds: [],
+          grants: { ...emptyGrantIndex(), ...grants },
+          ...(conditional
+            ? {
+                viewConditions: new Map([
+                  [Device.id, [{ op: "eq" as const, propertyId: "name", value: "Alpha" }]],
+                ]),
+              }
+            : {}),
+        },
+      })
+    const readers = [
+      asReader({ "edit:object": new Set([Device.id]) }, true),
+      asReader({ "view:object": new Set([Device.id]) }, false),
+    ]
 
-    const refused = await reader.objects
-      .retryFailedVectors({ objectTypeId: Device.id })
-      .catch((error: unknown) => error)
-    expect(refused).toBeInstanceOf(AuthorizationError)
+    for (const reader of readers) {
+      const refused = await reader.objects
+        .retryFailedVectors({ objectTypeId: Device.id })
+        .catch((error: unknown) => error)
+      expect(refused).toBeInstanceOf(AuthorizationError)
+    }
   })
 
   test("rejects an unknown type or failure code", async () => {
