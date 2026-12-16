@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, mock, setSystemTime, spyOn, test } from "bun:test"
+import { assertVectorRetry } from "../../../storage/tests/vector-batching-contract"
 import {
   defineObjectType,
   type EmbeddingBatchLimits,
@@ -20,6 +21,7 @@ import { normalizeVector, vectorSources } from "../src/objects/vectors/profile"
 import { OntologyNotFoundError, OntologyValidationError } from "../src/ontology/errors"
 import type { SixbHostContext } from "../src/runtime/types"
 import { StorageTransactionError } from "../src/storage/errors"
+import { InMemoryStorage } from "../src/storage/in-memory"
 import { getInMemoryOntologyStorageTestingAdapter } from "../src/storage/ontology/in-memory/testing"
 import type { VectorIndexingWork } from "../src/storage/ontology/vector-indexing"
 import { createTestSixb } from "../src/testing"
@@ -932,4 +934,8 @@ test("batch authority rejects a foreign member and altered persisted values atom
     commitPreparedVectors(f.writer, scope, [entries[0]!, { ...entries[1]!, values: [0, 1] }])
   ).rejects.toThrow("only permits its current prepared representation")
   for (const entry of entries) expect(await f.vectors(entry.input.ref.primaryId)).toEqual([])
+})
+
+test("in-memory storage retries failed work under new ids", async () => {
+  await assertVectorRetry(new InMemoryStorage())
 })
