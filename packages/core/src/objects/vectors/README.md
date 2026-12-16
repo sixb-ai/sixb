@@ -46,13 +46,18 @@ A 429 is the one provider answer that sends the same call again: the provider re
 doing any work, so nothing was billed. The group goes back to `pending`, whole, and waits at least
 the provider's `retry-after` and half as long as it has been refused so far, at most five minutes,
 plus jitter so groups refused together do not return together. The pending rows keep the refusal as
-their `error`, dated from the first one, through budget waits too; a group still refused after a
-day fails as `vector.rate_limited`.
+their `error`, dated from the first one; a group still refused after a day fails as
+`vector.rate_limited`.
 
 The refusal also pauses its model in the process (`rate-limit-pause.ts`) until the refused group is
 due again. Other groups for that model wait without a claim, admission, write or call. The pause
 remembers when the model began refusing, until a call is accepted; a group fails once either it or
 its model has been refused for a day, so a lasting limit fails the groups the pause held back too.
+
+A day of refusals means a run with no gap: refused work returns minutes after it is due, so a
+refusal more than ten minutes after the last wait ended starts a new run, for the group and the
+model alike. A worker outage, a budget wait (which clears the refusal) or a group whose objects
+changed meanwhile never inherit an old run's deadline.
 
 Persist `ready` values before committing. On unrelated edits, reprepare the object revision and reuse
 those values. Source changes, deletion/recreation, or configuration mismatch discard obsolete work.

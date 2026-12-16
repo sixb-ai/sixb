@@ -437,6 +437,18 @@ describe("provider rate limits", () => {
     return [...sizes].sort(([, a], [, b]) => b - a).map(([id]) => id)
   }
 
+  const DAY_LATER = T0 + 24 * 60 * 60_000
+  /** Sends the group at `at` for the provider to refuse; returns when it is due again. */
+  const refuseAt = async (f: ReturnType<typeof fixture>, id: string, at: number) => {
+    setSystemTime(at)
+    f.embed.mockRejectedValueOnce(refused(1_000))
+    const deferred = await deliver(f, id)
+    expect(deferred).toBeInstanceOf(VectorIndexingDeferred)
+    return Date.parse((deferred as VectorIndexingDeferred).availableAt)
+  }
+  const statuses = async (f: ReturnType<typeof fixture>, id: string) =>
+    (await f.indexing.getBatch({ projectId: f.host.id, batchId: id })).map((work) => work.status)
+
   afterEach(() => {
     setSystemTime()
   })
@@ -534,11 +546,11 @@ describe("provider rate limits", () => {
     await deliver(f, second!)
 
     // The refused group keeps the model paused all day; the other one is never sent.
-    for (let at = T0; at < T0 + 24 * 60 * 60_000; at += 5 * 60_000) {
+    for (let at = T0; at < DAY_LATER; at += 5 * 60_000) {
       setSystemTime(at)
       await deliver(f, first!)
     }
-    setSystemTime(T0 + 24 * 60 * 60_000)
+    setSystemTime(DAY_LATER)
     await f.process(second!)
     expect(
       (await f.indexing.getBatch({ projectId: f.host.id, batchId: second! })).map(
@@ -556,50 +568,77 @@ describe("provider rate limits", () => {
     const [first, second] = await groupsBySize(f)
 
     // Refused for almost a day, then accepted.
-    for (let at = T0; at < T0 + 24 * 60 * 60_000 - 8 * 60_000; at += 8 * 60_000) {
-      setSystemTime(at)
-      f.embed.mockRejectedValueOnce(refused(1_000))
-      await deliver(f, first!)
-    }
-    setSystemTime(T0 + 24 * 60 * 60_000 - 10_000)
+    let at = T0
+    while (at < DAY_LATER - 5 * 60_000) at = await refuseAt(f, first!, at)
+    setSystemTime(at)
     await f.process(first!)
     expect(await f.indexing.getBatch({ projectId: f.host.id, batchId: first! })).toEqual([])
 
-    setSystemTime(T0 + 24 * 60 * 60_000 + 60_000)
+    setSystemTime(Math.max(at, DAY_LATER) + 60_000)
     f.embed.mockRejectedValueOnce(refused(1_000))
     expect(await deliver(f, second!)).toBeInstanceOf(VectorIndexingDeferred)
-    expect(
-      (await f.indexing.getBatch({ projectId: f.host.id, batchId: second! })).map(
-        (work) => work.status
-      )
-    ).toEqual(["pending"])
+    expect(await statuses(f, second!)).toEqual(["pending"])
   })
 
-  test("a budget wait keeps the refusal a group is waiting out", async () => {
-    // Removal proof: let transitionWork drop the error on its way back to pending; the refusal
-    // is gone and the group's day starts over.
+  test("a refusal long after the last one starts a new day", async () => {
+    // Removal proof: drop continuesRefusals from firstRefusedAt, or from modelRefusedSince; the
+    // group is dated from its refusal a day earlier and fails at once.
     setSystemTime(T0)
     const f = fixture()
     await f.project(["Alpha", "Beta"])
     const id = (await f.due())[0]!.batchId!
-    f.embed.mockRejectedValueOnce(refused(1_000))
-    const deferred = (await deliver(f, id)) as VectorIndexingDeferred
+    await refuseAt(f, id, T0)
 
+    // Nothing ran for a day, then the provider refuses once more.
+    await refuseAt(f, id, DAY_LATER + 60_000)
+    expect(await statuses(f, id)).toEqual(["pending", "pending"])
+    expect(f.failures).toEqual([])
+  })
+
+  test("a new group is not failed by an old, abandoned run of refusals", async () => {
+    // Removal proof: drop continuesRefusals from modelRefusedSince; the model's run from a day
+    // earlier fails the new group at its first refusal.
+    setSystemTime(T0)
+    const f = fixture()
+    await f.project(["Alpha", "Beta"])
+    const old = (await f.due())[0]!.batchId!
+    await refuseAt(f, old, T0)
+
+    // The refused group's objects change before it is sent again; their new group waits a day.
+    setSystemTime(T0 + 60_000)
+    await f.project(["Alpha changed", "Beta changed"])
+    await deliver(f, old)
+    const id = (await f.due())[0]!.batchId!
+    expect(id).not.toBe(old)
+
+    await refuseAt(f, id, DAY_LATER + 60 * 60_000)
+    expect(await statuses(f, id)).toEqual(["pending", "pending"])
+  })
+
+  test("a budget wait ends the run of refusals", async () => {
+    // Removal proof: keep work.error in transitionWork on its way back to pending; the group comes
+    // back from a month-long budget wait still dated from its refusal, and fails at once.
+    setSystemTime(T0)
+    const f = fixture()
+    await f.project(["Alpha", "Beta"])
+    const id = (await f.due())[0]!.batchId!
+    const due = await refuseAt(f, id, T0)
+
+    const policy = { id: "tokens", projectId: f.host.id }
     await f.storage.aiLimits.createPolicy({
-      id: "tokens",
-      projectId: f.host.id,
+      ...policy,
       subject: { type: "project" },
       limit: { meter: "tokens.total", amount: 1 },
     })
-    setSystemTime(Date.parse(deferred.availableAt))
-    expect(await deliver(f, id)).toBeInstanceOf(VectorIndexingDeferred)
-    expect(
-      (await f.indexing.getBatch({ projectId: f.host.id, batchId: id })).map((work) => [
-        work.status,
-        work.error?.at,
-      ])
-    ).toEqual(Array(2).fill(["pending", new Date(T0).toISOString()]))
+    setSystemTime(due)
+    const budget = (await deliver(f, id)) as VectorIndexingDeferred
+    expect(budget).toBeInstanceOf(VectorIndexingDeferred)
     expect(f.embed).toHaveBeenCalledTimes(1)
+
+    // The budget lifts a month later, and the first call is refused.
+    await f.storage.aiLimits.deletePolicy(policy)
+    await refuseAt(f, id, Date.parse(budget.availableAt))
+    expect(await statuses(f, id)).toEqual(["pending", "pending"])
   })
 
   test("a lasting limit is asked less often, and a group refused for a day fails", async () => {
@@ -607,21 +646,22 @@ describe("provider rate limits", () => {
     const f = fixture()
     await f.project(["Alpha", "Beta"])
     const id = (await f.due())[0]!.batchId!
-    f.embed.mockRejectedValue(refused(1_000))
+    await refuseAt(f, id, T0)
 
-    await deliver(f, id)
-    setSystemTime(T0 + 10 * 60_000)
-    const later = (await deliver(f, id)) as VectorIndexingDeferred
     // Refused for ten minutes: it waits the five-minute cap, not the one-second retry-after.
-    expect(Date.parse(later.availableAt)).toBeGreaterThanOrEqual(T0 + 15 * 60_000)
+    let at = await refuseAt(f, id, T0 + 10 * 60_000)
+    expect(at).toBeGreaterThanOrEqual(T0 + 15 * 60_000)
 
-    setSystemTime(T0 + 24 * 60 * 60_000)
+    while (at < DAY_LATER) at = await refuseAt(f, id, at)
+    setSystemTime(at)
+    f.embed.mockRejectedValueOnce(refused(1_000))
     await f.process(id)
     const failed = await f.indexing.getBatch({ projectId: f.host.id, batchId: id })
     expect(failed.map((work) => [work.status, work.error?.code, work.error?.retryable])).toEqual(
       Array(2).fill(["failed", "vector.rate_limited", true])
     )
-    expect(f.embed).toHaveBeenCalledTimes(3)
+    // A call every five to seven and a half minutes, not one a second.
+    expect(f.embed.mock.calls.length).toBeLessThan(300)
   })
 
   test("a provider rejection fails the group without another call", async () => {
