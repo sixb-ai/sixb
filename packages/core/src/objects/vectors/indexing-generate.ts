@@ -18,6 +18,7 @@ import {
 import { fail, retryAt, VectorIndexingDeferred } from "./indexing-shared"
 import { INDEXING_EMBEDDING_TIMEOUT_MS, normalizeVector } from "./profile"
 import {
+  continuesRefusals,
   modelRefusedSince,
   pauseModel,
   RATE_LIMIT_DEADLINE_MS,
@@ -217,9 +218,13 @@ async function deferRateLimited(
   return new VectorIndexingDeferred(availableAt)
 }
 
-/** When the provider first refused the work, if it is waiting out a rate limit. */
+/**
+ * When the provider first refused the work, if it is still waiting out that rate limit. Work that
+ * came back long after it was due, or waited out a budget meanwhile, starts over.
+ */
 function firstRefusedAt(work: VectorIndexingWork): number | undefined {
-  return work.error?.code === "vector.rate_limited" ? Date.parse(work.error.at) : undefined
+  if (work.error?.code !== "vector.rate_limited") return undefined
+  return continuesRefusals(Date.parse(work.availableAt)) ? Date.parse(work.error.at) : undefined
 }
 
 /** The durable code for a failed call; anything unrecognized stays internal.unexpected. */
@@ -248,13 +253,6 @@ function transitionWork(
   return runtime.storage.ontology.vectorIndexing!.updateBatch({
     projectId: runtime.projectId,
     requireAll: options.requireAll ?? false,
-    // Back to pending, work keeps the rate-limit refusal it waits out, and with it its deadline.
-    updates: entries.map(({ work }) => ({
-      id: work.id,
-      expectedStatus,
-      status,
-      availableAt,
-      ...(status === "pending" && work.error ? { error: work.error } : {}),
-    })),
+    updates: entries.map(({ work }) => ({ id: work.id, expectedStatus, status, availableAt })),
   })
 }

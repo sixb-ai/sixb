@@ -30,15 +30,21 @@ export function pauseModel(
   const models = pauses.get(runtime.storage) ?? new Map<string, Pause>()
   pauses.set(runtime.storage, models)
 
-  // Work held back returns within minutes of a pause ending: a refusal long after that is not
-  // the same run of refusals, since nothing was asked meanwhile.
   const key = modelKey(runtime, work)
   const paused = models.get(key)
-  const continues = paused !== undefined && Date.now() - paused.until < REFUSAL_GAP_MS
   models.set(key, {
     until: Math.max(paused?.until ?? 0, Date.parse(until)),
-    since: continues ? Math.min(paused.since, since) : since,
+    since: paused && continuesRefusals(paused.until) ? Math.min(paused.since, since) : since,
   })
+}
+
+/**
+ * Whether a refusal now belongs to the run of refusals whose wait ended at `due`. Work held back
+ * returns within minutes of its wait ending: a refusal long after that starts a new run, since
+ * nothing was asked meanwhile.
+ */
+export function continuesRefusals(due: number): boolean {
+  return Date.now() - due < REFUSAL_GAP_MS
 }
 
 /** The model accepted a call: its refusals are over. */
@@ -54,7 +60,8 @@ export function modelRefusedSince(
   runtime: SixbHostContext,
   work: VectorIndexingWork
 ): number | undefined {
-  return pauses.get(runtime.storage)?.get(modelKey(runtime, work))?.since
+  const paused = pauses.get(runtime.storage)?.get(modelKey(runtime, work))
+  return paused && continuesRefusals(paused.until) ? paused.since : undefined
 }
 
 /**
