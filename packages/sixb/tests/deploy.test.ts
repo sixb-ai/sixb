@@ -217,7 +217,6 @@ describe("deploy release", () => {
       env: { SIXB_ERROR_EMAIL_TO: "ops@example.com" },
       services: {
         web: { domain: "ops.example.com", env: { POSTGRES_POOL_MAX: "6" } },
-        orchestrator: false,
       },
     })
 
@@ -235,7 +234,6 @@ describe("deploy release", () => {
       publicOrigin: "https://ops.example.com",
       readinessPath: "/ready",
     })
-    expect(built.services.some((entry) => entry.name === "orchestrator")).toBe(false)
   })
 
   test("tells a desktop build where browsers reach the web service", () => {
@@ -357,9 +355,9 @@ describe("lake retention in a deploy config", () => {
     ])
   })
 
-  test("names turned off workers and a turned off orchestrator together", () => {
-    expect(lakeRetentionDetails({ orchestrator: false, workers: false })).toEqual([
-      "Not deployed: the orchestrator requests it, and a `lake` worker runs it.",
+  test("names turned off workers", () => {
+    expect(lakeRetentionDetails({ workers: false })).toEqual([
+      "Not deployed: a `lake` worker runs it.",
     ])
   })
 })

@@ -68,6 +68,11 @@ function services(value: unknown): void {
     atlas: "Atlas's pages are part of the web service now; remove the setting and configure `web`.",
     scheduler: "The orchestrator runs cron schedules now; remove the setting.",
   })
+  if (typeof config.orchestrator === "boolean") {
+    throw new Error(
+      "[SixbDeploy] services.orchestrator always runs: it runs schedules, retries what failed and repairs what other processes left undone. Remove the setting, or pass an object to adjust it."
+    )
+  }
 
   for (const service of DEPLOY_SERVICES) {
     const override = config[service]

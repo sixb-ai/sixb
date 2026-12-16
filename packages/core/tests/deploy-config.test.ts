@@ -76,6 +76,11 @@ describe("deploy config validation", () => {
       "remove `app` and configure `web` (`web: { apiOnly: true }` serves the API alone)."
     )
     rejects(config({ services: { sentinel: true } }), "Unknown deploy setting 'services.sentinel'")
+    // Reproduce: drop the boolean check; a deploy without an orchestrator never repairs its turns.
+    rejects(
+      config({ services: { orchestrator: false } }),
+      "services.orchestrator always runs: it runs schedules, retries what failed and repairs"
+    )
     rejects(
       config({ services: { atlas: false } }),
       "Atlas's pages are part of the web service now; remove the setting and configure `web`."

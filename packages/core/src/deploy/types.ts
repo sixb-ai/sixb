@@ -59,7 +59,8 @@ export type DeployWorkerType =
 
 export interface DeployServicesConfig {
   readonly web?: boolean | DeployHttpServiceConfig
-  readonly orchestrator?: boolean | DeploySingletonServiceConfig
+  /** Always runs: everything else relies on it, so it can be adjusted but never turned off. */
+  readonly orchestrator?: DeploySingletonServiceConfig
   readonly workers?: boolean | DeployWorkersConfig
 }
 
