@@ -3,14 +3,19 @@ import { MaterializationConflictError } from "../../materialization/errors"
 import type { ObjectVectorWrite } from "../../materialization/vectors"
 import type { OntologyMaterializerContract } from "../../materializer/materializer"
 import type { SixbHostContext } from "../../runtime/types"
+import { isStorageSerializationFailure } from "../../storage/errors"
 import {
   commitPreparedVectors,
-  prepare,
+  prepareMany,
   storeVector,
   VectorIndexingDeferred,
 } from "./indexing-shared"
 
-/** Publish a current subset atomically; reprepare conflicts without repeating inference. */
+/**
+ * Publish a current subset atomically; reprepare conflicts without repeating inference. Groups
+ * published at once can fail each other's serializable commit, so that conflict is retried here too,
+ * at once, rather than waiting for the job's delivery retry.
+ */
 export async function storeVectorBatch(
   runtime: SixbHostContext,
   materializer: OntologyMaterializerContract,
@@ -25,9 +30,10 @@ export async function storeVectorBatch(
     const ready = (await indexing.getBatch(identity)).filter((work) => work.status === "ready")
     const writes: ObjectVectorWrite[] = []
 
-    for (const work of ready) {
-      signal.throwIfAborted()
-      const input = await prepare(runtime, work)
+    signal.throwIfAborted()
+    const inputs = await prepareMany(runtime, ready)
+    for (const [index, work] of ready.entries()) {
+      const input = inputs[index]
       if (input) {
         writes.push({ input, values: work.values! })
       } else {
@@ -42,7 +48,11 @@ export async function storeVectorBatch(
       await commitPreparedVectors(materializer, scope, writes)
       return
     } catch (error) {
-      if (!(error instanceof MaterializationConflictError)) throw error
+      if (
+        !(error instanceof MaterializationConflictError || isStorageSerializationFailure(error))
+      ) {
+        throw error
+      }
     }
   }
 

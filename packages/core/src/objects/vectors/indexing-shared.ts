@@ -5,9 +5,11 @@ import { createKernelRuntimeAuthorization } from "../../execution/authorization"
 import { ensureExecutionRecord, executionRecordInputFromRuntime } from "../../execution/durable"
 import type { ExecutionContext, ExecutionScope } from "../../execution/types"
 import { MaterializationConflictError } from "../../materialization/errors"
+import type { OntologyObjectRef } from "../../materialization/model"
 import type { ObjectVectorWrite, PreparedObjectVector } from "../../materialization/vectors"
 import type { OntologyMaterializerContract } from "../../materializer/materializer"
 import type { SixbHostContext } from "../../runtime/types"
+import { objectBatchKey } from "../../storage/objects/keys"
 import {
   VECTOR_INDEXING_FAILURE_CODES,
   type VectorIndexingWork,
@@ -19,45 +21,68 @@ export async function prepare(
   runtime: SixbHostContext,
   work: VectorIndexingWork
 ): Promise<PreparedObjectVector | null> {
-  const profile = runtime.ontology.getObjectTypeById(work.ref.objectTypeId)?.search?.vectors?.[
-    work.profile
-  ]
-  if (!profile || vectorConfiguration(profile) !== work.configuration) return null
+  const [prepared] = await prepareMany(runtime, [work])
+  return prepared ?? null
+}
 
-  const row = await runtime.storage.objects.getByPrimaryId({
-    projectId: runtime.projectId,
-    ...work.ref,
+/** {@link prepare} for each work, reading the objects and their stored vectors in one call each. */
+export async function prepareMany(
+  runtime: SixbHostContext,
+  works: readonly VectorIndexingWork[]
+): Promise<(PreparedObjectVector | null)[]> {
+  const { projectId } = runtime
+  const profiles = works.map((work) => {
+    const profile = runtime.ontology.getObjectTypeById(work.ref.objectTypeId)?.search?.vectors?.[
+      work.profile
+    ]
+    return profile && vectorConfiguration(profile) === work.configuration ? profile : undefined
   })
-  if (!row) return null
+  const refs = works.filter((_, index) => profiles[index]).map((work) => work.ref)
+  if (!refs.length) return works.map(() => null)
 
-  const sources = vectorSources(profile.source, row.properties)
-  if (sources.sourceFingerprint !== work.sourceFingerprint) return null
+  const [rows, storedVectors] = await Promise.all([
+    runtime.storage.objects.getByPrimaryIdBatch({ projectId, items: refs }),
+    runtime.storage.ontology.vectors!.listBatch({ projectId, refs }),
+  ])
+  const vectors = new Map(
+    storedVectors.map((vector) => [vectorKey(vector.ref, vector.profile), vector])
+  )
 
-  const storedVectors = await runtime.storage.ontology.vectors!.list({
-    projectId: runtime.projectId,
-    ref: work.ref,
-  })
-  const currentVector = storedVectors.find((entry) => entry.profile === work.profile)
-  const alreadyIndexed =
-    currentVector?.configuration === work.configuration &&
-    currentVector.sourceFingerprint === work.sourceFingerprint
+  return works.map((work, index) => {
+    const profile = profiles[index]
+    if (!profile) return null
 
-  if (alreadyIndexed) return null
+    const row = rows.get(objectBatchKey(work.ref.objectTypeId, work.ref.primaryId))
+    if (!row) return null
 
-  return {
-    projectId: runtime.projectId,
-    ref: work.ref,
-    profile: work.profile,
-    configuration: work.configuration,
-    ...sources,
-    expectedObject: {
+    const sources = vectorSources(profile.source, row.properties)
+    if (sources.sourceFingerprint !== work.sourceFingerprint) return null
+
+    const currentVector = vectors.get(vectorKey(work.ref, work.profile))
+    const alreadyIndexed =
+      currentVector?.configuration === work.configuration &&
+      currentVector.sourceFingerprint === work.sourceFingerprint
+    if (alreadyIndexed) return null
+
+    return {
+      projectId,
       ref: work.ref,
-      exists: true,
-      version: row.version,
-      lastCommitId: row.lastCommitId,
-    },
-    expectedVectorCommitId: currentVector?.lastCommitId ?? null,
-  }
+      profile: work.profile,
+      configuration: work.configuration,
+      ...sources,
+      expectedObject: {
+        ref: work.ref,
+        exists: true,
+        version: row.version,
+        lastCommitId: row.lastCommitId,
+      },
+      expectedVectorCommitId: currentVector?.lastCommitId ?? null,
+    }
+  })
+}
+
+function vectorKey(ref: OntologyObjectRef, profile: string): string {
+  return JSON.stringify([ref.objectTypeId, ref.primaryId, profile])
 }
 
 export async function storeVector(
