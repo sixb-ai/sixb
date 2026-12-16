@@ -1,13 +1,12 @@
 import { SixbCliError } from "../lib/errors"
-import { type LoadedSixbHost, loadSixbFromEntry } from "../lib/loadSixb"
-import { resolveRuntimeEntry } from "../lib/production"
+import type { LoadedSixbHost } from "../lib/loadSixb"
+import { loadProductionSixb } from "../lib/production"
 import { resolveDrainTimeoutMs, runUntilSignal, stopQuietly } from "../lib/role-lifecycle"
 
 // Leaves 10 s inside the default 70 s kill timeout for abort finalization and provider shutdown.
 const DEFAULT_WORKER_DRAIN_TIMEOUT_MS = 60_000
 
-import { recordApiPublicOrigin, stopSixbProviders, waitForWorkerFailure } from "../lib/runtime"
-import { assertShareableProviders } from "../lib/shareable-providers"
+import { stopSixbProviders, waitForWorkerFailure } from "../lib/runtime"
 import { migrateStorageForRole } from "../lib/storage-migration"
 import {
   resolveSingleWorkerConcurrency,
@@ -41,18 +40,18 @@ export async function runWorker(options: WorkerOptions = {}) {
     perWorker: options.subagentConcurrency,
     perRun: options.subagentConcurrencyPerRun,
   })
-  const entry = await resolveRuntimeEntry({ entry: options.entry })
-
   const app = startTask("worker", "Loading runtime")
 
   let sixb: LoadedSixbHost | null = null
   let worker: WorkerProcess | null = null
 
   try {
-    sixb = await loadSixbFromEntry(entry)
-    recordApiPublicOrigin(sixb, options.publicOrigin)
-
-    assertShareableProviders(sixb, "worker")
+    const loaded = await loadProductionSixb({
+      entry: options.entry,
+      role: "worker",
+      publicOrigin: options.publicOrigin,
+    })
+    sixb = loaded.sixb
 
     // Before the migration, which is the first thing here that changes something: this used to
     // bring the schema up to date and then refuse to run.

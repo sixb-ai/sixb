@@ -1,12 +1,11 @@
-import { type LoadedSixbHost, loadSixbFromEntry } from "../lib/loadSixb"
-import { resolveRuntimeEntry } from "../lib/production"
+import type { LoadedSixbHost } from "../lib/loadSixb"
+import { loadProductionSixb } from "../lib/production"
 import { resolveDrainTimeoutMs, runUntilSignal, stopQuietly } from "../lib/role-lifecycle"
 
 // Leaves 10 s inside the default 70 s kill timeout for abort finalization and provider shutdown.
 const DEFAULT_WORKER_DRAIN_TIMEOUT_MS = 60_000
 
-import { recordApiPublicOrigin, stopSixbProviders, waitForWorkerFailure } from "../lib/runtime"
-import { assertShareableProviders } from "../lib/shareable-providers"
+import { stopSixbProviders, waitForWorkerFailure } from "../lib/runtime"
 import { migrateStorageForRole } from "../lib/storage-migration"
 import { resolveSubagentConcurrency, resolveWorkerConcurrency } from "../lib/worker-concurrency"
 import {
@@ -48,8 +47,6 @@ export async function runWorkerGroup(options: WorkerGroupOptions = {}) {
     perWorker: options.subagentConcurrency,
     perRun: options.subagentConcurrencyPerRun,
   })
-  const entry = await resolveRuntimeEntry({ entry: options.entry })
-
   const app = startTask("worker-group", "Loading runtime")
 
   let sixb: LoadedSixbHost | null = null
@@ -73,10 +70,12 @@ export async function runWorkerGroup(options: WorkerGroupOptions = {}) {
   }
 
   try {
-    sixb = await loadSixbFromEntry(entry)
-    recordApiPublicOrigin(sixb, options.publicOrigin)
-
-    assertShareableProviders(sixb, "worker-group")
+    const loaded = await loadProductionSixb({
+      entry: options.entry,
+      role: "worker-group",
+      publicOrigin: options.publicOrigin,
+    })
+    sixb = loaded.sixb
 
     const workerTypes =
       requestedTypes.length > 0 ? requestedTypes : resolveRegisteredWorkerTypes(sixb)

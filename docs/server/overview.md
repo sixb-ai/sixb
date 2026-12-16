@@ -97,7 +97,7 @@ Create the URL where you call the service, and pass it instead of the file:
 const { url } = await sixb.blobs.createDownloadUrl(fileRef)
 ```
 
-The URL points at your API's public origin, so set `SIXB_PUBLIC_ORIGIN` for the API and every worker that creates URLs. External services cannot reach local addresses such as `localhost`.
+The URL points at your API's public origin, so set `SIXB_PUBLIC_ORIGIN` for every service that creates URLs: the web server, the workers and the orchestrator (`sixb deploy` sets it for each). External services cannot reach local addresses such as `localhost`.
 
 A URL is valid for one hour by default; pass `{ expiresInMs }` to choose another lifetime. Anyone who obtains the URL can read the file until then, so keep it as short as the service allows. Each call creates its own URL; pass its `id` to `sixb.blobs.revokeDownloadUrl()` to stop it early.
 

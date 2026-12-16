@@ -36,7 +36,11 @@ export interface WebOptions {
 export async function runWeb(options: WebOptions = {}) {
   process.env.NODE_ENV = "production"
 
-  const loaded = await loadProductionSixb({ entry: options.entry, role: "web" })
+  const loaded = await loadProductionSixb({
+    entry: options.entry,
+    role: "web",
+    publicOrigin: options.publicOrigin,
+  })
   const app = startTask("web", "Preparing runtime")
 
   let sixb: LoadedSixbHost | null = loaded.sixb
