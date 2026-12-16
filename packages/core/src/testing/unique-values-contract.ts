@@ -27,7 +27,7 @@ import { UNIQUE_VALUE_KEY_VERSION } from "../ontology/unique-values"
 import { migrateStorage } from "../storage/migrations"
 import { compileSelectedObjectReadScope } from "../storage/objects"
 import type { UniqueValueRef } from "../storage/ontology"
-import { startTestProjectionRun } from "./projection-execution"
+import { endTestProjectionRun, startTestProjectionRun } from "./projection-execution"
 
 export interface UniqueValuesContractProvider<TStorage extends Storage> {
   readonly createStorage: () => TStorage | Promise<TStorage>
@@ -812,14 +812,20 @@ async function publish(
     })
   )
 
-  return bound.projections.replace({
-    source: { projectionId: peopleProjection.id },
-    datasetVersion,
-    execution,
-    entries: (async function* () {
-      yield* values
-    })(),
-  })
+  const source = { projectionId: peopleProjection.id }
+  try {
+    return await bound.projections.replace({
+      source,
+      datasetVersion,
+      execution,
+      entries: (async function* () {
+        yield* values
+      })(),
+    })
+  } finally {
+    // One run of a projection runs at a time: the next publication's run starts once this one ends.
+    await endTestProjectionRun(bound, { source, datasetVersion, execution })
+  }
 }
 
 /** The same storage, whose first backfill waits before it inserts the values it read. */

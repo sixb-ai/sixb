@@ -39,6 +39,7 @@ import type {
   OntologyReplacementPlanStorage,
   PlannedReplacementIdentity,
   ProjectionExecution,
+  ProjectionRunClaim,
   ProjectionRunStorage,
   RecordActionRunInput,
 } from "../storage"
@@ -47,7 +48,12 @@ import {
   createTestActionRunRecord,
   recordTestActionRun,
 } from "./action-execution"
-import { createTestProjectionExecution, startTestProjectionRun } from "./projection-execution"
+import {
+  createTestProjectionExecution,
+  endTestProjectionRun,
+  queueTestProjectionRun,
+  startTestProjectionRun,
+} from "./projection-execution"
 
 export interface MaterializerStorageContractProvider<TStorage extends Storage> {
   readonly createStorage: () => TStorage | Promise<TStorage>
@@ -66,6 +72,14 @@ export interface MaterializerStorageContractProvider<TStorage extends Storage> {
    * record that they are gone. Only a store whose purge can race a plan's opening provides it.
    */
   readonly losePlanTouchesToPurge?: (storage: TStorage) => Promise<void>
+  /**
+   * Takes a queued replacement run while another run of its projection runs, as a worker of a
+   * version before one run at a time did. The materializer still has to fence the two.
+   */
+  readonly claimBesideRunning: (
+    storage: TStorage,
+    run: { readonly projectId: string; readonly id: string }
+  ) => Promise<ProjectionRunClaim>
 }
 
 type ContractStorage = Storage & {
@@ -204,7 +218,12 @@ export function runMaterializerStorageContractSuite<TStorage extends Storage>(
     const replace = async (
       values: readonly (ProjectionSourceEntry | ProjectionSourceDeletion)[],
       base?: ProjectionSourceBase,
-      interleave?: { readonly version: number; readonly beforeSeal?: () => Promise<void> }
+      interleave?: {
+        readonly version: number
+        readonly beforeSeal?: () => Promise<void>
+        /** Starts beside the run still staging, as a worker of an older version did. */
+        readonly beside?: true
+      }
     ) => {
       const version = interleave?.version ?? ++ordinal
       const datasetVersion = {
@@ -217,6 +236,9 @@ export function runMaterializerStorageContractSuite<TStorage extends Storage>(
         projectionId: devices.id,
         protocol: "replacement",
         datasetVersion,
+        ...(interleave?.beside
+          ? { beside: (run) => provider.claimBesideRunning(createdStorage, run) }
+          : {}),
       })
       const bound = await projectionMaterializer(
         materializer,
@@ -338,7 +360,10 @@ export function runMaterializerStorageContractSuite<TStorage extends Storage>(
         replace([sourceEntry("a", "Stale delta")], base, {
           version: later,
           beforeSeal: async () => {
-            await replace([sourceEntry("a", "Concurrent value")], base, { version: earlier })
+            await replace([sourceEntry("a", "Concurrent value")], base, {
+              version: earlier,
+              beside: true,
+            })
           },
         })
       ).rejects.toMatchObject({ kind: "source-materialization" })
@@ -2108,10 +2133,16 @@ export function runMaterializerStorageContractSuite<TStorage extends Storage>(
       await expect(
         publishDevices(materializer, storage, 3, [sourceEntry("a", "A3")], execution)
       ).rejects.toThrow("commit lost")
-      await publishDevices(materializer, storage, 2, [
-        sourceEntry("a", "A2"),
-        sourceEntry("z", "Z"),
-      ])
+      const beside = await claimDevices(storage, 2, (run) =>
+        provider.claimBesideRunning(createdStorage, run)
+      )
+      await publishDevices(
+        materializer,
+        storage,
+        2,
+        [sourceEntry("a", "A2"), sourceEntry("z", "Z")],
+        beside
+      )
       staged = 0
       await publishDevices(materializer, storage, 3, [sourceEntry("a", "A3")], execution)
       expect(staged).toBe(2)
@@ -2413,6 +2444,11 @@ async function claim(
       readonly createdAt: string
     }
     readonly fixedBatchSize?: number
+    /** Takes the run while another of its projection runs (`claimBesideRunning`). */
+    readonly beside?: (run: {
+      readonly projectId: string
+      readonly id: string
+    }) => Promise<ProjectionRunClaim>
   }
 ) {
   const resolved =
@@ -2442,24 +2478,75 @@ async function claim(
     return claim.execution
   }
 
-  if (definition._tag === "LinkProjectionDefinition") {
-    const claim = await startTestProjectionRun(storage, {
-      ...common,
-      identity: { ...identityBase, projectionKind: "link", protocol: "replacement" },
-      target: {
-        sourceObjectTypeId: definition.sourceObjectTypeId,
-        targetObjectTypeId: definition.targetObjectTypeId,
-      },
-    })
-    return claim.execution
+  const run =
+    definition._tag === "LinkProjectionDefinition"
+      ? ({
+          ...common,
+          identity: { ...identityBase, projectionKind: "link", protocol: "replacement" },
+          target: {
+            sourceObjectTypeId: definition.sourceObjectTypeId,
+            targetObjectTypeId: definition.targetObjectTypeId,
+          },
+        } as const)
+      : ({
+          ...common,
+          identity: { ...identityBase, projectionKind: "object", protocol: "replacement" },
+          target: { objectTypeId: definition.objectTypeId },
+        } as const)
+
+  let claim: ProjectionRunClaim
+  if (input.beside) {
+    await queueTestProjectionRun(storage, run)
+    claim = await input.beside(run)
+  } else {
+    await endEarlierRuns(storage, input.projectionId)
+    claim = await startTestProjectionRun(storage, run)
   }
 
-  const claim = await startTestProjectionRun(storage, {
-    ...common,
-    identity: { ...identityBase, projectionKind: "object", protocol: "replacement" },
-    target: { objectTypeId: definition.objectTypeId },
-  })
+  const started = startedRuns.get(storage) ?? new Map()
+  startedRuns.set(storage, started)
+  started.set(input.projectionId, [
+    ...(started.get(input.projectionId) ?? []),
+    { execution: claim.execution, datasetVersion: input.datasetVersion },
+  ])
   return claim.execution
+}
+
+/** The replacement runs `claim` started for each projection, by store. */
+const startedRuns = new WeakMap<
+  ContractStorage,
+  Map<
+    string,
+    readonly {
+      readonly execution: ProjectionExecution
+      readonly datasetVersion: Parameters<typeof claim>[1]["datasetVersion"]
+    }[]
+  >
+>()
+
+/**
+ * One replacement run of a projection runs at a time, as a worker's does: the runs `claim` started
+ * before for this projection end before the next one starts, their commit deciding how.
+ */
+async function endEarlierRuns(storage: ContractStorage, projectionId: string): Promise<void> {
+  const earlier = startedRuns.get(storage)?.get(projectionId) ?? []
+  startedRuns.get(storage)?.delete(projectionId)
+
+  for (const started of earlier) {
+    const run = await storage.projectionRuns.getById({
+      projectId: CONTRACT_PROJECT,
+      id: started.execution.projectionRunId,
+    })
+    if (run?.status !== "running") continue
+
+    const bound = await projectionMaterializer(
+      contractMaterializer(storage),
+      storage,
+      projectionId,
+      started.execution.projectionRunId
+    )
+    await endTestProjectionRun(bound, { source: { projectionId }, ...started })
+  }
 }
 
 const CONTRACT_PROJECT = "materializer-storage-contract"
@@ -2643,12 +2730,17 @@ function deviceVersion(version: number) {
   }
 }
 
-function claimDevices(storage: ContractStorage, version: number): Promise<ProjectionExecution> {
+function claimDevices(
+  storage: ContractStorage,
+  version: number,
+  beside?: Parameters<typeof claim>[1]["beside"]
+): Promise<ProjectionExecution> {
   return claim(storage, {
     runId: `plan-run-${version}`,
     projectionId: devices.id,
     protocol: "replacement",
     datasetVersion: deviceVersion(version),
+    ...(beside ? { beside } : {}),
   })
 }
 

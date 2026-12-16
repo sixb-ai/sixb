@@ -202,6 +202,7 @@ export {
   runPipelineRunReadContractSuite,
 } from "./pipeline-run-read-contract"
 export {
+  endTestProjectionRun,
   queueTestProjectionRun,
   reclaimTestProjectionRun,
   startTestProjectionRun,

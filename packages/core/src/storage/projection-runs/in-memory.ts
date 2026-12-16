@@ -1,6 +1,7 @@
 import type { ExecutionStorage } from "../executions"
 import type { AssertSourceMaterializationExecutionInput } from "../ontology/sources"
 import {
+  type ClaimableRun,
   type ClaimNextRunInput,
   type HandBackRunInput,
   newRunExecution,
@@ -37,6 +38,7 @@ import {
   projectionRunNotFound,
   projectionRunSupersedes,
   publicProjectionRunRecord,
+  replacementProjectionOf,
   requireTelemetryProjectionRun,
   type StoredProjectionRunRecord,
   staleProjectionRunExecution,
@@ -145,7 +147,11 @@ export class InMemoryProjectionRunStorage implements ProjectionRunStorage {
       for (const candidate of selectClaimCandidates(candidates, input.projectId, now, {
         neverStale: true,
       })) {
-        const plan = planRunClaim(candidate, { execution: newRunExecution(now), claimedAt: now })
+        const plan = planRunClaim(
+          candidate,
+          { execution: newRunExecution(now), claimedAt: now },
+          this.runningSibling(candidate)
+        )
         if (!plan.take) continue
 
         const record: StoredProjectionRunRecord = {
@@ -197,6 +203,26 @@ export class InMemoryProjectionRunStorage implements ProjectionRunStorage {
       this.rows.set(projectionRunKey(input.projectId, input.id), structuredClone(record))
       return true
     })
+  }
+
+  /** The running run that `run` must not overlap: one of its projection, if it replaces one. */
+  private runningSibling(run: StoredProjectionRunRecord): ClaimableRun | undefined {
+    const projectionId = replacementProjectionOf(run)
+    if (projectionId === undefined) return undefined
+
+    for (const other of this.rows.values()) {
+      const sibling = claimableProjectionRun(other)
+      if (
+        other.projectId === run.projectId &&
+        other.id !== run.id &&
+        replacementProjectionOf(other) === projectionId &&
+        other.status === "running" &&
+        sibling.execution !== undefined
+      ) {
+        return sibling
+      }
+    }
+    return undefined
   }
 
   private heldRow(input: RenewRunInput): StoredProjectionRunRecord | undefined {

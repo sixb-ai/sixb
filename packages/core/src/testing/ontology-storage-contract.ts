@@ -786,8 +786,10 @@ export function runOntologyStorageContractSuite<TStorage extends OntologyStorage
           )
         ).rejects.toMatchObject({ kind: "run-correlation" })
 
+        // One run of a projection runs at a time, so each candidate below waits for the run before.
+        await endRun(storage, first)
+
         const left = await createReadyEmptyCandidate(storage, "run-left", "candidate-left", "02")
-        const right = await createReadyEmptyCandidate(storage, "run-right", "candidate-right", "03")
         await activateEmptyCandidate(
           storage,
           left,
@@ -795,6 +797,10 @@ export function runOntologyStorageContractSuite<TStorage extends OntologyStorage
           "commit-source-left",
           "2026-01-04T00:00:00.000Z"
         )
+        await endRun(storage, left)
+
+        // Staged against the source `left` has since replaced.
+        const right = await createReadyEmptyCandidate(storage, "run-right", "candidate-right", "03")
         await expect(
           activateEmptyCandidate(
             storage,
@@ -809,6 +815,18 @@ export function runOntologyStorageContractSuite<TStorage extends OntologyStorage
           source: first.source,
         })
         expect(currentActive).toMatchObject({ materializationId: left.materializationId })
+        const abandonRight = {
+          kind: "candidate",
+          projectId: "contract-project",
+          source: right.source,
+          materializationId: right.materializationId,
+          execution: right.execution,
+          abandonedAt: "2026-02-02T00:00:00.000Z",
+        } as const
+        const abandoned = await storage.ontology.sources.abandon(abandonRight)
+        expect(abandoned).toMatchObject({ status: "abandoned" })
+        expect(await storage.ontology.sources.abandon(abandonRight)).toEqual(abandoned)
+        await endRun(storage, right)
 
         const stale = await createReadyEmptyCandidate(
           storage,
@@ -848,17 +866,6 @@ export function runOntologyStorageContractSuite<TStorage extends OntologyStorage
             source: first.source,
           })
         ).toMatchObject({ materializationId: left.materializationId })
-        const abandonRight = {
-          kind: "candidate",
-          projectId: "contract-project",
-          source: right.source,
-          materializationId: right.materializationId,
-          execution: right.execution,
-          abandonedAt: "2026-02-02T00:00:00.000Z",
-        } as const
-        const abandoned = await storage.ontology.sources.abandon(abandonRight)
-        expect(abandoned).toMatchObject({ status: "abandoned" })
-        expect(await storage.ontology.sources.abandon(abandonRight)).toEqual(abandoned)
       })
     })
 
@@ -869,6 +876,7 @@ export function runOntologyStorageContractSuite<TStorage extends OntologyStorage
         await expect(
           activateEmptyCandidate(storage, early, null, "commit-early", "2026-01-01T00:00:00.500Z")
         ).rejects.toMatchObject({ name: "MaterializationValidationError" })
+        await endRun(storage, early)
 
         // The same activation commits once it follows readiness.
         const ready = await createReadyEmptyCandidate(storage, "run-ready", "candidate-ready", "02")
@@ -883,6 +891,7 @@ export function runOntologyStorageContractSuite<TStorage extends OntologyStorage
           projectId: "contract-project",
           source: ready.source,
         })
+        await endRun(storage, ready)
 
         // Ready on Jan 3, but activated before the active source's Jan 5 update.
         const late = await createReadyEmptyCandidate(storage, "run-late", "candidate-late", "03")
@@ -900,6 +909,7 @@ export function runOntologyStorageContractSuite<TStorage extends OntologyStorage
 
         const devices = await createReadyEmptyCandidate(storage, "run-a", "candidate-a", "01")
         await activateEmptyCandidate(storage, devices, null, "commit-a", "2026-01-03T00:00:00.000Z")
+        await endRun(storage, devices)
 
         const others = await createReadyEmptyCandidate(
           storage,
@@ -1360,6 +1370,21 @@ async function createReadyEmptyCandidate(
     readyAt: new Date(Date.parse(identity.datasetVersion.createdAt) + 1_000).toISOString(),
   })
   return { identity, execution, materializationId, source, executionId: run.run.executionId }
+}
+
+/** Ends the run that staged `candidate`, so the next run of its projection may start. */
+async function endRun(
+  storage: OntologyStorageContractStorage,
+  candidate: ReadyCandidate
+): Promise<void> {
+  await storage.projectionRuns.finish({
+    projectId: "contract-project",
+    id: candidate.execution.projectionRunId,
+    identity: candidate.identity,
+    executionToken: candidate.execution.executionToken,
+    protocol: "replacement",
+    status: "succeeded",
+  })
 }
 
 async function activateEmptyCandidate(

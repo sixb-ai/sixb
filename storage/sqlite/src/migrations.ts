@@ -368,6 +368,7 @@ export const sqliteStorageMigrations = defineStorageMigrations({
     sqliteSql("134-simulated-action-writebacks", simulatedActionWritebacksSql),
     sqliteSql("135-action-run-simulations", actionRunSimulationsSql),
     sqliteSql("136-workflow-run-simulations", workflowRunSimulationsSql),
+    sqliteSql("137-projection-runs-one-at-a-time", projectionRunsOneAtATimeSql),
   ],
 })
 
@@ -871,5 +872,8 @@ import actionRunSimulationsSql from "./migrations/135-action-run-simulations.sql
   type: "text",
 }
 import workflowRunSimulationsSql from "./migrations/136-workflow-run-simulations.sql" with {
+  type: "text",
+}
+import projectionRunsOneAtATimeSql from "./migrations/137-projection-runs-one-at-a-time.sql" with {
   type: "text",
 }

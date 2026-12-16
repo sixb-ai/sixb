@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test } from "bun:test"
+import { describe, expect, setSystemTime, spyOn, test } from "bun:test"
 import {
   col,
   type DatasetDefinition,
@@ -40,6 +40,20 @@ const roomProjection = defineProjection("room-proj", Room)
   .fromDataset(roomsDataset)
   .properties({ id: "room_id", name: "room_name" })
 
+const Office = defineObjectType({
+  id: "Office",
+  name: "Office",
+  properties: [prop("id", "string", { required: true, primary: true }), prop("name", "string")],
+})
+
+const officesDataset = defineDataset("canonical.offices", {
+  schema: [col("office_id", "string"), col("office_name", "string")],
+})
+
+const officeProjection = defineProjection("office-proj", Office)
+  .fromDataset(officesDataset)
+  .properties({ id: "office_id", name: "office_name" })
+
 function createDeps() {
   return {
     broker: new InMemoryBroker(),
@@ -59,7 +73,7 @@ function createSixb(
 ) {
   const hostOptions = {
     id: "projection-worker-tests",
-    ontology: [Room],
+    ontology: [Room, Office],
     ...deps,
     datasets: options.datasets ?? [],
     projections: options.projections ?? [],
@@ -315,6 +329,89 @@ describe("ProjectionWorker", () => {
     } finally {
       await worker.stop()
       logged.mockRestore()
+    }
+  })
+
+  // Removal proof: drop the projection's `group` from `InMemoryProjectionRunStorage.claimNext`;
+  // the worker claims v2 and v3 beside v1, and they are not still queued once the office is in.
+  test("runs one version of a projection at a time, and only the newest of those that waited", async () => {
+    const sixb = createSixb({
+      datasets: [roomsDataset, officesDataset],
+      projections: [roomProjection, officeProjection],
+    })
+    const runs = requireProjectionRunsStorage(sixb)
+    // Versions a second apart, as a sync's are: a version is newer by when it was created.
+    const versions = []
+    for (const [second, name] of ["Kitchen", "Pantry", "Dining room"].entries()) {
+      setSystemTime(new Date(Date.now() + second * 1_000))
+      try {
+        versions.push(
+          await commitDatasetVersion(sixb.lakeStorage, roomsDataset, [
+            { room_id: "r1", room_name: name },
+          ])
+        )
+      } finally {
+        setSystemTime()
+      }
+    }
+    const [v1, v2, v3] = versions as [
+      (typeof versions)[0],
+      (typeof versions)[0],
+      (typeof versions)[0],
+    ]
+
+    // v1 reads its rows only once the test lets it, so it is still running when v2 and v3 arrive.
+    const released = Promise.withResolvers<void>()
+    const reading = Promise.withResolvers<void>()
+    const readRows = sixb.lakeStorage.readRows.bind(sixb.lakeStorage)
+    sixb.lakeStorage.readRows = (input) => {
+      if (input.versionId !== v1.versionId) return readRows(input)
+      return (async function* () {
+        reading.resolve()
+        await released.promise
+        yield* readRows(input)
+      })()
+    }
+
+    const first = await dispatchProjectionRun(sixb, roomProjection.id, v1)
+    const worker = new ProjectionWorker(sixb, { concurrency: 3 })
+    await worker.start()
+    try {
+      await reading.promise
+      const second = await dispatchProjectionRun(sixb, roomProjection.id, v2)
+      const third = await dispatchProjectionRun(sixb, roomProjection.id, v3)
+
+      // Another projection's run, queued after them, is claimed and done: the claims went past
+      // v2 and v3, which wait for v1.
+      const offices = await commitDatasetVersion(sixb.lakeStorage, officesDataset, [
+        { office_id: "o1", office_name: "Studio" },
+      ])
+      const office = await dispatchProjectionRun(sixb, officeProjection.id, offices)
+      await waitFor(
+        () => runs.getById({ projectId: sixb.id, id: office.runId }),
+        (run) => run?.status === "succeeded"
+      )
+      const status = async (id: string) => (await runs.getById({ projectId: sixb.id, id }))?.status
+      expect(await status(first.runId)).toBe("running")
+      expect(await status(second.runId)).toBe("queued")
+      expect(await status(third.runId)).toBe("queued")
+
+      released.resolve()
+      await waitFor(
+        () => status(third.runId),
+        (value) => value === "succeeded"
+      )
+      expect(await status(first.runId)).toBe("succeeded")
+      expect(await status(second.runId)).toBe("superseded")
+      const room = await sixb.storage.objects.getByPrimaryId({
+        projectId: sixb.id,
+        objectTypeId: "Room",
+        primaryId: "r1",
+      })
+      expect(room?.properties.name).toBe("Dining room")
+    } finally {
+      released.resolve()
+      await worker.stop()
     }
   })
 

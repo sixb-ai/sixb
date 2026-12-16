@@ -55,7 +55,13 @@ export interface PgRunTable<TRow extends PgRunExecutionColumns, TRun> {
 /** A column whose runs must not overlap, such as one Sync's. */
 export interface PgRunGroup<TRun> {
   readonly column: string
-  of(run: TRun): string
+  /**
+   * Set when only some of the table's runs belong to a group: the condition a run meets to belong,
+   * on the row named `alias`. `of` leaves out the same runs.
+   */
+  readonly member?: (alias: string) => string
+  /** The group `run` belongs to, or undefined for a run `member` leaves out. */
+  of(run: TRun): string | undefined
   /** Serializes claims of one group, which would each see the other not running yet. */
   lockKey(projectId: string, group: string): string
 }
@@ -133,8 +139,9 @@ export function claimNextPgRun<TRow extends PgRunExecutionColumns, TRun extends 
       passed.push(run.id)
 
       let sibling: ClaimableRun | undefined
-      if (group) {
-        if (!(await tryLockAdvisoryKey(tx, group.lockKey(projectId, group.of(run))))) continue
+      const runGroup = group?.of(run)
+      if (group && runGroup !== undefined) {
+        if (!(await tryLockAdvisoryKey(tx, group.lockKey(projectId, runGroup)))) continue
         // Read after the lock, so a run another claim took and committed meanwhile is seen.
         sibling = await readRunningPgSibling(tx, table, projectId, run)
       }
@@ -167,7 +174,8 @@ function groupRunningSql<TRun>(
 ): string {
   return `SELECT 1 FROM ${table.name} s
     WHERE s.project_id = r.project_id AND s.${group.column} = r.${group.column}
-      AND s.status = 'running' AND s.execution_lease_expires_at IS NOT NULL`
+      AND s.status = 'running' AND s.execution_lease_expires_at IS NOT NULL
+      ${group.member ? `AND ${group.member("r")} AND ${group.member("s")}` : ""}`
 }
 
 /**
@@ -181,14 +189,16 @@ async function readRunningPgSibling<TRow extends PgRunExecutionColumns, TRun ext
   run: TRun
 ): Promise<TRun | undefined> {
   const { group } = table
-  if (!group) return undefined
+  const runGroup = group?.of(run)
+  if (!group || runGroup === undefined) return undefined
 
   const [row] = await tx.unsafe<TRow[]>(
-    `SELECT ${table.returning} FROM ${table.name}
+    `SELECT ${table.returning} FROM ${table.name} s
      WHERE project_id = $1 AND ${group.column} = $2 AND id <> $3
        AND status = 'running' AND execution_lease_expires_at IS NOT NULL
+       ${group.member ? `AND ${group.member("s")}` : ""}
      LIMIT 1`,
-    [projectId, group.of(run), run.id]
+    [projectId, runGroup, run.id]
   )
   return row && table.toRun(row)
 }

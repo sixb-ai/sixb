@@ -379,23 +379,74 @@ export async function claimProjectionExecution(
  * Hold the fixture's run as a worker's claim would, under a fresh token. A claim takes the oldest
  * ready run, so the fixture queues its runs a day back, ahead of any the test's dispatch queued. A
  * run the fixture names again is taken over: handed back under the token it holds, then claimed.
+ *
+ * The fixture's runs of one projection may overlap, as when a worker of an older version, which
+ * never promised one run of a projection at a time, claims beside one of this version: the
+ * materializer still fences their commits against each other, and these tests prove it.
  */
 async function claimFixtureRun(
   storage: InMemoryStorage,
   input: Parameters<typeof startTestProjectionRun>[1]
 ): ReturnType<typeof startTestProjectionRun> {
   const existing = await storage.projectionRuns.getById(input)
-  const claim = !existing
-    ? await startTestProjectionRun(storage, { ...input, queuedAt: new Date(Date.now() - DAY) })
-    : existing.status === "queued"
-      ? await takeTestProjectionRun(storage.projectionRuns, input)
-      : await reclaimTestProjectionRun(storage.projectionRuns, {
-          projectId: input.projectId,
-          execution: { projectionRunId: input.id, executionToken: heldRow(storage, input).token },
-        })
+  const claim = await asAnOlderWorker(storage, input, () =>
+    !existing
+      ? startTestProjectionRun(storage, { ...input, queuedAt: new Date(Date.now() - DAY) })
+      : existing.status === "queued"
+        ? takeTestProjectionRun(storage.projectionRuns, input)
+        : reclaimTestProjectionRun(storage.projectionRuns, {
+            projectId: input.projectId,
+            execution: { projectionRunId: input.id, executionToken: heldRow(storage, input).token },
+          })
+  )
 
   heldRow(storage, input).holdForTest()
   return claim
+}
+
+/**
+ * Runs `claim` as a worker of an older version would: the other running runs of the projection
+ * hide their lease meanwhile, as runs an older version started have none, so none holds it.
+ */
+async function asAnOlderWorker<T>(
+  storage: InMemoryStorage,
+  run: {
+    readonly projectId: string
+    readonly id: string
+    readonly identity: { readonly projectionId: string }
+  },
+  claim: () => Promise<T>
+): Promise<T> {
+  const { rows } = storage.projectionRuns as unknown as {
+    rows: Map<
+      string,
+      {
+        readonly projectId: string
+        readonly id: string
+        readonly status: string
+        readonly identity: { readonly projectionId: string }
+        readonly leaseExpiresAt?: Date
+      }
+    >
+  }
+  const hidden = [...rows].filter(
+    ([, other]) =>
+      other.projectId === run.projectId &&
+      other.id !== run.id &&
+      other.identity.projectionId === run.identity.projectionId &&
+      other.status === "running" &&
+      other.leaseExpiresAt !== undefined
+  )
+  for (const [key, other] of hidden) rows.set(key, { ...other, leaseExpiresAt: undefined })
+
+  try {
+    return await claim()
+  } finally {
+    for (const [key, other] of hidden) {
+      const current = rows.get(key)
+      if (current) rows.set(key, { ...current, leaseExpiresAt: other.leaseExpiresAt })
+    }
+  }
 }
 
 const DAY = 24 * 60 * 60_000

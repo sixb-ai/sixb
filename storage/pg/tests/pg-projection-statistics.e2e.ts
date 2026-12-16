@@ -286,8 +286,9 @@ async function devicePublisher(storage: PostgresStorage) {
       primitive: { kind: "projection", id: projection.id, runId: id },
     })
 
+    const source = { projectionId: projection.id }
     await ontologyMutations.replaceProjection({
-      source: { projectionId: projection.id },
+      source,
       datasetVersion: identity.datasetVersion,
       execution: claim.execution,
       entries: (async function* () {
@@ -301,6 +302,14 @@ async function devicePublisher(storage: PostgresStorage) {
           }
         }
       })(),
+    })
+    // The run ends, so the next version's run may start.
+    await ontologyMutations.finishProjection({
+      source,
+      datasetVersion: identity.datasetVersion,
+      execution: claim.execution,
+      protocol: "replacement",
+      status: "succeeded",
     })
   }
 }

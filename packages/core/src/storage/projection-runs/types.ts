@@ -268,8 +268,9 @@ export interface ProjectionRunStorage {
   queue(input: QueueProjectionRunInput): Promise<ProjectionRunRecord>
   /**
    * Takes the oldest ready run: a queued one, or a running one whose lease ended, once any delay
-   * its hand-back set has passed. Runs of one projection may run side by side: each replaces its
-   * source against its own dataset version, and a stale one is superseded when it is taken.
+   * its hand-back set has passed. One replacement run of a projection runs at a time: a queued one
+   * waits while another holds a lease, even a lapsed one, until that run resumes or ends.
+   * Telemetry runs append readings, so they run side by side.
    */
   claimNext(input: ClaimNextRunInput): Promise<TakenRun<ClaimedProjectionRun> | null>
   /** Extends the lease by `RUN_LEASE_MS`. False once the token no longer holds a running run. */

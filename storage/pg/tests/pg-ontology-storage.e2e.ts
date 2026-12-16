@@ -2,6 +2,7 @@ import {
   runMaterializationFailureContractSuite,
   runMaterializerStorageContractSuite,
   runOntologyStorageContractSuite,
+  takeTestProjectionRun,
 } from "@sixb/core/testing"
 import postgres from "postgres"
 import type { PostgresStorage } from "../src"
@@ -57,6 +58,33 @@ runMaterializerStorageContractSuite("PostgreSQL materializer storage contract", 
         ON CONFLICT (project_id) DO UPDATE SET xact_id = EXCLUDED.xact_id;
         DELETE FROM ${schema}.ontology_commit_touches;
       `)
+    })
+  },
+  claimBesideRunning(storage, run) {
+    // The projection's running runs hide their lease meanwhile, as runs an older version started
+    // have none, so none holds the projection.
+    return withDatabase(storage, async (sql, schema) => {
+      const hidden = await sql.unsafe<{ id: string; lease: Date }[]>(
+        `SELECT s.id, s.execution_lease_expires_at AS lease FROM ${schema}.projection_runs s
+         JOIN ${schema}.projection_runs r
+           ON r.project_id = s.project_id AND r.projection_id = s.projection_id
+         WHERE r.project_id = $1 AND r.id = $2 AND s.status = 'running'
+           AND s.execution_lease_expires_at IS NOT NULL`,
+        [run.projectId, run.id]
+      )
+      const setLease = (id: string, lease: Date | null) =>
+        sql.unsafe(
+          `UPDATE ${schema}.projection_runs SET execution_lease_expires_at = $1
+           WHERE project_id = $2 AND id = $3`,
+          [lease, run.projectId, id]
+        )
+      for (const { id } of hidden) await setLease(id, null)
+
+      try {
+        return await takeTestProjectionRun(storage.projectionRuns, run)
+      } finally {
+        for (const { id, lease } of hidden) await setLease(id, lease)
+      }
     })
   },
 })

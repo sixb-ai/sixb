@@ -423,6 +423,17 @@ export function projectionRunSupersedes(
   )
 }
 
+/**
+ * The projection whose runs `run` must not overlap, or undefined for a telemetry run. Two
+ * replacement runs of one projection would apply over the same objects, and the older could finish
+ * after the newer. Telemetry runs append readings, so they run side by side.
+ */
+export function replacementProjectionOf(
+  run: Pick<ProjectionRunRecord, "identity">
+): string | undefined {
+  return run.identity.protocol === "replacement" ? run.identity.projectionId : undefined
+}
+
 // ── Persistence mapping ─────────────────────────────────────
 
 export function restoreProjectionRun(row: PersistedProjectionRunRecord): StoredProjectionRunRecord {

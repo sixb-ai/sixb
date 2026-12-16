@@ -399,8 +399,9 @@ describe("SQLite vector storage", () => {
           execution,
           primitive: { kind: "projection", id: projection.id, runId },
         })
-        return bound.ontologyMutations.replaceProjection({
-          source: { projectionId: projection.id },
+        const source = { projectionId: projection.id }
+        await bound.ontologyMutations.replaceProjection({
+          source,
           datasetVersion,
           execution: claim.execution,
           entries: (async function* () {
@@ -409,6 +410,14 @@ describe("SQLite vector storage", () => {
               assertions: [{ kind: "object" as const, ref, properties: { title } }],
             }
           })(),
+        })
+        // The run ends, so the next version's run may start.
+        await bound.ontologyMutations.finishProjection({
+          source,
+          datasetVersion,
+          execution: claim.execution,
+          protocol: "replacement",
+          status: "succeeded",
         })
       }
       await replace(1, "Alpha")

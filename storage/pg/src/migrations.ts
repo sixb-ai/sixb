@@ -518,6 +518,7 @@ export const postgresStorageMigrations = defineStorageMigrations<PostgresMigrati
     pgSql("141-simulated-action-writebacks", simulatedActionWritebacksSql),
     pgSql("142-action-run-simulations", actionRunSimulationsSql),
     pgSql("143-workflow-run-simulations", workflowRunSimulationsSql),
+    pgSql("144-projection-runs-one-at-a-time", projectionRunsOneAtATimeSql),
   ],
 })
 
@@ -697,5 +698,8 @@ import actionRunSimulationsSql from "./migrations/142-action-run-simulations.sql
   type: "text",
 }
 import workflowRunSimulationsSql from "./migrations/143-workflow-run-simulations.sql" with {
+  type: "text",
+}
+import projectionRunsOneAtATimeSql from "./migrations/144-projection-runs-one-at-a-time.sql" with {
   type: "text",
 }

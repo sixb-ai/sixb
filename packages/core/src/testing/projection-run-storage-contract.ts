@@ -379,11 +379,54 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
         expect(first?.run.execution.token).toEqual(expect.any(String))
         expect(first?.run.execution.leaseExpiresAt.getTime()).toBeGreaterThan(before)
 
-        // Runs of one projection run side by side.
-        await expect(storage.claimNext({ projectId })).resolves.toMatchObject({
-          run: { id: "newer-run" },
-        })
+        // The other run of the projection waits for this one to end.
         expect(await storage.claimNext({ projectId })).toBeNull()
+      })
+    })
+
+    // Reproduce: drop the projection's `group` from the store's run table; the second replacement
+    // run is claimed beside the first.
+    test("one replacement run of a projection runs at a time; telemetry runs side by side", async () => {
+      await withStorage(async (context) => {
+        const storage = context.projectionRuns
+        const first = versionedReplacementInput("first-run", "version-2", "2026-01-02")
+        const second = versionedReplacementInput("second-run", "version-3", "2026-01-03")
+        const readings = telemetryRunInput("readings-run", "version-1", "2026-01-01")
+        const moreReadings = telemetryRunInput("more-readings-run", "version-2", "2026-01-02")
+        const rooms = otherProjectionInput("rooms-run", "contract.rooms")
+        await admitProjectionRun(context, first, queuedAt(0))
+        await admitProjectionRun(context, second, queuedAt(1))
+        await admitProjectionRun(context, readings, queuedAt(2))
+        await admitProjectionRun(context, moreReadings, queuedAt(3))
+        await admitProjectionRun(context, rooms, queuedAt(4))
+
+        const taken = await storage.claimNext({ projectId })
+        expect(taken?.run.id).toBe("first-run")
+        const ids = []
+        for (let claim = await storage.claimNext({ projectId }); claim; ) {
+          ids.push(claim.run.id)
+          claim = await storage.claimNext({ projectId })
+        }
+        expect(ids).toEqual(["readings-run", "more-readings-run", "rooms-run"])
+
+        // A lapsed lease still holds the projection: the run it held resumes first.
+        const held = { projectId, id: first.id, executionToken: taken?.run.execution.token ?? "" }
+        await storage.handBack({ ...held, spentAttempt: true })
+        const resumed = await storage.claimNext({ projectId })
+        expect(resumed).toMatchObject({ outcome: "resumed", run: { id: "first-run" } })
+
+        await storage.finish({
+          projectId,
+          id: first.id,
+          identity: first.identity,
+          executionToken: resumed?.run.execution.token ?? "",
+          protocol: "replacement",
+          status: "succeeded",
+        })
+        await expect(storage.claimNext({ projectId })).resolves.toMatchObject({
+          outcome: "started",
+          run: { id: "second-run" },
+        })
       })
     })
 
@@ -416,10 +459,7 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
         const storage = context.projectionRuns
         await Promise.all(
           ["2", "3", "4"].map((day) =>
-            admitProjectionRun(
-              context,
-              versionedReplacementInput(`run-${day}`, `version-${day}`, `2026-01-0${day}`)
-            )
+            admitProjectionRun(context, otherProjectionInput(`run-${day}`, `contract.${day}`))
           )
         )
 
@@ -974,6 +1014,32 @@ function versionedReplacementInput(id: string, versionId: string, day: string) {
         createdAt: `${day}T00:00:00.000Z`,
       },
     },
+  } as const
+}
+
+/** A replacement run of another projection, which runs beside this file's. */
+function otherProjectionInput(id: string, projectionId: string) {
+  return {
+    ...replacementInput(id),
+    identity: { ...replacementIdentity, projectionId },
+  } as const
+}
+
+/** A telemetry run of this file's telemetry projection, pinned to a version created on `day`. */
+function telemetryRunInput(id: string, versionId: string, day: string) {
+  return {
+    id,
+    projectId,
+    identity: {
+      ...telemetryIdentity,
+      datasetVersion: {
+        ...telemetryIdentity.datasetVersion,
+        versionId,
+        createdAt: `${day}T00:00:00.000Z`,
+      },
+    },
+    target: objectTarget,
+    fixedBatchSize: 2,
   } as const
 }
 
