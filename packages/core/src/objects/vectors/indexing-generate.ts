@@ -17,6 +17,7 @@ import {
 } from "../../storage/ontology/vector-indexing"
 import { fail, retryAt, VectorIndexingDeferred } from "./indexing-shared"
 import { INDEXING_EMBEDDING_TIMEOUT_MS, normalizeVector } from "./profile"
+import { pauseModel } from "./rate-limit-pause"
 
 /** How long a provider may keep refusing a row before it fails, visibly, as rate limited. */
 const RATE_LIMIT_DEADLINE_MS = 24 * 60 * 60_000
@@ -207,6 +208,7 @@ async function deferRateLimited(
     })),
   })
   generation.phase = "pending"
+  pauseModel(runtime, entries[0]!.work, availableAt)
   return new VectorIndexingDeferred(availableAt)
 }
 

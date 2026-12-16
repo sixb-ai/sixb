@@ -10,6 +10,7 @@ import {
   VectorIndexingDeferred,
 } from "./indexing-shared"
 import { storeVectorBatch } from "./indexing-store-batch"
+import { modelPausedUntil } from "./rate-limit-pause"
 
 /**
  * Membership was persisted by one projection commit; there is no fill timer or memory queue.
@@ -31,17 +32,32 @@ export async function processVectorBatch(
   if (interrupted.length) await failInterrupted(runtime, interrupted)
 
   const pending = batch.filter((work) => work.status === "pending")
-  const deferred = pending.length
-    ? await generateBatch(runtime, batchId, pending, attempt, signal)
-    : undefined
+  const waiting = pending.length ? notYetDue(runtime, pending) : undefined
+  const deferred =
+    waiting ??
+    (pending.length ? await generateBatch(runtime, batchId, pending, attempt, signal) : undefined)
 
-  const reference = batch.find((work) => work.status !== "failed")
+  // A group that only waits has embedded nothing new to publish.
+  const publishes = !waiting || batch.some((work) => work.status === "ready")
+  const reference = publishes ? batch.find((work) => work.status !== "failed") : undefined
   if (reference) {
     const scope = await indexingScope(runtime, reference, batchId)
     await storeVectorBatch(runtime, materializer, batchId, scope, signal)
   }
 
   if (deferred) throw deferred
+}
+
+/** The deferral of pending members not due yet: their own wait, or their model's pause. */
+function notYetDue(
+  runtime: SixbHostContext,
+  pending: readonly VectorIndexingWork[]
+): VectorIndexingDeferred | undefined {
+  const until = [...pending.map((work) => work.availableAt), modelPausedUntil(runtime, pending[0]!)]
+    .filter((at) => at !== undefined)
+    .reduce((latest, at) => (at > latest ? at : latest))
+
+  return Date.parse(until) > Date.now() ? new VectorIndexingDeferred(until) : undefined
 }
 
 /** Embeds pending members in provider-sized groups; returns the deferral that stopped it. */
@@ -52,12 +68,6 @@ async function generateBatch(
   attempt: number,
   signal: AbortSignal
 ): Promise<VectorIndexingDeferred | undefined> {
-  const availableAt = pending.reduce(
-    (latest, work) => (work.availableAt > latest ? work.availableAt : latest),
-    ""
-  )
-  if (Date.parse(availableAt) > Date.now()) return new VectorIndexingDeferred(availableAt)
-
   const entries = await prepareBatch(runtime, pending, signal)
   const first = entries[0]
   if (!first) return undefined
