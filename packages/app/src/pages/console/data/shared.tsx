@@ -26,6 +26,7 @@ const connectorIconFiles: Readonly<Record<string, string>> = {
   plaud: "plaud.png",
   projectmark: "projectmark.png",
   quickbooks: "quickbooks.svg",
+  samsara: "samsara.ico",
   stripe: "stripe.svg",
   teamleader: "teamleader.ico",
   tiktok: "tiktok.svg",
