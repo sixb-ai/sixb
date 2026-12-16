@@ -1215,6 +1215,7 @@ function measureEnvironmentSystemPrompt(input: {
     // A workflow's agent node searches no conversation.
     ...(mode !== "workflow-task" && plan.conversationSearch ? { conversationSearch: true } : {}),
     ...(input.memory ? { memory: input.memory.prompt } : {}),
+    ...(plan.branch === undefined ? {} : { branch: plan.branch }),
     runningModel: plan.model,
   })
 }

@@ -44,6 +44,8 @@ export interface AgentWorkerHost extends AgentExecutionHost {
   readonly broker: Broker
   readonly events: DomainEventLog
   readonly storage: Storage
+  /** The branch the project runs as, which its runs' prompts name: null in production. */
+  readonly branch?: { readonly name: string } | null
   /** Where a video generation's clips are stored once a scheduled check sees it end. */
   readonly blobStorage?: BlobStorage
   readonly definitions: Pick<

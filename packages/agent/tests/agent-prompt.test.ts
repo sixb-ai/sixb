@@ -537,6 +537,17 @@ describe("agent system prompt", () => {
     expect(workflow).not.toContain("sixb threads search")
   })
 
+  // Removal proof: drop the `renderBranchRule` line from renderCli; a branch's prompt says nothing
+  // of simulated writebacks.
+  test("tells a run on a branch that writebacks are simulated", () => {
+    for (const mode of ["conversation", "subagent", "workflow-task"] as const) {
+      const prompt = renderPrompt({ mode, skills: [], branch: "feature/invoices" })
+      expect(prompt).toContain('This project runs as branch "feature/invoices"')
+      expect(prompt).toContain("is simulated here and never reaches that system")
+      expect(renderPrompt({ mode, skills: [] })).not.toContain("simulated here")
+    }
+  })
+
   // Removal proof: return [] from renderModelCommands; the image command is missing.
   test("names one command per media model kind the project configures, and points to sixb-models", () => {
     const base = { mode: "conversation", skills: [] } as const

@@ -301,6 +301,10 @@ sixb actions request recordPayment --subject inv-1 --fail "Card declined"
 - Production calls the writeback: it refuses `simulate` with
   [`action.simulated_in_production`](../errors/overview.md#error-catalog).
 
+In the Console, a branch's request form and its run page say the writeback is simulated, and the
+agent says so too. A writeback on a branch never reaches the real system: try that integration with
+`sixb dev` and a test account of that system, before you merge.
+
 ### Use an artifact
 
 `sixb.artifacts` in `.writeback()` and `.effects()` reaches [artifacts](../artifacts/overview.md)

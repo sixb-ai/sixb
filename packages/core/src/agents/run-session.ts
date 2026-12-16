@@ -308,6 +308,8 @@ export interface AgentRunSessionHost extends AgentRunChildrenHost {
   readonly sdk: AgentExecutionHost
   /** The definitions a run's plan is read from. */
   readonly definitions: AgentRunPlanDefinitions
+  /** The branch the project runs as, which the run's plan names: null in production. */
+  readonly branch?: { readonly name: string } | null
   /**
    * What follows a run's end, once `finish` recorded it: a turn's children still at work are
    * stopped, and a turn paused on calls already decided goes on. Best effort: a failure is logged,
@@ -693,7 +695,12 @@ export async function openAgentRunSession<TRun extends AgentRunRecord>(
         host.definitions,
         agents.turnVectors
       )
-      return Object.freeze({ ...plan, tokenRates, conversationSearch })
+      return Object.freeze({
+        ...plan,
+        tokenRates,
+        conversationSearch,
+        ...(host.branch ? { branch: host.branch.name } : {}),
+      })
     },
     async memory({ asOf }) {
       // Others read a shared conversation, so its runs and its children's reach no one's own memory;

@@ -45,6 +45,8 @@ export interface ResolvedAgentExecutionPlan {
   readonly web?: AgentRunWebPlan
   /** Its `sixb` searches its requester's earlier conversations, which the prompt says. */
   readonly conversationSearch?: boolean
+  /** The branch the project runs as, which the prompt names. Absent in production. */
+  readonly branch?: string
 }
 
 /**
@@ -67,6 +69,7 @@ export function resolveRunPlan(
     maxSteps,
     web,
     conversationSearch,
+    branch,
   } = plan
   return Object.freeze({
     model: resolved.model,
@@ -83,5 +86,6 @@ export function resolveRunPlan(
     ...(maxSteps === undefined ? {} : { maxSteps }),
     ...(web === undefined ? {} : { web }),
     ...(conversationSearch ? { conversationSearch } : {}),
+    ...(branch === undefined ? {} : { branch }),
   })
 }

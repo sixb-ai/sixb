@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, mock, test } from "bun:test"
 import { client } from "@sixb/client"
-import { getAuthSessionQueryKey } from "@sixb/client/hooks"
+import { getAuthSessionQueryKey, getProjectInfoQueryKey } from "@sixb/client/hooks"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react"
 import { useLayoutEffect } from "react"
@@ -361,7 +361,7 @@ function api(scenario: Scenario, requests: string[]) {
 function renderChat(
   as: "dana" | "sam",
   scenario: Partial<Scenario> = {},
-  options: { readonly page?: boolean } = {}
+  options: { readonly page?: boolean; readonly branch?: string } = {}
 ) {
   const state: Scenario = {
     thread: thread(),
@@ -383,6 +383,17 @@ function renderChat(
     user: users[as],
     session: { id: "ses_1", expiresAt: "2026-12-01T00:00:00.000Z" },
   })
+  if (options.branch) {
+    queryClient.setQueryData(getProjectInfoQueryKey(), {
+      name: "Billing",
+      branch: {
+        name: options.branch,
+        dataTakenAt: null,
+        productionUrl: null,
+        onThisComputer: false,
+      },
+    } as never)
+  }
 
   const view = render(
     <QueryClientProvider client={queryClient}>
@@ -554,6 +565,45 @@ describe("an approval card", () => {
     const found = within(await card(view))
     expect(await found.findByText("Also updates the system this record comes from")).toBeDefined()
     expect(found.queryByText("Also acts outside this app")).toBeNull()
+  })
+
+  // On a branch, a writeback is simulated, with `.simulate()` or without, and whatever the request
+  // decided. Removal proof: drop the `onBranch` block from effectOf; the call reads as updating
+  // the record's system.
+  test.each([
+    [
+      { effect: "ontology" as const },
+      true,
+      "Its writeback is simulated on this branch: the real system isn't called",
+    ],
+    [
+      { effect: "ontology" as const },
+      false,
+      "Its writeback is simulated on this branch: the real system isn't called",
+    ],
+    [
+      { effect: "ontology" as const, simulate: { fail: "Ledger down" } },
+      false,
+      "Its writeback is simulated on this branch: the real system isn't called",
+    ],
+  ])("on a branch, says the writeback stays on it (%p, simulates: %p)", async (call, simulate, text) => {
+    const { view } = renderChat(
+      "dana",
+      {
+        approvals: [approval({ call: { ...payCall, ...call } })],
+        action: {
+          id: "payInvoice",
+          name: "Pay invoice",
+          params: [],
+          phases: { writeback: true, effects: false, simulate },
+        },
+      },
+      { branch: "feature/invoices" }
+    )
+
+    const found = within(await card(view))
+    expect(await found.findByText(text)).toBeDefined()
+    expect(found.queryByText("Also updates the system this record comes from")).toBeNull()
   })
 
   // Removal proof: drop `setPendingSend` from `decide`; the resumed turn is not followed.

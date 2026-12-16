@@ -721,7 +721,7 @@ function describeSixb(
           title: run.status ? actionRunTitle(run, m) : m.requestAction.title(action),
           runningTitle: m.requestAction.running(action),
         },
-        run.subjectLabel
+        actionRunDetail(run, m)
       )
     }
     case "action-runs.get": {
@@ -730,7 +730,7 @@ function describeSixb(
         icon: "actions",
         title: actionRunTitle(run, m),
         runningTitle: m.actionRun.checking,
-        detail: run.subjectLabel,
+        detail: actionRunDetail(run, m),
       }
     }
     case "action-runs.list":
@@ -1131,6 +1131,8 @@ interface ActionRunInfo {
   readonly actionId?: string
   readonly status?: ActionRunStatus
   readonly subjectLabel?: string
+  /** On a branch, the run's writeback was simulated. */
+  readonly simulated?: boolean
 }
 
 function actionRunInfo(value: unknown): ActionRunInfo {
@@ -1138,7 +1140,23 @@ function actionRunInfo(value: unknown): ActionRunInfo {
   const status =
     value.status === "succeeded" || value.status === "failed" ? value.status : undefined
   const actionId = typeof value.actionId === "string" ? value.actionId : undefined
-  return { actionId, status, subjectLabel: subjectLabel(value.subject) }
+  return {
+    actionId,
+    status,
+    subjectLabel: subjectLabel(value.subject),
+    ...(simulatedWriteback(value) ? { simulated: true } : {}),
+  }
+}
+
+/** A run whose writeback a branch simulated; never in production, where every writeback is real. */
+export function simulatedWriteback(run: unknown): boolean {
+  return isRecord(run) && isRecord(run.writeback) && run.writeback.status === "simulated"
+}
+
+/** "service case sc-1 · simulated writeback": what a run acted on, and that nothing left the branch. */
+function actionRunDetail(run: ActionRunInfo, m: AgentMessages["bash"]): string | undefined {
+  const simulated = run.simulated ? m.actionRun.simulatedWriteback : undefined
+  return [run.subjectLabel, simulated].filter(Boolean).join(" · ") || undefined
 }
 
 /** "customer cust-001" for an object subject, otherwise undefined. */

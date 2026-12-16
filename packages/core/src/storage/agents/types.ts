@@ -1077,7 +1077,10 @@ export type AgentApprovalCall =
       /** What the call decided for the writeback on a branch, when it decided. */
       readonly simulate?: ActionRunSimulation
       readonly actionRunId: string
-      /** `external` when the action has a writeback or effects: it reaches beyond Sixb. */
+      /**
+       * `external` when the call reaches beyond Sixb: an action with a writeback or effects. Never
+       * on a branch, which simulates writebacks and skips effects.
+       */
       readonly effect: "ontology" | "external"
     }
   | {

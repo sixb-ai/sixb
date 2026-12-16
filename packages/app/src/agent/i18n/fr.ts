@@ -751,6 +751,7 @@ export const fr: Translation<AgentMessages> = {
       checking: "Vérification de l’exécution de l’action",
       succeeded: (action) => (action ? `Action ${quoted(action)} réussie` : "Action réussie"),
       failed: (action) => (action ? `Échec de l’action ${quoted(action)}` : "Échec de l’action"),
+      simulatedWriteback: "écriture en retour simulée",
     },
     listActionRuns: {
       title: "Exécutions d’actions listées",
@@ -927,6 +928,7 @@ export const fr: Translation<AgentMessages> = {
     finishedAgo: (time) => `terminée (${time})`,
     onSubject: (subject) => `sur ${subject}`,
     actionFailed: "L’action a échoué.",
+    writebackSimulated: "Écriture en retour simulée",
     inputs: "Paramètres",
     noOutput: "Aucune sortie.",
     outputTruncated: "Sortie tronquée.",
@@ -1220,6 +1222,8 @@ export const fr: Translation<AgentMessages> = {
       writeback: "Met aussi à jour le système d’où vient cet enregistrement",
       external: "Agit aussi en dehors de cette app",
       workflow: (name) => `Démarre le workflow ${quoted(name)}`,
+      simulated:
+        "Son écriture en retour est simulée sur cette branche : le vrai système n’est pas appelé",
     },
     noInput: "Aucun détail à vérifier",
     stopWaiting: "Ne plus attendre",

@@ -22,7 +22,7 @@ import type {
 
 /** What executing a stored Action run needs from its host. */
 export interface ActionRunHost extends PrimitiveExecutionHost {
-  /** On a branch, a writeback is refused and effects are skipped: see `branch-mode/README.md`. */
+  /** On a branch, a writeback is simulated and effects are skipped: see `branch-mode/README.md`. */
   readonly branch: SixbBranch | null
   readonly storage: Storage
   readonly logging?: LoggingService

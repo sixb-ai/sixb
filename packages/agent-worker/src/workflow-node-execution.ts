@@ -186,6 +186,8 @@ export async function executeWorkflowAgentNode(
         catalog: input.host.definitions.agent.ontologyDocs,
         ...(propertyClearance === undefined ? {} : { propertyClearance }),
       }),
+      // On a branch, the step's prompt says its writebacks are simulated, as a run's does.
+      ...(input.host.branch ? { branch: input.host.branch.name } : {}),
     })
     preparationComplete = true
 

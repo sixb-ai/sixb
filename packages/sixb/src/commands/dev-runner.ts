@@ -282,7 +282,7 @@ function branchNotice(
     ...(options.header
       ? [`Branch: ${copiedLine(takenAt)}. Refresh it from production for newer data.`]
       : []),
-    "Off on this branch: connectors, action writebacks and effects, syncs, inbound webhooks, emails, cron schedules and directory checks. Your project's own fetch calls and the agent's web tools still go out.",
+    "Off on this branch: connectors, action effects, syncs, inbound webhooks, emails, cron schedules and directory checks. Action writebacks are simulated. Your project's own fetch calls and the agent's web tools still go out.",
     `Run a cron schedule on this branch: sixb schedules run <id> --api-url ${apiUrl}`,
   ]
 }

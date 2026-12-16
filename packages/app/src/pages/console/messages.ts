@@ -59,6 +59,12 @@ export const en = {
     params: "Params",
     writeback: "Writeback",
     noWriteback: "No writeback",
+    /** On a branch, beside the run's status: its writeback was simulated. */
+    simulatedWriteback: {
+      label: "Simulated writeback",
+      byAction: "The branch answered in its place: the real system wasn't called.",
+      byRequest: "The request gave the reply: the real system wasn't called.",
+    },
     effects: "Effects",
     noEffects: "No effects",
     effectsPending: "Effects are running. Their outcome is recorded when they end.",
@@ -177,6 +183,11 @@ export const fr: Translation<ConsoleMessages> = {
     params: "Paramètres",
     writeback: "Écriture en retour",
     noWriteback: "Aucune écriture en retour",
+    simulatedWriteback: {
+      label: "Écriture en retour simulée",
+      byAction: "La branche a répondu à sa place : le vrai système n’a pas été appelé.",
+      byRequest: "La demande a fourni la réponse : le vrai système n’a pas été appelé.",
+    },
     effects: "Effets",
     noEffects: "Aucun effet",
     effectsPending: "Les effets sont en cours. Leur résultat est enregistré à leur fin.",

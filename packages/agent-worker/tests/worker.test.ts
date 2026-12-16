@@ -7367,6 +7367,28 @@ describe("AgentWorker", () => {
     }
   })
 
+  // Removal proof: drop `branch` from the plan in workflow-node-execution.ts; the step's prompt
+  // no longer says its writebacks are simulated.
+  test("tells an agent step on a branch that its writebacks are simulated", async () => {
+    let system: string | undefined
+    const { sixb, runs, nodeRunId } = await queueWorkflowAgentNode({
+      model: promptCapturingAnswerModel((prompt) => {
+        system = prompt
+      }),
+      runId: "workflow-on-branch",
+    })
+    // A host only runs on a branch in a process started on one: the worker reads its name.
+    const onBranch = Object.assign(Object.create(sixb), { branch: { name: "feature/invoices" } })
+    const worker = new AgentWorker(onBranch, workerOptions())
+    await worker.start()
+    try {
+      expect((await terminalWorkflowAgentNode(runs, nodeRunId)).status).toBe("succeeded")
+      expect(system).toContain('This project runs as branch "feature/invoices"')
+    } finally {
+      await worker.stop()
+    }
+  })
+
   test("gives a workflow step without its own sandbox the project's blank sandbox", async () => {
     // Regression proof: give every workflow node's ephemeralRunSandbox the project factory's
     // static recipe; creation then receives a recipe and the prompt describes a workspace.

@@ -204,7 +204,10 @@ export interface PreparedActionRequest {
   readonly params: ActionRunParams
   /** What the request decided for the writeback on a branch, when it decided. */
   readonly simulate?: ActionRunSimulation
-  /** `external` when the Action has a writeback or effects: it reaches beyond Sixb. */
+  /**
+   * `external` when the Action reaches beyond Sixb: through its writeback or its effects. Never on
+   * a branch, which simulates writebacks and skips effects.
+   */
   readonly effect: "ontology" | "external"
 }
 
@@ -225,11 +228,14 @@ export async function prepareActionRequest(
     subject,
     params: actionParams,
     ...(simulate === undefined ? {} : { simulate }),
-    effect:
-      action.phases.writeback !== undefined || action.phases.effects !== undefined
-        ? "external"
-        : "ontology",
+    effect: reachesOutside(runtime, action) ? "external" : "ontology",
   }
+}
+
+function reachesOutside(runtime: SixbRuntimeContext, action: ActionDefinition): boolean {
+  if (runtime.branch) return false
+
+  return action.phases.writeback !== undefined || action.phases.effects !== undefined
 }
 
 /**

@@ -346,6 +346,7 @@ export class AgentWorker extends ClaimWorker<AgentWork> {
       maxActiveChildren: context.subagentConcurrencyPerRun,
       sdk: this.host,
       definitions: this.host.definitions,
+      branch: this.host.branch,
       ...(this.host.logging === undefined ? {} : { logging: this.host.logging }),
       afterFinish: (run) => afterAgentRunFinished(this.sessionHost(context), run),
     }
