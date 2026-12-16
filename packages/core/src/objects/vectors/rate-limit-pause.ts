@@ -1,26 +1,23 @@
-import type { SixbFailure } from "../../errors/types"
 import type { SixbHostContext } from "../../runtime/types"
-import type {
-  VectorIndexingFailureCode,
-  VectorIndexingWork,
-} from "../../storage/ontology/vector-indexing"
+import type { VectorIndexingWork } from "../../storage/ontology/vector-indexing"
 import { VectorIndexingDeferred } from "./indexing-shared"
 
-/** How long a provider may keep refusing a row before it fails, visibly, as rate limited. */
+/** How long a provider may keep refusing work before it fails, visibly, as rate limited. */
 export const RATE_LIMIT_DEADLINE_MS = 24 * 60 * 60_000
-
-type Refusal = SixbFailure<VectorIndexingFailureCode>
+const REFUSAL_GAP_MS = 10 * 60_000
 
 interface Pause {
+  /** When the refused group is due again. */
   readonly until: number
-  readonly refusal: Refusal
+  /** The first refusal since the model last accepted a call. */
+  readonly since: number
 }
 
 /**
  * A provider's 429 means its limit is spent for every group, not only the one refused. Until the
  * refused group is due again, the other groups this process would send to the same model wait
- * instead: no claim, no admission and no call the provider would refuse. Each process learns of a
- * limit from its own refusal, so the pause stays in memory.
+ * instead: no claim, no admission, no write and no call the provider would refuse. Each process
+ * learns of a limit from its own refusals, so the pause stays in memory.
  */
 const pauses = new WeakMap<object, Map<string, Pause>>()
 
@@ -28,59 +25,53 @@ export function pauseModel(
   runtime: SixbHostContext,
   work: VectorIndexingWork,
   until: string,
-  refusal: Refusal
+  since: number
 ): void {
   const models = pauses.get(runtime.storage) ?? new Map<string, Pause>()
   pauses.set(runtime.storage, models)
 
+  // Work held back returns within minutes of a pause ending: a refusal long after that is not
+  // the same run of refusals, since nothing was asked meanwhile.
   const key = modelKey(runtime, work)
   const paused = models.get(key)
-  if (!paused || paused.until < Date.parse(until)) {
-    models.set(key, { until: Date.parse(until), refusal })
-  }
+  const continues = paused !== undefined && Date.now() - paused.until < REFUSAL_GAP_MS
+  models.set(key, {
+    until: Math.max(paused?.until ?? 0, Date.parse(until)),
+    since: continues ? Math.min(paused.since, since) : since,
+  })
+}
+
+/** The model accepted a call: its refusals are over. */
+export function resumeModel(runtime: SixbHostContext, work: VectorIndexingWork): void {
+  pauses.get(runtime.storage)?.delete(modelKey(runtime, work))
 }
 
 /**
- * Holds pending work back while its model is paused, jittered per group. The work waits as if
- * refused itself: the first wait records the refusal on its rows, so a limit that lasts a day
- * reaches every group's deadline. Past it, the work goes out, to fail if the provider still
- * refuses it.
+ * When the model began refusing, if it has refused every call since. A limit that lasts a day
+ * fails the work it holds back, including groups the pause kept from ever being sent.
  */
-export async function waitOutPause(
+export function modelRefusedSince(
   runtime: SixbHostContext,
-  works: readonly VectorIndexingWork[]
-): Promise<VectorIndexingDeferred | undefined> {
-  const paused = pauses.get(runtime.storage)?.get(modelKey(runtime, works[0]!))
-  const now = Date.now()
-  if (!paused || paused.until <= now) return undefined
-
-  const since = Math.min(
-    ...works.map((work) => firstRefusedAt(work) ?? Date.parse(paused.refusal.at))
-  )
-  if (now - since >= RATE_LIMIT_DEADLINE_MS) return undefined
-
-  const availableAt = new Date(
-    paused.until + (paused.until - now) * (Math.random() / 2)
-  ).toISOString()
-
-  if (works.some((work) => firstRefusedAt(work) === undefined)) {
-    await runtime.storage.ontology.vectorIndexing!.updateBatch({
-      projectId: runtime.projectId,
-      updates: works.map((work) => ({
-        id: work.id,
-        expectedStatus: "pending",
-        status: "pending",
-        availableAt,
-        error: { ...paused.refusal, at: new Date(since).toISOString() },
-      })),
-    })
-  }
-  return new VectorIndexingDeferred(availableAt)
+  work: VectorIndexingWork
+): number | undefined {
+  return pauses.get(runtime.storage)?.get(modelKey(runtime, work))?.since
 }
 
-/** When the provider first refused the work, if it is waiting out a rate limit. */
-export function firstRefusedAt(work: VectorIndexingWork): number | undefined {
-  return work.error?.code === "vector.rate_limited" ? Date.parse(work.error.at) : undefined
+/**
+ * Holds pending work back while its model is paused, jittered per group. Past the deadline it
+ * goes out, to fail if the provider still refuses it.
+ */
+export function waitOutPause(
+  runtime: SixbHostContext,
+  work: VectorIndexingWork
+): VectorIndexingDeferred | undefined {
+  const paused = pauses.get(runtime.storage)?.get(modelKey(runtime, work))
+  const now = Date.now()
+  if (!paused || paused.until <= now || now - paused.since >= RATE_LIMIT_DEADLINE_MS)
+    return undefined
+
+  const jitter = (paused.until - now) * (Math.random() / 2)
+  return new VectorIndexingDeferred(new Date(paused.until + jitter).toISOString())
 }
 
 function modelKey(runtime: SixbHostContext, work: VectorIndexingWork): string {

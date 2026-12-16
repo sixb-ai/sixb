@@ -17,7 +17,12 @@ import {
 } from "../../storage/ontology/vector-indexing"
 import { fail, retryAt, VectorIndexingDeferred } from "./indexing-shared"
 import { INDEXING_EMBEDDING_TIMEOUT_MS, normalizeVector } from "./profile"
-import { firstRefusedAt, pauseModel, RATE_LIMIT_DEADLINE_MS } from "./rate-limit-pause"
+import {
+  modelRefusedSince,
+  pauseModel,
+  RATE_LIMIT_DEADLINE_MS,
+  resumeModel,
+} from "./rate-limit-pause"
 
 export interface PreparedIndexingWork {
   readonly work: VectorIndexingWork
@@ -74,6 +79,7 @@ export async function generateVectors(
       purpose: "document",
       signal: AbortSignal.any([signal, AbortSignal.timeout(INDEXING_EMBEDDING_TIMEOUT_MS)]),
     })
+    resumeModel(runtime, first.work)
     const values = normalizeEmbeddingResult(
       result,
       entries.length,
@@ -175,15 +181,18 @@ async function handleGenerationFailure(
 
 /**
  * Puts a refused group back to pending, whole, to be sent again. It waits half as long as it has
- * been refused so far, so a lasting limit is asked less often. A group refused for a day fails.
+ * been refused so far, so a lasting limit is asked less often. A group fails once it, or its model
+ * without accepting a call since, has been refused for a day.
  */
 async function deferRateLimited(
   generation: GenerationAttempt,
   error: ModelProviderError
 ): Promise<VectorIndexingDeferred | undefined> {
+  const { runtime, entries } = generation
   const now = Date.now()
-  const since = Math.min(...generation.entries.map(({ work }) => firstRefusedAt(work) ?? now))
-  if (now - since >= RATE_LIMIT_DEADLINE_MS) return undefined
+  const since = Math.min(...entries.map(({ work }) => firstRefusedAt(work) ?? now))
+  const modelSince = modelRefusedSince(runtime, entries[0]!.work) ?? now
+  if (now - Math.min(since, modelSince) >= RATE_LIMIT_DEADLINE_MS) return undefined
 
   const availableAt = new Date(now + rateLimitDelayMs(error, (now - since) / 2)).toISOString()
 
@@ -193,7 +202,6 @@ async function deferRateLimited(
     defaultCode: "internal.unexpected",
     at: new Date(since),
   })
-  const { runtime, entries } = generation
   await runtime.storage.ontology.vectorIndexing!.updateBatch({
     projectId: runtime.projectId,
     updates: entries.map(({ work }) => ({
@@ -205,8 +213,13 @@ async function deferRateLimited(
     })),
   })
   generation.phase = "pending"
-  pauseModel(runtime, entries[0]!.work, availableAt, refusal)
+  pauseModel(runtime, entries[0]!.work, availableAt, since)
   return new VectorIndexingDeferred(availableAt)
+}
+
+/** When the provider first refused the work, if it is waiting out a rate limit. */
+function firstRefusedAt(work: VectorIndexingWork): number | undefined {
+  return work.error?.code === "vector.rate_limited" ? Date.parse(work.error.at) : undefined
 }
 
 /** The durable code for a failed call; anything unrecognized stays internal.unexpected. */
