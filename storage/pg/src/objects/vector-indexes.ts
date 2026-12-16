@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import { vectorSearchCandidateLimit } from "@sixb/core/internal/query"
 import type { ObjectQueryPreparationPlan } from "@sixb/core/storage"
 import type { ReservedSQL, SQLClient } from "../pg-client"
+import { isConnectionLost } from "../storage-errors"
 import { identifier, literal } from "./sql-text"
 
 /** The most dimensions pgvector's HNSW index takes for `halfvec`. */
@@ -70,9 +71,9 @@ export async function hasPgVectorIndex(sql: SQLClient, key: PgVectorIndexKey): P
  *
  * One HNSW index per project, profile and configuration, partial on those, over the stored
  * `REAL[]` column cast to `halfvec`. Built concurrently; a profile whose model changes gets a new
- * index and the old one is dropped. Needs pgvector 0.8.0: without it, or past 4,000 dimensions,
- * the profile is reported and searches it exactly up to the limit. Runs under the preparation
- * lock, on the connection that holds it.
+ * index and the old one is dropped. Needs pgvector 0.8.0: without it, past 4,000 dimensions, or
+ * when its build fails, the profile is reported and searches it exactly up to the limit. Runs
+ * under the preparation lock, on the connection that holds it.
  */
 export async function preparePgVectorIndexes(
   connection: ReservedSQL,
@@ -112,10 +113,73 @@ export async function preparePgVectorIndexes(
     }
   }
 
-  for (const index of indexable) await createVectorIndex(connection, schema, index)
-  await dropUnusedVectorIndexes(connection, schema, plan.projectId, indexable)
+  // A build takes about a minute per 100,000 vectors at 1,536 dimensions, well past a statement
+  // timeout set for queries. The timeout would cancel it at the same point on every preparation.
+  await connection.unsafe("SET statement_timeout = 0")
+  const names: string[] = []
+  try {
+    for (const index of indexable) {
+      const failure = await buildVectorIndex(connection, schema, index)
+      if (failure) warnings.push(failure)
+      else names.push(index.name)
+    }
 
-  return { names: indexable.map((index) => index.name), warnings }
+    await dropUnusedVectorIndexes(connection, schema, plan.projectId, indexable)
+  } finally {
+    await connection.unsafe("RESET statement_timeout")
+  }
+
+  return { names, warnings }
+}
+
+/**
+ * Build one profile's index, or say why it could not be built. An index only speeds searches up,
+ * so a failed build is a warning, not a failed preparation: the next one sees it missing and
+ * builds it again.
+ */
+async function buildVectorIndex(
+  connection: ReservedSQL,
+  schema: string,
+  index: VectorIndex
+): Promise<string | undefined> {
+  try {
+    await createVectorIndex(connection, schema, index)
+    return undefined
+  } catch (error) {
+    if (isConnectionLost(error)) throw error
+
+    // A failed concurrent build leaves an invalid index behind, which writes would keep updating.
+    await connection.unsafe(
+      `DROP INDEX CONCURRENTLY IF EXISTS ${identifier(schema)}.${identifier(index.name)}`
+    )
+    return `Vector profile '${index.profile}' could not be indexed (${String(error)}): a search of it scores at most ${vectorSearchCandidateLimit(index.dimensions)} vectors until preparation builds its index.`
+  }
+}
+
+/**
+ * Whether a preparation would build a vector index that is not there. The plan's fingerprint
+ * cannot tell: pgvector may have been installed or updated since, a build may have failed, or an
+ * index may have been dropped. A recorded preparation runs again when one is missing.
+ */
+export async function lacksPgVectorIndexes(
+  sql: SQLClient,
+  schema: string,
+  plan: ObjectQueryPreparationPlan
+): Promise<boolean> {
+  const names = vectorIndexes(plan)
+    .filter((index) => index.dimensions <= MAX_INDEXED_VECTOR_DIMENSIONS)
+    .map((index) => index.name)
+  if (names.length === 0) return false
+
+  const version = await pgVectorVersion(sql)
+  if (!version || !searchesPgVectorIndexes(version)) return false
+
+  const [row] = await sql<{ valid: number }[]>`
+    SELECT count(*)::int AS valid FROM pg_index i
+    JOIN pg_class c ON c.oid = i.indexrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = ${schema} AND c.relname = ANY(${names}::text[]) AND i.indisvalid`
+  return (row?.valid ?? 0) < names.length
 }
 
 function vectorIndexes(plan: ObjectQueryPreparationPlan): VectorIndex[] {

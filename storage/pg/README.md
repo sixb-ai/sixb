@@ -71,13 +71,15 @@ source-property permissions apply before ranking, whichever way a search ranks:
 | Up to 10,000 (16 million coordinates) | Exact cosine over each one |
 | More | The profile's HNSW index, approximate: pgvector reads nearest vectors until `k` of them pass the filters |
 
-Query preparation (`sixb db migrate`) builds one index per profile and embedding model, partial
-on those, over `halfvec` casts of the stored values. Building runs concurrently and takes about a
-minute per 100,000 vectors at 1,536 dimensions; the index holds about 4 KB per vector. A profile
-whose model changes gets a new index and its old one is dropped. A build the server ended leaves
-an invalid index, which the next preparation drops and builds again. A search past the exact limit
-fails with `vector_index_missing` until its index is built. Profiles over 4,000 dimensions get no
-index and keep the exact limit.
+Query preparation (`sixb db migrate`) builds one index per profile and embedding model, partial on
+those, over `halfvec` casts of the stored values. Building runs concurrently, past
+`statementTimeoutMillis`, and takes about a minute per 100,000 vectors at 1,536 dimensions; the
+index holds about 4 KB per vector. A profile whose model changes gets a new index and its old one
+is dropped. A build that fails is a preparation warning, not a failure. Preparation runs again
+while an index it builds is missing or invalid: after a failed or interrupted build, a dropped
+index, or pgvector installed or updated since. A search past the exact limit fails with
+`vector_index_missing` until its index is built. Profiles over 4,000 dimensions get no index and
+keep the exact limit.
 
 Approximate search finds about nine in ten of the true nearest, and can return fewer than `k`
 when a filter keeps only a small share of a large profile. Configure `statementTimeoutMillis` to

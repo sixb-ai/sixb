@@ -8,7 +8,7 @@ import { ensureObjectPartition } from "./partitions"
 import { lockPgPreparation } from "./preparation-lock"
 import { ensurePgObjectQueryIndexes, type PgObjectQueryIndex } from "./query-indexes"
 import { type PgObjectTextCountIndex, preparePgObjectTextCounts } from "./text-count-index"
-import { preparePgVectorIndexes } from "./vector-indexes"
+import { lacksPgVectorIndexes, preparePgVectorIndexes } from "./vector-indexes"
 import { compilePgVisibilityKeys } from "./visibility"
 import { preparePgVisibilityIndexes } from "./visibility-indexes"
 
@@ -19,7 +19,7 @@ export async function preparePgObjectQueries(
   plan: ObjectQueryPreparationPlan
 ): Promise<ObjectQueryPreparationResult> {
   const fingerprint = preparationFingerprint(plan)
-  const current = await readCompletedPreparation(sql, fingerprint)
+  const current = await readCurrentPreparation(sql, schema, plan, fingerprint)
   if (current) return current
 
   // Hold one session through the entire preparation, including CONCURRENTLY builds (which
@@ -29,7 +29,7 @@ export async function preparePgObjectQueries(
     await lockPgPreparation(connection, key)
     const unlock = () => connection`SELECT pg_advisory_unlock(hashtextextended(${key}, 0))`
     const result = await undoOnFailure(async () => {
-      const existing = await readCompletedPreparation(connection, fingerprint)
+      const existing = await readCurrentPreparation(connection, schema, plan, fingerprint)
       if (existing) return existing
 
       console.info(
@@ -92,6 +92,19 @@ function normalizeIndex(index: ObjectQueryIndexDefinition) {
     propertyId: index.propertyId,
     filters: [...(index.filters ?? [])].sort(),
   }
+}
+
+/** The recorded preparation of this plan, unless a vector index it builds has gone missing since. */
+async function readCurrentPreparation(
+  sql: SQLClient,
+  schema: string,
+  plan: ObjectQueryPreparationPlan,
+  fingerprint: string
+): Promise<ObjectQueryPreparationResult | undefined> {
+  const completed = await readCompletedPreparation(sql, fingerprint)
+  if (!completed || (await lacksPgVectorIndexes(sql, schema, plan))) return undefined
+
+  return completed
 }
 
 async function readCompletedPreparation(
