@@ -64,10 +64,13 @@ wrote the turns, in a shared conversation or a fork. One call embeds several tur
 model's batch limits.
 
 The project's limit refusing a call defers the thread to its reset (at least a minute); any other
-failure defers it 1 minute, 5, 30, then every 6 hours, never giving up. The deferral is recorded on
-the thread (`deferred_until`, `failures`), so neither the repair pass nor a turn's end asks for it
-meanwhile, and the job waits until then. A call whose outcome is unknown is recorded as such and may
-be paid again on the next try. A write clears both.
+failure defers it 1 minute, 5, 30, then every 6 hours, never giving up. A provider's rate limit
+(429) counts as a failure too, so a lasting limit is asked less often, but waits at most five
+minutes (and at least its `retry-after`): unlike object vectors, a thread has no day after which a
+limit fails it, and no pause across threads. The deferral is recorded on the thread
+(`deferred_until`, `failures`), so neither the repair pass nor a turn's end asks for it meanwhile,
+and the job waits until then. A call whose outcome is unknown is recorded as such and may be paid
+again on the next try. A write clears both.
 
 A failure the error catalog says no retry fixes (`retryable: false`, such as
 `vector.response_invalid` from a model answering with other dimensions than it declares) would be
