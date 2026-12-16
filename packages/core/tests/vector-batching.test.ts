@@ -1,4 +1,4 @@
-import { describe, expect, mock, spyOn, test } from "bun:test"
+import { afterEach, describe, expect, mock, setSystemTime, spyOn, test } from "bun:test"
 import {
   defineObjectType,
   type EmbeddingBatchLimits,
@@ -10,6 +10,7 @@ import {
 import { createDomainEventService } from "../src/events"
 import { createKernelScope } from "../src/execution/scopes"
 import { createOntologyMaterializer } from "../src/materializer/materializer"
+import { ModelProviderError } from "../src/models"
 import { VectorIndexingDeferred } from "../src/objects/vectors/indexing"
 import { getVectorIndexingRuntime } from "../src/objects/vectors/indexing-runtime"
 import { commitPreparedVectors, prepare } from "../src/objects/vectors/indexing-shared"
@@ -409,6 +410,116 @@ describe("durable projection embedding batches", () => {
     })
     await expect(f.project(["Alpha", "Beta"])).rejects.toThrow("rollback")
     expect(await f.due()).toEqual([])
+  })
+})
+
+describe("provider rate limits", () => {
+  const T0 = Date.parse("2026-06-01T00:00:00.000Z")
+  const refused = (retryAfterMs?: number) =>
+    new ModelProviderError("rate limited", "test", "embedding", {
+      status: 429,
+      retryable: true,
+      ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+    })
+  const deliver = (f: ReturnType<typeof fixture>, id: string) =>
+    f.process(id).catch((error: unknown) => error)
+
+  afterEach(() => {
+    setSystemTime()
+  })
+
+  test("a 429 defers the whole group, then sends it again as one call", async () => {
+    // Removal proof: drop the rate-limit branch in handleGenerationFailure; every member fails.
+    setSystemTime(T0)
+    const f = fixture()
+    await f.project(["Alpha", "Beta", "Gamma"])
+    const id = (await f.due())[0]!.batchId!
+    f.embed.mockRejectedValueOnce(refused(30_000))
+
+    const deferred = await deliver(f, id)
+    expect(deferred).toBeInstanceOf(VectorIndexingDeferred)
+    const availableAt = Date.parse((deferred as VectorIndexingDeferred).availableAt)
+    expect(availableAt).toBeGreaterThanOrEqual(T0 + 30_000)
+    expect(
+      (await f.indexing.getBatch({ projectId: f.host.id, batchId: id })).map((work) => [
+        work.status,
+        work.error?.code,
+      ])
+    ).toEqual(Array(3).fill(["pending", "vector.rate_limited"]))
+    expect(f.failures).toEqual([])
+
+    setSystemTime(availableAt)
+    await f.process(id)
+    expect(f.embed.mock.calls.map(([input]) => input.texts.length)).toEqual([3, 3])
+    expect(await f.due()).toEqual([])
+    expect(await f.vectors("2")).toHaveLength(1)
+  })
+
+  test("a 429 after an embedded group publishes it and keeps the rest together", async () => {
+    // Removal proof: send non-pending groups member by member again; the calls become [2,2,1,1,1].
+    setSystemTime(T0)
+    const f = fixture({ limits: { maxInputs: 2, maxInputBytes: 8192, maxTotalInputBytes: 32768 } })
+    await f.project(["A", "B", "C", "D", "E"])
+    const id = (await f.due())[0]!.batchId!
+    f.embed.mockImplementationOnce(async ({ texts }) => ({
+      vectors: texts.map(() => [1, 0]),
+      usage: { inputTokens: 2 },
+      reportedCost: { money: { currency: "USD", amountNanos: "20" } },
+    }))
+    f.embed.mockRejectedValueOnce(refused())
+
+    const published = async () =>
+      (await Promise.all(["0", "1", "2", "3", "4"].map(f.vectors))).flat().length
+
+    const deferred = (await deliver(f, id)) as VectorIndexingDeferred
+    expect(await published()).toBe(2)
+    expect((await f.due()).map((work) => work.status)).toEqual(["pending", "pending", "pending"])
+
+    setSystemTime(Date.parse(deferred.availableAt))
+    await f.process(id)
+    expect(f.embed.mock.calls.map(([input]) => input.texts.length)).toEqual([2, 2, 2, 1])
+    expect(await published()).toBe(5)
+  })
+
+  test("a lasting limit is asked less often, and a group refused for a day fails", async () => {
+    setSystemTime(T0)
+    const f = fixture()
+    await f.project(["Alpha", "Beta"])
+    const id = (await f.due())[0]!.batchId!
+    f.embed.mockRejectedValue(refused(1_000))
+
+    await deliver(f, id)
+    setSystemTime(T0 + 10 * 60_000)
+    const later = (await deliver(f, id)) as VectorIndexingDeferred
+    // Refused for ten minutes: it waits the five-minute cap, not the one-second retry-after.
+    expect(Date.parse(later.availableAt)).toBeGreaterThanOrEqual(T0 + 15 * 60_000)
+
+    setSystemTime(T0 + 24 * 60 * 60_000)
+    await f.process(id)
+    const failed = await f.indexing.getBatch({ projectId: f.host.id, batchId: id })
+    expect(failed.map((work) => [work.status, work.error?.code, work.error?.retryable])).toEqual(
+      Array(2).fill(["failed", "vector.rate_limited", true])
+    )
+    expect(f.embed).toHaveBeenCalledTimes(3)
+  })
+
+  test("a provider rejection fails the group without another call", async () => {
+    const f = fixture()
+    await f.project(["Alpha", "Beta"])
+    const id = (await f.due())[0]!.batchId!
+    f.embed.mockRejectedValueOnce(
+      new ModelProviderError("unauthorized", "test", "embedding", { status: 401 })
+    )
+
+    await f.process(id)
+    expect(
+      (await f.indexing.getBatch({ projectId: f.host.id, batchId: id })).map((work) => [
+        work.status,
+        work.error?.code,
+      ])
+    ).toEqual(Array(2).fill(["failed", "vector.provider_failed"]))
+    await f.process(id)
+    expect(f.embed).toHaveBeenCalledTimes(1)
   })
 })
 

@@ -83,6 +83,8 @@ To send failures to a monitoring service, configure [onError](../logging/overvie
 | `vector.model_unavailable` | No | The profile's embedding model is unavailable or incompatible. | Check model registration and dimensions, then index the profile again. |
 | `vector.response_invalid` | No | The model returned unusable vectors. | Check the provider response and profile dimensions before indexing again. |
 | `vector.outcome_unknown` | No | An interrupted call may already have been billed. | Inspect the provider outcome before explicitly indexing again. |
+| `vector.rate_limited` | Yes | The provider refused calls over its rate limit for a whole day. | Raise the deployment's quota or lower indexing concurrency, then run `sixb vectors retry`. |
+| `vector.provider_failed` | No | The provider rejected the call, for example as unauthorized or invalid. | Fix the model's credentials or deployment, then run `sixb vectors retry`. |
 | `webhook.delivery_failed` | Yes | A claimed webhook delivery failed retryably. | Let the provider retry; inspect the handler if it persists. |
 | `webhook.delivery_rejected` | No | A webhook handler returned a terminal non-success response. | Inspect the handler response and provider payload before sending a new delivery. |
 | `workflow.node_failed` | No | A node failed during preparation or execution, after its last attempt. | Inspect its identity and the native error reported to `onError`. |

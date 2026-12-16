@@ -1,9 +1,8 @@
-import { createSixbError } from "../../errors/internal"
 import type { OntologyMaterializerContract } from "../../materializer/materializer"
 import type { SixbHostContext } from "../../runtime/types"
 import { generateVectors } from "./indexing-generate"
 import {
-  fail,
+  failInterrupted,
   indexingScope,
   prepare,
   storeVector,
@@ -23,15 +22,7 @@ export async function processVector(
   const work = await indexing.get({ projectId, id })
   if (!work || work.status === "failed") return
   if (work.status === "running") {
-    await fail(
-      runtime,
-      indexing,
-      work,
-      createSixbError(
-        "vector.outcome_unknown",
-        "[Sixb] Interrupted embedding call has an unknown outcome; inference was not repeated."
-      )
-    )
+    await failInterrupted(runtime, work)
     return
   }
   if (Date.parse(work.availableAt) > Date.now()) throw new VectorIndexingDeferred(work.availableAt)

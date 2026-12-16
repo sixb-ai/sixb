@@ -238,6 +238,15 @@ export const SIXB_ERROR_DEFINITIONS = {
     publicMessage: "The embedding call was interrupted; its outcome and charges may be unknown.",
     retryable: false,
   },
+  // A refusal did no work, so retrying it never bills twice.
+  "vector.rate_limited": {
+    publicMessage: "The embedding provider refused the call over its rate limit.",
+    retryable: true,
+  },
+  "vector.provider_failed": {
+    publicMessage: "The embedding provider rejected the call.",
+    retryable: false,
+  },
   "storage.unavailable": {
     publicMessage: "Storage is temporarily unavailable.",
     retryable: true,

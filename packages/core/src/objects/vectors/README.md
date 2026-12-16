@@ -42,6 +42,13 @@ provider starts only after both succeed. An admission rejection returns work to 
 `running` work taken over after its worker's lease lapsed has an uncertain provider outcome: fail
 visibly through `onError`, never silently repeat inference. The provider may have billed a lost response. Failures remain inspectable until superseded or explicitly indexed.
 
+A 429 is the one provider answer that sends the same call again: the provider refused it before
+doing any work, so nothing was billed. The group goes back to `pending`, whole, and waits at least
+the provider's `retry-after` and half as long as it has been refused so far, at most five minutes,
+plus jitter so groups refused together do not return together. The pending rows keep the refusal as
+their `error`, dated from the first one; a group still refused after a day fails as
+`vector.rate_limited`.
+
 Persist `ready` values before committing. On unrelated edits, reprepare the object revision and reuse
 those values. Source changes, deletion/recreation, or configuration mismatch discard obsolete work.
 A vector-only commit never schedules itself. Manual indexing remains available through authorized
@@ -62,14 +69,16 @@ one materialization transaction. PostgreSQL groups vector writes and intent clea
 reuses prepared statements within that transaction. Every object and vector retains its own revision
 fence. A conflict rolls back publication and reprepares the current subset without inference. After
 three conflicts, individual publication lets stable peers finish while contended members are deferred.
-Restarted ready members only retry storage; running members fail with an unknown outcome.
-A partly processed group publishes ready members together and resumes other members individually.
+Every delivery takes a group's members as they stand: pending members are embedded in groups,
+ready members publish together, and running members fail with an unknown outcome. A deferral comes
+after publishing what is ready, and the next delivery sends the members still pending as a group.
 
 Network calls never hold storage transactions. Applications without projections do not start this
 indexing consumer. Byte bounds are conservative transport eligibility, not the accounting layer's
 token estimate; they do not reject or truncate a text that can still be sent individually.
 
 Terminal failures persist a canonical `SixbFailure` before `onError`: `vector.model_unavailable`,
-`vector.response_invalid`, or `vector.outcome_unknown` for interrupted calls. Unclassified failures
-use `internal.unexpected`. These codes never authorize automatic inference retries. Accounting uses
-`ModelExecutionSession`.
+`vector.response_invalid`, `vector.provider_failed` for any other provider rejection,
+`vector.rate_limited` once the 429 deadline passes, or `vector.outcome_unknown` for interrupted
+calls. Unclassified failures use `internal.unexpected`. A failed row never retries by itself.
+Accounting uses `ModelExecutionSession`.

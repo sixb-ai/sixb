@@ -6,6 +6,8 @@ export const VECTOR_INDEXING_FAILURE_CODES = [
   "vector.model_unavailable",
   "vector.response_invalid",
   "vector.outcome_unknown",
+  "vector.rate_limited",
+  "vector.provider_failed",
   "internal.unexpected",
 ] as const
 
@@ -27,6 +29,10 @@ export interface VectorIndexingWork extends VectorIndexingRequest {
   readonly status: "pending" | "running" | "ready" | "failed"
   readonly availableAt: string
   readonly values?: readonly number[]
+  /**
+   * Why a `failed` row failed. On a `pending` row, the rate-limit refusal it is waiting out, whose
+   * `at` is when the provider first refused it.
+   */
   readonly error?: SixbFailure<VectorIndexingFailureCode>
 }
 

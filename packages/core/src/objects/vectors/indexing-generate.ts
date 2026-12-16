@@ -1,4 +1,4 @@
-import { createSixbError, isSixbError } from "../../errors/internal"
+import { captureSixbFailure, createSixbError, isSixbError } from "../../errors/internal"
 import type { ExecutionScope } from "../../execution/types"
 import type { PreparedObjectVector } from "../../materialization/vectors"
 import {
@@ -6,12 +6,21 @@ import {
   type EmbeddingModelResult,
   sameEmbeddingModel,
 } from "../../models/embedding-model"
+import { ModelProviderError } from "../../models/errors"
 import { bindEmbeddingModels } from "../../models/execution/embedding"
 import { ModelExecutionSession } from "../../models/execution/session"
 import type { SixbHostContext } from "../../runtime/types"
-import type { VectorIndexingWork } from "../../storage/ontology/vector-indexing"
+import {
+  VECTOR_INDEXING_FAILURE_CODES,
+  type VectorIndexingWork,
+} from "../../storage/ontology/vector-indexing"
 import { fail, retryAt, VectorIndexingDeferred } from "./indexing-shared"
 import { INDEXING_EMBEDDING_TIMEOUT_MS, normalizeVector } from "./profile"
+
+/** How long a provider may keep refusing a row before it fails, visibly, as rate limited. */
+const RATE_LIMIT_DEADLINE_MS = 24 * 60 * 60_000
+const MIN_RATE_LIMIT_DELAY_MS = 1_000
+const MAX_RATE_LIMIT_DELAY_MS = 5 * 60_000
 
 export interface PreparedIndexingWork {
   readonly work: VectorIndexingWork
@@ -157,18 +166,79 @@ async function handleGenerationFailure(
     if (generation.signal.aborted) throw error
   }
 
-  const failure =
-    error instanceof EmbeddingModelResponseError
-      ? createSixbError("vector.response_invalid", "[Sixb] Invalid embedding batch response.", {
-          cause: error,
-        })
-      : error
+  if (generation.phase === "running" && isRateLimited(error)) {
+    const deferred = await deferRateLimited(generation, error)
+    if (deferred) throw deferred
+  }
+
+  const failure = vectorFailure(error)
   const { runtime, entries } = generation
   const indexing = runtime.storage.ontology.vectorIndexing!
 
   for (const { work } of entries) {
     await fail(runtime, indexing, { ...work, status: generation.phase }, failure)
   }
+}
+
+/** A 429 answered before any work was done, so sending the same call again never bills twice. */
+function isRateLimited(error: unknown): error is ModelProviderError {
+  return error instanceof ModelProviderError && error.status === 429
+}
+
+/**
+ * Puts a refused group back to pending, whole, to be sent again. It waits at least the provider's
+ * retry-after and half as long as it has been refused so far, so a lasting limit is asked less
+ * often; jitter spreads groups refused together. A group refused for a day fails instead.
+ */
+async function deferRateLimited(
+  generation: GenerationAttempt,
+  error: ModelProviderError
+): Promise<VectorIndexingDeferred | undefined> {
+  const now = Date.now()
+  const since = Math.min(...generation.entries.map(({ work }) => firstRefusedAt(work) ?? now))
+  if (now - since >= RATE_LIMIT_DEADLINE_MS) return undefined
+
+  const wait = Math.max(MIN_RATE_LIMIT_DELAY_MS, error.retryAfterMs ?? 0, (now - since) / 2)
+  const delay = Math.min(wait, MAX_RATE_LIMIT_DELAY_MS) * (1 + Math.random() / 2)
+  const availableAt = new Date(now + delay).toISOString()
+
+  // The pending row keeps the refusal it waits out, dated from the first one.
+  const refusal = captureSixbFailure(vectorFailure(error), {
+    allowedCodes: VECTOR_INDEXING_FAILURE_CODES,
+    defaultCode: "internal.unexpected",
+    at: new Date(since),
+  })
+  const { runtime, entries } = generation
+  await runtime.storage.ontology.vectorIndexing!.updateBatch({
+    projectId: runtime.projectId,
+    updates: entries.map(({ work }) => ({
+      id: work.id,
+      expectedStatus: "running",
+      status: "pending",
+      availableAt,
+      error: refusal,
+    })),
+  })
+  generation.phase = "pending"
+  return new VectorIndexingDeferred(availableAt)
+}
+
+function firstRefusedAt(work: VectorIndexingWork): number | undefined {
+  return work.error?.code === "vector.rate_limited" ? Date.parse(work.error.at) : undefined
+}
+
+/** The durable code for a failed call; anything unrecognized stays internal.unexpected. */
+function vectorFailure(error: unknown): unknown {
+  if (error instanceof EmbeddingModelResponseError) {
+    return createSixbError("vector.response_invalid", "[Sixb] Invalid embedding batch response.", {
+      cause: error,
+    })
+  }
+  if (error instanceof ModelProviderError) {
+    const code = isRateLimited(error) ? "vector.rate_limited" : "vector.provider_failed"
+    return createSixbError(code, error.message, { cause: error })
+  }
+  return error
 }
 
 function transitionWork(
