@@ -455,7 +455,16 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
         AND concurrency_key = ${input.concurrencyKey}
         AND status = 'queued'
         AND (sibling_limit IS NULL OR admitted_at IS NOT NULL)
-        AND (${input.joinable !== true} OR (parent_run_id IS NULL AND current_node_index IS NULL))
+        AND (${input.joinable !== true} OR (
+          parent_run_id IS NULL AND current_node_index IS NULL
+          -- From when its key last had room, as the claim and the sweeper count it.
+          AND COALESCE(GREATEST(queued_at, admitted_at, (
+            SELECT max(ended.finished_at) FROM workflow_runs AS ended
+            WHERE ended.project_id = ${input.projectId}
+              AND ended.workflow_id = ${input.workflowId}
+              AND ended.concurrency_key = ${input.concurrencyKey}
+          )) > now() - ${STALE_RUN_AFTER_MS}::double precision * interval '1 millisecond', true)
+        ))
       ORDER BY queued_at, COALESCE(item_index, 0), id
       LIMIT 1
     `

@@ -35,6 +35,7 @@ import {
   compareQueued,
   countWorkflowChildren,
   isAheadInKey,
+  isFreshQueuedRun,
   isInLine,
   lastEnd,
   planWorkflowRunClaim,
@@ -336,11 +337,18 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
   async oldestQueued(
     input: WorkflowConcurrencyKeyInput & { readonly joinable?: boolean }
   ): Promise<WorkflowRunRecord | null> {
-    const [oldest] = [...this.runs.values()]
-      .filter((run) => run.status === "queued" && isInLine(run) && inKey(run, input))
+    const now = new Date()
+    const runs = [...this.runs.values()].filter((run) => inKey(run, input))
+    const keyLastEnd = lastEnd(runs)
+
+    const [oldest] = runs
+      .filter((run) => run.status === "queued" && isInLine(run))
       .filter(
         (run) =>
-          !input.joinable || (run.parentRunId === undefined && run.currentNodeIndex === undefined)
+          !input.joinable ||
+          (run.parentRunId === undefined &&
+            run.currentNodeIndex === undefined &&
+            isFreshQueuedRun(run, now, keyLastEnd))
       )
       .sort(compareQueued)
 

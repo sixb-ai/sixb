@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { Storage, TakenRun, WorkflowRunRecord, WorkflowRunStorage } from "../storage"
 import { WorkflowRunError } from "../storage"
+import { STALE_RUN_AFTER_MS } from "../storage/run-claim"
 import { createTestWorkflowExecution } from "./workflow-execution"
 
 export type WorkflowRunConcurrencyContractStorage = Pick<
@@ -33,6 +34,8 @@ interface QueueOptions {
   readonly workflowId?: string
   /** Seconds after `requestedAt`: the order runs were requested in. */
   readonly second?: number
+  /** When it was requested, in place of `second`. */
+  readonly queuedAt?: Date
 }
 
 interface ConcurrencyContext {
@@ -72,7 +75,7 @@ export function runWorkflowRunConcurrencyContractSuite<
         executionId,
         workflowId,
         input: {},
-        queuedAt: new Date(requestedAt.getTime() + (queued.second ?? 0) * 1_000),
+        queuedAt: queued.queuedAt ?? new Date(requestedAt.getTime() + (queued.second ?? 0) * 1_000),
         ...(queued.key === undefined ? {} : { concurrencyKey: queued.key }),
       })
     }
@@ -344,6 +347,38 @@ export function runWorkflowRunConcurrencyContractSuite<
         await expect(
           runs.joins.get({ projectId: "another-project", runId: join.runId })
         ).resolves.toBeNull()
+      })
+    })
+
+    // Reproduce: drop the staleness condition from a store's joinable `oldestQueued`; a request
+    // joins the week-old run the sweeper ends, and the change it brought is never processed.
+    test("a request joins no run a claim would no longer start", async () => {
+      await withRuns(async ({ runs, queue, claim, tokenOf }) => {
+        const weekOld = new Date(Date.now() - STALE_RUN_AFTER_MS - 60_000)
+
+        // thread-1 has had no room since its run was requested, a week ago.
+        await queue("lost", { key: "thread-1", queuedAt: weekOld })
+        await expect(
+          runs.oldestQueued({ projectId, ...threadKey("thread-1"), joinable: true })
+        ).resolves.toBeNull()
+        await expect(
+          runs.oldestQueued({ projectId, ...threadKey("thread-1") })
+        ).resolves.toMatchObject({ id: "lost" })
+
+        // thread-2's run that just ended gave its week-old run room again.
+        await queue("ended", { key: "thread-2" })
+        await expect(claim()).resolves.toMatchObject({ run: { id: "ended" } })
+        await runs.finish({
+          projectId,
+          id: "ended",
+          executionToken: tokenOf("ended"),
+          status: "succeeded",
+          output: {},
+        })
+        await queue("waiting", { key: "thread-2", queuedAt: weekOld })
+        await expect(
+          runs.oldestQueued({ projectId, ...threadKey("thread-2"), joinable: true })
+        ).resolves.toMatchObject({ id: "waiting" })
       })
     })
 

@@ -806,9 +806,10 @@ export interface WorkflowRunStorage {
    * transaction ends, as a claim of a run of that key does: two requests that both find nothing
    * cannot both queue a run, and a run cannot start between a request joining it and its commit.
    *
-   * With `joinable`, only a run no other run started and that has started nothing yet: a child's
-   * parent cancels it with its other queued children, and a retried run is queued again with the
-   * nodes it ran; either would leave a joining request's change unprocessed.
+   * With `joinable`, only a run no other run started, that has started nothing yet, and that a
+   * claim may still start: a child's parent cancels it with its other queued children, a retried
+   * run is queued again with the nodes it ran, and a run lost for `STALE_RUN_AFTER_MS` is the
+   * sweeper's to end; each would leave a joining request's change unprocessed.
    */
   oldestQueued(
     input: WorkflowConcurrencyKeyInput & { readonly joinable?: boolean }
