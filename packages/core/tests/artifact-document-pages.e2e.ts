@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test"
+import { existsSync } from "node:fs"
 import { FRAME_ASSETS, injectFrameAssets } from "../src/artifacts/frames/assets"
 
 // A designed document cut into pages, in a real browser, through Playwright: at the module
@@ -95,11 +96,47 @@ const LAYOUTS = `<!doctype html>
     <div class="columns"><div id="main">${paragraphs(3, "Main")}</div><aside id="side">Beside it</aside></div>
   </section>
   <section class="part">
-    <div style="height: 860px"></div>
+    <div style="height: 780px"></div>
     <p id="unspaced">${"日本語の文章です。".repeat(60)}</p>
   </section>
   <ol class="part" reversed>${Array.from({ length: 60 }, (_, index) => `<li>Item ${60 - index}</li>`).join("")}</ol>
 </body></html>`
+
+/**
+ * Paragraphs of set lines at a page's end: one of two lines with room for one, and one of six
+ * with room for five.
+ */
+const LINES = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><style>
+  body { font: 16px/24px Georgia, serif }
+  p { margin: 0; white-space: pre-line }
+  .part { break-before: page }
+</style></head><body>
+  <div style="height: 872px"></div>
+  <p id="two">First of two\nSecond of two</p>
+  <section class="part">
+    <div style="height: 792px"></div>
+    <p id="six">${Array.from({ length: 6 }, (_, index) => `Line ${index + 1} of six`).join("\n")}</p>
+  </section>
+</body></html>`
+
+/** A system font the page can be sent late, or nothing on a system with none of these. */
+const LATE_FONT = [
+  "/System/Library/Fonts/Supplemental/Courier New.ttf",
+  "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+].find((path) => existsSync(path))
+
+/**
+ * Text whose font the page asks for only once it is cut into pages, wider than its fallback: the
+ * font arrives after the cut, as one can whose stylesheet applies late.
+ */
+const LATE = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><style>
+  @font-face { font-family: Late; src: url(late.ttf); size-adjust: 140% }
+  body { font: 16px/24px Georgia, serif }
+  .sixb-paper-content p { font-family: Late, Georgia, serif }
+</style></head>
+<body>${paragraphs(24, "Late")}</body></html>`
 
 /** A list of what a query returns, long enough to run onto several pages. */
 const LIVE = `<!doctype html>
@@ -160,6 +197,10 @@ beforeAll(async () => {
       if (html) {
         const page = injectFrameAssets(html, "document", "document.html", PAPER)
         return new Response(page, { headers: { "content-type": "text/html; charset=utf-8" } })
+      }
+      if (path === "late.ttf" && LATE_FONT) {
+        // Long enough that the cut is made before it arrives.
+        return Bun.sleep(300).then(() => new Response(Bun.file(LATE_FONT)))
       }
       const query = /^__sixb\/queries\/([a-z0-9-]+)\.json$/.exec(path)?.[1]
       if (query)
@@ -276,6 +317,12 @@ describe.skipIf(!playwright)(`a designed document's pages in ${engine}`, () => {
     const web = await pointAt(page, "a.web", 2)
     expect(web.page).toBeGreaterThan(1)
     await page.mouse.click(web.x, web.y)
+    // The app is asked to open it by a message, which arrives after the click.
+    await page.waitForFunction(
+      () => (window as unknown as { links: string[] }).links.length > 0,
+      undefined,
+      { timeout: 5_000 }
+    )
     expect(await page.evaluate(() => (window as unknown as { links: string[] }).links)).toEqual([
       "https://example.com/part-3",
     ])
@@ -444,6 +491,52 @@ describe.skipIf(!playwright)(`a designed document's pages in ${engine}`, () => {
     // Reproduce by counting a reversed list's continuation up rather than down.
     expect(placed.numbers).toEqual(Array.from({ length: 60 }, (_, index) => 60 - index))
     expect(placed.overflowing).toBe(0)
+    await page.close()
+  })
+
+  test("leaves no paragraph a single line on either side of a page's end", async () => {
+    // Reproduce by not honouring orphans and widows: "Second of two" goes on a page of its own,
+    // and so does "Line 6 of six".
+    const page = await open("lines.html", LINES)
+    const placed = await page.evaluate(() => {
+      const sheet = (element: Element | null) =>
+        Number(element?.closest(".sixb-paper")?.getAttribute("data-page"))
+      const lines = (element: Element | null) =>
+        (element?.textContent ?? "").split("\n").filter((line) => line.trim()).length
+      const two = document.querySelector("#two")
+      const six = document.querySelector("#six")
+      const rest = document.querySelector("p[data-sixb-continued]")
+      return {
+        two: [sheet(two), lines(two)],
+        six: [sheet(six), lines(six)],
+        rest: [sheet(rest), lines(rest)],
+      }
+    })
+    expect(placed.two).toEqual([2, 2])
+    expect(placed.six).toEqual([3, 4])
+    expect(placed.rest).toEqual([4, 2])
+    await page.close()
+  })
+
+  test.skipIf(!LATE_FONT)("cuts its pages again when a font arrives late", async () => {
+    // Reproduce by not cutting again once document.fonts is ready: the pages keep the fallback's
+    // cut, and the wider font runs past their edges.
+    const page = await open("late.html", LATE)
+    await page.waitForFunction(() => document.fonts.check("16px Late"), undefined, {
+      timeout: 10_000,
+    })
+    await page.waitForFunction(
+      () => {
+        const contents = Array.from(document.querySelectorAll(".sixb-paper-content"))
+        return (
+          document.documentElement.hasAttribute("data-sixb-pages") &&
+          contents.length > 0 &&
+          contents.every((content) => content.scrollHeight <= content.clientHeight)
+        )
+      },
+      undefined,
+      { timeout: 10_000 }
+    )
     await page.close()
   })
 
