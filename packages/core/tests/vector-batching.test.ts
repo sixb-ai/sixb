@@ -723,7 +723,7 @@ describe("retrying failed indexing", () => {
     ).toEqual({ retried: 0 })
     expect(await f.sixb.objects.retryFailedVectors({ objectTypeId })).toEqual({ retried: 2 })
 
-    // New ids, so a queue that remembers the failed job still runs the retry.
+    // New ids, so a job finished under the old key does not stand in for the retry.
     const retried = await f.due()
     expect(retried.map((work) => work.status)).toEqual(["pending", "pending"])
     expect(new Set(retried.map((work) => work.batchId)).size).toBe(1)

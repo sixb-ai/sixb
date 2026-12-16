@@ -104,7 +104,7 @@ export interface OntologyVectorIndexingStorage {
   /**
    * Puts an object type's failed work back to `pending`, due at `now`, optionally only the
    * failures of one code. Each row gets a new id, and the members of one group a new group id
-   * together, so no queue job under an old id stands in for them. Returns how many rows moved.
+   * together, so no job finished under an old key stands in for them. Returns how many rows moved.
    */
   retryFailed(input: {
     projectId: string
