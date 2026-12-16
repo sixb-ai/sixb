@@ -153,7 +153,7 @@ Agent workers default to 8 concurrent jobs, lake workers to 4, render workers to
 
 Set `SIXB_<TYPE>_WORKER_CONCURRENCY` to configure concurrency through the environment. Command flags take precedence. Replicas multiply the total concurrency.
 
-The orchestrator indexes [vector profiles](../ontology/properties.md#configure-vector-search) and conversations for search, and checks on video generations, up to 8 at once.
+The orchestrator indexes [vector profiles](../ontology/properties.md#configure-vector-search) and conversations for search, and checks on video generations, up to 8 at once. An embedding call the provider refuses over its rate limit waits and is sent again.
 
 Agent turns have no time or step limit: a turn runs until the agent answers or someone stops it. Set [AI limits](../models/usage-and-limits.md) to cap what a turn can spend.
 
