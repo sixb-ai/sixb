@@ -3,11 +3,17 @@ import type { EmbeddingBatchLimits } from "../../models/embedding-model"
 import type { SixbHostContext } from "../../runtime/types"
 import type { VectorIndexingWork } from "../../storage/ontology/vector-indexing"
 import { generateVectors, type PreparedIndexingWork } from "./indexing-generate"
-import { indexingScope, prepare, VectorIndexingDeferred } from "./indexing-shared"
-import { processVector } from "./indexing-single"
+import { failInterrupted, indexingScope, prepare, VectorIndexingDeferred } from "./indexing-shared"
 import { storeVectorBatch } from "./indexing-store-batch"
 
-/** Membership was persisted by one projection commit; there is no fill timer or memory queue. */
+/**
+ * Membership was persisted by one projection commit; there is no fill timer or memory queue.
+ *
+ * Every delivery takes the members as they stand. Pending members are embedded in groups, ready
+ * members are published together, and a member left running by an interrupted call fails without
+ * repeating it. A deferral, from a rate limit or a budget, comes after publishing what is ready,
+ * and the next delivery sends what is still pending as a group again.
+ */
 export async function processVectorBatch(
   runtime: SixbHostContext,
   materializer: OntologyMaterializerContract,
@@ -16,58 +22,54 @@ export async function processVectorBatch(
   attempt: number,
   signal: AbortSignal
 ): Promise<void> {
-  if (batch.some((work) => work.status !== "pending")) {
-    await resumeBatch(runtime, materializer, batchId, batch, attempt, signal)
-    return
+  for (const work of batch) {
+    if (work.status === "running") await failInterrupted(runtime, work)
   }
 
-  const entries = await prepareBatch(runtime, batch, signal)
+  const pending = batch.filter((work) => work.status === "pending")
+  const deferred = pending.length
+    ? await generateBatch(runtime, batchId, pending, attempt, signal)
+    : undefined
+
+  const reference = batch.find((work) => work.status !== "failed")
+  if (reference) {
+    const scope = await indexingScope(runtime, reference, batchId)
+    await storeVectorBatch(runtime, materializer, batchId, scope, signal)
+  }
+
+  if (deferred) throw deferred
+}
+
+/** Embeds pending members in provider-sized groups; returns the deferral that stopped it. */
+async function generateBatch(
+  runtime: SixbHostContext,
+  batchId: string,
+  pending: readonly VectorIndexingWork[],
+  attempt: number,
+  signal: AbortSignal
+): Promise<VectorIndexingDeferred | undefined> {
+  const availableAt = pending.reduce(
+    (latest, work) => (work.availableAt > latest ? work.availableAt : latest),
+    ""
+  )
+  if (Date.parse(availableAt) > Date.now()) return new VectorIndexingDeferred(availableAt)
+
+  const entries = await prepareBatch(runtime, pending, signal)
   const first = entries[0]
-  if (!first) return
-
-  const limits = getBatchLimits(runtime, first.work)
-  if (!limits) {
-    // Unknown provider batch limits: embed each object/profile individually.
-    for (const { work } of entries) {
-      await processVector(runtime, materializer, work.id, attempt, signal)
-    }
-    return
-  }
+  if (!first) return undefined
 
   assertCompatibleEntries(entries, first.work)
   const scope = await indexingScope(runtime, first.work, batchId)
 
-  for (const group of partition(entries, limits)) {
-    if (group.length === 1) {
-      await processVector(runtime, materializer, group[0]!.work.id, attempt, signal)
-    } else {
+  for (const group of partition(entries, getBatchLimits(runtime, first.work))) {
+    try {
       await generateVectors(runtime, group, scope, attempt, signal)
+    } catch (error) {
+      if (error instanceof VectorIndexingDeferred) return error
+      throw error
     }
   }
-
-  await storeVectorBatch(runtime, materializer, batchId, scope, signal)
-}
-
-/** Resume storage or terminalize interrupted calls; never repeat paid inference. */
-async function resumeBatch(
-  runtime: SixbHostContext,
-  materializer: OntologyMaterializerContract,
-  batchId: string,
-  batch: readonly VectorIndexingWork[],
-  attempt: number,
-  signal: AbortSignal
-): Promise<void> {
-  const ready = batch.find((work) => work.status === "ready")
-  if (ready) {
-    const scope = await indexingScope(runtime, ready, batchId)
-    await storeVectorBatch(runtime, materializer, batchId, scope, signal)
-  }
-
-  for (const work of batch) {
-    if (work.status !== "ready") {
-      await processVector(runtime, materializer, work.id, attempt, signal)
-    }
-  }
+  return undefined
 }
 
 async function prepareBatch(
@@ -75,14 +77,6 @@ async function prepareBatch(
   batch: readonly VectorIndexingWork[],
   signal: AbortSignal
 ): Promise<PreparedIndexingWork[]> {
-  const availableAt = batch.reduce(
-    (latest, work) => (work.availableAt > latest ? work.availableAt : latest),
-    ""
-  )
-  if (Date.parse(availableAt) > Date.now()) {
-    throw new VectorIndexingDeferred(availableAt)
-  }
-
   const entries: PreparedIndexingWork[] = []
   const indexing = runtime.storage.ontology.vectorIndexing!
 
@@ -132,8 +126,19 @@ function assertCompatibleEntries(
   }
 }
 
-/** Split an already durable, bounded page; never wait for more work or truncate input. */
-function* partition(entries: readonly PreparedIndexingWork[], limits: EmbeddingBatchLimits) {
+/**
+ * Split an already durable, bounded page; never wait for more work or truncate input. Without the
+ * provider's bounds, each text is sent alone.
+ */
+function* partition(
+  entries: readonly PreparedIndexingWork[],
+  limits: EmbeddingBatchLimits | undefined
+) {
+  if (!limits) {
+    for (const entry of entries) yield [entry]
+    return
+  }
+
   let group: PreparedIndexingWork[] = []
   let bytes = 0
 

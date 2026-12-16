@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { reportVectorIndexingFailure } from "../../error-reporting/capability"
-import { captureSixbFailure } from "../../errors/internal"
+import { captureSixbFailure, createSixbError } from "../../errors/internal"
 import { createKernelRuntimeAuthorization } from "../../execution/authorization"
 import { ensureExecutionRecord, executionRecordInputFromRuntime } from "../../execution/durable"
 import type { ExecutionContext, ExecutionScope } from "../../execution/types"
@@ -167,6 +167,22 @@ export async function fail(
     ...work.ref,
     profile: work.profile,
   })
+}
+
+/** Work left running was interrupted mid-call: the provider may have billed it, so never repeat it. */
+export async function failInterrupted(
+  runtime: SixbHostContext,
+  work: VectorIndexingWork
+): Promise<void> {
+  await fail(
+    runtime,
+    runtime.storage.ontology.vectorIndexing!,
+    work,
+    createSixbError(
+      "vector.outcome_unknown",
+      "[Sixb] Interrupted embedding call has an unknown outcome; inference was not repeated."
+    )
+  )
 }
 
 export function retryAt(details: unknown): string {
