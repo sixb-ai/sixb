@@ -12,7 +12,7 @@
 | Ports 80 and 443 open | Caddy answers on them, and Let's Encrypt checks them. |
 | For a project that uses Playwright: Chromium's system libraries (`npx playwright install-deps chromium`, as root) | Playwright downloads its own browser, but not the libraries it needs. |
 
-A server runs one deployment. Its services listen on loopback ports, 3001 and 3002 or 3011 and 3012: each release starts on the pair the live one doesn't use.
+A server runs one deployment. Its web service listens on a loopback port, 3001 or 3011: each release starts on the one the live release doesn't use.
 
 ## Caddy
 

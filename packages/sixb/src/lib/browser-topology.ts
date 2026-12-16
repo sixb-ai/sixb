@@ -1,5 +1,5 @@
 import { SixbCliError } from "./errors"
-import { configuredOrigin } from "./public-origin"
+import { configuredOrigin, normalizeOrigin } from "./public-origin"
 
 /**
  * The process resolving the HTTP topology. Both `dev` and `web` serve the app and the API on one
@@ -13,7 +13,7 @@ export interface BrowserTopologyOptions {
   readonly host?: string
   readonly port?: string
   readonly publicOrigin?: string
-  /** When true, the web role serves only the HTTP API without admitting a browser app origin. */
+  /** The web role serves the API alone: its public origin is no app's. */
   readonly apiOnly?: boolean
 }
 
@@ -23,6 +23,11 @@ export interface BrowserTopology {
   readonly publicOrigin: string
   /** Where shared links open, from `SIXB_SHARE_PUBLIC_ORIGIN`; `null` opens them on `publicOrigin`. */
   readonly sharePublicOrigin: string | null
+  /**
+   * The browser origins that may call the API with a session, the app's first: the public origin
+   * unless the role serves the API alone, `http://localhost:<port>` in `sixb dev` behind a tunnel,
+   * then `SIXB_ALLOWED_ORIGINS`, for an app served somewhere else.
+   */
   readonly allowedBrowserOrigins: readonly string[]
 }
 
@@ -52,7 +57,14 @@ export function resolveBrowserTopology(options: BrowserTopologyOptions): Browser
       ? null
       : configuredOrigin(undefined, "SIXB_SHARE_PUBLIC_ORIGIN", "share public origin")
 
-  const allowedBrowserOrigins = options.apiOnly ? [] : [publicOrigin]
+  const local = localOrigin(options.role, port)
+  const allowedBrowserOrigins = [
+    ...new Set([
+      ...(options.apiOnly ? [] : [publicOrigin]),
+      ...(local ? [local] : []),
+      ...listedOrigins("SIXB_ALLOWED_ORIGINS"),
+    ]),
+  ]
 
   return {
     host,
@@ -79,6 +91,15 @@ export function apiEventsUrl(topology: BrowserTopology): string {
   const url = new URL("/ws/events", topology.publicOrigin)
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
   return url.toString()
+}
+
+/** Every origin a comma-separated variable lists. */
+function listedOrigins(envName: string): string[] {
+  return (process.env[envName] ?? "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean)
+    .map((value) => normalizeOrigin(value, envName))
 }
 
 /** The local default, or `null` outside `sixb dev`, where an origin behind a proxy is a guess. */

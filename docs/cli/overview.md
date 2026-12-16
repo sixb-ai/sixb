@@ -100,7 +100,7 @@ Run these from your project root:
 | `sixb lake rejected` | Print, as JSON, the [ingested changes](../datasets/ingestion.md#where-it-runs-and-what-can-fail) refused after `ingest` answered, kept for a week. `--dataset <id>` shows one dataset's. |
 | `sixb lake cleanup --dry-run` | Preview which replaced lake versions and files [retention](../datasets/overview.md#storage-maintenance) would remove; without `--dry-run`, remove them now. It keeps what `lakeMaintenance` keeps unless its flags say otherwise. |
 
-`dev` serves the app on port 3000 and the API on 3001. The app runs even without an `app/`
+`dev` serves the app and the API on port 3000, the API under `/api`. The app runs even without an `app/`
 folder, with its built-in pages. Backend changes restart the local stack; app changes use hot
 reload. Restart manually after changing environment variables. With `--desktop`, `dev` also opens
 the app in a [desktop window](../apps/desktop.md).

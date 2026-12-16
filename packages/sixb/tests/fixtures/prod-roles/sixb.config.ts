@@ -115,7 +115,7 @@ function loggingStorage() {
 
 export const sixb = new SixbHost({
   id: "cli-prod-roles",
-  // Explicit disabled auth lets `sixb serve api` boot in production mode for tests.
+  // Explicit disabled auth lets `sixb serve web` boot in production mode for tests.
   auth: { id: "disabled", kind: "disabled", allowDisabledInProduction: true },
   ontology: [Transaction],
   connectors: [erpDb],

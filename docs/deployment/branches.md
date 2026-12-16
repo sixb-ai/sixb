@@ -103,7 +103,7 @@ $ sixb dev --branch
 [SixbDev] ▰ feature/churn · production's data from just now
 
   app      http://localhost:3000
-  api      http://localhost:3001/api
+  api      http://localhost:3000/api
 
 ^C
 [SixbDev] Handed feature/churn back: its data stays next to production.

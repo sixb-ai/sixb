@@ -19,7 +19,7 @@ dataset, pipeline, and projection path. The operations app and data plane do not
 credentials.
 
 - Northline Operations: <http://localhost:3000>
-- API documentation: <http://localhost:3001/docs>
+- API documentation: <http://localhost:3000/docs>
 
 Home opens with one sentence on what needs you and a chat bar pinned above a panel of widgets:
 service cases by stage, what is due next, the crew, the latest alarm, the cases waiting on a

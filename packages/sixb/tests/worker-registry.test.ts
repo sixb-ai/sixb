@@ -83,7 +83,7 @@ describe("assertWorkerInputs", () => {
   })
 
   test("refuses an origin the browser roles would refuse, at the same moment they would", () => {
-    // `sixb serve api` has always rejected a bare host. The agent worker used to accept it and
+    // `sixb serve web` has always rejected a bare host. The agent worker used to accept it and
     // fail at its first request instead, so one `SIXB_PUBLIC_ORIGIN` could stop one
     // role at startup and start another. Both now read the same definition.
     process.env.SIXB_PUBLIC_ORIGIN = "api.example.com"

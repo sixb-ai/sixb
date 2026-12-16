@@ -31,7 +31,7 @@ bun run dev
 
 Everything runs locally, with no database to set up and no API keys. Your app opens at
 [localhost:3000](http://localhost:3000) and its API reference at
-[localhost:3001/docs](http://localhost:3001/docs).
+[localhost:3000/docs](http://localhost:3000/docs).
 
 ## How it works
 

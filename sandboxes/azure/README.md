@@ -131,26 +131,24 @@ It needs a public HTTPS URL reachable from Azure.
 
 | URL | Reachable by the sandbox's `sixb`? |
 | --- | --- |
-| `https://api.example.com` | Yes |
+| `https://app.example.com` | Yes |
 | `https://your-tunnel.ngrok.app` | Yes, for local development |
-| `http://localhost:3002` | No — localhost is inside the remote sandbox |
-| `https://api.example.com:8443` | No — restricted mode supports port 443 only |
+| `http://localhost:3000` | No — localhost is inside the remote sandbox |
+| `https://app.example.com:8443` | No — restricted mode supports port 443 only |
 | Azure AI Foundry / model-provider URL | This is not the Sixb API |
 
-For local development, start a tunnel to the port your Sixb API will use:
+For local development, start a tunnel to the port `sixb dev` serves on:
 
 ```sh
 # Terminal 1 — ngrok must be installed and authenticated.
-ngrok http http://localhost:3002 --inspect=false
+ngrok http http://localhost:3000 --inspect=false
 ```
 
 Then start Sixb with the HTTPS origin printed by ngrok:
 
 ```sh
 # Terminal 2 — from your Sixb project
-bun sixb dev \
-  --api-port 3002 \
-  --api-public-origin https://your-tunnel.ngrok.app
+bun sixb dev --public-origin https://your-tunnel.ngrok.app
 ```
 
 Use a development project with synthetic data: this tunnel exposes its local API.
@@ -158,7 +156,7 @@ For a separately deployed agent worker, point it at your deployed API:
 
 ```sh
 bun sixb serve worker agent \
-  --api-public-origin https://api.example.com \
+  --public-origin https://app.example.com \
   --concurrency 2
 ```
 

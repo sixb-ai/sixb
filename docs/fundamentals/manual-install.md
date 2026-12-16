@@ -69,7 +69,7 @@ bun sixb dev
 ```
 
 Open your app at [localhost:3000](http://localhost:3000) and choose **Console** from the user
-menu to explore your model, or the [API documentation](http://localhost:3001/docs) to see its
+menu to explore your model, or the [API documentation](http://localhost:3000/docs) to see its
 endpoints.
 
 To add a React interface, see [Building apps](../apps/overview.md).

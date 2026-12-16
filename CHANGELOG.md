@@ -6,14 +6,22 @@ Sixb packages are versioned independently. Each release entry names the packages
 
 ### Breaking changes
 
-- `sixb serve api` and `sixb serve app` are replaced by one unified `sixb serve web` role that
-  serves the built app, HTTP API, WebSockets, and docs from one `Bun.serve` on one port and one
-  origin (pass `--api-only` for headless APIs). `sixb dev` likewise serves both on `localhost:3000`.
-- `SIXB_API_PUBLIC_ORIGIN` / `--api-public-origin` and `SIXB_APP_PUBLIC_ORIGIN` /
-  `--app-public-origin` are replaced by `SIXB_PUBLIC_ORIGIN` / `--public-origin`. `--api-port` and
-  `--api-host` are removed.
-- In `sixb.deploy.ts`, `services.api` and `services.app` are replaced by `services.web` (with an
-  optional `apiOnly: true` setting), defaulting to `<name>.<domain>`.
+- The app and the API are served by one process, on one port and one origin. `sixb serve web`
+  replaces `sixb serve api` and `sixb serve app` (`--api-only` serves the API alone), and
+  `sixb dev` serves both on `http://localhost:3000`, the API under `/api`.
+- `SIXB_PUBLIC_ORIGIN` and `--public-origin` replace `SIXB_API_PUBLIC_ORIGIN`,
+  `SIXB_APP_PUBLIC_ORIGIN` and their flags; workers read it too. `--api-port` and `--api-host`
+  are gone. A browser app served elsewhere is admitted through `SIXB_ALLOWED_ORIGINS`.
+- In `sixb.deploy.ts`, `services.web` replaces `services.api` and `services.app`, and its domain
+  defaults to `<name>.<domain>`. To keep a deployment's links working:
+  1. Set `services.web.domain` to the app's current domain.
+  2. Before deploying, add `https://<domain>/auth/callback` to your identity provider and
+     `https://<domain>/auth/connectors/callback` to each connector's OAuth app, next to the
+     API domain's.
+  3. Deploy. Microsoft notification subscriptions move to the new domain on their own.
+  4. Point other webhooks at the new domain, sign in again with `sixb login` (`sixb connect`
+     uses the same sign-in), and rebuild the desktop app with `sixb desktop build`.
+  5. Remove the API domain's redirect URIs and DNS record.
 - Background work waits in the project's storage, and workers claim it from there. The `queues`
   slot is gone from `createSixb` and `SixbHost`, with the `Queues` contract, `InMemoryQueues`,
   `@sixb/core/queues` and the `@sixb/queues-bullmq` package. Remove `queues` from

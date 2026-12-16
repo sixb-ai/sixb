@@ -181,7 +181,7 @@ describe("Sixb profiles", () => {
     await writeFile(join(project, "sixb.config.ts"), "export default {}\n")
 
     expect(await resolveProfile({ env, cwd: join(project, "app") })).toEqual({
-      apiUrl: "http://localhost:3001",
+      apiUrl: "http://localhost:3000",
       source: "default",
     })
     expect(await resolveProfile({ env, cwd: await tempConfigRoot() })).toEqual({

@@ -7,7 +7,11 @@ import {
   servedUrl,
 } from "../src/lib/browser-topology"
 
-const PUBLIC_ORIGIN_ENV = ["SIXB_PUBLIC_ORIGIN", "SIXB_SHARE_PUBLIC_ORIGIN"] as const
+const PUBLIC_ORIGIN_ENV = [
+  "SIXB_PUBLIC_ORIGIN",
+  "SIXB_SHARE_PUBLIC_ORIGIN",
+  "SIXB_ALLOWED_ORIGINS",
+] as const
 const originalEnv = Object.fromEntries(PUBLIC_ORIGIN_ENV.map((name) => [name, process.env[name]]))
 
 describe("browser topology", () => {
@@ -92,6 +96,41 @@ describe("browser topology", () => {
 
     expect(topology.publicOrigin).toBe("https://api.example.com")
     expect(topology.allowedBrowserOrigins).toEqual([])
+  })
+
+  // Reproduce: drop `listedOrigins` from `resolveBrowserTopology`; an app served elsewhere is
+  // refused with "Browser origin is not allowed".
+  test("admits an app served elsewhere from SIXB_ALLOWED_ORIGINS, after the role's own", () => {
+    process.env.SIXB_PUBLIC_ORIGIN = "https://api.example.com"
+    process.env.SIXB_ALLOWED_ORIGINS = "https://shop.example.com, https://admin.example.com/"
+
+    expect(resolveBrowserTopology({ role: "web", apiOnly: true }).allowedBrowserOrigins).toEqual([
+      "https://shop.example.com",
+      "https://admin.example.com",
+    ])
+    expect(resolveBrowserTopology({ role: "web" }).allowedBrowserOrigins).toEqual([
+      "https://api.example.com",
+      "https://shop.example.com",
+      "https://admin.example.com",
+    ])
+
+    process.env.SIXB_ALLOWED_ORIGINS = "shop.example.com"
+    expect(() => resolveBrowserTopology({ role: "web" })).toThrow("SIXB_ALLOWED_ORIGINS")
+  })
+
+  // Reproduce: drop `local` from `allowedBrowserOrigins`; a page on localhost behind a tunnel is
+  // refused when it writes.
+  test("keeps admitting localhost in development behind a tunnel", () => {
+    const topology = resolveBrowserTopology({
+      role: "dev",
+      publicOrigin: "https://tunnel.example.dev",
+    })
+
+    expect(topology.publicOrigin).toBe("https://tunnel.example.dev")
+    expect(topology.allowedBrowserOrigins).toEqual([
+      "https://tunnel.example.dev",
+      "http://localhost:3000",
+    ])
   })
 
   test("opens shared links on a deployment's share domain, and on the app in development", () => {

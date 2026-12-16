@@ -71,11 +71,11 @@ providers:
 ### 4. Make the Sixb API reachable
 
 The machine calls your **Sixb API server** to run commands such as `sixb objects get`, so the API
-needs a public HTTPS URL. `http://localhost:3002` is inside the remote machine, not your laptop.
-For local development, start a tunnel to the API port and pass its origin:
+needs a public HTTPS URL. `http://localhost:3000` is inside the remote machine, not your laptop.
+For local development, start a tunnel to the port `sixb dev` serves on and pass its origin:
 
 ```sh
-bun sixb dev --api-port 3002 --api-public-origin https://your-tunnel.example.dev
+bun sixb dev --public-origin https://your-tunnel.example.dev
 ```
 
 The agent worker adds the API origin to the sandbox's network, installs the Sixb CLI and the run

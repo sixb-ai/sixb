@@ -321,7 +321,8 @@ export const legacySections: Readonly<Record<string, Readonly<Record<string, str
   "/deployment": {
     "dev-vs-production": "/deployment#prepare-your-configuration",
     "role-commands": "/deployment#start-services",
-    "public-origins": "/deployment#configure-public-origins",
+    "public-origins": "/deployment#configure-public-origin",
+    "configure-public-origins": "/deployment#configure-public-origin",
     "storage-migrations": "/deployment#migrations",
     "background-work-and-recovery": "/deployment#scaling-and-health",
     "startup-order": "/deployment#start-services",

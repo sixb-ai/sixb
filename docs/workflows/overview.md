@@ -183,7 +183,7 @@ needs a provider that injects credentials outside the sandbox, such as Vercel. T
 static: factories with `params` or `resolve` are not supported here.
 
 Vercel sandboxes run remotely and call your Sixb API at its
-[public origin](../deployment/overview.md#configure-public-origins), so it must be an HTTPS
+[public origin](../deployment/overview.md#configure-public-origin), so it must be an HTTPS
 address reachable from the internet. In local development, expose the API through a tunnel and
 set `SIXB_PUBLIC_ORIGIN` to the tunnel's URL.
 

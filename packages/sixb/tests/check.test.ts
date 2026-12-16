@@ -74,7 +74,7 @@ describe("sixb check", () => {
     expect(result.exitCode).toBe(0)
   })
 
-  // A project on `sixb serve api` with no lake worker. Reproduce: drop `stalledIngestDatasets` from
+  // A project on `sixb serve web` with no lake worker. Reproduce: drop `stalledIngestDatasets` from
   // commands/check.ts.
   test("names the datasets whose ingested changes nothing writes", async () => {
     lakeFixture.stalledIngest = true

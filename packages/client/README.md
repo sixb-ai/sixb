@@ -30,7 +30,7 @@ bun generate:client
 import { client, listObjects, getObject, getTelemetryHistory, listObjectTypes } from "@sixb/client"
 
 // Configure the base URL
-client.setConfig({ baseUrl: "http://localhost:3001" })
+client.setConfig({ baseUrl: "http://localhost:3000" })
 
 // List all object types
 const { data: types } = await listObjectTypes()

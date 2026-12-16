@@ -30,7 +30,7 @@ limitation blocks, and a minimal reproducible example when possible.
 
 ## Commands
 
-- `bun dev` — start the runtime and the app (app on 3000, API on 3001)
+- `bun dev` — start the runtime, the app and its API on port 3000
 - `bun run build` — production build
 - `bun run typecheck` — generate Sixb types, then type-check with `bun check`
 - `bun run check` — format and lint

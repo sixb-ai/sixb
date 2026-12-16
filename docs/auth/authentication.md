@@ -126,6 +126,6 @@ Sixb-served apps handle cookies, CSRF, and sign-in redirects. For a separate fro
 
 ## Development and production
 
-Omitting `auth` allows unrestricted local access. Production requires an authentication strategy unless you explicitly opt out. Configure the API and browser [public origins](../deployment/overview.md#configure-public-origins) before deploying.
+Omitting `auth` allows unrestricted local access. Production requires an authentication strategy unless you explicitly opt out. Configure the [public origin](../deployment/overview.md#configure-public-origin) before deploying.
 
 For scripts and external services, use [personal access tokens or service accounts](members.md#service-accounts-and-tokens).

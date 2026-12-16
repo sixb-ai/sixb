@@ -120,7 +120,7 @@ Important caveats:
 - IP/CIDR rules are address-wide; the URL port is not enforced by the firewall rule.
 
 Expose the Sixb API at a public HTTPS origin reachable from Vercel and set
-`SIXB_API_PUBLIC_ORIGIN` to it, in production and in local development (through a tunnel).
+`SIXB_PUBLIC_ORIGIN` to it, in production and in local development (through a tunnel).
 
 ## Runtime and dependencies
 

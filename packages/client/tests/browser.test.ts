@@ -120,8 +120,8 @@ afterEach(() => {
 
 describe("websocket URLs", () => {
   test("default to the local Sixb API and derive the stream path from an API base URL", () => {
-    expect(createSixbEventsWebSocketUrl()).toBe("ws://localhost:3002/ws/events")
-    expect(createSixbAgentsWebSocketUrl()).toBe("ws://localhost:3002/ws/agents")
+    expect(createSixbEventsWebSocketUrl()).toBe("ws://localhost:3000/ws/events")
+    expect(createSixbAgentsWebSocketUrl()).toBe("ws://localhost:3000/ws/agents")
     expect(createSixbEventsWebSocketUrl("http://localhost:3002/api")).toBe(
       "ws://localhost:3002/ws/events"
     )

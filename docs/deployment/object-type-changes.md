@@ -65,7 +65,7 @@ it stays up, and says so when its roles refuse the stored objects.
 
 ## Roles and `sixb dev`
 
-- A role (`api`, `orchestrator`, workers) compares the recorded shapes with its code,
+- A role (`web`, `orchestrator`, workers) compares the recorded shapes with its code,
   `--no-migrate` included. It never reads objects, nor runs migrations:
   - code that only adds or widens starts, and records the change;
   - the previous release starts again after a deploy, a failed one included, unless the deploy ran

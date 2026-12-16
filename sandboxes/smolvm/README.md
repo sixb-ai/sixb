@@ -112,7 +112,7 @@ can boot without registry access.
 A microVM can't reach a Sixb API on `localhost` — that's the VM's own loopback, not your host. In dev, point the API at your host's LAN IP so the sandbox can reach it:
 
 ```bash
-SIXB_API_PUBLIC_ORIGIN=http://<host-lan-ip>:3002
+SIXB_PUBLIC_ORIGIN=http://<host-lan-ip>:3000
 ```
 
 The provider warns once if it sees a `localhost` Sixb API. (In production the API is already a real address, so this doesn't apply.)

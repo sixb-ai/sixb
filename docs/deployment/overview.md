@@ -25,11 +25,17 @@ export SIXB_PUBLIC_ORIGIN=https://app.example.com
 
 An origin contains only the scheme, host, and optional port, with no path. It configures browser access, authentication redirects, and worker callbacks; it is separate from the host and port the process binds to.
 
-Serve this public origin over HTTPS. The unified `web` server serves both your built app and the `/api`, `/ws`, `/auth`, and `/docs` routes on the same origin.
+Serve this public origin over HTTPS. `sixb serve web` serves your built app and the `/api`, `/ws`, `/auth`, and `/docs` routes on it.
+
+To call the API from a browser app served somewhere else, list that app's origin, comma-separated with any others:
+
+```bash
+export SIXB_ALLOWED_ORIGINS=https://shop.example.com
+```
 
 To open [shared links](../auth/shared-access.md#open-links-on-a-domain-of-their-own) on a domain of their own, set `SIXB_SHARE_PUBLIC_ORIGIN` on the web server, such as `https://share.example.com`. Proxy that domain straight to the web server and keep the request's `Host` header: a shared session's cookies belong to that domain alone, so its pages reach the API through it.
 
-If your pages show another site in an `<iframe>`, set `SIXB_APP_FRAME_ORIGINS` for the app server as well; see [Embed another site](../apps/overview.md#embed-another-site).
+If your pages show another site in an `<iframe>`, set `SIXB_APP_FRAME_ORIGINS` on the web server as well; see [Embed another site](../apps/overview.md#embed-another-site).
 
 ## Run behind a proxy
 
