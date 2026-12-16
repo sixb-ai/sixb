@@ -157,8 +157,7 @@ export async function runPgTransactionOn<T>(
 /**
  * Run `run`; when it throws, first undo the session state it left on its connection (an open
  * transaction, a session lock), then rethrow. Nothing is undone when the connection itself was lost:
- * the server has already discarded that state, and anything more sent on it would crash
- * postgres.js (see the top of this file).
+ * the server has already discarded that state.
  */
 export async function undoOnFailure<T>(
   run: () => Promise<T>,

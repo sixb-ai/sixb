@@ -148,6 +148,9 @@ export function createPgClient(options: CreatePgClientOptions): SQL {
     connection,
     // Match the previous (bun:sql) behavior of not surfacing routine PostgreSQL NOTICEs.
     onnotice: () => {},
+    // Custom types such as pgvector's are read once, on the pool's first connection. Read lazily,
+    // they are read on another connection, opened outside the pool when none is idle.
+    eager_types: true,
     ...(options.prepare !== undefined ? { prepare: options.prepare } : {}),
     ...tlsOptions(options),
   }
