@@ -120,6 +120,26 @@ async function prepareEmptyCandidate(
   }
 }
 
+/** Ends the run that staged `candidate`, so the next run of its projection may start. */
+async function endRun(storage: InMemoryStorage, candidate: CandidateFixture): Promise<void> {
+  const run = await storage.projectionRuns.getById({
+    projectId,
+    id: candidate.execution.projectionRunId,
+  })
+  if (!run)
+    throw new Error(
+      `[SixbTest] Projection run '${candidate.execution.projectionRunId}' is missing.`
+    )
+  await storage.projectionRuns.finish({
+    projectId,
+    id: run.id,
+    identity: run.identity,
+    executionToken: candidate.execution.executionToken,
+    protocol: "replacement",
+    status: "succeeded",
+  })
+}
+
 function replacementHeader(
   candidate: CandidateFixture,
   commitId: string,
@@ -604,16 +624,7 @@ describe("in-memory ontology materialization finalization", () => {
 
   test("rejects activation of a candidate other than the one opened by the session", async () => {
     const storage = new InMemoryStorage()
-    const opened = await prepareEmptyCandidate(storage, {
-      projectionId: "devices",
-      projectionKind: "object",
-      runId: "opened-run",
-      materializationId: "opened-candidate",
-      versionId: "v1",
-      datasetCreatedAt: "2026-01-01T00:00:00.000Z",
-      candidateCreatedAt: "2026-01-02T00:00:00.000Z",
-      readyAt: "2026-01-02T00:01:00.000Z",
-    })
+    // One run of a projection runs at a time: the candidate activated belongs to a run that ended.
     const activated = await prepareEmptyCandidate(storage, {
       projectionId: "devices",
       projectionKind: "object",
@@ -623,6 +634,17 @@ describe("in-memory ontology materialization finalization", () => {
       datasetCreatedAt: "2026-01-02T00:00:00.000Z",
       candidateCreatedAt: "2026-01-02T00:02:00.000Z",
       readyAt: "2026-01-02T00:03:00.000Z",
+    })
+    await endRun(storage, activated)
+    const opened = await prepareEmptyCandidate(storage, {
+      projectionId: "devices",
+      projectionKind: "object",
+      runId: "opened-run",
+      materializationId: "opened-candidate",
+      versionId: "v1",
+      datasetCreatedAt: "2026-01-01T00:00:00.000Z",
+      candidateCreatedAt: "2026-01-02T00:00:00.000Z",
+      readyAt: "2026-01-02T00:01:00.000Z",
     })
     const header = replacementHeader(
       activated,
@@ -668,6 +690,7 @@ describe("in-memory ontology materialization finalization", () => {
         finalization: replacementFinalization(active, activeHeader),
       })
     })
+    await endRun(storage, active)
 
     const cases = [
       {
@@ -716,6 +739,7 @@ describe("in-memory ontology materialization finalization", () => {
         }),
         testCase.name
       ).rejects.toThrow(testCase.message)
+      await endRun(storage, candidate)
     }
 
     // Red proof: restore the "dataset-mismatch" conflict in comparePinnedDatasetWatermarks; this

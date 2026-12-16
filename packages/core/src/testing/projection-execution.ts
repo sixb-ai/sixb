@@ -1,4 +1,5 @@
 import type { TrustedPrimitiveRef } from "../execution"
+import type { ProjectionRunFinishInput } from "../materialization/model"
 import type {
   ProjectionExecution,
   ProjectionRunClaim,
@@ -130,4 +131,24 @@ function requireProjectionRuns(
   if (!storage.projectionRuns)
     throw new Error("Projection run storage is not configured for this test.")
   return storage.projectionRuns
+}
+
+/** A materializer bound to a run's execution scope, which can end the run. */
+interface ProjectionRunFinisher {
+  readonly projections: {
+    finishRun(input: ProjectionRunFinishInput): Promise<ProjectionRunRecord>
+  }
+}
+
+/**
+ * Ends a test's replacement run as its worker does once the run has nothing left to do. One run of
+ * a projection runs at a time, so a test that publishes version after version ends each run before
+ * the next one starts. The run's commit decides how it ends: `succeeded` if it landed, `failed` if
+ * not, which releases the candidate it staged.
+ */
+export function endTestProjectionRun(
+  materializer: ProjectionRunFinisher,
+  input: Pick<ProjectionRunFinishInput, "source" | "datasetVersion" | "execution">
+): Promise<ProjectionRunRecord> {
+  return materializer.projections.finishRun({ ...input, protocol: "replacement", status: "failed" })
 }

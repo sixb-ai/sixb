@@ -21,7 +21,7 @@ import {
 } from "../materializer"
 import type { TypeShape } from "../ontology/type-shapes"
 import type { TypeShapeProbe } from "../storage/ontology"
-import { startTestProjectionRun } from "./projection-execution"
+import { endTestProjectionRun, startTestProjectionRun } from "./projection-execution"
 
 export interface TypeShapesContractProvider<TStorage extends Storage> {
   readonly createStorage: () => TStorage | Promise<TStorage>
@@ -698,12 +698,18 @@ async function publish(
     ),
   }))
 
-  return bound.projections.replace({
-    source: { projectionId: jobProjection.id },
-    datasetVersion,
-    execution,
-    entries: (async function* () {
-      yield* stamped
-    })(),
-  })
+  const source = { projectionId: jobProjection.id }
+  try {
+    return await bound.projections.replace({
+      source,
+      datasetVersion,
+      execution,
+      entries: (async function* () {
+        yield* stamped
+      })(),
+    })
+  } finally {
+    // One run of a projection runs at a time: the next publication's run starts once this one ends.
+    await endTestProjectionRun(bound, { source, datasetVersion, execution })
+  }
 }

@@ -19,6 +19,7 @@ import {
   projectionRunExecution,
   projectionRunNotFound,
   publicProjectionRunRecord,
+  replacementProjectionOf,
   requireTelemetryProjectionRun,
   restoreProjectionRun,
   type StoredProjectionRunRecord,
@@ -554,12 +555,17 @@ export class SqliteProjectionRunStorage implements ProjectionRunStorage {
   }
 }
 
-/** A projection's runs share the claim every run table has; any number run side by side. */
 const PROJECTION_RUNS: SqliteRunTable<
   DatabaseRow,
   ProjectionRunRecord & { readonly execution?: RunExecution }
 > = {
   name: "projection_runs",
+  // One replacement run of a projection runs at a time (see `replacementProjectionOf`).
+  group: {
+    column: "projection_id",
+    member: (alias) => `${alias}.materialization_protocol = 'replacement'`,
+    of: replacementProjectionOf,
+  },
   neverStale: true,
   keepsAttemptError: true,
   toRun: (row) => {

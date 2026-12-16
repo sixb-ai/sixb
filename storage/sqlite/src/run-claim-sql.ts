@@ -53,7 +53,13 @@ export interface SqliteRunTable<TRow extends SqliteRunExecutionColumns, TRun> {
 /** A column whose runs must not overlap, such as one Sync's. */
 export interface SqliteRunGroup<TRun> {
   readonly column: string
-  of(run: TRun): string
+  /**
+   * Set when only some of the table's runs belong to a group: the condition a run meets to belong,
+   * on the row named `alias`. `of` leaves out the same runs.
+   */
+  readonly member?: (alias: string) => string
+  /** The group `run` belongs to, or undefined for a run `member` leaves out. */
+  of(run: TRun): string | undefined
 }
 
 export function sqliteRunExecutionFields(row: SqliteRunExecutionColumns): {
@@ -157,7 +163,8 @@ function groupRunningSql<TRun>(
 ): string {
   return `SELECT 1 FROM ${table.name} s
     WHERE s.project_id = r.project_id AND s.${group.column} = r.${group.column}
-      AND s.status = 'running' AND s.execution_lease_expires_at IS NOT NULL`
+      AND s.status = 'running' AND s.execution_lease_expires_at IS NOT NULL
+      ${group.member ? `AND ${group.member("r")} AND ${group.member("s")}` : ""}`
 }
 
 /**
@@ -169,18 +176,20 @@ export function readRunningSqliteSibling<
   TRun extends ClaimableRun,
 >(db: Database, table: SqliteRunTable<TRow, TRun>, projectId: string, run: TRun): TRun | undefined {
   const { group } = table
-  if (!group) return undefined
+  const runGroup = group?.of(run)
+  if (!group || runGroup === undefined) return undefined
 
   const row = db
     .query(
       `
-      SELECT * FROM ${table.name}
+      SELECT * FROM ${table.name} s
       WHERE project_id = ? AND ${group.column} = ? AND id <> ?
         AND status = 'running' AND execution_lease_expires_at IS NOT NULL
+        ${group.member ? `AND ${group.member("s")}` : ""}
       LIMIT 1
       `
     )
-    .get(projectId, group.of(run), run.id) as TRow | null
+    .get(projectId, runGroup, run.id) as TRow | null
   return row ? table.toRun(row) : undefined
 }
 

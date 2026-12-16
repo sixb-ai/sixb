@@ -25,7 +25,7 @@ import { createOntologyMaterializer, ProjectionRegistry } from "../materializer"
 import { migrateStorage } from "../storage/migrations"
 import type { Storage } from "../storage/types"
 import { createTestSixb } from "./execution"
-import { startTestProjectionRun } from "./projection-execution"
+import { endTestProjectionRun, startTestProjectionRun } from "./projection-execution"
 
 export interface DeclaredPropertiesContractProvider<TStorage extends Storage> {
   /** A migrated storage holding no project yet. */
@@ -390,8 +390,9 @@ async function project(
   )
 
   const ref = { objectTypeId: DoorBefore.id, primaryId: properties.id ?? "" }
+  const source = { projectionId: doorsProjection.id }
   await materializer.projections.replace({
-    source: { projectionId: doorsProjection.id },
+    source,
     datasetVersion,
     execution,
     entries: (async function* () {
@@ -401,4 +402,7 @@ async function project(
       }
     })(),
   })
+
+  // One run of a projection runs at a time: the next version's run starts once this one ends.
+  await endTestProjectionRun(materializer, { source, datasetVersion, execution })
 }

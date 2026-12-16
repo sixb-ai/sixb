@@ -19,6 +19,7 @@ import {
   projectionRunExecution,
   projectionRunNotFound,
   publicProjectionRunRecord,
+  replacementProjectionOf,
   requireTelemetryProjectionRun,
   restoreProjectionRun,
   type StoredProjectionRunRecord,
@@ -54,7 +55,13 @@ import type {
 import { PROJECTION_RUN_FAILURE_CODES, ProjectionRunError } from "@sixb/core/storage"
 import { queryLatestRunsByOwnerId } from "./latest-run-query"
 import type { SQLClient, SqlParameter } from "./pg-client"
-import { claimNextPgRun, handBackPgRun, type PgRunTable, renewPgRun } from "./run-claim-sql"
+import {
+  claimNextPgRun,
+  handBackPgRun,
+  type PgRunGroup,
+  type PgRunTable,
+  renewPgRun,
+} from "./run-claim-sql"
 import { lockAdvisoryKeys, type PgStoreClient, runPgTransaction } from "./transactions"
 
 export class PgProjectionRunStorage implements ProjectionRunStorage {
@@ -474,13 +481,21 @@ function datasetVersionLockKey(projectId: string, datasetId: string, versionId: 
   return `projection-dataset-version:${JSON.stringify([projectId, datasetId, versionId])}`
 }
 
-/** A projection's runs share the claim every run table has; any number run side by side. */
-const PROJECTION_RUNS: PgRunTable<
-  DatabaseRow,
-  ProjectionRunRecord & { readonly execution?: RunExecution }
-> = {
+type ProjectionRunClaimRecord = ProjectionRunRecord & { readonly execution?: RunExecution }
+
+/** One replacement run of a projection runs at a time (see `replacementProjectionOf`). */
+const ONE_REPLACEMENT_RUN_PER_PROJECTION: PgRunGroup<ProjectionRunClaimRecord> = {
+  column: "projection_id",
+  member: (alias) => `${alias}.materialization_protocol = 'replacement'`,
+  of: replacementProjectionOf,
+  lockKey: (projectId, projectionId) =>
+    `projection-runs:${JSON.stringify([projectId, projectionId])}`,
+}
+
+const PROJECTION_RUNS: PgRunTable<DatabaseRow, ProjectionRunClaimRecord> = {
   name: "projection_runs",
   returning: "*",
+  group: ONE_REPLACEMENT_RUN_PER_PROJECTION,
   keepsAttemptError: true,
   neverStale: true,
   toRun: (row) => {

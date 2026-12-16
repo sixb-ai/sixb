@@ -22,7 +22,7 @@ import {
   type ProjectionSourceEntry,
 } from "../materializer"
 import type { ArtifactHolder } from "../storage/ontology"
-import { startTestProjectionRun } from "./projection-execution"
+import { endTestProjectionRun, startTestProjectionRun } from "./projection-execution"
 import { createStoredArtifact } from "./stored-artifacts"
 
 export interface ArtifactHoldersContractProvider<TStorage extends Storage> {
@@ -381,12 +381,18 @@ async function publish(
     })
   )
 
-  return bound.projections.replace({
-    source: { projectionId: meetingsProjection.id },
-    datasetVersion,
-    execution,
-    entries: (async function* () {
-      yield* values
-    })(),
-  })
+  const source = { projectionId: meetingsProjection.id }
+  try {
+    return await bound.projections.replace({
+      source,
+      datasetVersion,
+      execution,
+      entries: (async function* () {
+        yield* values
+      })(),
+    })
+  } finally {
+    // One run of a projection runs at a time: the next publication's run starts once this one ends.
+    await endTestProjectionRun(bound, { source, datasetVersion, execution })
+  }
 }

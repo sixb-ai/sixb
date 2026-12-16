@@ -659,6 +659,22 @@ describe("ontology materializer projection replacement", () => {
       projectionRevision: resolved.projectionRevision,
       ownershipHash: resolved.ownershipHash,
     })
+    // A run of a later version failed before this one started: it replaces nothing.
+    const newer = await startTestProjectionRun(storage, {
+      id: "newer-run",
+      projectId: "project",
+      identity: identity("newer", "2026-01-03T00:00:00.000Z"),
+      target: { objectTypeId: "Device" },
+    })
+    await storage.projectionRuns.finish({
+      id: newer.run.id,
+      projectId: "project",
+      executionToken: newer.execution.executionToken,
+      identity: newer.run.identity,
+      protocol: "replacement",
+      status: "failed",
+    })
+
     const stale = identity("stale", "2026-01-01T00:00:00.000Z")
     const run = await startTestProjectionRun(storage, {
       id: "stale-run",
@@ -687,20 +703,6 @@ describe("ontology materializer projection replacement", () => {
         execution: run.execution,
         status: "superseded",
       })
-    const newer = await startTestProjectionRun(storage, {
-      id: "newer-run",
-      projectId: "project",
-      identity: identity("newer", "2026-01-03T00:00:00.000Z"),
-      target: { objectTypeId: "Device" },
-    })
-    await storage.projectionRuns.finish({
-      id: newer.run.id,
-      projectId: "project",
-      executionToken: newer.execution.executionToken,
-      identity: newer.run.identity,
-      protocol: "replacement",
-      status: "failed",
-    })
 
     await expect(supersede()).rejects.toThrow("cannot be superseded")
     expect(candidateStatus(storage, "stale-candidate")).toBe("staging")

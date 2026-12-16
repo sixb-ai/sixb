@@ -29,7 +29,7 @@ import {
 } from "../materializer"
 import { migrateStorage } from "../storage/migrations"
 import { createTestSixb } from "./execution"
-import { startTestProjectionRun } from "./projection-execution"
+import { endTestProjectionRun, startTestProjectionRun } from "./projection-execution"
 import { createStoredArtifact } from "./stored-artifacts"
 
 // Jobs as a first release stores them, in every place a property can live, then the releases that
@@ -552,12 +552,17 @@ async function publish(
     ),
   }))
 
-  return bound.projections.replace({
-    source: { projectionId: v1.projection.id },
-    datasetVersion,
-    execution,
-    entries: (async function* () {
-      yield* stamped
-    })(),
-  })
+  const source = { projectionId: v1.projection.id }
+  try {
+    return await bound.projections.replace({
+      source,
+      datasetVersion,
+      execution,
+      entries: (async function* () {
+        yield* stamped
+      })(),
+    })
+  } finally {
+    await endTestProjectionRun(bound, { source, datasetVersion, execution })
+  }
 }

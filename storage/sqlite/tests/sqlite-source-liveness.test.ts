@@ -293,7 +293,7 @@ async function devicePublisher() {
   await host.closeBroker()
   const source = { projectionId: projection.id }
   let published = 0
-  // What a projection worker does once it has read its dataset: claim the run, then replace.
+  // What a projection worker does once it has read its dataset: claim the run, replace, finish.
   const publish = async (
     entries: readonly (ProjectionSourceEntry | ProjectionSourceDeletion)[],
     delta = false
@@ -345,6 +345,14 @@ async function devicePublisher() {
             },
           }
         : {}),
+    })
+    // The run ends, so the next version's run may start.
+    await ontologyMutations.finishProjection({
+      source,
+      datasetVersion,
+      execution: claim.execution,
+      protocol: "replacement",
+      status: "succeeded",
     })
   }
   const device = (id: string, name: string): ProjectionSourceEntry => {
