@@ -12463,7 +12463,51 @@ describe("AgentWorker", () => {
     }
   })
 
-  // Removal proof: keep `turnsFirst` true in AgentWorker.claimLoop; with one slot, the second turn
+  // Removal proof: await the repair pass in AgentWorker.run's `finally` without aborting it; the
+  // claim loop that threw is never restarted, and the node waits for good.
+  test("claims again once five claims in a row failed, with its repair pass beside it", async () => {
+    const { sixb, runs, nodeRunId } = await queueWorkflowAgentNode({
+      model: new WorkerTestModel({
+        modelId: "mock-model",
+        generate: async () => ({
+          content: [{ type: "text", text: JSON.stringify({ answer: "Alpha", confidence: 1 }) }],
+          finishReason: { unified: "stop", raw: "stop" },
+          usage: USAGE,
+          warnings: [],
+        }),
+      }),
+      runId: "workflow-claims-fail",
+    })
+    const agentNodes = sixb.storage.workflowRuns?.agentNodes
+    if (!agentNodes) throw new Error("Expected workflow run storage.")
+    const claimNext = agentNodes.claimNext.bind(agentNodes)
+    let failuresLeft = 5
+    agentNodes.claimNext = async (input) => {
+      if (failuresLeft > 0) {
+        failuresLeft -= 1
+        throw new Error("database restarting")
+      }
+      return claimNext(input)
+    }
+
+    jest.useFakeTimers()
+    const worker = new AgentWorker(sixb, workerOptions())
+    try {
+      await worker.start()
+      const node = await underFakeTime(
+        () => terminalAgentNode(runs, nodeRunId),
+        "node claimed after the restart"
+      )
+
+      expect(failuresLeft).toBe(0)
+      expect(node.status).toBe("succeeded")
+    } finally {
+      await stopUnderFakeTime(worker)
+      jest.useRealTimers()
+    }
+  })
+
+  // Removal proof: keep `turnsFirst` true in AgentWorker.claim; with one slot, the second turn
   // runs before the workflow's node, and a busy conversation starves workflows.
   test("alternates its claims between conversation turns and workflow agent nodes", async () => {
     const started: string[] = []
@@ -12502,7 +12546,7 @@ describe("AgentWorker", () => {
     }
   })
 
-  // Removal proof: drop wakeOnQueuedTurns from AgentWorker.run; the turn waits for the next poll,
+  // Removal proof: drop `watch` from AgentWorker; the turn waits for the next poll,
   // which never comes while the clock stands still.
   test("starts a turn queued while it is idle without waiting for its next poll", async () => {
     const sixb = buildSixb(answerModel())

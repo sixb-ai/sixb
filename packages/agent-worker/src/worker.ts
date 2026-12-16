@@ -25,7 +25,7 @@ import { getSandboxConnectionTokenAccess } from "@sixb/core/internal/connector-c
 import { reportRunFailure } from "@sixb/core/internal/error-reporting"
 import { createSixbError } from "@sixb/core/internal/errors"
 import { RUN_LEASE_MS } from "@sixb/core/internal/storage"
-import { holdClaim, keepLease, Worker, waitUnlessAborted } from "@sixb/core/internal/workers"
+import { ClaimWorker, holdClaim, keepLease } from "@sixb/core/internal/workers"
 import type {
   AgentRunRecord,
   ConversationAgentRunRecord,
@@ -50,9 +50,6 @@ import { executeWorkflowAgentNode } from "./workflow-node-execution"
 const DEFAULT_AGENT_CONCURRENCY = 8
 const DEFAULT_SUBAGENT_CONCURRENCY = 4
 const DEFAULT_SUBAGENT_CONCURRENCY_PER_RUN = 4
-/** How long a worker with free slots waits before it looks again, when it found nothing ready. */
-const IDLE_MS = 1_000
-const MAX_CONSECUTIVE_CLAIM_FAILURES = 5
 /** How often the worker repairs what a turn's end, or a crash, left undone. */
 const AGENT_REPAIR_MS = 30_000
 
@@ -77,12 +74,11 @@ type AgentWork =
  * A node is replayed: one that failed is handed back to wait, and one whose runner stopped is
  * handed back at no cost.
  */
-export class AgentWorker extends Worker {
+export class AgentWorker extends ClaimWorker<AgentWork> {
   private readonly host: AgentWorkerHost
   private readonly context: AgentWorkerContext | null
   /** Runs the children of this worker's turns, in this process. */
   private readonly children: ChildRunner | null
-  private readonly slots: number
   /** Keeps each conversation's turn vectors current, when the host has search by meaning. */
   private readonly turnIndexing: AgentTurnIndexing | undefined
   /**
@@ -90,17 +86,15 @@ export class AgentWorker extends Worker {
    * ended). stop() drains these so a graceful shutdown does not leave machines mid-teardown.
    */
   private readonly pendingTeardowns = new Set<Promise<void>>()
-  /** Ends an idle wait early: when a turn is queued, or work this worker held ends. */
-  private wake = new AbortController()
+  /** Repair passes still running: one per claim loop, ended with it. */
+  private readonly repairs = new Set<Promise<void>>()
+  /** Which table the next claim looks at first: they take turns, so neither starves the other. */
+  private turnsFirst = true
 
   constructor(host: AgentWorkerHost, options: AgentWorkerOptions) {
-    super()
+    super(normalizeConcurrency("concurrency", options.concurrency ?? DEFAULT_AGENT_CONCURRENCY))
 
     this.host = host
-    this.slots = normalizeConcurrency(
-      "concurrency",
-      options.concurrency ?? DEFAULT_AGENT_CONCURRENCY
-    )
     this.turnIndexing = getAgentTurnIndexing(host)
     const hasAgentWork =
       host.definitions.models?.language !== undefined ||
@@ -125,117 +119,64 @@ export class AgentWorker extends Worker {
       : null
   }
 
-  /** Turns and workflow agent nodes this worker runs at once. */
-  get concurrency(): number {
-    return this.slots
-  }
-
-  protected async run(signal: AbortSignal): Promise<void> {
+  protected override async run(signal: AbortSignal): Promise<void> {
+    const context = this.context
     const claiming = AbortSignal.any([signal, this.drainSignal])
-    try {
-      if (!this.context) {
-        await waitForAbort(Number.POSITIVE_INFINITY, claiming)
-        return
-      }
+    if (!context) {
+      await waitForAbort(Number.POSITIVE_INFINITY, claiming)
+      return
+    }
 
-      const unsubscribe = await this.wakeOnQueuedTurns(this.context)
-      const repairs = this.runRepairLoop(this.context, claiming)
-      try {
-        await this.claimLoop(this.context, claiming, signal)
-      } finally {
-        unsubscribe()
-        await repairs
-      }
+    // The repair pass ends with this claim loop, which a failure restarts at once: one left in the
+    // middle of a query must not hold the restart back, and `settle` waits for it instead.
+    const repairing = new AbortController()
+    this.track(
+      this.repairs,
+      this.runRepairLoop(context, AbortSignal.any([claiming, repairing.signal]))
+    )
+    try {
+      await super.run(signal)
     } finally {
-      await this.children?.drain()
-      await Promise.allSettled([...this.pendingTeardowns])
+      repairing.abort()
     }
   }
 
   /**
-   * Stops claiming and waits for the work in flight to finish. When `timeoutMs` elapses first, it
-   * stops it, and returns `false`.
+   * Waits for the turns and nodes it holds, then for what they left running: their children, and
+   * the sandbox teardowns a turn's dispose() left behind, so a graceful shutdown never reports
+   * stopped while a sandbox machine is still being reaped.
    */
-  async drain(timeoutMs?: number): Promise<boolean> {
-    if (timeoutMs !== undefined && (!Number.isFinite(timeoutMs) || timeoutMs < 0)) {
-      throw new Error("[SixbAgentWorker] Drain timeout must be a non-negative finite number.")
-    }
-    return this.drainRunning(timeoutMs)
-  }
-
-  override async stop(): Promise<void> {
-    // super.stop() awaits every turn and node in flight (and thus its dispose()); draining
-    // afterwards catches the detached teardowns dispose() left running so we never report stopped
-    // while a sandbox machine is still being reaped.
-    await super.stop()
+  protected override async settle(): Promise<void> {
+    await super.settle()
     await this.children?.drain()
-    await Promise.allSettled([...this.pendingTeardowns])
+    await Promise.allSettled([...this.pendingTeardowns, ...this.repairs])
   }
 
   /** Register a detached sandbox teardown so stop() can drain it; self-removes when it settles. */
   private trackTeardown(teardown: Promise<void>): void {
-    this.pendingTeardowns.add(teardown)
-    void teardown.finally(() => this.pendingTeardowns.delete(teardown))
+    this.track(this.pendingTeardowns, teardown)
   }
 
-  private async claimLoop(
-    context: AgentWorkerContext,
-    claiming: AbortSignal,
-    signal: AbortSignal
-  ): Promise<void> {
-    const inFlight = new Set<Promise<void>>()
-    let failures = 0
-    let turnsFirst = true
+  private track(pending: Set<Promise<void>>, work: Promise<void>): void {
+    pending.add(work)
+    void work.finally(() => pending.delete(work))
+  }
 
-    try {
-      while (!claiming.aborted) {
-        if (inFlight.size >= this.slots) {
-          await Promise.race(inFlight)
-          continue
-        }
+  /** A turn claimed after its timeout ends interrupted once its lease lapses: close its session. */
+  protected async abandon(work: AgentWork): Promise<void> {
+    if (work.kind !== "turn") return
 
-        const claimedAt = Date.now()
-        let work: AgentWork | null
-        try {
-          work = await this.claimNext(context, turnsFirst, signal)
-          failures = 0
-        } catch (error) {
-          failures += 1
-          if (failures >= MAX_CONSECUTIVE_CLAIM_FAILURES) {
-            throw new Error(
-              `[SixbAgentWorker] Claiming agent work failed ${MAX_CONSECUTIVE_CLAIM_FAILURES} consecutive times.`,
-              { cause: error }
-            )
-          }
-          await waitUnlessAborted(IDLE_MS, claiming)
-          continue
-        }
-
-        // The next claim looks at the other table first.
-        turnsFirst = !turnsFirst
-        if (!work) {
-          await waitUnlessAborted(IDLE_MS, AbortSignal.any([claiming, this.wake.signal]))
-          continue
-        }
-
-        const holding = this.hold(context, work, claimedAt, signal).finally(() => {
-          inFlight.delete(holding)
-          this.wakeUp()
-        })
-        inFlight.add(holding)
-      }
-    } finally {
-      await Promise.allSettled(inFlight)
-    }
+    work.stop.abort()
+    await work.session.close()
   }
 
   /**
    * A queued turn wakes an idle wait, so a conversation's answer starts without waiting out the
    * poll. Without the activity stream, the poll alone finds it.
    */
-  private async wakeOnQueuedTurns(context: AgentWorkerContext): Promise<() => void> {
+  protected async watch(onReady: () => void): Promise<() => void> {
     try {
-      return await subscribeQueuedAgentTurns(this.host.broker, context.id, () => this.wakeUp())
+      return await subscribeQueuedAgentTurns(this.host.broker, this.requireContext().id, onReady)
     } catch (error) {
       console.error(
         "[SixbAgentWorker] Could not watch for queued agent turns; claiming at each poll.",
@@ -245,19 +186,12 @@ export class AgentWorker extends Worker {
     }
   }
 
-  /** Work that ends may leave more ready, such as a thread's next queued turn. */
-  private wakeUp(): void {
-    this.wake.abort()
-    this.wake = new AbortController()
-  }
-
-  private async claimNext(
-    context: AgentWorkerContext,
-    turnsFirst: boolean,
-    signal: AbortSignal
-  ): Promise<AgentWork | null> {
+  /** A turn or a workflow agent node, from the table the last claim did not look at first. */
+  protected async claim(signal: AbortSignal): Promise<AgentWork | null> {
+    const context = this.requireContext()
     const claims = [() => this.claimTurn(context, signal), () => this.claimNode(context)]
-    if (!turnsFirst) claims.reverse()
+    if (!this.turnsFirst) claims.reverse()
+    this.turnsFirst = !this.turnsFirst
 
     for (const claim of claims) {
       const work = await claim()
@@ -285,12 +219,8 @@ export class AgentWorker extends Worker {
     return taken ? { kind: "node", node: taken.run } : null
   }
 
-  private hold(
-    context: AgentWorkerContext,
-    work: AgentWork,
-    claimedAt: number,
-    signal: AbortSignal
-  ): Promise<void> {
+  protected hold(work: AgentWork, claimedAt: number, signal: AbortSignal): Promise<void> {
+    const context = this.requireContext()
     return work.kind === "turn"
       ? this.holdTurn(context, work, claimedAt, signal)
       : this.holdNode(context, work.node, claimedAt, signal)
@@ -534,6 +464,11 @@ export class AgentWorker extends Worker {
       ...(this.host.logging === undefined ? {} : { logging: this.host.logging }),
       afterFinish: (run) => afterAgentRunFinished(this.sessionHost(context), run),
     }
+  }
+
+  private requireContext(): AgentWorkerContext {
+    if (!this.context) throw new Error("[SixbAgentWorker] Agent worker has no agent work to run.")
+    return this.context
   }
 
   private requireChildren(): ChildRunner {

@@ -3,6 +3,7 @@ export {
   backoffDelay,
   waitUnlessAborted,
 } from "../shared/backoff"
+export { ClaimWorker } from "./claim-worker"
 export { isAbortError, WorkerAbortError, WorkerUnhealthyError } from "./errors"
 export type {
   AgentModelCallCheckJob,

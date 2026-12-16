@@ -10,9 +10,8 @@ import type {
   TakenRun,
 } from "../storage"
 import { RUN_LEASE_MS } from "../storage/run-claim"
-import { claimLoop, normalizeSlots } from "./claim-loop"
+import { ClaimWorker, withinLease } from "./claim-worker"
 import { WorkerAbortError } from "./errors"
-import { Worker } from "./worker"
 
 /** Where a worker claims its runs from: the run table itself. */
 export interface RunClaimStorage<TRun> {
@@ -66,36 +65,18 @@ const RUN_RETRY_BACKOFF: BackoffPolicy = { initialMs: 1_000, maxMs: 60_000 }
  * lease it renews, and hands a run back when it cannot finish it. A run it loses, by a crash or a
  * lapsed lease, is the next claim's to resume. Recovery is described in this folder's README.
  */
-export abstract class RunClaimWorker<TRun extends ClaimedRun> extends Worker {
+export abstract class RunClaimWorker<TRun extends ClaimedRun> extends ClaimWorker<TakenRun<TRun>> {
   protected readonly projectId: string
   private readonly runs: RunClaimStorage<TRun>
   private readonly executions: Pick<ExecutionStorage, "getById">
-  private readonly slots: number
   private readonly maxAttempts: number
 
   constructor(config: RunClaimWorkerConfig<TRun>) {
-    super()
+    super(config.concurrency)
     this.projectId = config.projectId
     this.runs = config.runs
     this.executions = config.executions
-    this.slots = normalizeSlots(config.concurrency)
     this.maxAttempts = config.maxAttempts ?? RUN_MAX_ATTEMPTS
-  }
-
-  /** Runs this worker executes at once. */
-  get concurrency(): number {
-    return this.slots
-  }
-
-  /**
-   * Stops claiming and waits for the runs in flight to finish. When `timeoutMs` elapses first, it
-   * stops them, which hands them back, and returns `false`.
-   */
-  async drain(timeoutMs?: number): Promise<boolean> {
-    if (timeoutMs !== undefined && (!Number.isFinite(timeoutMs) || timeoutMs < 0)) {
-      throw new Error("[SixbWorker] Drain timeout must be a non-negative finite number.")
-    }
-    return this.drainRunning(timeoutMs)
   }
 
   /** Run what is left of a run this worker holds, and record how it ended. */
@@ -127,17 +108,15 @@ export abstract class RunClaimWorker<TRun extends ClaimedRun> extends Worker {
     )
   }
 
-  protected run(signal: AbortSignal): Promise<void> {
-    return claimLoop({
-      slots: this.slots,
-      claiming: AbortSignal.any([signal, this.drainSignal]),
-      what: "a run",
-      claim: () => this.runs.claimNext({ projectId: this.projectId }),
-      hold: (taken, claimedAt) => this.hold(taken, claimedAt, signal),
-    })
+  protected claim(): Promise<TakenRun<TRun> | null> {
+    return this.runs.claimNext({ projectId: this.projectId })
   }
 
-  private async hold(taken: TakenRun<TRun>, claimedAt: number, signal: AbortSignal): Promise<void> {
+  protected async hold(
+    taken: TakenRun<TRun>,
+    claimedAt: number,
+    signal: AbortSignal
+  ): Promise<void> {
     const { run } = taken
     const { execution } = run
     if (!execution) {
@@ -229,14 +208,17 @@ export async function holdClaim(input: HoldClaimInput): Promise<void> {
     const stopped = signal.aborted
     const spent = !stopped && (input.spendsAttempt?.(error) ?? true)
     try {
-      const handedBack = await input.handBack(
-        stopped
-          ? { spentAttempt: false }
-          : {
-              spentAttempt: spent,
-              retryAfterMs:
-                input.retryAfterMs?.(error) ?? backoffDelay(attempt - 1, RUN_RETRY_BACKOFF),
-            }
+      const handedBack = await withinLease(
+        input.handBack(
+          stopped
+            ? { spentAttempt: false }
+            : {
+                spentAttempt: spent,
+                retryAfterMs:
+                  input.retryAfterMs?.(error) ?? backoffDelay(attempt - 1, RUN_RETRY_BACKOFF),
+              }
+        ),
+        name
       )
 
       // A claim the execution ended, as failed, has said all there is to say about its error.
