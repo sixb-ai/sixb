@@ -36,6 +36,7 @@ import {
   mergeProjectionRunProgress,
   parseProjectionAttemptFailure,
   projectionRunNotFound,
+  projectionRunProgressed,
   projectionRunSupersedes,
   publicProjectionRunRecord,
   replacementProjectionOf,
@@ -274,9 +275,13 @@ export class InMemoryProjectionRunStorage implements ProjectionRunStorage {
     return this.runRootOperation(() => {
       const existing = this.requireExecution(input)
       assertGenericProgressDoesNotAdvanceTelemetry(existing, input.progress)
+      const progress = mergeProjectionRunProgress(existing.progress, input.progress)
       const next = {
         ...existing,
-        progress: mergeProjectionRunProgress(existing.progress, input.progress),
+        progress,
+        ...(projectionRunProgressed(existing.progress, progress)
+          ? { lastProgress: { at: new Date(), attempt: existing.attempt } }
+          : {}),
       }
       this.rows.set(projectionRunKey(input.projectId, input.id), structuredClone(next))
       return publicProjectionRunRecord(next)

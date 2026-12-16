@@ -29,6 +29,7 @@ import {
   type ValidatedProjectionJob,
   validateProjectionJob,
 } from "./job-validation"
+import { maySupersede, replacementStall, shouldGiveUp } from "./replacement-stall"
 import { MISSING_TARGET_GRACE_MS } from "./retry-backoff"
 import { mapLinkProjectionEntries } from "./run-link-projection"
 import { mapObjectProjectionEntries } from "./run-object-projection"
@@ -52,10 +53,13 @@ export async function runProjectionJob(input: RunProjectionJobInput): Promise<Pr
     job: { id: execution.run.id, ...execution.run.identity },
   }
 
-  // Outside the try below: a supersession that fails is retried by the next claim, never turned
-  // into a failed run.
+  // Outside the try below: a supersession or a give-up that fails is retried by the next claim,
+  // never turned into a failed run.
   const superseded = await supersedeStaleRun(held, execution)
   if (superseded) return { run: superseded, replayedTerminal: false }
+
+  const givenUp = await giveUpStalledRun(held, execution)
+  if (givenUp) return { run: givenUp, replayedTerminal: false }
 
   try {
     assertProjectionJobId(input.runtime.projectId, held.job)
@@ -93,16 +97,17 @@ export async function runProjectionJob(input: RunProjectionJobInput): Promise<Pr
 }
 
 /**
- * Ends a replacement run without materializing it when a run of a later dataset version stands
- * to replace the source anyway: its output would be stale on arrival, and on a large projection
- * producing it can take hours. Checked on every claim, so a run that is retrying also stops
- * once a newer version arrives. The materializer checks again under the finish transaction.
+ * Ends a replacement run without materializing it when a run of a later dataset version stands to
+ * replace the source anyway, and this one has nothing worth finishing: it has not got anywhere yet,
+ * or it is stuck (`maySupersede`). A run that is getting on finishes, however many versions arrive
+ * meanwhile, and the newest of them then applies only what changed since. The materializer checks
+ * again under the finish transaction, and a run whose commit landed ends `succeeded` instead.
  */
 async function supersedeStaleRun(
   input: HeldProjectionJob,
   execution: ClaimedProjectionExecution
 ): Promise<ProjectionRunRecord | null> {
-  if (input.job.protocol !== "replacement") return null
+  if (input.job.protocol !== "replacement" || !maySupersede(execution.run)) return null
   const newer = await input.runtime.projectionRunsStorage.findSupersedingRun({
     projectId: input.runtime.projectId,
     id: input.job.id,
@@ -113,6 +118,37 @@ async function supersedeStaleRun(
     status: "superseded",
     finishedAt: new Date(input.now?.() ?? Date.now()),
   })
+}
+
+/**
+ * Ends a replacement run that is stuck, instead of trying it again: nothing would end it, nothing
+ * would report it, and its projection's next run would wait for it. It must have read nothing new
+ * for five attempts in a row and an hour, so an outage cannot end it. Its commit, if one landed,
+ * still makes it succeed. Telemetry runs keep trying: a batch waiting for the objects its readings
+ * name tries again on purpose.
+ */
+async function giveUpStalledRun(
+  input: HeldProjectionJob,
+  execution: ClaimedProjectionExecution
+): Promise<ProjectionRunRecord | null> {
+  const { run } = execution
+  const now = input.now?.() ?? Date.now()
+  if (input.job.protocol !== "replacement" || !shouldGiveUp(run, now)) return null
+
+  const { attempts, since } = replacementStall(run)
+  const minutes = Math.floor((now - since.getTime()) / 60_000)
+  const error = withFailureMessage(
+    createSixbError(
+      "projection.execution_failed",
+      `[SixbProjectionWorker] Projection run '${run.id}' gave up: ${attempts} attempts in a row over ${minutes} minutes read nothing new.`,
+      { details: { projectionId: input.job.projectionId, runId: run.id } }
+    ),
+    `It stopped making progress: ${attempts} attempts in a row over ${minutes} minutes read nothing new.`
+  )
+  const decision = projectionFailure(input, error, "failed")
+  const ended = await finishProjection(input, execution, decision)
+  if (ended.status === "failed") input.onRunFailed?.(error, ended, decision.error)
+  return ended
 }
 
 async function materializeProjection(

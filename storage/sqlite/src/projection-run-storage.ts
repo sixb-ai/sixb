@@ -18,6 +18,7 @@ import {
   planProjectionRunFinish,
   projectionRunExecution,
   projectionRunNotFound,
+  projectionRunProgressed,
   publicProjectionRunRecord,
   replacementProjectionOf,
   requireTelemetryProjectionRun,
@@ -145,7 +146,8 @@ export class SqliteProjectionRunStorage implements ProjectionRunStorage {
       const existing = restoreProjectionRunRow(existingRow)
       assertGenericProgressDoesNotAdvanceTelemetry(existing, input.progress)
       const progress = mergeProjectionRunProgress(existing.progress, input.progress)
-      const result = this.updateProgress(existingRow, progress, input.executionToken)
+      const progressed = projectionRunProgressed(existing.progress, progress)
+      const result = this.updateProgress(existingRow, progress, input.executionToken, progressed)
       if (result !== 1) throw staleProjectionRunExecution(input.id)
       return rowToProjectionRunRecord(this.requireRow(input.projectId, input.id))
     })
@@ -500,12 +502,14 @@ export class SqliteProjectionRunStorage implements ProjectionRunStorage {
   private updateProgress(
     existing: DatabaseRow,
     progress: ProjectionRunProgress,
-    executionToken: string
+    executionToken: string,
+    progressed: boolean
   ): number {
     const args: (string | number | null)[] = [
       progress.sourceRowsRead,
       progress.sourceRowsSkipped,
       progress.sourceChangesRead ?? null,
+      progressed ? new Date().toISOString() : null,
       existing.project_id,
       existing.id,
       executionToken,
@@ -515,11 +519,13 @@ export class SqliteProjectionRunStorage implements ProjectionRunStorage {
         `
         UPDATE projection_runs
         SET
-          source_rows_read = ?,
-          source_rows_skipped = ?,
-          source_changes_read = ?
-        WHERE project_id = ? AND id = ? AND status = 'running'
-          AND execution_token = ?
+          source_rows_read = ?1,
+          source_rows_skipped = ?2,
+          source_changes_read = ?3,
+          last_progress_at = COALESCE(?4, last_progress_at),
+          last_progress_attempt = CASE WHEN ?4 IS NULL THEN last_progress_attempt ELSE attempt END
+        WHERE project_id = ?5 AND id = ?6 AND status = 'running'
+          AND execution_token = ?7
       `
       )
       .run(...args)
@@ -620,6 +626,11 @@ function restoreProjectionRunRow(row: DatabaseRow): StoredProjectionRunRecord {
     missingTargetFirstSeenAt: row.missing_target_first_seen_at
       ? new Date(row.missing_target_first_seen_at)
       : undefined,
+    lastProgressAt: row.last_progress_at ? new Date(row.last_progress_at) : undefined,
+    lastProgressAttempt: optionalDatabaseSafeInteger(
+      row.last_progress_attempt,
+      "lastProgressAttempt"
+    ),
     progress: {
       sourceRowsRead: databaseSafeInteger(row.source_rows_read, "sourceRowsRead"),
       sourceRowsSkipped: databaseSafeInteger(row.source_rows_skipped, "sourceRowsSkipped"),
@@ -685,6 +696,8 @@ interface DatabaseRow {
   missing_target_object_id: string | null
   missing_target_batch_ordinal: number | null
   missing_target_first_seen_at: string | null
+  last_progress_at: string | null
+  last_progress_attempt: number | null
   source_rows_read: number
   source_rows_skipped: number
   source_changes_read: number | null

@@ -18,6 +18,7 @@ import {
   planProjectionRunFinish,
   projectionRunExecution,
   projectionRunNotFound,
+  projectionRunProgressed,
   publicProjectionRunRecord,
   replacementProjectionOf,
   requireTelemetryProjectionRun,
@@ -162,12 +163,17 @@ export class PgProjectionRunStorage implements ProjectionRunStorage {
       const existing = restoreProjectionRunRow(existingRow)
       assertGenericProgressDoesNotAdvanceTelemetry(existing, input.progress)
       const progress = mergeProjectionRunProgress(existing.progress, input.progress)
+      const progressed = projectionRunProgressed(existing.progress, progress)
       const [updated] = await tx<DatabaseRow[]>`
         UPDATE projection_runs
         SET
           source_rows_read = ${progress.sourceRowsRead},
           source_rows_skipped = ${progress.sourceRowsSkipped},
-          source_changes_read = ${progress.sourceChangesRead ?? null}
+          source_changes_read = ${progress.sourceChangesRead ?? null},
+          last_progress_at = CASE WHEN ${progressed}::boolean THEN now() ELSE last_progress_at END,
+          last_progress_attempt = CASE
+            WHEN ${progressed}::boolean THEN attempt ELSE last_progress_attempt
+          END
         WHERE project_id = ${input.projectId}
           AND id = ${input.id}
           AND status = ${"running"}
@@ -554,6 +560,11 @@ function restoreProjectionRunRow(row: DatabaseRow): StoredProjectionRunRecord {
     missingTargetFirstSeenAt: row.missing_target_first_seen_at
       ? new Date(row.missing_target_first_seen_at)
       : undefined,
+    lastProgressAt: row.last_progress_at ? new Date(row.last_progress_at) : undefined,
+    lastProgressAttempt: optionalDatabaseSafeInteger(
+      row.last_progress_attempt,
+      "lastProgressAttempt"
+    ),
     progress: {
       sourceRowsRead: databaseSafeInteger(row.source_rows_read, "sourceRowsRead"),
       sourceRowsSkipped: databaseSafeInteger(row.source_rows_skipped, "sourceRowsSkipped"),
@@ -615,6 +626,8 @@ interface DatabaseRow {
   missing_target_object_id: string | null
   missing_target_batch_ordinal: number | string | null
   missing_target_first_seen_at: Date | string | null
+  last_progress_at: Date | string | null
+  last_progress_attempt: number | string | null
   source_rows_read: number | string
   source_rows_skipped: number | string
   source_changes_read: number | string | null
