@@ -14,6 +14,7 @@ import {
 import type { AzureSandboxClient } from "./azure-client"
 import { AzureCommandExecution, resolveCommand } from "./command-execution"
 import { AzureFilePolicyError, materializeFiles, prepareFiles } from "./file-materialization"
+import { MAX_COMMAND_OUTPUT_BYTES } from "./guest/limits"
 import { type AzureLifecycleOptions, deleteAzureSandbox, stopAzureSandbox } from "./lifecycle"
 import { installAzureCredentials } from "./request-credentials"
 
@@ -22,6 +23,7 @@ export class AzureSandbox implements Sandbox {
   readonly provider = "azure"
   /** The guest supervisor takes a 32-bit timeout. */
   readonly maxCommandTimeout = MAX_TIMER_DELAY_MS
+  readonly maxCommandOutput = MAX_COMMAND_OUTPUT_BYTES
   readonly workingDirectory: string
   private currentStatus: SandboxStatus = "running"
   private stopPromise: Promise<void> | undefined

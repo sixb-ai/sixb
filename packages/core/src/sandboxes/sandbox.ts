@@ -39,6 +39,12 @@ export interface CommandResult {
   readonly durationMs: number
   /** True when the command was killed because it exceeded timeout. */
   readonly timedOut?: boolean
+  /**
+   * True when the command printed more on a stream than its sandbox's
+   * {@link Sandbox.maxCommandOutput}: that stream holds only its first bytes, up to the limit. The
+   * command itself ran on as it would have.
+   */
+  readonly outputTruncated?: boolean
 }
 
 /**
@@ -167,6 +173,13 @@ export interface Sandbox {
    * provider should declare it. A caller asks for the timeout it wants and lets the provider cap it.
    */
   readonly maxCommandTimeout?: number
+  /**
+   * The most a command's result holds of each of its streams, in bytes, where the provider bounds
+   * it. A command that prints more runs on, and its result is `outputTruncated`. Absent, a result
+   * holds everything a command printed. A caller that moves data through a command's output, such
+   * as a file read as base64, keeps each command's share under it.
+   */
+  readonly maxCommandOutput?: number
 
   /** Optional secure injection capability. Replaces all credentials on this session only.
    * An empty list removes injection. Guest commands must never be able to read a secret.

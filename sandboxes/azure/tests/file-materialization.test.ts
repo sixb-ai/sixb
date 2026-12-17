@@ -34,6 +34,9 @@ function fixture() {
       deleted = true
     },
     setEgressPolicy: async () => {},
+    readFile: async () => {
+      throw new Error("unused")
+    },
     writeFile: async (_id, path, contents, mode) => {
       events.push("upload")
       uploads.push({ path, contents, mode })

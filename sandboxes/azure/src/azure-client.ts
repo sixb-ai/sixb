@@ -64,6 +64,11 @@ export interface AzureSandboxClient {
     mode?: number,
     options?: AzureRequestOptions
   ): Promise<void>
+  /**
+   * A file's bytes, read as root with every link followed: only for a path no workload can
+   * write, such as the supervisor's own files.
+   */
+  readFile(id: string, path: string, options?: AzureRequestOptions): Promise<Uint8Array>
   setEgressPolicy(
     id: string,
     policy: AzureEgressPolicy,
@@ -101,7 +106,7 @@ interface Request {
   readonly success: readonly number[]
   readonly body?: BodyInit
   readonly contentType?: string
-  readonly response?: "json"
+  readonly response?: "json" | "bytes"
   readonly query?: Record<string, string>
 }
 
@@ -180,7 +185,7 @@ export function createAzureSandboxClient(
             headers: {
               Authorization: `Bearer ${token.token}`,
               "Content-Type": input.contentType ?? "application/json",
-              Accept: "application/json",
+              Accept: input.response === "bytes" ? "application/octet-stream" : "application/json",
             },
             body: input.body,
             signal: controller.signal,
@@ -191,6 +196,7 @@ export function createAzureSandboxClient(
             throw new AzureSandboxRequestError(operation, "http", response.status)
           }
           phase = "response"
+          if (input.response === "bytes") return new Uint8Array(await response.arrayBuffer())
           if (input.response !== "json") {
             await response.body?.cancel()
             return undefined
@@ -289,6 +295,18 @@ export function createAzureSandboxClient(
         opts
       )
     },
+    readFile: async (id, path, opts) =>
+      (await request(
+        {
+          operation: "read file",
+          method: "GET",
+          path: `${sandboxPath(id)}/files`,
+          success: [200],
+          response: "bytes",
+          query: { path },
+        },
+        opts
+      )) as Uint8Array,
     setEgressPolicy: async (id, policy, opts) => {
       await request(
         {

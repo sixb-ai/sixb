@@ -26,6 +26,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
+import { MAX_COMMAND_OUTPUT_BYTES, MAX_REPLY_BYTES } from "./limits"
 import {
   publishStagedFiles,
   setWorkloadsFrozen,
@@ -41,13 +42,7 @@ interface CommandInput {
   readonly timeoutMs: number
 }
 
-type StopReason =
-  | "cancelled"
-  | "timeout"
-  | "output-limit"
-  | "lease-expired"
-  | "supervisor-failed"
-  | "cleanup-failed"
+type StopReason = "cancelled" | "timeout" | "lease-expired" | "supervisor-failed" | "cleanup-failed"
 type ProcessOutcome = { readonly code: number } | { readonly error: true }
 
 /** Control files originate from the worker, but remain an explicit JSON boundary. */
@@ -89,7 +84,6 @@ function parseInput(text: string): CommandInput {
 }
 
 const SAFE_ENV = { PATH: "/usr/local/bin:/usr/bin:/bin", LANG: "C.UTF-8" }
-const MAX_OUTPUT = 1024 * 1024
 const LEASE_MS = 60_000
 const KILL_MS = 10_000
 async function bounded<T>(promise: Promise<T>, ms: number): Promise<T> {
@@ -150,16 +144,19 @@ async function worker(root: string, id: string): Promise<void> {
   let groupCreated = false
   let stdout: Buffer = Buffer.alloc(0)
   let stderr: Buffer = Buffer.alloc(0)
+  let outputTruncated = false
   let result: { readonly exitCode: number } | undefined
   const cancelled = () => fs.existsSync(path.join(directory, "cancel"))
+  // A stream keeps its first bytes up to the limit and drops the rest, while the command runs on:
+  // the pipe is still drained, so a command that prints a lot never blocks on a full one.
   const collect = (stream: "stdout" | "stderr", data: Buffer): void => {
     const current = stream === "stdout" ? stdout : stderr
-    if (current.length + data.length > MAX_OUTPUT) {
-      reason ??= "output-limit"
-      return
-    }
-    if (stream === "stdout") stdout = Buffer.concat([current, data])
-    else stderr = Buffer.concat([current, data])
+    const room = MAX_COMMAND_OUTPUT_BYTES - current.length
+    if (data.length > room) outputTruncated = true
+    if (room <= 0) return
+    const kept = Buffer.concat([current, data.length > room ? data.subarray(0, room) : data])
+    if (stream === "stdout") stdout = kept
+    else stderr = kept
   }
   try {
     if (cancelled()) {
@@ -265,6 +262,7 @@ async function worker(root: string, id: string): Promise<void> {
               stderr: stderr.toString("utf8"),
               durationMs: performance.now() - started,
               ...(reason === "timeout" ? { timedOut: true } : {}),
+              ...(outputTruncated ? { outputTruncated: true } : {}),
             },
           }
     )
@@ -376,8 +374,11 @@ async function main(): Promise<unknown> {
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 })
     fs.writeFileSync(path.join(directory, "cancel"), "", { mode: 0o600 })
   } else if (action !== "status") throw new Error("unknown action")
-  if (fs.existsSync(path.join(directory, "result")))
-    return JSON.parse(fs.readFileSync(path.join(directory, "result"), "utf8"))
+  if (fs.existsSync(path.join(directory, "result"))) {
+    const result = fs.readFileSync(path.join(directory, "result"))
+    // Escaped as JSON, a result can outgrow the reply: the worker then reads its file.
+    return result.length < MAX_REPLY_BYTES ? JSON.parse(result.toString("utf8")) : { state: "file" }
+  }
   if (
     fs.existsSync(path.join(directory, "cancel")) &&
     !fs.existsSync(path.join(directory, "input"))

@@ -148,16 +148,23 @@ test.skipIf(!enabled)(
 )
 
 test.skipIf(!enabled)(
-  "Azure output overflow fails closed and reclaims the VM",
+  "Azure output past the limit is truncated, the command runs on and the VM stays",
   async () => {
     const sandbox = await createFactory().create()
     console.log(`[AzureE2E] Created overflow test ${sandbox.id}`)
     try {
-      await expect(
-        sandbox.runCommand("node", ["-e", "process.stdout.write('x'.repeat(2*1024*1024))"])
-      ).rejects.toThrow("1 MiB")
-      expect(sandbox.status).toBe("failed")
-      await expect(sandbox.runCommand("true")).rejects.toThrow("failed")
+      const limit = sandbox.maxCommandOutput as number
+      const result = await sandbox.runCommand("node", [
+        "-e",
+        "process.stdout.write('x'.repeat(2*1024*1024)); process.stderr.write('done'); process.exitCode = 3",
+      ])
+      expect(result).toMatchObject({ exitCode: 3, stderr: "done", outputTruncated: true })
+      expect(result.stdout).toBe("x".repeat(limit))
+      expect(sandbox.status).toBe("running")
+      expect(await sandbox.runCommand("echo", ["still here"])).toMatchObject({
+        exitCode: 0,
+        stdout: "still here\n",
+      })
     } finally {
       await sandbox.destroy()
       console.log(`[AzureE2E] Deleted overflow test ${sandbox.id}`)
