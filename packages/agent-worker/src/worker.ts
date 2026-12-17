@@ -320,6 +320,7 @@ export class AgentWorker extends ClaimWorker<AgentWork> {
       attempt: node.attempt,
       renew: () => agentNodes.renew(held),
       handBack: (outcome) => agentNodes.handBack({ ...held, ...outcome }),
+      read: () => agentNodes.getByNodeRunId(held),
       lostReason: () => new AgentExecutionLostError(node.nodeRunId),
       // As a run's: past its attempts, a node ends failed, and its workflow with it.
       execute: (leased, { givenUp, last }) =>

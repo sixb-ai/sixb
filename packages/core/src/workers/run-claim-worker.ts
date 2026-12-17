@@ -1,4 +1,4 @@
-import { withFailureMessage } from "../errors/internal"
+import { summarizeErrorMessage, withFailureMessage } from "../errors/internal"
 import { type BackoffPolicy, backoffDelay, waitUnlessAborted } from "../shared/backoff"
 import type {
   ClaimNextRunInput,
@@ -15,6 +15,7 @@ import { WorkerAbortError } from "./errors"
 
 /** Where a worker claims its runs from: the run table itself. */
 export interface RunClaimStorage<TRun> {
+  getById(params: { readonly projectId: string; readonly id: string }): Promise<StoredClaim | null>
   claimNext(input: ClaimNextRunInput): Promise<TakenRun<TRun> | null>
   renew(input: RenewRunInput): Promise<boolean>
   handBack(input: HandBackRunInput): Promise<boolean>
@@ -40,6 +41,8 @@ export type HeldRun<TRun> = TakenRun<TRun> & {
 
 export interface RunClaimWorkerConfig<TRun> {
   readonly projectId: string
+  /** What its runs are, as messages name them: `pipeline` gives "pipeline run 'r1'". */
+  readonly kind?: string
   readonly runs: RunClaimStorage<TRun>
   /** Where a run's durable execution is read. */
   readonly executions: Pick<ExecutionStorage, "getById">
@@ -67,6 +70,7 @@ const RUN_RETRY_BACKOFF: BackoffPolicy = { initialMs: 1_000, maxMs: 60_000 }
  */
 export abstract class RunClaimWorker<TRun extends ClaimedRun> extends ClaimWorker<TakenRun<TRun>> {
   protected readonly projectId: string
+  private readonly kind: string | undefined
   private readonly runs: RunClaimStorage<TRun>
   private readonly executions: Pick<ExecutionStorage, "getById">
   private readonly maxAttempts: number
@@ -74,6 +78,7 @@ export abstract class RunClaimWorker<TRun extends ClaimedRun> extends ClaimWorke
   constructor(config: RunClaimWorkerConfig<TRun>) {
     super(config.concurrency)
     this.projectId = config.projectId
+    this.kind = config.kind
     this.runs = config.runs
     this.executions = config.executions
     this.maxAttempts = config.maxAttempts ?? RUN_MAX_ATTEMPTS
@@ -125,19 +130,26 @@ export abstract class RunClaimWorker<TRun extends ClaimedRun> extends ClaimWorke
 
     const held = { projectId: this.projectId, id: run.id, executionToken: execution.token }
     return holdClaim({
-      name: `run '${run.id}'`,
+      name: this.kind ? `${this.kind} run '${run.id}'` : `run '${run.id}'`,
       claimedAt,
       signal,
       attempt: run.attempt,
       maxAttempts: this.maxAttempts,
       renew: () => this.runs.renew(held),
       handBack: (outcome) => this.runs.handBack({ ...held, ...outcome }),
+      read: () => this.runs.getById(held),
       retryAfterMs: (error) => this.retryAfterMs(run, error),
       spendsAttempt: (error) => this.spendsAttempt(error),
       execute: (leased, { givenUp }) =>
         this.executeRun({ ...taken, execution, ...(givenUp ? { givenUp } : {}) }, leased),
     })
   }
+}
+
+/** What a claim holds, as storage has it now. Every claim that takes it counts one more attempt. */
+export interface StoredClaim {
+  readonly status: string
+  readonly attempt: number
 }
 
 /** How a claim's attempts stand, as its execution is told. */
@@ -159,13 +171,15 @@ export interface HoldClaimInput {
   readonly attempt: number
   /** Executions it gets. Defaults to five. */
   readonly maxAttempts?: number
-  /** Extends the lease. False once another claim holds it. */
+  /** Extends the lease. False once this claim no longer holds it. */
   renew(): Promise<boolean>
   /** Lets go of the claim: spent when its execution failed, unspent when the worker stopped. */
   handBack(outcome: {
     readonly spentAttempt: boolean
     readonly retryAfterMs?: number
   }): Promise<boolean>
+  /** What the claim holds, as it now is: a lost lease is explained by it. */
+  read(): Promise<StoredClaim | null>
   /** How long a failed execution waits. Defaults to one second, doubling, at most a minute. */
   retryAfterMs?(error: unknown): number
   /** Whether a failed execution spent its attempt. Defaults to true. */
@@ -202,31 +216,28 @@ export async function holdClaim(input: HoldClaimInput): Promise<void> {
   } catch (error) {
     // No renewal goes out once the claim is handed back, and storage refuses one already sent.
     lease.stop()
-    if (lease.lost) return
+    if (lease.lost) {
+      await explainLostLease(input, maxAttempts, lease)
+      return
+    }
 
     // A worker that was stopped spent nothing.
     const stopped = signal.aborted
     const spent = !stopped && (input.spendsAttempt?.(error) ?? true)
+    const retryAfterMs = input.retryAfterMs?.(error) ?? backoffDelay(attempt - 1, RUN_RETRY_BACKOFF)
     try {
       const handedBack = await withinLease(
-        input.handBack(
-          stopped
-            ? { spentAttempt: false }
-            : {
-                spentAttempt: spent,
-                retryAfterMs:
-                  input.retryAfterMs?.(error) ?? backoffDelay(attempt - 1, RUN_RETRY_BACKOFF),
-              }
-        ),
+        input.handBack(stopped ? { spentAttempt: false } : { spentAttempt: spent, retryAfterMs }),
         name
       )
 
       // A claim the execution ended, as failed, has said all there is to say about its error.
       if (handedBack && spent) {
-        console.error(
-          `[SixbWorker] ${capitalized(name)} did not finish; it will be tried again.`,
-          error
-        )
+        const next =
+          attempt >= maxAttempts
+            ? "the next claim gives it up"
+            : `attempt ${attempt + 1} at ${new Date(Date.now() + retryAfterMs).toISOString()}`
+        logRetry(`${capitalized(name)} failed attempt ${attempt}; ${next}.`, error)
       }
     } catch (handBackError) {
       // Its lease runs out instead.
@@ -237,6 +248,52 @@ export async function holdClaim(input: HoldClaimInput): Promise<void> {
   }
 }
 
+/**
+ * Says what became of a claim whose lease was lost. A refused renewal does not say why, so the row
+ * does: another claim took it, or none did and its lease was over before the renewal came. One that
+ * was cancelled, or is over, has nothing left to say.
+ */
+async function explainLostLease(
+  input: HoldClaimInput,
+  maxAttempts: number,
+  lease: RunLease
+): Promise<void> {
+  const { name, attempt } = input
+  const subject = `${capitalized(name)} lost its lease during attempt ${attempt}`
+
+  const sayLapsed = (leaseEnds: Date) => {
+    const next =
+      attempt >= maxAttempts
+        ? `the first claim after ${leaseEnds.toISOString()} gives it up`
+        : `attempt ${attempt + 1} after ${leaseEnds.toISOString()}`
+    logRetry(`${subject}; ${next}.`, "Its lease could not be renewed in time.")
+  }
+
+  if (lease.lostBy === "expiry") return sayLapsed(new Date(Date.now() + LEASE_MARGIN_MS))
+
+  try {
+    const stored = await withinLease(input.read(), name)
+    if (stored?.status !== "running" && stored?.status !== "waiting") return
+    if (stored.attempt === attempt) return sayLapsed(new Date())
+
+    console.warn(`[SixbWorker] ${subject}; another claim took it.`)
+  } catch (error) {
+    console.error(`[SixbWorker] ${subject}, and storage could not say why.`, error)
+  }
+}
+
+/** One line per attempt that will be tried again: the error's own stack says nothing more. */
+function logRetry(what: string, reason: unknown): void {
+  const message = summarizeErrorMessage(reason).replace(/\s+/g, " ").trim()
+  const shown =
+    message.length > RETRY_REASON_MAX ? `${message.slice(0, RETRY_REASON_MAX)}…` : message
+
+  console.warn(`[SixbWorker] ${what} Reason: ${shown}`)
+}
+
+/** Enough of a reason to recognise it. */
+const RETRY_REASON_MAX = 300
+
 function capitalized(name: string): string {
   return name.charAt(0).toUpperCase() + name.slice(1)
 }
@@ -245,6 +302,8 @@ export interface RunLease {
   /** Aborts when the worker stops or the lease is lost. */
   readonly signal: AbortSignal
   readonly lost: boolean
+  /** How the lease was lost: storage refused a renewal, or none landed before it was nearly over. */
+  readonly lostBy: "refusal" | "expiry" | undefined
   stop(): void
 }
 
@@ -255,7 +314,7 @@ export interface KeepLeaseInput {
   readonly claimedAt: number
   /** The worker's stop. */
   readonly signal: AbortSignal
-  /** Extends the lease by `RUN_LEASE_MS`. False once another claim holds it. */
+  /** Extends the lease by `RUN_LEASE_MS`. False once this claim no longer holds it. */
   renew(): Promise<boolean>
   /** Why the execution aborts once the lease is gone. Defaults to a {@link WorkerAbortError}. */
   lostReason?(): Error
@@ -270,8 +329,10 @@ export function keepLease(input: KeepLeaseInput): RunLease {
   const { name, claimedAt, signal } = input
   const lost = new AbortController()
   const stopped = new AbortController()
+  let lostBy: RunLease["lostBy"]
 
-  const lose = () => {
+  const lose = (by: "refusal" | "expiry") => {
+    lostBy ??= by
     lost.abort(
       input.lostReason?.() ?? new WorkerAbortError(`[SixbWorker] Lost the lease of ${name}.`)
     )
@@ -281,7 +342,7 @@ export function keepLease(input: KeepLeaseInput): RunLease {
   let expiry: ReturnType<typeof setTimeout> | undefined
   const expireAfter = (since: number) => {
     clearTimeout(expiry)
-    expiry = setTimeout(lose, since + RUN_LEASE_MS - LEASE_MARGIN_MS - Date.now())
+    expiry = setTimeout(() => lose("expiry"), since + RUN_LEASE_MS - LEASE_MARGIN_MS - Date.now())
   }
   expireAfter(claimedAt)
 
@@ -292,7 +353,7 @@ export function keepLease(input: KeepLeaseInput): RunLease {
 
       const sentAt = Date.now()
       try {
-        if (!(await input.renew())) return lose()
+        if (!(await input.renew())) return lose("refusal")
         if (!stopped.signal.aborted) expireAfter(sentAt)
       } catch (error) {
         console.error(`[SixbWorker] Could not renew the lease of ${name}; retrying.`, error)
@@ -304,6 +365,9 @@ export function keepLease(input: KeepLeaseInput): RunLease {
     signal: AbortSignal.any([signal, lost.signal]),
     get lost() {
       return lost.signal.aborted
+    },
+    get lostBy() {
+      return lostBy
     },
     stop() {
       clearTimeout(expiry)

@@ -33,6 +33,7 @@ export class PipelineWorker extends RunClaimWorker<PipelineRunRecord> {
 
     super({
       projectId: host.id,
+      kind: "pipeline",
       runs: pipelineRunsStorage,
       executions: host.storage.executions,
       concurrency: options.concurrency,
