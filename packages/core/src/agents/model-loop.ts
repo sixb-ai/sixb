@@ -35,6 +35,7 @@ import type {
 import type { ModelCallCost, ModelReportedCost } from "../models/pricing"
 import type { ModelOutput, ModelTool } from "../models/tools"
 import { waitUnlessAborted } from "../shared/backoff"
+import { AgentToolPublicError } from "./errors"
 import { MODEL_CALL_RETRY, modelCallInterrupted, modelCallRetryDelay } from "./model-call-retry"
 import { withBilledReasoning } from "./replayed-reasoning"
 import { coerceToolInput } from "./tool-input-coercion"
@@ -744,6 +745,14 @@ async function executeToolCall(
     validateModelToolOutput(modelOutput, part.toolName)
   } catch (error) {
     const errorText = tool.errorText(error)
+    // Only a public error is worded for the model; another may reach it as a bare "An error
+    // occurred.", so it is logged here, or nothing would say what failed.
+    if (!(error instanceof AgentToolPublicError) && !signal.aborted) {
+      console.warn(
+        `[SixbModels] Tool '${part.toolName}' failed in model call '${callId}' (tool call '${part.toolCallId}'):`,
+        error
+      )
+    }
     await onEvent?.({
       type: "tool-output-error",
       toolCallId: part.toolCallId,

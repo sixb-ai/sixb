@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, jest, spyOn, test } from "bun:test"
+import { AgentToolPublicError } from "../src/agents/errors"
 import { MODEL_CALL_RETRY } from "../src/agents/model-call-retry"
 import { runModelLoop } from "../src/agents/model-loop"
 import type {
@@ -509,6 +510,44 @@ describe("runModelLoop", () => {
     expect(chunks.filter((chunk) => chunk.type.startsWith("tool-output-"))).toEqual([
       { type: "tool-output-error", toolCallId: "echo-1", toolName: "echo", errorText },
     ])
+  })
+
+  // Removal proof: drop the warning from executeToolCall in model-loop.ts.
+  test("logs a tool failure that is not worded for the model, and not one that is", async () => {
+    const warned = spyOn(console, "warn").mockImplementation(() => {})
+    const unexpected = new Error("output exceeded the limit")
+    try {
+      await runModelLoop({
+        model: modelFromCalls([
+          [
+            { type: "stream-start" },
+            { type: "tool-call", toolCallId: "echo-1", toolName: "echo", input: '{"value":"a"}' },
+            { type: "tool-call", toolCallId: "echo-2", toolName: "echo", input: '{"value":"b"}' },
+            finish("tool-calls"),
+          ],
+          [{ type: "stream-start" }, finish()],
+        ]),
+        messages: [],
+        tools: [
+          {
+            ...echo,
+            async execute(input: { value: string }) {
+              throw input.value === "a" ? unexpected : new AgentToolPublicError("a is missing")
+            },
+            errorText: () => "An error occurred.",
+          },
+        ],
+        maxSteps: 2,
+        signal: new AbortController().signal,
+      })
+
+      expect(warned.mock.calls).toEqual([
+        [expect.stringContaining("Tool 'echo' failed in model call"), unexpected],
+      ])
+      expect(warned.mock.calls[0]?.[0]).toContain("(tool call 'echo-1')")
+    } finally {
+      warned.mockRestore()
+    }
   })
 
   // Regression proof: remove the finishReason guard before structured-output parsing.
