@@ -304,10 +304,10 @@ describe("a runner outside the worker", () => {
   })
 
   // A model call streams nothing while the model thinks, which on a long conversation outlasts Bun's
-  // 10-second idle timeout: Bun closes the socket and the runner reads ECONNRESET. Bun 1.4.2 cuts a
-  // POST mid-stream this way, so no in-process fetch reproduces it; this pins the request that
-  // keeps the socket open. Removal proof: drop `server?.timeout(request, 0)` in
-  // agentRunSessionHandler.
+  // 10-second idle timeout: Bun closes the socket and the runner reads ECONNRESET. No in-process
+  // fetch reproduces it; this pins the request that asks to keep the socket open, and
+  // request-idle-timeout.e2e.ts proves over a real socket that Bun honors it. Removal proof: drop
+  // `server?.timeout(request, 0)` in agentRunSessionHandler.
   test("keeps its session's sockets open past Bun's idle timeout, and no one else's", async () => {
     const { app, person, ask, claim } = await setup()
     const timeouts: Array<{ readonly path: string; readonly seconds: number }> = []
