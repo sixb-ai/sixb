@@ -22,8 +22,8 @@ import { createTestBrowserPolicy } from "./helpers"
 // request it holds is the capped copy of the one Bun received, and Bun ignores a copy without a
 // word. Only a real socket shows the cut, and only after 10 real seconds.
 //
-// Removal proof (Bun 1.4.4): in `attachBunServer`, attach `bunServer` itself rather than its proxy,
-// then run `bun test --preload ./packages/server/tests/setup.ts
+// Removal proof (Bun 1.4.4): in `attachBunServer`, attach `bunServer` itself rather than
+// `serverForApp(bunServer)`, then run `bun test --preload ./packages/server/tests/setup.ts
 // ./packages/server/tests/request-idle-timeout.e2e.ts`. The runner reads ECONNRESET.
 
 const runners = defineGroup("runners")

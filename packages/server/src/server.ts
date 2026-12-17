@@ -68,11 +68,11 @@ import { BranchPreview, PreviewSocket } from "./routes/branch-preview"
 import { registerWebhookRoutes } from "./routes/webhooks"
 import { registerWebSocketRoutes } from "./routes/ws"
 import { ObjectQueryOpenApiSchemas } from "./schemas/objects"
+import { closeAfterOwnTimeout, serverForApp } from "./utils/idle-timeout"
 import {
   declaredBodyTooLarge,
   limitRequestBody,
   RequestBodyTooLargeError,
-  receivedRequest,
 } from "./utils/request-body"
 import {
   markRequestAuthorized,
@@ -796,7 +796,9 @@ async function startApiServer(
             options.resolveClientAddress(socketAddress, forwardedFor)
           )
         }
-        return timeRequest(request, options.timing, () => app.fetch(request))
+        return timeRequest(request, options.timing, () => app.fetch(request)).then((response) =>
+          closeAfterOwnTimeout(incoming, response)
+        )
       },
       websocket,
     }) as Parameters<typeof Bun.serve>[0]
@@ -997,28 +999,9 @@ async function waitUntilIdleOrTimeout(
   }
 }
 
-/** Bun's server methods that find a request's socket by the request they are given. */
-const SOCKET_METHODS: ReadonlySet<PropertyKey> = new Set(["requestIP", "timeout", "upgrade"])
-
-/**
- * Hands the app Bun's server as the app needs it. A request the app handles may be the capped copy
- * of the one Bun received (`limitRequestBody`), and Bun ignores a copy without a word: a route's
- * `server.timeout(request, 0)` would leave Bun to close a response that stays silent 10 seconds,
- * such as a model call while the model thinks. These methods take the request Bun received.
- */
+/** The app holds the capped copy of each request, which Bun does not know (see `serverForApp`). */
 function attachBunServer(app: SixbApp, bunServer: ReturnType<typeof Bun.serve>) {
-  const server = new Proxy(bunServer, {
-    get(target, key) {
-      const value: unknown = Reflect.get(target, key, target)
-      if (typeof value !== "function") return value
-      if (!SOCKET_METHODS.has(key)) return value.bind(target)
-
-      return (request: Request, ...rest: unknown[]) =>
-        value.call(target, receivedRequest(request), ...rest)
-    },
-  })
-
-  ;(app as unknown as { server: typeof bunServer }).server = server
+  ;(app as unknown as { server: typeof bunServer }).server = serverForApp(bunServer)
 }
 
 /**
