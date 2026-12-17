@@ -69,6 +69,7 @@ To send failures to a monitoring service, configure [onError](../logging/overvie
 | `internal.unexpected` | No | The exception has no specific code yet. | Inspect its `onError` report and correlation details. |
 | `object.not_found` | No | No object visible to the caller holds the value a [`getBy()`](../objects/overview.md#read-an-object) lookup asked for. | Treat it as no match: the SDK and the CLI return `null`. |
 | `object.unique_violation` | No | A write would give a [unique property](../ontology/properties.md#unique-values)'s value to a second object of the type, so nothing was committed. | Write another value, or first take it from the object that holds it. |
+| `pipeline.inputs_not_ready` | No | On a `cancelled` run: an input dataset had no committed version yet, so no step ran. The message names it. | Nothing for a pipeline that runs on a dataset's `updated()`: it runs again within two minutes of the dataset's first version. Request any other one again, or leave it to its next schedule. |
 | `pipeline.step_failed` | No | A step failed before committing its output. | Fix the cause and request a new pipeline run. |
 | `projection.definition_invalid` | No | Projection definition is invalid for its ontology or dataset. | Fix the definition and request a new run. |
 | `projection.execution_failed` | No | Projection materialization failed permanently. | Inspect the projection, pinned dataset version, and `onError` report. |

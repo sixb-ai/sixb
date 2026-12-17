@@ -260,61 +260,78 @@ describe("runPipelineJob", () => {
     expect(run?.error).toBeUndefined()
   })
 
-  test("fails clearly when an input has no committed version", async () => {
+  // Drop the `findUnreadyInputs` check from `runPipelineJob` to watch this run fail for good, as
+  // a pipeline triggered before its other input's first sync did.
+  test("ends a run whose input has no version yet before its first step, without failing", async () => {
+    const lakeStorage = new InMemoryLakeStorage()
     const cleanStep = definePipelineStep("clean-customers")
       .inputs({ rawCustomers: rawCustomersDataset })
       .output(customersDataset)
-      .run(async () => {})
-    const pipeline = definePipeline("customers").then(cleanStep)
+      .run(async ({ inputs, output }) => {
+        await output.writeRows(inputs.rawCustomers.readRows({ columns: ["id", "name"] }))
+      })
+    // Its input is the first step's output: ready once that step ran, whatever the lake holds now.
+    const countStep = definePipelineStep("count-customers")
+      .inputs({ customers: customersDataset })
+      .output(customerStatsDataset)
+      .run(async ({ inputs, output }) => {
+        let count = 0
+        for await (const _row of inputs.customers.readRows()) count += 1
+        await output.writeRows([{ metric: "customers", value: count }])
+      })
+    const pipeline = definePipeline("customers").then(cleanStep).then(countStep)
     const pipelineRunsStorage = createPipelineRunStorage()
     const runtime = createRuntime({
       pipelines: [pipeline],
-      datasets: [rawCustomersDataset, customersDataset],
+      datasets: [rawCustomersDataset, customersDataset, customerStatsDataset],
+      lakeStorage,
       pipelineRunsStorage,
     })
+    const failed: unknown[] = []
+    const finished: PipelineRunRecord[] = []
 
-    await expect(
-      runPipelineJob({
-        runtime,
-        job: {
-          id: "run_missing_input",
+    const notReady = await runPipelineJob({
+      runtime,
+      job: { id: "run_before_input", pipelineId: "customers" },
+      onRunFailed: (error) => failed.push(error),
+      onRunFinished: (run) => {
+        finished.push(run)
+      },
+    })
+
+    expect(notReady.run).toMatchObject({
+      status: "cancelled",
+      error: {
+        code: "pipeline.inputs_not_ready",
+        message:
+          "The pipeline did not run: an input has no committed version yet. Dataset 'raw.customers' (input 'rawCustomers' of step 'clean-customers') has no committed version yet.",
+        retryable: false,
+        details: {
           pipelineId: "customers",
+          runId: "run_before_input",
+          datasetIds: ["raw.customers"],
         },
-      })
-    ).rejects.toMatchObject({
-      code: "internal.unexpected",
-      retryable: false,
-      message:
-        "[SixbPipelineWorker] Pipeline 'customers' step 'clean-customers' input 'rawCustomers' dataset 'raw.customers' has no committed version.",
-      details: {
-        pipelineId: "customers",
-        pipelineRunId: "run_missing_input",
-        stepId: "clean-customers",
-        datasetId: "raw.customers",
       },
     })
-
-    const run = await pipelineRunsStorage.getById({
+    expect(failed).toEqual([])
+    expect(finished.map((run) => run.status)).toEqual(["cancelled"])
+    const { steps } = await pipelineRunsStorage.listSteps({
       projectId: runtime.id,
-      id: "run_missing_input",
+      pipelineRunId: "run_before_input",
     })
-    expect(run?.status).toBe("failed")
-    expect(run?.error).toMatchObject({
-      code: "pipeline.step_failed",
-      retryable: false,
-      details: {
-        pipelineId: "customers",
-        pipelineRunId: "run_missing_input",
-        stepId: "clean-customers",
-      },
-    })
-    expect(run?.error?.message).toBe("Pipeline step execution failed.")
+    expect(steps).toEqual([])
+    expect(await lakeStorage.getLatestVersion(customersDataset.id)).toBeNull()
 
-    const steps = await pipelineRunsStorage.listSteps({
-      projectId: runtime.id,
-      pipelineRunId: "run_missing_input",
+    await seedDatasetVersion(lakeStorage, rawCustomersDataset, [{ id: "cust_1", name: "Ada" }])
+    const ready = await runPipelineJob({
+      runtime,
+      job: { id: "run_after_input", pipelineId: "customers" },
     })
-    expect(steps.steps).toHaveLength(0)
+
+    expect(ready.run.status).toBe("succeeded")
+    expect(await collectRows(lakeStorage.readRows({ datasetId: customerStatsDataset.id }))).toEqual(
+      [{ metric: "customers", value: 1 }]
+    )
   })
 
   test("names the committed version and notifies nothing when the run cannot be finished", async () => {
@@ -928,11 +945,19 @@ for (const baseline of ["missing", "existing", "same-as-newer"] as const) {
     const ready = new Promise<void>((resolve) => {
       started = resolve
     })
+    // The step creates its output, then reads it and its input: the hold is on the input read the
+    // step makes, not on the one that tells the run its input has a version.
+    const createDataset = lakeStorage.createDataset.bind(lakeStorage)
+    let stepStarted = false
+    lakeStorage.createDataset = (definition) => {
+      if (definition.id === target.id) stepStarted = true
+      return createDataset(definition)
+    }
     const readLatest = lakeStorage.getLatestVersion.bind(lakeStorage)
     let holdSourceRead = true
     lakeStorage.getLatestVersion = async (datasetId) => {
       const version = await readLatest(datasetId)
-      if (datasetId === source.id && holdSourceRead) {
+      if (datasetId === source.id && stepStarted && holdSourceRead) {
         holdSourceRead = false
         started()
         await gate

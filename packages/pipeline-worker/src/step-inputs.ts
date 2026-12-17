@@ -81,6 +81,44 @@ export async function resolveStepInputs(input: {
   return resolved
 }
 
+/** An input a run cannot read yet: its dataset has no committed version. */
+export interface UnreadyStepInput {
+  readonly stepId: string
+  readonly name: string
+  readonly datasetId: string
+}
+
+/**
+ * The datasets this pipeline reads that have no committed version yet, each once, at the first
+ * input that reads it. A dataset an earlier step of the pipeline writes is ready by the time it is
+ * read, and an unregistered one is `resolveStepInputs`'s to report.
+ */
+export async function findUnreadyInputs(input: {
+  readonly runtime: PipelineWorkerContext
+  readonly pipeline: PipelineDefinition
+}): Promise<readonly UnreadyStepInput[]> {
+  const { runtime, pipeline } = input
+  const produced = new Set<string>()
+  const checked = new Set<string>()
+  const unready: UnreadyStepInput[] = []
+
+  for (const { step } of pipeline.graph.nodes) {
+    for (const [name, dataset] of Object.entries(step.inputs)) {
+      if (produced.has(dataset.id) || checked.has(dataset.id)) continue
+      if (!runtime.datasets.getById(dataset.id)) continue
+      checked.add(dataset.id)
+
+      if (!(await runtime.lakeStorage.getLatestVersion(dataset.id))) {
+        unready.push({ stepId: step.id, name, datasetId: dataset.id })
+      }
+    }
+
+    produced.add(step.output.id)
+  }
+
+  return unready
+}
+
 export function createStepInputs(input: {
   readonly lakeStorage: PipelineWorkerContext["lakeStorage"]
   readonly pipeline: PipelineDefinition

@@ -24094,7 +24094,8 @@
                                   "internal.unexpected",
                                   "runtime.cancelled",
                                   "queue.enqueue_failed",
-                                  "pipeline.step_failed"
+                                  "pipeline.step_failed",
+                                  "pipeline.inputs_not_ready"
                                 ]
                               },
                               "message": {
@@ -24505,7 +24506,8 @@
                                 "internal.unexpected",
                                 "runtime.cancelled",
                                 "queue.enqueue_failed",
-                                "pipeline.step_failed"
+                                "pipeline.step_failed",
+                                "pipeline.inputs_not_ready"
                               ]
                             },
                             "message": {
@@ -24731,7 +24733,8 @@
                                   "internal.unexpected",
                                   "runtime.cancelled",
                                   "queue.enqueue_failed",
-                                  "pipeline.step_failed"
+                                  "pipeline.step_failed",
+                                  "pipeline.inputs_not_ready"
                                 ]
                               },
                               "message": {
@@ -24929,7 +24932,8 @@
                                 "internal.unexpected",
                                 "runtime.cancelled",
                                 "queue.enqueue_failed",
-                                "pipeline.step_failed"
+                                "pipeline.step_failed",
+                                "pipeline.inputs_not_ready"
                               ]
                             },
                             "message": {
@@ -25072,7 +25076,8 @@
                                   "internal.unexpected",
                                   "runtime.cancelled",
                                   "queue.enqueue_failed",
-                                  "pipeline.step_failed"
+                                  "pipeline.step_failed",
+                                  "pipeline.inputs_not_ready"
                                 ]
                               },
                               "message": {
@@ -33060,6 +33065,7 @@
                                               "queue.enqueue_failed",
                                               "object.not_found",
                                               "object.unique_violation",
+                                              "pipeline.inputs_not_ready",
                                               "pipeline.step_failed",
                                               "projection.definition_invalid",
                                               "projection.execution_failed",
@@ -41821,6 +41827,7 @@
                         "queue.enqueue_failed",
                         "object.not_found",
                         "object.unique_violation",
+                        "pipeline.inputs_not_ready",
                         "pipeline.step_failed",
                         "projection.definition_invalid",
                         "projection.execution_failed",
@@ -48526,6 +48533,7 @@
                                                     "queue.enqueue_failed",
                                                     "object.not_found",
                                                     "object.unique_violation",
+                                                    "pipeline.inputs_not_ready",
                                                     "pipeline.step_failed",
                                                     "projection.definition_invalid",
                                                     "projection.execution_failed",
@@ -50770,6 +50778,7 @@
                                                   "queue.enqueue_failed",
                                                   "object.not_found",
                                                   "object.unique_violation",
+                                                  "pipeline.inputs_not_ready",
                                                   "pipeline.step_failed",
                                                   "projection.definition_invalid",
                                                   "projection.execution_failed",
@@ -52224,6 +52233,7 @@
                                                     "queue.enqueue_failed",
                                                     "object.not_found",
                                                     "object.unique_violation",
+                                                    "pipeline.inputs_not_ready",
                                                     "pipeline.step_failed",
                                                     "projection.definition_invalid",
                                                     "projection.execution_failed",
@@ -53588,6 +53598,7 @@
                                                   "queue.enqueue_failed",
                                                   "object.not_found",
                                                   "object.unique_violation",
+                                                  "pipeline.inputs_not_ready",
                                                   "pipeline.step_failed",
                                                   "projection.definition_invalid",
                                                   "projection.execution_failed",
@@ -55955,6 +55966,7 @@
                                                   "queue.enqueue_failed",
                                                   "object.not_found",
                                                   "object.unique_violation",
+                                                  "pipeline.inputs_not_ready",
                                                   "pipeline.step_failed",
                                                   "projection.definition_invalid",
                                                   "projection.execution_failed",
@@ -63033,6 +63045,7 @@
                                           "queue.enqueue_failed",
                                           "object.not_found",
                                           "object.unique_violation",
+                                          "pipeline.inputs_not_ready",
                                           "pipeline.step_failed",
                                           "projection.definition_invalid",
                                           "projection.execution_failed",
@@ -63718,6 +63731,7 @@
                                         "queue.enqueue_failed",
                                         "object.not_found",
                                         "object.unique_violation",
+                                        "pipeline.inputs_not_ready",
                                         "pipeline.step_failed",
                                         "projection.definition_invalid",
                                         "projection.execution_failed",
@@ -64771,6 +64785,7 @@
                                           "queue.enqueue_failed",
                                           "object.not_found",
                                           "object.unique_violation",
+                                          "pipeline.inputs_not_ready",
                                           "pipeline.step_failed",
                                           "projection.definition_invalid",
                                           "projection.execution_failed",
@@ -65764,6 +65779,7 @@
                                                     "queue.enqueue_failed",
                                                     "object.not_found",
                                                     "object.unique_violation",
+                                                    "pipeline.inputs_not_ready",
                                                     "pipeline.step_failed",
                                                     "projection.definition_invalid",
                                                     "projection.execution_failed",

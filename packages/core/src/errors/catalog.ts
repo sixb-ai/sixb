@@ -194,6 +194,11 @@ export const SIXB_ERROR_DEFINITIONS = {
     publicMessage: "Another object already has this unique value.",
     retryable: false,
   },
+  // Not a failure: the run ended before its first step, and the message names what it waits for.
+  "pipeline.inputs_not_ready": {
+    publicMessage: "The pipeline did not run: an input has no committed version yet.",
+    retryable: false,
+  },
   "pipeline.step_failed": {
     publicMessage: "Pipeline step execution failed.",
     retryable: false,

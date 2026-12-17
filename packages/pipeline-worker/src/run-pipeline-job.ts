@@ -1,5 +1,5 @@
 import type { PipelineDefinition, SixbFailure } from "@sixb/core"
-import { captureSixbFailure } from "@sixb/core/internal/errors"
+import { captureSixbFailure, createSixbError, withFailureMessage } from "@sixb/core/internal/errors"
 import { resolveLoggingService } from "@sixb/core/internal/logging"
 import type { DatasetVersionRef } from "@sixb/core/lake-storage"
 import {
@@ -19,7 +19,9 @@ import {
   unwrapPipelineStepFailure,
 } from "./errors"
 import { runStep } from "./run-step"
+import { findUnreadyInputs, type UnreadyStepInput } from "./step-inputs"
 import type {
+  PipelineJob,
   PipelineRunFinishedHandler,
   PipelineRunResult,
   PipelineStepRunResult,
@@ -65,6 +67,23 @@ export async function runPipelineJob(input: RunPipelineJobInput): Promise<Pipeli
 
     const pipeline = requirePipeline(runtime.pipelines.getById(job.pipelineId), job)
     const recordedSteps = await readRecordedSteps(input)
+
+    // Nothing to compute from yet. Not a failure: the run ends before its first step, and a run
+    // queued once the input has a version reads it.
+    const unready = recordedSteps.size === 0 ? await findUnreadyInputs({ runtime, pipeline }) : []
+    if (unready.length > 0) {
+      const run = await runtime.pipelineRunsStorage.finish({
+        projectId: runtime.id,
+        id: job.id,
+        executionToken: job.executionToken,
+        status: "cancelled",
+        error: inputsNotReady(job, unready),
+      })
+
+      finished = true
+      await notifyRunFinished(input.onRunFinished, run)
+      return { run, steps }
+    }
 
     for (const [stepIndex, node] of pipeline.graph.nodes.entries()) {
       const recorded = recordedSteps.get(node.step.id)
@@ -170,6 +189,36 @@ export async function runPipelineJob(input: RunPipelineJobInput): Promise<Pipeli
   } finally {
     await logSession.flush()
   }
+}
+
+/** Why a run ended before its first step, as the run keeps it. */
+function inputsNotReady(
+  job: Pick<PipelineJob, "id" | "pipelineId">,
+  unready: readonly UnreadyStepInput[]
+): SixbFailure<PipelineRunFailureCode> {
+  const waitingFor = unready
+    .map(
+      ({ datasetId, name, stepId }) =>
+        `Dataset '${datasetId}' (input '${name}' of step '${stepId}') has no committed version yet.`
+    )
+    .join(" ")
+
+  const error = createSixbError(
+    "pipeline.inputs_not_ready",
+    `[SixbPipelineWorker] Pipeline run '${job.id}' did not run. ${waitingFor}`,
+    {
+      details: {
+        pipelineId: job.pipelineId,
+        runId: job.id,
+        datasetIds: unready.map(({ datasetId }) => datasetId),
+      },
+    }
+  )
+
+  return captureSixbFailure(withFailureMessage(error, waitingFor), {
+    allowedCodes: PIPELINE_RUN_FAILURE_CODES,
+    defaultCode: "pipeline.inputs_not_ready",
+  })
 }
 
 /**

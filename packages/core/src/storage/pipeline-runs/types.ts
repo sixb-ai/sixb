@@ -19,6 +19,7 @@ export const PIPELINE_RUN_FAILURE_CODES = [
   "runtime.cancelled",
   "queue.enqueue_failed",
   "pipeline.step_failed",
+  "pipeline.inputs_not_ready",
 ] as const satisfies readonly [SixbErrorCode, ...SixbErrorCode[]]
 
 export type PipelineRunFailureCode = (typeof PIPELINE_RUN_FAILURE_CODES)[number]

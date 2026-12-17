@@ -7954,6 +7954,7 @@ export type ListPipelinesResponses = {
           | "runtime.cancelled"
           | "queue.enqueue_failed"
           | "pipeline.step_failed"
+          | "pipeline.inputs_not_ready"
         message: string
         retryable: boolean
         at: string
@@ -8099,6 +8100,7 @@ export type GetPipelineResponses = {
           | "runtime.cancelled"
           | "queue.enqueue_failed"
           | "pipeline.step_failed"
+          | "pipeline.inputs_not_ready"
         message: string
         retryable: boolean
         at: string
@@ -8180,6 +8182,7 @@ export type ListPipelineRunsResponses = {
           | "runtime.cancelled"
           | "queue.enqueue_failed"
           | "pipeline.step_failed"
+          | "pipeline.inputs_not_ready"
         message: string
         retryable: boolean
         at: string
@@ -8263,6 +8266,7 @@ export type GetPipelineRunResponses = {
           | "runtime.cancelled"
           | "queue.enqueue_failed"
           | "pipeline.step_failed"
+          | "pipeline.inputs_not_ready"
         message: string
         retryable: boolean
         at: string
@@ -8309,6 +8313,7 @@ export type GetPipelineRunResponses = {
           | "runtime.cancelled"
           | "queue.enqueue_failed"
           | "pipeline.step_failed"
+          | "pipeline.inputs_not_ready"
         message: string
         retryable: boolean
         at: string
@@ -10751,6 +10756,7 @@ export type GetWorkflowAgentNodeExecutionResponses = {
                     | "queue.enqueue_failed"
                     | "object.not_found"
                     | "object.unique_violation"
+                    | "pipeline.inputs_not_ready"
                     | "pipeline.step_failed"
                     | "projection.definition_invalid"
                     | "projection.execution_failed"
@@ -13636,6 +13642,7 @@ export type RequestActionErrors = {
       | "queue.enqueue_failed"
       | "object.not_found"
       | "object.unique_violation"
+      | "pipeline.inputs_not_ready"
       | "pipeline.step_failed"
       | "projection.definition_invalid"
       | "projection.execution_failed"
@@ -16061,6 +16068,7 @@ export type ListAgentThreadMessagesResponses = {
                       | "queue.enqueue_failed"
                       | "object.not_found"
                       | "object.unique_violation"
+                      | "pipeline.inputs_not_ready"
                       | "pipeline.step_failed"
                       | "projection.definition_invalid"
                       | "projection.execution_failed"
@@ -16764,6 +16772,7 @@ export type PostAgentThreadMessageResponses = {
                       | "queue.enqueue_failed"
                       | "object.not_found"
                       | "object.unique_violation"
+                      | "pipeline.inputs_not_ready"
                       | "pipeline.step_failed"
                       | "projection.definition_invalid"
                       | "projection.execution_failed"
@@ -17313,6 +17322,7 @@ export type ListAgentThreadInboxResponses = {
                       | "queue.enqueue_failed"
                       | "object.not_found"
                       | "object.unique_violation"
+                      | "pipeline.inputs_not_ready"
                       | "pipeline.step_failed"
                       | "projection.definition_invalid"
                       | "projection.execution_failed"
@@ -17852,6 +17862,7 @@ export type UpdateAgentThreadInboxItemResponses = {
                       | "queue.enqueue_failed"
                       | "object.not_found"
                       | "object.unique_violation"
+                      | "pipeline.inputs_not_ready"
                       | "pipeline.step_failed"
                       | "projection.definition_invalid"
                       | "projection.execution_failed"
@@ -18542,6 +18553,7 @@ export type EditAgentThreadMessageResponses = {
                       | "queue.enqueue_failed"
                       | "object.not_found"
                       | "object.unique_violation"
+                      | "pipeline.inputs_not_ready"
                       | "pipeline.step_failed"
                       | "projection.definition_invalid"
                       | "projection.execution_failed"
@@ -21054,6 +21066,7 @@ export type ListAgentThreadApprovalsResponses = {
                 | "queue.enqueue_failed"
                 | "object.not_found"
                 | "object.unique_violation"
+                | "pipeline.inputs_not_ready"
                 | "pipeline.step_failed"
                 | "projection.definition_invalid"
                 | "projection.execution_failed"
@@ -21320,6 +21333,7 @@ export type DecideAgentApprovalResponses = {
                 | "queue.enqueue_failed"
                 | "object.not_found"
                 | "object.unique_violation"
+                | "pipeline.inputs_not_ready"
                 | "pipeline.step_failed"
                 | "projection.definition_invalid"
                 | "projection.execution_failed"
@@ -21699,6 +21713,7 @@ export type ListAgentApprovalsResponses = {
                 | "queue.enqueue_failed"
                 | "object.not_found"
                 | "object.unique_violation"
+                | "pipeline.inputs_not_ready"
                 | "pipeline.step_failed"
                 | "projection.definition_invalid"
                 | "projection.execution_failed"
@@ -22085,6 +22100,7 @@ export type ListObservedAgentThreadMessagesResponses = {
                       | "queue.enqueue_failed"
                       | "object.not_found"
                       | "object.unique_violation"
+                      | "pipeline.inputs_not_ready"
                       | "pipeline.step_failed"
                       | "projection.definition_invalid"
                       | "projection.execution_failed"

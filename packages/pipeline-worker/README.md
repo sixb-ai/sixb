@@ -33,6 +33,17 @@ Requires a lake storage provider — pipeline steps read dataset versions from i
 provider with `pipelineRuns` support. Both are checked at construction, so a missing provider fails at
 boot rather than on the first run.
 
+## Inputs not ready
+
+A run whose inputs include a dataset with no committed version, one no earlier step of the
+pipeline writes, has nothing to compute from: it ends `cancelled` with `pipeline.inputs_not_ready`
+before its first step, its error naming the datasets (`details.datasetIds`). The first version of the
+last of them runs the pipeline again: through its `updated()` schedule if it has one, or through the
+orchestrator's triggers pass, for a pipeline that any dataset's `updated()` runs. Until then the pass
+counts such a run as having read every version that existed when it started, so it does not start one
+per pass while the dataset stays empty. The check runs before the first step's output guard, and each
+step reads its inputs again after its guard.
+
 ## Recovery
 
 Each step commits one lake version, and a run can stop anywhere between them. `RunClaimWorker` claims
