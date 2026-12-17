@@ -12,6 +12,9 @@ import { receivedRequest } from "./request-body"
  * - Bun keeps that timeout on the socket once the response ends, so a kept-alive connection would
  *   carry it to its next requests and could then stay idle for good: `closeAfterOwnTimeout` closes
  *   the connection after the response.
+ *
+ * A route sets its timeout before it answers: the server decides how the connection ends when it
+ * gets the response, not once its body has streamed.
  */
 
 /** Bun's server methods that find a request's socket by the request they are given. */
