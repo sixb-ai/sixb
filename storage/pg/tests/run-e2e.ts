@@ -41,6 +41,10 @@ try {
       "test",
       `--parallel=${WORKERS}`,
       "--no-isolate",
+      // Several tests take 3.5 to 4.8 seconds on a runner, against bun's default bound of 5. The
+      // CI guard around this still fails a hang after 90 seconds of silence.
+      "--timeout",
+      "30000",
       "--preload",
       "./tests/setup.ts",
       ...process.argv.slice(2),
