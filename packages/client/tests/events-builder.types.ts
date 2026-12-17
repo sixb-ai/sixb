@@ -276,7 +276,8 @@ events
         | "internal.unexpected"
         | "runtime.cancelled"
         | "queue.enqueue_failed"
-        | "pipeline.step_failed" = event.payload.error.code
+        | "pipeline.step_failed"
+        | "pipeline.inputs_not_ready" = event.payload.error.code
       const message: string = event.payload.error.message
       // @ts-expect-error — pipeline lifecycle failures expose only their primitive's code union.
       const datasetCode: "dataset.not_found" = event.payload.error.code

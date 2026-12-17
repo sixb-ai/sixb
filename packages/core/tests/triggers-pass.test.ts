@@ -27,6 +27,7 @@ import {
 const INTERVAL_MS = 30_000
 
 const orders = defineDataset("raw.orders", { schema: [col("id", "string")] })
+const customers = defineDataset("raw.customers", { schema: [col("id", "string")] })
 const report = defineDataset("orders.report", { schema: [col("id", "string")] })
 
 const ordersUpdated = defineSchedule("orders.updated").on(events.dataset(orders).updated())
@@ -69,7 +70,7 @@ function createScene() {
   const host = new SixbHost({
     id: "project",
     ontology: [],
-    datasets: [orders, report],
+    datasets: [orders, customers, report],
     pipelines: [buildReport],
     schedules: [ordersUpdated, daily],
     broker: new InMemoryBroker(),
@@ -116,10 +117,13 @@ function createScene() {
   /** One that sees every commit as old enough that its event should have arrived. */
   const later = () => Date.now() + 2 * INTERVAL_MS
 
-  async function commit(id: string): Promise<DatasetVersion> {
+  async function commit(
+    id: string,
+    dataset: typeof orders | typeof customers = orders
+  ): Promise<DatasetVersion> {
     tick()
-    await lakeStorage.createDataset(orders)
-    const write = await lakeStorage.beginWrite({ dataset: orders, mode: "snapshot" })
+    await lakeStorage.createDataset(dataset)
+    const write = await lakeStorage.beginWrite({ dataset, mode: "snapshot" })
     await write.writeRows([{ id }])
     return write.commit()
   }
@@ -138,7 +142,7 @@ function createScene() {
 
   async function run(
     id: string,
-    status: "succeeded" | "failed" | "cancelled" | "running",
+    status: "succeeded" | "failed" | "cancelled" | "notReady" | "running",
     read: readonly DatasetVersion[] = []
   ): Promise<void> {
     tick()
@@ -170,6 +174,17 @@ function createScene() {
         at: new Date().toISOString(),
       }
       await storage.pipelineRuns.finish({ id, projectId: "project", status, error })
+      return
+    }
+    if (status === "notReady") {
+      const error = {
+        code: "pipeline.inputs_not_ready" as const,
+        message: "Dataset 'raw.customers' has no committed version yet.",
+        retryable: false,
+        details: { datasetIds: [customers.id] },
+        at: new Date().toISOString(),
+      }
+      await storage.pipelineRuns.finish({ id, projectId: "project", status: "cancelled", error })
       return
     }
     await storage.pipelineRuns.finish({ id, projectId: "project", status })
@@ -461,6 +476,61 @@ describe("triggersPass", () => {
       const [next] = await queuedRuns(scene.storage)
       expect(next?.id).toBeDefined()
       expect(next?.id).not.toBe(recovered!.id)
+    })
+
+    test("inputs not ready: it saw every version there was, so it does not fire again", async () => {
+      // Red check: count every cancelled run alike in `countsAsRead`; each pass starts a run that
+      // ends not ready again, for as long as the other input has no version.
+      const scene = createScene()
+      await scene.commit("order-1")
+      await scene.run("waiting-for-customers", "notReady")
+
+      await scene.createPass().run(signal, scene.later())
+
+      expect(await queuedRuns(scene.storage)).toEqual([])
+    })
+
+    test("inputs not ready: a version committed after it fires", async () => {
+      const scene = createScene()
+      await scene.commit("order-1")
+      await scene.run("waiting-for-customers", "notReady")
+      await scene.commit("order-2")
+
+      await scene.createPass().run(signal, scene.later())
+
+      expect(await queuedRuns(scene.storage)).toHaveLength(1)
+    })
+
+    // `raw.customers` triggers nothing: no event runs the pipeline for it. Red check: return true
+    // instead of `settled` in `settleTrigger`; the pass forgets the pipeline before they arrive.
+    test("inputs not ready: the first version of the input it missed fires, once", async () => {
+      const scene = createScene()
+      const read = await scene.commit("order-1")
+      await scene.run("last", "succeeded", [read])
+      await scene.run("waiting-for-customers", "notReady")
+      const pass = scene.createPass([TRIGGER, { ...TRIGGER, datasetId: report.id }])
+      await pass.run(signal, scene.later())
+      expect(await queuedRuns(scene.storage)).toEqual([])
+
+      const first = await scene.commit("customer-1", customers)
+      // Left to its event first, as any version is.
+      await pass.run(signal, first.createdAt.getTime() + INTERVAL_MS - 1)
+      expect(await queuedRuns(scene.storage)).toEqual([])
+
+      await pass.run(signal, scene.later())
+      await pass.run(signal, scene.later())
+
+      const queued = await queuedRuns(scene.storage)
+      expect(queued).toHaveLength(1)
+      const execution = await scene.storage.executions.getById({
+        projectId: "project",
+        id: queued[0]!.executionId,
+      })
+      expect(execution?.source).toEqual({
+        type: "datasetVersion",
+        datasetId: customers.id,
+        versionId: first.versionId,
+      })
     })
 
     test("none: a first run stays the user's or the next event's", async () => {

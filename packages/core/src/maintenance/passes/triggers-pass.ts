@@ -41,6 +41,14 @@ interface PipelineReads {
   /** The newest run that was not cancelled: what counts as having read. */
   readonly counted: PipelineRunRecord | undefined
   readonly stepsOfCounted: readonly PipelineStepRunRecord[]
+  /** Set when the newest run found inputs with no version. */
+  readonly missed?: MissedInputs
+}
+
+/** What a run that ended not ready waits for. */
+interface MissedInputs {
+  /** The version that completed them, once every one of them has a version. */
+  readonly arrived: DatasetVersion | undefined
 }
 
 /**
@@ -54,6 +62,8 @@ interface PipelineReads {
  * | ------------------ | ------------------------------------------------------------ |
  * | queued or running  | Look again next pass: it may have read before the change.    |
  * | failed             | What it read counts as read, so a failure is not retried.    |
+ * | inputs not ready   | Fires once the inputs it missed have a version. Until then,  |
+ * |                    | it read what existed when it started, and is looked at again. |
  * | cancelled          | Does not count: the run before it decides.                   |
  * | none               | Nothing: a first run stays the user's or the next event's.   |
  *
@@ -128,19 +138,33 @@ class TriggerRecovery {
     const pipeline = reads.get(trigger.pipelineId)
     if (!pipeline) return true
 
-    const { latest, counted } = pipeline
+    const { latest, counted, missed } = pipeline
     if (isActive(latest) || (counted && isActive(counted))) return false
 
+    // The run that was asked for never happened, whatever this trigger's dataset holds.
+    if (missed?.arrived) return this.recover(trigger, missed.arrived, latest)
+
+    // The feed follows triggers only, so a pipeline that misses an input is looked at every pass.
+    const settled = missed === undefined
+
     const change = changes.get(trigger.datasetId)
-    if (!change) return true
+    if (!change) return settled
 
-    if (counted && hasRead(counted, pipeline.stepsOfCounted, trigger, change)) return true
+    if (counted && hasRead(counted, pipeline.stepsOfCounted, trigger, change)) return settled
 
+    return this.recover(trigger, change.version, latest)
+  }
+
+  /** Never settles the trigger: the next pass sees the run this starts, which may be cancelled. */
+  private async recover(
+    trigger: DatasetTrigger,
+    version: DatasetVersion,
+    latest: PipelineRunRecord
+  ): Promise<false> {
     // Its event is most likely on its way: firing now would start a second run beside its own.
-    if (this.now() - change.version.createdAt.getTime() < RECOVERY_INTERVAL_MS) return false
+    if (this.now() - version.createdAt.getTime() < RECOVERY_INTERVAL_MS) return false
 
-    // Unsettled still: the next pass sees this run, which may yet be cancelled.
-    await this.dispatch(trigger, change.version, latest)
+    await this.dispatch(trigger, version, latest)
     return false
   }
 
@@ -173,20 +197,53 @@ class TriggerRecovery {
     const { runs: latest } = await pipelineRuns.listLatestByPipelineIds({ projectId, pipelineIds })
     const counted = await this.readCountedRuns(latest)
     const steps = await this.readSteps([...counted.values()])
+    const missed = await this.readMissedInputs(latest)
 
     return new Map(
       latest.map((run) => {
         const countedRun = counted.get(run.pipelineId)
         const stepsOfCounted = countedRun ? (steps.get(countedRun.id) ?? []) : []
-        return [run.pipelineId, { latest: run, counted: countedRun, stepsOfCounted }]
+        const missedByRun = missed.get(run.id)
+
+        return [
+          run.pipelineId,
+          {
+            latest: run,
+            counted: countedRun,
+            stepsOfCounted,
+            ...(missedByRun ? { missed: missedByRun } : {}),
+          },
+        ]
       })
     )
+  }
+
+  /** By run id, for the runs that ended not ready: each names the datasets it found empty. */
+  private async readMissedInputs(
+    runs: readonly PipelineRunRecord[]
+  ): Promise<ReadonlyMap<string, MissedInputs>> {
+    const missed = new Map<string, MissedInputs>()
+
+    for (const run of runs) {
+      if (!endedNotReady(run)) continue
+
+      const versions: (DatasetVersion | null)[] = []
+      for (const datasetId of missedDatasetIds(run)) {
+        versions.push(await this.input.lakeStorage.getLatestVersion(datasetId))
+      }
+
+      const present = versions.filter((version) => version !== null)
+      const complete = present.length === versions.length
+      missed.set(run.id, { arrived: complete ? newest(present) : undefined })
+    }
+
+    return missed
   }
 
   private async readCountedRuns(
     latest: readonly PipelineRunRecord[]
   ): Promise<ReadonlyMap<string, PipelineRunRecord>> {
-    const cancelled = latest.filter((run) => run.status === "cancelled")
+    const cancelled = latest.filter((run) => !countsAsRead(run))
     const { runs: earlier } =
       cancelled.length === 0
         ? { runs: [] }
@@ -196,7 +253,7 @@ class TriggerRecovery {
             excludedStatus: "cancelled",
           })
 
-    const counted = latest.filter((run) => run.status !== "cancelled")
+    const counted = latest.filter(countsAsRead)
     return new Map([...counted, ...earlier].map((run) => [run.pipelineId, run]))
   }
 
@@ -259,6 +316,37 @@ function firesUpdated(version: DatasetVersion): boolean {
   return version.mode !== "schema" && (version.rowsChanged || version.lineageChanged)
 }
 
+/**
+ * A run that found an input with no version ended before reading anything, but it saw every version
+ * there was: firing again for those would end the same way, once per pass. Further back than the
+ * latest run, `excludedStatus` skips it with the other cancelled runs, which costs one run at most.
+ */
+function countsAsRead(run: PipelineRunRecord): boolean {
+  return run.status !== "cancelled" || endedNotReady(run)
+}
+
+function endedNotReady(run: PipelineRunRecord): boolean {
+  return run.status === "cancelled" && run.error?.code === "pipeline.inputs_not_ready"
+}
+
+/** As the pipeline worker records them with `pipeline.inputs_not_ready`. */
+function missedDatasetIds(run: PipelineRunRecord): readonly string[] {
+  const details = run.error?.details
+  if (typeof details !== "object" || details === null || !("datasetIds" in details)) return []
+
+  const { datasetIds } = details
+  if (!Array.isArray(datasetIds)) return []
+
+  return datasetIds.filter((datasetId) => typeof datasetId === "string")
+}
+
+function newest(versions: readonly DatasetVersion[]): DatasetVersion | undefined {
+  return versions.reduce<DatasetVersion | undefined>(
+    (latest, version) => (latest && latest.createdAt >= version.createdAt ? latest : version),
+    undefined
+  )
+}
+
 function isActive(run: PipelineRunRecord): boolean {
   return run.status === "queued" || run.status === "running"
 }
@@ -284,9 +372,10 @@ function hasRead(
 }
 
 /**
- * The same change from the same state gives the same run, so two passes land on one. The latest run
- * is part of it because a cancelled run does not count: the id of a run that was cancelled must
- * not come back, or the dispatch would find it and do nothing.
+ * The same change from the same state gives the same run, so two passes land on one, and so do two
+ * triggers of a pipeline that missed an input. The latest run is part of it because a cancelled run
+ * does not count: the id of a run that was cancelled must not come back, or the dispatch would find
+ * it and do nothing.
  */
 function recoveredRunId(
   trigger: DatasetTrigger,
@@ -294,7 +383,7 @@ function recoveredRunId(
   latest: PipelineRunRecord
 ): string {
   const after = createHash("sha256").update(`${version.versionId}\u0000${latest.id}`).digest("hex")
-  return `pipeline:${trigger.pipelineId}:dataset:${trigger.datasetId}:recovered:${after}`
+  return `pipeline:${trigger.pipelineId}:dataset:${version.datasetId}:recovered:${after}`
 }
 
 function dispatchFailure(trigger: DatasetTrigger, error: unknown): Error {

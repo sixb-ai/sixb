@@ -59,6 +59,8 @@ export const campaignsUpdated = defineSchedule("campaigns-updated")
 
 Import the schedule and attach it to the pipeline with `.when()`. If the update's event is lost, the orchestrator notices within two minutes that the pipeline has not read the new version and runs it. A failed run counts as having read what it read, so it is not retried; a pipeline that never ran waits for you or the next update.
 
+A run that starts while one of its input datasets has no committed version yet, such as a new project whose other source has not synced, runs no step: it ends `cancelled`, with the code `pipeline.inputs_not_ready` and a message naming the dataset. Once that dataset has its first version, a pipeline that runs on any dataset's `updated()` runs again within two minutes, or at once if that dataset has such a schedule too. A pipeline with no `updated()` schedule waits for you or its next schedule.
+
 ```ts
 // pipelines/campaigns.ts
 import { campaignsUpdated } from "../schedules/campaigns"
