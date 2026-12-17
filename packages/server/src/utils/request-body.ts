@@ -75,9 +75,15 @@ function matchesSegments(segments: readonly string[], pattern: string): boolean 
 
 const requestBodyCaps = new WeakMap<Request, { lifted: boolean }>()
 
+/** Each capped copy, and the request Bun handed the server for it. */
+const receivedRequests = new WeakMap<Request, Request>()
+
 /**
  * Returns `request` with its body capped at `DEFAULT_REQUEST_BODY_LIMIT_BYTES`. Reading past the
  * cap fails with `RequestBodyTooLargeError`, which Elysia surfaces as a parse error.
+ *
+ * A request with a body comes back as a copy, which Bun does not know: `receivedRequest` finds the
+ * one Bun handed over.
  */
 export function limitRequestBody(request: Request): Request {
   if (!request.body) {
@@ -102,7 +108,16 @@ export function limitRequestBody(request: Request): Request {
     duplex: "half"
   })
   requestBodyCaps.set(limited, cap)
+  receivedRequests.set(limited, request)
   return limited
+}
+
+/**
+ * The request Bun handed the server for `request`, which may be its capped copy. Bun finds a
+ * request's socket only by that one, and ignores any other without a word.
+ */
+export function receivedRequest(request: Request): Request {
+  return receivedRequests.get(request) ?? request
 }
 
 /**
