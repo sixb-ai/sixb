@@ -203,7 +203,7 @@ describe("ProjectionWorker", () => {
       },
     })
     const { runId } = await dispatchProjectionRun(sixb, roomProjection.id, version)
-    const logged = spyOn(console, "error").mockImplementation(() => {})
+    const logged = spyOn(console, "warn").mockImplementation(() => {})
 
     const worker = new ProjectionWorker(sixb)
     await worker.start()
@@ -216,8 +216,7 @@ describe("ProjectionWorker", () => {
       // The execution that failed the run has ended, and handed nothing back.
       await worker.stop()
       expect(logged).not.toHaveBeenCalledWith(
-        `[SixbWorker] Run '${runId}' did not finish; it will be tried again.`,
-        expect.anything()
+        expect.stringContaining(`[SixbWorker] Projection run '${runId}' failed attempt`)
       )
       expect(run?.error).toMatchObject({
         code: "projection.execution_failed",
@@ -312,7 +311,7 @@ describe("ProjectionWorker", () => {
       retryAfterMs = input.retryAfterMs
       return handBack(input)
     }
-    const logged = spyOn(console, "error").mockImplementation(() => {})
+    const logged = spyOn(console, "warn").mockImplementation(() => {})
 
     const worker = new ProjectionWorker(sixb)
     await worker.start()

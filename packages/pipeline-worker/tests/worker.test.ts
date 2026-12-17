@@ -640,7 +640,7 @@ describe("PipelineWorker", () => {
   test("leaves a run it could not execute to a later claim, without reporting it", async () => {
     const fixture = await createUnstartedRunFixture()
     fixture.sixb.storage.executions.getById = () => Promise.reject(new Error("storage unavailable"))
-    const logged = spyOn(console, "error").mockImplementation(() => {})
+    const logged = spyOn(console, "warn").mockImplementation(() => {})
 
     try {
       const run = await fixture.runWorkerUntil((run) => run?.availableAt !== undefined)
@@ -648,10 +648,13 @@ describe("PipelineWorker", () => {
       expect(run).toMatchObject({ status: "running", attempt: 1 })
       expect(run?.availableAt?.getTime()).toBeGreaterThan(Date.now())
       expect(fixture.reports).toEqual([])
-      expect(logged).toHaveBeenCalledWith(
-        "[SixbWorker] Run 'run-never-starts' did not finish; it will be tried again.",
-        expect.any(Error)
-      )
+      expect(logged.mock.calls).toEqual([
+        [
+          expect.stringMatching(
+            /^\[SixbWorker\] Pipeline run 'run-never-starts' failed attempt 1; attempt 2 at \S+Z\. Reason: storage unavailable$/
+          ),
+        ],
+      ])
     } finally {
       logged.mockRestore()
     }

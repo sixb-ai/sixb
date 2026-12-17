@@ -86,7 +86,9 @@ export class WorkflowWorker extends RunClaimWorker<WorkflowRunRecord> {
 
     super({
       projectId: host.id,
+      kind: "workflow",
       runs: {
+        getById: (params) => workflowRuns.getById(params),
         claimNext: (input) =>
           workflowRuns.claimNext({ ...input, definitionHashes, concurrencyLimits }),
         renew: (input) => workflowRuns.renew(input),

@@ -39,6 +39,7 @@ export class ProjectionWorker extends RunClaimWorker<ClaimedProjectionRun> {
 
     super({
       projectId: host.id,
+      kind: "projection",
       runs: projectionRunsStorage,
       executions: host.storage.executions,
       concurrency: options.concurrency,
