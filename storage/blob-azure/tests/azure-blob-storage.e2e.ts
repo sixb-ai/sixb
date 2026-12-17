@@ -27,7 +27,9 @@ function options(): AzureBlobStorageOptions {
     container: process.env.SIXB_AZURE_CONTAINER!,
     basePath,
     blockSizeBytes: 64 * 1024,
-    retries: 0,
+    // A client sometimes takes an idle keep-alive socket Azurite has just closed: "socket hang up",
+    // ECONNRESET. The SDK's first retry runs at once on a fresh socket, as it does in production.
+    retries: 1,
   }
 }
 
