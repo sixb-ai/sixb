@@ -27,7 +27,9 @@ function config(overrides: Partial<AzureBlobStorageOptions> = {}): AzureBlobStor
     container: process.env.SIXB_AZURE_CONTAINER!,
     basePath,
     blockSizeBytes: 64 * 1024,
-    retries: 0,
+    // A client sometimes takes an idle keep-alive socket Azurite has just closed: "socket hang up",
+    // ECONNRESET. The SDK's first retry runs at once on a fresh socket, as it does in production.
+    retries: 1,
     ...overrides,
   }
 }
@@ -482,9 +484,7 @@ describe("Azure SAS uploads", () => {
   })
 
   test("supports concurrent completions without trusting missing staging", async () => {
-    // Two clients need a socket at once, so one takes an idle keep-alive socket Azurite may have
-    // closed: "socket hang up". The SDK's first retry runs at once, and the test proves the same.
-    const options = config({ retries: 1 })
+    const options = config()
     const storage = new AzureBlobStorage(options)
     const bytes = new Uint8Array(128 * 1024).fill(11)
     const { upload, completion } = await session(storage, bytes)
