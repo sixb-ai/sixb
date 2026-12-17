@@ -2,7 +2,12 @@
 
 Sixb packages are versioned independently. Each release entry names the packages that shipped.
 
-## Unreleased
+## 2026-12-17 — Sixb 0.2.14
+
+0.2.14 serves the app and its API from one process, on one origin, and keeps background work in the
+project's storage instead of a queue, so Redis is needed only for events. Events name what changed
+instead of carrying the object, a branch runs actions without calling their writebacks, and vector
+search on PostgreSQL keeps working past 10,000 objects.
 
 ### Breaking changes
 
@@ -39,17 +44,153 @@ Sixb packages are versioned independently. Each release entry names the packages
   agent workers used to: a project that runs agents runs `sixb serve orchestrator`. In
   `sixb.deploy.ts`, `services.orchestrator` takes only an object; `true` or `false` is refused.
   Remove the setting.
-- Run `sixb db migrate`: it adds the `jobs` table and renames each run's lease column. Work held
-  by workers of the previous release is redone after its lease.
+- An object or link event names what changed instead of carrying the object: its ids, and
+  `changes`, which names each property `"created"`, `"updated"` or `"cleared"`. `properties` and
+  `propertyChanges` are gone, and so are `origin`, `executor`, `requestedBy` and `commitOrdinal`
+  on every event. Read the object for its values:
+
+  ```diff
+  - event.payload.properties.status
+  + event.payload.changes.status // "created" | "updated" | "cleared" | undefined
+  ```
+
+  A schedule's mapper, `.when(schedule, mapper)`, gets the ids too: pass the object's ref, and read
+  it in a step. `.where(...)` conditions are written and decided as before.
+- A telemetry write publishes one `telemetry.appended` event per series instead of one per point:
+  `count` points from `from` to `to`, and the newest as `latest` (`value`, `at`, `unit`).
 - After a writeback that returns a value, `.edits()` compiles only once the action declares
   `.simulate()`, which answers in the writeback's place on a branch. A writeback that returns
   nothing needs none: a branch answers it with no reply. See
   [Test on a branch](docs/actions/overview.md#test-on-a-branch).
+- `sixb actions request <action> --subject <id>` replaces `--subject-type` and `--subject-id`: the
+  type comes from the action, and `--type` names a subtype.
+- `OntologyMaintenanceOptions.terminalSourceRetentionMs` is gone: maintenance deletes the source
+  rows a re-read retires at its next pass, since nothing reads them.
 
-### Features
+### Highlights
 
-- A branch runs an action without calling its writeback: `.simulate()` returns the reply its edits
-  read, and a writeback that returns nothing gets none.
+- A branch runs an action without calling its writeback. `.simulate()` returns the reply its edits
+  read, and a writeback that returns nothing gets none:
+
+  ```ts
+  export const recordPayment = defineAction("recordPayment")
+    .on(Invoice)
+    .params({})
+    .writeback(async ({ target, sixb }) => { … }) // returns { receiptId }
+    .simulate(({ simulated }) => ({ receiptId: simulated.id("rcpt") }))
+    .edits(({ objects, subject, writeback }) => { … })
+  ```
+
+  A request can decide the reply, or a failure, for one run, and a workflow run for each of its
+  steps by key. Production refuses it with `action.simulated_in_production`:
+
+  ```bash
+  sixb actions request recordPayment --subject inv-1 --writeback '{"receiptId":"rcpt_declined"}'
+  sixb workflows start invoice-reminder --file input.json --fail sendReminder="Mailbox full"
+  ```
+
+  The Console's request form and run page, and the Agent, say that a branch simulates the
+  writeback.
+- On PostgreSQL, a vector search over more than 10,000 objects (fewer past 1,600 dimensions) reads
+  the profile's HNSW index instead of failing with `vector_work_limit_exceeded`. Filters, read
+  scopes and property permissions still yield `k` results, scored at full precision: 50,000
+  vectors of 1,536 dimensions in 15 ms. `sixb db migrate` builds the indexes, which need pgvector
+  0.8.0 or later; without one, a search past the limit fails with `vector_index_missing`. SQLite
+  searches exactly at any size.
+- Vector indexing waits out an embedding provider's rate limit instead of failing: a 429 sends the
+  group back to pending, after the provider's `retry-after`, for up to a day before it fails as
+  `vector.rate_limited`. The other groups for that model wait with it instead of being refused
+  too, and a group holds up to 64 objects and 64 KiB. Against a rate-limited provider, 16,600
+  objects were indexed in 8.6 minutes, where the quota alone allows 7.75. Conversation indexing
+  waits minutes for a limit instead of backing off for hours.
+- Send an object type's failed indexing again once you've fixed the cause, with
+  `sixb ontology retry-vectors <type> [--code <code>]` or
+  `POST /api/object-types/:objectTypeId/vectors/retry`. It needs edit and view grants on the type.
+  A group that fails together reaches `onError` once, as `vector.indexing.failed` with a `count`.
+- The events stream keeps at most 256 MB by default, set with the broker's `streamRetention`, and
+  an event weighs about 450 bytes instead of 10 KB: a bulk load of 96,554 events took 122 MB of
+  Redis instead of 1,176 MB. The orchestrator reports a gap retention left to `onError` as
+  `orchestrator.events.missed`, and `/ws/events` tells its clients to refetch.
+- A workflow claim stops at the first run it may take: with 13,000 runs queued, a claim takes 1 to
+  40 ms instead of 2 to 21 seconds. A worker whose claims fail after a database blip restarts its
+  claim loop at once, while the runs it holds go on under their leases.
+- Concurrent requests for runs, projection dispatches and action commits stop aborting each other
+  on PostgreSQL. Sync and pipeline run requests say whether they `created` the run, as workflow
+  requests do, and a trigger delivered again after a deploy gets back the run it joined instead of
+  queuing another.
+- An object or link projection runs one version at a time. A run a deploy interrupts finishes
+  as long as its attempts read further, gives way to the newest waiting version once two read
+  nothing new, and fails after five such attempts over an hour, where it used to retry forever.
+- A projection run reads only what the dataset changed when the definition change can't alter its
+  output, such as a new property nothing maps. A read of a whole dataset version writes only the
+  objects whose values it changes, and deletes the ones it no longer sees.
+- A link looked up by its whole key reads one row on PostgreSQL. Where one target held many
+  links, each lookup read every link to it, 60 to 70 ms apiece.
+- `@sixb/pg` runs on postgres.js 4.3.0. With 3.x, a transaction waiting for a connection that
+  closed at its lifetime waited forever, which hung a production orchestrator's maintenance.
+- `@sixb/ducklake` frees the catalog copies DuckLake caches for each schema version, which a
+  process following a busy lake on a server catalog kept until DuckDB's memory limit. Set the
+  budget with `duckdb: { maxCatalogCacheBytes }` (64 MiB by default, `false` keeps every copy).
+- Draw the Agent's chat in a React Native app: `@sixb/app/agent` exports `useAgentConversation`
+  and the pieces it is made of, with no DOM. Sockets authenticate there, and
+  `useObjectQueryLiveUpdates` waits while the app is in the background.
+- A designed document shown as pages is cut into real pages: links, selection and find work on
+  every page. Text keeps two lines at a page's foot and top, as print does, and pages are cut
+  again once their web fonts load.
+- On a phone, a document takes the keyboard only from a tap on its words, with the caret where you
+  tapped. Scrolling, long presses, links and to-dos leave the keyboard down, and a tall editor
+  shows its caret above the keyboard.
+- `@sixb/connector-github`: a GitHub App connector without `installationId` serves every account
+  the App is installed on, using the installation of the repository or organization each request
+  names. `gh.installations.list()` and `gh.installation(id)` list and pin installations, and
+  `repo().git.trees.get(sha, { recursive })` reads a commit's whole tree, past the 300 files
+  `compare()` returns.
+- Read a Samsara fleet with the new `@sixb/connector-samsara`: vehicles, drivers, tags, the
+  address book and its geofences, trips, driver assignments, vehicle readings and safety events.
+- Commands and file operations in a Vercel sandbox take one or two requests instead of up to 45:
+  the Agent writes 1 MiB in 0.2 s instead of 7.5 s, and runs a command in about 100 ms instead of
+  250 to 540.
+- A model call that records its usage retries for about a minute, so a database failover no
+  longer loses a billed call from usage and costs. An embedding call the provider refused records
+  zero usage, instead of leaving an AI limit's accounting unavailable for the rest of its period.
+- An action's `target` hands its date and timestamp properties over as `Date`s, as typed.
+- An Agent turn that runs outside the agent worker, such as on your computer, keeps a model call
+  open while the model thinks. One that streamed nothing for 10 seconds was cut.
+- The row of choices under a new conversation's composer goes when its first message is sent,
+  instead of dropping the composer when the thread opens.
+
+### Upgrade notes
+
+- Run `sixb db migrate`: PostgreSQL `137-sync-pipeline-run-joins` to `146-source-root-hashes`,
+  SQLite `131-sync-pipeline-run-joins` to `139-source-root-hashes`. They add the `jobs` table and
+  rename each run's lease column. Work held by workers of the previous release is redone after its
+  lease, and renders waiting in Redis are asked for again by the next write, read or look.
+- PostgreSQL `138-links-full-key-indexes` builds an index on `links`, which holds writes to it
+  while it builds. On a large `links` table, build it first without that lock:
+
+  ```sql
+  CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_links_target_key
+    ON links (project_id, target_type_id, target_id, link_id, source_type_id, source_id);
+  ```
+
+- Events already in the outbox or the stream in the old shape are delivered in the new one. This
+  release reads them; the next will not.
+- Third-party brokers: `subscribe()` takes `onTrimmed`, which a provider calls when retention
+  passed a subscriber's position, and `ensureStream()` applies the retention it is called with to
+  a stream that exists.
+
+### Package versions
+
+- `0.2.14`: `@sixb/core`, `@sixb/client`, `@sixb/server`, `@sixb/app`, `@sixb/ui`, `@sixb/cli`,
+  `@sixb/sixb`, `@sixb/agent`, `@sixb/orchestrator`, `@sixb/pg`, `@sixb/sqlite`, `@sixb/ducklake`,
+  `@sixb/agent-worker`, `@sixb/branch-worker`, `@sixb/lake-worker`, `@sixb/pipeline-worker`,
+  `@sixb/projection-worker`, `@sixb/render-worker`, `@sixb/sync-worker`, `@sixb/workflow-worker`,
+  `@sixb/deploy-ssh`, `create-sixb`.
+- `0.2.13`: `@sixb/sandboxes-vercel`, `@sixb/sandboxes-smolvm`, `@sixb/sandboxes-boxd`.
+- `0.2.5`: `@sixb/connector-github`, `@sixb/broker-redis`.
+- `0.2.2`: `@sixb/sandboxes-azure`, `@sixb/lake-local`.
+- `0.2.1`: `@sixb/broker-nats`.
+- `0.1.0` (new): `@sixb/connector-samsara`.
 
 ## 2026-12-10 — Sixb 0.2.13
 
@@ -272,9 +413,6 @@ meaning, and moves the document editors to Sixb's own engine. It replaces 0.2.11
   its size.
 - ⌘K's link field keeps the focus, so the address typed next goes into it rather than over the
   selected words.
-- `@sixb/connector-github` reads a commit's whole tree with `repo().git.trees.get(sha, { recursive
-  })`. Comparing two trees lists every file that differs between two commits, past the 300 files
-  `compare()` returns.
 - The composer's model chip folds to an icon on narrow screens.
 
 ### Upgrade notes

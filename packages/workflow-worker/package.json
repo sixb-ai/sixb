@@ -1,6 +1,6 @@
 {
   "name": "@sixb/workflow-worker",
-  "version": "0.2.13",
+  "version": "0.2.14",
   "description": "Worker that runs Sixb workflows",
   "keywords": [
     "sixb",

@@ -1,6 +1,6 @@
 {
   "name": "@sixb/sandboxes-smolvm",
-  "version": "0.2.12",
+  "version": "0.2.13",
   "description": "smolvm microVM sandbox provider for Sixb agents",
   "keywords": [
     "sixb",
