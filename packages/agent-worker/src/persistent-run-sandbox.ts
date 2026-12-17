@@ -400,6 +400,9 @@ class PersistentSandboxSession {
         return session.status
       },
       workingDirectory: session.workingDirectory,
+      ...(session.maxCommandOutput === undefined
+        ? {}
+        : { maxCommandOutput: session.maxCommandOutput }),
       ...(session.credentialedUrl
         ? { credentialedUrl: session.credentialedUrl.bind(session) }
         : {}),

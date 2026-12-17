@@ -1,10 +1,20 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { randomBytes } from "node:crypto"
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import type { CommandResult, RunCommandOptions } from "@sixb/core"
 import { LocalSandboxFactory } from "@sixb/sandboxes-local"
 import { listHandedSources } from "../src/child-files"
-import { SANDBOX_CONTEXT_DIRECTORY } from "../src/run-sandbox"
+import { endsWhenStopped, SANDBOX_CONTEXT_DIRECTORY } from "../src/run-sandbox"
 import {
   listSandboxFiles,
   readSandboxFile,
@@ -308,5 +318,101 @@ describe("readSandboxFiles", () => {
       "/link.png not_found",
       "0,255,10,13",
     ])
+  })
+})
+
+/** Keeps the first `maxCommandOutput` bytes of a command's streams, as Azure's sandbox does. */
+class BoundedOutputSandbox extends LocalBashSandbox {
+  readonly maxCommandOutput = 72 * 1024
+  readonly outputs: number[] = []
+  /** Runs after each command, as another command might between two reads. */
+  afterCommand: () => void = () => {}
+
+  override async runCommand(
+    command: string,
+    args?: readonly string[],
+    options?: RunCommandOptions
+  ): Promise<CommandResult> {
+    const result = await super.runCommand(command, args, options)
+    this.outputs.push(result.stdout.length)
+    this.afterCommand()
+    const kept = this.maxCommandOutput
+    if (result.stdout.length <= kept && result.stderr.length <= kept) return result
+    return {
+      ...result,
+      stdout: result.stdout.slice(0, kept),
+      stderr: result.stderr.slice(0, kept),
+      outputTruncated: true,
+    }
+  }
+}
+
+// Removal proof: drop pieceEnv from the read scripts' environment in sandbox-files.ts; each large
+// file then comes back in one command, past what the sandbox keeps, and the reads fail.
+describe("a file larger than a command's output holds", () => {
+  // Through the wrapper a run's tools get. Removal proof: drop maxCommandOutput from
+  // endsWhenStopped in run-sandbox.ts; the reads then fail as they do without pieces.
+  const bounded = () => {
+    const sandbox = new BoundedOutputSandbox(root)
+    const handle = {
+      sandbox: endsWhenStopped(sandbox, () => {}),
+      contextDirectory: SANDBOX_CONTEXT_DIRECTORY,
+    }
+    return { sandbox, handle }
+  }
+
+  test("is read in pieces, each within what the sandbox keeps", async () => {
+    const bytes = new Uint8Array(randomBytes(80_000))
+    writeFileSync(join(root, "data.json"), bytes)
+    const { sandbox, handle } = bounded()
+
+    const read = await readSandboxFile(handle, {
+      path: join(root, "data.json"),
+      maxBytes: 1024 * 1024,
+      signal,
+      timeoutMs: 10_000,
+    })
+
+    expect(read).toEqual(bytes)
+    // One command finds the size, then 6 KiB pieces, as base64 within 72 KiB less 64 KiB of room.
+    expect(sandbox.outputs).toHaveLength(1 + Math.ceil(80_000 / 6144))
+    expect(Math.max(...sandbox.outputs)).toBeLessThanOrEqual(sandbox.maxCommandOutput)
+  })
+
+  test("is read in pieces from a batch, while the small files share its command", async () => {
+    const large = new Uint8Array(randomBytes(20_000))
+    writeFileSync(join(root, "a.txt"), "first")
+    writeFileSync(join(root, "large.bin"), large)
+    writeFileSync(join(root, "b.txt"), "last")
+    const { sandbox, handle } = bounded()
+
+    const read = await readSandboxFiles(handle, {
+      paths: ["a.txt", "large.bin", "b.txt"].map((name) => join(root, name)),
+      maxBytes: 1024 * 1024,
+      signal,
+      timeoutMs: 10_000,
+    })
+
+    expect(read.map((file) => ("bytes" in file ? file.bytes : file.error))).toEqual([
+      new TextEncoder().encode("first"),
+      large,
+      new TextEncoder().encode("last"),
+    ])
+    expect(sandbox.outputs).toHaveLength(1 + Math.ceil(20_000 / 6144))
+  })
+
+  test("is refused as changed when its size changes between pieces", async () => {
+    writeFileSync(join(root, "growing.log"), randomBytes(20_000))
+    const { sandbox, handle } = bounded()
+    sandbox.afterCommand = () => appendFileSync(join(root, "growing.log"), "more")
+
+    const error = await readSandboxFile(handle, {
+      path: join(root, "growing.log"),
+      maxBytes: 1024 * 1024,
+      signal,
+      timeoutMs: 10_000,
+    }).catch((caught: unknown) => caught)
+
+    expect(error).toMatchObject({ reason: "changed" })
   })
 })

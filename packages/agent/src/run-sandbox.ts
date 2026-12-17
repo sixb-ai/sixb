@@ -180,6 +180,9 @@ export function endsWhenStopped(
       return session.status
     },
     workingDirectory: session.workingDirectory,
+    ...(session.maxCommandOutput === undefined
+      ? {}
+      : { maxCommandOutput: session.maxCommandOutput }),
     ...(session.setRequestCredentials
       ? { setRequestCredentials: session.setRequestCredentials.bind(session) }
       : {}),
