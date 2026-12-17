@@ -1,6 +1,7 @@
 import { LakeStorageError } from "@sixb/core/lake-storage"
 import type { DuckLakeStorageOptions } from "../types"
 import {
+  isCatalogBeingCreated,
   isCatalogConnectionLost,
   isServerCatalog,
   localCatalogCoordinationKey,
@@ -35,6 +36,9 @@ export interface DuckLakeAttachedRuntimeLease {
  * of the catalog for the next operation.
  */
 const DEFAULT_MAX_CATALOG_CACHE_BYTES = 64 * 1024 * 1024
+
+/** The waits before each rerun of `rerunWhenConnectionLost`: about 3.5 seconds in all. */
+const CATALOG_RERUN_DELAYS_MS = [0, 100, 250, 500, 1_000, 1_500]
 
 /**
  * Owns DuckDB/DuckLake runtime lifecycle for DuckLakeStorage.
@@ -303,21 +307,31 @@ export class DuckLakeConnectionManager {
   }
 
   /**
-   * Runs `work` once more, attached again, when a Quack catalog's server lost its connection: after
-   * a restart, or when another process created the catalog meanwhile. The server ran none of the
-   * statement that failed, and every unit of work here reads, or writes in one transaction that
-   * rolled back, so the rerun stores nothing twice. Staged rows outlive the reattach.
+   * Runs `work` again, attached anew, when a Quack catalog's server lost its connection (after a
+   * restart, or when another process upgraded the catalog meanwhile), or while another process is
+   * still creating the catalog. The server ran none of the statement that failed, and every unit of
+   * work here reads, or writes in one transaction that rolled back, so a rerun stores nothing
+   * twice. Staged rows outlive the reattach.
+   *
+   * A lost connection needs one rerun. Creating a catalog is many statements, and the processes
+   * that found it empty at once keep tripping over each other's until one finishes, so each rerun
+   * waits longer than the last (`CATALOG_RERUN_DELAYS_MS`) before the error is left to the caller.
    */
   private async rerunWhenConnectionLost<T>(work: () => Promise<T>): Promise<T> {
-    try {
-      return await work()
-    } catch (error) {
-      if (!isCatalogConnectionLost(error)) {
-        throw error
-      }
+    for (let rerun = 0; ; rerun++) {
+      try {
+        return await work()
+      } catch (error) {
+        const delayMs = CATALOG_RERUN_DELAYS_MS[rerun]
+        const quackCatalogUnsettled =
+          this.options.catalog.type === "quack" && isCatalogBeingCreated(error)
+        if (delayMs === undefined || !(isCatalogConnectionLost(error) || quackCatalogUnsettled)) {
+          throw error
+        }
 
-      this.reattachRequested = true
-      return work()
+        this.reattachRequested = true
+        if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs))
+      }
     }
   }
 

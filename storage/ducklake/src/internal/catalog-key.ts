@@ -48,3 +48,18 @@ export function isCatalogConnectionLost(error: unknown): boolean {
       error.message.includes("reattach to pick up the new version"))
   )
 }
+
+/**
+ * Another process is creating a new Quack catalog at the same moment: both found it empty and this
+ * one lost creating its tables, or this one found it half made. The statement did not run, and
+ * attaching again once the other process is done recovers.
+ */
+export function isCatalogBeingCreated(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    ((error.message.includes("Failed to initialize DuckLake") &&
+      error.message.includes("already exists")) ||
+      /Table with name "?ducklake_\w+"? does not exist/.test(error.message) ||
+      error.message.includes("Schema with name main does not exist"))
+  )
+}
