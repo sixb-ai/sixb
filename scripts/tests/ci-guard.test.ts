@@ -66,17 +66,24 @@ async function waitForExit(pid: number, withinMs: number): Promise<boolean> {
   return !isProcessAlive(pid)
 }
 
+/**
+ * The pid a fixture wrote. The file exists before the pid is in it, and an empty file read as
+ * `Number("")` is 0, which `killQuietly` would then send to this test's own process group: a
+ * loaded runner once did, and the worker died with every test it was running unnamed.
+ */
 async function readPid(path: string): Promise<number> {
-  for (let attempt = 0; attempt < 200 && !(await Bun.file(path).exists()); attempt++) {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const file = Bun.file(path)
+    const pid = (await file.exists()) ? Number(await file.text()) : 0
+    if (Number.isInteger(pid) && pid > 0) return pid
     await Bun.sleep(10)
   }
-  const pid = Number(await Bun.file(path).text())
-  expect(Number.isInteger(pid)).toBeTrue()
-  return pid
+  throw new Error(`[Test] No pid was written to ${path}.`)
 }
 
 function killQuietly(pid: number | null | undefined): void {
-  if (pid === null || pid === undefined) return
+  // 0 and below name process groups, this test's own among them.
+  if (pid === null || pid === undefined || pid <= 0) return
   try {
     process.kill(pid, "SIGKILL")
   } catch {
