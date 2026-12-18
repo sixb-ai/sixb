@@ -374,8 +374,9 @@ describe("a file larger than a command's output holds", () => {
     })
 
     expect(read).toEqual(bytes)
-    // One command finds the size, then 6 KiB pieces, as base64 within 72 KiB less 64 KiB of room.
-    expect(sandbox.outputs).toHaveLength(1 + Math.ceil(80_000 / 6144))
+    // One command finds the size, then 6 KiB pieces, as base64 within 72 KiB less 64 KiB of room,
+    // then one takes the digest.
+    expect(sandbox.outputs).toHaveLength(1 + Math.ceil(80_000 / 6144) + 1)
     expect(Math.max(...sandbox.outputs)).toBeLessThanOrEqual(sandbox.maxCommandOutput)
   })
 
@@ -398,7 +399,7 @@ describe("a file larger than a command's output holds", () => {
       large,
       new TextEncoder().encode("last"),
     ])
-    expect(sandbox.outputs).toHaveLength(1 + Math.ceil(20_000 / 6144))
+    expect(sandbox.outputs).toHaveLength(1 + Math.ceil(20_000 / 6144) + 1)
   })
 
   test("is refused as changed when its size changes between pieces", async () => {
@@ -408,6 +409,25 @@ describe("a file larger than a command's output holds", () => {
 
     const error = await readSandboxFile(handle, {
       path: join(root, "growing.log"),
+      maxBytes: 1024 * 1024,
+      signal,
+      timeoutMs: 10_000,
+    }).catch((caught: unknown) => caught)
+
+    expect(error).toMatchObject({ reason: "changed" })
+  })
+
+  // Removal proof: drop the digest check at the end of readSandboxFileInPieces in
+  // sandbox-files.ts; the read then returns the old first piece stitched to the new rest.
+  test("is refused as changed when it is rewritten at the same size between pieces", async () => {
+    writeFileSync(join(root, "data.db"), randomBytes(20_000))
+    const { sandbox, handle } = bounded()
+    sandbox.afterCommand = () => {
+      if (sandbox.outputs.length === 2) writeFileSync(join(root, "data.db"), randomBytes(20_000))
+    }
+
+    const error = await readSandboxFile(handle, {
+      path: join(root, "data.db"),
       maxBytes: 1024 * 1024,
       signal,
       timeoutMs: 10_000,

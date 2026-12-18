@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { posix } from "node:path"
 import type { CommandResult, FileRef } from "@sixb/core"
 import { isFileRef } from "@sixb/core/blob-storage"
@@ -191,7 +192,7 @@ export async function readSandboxFile(
   })
   if (result.exitCode === 3) throw sandboxFileReadError("too_large", input.maxBytes)
   if (result.exitCode === 6) {
-    return readSandboxFileInPieces(handle, { ...input, sizeBytes: Number(result.stdout.trim()) })
+    return readSandboxFileInPieces(handle, { ...input, sizeBytes: parseSize(result.stdout.trim()) })
   }
   if (result.exitCode !== 0) {
     throw new SandboxFileError(
@@ -201,7 +202,7 @@ export async function readSandboxFile(
   }
 
   const separator = result.stdout.indexOf("\n")
-  const sizeBytes = Number(result.stdout.slice(0, separator))
+  const sizeBytes = parseSize(result.stdout.slice(0, separator))
   const bytes = Buffer.from(
     separator < 0 ? "" : result.stdout.slice(separator + 1).trim(),
     "base64"
@@ -419,7 +420,7 @@ export async function readSandboxFiles(
   for (const [index, path] of input.paths.entries()) {
     const [status = "", size = "", data = ""] = (lines[index] ?? "").split("\t")
     if (status === "pieces") {
-      reads.push(await readInPieces(handle, { ...input, path, sizeBytes: Number(size) }))
+      reads.push(await readInPieces(handle, { ...input, path, sizeBytes: parseSize(size) }))
       continue
     }
     if (status !== "ok") {
@@ -428,7 +429,7 @@ export async function readSandboxFiles(
     }
 
     const bytes = Buffer.from(data, "base64")
-    if (bytes.byteLength !== Number(size)) reads.push({ path, error: "changed" })
+    if (bytes.byteLength !== parseSize(size)) reads.push({ path, error: "changed" })
     else
       reads.push({ path, bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) })
   }
@@ -475,7 +476,7 @@ function pieceEnv(handle: AgentSandboxHandle): Record<string, string> {
 /**
  * Read a file larger than one command prints, a piece to a command, {@link PIECES_AT_ONCE} at
  * once. Each piece checks the path again, as {@link readSandboxFile} does, and that the file still
- * holds `sizeBytes`.
+ * holds `sizeBytes`; the file's digest, taken after the last, checks what arrived as one version.
  */
 async function readSandboxFileInPieces(
   handle: AgentSandboxHandle,
@@ -510,7 +511,7 @@ async function readSandboxFileInPieces(
     }
     const separator = result.stdout.indexOf("\n")
     const piece = Buffer.from(separator < 0 ? "" : result.stdout.slice(separator + 1), "base64")
-    if (Number(result.stdout.slice(0, separator)) !== sizeBytes || piece.byteLength !== length) {
+    if (parseSize(result.stdout.slice(0, separator)) !== sizeBytes || piece.byteLength !== length) {
       throw sandboxFileReadError("changed", input.maxBytes)
     }
     bytes.set(piece, offset)
@@ -518,11 +519,31 @@ async function readSandboxFileInPieces(
 
   const reader = async () => {
     for (let offset = offsets.shift(); offset !== undefined; offset = offsets.shift()) {
-      await readPiece(offset)
+      try {
+        await readPiece(offset)
+      } catch (error) {
+        // The read has failed: the other readers take no further pieces.
+        offsets.length = 0
+        throw error
+      }
     }
   }
   await Promise.all(Array.from({ length: Math.min(PIECES_AT_ONCE, offsets.length) }, reader))
+
+  // Every piece saw the same size, but a file rewritten in place at that size between two of them
+  // would come back as two versions stitched together: once every piece is in, the file's digest
+  // has to be that of what arrived.
+  const after = await digestSandboxFile(handle, input)
+  const arrived = `sha256:${createHash("sha256").update(bytes).digest("hex")}`
+  if (after.sizeBytes !== sizeBytes || after.digest !== arrived) {
+    throw sandboxFileReadError("changed", input.maxBytes)
+  }
   return bytes
+}
+
+/** A size a read script printed, or NaN when it is not a plain count of bytes. */
+function parseSize(text: string): number {
+  return /^\d+$/.test(text) ? Number(text) : Number.NaN
 }
 
 /** The error {@link readSandboxFile} throws for a read of {@link readSandboxFiles} that failed. */
