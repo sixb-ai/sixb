@@ -458,7 +458,7 @@ async function readInPieces(
  * of a command's output, with room for the lines around it. Unbounded where the sandbox keeps all
  * of it, as most do.
  */
-function readPieceBytes(handle: AgentSandboxHandle): number {
+export function readPieceBytes(handle: AgentSandboxHandle): number {
   const kept = handle.sandbox.maxCommandOutput
   if (kept === undefined) return Number.POSITIVE_INFINITY
   return Math.max(3, Math.floor((kept - READ_OUTPUT_SLACK) / 4) * 3)
