@@ -8,7 +8,8 @@ const root = "/run/sixb-00000000-0000-0000-0000-000000000000"
 const finished = { exitCode: 7, stdout: "out\n", stderr: "err\n", durationMs: 12.5 }
 const done = (result: CommandResult = finished) => ({ state: "done", result })
 function fixture(
-  handler: (action: string, id: string, payload: string | undefined) => unknown | Promise<unknown>
+  handler: (action: string, id: string, payload: string | undefined) => unknown | Promise<unknown>,
+  readFile: (path: string) => string | undefined = () => undefined
 ) {
   const calls: string[] = []
   let deleted = false
@@ -42,6 +43,12 @@ function fixture(
       stopped = true
     },
     writeFile: async () => {},
+    readFile: async (_id, path) => {
+      calls.push("read")
+      const text = readFile(path)
+      if (text === undefined) throw new AzureSandboxRequestError("read file", "http", 404)
+      return new TextEncoder().encode(text)
+    },
     setEgressPolicy: async () => {},
   }
   const sandbox = new AzureSandbox(
@@ -136,6 +143,38 @@ test("guest timeout preserves partial output and leaves session reusable", async
   })
   timeout = false
   expect(await sandbox.runCommand("true")).toEqual(finished)
+  expect(sandbox.status).toBe("running")
+})
+
+// Removal proof: drop the outputTruncated pass-through from parseState in command-execution.ts.
+test("output past the guest's limit comes back truncated and leaves the session reusable", async () => {
+  const { sandbox, calls } = fixture((action) =>
+    action === "start" ? { state: "accepted" } : done({ ...finished, outputTruncated: true })
+  )
+  expect(sandbox.maxCommandOutput).toBe(1024 * 1024)
+  expect(await sandbox.runCommand("cat", ["big.json"])).toEqual({
+    ...finished,
+    outputTruncated: true,
+  })
+  expect(await sandbox.runCommand("true")).toEqual({ ...finished, outputTruncated: true })
+  expect(sandbox.status).toBe("running")
+  expect(calls).not.toContain("delete")
+})
+
+// Azure's exec reply keeps 1 MiB of stdout, so the supervisor answers `file` for a result whose JSON
+// is larger. Removal proof: drop the `file` branch from the control request in command-execution.ts.
+test("a result too large for the supervisor's reply is read from its file", async () => {
+  let id = ""
+  const large = { ...finished, stdout: "x".repeat(1024 * 1024), outputTruncated: true }
+  const { sandbox, calls } = fixture(
+    (action, commandId) => {
+      id = commandId
+      return action === "start" ? { state: "accepted" } : { state: "file" }
+    },
+    (path) => (path === `${root}/${id}/result` ? JSON.stringify(done(large)) : undefined)
+  )
+  expect(await sandbox.runCommand("cat", ["big.json"])).toEqual(large)
+  expect(calls).toEqual(["start", "status", "read"])
   expect(sandbox.status).toBe("running")
 })
 

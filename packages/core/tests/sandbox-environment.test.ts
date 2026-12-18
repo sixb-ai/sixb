@@ -128,6 +128,9 @@ test("initializes a Git project once in its own directory, and a source-free one
   await project.writeFiles([{ path: "notes.txt", contents: "draft" }])
   expect(f.files).toEqual(["/guest/repository/notes.txt"])
   expect(sandboxProjectDirectory(f.sandbox, true).workingDirectory).toBe(project.workingDirectory)
+  // What a command's result keeps still bounds the reads made through the project directory.
+  const bounded = { ...f.sandbox, maxCommandOutput: 1024 }
+  expect(sandboxProjectDirectory(bounded, true).maxCommandOutput).toBe(1024)
   expect(f.commands).toHaveLength(3)
 
   const sourceFree = fixture()

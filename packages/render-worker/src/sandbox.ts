@@ -143,7 +143,7 @@ async function runNode(
 
 /**
  * The most one command reads out of a sandbox: as much as fits in 1 MiB of output, which some
- * providers keep at most (Azure fails a command past it). In base64, a third larger, 720 KiB is
+ * providers keep at most (Azure's `maxCommandOutput`). In base64, a third larger, 720 KiB is
  * 960 KiB, which leaves room for each piece's line of JSON.
  *
  * A sandbox whose provider reads files itself (`Sandbox.readFile`) is read that way instead, a

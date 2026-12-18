@@ -31,6 +31,9 @@ function client(overrides: Partial<AzureSandboxClient> = {}): AzureSandboxClient
     },
     execute: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
     writeFile: async () => {},
+    readFile: async () => {
+      throw new Error("unused")
+    },
     setEgressPolicy: async () => {},
     stop: async () => {},
     delete: async () => {},

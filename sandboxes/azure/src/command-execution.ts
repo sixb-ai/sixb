@@ -145,7 +145,8 @@ export function resolveCommand(
 }
 
 interface CommandState {
-  readonly state: "pending" | "accepted" | "done"
+  /** `file`: the command is done, and its result is too large for the reply: read its file. */
+  readonly state: "pending" | "accepted" | "done" | "file"
   readonly result?: CommandResult
 }
 function parseState(text: string): CommandState {
@@ -160,16 +161,16 @@ function parseState(text: string): CommandState {
   if (value.state === "failed") {
     const reason = "reason" in value ? value.reason : undefined
     const detail =
-      reason === "output-limit"
-        ? "output exceeded the 1 MiB per-stream limit"
-        : reason === "lease-expired"
-          ? "worker heartbeat expired"
-          : reason === "cleanup-failed"
-            ? "process cleanup could not be confirmed"
-            : "guest supervisor failed"
+      reason === "lease-expired"
+        ? "worker heartbeat expired"
+        : reason === "cleanup-failed"
+          ? "process cleanup could not be confirmed"
+          : "guest supervisor failed"
     throw new SandboxError(`[Sandbox] Azure ${detail}.`)
   }
-  if (value.state === "pending" || value.state === "accepted") return { state: value.state }
+  if (value.state === "pending" || value.state === "accepted" || value.state === "file") {
+    return { state: value.state }
+  }
   if (
     value.state === "done" &&
     "result" in value &&
@@ -189,7 +190,8 @@ function parseState(text: string): CommandState {
       typeof result.durationMs === "number" &&
       Number.isFinite(result.durationMs) &&
       result.durationMs >= 0 &&
-      (!("timedOut" in result) || typeof result.timedOut === "boolean")
+      (!("timedOut" in result) || typeof result.timedOut === "boolean") &&
+      (!("outputTruncated" in result) || typeof result.outputTruncated === "boolean")
     ) {
       return {
         state: "done",
@@ -199,6 +201,9 @@ function parseState(text: string): CommandState {
           stderr: result.stderr,
           durationMs: result.durationMs,
           ...("timedOut" in result && result.timedOut ? { timedOut: true } : {}),
+          ...("outputTruncated" in result && result.outputTruncated
+            ? { outputTruncated: true }
+            : {}),
         },
       }
     }
@@ -231,7 +236,18 @@ export class AzureCommandExecution {
       )
       if (response.exitCode !== 0)
         throw new SandboxError("[Sandbox] Azure supervisor control request failed.")
-      return parseState(response.stdout)
+      const state = parseState(response.stdout)
+      if (state.state !== "file") return state
+
+      const result = await this.client.readFile(
+        this.sandboxId,
+        posix.join(this.root, commandId, "result"),
+        { signal: abortSignal }
+      )
+      const read = parseState(new TextDecoder().decode(result))
+      if (read.state !== "done")
+        throw new SandboxError("[Sandbox] Invalid Azure supervisor result.")
+      return read
     }
     let cancelled: boolean = signal.aborted
     const onAbort = () => {

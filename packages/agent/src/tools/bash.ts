@@ -1,4 +1,4 @@
-import type { CommandResult } from "@sixb/core"
+import type { CommandResult, Sandbox } from "@sixb/core"
 import type { JsonObject, JsonValue, ModelTool } from "@sixb/core/models"
 import type { BackgroundCommandState, BackgroundCommands } from "../background-commands"
 import { commandDirectory, loginShell } from "../login-shell"
@@ -92,9 +92,12 @@ export function createBashTool(
         signal,
       })
 
+      let stderr = result.stderr
+      if (result.outputTruncated) stderr = withNotice(stderr, truncationNotice(sandbox))
+      if (result.timedOut) stderr = withNotice(stderr, timeoutNotice(timeout))
       const output: BashToolOutput = {
         ...result,
-        ...(result.timedOut ? { stderr: withTimeoutNotice(result.stderr, timeout) } : {}),
+        stderr,
         stdoutTruncated: false,
         stderrTruncated: false,
       }
@@ -155,14 +158,26 @@ function normalizeTimeout(timeoutMs: number | undefined): number {
  * Say why a command ended without its verdict, last, where the tail of a truncated stream keeps it:
  * the result's `timedOut` alone does not tell the model how long it had or that it can ask for more.
  */
-function withTimeoutNotice(stderr: string, timeoutMs: number): string {
+function timeoutNotice(timeoutMs: number): string {
   const limit = durationText(timeoutMs)
   const more =
     timeoutMs < MAX_COMMAND_TIMEOUT_MS
       ? ` Pass a larger timeoutMs, up to ${MAX_COMMAND_TIMEOUT_MS}, to give it longer.`
       : " That is the most a command can have: split the work or make it faster."
-  const notice = `[SixbAgent] The command was stopped after ${limit}, its timeout.${more}`
+  return `[SixbAgent] The command was stopped after ${limit}, its timeout.${more}`
+}
 
+/** What the sandbox dropped of a command's output: the rest of a stream past its limit. */
+function truncationNotice(sandbox: Sandbox): string {
+  const bytes = sandbox.maxCommandOutput
+  const limit =
+    bytes === undefined ? "part" : bytes % MIB === 0 ? `${bytes / MIB} MiB` : `${bytes} bytes`
+  return `[SixbAgent] The sandbox kept the first ${limit} of each of the command's streams and dropped the rest. Write long output to a file and read it in parts.`
+}
+
+const MIB = 1024 * 1024
+
+function withNotice(stderr: string, notice: string): string {
   return stderr === "" || stderr.endsWith("\n") ? `${stderr}${notice}` : `${stderr}\n${notice}`
 }
 

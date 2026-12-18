@@ -28,6 +28,7 @@ test("source provider uploads the compiled artifact without running it on the wo
     stop: unused,
     delete: unused,
     setEgressPolicy: unused,
+    readFile: unused,
     execute: async (_id, command) => ({
       exitCode: 0,
       stdout: command.includes(" init ") ? '{"state":"ready"}' : "",

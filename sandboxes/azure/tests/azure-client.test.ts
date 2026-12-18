@@ -29,6 +29,7 @@ const operations: Record<string, Operation> = {
   get: (c, o) => c.get("sandbox", o),
   execute: (c, o) => c.execute("sandbox", "echo hello", "/tmp", o),
   write: (c, o) => c.writeFile("sandbox", "/tmp/file", "hello", 0o755, o),
+  read: (c, o) => c.readFile("sandbox", "/tmp/file", o),
   egress: (c, o) => c.setEgressPolicy("sandbox", deny, o),
   stop: (c, o) => c.stop("sandbox", o),
   delete: (c, o) => c.delete("sandbox", o),
@@ -85,6 +86,18 @@ describe("Azure data-plane adapter", () => {
       new Uint8Array([99, 0, 254, 255, 99]).subarray(1, 4),
       0o755
     )
+  })
+
+  test("reads a file's exact bytes by its encoded path", async () => {
+    const client = createAzureSandboxClient(config, {
+      fetch: async (url, init) => {
+        expect(init.method).toBe("GET")
+        expect(url.pathname.endsWith("/sandbox/files")).toBe(true)
+        expect(url.searchParams.get("path")).toBe("/run/a & b/ü.json")
+        return new Response(new Uint8Array([0, 254, 255]), { status: 200 })
+      },
+    })
+    expect([...(await client.readFile("sandbox", "/run/a & b/ü.json"))]).toEqual([0, 254, 255])
   })
 
   test("execution preserves the request and nonzero exit without interpreting shell text", async () => {

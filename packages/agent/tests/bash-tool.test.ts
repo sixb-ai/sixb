@@ -122,6 +122,23 @@ describe("bash tool timeout", () => {
   })
 })
 
+// Reproduce: drop the truncation notice from execute in bash.ts; stderr is then the command's alone.
+test("says the sandbox dropped output past its limit, before a timeout's notice", async () => {
+  const { bash } = harness({
+    stdout: "x",
+    stderr: "warning",
+    outputTruncated: true,
+    timedOut: true,
+    exitCode: 137,
+  })
+
+  const output = await bash({ command: "cat big.json" })
+  expect(output).toMatchObject({ stdout: "x", outputTruncated: true })
+  expect(output.stderr).toStartWith(
+    "warning\n[SixbAgent] The sandbox kept the first 1 MiB of each of the command's streams and dropped the rest. Write long output to a file and read it in parts.\n[SixbAgent] The command was stopped after 2 minutes"
+  )
+})
+
 describe("a command's cwd", () => {
   // Reproduce: return input.cwd as given in parseBashToolInput; the command runs in `<workspace>/null`.
   test("is the workspace when a model fills it with an empty string or the string null", () => {
@@ -229,6 +246,7 @@ describe("a command's script", () => {
 function harness(result: Partial<CommandResult> = {}) {
   const timeouts: (number | undefined)[] = []
   const sandbox = {
+    maxCommandOutput: 1024 * 1024,
     async runCommand(
       _command: string,
       _args?: readonly string[],

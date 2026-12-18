@@ -128,6 +128,22 @@ describe("edit", () => {
       "[SixbAgent] edit: 'dir' is a directory, not a file."
     )
   })
+
+  // Reproduce: load up to MAX_EDITED_FILE_BYTES alone in loadSandboxFile; the file then comes back
+  // in part, and edit fails without saying why on every try.
+  test("refuses a file larger than one command of its sandbox returns, and says to use bash", async () => {
+    const { root, sandbox, edit } = await harness()
+    // Keeps 72 KiB of a command's output, as Azure keeps 1 MiB: 6 KiB of a file as base64.
+    sandbox.maxCommandOutput = 72 * 1024
+    await writeFile(join(root, "data.json"), "x".repeat(80 * 1024))
+    await writeFile(join(root, "small.json"), `${"x".repeat(6000)}\nend\n`)
+
+    expect(await failure(edit({ path: "data.json", old_string: "xx", new_string: "y" }))).toBe(
+      "[SixbAgent] edit: 'data.json' is larger than 6 KiB: change it with bash."
+    )
+    const small = await edit({ path: "small.json", old_string: "end", new_string: "last" })
+    expect(small).toMatchObject({ replaced: 1 })
+  })
 })
 
 describe("write", () => {
@@ -339,6 +355,8 @@ class TestSandbox implements Sandbox {
   readonly status = "running" as const
   commands = 0
   writes = 0
+  /** Where set, a command's result keeps only this much of each stream, as Azure's does. */
+  maxCommandOutput: number | undefined
   /** Runs after a command, before its caller sees the result. */
   afterCommand: (() => Promise<void>) | undefined
 
@@ -358,7 +376,16 @@ class TestSandbox implements Sandbox {
       signal: options.signal,
     })
     await this.afterCommand?.()
-    return result
+    const kept = this.maxCommandOutput
+    if (kept === undefined || (result.stdout.length <= kept && result.stderr.length <= kept)) {
+      return result
+    }
+    return {
+      ...result,
+      stdout: result.stdout.slice(0, kept),
+      stderr: result.stderr.slice(0, kept),
+      outputTruncated: true,
+    }
   }
 
   async writeFiles(files: readonly SandboxFileRecord[]): Promise<void> {

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { posix } from "node:path"
 import type { CommandResult, FileRef } from "@sixb/core"
 import { isFileRef } from "@sixb/core/blob-storage"
@@ -7,7 +8,8 @@ import { type AgentSandboxHandle, contextPath } from "./sandbox-handle"
 // Every read of sandbox files the worker makes goes through these scripts, never a provider's own
 // file read (`Sandbox.readFile`, where there is one), which follows links and checks nothing: a
 // file comes back as base64 on stdout, and the scripts refuse symbolic links and paths that
-// resolve outside the working directory, and bound how much they print.
+// resolve outside the working directory, and bound how much they print. A file larger than one
+// command's output holds (`Sandbox.maxCommandOutput`) comes back in pieces, each checked again.
 
 /** Why a sandbox file could not be listed or read. The message is safe to show to the Agent. */
 export type SandboxFileErrorReason =
@@ -186,8 +188,12 @@ export async function readSandboxFile(
 ): Promise<Uint8Array> {
   const result = await runCheckedFileScript(handle, READ_SANDBOX_FILE_SCRIPT, input, {
     SIXB_READ_MAX_BYTES: String(input.maxBytes),
+    ...pieceEnv(handle),
   })
   if (result.exitCode === 3) throw sandboxFileReadError("too_large", input.maxBytes)
+  if (result.exitCode === 6) {
+    return readSandboxFileInPieces(handle, { ...input, sizeBytes: parseSize(result.stdout.trim()) })
+  }
   if (result.exitCode !== 0) {
     throw new SandboxFileError(
       "failed",
@@ -196,7 +202,7 @@ export async function readSandboxFile(
   }
 
   const separator = result.stdout.indexOf("\n")
-  const sizeBytes = Number(result.stdout.slice(0, separator))
+  const sizeBytes = parseSize(result.stdout.slice(0, separator))
   const bytes = Buffer.from(
     separator < 0 ? "" : result.stdout.slice(separator + 1).trim(),
     "base64"
@@ -288,8 +294,8 @@ export async function uploadSandboxFile(
 /**
  * Past this, a file moves between the worker and the sandbox through the API, by the sandbox's own
  * `sixb`, never through a command's output or `writeFiles`: either holds it whole in the worker's
- * memory, and a command's output, as base64, must fit what its provider keeps. Below it, a direct
- * read or write is quicker than an upload's or a download's few requests.
+ * memory, and where a sandbox keeps little of a command's output, a read takes many commands.
+ * Below it, a direct read or write is quicker than an upload's or a download's few requests.
  */
 export const SANDBOX_INLINE_BYTES = 8 * 1024 * 1024
 
@@ -400,6 +406,7 @@ export async function readSandboxFiles(
       .join("\n"),
     SIXB_READ_ROOTS: sandboxRoots(handle).join("\n"),
     SIXB_READ_MAX_BYTES: String(input.maxBytes),
+    ...pieceEnv(handle),
   })
   if (result.exitCode !== 0) {
     throw new SandboxFileError(
@@ -409,16 +416,134 @@ export async function readSandboxFiles(
   }
 
   const lines = result.stdout.split("\n")
-  return input.paths.map((path, index) => {
+  const reads: SandboxFileRead[] = []
+  for (const [index, path] of input.paths.entries()) {
     const [status = "", size = "", data = ""] = (lines[index] ?? "").split("\t")
+    if (status === "pieces") {
+      reads.push(await readInPieces(handle, { ...input, path, sizeBytes: parseSize(size) }))
+      continue
+    }
     if (status !== "ok") {
-      return { path, error: isReadError(status) ? status : "failed" }
+      reads.push({ path, error: isReadError(status) ? status : "failed" })
+      continue
     }
 
     const bytes = Buffer.from(data, "base64")
-    if (bytes.byteLength !== Number(size)) return { path, error: "changed" }
-    return { path, bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) }
-  })
+    if (bytes.byteLength !== parseSize(size)) reads.push({ path, error: "changed" })
+    else
+      reads.push({ path, bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) })
+  }
+  return reads
+}
+
+/** {@link readSandboxFileInPieces} as one of {@link readSandboxFiles}: why it failed, in its place. */
+async function readInPieces(
+  handle: AgentSandboxHandle,
+  input: SandboxCommandOptions & {
+    readonly path: string
+    readonly sizeBytes: number
+    readonly maxBytes: number
+  }
+): Promise<SandboxFileRead> {
+  try {
+    return { path: input.path, bytes: await readSandboxFileInPieces(handle, input) }
+  } catch (error) {
+    if (error instanceof SandboxFileError) return { path: input.path, error: error.reason }
+    throw error
+  }
+}
+
+/**
+ * How much of a file one command prints, as base64 a third larger, within what its sandbox keeps
+ * of a command's output, with room for the lines around it. Unbounded where the sandbox keeps all
+ * of it, as most do.
+ */
+export function readPieceBytes(handle: AgentSandboxHandle): number {
+  const kept = handle.sandbox.maxCommandOutput
+  if (kept === undefined) return Number.POSITIVE_INFINITY
+  return Math.max(3, Math.floor((kept - READ_OUTPUT_SLACK) / 4) * 3)
+}
+const READ_OUTPUT_SLACK = 64 * 1024
+/** How many pieces of one file are read at once. */
+const PIECES_AT_ONCE = 4
+
+/** Tells a read script to hand a file larger than one command prints back to be read in pieces. */
+function pieceEnv(handle: AgentSandboxHandle): Record<string, string> {
+  const bytes = readPieceBytes(handle)
+  return Number.isFinite(bytes) ? { SIXB_READ_PIECE_BYTES: String(bytes) } : {}
+}
+
+/**
+ * Read a file larger than one command prints, a piece to a command, {@link PIECES_AT_ONCE} at
+ * once. Each piece checks the path again, as {@link readSandboxFile} does, and that the file still
+ * holds `sizeBytes`; the file's digest, taken after the last, checks what arrived as one version.
+ */
+async function readSandboxFileInPieces(
+  handle: AgentSandboxHandle,
+  input: SandboxCommandOptions & {
+    readonly path: string
+    readonly sizeBytes: number
+    readonly maxBytes: number
+  }
+): Promise<Uint8Array> {
+  const { sizeBytes } = input
+  if (!Number.isSafeInteger(sizeBytes) || sizeBytes < 0) {
+    throw new SandboxFileError("failed", "file could not be read (its size did not parse)")
+  }
+  if (sizeBytes > input.maxBytes) throw sandboxFileReadError("too_large", input.maxBytes)
+
+  const pieceBytes = readPieceBytes(handle)
+  const bytes = new Uint8Array(sizeBytes)
+  const offsets: number[] = []
+  for (let offset = 0; offset < sizeBytes; offset += pieceBytes) offsets.push(offset)
+
+  const readPiece = async (offset: number) => {
+    const length = Math.min(pieceBytes, sizeBytes - offset)
+    const result = await runCheckedFileScript(handle, READ_SANDBOX_FILE_PIECE_SCRIPT, input, {
+      SIXB_READ_OFFSET: String(offset),
+      SIXB_READ_LENGTH: String(length),
+    })
+    if (result.exitCode !== 0) {
+      throw new SandboxFileError(
+        "failed",
+        `file could not be read (${result.stderr.trim() || `exit ${result.exitCode}`})`
+      )
+    }
+    const separator = result.stdout.indexOf("\n")
+    const piece = Buffer.from(separator < 0 ? "" : result.stdout.slice(separator + 1), "base64")
+    if (parseSize(result.stdout.slice(0, separator)) !== sizeBytes || piece.byteLength !== length) {
+      throw sandboxFileReadError("changed", input.maxBytes)
+    }
+    bytes.set(piece, offset)
+  }
+
+  const reader = async () => {
+    for (let offset = offsets.shift(); offset !== undefined; offset = offsets.shift()) {
+      try {
+        await readPiece(offset)
+      } catch (error) {
+        // The read has failed: the other readers take no further pieces.
+        offsets.length = 0
+        throw error
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(PIECES_AT_ONCE, offsets.length) }, reader))
+
+  // Every piece saw the same size, but a file rewritten in place at that size between two of them
+  // would come back as two versions stitched together: once every piece is in, the file's digest
+  // has to be that of what arrived.
+  const after = await digestSandboxFile(handle, input)
+  const arrived = `sha256:${createHash("sha256").update(bytes).digest("hex")}`
+  if (after.sizeBytes !== sizeBytes || after.digest !== arrived) {
+    throw sandboxFileReadError("changed", input.maxBytes)
+  }
+  return bytes
+}
+
+/** A size a read script printed, or NaN when it is not a plain count of bytes. */
+function parseSize(text: string): number {
+  return /^\d+$/.test(text) ? Number(text) : Number.NaN
 }
 
 /** The error {@link readSandboxFile} throws for a read of {@link readSandboxFiles} that failed. */
@@ -433,8 +558,8 @@ export function sandboxFileReadError(
 }
 
 /**
- * How much one command of {@link readSandboxFilesInBatches} reads: as base64, its output stays well
- * under the 1 MiB some providers keep.
+ * How much one command of {@link readSandboxFilesInBatches} reads: small files share a command,
+ * and its output stays well within what a sandbox keeps of it.
  */
 const BATCH_BYTES = 512 * 1024
 const BATCH_MAX_FILES = 50
@@ -552,6 +677,10 @@ async function runScript(
     signal: options.signal,
   })
   options.signal.throwIfAborted()
+  // The scripts keep their output within what the sandbox keeps: past it, what came back is part.
+  if (result.outputTruncated) {
+    throw new SandboxFileError("failed", "the sandbox dropped part of what the read printed")
+  }
   return result
 }
 
@@ -623,9 +752,13 @@ printf '%s\\n%s\\n' "$kind" "$(printf '%s' "$real" | base64 | tr -d '\\n')"`
 // Prints the file's size on the first line and its bytes as base64 on the second, so the caller
 // can tell a file that changed between the two reads.
 // One line per path, in order: `ok<TAB>size<TAB>base64`, or the reason it was not read.
+// A file that would take the command past SIXB_READ_PIECE_BYTES, when it is set, is answered
+// `pieces<TAB>size`, to be read in pieces.
 const READ_SANDBOX_FILES_SCRIPT = `# sixb-read-sandbox-files
 set -uo pipefail
 max_bytes="\${SIXB_READ_MAX_BYTES:?}"
+piece_bytes="\${SIXB_READ_PIECE_BYTES:-}"
+printed=0
 real_roots=()
 while IFS= read -r root; do
   real_root="$(cd -P -- "$root" 2>/dev/null && pwd)" && real_roots+=("$real_root")
@@ -651,6 +784,11 @@ while IFS= read -r encoded; do
     printf 'too_large\\n'
     continue
   fi
+  if [ -n "$piece_bytes" ] && [ $((printed + size)) -gt "$piece_bytes" ]; then
+    printf 'pieces\\t%s\\n' "$size"
+    continue
+  fi
+  printed=$((printed + size))
   printf 'ok\\t%s\\t' "$size"
   head -c "$max_bytes" "$resolved" | base64 | tr -d '\\n'
   printf '\\n'
@@ -675,6 +813,7 @@ done <<< "$roots"
 [ "$inside" = 1 ] || exit 4
 size="$(wc -c < "$resolved" | tr -d ' ')"`
 
+// Exits 6 with the size alone when the file is larger than SIXB_READ_PIECE_BYTES, when it is set.
 const READ_SANDBOX_FILE_SCRIPT = `# sixb-read-sandbox-file
 ${CHECKED_FILE_PRELUDE}
 max_bytes="\${SIXB_READ_MAX_BYTES:?}"
@@ -682,7 +821,18 @@ if [ "$size" -gt "$max_bytes" ]; then
   exit 3
 fi
 printf '%s\\n' "$size"
+if [ -n "\${SIXB_READ_PIECE_BYTES:-}" ] && [ "$size" -gt "$SIXB_READ_PIECE_BYTES" ]; then
+  exit 6
+fi
 head -c "$max_bytes" "$resolved" | base64 | tr -d '\\n'`
+
+// Prints the file's size, then SIXB_READ_LENGTH bytes from SIXB_READ_OFFSET as base64. `tail`
+// seeks to the offset; `head` stopping early ends it, which is no failure.
+const READ_SANDBOX_FILE_PIECE_SCRIPT = `# sixb-read-sandbox-file-piece
+${CHECKED_FILE_PRELUDE}
+set +o pipefail
+printf '%s\\n' "$size"
+tail -c +"$((\${SIXB_READ_OFFSET:?} + 1))" -- "$resolved" | head -c "\${SIXB_READ_LENGTH:?}" | base64 | tr -d '\\n'`
 
 const STAT_SANDBOX_FILE_SCRIPT = `# sixb-stat-sandbox-file
 ${CHECKED_FILE_PRELUDE}

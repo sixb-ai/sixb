@@ -302,7 +302,7 @@ try {
 | Environment | Factory → create → command; later values win; host env is not inherited |
 | Timeout | Exit `137`, `timedOut: true`, collected output preserved |
 | Cancellation | Exit `137` without `timedOut` when cancellation wins |
-| Output limit | 1 MiB per stream; overflow fails and reclaims the VM |
+| Output limit | 1 MiB kept per stream (`maxCommandOutput`); past it the command runs on and its result is `outputTruncated` |
 | Background processes | All descendants are killed before the command returns |
 | Files | UTF-8 or bytes, nested paths, overwrite and POSIX modes |
 | File boundary | Paths stay in the workspace; symlinks are rejected |

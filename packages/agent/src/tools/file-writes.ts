@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { posix } from "node:path"
 import { AgentToolPublicError, type CommandResult } from "@sixb/core"
 import { AgentToolExecutionError } from "../errors"
+import { readPieceBytes } from "../sandbox-files"
 import { type AgentSandboxHandle, contextPath } from "../sandbox-handle"
 
 /** The largest file `edit` changes and `write` writes: a whole file passes through the harness. */
@@ -121,12 +122,21 @@ export async function loadSandboxFile(
   handle: AgentSandboxHandle,
   input: { readonly path: string; readonly tool: string; readonly signal: AbortSignal }
 ): Promise<LoadedSandboxFile> {
+  // The file comes back whole in one command's output, as base64: no larger than the sandbox keeps
+  // of it (Azure keeps 1 MiB). The room readPieceBytes leaves takes the base64's line breaks.
+  const maxBytes = Math.min(MAX_EDITED_FILE_BYTES, readPieceBytes(handle))
   const result = await run(handle, input.tool, input.signal, LOAD_SCRIPT, [
     input.path,
     contextPath(handle),
-    String(MAX_EDITED_FILE_BYTES),
+    String(maxBytes),
   ])
   if (result.exitCode === 10) return { kind: "missing" }
+  if (result.exitCode === 14) {
+    throw publicError(
+      input.tool,
+      `'${input.path}' is larger than ${sizeText(maxBytes)}: change it with bash.`
+    )
+  }
   if (result.exitCode !== 0) throw pathError(input.tool, input.path, result)
 
   const [fingerprint = "", realPath = "", ...contents] = result.stdout.split("\n")
@@ -314,7 +324,18 @@ async function run(
     throw new AgentToolExecutionError(tool, { cause: error })
   }
   signal.throwIfAborted()
+  // A script's output is read whole: a part of it would pass for a file that changed.
+  if (result.outputTruncated) {
+    throw new AgentToolExecutionError(tool, {
+      cause: new Error("The sandbox dropped part of the command's output."),
+    })
+  }
   return result
+}
+
+function sizeText(bytes: number): string {
+  const mib = 1024 * 1024
+  return bytes % mib === 0 ? `${bytes / mib} MiB` : `${Math.floor(bytes / 1024)} KiB`
 }
 
 function pathError(tool: string, path: string, result: CommandResult): Error {
@@ -330,11 +351,6 @@ function pathError(tool: string, path: string, result: CommandResult): Error {
       return publicError(tool, `'${path}' is a directory, not a file.`)
     case 13:
       return publicError(tool, `'${path}' is not a regular file.`)
-    case 14:
-      return publicError(
-        tool,
-        `'${path}' is larger than ${MAX_EDITED_FILE_BYTES / 1024 / 1024} MiB: change it with bash.`
-      )
     default:
       return new AgentToolExecutionError(tool, {
         cause: new Error(
