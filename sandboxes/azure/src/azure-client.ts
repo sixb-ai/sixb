@@ -86,15 +86,20 @@ export interface AzureSandboxClient {
 
 type FailureKind = "http" | "timeout" | "aborted" | "authentication" | "transport" | "response"
 
-/** No service body, command, URL, or credential is included in errors exposed to callers. */
+/**
+ * No service body, command, URL, or credential is included in errors exposed to callers. Only
+ * the error's `title`, Azure's name for it such as `GlobalSandboxNotRunning`, is kept: its
+ * `detail` echoes identifiers and Azure's own source paths.
+ */
 export class AzureSandboxRequestError extends SandboxError {
   constructor(
     readonly operation: string,
     readonly kind: FailureKind,
-    readonly statusCode?: number
+    readonly statusCode?: number,
+    readonly code?: string
   ) {
     super(
-      `[Sandbox] Azure ${operation} failed (${kind}${statusCode === undefined ? "" : ` ${statusCode}`}).`
+      `[Sandbox] Azure ${operation} failed (${[kind, statusCode, code].filter((part) => part !== undefined).join(" ")}).`
     )
   }
 }
@@ -198,8 +203,8 @@ export function createAzureSandboxClient(
             redirect: "manual",
           })
           if (!input.success.includes(response.status)) {
-            await response.body?.cancel()
-            throw new AzureSandboxRequestError(operation, "http", response.status)
+            const code = await errorTitle(response)
+            throw new AzureSandboxRequestError(operation, "http", response.status, code)
           }
           phase = "response"
           if (input.response === "bytes") return new Uint8Array(await response.arrayBuffer())
@@ -348,6 +353,19 @@ export function createAzureSandboxClient(
         opts
       )
     },
+  }
+}
+
+/** The `title` of Azure's problem-details body, when it is a plain identifier. Never throws. */
+async function errorTitle(response: Response): Promise<string | undefined> {
+  try {
+    const body: unknown = await response.json()
+    const title = isRecord(body) ? body.title : undefined
+    return typeof title === "string" && /^[A-Za-z][A-Za-z0-9]{0,63}$/.test(title)
+      ? title
+      : undefined
+  } catch {
+    return undefined
   }
 }
 
