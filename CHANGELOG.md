@@ -2,6 +2,40 @@
 
 Sixb packages are versioned independently. Each release entry names the packages that shipped.
 
+## 2026-12-19 — Sixb 0.2.15
+
+0.2.15 keeps an Azure sandbox alive when a command prints more than it keeps, and lets the Agent
+hand over files larger than one command's output.
+
+### Highlights
+
+- `@sixb/sandboxes-azure`: a command that prints more than 1 MiB on a stream runs to the end
+  instead of failing with `output-limit` and deleting the sandbox, which ended the run. Its result
+  keeps the first 1 MiB of each stream and is marked `outputTruncated`, and the Agent's `bash` tool
+  tells the model what was dropped.
+- The Agent reads a sandbox file larger than one command's output in pieces, so a file over about
+  768 KB in an Azure sandbox can be handed to a sub-agent, published, viewed or returned from
+  `out/`. Each piece checks the path and size again, and the whole is checked against one digest
+  of the file. `edit` says to change a file too large for one command with `bash`, instead of
+  failing on every try.
+- A tool failure the model only sees as "An error occurred." is logged with its real cause, the
+  tool's name, the model call and the tool call.
+
+### Upgrade notes
+
+- No migration. Upgrade the packages below together.
+- Sandbox providers: `Sandbox.maxCommandOutput` says how much of each stream a command's result
+  keeps, and `CommandResult.outputTruncated` marks a result that hit it. Leave both unset when a
+  result holds everything a command printed.
+
+### Package versions
+
+- `0.2.15`: `@sixb/core`, `@sixb/server`, `@sixb/sixb`, `@sixb/agent`, `@sixb/orchestrator`,
+  `@sixb/pg`, `@sixb/sqlite`, `@sixb/agent-worker`, `@sixb/branch-worker`, `@sixb/lake-worker`,
+  `@sixb/pipeline-worker`, `@sixb/projection-worker`, `@sixb/render-worker`, `@sixb/sync-worker`,
+  `@sixb/workflow-worker`.
+- `0.2.3`: `@sixb/sandboxes-azure`.
+
 ## 2026-12-17 — Sixb 0.2.14
 
 0.2.14 serves the app and its API from one process, on one origin, and keeps background work in the

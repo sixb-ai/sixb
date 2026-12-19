@@ -1,6 +1,6 @@
 {
   "name": "@sixb/branch-worker",
-  "version": "0.2.14",
+  "version": "0.2.15",
   "description": "Worker that runs a Sixb project's git branches next to production",
   "keywords": [
     "sixb",
