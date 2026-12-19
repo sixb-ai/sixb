@@ -928,6 +928,8 @@ describe("background commands on the computer", () => {
     const unrelated = Number((await new Response(spawner.stdout).text()).trim())
     await spawner.exited
     clearTimeout(timer)
+    // 0, from a spawner the timer stopped, would send the SIGKILL below to this test's own group.
+    if (!(unrelated > 0)) throw new Error("[test] The spawner printed no pid.")
     const stale = join(dirname(pidFile), "bg_000000")
     writeFileSync(`${stale}.pid`, `0123456789abcdef ${unrelated}\n`)
     writeFileSync(`${stale}.log`, "")

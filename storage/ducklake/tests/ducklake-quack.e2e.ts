@@ -39,6 +39,11 @@ describe("DuckLakeStorage on a Quack catalog", () => {
   // running the work again. In about seven rounds of ten, some of the eight fail with "The catalog
   // was migrated by another connection from version 1.0 to 1.1, reattach to pick up the new
   // version", so the test fails in nearly every run.
+  //
+  // On a busy machine a storage also trips over another's half-made catalog ("Failed to initialize
+  // DuckLake: Table with name "ducklake_metadata" already exists", "Table with name
+  // ducklake_partition_info does not exist"). Without `isCatalogBeingCreated` in that rerun, about
+  // one CI run in twenty failed with one of those; locally, run eight copies of this test at once.
   test("storages that create a new catalog at once all succeed", async () => {
     for (let round = 0; round < 3; round++) {
       const catalogDir = join(rootDir, `round-${round}`)
@@ -60,7 +65,7 @@ describe("DuckLakeStorage on a Quack catalog", () => {
           )
         )
 
-        expect(created.map((result) => result.status)).toEqual(Array(8).fill("fulfilled"))
+        expect(rejections(created)).toEqual([])
         expect(await roundStores[0]?.listDatasets()).toHaveLength(8)
       } finally {
         await Promise.all(stores.splice(0).map((storage) => storage.close()))
@@ -113,7 +118,7 @@ describe("DuckLakeStorage on a Quack catalog", () => {
       })
     )
 
-    expect(committed.map((result) => result.status)).toEqual(Array(4).fill("fulfilled"))
+    expect(rejections(committed)).toEqual([])
     expect(await open().listVersions(dataset.id, 100)).toHaveLength(40)
   }, 60_000)
 
@@ -157,7 +162,7 @@ describe("DuckLakeStorage on a Quack catalog", () => {
         first.maintenance.applyRetention({ ...retention, limit: 8 }),
         second.maintenance.applyRetention({ ...retention, limit: 8 }),
       ])
-      expect(passes.map((pass) => pass.status)).toEqual(["fulfilled", "fulfilled"])
+      expect(rejections(passes)).toEqual([])
     }
 
     await backdate()
@@ -170,3 +175,12 @@ describe("DuckLakeStorage on a Quack catalog", () => {
     expect(await second.listVersions(dataset.id)).toHaveLength(1)
   }, 60_000)
 })
+
+/** Why each settled promise that failed did: a failure names its error, not only "rejected". */
+function rejections(results: readonly PromiseSettledResult<unknown>[]): string[] {
+  return results.flatMap((result) =>
+    result.status === "rejected"
+      ? [result.reason instanceof Error ? result.reason.message : String(result.reason)]
+      : []
+  )
+}
