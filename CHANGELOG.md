@@ -2,7 +2,10 @@
 
 Sixb packages are versioned independently. Each release entry names the packages that shipped.
 
-## Unreleased
+## 2026-12-19 — Sixb 0.2.16
+
+0.2.16 resumes an Azure sandbox that Azure stopped instead of deleting it, and makes the idle
+lifecycle the provider asks for take effect.
 
 ### Highlights
 
@@ -22,6 +25,10 @@ Sixb packages are versioned independently. Each release entry names the packages
 - Upgrading does not change sandboxes that already exist: ones an earlier `@sixb/sandboxes-azure`
   created have no lifecycle, so one a dead worker left behind keeps running and is billed. List
   the group's sandboxes labelled `sixb-provider=azure` and delete any older than your longest run.
+
+### Package versions
+
+- `0.2.4`: `@sixb/sandboxes-azure`.
 
 ## 2026-12-19 — Sixb 0.2.15
 

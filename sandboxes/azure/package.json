@@ -1,6 +1,6 @@
 {
   "name": "@sixb/sandboxes-azure",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Azure Container Apps sandbox provider for Sixb agents (preview)",
   "keywords": [
     "sixb",
