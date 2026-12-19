@@ -237,6 +237,62 @@ describe("Azure data-plane adapter", () => {
     await expect(stopped.stop("sandbox")).rejects.toMatchObject({ statusCode: 409 })
   })
 
+  // Reproduce regression check: cancel the error body instead of reading its title. The code
+  // is then undefined, and the sandbox layer cannot tell a stopped sandbox from a failure.
+  test("a refusal keeps Azure's error title, never its detail", async () => {
+    const client = createAzureSandboxClient(config, {
+      fetch: async () =>
+        Response.json(
+          {
+            title: "GlobalSandboxNotRunning",
+            status: 409,
+            detail: `Sandbox '${token.token}' is not in Running state`,
+            callerFilePath: "/private/source/path.cs",
+          },
+          { status: 409 }
+        ),
+    })
+    const error = await client.execute("sandbox", "true", "/").catch((e: unknown) => e)
+    expect(error).toMatchObject({ statusCode: 409, code: "GlobalSandboxNotRunning" })
+    expect(String(error)).toBe(
+      "SandboxError: [Sandbox] Azure execute failed (http 409 GlobalSandboxNotRunning)."
+    )
+  })
+
+  test("an error body that is not a short identifier title adds nothing", async () => {
+    const bodies = [
+      "<html>Bad gateway</html>",
+      JSON.stringify({ title: "Not a code: synthetic-secret" }),
+    ]
+    for (const body of bodies) {
+      const client = createAzureSandboxClient(config, {
+        fetch: async () => new Response(body, { status: 409 }),
+      })
+      const error = await client.execute("sandbox", "true", "/").catch((e: unknown) => e)
+      expect(error).toMatchObject({ statusCode: 409, code: undefined })
+      expect(String(error)).toBe("SandboxError: [Sandbox] Azure execute failed (http 409).")
+    }
+  })
+
+  test("deadline covers an error body that never ends", async () => {
+    const client = createAzureSandboxClient(
+      { ...config, requestTimeoutMs: 15 },
+      {
+        fetch: async () =>
+          new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.enqueue(new TextEncoder().encode('{"title":'))
+              },
+            }),
+            { status: 409 }
+          ),
+      }
+    )
+    const error = await client.execute("sandbox", "true", "/").catch((e: unknown) => e)
+    expect(error).toMatchObject({ kind: "timeout" })
+  }, 1000)
+
   test("rejects malformed successful responses and preserves unknown lifecycle states", async () => {
     const client = createAzureSandboxClient(config, {
       fetch: async () => Response.json({ id: "sandbox", state: "Disabled" }),

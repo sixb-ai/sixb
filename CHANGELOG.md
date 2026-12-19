@@ -10,6 +10,8 @@ Sixb packages are versioned independently. Each release entry names the packages
   ignored its field names, so a sandbox stopped at an unpredictable time and one a dead worker
   left behind was never deleted. A sandbox now stops after 5 idle minutes, keeping its memory,
   and is deleted one day after it stopped.
+- `@sixb/sandboxes-azure`: a failed Azure request names Azure's reason, such as
+  `(http 409 GlobalSandboxNotRunning)`.
 
 ### Upgrade notes
 
