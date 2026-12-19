@@ -2,7 +2,9 @@
 
 Sixb packages are versioned independently. Each release entry names the packages that shipped.
 
-## Unreleased
+## 2026-12-19 — Sixb 0.2.17
+
+0.2.17 fixes signing in to a built app once its service worker is installed.
 
 ### Highlights
 
@@ -21,6 +23,10 @@ Sixb packages are versioned independently. Each release entry names the packages
 ### Upgrade notes
 
 - No migration. A device runs the fixed worker once it has opened the upgraded app.
+
+### Package versions
+
+- `0.2.15`: `@sixb/app`.
 
 ## 2026-12-19 — Sixb 0.2.16
 
