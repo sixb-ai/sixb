@@ -43,7 +43,9 @@ export interface ServiceWorkerOptions {
  *   longer than three seconds. Every page is the same app shell, saved from `/` once per version.
  * - A hashed file comes from the device once saved; any other file of the app's comes from the
  *   network, and from the device when the network fails. Each is saved as it loads.
- * - Other origins, such as a separately served API, and the reserved paths pass through untouched.
+ * - Other origins, such as a separately served API, and the reserved paths go to the network as
+ *   the browser sends them. A page under a reserved path gets the response navigation preload has
+ *   already asked for, so the server sees it once.
  *
  * Installing saves the shell and the files it opens with; a new version takes over at once. The last
  * version's files stay one more round, for a page still running it, and older ones go. The page's
@@ -102,7 +104,14 @@ self.addEventListener("fetch", (event) => {
   const request = event.request
   if (request.method !== "GET" || request.headers.has("range")) return
   const url = new URL(request.url)
-  if (url.origin !== self.location.origin || isReserved(url.pathname)) return
+  if (url.origin !== self.location.origin) return
+
+  if (isReserved(url.pathname)) {
+    // Navigation preload has already asked the network for this page: a page left to the browser
+    // is asked for again, and a sign-in callback, whose code redeems once, fails the second time.
+    if (request.mode === "navigate") event.respondWith(fromNetwork(event))
+    return
+  }
 
   if (request.mode === "navigate") {
     event.respondWith(page(event, url))
@@ -113,16 +122,14 @@ self.addEventListener("fetch", (event) => {
 
 function page(event, url) {
   let saving = Promise.resolve()
-  const network = Promise.resolve(event.preloadResponse)
-    .then((preloaded) => preloaded ?? fetch(event.request))
-    .then((response) => {
-      // Only "/" refreshes the shell: another address may be a page of the project's own.
-      if (url.pathname === SHELL) {
-        const copy = response.clone()
-        saving = caches.open(CACHE).then((cache) => saveShell(cache, copy))
-      }
-      return response
-    })
+  const network = fromNetwork(event).then((response) => {
+    // Only "/" refreshes the shell: another address may be a page of the project's own.
+    if (url.pathname === SHELL) {
+      const copy = response.clone()
+      saving = caches.open(CACHE).then((cache) => saveShell(cache, copy))
+    }
+    return response
+  })
   event.waitUntil(network.then(() => saving, () => undefined))
 
   const offline = network.catch(() => savedShell().then((saved) => saved ?? Response.error()))
@@ -130,6 +137,11 @@ function page(event, url) {
     .then(savedShell)
     .then((saved) => saved ?? offline)
   return Promise.race([offline, slow])
+}
+
+// The response the browser asked for while the worker started, else the network's.
+function fromNetwork(event) {
+  return Promise.resolve(event.preloadResponse).then((preloaded) => preloaded ?? fetch(event.request))
 }
 
 async function file(event, url) {

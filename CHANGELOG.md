@@ -2,6 +2,21 @@
 
 Sixb packages are versioned independently. Each release entry names the packages that shipped.
 
+## Unreleased
+
+### Highlights
+
+- `@sixb/app`: signing in to a built app served on the API's origin completes once the app's
+  service worker is installed. The worker left a page under `/auth`, `/api` or another server
+  path to the browser, which, with navigation preload on, requested it twice: sign-in started two
+  attempts, and the second copy of the identity provider's callback showed "This sign-in attempt
+  could not be completed." Chrome kept the session the first copy made; Safari dropped it. Such a
+  page now gets the response navigation preload asked for, so the server sees it once.
+
+### Upgrade notes
+
+- No migration. A device runs the fixed worker once it has opened the upgraded app.
+
 ## 2026-12-19 — Sixb 0.2.16
 
 0.2.16 resumes an Azure sandbox that Azure stopped instead of deleting it, and makes the idle

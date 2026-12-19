@@ -283,18 +283,43 @@ describe("the app's service worker", () => {
     for (const root of SIXB_SERVER_ROOTS) expect(reserved).toContain(root)
   })
 
-  test("the API, sign-in, status checks, shared links and other origins pass through untouched", async () => {
+  test("requests under the reserved paths that are not pages, and other origins, pass through untouched", async () => {
     const worker = startWorker({ network: online })
-    for (const url of [
-      "/api/v1/objects",
-      "/auth/sign-in",
-      "/health",
-      "/ready",
-      "/s/abc",
-      "https://api.example.com/v1",
-    ]) {
-      expect(await worker.fetch(url, "navigate")).toBeUndefined()
+    for (const url of ["/api/v1/objects", "/auth/session", "/health", "/ready", "/s/abc"]) {
+      expect(await worker.fetch(url, "cors")).toBeUndefined()
     }
+    expect(await worker.fetch("https://api.example.com/v1", "navigate")).toBeUndefined()
+  })
+
+  // With navigation preload on, a page the worker leaves to the browser is requested twice: the
+  // second request to an OIDC callback finds its attempt consumed, and shows an error.
+  // Reproduce: return before `respondWith` for the reserved paths, as 0.2.16 did; this fails.
+  test("a page under a reserved path is the one preload asked for, and never the saved shell", async () => {
+    let calls = 0
+    let network: Network = async (request) => {
+      calls++
+      return online(request)
+    }
+    const worker = startWorker({ network: (request) => network(request) })
+    await worker.install()
+    await worker.activate()
+
+    calls = 0
+    for (const url of ["/auth/callback?code=c1&state=s1", "/api/v1/files/f1", "/s/abc"]) {
+      const page = await worker.fetch(url, "navigate", true, Promise.resolve(basic("preloaded")))
+      expect(await page?.text()).toBe("preloaded")
+    }
+    expect(calls).toBe(0)
+
+    // A browser without navigation preload: the worker asks the network once, in its place.
+    expect(await (await worker.fetch("/auth/sign-in", "navigate"))?.text()).toBe(
+      "network /auth/sign-in"
+    )
+    expect(calls).toBe(1)
+
+    network = offline
+    const failed = await worker.fetch("/auth/sign-in", "navigate").catch((error) => error)
+    expect(failed).toBeInstanceOf(TypeError)
   })
 })
 
