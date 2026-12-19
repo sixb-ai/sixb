@@ -384,9 +384,8 @@ Do not disable certificate verification to fix a trust error.
 `create()` can override `workingDirectory`, `env`, `network` and `timeout`.
 The setup example chooses a 30-second command timeout instead of the five-minute default.
 
-> **Cleanup:** always call `destroy()` for ephemeral work. The provider also requests
-> idle suspension after 300 seconds and an auto-delete interval of 600 seconds as
-> crash-recovery safeguards. These are separate from command deadlines.
+> **Cleanup:** always call `destroy()` for ephemeral work. Azure deletes a sandbox one day after
+> it stopped, which reclaims one whose worker died. These are separate from command deadlines.
 
 ## Troubleshooting
 

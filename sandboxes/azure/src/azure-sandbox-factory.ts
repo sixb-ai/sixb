@@ -30,6 +30,12 @@ import { resolveNetwork } from "./network"
 import type { AzureSandboxFactoryOptions } from "./options"
 import { installAzureCredentials } from "./request-credentials"
 
+/** Azure stops a sandbox no command or file request used for this long, keeping its memory. */
+const AUTO_SUSPEND_SECONDS = 300
+
+/** Azure deletes a sandbox this long after it stopped: one a dead worker never destroyed. */
+const AUTO_DELETE_SECONDS = 24 * 60 * 60
+
 /** Ephemeral Azure provider with validated creation-time egress and supervised workloads. */
 export class AzureSandboxFactory<const TParams extends ParamsConfig = Record<never, never>>
   implements SandboxFactory<TParams>
@@ -91,10 +97,16 @@ export class AzureSandboxFactory<const TParams extends ParamsConfig = Record<nev
               resources: this.resources,
               labels: { "sixb-provider": "azure", "sixb-provisioning-id": attemptId },
               egressPolicy: resolveNetwork(session.network).egress,
-              // Recover idle instances after worker crashes. These are not command deadlines.
+              // Not command deadlines. An idle sandbox stops, as during a long model call; one a
+              // dead worker left behind is deleted. Memory mode keeps the supervisor and its
+              // processes: Disk mode reboots, which loses them.
               lifecycle: {
-                autoSuspend: { enabled: true, interval: 300, mode: "Disk" },
-                autoDelete: { enabled: true, deleteIntervalSeconds: 600 },
+                autoSuspendPolicy: {
+                  enabled: true,
+                  interval: AUTO_SUSPEND_SECONDS,
+                  mode: "Memory",
+                },
+                autoDeletePolicy: { enabled: true, deleteIntervalInSeconds: AUTO_DELETE_SECONDS },
               },
             },
             { signal }
