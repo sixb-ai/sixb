@@ -6,7 +6,7 @@ import {
   SandboxError,
   type SandboxRequestCredential,
 } from "@sixb/core/sandboxes"
-import type { AzureSandboxClient } from "./azure-client"
+import type { AzureGuestClient } from "./azure-client"
 import { shellQuote } from "./command-execution"
 
 const CONTROL_PATH = "PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8"
@@ -17,7 +17,7 @@ const CONTROL_PATH = "PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8"
  * in through the file API, in root-only files: a shell command's text is any process's to read.
  */
 export async function installAzureCredentials(
-  client: AzureSandboxClient,
+  client: AzureGuestClient,
   id: string,
   credentials: readonly SandboxRequestCredential[],
   signal: AbortSignal

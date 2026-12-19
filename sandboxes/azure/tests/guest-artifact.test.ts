@@ -26,6 +26,7 @@ test("source provider uploads the compiled artifact without running it on the wo
     create: unused,
     get: unused,
     stop: unused,
+    resume: unused,
     delete: unused,
     setEgressPolicy: unused,
     readFile: unused,

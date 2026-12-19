@@ -32,7 +32,8 @@ export interface AzureSandboxFactoryOptions<in out TParams extends ParamsConfig 
    * Defaults to 30 seconds. Separate from the command execution timeout and sandbox lifetime.
    */
   readonly requestTimeoutMs?: number
-  /** Total creation/readiness/bootstrap deadline. Defaults to 120 seconds. */
+  /** Total creation/readiness/bootstrap deadline, and the deadline for resuming a sandbox Azure
+   * stopped while it was idle. Defaults to 120 seconds. */
   readonly provisionTimeoutMs?: number
   /** Deadline for each remote stop/delete, including confirmation. Defaults to 60 seconds.
    * Destroy waits for any pending stop before starting its separate delete budget. */

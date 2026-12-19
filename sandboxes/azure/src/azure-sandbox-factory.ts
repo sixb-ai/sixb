@@ -22,7 +22,9 @@ import { installSupervisor, validateEnvironment } from "./command-execution"
 import {
   type AzureLifecycleOptions,
   deleteAzureSandbox,
+  guestClient,
   positiveMilliseconds,
+  sendWhenRunning,
   waitForRunning,
   withLifecycleDeadline,
 } from "./lifecycle"
@@ -30,7 +32,7 @@ import { resolveNetwork } from "./network"
 import type { AzureSandboxFactoryOptions } from "./options"
 import { installAzureCredentials } from "./request-credentials"
 
-/** Azure stops a sandbox no command or file request used for this long, keeping its memory. */
+/** Azure stops a sandbox no command or file request used for this long; its handle resumes it. */
 const AUTO_SUSPEND_SECONDS = 300
 
 /** Azure deletes a sandbox this long after it stopped: one a dead worker never destroyed. */
@@ -68,6 +70,8 @@ export class AzureSandboxFactory<const TParams extends ParamsConfig = Record<nev
         options.teardownTimeoutMs ?? 60_000,
         "teardownTimeoutMs"
       ),
+      // Resuming is readiness again, under the same budget.
+      resumeTimeoutMs: this.provisionTimeoutMs,
       pollIntervalMs: positiveMilliseconds(options.pollIntervalMs ?? 1000, "pollIntervalMs"),
     }
     this.imageSource = resolveImage(options.image)
@@ -97,9 +101,9 @@ export class AzureSandboxFactory<const TParams extends ParamsConfig = Record<nev
               resources: this.resources,
               labels: { "sixb-provider": "azure", "sixb-provisioning-id": attemptId },
               egressPolicy: resolveNetwork(session.network).egress,
-              // Not command deadlines. An idle sandbox stops, as during a long model call; one a
-              // dead worker left behind is deleted. Memory mode keeps the supervisor and its
-              // processes: Disk mode reboots, which loses them.
+              // Not command deadlines. An idle sandbox stops, as during a long model call, and
+              // its handle resumes it; one a dead worker left behind is deleted. Memory mode
+              // keeps the supervisor and its processes: Disk mode reboots, which loses them.
               lifecycle: {
                 autoSuspendPolicy: {
                   enabled: true,
@@ -113,15 +117,23 @@ export class AzureSandboxFactory<const TParams extends ParamsConfig = Record<nev
           )
           id = resource.id
           await waitForRunning(this.client, resource, this.lifecycle.pollIntervalMs, signal)
+          // Azure's gateway can still refuse a moment after the sandbox reads Running.
+          const guest = guestClient(this.client, (request) =>
+            sendWhenRunning(request, {
+              timeoutMs: this.provisionTimeoutMs,
+              pollIntervalMs: this.lifecycle.pollIntervalMs,
+              signal,
+            })
+          )
           const supervisorRoot = await installSupervisor(
-            this.client,
+            guest,
             id,
             session.workingDirectory,
             signal,
             session.network?.mode !== "none"
           )
           if (options.requestCredentials?.length) {
-            await installAzureCredentials(this.client, id, options.requestCredentials, signal)
+            await installAzureCredentials(guest, id, options.requestCredentials, signal)
           }
           signal.throwIfAborted()
           const sandbox = new AzureSandbox(id, this.client, session, this.lifecycle, supervisorRoot)
