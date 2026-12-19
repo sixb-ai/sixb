@@ -3,8 +3,8 @@ export const SERVICE_WORKER_PATH = "/sixb-service-worker.js"
 
 /**
  * Paths the app's origin keeps for the server (core's `SIXB_SERVER_ROOTS`, which a test holds this
- * to) and shared links. The worker leaves them, and what is under them, to the network, as the
- * app's link handling does.
+ * to) and shared links. The worker never answers them, or what is under them, from the device:
+ * they always go to the network, as the app's link handling sends them.
  */
 export const RESERVED_PATH_PREFIXES = [
   "/api",
@@ -44,8 +44,8 @@ export interface ServiceWorkerOptions {
  * - A hashed file comes from the device once saved; any other file of the app's comes from the
  *   network, and from the device when the network fails. Each is saved as it loads.
  * - Other origins, such as a separately served API, and the reserved paths go to the network as
- *   the browser sends them. A page under a reserved path gets the response navigation preload has
- *   already asked for, so the server sees it once.
+ *   the browser sends them. A page under a reserved path other than `/api` gets the response
+ *   navigation preload has already asked for, so the server sees it once.
  *
  * Installing saves the shell and the files it opens with; a new version takes over at once. The last
  * version's files stay one more round, for a page still running it, and older ones go. The page's
@@ -106,10 +106,14 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url)
   if (url.origin !== self.location.origin) return
 
-  if (isReserved(url.pathname)) {
+  if (RESERVED.some((prefix) => isUnder(url.pathname, prefix))) {
     // Navigation preload has already asked the network for this page: a page left to the browser
     // is asked for again, and a sign-in callback, whose code redeems once, fails the second time.
-    if (request.mode === "navigate") event.respondWith(fromNetwork(event))
+    // A download under /api stays the browser's, asked for twice: Firefox stops a worker a minute
+    // after its last event and cuts the response it is still handing on.
+    if (request.mode === "navigate" && !isUnder(url.pathname, "/api")) {
+      event.respondWith(fromNetwork(event))
+    }
     return
   }
 
@@ -186,8 +190,8 @@ async function savedShell() {
   return (await (await caches.open(CACHE)).match(SHELL)) ?? (await caches.match(SHELL))
 }
 
-function isReserved(pathname) {
-  return RESERVED.some((prefix) => pathname === prefix || pathname.startsWith(prefix + "/"))
+function isUnder(pathname, prefix) {
+  return pathname === prefix || pathname.startsWith(prefix + "/")
 }
 
 function delay(ms) {
