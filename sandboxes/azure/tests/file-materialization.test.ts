@@ -29,6 +29,9 @@ function fixture() {
       events.push("stop")
       stopped = true
     },
+    resume: async () => {
+      throw new Error("unused")
+    },
     delete: async () => {
       events.push("delete")
       deleted = true
@@ -51,7 +54,7 @@ function fixture() {
     "sandbox",
     client,
     { workingDirectory: "/workspace" },
-    { teardownTimeoutMs: 100, pollIntervalMs: 1 },
+    { teardownTimeoutMs: 100, resumeTimeoutMs: 100, pollIntervalMs: 1 },
     root
   )
   return { sandbox, client, events, uploads }

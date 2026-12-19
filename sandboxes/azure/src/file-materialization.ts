@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { posix } from "node:path"
 import { SandboxError, type SandboxFileRecord, SandboxNotRunningError } from "@sixb/core/sandboxes"
-import type { AzureSandboxClient } from "./azure-client"
+import type { AzureGuestClient } from "./azure-client"
 import { supervisorCommand } from "./command-execution"
 
 export interface PreparedFile {
@@ -60,7 +60,7 @@ export function prepareFiles(
 export class AzureFilePolicyError extends SandboxError {}
 
 export async function materializeFiles(
-  client: AzureSandboxClient,
+  client: AzureGuestClient,
   sandboxId: string,
   root: string,
   files: readonly PreparedFile[],

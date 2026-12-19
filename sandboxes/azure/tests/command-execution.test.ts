@@ -42,6 +42,9 @@ function fixture(
       calls.push("stop")
       stopped = true
     },
+    resume: async () => {
+      throw new Error("unused")
+    },
     writeFile: async () => {},
     readFile: async (_id, path) => {
       calls.push("read")
@@ -59,7 +62,7 @@ function fixture(
       env: { BASE: "base", OVERRIDE: "old" },
       timeout: 500,
     },
-    { teardownTimeoutMs: 100, pollIntervalMs: 1 },
+    { teardownTimeoutMs: 100, resumeTimeoutMs: 100, pollIntervalMs: 1 },
     root
   )
   return { sandbox, calls, client }

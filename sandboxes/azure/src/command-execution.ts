@@ -10,7 +10,7 @@ import {
   SandboxRequestRefusedError,
   type SandboxSessionOptions,
 } from "@sixb/core/sandboxes"
-import type { AzureSandboxClient } from "./azure-client"
+import type { AzureGuestClient } from "./azure-client"
 import { withLifecycleDeadline } from "./lifecycle"
 
 const DEFAULT_COMMAND_TIMEOUT = 300_000
@@ -29,7 +29,7 @@ export function supervisorCommand(
 
 /** Install once, before unprivileged work can run. Image must supply Node and Linux tools. */
 export async function installSupervisor(
-  client: AzureSandboxClient,
+  client: AzureGuestClient,
   id: string,
   cwd: string,
   signal: AbortSignal,
@@ -214,7 +214,7 @@ function parseState(text: string): CommandState {
 /** Control requests are short; an HTTP deadline never doubles as a process deadline. */
 export class AzureCommandExecution {
   constructor(
-    private readonly client: AzureSandboxClient,
+    private readonly client: AzureGuestClient,
     private readonly sandboxId: string,
     private readonly root: string,
     private readonly cleanupTimeoutMs: number
@@ -254,10 +254,13 @@ export class AzureCommandExecution {
       cancelled = true
     }
     signal.addEventListener("abort", onAbort, { once: true })
-    const hostDeadline = performance.now() + input.timeoutMs + this.cleanupTimeoutMs
     try {
-      // Once issued, a start is never replayed, even if the response is lost.
+      // Once issued, a start is never replayed, even if the response is lost. A start Azure
+      // refused because the sandbox was stopped never reached the guest; AzureSandbox resumes it
+      // and sends it again.
       await control("start", encode(input))
+      // From the accepted start, as the supervisor counts it: resuming takes none of the budget.
+      const hostDeadline = performance.now() + input.timeoutMs + this.cleanupTimeoutMs
       while (!cancelled && performance.now() < hostDeadline) {
         const state = await control("status")
         if (state.state === "done" && state.result) return state.result

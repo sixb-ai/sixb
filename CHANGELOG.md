@@ -6,6 +6,10 @@ Sixb packages are versioned independently. Each release entry names the packages
 
 ### Highlights
 
+- `@sixb/sandboxes-azure`: a sandbox Azure stopped while the agent waited on a model call longer
+  than five minutes resumes on the next command, with its files and processes, instead of being
+  deleted, which ended the run. A request Azure refused because the sandbox was stopped did
+  nothing, so it is sent again once the sandbox runs; any other failure still deletes it.
 - `@sixb/sandboxes-azure`: the idle lifecycle the provider asks for now takes effect. Azure
   ignored its field names, so a sandbox stopped at an unpredictable time and one a dead worker
   left behind was never deleted. A sandbox now stops after 5 idle minutes, keeping its memory,

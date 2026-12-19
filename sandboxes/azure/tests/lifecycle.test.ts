@@ -21,7 +21,7 @@ const config = {
   provisionTimeoutMs: 1000,
   teardownTimeoutMs: 100,
 } satisfies AzureSandboxFactoryOptions
-const lifecycle = { pollIntervalMs: 1, teardownTimeoutMs: 100 }
+const lifecycle = { pollIntervalMs: 1, teardownTimeoutMs: 100, resumeTimeoutMs: 100 }
 const absent = () => new AzureSandboxRequestError("get", "http", 404)
 function client(overrides: Partial<AzureSandboxClient> = {}): AzureSandboxClient {
   return {
@@ -36,6 +36,7 @@ function client(overrides: Partial<AzureSandboxClient> = {}): AzureSandboxClient
     },
     setEgressPolicy: async () => {},
     stop: async () => {},
+    resume: async () => {},
     delete: async () => {},
     ...overrides,
   }
@@ -176,6 +177,40 @@ test("creation waits through transient absence, installs supervisor and snapshot
     timeout: 500,
   })
   expect(reads).toBe(3)
+})
+
+// Reproduce regression check: pass `this.client` instead of `guest` to installSupervisor or
+// installAzureCredentials in create(). The first refused command then fails provisioning.
+test("creation sends each guest command again while the gateway still refuses it", async () => {
+  const sent: string[] = []
+  transport((method, path, body) => {
+    if (method === "PUT" && path.endsWith("/files")) return new Response(null, { status: 204 })
+    if (method === "PUT") return Response.json({ id: "sandbox", state: "Running" }, { status: 201 })
+    if (method === "GET") return Response.json({ id: "sandbox", state: "Running" })
+    const { command } = body as { command: string }
+    const refused = !sent.includes(command)
+    sent.push(command)
+    if (refused) return Response.json({ title: "GlobalSandboxNotRunning" }, { status: 409 })
+    const stdout = command.includes(" init ") ? '{"state":"ready"}' : ""
+    return Response.json({ exitCode: 0, stdout, stderr: "" })
+  })
+
+  const sandbox = await new AzureSandboxFactory(config).create({
+    requestCredentials: [
+      {
+        origin: "https://api.example.com",
+        path: { prefix: "/api/" },
+        method: "GET",
+        headers: { Authorization: "Bearer synthetic" },
+      },
+    ],
+  })
+
+  expect(sandbox.status).toBe("running")
+  expect(sent.some((command) => command.startsWith("umask 077; mkdir"))).toBe(true)
+  expect(sent.some((command) => command.includes("/usr/bin/env -i"))).toBe(true)
+  // Every command reached the guest twice: refused, then run.
+  expect(sent.length).toBe(new Set(sent).size * 2)
 })
 
 for (const failure of ["Failed", "identity", "bootstrap", "deadline"]) {

@@ -32,6 +32,7 @@ const operations: Record<string, Operation> = {
   read: (c, o) => c.readFile("sandbox", "/tmp/file", o),
   egress: (c, o) => c.setEgressPolicy("sandbox", deny, o),
   stop: (c, o) => c.stop("sandbox", o),
+  resume: (c, o) => c.resume("sandbox", o),
   delete: (c, o) => c.delete("sandbox", o),
 }
 
@@ -235,6 +236,18 @@ describe("Azure data-plane adapter", () => {
       fetch: async () => new Response(null, { status: 409 }),
     })
     await expect(stopped.stop("sandbox")).rejects.toMatchObject({ statusCode: 409 })
+  })
+
+  test("resumes a sandbox by posting an empty body to its resume path", async () => {
+    const client = createAzureSandboxClient(config, {
+      fetch: async (url, init) => {
+        expect(init.method).toBe("POST")
+        expect(url.pathname.endsWith("/sandboxes/sandbox/resume")).toBe(true)
+        expect(init.body).toBe("{}")
+        return Response.json({ id: "sandbox", state: "Running" })
+      },
+    })
+    await client.resume("sandbox")
   })
 
   // Reproduce regression check: cancel the error body instead of reading its title. The code

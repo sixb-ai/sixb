@@ -2,7 +2,7 @@
 
 Run Sixb agent commands in Azure Container Apps Sandboxes.
 
-> **Preview:** ephemeral sandboxes only. No named persistence or resume.
+> **Preview:** ephemeral sandboxes only. No named persistence or `SandboxFactory.resume()`.
 > Restricted networking supports public HTTPS origins on port 443.
 
 ```text
@@ -377,13 +377,17 @@ Do not disable certificate verification to fix a trust error.
 | `network` | `{ mode: "none" }` |
 | `timeout` | `300_000` ms per command |
 | `requestTimeoutMs` | `30_000` ms per Azure request, including authentication and response body |
-| `provisionTimeoutMs` | `120_000` ms for creation, readiness and guest setup |
+| `provisionTimeoutMs` | `120_000` ms for creation, readiness and guest setup, and for resuming a stopped sandbox |
 | `teardownTimeoutMs` | `60_000` ms for each remote stop/delete confirmation |
 | `pollIntervalMs` | `1_000` ms for lifecycle polling |
 
 `create()` can override `workingDirectory`, `env`, `network` and `timeout`.
 The setup example chooses a 30-second command timeout instead of the five-minute default.
 
+> **Idle sandboxes:** Azure stops a sandbox no command or file request used for 5 minutes, such
+> as while the agent waits on a long model call, and keeps its memory. The next command resumes
+> it within a few seconds, with its files and processes, and runs.
+>
 > **Cleanup:** always call `destroy()` for ephemeral work. Azure deletes a sandbox one day after
 > it stopped, which reclaims one whose worker died. These are separate from command deadlines.
 
@@ -399,10 +403,13 @@ The setup example chooses a 30-second command timeout instead of the five-minute
 | Guest artifact unavailable in a source checkout | Run `bun --filter @sixb/sandboxes-azure build:guest` |
 | Create response was uncertain | Inspect the reported `sixb-provisioning-id` label before retrying |
 | Deletion could not be confirmed | Reclaim the sandbox ID reported in the error using Azure tooling |
+| `Azure deleted sandbox …` | It stayed stopped longer than a day, or something else deleted it; the run's files are gone |
 
 - Mutations are not automatically replayed. Unknown command/file outcomes close the
-  session and trigger VM deletion; failed cleanup reports the sandbox ID.
-- Stop/destroy settle active work before remote teardown. Handles never auto-resume.
+  session and trigger VM deletion; failed cleanup reports the sandbox ID. A request Azure
+  refused because it stopped the sandbox did nothing: the handle resumes it and sends it again.
+- Stop/destroy settle active work before remote teardown. A handle resumes its own sandbox after
+  Azure stops it while idle; it never resumes one after `stop()` or `destroy()`.
 - Keep exclusive ownership of each sandbox: out-of-band root commands or egress-policy
   changes through Azure APIs are outside the provider's guarantees.
 - Retain the shared group/image between runs. Remove them and their role assignments
@@ -445,7 +452,8 @@ export AZURE_SANDBOX_REGION="westus3"
 SIXB_AZURE_E2E=1 bun test \
   ./sandboxes/azure/tests/command-execution.e2e.ts \
   ./sandboxes/azure/tests/file-materialization.e2e.ts \
-  ./sandboxes/azure/tests/network.e2e.ts
+  ./sandboxes/azure/tests/network.e2e.ts \
+  ./sandboxes/azure/tests/suspension.e2e.ts
 ```
 
 Full agent integration additionally requires an imported image and authenticated ngrok:

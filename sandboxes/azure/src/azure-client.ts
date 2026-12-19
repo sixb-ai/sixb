@@ -2,8 +2,8 @@ import { DefaultAzureCredential } from "@azure/identity"
 import { SandboxError } from "@sixb/core/sandboxes"
 import type { AzureSandboxFactoryOptions } from "./options"
 
-const API_VERSION = "2026-02-01-preview"
-const TOKEN_SCOPE = "https://dynamicsessions.io/.default"
+export const API_VERSION = "2026-02-01-preview"
+export const TOKEN_SCOPE = "https://dynamicsessions.io/.default"
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000
 
 /** Internal wire types. Policy translation and lifecycle polling belong to the provider. */
@@ -81,8 +81,13 @@ export interface AzureSandboxClient {
     options?: AzureRequestOptions
   ): Promise<void>
   stop(id: string, options?: AzureRequestOptions): Promise<void>
+  /** Bring back a stopped sandbox from its snapshot. Azure refuses one that is not stopped. */
+  resume(id: string, options?: AzureRequestOptions): Promise<void>
   delete(id: string, options?: AzureRequestOptions): Promise<void>
 }
+
+/** The requests that reach the guest: the ones Azure refuses while the sandbox is stopped. */
+export type AzureGuestClient = Pick<AzureSandboxClient, "execute" | "writeFile" | "readFile">
 
 type FailureKind = "http" | "timeout" | "aborted" | "authentication" | "transport" | "response"
 
@@ -124,7 +129,9 @@ interface Request {
 /**
  * Direct data-plane requests avoid preview SDK methods that discard abort/deadline options.
  * There are deliberately no retries: create and execute may have succeeded despite a lost reply.
- * Only public Azure endpoints are supported; tokens must never follow a redirect.
+ * A request Azure refused because the sandbox is stopped did nothing; `AzureSandbox` resumes the
+ * sandbox and sends it again. Only public Azure endpoints are supported; tokens must never
+ * follow a redirect.
  */
 export function createAzureSandboxClient(
   options: ClientOptions,
@@ -337,6 +344,18 @@ export function createAzureSandboxClient(
           method: "POST",
           path: `${sandboxPath(id)}/stop`,
           success: [200, 202, 204],
+          body: "{}",
+        },
+        opts
+      )
+    },
+    resume: async (id, opts) => {
+      await request(
+        {
+          operation: "resume",
+          method: "POST",
+          path: `${sandboxPath(id)}/resume`,
+          success: [200, 202],
           body: "{}",
         },
         opts
