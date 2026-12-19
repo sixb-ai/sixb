@@ -137,6 +137,12 @@ test("creation waits through transient absence, installs supervisor and snapshot
         egressPolicy: { defaultAction: "Deny", trafficInspection: "Full" },
         labels: { "sixb-provider": "azure" },
         resources: { cpu: "1", memory: "1024Mi", disk: "8Gi" },
+        // Azure drops fields it does not know without an error. Reproduce regression check:
+        // restore `autoSuspend` / `autoDelete` / `deleteIntervalSeconds` or `mode: "Disk"`.
+        lifecycle: {
+          autoSuspendPolicy: { enabled: true, interval: 300, mode: "Memory" },
+          autoDeletePolicy: { enabled: true, deleteIntervalInSeconds: 86_400 },
+        },
       })
       expect(JSON.stringify(body)).not.toContain("original")
       return Response.json({ id: "sandbox", state: "Creating" }, { status: 201 })

@@ -2,6 +2,21 @@
 
 Sixb packages are versioned independently. Each release entry names the packages that shipped.
 
+## Unreleased
+
+### Highlights
+
+- `@sixb/sandboxes-azure`: the idle lifecycle the provider asks for now takes effect. Azure
+  ignored its field names, so a sandbox stopped at an unpredictable time and one a dead worker
+  left behind was never deleted. A sandbox now stops after 5 idle minutes, keeping its memory,
+  and is deleted one day after it stopped.
+
+### Upgrade notes
+
+- Upgrading does not change sandboxes that already exist: ones an earlier `@sixb/sandboxes-azure`
+  created have no lifecycle, so one a dead worker left behind keeps running and is billed. List
+  the group's sandboxes labelled `sixb-provider=azure` and delete any older than your longest run.
+
 ## 2026-12-19 — Sixb 0.2.15
 
 0.2.15 keeps an Azure sandbox alive when a command prints more than it keeps, and lets the Agent

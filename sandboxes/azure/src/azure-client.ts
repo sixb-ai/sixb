@@ -20,13 +20,19 @@ export interface AzureCreateRequest {
   readonly resources?: { readonly cpu: string; readonly memory: string; readonly disk: string }
   readonly egressPolicy: AzureEgressPolicy
   readonly labels?: Readonly<Record<string, string>>
+  /** Azure drops unknown fields without an error: check a change against the echoed resource. */
   readonly lifecycle?: {
-    readonly autoSuspend: {
+    /** `interval` is in seconds. */
+    readonly autoSuspendPolicy: {
       readonly enabled: boolean
-      readonly interval?: number
-      readonly mode: "Disk"
+      readonly interval: number
+      readonly mode: "Memory"
     }
-    readonly autoDelete: { readonly enabled: boolean; readonly deleteIntervalSeconds?: number }
+    /** Azure counts it from the stop. */
+    readonly autoDeletePolicy: {
+      readonly enabled: boolean
+      readonly deleteIntervalInSeconds: number
+    }
   }
 }
 
