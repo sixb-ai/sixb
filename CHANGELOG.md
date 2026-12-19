@@ -7,11 +7,16 @@ Sixb packages are versioned independently. Each release entry names the packages
 ### Highlights
 
 - `@sixb/app`: signing in to a built app served on the API's origin completes once the app's
-  service worker is installed. The worker left a page under `/auth`, `/api` or another server
-  path to the browser, which, with navigation preload on, requested it twice: sign-in started two
-  attempts, and the second copy of the identity provider's callback showed "This sign-in attempt
-  could not be completed." Chrome kept the session the first copy made; Safari dropped it. Such a
-  page now gets the response navigation preload asked for, so the server sees it once.
+  service worker is installed. The worker left a page under `/auth` to the browser, which, with
+  navigation preload on, requested it twice. The second copy of a single-use callback failed:
+  - an identity provider's callback showed "This sign-in attempt could not be completed.";
+  - a same-device magic link showed "This sign-in link is invalid or expired.";
+  - a connector's OAuth callback showed a JSON error, though the connection was made.
+
+  Chrome kept the session the first copy made; Firefox and WebKit (Safari's engine) did not. A page
+  under a server path now gets the response navigation preload asked for, so the server sees it
+  once. Pages under `/api`, such as file downloads, still go to the browser, so a download that
+  takes longer than a minute keeps working in Firefox.
 
 ### Upgrade notes
 

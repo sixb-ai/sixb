@@ -291,6 +291,16 @@ describe("the app's service worker", () => {
     expect(await worker.fetch("https://api.example.com/v1", "navigate")).toBeUndefined()
   })
 
+  // Firefox stops a worker a minute after its last event, and cuts a response it is still handing
+  // on: a download that took longer failed. Reproduce: answer `/api` pages too; this fails.
+  test("a page under /api, such as a file download, passes through untouched", async () => {
+    const worker = startWorker({ network: online })
+    for (const url of ["/api", "/api/files/downloads/t1"]) {
+      const preload = Promise.resolve(basic("preloaded"))
+      expect(await worker.fetch(url, "navigate", true, preload)).toBeUndefined()
+    }
+  })
+
   // With navigation preload on, a page the worker leaves to the browser is requested twice: the
   // second request to an OIDC callback finds its attempt consumed, and shows an error.
   // Reproduce: return before `respondWith` for the reserved paths, as 0.2.16 did; this fails.
@@ -305,7 +315,7 @@ describe("the app's service worker", () => {
     await worker.activate()
 
     calls = 0
-    for (const url of ["/auth/callback?code=c1&state=s1", "/api/v1/files/f1", "/s/abc"]) {
+    for (const url of ["/auth/callback?code=c1&state=s1", "/docs", "/s/abc"]) {
       const page = await worker.fetch(url, "navigate", true, Promise.resolve(basic("preloaded")))
       expect(await page?.text()).toBe("preloaded")
     }
