@@ -6,9 +6,7 @@ import { $ } from "bun"
  *
  * Most of a test's time is PostgreSQL's, not this process's: one worker left the server waiting on
  * it. A server per worker, not one for all: each test already copies a database of its own
- * (`helpers.ts`), but transaction IDs and snapshots span the server, and replacement plans read
- * them. Another worker's open transaction holds back `pg_current_snapshot()`, and a test that
- * waits for a purge to pass it fails.
+ * (`helpers.ts`), but connections, roles and transaction IDs span the server.
  *
  * Each worker keeps one module registry across its files (`--no-isolate`), as a single `bun test`
  * does, so it migrates its templates once. `setup.ts` runs in every worker, and starts no server

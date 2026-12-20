@@ -9,7 +9,7 @@ import { ensureObjectPartition, objectPartitionName } from "../src/objects/parti
 import { createPgClient, type ReservedSQL, type SQL } from "../src/pg-client"
 import { getPostgresStorageTestingAdapter } from "../src/testing"
 import { lockAdvisoryKeys, withReservedPgConnection } from "../src/transactions"
-import { createTestStorage, disposeTestStorage } from "./helpers"
+import { createTestStorage, disposeTestStorage, serverVersion } from "./helpers"
 
 const TIMEOUT_MS = 60_000
 
@@ -140,20 +140,20 @@ describe("PostgresStorage branches", () => {
             path: string
             statement: string
             idle: string
-            transaction: string
+            transaction: string | null
           }[]
         >`
           SELECT current_user AS role, current_setting('search_path') AS path,
             current_setting('statement_timeout') AS statement,
             current_setting('idle_in_transaction_session_timeout') AS idle,
-            current_setting('transaction_timeout') AS transaction
+            current_setting('transaction_timeout', true) AS transaction
         `
         expect(session).toEqual({
           role: expect.stringMatching(/^sixb_branch_[0-9a-f]{32}$/),
           path: schema,
           statement: "15min",
           idle: "1min",
-          transaction: "30min",
+          transaction: (await serverVersion(sql)) >= 17 ? "30min" : null,
         })
 
         // A statement naming production's tables, as a forgotten qualification would. Without the

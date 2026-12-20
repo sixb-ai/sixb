@@ -143,8 +143,8 @@ interface ProjectionRunFinisher {
 /**
  * Ends a test's replacement run as its worker does once the run has nothing left to do. One run of
  * a projection runs at a time, so a test that publishes version after version ends each run before
- * the next one starts. The run's commit decides how it ends: `succeeded` if it landed, `failed` if
- * not, which releases the candidate it staged.
+ * the next one starts. The run's last commit decides how it ends: `succeeded` if it landed, `failed`
+ * if not.
  */
 export function endTestProjectionRun(
   materializer: ProjectionRunFinisher,

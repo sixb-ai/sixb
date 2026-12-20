@@ -55,9 +55,12 @@ test("PostgreSQL vector search ranks exactly up to the cutoff and along the prof
     // A prepared statement settles on a plan made without its parameters, which must still read
     // the partial index. Regression proof: bind the profile and configuration as parameters.
     const indexed = compilePgObjectQuery(key.projectId, search, { vectorSearch: "index" })
-    const plan = await data.unsafe<{ "QUERY PLAN": string }[]>(
-      `EXPLAIN (GENERIC_PLAN) ${indexed.sql}`
-    )
+    const unknown = indexed.args.map(() => "NULL").join(", ")
+    const plan = await data.begin(async (tx) => {
+      await tx.unsafe("SET LOCAL plan_cache_mode = force_generic_plan")
+      await tx.unsafe(`PREPARE search AS ${indexed.sql}`)
+      return tx.unsafe<{ "QUERY PLAN": string }[]>(`EXPLAIN EXECUTE search(${unknown})`)
+    })
     expect(plan.map((row) => row["QUERY PLAN"]).join("\n")).toContain("sixb_vector_")
 
     // A changed model gets its own index and the old one is dropped. Past 4,000 dimensions no

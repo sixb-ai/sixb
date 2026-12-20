@@ -171,8 +171,7 @@ export function runArtifactHoldersContractSuite<TStorage extends Storage>(
     })
   })
 
-  // Removal proof: drop `appendArtifactHolderWork` from
-  // `materializer/projections/replacement-plan.ts`.
+  // Removal proof: drop `appendArtifactHolderWork` from `materializer/projections/plan-chunk.ts`.
   test(`${name} drops a projected object's artifacts when a publication removes it, and takes them back when it returns`, async () => {
     await withStorage(async (storage) => {
       await publish(storage, 1, [entry("m-p", "Kick-off")])

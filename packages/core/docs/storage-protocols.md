@@ -21,8 +21,8 @@ broker is the retained delivery/read surface. Requested work is a row in the sam
 in the transaction that asks for it, so it never waits on a second system.
 
 Storage providers must preserve bounded outbox claims, lease-fenced settlement, retry summaries,
-published-row retention, and child-first cleanup of terminal source materializations. Pending rows,
-nonterminal sources, and `ontology_commits` are never removed by age.
+published-row retention, and child-first cleanup of the source roots earlier releases retired.
+Pending rows, live roots, and `ontology_commits` are never removed by age.
 
 `ObjectStorage` and `TimeseriesStorage` are read models. Actions, runtime CRUD, projections, and
 telemetry all write through the Materializer and its private `OntologyStorage.materializations`

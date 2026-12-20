@@ -83,8 +83,8 @@ export class UniquePropertyNotPreparedError extends Error {
 /**
  * Abort reason for an explicit, terminal cancellation of a materialization.
  *
- * Generic aborts (worker shutdown, delivery loss, timeout) remain retryable and preserve staged
- * source state. Passing this error as an AbortSignal reason authorizes that state to be abandoned.
+ * Generic aborts (worker shutdown, delivery loss, timeout) leave the run to be tried again. Passing
+ * this error as an AbortSignal reason ends it as cancelled. What it committed stays either way.
  */
 export class MaterializationCancellationError extends Error {
   readonly name = "AbortError"

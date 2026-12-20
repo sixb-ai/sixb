@@ -1,7 +1,7 @@
 import { defineStorageMigrations } from "@sixb/core/storage"
 import { PostgresStorage } from "../src"
 import { createPostgresMigrator, postgresStorageMigrations, quoteIdent } from "../src/migrations"
-import { createPgClient, type SQL } from "../src/pg-client"
+import { createPgClient, type SQL, type SQLClient } from "../src/pg-client"
 
 export interface TestStorageOptions {
   /** `false` starts from an empty database; `true` (the default) from the migrated schema. */
@@ -101,6 +101,14 @@ export async function waitForLockWait(
   } finally {
     await sql.end()
   }
+}
+
+/** The major version of the server, for what an earlier one lacks. */
+export async function serverVersion(sql: SQLClient): Promise<number> {
+  const [row] = await sql<{ major: number }[]>`
+    SELECT current_setting('server_version_num')::int / 10000 AS major
+  `
+  return row!.major
 }
 
 /** Migrates the template every test storage is copied from; `tests/setup.ts` runs it once. */
