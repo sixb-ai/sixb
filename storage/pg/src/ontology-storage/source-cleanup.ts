@@ -5,7 +5,8 @@ import type { SQLClient } from "../pg-client"
  * Deletes what earlier releases left that nothing reads: the roots they retired, the deletions they
  * recorded, the candidates that were never published, and the versions this empties. Rows go before
  * the root they reference, and roots before their version. This release leaves none of it, so once
- * a project is drained each pass only finds that out.
+ * a project is drained each pass only finds that out. The migration abandons the candidates it
+ * finds; one left `staging` or `ready` came after it, from a worker that was not stopped.
  *
  * It runs for one release. To delete in the next one, whose migration deletes what is left:
  * - this file, `purgeRetired` and `PurgeRetiredSourceRootsInput` in core's `storage/ontology/sources.ts`,
@@ -45,7 +46,7 @@ export async function purgeRetiredSourceRoots(
   const versions = await sql`
     DELETE FROM ontology_sources WHERE version_id = ANY(ARRAY(
       SELECT version_id FROM ontology_sources AS versions
-      WHERE project_id = ${input.projectId} AND status IN ('abandoned', 'superseded')
+      WHERE project_id = ${input.projectId} AND status <> 'active'
         AND NOT EXISTS (
           SELECT 1 FROM ontology_source_roots AS roots
           WHERE roots.version_id = versions.version_id
@@ -64,7 +65,8 @@ function unreadRoots(sql: SQLClient, projectId: string) {
     UNION ALL
     SELECT roots.id FROM ontology_sources AS versions
     JOIN ontology_source_roots AS roots ON roots.version_id = versions.version_id
-    WHERE versions.project_id = ${projectId} AND versions.status = 'abandoned'
+    WHERE versions.project_id = ${projectId}
+      AND versions.status IN ('abandoned', 'staging', 'ready')
       AND roots.retired_at IS NULL
   `
 }
