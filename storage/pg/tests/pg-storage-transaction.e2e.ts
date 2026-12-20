@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
-import type { Storage } from "@sixb/core"
+import type { StorageTransaction } from "@sixb/core"
 import { StorageTransactionError } from "@sixb/core/storage"
 import { recordTestActionRun, startTestSyncRun, startTestWebhookRun } from "@sixb/core/testing"
 import type { PostgresStorage } from "../src"
@@ -64,7 +64,7 @@ describe("PostgresStorage.transaction", () => {
   })
 
   test("rejects transaction storage usage after completion", async () => {
-    let captured: Storage | undefined
+    let captured: StorageTransaction | undefined
 
     await storage.transaction((tx) => {
       captured = tx
@@ -90,7 +90,7 @@ function actionRunInput(id: string) {
   }
 }
 
-function requireTransactionalRunStores(tx: Storage): void {
+function requireTransactionalRunStores(tx: StorageTransaction): void {
   if (!tx.actionRuns || !tx.syncRuns || !tx.webhookRuns) {
     throw new Error("[test] expected transaction storage to expose all run stores")
   }

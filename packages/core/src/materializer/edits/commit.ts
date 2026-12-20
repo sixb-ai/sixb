@@ -11,13 +11,13 @@ import type {
   OntologyMaterializationOrigin,
   OntologyOperationOutcome,
 } from "../../materialization/model"
-import type { RecordActionRunInput, Storage } from "../../storage"
+import type { RecordActionRunInput, StorageTransaction } from "../../storage"
 import type {
   MaterializationPlanHeader,
   MaterializationSession,
   OntologyCommitWrite,
 } from "../../storage/ontology"
-import type { MaterializerContext, MaterializerStorage } from "../context"
+import type { MaterializerContext, MaterializerTransaction } from "../context"
 import { holdLeftAbsent } from "../effective/load-state"
 import { replayCommit, withSerializationRetry } from "../execution/commit-lifecycle"
 import { editLocks } from "../execution/commit-locks"
@@ -119,7 +119,7 @@ function editIntent(input: NormalizedEditCommit): unknown {
 }
 
 async function validateMutationExecution(
-  storage: Storage,
+  storage: StorageTransaction,
   projectId: string,
   input: NormalizedEditCommit,
   execution: MaterializerExecution
@@ -159,7 +159,10 @@ async function validateMutationExecution(
  * and the run record land together or not at all. A run already recorded fails the commit, since a
  * run id is recorded once.
  */
-async function recordActionRun(storage: Storage, input: NormalizedEditCommit): Promise<void> {
+async function recordActionRun(
+  storage: StorageTransaction,
+  input: NormalizedEditCommit
+): Promise<void> {
   if (input.source.kind !== "action") return
   if (!storage.actionRuns) {
     throw new MaterializationValidationError(
@@ -190,7 +193,7 @@ async function executeEditCommit(
 
 async function executeEditTransaction(
   context: MaterializerContext,
-  storage: MaterializerStorage,
+  storage: MaterializerTransaction,
   command: PreparedEditCommit,
   alone: boolean
 ): Promise<EditCommitResult> {
@@ -434,7 +437,7 @@ function isRecoverableEditValidation(
 }
 
 async function finalizeEditMaterialization(
-  storage: MaterializerStorage,
+  storage: MaterializerTransaction,
   session: MaterializationSession,
   result: EditCommitResult
 ): Promise<EditCommitResult> {

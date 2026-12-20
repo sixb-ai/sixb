@@ -1,4 +1,4 @@
-import { type Storage, StorageTransactionError } from "../storage"
+import { type Storage, type StorageTransaction, StorageTransactionError } from "../storage"
 import type {
   MaterializationStatePage,
   OntologyMaterializationStorage,
@@ -81,7 +81,10 @@ function withMaterializations<TStorage extends Storage>(
         const value = Reflect.get(target, property, target)
         return typeof value === "function" ? value.bind(target) : value
       }
-      return (run: (tx: Storage) => unknown, options?: Parameters<Storage["transaction"]>[1]) =>
+      return (
+        run: (tx: StorageTransaction) => unknown,
+        options?: Parameters<Storage["transaction"]>[1]
+      ) =>
         target.transaction((tx) => {
           const ontology = replacing(
             tx.ontology,

@@ -114,6 +114,11 @@ export {
   runEffectiveStorageContractSuite,
 } from "./effective-storage-contract"
 export {
+  type EventLogStorageContractStorage,
+  type EventLogStorageContractSuiteOptions,
+  runEventLogStorageContractSuite,
+} from "./event-log-storage-contract"
+export {
   type AuthorizationContext,
   createTestSixb,
   type TestExecutionHost,

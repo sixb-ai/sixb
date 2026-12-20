@@ -811,7 +811,9 @@ export class ConnectorConnectionRunService {
   }
 }
 
-function requireConnectorConnectionStorage(storage: Storage): ConnectorConnectionStorage {
+function requireConnectorConnectionStorage(
+  storage: Pick<Storage, "connectorConnections">
+): ConnectorConnectionStorage {
   if (storage.connectorConnections) return storage.connectorConnections
   throw createConnectorCodedError(
     "internal.unexpected",

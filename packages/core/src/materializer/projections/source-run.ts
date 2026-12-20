@@ -8,7 +8,7 @@ import type {
   SourceChunkStep,
   SourceVersion,
 } from "../../storage/ontology"
-import type { MaterializerContext, MaterializerStorage } from "../context"
+import type { MaterializerContext, MaterializerTransaction } from "../context"
 import { throwIfAborted } from "../shared/abort"
 import {
   type CommitIdentity,
@@ -70,7 +70,7 @@ export class ProjectionSourceRun {
       readonly reading: SourceReading
       readonly active: OntologySourceRecord | null
       readonly nextOrdinal: number
-      readonly fence: (storage: MaterializerStorage) => Promise<void>
+      readonly fence: (storage: MaterializerTransaction) => Promise<void>
     }
   ) {
     const { active } = input

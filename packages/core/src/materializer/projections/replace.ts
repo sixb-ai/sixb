@@ -17,7 +17,7 @@ import type {
 import type { ProjectionRegistry } from "../../projections/registry"
 import { mayReadChanges } from "../../projections/revision"
 import type { OntologyCommitRecord, OntologySourceRecord } from "../../storage/ontology"
-import type { MaterializerContext, MaterializerStorage } from "../context"
+import type { MaterializerContext, MaterializerTransaction } from "../context"
 import { withSerializationRetry } from "../execution/commit-lifecycle"
 import { lockProjectionRunForMaterialization } from "../execution/run-correlation"
 import {
@@ -186,7 +186,7 @@ function sourceProjectionKind(resolved: ResolvedSourceProjection): "object" | "l
 }
 
 async function assertProjectionExecution(
-  storage: MaterializerStorage,
+  storage: MaterializerTransaction,
   projectId: string,
   command: PreparedProjectionReplacement,
   options: { readonly capabilityErrorMessage?: string } = {}

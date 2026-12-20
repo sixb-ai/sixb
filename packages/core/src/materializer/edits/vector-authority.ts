@@ -5,13 +5,13 @@ import {
 import type { OntologyEditCommit } from "../../materialization/model"
 import { objectRefKey } from "../../materialization/refs"
 import type { ObjectVectorWrite } from "../../materialization/vectors"
-import type { Storage } from "../../storage"
+import type { StorageTransaction } from "../../storage"
 import type { VectorIndexingWork } from "../../storage/ontology/vector-indexing"
 import type { MaterializerExecution } from "../execution/scope"
 
 /** Kernel indexing can publish only its persisted results, never change business data. */
 export async function authorizeVectorIndexingCommit(
-  storage: Storage,
+  storage: StorageTransaction,
   projectId: string,
   input: OntologyEditCommit,
   execution: MaterializerExecution

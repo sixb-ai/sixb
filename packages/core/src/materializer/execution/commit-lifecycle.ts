@@ -16,7 +16,7 @@ export async function replayCommitRecord(
   context: Pick<MaterializerContext, "projectId" | "storage">,
   identity: CommitIdentity,
   executionId: string,
-  storage: MaterializerStorage = context.storage
+  storage: Pick<MaterializerStorage, "ontology"> = context.storage
 ): Promise<OntologyCommitRecord | null> {
   const existing = await storage.ontology.commits.getByIdempotencyKey({
     projectId: context.projectId,
@@ -44,7 +44,7 @@ export async function replayCommit<
   context: Pick<MaterializerContext, "projectId" | "storage">,
   identity: CommitIdentity,
   executionId: string,
-  storage: MaterializerStorage = context.storage
+  storage: Pick<MaterializerStorage, "ontology"> = context.storage
 ): Promise<TResult | null> {
   const existing = await replayCommitRecord(context, identity, executionId, storage)
   if (!existing) return null

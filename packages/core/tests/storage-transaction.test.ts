@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test"
-import { defineObjectType, InMemoryStorage, OntologyRegistry, prop, type Storage } from "../src"
+import {
+  defineObjectType,
+  InMemoryStorage,
+  OntologyRegistry,
+  prop,
+  type Storage,
+  type StorageTransaction,
+} from "../src"
 import { StorageTransactionError } from "../src/storage"
 import {
   createMaterializerTestFixture,
@@ -353,7 +360,7 @@ describe("InMemoryStorage.transaction", () => {
 
   test("rejects transaction storage usage after completion", async () => {
     const storage = new InMemoryStorage()
-    let captured: Storage | undefined
+    let captured: StorageTransaction | undefined
 
     await storage.transaction((tx) => {
       captured = tx
@@ -368,7 +375,7 @@ describe("InMemoryStorage.transaction", () => {
   })
 })
 
-function requireTransactionalRunStores(tx: Storage): void {
+function requireTransactionalRunStores(tx: StorageTransaction): void {
   if (!tx.actionRuns || !tx.syncRuns || !tx.webhookRuns) {
     throw new Error("[test] expected transaction storage to expose all run stores")
   }

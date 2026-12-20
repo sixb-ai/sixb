@@ -1,4 +1,4 @@
-import type { Storage } from "@sixb/core"
+import type { StorageTransaction } from "@sixb/core"
 import { createTestSixb } from "@sixb/core/testing"
 import { WorkflowWorker } from "../../../../workflow-worker/src"
 import { checkInvoice, createProjectHost } from "./project"
@@ -14,7 +14,7 @@ if (!connectionString || !schemaName || !runId) {
 const { host, storage } = createProjectHost({ connectionString, schemaName })
 
 const transaction = storage.transaction.bind(storage)
-storage.transaction = ((run: (tx: Storage) => Promise<unknown>, options?: unknown) =>
+storage.transaction = ((run: (tx: StorageTransaction) => Promise<unknown>, options?: unknown) =>
   transaction(
     (tx) =>
       run(

@@ -11,7 +11,7 @@ import type {
 import type { ProjectionDefinition, ResolvedProjection } from "../../projections/types"
 import type { ProjectionRunRecord } from "../../storage"
 import type { OntologyCommitRecord } from "../../storage/ontology"
-import type { MaterializerContext, MaterializerStorage } from "../context"
+import type { MaterializerContext, MaterializerTransaction } from "../context"
 import { withSerializationRetry } from "../execution/commit-lifecycle"
 import {
   type LockedProjectionExecution,
@@ -107,7 +107,7 @@ function resolveDeployedTelemetry(
 }
 
 async function finishProjectionRunTransaction(
-  storage: MaterializerStorage,
+  storage: MaterializerTransaction,
   command: PreparedProjectionRunFinish
 ): Promise<ProjectionRunRecord> {
   await ensureMaterializerExecution(storage.executions, command.execution)
@@ -150,7 +150,7 @@ async function finishProjectionRunTransaction(
  * else. Without a commit, the run cannot succeed.
  */
 async function replacementDecision(
-  storage: MaterializerStorage,
+  storage: MaterializerTransaction,
   projectionRuns: LockedProjectionExecution["projectionRuns"],
   run: ProjectionRunRecord,
   command: PreparedProjectionRunFinish
@@ -195,7 +195,7 @@ async function assertRunSuperseded(
 
 /** Locks a run by the identity it was pinned with, for a decision that needs no definition. */
 async function lockProjectionRunAsStored(
-  storage: MaterializerStorage,
+  storage: MaterializerTransaction,
   command: PreparedProjectionRunFinish
 ): Promise<LockedProjectionExecution> {
   const projectionRuns = storage.projectionRuns

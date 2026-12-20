@@ -257,6 +257,7 @@ const shippedMigrationIds = [
   "140-pipeline-runs-one-at-a-time",
   "141-one-row-per-source",
   "142-projection-chunk-commits",
+  "143-event-log",
 ]
 
 afterEach(async () => {

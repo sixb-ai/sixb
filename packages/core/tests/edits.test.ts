@@ -8,7 +8,12 @@ import { recordEdits } from "../src/edits/recorder"
 import { bindDurablePrimitiveExecution } from "../src/execution/primitive"
 import { uniqueLookupKeyOf } from "../src/execution/unique-lookup"
 import { createLinkScopeFingerprint } from "../src/materializer"
-import type { ObjectRow, Storage, TimeseriesHistoryBatchResult } from "../src/storage"
+import type {
+  ObjectRow,
+  Storage,
+  StorageTransaction,
+  TimeseriesHistoryBatchResult,
+} from "../src/storage"
 import { StorageTransactionError } from "../src/storage"
 import { createTestActionRunRecord, createTestSixb } from "../src/testing"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
@@ -428,7 +433,7 @@ describe("Action commit retries", () => {
     const storage = new Proxy(deps.storage, {
       get(target, property, receiver) {
         if (property !== "transaction") return Reflect.get(target, property, receiver)
-        return (run: (tx: Storage) => unknown, options?: unknown) =>
+        return (run: (tx: StorageTransaction) => unknown, options?: unknown) =>
           target.transaction(async (tx) => {
             const result = await run(tx)
             if (!armed) return result

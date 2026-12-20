@@ -232,6 +232,36 @@ export function runStorageBranchesContractSuite<TStorage extends Storage>(
     )
 
     test(
+      "a branch's event log starts empty and keeps its own events, and production's are still to be read",
+      async () => {
+        await withStorage(async (production, branches) => {
+          const log = (storage: Storage, type: string) =>
+            storage.transaction((tx) =>
+              tx.events.append({
+                projectId: PROJECT,
+                events: [{ type, key: "Order:1", event: {} }],
+              })
+            )
+          const typesIn = async (storage: Storage) =>
+            (await storage.events.read({ projectId: PROJECT, limit: 10 })).events.map(
+              ({ type }) => type
+            )
+
+          // Nobody has read them when the copy is made.
+          await log(production, "before")
+          await branches.create("feature/churn")
+          const branch = await branches.open("feature/churn")
+          await log(branch, "on-branch")
+          await log(production, "after")
+
+          expect(await typesIn(branch)).toEqual(["on-branch"])
+          expect(await typesIn(production)).toEqual(["before", "after"])
+        })
+      },
+      timeout
+    )
+
+    test(
       "create refuses a name that exists, list names the branches sorted, drop deletes and can repeat",
       async () => {
         await withStorage(async (production, branches) => {

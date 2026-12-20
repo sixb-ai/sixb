@@ -595,6 +595,22 @@ export {
   StorageTransactionError,
 } from "./errors"
 export type {
+  AppendEventsInput,
+  EventCursor,
+  EventLogEntry,
+  EventLogPage,
+  EventLogStorage,
+  EventLogTransaction,
+  EventReaderInput,
+  EventReaderLag,
+  EventReaderStorage,
+  LastEventBeforeInput,
+  LoggedEvent,
+  ReadEventsInput,
+  TrimEventsInput,
+} from "./events"
+export { EventCursorExpiredError, InMemoryEventLogStorage } from "./events"
+export type {
   AuthorizablePrincipal,
   AuthorizationRef,
   CreateExecutionInput,
@@ -1039,7 +1055,7 @@ export type {
   TimeseriesPoint,
   TimeseriesStorage,
 } from "./timeseries"
-export type { Storage, StorageTransactionOptions } from "./types"
+export type { Storage, StorageTransaction, StorageTransactionOptions } from "./types"
 export type {
   FinishWebhookRunInput,
   FinishWebhookRunStatus,

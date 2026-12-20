@@ -31,7 +31,7 @@ import {
 import {
   type ActionRunParams,
   type ActionRunRecord,
-  type Storage,
+  type StorageTransaction,
   StorageTransactionError,
   type StorageTransactionOptions,
 } from "../src/storage"
@@ -862,7 +862,7 @@ describe("runAction", () => {
       get(target, property, receiver) {
         if (property !== "transaction") return Reflect.get(target, property, receiver)
 
-        return (run: (tx: Storage) => unknown, options?: StorageTransactionOptions) =>
+        return (run: (tx: StorageTransaction) => unknown, options?: StorageTransactionOptions) =>
           target.transaction(async (tx) => {
             const result = await run(tx)
             if (options?.isolation !== "readCommitted" || failures === 0) return result

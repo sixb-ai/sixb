@@ -7,7 +7,7 @@ import type { SixbRuntimeContext } from "../runtime/types"
 import { AgentStorageError, type AgentThreadRecord } from "../storage/agents"
 import { ArtifactStorageError } from "../storage/artifacts/errors"
 import type { ArtifactStorage, CopyArtifactInput } from "../storage/artifacts/types"
-import type { Storage } from "../storage/types"
+import type { StorageTransaction } from "../storage/types"
 import { AgentRequestError } from "./errors"
 import { createAgentThreadId, createAgentThreadSandboxName } from "./ids"
 import { normalizeSandboxBinding } from "./sandbox"
@@ -100,7 +100,7 @@ export async function forkAgentThread(
  */
 async function copySharedArtifacts(
   runtime: SixbRuntimeContext,
-  tx: Storage,
+  tx: StorageTransaction,
   ruleIn: TransactionAccessRules,
   input: {
     readonly sourceThreadId: string

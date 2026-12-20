@@ -14,6 +14,7 @@ import type {
   StageMaterializationWorkInput,
 } from "@sixb/core/storage"
 import type { SQLClient } from "../pg-client"
+import type { PgEventLogTransaction } from "../pg-event-log-storage"
 import { PgSessionWork, vectorChangeRef } from "./session-work"
 import { jsonParameter } from "./shared"
 import type { PgTableChanges } from "./statistics"
@@ -23,6 +24,8 @@ export interface PgOntologyTransactionContext {
   readonly materializations: ProviderMaterializationTransactionLifecycle
   /** Rows the transaction changed, whose statistics the storage keeps current once it commits. */
   readonly changes: PgTableChanges
+  /** The project's log, as this transaction writes it. */
+  readonly events: PgEventLogTransaction
   /** Whether the storage was refreshing statistics as the transaction started. */
   readonly statisticsRefreshing: boolean
   active: boolean

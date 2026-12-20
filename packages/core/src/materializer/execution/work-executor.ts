@@ -1,5 +1,5 @@
 import { utf8JsonByteLength } from "../../materialization/refs"
-import type { Storage } from "../../storage"
+import type { StorageTransaction } from "../../storage"
 import type {
   MaterializationSession,
   MaterializationWorkRecord,
@@ -36,7 +36,7 @@ export async function stageWorkBounded(
  */
 export async function applyStagedWork(
   context: Pick<MaterializerContext, "batching" | "projectId" | "ontology" | "clock">,
-  transactionStorage: Storage,
+  transactionStorage: StorageTransaction,
   session: MaterializationSession,
   options: {
     readonly signal?: AbortSignal

@@ -5,24 +5,45 @@ For contributors working on Sixb internals. Application setup and usage are docu
 
 ## Events and work
 
-Events and background work live in different places — keep them distinct.
+Events and background work are both in storage, and answer different questions — keep them distinct.
 
-| | Broker | Storage |
+| | Event log (`storage.events`) | Work |
 | --- | --- | --- |
-| Shape | Append-only event log | Rows a worker claims with a lease |
-| Purpose | Records what happened, fans out to subscribers | Holds requested work until it ends |
-| Operations | `append`, `read`, `latestCursor`, `subscribe` | `claimNext`, `renew`, `handBack`, then the run's own ending |
+| Shape | Append-only log | Rows a worker claims with a lease |
+| Purpose | Records what happened, for whoever follows | Holds requested work until it ends |
+| Operations | `append`, `read`, `lastBefore`, `end` | `claimNext`, `renew`, `handBack`, then the run's own ending |
 | Carries | Domain [events](../../../docs/websockets/overview.md#domain-events) (`object.created`, `object.updated`, `telemetry.appended`, `link.created`, `sync.run.finished`, …) | Runs in their own tables, and every other kind of work in `jobs` |
 | Replayable | Yes — retained, ordered history | No — a row ends once |
 
-For ontology facts, the operational database is authoritative: the Materializer writes
-`ontology_commits` and `ontology_outbox` atomically before best-effort broker publication. The
-broker is the retained delivery/read surface. Requested work is a row in the same database, written
-in the transaction that asks for it, so it never waits on a second system.
+An event is written in the transaction that caused it: the Materializer writes `ontology_commits` and
+the commit's events together, and a run's event goes with the change of its row. Requested work is a
+row in the same database, written in the transaction that asks for it. Neither waits on a second
+system.
 
-Storage providers must preserve bounded outbox claims, lease-fenced settlement, retry summaries,
-published-row retention, and child-first cleanup of the source roots earlier releases retired.
-Pending rows, live roots, and `ontology_commits` are never removed by age.
+The rule that decides what the broker may carry: if losing it loses data or a run, it is in storage;
+if losing it only makes a screen read again, it is on the broker.
+
+### The event log
+
+`EventLogStorage` (`src/storage/events/types.ts`) states what every provider guarantees, and
+`runEventLogStorageContractSuite` proves it:
+
+- events exist if, and only if, the transaction that appended them commits;
+- every reader sees one order, in which what was committed before a transaction began comes before
+  what it wrote;
+- a reader at a cursor receives every event that commits later, and no transaction delays another's;
+- an idempotency key keeps one event for as long as the log holds it, and a repeat returns it;
+- a reader is told of a gap: a cursor whose next event was trimmed, or that the log did not give, has
+  expired;
+- a page of some types moves past the events it left out.
+
+A provider that runs one transaction at a time numbers events as they are written. PostgreSQL
+numbers them when somebody reads, in the order of their commits: see
+[its README](../../../storage/pg/README.md#event-log). Cursors are opaque outside
+`src/storage/events/cursor.ts`.
+
+Cleanup removes the source roots earlier releases retired, children first. Live roots and
+`ontology_commits` are never removed by age.
 
 `ObjectStorage` and `TimeseriesStorage` are read models. Actions, runtime CRUD, projections, and
 telemetry all write through the Materializer and its private `OntologyStorage.materializations`

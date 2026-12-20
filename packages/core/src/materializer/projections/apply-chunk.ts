@@ -13,7 +13,7 @@ import type {
   SourceScopeLink,
   StoredSourceRoot,
 } from "../../storage/ontology"
-import type { MaterializerContext, MaterializerStorage } from "../context"
+import type { MaterializerContext, MaterializerTransaction } from "../context"
 import { isCardinalityOne, linkWork, planLink } from "../effective/links"
 import { holdLeftAbsent, loadState, readFarEnds } from "../effective/load-state"
 import type { SourceLinkAssertion } from "../effective/resolve"
@@ -101,7 +101,7 @@ export async function applyChunk(
 
 async function applyInTransaction(
   context: MaterializerContext,
-  storage: MaterializerStorage,
+  storage: MaterializerTransaction,
   chunk: ChunkCommit,
   entries: readonly SourceEntry[],
   alone: boolean
@@ -187,7 +187,7 @@ async function applyInTransaction(
  */
 async function readStoredRoots(
   context: MaterializerContext,
-  storage: MaterializerStorage,
+  storage: MaterializerTransaction,
   chunk: ChunkCommit,
   entries: readonly SourceEntry[]
 ): Promise<ReadonlyMap<string, StoredSourceRoot>> {
@@ -231,7 +231,7 @@ interface ChunkStates {
 /** Reads the objects and links the entries decide, and settles which entries apply together. */
 async function planRoots(
   context: MaterializerContext,
-  storage: MaterializerStorage,
+  storage: MaterializerTransaction,
   session: MaterializationSession,
   chunk: ChunkCommit,
   input: {
@@ -313,7 +313,7 @@ function missingTargets({ applied, blocked, states }: PlannedRoots): OntologyObj
 /** What sources assert in the places the entries' cardinality-one links take. */
 async function readPlaces(
   context: MaterializerContext,
-  storage: MaterializerStorage,
+  storage: MaterializerTransaction,
   entries: readonly SourceEntry[]
 ): Promise<readonly SourceScopeLink[]> {
   const places = entries.flatMap((entry) => assertedPlaces(context, entry))
@@ -388,7 +388,7 @@ function existenceChanges(applied: readonly RootPlan[]) {
  */
 async function readIncidentLinks(
   context: MaterializerContext,
-  storage: MaterializerStorage,
+  storage: MaterializerTransaction,
   session: MaterializationSession,
   {
     appearing,
@@ -427,7 +427,7 @@ async function readIncidentLinks(
  */
 async function planLinks(
   context: MaterializerContext,
-  storage: MaterializerStorage,
+  storage: MaterializerTransaction,
   session: MaterializationSession,
   chunk: ChunkCommit,
   input: {

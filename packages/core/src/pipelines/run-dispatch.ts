@@ -8,6 +8,7 @@ import {
   admitRun,
   hasAutomaticRunProvenance,
   type RunAdmissionPrimitive,
+  type RunStores,
 } from "../workers/run-admission"
 import { PipelineError } from "./errors"
 import type { PipelineRunRequestOptions, PipelineRunRequestResult } from "./request"
@@ -41,7 +42,7 @@ interface DispatchPipelineRunInput extends PipelineRunRequestOptions {
   readonly pipeline: PipelineDefinition
   readonly storage: Storage
   readonly createExecution: (executionId: string, runId: string) => Promise<CreateExecutionInput>
-  readonly validateExistingRun?: (run: PipelineRunRecord, storage: Storage) => Promise<void>
+  readonly validateExistingRun?: (run: PipelineRunRecord, storage: RunStores) => Promise<void>
   readonly validateExistingJoin?: (join: RunJoinRecord) => void
   /** A trigger, not a caller (see `AdmitRunInput`). */
   readonly automatic?: boolean
@@ -148,7 +149,9 @@ function pipelineRunStore(
   }
 }
 
-function requirePipelineRunStorage(storage: Storage): NonNullable<Storage["pipelineRuns"]> {
+function requirePipelineRunStorage(
+  storage: Pick<Storage, "pipelineRuns">
+): NonNullable<Storage["pipelineRuns"]> {
   if (!storage.pipelineRuns) {
     throw new PipelineError("[Sixb] Pipeline run storage is not configured.")
   }
@@ -165,7 +168,7 @@ function assertAutomaticDispatchInput(input: AutomaticPipelineRunDispatchInput):
 }
 
 async function assertAutomaticExecutionIdentity(
-  storage: Storage,
+  storage: Pick<Storage, "executions">,
   projectId: string,
   input: AutomaticPipelineRunDispatchInput,
   run: PipelineRunRecord

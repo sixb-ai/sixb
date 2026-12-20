@@ -3,10 +3,11 @@ import { MaterializationValidationError } from "../materialization/errors"
 import type { OntologyRegistry } from "../ontology"
 import type { ProjectionRegistry } from "../projections/registry"
 import { computeOntologyRevision } from "../projections/revision"
-import type { Storage } from "../storage"
+import type { Storage, StorageTransaction } from "../storage"
 import { type MaterializationBatching, resolveMaterializationBatching } from "./shared/batching"
 
 export type MaterializerStorage = Storage
+export type MaterializerTransaction = StorageTransaction
 
 export interface OntologyMaterializerDependencies {
   readonly batching?: Partial<MaterializationBatching>

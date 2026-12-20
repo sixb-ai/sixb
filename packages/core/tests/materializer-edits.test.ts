@@ -3,7 +3,12 @@ import { emptyGrantIndex } from "../src/authorization"
 import { createTestingScope } from "../src/execution/scopes"
 import { eventAttribution } from "../src/materialization/event-envelopes"
 import { createEventId } from "../src/materializer"
-import { InMemoryStorage, type Storage, type StoredLinkSlotOverride } from "../src/storage"
+import {
+  InMemoryStorage,
+  type Storage,
+  type StorageTransaction,
+  type StoredLinkSlotOverride,
+} from "../src/storage"
 import { getInMemoryOntologyStorageTestingAdapter } from "../src/storage/ontology/in-memory/testing"
 import { decorateOperationScopedMethodForTesting } from "../src/storage/operation-scope"
 import {
@@ -161,7 +166,7 @@ describe("ontology materializer edits", () => {
         Object.defineProperty(this, "actionRuns", { value: this.missingActionRuns })
       }
 
-      override transaction<T>(run: (tx: Storage) => Promise<T> | T): Promise<T> {
+      override transaction<T>(run: (tx: StorageTransaction) => Promise<T> | T): Promise<T> {
         return super.transaction((tx) => run({ ...tx, actionRuns: this.missingActionRuns }))
       }
     }

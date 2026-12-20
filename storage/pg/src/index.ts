@@ -7,6 +7,7 @@ import type {
   MigrationCapableStorage,
   Storage,
   StorageMigrator,
+  StorageTransaction,
   StorageTransactionOptions,
 } from "@sixb/core"
 import { readApplicationName, readConnectionBudget } from "@sixb/core/internal/machine"
@@ -18,6 +19,7 @@ import {
 import {
   createAgentOperationScope,
   createAuthOperationScope,
+  createEventLogOperationScope,
   createJoinableRunOperationScope,
   createObjectOperationScope,
   createOntologyOperationScope,
@@ -65,6 +67,7 @@ import { PgAiUsageStorage } from "./pg-ai-usage-storage"
 import { PgArtifactStorage } from "./pg-artifact-storage"
 import { createPgClient, type SQL } from "./pg-client"
 import { PgDatasetIngestStorage } from "./pg-dataset-ingest-storage"
+import { PgEventLogStorage, PgEventLogTransaction } from "./pg-event-log-storage"
 import { PgExecutionStorage } from "./pg-execution-storage"
 import { PgFileDownloadGrantStorage } from "./pg-file-download-grant-storage"
 import { PgFileUploadSessionStorage } from "./pg-file-upload-session-storage"
@@ -211,6 +214,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
   readonly activity: PgActivityStorage
   readonly maintenanceHeartbeats: PgMaintenanceHeartbeatStorage
   readonly lakeRetentionRuns: PgLakeRetentionRunStorage
+  readonly events: PgEventLogStorage
   readonly jobs: PgJobStorage
   readonly wakeups: PgWorkWakeups
   private readonly statistics: PgStatisticsRefresh
@@ -388,6 +392,10 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
     this.activity = createOperationScopedFacade(stores.activity, scope)
     this.maintenanceHeartbeats = createOperationScopedFacade(stores.maintenanceHeartbeats, scope)
     this.lakeRetentionRuns = createOperationScopedFacade(stores.lakeRetentionRuns, scope)
+    this.events = createEventLogOperationScope(
+      new PgEventLogStorage(this.sql, () => this.wakeups.announceEvents()),
+      scope
+    )
     this.jobs = createOperationScopedFacade(stores.jobs, scope)
 
     registerPostgresStorageTestingAdapter(
@@ -433,7 +441,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
   }
 
   async transaction<T>(
-    run: (tx: Storage) => Promise<T> | T,
+    run: (tx: StorageTransaction) => Promise<T> | T,
     options: StorageTransactionOptions = {}
   ): Promise<T> {
     if (this.transactionScope.getStore()) {
@@ -442,16 +450,19 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
 
     // The last attempt's: one that rolled back changed nothing.
     let changes: PgTableChanges | undefined
+    let events: PgEventLogTransaction | undefined
     try {
       const result = await runPgTransaction(
         this.sql,
         async (client) => {
           let active = true
           changes = new PgTableChanges()
+          events = new PgEventLogTransaction(client)
           const transactionContext: PgOntologyTransactionContext = {
             id: {},
             materializations: new ProviderMaterializationTransactionLifecycle(),
             changes,
+            events,
             statisticsRefreshing: this.statistics.refreshing,
             active: true,
           }
@@ -476,6 +487,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
         }
       )
       if (changes) this.statistics.committed(changes)
+      if (events?.appended) this.wakeups.announceEvents()
       return result
     } catch (error) {
       throw asStorageTransactionConflict(error)
@@ -550,7 +562,10 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
   private createTransactionStorage(
     client: PgStoreClient,
     transactionContext: PgOntologyTransactionContext
-  ): Storage & { readonly ontology: PgOntologyStorage; readonly aiLimits: PgAiLimitStorage } {
+  ): StorageTransaction & {
+    readonly ontology: PgOntologyStorage
+    readonly aiLimits: PgAiLimitStorage
+  } {
     return {
       ...createPostgresStores(client, {
         sortIndexes: this.sortIndexes,
@@ -558,6 +573,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
         transactionContext,
         poolSize: 1,
       }),
+      events: transactionContext.events,
       ping: async () => {
         await client`SELECT 1`
       },

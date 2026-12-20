@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { InMemoryStorage } from "../src"
-import type { Storage, StorageTransactionOptions } from "../src/storage"
+import type { StorageTransaction, StorageTransactionOptions } from "../src/storage"
 import { getInMemoryOntologyStorageTestingAdapter } from "../src/storage/ontology/in-memory/testing"
 import { decorateOperationScopedMethodForTesting } from "../src/storage/operation-scope"
 import { startTestProjectionRun } from "../src/testing"
@@ -602,7 +602,7 @@ describe("ontology materializer telemetry", () => {
       transactions: (StorageTransactionOptions | undefined)[] = []
 
       override async transaction<T>(
-        run: (tx: Storage) => Promise<T> | T,
+        run: (tx: StorageTransaction) => Promise<T> | T,
         options?: StorageTransactionOptions
       ): Promise<T> {
         this.transactions.push(options)

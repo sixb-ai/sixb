@@ -7,6 +7,7 @@ import type {
   RunJoinRecord,
   RunJoinStorage,
   Storage,
+  StorageTransaction,
 } from "../storage"
 import { STALE_RUN_AFTER_MS } from "../storage/run-claim"
 
@@ -42,12 +43,15 @@ export type RunDispatchProvenance =
   | { readonly type: "datasetVersion"; readonly datasetId: string; readonly versionId: string }
 
 /** What a primitive supplies to admission: everything else about it is shared. */
+/** What a run is found and recorded in: a storage, or one transaction of it. */
+export type RunStores = Omit<Storage, "events">
+
 export interface RunAdmissionPrimitive<TRun extends QueuedRun> {
   /** Capitalized, as error messages name it. */
   readonly label: string
 
   /** The primitive's runs, in this storage or in one transaction of it. */
-  store(storage: Storage): AdmissionRunStore<TRun>
+  store(storage: RunStores): AdmissionRunStore<TRun>
   /** A run of this definition, with this same request, could serve as this one. */
   matches(run: TRun): boolean
 
@@ -67,7 +71,7 @@ export interface AdmitRunInput<TRun extends QueuedRun> {
   readonly storage: Storage
   readonly runId?: string
   readonly createExecution: (executionId: string, runId: string) => Promise<CreateExecutionInput>
-  readonly validateExistingRun?: (run: TRun, storage: Storage) => Promise<void>
+  readonly validateExistingRun?: (run: TRun, storage: RunStores) => Promise<void>
   /** The same, for a join an earlier delivery of this request recorded under its run id. */
   readonly validateExistingJoin?: (join: RunJoinRecord) => void
   /**
@@ -110,7 +114,7 @@ export interface AdmittedRun<TRun> {
 export function runAdmissionTransaction<T>(
   storage: Storage,
   options: { readonly joinsQueuedRun: boolean },
-  run: (tx: Storage) => Promise<T>
+  run: (tx: StorageTransaction) => Promise<T>
 ): Promise<T> {
   if (!options.joinsQueuedRun) return storage.transaction(run, { short: true })
 
@@ -152,7 +156,7 @@ export async function admitRun<TRun extends QueuedRun>(
 
 async function admitInTransaction<TRun extends QueuedRun>(
   input: AdmitRunInput<TRun>,
-  tx: Storage,
+  tx: StorageTransaction,
   runId: string,
   execution: CreateExecutionInput,
   queuedAt: Date
@@ -202,7 +206,7 @@ async function admitInTransaction<TRun extends QueuedRun>(
 async function findRequestedRun<TRun extends QueuedRun>(
   input: AdmitRunInput<TRun>,
   store: AdmissionRunStore<TRun>,
-  storage: Storage,
+  storage: RunStores,
   runId: string
 ): Promise<TRun | null> {
   const requested = await store.getRequested({ projectId: input.projectId, id: runId })

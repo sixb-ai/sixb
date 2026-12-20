@@ -6,7 +6,7 @@ import type {
   MaterializationWorkRecord,
   WriteSourceChunkInput,
 } from "../../storage/ontology"
-import type { MaterializerContext, MaterializerStorage } from "../context"
+import type { MaterializerContext, MaterializerTransaction } from "../context"
 import { withSerializationRetry } from "../execution/commit-lifecycle"
 import { applyStagedWork, stageWorkBounded } from "../execution/work-executor"
 import { throwIfAborted } from "../shared/abort"
@@ -27,7 +27,7 @@ export interface SourceCommit extends ChunkPlanInput {
   readonly mostLinks: number
   readonly signal?: AbortSignal
   /** Locks the run and checks this process still holds it. */
-  readonly fence: (storage: MaterializerStorage) => Promise<void>
+  readonly fence: (storage: MaterializerTransaction) => Promise<void>
 }
 
 /** Ends a commit's transaction with nothing written, and says what it found. */
@@ -41,7 +41,7 @@ export class RolledBackCommit<TOutcome> extends Error {
 export async function runSourceCommit<TOutcome>(
   context: MaterializerContext,
   source: SourceCommit,
-  run: (storage: MaterializerStorage, alone: boolean) => Promise<TOutcome>
+  run: (storage: MaterializerTransaction, alone: boolean) => Promise<TOutcome>
 ): Promise<TOutcome> {
   try {
     return await withSerializationRetry(context, ({ alone }) => {
@@ -58,7 +58,7 @@ export async function runSourceCommit<TOutcome>(
 
 /** Fences the run and locks what the commit names. Returns the header its session begins with. */
 export async function lockSourceCommit(
-  storage: MaterializerStorage,
+  storage: MaterializerTransaction,
   source: SourceCommit,
   locks: Omit<LockMaterializationInput, "header">
 ): Promise<MaterializationPlanHeader> {
@@ -87,7 +87,7 @@ export async function lockSourceCommit(
 /** Writes what the commit planned: the source, the objects and links, and their events. */
 export async function finishSourceCommit(
   context: MaterializerContext,
-  storage: MaterializerStorage,
+  storage: MaterializerTransaction,
   session: MaterializationSession,
   source: SourceCommit,
   planned: { readonly write: SourceWrite; readonly work: readonly MaterializationWorkRecord[] }

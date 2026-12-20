@@ -18,7 +18,7 @@ import type {
   OntologyCommitWrite,
   TelemetryOntologyCommitIntent,
 } from "../../storage/ontology"
-import type { MaterializerContext, MaterializerStorage } from "../context"
+import type { MaterializerContext, MaterializerTransaction } from "../context"
 import { validateTelemetryPoint } from "../effective/validate"
 import { replayCommitRecord, withSerializationRetry } from "../execution/commit-lifecycle"
 import { telemetryLocks } from "../execution/commit-locks"
@@ -248,7 +248,7 @@ function projectionTelemetryCallerIntent(
 }
 
 async function assertTelemetryExecution(
-  storage: MaterializerStorage,
+  storage: MaterializerTransaction,
   projectId: string,
   command: PreparedTelemetryAppend
 ): Promise<LockedProjectionExecution | null> {
@@ -362,7 +362,7 @@ async function executeTelemetryCommit(
 
 async function executeTelemetryTransaction(
   context: MaterializerContext,
-  storage: MaterializerStorage,
+  storage: MaterializerTransaction,
   command: PreparedTelemetryAppend,
   alone: boolean
 ): Promise<TelemetryCommitResult> {
@@ -502,7 +502,7 @@ function telemetryCommitIntent(command: PreparedTelemetryAppend): TelemetryOntol
 }
 
 async function finalizeTelemetryMaterialization(
-  storage: MaterializerStorage,
+  storage: MaterializerTransaction,
   session: MaterializationSession,
   command: PreparedTelemetryAppend,
   result: TelemetryCommitResult,

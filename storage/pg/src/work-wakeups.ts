@@ -11,9 +11,13 @@ const PROBE_MS = 10_000
 /** How long a listener that could not connect waits before it tries again. */
 const RELISTEN_MS = 5_000
 
+/** At most one notification of new events in this long: one tells of every commit since the last. */
+const ANNOUNCE_EVENTS_MS = 5
+
 /**
  * The wake-ups of one schema. The tables' triggers notify in the transaction that makes work ready,
- * so a notification arrives once that work can be claimed, and wakes the watchers of its topic.
+ * so a notification arrives once that work can be claimed, and wakes the watchers of its topic. New
+ * events are announced by the process that committed them instead, with `announceEvents`.
  *
  * Every watcher of this storage shares one listening connection, open from the first watch to the
  * last. While it hears nothing, as behind a pooler in transaction mode, `nextReadyMs` promises no
@@ -22,6 +26,9 @@ const RELISTEN_MS = 5_000
 export class PgWorkWakeups implements WorkWakeups {
   private readonly watchers = new Set<WatchWorkInput>()
   private listener: WorkListener | undefined
+  private announcing = false
+  private eventsCommitted = false
+  private closed = false
 
   constructor(
     private readonly sql: SQL,
@@ -41,14 +48,49 @@ export class PgWorkWakeups implements WorkWakeups {
       stop: () => {
         this.watchers.delete(input)
         // A listening connection keeps the process alive.
-        if (this.watchers.size === 0) this.close()
+        if (this.watchers.size === 0) this.unwatch()
       },
     }
   }
 
+  /**
+   * Says that events were committed. Never waited for, and never told twice: whoever reads the log
+   * also looks on its own, so an announcement lost with this process delays the events and loses
+   * none.
+   */
+  announceEvents(): void {
+    this.eventsCommitted = true
+    if (!this.announcing) void this.announceWhileCommitted()
+  }
+
   close(): void {
+    this.closed = true
+    this.unwatch()
+  }
+
+  private unwatch(): void {
     this.listener?.close()
     this.listener = undefined
+  }
+
+  private async announceWhileCommitted(): Promise<void> {
+    this.announcing = true
+    while (this.eventsCommitted && !this.closed) {
+      this.eventsCommitted = false
+      try {
+        // PostgreSQL queues the notifications of the whole server one commit at a time: this one
+        // does not wait for the disk.
+        await this.sql`
+          SELECT set_config('synchronous_commit', 'off', true),
+            pg_notify(${CHANNEL}, ${JSON.stringify([this.schemaName, "events"])})
+        `
+      } catch (error) {
+        if (this.closed) return
+        console.warn("[SixbPg] Could not announce new events; readers find them later.", error)
+      }
+      await new Promise((resolve) => setTimeout(resolve, ANNOUNCE_EVENTS_MS))
+    }
+    this.announcing = false
   }
 
   private wake(isConcerned: (watcher: WatchWorkInput) => boolean): void {
@@ -212,6 +254,8 @@ const READY_AT: Readonly<Record<Exclude<WorkTopic, `job:${string}`>, readonly st
   "agent.node": [heldRuns("workflow_agent_node_runs")],
   // A turn is claimed once: nothing takes up a lost one.
   "agent.turn": [],
+  // Announced once committed. A reader looks on its own too, for the one a dead process kept.
+  events: [],
 }
 
 const JOBS_READY_AT = `

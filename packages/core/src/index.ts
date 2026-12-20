@@ -571,6 +571,7 @@ export type {
   StorageMigrationResult,
   StorageMigrator,
   StorageSchemaCheck,
+  StorageTransaction,
   StorageTransactionOptions,
   StoredTypeShape,
   TypeShape,
