@@ -254,7 +254,7 @@ test("never loses a unique value its holder gives up while it is claimed", async
     claimPgUniqueValues(
       client,
       PROJECT,
-      sql`SELECT *, ${primaryId} AS primary_id FROM (${values})`,
+      sql`SELECT *, ${primaryId} AS primary_id FROM (${values}) AS claimed`,
       {
         requirePrepared: false,
       }
