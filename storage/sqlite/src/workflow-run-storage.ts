@@ -25,6 +25,7 @@ import {
   isInLine,
   lostWorkflowRunCandidate,
   planWorkflowRunClaim,
+  queuedAfter,
   type WorkflowRunClaimInput,
   workflowRunConcurrencyLimit,
 } from "@sixb/core/internal/workflow-run-storage-provider"
@@ -172,7 +173,6 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
   }
 
   async queue(input: QueueWorkflowRunInput): Promise<WorkflowRunRecord> {
-    const queuedAt = input.queuedAt ?? new Date()
     await assertWorkflowRunExecution({
       executions: this.executions,
       projectId: input.projectId,
@@ -180,6 +180,8 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
       runId: input.id,
       workflowId: input.workflowId,
     })
+
+    const queuedAt = input.queuedAt ?? queuedAfter(this.lastQueuedAt(input))
 
     try {
       this.db
@@ -489,6 +491,22 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
       ...rowToWorkflowRunRecord(row),
       ...(row.room_since === null ? {} : { roomSince: new Date(row.room_since) }),
     }))
+  }
+
+  /** The latest time a run of this run's key is queued at, if it has a key and one is queued. */
+  private lastQueuedAt(input: QueueWorkflowRunInput): Date | undefined {
+    if (input.concurrencyKey === undefined) return undefined
+
+    const row = this.db
+      .query(
+        `
+        SELECT max(queued_at) AS last FROM workflow_runs
+        WHERE project_id = ? AND workflow_id = ? AND concurrency_key = ? AND status = 'queued'
+      `
+      )
+      .get(input.projectId, input.workflowId, input.concurrencyKey) as { last: string | null }
+
+    return row.last === null ? undefined : new Date(row.last)
   }
 
   /** A transaction here holds the database's one write lock, which covers the key. */

@@ -41,6 +41,12 @@ next depends on the failure:
 | About this event | A mapper that throws or returns no object, a workflow input that fails validation, a run that exists with another payload | Reported and dropped at once. The same event would fail the same way |
 | Anything else | PostgreSQL, the broker, a hung call, `storage.unavailable` | Retries beside the line, from 250 ms doubling to 10 s, for as long as it takes |
 
+The runs one delivery starts of one workflow are the exception to one job at a time: where the
+storage can queue a batch (`dispatchMany`), they are admitted in one transaction, up to 100 at once,
+where the first of them stands in line. A run that fails its checks fails alone; a batch that fails
+as a whole is dispatched again one job at a time. Either way, runs sharing a concurrency key start in
+the order of their events: each is queued at a later millisecond than the one before it.
+
 The dispatchers decide what counts as the first kind: a framework error that is not retryable, or
 their own validation errors. Mapper and selector code is wrapped so that whatever it throws counts
 as a failure of the event. Everything else is unclassified, because a driver's error says nothing

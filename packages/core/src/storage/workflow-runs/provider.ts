@@ -48,6 +48,15 @@ export function workflowRunConcurrencyLimit(
 }
 
 /**
+ * When a run with a key is queued, after `last`, the latest time its key has a run queued at. Two
+ * runs of a key never share a millisecond, which would leave their ids to order them.
+ */
+export function queuedAfter(last: Date | undefined): Date {
+  const now = Date.now()
+  return new Date(last === undefined ? now : Math.max(now, last.getTime() + 1))
+}
+
+/**
  * Whether a queued run is in line for its key. A `.forEach()` child is only once its node admitted
  * it: until then it cannot start, so it holds no place behind the key's runs, and none behind it.
  */

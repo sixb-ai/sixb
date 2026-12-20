@@ -4,7 +4,12 @@ import { createSixbError } from "@sixb/core/internal/errors"
 import type { StoredDomainEvent } from "@sixb/core/internal/events"
 import { evaluateEventSchedule } from "@sixb/core/internal/schedules"
 import { backoffDelay, Worker, waitUnlessAborted } from "@sixb/core/internal/workers"
-import { type DispatchJob, JobDispatch } from "./job-dispatch"
+import {
+  type DispatchBatch,
+  type DispatchJob,
+  type DispatchOutcome,
+  JobDispatch,
+} from "./job-dispatch"
 import { RETRY_BACKOFF } from "./retry-backoff"
 import { routeKeysForEvent } from "./route-key"
 import type {
@@ -14,6 +19,8 @@ import type {
   OrchestratorEventScheduleTarget,
   OrchestratorRoutes,
   OrchestratorRuntimeOptions,
+  WorkflowDispatcherPort,
+  WorkflowDispatchInput,
 } from "./types"
 
 export class OrchestratorWorker extends Worker {
@@ -168,21 +175,90 @@ function directJobs(
   )
 }
 
+/**
+ * One job per event and target. The runs a batch starts of one workflow are admitted together, when
+ * its dispatcher can: whichever schedule starts them, the runs of one key keep the events' order.
+ */
 function eventScheduleJobs(
   options: OrchestratorRuntimeOptions,
   events: readonly StoredDomainEvent[]
 ): readonly DispatchJob[] {
+  const admissions = new Map<string, WorkflowAdmissions>()
+
   return events.flatMap((event) =>
     routeKeysForEvent(event).flatMap((key) =>
       (options.routes.get(key)?.eventSchedules ?? []).flatMap((binding) =>
-        binding.targets.map((target) => ({
-          event,
-          target: eventScheduleTarget(target),
-          dispatch: () => dispatchEventSchedule(options, event, binding, target),
-        }))
+        binding.targets.map((target) => {
+          const job: DispatchJob = {
+            event,
+            target: eventScheduleTarget(target),
+            dispatch: () => dispatchEventSchedule(options, event, binding, target),
+          }
+          if (target.dispatcher !== "workflows") return job
+
+          const dispatcher = options.dispatchers.workflows
+          if (!dispatcher?.dispatchMany) return job
+
+          let batch = admissions.get(target.workflowId)
+          if (!batch) {
+            batch = new WorkflowAdmissions(dispatcher)
+            admissions.set(target.workflowId, batch)
+          }
+          return batch.add(job, () => workflowScheduleRequest(options, event, binding, target))
+        })
       )
     )
   )
+}
+
+/**
+ * The runs of one workflow that one batch of events starts. Each job's request
+ * is read from its event as the batch goes out, as a job that goes alone reads it.
+ */
+class WorkflowAdmissions implements DispatchBatch {
+  private readonly requests = new Map<DispatchJob, () => WorkflowDispatchInput | null>()
+
+  constructor(private readonly dispatcher: WorkflowDispatcherPort) {}
+
+  /** `job`, admitted with this batch: `request` reads what it asks for, or null when it matches nothing. */
+  add(job: Omit<DispatchJob, "batch">, request: () => WorkflowDispatchInput | null): DispatchJob {
+    const batched: DispatchJob = { ...job, batch: this }
+    this.requests.set(batched, request)
+    return batched
+  }
+
+  async admit(jobs: readonly DispatchJob[]): Promise<readonly DispatchOutcome[]> {
+    const outcomes: DispatchOutcome[] = jobs.map(() => null)
+    const asked: { readonly index: number; readonly request: WorkflowDispatchInput }[] = []
+
+    for (const [index, job] of jobs.entries()) {
+      try {
+        const request = this.requests.get(job)
+        if (!request) {
+          throw new Error(
+            `[SixbOrchestrator] Job for event '${job.event.id}' is not in this batch.`
+          )
+        }
+
+        const asks = request()
+        if (asks) asked.push({ index, request: asks })
+      } catch (error) {
+        outcomes[index] = { error }
+      }
+    }
+
+    if (asked.length === 0) return outcomes
+    if (!this.dispatcher.dispatchMany) {
+      throw new Error("[SixbOrchestrator] The workflow dispatcher cannot admit a batch.")
+    }
+
+    const settled = await this.dispatcher.dispatchMany(asked.map(({ request }) => request))
+    for (const [position, { index }] of asked.entries()) {
+      const result = settled[position]
+      if (result?.status === "rejected") outcomes[index] = { error: result.reason }
+    }
+    return outcomes
+  }
 }
 
 function directTarget(item: OrchestratorDispatch): string {
@@ -411,35 +487,64 @@ async function dispatchEventScheduleTarget(
         correlationId: correlationIdForEvent(sourceEvent),
       })
       return
-    case "workflows": {
-      const input = readsEvent(options, sourceEvent, scheduleId, () =>
-        target.mapper ? target.mapper({ event } as never) : {}
+    case "workflows":
+      await requireDispatcher(options, "workflows").dispatch(
+        workflowRunRequest(options, sourceEvent, scheduleId, event, target)
       )
-      if (!isRecord(input)) {
-        throw createSixbError(
-          "internal.unexpected",
-          `[SixbOrchestrator] Workflow '${target.workflowId}' schedule mapper must return an input object.`,
-          {
-            details: {
-              projectId: options.projectId,
-              workflowId: target.workflowId,
-              scheduleId,
-              sourceEventId: sourceEvent.id,
-              sourceEventType: sourceEvent.type,
-            },
-          }
-        )
-      }
-      await requireDispatcher(options, "workflows").dispatch({
-        workflowId: target.workflowId,
-        runId: scheduleConsumerRunId("workflow", target.workflowId, scheduleId, sourceEvent.id),
-        input,
-        scheduleId,
-        source: { type: "event", eventId: sourceEvent.id },
-        correlationId: correlationIdForEvent(sourceEvent),
-      })
       return
-    }
+  }
+}
+
+/** The workflow run a matching event asks for, or null when the event matches no schedule. */
+function workflowScheduleRequest(
+  options: OrchestratorRuntimeOptions,
+  sourceEvent: StoredDomainEvent,
+  binding: OrchestratorEventScheduleBinding,
+  target: Extract<OrchestratorEventScheduleTarget, { readonly dispatcher: "workflows" }>
+): WorkflowDispatchInput | null {
+  const scheduleId = binding.schedule.id
+  const match = readsEvent(options, sourceEvent, scheduleId, () =>
+    evaluateEventSchedule(binding.schedule, sourceEvent)
+  )
+  if (!match) return null
+
+  return workflowRunRequest(options, sourceEvent, scheduleId, match.event, target)
+}
+
+/** The run of `target` an event that matched its schedule asks for, with the mapper's input. */
+function workflowRunRequest(
+  options: OrchestratorRuntimeOptions,
+  sourceEvent: StoredDomainEvent,
+  scheduleId: string,
+  event: unknown,
+  target: Extract<OrchestratorEventScheduleTarget, { readonly dispatcher: "workflows" }>
+): WorkflowDispatchInput {
+  const input = readsEvent(options, sourceEvent, scheduleId, () =>
+    target.mapper ? target.mapper({ event } as never) : {}
+  )
+  if (!isRecord(input)) {
+    throw createSixbError(
+      "internal.unexpected",
+      `[SixbOrchestrator] Workflow '${target.workflowId}' schedule mapper must return an input object.`,
+      {
+        details: {
+          projectId: options.projectId,
+          workflowId: target.workflowId,
+          scheduleId,
+          sourceEventId: sourceEvent.id,
+          sourceEventType: sourceEvent.type,
+        },
+      }
+    )
+  }
+
+  return {
+    workflowId: target.workflowId,
+    runId: scheduleConsumerRunId("workflow", target.workflowId, scheduleId, sourceEvent.id),
+    input,
+    scheduleId,
+    source: { type: "event", eventId: sourceEvent.id },
+    correlationId: correlationIdForEvent(sourceEvent),
   }
 }
 

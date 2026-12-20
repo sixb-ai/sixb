@@ -184,6 +184,9 @@ decided the same way, in the claim:
 - **Stored at request.** The key is computed once from the input and stored (`concurrency_key`); a
   workflow-wide limit stores `""`, no limit stores nothing. The claim reads the limit from the
   worker's definitions, so a deploy that changes it applies to runs not started yet.
+- **Queued under the key's lock.** Storage gives a run the time it is queued at: now, or a
+  millisecond after the last run its key has queued. The runs of a key start in that order, so they
+  start as their requests committed, whichever processes sent them, and a batch's in its own order.
 - **Claimed under the key's lock.** A queued run with a key starts only while fewer than `limit`
   runs of its key are `running` or `waiting`, or `queued` before it (oldest requested first, then by
   id). Counting the older queued ones is what keeps two runs claimed at once from both starting, and a

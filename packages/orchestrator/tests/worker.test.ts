@@ -683,6 +683,55 @@ describe("OrchestratorWorker", () => {
     ])
   })
 
+  // Reproduce: keep `admissions` per target in `eventScheduleJobs`; the runs of the first schedule
+  // all go out before those of the second, whatever the order of their events.
+  test("runs of one workflow go out together, in the order of their events, whichever schedule starts them", async () => {
+    const started = (threshold: number, id: string) =>
+      defineSchedule(id)
+        .on(events.object(Invoice).updated())
+        .where((event) => event.object.p.amount.eq(threshold))
+    const small = started(100, "invoice.small")
+    const large = started(900, "invoice.large")
+    const workflow = defineWorkflow("review-invoice")
+      .input({})
+      .when(small)
+      .when(large)
+      .then(emptyStep)
+
+    const eventRuntime = createEvents()
+    const published = await eventRuntime.publishEnvelopes([
+      makeInvoiceUpdatedEvent(1, 100),
+      makeInvoiceUpdatedEvent(2, 900),
+      makeInvoiceUpdatedEvent(3, 100),
+    ])
+
+    const batches: string[][] = []
+    const dispatched = new TestRuns()
+    const alone = createTestWorkflowRunDispatcher(dispatched)
+    await startWorker(
+      eventRuntime,
+      dispatched,
+      compileRoutes({
+        schedules: [small, large],
+        syncs: [],
+        pipelines: [],
+        workflows: [workflow],
+      }),
+      PROJECT_ID,
+      undefined,
+      {
+        ...alone,
+        dispatchMany: async (inputs) => {
+          batches.push(inputs.map((input) => input.source.eventId))
+          return Promise.allSettled(inputs.map((input) => alone.dispatch(input)))
+        },
+      }
+    )
+    await waitFor(() => batches.length > 0)
+
+    expect(batches).toEqual([published.map((event) => event.id)])
+  })
+
   test("one dataset event schedule fans out to all three kinds of run", async () => {
     const datasetSchedule = defineSchedule("raw-invoices-updated").on(
       events.dataset(rawInvoices).updated()

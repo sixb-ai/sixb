@@ -18,12 +18,32 @@ const REPORT_AFTER_ATTEMPTS = 36
 /** Past this many jobs in retry the subscription waits: the backlog stays in the broker. */
 const MAX_RETRYING_JOBS = 64
 
+/** The most jobs one batch admits at once: a broker hands over about this many events at a time. */
+const MAX_BATCH_JOBS = 100
+
 /** One thing an event asks for: one run of one primitive. */
 export interface DispatchJob {
   readonly event: { readonly id: string; readonly type: string }
   /** What the job would start, such as `pipeline:daily-sales`. */
   readonly target: string
   dispatch(): Promise<void>
+  /**
+   * Set when the job may be admitted together with the other jobs of its batch. The jobs that share
+   * one go out together, where the first of them stands in line.
+   */
+  readonly batch?: DispatchBatch
+}
+
+/** What a job that failed failed with, or null for one that was dispatched. */
+export type DispatchOutcome = { readonly error: unknown } | null
+
+/** Jobs admitted together: runs of one workflow, queued in one transaction. */
+export interface DispatchBatch {
+  /**
+   * Admits `jobs`, jobs of this batch in line order, and says how each went, in that order. It
+   * rejects only when it admitted none of them: each is then dispatched alone.
+   */
+  admit(jobs: readonly DispatchJob[]): Promise<readonly DispatchOutcome[]>
 }
 
 export interface JobDispatchInput {
@@ -34,7 +54,8 @@ export interface JobDispatchInput {
 
 /**
  * Dispatches each job on its own, so that one job that fails costs the others one attempt. Jobs go
- * out in order, one at a time.
+ * out in order, one at a time, except those of a batch, which go out together, then one at a time
+ * if the batch as a whole fails.
  *
  * What happens to a job that fails depends on the failure. One that says something about this event
  * cannot succeed later, so it is reported and dropped at once. Anything else may be an outage, and
@@ -48,10 +69,12 @@ export class JobDispatch {
 
   /** Resolves once each job was dispatched or left to retry. */
   async all(jobs: readonly DispatchJob[]): Promise<void> {
-    for (const job of jobs) {
+    for (const group of inLine(jobs)) {
       if (this.input.signal.aborted) return
 
-      await this.one(job)
+      const [first] = group
+      if (group.length > 1 && first?.batch) await this.together(first.batch, group)
+      else if (first) await this.one(first)
     }
   }
 
@@ -62,16 +85,46 @@ export class JobDispatch {
 
   private async one(job: DispatchJob): Promise<void> {
     const failure = await attempt(job)
-    if (failure === null) return
+    if (failure !== null) await this.failed(job, failure.error)
+  }
 
-    if (isPermanentDispatchFailure(failure.error)) {
-      this.report(job, failure.error, { attempts: 1, dropped: true })
+  /**
+   * Admits a batch's jobs at once. Each job that fails is handled as if it had gone alone. A batch
+   * that fails as a whole may have met a job it cannot take: each job then goes alone, and a job
+   * that fails then fails by itself.
+   */
+  private async together(batch: DispatchBatch, jobs: readonly DispatchJob[]): Promise<void> {
+    let outcomes: readonly DispatchOutcome[]
+    try {
+      outcomes = await within(batch.admit(jobs), "A batch of dispatches")
+    } catch (error) {
+      console.error(
+        `[SixbOrchestrator] Dispatching ${jobs.length} jobs together failed (target=${jobs[0]?.target}); dispatching each alone:`,
+        error
+      )
+      for (const job of jobs) {
+        if (this.input.signal.aborted) return
+        await this.one(job)
+      }
+      return
+    }
+
+    for (const [index, job] of jobs.entries()) {
+      const outcome = outcomes[index]
+      if (outcome) await this.failed(job, outcome.error)
+    }
+  }
+
+  /** A job that failed is dropped when no retry can help, and retried beside the line otherwise. */
+  private async failed(job: DispatchJob, error: unknown): Promise<void> {
+    if (isPermanentDispatchFailure(error)) {
+      this.report(job, error, { attempts: 1, dropped: true })
       return
     }
 
     while (this.retrying.size >= MAX_RETRYING_JOBS) await Promise.race(this.retrying)
 
-    const retry = this.retry(job, failure.error).finally(() => this.retrying.delete(retry))
+    const retry = this.retry(job, error).finally(() => this.retrying.delete(retry))
     this.retrying.add(retry)
   }
 
@@ -136,20 +189,50 @@ function isPermanentDispatchFailure(error: unknown): boolean {
   )
 }
 
-async function attempt(job: DispatchJob): Promise<{ readonly error: unknown } | null> {
+/**
+ * The jobs in line, one group each, but the jobs of one batch gathered in groups where the first of
+ * each stands, at most `MAX_BATCH_JOBS` to a group.
+ */
+function inLine(jobs: readonly DispatchJob[]): readonly (readonly DispatchJob[])[] {
+  const groups: DispatchJob[][] = []
+  const open = new Map<DispatchBatch, DispatchJob[]>()
+
+  for (const job of jobs) {
+    const group = job.batch && open.get(job.batch)
+    if (group && group.length < MAX_BATCH_JOBS) {
+      group.push(job)
+      continue
+    }
+
+    const started = [job]
+    groups.push(started)
+    if (job.batch) open.set(job.batch, started)
+  }
+
+  return groups
+}
+
+async function attempt(job: DispatchJob): Promise<DispatchOutcome> {
+  try {
+    await within(job.dispatch(), "Dispatch")
+    return null
+  } catch (error) {
+    return { error }
+  }
+}
+
+/** `work`, or a rejection once it has been pending past `ATTEMPT_TIMEOUT_MS`. */
+async function within<T>(work: Promise<T>, what: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const timedOut = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(
-      () => reject(new Error(`[SixbOrchestrator] Dispatch hung past ${ATTEMPT_TIMEOUT_MS}ms.`)),
+      () => reject(new Error(`[SixbOrchestrator] ${what} hung past ${ATTEMPT_TIMEOUT_MS}ms.`)),
       ATTEMPT_TIMEOUT_MS
     )
   })
 
   try {
-    await Promise.race([job.dispatch(), timedOut])
-    return null
-  } catch (error) {
-    return { error }
+    return await Promise.race([work, timedOut])
   } finally {
     clearTimeout(timer)
   }

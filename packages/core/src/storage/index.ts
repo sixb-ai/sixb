@@ -1104,6 +1104,7 @@ export type {
   QueueWorkflowChildRunInput,
   QueueWorkflowChildRunsInput,
   QueueWorkflowRunInput,
+  QueueWorkflowRunsInput,
   RecordWorkflowRunDefinitionInput,
   RecordWorkflowRunJoinInput,
   RegisterWorkflowDefinitionsInput,

@@ -39,6 +39,7 @@ import {
   isInLine,
   lastEnd,
   planWorkflowRunClaim,
+  queuedAfter,
   selectLostWorkflowRuns,
   type WorkflowRunClaimInput,
   workflowRunConcurrencyLimit,
@@ -219,7 +220,7 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
       workflowId: input.workflowId,
     })
 
-    const queuedAt = new Date(input.queuedAt ?? new Date())
+    const queuedAt = new Date(input.queuedAt ?? queuedAfter(this.lastQueuedAt(input)))
     const record: WorkflowRunRecord = {
       id: input.id,
       projectId: input.projectId,
@@ -236,6 +237,20 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
 
     this.runs.set(key, cloneRecord(record))
     return cloneRecord(record)
+  }
+
+  /** The latest time a run of this run's key is queued at, if it has a key and one is queued. */
+  private lastQueuedAt(input: QueueWorkflowRunInput): Date | undefined {
+    const { projectId, workflowId, concurrencyKey } = input
+    if (concurrencyKey === undefined) return undefined
+
+    let last: Date | undefined
+    for (const run of this.runs.values()) {
+      if (run.status !== "queued" || !run.queuedAt) continue
+      if (!inKey(run, { projectId, workflowId, concurrencyKey })) continue
+      if (!last || run.queuedAt > last) last = run.queuedAt
+    }
+    return last
   }
 
   async claimNext(input: ClaimNextWorkflowRunInput): Promise<TakenRun<WorkflowRunRecord> | null> {
