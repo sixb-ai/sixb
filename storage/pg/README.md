@@ -235,8 +235,10 @@ the claim that follows does, and waits. The claim and finish paths lock `FOR UPD
 the index makes any token update wait, whichever statement issues it.
 
 A transaction that also updates the run, as a telemetry batch advancing its checkpoint or a finish
-ending it, asks for `updatesRun` and locks `FOR UPDATE`: at SERIALIZABLE, its update would fail after
-a renewal committed beside it. Both are short. Sync, pipeline and workflow runs lock their rows only in short transactions
+ending it, asks for `updatesRun` and locks `FOR UPDATE` from the start. `FOR KEY SHARE` would let it
+in beside a commit of the run still landing. A finish would not see that commit, and end as `failed`
+a run that applied its version; and two transactions that share the row and then update it wait for
+each other, a deadlock. Both are short. Sync, pipeline and workflow runs lock their rows only in short transactions
 that read and write the run itself, with no commit under them, and keep `FOR UPDATE`.
 
 Renewals run one after the other on one connection of their own, outside the pool, and each waits

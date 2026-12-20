@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
-import type { ProjectionRunClaim } from "@sixb/core/storage"
+import type { ProjectionRunClaim, ProjectionRunStorage } from "@sixb/core/storage"
 import { startTestProjectionRun } from "@sixb/core/testing"
 import type { PostgresStorage } from "../src"
 import { createPgClient, type SQL } from "../src/pg-client"
@@ -78,6 +78,44 @@ test("a takeover waits for a fenced commit, and a claim passes the run by", asyn
   expect(taken).toBe(true)
 })
 
+// A worker gives a run up while the batch it sent is still landing. Removal proof: lock `"fence"`
+// whatever `updatesRun` says in `PgProjectionRunStorage.lockForMaterialization`; both then share the
+// row and wait for each other to update it, a deadlock. The end of an object or link projection's
+// run is proven by the materializer contract, "ends a run as succeeded when its commit lands
+// meanwhile".
+test("the end of a telemetry run waits for its batch still landing, and sees it", async () => {
+  const claim = await startTelemetryRun()
+  const execution = {
+    id: claim.run.id,
+    projectId: PROJECT,
+    executionToken: token(claim),
+    identity: claim.run.identity,
+  }
+
+  const batch = await holdFence(claim, {
+    updatesRun: true,
+    write: (runs) =>
+      runs.advanceTelemetryCheckpoint({
+        ...execution,
+        batchOrdinal: 0,
+        batchRowCount: 2,
+        batchRowsSkipped: 0,
+        inputExhausted: false,
+      }),
+  })
+
+  const ending = storage.transaction(async ({ projectionRuns }) => {
+    const run = await projectionRuns!.lockForMaterialization(execution, { updatesRun: true })
+    await projectionRuns!.finish({ ...execution, protocol: "telemetry", status: "cancelled" })
+    return run.telemetryCheckpoint?.nextBatchOrdinal
+  })
+  await waitForLockWait(connectionString, ending)
+  batch.release()
+
+  await batch.committed
+  expect(await ending).toBe(1)
+})
+
 test("a renewal does not wait for a connection while work holds the whole pool", async () => {
   const claim = await startRun()
   const release = await holdPool()
@@ -145,22 +183,54 @@ async function startRun(id = "fenced-run"): Promise<ProjectionRunClaim> {
   })
 }
 
-/** A commit's transaction that took the run's fence and holds it until released. */
-async function holdFence(claim: ProjectionRunClaim) {
+async function startTelemetryRun(): Promise<ProjectionRunClaim> {
+  return startTestProjectionRun(storage, {
+    projectId: PROJECT,
+    id: "fenced-telemetry-run",
+    identity: {
+      projectionId: "readings",
+      projectionKind: "telemetry",
+      protocol: "telemetry",
+      datasetVersion: {
+        datasetId: "readings",
+        versionId: "version-1",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+      ontologyRevision: "ontology-1",
+      projectionRevision: "projection-1",
+      ownershipHash: "ownership-1",
+    },
+    target: { objectTypeId: "Device" },
+    fixedBatchSize: 2,
+  })
+}
+
+/** A commit's transaction that took the run's fence, holds it until released, then writes. */
+async function holdFence(
+  claim: ProjectionRunClaim,
+  options: {
+    readonly updatesRun?: boolean
+    readonly write?: (runs: ProjectionRunStorage) => Promise<unknown>
+  } = {}
+) {
   let release = () => {}
   const released = new Promise<void>((resolve) => (release = resolve))
   let fenced = () => {}
   const holding = new Promise<void>((resolve) => (fenced = resolve))
 
   const committed = storage.transaction(async (tx) => {
-    await tx.projectionRuns!.lockForMaterialization({
-      id: claim.run.id,
-      projectId: PROJECT,
-      executionToken: token(claim),
-      identity: claim.run.identity,
-    })
+    await tx.projectionRuns!.lockForMaterialization(
+      {
+        id: claim.run.id,
+        projectId: PROJECT,
+        executionToken: token(claim),
+        identity: claim.run.identity,
+      },
+      { updatesRun: options.updatesRun }
+    )
     fenced()
     await released
+    await options.write?.(tx.projectionRuns!)
   })
   await Promise.race([holding, committed])
   return { release, committed }
