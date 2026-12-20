@@ -89,7 +89,10 @@ describe.each(["duckdb", "sqlite"] as const)("DuckLakeStorage %s keyed merges", 
     })
     expect(await snapshotCount(storage, options)).toBe(snapshotsAfterSeed + 1)
     expect(await latestCommitMessage(storage, options)).toBe("apply invoice changes")
-    expect(statements.filter((sql) => sql.includes("row_number() OVER"))).toHaveLength(1)
+    // Each key is staged once, so the staged changes are final and read where they are staged.
+    // Red check: always copy the final changes; the window that keeps each key's last runs.
+    expect(statements.filter((sql) => sql.includes("row_number() OVER"))).toHaveLength(0)
+    expect(statements.filter((sql) => sql.includes("CREATE TEMP VIEW"))).toHaveLength(1)
     expect(statements.some((sql) => sql.includes("max_key_count"))).toBe(false)
     expect(await temporaryMergeTableNames(storage)).toEqual([])
     await expect(
@@ -125,6 +128,34 @@ describe.each(["duckdb", "sqlite"] as const)("DuckLakeStorage %s keyed merges", 
       { id: "inv_1", status: "paid", note: "settled" },
       { id: "inv_3", status: "open", note: null },
     ])
+  })
+
+  test("inserts a large merge one bounded range at a time, in the order keys were staged", async () => {
+    const staged = 40_000
+    const merge = await storage.beginMerge({ dataset: invoices })
+    await merge.writeChanges(
+      (function* () {
+        for (let index = 0; index < staged; index++) {
+          yield change.upsert({ id: `inv_${index}`, status: "open", note: null })
+        }
+        // A key staged again keeps its first place and its last value.
+        yield change.upsert({ id: "inv_5", status: "paid", note: "again" })
+      })()
+    )
+    const runtime = await internals(storage).connections.runtime()
+    const { result, statements } = await captureExclusiveSql(runtime, () => merge.commit())
+    expect(result.outcome).toBe("created")
+
+    // Red check: insert every final change in one statement; it sorts all of them at once.
+    const inserts = statements.filter((sql) => /INSERT INTO[\s\S]*ORDER BY/.test(sql))
+    expect(inserts).toHaveLength(2)
+    expect(statements.filter((sql) => sql.includes("row_number() OVER"))).toHaveLength(1)
+
+    const rows = await collectRows(storage.readRows({ datasetId: invoices.id }))
+    expect(rows.map((row) => row.id)).toEqual(
+      Array.from({ length: staged }, (_, index) => `inv_${index}`)
+    )
+    expect(rows[5]).toEqual({ id: "inv_5", status: "paid", note: "again" })
   })
 
   // Regression proof: read dataset tables through duckdb_tables() in
