@@ -139,8 +139,7 @@ What stays specific, and why:
   the cloud runs through the run session, under a lease on the run's own clock. A running turn is
   never claimed again: the orchestrator's `agent-liveness` pass ends a lost one, children and held
   approvals with it, once its lease lapsed. Turns and workflow agent nodes share the worker's slots, and its
-  claims alternate between the two tables. A queued turn's activity on the broker wakes an idle
-  worker too, so a conversation starts at once where the storage hears no other process.
+  claims alternate between the two tables.
 - **Webhooks** have no worker, so the API process renews a lease of its own while the handler runs:
   60 s, every 15 s, the numbers of a dataset flush. It survives three lost renewals, so a database
   blip does not run a live handler twice, and it ends well before most providers retry. A retry
@@ -310,7 +309,7 @@ step that is not done yet is never lost: it waits for as long as it takes.
   before its own commit is readable.
 
 `runRunRecoveryContractSuite` in `packages/core/src/testing` holds every primitive to this: a crash, a
-clean shutdown, a second worker looking while the first holds the run, and a stale execution. `packages/cli/tests/run-recovery.e2e.ts`
+clean shutdown, a second worker looking while the first holds the run, and a stale execution. `packages/sixb/tests/run-recovery.e2e.ts`
 kills real workers at each commit boundary, and `run-recovery-infra.e2e.ts` does it on PostgreSQL
 and a DuckLake PostgreSQL catalog, with a real lease running out.
 

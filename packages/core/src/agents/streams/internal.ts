@@ -21,7 +21,6 @@ export {
   publishAgentRunFinished,
   publishAgentThreadMoved,
   subscribeAgentRunCancel,
-  subscribeQueuedAgentTurns,
 } from "./protocol"
 export {
   appendCompacted,
