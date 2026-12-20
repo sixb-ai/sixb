@@ -95,6 +95,14 @@ of entries that waited, and those of a type that links to itself, whose chunks w
 other's objects. A commit that meets an edit of the same object waits for it, or makes it wait, for
 the length of one chunk (`../README.md`, "Concurrent commits").
 
+That length is bounded by time where the database allows it. A chunk locks its objects first and
+holds them until it commits, and on a busy database a thousand rows can take tens of seconds, past
+an Action's deadline. Once a commit takes longer than `projectionChunkMillis` (2 s), the next chunks
+take fewer roots, in proportion, down to a quarter of `projectionChunkRows` (250); chunks that fill up
+in time grow back, twice as large each time. Below that, what every commit costs whatever its size
+would slow the run more than it shortens the wait, so on a database too busy for 2 s an edit waits
+as long as 250 rows take.
+
 Memory holds the hash of every root of the source during a read of a whole version, and the key of
 each entry that waits.
 

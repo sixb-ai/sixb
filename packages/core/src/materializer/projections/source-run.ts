@@ -43,6 +43,8 @@ export class ProjectionSourceRun {
   private ordered = false
   /** The commit that wrote the source's record last. */
   private sourceCommitId: string | null
+  /** Roots the next chunk takes: fewer while commits take longer than they should. */
+  private chunkRows: number
 
   constructor(
     private readonly context: MaterializerContext,
@@ -63,6 +65,7 @@ export class ProjectionSourceRun {
     this.assertsLinks = command.projectionKind === "link"
 
     const { batching } = context
+    this.chunkRows = batching.projectionChunkRows
     this.setAside = new SetAsideEntries({
       bytes: batching.projectionSetAsideBytes,
       circleRows: batching.projectionCircleRows,
@@ -71,7 +74,7 @@ export class ProjectionSourceRun {
     const inFlight = linksToOwnType(command) ? 1 : batching.projectionChunksInFlight
     this.queue = new ChunkQueue(
       {
-        rows: batching.projectionChunkRows,
+        rows: () => this.chunkRows,
         bytes: batching.projectionChunkBytes,
         // The first commit marks the source before any other joins it.
         inFlight: () => (this.opened && !this.ordered ? inFlight : 1),
@@ -204,6 +207,7 @@ export class ProjectionSourceRun {
   ): Promise<ChunkOutcome> {
     const { command, context } = this
     const commit = this.createCommit(kind)
+    const started = context.clock().getTime()
     const outcome = await applyChunk(
       context,
       {
@@ -234,12 +238,35 @@ export class ProjectionSourceRun {
       },
       entries
     )
+    this.sizeChunks(entries.length, context.clock().getTime() - started)
+
     if (outcome.result) {
       if (kind !== "continues") this.sourceCommitId = commit.id
       this.opened = true
       command.onCommit?.(outcome.result)
     }
     return outcome
+  }
+
+  /**
+   * A chunk holds the objects it locks until it commits, and an edit of one waits that long. On a
+   * busy database a full chunk can take tens of seconds: past `projectionChunkMillis`, the next
+   * chunks take fewer roots, in proportion, down to a quarter. A chunk that filled up in time lets
+   * them grow back.
+   */
+  private sizeChunks(rows: number, millis: number): void {
+    const { projectionChunkRows, projectionChunkMillis } = this.context.batching
+    if (rows === 0) return
+
+    // Below this, what every commit costs whatever its size would slow the run more than it
+    // shortens the wait.
+    const fewest = Math.ceil(projectionChunkRows / 4)
+    const fitting = Math.floor((rows * projectionChunkMillis) / Math.max(millis, 1))
+    if (millis > projectionChunkMillis) {
+      this.chunkRows = Math.max(fewest, Math.min(this.chunkRows, fitting))
+    } else if (rows >= this.chunkRows) {
+      this.chunkRows = Math.min(projectionChunkRows, this.chunkRows * 2, fitting)
+    }
   }
 
   private createCommit(kind: SourceChunkStep["kind"]): OntologyCommitWrite {

@@ -17,7 +17,9 @@ Sixb packages are versioned independently. Each release entry names the packages
   objects: such work never takes a process's last connection.
 - On PostgreSQL, edits and Actions on different objects no longer make each other fail or wait.
 - A projection applies its dataset version in small commits. App edits and Actions go on between
-  them, and a run that stops resumes without writing again what it had applied.
+  them, and a run that stops resumes without writing again what it had applied. An edit of an
+  object a commit is writing waits for it: about 2 seconds, or as long as 250 rows take on a
+  database too busy for that.
 - `sixb serve` runs several projections and workflows at once on PostgreSQL.
 
 ### Upgrade notes
