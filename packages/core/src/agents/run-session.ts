@@ -51,7 +51,6 @@ import { AgentToolPublicError } from "./errors"
 import { createAgentRunExecutionToken } from "./ids"
 import { agentRunConversationShared } from "./participants"
 import { type AgentRunArtifacts, agentRunArtifacts, announceAgentTurnEnded } from "./run-artifacts"
-import type { StreamSink } from "./run-events"
 import {
   AgentExecutionLostError,
   AgentRunRefusedError,
@@ -75,6 +74,7 @@ import {
   agentRunScope,
   agentRunThreads,
 } from "./run-session-children"
+import type { StreamSink } from "./run-stream"
 import {
   type AgentToolCall,
   type AgentToolCallOptions,

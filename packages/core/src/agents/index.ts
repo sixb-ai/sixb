@@ -219,18 +219,6 @@ export type {
   AgentRunArtifacts,
 } from "./run-artifacts"
 export { agentRunArtifacts } from "./run-artifacts"
-export type {
-  CompactionCompletedInput,
-  CompactionFailedInput,
-  CompactionStartedInput,
-  StreamSink,
-} from "./run-events"
-export {
-  createBrokerStreamSink,
-  isolateStreamSink,
-  SILENT_STREAM_SINK,
-  withAgentActivityStream,
-} from "./run-events"
 export {
   AgentExecutionLostError,
   AgentRunRefusedError,
@@ -304,6 +292,18 @@ export {
 } from "./run-session-http"
 export { claimAgentRunForRunner, serveAgentRunSession } from "./run-session-serve"
 export { decodeWireValue, encodeWireError, encodeWireValue } from "./run-session-wire"
+export type {
+  CompactionCompletedInput,
+  CompactionFailedInput,
+  CompactionStartedInput,
+  StreamSink,
+} from "./run-stream"
+export {
+  createBrokerStreamSink,
+  isolateStreamSink,
+  SILENT_STREAM_SINK,
+  withAgentActivityStream,
+} from "./run-stream"
 export type { AgentApiRoute, AgentRunTokenInput } from "./run-token"
 export {
   AGENT_API_ROUTES,

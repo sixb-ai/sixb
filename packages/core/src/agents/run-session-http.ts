@@ -6,7 +6,6 @@ import type {
   ConversationAgentRunRecord,
   SubagentRunRecord,
 } from "../storage/agents"
-import type { StreamSink } from "./run-events"
 import { AgentExecutionLostError } from "./run-fence"
 import type { AgentRunSession } from "./run-session"
 import {
@@ -17,6 +16,7 @@ import {
   encodeWireValue,
   type WireError,
 } from "./run-session-wire"
+import type { StreamSink } from "./run-stream"
 
 // A run's session as a runner reaches it over HTTP: the same operations as the in-process session,
 // each one request with the runner token its claim returned (see serveAgentRunSession). The runner

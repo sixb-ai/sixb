@@ -5,10 +5,10 @@ import { RUN_LEASE_MS } from "../storage/run-claim"
 import { type AgentApprovalRepairHost, repairAgentApprovals } from "./approval-repair"
 import { endLapsedComputerSessions } from "./computer-presence"
 import { afterAgentRunFinished, repairAgentInboxes, stopAgentRunChild } from "./run-after-finish"
-import { createBrokerStreamSink, isolateStreamSink, withAgentActivityStream } from "./run-events"
 import { endLapsedAgentRuns } from "./run-liveness"
 import type { AgentRunPlanDefinitions } from "./run-plan"
 import type { AgentRunSessionHost } from "./run-session"
+import { createBrokerStreamSink, isolateStreamSink, withAgentActivityStream } from "./run-stream"
 import { getAgentTurnIndexing } from "./turn-vectors/indexing"
 
 /** The host the repairs run on: the project's, or any view of it that has these. */
