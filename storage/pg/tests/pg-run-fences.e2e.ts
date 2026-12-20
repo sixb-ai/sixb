@@ -53,6 +53,30 @@ test("the run's lease renewal goes on while a fenced commit holds the run", asyn
   expect(renewedBesideTheCommit).toBe(true)
 })
 
+// Removal proof: lock `"update"` in `PgProjectionRunStorage.update`; the progress then waits for the
+// chunk, and every later chunk of the run behind it, one at a time.
+test("a run records its progress while one of its chunks commits", async () => {
+  const claim = await startRun()
+  const fence = await holdFence(claim)
+
+  let sourceRowsRead: number | undefined
+  const update = storage.projectionRuns
+    .update({
+      projectId: PROJECT,
+      id: claim.run.id,
+      identity: claim.run.identity,
+      executionToken: token(claim),
+      progress: { sourceRowsRead: 1_000 },
+    })
+    .then((run) => (sourceRowsRead = run.progress.sourceRowsRead))
+  await waitForLockWait(connectionString, update)
+  const recordedBesideTheCommit = sourceRowsRead
+  fence.release()
+  await fence.committed
+
+  expect(recordedBesideTheCommit).toBe(1_000)
+})
+
 test("a takeover waits for a fenced commit, and a claim passes the run by", async () => {
   const claim = await startRun()
   const fence = await holdFence(claim)

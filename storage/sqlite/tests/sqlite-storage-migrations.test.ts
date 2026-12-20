@@ -255,6 +255,8 @@ const shippedMigrationIds = [
   "138-source-assertion-revisions",
   "139-source-root-hashes",
   "140-pipeline-runs-one-at-a-time",
+  "141-source-applications",
+  "142-projection-chunk-commits",
 ]
 
 afterEach(async () => {

@@ -37,7 +37,7 @@ export const EventOriginSchema = z.union([
     runId: z.string(),
   }),
   z.object({ kind: z.literal("runtime"), requestId: z.string() }),
-  ProjectionEventOriginSchema,
+  ProjectionEventOriginSchema.extend({ batchOrdinal: z.number().optional() }),
   z.object({
     kind: z.literal("telemetry"),
     source: z.union([

@@ -793,11 +793,12 @@ export class InMemoryOntologyMaterializationStorage implements OntologyMateriali
       expected.source.projectionId
     )
     if (
-      (current?.materializationId ?? null) !== expected.activeMaterializationId ||
+      (expected.activeMaterializationId !== undefined &&
+        (current?.materializationId ?? null) !== expected.activeMaterializationId) ||
       (current?.lastCommitId ?? null) !== expected.lastCommitId
     ) {
       throw new MaterializationConflictError(
-        "projection-fence",
+        "source-materialization",
         `Source '${expected.source.projectionId}' changed.`
       )
     }

@@ -1,10 +1,12 @@
 import type {
   OntologyEditOperation,
+  OntologyLinkRef,
   OntologyObjectRef,
+  ProjectionEntityRef,
+  ProjectionSourceEntry,
   TelemetryPointWrite,
 } from "../../materialization/model"
 import type { OntologyRegistry } from "../../ontology"
-import type { ProjectionDefinition } from "../../projections/types"
 import type {
   LockMaterializationInput,
   MaterializationCasState,
@@ -15,17 +17,11 @@ import { buildEditReadSet } from "../edits/read-set"
 import type { normalizeOntologyEditCommit } from "../shared/normalize"
 
 /**
- * What each commit locks before it reads (`lock` on `OntologyMaterializationStorage`). An edit or a
- * telemetry append names its objects, and shares their types with other commits. A replacement
- * decides every object or link of its source, so it takes their types alone.
+ * What each commit locks before it reads (`lock` on `OntologyMaterializationStorage`): the objects
+ * it names, and their types, which it shares with the other commits.
  */
 
 type NormalizedEditCommit = ReturnType<typeof normalizeOntologyEditCommit>
-
-type SourceProjectionDefinition = Exclude<
-  ProjectionDefinition,
-  { readonly _tag: "TelemetryProjectionDefinition" }
->
 
 /** What an edit locks: all it names, what it only expects included. */
 export function editLocks(
@@ -121,21 +117,53 @@ function editObjectLocks(
   }
 }
 
-/** The types a replacement decides, and those its links reach. */
-export function replacementTypeLocks(
+/** What a projection's chunk locks: the types and objects of its roots, and of their links. */
+export function projectionLocks(
   ontology: OntologyRegistry,
-  definition: SourceProjectionDefinition
-): MaterializationTypeLocks {
-  if (definition._tag === "LinkProjectionDefinition") {
-    return {
-      objects: [],
-      links: [definition.sourceObjectTypeId, definition.targetObjectTypeId],
-    }
+  roots: {
+    readonly asserted: readonly ProjectionSourceEntry[]
+    readonly deleted: readonly ProjectionEntityRef[]
+  },
+  alone: boolean
+): Omit<LockMaterializationInput, "header"> {
+  const objects = new Set<string>()
+  const links = new Set<string>()
+  const creates: OntologyObjectRef[] = []
+  const deletes: OntologyObjectRef[] = []
+  const writes: OntologyObjectRef[] = []
+  const exists: OntologyObjectRef[] = []
+
+  const link = (ref: OntologyLinkRef): void => {
+    writes.push(ref.source)
+    exists.push(ref.target)
+    links.add(ref.source.objectTypeId)
+    links.add(ref.target.objectTypeId)
+  }
+  const object = (ref: OntologyObjectRef, use: OntologyObjectRef[]): void => {
+    use.push(ref)
+    if (objects.has(ref.objectTypeId)) return
+
+    // An object that appears or disappears brings or takes its links, in both directions.
+    objects.add(ref.objectTypeId)
+    for (const typeId of linkedTypes(ontology, ref.objectTypeId)) links.add(typeId)
   }
 
+  for (const { assertions } of roots.asserted) {
+    for (const assertion of assertions) {
+      if (assertion.kind === "object") object(assertion.ref, creates)
+      else link(assertion.ref)
+    }
+  }
+  for (const root of roots.deleted) {
+    if (root.kind === "object") object(root.ref, deletes)
+    else link(root.ref)
+  }
+
+  const types = { objects: [...objects], links: [...links] }
   return {
-    objects: [definition.objectTypeId],
-    links: [...linkedTypes(ontology, definition.objectTypeId)],
+    types: alone ? wholeTypes(types) : types,
+    alone,
+    objects: { exists, writes, creates, deletes },
   }
 }
 

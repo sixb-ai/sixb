@@ -129,9 +129,6 @@ test("SQLite storage removes a link's source rows in batches that each start aft
       .all()
     expect(left).toEqual(["s-1", "s-2", "s-3", "s-4", "s-5"].map((id) => ({ id, link: "depot" })))
     expect(lane.counts.sources).toBe(7)
-    expect(db.query("SELECT assertion_count FROM ontology_sources").get()).toEqual({
-      assertion_count: 5,
-    })
 
     // Both statements of the two batches after the first seek past the sources before them,
     // through the link-source index, and none scans the rows.

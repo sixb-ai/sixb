@@ -10,6 +10,7 @@ import type {
   OntologyCommitRecord,
   OntologyCommitWrite,
   OntologySourceRecord,
+  SourceApplication,
   StageSourceAssertion,
 } from "@sixb/core/storage"
 import { ONTOLOGY_OUTBOX_FAILURE_CODES } from "@sixb/core/storage"
@@ -70,6 +71,7 @@ export interface PgOntologySourceRow {
   readonly ontology_revision: string
   readonly assertion_revision: string | null
   readonly whole_version: boolean
+  readonly applying: SourceApplication | null
   readonly root_count: number | string | null
   readonly base_materialization_id: string | null
   readonly base_commit_id: string | null
@@ -162,6 +164,7 @@ export function sourceRecord(row: PgOntologySourceRow): OntologySourceRecord {
     ontologyRevision: row.ontology_revision,
     assertionRevision: row.assertion_revision,
     wholeVersion: row.whole_version,
+    applying: row.applying,
     ...(row.base_materialization_id === null
       ? {}
       : {

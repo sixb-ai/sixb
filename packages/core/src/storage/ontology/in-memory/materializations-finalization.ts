@@ -52,8 +52,8 @@ export function assertFinalizationCorrelations(
       invalidCorrelation("Edit materialization cannot activate a source materialization.")
     }
   } else if (commit.intent.kind === "projection") {
-    if (result.kind !== "projection" || sourceActivations.length !== 1) {
-      invalidCorrelation("Projection result requires exactly one correlated source activation.")
+    if (result.kind !== "projection" || sourceActivations.length > 1) {
+      invalidCorrelation("Projection result activates at most one source.")
     }
   } else if (result.kind !== "telemetry" || sourceActivations.length !== 0) {
     invalidCorrelation("Telemetry result does not correlate with its point intent.")
@@ -67,7 +67,12 @@ export function assertFinalizationCorrelations(
   }
   assertFinalizedWork(session, state, objects)
   if (commit.intent.kind === "projection") {
-    if (result.kind !== "projection" || !projectionCountsCorrelate(session, result.counts)) {
+    if (sourceActivations.length === 0) return
+    if (
+      result.kind !== "projection" ||
+      !result.counts ||
+      !projectionCountsCorrelate(session, result.counts)
+    ) {
       invalidCorrelation("Projection result counts do not correlate with finalized work.")
     }
   } else if (

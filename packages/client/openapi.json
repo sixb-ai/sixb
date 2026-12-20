@@ -89838,6 +89838,9 @@
                                       },
                                       "datasetVersionId": {
                                         "type": "string"
+                                      },
+                                      "batchOrdinal": {
+                                        "type": "number"
                                       }
                                     },
                                     "required": [

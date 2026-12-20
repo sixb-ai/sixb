@@ -202,7 +202,8 @@ describe("in-memory ontology storage", () => {
     const removed = await materializer.projections.replace(
       replacement("project-v2", "2026-01-02T00:00:00Z", [])
     )
-    expect(removed.counts).toMatchObject({ objectsDeleted: 1, linksUnchanged: 0 })
+    // The other project's hub and its link stay.
+    expect(removed.eventCount).toBe(1)
   })
 
   test("rolls back at every exact-plan write category", async () => {
@@ -219,7 +220,6 @@ describe("in-memory ontology storage", () => {
       "effective.link.delete",
       "timeseries.point.upsert",
       "outbox.insert",
-      "source.activate",
       "finalize",
     ] as const
 
@@ -303,74 +303,52 @@ describe("in-memory ontology storage", () => {
       const before = getInMemoryStorageTestingAdapter(storage).snapshot()
       failBoundary = boundary
       const attempt =
-        boundary === "source.activate"
-          ? materializer.projections.replace(
-              replacement("activation", "2026-01-01T00:00:00Z", [sourceEntry("one", "one")])
-            )
-          : boundary === "timeseries.point.upsert"
-            ? materializer.telemetry.append({
-                source: { kind: "runtime", requestId: `fail-${boundary}` },
-                points: [
-                  {
-                    series: {
-                      object: object("one"),
-                      propertyId: "temperature",
-                    },
-                    value: 20,
-                    at: "2026-01-01T00:00:00Z",
+        boundary === "timeseries.point.upsert"
+          ? materializer.telemetry.append({
+              source: { kind: "runtime", requestId: `fail-${boundary}` },
+              points: [
+                {
+                  series: {
+                    object: object("one"),
+                    propertyId: "temperature",
                   },
-                ],
-              })
-            : boundary.includes("link")
-              ? commit(`fail-${boundary}`, [
-                  {
-                    id: "link",
-                    kind:
-                      boundary === "override.link-slot.delete"
-                        ? "link.reset"
-                        : boundary.includes("delete")
-                          ? "link.delete"
-                          : "link.upsert",
-                    ref: {
-                      source: object("one"),
-                      linkId: boundary.startsWith("override.link.") ? "peers" : "parent",
-                      target: object("two"),
-                    },
+                  value: 20,
+                  at: "2026-01-01T00:00:00Z",
+                },
+              ],
+            })
+          : boundary.includes("link")
+            ? commit(`fail-${boundary}`, [
+                {
+                  id: "link",
+                  kind:
+                    boundary === "override.link-slot.delete"
+                      ? "link.reset"
+                      : boundary.includes("delete")
+                        ? "link.delete"
+                        : "link.upsert",
+                  ref: {
+                    source: object("one"),
+                    linkId: boundary.startsWith("override.link.") ? "peers" : "parent",
+                    target: object("two"),
                   },
-                ])
-              : commit(`fail-${boundary}`, [
-                  {
-                    id: "object",
-                    kind: boundary.includes("delete") ? "object.delete" : "object.create",
-                    ref: object(boundary.includes("delete") ? "one" : "created"),
-                    ...(boundary.includes("delete") ? {} : { properties: { name: "created" } }),
-                  } as Parameters<typeof commit>[1][number],
-                ])
+                },
+              ])
+            : commit(`fail-${boundary}`, [
+                {
+                  id: "object",
+                  kind: boundary.includes("delete") ? "object.delete" : "object.create",
+                  ref: object(boundary.includes("delete") ? "one" : "created"),
+                  ...(boundary.includes("delete") ? {} : { properties: { name: "created" } }),
+                } as Parameters<typeof commit>[1][number],
+              ])
       await expect(attempt).rejects.toThrow(`injected ${boundary}`)
       const after = getInMemoryStorageTestingAdapter(storage).snapshot()
       expect(after.objects).toEqual(before.objects)
       expect(after.timeseries).toEqual(before.timeseries)
-      // A plan outlives a failed commit by design: the next attempt resumes it.
-      const { replacementPlans: _plans, ...afterOntology } =
-        getInMemoryOntologyStorageTestingAdapter(storage.ontology).snapshot()
-      const { replacementPlans: _before, ...beforeOntology } = before.ontology
-      if (boundary === "source.activate") {
-        expect({
-          ...afterOntology,
-          sourceMaterializations: beforeOntology.sourceMaterializations,
-        }).toEqual(beforeOntology)
-        expect(
-          [...afterOntology.sourceMaterializations.values()].map(({ status }) => status)
-        ).toEqual(["ready"])
-        expect(
-          await storage.ontology.sources.getActive({
-            projectId: "project",
-            source: { projectionId: "devices" },
-          })
-        ).toBeNull()
-      } else {
-        expect(afterOntology).toEqual(beforeOntology)
-      }
+      expect(getInMemoryOntologyStorageTestingAdapter(storage.ontology).snapshot()).toEqual(
+        before.ontology
+      )
     }
   })
 

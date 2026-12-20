@@ -105,11 +105,11 @@ export class PgOntologyCommitStorage implements OntologyCommitStorage {
         FROM ontology_commits
         WHERE project_id = ${input.projectId} ${runFilter} ${committedAtFilter}
       `
-      const direction = input.order === "desc" ? sql`DESC` : sql`ASC`
+      const descending = input.order === "desc"
+      const direction = descending ? sql`DESC` : sql`ASC`
       const order =
         input.run?.kind === "projection"
-          ? sql`CASE WHEN origin_kind = 'telemetry' THEN origin_batch_ordinal ELSE -1 END
-                ${direction}, committed_at ${direction}, id ${direction}`
+          ? sql`origin_batch_ordinal ${descending ? sql`DESC NULLS FIRST` : sql`ASC NULLS LAST`}`
           : sql`committed_at ${direction}, id ${direction}`
       const limitFragment = limit === undefined ? sql`` : sql`LIMIT ${limit}`
       const rows = await sql<PgOntologyCommitRow[]>`

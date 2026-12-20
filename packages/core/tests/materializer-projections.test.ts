@@ -9,21 +9,13 @@ import {
   prop,
 } from "../src"
 import { createTestingScope } from "../src/execution/scopes"
+import { createEventId, createOntologyMaterializer, ProjectionRegistry } from "../src/materializer"
 import {
-  createEventId,
-  createOntologyMaterializer,
-  MaterializationCancellationError,
-  ProjectionRegistry,
-} from "../src/materializer"
-import {
-  type MaterializationObjectExistence,
-  type SourceReplacementLinkState,
   type Storage,
   StorageTransactionError,
   type StorageTransactionOptions,
 } from "../src/storage"
 import { getInMemoryOntologyStorageTestingAdapter } from "../src/storage/ontology/in-memory/testing"
-import { decorateOperationScopedMethodForTesting } from "../src/storage/operation-scope"
 import { queueTestProjectionRun, startTestProjectionRun } from "../src/testing"
 import {
   atomic,
@@ -31,7 +23,6 @@ import {
   createMaterializerFixture,
   Device,
   entries,
-  pendingProjectionExecution,
   projectionScope,
   replacement,
   sourceEntry,
@@ -117,149 +108,7 @@ describe("ontology materializer projection replacement", () => {
     expect(consumed).toBe(false)
   })
 
-  test("classifies each replacement identity once and is page/order deterministic", async () => {
-    const run = async (statePageRows: number, reversed: boolean) => {
-      const { materializer, storage } = createMaterializerFixture({
-        dependencies: {
-          batching: {
-            sourceStageRows: 2,
-            sourceStageBytes: statePageRows === 1 ? 1 : 1_000_000,
-            statePageRows,
-            planChunkRows: statePageRows === 1 ? 1 : 3,
-            planChunkBytes: statePageRows === 1 ? 1 : 1_000_000,
-          },
-        },
-      })
-      const streamCalls: string[] = []
-      const classifications: string[] = []
-      const buffers = new Map<string, number>()
-      getInMemoryOntologyStorageTestingAdapter(storage.ontology).setTestHooks({
-        beforeRead(boundary) {
-          if (boundary.startsWith("replacement-plan.")) streamCalls.push(boundary)
-        },
-        observeWork(records) {
-          for (const record of records) {
-            if (record.kind === "classification") classifications.push(record.recordKey)
-          }
-        },
-        observeBuffer(boundary, rows) {
-          buffers.set(boundary, Math.max(buffers.get(boundary) ?? 0, rows))
-        },
-      })
-      // Seven roots and six links: past the broad run's plan chunk of three and every tiny page.
-      const values = Array.from({ length: 7 }, (_, index) =>
-        index === 0
-          ? sourceEntry("00", "device-00")
-          : sourceEntryWithParent(
-              String(index).padStart(2, "0"),
-              `device-${index}`,
-              String(index - 1).padStart(2, "0")
-            )
-      )
-      const result = await materializer.projections.replace(
-        replacement(
-          "one-pass",
-          "2026-01-01T00:00:00Z",
-          reversed ? [...values].reverse() : values,
-          "one-pass-run"
-        )
-      )
-      const claimed = await storage.ontology.outbox.claim({
-        projectId: "project",
-        now: "2027-01-01T00:00:00.000Z",
-        limit: 1_000,
-        leaseId: `lease-${statePageRows}-${reversed}`,
-        leaseExpiresAt: "2027-01-01T01:00:00.000Z",
-      })
-      return {
-        result,
-        streamCalls,
-        classifications,
-        buffers,
-        // A claim returns a commit's events in the order it wrote them.
-        events: claimed.map((row) => row.envelope),
-      }
-    }
-
-    const tiny = await run(1, true)
-    const broad = await run(100, false)
-    expect(tiny.streamCalls).toEqual(["replacement-plan.object", "replacement-plan.link"])
-    expect(new Set(tiny.classifications).size).toBe(tiny.classifications.length)
-    expect(tiny.classifications).toHaveLength(13)
-    expect(tiny.result).toEqual(broad.result)
-    expect(tiny.events).toEqual(broad.events)
-    expect(tiny.buffers.get("replacement.object.page")).toBeLessThanOrEqual(1)
-    expect(tiny.buffers.get("replacement.link.page")).toBeLessThanOrEqual(1)
-    expect(tiny.buffers.get("plan.stage")).toBeLessThanOrEqual(1)
-  })
-
-  test("records one classification for every unchanged replacement identity", async () => {
-    const { materializer, storage } = createMaterializerFixture({
-      dependencies: { batching: { statePageRows: 1 } },
-    })
-    await materializer.projections.replace(
-      replacement("unchanged-v1", "2026-01-01T00:00:00Z", [
-        sourceEntryWithParent("one", "one", "two"),
-        sourceEntry("two", "two"),
-      ])
-    )
-    // Edits keep both objects as they are while their source rows change: the run plans every
-    // identity and changes none.
-    await materializer.edits.commit(
-      atomic(
-        "edit",
-        ["one", "two"].map((id) => ({
-          id: `patch-${id}`,
-          kind: "object.patch" as const,
-          ref: ref(id),
-          set: { name: "edited" },
-          unset: [],
-          reset: [],
-        }))
-      )
-    )
-    const classifications: string[] = []
-    getInMemoryOntologyStorageTestingAdapter(storage.ontology).setTestHooks({
-      observeWork(records) {
-        for (const record of records) {
-          if (record.kind === "classification") classifications.push(record.recordKey)
-        }
-      },
-    })
-    const result = await materializer.projections.replace(
-      replacement("unchanged-v2", "2026-01-02T00:00:00Z", [
-        sourceEntryWithParent("one", "one v2", "two"),
-        sourceEntry("two", "two v2"),
-      ])
-    )
-    expect(result.counts).toMatchObject({ objectsUnchanged: 2, linksUnchanged: 1 })
-    expect(classifications).toHaveLength(3)
-    expect(new Set(classifications).size).toBe(3)
-  })
-
-  test("finishes all semantic reads before the first durable replacement write", async () => {
-    const { materializer, storage } = createMaterializerFixture({
-      dependencies: { batching: { statePageRows: 1, planChunkRows: 2 } },
-    })
-    let wrote = false
-    getInMemoryOntologyStorageTestingAdapter(storage.ontology).setTestHooks({
-      beforeRead(boundary) {
-        if (wrote) throw new Error(`own-write visibility dependency at ${boundary}`)
-      },
-      beforeWrite(boundary) {
-        if (boundary !== "finalize" && boundary !== "source.activate") wrote = true
-      },
-    })
-    const result = await materializer.projections.replace(
-      replacement("isolated", "2026-01-01T00:00:00Z", [
-        sourceEntryWithParent("one", "one", "two"),
-        sourceEntry("two", "two"),
-      ])
-    )
-    expect(result.counts).toMatchObject({ objectsCreated: 2, linksCreated: 1 })
-  })
-
-  test("applies exact work in safe physical phases before outbox and activation", async () => {
+  test("deletes links before objects, and writes events last", async () => {
     const { materializer, storage } = createMaterializerFixture({
       dependencies: { batching: { statePageRows: 1, planChunkRows: 50 } },
     })
@@ -279,46 +128,20 @@ describe("ontology materializer projection replacement", () => {
     const linkDelete = writes.indexOf("effective.link.delete")
     const objectDelete = writes.indexOf("effective.object.delete")
     const outbox = writes.indexOf("outbox.insert")
-    const activation = writes.indexOf("source.activate")
     expect(linkDelete).toBeGreaterThanOrEqual(0)
     expect(linkDelete).toBeLessThan(objectDelete)
     expect(objectDelete).toBeLessThan(outbox)
-    expect(outbox).toBeLessThan(activation)
   })
 
-  test("stages lazily, activates once, withdraws missing source, and preserves dormant edits", async () => {
-    const { materializer, storage } = createMaterializerFixture({
-      dependencies: {
-        batching: {
-          sourceStageRows: 1,
-          sourceStageBytes: 1,
-          statePageRows: 1,
-          planChunkRows: 1,
-          planChunkBytes: 1,
-        },
-      },
-    })
-    // Three roots: more than one row per stage batch, state page and plan chunk.
-    const rootCount = 3
-    let produced = 0
-    async function* lazy() {
-      for (let index = 0; index < rootCount; index += 1) {
-        produced += 1
-        yield sourceEntry(String(index), `device-${index}`)
-      }
-    }
-    const first = await materializer.projections.replace({
-      source: { projectionId: "devices" },
-      datasetVersion: {
-        datasetId: "devices",
-        versionId: "v1",
-        createdAt: "2026-01-01T00:00:00Z",
-      },
-      execution: pendingProjectionExecution("run-v1"),
-      entries: lazy(),
-    })
-    expect(produced).toBe(rootCount)
-    expect(first.counts.objectsCreated).toBe(rootCount)
+  test("withdraws missing source, and preserves dormant edits", async () => {
+    const { materializer, storage } = createMaterializerFixture()
+    const first = await materializer.projections.replace(
+      replacement("v1", "2026-01-01T00:00:00Z", [
+        sourceEntry("0", "device-0"),
+        sourceEntry("1", "device-1"),
+      ])
+    )
+    expect(first.eventCount).toBe(2)
 
     await materializer.edits.commit(
       atomic("edit", [
@@ -335,7 +158,7 @@ describe("ontology materializer projection replacement", () => {
     const second = await materializer.projections.replace(
       replacement("v2", "2026-01-02T00:00:00Z", [])
     )
-    expect(second.counts.objectsDeleted).toBe(rootCount)
+    expect(second.eventCount).toBe(2)
     expect(
       await storage.objects.getByPrimaryId({
         projectId: "project",
@@ -358,32 +181,7 @@ describe("ontology materializer projection replacement", () => {
     ).toBe("edited")
   })
 
-  test("uses UTF-8 bytes for source stage thresholds", async () => {
-    const first = sourceEntry("😀1", "😀😀")
-    const stagedRow = {
-      root: first.root,
-      assertion: first.assertions[0],
-      stagingOrdinal: 0,
-    }
-    const rowBytes = new TextEncoder().encode(JSON.stringify(stagedRow)).byteLength
-    const { materializer, storage } = createMaterializerFixture({
-      dependencies: {
-        batching: { sourceStageRows: 10, sourceStageBytes: rowBytes * 2 - 1 },
-      },
-    })
-    const batches: number[] = []
-    const stageRows = storage.ontology.sources.stageRows.bind(storage.ontology.sources)
-    storage.ontology.sources.stageRows = async (input) => {
-      if (input.rows.length > 0) batches.push(input.rows.length)
-      return stageRows(input)
-    }
-    await materializer.projections.replace(
-      replacement("unicode-stage", "2026-01-01T00:00:00Z", [first, sourceEntry("😀2", "😀😀")])
-    )
-    expect(batches).toEqual([1, 1])
-  })
-
-  test("fast replay does not consume entries and stale/ambiguous watermarks fail before staging", async () => {
+  test("fast replay does not consume entries and stale/ambiguous watermarks fail before reading", async () => {
     const { materializer } = createMaterializerFixture()
     const first = await materializer.projections.replace(
       replacement("v1", "2026-01-02T00:00:00Z", [sourceEntry("one", "one")])
@@ -414,200 +212,7 @@ describe("ontology materializer projection replacement", () => {
     ).rejects.toThrow("immutable dataset version id with different metadata")
   })
 
-  test("keeps a fenced run's candidate until the run ends, then releases it", async () => {
-    const { materializer, storage, projections } = createMaterializerFixture()
-    const resolved = projections.resolveSource("devices")
-    const datasetVersion = {
-      datasetId: "devices",
-      versionId: "lost-race-v1",
-      createdAt: "2026-01-01T00:00:00.000Z",
-    }
-    const firstExecution = await claimProjectionExecution(storage, projections, {
-      runId: "lost-race-run",
-      projectionId: "devices",
-      protocol: "replacement",
-      datasetVersion,
-    })
-    await storage.ontology.sources.beginMaterialization({
-      projectId: "project",
-      source: { projectionId: "devices" },
-      materializationId: "lost-race-candidate",
-      execution: firstExecution,
-      projectionKind: "object",
-      protocol: "replacement",
-      datasetVersion,
-      ontologyRevision: resolved.ontologyRevision,
-      projectionRevision: resolved.projectionRevision,
-      ownershipHash: resolved.ownershipHash,
-      assertionRevision: resolved.assertionRevision,
-      createdAt: "2026-01-02T03:04:05.000Z",
-    })
-    await storage.ontology.sources.markReady({
-      projectId: "project",
-      source: { projectionId: "devices" },
-      materializationId: "lost-race-candidate",
-      execution: firstExecution,
-      rootCount: 0,
-      assertionCount: 0,
-      readyAt: "2026-01-02T03:04:05.000Z",
-    })
-    await materializer.projections.replace(
-      replacement("winner-v2", "2026-01-02T00:00:00Z", [sourceEntry("one", "winner")])
-    )
-    const reclaimedExecution = await claimProjectionExecution(storage, projections, {
-      runId: "lost-race-run",
-      projectionId: "devices",
-      protocol: "replacement",
-      datasetVersion,
-    })
-
-    await expect(
-      materializer.projections.replace({
-        source: { projectionId: "devices" },
-        datasetVersion,
-        execution: reclaimedExecution,
-        entries: entries([]),
-      })
-    ).rejects.toMatchObject({ kind: "projection-fence" })
-    expect(candidateStatus(storage, "lost-race-candidate")).toBe("ready")
-
-    await materializer.projections.finishRun({
-      protocol: "replacement",
-      source: { projectionId: "devices" },
-      datasetVersion,
-      execution: reclaimedExecution,
-      status: "failed",
-    })
-    expect(candidateStatus(storage, "lost-race-candidate")).toBe("abandoned")
-  })
-
-  test("publishes an adopted ready candidate without reading its entries again", async () => {
-    const { materializer, storage, projections } = createMaterializerFixture()
-    const resolved = projections.resolveSource("devices")
-    const datasetVersion = {
-      datasetId: "devices",
-      versionId: "adopted-ready",
-      createdAt: "2026-01-01T00:00:00.000Z",
-    }
-    const claim = () =>
-      claimProjectionExecution(storage, projections, {
-        runId: "adopted-ready-run",
-        projectionId: "devices",
-        protocol: "replacement",
-        datasetVersion,
-      })
-    const firstExecution = await claim()
-    const candidate = {
-      projectId: "project",
-      source: { projectionId: "devices" },
-      materializationId: "adopted-ready-candidate",
-      execution: firstExecution,
-    }
-    await storage.ontology.sources.beginMaterialization({
-      ...candidate,
-      projectionKind: "object",
-      protocol: "replacement",
-      datasetVersion,
-      ontologyRevision: resolved.ontologyRevision,
-      projectionRevision: resolved.projectionRevision,
-      ownershipHash: resolved.ownershipHash,
-      assertionRevision: resolved.assertionRevision,
-      createdAt: "2026-01-02T00:00:00.000Z",
-    })
-    await storage.ontology.sources.stageRows({
-      ...candidate,
-      rows: [
-        {
-          root: { kind: "object", ref: ref("one") },
-          assertion: { kind: "object", ref: ref("one"), properties: { name: "one" } },
-          stagingOrdinal: 0,
-        },
-      ],
-    })
-    await storage.ontology.sources.markReady({
-      ...candidate,
-      rootCount: 1,
-      assertionCount: 1,
-      readyAt: "2026-01-02T00:00:01.000Z",
-    })
-
-    let consumed = false
-    async function* shouldNotBeConsumed() {
-      consumed = true
-      yield sourceEntry("two", "two")
-    }
-    const result = await materializer.projections.replace({
-      source: { projectionId: "devices" },
-      datasetVersion,
-      execution: await claim(),
-      entries: shouldNotBeConsumed(),
-    })
-
-    expect(consumed).toBe(false)
-    expect(result.counts).toMatchObject({ objectsCreated: 1 })
-    expect(candidateStatus(storage, "adopted-ready-candidate")).toBe("active")
-  })
-
-  test("replaces an adopted candidate staged against another delta base", async () => {
-    const { materializer, storage, projections } = createMaterializerFixture()
-    const resolved = projections.resolveSource("devices")
-    const active = await materializer.projections.replace(
-      replacement("base-v1", "2026-01-01T00:00:00Z", [sourceEntry("one", "one")])
-    )
-    const datasetVersion = {
-      datasetId: "devices",
-      versionId: "base-v2",
-      createdAt: "2026-01-02T00:00:00.000Z",
-    }
-    const claim = () =>
-      claimProjectionExecution(storage, projections, {
-        runId: "moved-base-run",
-        projectionId: "devices",
-        protocol: "replacement",
-        datasetVersion,
-      })
-    const firstExecution = await claim()
-    await storage.ontology.sources.beginMaterialization({
-      projectId: "project",
-      source: { projectionId: "devices" },
-      materializationId: "moved-base-candidate",
-      execution: firstExecution,
-      projectionKind: "object",
-      protocol: "replacement",
-      datasetVersion,
-      ontologyRevision: resolved.ontologyRevision,
-      projectionRevision: resolved.projectionRevision,
-      ownershipHash: resolved.ownershipHash,
-      assertionRevision: resolved.assertionRevision,
-      base: { materializationId: "an-older-head", lastCommitId: active.commitId },
-      createdAt: "2026-01-02T03:00:00.000Z",
-    })
-
-    // This delivery reads the whole version against the active source, so the candidate staged
-    // against another base cannot complete it.
-    await materializer.projections.replace({
-      source: { projectionId: "devices" },
-      datasetVersion,
-      execution: await claim(),
-      entries: entries([sourceEntry("one", "one"), sourceEntry("two", "two")]),
-    })
-
-    expect(candidateStatus(storage, "moved-base-candidate")).toBe("abandoned")
-    // Only "two" changed.
-    expect(
-      await storage.ontology.sources.getActive({
-        projectId: "project",
-        source: { projectionId: "devices" },
-      })
-    ).toMatchObject({
-      projectionRunId: "moved-base-run",
-      rootCount: 1,
-      wholeVersion: true,
-      base: { lastCommitId: active.commitId },
-    })
-  })
-
-  test("ends a run pinned to a definition that is no longer deployed, releasing its candidate", async () => {
+  test("ends a run pinned to a definition that is no longer deployed", async () => {
     const { materializer, storage, projections } = createMaterializerFixture()
     const resolved = projections.resolveSource("devices")
     const identity = {
@@ -629,20 +234,6 @@ describe("ontology materializer projection replacement", () => {
       identity,
       target: { objectTypeId: "Device" },
     })
-    await storage.ontology.sources.beginMaterialization({
-      projectId: "project",
-      source: { projectionId: "devices" },
-      materializationId: "before-deploy-candidate",
-      execution: run.execution,
-      projectionKind: "object",
-      protocol: "replacement",
-      datasetVersion: identity.datasetVersion,
-      ontologyRevision: identity.ontologyRevision,
-      projectionRevision: identity.projectionRevision,
-      ownershipHash: identity.ownershipHash,
-      assertionRevision: "assertion",
-      createdAt: "2026-01-02T00:00:00.000Z",
-    })
 
     await materializer.projections.finishRun({
       protocol: "replacement",
@@ -652,7 +243,6 @@ describe("ontology materializer projection replacement", () => {
       status: "failed",
     })
 
-    expect(candidateStatus(storage, "before-deploy-candidate")).toBe("abandoned")
     await expect(
       storage.projectionRuns.getById({ projectId: "project", id: run.run.id })
     ).resolves.toMatchObject({ status: "failed" })
@@ -713,20 +303,6 @@ describe("ontology materializer projection replacement", () => {
       identity: stale,
       target: { objectTypeId: "Device" },
     })
-    await storage.ontology.sources.beginMaterialization({
-      projectId: "project",
-      source: { projectionId: "devices" },
-      materializationId: "stale-candidate",
-      execution: run.execution,
-      projectionKind: "object",
-      protocol: "replacement",
-      datasetVersion: stale.datasetVersion,
-      ontologyRevision: stale.ontologyRevision,
-      projectionRevision: stale.projectionRevision,
-      ownershipHash: stale.ownershipHash,
-      assertionRevision: "assertion",
-      createdAt: "2026-01-02T00:00:00.000Z",
-    })
     const supersede = () =>
       materializer.projections.finishRun({
         protocol: "replacement",
@@ -737,7 +313,6 @@ describe("ontology materializer projection replacement", () => {
       })
 
     await expect(supersede()).rejects.toThrow("cannot be superseded")
-    expect(candidateStatus(storage, "stale-candidate")).toBe("staging")
 
     await queueTestProjectionRun(storage, {
       id: "newest-run",
@@ -750,7 +325,6 @@ describe("ontology materializer projection replacement", () => {
     await expect(
       storage.projectionRuns.getById({ projectId: "project", id: run.run.id })
     ).resolves.toMatchObject({ status: "superseded", error: undefined })
-    expect(candidateStatus(storage, "stale-candidate")).toBe("abandoned")
   })
 
   test("rechecks a same-run fast replay in one fenced transaction", async () => {
@@ -822,10 +396,8 @@ describe("ontology materializer projection replacement", () => {
     ).rejects.toThrow("execution token is stale")
   })
 
-  test("releases the losing candidate when its run ends after another run wins the commit", async () => {
-    const { materializer, storage, projections } = createMaterializerFixture({
-      dependencies: { batching: { sourceStageRows: 1 } },
-    })
+  test("refuses a run whose version another run applied meanwhile", async () => {
+    const { materializer, storage, projections } = createMaterializerFixture()
     const datasetVersion = {
       datasetId: "devices",
       versionId: "same-semantic-version",
@@ -844,19 +416,12 @@ describe("ontology materializer projection replacement", () => {
       datasetVersion,
     })
 
-    let staged!: () => void
-    const stagedPromise = new Promise<void>((resolve) => {
-      staged = resolve
-    })
-    let resume!: () => void
-    const resumePromise = new Promise<void>((resolve) => {
-      resume = resolve
-    })
+    const reading = Promise.withResolvers<void>()
+    const resumed = Promise.withResolvers<void>()
     async function* losingEntries() {
       yield sourceEntry("one", "one")
-      // With a one-row stage batch, requesting N+1 proves the first row is already durable.
-      staged()
-      await resumePromise
+      reading.resolve()
+      await resumed.promise
     }
 
     const losing = materializer.projections.replace({
@@ -865,17 +430,16 @@ describe("ontology materializer projection replacement", () => {
       execution: losingExecution,
       entries: losingEntries(),
     })
-    await stagedPromise
+    await reading.promise
     await materializer.projections.replace({
       source: { projectionId: "devices" },
       datasetVersion,
       execution: winningExecution,
       entries: entries([sourceEntry("one", "one")]),
     })
-    resume()
+    resumed.resolve()
 
     await expect(losing).rejects.toMatchObject({ kind: "idempotency" })
-    expect(runCandidateStatus(storage, losingExecution.projectionRunId)).toBe("ready")
     await materializer.projections.finishRun({
       protocol: "replacement",
       source: { projectionId: "devices" },
@@ -883,146 +447,9 @@ describe("ontology materializer projection replacement", () => {
       execution: losingExecution,
       status: "failed",
     })
-    expect(runCandidateStatus(storage, losingExecution.projectionRunId)).toBe("abandoned")
   })
 
-  test("leaves every failed candidate to its run, which releases it when it ends", async () => {
-    const { materializer, storage, projections } = createMaterializerFixture({
-      dependencies: { batching: { sourceStageRows: 1 } },
-    })
-    const claim = (versionId: string, createdAt: string) => {
-      const datasetVersion = { datasetId: "devices", versionId, createdAt }
-      return claimProjectionExecution(storage, projections, {
-        runId: versionId,
-        projectionId: "devices",
-        protocol: "replacement",
-        datasetVersion,
-      }).then((execution) => ({ datasetVersion, execution }))
-    }
-    const finish = (run: Awaited<ReturnType<typeof claim>>, status: "failed" | "cancelled") =>
-      materializer.projections.finishRun({
-        protocol: "replacement",
-        source: { projectionId: "devices" },
-        ...run,
-        status,
-      })
-
-    const duplicates = await claim("duplicates", "2026-01-01T00:00:00.000Z")
-    await expect(
-      materializer.projections.replace({
-        source: { projectionId: "devices" },
-        ...duplicates,
-        entries: entries([sourceEntry("one", "one"), sourceEntry("one", "one")]),
-      })
-    ).rejects.toThrow("repeats root")
-    expect(runCandidateStatus(storage, "duplicates")).toBe("staging")
-    await finish(duplicates, "failed")
-    expect(runCandidateStatus(storage, "duplicates")).toBe("abandoned")
-
-    const cancelled = await claim("explicitly-cancelled", "2026-01-03T00:00:00.000Z")
-    const controller = new AbortController()
-    async function* explicitlyCancelling() {
-      yield sourceEntry("one", "one")
-      controller.abort(new MaterializationCancellationError("Projection run cancelled."))
-      yield sourceEntry("two", "two")
-    }
-    await expect(
-      materializer.projections.replace({
-        source: { projectionId: "devices" },
-        ...cancelled,
-        entries: explicitlyCancelling(),
-        signal: controller.signal,
-      })
-    ).rejects.toBeInstanceOf(MaterializationCancellationError)
-    expect(runCandidateStatus(storage, "explicitly-cancelled")).toBe("staging")
-    await finish(cancelled, "cancelled")
-    expect(runCandidateStatus(storage, "explicitly-cancelled")).toBe("abandoned")
-
-    // An infrastructure abort ends the delivery, not the run: the next delivery adopts the rows.
-    const interrupted = await claim("interrupted", "2026-01-04T00:00:00.000Z")
-    const shutdown = new AbortController()
-    async function* interrupting() {
-      yield sourceEntry("one", "one")
-      shutdown.abort()
-      yield sourceEntry("two", "two")
-    }
-    await expect(
-      materializer.projections.replace({
-        source: { projectionId: "devices" },
-        ...interrupted,
-        entries: interrupting(),
-        signal: shutdown.signal,
-      })
-    ).rejects.toMatchObject({ name: "AbortError" })
-    expect(runCandidateStatus(storage, "interrupted")).toBe("staging")
-  })
-
-  test("adopts an in-flight candidate, resumes at its last staged root, and fences its prior execution", async () => {
-    const { materializer, storage } = createMaterializerFixture({
-      dependencies: {
-        batching: { sourceStageRows: 1 },
-      },
-    })
-    let releaseFirst!: () => void
-    const firstBlocked = new Promise<void>((resolve) => {
-      releaseFirst = resolve
-    })
-    let firstReached!: () => void
-    const firstReachedPause = new Promise<void>((resolve) => {
-      firstReached = resolve
-    })
-    async function* slowFirst() {
-      yield sourceEntry("one", "one")
-      yield sourceEntry("two", "two")
-      firstReached()
-      await firstBlocked
-    }
-    const version = { datasetId: "devices", versionId: "slow", createdAt: "2026-01-01T00:00:00Z" }
-    const first = materializer.projections.replace({
-      source: { projectionId: "devices" },
-      datasetVersion: version,
-      execution: pendingProjectionExecution("slow-run"),
-      entries: slowFirst(),
-    })
-    await firstReachedPause
-
-    const resumedOrdinals: number[] = []
-    decorateOperationScopedMethodForTesting(
-      storage.ontology.sources,
-      "stageRows",
-      (stageRows) => (input) => {
-        resumedOrdinals.push(...input.rows.map((row) => row.stagingOrdinal))
-        return stageRows(input)
-      }
-    )
-    const second = await materializer.projections.replace({
-      source: { projectionId: "devices" },
-      datasetVersion: version,
-      execution: pendingProjectionExecution("slow-run"),
-      entries: entries([sourceEntry("one", "one"), sourceEntry("two", "two")]),
-    })
-    expect(second.counts).toMatchObject({ objectsCreated: 2 })
-    // Root 0 was complete; root 1 may have been cut mid-root, so it is the only one written again.
-    expect(resumedOrdinals).toEqual([1])
-
-    const firstRejected = first.then(
-      () => new Error("first replacement unexpectedly completed"),
-      (error: unknown) => error
-    )
-    releaseFirst()
-    await expect(Promise.reject(await firstRejected)).rejects.toThrow("execution token is stale")
-    expect(
-      [
-        ...getInMemoryOntologyStorageTestingAdapter(storage.ontology)
-          .snapshot()
-          .sourceMaterializations.values(),
-      ]
-        .filter((candidate) => candidate.projectionRunId === "slow-run")
-        .map((candidate) => candidate.status)
-    ).toEqual(["active"])
-  })
-
-  test("preserves the active materialization after late malformed and cancelled ingress", async () => {
+  test("writes nothing of a single chunk after late malformed and cancelled ingress", async () => {
     const { materializer, storage } = createMaterializerFixture()
     await materializer.projections.replace(
       replacement("stable-v1", "2026-01-01T00:00:00Z", [sourceEntry("one", "stable")])
@@ -1076,7 +503,7 @@ describe("ontology materializer projection replacement", () => {
     ).toMatchObject({ properties: { name: "stable" } })
   })
 
-  test("rejects multiple replacement links in one cardinality-one scope for tiny and default pages", async () => {
+  test("rejects multiple replacement links in one cardinality-one scope", async () => {
     const conflictingRoot = {
       root: { kind: "object" as const, ref: ref("one") },
       assertions: [
@@ -1160,7 +587,7 @@ describe("ontology materializer projection replacement", () => {
           sourceEntry("four", "four"),
         ])
       )
-    ).rejects.toThrow("Projection source scope")
+    ).rejects.toThrow("cardinality one")
 
     await materializer.edits.commit(
       atomic("competitor-reset", [
@@ -1182,136 +609,7 @@ describe("ontology materializer projection replacement", () => {
     ).toEqual(["three"])
   })
 
-  test("keeps replacement events and cardinality correct when a provider shuffles emitted links", async () => {
-    const { materializer, storage } = createMaterializerFixture({
-      dependencies: { batching: { statePageRows: 1 } },
-    })
-    let shuffled = false
-    decorateOperationScopedMethodForTesting(
-      storage.ontology.replacementPlans,
-      "streamState",
-      (streamState) => (input) => {
-        const streamed = streamState(input)
-        if (input.entityKind !== "link") return streamed
-        return {
-          async *[Symbol.asyncIterator]() {
-            const links: SourceReplacementLinkState[] = []
-            const endpoints: MaterializationObjectExistence[] = []
-            for await (const page of streamed) {
-              links.push(...page.links)
-              endpoints.push(...page.endpoints)
-            }
-            links.reverse()
-            shuffled = links.length > 1
-            for (const link of links) yield { objects: [], links: [link], endpoints }
-          },
-        }
-      }
-    )
-    const result = await materializer.projections.replace(
-      replacement("shuffled-links", "2026-01-01T00:00:00Z", [
-        sourceEntryWithParent("one", "one", "three"),
-        sourceEntryWithParent("two", "two", "three"),
-        sourceEntry("three", "three"),
-      ])
-    )
-    expect(shuffled).toBe(true)
-    expect(result.counts).toMatchObject({ linksCreated: 2 })
-    const events = await storage.ontology.outbox.claim({
-      projectId: "project",
-      now: "2027-01-01T00:00:00.000Z",
-      limit: 20,
-      leaseId: "shuffled-events",
-      leaseExpiresAt: "2027-01-01T01:00:00.000Z",
-    })
-    expect(
-      events
-        .map((row) => row.envelope)
-        .flatMap((event) => (event.type === "link.created" ? [event.payload.sourceId] : []))
-    ).toEqual(["one", "two"])
-
-    const conflict = createMaterializerFixture({
-      dependencies: { batching: { statePageRows: 1 } },
-    })
-    decorateOperationScopedMethodForTesting(
-      conflict.storage.ontology.replacementPlans,
-      "streamState",
-      (streamState) => (input) => {
-        const streamed = streamState(input)
-        if (input.entityKind !== "link") return streamed
-        return {
-          async *[Symbol.asyncIterator]() {
-            const links: SourceReplacementLinkState[] = []
-            const endpoints: MaterializationObjectExistence[] = []
-            for await (const page of streamed) {
-              links.push(...page.links)
-              endpoints.push(...page.endpoints)
-            }
-            for (const link of links.reverse()) {
-              yield { objects: [], links: [link], endpoints }
-            }
-          },
-        }
-      }
-    )
-    await expect(
-      conflict.materializer.projections.replace(
-        replacement("shuffled-conflict", "2026-01-01T00:00:00Z", [
-          {
-            root: { kind: "object", ref: ref("one") },
-            assertions: [
-              { kind: "object", ref: ref("one"), properties: { name: "one" } },
-              {
-                kind: "link",
-                ref: { source: ref("one"), linkId: "parent", target: ref("two") },
-              },
-              {
-                kind: "link",
-                ref: { source: ref("one"), linkId: "parent", target: ref("three") },
-              },
-            ],
-          },
-          sourceEntry("two", "two"),
-          sourceEntry("three", "three"),
-        ])
-      )
-    ).rejects.toThrow("cardinality one")
-  })
-
-  test("rejects fabricated projection result counts before recording the commit", async () => {
-    const { materializer, storage } = createMaterializerFixture()
-    decorateOperationScopedMethodForTesting(
-      storage.ontology.materializations,
-      "finalize",
-      (finalize) => (input) => {
-        if (input.finalization.result.kind !== "projection") return finalize(input)
-        return finalize({
-          ...input,
-          finalization: {
-            ...input.finalization,
-            result: {
-              ...input.finalization.result,
-              counts: { ...input.finalization.result.counts, objectsCreated: -1 },
-            },
-          },
-        })
-      }
-    )
-
-    await expect(
-      materializer.projections.replace(
-        replacement("fabricated-counts", "2026-01-01T00:00:00Z", [sourceEntry("one", "one")])
-      )
-    ).rejects.toThrow("result counts do not correlate")
-    expect(
-      await storage.ontology.commits.list({
-        projectId: "project",
-        run: { kind: "projection", id: "run-fabricated-counts" },
-      })
-    ).toMatchObject({ commits: [], total: 0 })
-  })
-
-  test("aborts activation transactionally and retains the candidate for retry", async () => {
+  test("leaves nothing of a chunk that is cancelled before it commits", async () => {
     const controller = new AbortController()
     const { materializer, storage } = createMaterializerFixture()
     getInMemoryOntologyStorageTestingAdapter(storage.ontology).setTestHooks({
@@ -1319,164 +617,64 @@ describe("ontology materializer projection replacement", () => {
         if (boundary === "outbox.insert") controller.abort()
       },
     })
+
     await expect(
       materializer.projections.replace({
-        ...replacement("aborted-activation", "2026-01-01T00:00:00Z", [sourceEntry("one", "one")]),
+        ...replacement("aborted", "2026-01-01T00:00:00Z", [sourceEntry("one", "one")]),
         signal: controller.signal,
       })
     ).rejects.toMatchObject({ name: "AbortError" })
-    expect(
-      await storage.objects.getByPrimaryId({
-        projectId: "project",
-        objectTypeId: "Device",
-        primaryId: "one",
-      })
-    ).toBeNull()
+    expect(await storage.objects.getByPrimaryId({ projectId: "project", ...ref("one") })).toBeNull()
     expect(
       await storage.ontology.sources.getActive({
         projectId: "project",
         source: { projectionId: "devices" },
       })
     ).toBeNull()
-    expect(
-      [
-        ...getInMemoryOntologyStorageTestingAdapter(storage.ontology)
-          .snapshot()
-          .sourceMaterializations.values(),
-      ].find((candidate) => candidate.projectionRunId === "run-aborted-activation")?.status
-    ).toBe("ready")
   })
 
-  test("reuses one candidate materialization across projection serialization retry", async () => {
-    const storage = new InMemoryStorage()
-    let materializationCalls = 0
-    let finalizeAttempts = 0
-    const { materializer } = createMaterializerFixture({
-      storage,
-      dependencies: {
-        materializationId: () => {
-          materializationCalls += 1
-          return "stable-retry-materialization"
-        },
-      },
+  test("runs a chunk again when another commit got in its way, as the same commit", async () => {
+    let ticks = 0
+    let attempts = 0
+    const { materializer, storage } = createMaterializerFixture({
+      dependencies: { clock: () => new Date(Date.UTC(2026, 0, 2) + ticks++) },
     })
     getInMemoryOntologyStorageTestingAdapter(storage.ontology).setTestHooks({
       beforeWrite(boundary) {
-        if (boundary === "finalize" && finalizeAttempts++ === 0) {
-          throw new StorageTransactionError("retry projection", {
-            code: "serialization_failure",
-          })
+        if (boundary !== "finalize") return
+        if (attempts++ === 0) {
+          throw new StorageTransactionError("try again", { code: "serialization_failure" })
         }
       },
     })
-    await materializer.projections.replace(
-      replacement("projection-retry", "2026-01-01T00:00:00Z", [sourceEntry("one", "one")])
+
+    const result = await materializer.projections.replace(
+      replacement("retried", "2026-01-01T00:00:00Z", [sourceEntry("one", "one")])
     )
-    expect(materializationCalls).toBe(1)
-    expect(finalizeAttempts).toBe(2)
-    expect(
-      (
-        await storage.ontology.sources.getActive({
-          projectId: "project",
-          source: { projectionId: "devices" },
-        })
-      )?.materializationId
-    ).toBe("stable-retry-materialization")
-  })
+    expect(attempts).toBe(2)
 
-  test("assigns commit time after slow staging and keeps it stable across activation retry", async () => {
-    const storage = new InMemoryStorage()
-    const times = [
-      "2026-01-01T00:00:00.000Z",
-      "2026-01-01T00:01:00.000Z",
-      "2026-01-01T01:00:00.000Z",
-      "2026-01-01T02:00:00.000Z",
-    ]
-    let clockCalls = 0
-    let finalizeAttempts = 0
-    const { materializer } = createMaterializerFixture({
-      storage,
-      dependencies: {
-        clock: () => {
-          const value = times[clockCalls++]
-          if (!value) throw new Error("Unexpected Materializer clock read")
-          return new Date(value)
-        },
-      },
-    })
-    getInMemoryOntologyStorageTestingAdapter(storage.ontology).setTestHooks({
-      beforeWrite(boundary) {
-        if (boundary === "finalize" && finalizeAttempts++ === 0) {
-          throw new StorageTransactionError("retry slow projection", {
-            code: "serialization_failure",
-          })
-        }
-      },
-    })
-    let release!: () => void
-    const blocked = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    let reached!: () => void
-    const reachedStaging = new Promise<void>((resolve) => {
-      reached = resolve
-    })
-    async function* slowEntries() {
-      yield sourceEntry("one", "one")
-      reached()
-      await blocked
-    }
-
-    const pending = materializer.projections.replace({
-      source: { projectionId: "devices" },
-      datasetVersion: {
-        datasetId: "devices",
-        versionId: "slow-timing",
-        createdAt: "2025-12-31T00:00:00Z",
-      },
-      execution: pendingProjectionExecution("slow-timing-run"),
-      entries: slowEntries(),
-    })
-    await reachedStaging
-    expect(
-      [
-        ...getInMemoryOntologyStorageTestingAdapter(storage.ontology)
-          .snapshot()
-          .sourceMaterializations.values(),
-      ].find(({ projectionRunId }) => projectionRunId === "slow-timing-run")
-    ).toMatchObject({ status: "staging", createdAt: times[1] })
-    release()
-
-    const result = await pending
-    const active = await storage.ontology.sources.getActive({
-      projectId: "project",
-      source: { projectionId: "devices" },
-    })
+    // Its commit, its source and its events keep the time it was given, whatever the retries.
     const commit = await storage.ontology.commits.getById({
       projectId: "project",
       id: result.commitId,
+    })
+    const active = await storage.ontology.sources.getActive({
+      projectId: "project",
+      source: { projectionId: "devices" },
     })
     const [event] = await storage.ontology.outbox.claim({
       projectId: "project",
       now: "2027-01-01T00:00:00.000Z",
       limit: 10,
-      leaseId: "slow-timing-events",
+      leaseId: "retried-events",
       leaseExpiresAt: "2027-01-01T01:00:00.000Z",
     })
-
-    expect(active).toMatchObject({
-      createdAt: times[1],
-      readyAt: times[2],
-      activatedAt: times[3],
-    })
-    expect(commit?.committedAt).toBe(times[3])
-    expect(event.envelope).toMatchObject({
+    expect(commit?.committedAt).toBe(result.committedAt)
+    expect(active).toMatchObject({ lastCommitId: result.commitId, updatedAt: result.committedAt })
+    expect(event?.envelope).toMatchObject({
       id: createEventId("project", result.commitId, 0),
-      commitId: result.commitId,
-      occurredAt: times[3],
+      occurredAt: result.committedAt,
     })
-    expect(finalizeAttempts).toBe(2)
-    expect(clockCalls).toBe(4)
   })
 
   test("executes a standalone link projection replacement", async () => {
@@ -1494,12 +692,6 @@ describe("ontology materializer projection replacement", () => {
       datasetsById: new Map([[joins.id, joins]]),
     })
     const storage = new InMemoryStorage()
-    const streamedLanes: string[] = []
-    getInMemoryOntologyStorageTestingAdapter(storage.ontology).setTestHooks({
-      beforeRead(boundary) {
-        if (boundary.startsWith("replacement-plan.")) streamedLanes.push(boundary)
-      },
-    })
     const materializer = createOntologyMaterializer({
       projectId: "project",
       ontology,
@@ -1507,7 +699,6 @@ describe("ontology materializer projection replacement", () => {
       storage,
       dependencies: {
         clock: () => new Date("2026-01-02T00:00:00Z"),
-        materializationId: () => "standalone-link-materialization",
       },
     })
     await materializer
@@ -1566,8 +757,7 @@ describe("ontology materializer projection replacement", () => {
           },
         ]),
       })
-    expect(result.counts).toMatchObject({ linksCreated: 1 })
-    expect(streamedLanes).toEqual(["replacement-plan.link"])
+    expect(result.eventCount).toBe(1)
     expect(
       await storage.objects.listLinks({
         projectId: "project",
@@ -1685,19 +875,3 @@ describe("ontology materializer projection replacement", () => {
     ).rejects.toThrow("does not map link assertion properties")
   })
 })
-
-function candidateStatus(storage: InMemoryStorage, materializationId: string) {
-  return [
-    ...getInMemoryOntologyStorageTestingAdapter(storage.ontology)
-      .snapshot()
-      .sourceMaterializations.values(),
-  ].find((candidate) => candidate.materializationId === materializationId)?.status
-}
-
-function runCandidateStatus(storage: InMemoryStorage, projectionRunId: string) {
-  return [
-    ...getInMemoryOntologyStorageTestingAdapter(storage.ontology)
-      .snapshot()
-      .sourceMaterializations.values(),
-  ].find((candidate) => candidate.projectionRunId === projectionRunId)?.status
-}

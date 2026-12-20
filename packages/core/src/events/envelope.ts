@@ -21,6 +21,8 @@ interface ProjectionEventOriginDetails {
 
 export interface ProjectionEventOrigin extends ProjectionEventOriginDetails {
   readonly kind: "projection"
+  /** Which of the run's commits made the change, from zero. The one that ends the run has none. */
+  readonly batchOrdinal?: number
 }
 
 export interface ProjectionTelemetryEventSource extends ProjectionEventOriginDetails {

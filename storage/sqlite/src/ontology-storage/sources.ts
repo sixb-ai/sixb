@@ -1,6 +1,8 @@
 import type { Database } from "bun:sqlite"
+import type { OntologyLinkRef, OntologyObjectRef } from "@sixb/core/internal/materialization"
 import { MaterializationValidationError } from "@sixb/core/internal/materialization"
 import {
+  activeSourceVersions,
   assertSourceBeginInput as assertBeginInput,
   assertSourceExecutionIdentity as assertExecutionIdentity,
   assertSourceProject as assertProjectAndSource,
@@ -30,14 +32,20 @@ import type {
   CleanupTerminalSourceMaterializationsResult,
   GetActiveOntologySourceInput,
   ListActiveOntologySourcesInput,
+  ListCreatedObjectsInput,
   ListLiveSourceRootsInput,
+  ListSourceScopeLinksInput,
   LiveSourceRoot,
   MarkSourceMaterializationReadyInput,
   OntologySourceRecord,
   OntologySourceStorage,
   PurgeAbandonedSourceMaterializationsInput,
+  ReadLiveSourceRootsInput,
+  ReadSourceRootsInput,
   StageSourceRowsInput,
   StageSourceRowsResult,
+  StoredSourceRoot,
+  WriteSourceChunkInput,
 } from "@sixb/core/storage"
 import { yieldSqliteEventLoop } from "../transactions"
 import {
@@ -53,6 +61,14 @@ import {
   sourceAssertion,
   sourceRecord,
 } from "./shared"
+import {
+  createdObjectIds,
+  type LiveRootCursor,
+  listScopeLinks,
+  liveRootPage,
+  readStoredRoots,
+  writeSourceChunk,
+} from "./source-chunk"
 import { cleanupSourceVersions, purgeAbandonedSourceVersions } from "./source-cleanup"
 import {
   assertSourceRootCoverage,
@@ -286,26 +302,48 @@ export class SqliteOntologySourceStorage implements OntologySourceStorage {
 
       // Served by the partial index on active sources.
       const rows = this.db
-        .query(
-          `
-            SELECT source_id, dataset_id, dataset_version_id, dataset_version_created_at,
-              projection_revision
-            FROM ontology_sources
-            WHERE project_id = ? AND status = 'active'
-          `
-        )
-        .all(input.projectId) as ActiveSourceRow[]
-
-      return rows.map((row) => ({
-        source: { projectionId: row.source_id },
-        datasetVersion: {
-          datasetId: row.dataset_id,
-          versionId: row.dataset_version_id,
-          createdAt: row.dataset_version_created_at,
-        },
-        projectionRevision: row.projection_revision,
-      }))
+        .query(`SELECT * FROM ontology_sources WHERE project_id = ? AND status = 'active'`)
+        .all(input.projectId) as SqliteOntologySourceRow[]
+      return rows.flatMap((row) => activeSourceVersions(sourceRecord(row)))
     })
+  }
+
+  async *readLiveRoots(input: ReadLiveSourceRootsInput): AsyncIterable<readonly LiveSourceRoot[]> {
+    assertProjectAndSource(input)
+    assertPositiveInteger(input.pageRows, "Live source root page rows")
+
+    let after: LiveRootCursor | null = { versionId: 0, rootKey: "" }
+    while (after) {
+      const cursor: LiveRootCursor = after
+      const { roots, next } = await this.runRootOperation(() =>
+        liveRootPage(this.db, input, cursor)
+      )
+      if (roots.length > 0) yield roots
+      after = next
+    }
+  }
+
+  async readRoots(input: ReadSourceRootsInput): Promise<readonly StoredSourceRoot[]> {
+    assertProjectAndSource(input)
+    return this.runRootOperation(() => readStoredRoots(this.db, input))
+  }
+
+  async listScopeLinks(input: ListSourceScopeLinksInput): Promise<readonly OntologyLinkRef[]> {
+    assertProjectAndSource(input)
+    return this.runRootOperation(() => listScopeLinks(this.db, input))
+  }
+
+  async listCreatedObjects(input: ListCreatedObjectsInput): Promise<readonly OntologyObjectRef[]> {
+    assertNonblank(input.projectId, "Created objects project id")
+    assertTimestamp(input.editedBefore, "Created objects editedBefore", true)
+    assertPositiveInteger(input.limit, "Created objects limit")
+
+    const ids = await this.runRootOperation(() => createdObjectIds(this.db, input))
+    return ids.map((primaryId) => ({ objectTypeId: input.objectTypeId, primaryId }))
+  }
+
+  async writeChunk(input: WriteSourceChunkInput): Promise<void> {
+    await this.runRootOperation(() => writeSourceChunk(this.db, input))
   }
 
   async adopt(
@@ -696,12 +734,3 @@ export class SqliteOntologySourceStorage implements OntologySourceStorage {
     return row
   }
 }
-
-type ActiveSourceRow = Pick<
-  SqliteOntologySourceRow,
-  | "source_id"
-  | "dataset_id"
-  | "dataset_version_id"
-  | "dataset_version_created_at"
-  | "projection_revision"
->

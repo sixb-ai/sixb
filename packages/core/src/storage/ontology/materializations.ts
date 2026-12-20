@@ -183,7 +183,7 @@ export interface MaterializationSession {
 
 export interface ExpectedSourceRevision {
   readonly source: ProjectionSourceRef
-  readonly activeMaterializationId: string | null
+  readonly activeMaterializationId?: string | null
   readonly lastCommitId: string | null
 }
 

@@ -99,9 +99,10 @@ interface ProjectionRunRecordBase {
   readonly leaseExpiresAt?: Date
   readonly progress: ProjectionRunProgress
   /**
-   * When the run last read further than it had before, and in which attempt. An attempt reads its
-   * version again from the start, so only what it reads past that point counts. Absent until the
-   * run first gets that far; a telemetry run's checkpoint says how far it got instead.
+   * When the run last got further than it had before, and in which attempt: it read past what it
+   * had read, as every attempt reads its version again from the start, or it committed part of
+   * it. Absent until the run first gets that far; a telemetry run's checkpoint says how far it got
+   * instead.
    */
   readonly lastProgress?: ProjectionRunLastProgress
   readonly queuedAt: Date
@@ -214,6 +215,8 @@ export interface LockProjectionRunForMaterializationOptions {
 
 export interface UpdateProjectionRunInput extends LockProjectionRunForMaterializationInput {
   readonly progress: Partial<ProjectionRunProgress>
+  /** The attempt committed part of its version: it got further, whatever it had read before. */
+  readonly committed?: boolean
 }
 
 export type FinishProjectionRunInput = ProjectionRunTerminalDecision &
@@ -311,8 +314,8 @@ export interface ProjectionRunStorage {
     options?: LockProjectionRunForMaterializationOptions
   ): Promise<ProjectionRunRecord>
   /**
-   * Updates physical source progress only. Progress past what the run had read records when, and
-   * in which attempt, the run last got further (`lastProgress`).
+   * Updates physical source progress only. Progress past what the run had read, or an attempt that
+   * `committed`, records when and in which attempt the run last got further (`lastProgress`).
    */
   update(input: UpdateProjectionRunInput): Promise<ProjectionRunRecord>
   /**

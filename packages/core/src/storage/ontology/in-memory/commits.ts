@@ -78,8 +78,8 @@ export class InMemoryOntologyCommitStorage implements OntologyCommitStorage {
         )
         .sort((left, right) => {
           if (input.run?.kind === "projection") {
-            const byOrdinal = projectionRunOrdinal(left) - projectionRunOrdinal(right)
-            if (byOrdinal !== 0) return byOrdinal * direction
+            const [first, second] = [projectionRunOrdinal(left), projectionRunOrdinal(right)]
+            if (first !== second) return first < second ? -direction : direction
           }
           const byTime = left.committedAt.localeCompare(right.committedAt)
           if (byTime !== 0) return byTime * direction
@@ -124,6 +124,9 @@ function commitMatchesRun(commit: OntologyCommitRecord, run: OntologyCommitRunSe
 function projectionRunOrdinal(commit: OntologyCommitRecord): number {
   if (commit.origin.kind === "telemetry" && commit.origin.source.kind === "projection") {
     return commit.origin.source.batchOrdinal
+  }
+  if (commit.origin.kind === "projection") {
+    return commit.origin.batchOrdinal ?? Number.POSITIVE_INFINITY
   }
   return 0
 }

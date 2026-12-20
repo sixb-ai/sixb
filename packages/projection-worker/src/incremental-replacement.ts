@@ -11,11 +11,12 @@ import type {
   ProjectionSourceDeletion,
   ProjectionSourceEntry,
 } from "@sixb/core/internal/materialization"
-import { assertsLikeSource, getProjectionRegistry } from "@sixb/core/internal/projections"
+import { getProjectionRegistry, mayReadChanges } from "@sixb/core/internal/projections"
 import { getOntologyMutationRuntime } from "@sixb/core/internal/runtime"
 import type { DatasetChanges } from "@sixb/core/lake-storage"
 import { loadMemberDirectory } from "./member-directory"
 import { buildObjectProjectionPlan } from "./object-projection-plan"
+import { ProgressWrites } from "./progress-writes"
 import { mapLinkProjectionRow } from "./run-link-projection"
 import { mapObjectProjectionRow, objectProjectionReadColumns } from "./run-object-projection"
 import type { ClaimedProjectionExecution, ProjectionWorkerContext } from "./types"
@@ -48,8 +49,11 @@ export async function prepareIncrementalReplacement(input: {
   // the same dataset version, nothing, and the run records the new revisions on an empty delta.
   if (
     !active?.lastCommitId ||
-    active.datasetVersion.datasetId !== identity.datasetVersion.datasetId ||
-    !assertsLikeSource(active, getProjectionRegistry(runtime).resolveSource(projection.id))
+    !mayReadChanges(active, {
+      id: execution.run.id,
+      datasetId: identity.datasetVersion.datasetId,
+      resolved: getProjectionRegistry(runtime).resolveSource(projection.id),
+    })
   )
     return null
 
@@ -115,7 +119,7 @@ async function* mapChanges(
   let read = 0
   let reported = execution.run.progress.sourceChangesRead ?? 0
   let hasReported = execution.run.progress.sourceChangesRead !== undefined
-  const flush = async () => {
+  const writes = new ProgressWrites(async () => {
     if (hasReported && read <= reported) return
     const run = await runtime.projectionRunsStorage.update({
       projectId: runtime.projectId,
@@ -126,7 +130,7 @@ async function* mapChanges(
     })
     reported = run.progress.sourceChangesRead ?? 0
     hasReported = true
-  }
+  })
   try {
     for await (const change of delta.changes) {
       throwIfAborted(signal)
@@ -135,7 +139,7 @@ async function* mapChanges(
       }
       const before = change.before ? mapRow(change.before) : null
       const after = change.after ? mapRow(change.after) : null
-      if (read % 500 === 0) await flush()
+      if (read % 500 === 0) writes.start()
       if (stableJsonStringify(before) === stableJsonStringify(after)) continue
       if (
         before &&
@@ -148,7 +152,7 @@ async function* mapChanges(
     if (read !== delta.changeCount)
       throw inconsistent(`Change reader reached EOF after ${read} of ${delta.changeCount} records.`)
   } finally {
-    await flush()
+    await writes.finish()
   }
 }
 

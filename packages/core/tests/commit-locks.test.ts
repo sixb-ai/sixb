@@ -1,13 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import {
-  col,
-  defineDataset,
-  defineObjectType,
-  defineProjection,
-  link,
-  OntologyRegistry,
-  prop,
-} from "../src"
+import { defineObjectType, link, OntologyRegistry, prop } from "../src"
 import {
   MaterializationConflictError,
   UniqueValueViolationError,
@@ -20,7 +12,7 @@ import {
 } from "../src/materializer/execution/commit-lifecycle"
 import {
   editLocks,
-  replacementTypeLocks,
+  projectionLocks,
   telemetryLocks,
 } from "../src/materializer/execution/commit-locks"
 import { StorageTransactionError } from "../src/storage"
@@ -42,8 +34,6 @@ const Machine = defineObjectType({
 const Invoice = defineObjectType({ id: "Invoice", name: "Invoice", properties: [id], links: [] })
 
 const ontology = new OntologyRegistry({ sources: [Site, Factory, Machine, Invoice] })
-
-const sites = defineDataset("sites", { schema: [col("id", "string")] })
 
 const factory = { objectTypeId: "Factory", primaryId: "f" }
 const machine = { objectTypeId: "Machine", primaryId: "m" }
@@ -102,12 +92,27 @@ describe("the types a commit locks", () => {
     })
   })
 
-  test("a replacement decides its type and the links that reach it", () => {
-    const projection = defineProjection("sites", Site).fromDataset(sites).properties({ id: "id" })
-    const types = replacementTypeLocks(ontology, projection)
+  test("a projection's chunk touches the types of its roots and the links that reach them", () => {
+    const site = { objectTypeId: "Site", primaryId: "s" }
+    const roots = {
+      asserted: [
+        {
+          root: { kind: "object", ref: site },
+          assertions: [{ kind: "object", ref: site, properties: { id: "s" } }],
+        },
+      ],
+      deleted: [{ kind: "object", ref: { objectTypeId: "Site", primaryId: "gone" } }],
+    } as const
+    const { types, objects } = projectionLocks(ontology, roots, false)
 
     expect(types.objects).toEqual(["Site"])
     expect([...types.links].sort()).toEqual(["Machine", "Site"])
+    expect(objects?.creates).toEqual([site])
+    expect(objects?.deletes).toEqual([{ objectTypeId: "Site", primaryId: "gone" }])
+
+    const whole = projectionLocks(ontology, roots, true).types
+    expect([...whole.objects].sort()).toEqual(["Machine", "Site"])
+    expect([...whole.links].sort()).toEqual(["Machine", "Site"])
   })
 })
 

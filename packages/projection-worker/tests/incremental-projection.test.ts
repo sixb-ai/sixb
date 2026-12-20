@@ -64,11 +64,22 @@ class InstrumentedLake extends InMemoryLakeStorage {
   fullReads = 0
   deltaReads = 0
   closed = 0
+  /** How many rows or changes a read yields before it fails. */
+  failsAfter = Number.POSITIVE_INFINITY
   mode: "complete" | "truncated" | "unsupported" | "failure" = "complete"
   override readRows(input: ReadDatasetRowsInput) {
     this.fullReads++
-    return super.readRows(input)
+    return this.interrupted(super.readRows(input))
   }
+
+  private async *interrupted<T>(items: AsyncIterable<T>): AsyncGenerator<T> {
+    let read = 0
+    for await (const item of items) {
+      if (read++ >= this.failsAfter) throw new Error("synthetic interruption")
+      yield item
+    }
+  }
+
   override async readChanges(input: ReadDatasetChangesInput): Promise<DatasetChanges | null> {
     this.deltaReads++
     if (this.mode === "unsupported") return null
@@ -79,13 +90,15 @@ class InstrumentedLake extends InMemoryLakeStorage {
     let closed = false
     return {
       ...delta,
-      changes: (async function* () {
-        let count = 0
-        for await (const change of delta.changes) {
-          if (!complete && count++ > 0) return
-          yield change
-        }
-      })(),
+      changes: this.interrupted(
+        (async function* () {
+          let count = 0
+          for await (const change of delta.changes) {
+            if (!complete && count++ > 0) return
+            yield change
+          }
+        })()
+      ),
       close: async () => {
         if (!closed) this.closed++
         closed = true
@@ -213,12 +226,27 @@ function fixture(
     claims.set(id, claim)
     return runProjectionJob({ runtime, claim })
   }
+  /** Ends the last run where its attempts left it. */
+  const cancelLast = async () => {
+    const last = [...claims.values()].at(-1)
+    if (!last) throw new Error("No synthetic run was claimed")
+    const { id, identity } = last.run
+    await storage.projectionRuns.finish({
+      projectId: host.id,
+      id,
+      identity,
+      executionToken: last.execution.executionToken,
+      protocol: "replacement",
+      status: "cancelled",
+    })
+  }
   return {
     lake,
     storage,
     host,
     write,
     run,
+    cancelLast,
     active: () =>
       storage.ontology.sources.getActive({
         projectId: host.id,
@@ -229,8 +257,8 @@ function fixture(
   }
 }
 
-// Red proof: return null from prepareIncrementalReplacement; root counts and read counters fail.
-test("automatically stages only complete changed roots and reuses unchanged provenance", async () => {
+// Red proof: return null from prepareIncrementalReplacement; the read counters fail.
+test("applies only complete changed roots and reuses unchanged provenance", async () => {
   const f = fixture()
   const a = { id: "a", name: "A" }
   const b = { id: "b", name: "B", parent: "a" }
@@ -243,19 +271,16 @@ test("automatically stages only complete changed roots and reuses unchanged prov
     sourceRowsSkipped: 0,
     sourceChangesRead: 1,
   })
-  expect(await f.active()).toMatchObject({
-    rootCount: 1,
-    assertionCount: 2,
-    base: expect.any(Object),
-  })
   expect(await f.object("a")).toEqual(original)
+  const changed = await f.object("b")
+  expect(changed).toMatchObject({ properties: { name: "B2" } })
   const v3 = await f.write([
     { ...a, unused: "irrelevant" },
     { ...b, name: "B2" },
   ])
   await f.run(v3.versionId)
-  expect(await f.active()).toMatchObject({ rootCount: 0, assertionCount: 0 })
-  expect(await f.object("b")).toMatchObject({ properties: { name: "B2" } })
+  expect(await f.active()).toMatchObject({ datasetVersion: { versionId: v3.versionId } })
+  expect(await f.object("b")).toEqual(changed)
   expect(f.lake.fullReads).toBe(1)
   expect(f.lake.closed).toBe(2)
   await f.run(v3.versionId)
@@ -282,7 +307,6 @@ test("handles removals, new identities, FK removal and an empty final source", a
   )
   expect(await f.object("a")).toBeNull()
   expect(await f.object("c")).not.toBeNull()
-  expect(await f.active()).toMatchObject({ rootCount: 3 })
   await f.run((await f.write([])).versionId)
   expect(await f.object("b")).toBeNull()
   expect(await f.object("c")).toBeNull()
@@ -383,7 +407,6 @@ test("a link projection replaces only changed edge roots and keeps unchanged edg
       ])
     ).versionId
   )
-  expect(await f.active()).toMatchObject({ rootCount: 2, assertionCount: 1 })
   const links = await f.storage.objects.listLinks({
     projectId: f.host.id,
     objectTypeId: Device.id,
@@ -468,7 +491,6 @@ test("a link whose target widens to a supertype deletes the edges to the old typ
     const result = await widened.run((await widened.write(rows)).versionId)
     expect(result.run.status).toBe("succeeded")
     // A delta of the old source: the edge to a `Tank` went, and both edges to a `Storage` came.
-    expect(await widened.active()).toMatchObject({ rootCount: 3, wholeVersion: true })
     await complete.run((await complete.write(rows)).versionId)
     expect(await edges(widened)).toEqual(await edges(complete))
   } finally {
@@ -481,7 +503,6 @@ test("creating a missing target resolves a link retained from an older source ve
   const a = { id: "a", name: "A", parent: "b" }
   await f.run((await f.write([a])).versionId)
   await f.run((await f.write([a, { id: "b", name: "B" }])).versionId)
-  expect(await f.active()).toMatchObject({ rootCount: 1, assertionCount: 1 })
   const links = await f.storage.objects.listLinks({
     projectId: f.host.id,
     objectTypeId: Device.id,
@@ -543,11 +564,6 @@ test("incremental and complete runs converge across mixed edits, deletions and d
       await incremental.run((await incremental.write(rows)).versionId)
       await complete.run((await complete.write(rows)).versionId, true)
       expect(await snapshot(incremental)).toEqual(await snapshot(complete))
-      await incremental.storage.ontology.sources.cleanupTerminal({
-        projectId: incremental.host.id,
-        terminalBefore: "2100-01-01T00:00:00.000Z",
-        limit: 1_000,
-      })
     }
     expect(incremental.lake.fullReads).toBe(1)
     expect(incremental.lake.deltaReads).toBe(5)
@@ -577,7 +593,6 @@ test("a changed mapping rebuilds every root even at the same dataset version", a
     expect(await changed.object("b")).toMatchObject({ properties: { name: "New B" } })
     expect(changed.lake.fullReads).toBe(2)
     expect(changed.lake.deltaReads).toBe(0)
-    expect(await changed.active()).toMatchObject({ rootCount: 2, assertionCount: 2 })
   } finally {
     await original.host.closeBroker()
     await changed.host.closeBroker()
@@ -597,8 +612,7 @@ function redefined(extra: Property) {
   return { type, definition }
 }
 
-// Red proof: compare every revision in assertsLikeSource, as before; the run then reads the whole
-// version and stages both roots again.
+// Red proof: compare every revision in assertsLikeSource; the run then reads the whole version.
 test("a property nothing maps records the new revisions without reading the dataset", async () => {
   const original = fixture()
   const version = await original.write([
@@ -621,9 +635,6 @@ test("a property nothing maps records the new revisions without reading the data
     expect(changed.lake.fullReads).toBe(1)
     const active = await changed.active()
     expect(active).toMatchObject({
-      rootCount: 0,
-      assertionCount: 0,
-      base: { materializationId: head!.materializationId },
       ontologyRevision: getProjectionRegistry(changed.host).resolveSource(projection.id)
         .ontologyRevision,
     })
@@ -686,7 +697,6 @@ test("a timestamp-only delta re-evaluates mostRecent against a runtime edit", as
         .versionId
     )
     expect(await f.object("a")).toMatchObject({ properties: { name: "Source" } })
-    expect(await f.active()).toMatchObject({ rootCount: 1, base: expect.any(Object) })
     expect(f.lake.fullReads).toBe(1)
   } finally {
     await f.host.closeBroker()
@@ -727,7 +737,6 @@ test("rebinding a projection to a new dataset replaces its source and keeps edit
     await rebound.run(version.versionId)
     expect(await rebound.active()).toMatchObject({
       datasetVersion: { datasetId: reboundDataset.id, versionId: version.versionId },
-      rootCount: 2,
     })
     expect(await rebound.object("a")).toMatchObject({ properties: { name: "Edited" } })
     expect(await rebound.object("b")).toBeNull()
@@ -737,4 +746,72 @@ test("rebinding a projection to a new dataset replaces its source and keeps edit
     await original.host.closeBroker()
     await rebound.host.closeBroker()
   }
+})
+
+/** More devices than one commit applies, every name ending with `suffix`. */
+function manyDevices(suffix: string): DatasetRow[] {
+  return Array.from({ length: 1_200 }, (_, i) => ({ id: `d${i}`, name: `${i}-${suffix}` }))
+}
+
+// Red proof: in AttemptCommits, record nothing; the second attempt, which reads no further than
+// the first, then looks stuck although it committed.
+test("an interrupted run keeps what it applied, and its next attempt finishes it", async () => {
+  const f = fixture()
+  const version = await f.write(manyDevices("first"))
+
+  f.lake.failsAfter = 1_150
+  await expect(f.run(version.versionId)).rejects.toThrow("synthetic interruption")
+  const partial = await f.active()
+  expect(partial).toMatchObject({ applying: { first: true } })
+  const applied = await f.object("d0")
+  expect(applied).toMatchObject({ properties: { name: "0-first" } })
+  expect(await f.object("d1199")).toBeNull()
+
+  f.lake.failsAfter = Number.POSITIVE_INFINITY
+  const { run } = await f.run(version.versionId)
+  expect(run).toMatchObject({ status: "succeeded", attempt: 2, lastProgress: { attempt: 2 } })
+  expect(await f.active()).toMatchObject({ applying: null })
+  expect(await f.object("d0")).toEqual(applied)
+  expect(await f.object("d1199")).not.toBeNull()
+})
+
+// Red proof: in mayReadChanges, return false while a run is applying; the retry then reads the
+// whole version.
+test("a retry reads the dataset's changes again when the run started from a whole version", async () => {
+  const f = fixture()
+  await f.run((await f.write(manyDevices("first"))).versionId)
+  const second = await f.write(manyDevices("second"))
+
+  f.lake.failsAfter = 1_150
+  await expect(f.run(second.versionId)).rejects.toThrow("synthetic interruption")
+  expect(await f.active()).toMatchObject({ applying: { first: false, changesSuffice: true } })
+
+  f.lake.failsAfter = Number.POSITIVE_INFINITY
+  const { run } = await f.run(second.versionId)
+  expect(run).toMatchObject({ status: "succeeded", lastProgress: { attempt: 2 } })
+  expect(f.lake.fullReads).toBe(1)
+  expect(f.lake.deltaReads).toBe(2)
+  for (const id of ["d0", "d1199"]) {
+    expect((await f.object(id))?.properties.name).toEndWith("-second")
+  }
+})
+
+// Red proof: in mayReadChanges, ignore `applying`; the third version's changes then come without
+// the objects it has in common with the first.
+test("a version after a partly applied one reads the whole dataset", async () => {
+  const f = fixture()
+  await f.run((await f.write(manyDevices("first"))).versionId)
+  const second = await f.write(manyDevices("second"))
+  f.lake.failsAfter = 1_150
+  await expect(f.run(second.versionId)).rejects.toThrow("synthetic interruption")
+
+  await f.cancelLast()
+
+  f.lake.failsAfter = Number.POSITIVE_INFINITY
+  await f.run((await f.write(manyDevices("first"))).versionId)
+  expect(f.lake.fullReads).toBe(2)
+  for (const id of ["d0", "d999", "d1199"]) {
+    expect((await f.object(id))?.properties.name).toEndWith("-first")
+  }
+  expect(await f.active()).toMatchObject({ applying: null })
 })

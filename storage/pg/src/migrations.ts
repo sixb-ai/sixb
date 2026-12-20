@@ -523,6 +523,8 @@ export const postgresStorageMigrations = defineStorageMigrations<PostgresMigrati
     pgSql("146-source-root-hashes", sourceRootHashesSql),
     pgSql("147-run-claim-keys", runClaimKeysSql),
     pgSql("148-work-wakeups", workWakeupsSql),
+    pgSql("149-source-applications", sourceApplicationsSql),
+    pgSql("150-projection-chunk-commits", projectionChunkCommitsSql),
   ],
 })
 
@@ -713,3 +715,7 @@ import sourceAssertionRevisionsSql from "./migrations/145-source-assertion-revis
 import sourceRootHashesSql from "./migrations/146-source-root-hashes.sql" with { type: "text" }
 import runClaimKeysSql from "./migrations/147-run-claim-keys.sql" with { type: "text" }
 import workWakeupsSql from "./migrations/148-work-wakeups.sql" with { type: "text" }
+import sourceApplicationsSql from "./migrations/149-source-applications.sql" with { type: "text" }
+import projectionChunkCommitsSql from "./migrations/150-projection-chunk-commits.sql" with {
+  type: "text",
+}

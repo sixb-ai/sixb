@@ -2,13 +2,19 @@ import { describe, expect, spyOn, test } from "bun:test"
 import type { BoundOntologyMaterializer } from "../src/materializer"
 import { createOntologyMutationRuntime } from "../src/runtime/internal"
 
-function materializerWithEventCount(eventCount: number): BoundOntologyMaterializer {
+function materializerWithEventCount(
+  eventCount: number,
+  replacementCommits = 1
+): BoundOntologyMaterializer {
   const result = { eventCount } as never
   return {
     edits: { commit: async () => result },
     projections: {
       getActive: async () => null,
-      replace: async () => result,
+      replace: async (command) => {
+        for (let commit = 0; commit < replacementCommits; commit++) command.onCommit?.(result)
+        return result
+      },
       finishRun: async () => result,
     },
     telemetry: { append: async () => result },
@@ -34,6 +40,20 @@ describe("ontology mutation runtime", () => {
     expect(wakes).toBe(3)
   })
 
+  // Reproduce: wake the outbox on the replacement's result instead of on each of its commits.
+  test("wakes the outbox and refreshes readers at each commit of a replacement", async () => {
+    const seen: string[] = []
+    const runtime = createOntologyMutationRuntime({
+      materializer: materializerWithEventCount(2, 3),
+      notifyCommittedFacts: () => seen.push("facts"),
+      onProjectionApplied: () => seen.push("applied"),
+    })
+
+    await runtime.replaceProjection({ onCommit: () => seen.push("caller") } as never)
+    const commit = ["applied", "facts", "caller"]
+    expect(seen).toEqual([...commit, ...commit, ...commit, "applied"])
+  })
+
   // Reproduce: drop `applied(...)` around replaceProjection in createOntologyMutationRuntime; the
   // host's next read keeps the markings of the version the projection replaced.
   test("reports each projection that may have applied a version, even an empty one", async () => {
@@ -49,8 +69,9 @@ describe("ontology mutation runtime", () => {
     expect(applied).toEqual([])
 
     await runtime.replaceProjection({} as never)
-    await runtime.finishProjection({} as never)
     expect(applied).toEqual(["applied", "applied"])
+    await runtime.finishProjection({} as never)
+    expect(applied).toHaveLength(3)
   })
 
   test("does not wake for an empty commit or let wake-up failure reject a durable commit", async () => {

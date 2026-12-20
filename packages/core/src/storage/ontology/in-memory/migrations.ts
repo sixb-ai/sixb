@@ -519,26 +519,16 @@ export class InMemoryOntologyMigrationStorage implements OntologyMigrationStorag
       linkIds.includes(assertion.ref.linkId)
     let deleted = 0
 
-    for (const [key, materialization] of this.state.sourceMaterializations) {
+    for (const materialization of this.state.sourceMaterializations.values()) {
       if (materialization.projectId !== projectId) continue
 
-      let fromVersion = 0
       for (const [entityKey, row] of materialization.rowsByEntity) {
         if (!removed(row.assertion)) continue
         materialization.rowsByEntity.delete(entityKey)
         for (const root of materialization.roots.values()) root.entityKeys.delete(entityKey)
         forgetAssertionsHash(materialization, row)
-        fromVersion += 1
+        deleted += 1
       }
-
-      // As pg and SQLite do: the version's count is its rows'.
-      if (fromVersion > 0 && materialization.assertionCount !== null) {
-        this.state.sourceMaterializations.set(key, {
-          ...materialization,
-          assertionCount: materialization.assertionCount - fromVersion,
-        })
-      }
-      deleted += fromVersion
     }
 
     for (const index of [this.state.activeSourceRows, this.state.activeSourceLinkScopes]) {

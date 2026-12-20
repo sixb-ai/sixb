@@ -19,6 +19,7 @@ export interface GetOntologyCommitByIdInput {
 
 export type OntologyCommitOriginSelector =
   | { readonly kind: "action"; readonly actionRunId: string }
+  /** The commit that ended the run: it has no ordinal. The run's earlier ones are listed by run. */
   | { readonly kind: "projection"; readonly projectionRunId: string }
   | {
       readonly kind: "telemetry"
@@ -132,7 +133,9 @@ export interface OntologyCommitStorage {
   getByOrigin(input: GetOntologyCommitByOriginInput): Promise<OntologyCommitRecord | null>
   /**
    * Reads authoritative commit history, optionally correlated to an Action or projection run and
-   * narrowed to one commit instant.
+   * narrowed to one commit instant. A projection run's commits come in the order of their ordinals,
+   * the one that ended it last, whatever their times say: several may share a millisecond, and a
+   * run goes on under the clock of another host. Its next attempt numbers its commits from there.
    */
   list(input: ListOntologyCommitsInput): Promise<ListOntologyCommitsResult>
 }

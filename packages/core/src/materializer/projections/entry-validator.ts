@@ -1,5 +1,9 @@
 import { MaterializationValidationError } from "../../materialization/errors"
-import type { ProjectionEntityRef, ProjectionSourceEntry } from "../../materialization/model"
+import type {
+  OntologyObjectRef,
+  ProjectionEntityRef,
+  ProjectionSourceEntry,
+} from "../../materialization/model"
 import { linkOwnershipKey } from "../../materialization/refs"
 import type { OntologyRegistry } from "../../ontology"
 import type { ProjectionRegistry } from "../../projections/registry"
@@ -7,6 +11,7 @@ import {
   validateLinkAuthorityProperties,
   validateObjectAuthorityProperties,
 } from "../effective/validate"
+import { isCardinalityOne, linkPlaceClaimKey, linkPlaceConflict } from "./claims"
 
 type ResolvedSourceProjection = ReturnType<ProjectionRegistry["resolveSource"]>
 type ProjectionAssertion = ProjectionSourceEntry["assertions"][number]
@@ -78,11 +83,28 @@ function validateProjectionEntry(
   entry: ProjectionSourceEntry
 ): ProjectionSourceEntry {
   validateProjectionRoot(resolved, policy, entry)
-  return {
-    root: entry.root,
-    assertions: entry.assertions.map((assertion) =>
-      validateProjectionAssertion(ontology, resolved, policy, assertion)
-    ),
+  const assertions = entry.assertions.map((assertion) =>
+    validateProjectionAssertion(ontology, resolved, policy, assertion)
+  )
+  assertOneLinkPerPlace(ontology, assertions)
+
+  return { root: entry.root, assertions }
+}
+
+function assertOneLinkPerPlace(
+  ontology: OntologyRegistry,
+  assertions: readonly ProjectionAssertion[]
+): void {
+  const targets = new Map<string, OntologyObjectRef>()
+
+  for (const assertion of assertions) {
+    if (assertion.kind !== "link" || !isCardinalityOne(ontology, assertion.ref)) continue
+
+    const { ref } = assertion
+    const key = linkPlaceClaimKey(ref)
+    const other = targets.get(key)
+    if (other) throw linkPlaceConflict(ref, [other, ref.target])
+    targets.set(key, ref.target)
   }
 }
 

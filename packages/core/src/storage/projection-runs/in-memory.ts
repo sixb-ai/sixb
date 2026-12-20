@@ -279,7 +279,7 @@ export class InMemoryProjectionRunStorage implements ProjectionRunStorage {
       const next = {
         ...existing,
         progress,
-        ...(projectionRunProgressed(existing.progress, progress)
+        ...(input.committed || projectionRunProgressed(existing.progress, progress)
           ? { lastProgress: { at: new Date(), attempt: existing.attempt } }
           : {}),
       }

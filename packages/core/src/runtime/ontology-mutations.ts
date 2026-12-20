@@ -68,12 +68,17 @@ export function createOntologyMutationRuntime(input: {
     getProjectionSource: (source) => input.materializer.projections.getActive(source),
     commitEdits: (command) =>
       commitAndNotify(() => input.materializer.edits.commit(command), input.notifyCommittedFacts),
+    // A replacement takes several commits, and readers need not wait for the last one.
     replaceProjection: (command) =>
       applied(
-        commitAndNotify(
-          () => input.materializer.projections.replace(command),
-          input.notifyCommittedFacts
-        )
+        input.materializer.projections.replace({
+          ...command,
+          onCommit: (commit) => {
+            notifyWithoutAffecting(input.onProjectionApplied)
+            if (commit.eventCount > 0) notifyWithoutAffectingCommit(input.notifyCommittedFacts)
+            command.onCommit?.(commit)
+          },
+        })
       ),
     finishProjection: (command) => applied(input.materializer.projections.finishRun(command)),
     appendTelemetry: (command) =>

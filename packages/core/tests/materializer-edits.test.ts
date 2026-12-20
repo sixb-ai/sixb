@@ -707,7 +707,7 @@ describe("ontology materializer edits", () => {
       ])
     )
     expect((await object())?.properties).toMatchObject({ name: "D", note: "source-note-4" })
-    expect(tied.counts.objectsUpdated).toBe(1)
+    expect(tied.eventCount).toBe(1)
 
     await materializer.projections.replace(
       replacement("recent-v5", "2026-01-05T00:00:00Z", [

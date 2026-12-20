@@ -400,11 +400,12 @@ export class SqliteOntologyMaterializationStorage implements OntologyMaterializa
   ): void {
     const active = this.getActiveSource(projectId, expected.source.projectionId)
     if (
-      (active?.materialization_id ?? null) !== expected.activeMaterializationId ||
+      (expected.activeMaterializationId !== undefined &&
+        (active?.materialization_id ?? null) !== expected.activeMaterializationId) ||
       (active?.last_commit_id ?? null) !== expected.lastCommitId
     ) {
       throw new MaterializationConflictError(
-        "projection-fence",
+        "source-materialization",
         `Source '${expected.source.projectionId}' changed.`
       )
     }
@@ -453,7 +454,7 @@ export class SqliteOntologyMaterializationStorage implements OntologyMaterializa
       }
     }
     if (commit.intent.kind === "projection") {
-      if (result.kind !== "projection") return
+      if (result.kind !== "projection" || !result.counts) return
       this.sessions.assertClassificationCoverage(session)
       await yieldSqliteEventLoop()
       const counts = this.sessions.projectionCounts(session)

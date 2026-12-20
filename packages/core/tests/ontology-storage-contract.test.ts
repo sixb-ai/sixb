@@ -14,9 +14,6 @@ runOntologyStorageContractSuite("in-memory ontology storage contract", {
 
 runMaterializerStorageContractSuite("in-memory materializer storage contract", {
   createStorage: () => new InMemoryStorage(),
-  async countCommitTouches(storage) {
-    return getInMemoryOntologyStorageTestingAdapter(storage.ontology).snapshot().commitTouches.size
-  },
   async claimBesideRunning(storage, run) {
     // The projection's running runs hide their lease meanwhile, as runs an older version started
     // have none, so none holds the projection.

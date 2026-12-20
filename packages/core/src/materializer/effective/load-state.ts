@@ -1,4 +1,5 @@
 import type {
+  ExactUniqueValueWrite,
   MaterializationLinkScopeState,
   MaterializationLinkState,
   MaterializationObjectState,
@@ -15,6 +16,7 @@ interface MutableStatePage {
   links: MaterializationLinkState[]
   linkScopes: MaterializationLinkScopeState[]
   points: StoredTelemetryPoint[]
+  uniqueHolders: ExactUniqueValueWrite[]
 }
 
 export async function* oneStateRequest(
@@ -28,8 +30,14 @@ export async function loadState(
   storage: OntologyMaterializationStorage,
   session: MaterializationSession,
   request: MaterializationStateRequestChunk
-): Promise<MaterializationStatePage> {
-  const result: MutableStatePage = { objects: [], links: [], linkScopes: [], points: [] }
+): Promise<Required<MaterializationStatePage>> {
+  const result: MutableStatePage = {
+    objects: [],
+    links: [],
+    linkScopes: [],
+    points: [],
+    uniqueHolders: [],
+  }
   for await (const page of storage.streamState({
     session,
     requests: oneStateRequest(request),
@@ -39,6 +47,7 @@ export async function loadState(
     result.links.push(...page.links)
     result.linkScopes.push(...page.linkScopes)
     result.points.push(...page.points)
+    result.uniqueHolders.push(...(page.uniqueHolders ?? []))
   }
   return result
 }
