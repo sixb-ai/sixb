@@ -2751,6 +2751,54 @@ describe("Postgres storage migrations", () => {
     })
   })
 
+  // A process of the previous version that was not stopped. Reproduce: take the `catch` out of
+  // `migrate`; what comes out names a lock, and not what to do about it.
+  test("a migration that can't have its lock says another process uses the database", async () => {
+    await withDatabase({}, async ({ connectionString, schemaName, sql }) => {
+      const other = createPgClient({ connectionString, schemaName, max: 1 })
+      const migrate = (statement: string) =>
+        createPostgresMigrator({
+          sql,
+          schemaName,
+          migrations: defineStorageMigrations({
+            adapterId: "lock-test",
+            steps: [
+              {
+                version: 1,
+                id: "001-lock",
+                name: "lock",
+                up: (context: PostgresMigrationContext) => context.exec(statement),
+              },
+            ],
+          }),
+        })
+          .migrate()
+          .catch((error: unknown) => error)
+
+      try {
+        await other.begin(async (held) => {
+          await held`LOCK TABLE ontology_sources IN ROW EXCLUSIVE MODE`
+
+          const refused = await migrate(
+            "SET LOCAL lock_timeout = '50ms'; LOCK TABLE ontology_sources IN ACCESS EXCLUSIVE MODE"
+          )
+          expect(String(refused)).toContain("Another process is using the database: canceling")
+          expect(String(refused)).toContain("Stop every process of the previous version")
+        })
+      } finally {
+        await other.end()
+      }
+
+      const deadlocked = await migrate(
+        "DO $$ BEGIN RAISE EXCEPTION 'deadlock detected' USING ERRCODE = '40P01'; END $$"
+      )
+      expect(String(deadlocked)).toContain(
+        "Another process is using the database: deadlock detected."
+      )
+      expect(await migrate("SELECT 1")).toMatchObject({ status: "migrated" })
+    })
+  })
+
   test("dirty migration history blocks storage migrations", async () => {
     // A started row above the applied ones: a dirty history has to block a schema that is
     // otherwise current, which is the case an operator actually meets after a migration was
