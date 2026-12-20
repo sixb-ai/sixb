@@ -1,5 +1,5 @@
--- What the last orchestrator of the previous version may not have read. It reads the broker only, and
--- stops after the new processes have started.
+-- What the last orchestrator of the previous version may not have read before it stopped: it read the
+-- broker only, which this version does not.
 
 -- A project that has one goes on from the start of the log, not from where the log ends once the
 -- first orchestrator that reads it starts. Before 0.2.3 it left no heartbeat, only its outbox.

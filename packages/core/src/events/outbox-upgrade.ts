@@ -18,10 +18,12 @@ export interface OutboxUpgradeInput {
  * writes its events itself. An event goes under its id, so a move cut short, or made by two
  * processes, logs it once.
  *
- * Published events go too: the orchestrator of the earlier version reads them from the broker, until
- * it stops and while the processes it served still publish. The migration that adds the log's
- * upgrade left only those it may not have read. One it did read starts nothing again: a run is named
- * after its event.
+ * Published events go too: the orchestrator of the earlier version read them from the broker, and may
+ * have stopped before it was done. The migration that adds the log's upgrade left only those it may
+ * not have read. One it did read starts nothing again: a run is named after its event.
+ *
+ * Every pass looks again, for a process of the earlier version that was not stopped and still
+ * commits into its outbox.
  *
  * It runs for one release. To delete in the next one: this file and its call in
  * `maintenance/ontology-maintenance.ts`, `testing/outbox-upgrade-contract.ts` and the suites that run
