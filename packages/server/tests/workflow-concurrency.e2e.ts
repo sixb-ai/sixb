@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { migrateStorage, type SixbHost } from "@sixb/core"
 import type { WorkflowRunRecord } from "@sixb/core/storage"
 import { isStorageSerializationFailure } from "@sixb/core/storage"
-import { createTestSixb } from "@sixb/core/testing"
+import { createTestSixb, createTestWorkflowExecution } from "@sixb/core/testing"
 import { SQL } from "bun"
 import type { PostgresStorage } from "../../../storage/pg/src"
 import { WorkflowWorker } from "../../workflow-worker/src"
@@ -326,13 +326,21 @@ describe("on a database that defaults to REPEATABLE READ", () => {
     const later = claim()
     await waitForAdvisoryWaiters(url, 1)
 
-    // Requested before it, committed after its snapshot: a slow requester, or a clock behind.
-    await requestRun(host, classifyThread.id, "thread-acme", "earlier")
-    await withSchemaSql(url, (sql) =>
-      sql.unsafe(
-        "UPDATE workflow_runs SET queued_at = queued_at - interval '1 minute' WHERE id = 'earlier'"
-      )
-    )
+    // Queued before it, committed after its snapshot, as a child or a retried run can be: one that
+    // names its time waits for no key.
+    await storage.workflowRuns.queue({
+      projectId,
+      id: "earlier",
+      executionId: await createTestWorkflowExecution(storage.executions, {
+        projectId,
+        workflowId: classifyThread.id,
+        runId: "earlier",
+      }),
+      workflowId: classifyThread.id,
+      input: thread("thread-acme"),
+      concurrencyKey: "thread-acme",
+      queuedAt: new Date(Date.now() - 60_000),
+    })
     const earlier = claim()
     await waitForAdvisoryWaiters(url, 2)
 

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, setSystemTime, test } from "bun:test"
 import {
   defineObjectType,
   defineWorkflow,
@@ -216,6 +216,55 @@ describe("requesting a run under a concurrency key", () => {
     expect(next.created).toBe(true)
     expect(next.runId).not.toBe("first")
   })
+})
+
+// Reproduce: pass `queuedAt: new Date()` to `queue` in `persistWorkflowRun`; the runs share a
+// millisecond, and start in the order of their ids.
+test("runs of one key start in the order they were requested, within a millisecond too", async () => {
+  const workflow = classifyThread(false)
+  const host = createHost([workflow])
+  const runs = host.storage.workflowRuns
+  if (!runs) throw new Error("[Test] Workflow run storage is not configured.")
+
+  const dispatcher = new WorkflowRunDispatcher(host)
+  const requested = ["run-d", "run-b", "run-c", "run-a"]
+  const started: string[] = []
+
+  setSystemTime(new Date("2026-06-01T12:00:00.000Z"))
+  try {
+    for (const runId of requested) {
+      await dispatcher.dispatch({
+        workflowId: workflow.id,
+        runId,
+        input: thread("thread-1"),
+        scheduleId: "thread-changed",
+        source: { type: "event", eventId: runId },
+        correlationId: runId,
+      })
+    }
+
+    for (const _ of requested) {
+      const taken = await runs.claimNext({
+        projectId: host.id,
+        definitionHashes: new Map([[workflow.id, "shape"]]),
+        concurrencyLimits: new Map([[workflow.id, 1]]),
+      })
+      if (!taken) break
+
+      started.push(taken.run.id)
+      await runs.finish({
+        projectId: host.id,
+        id: taken.run.id,
+        executionToken: taken.run.execution?.token,
+        status: "succeeded",
+        output: {},
+      })
+    }
+  } finally {
+    setSystemTime()
+  }
+
+  expect(started).toEqual(requested)
 })
 
 // Reproduce: return null from `findJoin` in run-dispatch.ts. Every replay of a joined trigger, and

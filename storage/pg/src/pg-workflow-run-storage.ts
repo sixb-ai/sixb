@@ -23,6 +23,7 @@ import {
   isInLine,
   lostWorkflowRunCandidate,
   planWorkflowRunClaim,
+  queuedAfter,
   type WorkflowRunClaimInput,
   workflowRunConcurrencyLimit,
 } from "@sixb/core/internal/workflow-run-storage-provider"
@@ -57,6 +58,7 @@ import type {
   ParkWorkflowRunInput,
   QueueWorkflowChildRunsInput,
   QueueWorkflowRunInput,
+  QueueWorkflowRunsInput,
   RecordWorkflowRunDefinitionInput,
   RecordWorkflowRunJoinInput,
   RegisterWorkflowDefinitionsInput,
@@ -146,7 +148,6 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
   }
 
   async queue(input: QueueWorkflowRunInput): Promise<WorkflowRunRecord> {
-    const queuedAt = input.queuedAt ?? new Date()
     await assertWorkflowRunExecution({
       executions: this.executions,
       projectId: input.projectId,
@@ -155,46 +156,107 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
       workflowId: input.workflowId,
     })
 
-    try {
-      const [row] = await this.sql<WorkflowRunDatabaseRow[]>`
-        INSERT INTO workflow_runs (
-          project_id,
-          id,
-          execution_id,
-          workflow_id,
-          status,
-          input,
-          simulate,
-          queued_at,
-          started_at,
-          attempt,
-          concurrency_key
-        ) VALUES (
-          ${input.projectId},
-          ${input.id},
-          ${input.executionId},
-          ${input.workflowId},
-          ${"queued"},
-          ${serializeRecord(input.input)}::text::jsonb,
-          ${input.simulate === undefined ? null : JSON.stringify(input.simulate)}::text::jsonb,
-          ${queuedAt},
-          ${queuedAt},
-          ${0},
-          ${input.concurrencyKey ?? null}
-        )
-        RETURNING *
-      `
-
-      return rowToWorkflowRunRecord(row)
-    } catch (error) {
-      if (isUniqueViolation(error)) {
-        throw new WorkflowRunError(
-          `[SixbPg] Workflow run '${input.id}' or execution '${input.executionId}' is already linked for project '${input.projectId}'.`
-        )
-      }
-
-      throw error
+    if (input.queuedAt || input.concurrencyKey === undefined) {
+      return insertQueuedRun(this.sql, input, input.queuedAt ?? new Date())
     }
+
+    return runPgTransaction(
+      this.sql,
+      async (tx) => {
+        const [queuedAt = new Date()] = await queueTimes(tx, input.projectId, [input])
+        return insertQueuedRun(tx, input, queuedAt)
+      },
+      { isolation: "readCommitted" }
+    )
+  }
+
+  /**
+   * One statement for the batch, the rows in the order they were given, each checked against its
+   * execution as `queue` checks one: a run whose execution does not authorize it fails them all.
+   */
+  async queueMany(input: QueueWorkflowRunsInput): Promise<readonly WorkflowRunRecord[]> {
+    if (input.runs.length === 0) return []
+
+    return runPgTransaction(
+      this.sql,
+      async (tx) => {
+        const queuedAt = await queueTimes(tx, input.projectId, input.runs)
+        const rows = input.runs.map((run, position) => ({
+          position,
+          id: run.id,
+          execution_id: run.executionId,
+          workflow_id: run.workflowId,
+          input: run.input,
+          simulate: run.simulate ?? null,
+          queued_at: queuedAt[position],
+          concurrency_key: run.concurrencyKey ?? null,
+        }))
+
+        let inserted: WorkflowRunDatabaseRow[]
+        try {
+          inserted = await tx<WorkflowRunDatabaseRow[]>`
+            INSERT INTO workflow_runs (
+              project_id, id, execution_id, workflow_id, status, input, simulate, queued_at,
+              started_at, attempt, concurrency_key
+            )
+            SELECT
+              ${input.projectId}, run.id, run.execution_id, run.workflow_id, 'queued', run.input,
+              run.simulate, run.queued_at, run.queued_at, 0, run.concurrency_key
+            FROM jsonb_to_recordset(${JSON.stringify(rows)}::text::jsonb) AS run (
+              position INTEGER, id TEXT, execution_id TEXT, workflow_id TEXT, input JSONB,
+              simulate JSONB, queued_at TIMESTAMPTZ, concurrency_key TEXT
+            )
+            JOIN executions AS execution
+              ON execution.project_id = ${input.projectId}
+              AND execution.id = run.execution_id
+              AND execution.executor_kind = 'workflow'
+              AND execution.executor_id = run.id
+              AND execution.authority_kind = 'trustedPrimitive'
+              AND execution.authority_primitive_kind = 'workflow'
+              AND execution.authority_primitive_id = run.workflow_id
+              AND (
+                execution.source_kind = 'execution'
+                OR (execution.source_kind IN ('schedule', 'event')
+                  AND execution.requested_by_user_id IS NULL
+                  AND execution.requested_by_service_account_id IS NULL)
+              )
+            ORDER BY run.position
+            RETURNING *
+          `
+        } catch (error) {
+          if (!isUniqueViolation(error)) throw error
+
+          throw new WorkflowRunError(
+            `[SixbPg] A workflow run of this batch is already queued for project '${input.projectId}'.`
+          )
+        }
+
+        if (inserted.length !== input.runs.length) {
+          throw new WorkflowRunError(
+            `[SixbPg] An execution of this batch of workflow runs does not authorize its run.`
+          )
+        }
+        return inserted.map(rowToWorkflowRunRecord)
+      },
+      { isolation: "readCommitted" }
+    )
+  }
+
+  /** One read of both tables for the batch. */
+  async findRequested(params: {
+    readonly projectId: string
+    readonly ids: readonly string[]
+  }): Promise<ReadonlySet<string>> {
+    if (params.ids.length === 0) return new Set()
+
+    const rows = await this.sql<{ id: string }[]>`
+      SELECT id FROM workflow_runs
+      WHERE project_id = ${params.projectId} AND id = ANY(${[...params.ids]}::text[])
+      UNION
+      SELECT run_id FROM workflow_run_joins
+      WHERE project_id = ${params.projectId} AND run_id = ANY(${[...params.ids]}::text[])
+    `
+    return new Set(rows.map((row) => row.id))
   }
 
   /**
@@ -449,7 +511,7 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
     input: WorkflowConcurrencyKeyInput & { readonly joinable?: boolean }
   ): Promise<WorkflowRunRecord | null> {
     // Outside a transaction, nothing follows the read for the lock to cover.
-    if (isWithinPgTransaction(this.sql)) await lockConcurrencyKey(this.sql, input)
+    if (isWithinPgTransaction(this.sql)) await lockConcurrencyKeys(this.sql, [input])
 
     const [row] = await this.sql<WorkflowRunDatabaseRow[]>`
       SELECT * FROM workflow_runs
@@ -1867,14 +1929,123 @@ function parseSimulation(value: WorkflowRunSimulation | string): WorkflowRunSimu
   return typeof value === "string" ? (JSON.parse(value) as WorkflowRunSimulation) : value
 }
 
-/** One lock per key of a workflow: what a claim of its runs, and a request joining one, take. */
-async function lockConcurrencyKey(
+async function insertQueuedRun(
+  sql: PgStoreClient,
+  input: QueueWorkflowRunInput,
+  queuedAt: Date
+): Promise<WorkflowRunRecord> {
+  try {
+    const [row] = await sql<WorkflowRunDatabaseRow[]>`
+      INSERT INTO workflow_runs (
+        project_id,
+        id,
+        execution_id,
+        workflow_id,
+        status,
+        input,
+        simulate,
+        queued_at,
+        started_at,
+        attempt,
+        concurrency_key
+      ) VALUES (
+        ${input.projectId},
+        ${input.id},
+        ${input.executionId},
+        ${input.workflowId},
+        ${"queued"},
+        ${serializeRecord(input.input)}::text::jsonb,
+        ${input.simulate === undefined ? null : JSON.stringify(input.simulate)}::text::jsonb,
+        ${queuedAt},
+        ${queuedAt},
+        ${0},
+        ${input.concurrencyKey ?? null}
+      )
+      RETURNING *
+    `
+
+    return rowToWorkflowRunRecord(row)
+  } catch (error) {
+    if (isUniqueViolation(error)) {
+      throw new WorkflowRunError(
+        `[SixbPg] Workflow run '${input.id}' or execution '${input.executionId}' is already linked for project '${input.projectId}'.`
+      )
+    }
+
+    throw error
+  }
+}
+
+/**
+ * When each of these runs is queued, in the order given: at the time it names, or after every run
+ * its key has queued. The keys stay locked until the transaction ends, so whoever queues a run of
+ * one of them next reads these, and a key's runs line up as they commit.
+ */
+async function queueTimes(
   tx: PgStoreClient,
-  key: WorkflowConcurrencyKeyInput
+  projectId: string,
+  runs: readonly Pick<QueueWorkflowRunInput, "workflowId" | "concurrencyKey" | "queuedAt">[]
+): Promise<readonly Date[]> {
+  const keyOf = (run: (typeof runs)[number]) => JSON.stringify([run.workflowId, run.concurrencyKey])
+
+  const keyed = runs.flatMap(({ workflowId, concurrencyKey, queuedAt }) =>
+    queuedAt || concurrencyKey === undefined ? [] : [{ projectId, workflowId, concurrencyKey }]
+  )
+  const last = new Map<string, Date>()
+
+  if (keyed.length > 0) {
+    await lockConcurrencyKeys(tx, keyed)
+
+    // A statement of its own: it must see what the lock waited for.
+    const queued = await tx<{ workflow_id: string; concurrency_key: string; last: Date }[]>`
+      SELECT key.workflow_id, key.concurrency_key, queued.last
+      FROM (
+        SELECT DISTINCT workflow_id, concurrency_key
+        FROM unnest(
+          ${keyed.map((key) => key.workflowId)}::text[],
+          ${keyed.map((key) => key.concurrencyKey)}::text[]
+        ) AS asked (workflow_id, concurrency_key)
+      ) AS key
+      CROSS JOIN LATERAL (
+        SELECT max(run.queued_at) AS last FROM workflow_runs AS run
+        WHERE run.project_id = ${projectId}
+          AND run.workflow_id = key.workflow_id
+          AND run.concurrency_key = key.concurrency_key
+          AND run.status = 'queued'
+      ) AS queued
+      WHERE queued.last IS NOT NULL
+    `
+    for (const row of queued) {
+      const key = { workflowId: row.workflow_id, concurrencyKey: row.concurrency_key }
+      last.set(keyOf(key), new Date(row.last))
+    }
+  }
+
+  return runs.map((run) => {
+    if (run.queuedAt) return run.queuedAt
+    if (run.concurrencyKey === undefined) return new Date()
+
+    const queuedAt = queuedAfter(last.get(keyOf(run)))
+    last.set(keyOf(run), queuedAt)
+    return queuedAt
+  })
+}
+
+/**
+ * One lock per key of a workflow: what a claim of its runs, a request joining one, and a run queued
+ * behind the others take.
+ */
+async function lockConcurrencyKeys(
+  tx: PgStoreClient,
+  keys: readonly WorkflowConcurrencyKeyInput[]
 ): Promise<void> {
-  await lockAdvisoryKeys(tx, [
-    `workflow-runs:${JSON.stringify([key.projectId, key.workflowId, key.concurrencyKey])}`,
-  ])
+  await lockAdvisoryKeys(
+    tx,
+    keys.map(
+      (key) =>
+        `workflow-runs:${JSON.stringify([key.projectId, key.workflowId, key.concurrencyKey])}`
+    )
+  )
 }
 
 async function readStoreNow(tx: PgStoreClient): Promise<Date> {
@@ -1924,7 +2095,7 @@ async function readRunsAhead(
   const { concurrencyKey } = run
   if (concurrencyKey === undefined) return []
 
-  await lockConcurrencyKey(tx, { ...run, concurrencyKey })
+  await lockConcurrencyKeys(tx, [{ ...run, concurrencyKey }])
 
   // Two reads, each from an index of its own. As one, with a condition on either status, PostgreSQL
   // reads the workflow's runs to find the key's.

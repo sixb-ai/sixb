@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, setSystemTime, test } from "bun:test"
 import type { Storage, TakenRun, WorkflowRunRecord, WorkflowRunStorage } from "../storage"
 import { WorkflowRunError } from "../storage"
 import { STALE_RUN_AFTER_MS } from "../storage/run-claim"
@@ -186,6 +186,58 @@ export function runWorkflowRunConcurrencyContractSuite<
         // Cancelling the parked run frees the key.
         await runs.cancel({ projectId, id: "sleeping", cancelledAt: later })
         await expect(claim()).resolves.toMatchObject({ outcome: "started", run: { id: "next" } })
+      })
+    })
+
+    // Reproduce: queue a run with no time at `new Date()` whatever its key has queued; runs of one
+    // millisecond start in the order of their ids. Their ids go against their order here.
+    test("runs queued in one millisecond start in the order they were queued", async () => {
+      await withRuns(async ({ runs, storage, claim, tokenOf }) => {
+        const ids = ["run-d", "run-b", "run-c", "run-a"]
+        const queue = async (id: string, key?: string) => {
+          const executionId = await createTestWorkflowExecution(storage.executions, {
+            projectId,
+            workflowId: "classify-thread",
+            runId: id,
+          })
+          return runs.queue({
+            id,
+            projectId,
+            executionId,
+            workflowId: "classify-thread",
+            input: {},
+            ...(key === undefined ? {} : { concurrencyKey: key }),
+          })
+        }
+
+        const now = new Date()
+        setSystemTime(now)
+        try {
+          for (const id of ids) await queue(id, "thread-1")
+
+          // Another key, and a run with none, wait behind nothing.
+          expect((await queue("other-key", "thread-2")).queuedAt).toEqual(now)
+          expect((await queue("no-key")).queuedAt).toEqual(now)
+        } finally {
+          setSystemTime()
+        }
+
+        const started: string[] = []
+        for (;;) {
+          const taken = await claim()
+          if (!taken) break
+          if (taken.run.concurrencyKey !== "thread-1") continue
+
+          started.push(taken.run.id)
+          await runs.finish({
+            projectId,
+            id: taken.run.id,
+            executionToken: tokenOf(taken.run.id),
+            status: "succeeded",
+            output: {},
+          })
+        }
+        expect(started).toEqual(ids)
       })
     })
 

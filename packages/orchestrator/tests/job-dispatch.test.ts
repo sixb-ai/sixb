@@ -2,7 +2,12 @@ import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from "bun:
 import { PipelineError, type SixbErrorContext, WorkflowValidationError } from "@sixb/core"
 import { attachSixbErrorReporter, flushSixbErrors } from "@sixb/core/internal/error-reporting"
 import { createSixbError } from "@sixb/core/internal/errors"
-import { type DispatchJob, JobDispatch } from "../src/job-dispatch"
+import {
+  type DispatchBatch,
+  type DispatchJob,
+  type DispatchOutcome,
+  JobDispatch,
+} from "../src/job-dispatch"
 
 /** The backoff up to the attempt that reports a job still retrying. */
 const BACKOFF_UNTIL_REPORT_MS = 250 + 500 + 1_000 + 2_000 + 4_000 + 8_000 + 29 * 10_000
@@ -16,6 +21,24 @@ function failing(target: string, onAttempt?: () => void): DispatchJob {
     onAttempt?.()
     throw new Error(`${target} unavailable`)
   })
+}
+
+/** A batch whose admission the test decides, and that records each one it is asked for. */
+class TestBatch implements DispatchBatch {
+  readonly admitted: string[][] = []
+
+  constructor(
+    private readonly decide: (jobs: readonly DispatchJob[]) => readonly DispatchOutcome[]
+  ) {}
+
+  async admit(jobs: readonly DispatchJob[]): Promise<readonly DispatchOutcome[]> {
+    this.admitted.push(jobs.map((job) => job.target))
+    return this.decide(jobs)
+  }
+}
+
+function batched(batch: DispatchBatch, target: string, dispatch: () => Promise<void>): DispatchJob {
+  return { ...job(target, dispatch), batch }
 }
 
 async function flush(): Promise<void> {
@@ -326,6 +349,83 @@ describe("JobDispatch", () => {
 
     expect(attempts).toBe(1)
     expect(reported).toEqual([])
+  })
+
+  // Reproduce: dispatch every job with `one` in `all`, ignoring its batch; nothing is admitted
+  // together, and each batched job is dispatched alone.
+  test("admits the jobs of a batch together, where the first of them stands in line", async () => {
+    const order: string[] = []
+    const batch = new TestBatch((jobs) => {
+      order.push(`batch:${jobs.map((each) => each.target).join("+")}`)
+      return jobs.map(() => null)
+    })
+    const alone = (target: string) => job(target, async () => void order.push(target))
+    const never = async () => {
+      order.push("dispatched alone")
+    }
+
+    await createDispatch().all([
+      alone("first"),
+      batched(batch, "a", never),
+      alone("second"),
+      batched(batch, "b", never),
+    ])
+
+    expect(order).toEqual(["first", "batch:a+b", "second"])
+  })
+
+  // Reproduce: ignore the outcomes `together` gets back; the job that failed is never retried.
+  test("retries alone the job of a batch that failed, and the others not at all", async () => {
+    const attempts: string[] = []
+    const batch = new TestBatch((jobs) =>
+      jobs.map((each) => (each.target === "bad" ? { error: new Error("unavailable") } : null))
+    )
+    const dispatch = createDispatch()
+
+    await dispatch.all([
+      batched(batch, "good", async () => void attempts.push("good")),
+      batched(batch, "bad", async () => void attempts.push("bad")),
+    ])
+    expect(attempts).toEqual([])
+
+    await advance(250)
+    expect(attempts).toEqual(["bad"])
+    await dispatch.drain()
+  })
+
+  test("drops the job of a batch that can never succeed, and reports it", async () => {
+    const batch = new TestBatch((jobs) =>
+      jobs.map((each) =>
+        each.target === "invalid" ? { error: new WorkflowValidationError("bad input") } : null
+      )
+    )
+
+    await createDispatch().all([
+      batched(batch, "valid", async () => {}),
+      batched(batch, "invalid", async () => {}),
+    ])
+
+    await flushSixbErrors(reporter)
+    expect(reported.map(({ context }) => context)).toEqual([
+      expect.objectContaining({ target: "invalid", dropped: true }),
+    ])
+  })
+
+  // Reproduce: let a rejected `admit` propagate out of `together`; the batch's jobs are lost.
+  test("dispatches each job alone when the batch fails as a whole", async () => {
+    const attempts: string[] = []
+    const batch: DispatchBatch = {
+      admit: async () => {
+        throw new Error("a run of the batch was queued meanwhile")
+      },
+    }
+
+    await createDispatch().all([
+      batched(batch, "a", async () => void attempts.push("a")),
+      batched(batch, "b", async () => void attempts.push("b")),
+    ])
+
+    expect(attempts).toEqual(["a", "b"])
   })
 
   test("takes nothing more once stopped", async () => {

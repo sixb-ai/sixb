@@ -100,7 +100,6 @@ type PersistedWorkflowRun =
       readonly created: true
       readonly run: WorkflowRunRecord
       readonly execution: CreateExecutionInput
-      readonly queuedAt: Date
     }
 
 /** Core-owned durable dispatch boundary used by automatic trigger runtimes. */
@@ -108,13 +107,157 @@ export class WorkflowRunDispatcher implements WorkflowRunDispatchPort {
   constructor(private readonly dependencies: WorkflowRunDispatcherDependencies) {}
 
   async dispatch(input: AutomaticWorkflowRunDispatchInput): Promise<WorkflowRunRequestResult> {
+    return dispatchWorkflowRun(this.automaticDispatch(input))
+  }
+
+  /**
+   * Admits the runs of these requests that nothing answers yet in one transaction: their
+   * executions in one statement, their runs in another. Every other request is dispatched alone
+   * after it, as `dispatch` would: one that is malformed, one whose run id already names a run or
+   * a join, one whose workflow joins queued runs, and one whose input names a user no longer
+   * active. Without batch writes in the storage, each is dispatched alone.
+   */
+  async dispatchMany(
+    inputs: readonly AutomaticWorkflowRunDispatchInput[]
+  ): Promise<readonly PromiseSettledResult<WorkflowRunRequestResult>[]> {
+    const workflowRuns = this.dependencies.storage.workflowRuns
+    const findRequested = workflowRuns?.findRequested?.bind(workflowRuns)
+    if (!findRequested || !workflowRuns?.queueMany) {
+      return settleEach(inputs, (input) => this.dispatch(input))
+    }
+
+    const batched = await this.newRuns(inputs, findRequested)
+    const queued = await this.queueTogether(batched)
+
+    // Each run's event carries its own correlation: one append each, all at once.
+    const announced = new Map(
+      await Promise.all(
+        [...queued].map(
+          async ([index, persisted]) =>
+            [index, await announceWorkflowRun(persisted.input, persisted)] as const
+        )
+      )
+    )
+
+    const results: PromiseSettledResult<WorkflowRunRequestResult>[] = []
+    for (const [index, input] of inputs.entries()) {
+      const value = announced.get(index)
+      results.push(
+        value ? { status: "fulfilled", value } : await settle(() => this.dispatch(input))
+      )
+    }
+    return results
+  }
+
+  /**
+   * The requests that create a run, by position, each checked as `dispatch` checks a new run's.
+   * Those left out are dispatched alone, which answers them or fails them as it always does.
+   */
+  private async newRuns(
+    inputs: readonly AutomaticWorkflowRunDispatchInput[],
+    findRequested: NonNullable<WorkflowRunStorage["findRequested"]>
+  ): Promise<ReadonlyMap<number, BatchedWorkflowRun>> {
+    const prepared = new Map<number, BatchedWorkflowRun>()
+    const runIds = new Set<string>()
+
+    for (const [index, input] of inputs.entries()) {
+      try {
+        const dispatch = this.automaticDispatch(input)
+        if (dispatch.workflow.concurrency?.join === true) continue
+
+        const request = prepareWorkflowRun(dispatch)
+        // A run id asked for twice is answered, the second time, by the run the first queues.
+        if (runIds.has(request.runId)) continue
+
+        runIds.add(request.runId)
+        prepared.set(index, { input: dispatch, request })
+      } catch {
+        // Dispatched alone, it fails the same way, and its failure is reported as one.
+      }
+    }
+
+    const answered = await findRequested({
+      projectId: this.dependencies.id,
+      ids: [...runIds],
+    })
+
+    const created = new Map<number, BatchedWorkflowRun>()
+    for (const [index, run] of prepared) {
+      if (answered.has(run.request.runId)) continue
+
+      try {
+        await assertNewWorkflowRunInput(run.input, run.request)
+        created.set(index, run)
+      } catch {
+        // As above: dispatched alone, it fails the same way.
+      }
+    }
+    return created
+  }
+
+  /** One transaction for every new run: all of them are queued, or none and this throws. */
+  private async queueTogether(
+    batched: ReadonlyMap<number, BatchedWorkflowRun>
+  ): Promise<ReadonlyMap<number, QueuedWorkflowRun>> {
+    if (batched.size === 0) return new Map()
+
+    const runs = await Promise.all(
+      [...batched].map(async ([index, { input, request }]) => ({
+        index,
+        input,
+        request,
+        execution: await input.createExecution(`exec_${randomUUID()}`, request.runId),
+      }))
+    )
+
+    const records = await this.dependencies.storage.transaction(async (tx) => {
+      if (!tx.workflowRuns?.queueMany) {
+        throw new WorkflowValidationError("[Sixb] Workflow run storage cannot queue a batch.")
+      }
+
+      await tx.executions.createMany(runs.map((run) => run.execution))
+      return tx.workflowRuns.queueMany({
+        projectId: this.dependencies.id,
+        runs: runs.map(({ input, request, execution }) => ({
+          id: request.runId,
+          executionId: execution.id,
+          workflowId: input.workflow.id,
+          input: request.snapshot,
+          ...(request.concurrencyKey === undefined
+            ? {}
+            : { concurrencyKey: request.concurrencyKey }),
+        })),
+      })
+    })
+
+    return new Map(
+      runs.map((run, position) => {
+        const record = records[position]
+        if (!record) {
+          throw new WorkflowRunError(`[Sixb] Workflow run '${run.request.runId}' was not queued.`)
+        }
+        return [
+          run.index,
+          {
+            input: run.input,
+            run: record,
+            execution: run.execution,
+            created: true,
+          },
+        ]
+      })
+    )
+  }
+
+  /** What `dispatch` admits for one automatic request: its run, as the trigger names it. */
+  private automaticDispatch(input: AutomaticWorkflowRunDispatchInput): DispatchWorkflowRunInput {
     assertAutomaticDispatchInput(input)
     const workflow = this.dependencies.definitions.workflows.getById(input.workflowId)
     if (!workflow) {
       throw new WorkflowValidationError(`[Sixb] Unknown workflow '${input.workflowId}'`)
     }
 
-    return dispatchWorkflowRun({
+    return {
       projectId: this.dependencies.id,
       workflow,
       valueTypesById: this.dependencies.definitions.ontology.getValueTypesById(),
@@ -141,7 +284,35 @@ export class WorkflowRunDispatcher implements WorkflowRunDispatchPort {
             correlationId: input.correlationId,
           },
         }),
-    })
+    }
+  }
+}
+
+/** A request of a batch that creates its run. */
+interface BatchedWorkflowRun {
+  readonly input: DispatchWorkflowRunInput
+  readonly request: PreparedWorkflowRun
+}
+
+type QueuedWorkflowRun = Extract<PersistedWorkflowRun, { readonly created: true }> & {
+  readonly input: DispatchWorkflowRunInput
+}
+
+/** Each in turn, as a batch dispatched alone goes. */
+async function settleEach<TInput, TResult>(
+  inputs: readonly TInput[],
+  dispatch: (input: TInput) => Promise<TResult>
+): Promise<PromiseSettledResult<TResult>[]> {
+  const results: PromiseSettledResult<TResult>[] = []
+  for (const input of inputs) results.push(await settle(() => dispatch(input)))
+  return results
+}
+
+async function settle<T>(run: () => Promise<T>): Promise<PromiseSettledResult<T>> {
+  try {
+    return { status: "fulfilled", value: await run() }
+  } catch (reason) {
+    return { status: "rejected", reason }
   }
 }
 
@@ -192,30 +363,10 @@ async function persistWorkflowRun(
   const existing = await answerRunId(input, workflowRuns, request)
   if (existing) return existing
 
-  // A replayed run keeps the input it was accepted with; only a new run checks its users.
-  await assertParamUsersActive({
-    auth: input.storage.auth,
-    projectId: input.projectId,
-    schemas: input.workflow.input as Readonly<Record<string, SchemaOrRef>>,
-    values: request.snapshot,
-    valueTypesById: input.valueTypesById,
-    describe: (fieldId) => `Workflow "${input.workflow.id}" input '${fieldId}'`,
-    invalid: (message) => new WorkflowValidationError(message),
-  })
-
-  if (input.updatableArtifacts) {
-    await assertParamArtifactsUpdatable({
-      updatable: input.updatableArtifacts,
-      schemas: input.workflow.input as Readonly<Record<string, SchemaOrRef>>,
-      values: request.snapshot,
-      valueTypesById: input.valueTypesById,
-      describe: (fieldId) => `Workflow "${input.workflow.id}" input '${fieldId}'`,
-      invalid: (message) => new WorkflowValidationError(message),
-    })
-  }
+  // A replayed run keeps the input it was accepted with; only a new run checks it.
+  await assertNewWorkflowRunInput(input, request)
 
   const execution = await input.createExecution(`exec_${randomUUID()}`, request.runId)
-  const queuedAt = new Date()
   const joining = input.workflow.concurrency?.join === true && request.concurrencyKey !== undefined
   // A request that decided its writebacks runs as it decided: it joins no run, and none joins it.
   // It still takes the run id's lock below, or a request of that id joining at once would record
@@ -278,12 +429,11 @@ async function persistWorkflowRun(
           workflowId: input.workflow.id,
           input: request.snapshot,
           ...(request.simulate === undefined ? {} : { simulate: request.simulate }),
-          queuedAt,
           ...(request.concurrencyKey === undefined
             ? {}
             : { concurrencyKey: request.concurrencyKey }),
         })
-        return { run, execution, queuedAt, created: true }
+        return { run, execution, created: true }
       }
     )
   } catch (error) {
@@ -292,6 +442,33 @@ async function persistWorkflowRun(
     const raced = await answerRunId(input, workflowRuns, request)
     if (!raced) throw error
     return raced
+  }
+}
+
+/** The users and artifacts a new run's input names: active, and the requester's to change. */
+async function assertNewWorkflowRunInput(
+  input: DispatchWorkflowRunInput,
+  request: PreparedWorkflowRun
+): Promise<void> {
+  await assertParamUsersActive({
+    auth: input.storage.auth,
+    projectId: input.projectId,
+    schemas: input.workflow.input as Readonly<Record<string, SchemaOrRef>>,
+    values: request.snapshot,
+    valueTypesById: input.valueTypesById,
+    describe: (fieldId) => `Workflow "${input.workflow.id}" input '${fieldId}'`,
+    invalid: (message) => new WorkflowValidationError(message),
+  })
+
+  if (input.updatableArtifacts) {
+    await assertParamArtifactsUpdatable({
+      updatable: input.updatableArtifacts,
+      schemas: input.workflow.input as Readonly<Record<string, SchemaOrRef>>,
+      values: request.snapshot,
+      valueTypesById: input.valueTypesById,
+      describe: (fieldId) => `Workflow "${input.workflow.id}" input '${fieldId}'`,
+      invalid: (message) => new WorkflowValidationError(message),
+    })
   }
 }
 
@@ -353,6 +530,8 @@ async function announceWorkflowRun(
   input: DispatchWorkflowRunInput,
   persisted: Extract<PersistedWorkflowRun, { readonly created: true }>
 ): Promise<WorkflowRunRequestResult> {
+  const queuedAt = queuedAtOf(persisted.run)
+
   await input.events.emit(
     {
       events: [
@@ -361,7 +540,7 @@ async function announceWorkflowRun(
           payload: {
             workflowId: persisted.run.workflowId,
             runId: persisted.run.id,
-            queuedAt: persisted.queuedAt.toISOString(),
+            queuedAt,
             ...(input.source === undefined ? {} : { source: input.source }),
             ...(persisted.run.concurrencyKey === undefined
               ? {}
@@ -377,7 +556,7 @@ async function announceWorkflowRun(
   return {
     workflowId: persisted.run.workflowId,
     runId: persisted.run.id,
-    queuedAt: persisted.queuedAt.toISOString(),
+    queuedAt,
     created: true,
   }
 }
@@ -410,9 +589,13 @@ function existingWorkflowRunResult(existing: WorkflowRunRecord): WorkflowRunRequ
   return {
     workflowId: existing.workflowId,
     runId: existing.id,
-    queuedAt: (existing.queuedAt ?? existing.startedAt).toISOString(),
+    queuedAt: queuedAtOf(existing),
     created: false,
   }
+}
+
+function queuedAtOf(run: WorkflowRunRecord): string {
+  return (run.queuedAt ?? run.startedAt).toISOString()
 }
 
 function assertAutomaticDispatchInput(input: AutomaticWorkflowRunDispatchInput): void {

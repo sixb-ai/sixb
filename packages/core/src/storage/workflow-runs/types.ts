@@ -293,8 +293,19 @@ export interface QueueWorkflowRunInput {
   readonly workflowId: string
   readonly input: WorkflowIOSnapshot
   readonly simulate?: WorkflowRunSimulation
+  /**
+   * Defaults to now or, for a run with a key, to a millisecond after the last run its key has
+   * queued if that is later. The runs of a key start in this order, so they start as they were
+   * queued, whichever processes queued them.
+   */
   readonly queuedAt?: Date
   readonly concurrencyKey?: string
+}
+
+/** Top-level runs of one project, queued together, in the order given. */
+export interface QueueWorkflowRunsInput {
+  readonly projectId: string
+  readonly runs: readonly Omit<QueueWorkflowRunInput, "projectId">[]
 }
 
 /** `claimNext` for workflow runs, with what the claiming worker knows of the workflows it runs. */
@@ -776,6 +787,20 @@ export interface WorkflowRunStorage {
   readonly joins: WorkflowRunJoinStorage
 
   queue(input: QueueWorkflowRunInput): Promise<WorkflowRunRecord>
+  /**
+   * Queues several runs of one project as `queue` queues each, in one write: none when one fails.
+   * Their executions must exist. Fails with `WorkflowRunError` when a run of one of these ids
+   * exists. Optional, with `findRequested`: without them, admission queues one run at a time.
+   */
+  queueMany?(input: QueueWorkflowRunsInput): Promise<readonly WorkflowRunRecord[]>
+  /**
+   * The ids among `ids` that a run or a recorded join already names, in one read: those
+   * `getRequested` would answer for.
+   */
+  findRequested?(params: {
+    readonly projectId: string
+    readonly ids: readonly string[]
+  }): Promise<ReadonlySet<string>>
   /**
    * Takes the oldest run of the project that is ready, on the store's clock, of a workflow the
    * worker defines: a queued run its parent and its concurrency key let start, a running one whose
