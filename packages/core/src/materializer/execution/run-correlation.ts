@@ -13,6 +13,8 @@ export interface LockProjectionExecutionInput {
   readonly identity: ProjectionMaterializationIdentity
   readonly resolved: ResolvedProjection<ProjectionDefinition>
   readonly capabilityErrorMessage?: string
+  /** The transaction updates the run too (`LockProjectionRunForMaterializationOptions`). */
+  readonly updatesRun?: boolean
 }
 
 export interface LockedProjectionExecution {
@@ -33,12 +35,15 @@ export async function lockProjectionRunForMaterialization(
     )
   }
 
-  const run = await projectionRuns.lockForMaterialization({
-    id: input.projectionRunId,
-    projectId: input.projectId,
-    executionToken: input.executionToken,
-    identity: input.identity,
-  })
+  const run = await projectionRuns.lockForMaterialization(
+    {
+      id: input.projectionRunId,
+      projectId: input.projectId,
+      executionToken: input.executionToken,
+      identity: input.identity,
+    },
+    input.updatesRun ? { updatesRun: true } : {}
+  )
   assertProjectionRunTargets(run, input.resolved)
   return { projectionRuns, run }
 }

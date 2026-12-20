@@ -40,6 +40,7 @@ import type {
   ListProjectionRunsInput,
   ListProjectionRunsResult,
   LockProjectionRunForMaterializationInput,
+  LockProjectionRunForMaterializationOptions,
   ProjectionKind,
   ProjectionRunRecord,
   ProjectionRunStatus,
@@ -148,11 +149,21 @@ export class PgProjectionRunStorage implements ProjectionRunStorage {
     return handBackPgRun(this.sql, PROJECTION_RUNS, input)
   }
 
+  /**
+   * `FOR KEY SHARE` unless the transaction updates the run: a claim, a finish or a delete, which all
+   * change the run's `execution_token` key, waits for the fenced commit, and the lease renewal
+   * does not (README.md, "Run fences").
+   */
   async lockForMaterialization(
-    input: LockProjectionRunForMaterializationInput
+    input: LockProjectionRunForMaterializationInput,
+    options: LockProjectionRunForMaterializationOptions = {}
   ): Promise<ProjectionRunRecord> {
     return runPgTransaction(this.sql, async (tx) => {
-      const row = await requireMaterializationExecution(tx, input)
+      const row = await requireMaterializationExecution(
+        tx,
+        input,
+        options.updatesRun ? "update" : "fence"
+      )
       return rowToProjectionRunRecord(row)
     })
   }
@@ -440,23 +451,33 @@ export class PgProjectionRunStorage implements ProjectionRunStorage {
   }
 }
 
+/**
+ * Locks a running run held by the input's token. `update` for a transaction that writes the run
+ * row; `fence` for one that only needs the run to stay this execution's until it commits.
+ */
 async function requireMaterializationExecution(
   sql: SQLClient,
-  input: LockProjectionRunForMaterializationInput
+  input: LockProjectionRunForMaterializationInput,
+  lock: "update" | "fence" = "update"
 ): Promise<DatabaseRow> {
-  const row = await requireRunning(sql, input.projectId, input.id)
+  const row = await requireRunning(sql, input.projectId, input.id, lock)
   assertProjectionRunAttempt(restoreProjectionRunRow(row), input)
   return row
 }
 
-async function requireRunning(sql: SQLClient, projectId: string, id: string): Promise<DatabaseRow> {
+async function requireRunning(
+  sql: SQLClient,
+  projectId: string,
+  id: string,
+  lock: "update" | "fence"
+): Promise<DatabaseRow> {
   assertProjectionRunNonEmpty(projectId, "projectId")
   assertProjectionRunNonEmpty(id, "id")
 
   const [row] = await sql<DatabaseRow[]>`
     SELECT * FROM projection_runs
     WHERE project_id = ${projectId} AND id = ${id}
-    FOR UPDATE
+    ${lock === "fence" ? sql`FOR KEY SHARE` : sql`FOR UPDATE`}
   `
   if (!row) throw projectionRunNotFound(projectId, id)
   assertProjectionRunRunning(restoreProjectionRunRow(row))

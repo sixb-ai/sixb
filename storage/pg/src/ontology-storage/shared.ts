@@ -234,6 +234,11 @@ export function claimedOutboxDraft(row: PgOntologyOutboxRow): ClaimedOutboxDraft
   }
 }
 
+/**
+ * The run fence of a replacement's transactions. `FOR KEY SHARE`: no claim, finish or delete of the
+ * run, which all change its `execution_token` key, lands until this transaction ends, while the
+ * run's own lease renewal goes on beside it (README.md, "Run fences").
+ */
 export async function assertProjectionExecution(
   sql: SQLClient,
   input: {
@@ -264,7 +269,7 @@ export async function assertProjectionExecution(
       ontology_revision, projection_revision, ownership_hash
     FROM projection_runs
     WHERE project_id = ${input.projectId} AND id = ${input.projectionRunId}
-    FOR UPDATE
+    FOR KEY SHARE
   `
   if (!run || run.status !== "running") {
     throw new MaterializationConflictError(

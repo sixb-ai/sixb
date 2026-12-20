@@ -184,6 +184,7 @@ const SHIPPED_MIGRATIONS = [
   "144-projection-runs-one-at-a-time",
   "145-source-assertion-revisions",
   "146-source-root-hashes",
+  "147-projection-run-fence-key",
 ]
 
 const steps = postgresStorageMigrations.steps
