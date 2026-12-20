@@ -23,6 +23,7 @@ import { attachSixbErrorReporter, flushSixbErrors } from "@sixb/core/internal/er
 import {
   DomainEventService,
   type EventDraft,
+  ORCHESTRATOR_READER,
   type StoredDomainEvent,
 } from "@sixb/core/internal/events"
 import { PipelineRunDispatcher } from "@sixb/core/internal/pipelines"
@@ -102,6 +103,13 @@ class TestEvents extends DomainEventService {
 
   publish(events: readonly OntologyMaterializationEvent[]): Promise<readonly StoredDomainEvent[]> {
     return logOntologyEvents(this.storage, events)
+  }
+
+  /** Leaves the orchestrator's place here: what follows is what the next one to start reads. */
+  async keepPlace(): Promise<void> {
+    const [projectId, { events }] = [this.project, this.storage]
+    const cursor = await events.end({ projectId })
+    await events.readers.advance({ projectId, reader: ORCHESTRATOR_READER, cursor })
   }
 
   /** Forgets every event but the last two: the events of these tests are all about one size. */
@@ -195,15 +203,20 @@ async function waitFor(fn: () => Promise<boolean> | boolean, timeoutMs = 2_000):
 }
 
 /**
- * Fires the pending retry at its delay, and shows it was not due sooner: the other timer is the
- * event log's next look. Asserted here, not left to the next `waitFor`: fake timers stop
- * `Date.now()`, so that one never times out.
+ * Fires the pending retry at its delay, and shows it was not due sooner. Asserted here, not left to
+ * the next `waitFor`: fake timers stop `Date.now()`, so that one never times out.
  */
-function fireTimerDueIn(delayMs: number): void {
+async function retriesAfter(delayMs: number, attempts: () => number): Promise<void> {
+  // The failure has to reach its backoff first.
+  await waitForTurns(10)
+  const before = attempts()
+
   jest.advanceTimersByTime(delayMs - 1)
-  expect(jest.getTimerCount()).toBe(2)
+  await waitForTurns(10)
+  expect(attempts()).toBe(before)
+
   jest.advanceTimersByTime(1)
-  expect(jest.getTimerCount()).toBe(1)
+  await waitFor(() => attempts() > before)
 }
 
 /** Lets queued work run for a few event-loop turns, to show that something did not happen. */
@@ -257,6 +270,35 @@ class DispatchedRuns {
   }
 }
 
+/** A sync that a daily cron schedule starts. */
+function dailySync() {
+  const daily = defineSchedule("daily-sync").cron("0 2 * * *")
+  const sync = defineSync("sync-daily")
+    .when(daily)
+    .from(connector)
+    .read(() => [])
+    .intoDataset(rawInvoices)
+
+  return { daily, routes: compileRoutes({ schedules: [daily], syncs: [sync], pipelines: [] }) }
+}
+
+/** Logs an occurrence of `scheduleId`, and returns the syncs dispatched up to it. */
+async function dispatchedFor(
+  eventRuntime: TestEvents,
+  dispatched: TestRuns,
+  scheduleId: string
+): Promise<readonly string[]> {
+  const [last] = await eventRuntime.append({
+    events: [makeScheduleTriggeredEvent(scheduleId, "2026-04-30T02:00:00.000Z")],
+  })
+  const runIds: string[] = []
+  await waitFor(() => {
+    runIds.push(...dispatched.syncRuns.take())
+    return runIds.some((id) => id.includes(last!.id))
+  })
+  return runIds
+}
+
 /** What each test's dispatchers queued, by kind of run. */
 class TestRuns {
   readonly syncRuns = new DispatchedRuns()
@@ -264,11 +306,10 @@ class TestRuns {
   readonly workflowRuns = new DispatchedRuns()
 }
 
-// Revert the returned processing promise in consumeBatches: all retained batches enter at once.
-// Drop `from: "earliest"` from consumeRetainedEventSchedules: the events published before start are
-// never delivered. Skip the retry in JobDispatch: the run that failed is never queued.
-// A subscription reads 200 events at a time, so 250 events make two batches.
-test("retained event schedules catch up with backpressure and replay a failed dispatch", async () => {
+// Reproduce: hand `dispatch.all` over without awaiting it in `readPageAs`, and both batches enter at
+// once. Skip the retry in JobDispatch, and the run that failed is never queued.
+// A reader takes 200 events at a time, so 250 events make two batches.
+test("catches up a batch at a time, and retries a failed dispatch beside them", async () => {
   const storage = new InMemoryStorage()
   const dispatched = new TestRuns()
   const eventRuntime = createEvents(PROJECT_ID, storage)
@@ -282,6 +323,7 @@ test("retained event schedules catch up with backpressure and replay a failed di
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
   })
+  await eventRuntime.keepPlace()
   await eventRuntime.publish(
     Array.from({ length: 250 }, (_, i) => makeInvoiceUpdatedEvent(0, 700 + i))
   )
@@ -302,10 +344,10 @@ test("retained event schedules catch up with backpressure and replay a failed di
     acknowledged += 1
     return result
   }) as typeof host.storage.transaction
-  const subscribe = eventRuntime.subscribe.bind(eventRuntime)
+  const readAs = eventRuntime.readAs.bind(eventRuntime)
   let deliveries = 0
-  eventRuntime.subscribe = (input, handler) =>
-    subscribe(input, (batch) => {
+  eventRuntime.readAs = (input, handler) =>
+    readAs(input, (batch) => {
       deliveries += 1
       return handler(batch)
     })
@@ -327,8 +369,7 @@ test("retained event schedules catch up with backpressure and replay a failed di
       // The failed run left the line: every other event is queued while it waits out its 250ms.
       await waitFor(() => acknowledged === 249)
       expect(deliveries).toBe(2)
-      await waitFor(() => jest.getTimerCount() === 2)
-      fireTimerDueIn(250)
+      await retriesAfter(250, () => attempts)
       await waitFor(() => acknowledged === 250)
     })
     expect(attempts).toBe(251)
@@ -344,7 +385,7 @@ test("retained event schedules catch up with backpressure and replay a failed di
   }
 })
 
-// Removal proof: drop `onTrimmed` from consumeBatches' subscription; the busy schedule misses the
+// Removal proof: drop `onTrimmed` from the orchestrator's reader; the busy schedule misses the
 // events retention discarded under it and nothing is reported.
 test("reports events an event schedule missed while retention discarded them", async () => {
   const eventRuntime = createEvents()
@@ -388,7 +429,6 @@ test("reports events an event schedule missed while retention discarded them", a
       expect.objectContaining({
         type: "orchestrator.events.missed",
         projectId: PROJECT_ID,
-        eventType: "object.updated",
       }),
     ])
   } finally {
@@ -396,7 +436,7 @@ test("reports events an event schedule missed while retention discarded them", a
   }
 })
 
-// Removal proof: report on every onTrimmed call in consumeBatches, and the gap the schedule stays
+// Removal proof: report on every call of `MissedEvents.upTo`, and the gap the schedule stays
 // in across two batches is reported twice. Never end a gap on a clean batch, and the second gap is
 // not reported.
 test("reports a gap the schedule stays behind in once, and the next gap again", async () => {
@@ -722,6 +762,7 @@ describe("OrchestratorWorker", () => {
       .then(emptyStep)
 
     const eventRuntime = createEvents()
+    await eventRuntime.keepPlace()
     const published = await eventRuntime.publish([
       makeInvoiceUpdatedEvent(1, 100),
       makeInvoiceUpdatedEvent(2, 900),
@@ -1330,9 +1371,8 @@ describe("OrchestratorWorker", () => {
         await startWorker(eventRuntime, dispatched, routes)
         await eventRuntime.append({ events: [makeScheduleTriggeredEvent(daily.id)] })
         // Only the sync sibling failed, and only it waits out a 250ms retry backoff.
-        await waitFor(() => pipelineDispatches === 1 && jest.getTimerCount() === 2)
-        fireTimerDueIn(250)
-        await waitFor(() => syncAttempts === 2)
+        await waitFor(() => pipelineDispatches === 1)
+        await retriesAfter(250, () => syncAttempts)
       })
 
       // Claimed on the faked clock: the retried job is stamped with it.
@@ -1387,8 +1427,8 @@ describe("OrchestratorWorker", () => {
     }
   })
 
-  // Reproduce: subscribe once to every direct type in `run`; the retries fill the line and the cron
-  // event behind them is never read.
+  // Reproduce: let the line wait once 64 jobs are held, whatever their targets; the cron event
+  // behind the failing projections is never read.
   test("failing projections leave cron routes alone", async () => {
     const daily = defineSchedule("daily-beside-projections").cron("0 2 * * *")
     const sync = defineSync("sync-beside-projections")
@@ -1482,66 +1522,91 @@ describe("OrchestratorWorker", () => {
     })
   })
 
-  // Reproduce: subscribe `schedule.triggered` from `earliest` in `consumeLiveJobs`; a new consumer
-  // of an existing schedule would then start one run per retained occurrence.
-  test("a restart leaves past cron occurrences alone", async () => {
-    const daily = defineSchedule("daily-restart").cron("0 2 * * *")
-    const sync = defineSync("sync-restart")
-      .when(daily)
-      .from(connector)
-      .read(() => [])
-      .intoDataset(rawInvoices)
-    const routes = compileRoutes({ schedules: [daily], syncs: [sync], pipelines: [] })
+  // Reproduce: start at the beginning of the log when `readAs` finds no place; the occurrence from
+  // before the start runs too.
+  test("a project's first orchestrator starts with what comes next", async () => {
+    const { daily, routes } = dailySync()
     const eventRuntime = createEvents()
     const dispatched = new TestRuns()
     await eventRuntime.append({ events: [makeScheduleTriggeredEvent(daily.id)] })
 
     await startWorker(eventRuntime, dispatched, routes)
-    const later = "2026-04-19T02:00:00.000Z"
-    const [after] = await eventRuntime.append({
-      events: [makeScheduleTriggeredEvent(daily.id, later)],
-    })
-
-    const runIds: string[] = []
-    await waitFor(() => {
-      runIds.push(...dispatched.syncRuns.take())
-      return runIds.length > 0
-    })
-    expect(runIds).toHaveLength(1)
-    expect(runIds[0]).toContain(after!.id)
+    expect(await dispatchedFor(eventRuntime, dispatched, daily.id)).toHaveLength(1)
   })
 
-  // Reproduce: subscribe from `earliest` in `consumeLiveJobs`; the commit from before the start is
-  // delivered and dispatched.
-  test("a restart leaves past dataset commits to the projections pass", async () => {
-    const routes = compileRoutes({
-      schedules: [],
-      syncs: [],
-      pipelines: [],
-      projections: [invoiceProjectionDescriptor()],
-    })
+  // Reproduce: subscribe from the end of the log, or from its beginning, in `readAs`; the occurrence
+  // logged while nothing ran is lost, or the one that ran already runs again.
+  test("a restart goes on from where the last one stopped", async () => {
+    const { daily, routes } = dailySync()
     const eventRuntime = createEvents()
-    const dispatches: ProjectionDispatchInput[] = []
-    await eventRuntime.append({ events: [makeDatasetVersionCommittedEvent("before-start")] })
+    const dispatched = new TestRuns()
 
-    await startWorker(
-      eventRuntime,
-      new TestRuns(),
-      routes,
-      PROJECT_ID,
-      createTestProjectionDispatcher(dispatches)
-    )
-    await eventRuntime.append({ events: [makeDatasetVersionCommittedEvent("after-start")] })
+    const worker = await startWorker(eventRuntime, dispatched, routes)
+    await dispatchedFor(eventRuntime, dispatched, daily.id)
+    await worker.stop()
 
-    await waitFor(() => dispatches.length > 0)
-    expect(dispatches.map((input) => input.datasetVersion.versionId)).toEqual(["after-start"])
+    const [meanwhile] = await eventRuntime.append({
+      events: [makeScheduleTriggeredEvent(daily.id, "2026-04-19T02:00:00.000Z")],
+    })
+    const restarted = new TestRuns()
+    await startWorker(eventRuntime, restarted, routes)
+    const runIds = await dispatchedFor(eventRuntime, restarted, daily.id)
+
+    expect(runIds).toHaveLength(2)
+    expect(runIds[0]).toContain(meanwhile!.id)
   })
 
-  // The orchestrator reads retained events again from the start whenever it starts. Reproduce the
-  // duplicate run: make `findRequestedRun` (packages/core/src/workers/run-admission.ts)
+  // Reproduce: pass over a batch as soon as its handler returns, in `readPageAs`; the trigger that
+  // was still retrying when the process stopped is lost.
+  test("a restart dispatches again what a stop left retrying", async () => {
+    const { daily, routes } = dailySync()
+    const eventRuntime = createEvents()
+    const failing = new TestRuns()
+    let attempts = 0
+    failing.syncRuns.queue = async () => {
+      attempts += 1
+      throw new Error("Unavailable")
+    }
+
+    const [occurrence] = await quietly(async () => {
+      const worker = await startWorker(eventRuntime, failing, routes)
+      const appended = await eventRuntime.append({ events: [makeScheduleTriggeredEvent(daily.id)] })
+      await waitFor(() => attempts > 0)
+      await worker.stop()
+      return appended
+    })
+
+    const dispatched = new TestRuns()
+    await startWorker(eventRuntime, dispatched, routes)
+    const runIds: string[] = []
+    await waitFor(() => runIds.push(...dispatched.syncRuns.take()) > 0)
+    expect(runIds[0]).toContain(occurrence!.id)
+  })
+
+  // Reproduce: start no reader for a project with no route; its place stays where the last route
+  // left it, and the schedule a deploy adds runs for everything logged since.
+  test("a schedule a deploy adds starts with the next event", async () => {
+    const { daily, routes } = dailySync()
+    const eventRuntime = createEvents()
+    const none = compileRoutes({ schedules: [], syncs: [], pipelines: [] })
+
+    // Schedules once ran here, then a deploy dropped them all.
+    await eventRuntime.keepPlace()
+    await eventRuntime.append({ events: [makeScheduleTriggeredEvent(daily.id)] })
+    const before = await startWorker(eventRuntime, new TestRuns(), none)
+    await eventRuntime.append({ events: [makeScheduleTriggeredEvent(daily.id)] })
+    await waitForTurns(20)
+    await before.stop()
+
+    const dispatched = new TestRuns()
+    await startWorker(eventRuntime, dispatched, routes)
+    expect(await dispatchedFor(eventRuntime, dispatched, daily.id)).toHaveLength(1)
+  })
+
+  // Reproduce the duplicate run: make `findRequestedRun` (packages/core/src/workers/run-admission.ts)
   // ignore a join. The trigger that joined then finds no run under its id, nothing queued, and
-  // queues a run of its own on the restart.
-  test("a restart replays the triggers a sync and a pipeline run answered, and queues nothing new", async () => {
+  // queues a run of its own when it is read again.
+  test("events read again queue nothing new for a sync and a pipeline that answered them", async () => {
     const changed = defineSchedule("invoice-changed").on(events.object(Invoice).updated())
     const sync = defineSync("sync-invoices")
       .when(changed)
@@ -1594,6 +1659,11 @@ describe("OrchestratorWorker", () => {
       return worker
     }
 
+    // The first orchestrator dies before its place is kept.
+    await eventRuntime.keepPlace()
+    const { advance } = storage.events.readers
+    storage.events.readers.advance = async () => {}
+
     // Two changes while the runs wait: the second joins the run the first queued.
     await eventRuntime.publish([
       makeInvoiceUpdatedEvent(400, 700),
@@ -1618,14 +1688,109 @@ describe("OrchestratorWorker", () => {
     await startTestRun(storage.pipelineRuns, pipelineRun)
     await storage.pipelineRuns.finish({ ...pipelineRun, status: "cancelled" })
 
-    // A deploy: the next orchestrator reads both changes again.
+    // The next one reads both changes again.
     await worker.stop()
+    storage.events.readers.advance = advance
     await start()
     await waitFor(() => dispatched === 8)
 
     const after = await runsOf()
     expect(after.syncs.map((run) => run.id)).toEqual([before.syncs[0]!.id])
     expect(after.pipelines.map((run) => run.id)).toEqual([before.pipelines[0]!.id])
+  })
+
+  // Reproduce: let `hasRequestedInput` compare the input of an automatic run. The event read again is
+  // then reported as work that was lost.
+  test.each([
+    {
+      name: "is gone",
+      deployed: () => ({ schedules: [], workflows: [] }),
+    },
+    {
+      name: "is started by something else",
+      deployed: () => {
+        const removed = defineSchedule("invoice-removed").on(events.object(Invoice).deleted())
+        return {
+          schedules: [removed],
+          workflows: [
+            defineWorkflow("notify-high-value-invoice")
+              .input({ invoiceId: "string" })
+              .when(removed, ({ event }) => ({ invoiceId: event.object.primaryId }))
+              .then(captureInvoice),
+          ],
+        }
+      },
+    },
+    {
+      name: "maps the event to another input",
+      deployed: () => ({
+        schedules: [highValueInvoice],
+        workflows: [
+          defineWorkflow("notify-high-value-invoice")
+            .input({ invoiceId: "string" })
+            .when(highValueInvoice, ({ event }) => ({ invoiceId: `v2-${event.object.primaryId}` }))
+            .then(captureInvoice),
+        ],
+      }),
+    },
+  ])("an event read again starts nothing when the workflow it started $name", async ({
+    deployed,
+  }) => {
+    const storage = new InMemoryStorage()
+    const eventRuntime = createEvents(PROJECT_ID, storage)
+    const errors: SixbErrorContext[] = []
+    const reporter = {}
+    attachSixbErrorReporter(reporter, (_error, context) => void errors.push(context), null)
+
+    const runsOf = async () => (await storage.workflowRuns.list({ projectId: PROJECT_ID })).runs
+    const read = async (
+      definitions: {
+        readonly schedules: Parameters<typeof compileRoutes>[0]["schedules"]
+        readonly workflows: Parameters<typeof compileRoutes>[0]["workflows"]
+      },
+      isRead: () => Promise<boolean>
+    ) => {
+      const host = new SixbHost({
+        id: PROJECT_ID,
+        ontology: [Invoice],
+        ...definitions,
+        broker: new InMemoryBroker(),
+        storage,
+        lakeStorage: new InMemoryLakeStorage(),
+        blobStorage: new InMemoryBlobStorage(),
+      })
+      const worker = new OrchestratorWorker({
+        projectId: PROJECT_ID,
+        events: eventRuntime,
+        routes: compileRoutes({ syncs: [], pipelines: [], ...definitions }),
+        dispatchers: { workflows: new WorkflowRunDispatcher(host) },
+        reporter,
+      })
+      workers.push(worker)
+      await worker.start()
+      await waitFor(isRead)
+      await worker.stop()
+      await flushSixbErrors(reporter)
+    }
+
+    // The first orchestrator dies before its place is kept.
+    await eventRuntime.keepPlace()
+    const { readers } = storage.events
+    const { advance } = readers
+    readers.advance = async () => {}
+    await eventRuntime.publish([makeInvoiceUpdatedEvent(400, 700)])
+    const trigger = { schedules: [highValueInvoice], workflows: [highValueInvoiceWorkflow] }
+    await read(trigger, async () => (await runsOf()).length === 1)
+    const [started] = await runsOf()
+
+    readers.advance = advance
+    await read(deployed(), async () => {
+      const lag = await readers.lag({ projectId: PROJECT_ID, reader: ORCHESTRATOR_READER })
+      return lag?.events === 0
+    })
+
+    expect(await runsOf()).toEqual([started!])
+    expect(errors).toEqual([])
   })
 
   test("stop drains pending direct dispatches", async () => {

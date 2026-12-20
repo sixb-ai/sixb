@@ -8,8 +8,8 @@ import { InMemoryStorage } from "../src/storage"
 
 const PROJECT = "test"
 
-function createEvents() {
-  return new DomainEventService({ projectId: PROJECT, storage: new InMemoryStorage() })
+function createEvents(storage = new InMemoryStorage()) {
+  return new DomainEventService({ projectId: PROJECT, storage })
 }
 
 function createTestClock(initial: Date) {
@@ -227,15 +227,50 @@ describe("cronPass", () => {
     await runtime.stop()
   })
 
+  // Reproduce: append the occurrence without its `idempotencyKey`; it is logged twice.
+  test("two orchestrators, and one that restarts, log each occurrence once", async () => {
+    const storage = new InMemoryStorage()
+    const clock = createTestClock(new Date("2026-01-01T10:30:00Z"))
+    const orchestrator = () =>
+      createCron({
+        schedules: [defineSchedule("hourly").cron("0 * * * *")],
+        events: createEvents(storage),
+        now: clock.now,
+      })
+
+    const [first, second] = [orchestrator(), orchestrator()]
+    await first.start()
+    await second.start()
+    clock.advance(30 * MINUTE)
+    jest.advanceTimersByTime(30 * MINUTE)
+    await flushAsync()
+
+    // The clock of the one that takes over is a little behind: the occurrence is due again.
+    await first.stop()
+    clock.advance(-MINUTE)
+    const restarted = orchestrator()
+    await restarted.start()
+    clock.advance(MINUTE)
+    jest.advanceTimersByTime(MINUTE)
+    await flushAsync()
+
+    expect(await firedOccurrences(createEvents(storage))).toEqual([
+      "hourly@2026-01-01T11:00:00.000Z",
+    ])
+
+    await second.stop()
+    await restarted.stop()
+  })
+
   // Reproduce: move on in `fireDue` when `appendOccurrence` rejects; the occurrence is gone and the
   // pass counts as a success.
-  test("an occurrence the broker refuses is retried until accepted, then only it fires", async () => {
+  test("an occurrence storage refuses is retried until accepted, then only it fires", async () => {
     const clock = createTestClock(new Date("2026-01-01T01:59:30Z"))
     const events = createEvents()
     const append = events.append.bind(events)
     let refusing = true
     events.append = (input) =>
-      refusing ? Promise.reject(new Error("broker unavailable")) : append(input)
+      refusing ? Promise.reject(new Error("storage unavailable")) : append(input)
     const failures: MaintenanceFailure[] = []
     const scheduler = createCron({
       schedules: [defineSchedule("hourly").cron("0 * * * *")],
@@ -273,7 +308,7 @@ describe("cronPass", () => {
     await scheduler.stop()
   })
 
-  test("a schedule the broker refuses costs the others nothing", async () => {
+  test("a schedule storage refuses costs the others nothing", async () => {
     const clock = createTestClock(new Date("2026-01-01T00:00:30Z"))
     const events = createEvents()
     const append = events.append.bind(events)
@@ -300,27 +335,6 @@ describe("cronPass", () => {
     expect(await firedOccurrences(events)).toEqual(["good@2026-01-01T00:01:00.000Z"])
 
     await scheduler.stop()
-  })
-
-  // Reproduce: drop `idempotencyKey` from `appendOccurrence`; each scheduler stores its own event.
-  test("two schedulers on one broker fire an occurrence once", async () => {
-    const start = new Date("2026-01-01T00:00:30.000Z")
-    const clock = createTestClock(start)
-    const events = createEvents()
-    const schedules = [defineSchedule("minutely").cron("* * * * *")]
-    const first = createCron({ schedules, events, now: clock.now })
-    const second = createCron({ schedules, events, now: clock.now })
-    await first.start()
-    await second.start()
-
-    clock.advance(30_000)
-    jest.advanceTimersByTime(30_000)
-    await flushAsync()
-
-    expect(await firedOccurrences(events)).toEqual(["minutely@2026-01-01T00:01:00.000Z"])
-
-    await first.stop()
-    await second.stop()
   })
 
   // Reproduce: remove the race with `aborted` in `appendOccurrence`; the hung append holds the

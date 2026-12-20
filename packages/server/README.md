@@ -54,7 +54,7 @@ See [OAuth connection flows](../../docs/connectors/authentication.md#connect-an-
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET` | `/api/project` | Project metadata |
-| `GET` | `/api/status` | Upkeep status: `ok`, `degraded` or `unknown`, and each maintenance pass |
+| `GET` | `/api/status` | Upkeep status: `ok`, `degraded` or `unknown`, each maintenance pass, and how far the orchestrator is behind on events |
 | `GET` | `/api/actions` | List registered actions |
 | `GET` | `/api/actions/:actionId` | Get action metadata |
 | `POST` | `/api/actions/:actionId` | Run an action and return its finished run (`subject` is optional for global actions) |

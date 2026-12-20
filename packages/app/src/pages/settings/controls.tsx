@@ -25,7 +25,6 @@ import {
   KeyRound,
   Link2,
   Loader2,
-  TriangleAlert,
 } from "lucide-react"
 import { type ReactNode, type SubmitEvent, useEffect, useMemo, useState } from "react"
 import {
@@ -37,6 +36,7 @@ import {
   Pill,
   SkeletonText,
   useFormat,
+  Warning,
 } from "../section-ui"
 import { useSettingsMessages } from "./messages"
 
@@ -225,15 +225,6 @@ export function CopyField({ value }: { readonly value: string }) {
       </code>
       <CopyButton value={value} />
     </div>
-  )
-}
-
-export function Warning({ children }: { readonly children: ReactNode }) {
-  return (
-    <p className="flex items-start gap-2 rounded-lg bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-800 dark:text-amber-200">
-      <TriangleAlert className="mt-px size-3.5 shrink-0" />
-      <span>{children}</span>
-    </p>
   )
 }
 

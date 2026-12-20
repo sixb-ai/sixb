@@ -3,8 +3,16 @@ import { reportEventDeliveryFailure } from "../error-reporting/reports"
 import { objectPartitionKey } from "../materialization/event-envelopes"
 import type { EventCursor, EventLogPage, EventLogStorage, WorkWakeups } from "../storage"
 import { EVENT_DEFINITIONS, EVENT_TYPES } from "./definitions"
+import { EventsError } from "./errors"
 import { EventFeed, type EventFeedPage, SUBSCRIPTION_PAGE_EVENTS } from "./feed"
 import { type EventsAppendInput, eventLogInput, storedDomainEvent } from "./log-entries"
+import {
+  type EventBatchHandler,
+  type EventReader,
+  EventReaderPlace,
+  type EventsReadAsInput,
+  readPageAs,
+} from "./reader"
 import { startEventSubscription } from "./subscription"
 import type {
   DomainEvent,
@@ -204,12 +212,47 @@ export class DomainEventService implements DomainEventLog, ObjectEventHistory {
       return startEventSubscription({
         follower,
         first,
-        deliver: handler,
+        deliver: ({ events }) => (events.length > 0 ? handler(events) : undefined),
         onTrimmed: (lastTrimmedCursor) => input.onTrimmed?.({ lastTrimmedCursor }),
       })
     } catch (error) {
       follower.leave()
       throw error
+    }
+  }
+
+  /**
+   * Reads the log under a name, one batch at a time, in order. The reader goes on from where the
+   * last one of its name was done, and one that never read starts with what comes next: its place is
+   * kept before this resolves.
+   */
+  async readAs(input: EventsReadAsInput, handler: EventBatchHandler): Promise<EventReader> {
+    const reader = { projectId: this.projectId, reader: input.reader }
+    const { readers } = this.log
+    let cursor = await readers.position(reader)
+    if (cursor === null) {
+      cursor = await this.log.end({ projectId: this.projectId })
+      await readers.advance({ ...reader, cursor })
+    }
+
+    const place = new EventReaderPlace((reached) => readers.advance({ ...reader, cursor: reached }))
+    let handling: Promise<void> | undefined
+    const unsubscribe = startEventSubscription({
+      follower: this.feed.follow(input.types),
+      first: { events: [], cursor, hasMore: false },
+      deliver: (page) => {
+        handling = readPageAs(page, place, handler)
+        return handling
+      },
+      onTrimmed: (lastTrimmedCursor) => input.onTrimmed?.({ lastTrimmedCursor }),
+    })
+
+    return {
+      stop: async () => {
+        unsubscribe()
+        await handling
+        await place.close()
+      },
     }
   }
 
@@ -236,6 +279,18 @@ export class DomainEventService implements DomainEventLog, ObjectEventHistory {
     const page: EventLogPage = await this.log.read({ projectId: this.projectId, ...input })
     return { ...page, events: page.events.map(storedDomainEvent) }
   }
+}
+
+/** `DomainEventService.readAs`, for the framework's own readers: a project's code subscribes. */
+export function readEventsAs(
+  events: DomainEventLog,
+  input: EventsReadAsInput,
+  handler: EventBatchHandler
+): Promise<EventReader> {
+  if (!(events instanceof DomainEventService)) {
+    throw new EventsError("Only the project's own event log keeps a reader's place.")
+  }
+  return events.readAs(input, handler)
 }
 
 export function createDomainEventService(options: DomainEventServiceOptions): DomainEventService {

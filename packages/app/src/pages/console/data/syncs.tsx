@@ -25,6 +25,7 @@ import {
   useNumbers,
   useRunStatusLabels,
 } from "../../section-ui"
+import { LateEvents } from "../late-events"
 import { MetaSkeleton, SkeletonBlock, StatsSkeleton, TrailingSkeleton } from "../skeletons"
 import {
   AccountsMeta,
@@ -53,6 +54,7 @@ export function ConsoleSyncsPage() {
 
   return (
     <SectionPage section="console" page="syncs" {...browser.frame}>
+      <LateEvents />
       {syncsQuery.isSuccess && syncsQuery.data.length > 0 ? (
         <FolderContents browser={browser} rootLabel={messages.syncs.title}>
           {(syncs) => (

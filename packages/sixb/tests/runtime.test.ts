@@ -234,7 +234,8 @@ describe("startSixbRuntime", () => {
     await runtime.stop()
   })
 
-  test("co-hosts no workers when no definitions are registered", async () => {
+  // The orchestrator keeps its place in the log all the same: see its README.
+  test("co-hosts no primitive worker when no definitions are registered", async () => {
     const sixb = new SixbHost({
       id: "cli-no-workers",
       ontology: [Zone],
@@ -251,7 +252,7 @@ describe("startSixbRuntime", () => {
     expect(runtime.projectionWorker).toBeNull()
     expect(runtime.pipelineWorker).toBeNull()
     expect(runtime.workflowWorker).toBeNull()
-    expect(runtime.orchestratorWorker).toBeNull()
+    expect(runtime.orchestratorWorker).not.toBeNull()
     expect(runtime.warnings).toHaveLength(0)
 
     await runtime.stop()
@@ -985,8 +986,6 @@ describe("split production runtime roles", () => {
 
     const runtime = await startOrchestratorRuntime(sixb)
     try {
-      expect(runtime.orchestratorWorker).toBeNull()
-
       const [beat] = await waitFor(
         () => storage.maintenanceHeartbeats.list({ projectId }),
         (beats) => beats.length === 1

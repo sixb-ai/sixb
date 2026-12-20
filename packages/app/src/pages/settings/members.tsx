@@ -81,6 +81,7 @@ import {
   Pill,
   SkeletonText,
   useFormat,
+  Warning,
 } from "../section-ui"
 import {
   type AuthGroupOption,
@@ -90,7 +91,6 @@ import {
   GroupPicker,
   groupLabel,
   PersonAvatar,
-  Warning,
 } from "./controls"
 import { type SettingsMessages, useSettingsMessages } from "./messages"
 import { ServiceAccountsTab } from "./service-accounts"

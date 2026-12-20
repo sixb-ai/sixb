@@ -18,6 +18,13 @@ export {
 } from "./definitions"
 export { EventsError } from "./errors"
 export { appendEventsIn, type EventsAppendInput, writeWithEvents } from "./log-entries"
+export {
+  type EventBatchHandler,
+  type EventBatchReceipt,
+  type EventReader,
+  type EventsReadAsInput,
+  ORCHESTRATOR_READER,
+} from "./reader"
 export type { EventScopeKeys } from "./scope"
 export { scopeKeysForEvent } from "./scope"
 export {
@@ -68,6 +75,7 @@ export {
   type DomainEventServiceOptions,
   type EventsReadInput,
   type EventsSubscribeInput,
+  readEventsAs,
 } from "./service"
 export type {
   ActionEventOrigin,

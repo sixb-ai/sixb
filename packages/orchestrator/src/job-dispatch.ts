@@ -6,6 +6,7 @@ import {
 } from "@sixb/core"
 import { reportOrchestratorDispatchFailure } from "@sixb/core/internal/error-reporting"
 import { isSixbError } from "@sixb/core/internal/errors"
+import type { EventBatchReceipt } from "@sixb/core/internal/events"
 import { backoffDelay, waitUnlessAborted } from "@sixb/core/internal/workers"
 import { RETRY_BACKOFF } from "./retry-backoff"
 
@@ -15,10 +16,13 @@ const ATTEMPT_TIMEOUT_MS = 30_000
 /** About five minutes of backoff: long enough that a retrying job is worth telling someone about. */
 const REPORT_AFTER_ATTEMPTS = 36
 
-/** Past this many jobs in retry the subscription waits: the backlog stays in the broker. */
-const MAX_RETRYING_JOBS = 64
+/** The most jobs of one target that retry at once: the others wait for one of them to end. */
+const MAX_RETRYING_PER_TARGET = 64
 
-/** The most jobs one batch admits at once: a broker hands over about this many events at a time. */
+/** Past this many jobs held back, the line waits: the backlog stays in the event log. */
+export const MAX_HELD_JOBS = 5_000
+
+/** The most jobs one batch admits at once: the log hands over about this many events at a time. */
 const MAX_BATCH_JOBS = 100
 
 /** One thing an event asks for: one run of one primitive. */
@@ -52,6 +56,12 @@ export interface JobDispatchInput {
   readonly signal: AbortSignal
 }
 
+/** The jobs of one target that are held back, which take turns retrying. */
+interface HeldTarget {
+  retrying: number
+  readonly waiting: (() => void)[]
+}
+
 /**
  * Dispatches each job on its own, so that one job that fails costs the others one attempt. Jobs go
  * out in order, one at a time, except those of a batch, which go out together, then one at a time
@@ -60,32 +70,42 @@ export interface JobDispatchInput {
  * What happens to a job that fails depends on the failure. One that says something about this event
  * cannot succeed later, so it is reported and dropped at once. Anything else may be an outage, and
  * dropping it would lose the trigger: the job leaves the line and retries beside it for as long as
- * it takes. `README.md` says what each kind of job can lose.
+ * it takes. A target whose jobs all fail holds back its own jobs and nobody else's, until there are
+ * thousands of them.
  */
 export class JobDispatch {
-  private readonly retrying = new Set<Promise<void>>()
+  private readonly held = new Map<string, HeldTarget>()
+  private readonly holds = new Set<Promise<boolean>>()
+  private readonly waitingForRoom: (() => void)[] = []
 
   constructor(private readonly input: JobDispatchInput) {}
 
-  /** Resolves once each job was dispatched or left to retry. */
-  async all(jobs: readonly DispatchJob[]): Promise<void> {
+  /**
+   * Resolves once each job was dispatched, dropped or left to retry. The batch is finished once none
+   * is left to retry.
+   */
+  async all(jobs: readonly DispatchJob[]): Promise<EventBatchReceipt> {
+    const retries: Promise<boolean>[] = []
+
     for (const group of inLine(jobs)) {
-      if (this.input.signal.aborted) return
+      if (this.input.signal.aborted) return { finished: Promise.resolve(false) }
 
       const [first] = group
-      if (group.length > 1 && first?.batch) await this.together(first.batch, group)
-      else if (first) await this.one(first)
+      if (group.length > 1 && first?.batch) await this.together(first.batch, group, retries)
+      else if (first) await this.one(first, retries)
     }
+
+    return { finished: Promise.all(retries).then((ended) => ended.every(Boolean)) }
   }
 
   /** Waits for the retries in flight. They end at once when the signal aborts. */
   async drain(): Promise<void> {
-    await Promise.all(this.retrying)
+    await Promise.all(this.holds)
   }
 
-  private async one(job: DispatchJob): Promise<void> {
+  private async one(job: DispatchJob, retries: Promise<boolean>[]): Promise<void> {
     const failure = await attempt(job)
-    if (failure !== null) await this.failed(job, failure.error)
+    if (failure !== null) await this.failed(job, failure.error, retries)
   }
 
   /**
@@ -93,7 +113,11 @@ export class JobDispatch {
    * that fails as a whole may have met a job it cannot take: each job then goes alone, and a job
    * that fails then fails by itself.
    */
-  private async together(batch: DispatchBatch, jobs: readonly DispatchJob[]): Promise<void> {
+  private async together(
+    batch: DispatchBatch,
+    jobs: readonly DispatchJob[],
+    retries: Promise<boolean>[]
+  ): Promise<void> {
     let outcomes: readonly DispatchOutcome[]
     try {
       outcomes = await within(batch.admit(jobs), "A batch of dispatches")
@@ -104,32 +128,63 @@ export class JobDispatch {
       )
       for (const job of jobs) {
         if (this.input.signal.aborted) return
-        await this.one(job)
+        await this.one(job, retries)
       }
       return
     }
 
     for (const [index, job] of jobs.entries()) {
       const outcome = outcomes[index]
-      if (outcome) await this.failed(job, outcome.error)
+      if (outcome) await this.failed(job, outcome.error, retries)
     }
   }
 
   /** A job that failed is dropped when no retry can help, and retried beside the line otherwise. */
-  private async failed(job: DispatchJob, error: unknown): Promise<void> {
+  private async failed(
+    job: DispatchJob,
+    error: unknown,
+    retries: Promise<boolean>[]
+  ): Promise<void> {
     if (isPermanentDispatchFailure(error)) {
       this.report(job, error, { attempts: 1, dropped: true })
       return
     }
 
-    while (this.retrying.size >= MAX_RETRYING_JOBS) await Promise.race(this.retrying)
+    while (this.holds.size >= MAX_HELD_JOBS) {
+      await new Promise<void>((resolve) => this.waitingForRoom.push(resolve))
+    }
 
-    const retry = this.retry(job, error).finally(() => this.retrying.delete(retry))
-    this.retrying.add(retry)
+    const hold = this.hold(job, error).finally(() => {
+      this.holds.delete(hold)
+      this.waitingForRoom.shift()?.()
+    })
+    this.holds.add(hold)
+    retries.push(hold)
   }
 
-  private async retry(job: DispatchJob, firstError: unknown): Promise<void> {
+  /** Retries a job among those of its target. Says whether it ended before a stop cut it short. */
+  private async hold(job: DispatchJob, error: unknown): Promise<boolean> {
+    const target = this.held.get(job.target) ?? { retrying: 0, waiting: [] }
+    this.held.set(job.target, target)
+
+    try {
+      if (target.retrying >= MAX_RETRYING_PER_TARGET) {
+        await new Promise<void>((resolve) => target.waiting.push(resolve))
+      } else {
+        target.retrying++
+      }
+      return await this.retry(job, error)
+    } finally {
+      // The next one takes this one's turn as it is.
+      const next = target.waiting.shift()
+      if (next) next()
+      else if (--target.retrying === 0) this.held.delete(job.target)
+    }
+  }
+
+  private async retry(job: DispatchJob, firstError: unknown): Promise<boolean> {
     const { signal } = this.input
+    if (signal.aborted) return false
     let error = firstError
 
     console.error(
@@ -137,21 +192,21 @@ export class JobDispatch {
       error
     )
 
-    for (let attempts = 1; !signal.aborted; attempts++) {
+    for (let attempts = 1; ; attempts++) {
       if (attempts === REPORT_AFTER_ATTEMPTS) {
         this.report(job, error, { attempts, dropped: false })
       }
 
       await waitUnlessAborted(backoffDelay(attempts - 1, RETRY_BACKOFF), signal)
-      if (signal.aborted) return
+      if (signal.aborted) return false
 
       const failure = await attempt(job)
-      if (failure === null) return
+      if (failure === null) return true
 
       error = failure.error
       if (isPermanentDispatchFailure(error)) {
         this.report(job, error, { attempts: attempts + 1, dropped: true })
-        return
+        return true
       }
     }
   }

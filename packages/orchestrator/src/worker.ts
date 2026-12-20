@@ -1,16 +1,18 @@
-import type { DomainEvent } from "@sixb/core"
 import { reportOrchestratorEventsMissed } from "@sixb/core/internal/error-reporting"
 import { createSixbError } from "@sixb/core/internal/errors"
-import type { StoredDomainEvent } from "@sixb/core/internal/events"
+import {
+  ORCHESTRATOR_READER,
+  readEventsAs,
+  type StoredDomainEvent,
+} from "@sixb/core/internal/events"
 import { evaluateEventSchedule } from "@sixb/core/internal/schedules"
-import { backoffDelay, Worker, waitUnlessAborted } from "@sixb/core/internal/workers"
+import { Worker } from "@sixb/core/internal/workers"
 import {
   type DispatchBatch,
   type DispatchJob,
   type DispatchOutcome,
   JobDispatch,
 } from "./job-dispatch"
-import { RETRY_BACKOFF } from "./retry-backoff"
 import { routeKeysForEvent } from "./route-key"
 import type {
   OrchestratorDispatch,
@@ -25,6 +27,10 @@ import type {
 
 export class OrchestratorWorker extends Worker {
   private readonly options: OrchestratorRuntimeOptions
+  private placed: () => void = () => {}
+  private readonly reading = new Promise<void>((resolve) => {
+    this.placed = resolve
+  })
 
   constructor(options: OrchestratorRuntimeOptions) {
     if (!options.projectId) {
@@ -37,141 +43,94 @@ export class OrchestratorWorker extends Worker {
     }
   }
 
-  /** One subscription per event type, so a job that keeps failing holds its own type at most. */
+  /** Resolves once it has its place in the log: it starts what is logged from then on. */
+  async start(): Promise<void> {
+    await super.start()
+    await Promise.race([this.reading, this.wait()])
+  }
+
+  /**
+   * One named reader, whose place storage keeps: a restart goes on from there, and reads again what
+   * the last run left unfinished. It keeps up with the log even with nothing to start, so a schedule
+   * a deploy adds starts with the next event.
+   */
   protected async run(signal: AbortSignal): Promise<void> {
-    const { directEventTypes, eventScheduleTypes } = deriveSubscribedTypes(this.options.routes)
-    const consumers: Promise<void>[] = []
+    const { events, projectId, reporter, routes } = this.options
+    const dispatch = new JobDispatch({ projectId, reporter, signal })
+    const missed = new MissedEvents(this.options)
 
-    for (const eventType of directEventTypes) {
-      consumers.push(consumeLiveJobs(this.options, eventType, signal))
-    }
-    for (const eventType of eventScheduleTypes) {
-      consumers.push(consumeRetainedEventSchedules(this.options, eventType, signal))
-    }
+    const reader = await readEventsAs(
+      events,
+      {
+        reader: ORCHESTRATOR_READER,
+        types: [...new Set([...routes.values()].map((route) => route.eventType))],
+        onTrimmed: ({ lastTrimmedCursor }) => missed.upTo(lastTrimmedCursor),
+      },
+      (batch) => {
+        missed.read()
+        return dispatch.all(jobsOf(this.options, batch))
+      }
+    )
+    this.placed()
 
-    await Promise.all(consumers)
+    await waitForAbort(signal)
+    await dispatch.drain()
+    await reader.stop()
   }
-}
-
-function deriveSubscribedTypes(routes: OrchestratorRoutes): {
-  readonly directEventTypes: readonly DomainEvent["type"][]
-  readonly eventScheduleTypes: readonly DomainEvent["type"][]
-} {
-  const directEventTypes = new Set<DomainEvent["type"]>()
-  const eventScheduleTypes = new Set<DomainEvent["type"]>()
-
-  for (const route of routes.values()) {
-    if (route.dispatches.length > 0) directEventTypes.add(route.eventType)
-    if ((route.eventSchedules?.length ?? 0) > 0) eventScheduleTypes.add(route.eventType)
-  }
-
-  return {
-    directEventTypes: [...directEventTypes],
-    eventScheduleTypes: [...eventScheduleTypes],
-  }
-}
-
-async function consumeLiveJobs(
-  options: OrchestratorRuntimeOptions,
-  eventType: DomainEvent["type"],
-  signal: AbortSignal
-): Promise<void> {
-  await consumeBatches(
-    options,
-    { types: [eventType] },
-    (events) => directJobs(options, events),
-    signal
-  )
-}
-
-async function consumeRetainedEventSchedules(
-  options: OrchestratorRuntimeOptions,
-  eventType: DomainEvent["type"],
-  signal: AbortSignal
-): Promise<void> {
-  await consumeBatches(
-    options,
-    { types: [eventType], from: "earliest" },
-    (events) => eventScheduleJobs(options, events),
-    signal
-  )
 }
 
 /**
- * Keep only the current batch in flight. The provider owns the unread backlog. A batch ends once
- * each of its jobs was dispatched or left to retry on its own. Events the log discarded before this
- * subscription read them are reported: what they would have started never starts.
- *
- * A subscription that stays behind retention is told again before each batch it reads. That is
- * one gap, reported once: the next is reported after a batch arrives with nothing missed before it.
+ * Reports the events the log discarded before they were read: what they would have started never
+ * starts. A reader that stays behind retention is told again before each batch it reads. That is one
+ * gap, reported once: the next is reported after a batch arrives with nothing missed before it.
  */
-async function consumeBatches(
+class MissedEvents {
+  private inGap = false
+  private sinceBatch = false
+
+  constructor(
+    private readonly options: Pick<OrchestratorRuntimeOptions, "projectId" | "reporter">
+  ) {}
+
+  upTo(lastTrimmedCursor: string): void {
+    this.sinceBatch = true
+    if (this.inGap) return
+
+    this.inGap = true
+    const { projectId, reporter } = this.options
+    reportOrchestratorEventsMissed(reporter, { projectId, lastTrimmedCursor })
+  }
+
+  /** A batch arrived. */
+  read(): void {
+    if (!this.sinceBatch) this.inGap = false
+    this.sinceBatch = false
+  }
+}
+
+/** What each event starts, in the order of the events. */
+function jobsOf(
   options: OrchestratorRuntimeOptions,
-  subscribed: Parameters<OrchestratorRuntimeOptions["events"]["subscribe"]>[0],
-  jobsOf: (events: readonly StoredDomainEvent[]) => readonly DispatchJob[],
-  signal: AbortSignal
-): Promise<void> {
-  let inGap = false
-  let trimmedBeforeBatch = false
-  const input = {
-    ...subscribed,
-    onTrimmed: ({ lastTrimmedCursor }: { readonly lastTrimmedCursor: string }) => {
-      trimmedBeforeBatch = true
-      if (inGap) return
+  events: readonly StoredDomainEvent[]
+): readonly DispatchJob[] {
+  const admissions = new Map<string, WorkflowAdmissions>()
 
-      inGap = true
-      for (const eventType of subscribed.types ?? []) {
-        reportOrchestratorEventsMissed(options.reporter, {
-          projectId: options.projectId,
-          eventType,
-          lastTrimmedCursor,
-        })
-      }
-    },
-  }
-  const dispatch = new JobDispatch({
-    projectId: options.projectId,
-    reporter: options.reporter,
-    signal,
-  })
-
-  let attempt = 0
-  while (!signal.aborted) {
-    let pending: Promise<void> = Promise.resolve()
-    let unsubscribe: (() => void) | undefined
-    try {
-      unsubscribe = await options.events.subscribe(input, (events) => {
-        if (!trimmedBeforeBatch) inGap = false
-        trimmedBeforeBatch = false
-        pending = dispatch.all(jobsOf(events))
-        return pending
-      })
-    } catch (error) {
-      if (signal.aborted) return
-      console.error("[SixbOrchestrator] Subscription failed; retrying:", error)
-      await waitUnlessAborted(backoffDelay(attempt++, RETRY_BACKOFF), signal)
-      continue
-    }
-    await waitForAbort(signal)
-    unsubscribe()
-    await pending
-    await dispatch.drain()
-    return
-  }
+  return events.flatMap((event) => [
+    ...directJobs(options, event),
+    ...eventScheduleJobs(options, event, admissions),
+  ])
 }
 
 function directJobs(
   options: OrchestratorRuntimeOptions,
-  events: readonly StoredDomainEvent[]
+  event: StoredDomainEvent
 ): readonly DispatchJob[] {
-  return events.flatMap((event) =>
-    routeKeysForEvent(event).flatMap((key) =>
-      (options.routes.get(key)?.dispatches ?? []).map((item) => ({
-        event,
-        target: directTarget(item),
-        dispatch: () => dispatchDirect(options, event, item),
-      }))
-    )
+  return routeKeysForEvent(event).flatMap((key) =>
+    (options.routes.get(key)?.dispatches ?? []).map((item) => ({
+      event,
+      target: directTarget(item),
+      dispatch: () => dispatchDirect(options, event, item),
+    }))
   )
 }
 
@@ -181,32 +140,29 @@ function directJobs(
  */
 function eventScheduleJobs(
   options: OrchestratorRuntimeOptions,
-  events: readonly StoredDomainEvent[]
+  event: StoredDomainEvent,
+  admissions: Map<string, WorkflowAdmissions>
 ): readonly DispatchJob[] {
-  const admissions = new Map<string, WorkflowAdmissions>()
+  return routeKeysForEvent(event).flatMap((key) =>
+    (options.routes.get(key)?.eventSchedules ?? []).flatMap((binding) =>
+      binding.targets.map((target) => {
+        const job: DispatchJob = {
+          event,
+          target: eventScheduleTarget(target),
+          dispatch: () => dispatchEventSchedule(options, event, binding, target),
+        }
+        if (target.dispatcher !== "workflows") return job
 
-  return events.flatMap((event) =>
-    routeKeysForEvent(event).flatMap((key) =>
-      (options.routes.get(key)?.eventSchedules ?? []).flatMap((binding) =>
-        binding.targets.map((target) => {
-          const job: DispatchJob = {
-            event,
-            target: eventScheduleTarget(target),
-            dispatch: () => dispatchEventSchedule(options, event, binding, target),
-          }
-          if (target.dispatcher !== "workflows") return job
+        const dispatcher = options.dispatchers.workflows
+        if (!dispatcher?.dispatchMany) return job
 
-          const dispatcher = options.dispatchers.workflows
-          if (!dispatcher?.dispatchMany) return job
-
-          let batch = admissions.get(target.workflowId)
-          if (!batch) {
-            batch = new WorkflowAdmissions(dispatcher)
-            admissions.set(target.workflowId, batch)
-          }
-          return batch.add(job, () => workflowScheduleRequest(options, event, binding, target))
-        })
-      )
+        let batch = admissions.get(target.workflowId)
+        if (!batch) {
+          batch = new WorkflowAdmissions(dispatcher)
+          admissions.set(target.workflowId, batch)
+        }
+        return batch.add(job, () => workflowScheduleRequest(options, event, binding, target))
+      })
     )
   )
 }

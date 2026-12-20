@@ -54,7 +54,7 @@ interface MissedInputs {
 
 /**
  * Recovers the `dataset.version.committed` a pipeline never heard about: the producer stopped
- * between its commit and the event, the broker refused or lost it, or no orchestrator ran.
+ * between its commit and the event, or retention dropped the event before it was read.
  *
  * The event stays the fast path; this is the safety net, and it needs no record of its own. A
  * trigger counts as met when a dataset holds a change the pipeline's last run did not read:

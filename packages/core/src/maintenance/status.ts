@@ -1,12 +1,17 @@
-import type { MaintenanceHeartbeatRecord, MaintenanceLoopOwner } from "../storage"
+import type { EventReaderLag, MaintenanceHeartbeatRecord, MaintenanceLoopOwner } from "../storage"
 import type { OntologyOperationalStatus } from "./types"
 
 const STALE_AFTER_BEATS = 2
 const DEGRADED_FAILURE_THRESHOLD = 2
 
+/** A burst takes a moment to read. An event this old means nothing reads, or a target refuses it. */
+const LATE_AFTER_MS = 5 * 60_000
+
 export interface OperationalStatusInput {
   /** What each maintenance loop last wrote. Empty when none ever did. */
   readonly heartbeats: readonly MaintenanceHeartbeatRecord[]
+  /** What the orchestrator has left of the event log. Null when none ever read it. */
+  readonly lag: EventReaderLag | null
   readonly now: Date
 }
 
@@ -17,12 +22,14 @@ export interface OperationalStatusInput {
  * about it.
  */
 export function operationalStatus(input: OperationalStatusInput): OntologyOperationalStatus {
-  const { heartbeats } = input
+  const { heartbeats, lag, now } = input
   const heartbeat = heartbeatOf(heartbeats, "orchestrator") ?? heartbeatOf(heartbeats, "embedded")
-  const stale = heartbeat !== undefined && isStale(heartbeat, input.now)
+  const stale = heartbeat !== undefined && isStale(heartbeat, now)
+  const waited = lag?.since ? now.getTime() - lag.since.getTime() : 0
+  const late = waited > LATE_AFTER_MS || lag?.missed === true
 
   return {
-    status: statusOf(heartbeat, stale),
+    status: statusOf(heartbeat, stale || late),
     maintenance: {
       owner: heartbeat?.owner ?? null,
       beatAt: heartbeat?.beatAt.toISOString() ?? null,
@@ -31,6 +38,12 @@ export function operationalStatus(input: OperationalStatusInput): OntologyOperat
         ...pass,
         lastSucceededAt: pass.lastSucceededAt?.toISOString() ?? null,
       })),
+    },
+    events: lag && {
+      behind: lag.events,
+      since: lag.since?.toISOString() ?? null,
+      missed: lag.missed,
+      late,
     },
   }
 }
@@ -44,9 +57,9 @@ function heartbeatOf(
 
 function statusOf(
   heartbeat: MaintenanceHeartbeatRecord | undefined,
-  stale: boolean
+  behind: boolean
 ): OntologyOperationalStatus["status"] {
-  if (stale || isFailing(heartbeat)) return "degraded"
+  if (behind || isFailing(heartbeat)) return "degraded"
 
   return heartbeat === undefined ? "unknown" : "ok"
 }

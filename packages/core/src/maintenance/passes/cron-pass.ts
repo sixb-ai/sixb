@@ -5,10 +5,10 @@ import type { CronScheduleDefinition, ScheduleDefinition } from "../../schedules
 import { rejectOnAbort } from "../../shared/backoff"
 import type { MaintenancePass } from "../loop"
 
-/** Matches the `onError` flush budget: long enough for a healthy broker, short enough to shut down. */
+/** Matches the `onError` flush budget: long enough for healthy storage, short enough to shut down. */
 const APPEND_BUDGET_MS = 5_000
 
-/** How long an occurrence the broker refused waits for its next try. */
+/** How long an occurrence storage refused waits for its next try. */
 const RETRY_DELAY_MS = 10_000
 
 export interface CronPassInput {
@@ -28,7 +28,7 @@ interface CronOccurrencesInput {
 
 interface NextOccurrence {
   readonly at: Date
-  /** Set once the broker refused this occurrence: it is then due at this time instead. */
+  /** Set once storage refused this occurrence: it is then due at this time instead. */
   retryAt: Date | null
 }
 
@@ -37,8 +37,9 @@ interface NextOccurrence {
  * occurrences live in memory, counted from the moment the pass starts: one that falls while nothing
  * runs this pass is not caught up.
  *
- * An occurrence the broker refuses stays the one in hand and is tried again, which fails the pass
- * until the broker accepts it. Its occurrence key makes that safe. The occurrences that fell
+ * An occurrence storage refuses stays the one in hand and is tried again, which fails the pass until
+ * storage accepts it. Its occurrence key makes that safe, as it does two orchestrators at once: the
+ * log keeps one event by key, so one run starts. The occurrences that fell
  * meanwhile are not caught up: the next one counts from the moment it went through.
  */
 export function cronPass(input: CronPassInput): MaintenancePass {
@@ -84,7 +85,7 @@ class CronOccurrences {
       result.status === "rejected" ? [result.reason] : []
     )
     if (failures.length > 0) {
-      throw new AggregateError(failures, "[Sixb] The broker refused a cron occurrence.")
+      throw new AggregateError(failures, "[Sixb] Storage refused a cron occurrence.")
     }
   }
 

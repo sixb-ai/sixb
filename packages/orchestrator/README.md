@@ -5,8 +5,9 @@ also hosts all of a project's upkeep, on one [maintenance loop](#maintenance-loo
 
 ## Delivery contract
 
-Schedule, dataset, sync, pipeline, and workflow routes consume runtime events. Their delivery
-guarantee follows the event source and route-specific retry policy.
+Schedule, dataset, sync, pipeline, and workflow routes consume the project's event log. An event is
+read until everything it starts was dispatched or dropped: at least once, across stops and crashes,
+while the log keeps it (two days by default).
 
 Each routed primitive uses its Core-owned dispatcher to persist the execution and its queued run in
 one transaction. The run is the work: a worker claims it from the run table. Replaying the same
@@ -15,33 +16,47 @@ terminal run.
 
 A Sync or Pipeline dispatch whose own run does not exist yet joins a run of the same Sync or
 Pipeline that is still queued; it queues its own run only when none waits. A queued run reads the
-latest inputs when it starts, so it covers the trigger. Once the joined run has started, a replay
-finds no run of its own and queues one more. Workflow dispatch never joins: each run carries its
-trigger's input.
+latest inputs when it starts, so it covers the trigger. The join is recorded, so a replay finds that
+run whatever became of it. Workflow dispatch never joins: each run carries its trigger's input.
 
 A `queued` run is ready: the next claim takes it, unless it has waited a week. The sweeper ends
 that one instead of running it a week late.
 
+## Reading the log
+
+The orchestrator is one named reader of the event log (`DomainEventService.readAs` in
+`packages/core/src/events`), over every event type a route wants. Storage keeps its place: after the
+last event of which nothing is left to do.
+
+- **A restart goes on from there.** It reads again what the last process had not finished with, jobs
+  in retry included, and up to a second of what it had: dispatching twice is safe.
+- **A project's first orchestrator starts at the end of the log**, and one with no route keeps up with
+  it all the same. A schedule a deploy adds therefore starts with the next event, not two days back.
+- **The place is recorded before the maintenance loop starts**, so what the first passes log is read.
+
+`storage.events.readers.lag` measures from that place, which is how `/api/status` and the Console say
+how far behind the orchestrator is, and since when.
+
 ## Dispatching
 
-The orchestrator returns its processing promise to the broker, and dispatches each job of a batch
-on its own (`job-dispatch.ts`):
+The reader hands over a batch, and waits for the handler before it reads the next. Each job of the
+batch is dispatched on its own (`job-dispatch.ts`):
 
 ```text
-bounded delivery → one attempt per job, in order → confirm → next delivery
-                         failure → job leaves the line → retry beside it → dropped and reported
+batch → one attempt per job, in order → next batch
+              failure → job leaves the line → retry beside it → dropped and reported
 ```
 
-The unread backlog stays in the broker instead of a chain of pending application promises. A job
+The unread backlog stays in the log instead of a chain of pending application promises. A job
 that fails costs the jobs behind it one attempt, or 30 seconds if the attempt hangs. What happens
 next depends on the failure:
 
 | Failure | Examples | Then |
 | --- | --- | --- |
 | About this event | A mapper that throws or returns no object, a workflow input that fails validation, a run that exists with another payload | Reported and dropped at once. The same event would fail the same way |
-| Anything else | PostgreSQL, the broker, a hung call, `storage.unavailable` | Retries beside the line, from 250 ms doubling to 10 s, for as long as it takes |
+| Anything else | PostgreSQL, a hung call, `storage.unavailable` | Retries beside the line, from 250 ms doubling to 10 s, for as long as it takes |
 
-The runs one delivery starts of one workflow are the exception to one job at a time: where the
+The runs one batch starts of one workflow are the exception to one job at a time: where the
 storage can queue a batch (`dispatchMany`), they are admitted in one transaction, up to 100 at once,
 where the first of them stands in line. A run that fails its checks fails alone; a batch that fails
 as a whole is dispatched again one job at a time. Either way, runs sharing a concurrency key start in
@@ -54,43 +69,23 @@ about what it means, and an unclassified failure retries: a defect then keeps a 
 an outage would, but it shows, and a dropped trigger would not. After five minutes a retrying job
 is reported once as `orchestrator.dispatch.failed` with `dropped: false`.
 
-Up to 64 jobs retry at once per subscription. Beyond that the subscription stops reading, so an
-outage leaves the backlog in the broker rather than in memory, until a job gets through. Each event
-type has its own subscription, so the types that can still dispatch keep flowing. Already admitted
-jobs are safe to replay through their deterministic run/job identities.
+Up to 64 jobs of one target retry at once; its others wait their turn. A target that always fails
+therefore holds back its own jobs and no other's. Past 5,000 held jobs in all, the reader waits for
+one to end, so a long outage leaves its backlog in the log rather than in memory.
 
-| Subscription | While running | After process restart |
-| --- | --- | --- |
-| `schedule.triggered` | Retry each job | Live tail |
-| `dataset.version.committed` to projections | Retry each job | Live tail: the `projections` pass reads the lake |
-| Event schedules | Retry each job | Replay retained history |
-
-A stop abandons the retries, and whatever the subscription had not read yet. Event schedules read
-it again at the next start, and the `projections` pass covers a commit. Cron does not: a restart
-starts at the live tail on purpose. Reading `schedule.triggered` from the start would scan two days
-of the stream on every start, and start one run per retained occurrence for any consumer a deploy
-adds to an existing schedule, because its run ids are new.
+A stop abandons the retries. Their batch counts as unfinished, so the next process reads it again.
 
 What can still be lost:
 
 | Case | Lost | What repairs it |
 | --- | --- | --- |
-| A failure about one event | That trigger, reported with `dropped: true` | Nothing: it is a defect to fix. For an event schedule, a restart replays the event and reports it again |
-| A stop while a cron job is retrying, or while the subscription is paused on a backlog | Those occurrences | The next occurrence |
-| A stop while the broker refuses a cron occurrence | That occurrence | The next one |
-| A broker outage that outlasts cron occurrences | All but the one in hand: the `cron` pass retries that one until the broker accepts it, then counts on from then | The next occurrence |
-| A cron occurrence that falls while no orchestrator runs | That occurrence | The next one. It was never emitted |
-| An outage, or a stop, longer than retention (two days by default) | What retention dropped | Projections and `dataset.updated()` pipelines: their passes. Otherwise nothing |
-| A burst over the events log's byte limit (256 MB by default) while a subscription is behind | What retention dropped before it was read, reported as `orchestrator.events.missed`, once per gap | Projections and `dataset.updated()` pipelines: their passes. Otherwise nothing |
+| A failure about one event | That trigger, reported with `dropped: true` | Nothing: it is a defect to fix |
+| A cron occurrence that falls while no orchestrator runs | That occurrence: it was never logged | The next one |
+| Storage down when a cron occurrence is due | All but the one in hand: the `cron` pass retries that one until storage accepts it, then counts on from then | The next occurrence |
+| An outage, or a stop, longer than the log's retention | What retention dropped, reported as `orchestrator.events.missed`, once per gap | Projections and `dataset.updated()` pipelines: their passes. Otherwise nothing |
+| A burst over the log's byte limit (256 MB by default) while the reader is behind | The same | The same |
 | A worker that dies holding a run | Nothing: the run is a row | The next claim takes it once its lease lapses. A sync, pipeline or workflow run lost for a week ends `cancelled` instead: the `runs` pass ends it. A projection run never does: a newer dataset version supersedes it |
 | A run of an older version whose worker is gone | The rest of that run, which ends `cancelled` after 24 h | The `runs` pass ends it. For `dataset.updated()` pipelines a cancelled run does not count as having read, so the `triggers` pass fires again |
-
-The cap of 64 is per event type, not per target: one target that always fails with an unclassified
-error on a per-minute cron fills the slots in about an hour, and the other cron targets then wait
-behind it. It shows as `orchestrator.dispatch.failed` with `dropped: false` long before that.
-
-There is no durable consumer registry, definition signature, cursor table, or new application
-configuration.
 
 Projection admission has an event path and a recovery path:
 
@@ -104,8 +99,8 @@ owns the pinned dataset version and Projection identity, and a projection worker
 table.
 
 The event is a separate write after the lake commit, so it is lost when the process stops between
-the two, while no orchestrator runs, or when broker retention overtakes the consumer.
-The `projections` pass repairs those losses. Its cost follows what changed, not the length of the
+the two, or when the log's retention overtakes the reader. The `projections` pass repairs those
+losses. Its cost follows what changed, not the length of the
 lake's history:
 
 - On start it looks up the latest data-bearing version of every projected dataset. That covers
@@ -176,8 +171,8 @@ own failure count. See `packages/core/docs/runtime-lifecycle.md`.
 | `lake-retention` | Each `cleanupEvery` from the epoch, when retention runs on its own | Asks for a `lake.retention` job, keyed by the interval's start. A lake worker runs it: one slow catalog write here would stall the project's other upkeep |
 
 A second orchestrator is harmless: both append each cron occurrence, and `occurrenceKey` as the
-idempotency key lets the log keep one.
-`sixb deploy` runs one.
+idempotency key lets the log keep one. Both read under the same name, so both dispatch the same
+events, and the runs they admit have the same ids. `sixb deploy` runs one.
 
 The loop writes a heartbeat to storage, which is how `/api/status` in another process knows it runs.
 Each owner has its own row: the orchestrator's decides whenever one exists, so a server embedded with
@@ -200,16 +195,10 @@ workers, so no manual wiring is needed there.
 
 - The `projections` pass repairs a missed dataset event by admitting the latest data-bearing
   version. It is not an event replay log and does not materialize every intermediate version.
-- Event schedules can replay only retained events.
 - The change-feed cursor is process memory, so each start pays one latest-version lookup per
   projected dataset before it tails the feed.
-- Broker progress is process-local. Retention can still overtake a slow consumer; backpressure
-  does not extend retention or guarantee that every event survives an outage.
 - Batches are bounded in record count, not a process-wide byte budget. The runs a batch queues
-  and the memory used to execute them are separate from broker consumption.
-- Workflow lifecycle notifications remain best-effort. Reconfirming a queued run does not emit
-  another `workflow.run.queued` event; a crash or failed initial publication can leave that
-  notification absent even when replay later repairs job delivery.
+  and the memory used to execute them are separate from it.
 - **No dynamic routes**: adding syncs, pipelines, or projections after startup requires a restart.
 - Event schedules use the registered event selectors (including object, link and Action
   events); this change does not introduce new selector kinds.

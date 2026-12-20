@@ -15,7 +15,16 @@ import {
 } from "@sixb/ui/components"
 import { defineMessages, type MessageTree, type Translation, useLocale } from "@sixb/ui/lib/i18n"
 import { cn } from "@sixb/ui/lib/utils"
-import { ArrowUpRight, Check, CircleAlert, Copy, DatabaseZap, GitFork, Lock } from "lucide-react"
+import {
+  ArrowUpRight,
+  Check,
+  CircleAlert,
+  Copy,
+  DatabaseZap,
+  GitFork,
+  Lock,
+  TriangleAlert,
+} from "lucide-react"
 import { type ComponentType, type ReactNode, useMemo, useState } from "react"
 import { Link } from "react-router-dom"
 
@@ -982,6 +991,16 @@ export function Facts({
         </div>
       ))}
     </>
+  )
+}
+
+/** A sentence that asks for attention, above what it is about. */
+export function Warning({ children }: { readonly children: ReactNode }) {
+  return (
+    <p className="flex items-start gap-2 rounded-lg bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-800 dark:text-amber-200">
+      <TriangleAlert className="mt-px size-3.5 shrink-0" />
+      <span>{children}</span>
+    </p>
   )
 }
 

@@ -14,6 +14,7 @@ import {
   RunStatusPill,
   useLoadFailure,
 } from "../../section-ui"
+import { LateEvents } from "../late-events"
 import { CardSkeleton, CountSkeleton } from "../skeletons"
 import { CollectionToolbar } from "./components/collection-toolbar"
 import { useWorkflowLiveUpdates } from "./hooks/workflow-live-updates"
@@ -82,6 +83,7 @@ export function ConsoleWorkflowsPage() {
 
   return (
     <SectionPage section="console" page="workflows" width="wide" {...browser.frame}>
+      <LateEvents />
       {workflowsQuery.isPending ? (
         <section className="-mt-4 space-y-4">
           {toolbar}

@@ -16002,9 +16002,31 @@
                       },
                       "required": ["owner", "beatAt", "stale", "passes"],
                       "additionalProperties": false
+                    },
+                    "events": {
+                      "type": "object",
+                      "properties": {
+                        "behind": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "since": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "missed": {
+                          "type": "boolean"
+                        },
+                        "late": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": ["behind", "since", "missed", "late"],
+                      "additionalProperties": false,
+                      "nullable": true
                     }
                   },
-                  "required": ["status", "objectTypes", "maintenance"],
+                  "required": ["status", "objectTypes", "maintenance", "events"],
                   "additionalProperties": false
                 }
               }
