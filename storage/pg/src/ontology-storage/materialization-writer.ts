@@ -18,7 +18,7 @@ import type { SQL, SQLClient } from "../pg-client"
 import { pipelined } from "../transactions"
 import type { PgSessionWork } from "./session-work"
 import { jsonParameter } from "./shared"
-import { claimPgUniqueValues, heldValue, lockUniqueValueChanges } from "./unique-values"
+import { claimPgUniqueValues, lockUniqueValueChanges, releasePgUniqueValues } from "./unique-values"
 
 export interface PgStagedPlanTarget {
   readonly work: PgSessionWork
@@ -384,26 +384,12 @@ export class PgMaterializationWriter {
     `
   }
 
-  /** A value whose row already names another object, or none, is simply no longer this one's. */
   private async releaseUniqueValues(target: PgStagedPlanTarget): Promise<void> {
-    await this.sql`
-      WITH candidates AS MATERIALIZED (
-        ${this.stagedUniqueValues(target, "unique-value-release")}
-      ), released AS (
-        SELECT candidates.object_type_id, candidates.property_id, held.value_hash
-        FROM candidates
-        CROSS JOIN LATERAL (
-          ${heldValue(this.sql, target.projectId)}
-            AND stored.primary_id = candidates.primary_id
-          LIMIT 1
-        ) AS held
-      )
-      DELETE FROM object_unique_values AS stored USING released
-      WHERE stored.project_id = ${target.projectId}
-        AND stored.object_type_id = released.object_type_id
-        AND stored.property_id = released.property_id
-        AND stored.value_hash = released.value_hash
-    `
+    await releasePgUniqueValues(
+      this.sql,
+      target.projectId,
+      this.stagedUniqueValues(target, "unique-value-release")
+    )
   }
 
   /** Runs once every release of the commit has applied, so values can move between objects. */
