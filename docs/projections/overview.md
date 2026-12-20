@@ -185,6 +185,8 @@ and their events appear commit by commit, and app edits and Actions go on betwee
   one. A workflow that needs the whole version waits for the run to end `succeeded`.
 - **A run that fails keeps what it applied.** Its next attempt, or the run of the next version,
   finishes the work without writing the applied objects again.
+- **A run that ended `failed` starts over when the project starts**, once. So after you roll back a
+  release, its objects return to what the previous code projects.
 
 A run that fails for a transient reason, such as a lost database connection, is retried. While it
 retries, the run is `running` and its `error` says why the last attempt failed. The error is

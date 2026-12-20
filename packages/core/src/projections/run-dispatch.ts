@@ -6,6 +6,7 @@ import type { SixbDefinitions } from "../runtime/definitions"
 import type { ExecutionRecord, ProjectionRunRecord, Storage } from "../storage"
 import { ProjectionRunError } from "../storage"
 import { findPrimitiveRunExecution } from "../storage/executions/run-link"
+import type { OntologySourceRecord } from "../storage/ontology"
 import {
   assertProjectionRunDurableExecution,
   assertProjectionRunIdentityMatches,
@@ -26,6 +27,13 @@ export interface ProjectionRunDispatchInput {
     readonly versionId: string
     readonly createdAt: string
   }
+  /**
+   * Runs the version again when its run ended and the projection's source does not hold it: the run
+   * failed, or a run of another definition came after it. For a start of the project, which asks
+   * once. A repeated notice of a version leaves it out, so that a run that fails for a lasting
+   * reason does not start over again and again.
+   */
+  readonly restart?: boolean
 }
 
 export interface ProjectionRunDispatchResult {
@@ -78,39 +86,95 @@ export class ProjectionRunDispatcher implements ProjectionRunDispatchPort {
       ...semanticIdentity,
       datasetVersion: structuredClone(input.datasetVersion),
     }
-    const runId = createProjectionRunId(this.dependencies.id, identity)
 
-    // The objects already hold what this run would apply. A branch's storage is a copy of
-    // production's, its applied sources included, and the run that applied them may not be.
-    const applied = await this.dependencies.storage.ontology.sources.getActive({
-      projectId: this.dependencies.id,
-      source: { projectionId: input.projectionId },
-    })
-    // A copy taken in the middle of a run holds part of its version: the branch applies the rest.
-    if (applied?.projectionRunId === runId && !applied.applying) {
-      return {
-        projectionId: input.projectionId,
-        runId,
-        queuedAt: applied.createdAt,
-        created: false,
-      }
-    }
-
-    const projectionRuns = requireProjectionRunStorage(this.dependencies.storage)
     // Most dispatches repeat an admitted one: the live commit event and the reconciler both
     // dispatch each version. Only admitProjectionRun creates a run, once the lake confirms its
     // version, and the run id hashes that version's dataset, id and creation time. An existing run
     // therefore needs no lake read.
-    const existing = await projectionRuns.getById({ projectId: this.dependencies.id, id: runId })
-    if (existing) {
-      await assertExistingRun(this.dependencies.storage, existing, identity)
+    const { existing, nextRunId } = await this.findRun(identity, input.restart ?? false)
+    if (existing) await assertExistingRun(this.dependencies.storage, existing, identity)
+    if (existing && !(input.restart && hasEnded(existing))) {
       return dispatchResult({ run: existing, created: false })
     }
 
+    // Read after the run: what it left when it ended is there.
+    const source = await this.dependencies.storage.ontology.sources.getActive({
+      projectId: this.dependencies.id,
+      source: { projectionId: input.projectionId },
+    })
+    if (existing && !mayRunAgain(existing, source)) {
+      return dispatchResult({ run: existing, created: false })
+    }
+
+    // The objects already hold what this run would apply. A branch's storage is a copy of
+    // production's, its applied sources included, and the run that applied them may not be.
+    if (source && holdsWhole(source, identity)) {
+      return {
+        projectionId: input.projectionId,
+        runId: source.projectionRunId,
+        queuedAt: source.createdAt,
+        created: false,
+      }
+    }
+
     return dispatchResult(
-      await admitProjectionRun(this.dependencies, input, { runId, identity, projection })
+      await admitProjectionRun(this.dependencies, input, { runId: nextRunId, identity, projection })
     )
   }
+
+  /** The run of this identity: its first, or with `last` its latest, and the id of the next one. */
+  private async findRun(
+    identity: ProjectionRunRecord["identity"],
+    last: boolean
+  ): Promise<{ readonly existing: ProjectionRunRecord | null; readonly nextRunId: string }> {
+    const projectId = this.dependencies.id
+    const projectionRuns = requireProjectionRunStorage(this.dependencies.storage)
+    let existing: ProjectionRunRecord | null = null
+
+    for (let number = 1; ; number++) {
+      const id = createProjectionRunId(projectId, identity, number)
+      const run = await projectionRuns.getById({ projectId, id })
+      if (!run) return { existing, nextRunId: id }
+      if (!last || !hasEnded(run)) return { existing: run, nextRunId: id }
+      existing = run
+    }
+  }
+}
+
+function hasEnded(run: ProjectionRunRecord): boolean {
+  return run.status !== "queued" && run.status !== "running"
+}
+
+/**
+ * Whether a run that ended may be followed by another of the same identity, given what the source
+ * holds since. One that succeeded is followed only where a run of another definition came after it,
+ * finished or not: code rolled back asks for what it had applied before. A superseded one is not: a
+ * later version replaces it.
+ */
+function mayRunAgain(run: ProjectionRunRecord, source: OntologySourceRecord | null): boolean {
+  if (run.identity.protocol !== "replacement") return false
+  if (run.status === "failed" || run.status === "cancelled") return true
+  if (run.status !== "succeeded" || !source) return false
+
+  return (
+    source.applying !== null ||
+    source.datasetVersion.versionId === run.identity.datasetVersion.versionId
+  )
+}
+
+/** Whether the source holds this very version, under this very definition, and nothing else. */
+function holdsWhole(
+  source: OntologySourceRecord,
+  identity: ProjectionRunRecord["identity"]
+): boolean {
+  return (
+    !source.applying &&
+    source.datasetVersion.datasetId === identity.datasetVersion.datasetId &&
+    source.datasetVersion.versionId === identity.datasetVersion.versionId &&
+    source.ontologyRevision === identity.ontologyRevision &&
+    source.projectionRevision === identity.projectionRevision &&
+    source.ownershipHash === identity.ownershipHash
+  )
 }
 
 /** Persists a new run once the lake confirms the dispatched version is one it can materialize. */

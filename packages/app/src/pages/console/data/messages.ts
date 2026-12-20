@@ -277,7 +277,7 @@ export const en = {
     runsDescription:
       "The latest 20, newest first. A run applies its version bit by bit: objects change while it runs.",
     lastRunFailedDescription:
-      "The objects it had already updated keep their new values. The next run finishes the rest.",
+      "The objects it had already updated keep their new values. A new run updates the rest when the project starts again, or when the dataset changes.",
   },
 } satisfies MessageTree
 
@@ -579,7 +579,7 @@ export const fr: Translation<DataMessages> = {
     runsDescription:
       "Les 20 dernières, les plus récentes d’abord. Une exécution applique sa version petit à petit : les objets changent pendant qu’elle tourne.",
     lastRunFailedDescription:
-      "Les objets déjà mis à jour gardent leurs nouvelles valeurs. La prochaine exécution terminera le reste.",
+      "Les objets déjà mis à jour gardent leurs nouvelles valeurs. Une nouvelle exécution mettra le reste à jour au prochain démarrage du projet, ou quand le jeu de données changera.",
   },
 }
 

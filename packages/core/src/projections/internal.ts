@@ -30,7 +30,7 @@ export {
   PROJECTION_TELEMETRY_BATCH_SIZE,
   ProjectionRunDispatcher,
 } from "./run-dispatch"
-export { createProjectionRunId } from "./run-id"
+export { createProjectionRunId, isProjectionRunId } from "./run-id"
 export { parseDatasetTimestamp } from "./timestamp"
 export { validateTelemetryProjectionFieldMapping } from "./validation"
 

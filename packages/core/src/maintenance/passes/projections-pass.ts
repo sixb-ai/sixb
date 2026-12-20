@@ -23,6 +23,9 @@ export interface ProjectionsPassInput {
  * looked up directly instead: every projection on the first pass (the cursor starts at the lake's
  * current position, and routes may have changed since the last process), and any projection
  * whose dispatch failed. A restart repeats that first pass, so the cursor needs no storage.
+ *
+ * That first lookup also runs again a version whose run failed, or that a run of other code came
+ * after. Later ones do not, or a run that keeps failing would start over at every pass.
  */
 export function projectionsPass(input: ProjectionsPassInput): MaintenancePass {
   const recovery = new ProjectionRecovery(input)
@@ -34,6 +37,8 @@ class ProjectionRecovery {
   private readonly descriptorsByDatasetId: ReadonlyMap<string, ProjectionDispatchDescriptor[]>
   /** Projections whose latest data version must be looked up rather than taken from the feed. */
   private readonly unverified: Set<string>
+  /** Projections looked up since the process started. */
+  private readonly started = new Set<string>()
   private readonly changes: LakeChangeReader
 
   constructor(private readonly input: ProjectionsPassInput) {
@@ -138,7 +143,9 @@ class ProjectionRecovery {
 
       for (const descriptor of siblings) {
         try {
-          if (version) await this.dispatch(descriptor, version, signal)
+          const restart = !this.started.has(descriptor.projectionId)
+          if (version) await this.dispatch(descriptor, version, signal, restart)
+          this.started.add(descriptor.projectionId)
           verified.push(descriptor.projectionId)
         } catch (error) {
           failures.push(dispatchFailure(descriptor, error))
@@ -152,7 +159,8 @@ class ProjectionRecovery {
   private async dispatch(
     descriptor: ProjectionDispatchDescriptor,
     version: Pick<DatasetVersion | DatasetLatestVersionSummary, "versionId" | "createdAt">,
-    signal: AbortSignal
+    signal: AbortSignal,
+    restart = false
   ): Promise<void> {
     signal.throwIfAborted()
     await this.input.dispatcher.dispatch({
@@ -162,6 +170,7 @@ class ProjectionRecovery {
         versionId: version.versionId,
         createdAt: version.createdAt.toISOString(),
       },
+      restart,
     })
   }
 }

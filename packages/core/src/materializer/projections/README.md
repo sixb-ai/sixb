@@ -43,7 +43,20 @@ What a run may read depends on the record (`mayReadChanges`):
 - Any other run reads the whole version. What another run left part of is not in its changes, so it
   compares every root, and deletes those the version does not hold.
 
-A new version replaces a run that keeps failing: it closes the source whatever the earlier run left.
+## What starts a run again
+
+An attempt that fails is tried again by the same run, until it gives up or the failure is one that
+trying again cannot change. The run then ends `failed`, and its source stays as its commits left it.
+Two things bring that source to a whole version, whatever run left it half applied:
+
+- **The dataset's next version.** Its run reads all of it and closes the source.
+- **The project's start.** It asks for the latest version of every projection's dataset
+  (`maintenance/passes/projections-pass.ts`). If the run of that version failed, or the source was
+  moved since by a run of other code, another run of the same version is queued, with its number in
+  its id (`projections/run-id.ts`). So a release that is rolled back finds its objects again.
+
+A start asks once for each projection, so a version that cannot apply costs one run per start. A
+run that is queued or running is never doubled.
 
 ## Entries that wait
 
