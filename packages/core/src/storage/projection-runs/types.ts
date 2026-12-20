@@ -204,8 +204,10 @@ export interface LockProjectionRunForMaterializationInput {
 export interface LockProjectionRunForMaterializationOptions {
   /**
    * The transaction updates the run before it commits, as a telemetry batch advances its
-   * checkpoint and a finish ends it. Without it, a provider may let the run's own lease renewal through while the fence
-   * holds: a SERIALIZABLE update after such a renewal fails as a serialization conflict.
+   * checkpoint and a finish ends it, so it has the run to itself from here on: what it reads next
+   * shows every commit of the run that was still landing. Without it, a provider may let such
+   * transactions in side by side: one would decide without the other's commit, then both would wait
+   * for each other to update the run.
    */
   readonly updatesRun?: boolean
 }
