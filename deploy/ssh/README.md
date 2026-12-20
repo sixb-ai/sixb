@@ -66,7 +66,8 @@ the host requirements (`src/check/`) and ships releases.
    pinned Bun and the dependencies, then runs the release's own runner, which inherits the lock.
 3. **Runner** (`src/server/release.ts`): pulls `.env`, builds, runs `sixb check --migrate --lake`
    (stopping the live release first when `sixb db migrate --check` exits 3, storage migrations
-   pending or an object type narrowed, or 4, an ontology migration run under way), starts the idle
+   pending or an object type narrowed, or 4, an ontology migration run under way; its orchestrator
+   stops last, so that it reads what the workers report as they stop), starts the idle
    slot, waits until it is healthy, moves the routes, moves the singletons, checks again, then makes
    the slot live and stops the other one. Each step that changes what serves records an undo; a
    failure runs them in reverse, which leaves the previous release serving. The runner reaches
