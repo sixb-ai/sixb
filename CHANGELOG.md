@@ -15,9 +15,13 @@ Sixb packages are versioned independently. Each release entry names the packages
   still run side by side.
 - Opening an object stays fast on PostgreSQL while others run slow searches or wait to edit the same
   objects: such work never takes a process's last connection.
+- On PostgreSQL, edits and Actions on different objects no longer make each other fail or wait.
 
 ### Upgrade notes
 
+- **Stop every process of the previous version, run `sixb db migrate`, then start this one.** The
+  two versions do not run side by side. `sixb deploy` does this for you. The previous version does
+  not start on a migrated database: to go back to it, restore your backup.
 - Each process keeps its PostgreSQL connections within a budget: 8 for `serve web`, 6 for
   `serve orchestrator`, 12 for workers, 6 for a running branch, which reaches production's
   database, and 20 elsewhere. The storage's pool and the lake's operations default to what it
