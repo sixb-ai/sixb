@@ -36,6 +36,13 @@ interface MergeEffectCounts {
   readonly deletes: number
 }
 
+/**
+ * Staged changes one insert of a merge sorts at most, so a large merge never sorts all it inserts
+ * at once. DuckLake writes a file per insert: a merge of a million changes writes about thirty,
+ * and compaction merges those that come out small.
+ */
+const MERGE_INSERT_BATCH_SEQUENCES = 32_768
+
 export async function applyDatasetMergeFromRelation(
   input: ApplyDatasetMergeFromRelationInput
 ): Promise<ApplyDatasetRowsResult> {
@@ -89,19 +96,29 @@ export async function applyDatasetMergeFromRelation(
       const selectedColumnsSql = input.dataset.schema.columns
         .map((column) => `source.${quoteIdentifier(column.name)}`)
         .join(", ")
-      const firstSequenceColumnName = firstSequenceName(input.sequenceColumnName)
-      await input.runtime.run(`
-      INSERT INTO ${targetTable} (${columnsSql})
-      SELECT ${selectedColumnsSql}
-      FROM ${finalChanges} AS source
-      WHERE ${kindColumn} = ${quoteSqlString("upsert")}
-        AND NOT EXISTS (
-          SELECT 1
-          FROM ${targetTable} AS target
-          WHERE ${keyMatchSql}
-        )
-      ORDER BY source.${quoteIdentifier(firstSequenceColumnName)}
-    `)
+      const firstSequence = `source.${quoteIdentifier(firstSequenceName(input.sequenceColumnName))}`
+
+      // Rows go in in the order their keys were first staged, which their row ids keep. Past one
+      // batch, each statement sorts one range of staged sequences, not the whole merge.
+      const ranges =
+        sourceRowCount <= MERGE_INSERT_BATCH_SEQUENCES
+          ? [""]
+          : await sequenceRanges(input.runtime, finalChanges, firstSequence)
+      for (const range of ranges) {
+        await input.runtime.run(`
+        INSERT INTO ${targetTable} (${columnsSql})
+        SELECT ${selectedColumnsSql}
+        FROM ${finalChanges} AS source
+        WHERE ${kindColumn} = ${quoteSqlString("upsert")}
+          ${range}
+          AND NOT EXISTS (
+            SELECT 1
+            FROM ${targetTable} AS target
+            WHERE ${keyMatchSql}
+          )
+        ORDER BY ${firstSequence}
+      `)
+      }
 
       return {
         dataChangeExpected: true,
@@ -203,6 +220,7 @@ async function withMaterializedFinalChanges<T>(
   run: (finalChangesTable: string, orderingChanged: boolean) => Promise<T>
 ): Promise<T> {
   const table = quoteIdentifier(`${input.stagingTableName}_final`)
+  const view = quoteIdentifier(`${input.stagingTableName}_final_view`)
   const acceptedTable = quoteIdentifier(`${input.stagingTableName}_accepted`)
 
   let outcome:
@@ -212,18 +230,30 @@ async function withMaterializedFinalChanges<T>(
     const sequenced = input.dataset.sequenceBy !== undefined
     const orderingChanged = sequenced ? await applySourceOrdering(input, acceptedTable) : false
     const ordinal = quoteIdentifier(input.sequenceColumnName)
-    const selectSql = sequenced
-      ? `SELECT source.*, source.${ordinal} AS ${quoteIdentifier(firstSequenceName(input.sequenceColumnName))}
-         FROM ${quoteIdentifier(input.stagingTableName)} AS source
-         JOIN ${acceptedTable} AS accepted ON source.${ordinal} = accepted.ordinal`
-      : finalChangesSelectSql(input, primaryKeyColumns)
-    await input.runtime.run(`CREATE TEMP TABLE ${table} AS ${selectSql}`)
-    outcome = { kind: "success", value: await run(table, orderingChanged) }
+    const firstSequence = quoteIdentifier(firstSequenceName(input.sequenceColumnName))
+    let finalChanges = table
+    if (sequenced) {
+      await input.runtime.run(`CREATE TEMP TABLE ${table} AS
+        SELECT source.*, source.${ordinal} AS ${firstSequence}
+        FROM ${quoteIdentifier(input.stagingTableName)} AS source
+        JOIN ${acceptedTable} AS accepted ON source.${ordinal} = accepted.ordinal`)
+    } else if (await stagesEachKeyOnce(input, primaryKeyColumns)) {
+      // Every staged change is already final: read them where they are staged, without a copy.
+      await input.runtime.run(`CREATE TEMP VIEW ${view} AS
+        SELECT *, ${ordinal} AS ${firstSequence} FROM ${quoteIdentifier(input.stagingTableName)}`)
+      finalChanges = view
+    } else {
+      await input.runtime.run(
+        `CREATE TEMP TABLE ${table} AS ${finalChangesSelectSql(input, primaryKeyColumns)}`
+      )
+    }
+    outcome = { kind: "success", value: await run(finalChanges, orderingChanged) }
   } catch (error) {
     outcome = { kind: "error", error }
   }
 
   try {
+    await input.runtime.run(`DROP VIEW IF EXISTS ${view}`)
     await input.runtime.run(`DROP TABLE IF EXISTS ${table}`)
     await input.runtime.run(`DROP TABLE IF EXISTS ${acceptedTable}`)
   } catch (cleanupError) {
@@ -237,6 +267,22 @@ async function withMaterializedFinalChanges<T>(
   }
 
   return outcome.value
+}
+
+/** Whether no key was staged twice, deletes included: then every staged change is final. */
+async function stagesEachKeyOnce(
+  input: ApplyDatasetMergeFromRelationInput,
+  primaryKeyColumns: readonly string[]
+): Promise<boolean> {
+  const keyColumnsSql = primaryKeyColumns.map((column) => quoteIdentifier(column)).join(", ")
+  const [row] = await input.runtime.query(`
+    SELECT EXISTS (
+      SELECT 1 FROM ${quoteIdentifier(input.stagingTableName)}
+      GROUP BY ${keyColumnsSql}
+      HAVING count(*) > 1
+    ) AS repeated
+  `)
+  return row?.repeated === false
 }
 
 function finalChangesSelectSql(
@@ -303,6 +349,27 @@ async function countMergeEffects(
     updates: row === undefined ? 0 : Number(getBigIntLike(row, "update_count")),
     deletes: row === undefined ? 0 : Number(getBigIntLike(row, "delete_count")),
   }
+}
+
+/** Filters splitting the final changes' first sequences into ranges of a batch each. */
+async function sequenceRanges(
+  runtime: DuckDbQueryRuntime,
+  finalChanges: string,
+  firstSequence: string
+): Promise<string[]> {
+  const [row] = await runtime.query(
+    `SELECT min(${firstSequence}) AS low, max(${firstSequence}) AS high FROM ${finalChanges} AS source`
+  )
+  if (row?.low === null || row?.low === undefined) return []
+
+  const low = getBigIntLike(row, "low")
+  const high = getBigIntLike(row, "high")
+  const step = BigInt(MERGE_INSERT_BATCH_SEQUENCES)
+  const ranges: string[] = []
+  for (let from = low; from <= high; from += step) {
+    ranges.push(`AND ${firstSequence} >= ${from} AND ${firstSequence} < ${from + step}`)
+  }
+  return ranges
 }
 
 async function countRows(runtime: DuckDbQueryRuntime, relationSql: string): Promise<number> {
