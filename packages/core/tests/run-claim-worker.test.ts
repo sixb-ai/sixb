@@ -65,7 +65,7 @@ class TestWorker extends RunClaimWorker<TestRun> {
   ) {
     super({
       projectId,
-      kind: "test",
+      kind: "pipeline",
       runs: store,
       executions: { getById: async () => null },
       concurrency,
@@ -129,7 +129,9 @@ describe("RunClaimWorker", () => {
       await worker.stop()
       expect(runs.handBacks).toEqual([])
       expect(logged.mock.calls).toEqual([
-        ["[SixbWorker] Test run 'run-1' lost its lease during attempt 1; another claim took it."],
+        [
+          "[SixbWorker] Pipeline run 'run-1' lost its lease during attempt 1; another claim took it.",
+        ],
       ])
     } finally {
       logged.mockRestore()
@@ -173,7 +175,7 @@ describe("RunClaimWorker", () => {
 
       expect(logged.mock.calls).toEqual([
         [
-          "[SixbWorker] Test run 'run-1' lost its lease during attempt 1; attempt 2 after 2026-12-17T10:00:20.000Z. Reason: Its lease could not be renewed in time.",
+          "[SixbWorker] Pipeline run 'run-1' lost its lease during attempt 1; attempt 2 after 2026-12-17T10:00:20.000Z. Reason: Its lease could not be renewed in time.",
         ],
       ])
     } finally {
@@ -260,7 +262,7 @@ describe("RunClaimWorker", () => {
       ])
       expect(logged.mock.calls).toEqual([
         [
-          `[SixbWorker] Test run 'run-1' failed attempt ${attempt}; ${next}. Reason: source unavailable at read (source.ts:1:1)`,
+          `[SixbWorker] Pipeline run 'run-1' failed attempt ${attempt}; ${next}. Reason: source unavailable at read (source.ts:1:1)`,
         ],
       ])
     } finally {
@@ -286,7 +288,7 @@ describe("RunClaimWorker", () => {
       expect(runs.handBacks).toEqual([])
       expect(logged.mock.calls).toEqual([
         [
-          "[SixbWorker] Test run 'run-1' lost its lease during attempt 2; attempt 3 after 2026-12-17T10:01:00.000Z. Reason: Its lease could not be renewed in time.",
+          "[SixbWorker] Pipeline run 'run-1' lost its lease during attempt 2; attempt 3 after 2026-12-17T10:01:00.000Z. Reason: Its lease could not be renewed in time.",
         ],
       ])
     } finally {

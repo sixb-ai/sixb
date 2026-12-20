@@ -283,6 +283,11 @@ export {
   type WebhookRunStorageContractSuiteOptions,
 } from "./webhook-run-storage-contract"
 export {
+  runWorkWakeupsContractSuite,
+  type WorkWakeupsContractStorage,
+  type WorkWakeupsContractSuiteOptions,
+} from "./work-wakeups-contract"
+export {
   createTestAutomaticWorkflowExecution,
   createTestWorkflowExecution,
 } from "./workflow-execution"

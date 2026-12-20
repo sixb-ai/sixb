@@ -58,6 +58,7 @@ import { InMemoryTimeseriesStorage } from "../timeseries/store"
 import { createTransactionStorageProxy, throwNestedStorageTransaction } from "../transaction"
 import type { Storage, StorageTransactionOptions } from "../types"
 import { InMemoryWebhookRunStorage, type WebhookRunStorage } from "../webhook-runs"
+import { announceReadyWork, InProcessWakeups, type WorkWakeups } from "../work-wakeups"
 import { InMemoryWorkflowRunStorage, type WorkflowRunStorage } from "../workflow-runs"
 import {
   branchCopyExecution,
@@ -184,6 +185,8 @@ export class InMemoryStorage implements Storage {
   readonly maintenanceHeartbeats: MaintenanceHeartbeatStorage
   readonly lakeRetentionRuns: LakeRetentionRunStorage
   readonly jobs: JobStorage
+  private readonly ownWakeups = new InProcessWakeups()
+  readonly wakeups: WorkWakeups = this.ownWakeups
   readonly connectorConnections: ConnectorConnectionStorage
   readonly activity: ActivityStorage
 
@@ -204,6 +207,18 @@ export class InMemoryStorage implements Storage {
     this.connectorConnectionStorage = new InMemoryConnectorConnectionStorage(
       options.connectorConnections
     )
+    announceReadyWork(
+      {
+        syncRuns: this.syncRunStorage,
+        pipelineRuns: this.pipelineRunStorage,
+        projectionRuns: this.projectionRunStorage,
+        workflowRuns: this.workflowRunStorage,
+        agents: this.agentStorage,
+        jobs: this.jobStorage,
+      },
+      this.ownWakeups
+    )
+
     const scope = createStorageOperationScope(
       (run) => this.withStorageOperation(run),
       () => this.assertRootOperationAvailable()
@@ -362,7 +377,7 @@ export class InMemoryStorage implements Storage {
       throwNestedStorageTransaction()
     }
 
-    return this.withTransactionLock(async () => {
+    const transact = async () => {
       const snapshot = this.snapshot()
       let active = true
       const tx = createTransactionStorageProxy(this.createTransactionStorage(), () => active)
@@ -401,7 +416,9 @@ export class InMemoryStorage implements Storage {
         this.activeTransactionTokens.delete(transactionToken)
         active = false
       }
-    })
+    }
+
+    return this.withTransactionLock(() => this.ownWakeups.afterCommit(transact))
   }
 
   private async withStorageOperation<T>(run: () => Promise<T> | T): Promise<T> {

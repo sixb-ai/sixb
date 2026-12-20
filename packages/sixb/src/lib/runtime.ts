@@ -190,6 +190,7 @@ export async function startOrchestratorRuntime(
       ? new JobWorker({
           projectId: sixb.id,
           jobs: sixb.storage.jobs,
+          wakeups: sixb.storage.wakeups,
           kinds,
           slots: ORCHESTRATOR_JOB_SLOTS,
         })

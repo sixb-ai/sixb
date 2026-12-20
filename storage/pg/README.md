@@ -97,7 +97,7 @@ limit. Tested with pgvector 0.8.1.
 | Option | Default | Why you would set it |
 | --- | --- | --- |
 | `maxConcurrentAggregates` | `1` | Root count/facet calculations admitted at once; keep below `max` to leave connections for pages. Increase for larger database CPUs after measuring. |
-| `max` | `10` | Pool size. Size it per role, not per project — an API replica and a worker each get their own pool. Lease renewals connect outside it, on up to 2 more. |
+| `max` | `10` | Pool size. Size it per role, not per project — an API replica and a worker each get their own pool. A process that runs workers connects outside it too: up to 2 more for lease renewals, and 1 that listens for queued work. |
 | `statementTimeoutMillis` | unset | A single stalled query can otherwise pin its connection until the process restarts. Keep it generous or unset for workers that run long bulk writes. |
 | `idleInTransactionSessionTimeoutMillis` | unset | Aborts transactions left open and idle, releasing the connection. |
 | `idleTimeoutMillis` | `60000` | Returns idle connections to the server. Longer keeps quiet apps warm, but holds slots: the pools of every role and replica must fit `max_connections`. |
@@ -111,6 +111,10 @@ Call `close()` on shutdown.
 `prepare` defaults to `true`, which is correct for a direct connection. In PgBouncer transaction
 mode, server-side prepared statements need PgBouncer >= 1.21 with `max_prepared_statements > 0`; set
 `prepare: false` for an older PgBouncer, or when that setting is `0`.
+
+A pooler in transaction mode delivers no notifications (`LISTEN`), so workers are not woken when work
+is queued: they look for it every second, and log a warning once. Connect workers to PostgreSQL
+directly, or through a session-mode pool, for work to start at once.
 
 ## Transactions
 
@@ -160,6 +164,29 @@ A transaction that also updates the run, as a telemetry batch advancing its chec
 ending it, asks for `updatesRun` and locks `FOR UPDATE`: at SERIALIZABLE, its update would fail after
 a renewal committed beside it. Both are short. Sync, pipeline and workflow runs lock their rows only in short transactions
 that read and write the run itself, with no commit under them, and keep `FOR UPDATE`.
+
+### Work wake-ups
+
+Workers do not wait for their next look: the write that makes work ready notifies them. Migration
+`148-work-wakeups` adds triggers that call `pg_notify('sixb_work', …)` with the schema and a topic
+(`sync`, `workflow`, `job:<kind>`…), so every process hears of it once that write commits, whichever
+code made it.
+
+- **One listener per process.** `PgWorkWakeups` opens one `LISTEN` connection, outside the pool, from
+  the first worker that watches to the last. The driver reopens it when it drops, and every worker
+  then looks once, for what was notified meanwhile.
+- **Hearing is proven.** `LISTEN` succeeds behind a pooler that will never deliver anything. The
+  listener sends itself a notification through the pool, and counts as hearing once it comes back.
+  Until then workers look every second; after 10 s it says so, and keeps trying.
+- **Time notifies nobody.** A lease that ends or a delay that passes writes nothing, so an idle
+  worker asks when the next one is due (`nextReadyMs`), on the database's clock, and looks then.
+- **Ontology commits notify nobody by themselves.** PostgreSQL takes one lock for the whole server
+  from a transaction's notification to the end of its commit, so transactions that notify commit one
+  after the other. The outbox has no trigger for that reason. A transaction that queues a run or a job
+  does notify; keep it short.
+
+A table whose rows workers claim needs its triggers here, its topic in `WorkTopic`, its writes in
+`announceReadyWork`, and when its held or delayed rows are ready in `READY_AT`.
 
 ## Branches
 

@@ -12594,6 +12594,36 @@ describe("AgentWorker", () => {
     }
   })
 
+  // Removal proof: leave the storage's wake-ups out of `AgentWorker.watch`; no activity tells the
+  // broker of a node, which waits for the next poll.
+  test("starts a workflow's agent node handed back while it is idle without waiting for its next poll", async () => {
+    const { sixb, runs, nodeRunId } = await queueWorkflowAgentNode({
+      model: structuredAnswerModel(),
+      runId: "workflow-node-wakes",
+    })
+    const held = await runs.agentNodes.claimNext({ projectId: PROJECT_ID })
+    const emptyClaims = countEmptyNodeClaims(sixb)
+    jest.useFakeTimers()
+    const worker = new AgentWorker(sixb, workerOptions())
+    try {
+      await worker.start()
+      await underFakeTime(() => emptyClaims() > 0, "worker idle", 0)
+      await runs.agentNodes.handBack({
+        projectId: PROJECT_ID,
+        nodeRunId,
+        executionToken: held?.run.execution?.token ?? "",
+        spentAttempt: false,
+      })
+
+      expect(
+        await underFakeTime(() => terminalAgentNode(runs, nodeRunId), "node ran", 0)
+      ).toMatchObject({ status: "succeeded" })
+    } finally {
+      await stopUnderFakeTime(worker)
+      jest.useRealTimers()
+    }
+  })
+
   // Leases run on fake time: renewals and the repair pass happen when the test moves the clock.
   test("keeps a turn that outlives its first lease, renewing it on the run", async () => {
     // Regression proof: return true from the turn's renew in AgentWorker.holdTurn without renewing

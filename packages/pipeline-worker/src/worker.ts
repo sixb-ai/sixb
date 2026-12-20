@@ -34,6 +34,7 @@ export class PipelineWorker extends RunClaimWorker<PipelineRunRecord> {
     super({
       projectId: host.id,
       kind: "pipeline",
+      wakeups: host.storage.wakeups,
       runs: pipelineRunsStorage,
       executions: host.storage.executions,
       concurrency: options.concurrency,

@@ -1,9 +1,12 @@
 import { waitUnlessAborted } from "../shared/backoff"
 import { RUN_LEASE_MS } from "../storage/run-claim"
+import type { WorkWatch } from "../storage/work-wakeups"
 import { Worker } from "./worker"
 
 /** How long a worker with free slots waits before it looks again, when it found nothing ready. */
 const IDLE_MS = 1_000
+/** The longest it waits when its storage tells it of queued work: a wake-up can be lost. */
+const WATCHED_IDLE_MS = 5_000
 const MAX_CONSECUTIVE_CLAIM_FAILURES = 5
 /**
  * A claim still pending after this counts as failed. A database client can leave a query pending
@@ -13,8 +16,9 @@ const CLAIM_TIMEOUT_MS = 60_000
 
 /**
  * A worker that claims its work from a table, a run, a job or a turn, and holds each claim in one
- * of its slots. It claims while a slot is free. With nothing ready it waits a second, or until a
- * claim it held ends, which may leave another ready, or until `watch` says work was queued.
+ * of its slots. It claims while a slot is free. With nothing ready it waits until a claim it held
+ * ends, which may leave another ready, until `watch` says work is, or until work that was waiting
+ * for a time is due; without `watch`, a second.
  *
  * The slots are the worker's, not its claim loop's. Five claims that fail in a row throw, and the
  * loop restarts as `Worker` restarts any `run` that throws, while the claims it holds go on under
@@ -25,7 +29,7 @@ export abstract class ClaimWorker<T> extends Worker {
   /** Claims this worker holds at once. */
   readonly concurrency: number
   private readonly claimsHeld = new Set<Promise<void>>()
-  /** Ends an idle or full wait early: a claim this worker held ended, or work was queued. */
+  /** Ends an idle or full wait early: a claim this worker held ended, or work is ready. */
   private wake = new AbortController()
 
   constructor(concurrency: number | undefined) {
@@ -54,10 +58,12 @@ export abstract class ClaimWorker<T> extends Worker {
   protected abstract hold(item: T, claimedAt: number, signal: AbortSignal): Promise<void>
 
   /**
-   * Calls `onReady` when work is queued, so an idle worker claims it at once rather than at its next
-   * look, and returns how to stop. Without it, the worker looks every second.
+   * Calls `onReady` when work may be ready, so an idle worker claims it at once rather than at its
+   * next look. Without a watch, the worker looks every second.
    */
-  protected watch?(onReady: () => void): Promise<() => void>
+  protected watch(_onReady: () => void): WorkWatch | undefined | Promise<WorkWatch | undefined> {
+    return undefined
+  }
 
   /**
    * Lets go of what a claim took once its timeout had passed. No slot holds it, and its lease lapses
@@ -67,12 +73,12 @@ export abstract class ClaimWorker<T> extends Worker {
 
   protected async run(signal: AbortSignal): Promise<void> {
     const claiming = AbortSignal.any([signal, this.drainSignal])
-    const unwatch = (await this.watch?.(() => this.wakeUp())) ?? (() => {})
+    const watch = await this.watch(() => this.wakeUp())
 
     try {
-      await this.claimLoop(signal, claiming)
+      await this.claimLoop(signal, claiming, watch)
     } finally {
-      unwatch()
+      watch?.stop()
     }
   }
 
@@ -84,8 +90,14 @@ export abstract class ClaimWorker<T> extends Worker {
    * Claims while a slot is free, and holds each claim in its slot. Returns once `claiming` aborts,
    * and throws after five claims in a row fail, in both cases leaving the claims it holds to run.
    */
-  private async claimLoop(signal: AbortSignal, claiming: AbortSignal): Promise<void> {
+  private async claimLoop(
+    signal: AbortSignal,
+    claiming: AbortSignal,
+    watch: WorkWatch | undefined
+  ): Promise<void> {
     let failures = 0
+    /** Whether the last look found nothing either, with no wake-up since. */
+    let quiet = false
 
     while (!claiming.aborted) {
       // Taken before the slot count and the claim: a wake while either runs is not missed.
@@ -116,12 +128,46 @@ export abstract class ClaimWorker<T> extends Worker {
       }
 
       if (item === null) {
-        await waitUnlessAborted(IDLE_MS, woken)
+        const idleMs = watch ? await this.watchedIdleMs(watch, quiet, woken) : IDLE_MS
+        await waitUnlessAborted(idleMs, woken)
+        quiet = !woken.aborted
         continue
       }
 
+      quiet = false
       this.keep(this.hold(item, claimedAt, signal))
     }
+  }
+
+  /**
+   * How long a watched worker waits after a look that found nothing: until what waits for a time of
+   * its own is due, such as a lost worker's lease. After a wake-up, its first wait is a second at
+   * most: another worker's claim may have held what its look passed over.
+   */
+  private async watchedIdleMs(
+    watch: WorkWatch,
+    quiet: boolean,
+    woken: AbortSignal
+  ): Promise<number> {
+    const longest = quiet ? WATCHED_IDLE_MS : IDLE_MS
+
+    let readyMs: number | null
+    try {
+      const asked = withinClaimTimeout(watch.nextReadyMs(), this.constructor.name)
+      const answered = await Promise.race([asked, untilAborted(woken)])
+      // Woken: there is nothing left to wait for.
+      if (answered === undefined) {
+        asked.catch(() => undefined)
+        return 0
+      }
+      readyMs = answered
+    } catch {
+      // The next claim meets the same outage, and counts it.
+      return IDLE_MS
+    }
+
+    if (readyMs === null) return longest
+    return readyMs > 0 ? Math.min(readyMs, longest) : IDLE_MS
   }
 
   /** What a claim that timed out still takes, if anything, is let go of: no slot holds it. */

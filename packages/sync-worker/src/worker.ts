@@ -43,6 +43,7 @@ export class SyncWorker extends RunClaimWorker<SyncRunRecord> {
     super({
       projectId: host.id,
       kind: "sync",
+      wakeups: host.storage.wakeups,
       runs: requireSyncRuns(host),
       executions: host.storage.executions,
       concurrency: options.concurrency,

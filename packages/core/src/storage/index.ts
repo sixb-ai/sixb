@@ -1076,6 +1076,7 @@ export {
   WEBHOOK_RUN_FAILURE_CODES,
   WebhookRunError,
 } from "./webhook-runs"
+export type { WatchWorkInput, WorkTopic, WorkWakeups, WorkWatch } from "./work-wakeups"
 export type {
   CancelLostWorkflowRunInput,
   CancelledWorkflowRun,

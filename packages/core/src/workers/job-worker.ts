@@ -1,5 +1,6 @@
 import type { ClaimedJob, JobLeaseInput, JobStorage } from "../storage/jobs"
 import { JOB_MAX_ATTEMPTS } from "../storage/jobs"
+import type { WorkTopic, WorkWakeups, WorkWatch } from "../storage/work-wakeups"
 import { ClaimWorker, withinLease } from "./claim-worker"
 import { keepLease, type RunLease } from "./run-claim-worker"
 
@@ -36,6 +37,8 @@ export class RetryLater extends Error {
 export interface JobWorkerConfig {
   readonly projectId: string
   readonly jobs: Pick<JobStorage, "claimNext" | "renew" | "complete" | "retry" | "handBack">
+  /** Tells the worker when a job of its kinds may be ready. Without it, it looks every second. */
+  readonly wakeups?: WorkWakeups
   /** A handler for each kind the worker claims. */
   readonly kinds: Readonly<Record<string, JobHandler>>
   /** Jobs it runs at once. Defaults to 1. */
@@ -51,6 +54,7 @@ export interface JobWorkerConfig {
 export class JobWorker extends ClaimWorker<ClaimedJob> {
   private readonly projectId: string
   private readonly jobs: JobWorkerConfig["jobs"]
+  private readonly wakeups: WorkWakeups | undefined
   private readonly handlers: ReadonlyMap<string, JobHandler>
   private readonly kinds: readonly string[]
 
@@ -58,11 +62,17 @@ export class JobWorker extends ClaimWorker<ClaimedJob> {
     super(config.slots)
     this.projectId = config.projectId
     this.jobs = config.jobs
+    this.wakeups = config.wakeups
     this.handlers = new Map(Object.entries(config.kinds))
     this.kinds = [...this.handlers.keys()]
     if (this.handlers.size === 0) {
       throw new Error("[SixbWorker] A job worker needs a handler for at least one kind.")
     }
+  }
+
+  protected override watch(onReady: () => void): WorkWatch | undefined {
+    const topics = this.kinds.map((kind): WorkTopic => `job:${kind}`)
+    return this.wakeups?.watch({ projectId: this.projectId, topics, onReady })
   }
 
   protected claim(): Promise<ClaimedJob | null> {

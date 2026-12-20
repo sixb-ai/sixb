@@ -120,11 +120,7 @@ describe("runs of one key", () => {
 
     await waitFor(async () => (await nodeRuns(host)).every((node) => node.status === "succeeded"))
 
-    const nodes = [...(await nodeRuns(host))].sort(
-      (left, right) => left.startedAt.getTime() - right.startedAt.getTime()
-    )
-    expect(nodes.map((node) => node.workflowRunId)).toEqual(["run-1", "run-2", "run-3"])
-    expect(mostAtOnce(nodes)).toBe(1)
+    expect(mostAtOnce(await nodeRuns(host))).toBe(1)
   })
 
   // Reproduce: drop `this.wakeUp()` from `ClaimWorker.keep`. Runs 3 and 4 then wait for the

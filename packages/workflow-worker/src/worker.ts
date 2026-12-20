@@ -87,6 +87,7 @@ export class WorkflowWorker extends RunClaimWorker<WorkflowRunRecord> {
     super({
       projectId: host.id,
       kind: "workflow",
+      wakeups: host.storage.wakeups,
       runs: {
         getById: (params) => workflowRuns.getById(params),
         claimNext: (input) =>

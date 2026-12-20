@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, jest, test } from "bun:test"
+import type { WorkWatch } from "../src/storage"
 import { ClaimWorker } from "../src/workers/claim-worker"
 
 afterEach(() => {
@@ -46,7 +47,145 @@ class TestClaimWorker extends ClaimWorker<string> {
   }
 }
 
+/** A worker its storage wakes, which says when the next work it knows of is ready. */
+class WatchingClaimWorker extends TestClaimWorker {
+  looks = 0
+  stopped = false
+  nextReadyMs: WorkWatch["nextReadyMs"] = async () => null
+  wakeUpNow: () => void = () => {}
+
+  constructor() {
+    super(
+      async () => {
+        this.looks += 1
+        return null
+      },
+      async () => {}
+    )
+  }
+
+  protected override watch(onReady: () => void): WorkWatch {
+    this.wakeUpNow = onReady
+    return {
+      nextReadyMs: () => this.nextReadyMs(),
+      stop: () => {
+        this.stopped = true
+      },
+    }
+  }
+
+  /** Lets the second look after a start or a wake-up go by, a second on. */
+  async settle(): Promise<void> {
+    await flush()
+    await advance(1_000)
+    this.looks = 0
+  }
+}
+
 describe("ClaimWorker", () => {
+  // Reproduce: wait `IDLE_MS` in `claimLoop` whatever `watch` returned; the worker looks again every
+  // second. Or drop the wake from `run`; it claims at its next look, five seconds on.
+  test("a worker its storage wakes claims at once, and otherwise looks every five seconds", async () => {
+    jest.useFakeTimers()
+    const worker = new WatchingClaimWorker()
+    await worker.start()
+    await flush()
+    expect(worker.looks).toBe(1)
+
+    await worker.settle()
+    await advance(4_900)
+    expect(worker.looks).toBe(0)
+
+    worker.wakeUpNow()
+    await flush()
+    expect(worker.looks).toBe(1)
+
+    // Another worker's claim may have held what that look passed over: one more, a second later.
+    await advance(1_000)
+    expect(worker.looks).toBe(2)
+    await advance(4_900)
+    expect(worker.looks).toBe(2)
+    await advance(100)
+    expect(worker.looks).toBe(3)
+
+    await worker.stop()
+    expect(worker.stopped).toBe(true)
+  })
+
+  // Reproduce: return `longest` from `watchedIdleMs` without `readyMs`; a run whose worker was killed
+  // is taken back up to five seconds after its lease ends.
+  test("looks when the next work it knows of is ready, such as a lost worker's run", async () => {
+    jest.useFakeTimers()
+    const worker = new WatchingClaimWorker()
+    await worker.start()
+    await worker.settle()
+
+    const leaseEnds = Date.now() + 7_300
+    worker.nextReadyMs = async () => leaseEnds - Date.now()
+
+    // The wait under way ends first, then the next one stops when the lease does.
+    await advance(5_000)
+    expect(worker.looks).toBe(1)
+    await advance(2_200)
+    expect(worker.looks).toBe(1)
+    await advance(100)
+    expect(worker.looks).toBe(2)
+
+    await worker.stop()
+  })
+
+  // `setTimeout` fires at once past 2^31 - 1 ms, about 25 days. Reproduce: return `readyMs` from
+  // `watchedIdleMs` without its longest wait; the worker looks without a pause.
+  test("work that is ready further away than a timer counts leaves the worker idle", async () => {
+    const worker = new WatchingClaimWorker()
+    worker.nextReadyMs = async () => 365 * 24 * 60 * 60_000
+
+    jest.useFakeTimers()
+    await worker.start()
+    await worker.settle()
+    await advance(10_000)
+
+    expect(worker.looks).toBe(2)
+    await worker.stop()
+  })
+
+  // Work that may be ready already: a storage that hears no other process, or a run another claim
+  // holds. Reproduce: wait `readyMs` as it is; the worker looks without a pause.
+  test.each([
+    ["may be ready already", async () => 0],
+    ["is overdue", async () => -5_000],
+    [
+      "cannot be read",
+      async () => {
+        throw new Error("database restarting")
+      },
+    ],
+  ])("looks every second while what is next %s", async (_what, nextReadyMs) => {
+    jest.useFakeTimers()
+    const worker = new WatchingClaimWorker()
+    worker.nextReadyMs = nextReadyMs
+    await worker.start()
+    await worker.settle()
+
+    await advance(3_000)
+    expect(worker.looks).toBe(3)
+    await worker.stop()
+  })
+
+  test("a wake-up ends the wait for an answer that never comes", async () => {
+    jest.useFakeTimers()
+    const worker = new WatchingClaimWorker()
+    worker.nextReadyMs = () => new Promise(() => {})
+    await worker.start()
+    await flush()
+
+    worker.wakeUpNow()
+    await flush()
+    expect(worker.looks).toBe(2)
+
+    await worker.stop()
+  })
+
   // Reproduce: await `this.claim()` without `withinClaimTimeout`; the loop waits on the first claim
   // for good, never retries, and never stops.
   test("a claim that never settles counts as failed, so the loop recovers and stops", async () => {

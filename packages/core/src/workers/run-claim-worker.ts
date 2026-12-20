@@ -10,6 +10,7 @@ import type {
   TakenRun,
 } from "../storage"
 import { RUN_LEASE_MS } from "../storage/run-claim"
+import type { WorkWakeups, WorkWatch } from "../storage/work-wakeups"
 import { ClaimWorker, withinLease } from "./claim-worker"
 import { WorkerAbortError } from "./errors"
 
@@ -41,9 +42,11 @@ export type HeldRun<TRun> = TakenRun<TRun> & {
 
 export interface RunClaimWorkerConfig<TRun> {
   readonly projectId: string
-  /** What its runs are, as messages name them: `pipeline` gives "pipeline run 'r1'". */
-  readonly kind?: string
+  /** What its runs are: the work it watches for, and how messages name them, "pipeline run 'r1'". */
+  readonly kind: "sync" | "pipeline" | "projection" | "workflow"
   readonly runs: RunClaimStorage<TRun>
+  /** Tells the worker when a run of its kind may be ready. Without it, it looks every second. */
+  readonly wakeups?: WorkWakeups
   /** Where a run's durable execution is read. */
   readonly executions: Pick<ExecutionStorage, "getById">
   /** Runs this worker executes at once. Defaults to 1. */
@@ -70,8 +73,9 @@ const RUN_RETRY_BACKOFF: BackoffPolicy = { initialMs: 1_000, maxMs: 60_000 }
  */
 export abstract class RunClaimWorker<TRun extends ClaimedRun> extends ClaimWorker<TakenRun<TRun>> {
   protected readonly projectId: string
-  private readonly kind: string | undefined
+  private readonly kind: RunClaimWorkerConfig<TRun>["kind"]
   private readonly runs: RunClaimStorage<TRun>
+  private readonly wakeups: WorkWakeups | undefined
   private readonly executions: Pick<ExecutionStorage, "getById">
   private readonly maxAttempts: number
 
@@ -80,6 +84,7 @@ export abstract class RunClaimWorker<TRun extends ClaimedRun> extends ClaimWorke
     this.projectId = config.projectId
     this.kind = config.kind
     this.runs = config.runs
+    this.wakeups = config.wakeups
     this.executions = config.executions
     this.maxAttempts = config.maxAttempts ?? RUN_MAX_ATTEMPTS
   }
@@ -113,6 +118,10 @@ export abstract class RunClaimWorker<TRun extends ClaimedRun> extends ClaimWorke
     )
   }
 
+  protected override watch(onReady: () => void): WorkWatch | undefined {
+    return this.wakeups?.watch({ projectId: this.projectId, topics: [this.kind], onReady })
+  }
+
   protected claim(): Promise<TakenRun<TRun> | null> {
     return this.runs.claimNext({ projectId: this.projectId })
   }
@@ -130,7 +139,7 @@ export abstract class RunClaimWorker<TRun extends ClaimedRun> extends ClaimWorke
 
     const held = { projectId: this.projectId, id: run.id, executionToken: execution.token }
     return holdClaim({
-      name: this.kind ? `${this.kind} run '${run.id}'` : `run '${run.id}'`,
+      name: `${this.kind} run '${run.id}'`,
       claimedAt,
       signal,
       attempt: run.attempt,

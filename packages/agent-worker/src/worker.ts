@@ -25,6 +25,7 @@ import type {
   AgentRunRecord,
   ConversationAgentRunRecord,
   WorkflowAgentNodeRunRecord,
+  WorkWatch,
 } from "@sixb/core/storage"
 import { normalizeApiBaseUrl } from "./api-url"
 import { workerChildren } from "./child-runner"
@@ -137,15 +138,33 @@ export class AgentWorker extends ClaimWorker<AgentWork> {
   }
 
   /**
-   * A queued turn wakes an idle wait, so a conversation's answer starts without waiting out the
-   * poll. Without the activity stream, the poll alone finds it.
+   * The storage says when a turn or a node is ready. A queued turn's activity on the broker says it
+   * too: someone waits for its answer, and a storage may hear nothing of other processes' writes.
    */
-  protected async watch(onReady: () => void): Promise<() => void> {
+  protected override async watch(onReady: () => void): Promise<WorkWatch | undefined> {
+    const projectId = this.requireContext().id
+    const unsubscribe = await this.watchActivity(projectId, onReady)
+    const stored = this.host.storage.wakeups?.watch({
+      projectId,
+      topics: ["agent.turn", "agent.node"],
+      onReady,
+    })
+
+    return {
+      nextReadyMs: async () => (stored ? stored.nextReadyMs() : 0),
+      stop: () => {
+        unsubscribe()
+        stored?.stop()
+      },
+    }
+  }
+
+  private async watchActivity(projectId: string, onReady: () => void): Promise<() => void> {
     try {
-      return await subscribeQueuedAgentTurns(this.host.broker, this.requireContext().id, onReady)
+      return await subscribeQueuedAgentTurns(this.host.broker, projectId, onReady)
     } catch (error) {
       console.error(
-        "[SixbAgentWorker] Could not watch for queued agent turns; claiming at each poll.",
+        "[SixbAgentWorker] Could not watch for queued agent turns on the broker.",
         error
       )
       return () => {}

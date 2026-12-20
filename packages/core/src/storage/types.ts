@@ -299,6 +299,7 @@ export type {
   WebhookRunStorage,
 } from "./webhook-runs"
 export { WEBHOOK_RUN_FAILURE_CODES, WebhookRunError } from "./webhook-runs"
+export type { WatchWorkInput, WorkTopic, WorkWakeups, WorkWatch } from "./work-wakeups"
 export type {
   CancelLostWorkflowRunInput,
   CancelledWorkflowRun,
@@ -366,6 +367,7 @@ export {
 
 import type { Branches } from "../provider-branches"
 import type { ProviderScope } from "../provider-scope"
+import type { WorkWakeups } from "./work-wakeups"
 
 export interface StorageTransactionOptions {
   /**
@@ -410,6 +412,8 @@ export interface Storage {
   lakeRetentionRuns?: LakeRetentionRunStorage
   /** Work that belongs to no run, claimed and leased as runs are. */
   jobs: JobStorage
+  /** Wakes idle workers when there is work to claim. Without it, they look every second. */
+  readonly wakeups?: WorkWakeups
   connectorConnections?: ConnectorConnectionStorage
   activity?: ActivityStorage
 
