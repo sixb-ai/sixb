@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite"
 import {
+  agentRunEndCancelsCalls,
   agentRunMayHoldCalls,
   assertAgentRunExecution,
   assertAgentRunFinishPayload,
@@ -493,8 +494,10 @@ export class SqliteAgentRunStore implements AgentRunStore {
           )
 
         this.releaseThread(run, completedAt)
-        if (agentRunMayHoldCalls(rowToRunRecord(run)))
-          this.settleApprovals(run.kind, input, completedAt)
+        const record = rowToRunRecord(run)
+        if (agentRunMayHoldCalls(record) && agentRunEndCancelsCalls(record, input)) {
+          this.cancelApprovals(record, completedAt)
+        }
 
         return this.requireRun(input.projectId, input.id)
       })
@@ -502,33 +505,24 @@ export class SqliteAgentRunStore implements AgentRunStore {
   }
 
   /**
-   * A turn that pauses keeps its calls for their decision. A turn that ends any other way cancels
-   * the ones still waiting, a late one included, and never resumes on the rest. A child that fails
-   * or is cancelled takes its own pending calls with it.
+   * Cancels the calls still waiting as the run ends, a late one included. A turn then never resumes
+   * on the rest; a child leaves its turn's.
    */
-  private settleApprovals(
-    kind: AgentRunRecord["kind"],
-    input: FinishAgentRunInput,
-    completedAt: Date
-  ): void {
-    if (input.finishReason === "awaiting_approval") return
-    const turn = kind === "conversation"
-    if (!turn && input.status === "succeeded") return
-
+  private cancelApprovals(run: AgentRunRecord, completedAt: Date): void {
     this.db
       .query(
         `UPDATE agent_approvals SET status = 'cancelled'
          WHERE project_id = ? AND status = 'pending' AND (run_id = ? OR caller_run_id = ?)`
       )
-      .run(input.projectId, input.id, input.id)
-    if (!turn) return
+      .run(run.projectId, run.id, run.id)
+    if (run.kind !== "conversation") return
     this.db
       .query(
         `UPDATE agent_approvals SET turn_stopped_at = ?
          WHERE project_id = ? AND run_id = ?
            AND reported_in_message_id IS NULL AND turn_stopped_at IS NULL`
       )
-      .run(completedAt.toISOString(), input.projectId, input.id)
+      .run(completedAt.toISOString(), run.projectId, run.id)
   }
 
   async getById(params: { projectId: string; id: string }): Promise<AgentRunRecord | null> {

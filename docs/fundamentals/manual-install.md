@@ -43,14 +43,12 @@ File: `sixb.config.ts`
 import {
   createSixb,
   InMemoryBlobStorage,
-  InMemoryBroker,
   InMemoryLakeStorage,
   InMemoryStorage,
 } from "@sixb/core"
 
 export const sixb = createSixb({
   id: "my-app",
-  broker: new InMemoryBroker(),
   storage: new InMemoryStorage(),
   lakeStorage: new InMemoryLakeStorage(),
   blobStorage: new InMemoryBlobStorage(),

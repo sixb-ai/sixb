@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import {
   type AgentApprovalCall,
   agent,
@@ -12,6 +12,7 @@ import {
 } from "../src"
 import { toModelMessages } from "../src/agents"
 import { AGENT_APPROVAL_TTL_MS } from "../src/agents/approvals"
+import { cancelAgentRun } from "../src/agents/cancel"
 import { AGENT_ACTIVITY_STREAM_ID, isAgentApprovalActivityEvent } from "../src/agents/streams"
 import { emptyGrantIndex } from "../src/authorization"
 import { bindRequestExecution } from "../src/execution/request"
@@ -860,6 +861,31 @@ describe("a turn paused on held calls", () => {
     expect(await conversationRuns(host, paused.threadId)).toHaveLength(2)
   })
 
+  // Reproduce: let either publish of `agents/cancel.ts` throw; Stop answers an error for a run that
+  // is stopping.
+  test("a running turn is asked to stop though the broker is down", async () => {
+    const { host, storage } = setup()
+    const owner = await signedIn(host, alice.id)
+    const { run } = await owner.agent.runs.request({ text: "Mark INV-2041 paid" })
+    await storage.agents.runs.start({
+      projectId,
+      id: run.id,
+      execution: { token: "token", leaseExpiresAt: new Date(Date.now() + 60_000) },
+    })
+    const errors = spyOn(console, "error").mockImplementation(() => undefined)
+    const down = spyOn(host.broker, "append").mockRejectedValue(new Error("broker down"))
+
+    const stopping = await owner.agent.runs.cancel(run.id).catch((caught: unknown) => caught)
+    const stored = await storage.agents.runs.getById({ projectId, id: run.id })
+    down.mockRestore()
+    const logged = errors.mock.calls.length
+    errors.mockRestore()
+
+    expect(stopping).toMatchObject({ id: run.id, status: "running" })
+    expect(stored?.cancelRequestedAt).toBeInstanceOf(Date)
+    expect(logged).toBeGreaterThan(0)
+  })
+
   // Guard proof: drop the paused branch from `cancelAgentRun`; stopping answers `run_not_active`
   // and the call can still be approved.
   test("stopping it cancels its calls, and it never resumes", async () => {
@@ -880,6 +906,22 @@ describe("a turn paused on held calls", () => {
     expect(late).toMatchObject({ code: "approval_not_pending" })
     expect(again).toMatchObject({ code: "run_not_active" })
     expect(await conversationRuns(host, paused.threadId)).toHaveLength(1)
+  })
+
+  // Reproduce: ignore what `requestCancel` returns in `cancelAgentRun`. Stop answers OK, and the call
+  // can still be approved into resuming the turn.
+  test("stopping it as it pauses cancels its calls too", async () => {
+    const { host } = setup()
+    const owner = await signedIn(host, alice.id)
+    const { run: paused, approvals } = await pausedTurn(host, owner, alice)
+
+    // Read while it still ran.
+    const stopped = await cancelAgentRun(host, { ...paused, status: "running" })
+
+    expect(stopped).toMatchObject({ status: "succeeded", finishReason: "awaiting_approval" })
+    expect(await owner.agent.approvals.getById(approvals[0]?.id ?? "")).toMatchObject({
+      status: "cancelled",
+    })
   })
 
   // Guard proof: stop only pending calls (the old `settle` in `cancelAgentRun`); with none left,

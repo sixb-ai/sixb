@@ -1391,6 +1391,8 @@ describe("an artifact edited live, under strain", () => {
   test("leaves nothing running when a room cannot follow its stream", async () => {
     jest.useFakeTimers()
     const context = await setup()
+    // A broker that holds a stream keeps a timer of its own: counted before the join too.
+    await context.broker.ensureStream({ projectId, stream: { id: "other" } })
     const broker = {
       ensureStream: context.broker.ensureStream.bind(context.broker),
       append: context.broker.append.bind(context.broker),

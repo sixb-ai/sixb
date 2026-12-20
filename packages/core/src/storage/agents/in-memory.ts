@@ -14,6 +14,7 @@ import {
   agentContextCheckpointMatchesCreateInput,
   agentMemoryConflicts,
   agentMemoryHistoryCutoff,
+  agentRunEndCancelsCalls,
   agentRunMayHoldCalls,
   assertAgentApprovalCaller,
   assertAgentApprovalModeInput,
@@ -1167,15 +1168,13 @@ class InMemoryAgentRunStore implements AgentRunStore {
   }
 
   /**
-   * A turn that pauses keeps its calls for their decision. A turn that ends any other way cancels
-   * the ones still waiting, a late one included, and never resumes on the rest. A child that fails
-   * or is cancelled takes its own pending calls with it.
+   * Cancels the calls still waiting as the run ends, a late one included. A turn then never resumes
+   * on the rest; a child leaves its turn's.
    */
   private settleApprovals(run: AgentRunRecord, input: FinishAgentRunInput, at: Date): void {
-    if (input.finishReason === "awaiting_approval" || !agentRunMayHoldCalls(run)) return
+    if (!agentRunMayHoldCalls(run) || !agentRunEndCancelsCalls(run, input)) return
 
     const turn = run.kind === "conversation"
-    if (!turn && input.status === "succeeded") return
     for (const [approvalKey, approval] of this.state.approvals) {
       if (approval.projectId !== run.projectId) continue
       const ownCall = approval.runId === run.id || approval.callerRunId === run.id

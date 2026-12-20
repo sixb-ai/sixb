@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { InMemoryBroker } from "@sixb/core"
 import { AGENT_ACTIVITY_STREAM_ID } from "@sixb/core/agents/streams"
 import type { ConversationAgentRunRecord, SubagentRunRecord } from "@sixb/core/storage"
-import { NOOP_STREAM_SINK, withAgentActivityStream } from "../src/agents/run-events"
+import { SILENT_STREAM_SINK, withAgentActivityStream } from "../src/agents/run-events"
 
 function runRecord(status: ConversationAgentRunRecord["status"]): ConversationAgentRunRecord {
   return {
@@ -21,7 +21,7 @@ function runRecord(status: ConversationAgentRunRecord["status"]): ConversationAg
 describe("withAgentActivityStream", () => {
   test("publishes lifecycle activity even when transcript streaming is replaced", async () => {
     const broker = new InMemoryBroker()
-    const sink = withAgentActivityStream(NOOP_STREAM_SINK, broker)
+    const sink = withAgentActivityStream(SILENT_STREAM_SINK, broker)
 
     await sink.publishStarted(runRecord("running"))
     await sink.publishRunFinished(runRecord("succeeded"))
@@ -40,7 +40,7 @@ describe("withAgentActivityStream", () => {
   // start and finish reach the conversations' feed, which refreshes its readers' thread lists.
   test("keeps a sub-agent's run off the conversations' feed", async () => {
     const broker = new InMemoryBroker()
-    const sink = withAgentActivityStream(NOOP_STREAM_SINK, broker)
+    const sink = withAgentActivityStream(SILENT_STREAM_SINK, broker)
     const child: SubagentRunRecord = {
       kind: "subagent",
       id: "child-1",
@@ -75,7 +75,7 @@ describe("withAgentActivityStream", () => {
     const broker = new InMemoryBroker()
     const sink = withAgentActivityStream(
       {
-        ...NOOP_STREAM_SINK,
+        ...SILENT_STREAM_SINK,
         async publishStarted() {
           throw new Error("custom sink failed")
         },

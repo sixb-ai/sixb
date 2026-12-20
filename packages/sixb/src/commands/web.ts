@@ -102,6 +102,7 @@ export async function runWeb(options: WebOptions = {}) {
       ontologyMaintenance: false,
       // A lake worker owns it. Without one, changes wait where `sixb check` and the Console show.
       ingestFlush: false,
+      otherProcesses: true,
       browser: {
         publicOrigin: topology.publicOrigin,
         allowedOrigins: topology.allowedBrowserOrigins,
@@ -127,7 +128,7 @@ export async function runWeb(options: WebOptions = {}) {
         ],
         storage: migration.summary,
         warnings: [
-          "This process runs no upkeep. Keep `sixb serve orchestrator` running, even with no schedules: it delivers events left undelivered, purges expired records, and runs cron.",
+          "This process runs no upkeep. Keep `sixb serve orchestrator` running, even with no schedules: it starts what events trigger, runs cron, and purges expired records.",
         ],
       })
     )

@@ -3,7 +3,7 @@ import { InMemoryBroker, InMemoryStorage } from "@sixb/core"
 import { SixbCliError } from "../src/lib/errors"
 import type { LoadedSixbHost } from "../src/lib/loadSixb"
 import type { ProductionRole } from "../src/lib/production-roles"
-import { assertShareableProviders } from "../src/lib/shareable-providers"
+import { assertShareableStorage, separateBrokerWarnings } from "../src/lib/shareable-providers"
 
 function sixbWith(providers: { broker?: unknown; storage?: unknown }): LoadedSixbHost {
   return {
@@ -35,23 +35,24 @@ const EVENT_PLANE_ROLES: readonly ProductionRole[] = [
   "worker-group",
 ]
 
-describe("assertShareableProviders", () => {
+describe("assertShareableStorage", () => {
   // Reproduce: drop the storage slot, and a worker starts on rows only its own process writes.
   test("refuses in-memory storage in every role that touches the event plane", () => {
     for (const role of EVENT_PLANE_ROLES) {
       expect(
-        () => assertShareableProviders(sixbWith({ storage: new InMemoryStorage() }), role),
+        () => assertShareableStorage(sixbWith({ storage: new InMemoryStorage() }), role),
         role
       ).toThrow(/requires a storage provider that can be shared across processes/)
     }
   })
 
-  test("refuses an in-memory broker", () => {
+  // Reproduce: refuse a process-local broker too; a project without Redis or NATS cannot deploy.
+  test("accepts an in-memory broker in every role", () => {
     for (const role of EVENT_PLANE_ROLES) {
       expect(
-        () => assertShareableProviders(sixbWith({ broker: new InMemoryBroker() }), role),
+        () => assertShareableStorage(sixbWith({ broker: new InMemoryBroker() }), role),
         role
-      ).toThrow(/requires a broker provider that can be shared across processes/)
+      ).not.toThrow()
     }
   })
 
@@ -59,32 +60,43 @@ describe("assertShareableProviders", () => {
     // The terminal gives a remediation its own place, so a reader is not left to find the
     // instruction inside a paragraph that also explains the failure.
     const storageFailure = expectSixbCliError(() =>
-      assertShareableProviders(sixbWith({ storage: new InMemoryStorage() }), "worker")
+      assertShareableStorage(sixbWith({ storage: new InMemoryStorage() }), "worker")
     )
     expect(storageFailure.remediation).toContain("@sixb/pg")
     expect(storageFailure.message).not.toContain("@sixb/pg")
-
-    const brokerFailure = expectSixbCliError(() =>
-      assertShareableProviders(sixbWith({ broker: new InMemoryBroker() }), "web")
-    )
-    expect(brokerFailure.remediation).toContain("@sixb/broker-redis or @sixb/broker-nats")
   })
 
   test("refuses a provider on its own declaration", () => {
     // No `instanceof` in the guard, so a provider nobody here has heard of answers the same
     // question the in-memory ones do.
     expect(() =>
-      assertShareableProviders(sixbWith({ broker: new ProcessLocalBroker() }), "worker")
-    ).toThrow(/requires a broker provider/)
-    expect(() =>
-      assertShareableProviders(sixbWith({ storage: new ProcessLocalStorage() }), "worker")
+      assertShareableStorage(sixbWith({ storage: new ProcessLocalStorage() }), "worker")
     ).toThrow(/requires a storage provider/)
   })
 
   test("accepts providers that are shareable", () => {
     for (const role of EVENT_PLANE_ROLES) {
-      expect(() => assertShareableProviders(sixbWith({}), role), role).not.toThrow()
+      expect(() => assertShareableStorage(sixbWith({}), role), role).not.toThrow()
     }
+  })
+})
+
+describe("separateBrokerWarnings", () => {
+  const ofBroker = (broker: unknown) => sixbWith({ broker })
+
+  test("says what a worker that runs the agent cannot show without a shared broker", () => {
+    const [warning, ...rest] = separateBrokerWarnings(ofBroker(new ProcessLocalBroker()), [
+      "sync",
+      "agent",
+    ])
+    expect(rest).toEqual([])
+    expect(warning).toContain("once they end, not word by word")
+    expect(warning).toContain("@sixb/broker-redis or @sixb/broker-nats")
+  })
+
+  test("says nothing of a shared broker, nor for a worker without the agent", () => {
+    expect(separateBrokerWarnings(ofBroker(new SharedBroker()), ["agent"])).toEqual([])
+    expect(separateBrokerWarnings(ofBroker(new InMemoryBroker()), ["sync", "lake"])).toEqual([])
   })
 })
 

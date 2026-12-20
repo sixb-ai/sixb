@@ -149,6 +149,12 @@ export interface SixbServerOptions {
    * worker will. Defaults to true; set it to false when a lake worker runs for the project.
    */
   ingestFlush?: boolean
+  /**
+   * Whether the project runs in other processes too: its workers, or more servers. They then reach
+   * this one through the project's broker, and what a broker in their own memory keeps from it is
+   * read again from storage. Defaults to false.
+   */
+  otherProcesses?: boolean
 }
 
 export interface SixbServerStopOptions {
@@ -183,6 +189,7 @@ export class SixbServer {
   private stopping = false
   private readonly hostsOntologyMaintenance: boolean
   private readonly flushesIngestion: boolean
+  private readonly otherProcesses: boolean
   private maintenance: OntologyMaintenanceHandle | null = null
   private inProgressStop: InProgressStop | null = null
 
@@ -194,6 +201,7 @@ export class SixbServer {
     this.timing = options.timing ?? {}
     this.hostsOntologyMaintenance = options.ontologyMaintenance ?? true
     this.flushesIngestion = options.ingestFlush ?? true
+    this.otherProcesses = options.otherProcesses ?? false
     this.apiBrowserPolicy = ownOriginOnBranch(
       this.hostRuntime,
       resolveApiBrowserPolicy(options.browser)
@@ -213,6 +221,11 @@ export class SixbServer {
     this.resolveClientAddress = createClientAddressResolver(
       options.trustedProxies ?? [PRIVATE_NETWORKS]
     )
+  }
+
+  /** Whether other processes of the project say things on a broker that stays in their memory. */
+  hasUnheardProcesses(): boolean {
+    return this.otherProcesses && this.hostRuntime.broker.scope === "process"
   }
 
   getHost(): SixbHostView {

@@ -12,8 +12,8 @@ import {
   claimAgentRun,
   claimAgentRunForRunner,
   createHttpAgentRunSession,
-  NOOP_STREAM_SINK,
   readAgentTurnHistory,
+  SILENT_STREAM_SINK,
   serveAgentRunSession,
 } from "@sixb/core/internal/agents"
 import {
@@ -45,7 +45,7 @@ function createHost(model: WorkerTestModel) {
     projectId,
     storage: storage as AgentRunSessionHost["storage"],
     broker: new InMemoryBroker(),
-    events: NOOP_STREAM_SINK,
+    events: SILENT_STREAM_SINK,
     security: { groups: [], roles: [] } as unknown as SecurityDefinitionCatalog,
     sdk: {
       id: projectId,

@@ -28,19 +28,25 @@ for (const [direction, cursor] of [
         return Reflect.get(target, property, receiver)
       },
     })
+    const first = BigInt(
+      (await broker.read({ projectId: "pagination", streamId: "events", limit: 1 })).cursor!
+    )
+    const cursorOf = (index: string | undefined) =>
+      index === undefined ? undefined : (first + BigInt(index) - 1n).toString()
+    visits = 0
     const page =
       direction === "forward"
         ? await broker.read({
             projectId: "pagination",
             streamId: "events",
             limit: 10,
-            afterCursor: cursor,
+            afterCursor: cursorOf(cursor),
           })
         : await broker.tail({
             projectId: "pagination",
             streamId: "events",
             limit: 10,
-            beforeCursor: cursor,
+            beforeCursor: cursorOf(cursor),
           })
     expect(page.records).toHaveLength(10)
     expect(page.hasMore).toBe(true)

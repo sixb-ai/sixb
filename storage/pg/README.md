@@ -25,7 +25,7 @@ const storage = new PostgresStorage({
   connectionString: process.env.DATABASE_URL,
 })
 
-export const sixb = createSixb({ storage, broker })
+export const sixb = createSixb({ storage })
 ```
 
 All Sixb tables live in one schema, `sixb` by default. Set `schemaName` to share a database with

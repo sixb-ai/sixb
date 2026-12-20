@@ -206,6 +206,8 @@ async function subscribeActivity() {
       }),
     /** The feed came back after a gap, and subscribed again. */
     resubscribed: () => deliver({ type: "subscribed.activity" }),
+    /** The feed subscribed again, to a server that cannot hear the workers. */
+    resubscribedInPart: () => deliver({ type: "subscribed.activity", partial: true }),
   }
 }
 
@@ -388,4 +390,25 @@ test("an open conversation marks another thread it has read stale when the feed 
   await waitFor(() => expect(readsState(queryClient, "thr_2").stale).toEqual([false, false, false]))
   feed.resubscribed()
   expect(readsState(queryClient, "thr_2")).toEqual({ stale: [true, true, true], reading: false })
+})
+
+// Removal proof: drop `feed.partial` from activityRecoveryPollMs; the answer of a worker the server
+// cannot hear never reaches the thread.
+test("an open conversation is read again from time to time while the feed is partial", async () => {
+  serve()
+  const queryClient = signedIn()
+  open(queryClient, "thr_1")
+  const feed = await subscribeActivity()
+  const { queryKey } = threadQueryOptions("thr_1").runs
+  const readEvery = () =>
+    queryClient
+      .getQueryCache()
+      .find({ queryKey })
+      ?.observers.map((observer) => observer.options.refetchInterval)
+
+  expect(readEvery()).toEqual([false])
+  feed.resubscribedInPart()
+  expect(readEvery()).toEqual([10_000])
+  feed.resubscribed()
+  expect(readEvery()).toEqual([false])
 })

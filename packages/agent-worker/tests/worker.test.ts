@@ -83,12 +83,12 @@ import {
   ensureManagedAgentExecutionIdentity,
   holdAgentApprovalCall,
   isAgentToolResult,
-  NOOP_STREAM_SINK,
   openAgentRunSession,
   openWorkflowAgentNodeSession,
   publishAgentRunCancel,
   readAgentRunDelegation,
   readAgentRunPlan,
+  SILENT_STREAM_SINK,
   type WorkflowAgentNodeSession,
 } from "@sixb/core/internal/agents"
 import { agentRunStreamId } from "@sixb/core/internal/agents/streams"
@@ -98,7 +98,7 @@ import { attachSixbErrorReporter, flushSixbErrors } from "@sixb/core/internal/er
 import { createSixbError } from "@sixb/core/internal/errors"
 import { renderOntologyDocs } from "@sixb/core/internal/ontology"
 import { bindRequestExecution } from "@sixb/core/internal/request-execution"
-import { workflowAgentStepActorId } from "@sixb/core/internal/workflows"
+import { cancelWorkflowRunWithWaits, workflowAgentStepActorId } from "@sixb/core/internal/workflows"
 import type {
   ImageModel,
   LanguageModel,
@@ -2251,7 +2251,7 @@ function runSessionOf<TRun extends AgentRunRecord>(sixb: TestSixb, run: TRun) {
       projectId: PROJECT_ID,
       storage: workerStorageOf(sixb.storage),
       broker: sixb.broker,
-      events: NOOP_STREAM_SINK,
+      events: SILENT_STREAM_SINK,
       security: sixb.definitions.security,
       sdk: sixb,
       definitions: sixb.definitions,
@@ -2417,7 +2417,7 @@ function workerContextOf(
     keepsChildWorkspaces: typeof sixb.sandboxes.resume === "function",
     // Mirror the production boundary (worker.ts buildAgentContext): normalize the server base once.
     apiBaseUrl: normalizeApiBaseUrl(input.apiBaseUrl ?? TEST_AGENT_API_BASE_URL),
-    streamSink: NOOP_STREAM_SINK,
+    streamSink: SILENT_STREAM_SINK,
     subagentConcurrencyPerRun: 4,
     locale: sixb.locale,
     timeZone: sixb.timeZone,
@@ -8138,6 +8138,53 @@ describe("AgentWorker", () => {
       id: node.executionId,
     })
     expect(ended?.correlationId).toBe(execution?.correlationId ?? "missing")
+  })
+
+  // Reproduce: schedule no look in `watchAgentRunCancel`. The step runs on until its lease is renewed.
+  test("a workflow step hears within two seconds that a process it shares no broker with cancelled it", async () => {
+    const { sixb, runs, nodeRunId } = await queueWorkflowAgentNode({
+      model: structuredAnswerModel(),
+      runId: "workflow-cancelled-elsewhere",
+    })
+    const node = (await runs.agentNodes.claimNext({ projectId: PROJECT_ID }))?.run
+    const nodeRun = await runs.nodes.getById({ projectId: PROJECT_ID, id: nodeRunId })
+    if (!node || !nodeRun) throw new Error("Expected the agent node.")
+
+    jest.useFakeTimers()
+    const session = await openWorkflowAgentNodeSession(
+      {
+        projectId: PROJECT_ID,
+        storage: workerStorageOf(sixb.storage),
+        broker: new InMemoryBroker(),
+        security: sixb.definitions.security,
+      },
+      { node, nodeRun }
+    )
+    try {
+      const error = {
+        code: "runtime.cancelled",
+        message: "Stopped.",
+        retryable: false,
+        at: new Date().toISOString(),
+      } as const
+      await cancelWorkflowRunWithWaits(sixb.storage, {
+        projectId: PROJECT_ID,
+        runId: "workflow-cancelled-elsewhere",
+        cancelledAt: new Date(),
+        error,
+        agentError: () => error,
+      })
+      expect(session.cancelled.aborted).toBe(false)
+
+      const cancelled = new Promise<void>((resolve) =>
+        session.cancelled.addEventListener("abort", () => resolve(), { once: true })
+      )
+      jest.advanceTimersByTime(2_000)
+      await cancelled
+    } finally {
+      jest.useRealTimers()
+      session.close()
+    }
   })
 
   // Reproduce: compare the node's lease with Date.now() in its session's assertOwned. A lease

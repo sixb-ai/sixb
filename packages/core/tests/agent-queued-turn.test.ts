@@ -5,8 +5,8 @@ import {
   afterAgentRunFinished,
   claimAgentRun,
   claimNextAgentRun,
-  NOOP_STREAM_SINK,
   repairAgentInboxes,
+  SILENT_STREAM_SINK,
 } from "../src/agents"
 import { emptyGrantIndex } from "../src/authorization"
 import { bindRequestExecution } from "../src/execution/request"
@@ -45,7 +45,7 @@ function sessionHost(
     projectId: host.id,
     storage: host.storage as AgentRunSessionHost["storage"],
     broker: deps.broker,
-    events: NOOP_STREAM_SINK,
+    events: SILENT_STREAM_SINK,
     security: host.definitions.security,
     sdk: host,
     definitions: host.definitions,

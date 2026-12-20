@@ -958,9 +958,10 @@ export interface AgentRunStore {
   requestCancel(input: RequestAgentRunCancelInput): Promise<AgentRunRecord>
   /**
    * Finalize a run and release the thread's `activeRunId`. `finishReason: "awaiting_approval"`
-   * needs a call the run holds (see `approvals.holdsRun`). A turn that ends any other way cancels
-   * its pending approvals and stops resuming on the rest; a child that fails or is cancelled
-   * cancels its own pending ones.
+   * needs a call the run holds (see `approvals.holdsRun`). A turn that ends any other way, or that
+   * was asked to stop (`requestCancel`) before it could pause, cancels its pending approvals and
+   * stops resuming on the rest; a child that fails, is cancelled or was asked to stop cancels its
+   * own pending ones.
    */
   finish(input: FinishAgentRunInput): Promise<AgentRunRecord>
   getById(params: { projectId: string; id: string }): Promise<AgentRunRecord | null>

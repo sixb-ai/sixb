@@ -1,5 +1,6 @@
 import { AgentWorker } from "@sixb/agent-worker"
 import { BranchWorker } from "@sixb/branch-worker"
+import { SILENT_STREAM_SINK } from "@sixb/core/internal/agents"
 import { getDatasetIngestRuntime, getLakeRetentionRuntime } from "@sixb/core/internal/runtime"
 import type { Worker } from "@sixb/core/internal/workers"
 import { LakeWorker } from "@sixb/lake-worker"
@@ -12,6 +13,7 @@ import { branchProductionEnv } from "./branch-production-env"
 import { SixbCliError } from "./errors"
 import type { LoadedSixbHost } from "./loadSixb"
 import { configuredOrigin } from "./public-origin"
+import { isBrokerProcessLocal } from "./shareable-providers"
 
 export const WORKER_TYPES = [
   "sync",
@@ -76,6 +78,9 @@ const workerFactories: Record<WorkerType, WorkerFactory> = {
         concurrency: options.workerConcurrency?.agent,
         subagentConcurrency: options.subagentConcurrency,
         subagentConcurrencyPerRun: options.subagentConcurrencyPerRun,
+        // The app runs elsewhere and reads the answer from storage: live text would only fill this
+        // process's memory.
+        ...(isBrokerProcessLocal(sixb) ? { streamSink: SILENT_STREAM_SINK } : {}),
       }),
     unmetRequirement: (options, agentApiRequired) =>
       !agentApiRequired || apiPublicOrigin(options.agentApiBaseUrl) ? null : AGENT_ORIGIN_REQUIRED,

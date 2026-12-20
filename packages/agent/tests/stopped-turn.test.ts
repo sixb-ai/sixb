@@ -12,8 +12,8 @@ import {
   claimAgentRun,
   claimAgentRunForRunner,
   createHttpAgentRunSession,
-  NOOP_STREAM_SINK,
   requestAgentRunCancel,
+  SILENT_STREAM_SINK,
   serveAgentRunSession,
 } from "@sixb/core/internal/agents"
 import type { LanguageModelStreamEvent } from "@sixb/core/models"
@@ -79,7 +79,7 @@ async function seed(stop: () => Promise<void>) {
     projectId,
     storage: storage as AgentRunSessionHost["storage"],
     broker: new InMemoryBroker(),
-    events: NOOP_STREAM_SINK,
+    events: SILENT_STREAM_SINK,
     security: { groups: [], roles: [] } as unknown as SecurityDefinitionCatalog,
     // A turn run directly writes no artifact.
     // A turn run directly has no environment, so nothing it does binds the run's SDK.
@@ -152,9 +152,9 @@ async function inProcess() {
 
 /** Over HTTP: the runner hears the Stop on the session's next answer, the held-calls read. */
 async function overHttp() {
-  const { storage, host, run } = await seed(() =>
-    requestAgentRunCancel({ ...host, storage: host.storage.agents }, runId)
-  )
+  const { storage, host, run } = await seed(async () => {
+    await requestAgentRunCancel({ ...host, storage: host.storage.agents }, runId)
+  })
   const claimed = await claimAgentRunForRunner(host, { run, leaseExpiresAt: LEASE() })
   if (!claimed) throw new Error("Expected the turn to be claimed.")
   const session = createHttpAgentRunSession({

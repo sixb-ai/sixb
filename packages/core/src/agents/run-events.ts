@@ -1,4 +1,4 @@
-import type { Broker, BrokerStreamDefinition } from "../broker"
+import type { Broker, BrokerRecordInput, BrokerStreamDefinition } from "../broker"
 import { createSixbError } from "../errors/internal"
 import type { JsonValue } from "../json"
 import type {
@@ -72,8 +72,8 @@ export interface StreamSink {
   publishRunFinished(run: AgentRunRecord): Promise<void>
 }
 
-/** Test sink that keeps the worker running without publishing live stream records. */
-export const NOOP_STREAM_SINK: StreamSink = {
+/** Publishes no live record, for a runner whose stream nobody can follow. */
+export const SILENT_STREAM_SINK: StreamSink = {
   async publishStarted() {},
   async publishCompactionStarted() {},
   async publishCompactionCompleted() {},
@@ -430,20 +430,12 @@ class BrokerStreamSink implements StreamSink {
       ...(stream.reads.length === 0 ? {} : { reads: stream.reads }),
     }
     try {
-      const definition = agentRunStepsStreamDefinition(run.id)
-      await this.ensure(definition)
-      await this.broker.append({
-        projectId: this.projectId,
-        streamId: definition.id,
-        records: [
-          {
-            name: event.type,
-            key: run.id,
-            // Its chunks were validated as they were published.
-            payload: event as unknown as JsonValue,
-            idempotencyKey: agentRunStreamIdempotencyKey(event),
-          },
-        ],
+      await this.append(agentRunStepsStreamDefinition(run.id), {
+        name: event.type,
+        key: run.id,
+        // Its chunks were validated as they were published.
+        payload: event as unknown as JsonValue,
+        idempotencyKey: agentRunStreamIdempotencyKey(event),
       })
       stream.step = []
       stream.reads = []
@@ -456,7 +448,6 @@ class BrokerStreamSink implements StreamSink {
     event: AgentRunStreamEvent,
     options: { readonly prevalidated?: boolean } = {}
   ): Promise<void> {
-    await this.ensure(agentRunStreamDefinition(event.runId))
     // Broker payloads are plain JSON; keep SDK-specific chunk shapes opaque at this boundary. A
     // pre-validated event (its only opaque field, the chunk, was already encoded by the caller) is
     // already JSON, so it is forwarded as-is instead of being serialized a second time.
@@ -465,26 +456,31 @@ class BrokerStreamSink implements StreamSink {
       : toBrokerJson(event, "Agent stream event", {
           runId: event.runId,
         })
-    await this.broker.append({
-      projectId: this.projectId,
-      streamId: agentRunStreamId(event.runId),
-      records: [
-        {
-          name: event.type,
-          key: event.runId,
-          payload,
-          idempotencyKey: agentRunStreamIdempotencyKey(event),
-        },
-      ],
+    await this.append(agentRunStreamDefinition(event.runId), {
+      name: event.type,
+      key: event.runId,
+      payload,
+      idempotencyKey: agentRunStreamIdempotencyKey(event),
     })
   }
 
-  private async ensure(stream: BrokerStreamDefinition): Promise<void> {
+  private async append(stream: BrokerStreamDefinition, record: BrokerRecordInput): Promise<void> {
+    const appended = { projectId: this.projectId, streamId: stream.id, records: [record] }
+
     if (this.ensured.has(stream.id)) {
-      return
+      try {
+        await this.broker.append(appended)
+        return
+      } catch {
+        // A broker may have forgotten a stream left quiet, or started again: ensured once more, it
+        // takes the record, or says what is wrong.
+        this.ensured.delete(stream.id)
+      }
     }
+
     await this.broker.ensureStream({ projectId: this.projectId, stream })
     this.ensured.add(stream.id)
+    await this.broker.append(appended)
   }
 }
 

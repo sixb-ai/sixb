@@ -237,8 +237,9 @@ Live model UI chunks are broker records only. They are not inserted into `agent_
 interrupted with coherent partial progress, including completed tool steps when cancellation happens
 while preparing the next model request.
 
-The default sink is created with `createBrokerStreamSink(...)`. Tests can pass `NOOP_STREAM_SINK` or
-a custom `streamSink`.
+The default sink is created with `createBrokerStreamSink(...)`. A worker role on a broker that only
+its own process reaches passes `SILENT_STREAM_SINK`: the app follows the run in storage instead, and
+shows the reply once it ends.
 
 ## Run Fate
 

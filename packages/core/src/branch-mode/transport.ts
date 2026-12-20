@@ -13,8 +13,8 @@ export function namespaceBroker(broker: Broker, transportId: string): Broker {
     read: (params) => broker.read({ ...params, projectId: transportId }),
     tail: (params) => broker.tail({ ...params, projectId: transportId }),
     latestCursor: (params) => broker.latestCursor({ ...params, projectId: transportId }),
-    subscribe: (params, handler) =>
-      broker.subscribe({ ...params, projectId: transportId }, handler),
+    subscribe: (params, handler, options) =>
+      broker.subscribe({ ...params, projectId: transportId }, handler, options),
     ...(broker.close === undefined ? {} : { close: () => broker.close?.() }),
   }
 }

@@ -228,7 +228,7 @@ export type {
 export {
   createBrokerStreamSink,
   isolateStreamSink,
-  NOOP_STREAM_SINK,
+  SILENT_STREAM_SINK,
   withAgentActivityStream,
 } from "./run-events"
 export {

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import {
+  type Broker,
   col,
   defineDataset,
   InMemoryBlobStorage,
@@ -7,10 +8,14 @@ import {
   InMemoryLakeStorage,
   InMemoryStorage,
   type LakeMaintenanceOptions,
+  type LanguageModel,
   type ModelCatalogInput,
   SixbHost,
 } from "@sixb/core"
+import type { StreamSink } from "@sixb/core/internal/agents"
+import { agentRunStreamId } from "@sixb/core/internal/agents/streams"
 import type { LakeMaintenance } from "@sixb/core/lake-storage"
+import type { AgentRunRecord } from "@sixb/core/storage"
 import { SixbCliError } from "../src/lib/errors"
 import {
   agentRuntimeRequired,
@@ -228,6 +233,59 @@ for (const [kind, models] of Object.entries(accountingOnlyModels)) {
     await worker.start()
     await worker.stop()
   })
+}
+
+// Reproduce: drop the `streamSink` from workerFactories.agent; each run's live text stays in the
+// worker's memory, where no reader ever asks for it.
+test("an agent worker keeps no live text that no other process can read", async () => {
+  const model: LanguageModel = {
+    providerId: "test",
+    modelId: "model",
+    definition: {
+      kind: "language",
+      providerId: "test",
+      modelId: "model",
+      capabilities: {},
+    },
+    stream: async () => {
+      throw new Error("Not called here.")
+    },
+  }
+  const published = async (broker: Broker) => {
+    const host = new SixbHost({
+      id: "agents",
+      ontology: [],
+      models: { language: [model] },
+      broker,
+      storage: new InMemoryStorage(),
+      blobStorage: new InMemoryBlobStorage(),
+      lakeStorage: new InMemoryLakeStorage(),
+      sandboxes: {
+        supportsRequestCredentials: true,
+        create: async () => {
+          throw new Error("Not opened here.")
+        },
+      },
+    })
+    const worker = createWorkerForType(host, "agent", { agentApiBaseUrl: "http://localhost:3002" })
+    await sinkOf(worker).publishStarted({
+      kind: "subagent",
+      id: "run_1",
+      projectId: host.id,
+      status: "running",
+    } as AgentRunRecord)
+
+    return broker.latestCursor({ projectId: host.id, streamId: agentRunStreamId("run_1") })
+  }
+  const shared = Object.assign(new InMemoryBroker(), { scope: "shared" as const })
+
+  expect(await published(new InMemoryBroker())).toBeUndefined()
+  expect(await published(shared)).toBeString()
+})
+
+/** What the worker's runs publish their live text with. */
+function sinkOf(worker: unknown): StreamSink {
+  return (worker as { readonly context: { readonly streamSink: StreamSink } }).context.streamSink
 }
 
 describe("lake retention", () => {

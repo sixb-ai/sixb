@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { agent, can, defineGroup, defineRole, SixbHost } from "../src"
 import type { AgentRunSession, AgentRunSessionHost } from "../src/agents"
-import { claimAgentRun, NOOP_STREAM_SINK } from "../src/agents"
+import { claimAgentRun, SILENT_STREAM_SINK } from "../src/agents"
 import { emptyGrantIndex } from "../src/authorization"
 import { bindRequestExecution } from "../src/execution/request"
 import type { ConversationAgentRunRecord } from "../src/storage/agents"
@@ -35,7 +35,7 @@ function sessionHost(
     projectId: host.id,
     storage: host.storage as AgentRunSessionHost["storage"],
     broker: deps.broker,
-    events: NOOP_STREAM_SINK,
+    events: SILENT_STREAM_SINK,
     security: host.definitions.security,
     sdk: host,
     definitions: host.definitions,

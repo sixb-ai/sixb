@@ -79,7 +79,8 @@ export type AgentRunStreamServerMessage =
       readonly count: number
     }
   | { readonly type: "unsubscribed"; readonly runId?: string | null }
-  | { readonly type: "subscribed.activity" }
+  /** `partial`: other processes of the project have changes this feed does not carry. */
+  | { readonly type: "subscribed.activity"; readonly partial?: true }
   | { readonly type: "unsubscribed.activity" }
   | { readonly type: "activity"; readonly event: AgentActivityEvent }
   | { readonly type: "error"; readonly message: string }
@@ -128,8 +129,11 @@ export interface AgentActivitySocketOptions {
   readonly onComputerActivity?: (event: AgentComputerActivityEvent) => void
   /** One of your threads moved to another folder or computer, or to the cloud. */
   readonly onThreadMoved?: (event: AgentThreadMovedEvent) => void
-  /** Called after each initial or reconnect subscription, so durable state can be reconciled. */
-  readonly onSubscribed?: () => void
+  /**
+   * Called after each initial or reconnect subscription, so durable state can be reconciled. Of a
+   * `partial` feed, read it again from time to time: the feed does not carry every change.
+   */
+  readonly onSubscribed?: (subscription: { readonly partial: boolean }) => void
   readonly onError?: (message: string) => void
   readonly onStateChange?: (state: ReconnectingSocketState) => void
 }
@@ -207,7 +211,7 @@ export function createAgentActivitySocket(options: AgentActivitySocketOptions): 
         return
       }
       if (message.type === "subscribed.activity") {
-        options.onSubscribed?.()
+        options.onSubscribed?.({ partial: message.partial === true })
         return
       }
       if (message.type === "error") sink.reportError(message.message)
@@ -257,9 +261,11 @@ export function parseAgentRunStreamServerMessage(
     return { type: "activity", event: parsed.event }
   }
 
-  if (parsed.type === "subscribed.activity" || parsed.type === "unsubscribed.activity") {
-    return { type: parsed.type }
+  if (parsed.type === "subscribed.activity") {
+    return { type: parsed.type, ...(parsed.partial === true ? { partial: true } : {}) }
   }
+
+  if (parsed.type === "unsubscribed.activity") return { type: parsed.type }
 
   if (parsed.type === "connected") {
     return {

@@ -16,7 +16,7 @@ import {
   type claimAgentRun,
   createSubagentRunId,
   createSubagentThreadId,
-  NOOP_STREAM_SINK,
+  SILENT_STREAM_SINK,
   type StreamSink,
 } from "../src/agents"
 import { defineAgentTool } from "../src/agents/builders"
@@ -197,9 +197,8 @@ function projectOver(storage: InMemoryStorage, broker: InMemoryBroker) {
   return { session: { sdk, definitions: sdk.definitions }, blobs }
 }
 
-/** A queued turn in a fresh storage, with the host a session works against. */
-export async function seedAgentRun(id = "run-1") {
-  const storage = new InMemoryStorage()
+/** A queued turn, with the host a session works against. */
+export async function seedAgentRun(id = "run-1", storage = new InMemoryStorage()) {
   const broker = new InMemoryBroker()
   await storage.agents.threads.create({
     id: `thread-${id}`,
@@ -219,7 +218,7 @@ export async function seedAgentRun(id = "run-1") {
     projectId: PROJECT_ID,
     storage,
     broker,
-    events: NOOP_STREAM_SINK,
+    events: SILENT_STREAM_SINK,
     security: { groups: [], roles: [] } as unknown as SecurityDefinitionCatalog,
     ...projectOver(storage, broker).session,
   }

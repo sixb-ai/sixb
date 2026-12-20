@@ -79,7 +79,7 @@ defaults supplied by the runtime:
 new NatsBroker({
   connection: { servers: "nats://localhost:4222" },
   streamRetention: {
-    __events: { maxRecords: 100_000, maxBytes: 64 * 1024 * 1024 },
+    "agents.activity": { maxRecords: 10_000, maxBytes: 64 * 1024 * 1024 },
   },
 })
 ```

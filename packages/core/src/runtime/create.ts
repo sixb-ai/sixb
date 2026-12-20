@@ -55,7 +55,11 @@ export interface CreateSixbOptions<in out TParams extends ParamsConfig = ParamsC
    * without their own time zone and agent runs use it.
    */
   timeZone?: string
-  broker: Broker
+  /**
+   * What carries the agent's live text and shared editing between the project's processes. Defaults
+   * to an `InMemoryBroker`, which reaches this process alone.
+   */
+  broker?: Broker
   storage: Storage
   lakeStorage: LakeStorage
   /** Automatic retention of replaced dataset versions and their files. On by default. */
@@ -64,7 +68,7 @@ export interface CreateSixbOptions<in out TParams extends ParamsConfig = ParamsC
   sandboxes?: SandboxFactory<TParams>
   /** Optional process-level output provider. What runs log is kept in storage with or without it. */
   logger?: LoggerProvider
-  /** Broker capture controls, independent from the output provider. */
+  /** Log capture controls, independent from the output provider. */
   observability?: ObservabilityOptions
   /** Records visits and page views in the project's app. Off by default. */
   activity?: ActivityOptions

@@ -13,7 +13,6 @@ import {
   defineGroup,
   defineRole,
   InMemoryBlobStorage,
-  InMemoryBroker,
   InMemoryLakeStorage,
   InMemoryStorage,
   SixbHost,
@@ -36,7 +35,6 @@ export function createFixture() {
     storage: new InMemoryStorage(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    broker: new InMemoryBroker(),
   })
 
   return { host, sixb: createTestSixb(host) }

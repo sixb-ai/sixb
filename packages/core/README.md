@@ -14,7 +14,7 @@ bun add @sixb/core
 
 **Runtime** -- `SixbHost` is the configured composition root; `Sixb` is the typed domain SDK bound to one execution and its authority.
 
-**Storage** -- Pluggable backends for persistence and coordination. A Sixb runtime needs a `Broker`, `Storage`, `LakeStorage`, and `BlobStorage`. In-memory defaults are included for development and testing.
+**Storage** -- Pluggable backends for persistence and coordination. A Sixb runtime needs a `Storage`, a `LakeStorage`, and a `BlobStorage`; a `Broker` is optional. In-memory defaults are included for development and testing.
 
 **Lake Storage** -- Versioned datasets for table-shaped batch assets such as raw sync outputs, projections, and pipeline inputs/outputs. Lake providers store `fileRef` values as row metadata; blob payload bytes live in `BlobStorage`.
 
@@ -44,7 +44,6 @@ import {
   param,
   prop,
   stringEnum,
-  InMemoryBroker,
   InMemoryStorage,
 } from "@sixb/core"
 import { createTestSixb } from "@sixb/core/testing"
@@ -90,7 +89,6 @@ const Buildings = defineOntology({
 const host = new SixbHost({
   id: "building-a",
   ontology: [Buildings],
-  broker: new InMemoryBroker(),
   storage: new InMemoryStorage(),
   lakeStorage: new InMemoryLakeStorage(),
   blobStorage: new InMemoryBlobStorage(),
@@ -188,7 +186,6 @@ const erpDb = defineConnector("erpDb", {
 
 const host = new SixbHost({
   ontology: [Room],
-  broker: myBroker,
   storage: myStorage,
   lakeStorage: myLakeStorage,
   blobStorage: myBlobStorage,
@@ -301,7 +298,6 @@ const syncInvoices = defineSync("sync-invoices", { mode: "merge" })
 
 const host = new SixbHost({
   ontology: [Room],
-  broker: myBroker,
   storage: myStorage,
   lakeStorage: myLakeStorage,
   blobStorage: myBlobStorage,
@@ -329,7 +325,6 @@ import { createSixb } from "@sixb/core"
 
 const sixb = await createSixb({
   id: "building-a",
-  broker: myBroker,
   storage: myStorage,
   lakeStorage: myLakeStorage,
   blobStorage: myBlobStorage,
@@ -447,7 +442,7 @@ src/
 
 | Interface | Description |
 |---|---|
-| `Broker` | Retained stream provider used by runtime services |
+| `Broker` | Retained streams of live text and shared editing, in memory by default |
 | `DomainEventService` | Project-scoped domain event API with append, read, latest-cursor, and subscribe |
 | `ObjectStorage` | Latest-state projection storage for objects and links |
 | `TimeseriesStorage` | Time-series storage for telemetry history |

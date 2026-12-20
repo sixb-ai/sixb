@@ -18,11 +18,11 @@ bun add @sixb/sqlite
 
 ```ts
 import { SqliteStorage } from "@sixb/sqlite"
-import { createSixb, InMemoryBroker } from "@sixb/core"
+import { createSixb } from "@sixb/core"
 
 const storage = new SqliteStorage({ path: ".sixb" })
 
-export const sixb = createSixb({ storage, broker: new InMemoryBroker() })
+export const sixb = createSixb({ storage })
 ```
 
 `path` is a **directory**; the provider owns the database file inside it. Omit `path` and the database

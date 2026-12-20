@@ -24,6 +24,15 @@ Sixb packages are versioned independently. Each release entry names the packages
   gigabytes of memory, and still commits whole. The objects a deleted one was linked to can be edited
   meanwhile.
 - `sixb serve` runs several projections and workflows at once on PostgreSQL.
+- Events are kept in `storage`, written in the transaction that caused them: an event exists if, and
+  only if, its change does, and subscribers receive them in one order without missing any. They are
+  kept for 2 days, up to 256 MB.
+- The logs shown in the Console are kept in `storage` too, for 30 days: they survive a restart.
+- `broker` is optional. It carries only the agent's live text and shared editing, and defaults to
+  an `InMemoryBroker`. Production roles still refuse in-memory storage.
+- `InMemoryBroker` no longer grows with the project: its records expire on time, streams nobody
+  follows are forgotten, and it keeps at most 64 MB (`maxBytes`).
+- A broker that is down no longer fails a cancel, nor what the app shows of an agent run.
 
 ### Upgrade notes
 
@@ -37,6 +46,14 @@ Sixb packages are versioned independently. Each release entry names the packages
   leaves, so a deployment's three services take 26, and 46 during a deploy. Set
   `SIXB_DB_CONNECTIONS` to give a process more; options that don't fit it stop the process at
   startup. See [Database connections](docs/deployment/overview.md#database-connections).
+  not start on a migrated database: to go back to it, restore your backup.
+- Let the previous orchestrator catch up before you stop it: what is still in Redis or NATS is not
+  read. Changes to objects, links, telemetry and datasets that it had not read are taken up from
+  storage, the newest 256 MB of them, unless it was more than five minutes behind. The end of a
+  sync, a pipeline or a workflow, a member who joined and an account connected are not: start by
+  hand what they should have triggered. The same is true of events from a process you did not stop.
+- A process that runs workers opens up to 3 PostgreSQL connections outside its pool: 2 to renew its
+  runs and 1 to hear of queued work. Count them where the server's connections are few.
 - PostgreSQL 14 is the oldest version supported.
 - Remove `maxStreamingReads` from your `DuckLakeStorage` options: it is gone.
   `maxConcurrentOperations` limits reads and writes together.
@@ -48,6 +65,10 @@ Sixb packages are versioned independently. Each release entry names the packages
   go to the system's temporary directory. Plan for as much as your largest dataset, or point
   `TMPDIR` to a directory that has it. `sixb deploy` points it to `/var/tmp`, since `/tmp` is memory
   on Debian 13.
+- Give projection workers local disk: rows that wait for others go to the system's temporary
+  directory. Plan for as much as your largest dataset, or point `TMPDIR` to a directory that has it.
+- `sixb.events.emit` takes the events alone: drop its second argument, `{ source }`.
+- Drop `streamRetention` entries for `__events` and `__logs`: they have no effect.
 - A pipeline run whose input dataset has no version yet ends `cancelled`, with the code
   `pipeline.inputs_not_ready`, instead of `failed`.
 - To keep one pipeline or sync at a time, pass `--concurrency` or set
@@ -67,6 +88,12 @@ Sixb packages are versioned independently. Each release entry names the packages
 - An Action's effects get at most 5,000 of the links that came or went with an object in
   `commit.changes.links`. `commit.changes.omittedLinks` counts the others, whose events are there as
   before.
+- With several processes and no shared broker, agent replies show once they end, not word by word,
+  **Stop** takes up to two seconds, and people on different web servers see each other's edits to an
+  artifact once they are saved.
+- The Console shows logs from the upgrade on.
+- Cursors kept from `sixb.events` or a socket have expired: read your state again and follow from
+  the new cursor, as for any expired cursor.
 
 ## 2026-12-19 — Sixb 0.2.17
 

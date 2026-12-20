@@ -147,7 +147,7 @@ import { createSixb } from "@sixb/core"
 import { fullenrichConnector } from "./connectors/fullenrich"
 
 export const sixb = createSixb({
-  // ...storage, broker, queues, sandboxes, models
+  // ...storage, sandboxes, models
   tools: [
     fullEnrichSearchPeople(fullenrichConnector, { maxResults: 25 }),
     fullEnrichSearchCompanies(fullenrichConnector),

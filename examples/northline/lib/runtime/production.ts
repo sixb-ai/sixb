@@ -4,8 +4,8 @@ import { PostgresStorage } from "@sixb/pg"
 
 /**
  * Providers for a deployed Northline, whose processes share state: PostgreSQL for objects and the
- * lake catalog and the work its workers claim, Redis for events. Lake data and files stay on the
- * server's disk.
+ * lake catalog, events and the work its workers claim, Redis to show the agent's replies word by
+ * word. Lake data and files stay on the server's disk.
  */
 export function productionRuntime() {
   const databaseUrl = requiredEnv("DATABASE_URL")
