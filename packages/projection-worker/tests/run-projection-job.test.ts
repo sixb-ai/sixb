@@ -40,6 +40,7 @@ import { decorateOperationScopedMethodForTesting } from "@sixb/core/internal/sto
 import type {
   BeginDatasetMergeInput,
   BeginDatasetWriteInput,
+  IsDatasetAppendOnlyInput,
   ListLatestVersionsSinceInput,
   ReadDatasetRowsInput,
 } from "@sixb/core/lake-storage"
@@ -227,6 +228,10 @@ class RecordingLakeStorage implements LakeStorage {
       columns: input.columns === undefined ? undefined : [...input.columns],
     })
     return this.delegate.readRows(input)
+  }
+
+  async isAppendOnly(input: IsDatasetAppendOnlyInput): Promise<boolean> {
+    return (await this.delegate.isAppendOnly?.(input)) ?? false
   }
 }
 
@@ -918,6 +923,202 @@ describe("runProjectionJob", () => {
           : null
       )
     ).toEqual([0, 1])
+  })
+
+  describe("telemetry from an append dataset", () => {
+    const readings = defineDataset("canonical.growing-room-readings", {
+      schema: [
+        col("room_id", "string"),
+        col("observed_at", "timestamp"),
+        col("temperature", "float64"),
+        col("raw", "float64"),
+      ],
+    })
+    const projection = defineProjection("growing-temperature-proj", Room.p.temperature)
+      .fromDataset(readings)
+      .points({ objectId: "room_id", at: "observed_at", value: "temperature" })
+
+    const reading = (minute: number, temperature = 70 + minute) => ({
+      room_id: "r1",
+      observed_at: new Date(Date.parse("2026-06-01T12:00:00.000Z") + minute * 60_000).toISOString(),
+      temperature,
+      raw: -temperature,
+    })
+
+    async function setUp() {
+      const deps = createDeps()
+      const lakeStorage = new InterruptibleLakeStorage(deps.lakeStorage)
+      const deploy = (deployed: typeof projection) =>
+        createSixb({ datasets: [readings], projections: [deployed] }, { ...deps, lakeStorage })
+      const sixb = deploy(projection)
+      await createTestSixb(sixb)
+        .objects(Room)
+        .upsert({ properties: { id: "r1", name: "Kitchen" } })
+      await lakeStorage.createDataset(readings)
+
+      const append = async (
+        rows: readonly DatasetRow[],
+        options: Pick<BeginDatasetWriteInput, "producer"> & { mode?: "append" | "snapshot" } = {}
+      ) => {
+        await waitForNextDatasetWatermark(lakeStorage, readings.id)
+        const session = await lakeStorage.beginWrite({
+          dataset: readings,
+          mode: "append",
+          ...options,
+        })
+        await session.writeRows(rows)
+        return session.commit()
+      }
+      const write = (mode: "append" | "snapshot", from: number, to: number) =>
+        append(
+          Array.from({ length: to - from }, (_, offset) => reading(from + offset)),
+          { mode }
+        )
+      const run = (version: { readonly versionId: string }, deployed = projection) =>
+        runProjectionJob({
+          runtime: createRuntime(deployed === projection ? sixb : deploy(deployed)),
+          batchSize: 2,
+          job: {
+            id: `projrun-append-${version.versionId}`,
+            projectionId: projection.id,
+            projectionKind: "telemetry",
+            datasetId: readings.id,
+            versionId: version.versionId,
+          },
+        })
+      const history = async () =>
+        (
+          await deps.storage.timeseries.getHistory({
+            projectId: sixb.id,
+            objectTypeId: "Room",
+            objectId: "r1",
+            propertyId: "temperature",
+          })
+        ).map((point) => point.value)
+      const batchCommits = async (runId: string) =>
+        (
+          await deps.storage.ontology.commits.list({
+            projectId: sixb.id,
+            run: { kind: "projection", id: runId },
+          })
+        ).commits.length
+
+      return { lakeStorage, append, write, run, history, batchCommits }
+    }
+
+    // Red check: in `countAppliedRows`, return 0; the second run then reads from offset 0 and commits
+    // the first version's rows again.
+    test("reads only the rows appended since the version it last applied in full", async () => {
+      const { lakeStorage, write, run, history, batchCommits } = await setUp()
+      await run(await write("append", 0, 3))
+
+      lakeStorage.readInputs.length = 0
+      const second = await run(await write("append", 3, 5))
+
+      expect(lakeStorage.readInputs.map((read) => read.offset)).toEqual([3])
+      expect(second.run).toMatchObject({
+        status: "succeeded",
+        progress: { sourceRowsRead: 2 },
+        telemetryCheckpoint: { nextBatchOrdinal: 1, nextRowOffset: 5, inputExhausted: true },
+      })
+      expect(await batchCommits(second.run.id)).toBe(1)
+      expect(await history()).toEqual([70, 71, 72, 73, 74])
+    })
+
+    test("reads a version in full once a write in between replaced rows", async () => {
+      const { lakeStorage, write, run, history } = await setUp()
+      await run(await write("append", 0, 3))
+      await write("snapshot", 1, 4)
+
+      lakeStorage.readInputs.length = 0
+      const last = await run(await write("append", 4, 5))
+
+      expect(lakeStorage.readInputs.map((read) => read.offset)).toEqual([0])
+      expect(last.run).toMatchObject({
+        status: "succeeded",
+        progress: { sourceRowsRead: 4 },
+        telemetryCheckpoint: { nextRowOffset: 4, inputExhausted: true },
+      })
+      expect(await history()).toEqual([70, 71, 72, 73, 74])
+    })
+
+    // Red check: in `runTelemetryProjection`, count the applied rows whatever the checkpoint; the
+    // resumed attempt then sends its second batch from row 3, which the checkpoint refuses.
+    test("resumes a run that started past applied rows from its checkpoint, applying each row once", async () => {
+      const { lakeStorage, write, run, history, batchCommits } = await setUp()
+      await run(await write("append", 0, 3))
+      const version = await write("append", 3, 7)
+
+      lakeStorage.readInputs.length = 0
+      lakeStorage.failAfterRows = 2
+      await expect(run(version)).rejects.toThrow("lake read interrupted")
+      lakeStorage.failAfterRows = undefined
+      const resumed = await run(version)
+
+      expect(lakeStorage.readInputs.map((read) => read.offset)).toEqual([3, 5])
+      expect(resumed.run).toMatchObject({
+        status: "succeeded",
+        attempt: 2,
+        progress: { sourceRowsRead: 4 },
+        telemetryCheckpoint: { nextBatchOrdinal: 2, nextRowOffset: 7, inputExhausted: true },
+      })
+      expect(await batchCommits(resumed.run.id)).toBe(2)
+      expect(await history()).toEqual([70, 71, 72, 73, 74, 75, 76])
+    })
+
+    // Red check: in `countAppliedRows`, leave out the writers of another definition instead of
+    // reading in full; the first two readings then keep what the reverted definition wrote.
+    test("reads every row again once a definition is reverted", async () => {
+      const { lakeStorage, write, run, history } = await setUp()
+      await run(await write("append", 0, 2))
+
+      const fromRaw = defineProjection(projection.id, Room.p.temperature)
+        .fromDataset(readings)
+        .points({ objectId: "room_id", at: "observed_at", value: "raw" })
+      await run(await write("append", 2, 3), fromRaw)
+      expect(await history()).toEqual([-70, -71, -72])
+
+      lakeStorage.readInputs.length = 0
+      await run(await write("append", 3, 4))
+      expect(lakeStorage.readInputs.map((read) => read.offset)).toEqual([0])
+      expect(await history()).toEqual([70, 71, 72, 73])
+    })
+
+    // Red check: in `selectTelemetryWriters`, return the last run that succeeded alone; the fourth
+    // version then starts after the correction the late run undid, and 72 stays for good.
+    test("applies again what a late run of an older version undid", async () => {
+      const { lakeStorage, append, write, run, history } = await setUp()
+      await run(await write("append", 0, 2))
+      const second = await write("append", 2, 3)
+      const third = await append([reading(2, 99)])
+
+      lakeStorage.failAfterRows = 0
+      await expect(run(second)).rejects.toThrow("lake read interrupted")
+      lakeStorage.failAfterRows = undefined
+      await run(third)
+      expect(await history()).toEqual([70, 71, 99])
+      await run(second)
+      expect(await history()).toEqual([70, 71, 72])
+
+      lakeStorage.readInputs.length = 0
+      await run(await write("append", 3, 4))
+      expect(lakeStorage.readInputs.map((read) => read.offset)).toEqual([3])
+      expect(await history()).toEqual([70, 71, 99, 73])
+    })
+
+    // Red check: in `selectTelemetryWriters`, keep runs that committed no batch; the empty version
+    // then counts as the last one applied, at row 0, and the next run reads everything.
+    test("keeps its place past a version that added nothing", async () => {
+      const { lakeStorage, append, write, run } = await setUp()
+      await run(await write("append", 0, 3))
+      // A version of its own, for the pipeline it came from.
+      const empty = await append([], { producer: { kind: "pipeline", id: "readings" } })
+      expect((await run(empty)).run).toMatchObject({ progress: { sourceRowsRead: 0 } })
+
+      lakeStorage.readInputs.length = 0
+      await run(await write("append", 3, 4))
+      expect(lakeStorage.readInputs.map((read) => read.offset)).toEqual([3])
+    })
   })
 
   test("does not complete telemetry when a known pinned row count is not reached", async () => {

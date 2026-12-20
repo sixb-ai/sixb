@@ -36,6 +36,10 @@ export const projectProgressProjection = defineProjection(
 Use a string, date, or timestamp column for `at`. Timestamps without a time zone are read as UTC.
 Blank values are skipped; invalid readings fail the run.
 
+When the dataset only gains rows, as with a sync in `append` mode, a run reads only the rows added
+since the last version it applied. After a write that replaced or removed rows, or a change to the
+projection or its object type, the next run reads the whole version again.
+
 ## Map multiple readings
 
 When a row contains several readings for the same object and timestamp, target the object type

@@ -39,6 +39,7 @@ import type {
   ListLatestProjectionRunsResult,
   ListProjectionRunsInput,
   ListProjectionRunsResult,
+  ListTelemetryWritersInput,
   LockProjectionRunForMaterializationInput,
   ProjectionKind,
   ProjectionRunProgress,
@@ -416,6 +417,38 @@ export class SqliteProjectionRunStorage implements ProjectionRunStorage {
         run.dataset_version_created_at
       ) as DatabaseRow | null
     return newer ? rowToProjectionRunRecord(newer) : null
+  }
+
+  async listTelemetryWriters(
+    input: ListTelemetryWritersInput
+  ): Promise<readonly TelemetryProjectionRunRecord[]> {
+    const run = this.requireRow(input.projectId, input.id)
+    const last = this.db
+      .query(
+        `
+          SELECT started_at FROM projection_runs
+          WHERE project_id = ? AND projection_id = ? AND id <> ?
+            AND materialization_protocol = 'telemetry' AND status = 'succeeded'
+            AND next_batch_ordinal > 0
+          ORDER BY started_at DESC, id DESC
+          LIMIT 1
+        `
+      )
+      .get(input.projectId, run.projection_id, input.id) as Pick<DatabaseRow, "started_at"> | null
+    if (!last) return []
+
+    const writers = this.db
+      .query(
+        `
+          SELECT * FROM projection_runs
+          WHERE project_id = ? AND projection_id = ? AND id <> ?
+            AND materialization_protocol = 'telemetry'
+            AND (finished_at >= ? OR finished_at IS NULL)
+            AND next_batch_ordinal > 0
+        `
+      )
+      .all(input.projectId, run.projection_id, input.id, last.started_at) as DatabaseRow[]
+    return writers.map(rowToTelemetryProjectionRunRecord)
   }
 
   async listLatestByProjectionIds(

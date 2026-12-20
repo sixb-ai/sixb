@@ -39,6 +39,7 @@ import type {
   ListLatestProjectionRunsResult,
   ListProjectionRunsInput,
   ListProjectionRunsResult,
+  ListTelemetryWritersInput,
   LockProjectionRunForMaterializationInput,
   LockProjectionRunForMaterializationOptions,
   ProjectionKind,
@@ -438,6 +439,33 @@ export class PgProjectionRunStorage implements ProjectionRunStorage {
       LIMIT 1
     `
     return newer ? rowToProjectionRunRecord(newer) : null
+  }
+
+  async listTelemetryWriters(
+    input: ListTelemetryWritersInput
+  ): Promise<readonly TelemetryProjectionRunRecord[]> {
+    const [last] = await this.sql<Pick<DatabaseRow, "projection_id" | "started_at">[]>`
+      SELECT runs.projection_id, runs.started_at
+      FROM projection_runs AS run
+      JOIN projection_runs AS runs USING (project_id, projection_id)
+      WHERE run.project_id = ${input.projectId} AND run.id = ${input.id}
+        AND runs.id <> run.id
+        AND runs.materialization_protocol = 'telemetry' AND runs.status = 'succeeded'
+        AND runs.next_batch_ordinal > 0
+      ORDER BY runs.started_at DESC, runs.id COLLATE "C" DESC
+      LIMIT 1
+    `
+    if (!last) return []
+
+    const rows = await this.sql<DatabaseRow[]>`
+      SELECT * FROM projection_runs
+      WHERE project_id = ${input.projectId} AND projection_id = ${last.projection_id}
+        AND materialization_protocol = 'telemetry'
+        AND (finished_at >= ${last.started_at} OR finished_at IS NULL)
+        AND next_batch_ordinal > 0
+        AND id <> ${input.id}
+    `
+    return rows.map(rowToTelemetryProjectionRunRecord)
   }
 
   async listLatestByProjectionIds(

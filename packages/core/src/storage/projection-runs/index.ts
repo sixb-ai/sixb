@@ -11,6 +11,7 @@ export type {
   ListLatestProjectionRunsResult,
   ListProjectionRunsInput,
   ListProjectionRunsResult,
+  ListTelemetryWritersInput,
   LockProjectionRunForMaterializationInput,
   LockProjectionRunForMaterializationOptions,
   ObjectProjectionRunRecord,

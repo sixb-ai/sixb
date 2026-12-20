@@ -153,6 +153,11 @@ resume checkpoint in the same transaction as ontology commit finalization. The o
 are the authoritative batch ledger. Physical source-row counts, including skipped rows, remain
 distinct from canonical point counts.
 
+A run's first batch may start past row 0, after the rows its projection already applied
+(`countAppliedRows` in the projection worker): the checkpoint's row offset is a position in the
+version, and the run's progress counts the rows it read. Later batches continue from the checkpoint,
+so a resumed run never chooses its start again.
+
 Telemetry success requires an exhausted checkpoint. A truly empty immutable input is completed
 explicitly without manufacturing an ontology batch commit; the empty checkpoint transition and run
 finish still commit atomically.

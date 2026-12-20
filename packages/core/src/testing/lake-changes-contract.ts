@@ -237,5 +237,41 @@ export function runLakeChangesContractSuite<T extends LakeStorage>(
         })
       ).rejects.toThrow("cancelled delta")
     })
+
+    // Red proof: make the provider's isAppendOnly return true whatever came between; the
+    // rewrite below must fail the suite.
+    test("tells when a version starts with an earlier version's rows", async () => {
+      if (!storage.isAppendOnly) throw new Error("Provider does not implement isAppendOnly")
+      const appendOnly = (fromVersionId: string, toVersionId: string) =>
+        storage.isAppendOnly!({ datasetId: dataset.id, fromVersionId, toVersionId })
+      const append = async (rows: readonly DatasetRow[]) => {
+        const writer = await storage.beginWrite({ dataset, mode: "append" })
+        await writer.writeRows(rows)
+        return (await writer.commit()).versionId
+      }
+
+      const first = await write([row("A", "one"), row("B", "two"), row("C", "three")])
+      await append([row("D", "four"), row("E", "five")])
+      const third = await append([row("F", "six")])
+      expect(await appendOnly(first, third)).toBe(true)
+      expect(await appendOnly(third, third)).toBe(true)
+      expect(await appendOnly(third, first)).toBe(false)
+
+      const appended: DatasetRow[] = []
+      for await (const value of storage.readRows({
+        datasetId: dataset.id,
+        versionId: third,
+        columns: ["id"],
+        offset: 3,
+      })) {
+        appended.push(value)
+      }
+      expect(appended).toEqual([{ id: "D" }, { id: "E" }, { id: "F" }])
+
+      const rewritten = await write([row("A", "one"), row("F", "six"), row("G", "seven")])
+      expect(await appendOnly(third, rewritten)).toBe(false)
+      expect(await appendOnly(first, rewritten)).toBe(false)
+      expect(await appendOnly(rewritten, await append([row("H", "eight")]))).toBe(true)
+    })
   })
 }

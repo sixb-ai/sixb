@@ -522,6 +522,9 @@ async function finalizeTelemetryMaterialization(
       executionToken: command.source.execution.executionToken,
       identity: command.runIdentity,
       batchOrdinal: command.source.batchOrdinal,
+      ...(command.source.sourceRowOffset === undefined
+        ? {}
+        : { batchRowOffset: command.source.sourceRowOffset }),
       batchRowCount: command.source.sourceRowCount,
       batchRowsSkipped: command.source.sourceRowsSkipped,
       inputExhausted: command.source.inputExhausted,

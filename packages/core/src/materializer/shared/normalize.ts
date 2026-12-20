@@ -557,6 +557,9 @@ export function normalizeTelemetryAppend(input: TelemetryAppend): TelemetryAppen
           datasetVersion: normalizePinnedDatasetVersion(input.source.datasetVersion),
           execution: normalizeProjectionExecution(input.source.execution),
           batchOrdinal: input.source.batchOrdinal,
+          ...(input.source.sourceRowOffset === undefined
+            ? {}
+            : { sourceRowOffset: input.source.sourceRowOffset }),
           sourceRowCount: input.source.sourceRowCount,
           sourceRowsSkipped: input.source.sourceRowsSkipped,
           inputExhausted: input.source.inputExhausted,
@@ -565,6 +568,14 @@ export function normalizeTelemetryAppend(input: TelemetryAppend): TelemetryAppen
     if (!Number.isSafeInteger(source.batchOrdinal) || source.batchOrdinal < 0) {
       throw new MaterializationValidationError(
         "Telemetry projection batch ordinal must be a nonnegative safe integer."
+      )
+    }
+    if (
+      source.sourceRowOffset !== undefined &&
+      (!Number.isSafeInteger(source.sourceRowOffset) || source.sourceRowOffset < 0)
+    ) {
+      throw new MaterializationValidationError(
+        "Telemetry projection sourceRowOffset must be a nonnegative safe integer."
       )
     }
     if (!Number.isSafeInteger(source.sourceRowCount) || source.sourceRowCount < 0) {

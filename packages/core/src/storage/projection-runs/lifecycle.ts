@@ -325,14 +325,27 @@ export function advanceProjectionTelemetry(
     )
   }
 
+  const batchRowOffset = input.batchRowOffset ?? checkpoint.nextRowOffset
+  assertProjectionRunCounter(batchRowOffset, "batchRowOffset")
+  const skipsAppliedRows = checkpoint.nextBatchOrdinal === 0 && batchRowOffset > 0
+  if (batchRowOffset !== checkpoint.nextRowOffset && !skipsAppliedRows) {
+    throw new ProjectionRunError(
+      `[Sixb] Telemetry projection run '${record.id}' expected a batch at row ${checkpoint.nextRowOffset}, got ${batchRowOffset}.`
+    )
+  }
+
   const nextRowOffset = addProjectionRunCounter(
-    checkpoint.nextRowOffset,
+    batchRowOffset,
     input.batchRowCount,
     "nextRowOffset"
   )
   return {
     progress: {
-      sourceRowsRead: nextRowOffset,
+      sourceRowsRead: addProjectionRunCounter(
+        telemetry.progress.sourceRowsRead,
+        input.batchRowCount,
+        "sourceRowsRead"
+      ),
       sourceRowsSkipped: addProjectionRunCounter(
         telemetry.progress.sourceRowsSkipped,
         input.batchRowsSkipped,
@@ -433,6 +446,35 @@ export function projectionRunSupersedes(
   )
 }
 
+/** `ProjectionRunStorage.listTelemetryWriters` over runs held in memory. */
+export function selectTelemetryWriters<TRun extends ProjectionRunRecord>(
+  runs: Iterable<TRun>,
+  run: ProjectionRunRecord
+): readonly TRun[] {
+  const others = [...runs].filter(
+    (other) =>
+      other.id !== run.id &&
+      other.projectId === run.projectId &&
+      other.identity.protocol === "telemetry" &&
+      other.identity.projectionId === run.identity.projectionId &&
+      (other.telemetryCheckpoint?.nextBatchOrdinal ?? 0) > 0
+  )
+  const last = others
+    .filter(({ status }) => status === "succeeded")
+    .sort((left, right) => startTime(right) - startTime(left) || compareIds(right.id, left.id))[0]
+  if (!last) return []
+
+  return others.filter(({ finishedAt }) => !finishedAt || finishedAt.getTime() >= startTime(last))
+}
+
+function startTime(run: ProjectionRunRecord): number {
+  return run.startedAt?.getTime() ?? 0
+}
+
+function compareIds(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
 /**
  * The projection whose runs `run` must not overlap, or undefined for a telemetry run. Two
  * replacement runs of one projection would apply over the same objects, and the older could finish
@@ -498,7 +540,7 @@ export function restoreProjectionRun(row: PersistedProjectionRunRecord): StoredP
   }
   if (identity.projectionKind === "telemetry") {
     const telemetryCheckpoint = restoreCheckpoint(row)
-    if (row.progress.sourceRowsRead !== telemetryCheckpoint.nextRowOffset) {
+    if (row.progress.sourceRowsRead > telemetryCheckpoint.nextRowOffset) {
       throw new ProjectionRunError(
         `[Sixb] Telemetry projection run '${row.id}' progress does not match its checkpoint.`
       )

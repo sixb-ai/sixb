@@ -13,6 +13,7 @@ import type { TelemetryPointWrite } from "@sixb/core/internal/materialization"
 import { parseDatasetTimestamp } from "@sixb/core/internal/projections"
 import { getOntologyMutationRuntime } from "@sixb/core/internal/runtime"
 import type { DatasetVersion } from "@sixb/core/lake-storage"
+import type { ProjectionRunRecord } from "@sixb/core/storage"
 import { resolveProjectionSchema } from "./projection-schema"
 import { normalizeProjectedValue } from "./projection-value-coercion"
 import type { ClaimedProjectionExecution, ProjectionWorkerContext } from "./types"
@@ -38,7 +39,8 @@ type ProjectTelemetryRowResult =
   | { readonly kind: "invalid"; readonly message: string }
 
 /**
- * Consumes stable physical row batches from the durable checkpoint.
+ * Consumes stable physical row batches from the durable checkpoint, or, for a run that committed
+ * none yet, from the first row its projection has not applied.
  *
  * A full batch is committed inside the loop body, before `for await` requests the next row. EOF
  * after an exact multiple is acknowledged by the fenced terminal write, not a fake empty commit.
@@ -69,8 +71,13 @@ export async function runTelemetryProjection(input: {
   if (checkpoint.inputExhausted) return telemetryInputExhausted()
 
   const plan = buildTelemetryProjectionPlan({ runtime, projection, dataset, errorDetails })
+  const firstRowOffset =
+    checkpoint.nextBatchOrdinal === 0
+      ? await countAppliedRows({ runtime, run: execution.run, signal })
+      : checkpoint.nextRowOffset
   const batch: unknown[] = []
   let batchOrdinal = checkpoint.nextBatchOrdinal
+  let batchRowOffset = firstRowOffset
   let attemptRowsRead = 0
 
   for await (const row of runtime.lakeStorage.readRows({
@@ -78,14 +85,14 @@ export async function runTelemetryProjection(input: {
     datasetId: execution.run.identity.datasetVersion.datasetId,
     versionId: execution.run.identity.datasetVersion.versionId,
     columns: plan.readColumns,
-    offset: checkpoint.nextRowOffset,
+    offset: firstRowOffset,
   })) {
     throwIfAborted(signal)
     attemptRowsRead += 1
     assertWithinPinnedInput({
       ...errorDetails,
       expectedRows: version.rowCount,
-      rowsRead: checkpoint.nextRowOffset + attemptRowsRead,
+      rowsRead: firstRowOffset + attemptRowsRead,
     })
     batch.push(row)
     if (batch.length !== checkpoint.fixedBatchSize) continue
@@ -96,17 +103,19 @@ export async function runTelemetryProjection(input: {
       plan,
       rows: batch.splice(0, batch.length),
       batchOrdinal,
+      batchRowOffset,
       inputExhausted: false,
       signal,
     })
     batchOrdinal += 1
+    batchRowOffset += checkpoint.fixedBatchSize
   }
 
   throwIfAborted(signal)
   assertCompletePinnedInput({
     ...errorDetails,
     expectedRows: version.rowCount,
-    rowsRead: checkpoint.nextRowOffset + attemptRowsRead,
+    rowsRead: firstRowOffset + attemptRowsRead,
   })
   if (batch.length > 0) {
     await appendPhysicalBatch({
@@ -115,11 +124,68 @@ export async function runTelemetryProjection(input: {
       plan,
       rows: batch,
       batchOrdinal,
+      batchRowOffset,
       inputExhausted: true,
       signal,
     })
   }
   return telemetryInputExhausted()
+}
+
+/**
+ * How many of the version's first rows the projection already applied, so that a dataset that only
+ * grows costs what was added, not its history.
+ *
+ * The projection's readings are those of the last run that succeeded, changed by every run that
+ * wrote since it began: the late retry of an older version, or one that ended midway. The rows all
+ * of them read are stored as the dataset says; this run needs the others. That holds when they read
+ * the same dataset under the same definition, up to versions this one starts with. Otherwise the
+ * readings may be another definition's, or a row may be gone, and the run reads every row.
+ *
+ * A run that starts over before its first batch may choose another start. The first batch records it.
+ */
+async function countAppliedRows(input: {
+  readonly runtime: ProjectionWorkerContext
+  readonly run: ProjectionRunRecord
+  readonly signal: AbortSignal
+}): Promise<number> {
+  const { runtime, run, signal } = input
+  const { lakeStorage } = runtime
+  if (!lakeStorage.isAppendOnly) return 0
+
+  const writers = await runtime.projectionRunsStorage.listTelemetryWriters({
+    projectId: run.projectId,
+    id: run.id,
+  })
+  if (writers.length === 0 || !writers.every((writer) => readsAlike(writer, run))) return 0
+
+  const { datasetId, versionId } = run.identity.datasetVersion
+  const versions = writers.map((writer) => writer.identity.datasetVersion)
+  const earliest = versions.reduce((left, right) =>
+    right.createdAt < left.createdAt ? right : left
+  )
+  const onlyGrew = await lakeStorage.isAppendOnly({
+    datasetId,
+    fromVersionId: earliest.versionId,
+    toVersionId: versionId,
+    signal,
+  })
+  if (!onlyGrew) return 0
+
+  return Math.min(...writers.map((writer) => writer.telemetryCheckpoint.nextRowOffset))
+}
+
+/** Whether `writer` read an earlier version of the dataset `run` reads, under its definition. */
+function readsAlike(writer: ProjectionRunRecord, run: ProjectionRunRecord): boolean {
+  const read = writer.identity
+  const reads = run.identity
+  return (
+    read.ontologyRevision === reads.ontologyRevision &&
+    read.projectionRevision === reads.projectionRevision &&
+    read.ownershipHash === reads.ownershipHash &&
+    read.datasetVersion.datasetId === reads.datasetVersion.datasetId &&
+    read.datasetVersion.createdAt < reads.datasetVersion.createdAt
+  )
 }
 
 function telemetryInputExhausted() {
@@ -182,10 +248,12 @@ async function appendPhysicalBatch(input: {
   readonly plan: TelemetryProjectionPlan
   readonly rows: readonly unknown[]
   readonly batchOrdinal: number
+  readonly batchRowOffset: number
   readonly inputExhausted: boolean
   readonly signal: AbortSignal
 }): Promise<void> {
-  const { runtime, execution, plan, rows, batchOrdinal, inputExhausted, signal } = input
+  const { runtime, execution, plan, rows, batchOrdinal, batchRowOffset, inputExhausted, signal } =
+    input
   const points: TelemetryPointWrite[] = []
   let sourceRowsSkipped = 0
 
@@ -214,6 +282,7 @@ async function appendPhysicalBatch(input: {
       },
       execution: execution.execution,
       batchOrdinal,
+      sourceRowOffset: batchRowOffset,
       sourceRowCount: rows.length,
       sourceRowsSkipped,
       inputExhausted,

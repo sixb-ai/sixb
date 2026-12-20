@@ -86,6 +86,7 @@ export type {
   DatasetVersionRef,
   DatasetWriteCommitResult,
   DatasetWriteMode,
+  IsDatasetAppendOnlyInput,
   LakeStandardDescriptor,
   LakeStandardId,
   LakeStorage,

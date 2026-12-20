@@ -220,6 +220,7 @@ export type {
   LinkProjectionTarget,
   ListProjectionRunsInput,
   ListProjectionRunsResult,
+  ListTelemetryWritersInput,
   LockProjectionRunForMaterializationInput,
   LockProjectionRunForMaterializationOptions,
   ObjectProjectionRunRecord,
