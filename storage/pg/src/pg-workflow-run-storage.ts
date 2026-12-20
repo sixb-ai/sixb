@@ -138,10 +138,12 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
 
   constructor(
     private readonly sql: PgStoreClient,
-    private readonly executions: ExecutionStorage
+    private readonly executions: ExecutionStorage,
+    /** Where renewals run: a connection of their own, so they never wait behind work. */
+    private readonly leases: PgStoreClient = sql
   ) {
     this.nodes = new PgWorkflowNodeRunStorage(sql)
-    this.agentNodes = new PgWorkflowAgentNodeRunStorage(sql, executions)
+    this.agentNodes = new PgWorkflowAgentNodeRunStorage(sql, executions, leases)
     this.definitions = new PgWorkflowDefinitionStorage(sql)
     this.joins = new PgWorkflowRunJoinStorage(sql)
     this.children = new PgWorkflowChildRunStorage(sql)
@@ -430,7 +432,7 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
   }
 
   async renew(input: RenewRunInput): Promise<boolean> {
-    return renewPgRun(this.sql, WORKFLOW_RUNS, input)
+    return renewPgRun(this.leases, WORKFLOW_RUNS, input)
   }
 
   async handBack(input: HandBackRunInput): Promise<boolean> {
@@ -1445,7 +1447,9 @@ function rowToWorkflowRunJoinRecord(row: WorkflowRunJoinDatabaseRow): WorkflowRu
 export class PgWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunStorage {
   constructor(
     private readonly sql: PgStoreClient,
-    private readonly executions: ExecutionStorage
+    private readonly executions: ExecutionStorage,
+    /** Where renewals run: a connection of their own, so they never wait behind work. */
+    private readonly leases: PgStoreClient = sql
   ) {}
 
   async create(input: CreateWorkflowAgentNodeRunInput): Promise<WorkflowAgentNodeRunRecord> {
@@ -1530,7 +1534,7 @@ export class PgWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunStorag
   }
 
   async renew(input: RenewWorkflowAgentNodeRunInput): Promise<boolean> {
-    const rows = await this.sql`
+    const rows = await this.leases`
       UPDATE workflow_agent_node_runs
       SET execution_lease_expires_at = now() + ${RUN_LEASE_MS} * interval '1 millisecond'
       WHERE project_id = ${input.projectId} AND node_run_id = ${input.nodeRunId}

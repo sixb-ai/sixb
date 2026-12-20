@@ -31,6 +31,9 @@ const databases = new WeakMap<PostgresStorage, string>()
 const templates = new Map<number, Promise<string>>()
 let admin: SQL | undefined
 
+/** The connections a test storage's pool opens at most. */
+export const TEST_POOL_SIZE = 5
+
 export async function createTestStorage(options: TestStorageOptions = {}): Promise<TestStorage> {
   const migrated = options.migrateThrough ?? (options.migrate === false ? 0 : steps.length)
   if (!Number.isInteger(migrated) || migrated < 0 || migrated > steps.length) {
@@ -50,7 +53,7 @@ export async function createTestStorage(options: TestStorageOptions = {}): Promi
   const storage = new PostgresStorage({
     connectionString,
     schemaName: SCHEMA_NAME,
-    max: 5,
+    max: TEST_POOL_SIZE,
     shutdownTimeoutMillis: 1000,
   })
   databases.set(storage, database)

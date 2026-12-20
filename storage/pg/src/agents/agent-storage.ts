@@ -16,6 +16,8 @@ import { PgAgentTurnVectorStore } from "./turn-vectors"
 export interface PgAgentStorageOptions {
   readonly sql: PgStoreClient
   readonly executions: ExecutionStorage
+  /** Where run leases are renewed, when not on `sql`. */
+  readonly leases?: PgStoreClient
 }
 
 /**
@@ -41,7 +43,7 @@ export class PgAgentStorage implements AgentStorage {
   constructor(options: PgAgentStorageOptions) {
     this.threads = new PgAgentThreadStore(options.sql)
     this.reads = new PgAgentThreadReadStore(options.sql)
-    this.runs = new PgAgentRunStore(options.sql, options.executions)
+    this.runs = new PgAgentRunStore(options.sql, options.executions, options.leases)
     this.messages = new PgAgentMessageStore(options.sql)
     this.checkpoints = new PgAgentContextCheckpointStore(options.sql)
     this.memory = new PgAgentMemoryStore(options.sql)

@@ -21,7 +21,9 @@ import { type PgStoreClient, runPgTransaction } from "./transactions"
 export class PgWebhookRunStorage implements WebhookRunStorage {
   constructor(
     private readonly sql: PgStoreClient,
-    private readonly executions: ExecutionStorage
+    private readonly executions: ExecutionStorage,
+    /** Where renewals run: a connection of their own, so they never wait behind work. */
+    private readonly leases: PgStoreClient = sql
   ) {}
 
   async start(input: StartWebhookRunInput): Promise<WebhookRunRecord> {
@@ -94,7 +96,7 @@ export class PgWebhookRunStorage implements WebhookRunStorage {
   }
 
   async renewLease(input: RenewWebhookRunInput): Promise<boolean> {
-    const updated = await this.sql<WebhookRunDatabaseRow[]>`
+    const updated = await this.leases<WebhookRunDatabaseRow[]>`
       UPDATE webhook_runs SET execution_lease_expires_at = ${input.leaseExpiresAt}
       WHERE project_id = ${input.projectId} AND id = ${input.id} AND status = ${"running"}
         AND execution_token = ${input.executionToken}

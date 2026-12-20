@@ -36,7 +36,11 @@ type ClockedJobRow = JobRow & { readonly now: Date | string }
  * locked, and `@sixb/core`'s job plans decide what to write.
  */
 export class PgJobStorage implements JobStorage {
-  constructor(private readonly sql: PgStoreClient) {}
+  constructor(
+    private readonly sql: PgStoreClient,
+    /** Where renewals run: a connection of their own, so they never wait behind work. */
+    private readonly leases: PgStoreClient = sql
+  ) {}
 
   put(input: PutJobInput): Promise<void> {
     return runPgTransaction(this.sql, async (tx) => {
@@ -94,7 +98,7 @@ export class PgJobStorage implements JobStorage {
   }
 
   async renew(input: JobLeaseInput): Promise<boolean> {
-    const rows = await this.sql.unsafe(
+    const rows = await this.leases.unsafe(
       `UPDATE jobs SET execution_lease_expires_at = now() + $1 * interval '1 millisecond'
        WHERE project_id = $2 AND kind = $3 AND key = $4
          AND state = 'running' AND execution_token = $5

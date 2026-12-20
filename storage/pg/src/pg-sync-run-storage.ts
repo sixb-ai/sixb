@@ -67,7 +67,9 @@ export class PgSyncRunStorage implements SyncRunStorage {
 
   constructor(
     private readonly sql: PgStoreClient,
-    private readonly executions: ExecutionStorage
+    private readonly executions: ExecutionStorage,
+    /** Where renewals run: a connection of their own, so they never wait behind work. */
+    private readonly leases: PgStoreClient = sql
   ) {
     this.joins = new PgRunJoinStorage(
       sql,
@@ -136,7 +138,7 @@ export class PgSyncRunStorage implements SyncRunStorage {
   }
 
   async renew(input: RenewRunInput): Promise<boolean> {
-    return renewPgRun(this.sql, SYNC_RUNS, input)
+    return renewPgRun(this.leases, SYNC_RUNS, input)
   }
 
   async handBack(input: HandBackRunInput): Promise<boolean> {

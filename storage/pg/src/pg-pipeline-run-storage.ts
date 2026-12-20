@@ -62,7 +62,9 @@ export class PgPipelineRunStorage implements PipelineRunStorage {
 
   constructor(
     private readonly sql: PgStoreClient,
-    private readonly executions: ExecutionStorage
+    private readonly executions: ExecutionStorage,
+    /** Where renewals run: a connection of their own, so they never wait behind work. */
+    private readonly leases: PgStoreClient = sql
   ) {
     this.joins = new PgRunJoinStorage(
       sql,
@@ -121,7 +123,7 @@ export class PgPipelineRunStorage implements PipelineRunStorage {
   }
 
   async renew(input: RenewRunInput): Promise<boolean> {
-    return renewPgRun(this.sql, PIPELINE_RUNS, input)
+    return renewPgRun(this.leases, PIPELINE_RUNS, input)
   }
 
   async handBack(input: HandBackRunInput): Promise<boolean> {

@@ -47,7 +47,9 @@ const PG_RUN_ID_BATCH_SIZE = 10_000
 export class PgAgentRunStore implements AgentRunStore {
   constructor(
     private readonly sql: PgStoreClient,
-    private readonly executions: ExecutionStorage
+    private readonly executions: ExecutionStorage,
+    /** Where renewals run: a connection of their own, so they never wait behind work. */
+    private readonly leases: PgStoreClient = sql
   ) {}
 
   async create(input: CreateAgentRunInput): Promise<ConversationAgentRunRecord> {
@@ -331,7 +333,7 @@ export class PgAgentRunStore implements AgentRunStore {
   async confirmExecutionOwnership(
     input: ConfirmAgentRunExecutionOwnershipInput
   ): Promise<AgentRunRecord> {
-    return runPgTransaction(this.sql, async (tx) => {
+    return runPgTransaction(this.leases, async (tx) => {
       const run = await this.lockRunning(tx, input.projectId, input.id)
       if (run.execution_token !== input.executionToken) {
         throw new AgentStorageError(
