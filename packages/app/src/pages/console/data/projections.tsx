@@ -331,7 +331,14 @@ export function ConsoleProjectionPage() {
       />
 
       {failedLatest?.error ? (
-        <PageSection title={messages.common.lastRunFailed}>
+        <PageSection
+          title={messages.common.lastRunFailed}
+          description={
+            projection._tag === "TelemetryProjectionDefinition"
+              ? undefined
+              : messages.projections.lastRunFailedDescription
+          }
+        >
           <Panel>
             <div className="px-5 py-4">
               <FailureSummary failure={failedLatest.error} />
@@ -349,7 +356,14 @@ export function ConsoleProjectionPage() {
         </Panel>
       </PageSection>
 
-      <PageSection title={messages.common.runs} description={messages.common.runsDescription}>
+      <PageSection
+        title={messages.common.runs}
+        description={
+          projection._tag === "TelemetryProjectionDefinition"
+            ? messages.common.runsDescription
+            : messages.projections.runsDescription
+        }
+      >
         <Panel>
           {runsQuery.isPending ? (
             <PanelSkeleton rows={3} leading="none" trailing={<TrailingSkeleton />} />

@@ -178,6 +178,14 @@ only decides from data read after the Action last wrote the object:
 Each committed dataset version starts one run per projection that reads it. An object or link
 projection runs one version at a time: a version committed while a run is in progress waits for it.
 
+An object or link run works through its version in commits of about 1,000 rows. Objects, their links
+and their events appear commit by commit, and app edits and Actions go on between them:
+
+- **While a run is in progress**, some objects show the new version and others still the previous
+  one. A workflow that needs the whole version waits for the run to end `succeeded`.
+- **A run that fails keeps what it applied.** Its next attempt, or the run of the next version,
+  finishes the work without writing the applied objects again.
+
 A run that fails for a transient reason, such as a lost database connection, is retried. While it
 retries, the run is `running` and its `error` says why the last attempt failed. The error is
 cleared if the run succeeds. An object or link run whose attempts read nothing new five times in a
@@ -189,12 +197,12 @@ just those changes, at a cost that follows their number; other projections compa
 in full.
 
 A run that would give one [unique value](../ontology/properties.md#unique-values) to two of its
-objects, or to an object while another holds it, fails without writing anything: objects keep their
-previous values. With the default conflict strategy, a value an app edit set stays with its object
-until the edit is reset.
+objects, or to an object while another keeps it, fails and names both. A value can move from one
+object to another within a version, in any order of rows. With the default conflict strategy, a value
+an app edit set stays with its object until the edit is reset.
 
-When several versions wait, only the newest runs. The others end `superseded` without writing
-anything, because their output would be stale.
+When several versions wait, only the newest runs. The others end `superseded`, because their output
+would be stale.
 
 A run that has started finishes, even when a deploy interrupts it, as long as it keeps reading
 further. One whose attempts read nothing new twice in a row gives way to the newest waiting version.

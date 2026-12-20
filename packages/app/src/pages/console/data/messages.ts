@@ -274,6 +274,10 @@ export const en = {
     rowsRead: "Rows read",
     rowsSkipped: (_count: number, formatted: string) => `${formatted} skipped`,
     runWhat: "Projection runs",
+    runsDescription:
+      "The latest 20, newest first. A run applies its version bit by bit: objects change while it runs.",
+    lastRunFailedDescription:
+      "The objects it had already updated keep their new values. The next run finishes the rest.",
   },
 } satisfies MessageTree
 
@@ -572,6 +576,10 @@ export const fr: Translation<DataMessages> = {
     rowsSkipped: (count: number, formatted: string) =>
       plural("fr", count, { one: `${formatted} ignorée`, other: `${formatted} ignorées` }),
     runWhat: "Les exécutions de la projection",
+    runsDescription:
+      "Les 20 dernières, les plus récentes d’abord. Une exécution applique sa version petit à petit : les objets changent pendant qu’elle tourne.",
+    lastRunFailedDescription:
+      "Les objets déjà mis à jour gardent leurs nouvelles valeurs. La prochaine exécution terminera le reste.",
   },
 }
 
