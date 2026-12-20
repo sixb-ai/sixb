@@ -400,32 +400,40 @@ export function runConcurrentCommitsContractSuite<TStorage extends Storage>(
       })
     })
 
-    // The second is on its last attempt, and patches devices the first only comes to through their
+    // The second is on its last attempt, and writes devices the first only comes to through their
     // links: held back by their rows alone, they would deadlock and the second would fail for good.
-    // Removal proof: in `editLocks`, set `alone: false`, or leave `wholeTypes` out.
-    test("never loses the last attempt of a commit", async () => {
-      await withDevices(["a", "b"], async (storage) => {
-        const [closing, kept] = [siteRef("closing"), siteRef("kept")]
-        await writer(storage, "sites").edit([
-          create(closing, {}),
-          create(kept, {}),
-          linkTo("a", "sites", closing),
-        ])
+    // Removal proof: in `editLocks` and in `projectionLocks`, set `alone: false`, or leave
+    // `wholeTypes` out.
+    const lastAttempts: Record<string, Write> = {
+      "a commit": (last) => last.edit([patch("a", { name: "last" }), patch("b", { name: "last" })]),
+      "a projection's chunk": (last) =>
+        last.project(devices, 1, [asserted("a", "last"), asserted("b", "last")]),
+    }
+    for (const [what, last] of Object.entries(lastAttempts)) {
+      test(`never loses the last attempt of ${what}`, async () => {
+        await withDevices(["a", "b"], async (storage) => {
+          const [closing, kept] = [siteRef("closing"), siteRef("kept")]
+          await writer(storage, "sites").edit([
+            create(closing, {}),
+            create(kept, {}),
+            linkTo("a", "sites", closing),
+          ])
 
-        // It holds `b` from the start, and locks `a` once it finds the link to remove.
-        const race = await overlap(
-          storage,
-          (first) => first.edit([remove(closing), linkTo("b", "sites", kept)]),
-          (second) => second.edit([patch("a", { name: "last" }), patch("b", { name: "last" })]),
-          { holdFirstBefore: "begin", secondOnLastAttempt: true }
-        )
+          // It holds `b` from the start, and locks `a` once it finds the link to remove.
+          const race = await overlap(
+            storage,
+            (first) => first.edit([remove(closing), linkTo("b", "sites", kept)]),
+            last,
+            { holdFirstBefore: "begin", secondOnLastAttempt: true }
+          )
 
-        // Whichever a deadlock ended, one of them would show it.
-        expect(race).toMatchObject({ first: "committed", second: "committed", firstRuns: 1 })
-        expect(await links(storage, "a")).toEqual([])
-        expect(await device(storage, "b")).toMatchObject({ properties: { name: "last" } })
+          // Whichever a deadlock ended, one of them would show it.
+          expect(race).toMatchObject({ first: "committed", second: "committed", firstRuns: 1 })
+          expect(await links(storage, "a")).toEqual([])
+          expect(await device(storage, "b")).toMatchObject({ properties: { name: "last" } })
+        })
       })
-    })
+    }
 
     // Removal proof, for PostgreSQL: drop `ON CONFLICT DO NOTHING` from the insert of
     // `PgExecutionStorage.create`; the conflict then aborts the second commit's transaction, which
@@ -664,7 +672,7 @@ function writer(
       dataset: DatasetDefinition,
       version: number,
       entries: readonly ProjectionSourceEntry[]
-    ) => projectVersion(storage, dataset, version, entries),
+    ) => projectVersion(storage, dataset, version, entries, dependencies),
   }
 }
 
@@ -746,11 +754,11 @@ function value(propertyId: string, valueKey: string): UniqueValueRef {
 }
 
 /** What the devices' source says of one. */
-function asserted(primaryId: string): ProjectionSourceEntry {
+function asserted(primaryId: string, name = "projected"): ProjectionSourceEntry {
   const ref = deviceRef(primaryId)
   return {
     root: { kind: "object", ref },
-    assertions: [{ kind: "object", ref, properties: { name: "projected" } }],
+    assertions: [{ kind: "object", ref, properties: { name } }],
   }
 }
 
@@ -779,7 +787,8 @@ async function projectVersion(
   storage: Storage,
   dataset: DatasetDefinition,
   version: number,
-  entries: readonly ProjectionSourceEntry[]
+  entries: readonly ProjectionSourceEntry[],
+  dependencies: OntologyMaterializerDependencies = {}
 ): Promise<void> {
   const source = { projectionId: dataset.id }
   const datasetVersion = {
@@ -825,6 +834,7 @@ async function projectVersion(
     ontology,
     projections,
     storage,
+    dependencies,
   }).withScope(
     restoreTrustedPrimitiveExecutionScope({
       execution: stored,

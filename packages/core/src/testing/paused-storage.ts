@@ -1,4 +1,4 @@
-import type { Storage } from "../storage"
+import { type Storage, StorageTransactionError } from "../storage"
 import type {
   MaterializationStatePage,
   OntologyMaterializationStorage,
@@ -41,6 +41,19 @@ export function pauseAfterRead<TStorage extends Storage>(
     })
   )
   return { storage: paused, reached: pause.reached, release: pause.release }
+}
+
+/** The same storage, where another commit overtakes one about to end whenever `due` says so. */
+export function overtakeWhen<TStorage extends Storage>(
+  storage: TStorage,
+  due: () => boolean
+): TStorage {
+  return withMaterializations(storage, (store) =>
+    replacing(store, "finalize", async (input) => {
+      if (!due()) return store.finalize(input)
+      throw new StorageTransactionError("[Sixb] Overtaken.", { code: "serialization_failure" })
+    })
+  )
 }
 
 function createPause() {

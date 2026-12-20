@@ -38,21 +38,15 @@ describe("live roots of a whole-version read", () => {
     expect(live.unseenCount).toBe(count / 2)
   })
 
-  test("deletes a root once, unless what deleted it did not commit", () => {
+  test("deletes a root once, and asserts it again when it is read after", () => {
     const live = new LiveRoots()
     live.add(key(1), hash("v1"))
     live.displace(key(1))
     expect(live.isUnseen(key(1))).toBe(false)
     expect(live.unseenCount).toBe(0)
 
-    live.restore(key(1))
-    expect(live.isUnseen(key(1))).toBe(true)
-    expect(live.unseenCount).toBe(1)
-
-    // Read after it was deleted, it is asserted again whatever its hash, and no longer deletable.
-    live.displace(key(1))
+    // Whatever its hash: the source holds it no more.
     expect(live.see(key(1), hash("v1"))).toBe("changed")
-    live.restore(key(1))
     expect(live.isUnseen(key(1))).toBe(false)
     expect(live.unseenCount).toBe(0)
   })

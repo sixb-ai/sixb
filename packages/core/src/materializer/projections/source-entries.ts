@@ -222,14 +222,6 @@ export class SourceReading {
     return deletedRoot(sourceEntityFromKey(rootKey), rootKey)
   }
 
-  /** Puts back roots taken for a chunk that did not commit. */
-  giveBack(roots: readonly DeletedRoot[]): void {
-    for (const { root, rootKey } of roots) {
-      if (!this.changesOnly) this.live.restore(rootKey)
-      else if (!this.live.seen(rootKey)) this.deletions.set(rootKey, root)
-    }
-  }
-
   private readDeletion(raw: ProjectionSourceDeletion): void {
     if (!this.changesOnly || raw.deleted !== true) {
       throw new MaterializationValidationError(
