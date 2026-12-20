@@ -39,6 +39,7 @@ afterEach(async () => {
   await disposeTestStorage(storage)
 })
 
+// Removal proof: make `takeCreatingLock` return 0; the second commit then waits to create `d`.
 test("commits edits of different objects of a type while one is still open", async () => {
   await writer(storage, "seed").commit([create("a"), create("b")])
   const paused = pauseBefore(storage, "finalize")
@@ -51,6 +52,30 @@ test("commits edits of different objects of a type while one is still open", asy
   paused.release()
   await expect(open).resolves.toMatchObject({ created: true })
   expect(await names()).toEqual({ a: "open", b: "beside", c: null, d: null })
+})
+
+// Each relies on a device that does not exist. Removal proof: in `relyingKeys`, take the locks
+// exclusively; the second commit then waits.
+test("commits beside another one that relies on an absent object of its type", async () => {
+  await writer(storage, "seed").commit([create("a"), create("b")])
+  const relying = (target: Storage, primaryId: string, absent: string) =>
+    writer(target, primaryId).materializer.edits.commit({
+      mode: "atomic",
+      source: { kind: "runtime", requestId: primaryId },
+      operations: [rename(primaryId, "relying")],
+      expectedObjects: [{ ref: deviceRef(absent), exists: false }],
+      expectedLinks: [],
+      expectedLinkScopes: [],
+    })
+  const paused = pauseBefore(storage, "finalize")
+  const open = relying(paused.storage, "a", "ghost-a")
+  await paused.reached
+
+  await relying(storage, "b", "ghost-b")
+
+  paused.release()
+  await expect(open).resolves.toMatchObject({ created: true })
+  expect(await names()).toEqual({ a: "relying", b: "relying" })
 })
 
 // Removal proof: in `ROW_LOCKS`, give `exists` the lock of `write`; the second commit then waits.
@@ -202,8 +227,8 @@ test("leaves no lock on the connection of a commit whose lock statement failed",
   })
 })
 
-// A lock per absent object would fill PostgreSQL's lock table. Removal proof: raise
-// `ABSENCE_LOCKS` to 256.
+// A lock per absent object would fill PostgreSQL's lock table. Removal proof: in `creatingKeys`,
+// make one key per created object rather than per type.
 test("creates many objects under few locks", async () => {
   const paused = pauseBefore(storage, "finalize")
   const creating = writer(paused.storage, "many").commit(
