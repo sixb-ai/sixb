@@ -75,6 +75,7 @@ export {
   type DomainEventServiceOptions,
   type EventsReadInput,
   type EventsSubscribeInput,
+  type EventsTrim,
   readEventsAs,
 } from "./service"
 export type {

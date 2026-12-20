@@ -29,6 +29,7 @@ export interface EventsRuntime {
   append(input: EventsAppendInput): Promise<readonly StoredDomainEvent[]>
   emit(input: EventsAppendInput): Promise<void>
   read(input?: EventsReadInput): Promise<readonly StoredDomainEvent[]>
+  /** Where the log ends. Undefined for an execution that reads no events. */
   latestCursor(): Promise<string | undefined>
   /**
    * Deliver the events this execution may read as they are appended. A batch whose markings cannot
