@@ -62,6 +62,10 @@ export function zeroProjectionRunProgress(): ProjectionRunProgress {
 export interface ProjectionTelemetryCheckpoint {
   readonly fixedBatchSize: number
   readonly nextBatchOrdinal: number
+  /**
+   * Offset in the dataset version of the next row to read. A run that starts after rows already
+   * applied reads fewer rows than this: its progress counts the rows it read.
+   */
   readonly nextRowOffset: number
   readonly inputExhausted: boolean
 }
@@ -229,6 +233,11 @@ export interface AdvanceProjectionTelemetryCheckpointInput
   extends LockProjectionRunForMaterializationInput {
   /** Must equal the run's current nextBatchOrdinal. */
   readonly batchOrdinal: number
+  /**
+   * Offset in the dataset version of the batch's first row; the run's nextRowOffset when omitted.
+   * Only a run's first batch may start past it: after rows the projection already applied.
+   */
+  readonly batchRowOffset?: number
   /** Physical dataset rows consumed by this batch, including skipped rows. */
   readonly batchRowCount: number
   /** Physical rows intentionally skipped inside this batch. */
@@ -250,6 +259,12 @@ export interface RecordProjectionAttemptFailureInput
 export interface FindSupersedingProjectionRunInput {
   readonly projectId: string
   /** The run that may be superseded. */
+  readonly id: string
+}
+
+export interface ListTelemetryWritersInput {
+  readonly projectId: string
+  /** The telemetry run about to read. */
   readonly id: string
 }
 
@@ -344,6 +359,14 @@ export interface ProjectionRunStorage {
    * nothing, so it supersedes nothing either. Null for a telemetry run.
    */
   findSupersedingRun(input: FindSupersedingProjectionRunInput): Promise<ProjectionRunRecord | null>
+  /**
+   * The runs the projection's readings rest on as a telemetry run starts, of those that committed
+   * a batch: the last to start that succeeded, and every other that had not ended by then. The run
+   * itself is left out. Empty when none succeeded.
+   */
+  listTelemetryWriters(
+    input: ListTelemetryWritersInput
+  ): Promise<readonly TelemetryProjectionRunRecord[]>
   getById(params: { projectId: string; id: string }): Promise<ProjectionRunRecord | null>
   list(input: ListProjectionRunsInput): Promise<ListProjectionRunsResult>
   /** Superseded runs are skipped: the run that superseded them is the one that matters. */

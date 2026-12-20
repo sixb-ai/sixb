@@ -306,6 +306,11 @@ export interface TelemetryAppend {
         readonly datasetVersion: PinnedDatasetVersion
         readonly execution: ProjectionExecution
         readonly batchOrdinal: number
+        /**
+         * Offset in the dataset version of the batch's first row; the run's checkpoint when
+         * omitted. A run's first batch may start after rows the projection already applied.
+         */
+        readonly sourceRowOffset?: number
         /** Physical dataset rows consumed to produce this batch, including skipped rows. */
         readonly sourceRowCount: number
         /** Physical rows skipped because a required mapped value was blank. */

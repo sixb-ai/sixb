@@ -102,6 +102,8 @@ export interface DuckLakeChangeRange {
   readonly versions: readonly DatasetSnapshotRow[]
   /** DuckLake maintenance commits on the dataset table in between, oldest first. */
   readonly maintenanceSnapshotIds: readonly string[]
+  /** The versions among `versions` that deleted rows of the dataset table, oldest first. */
+  readonly deletingSnapshotIds: readonly string[]
   /**
    * Every catalog snapshot in between is still there, retention expired none of them, and each
    * one naming the dataset's tables is a version or a maintenance commit: none altered them
@@ -905,6 +907,7 @@ export class DuckLakeSnapshotReader {
 
     const versions: DatasetSnapshotRow[] = []
     const maintenanceSnapshotIds: string[] = []
+    const deletingSnapshotIds: string[] = []
     let alteredOutsideSixb = false
     for (const candidate of [...candidates].reverse()) {
       if (
@@ -918,6 +921,9 @@ export class DuckLakeSnapshotReader {
       const version = this.candidateToSnapshotRow(tableRef.datasetId, tableRef.tableId, candidate)
       if (version) {
         versions.push(version)
+        if (parseTableDataChange(candidate.changesMade, tableRef.tableId).hasDeleteChange) {
+          deletingSnapshotIds.push(candidate.snapshotId)
+        }
       } else {
         alteredOutsideSixb = true
       }
@@ -935,7 +941,7 @@ export class DuckLakeSnapshotReader {
       count !== undefined &&
       getBigIntLike(count, "snapshot_count") === expected
 
-    return { versions, maintenanceSnapshotIds, complete }
+    return { versions, maintenanceSnapshotIds, deletingSnapshotIds, complete }
   }
 
   private async getLatestSnapshotRowForTableRef(

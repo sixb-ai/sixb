@@ -4,6 +4,7 @@ import {
   type DatasetChanges,
   type DatasetRowChange,
   type DatasetVersion,
+  type IsDatasetAppendOnlyInput,
   LakeStorageError,
   type ReadDatasetChangesInput,
   resolveDatasetChangeColumns,
@@ -164,6 +165,35 @@ export class DuckLakeChangeReader {
         await lease.release()
       }
     }
+  }
+
+  /**
+   * `readRows` orders a version by row id, which DuckLake assigns in increasing order to every row
+   * it inserts and keeps through compaction: the earlier version's rows lead the later one as long
+   * as no version in between deleted one. An append to a keyed dataset deletes the rows whose keys
+   * it writes again, and a snapshot deletes before it inserts, so the check is on deletions, not on
+   * modes. It reads the snapshots in between, not the versions.
+   */
+  async isAppendOnly(input: IsDatasetAppendOnlyInput): Promise<boolean> {
+    input.signal?.throwIfAborted()
+    const from = parseVersionId(input.fromVersionId)
+    const to = parseVersionId(input.toVersionId)
+    if (BigInt(from) > BigInt(to)) return false
+
+    return this.connections.withAttachedRuntime(async (runtime) => {
+      const ref = await resolveDatasetTableRef(this.options, runtime, input.datasetId)
+      if (!ref) return false
+
+      const range = await this.snapshots.readChangeRange(runtime, ref, from, to, FEED_MAX_SNAPSHOTS)
+      const [first, ...later] = range?.complete ? range.versions : []
+      return (
+        range !== null &&
+        first?.snapshotId === from &&
+        (later.at(-1)?.snapshotId ?? from) === to &&
+        !range.deletingSnapshotIds.some((snapshotId) => snapshotId !== from) &&
+        !later.some((version) => version.mode === "schema")
+      )
+    })
   }
 
   /**

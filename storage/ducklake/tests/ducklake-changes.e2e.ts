@@ -581,6 +581,84 @@ describe("DuckLakeStorage changes from the change feed", () => {
   }
 })
 
+describe("DuckLakeStorage append-only versions", () => {
+  let rootDir: string
+  let storage: DuckLakeStorage
+
+  beforeEach(async () => {
+    rootDir = await mkdtemp(join(tmpdir(), "sixb-ducklake-append-only-"))
+    storage = createLocalDuckLakeStorage(rootDir)
+  })
+
+  afterEach(async () => {
+    await storage.close()
+    await rm(rootDir, { recursive: true, force: true })
+  })
+
+  async function append(dataset: DatasetDefinition, rows: readonly DatasetRow[]) {
+    const session = await storage.beginWrite({ dataset, mode: "append" })
+    await session.writeRows(rows)
+    return (await session.commit()).versionId
+  }
+
+  function appendOnly(dataset: DatasetDefinition, fromVersionId: string, toVersionId: string) {
+    return storage.isAppendOnly({ datasetId: dataset.id, fromVersionId, toVersionId })
+  }
+
+  async function snapshot(dataset: DatasetDefinition, rows: readonly DatasetRow[]) {
+    const session = await storage.beginWrite({ dataset, mode: "snapshot" })
+    await session.writeRows(rows)
+    return (await session.commit()).versionId
+  }
+
+  // Red check: in `isAppendOnly`, ignore `deletingSnapshotIds`; the snapshot that changed B reads
+  // as append-only, though it deleted B's earlier row.
+  test("decides on deleted rows, not on write modes", async () => {
+    const keyed = defineDataset("append.keyed", {
+      primaryKey: "id",
+      schema: [col("id", "string"), col("value", "string")],
+    })
+    await storage.createDataset(keyed)
+    const first = await snapshot(keyed, [
+      { id: "A", value: "one" },
+      { id: "B", value: "two" },
+    ])
+    const added = await snapshot(keyed, [
+      { id: "A", value: "one" },
+      { id: "B", value: "two" },
+      { id: "C", value: "three" },
+    ])
+    const changed = await snapshot(keyed, [
+      { id: "A", value: "one" },
+      { id: "B", value: "new" },
+      { id: "C", value: "three" },
+    ])
+
+    expect(await appendOnly(keyed, first, added)).toBe(true)
+    expect(await appendOnly(keyed, added, changed)).toBe(false)
+    expect(await appendOnly(keyed, first, changed)).toBe(false)
+  })
+
+  test("stays append-only across a compaction", async () => {
+    const readings = defineDataset("append.readings", {
+      schema: [col("id", "string"), col("value", "string")],
+    })
+    await storage.createDataset(readings)
+    const first = await append(readings, [{ id: "A", value: "one" }])
+    await append(readings, [{ id: "B", value: "two" }])
+    await compact(storage, readings.id)
+    const last = await append(readings, [{ id: "C", value: "three" }])
+
+    expect(await appendOnly(readings, first, last)).toBe(true)
+    expect(
+      await collectRows(storage.readRows({ datasetId: readings.id, versionId: last, offset: 1 }))
+    ).toEqual([
+      { id: "B", value: "two" },
+      { id: "C", value: "three" },
+    ])
+  })
+})
+
 function internals(storage: DuckLakeStorage): ChangeReaderInternals {
   return storage as unknown as ChangeReaderInternals
 }

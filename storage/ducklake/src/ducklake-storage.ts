@@ -6,6 +6,7 @@ import type {
   DatasetCatalogState,
   DatasetChanges,
   DatasetVersion,
+  IsDatasetAppendOnlyInput,
   LakeMaintenance,
   LakeMergeSession,
   LakeWriteSession,
@@ -185,6 +186,10 @@ export class DuckLakeStorage implements LakeStorageWithSql<"duckdb"> {
 
   readChanges(input: ReadDatasetChangesInput): Promise<DatasetChanges | null> {
     return this.changes.readChanges(input)
+  }
+
+  isAppendOnly(input: IsDatasetAppendOnlyInput): Promise<boolean> {
+    return this.changes.isAppendOnly(input)
   }
 
   /**

@@ -169,6 +169,13 @@ export interface ReadDatasetChangesInput {
   readonly signal?: AbortSignal
 }
 
+export interface IsDatasetAppendOnlyInput {
+  readonly datasetId: string
+  readonly fromVersionId: string
+  readonly toVersionId: string
+  readonly signal?: AbortSignal
+}
+
 export interface DatasetRowChange {
   /** Null for an insertion. Otherwise includes every requested column. */
   readonly before: DatasetRow | null
@@ -303,6 +310,16 @@ export interface LakeStorage {
    * needs an identity to be paired.
    */
   readChanges?(input: ReadDatasetChangesInput): Promise<DatasetChanges | null>
+
+  /**
+   * Optional. Whether a later version starts with exactly an earlier version's rows, in the order
+   * `readRows` returns them, so that reading it from the earlier version's row count reads only
+   * what was written since. True when no version in between removed or rewrote a row. False when
+   * one did (a snapshot, a merge, an append replacing keys), when a version in between is gone or
+   * changed the schema, when the later version is not after the earlier one, or when the provider
+   * cannot tell: read the later version in full.
+   */
+  isAppendOnly?(input: IsDatasetAppendOnlyInput): Promise<boolean>
 
   /** Optional retention and storage description. A provider that keeps no history omits it. */
   readonly maintenance?: LakeMaintenance

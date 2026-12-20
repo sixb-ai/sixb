@@ -37,6 +37,7 @@ import type {
   DatasetVersion,
   DatasetWriteCommitResult,
   DatasetWriteMode,
+  IsDatasetAppendOnlyInput,
   LakeStorage,
   LakeWriteSession,
   LatestVersionsSince,
@@ -426,6 +427,19 @@ export class InMemoryLakeStorage implements LakeStorage {
       input.signal?.throwIfAborted()
       yield selectColumns(row, input.columns)
     }
+  }
+
+  /** An append keeps its parent's rows first. Any other write may remove rows, unless it changed none. */
+  async isAppendOnly(input: IsDatasetAppendOnlyInput): Promise<boolean> {
+    input.signal?.throwIfAborted()
+    const versions = this.versionsByDataset.get(input.datasetId) ?? []
+    const from = versions.findIndex((version) => version.versionId === input.fromVersionId)
+    const to = versions.findIndex((version) => version.versionId === input.toVersionId)
+    if (from < 0 || to < from) return false
+
+    return versions
+      .slice(from + 1, to + 1)
+      .every(({ mode, rowsChanged }) => mode === "append" || !rowsChanged)
   }
 
   async readChanges(input: ReadDatasetChangesInput): Promise<DatasetChanges | null> {

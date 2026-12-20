@@ -837,6 +837,139 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
       })
     })
 
+    // Red proof: let a later batch start anywhere in `advanceProjectionTelemetry`; the second
+    // rejection below must fail.
+    test("starts telemetry past rows already applied with its first batch only", async () => {
+      await withStorage(async (context) => {
+        const storage = context.projectionRuns
+        const input = {
+          id: "telemetry-run-after-base",
+          projectId,
+          identity: telemetryIdentity,
+          target: objectTarget,
+          fixedBatchSize: 3,
+        } as const
+        await admitProjectionRun(context, input)
+        const execution = executionInput(await takeTestProjectionRun(storage, input))
+
+        const first = await storage.advanceTelemetryCheckpoint({
+          ...execution,
+          batchOrdinal: 0,
+          batchRowOffset: 10,
+          batchRowCount: 3,
+          batchRowsSkipped: 0,
+          inputExhausted: false,
+        })
+        expect(first).toMatchObject({
+          progress: { sourceRowsRead: 3 },
+          telemetryCheckpoint: { nextBatchOrdinal: 1, nextRowOffset: 13 },
+        })
+
+        await expect(
+          storage.advanceTelemetryCheckpoint({
+            ...execution,
+            batchOrdinal: 1,
+            batchRowOffset: 20,
+            batchRowCount: 1,
+            batchRowsSkipped: 0,
+            inputExhausted: true,
+          })
+        ).rejects.toThrow("expected a batch at row 13")
+
+        const last = await storage.advanceTelemetryCheckpoint({
+          ...execution,
+          batchOrdinal: 1,
+          batchRowOffset: 13,
+          batchRowCount: 1,
+          batchRowsSkipped: 0,
+          inputExhausted: true,
+        })
+        expect(last).toMatchObject({
+          progress: { sourceRowsRead: 4 },
+          telemetryCheckpoint: { nextBatchOrdinal: 2, nextRowOffset: 14, inputExhausted: true },
+        })
+        expect(await storage.getById({ projectId, id: input.id })).toMatchObject({
+          progress: { sourceRowsRead: 4 },
+          telemetryCheckpoint: { nextRowOffset: 14 },
+        })
+      })
+    })
+
+    // Red proof: drop any condition of `listTelemetryWriters`, and one of the runs left out appears.
+    test("lists the runs that wrote telemetry since the last complete one began", async () => {
+      await withStorage(async (context) => {
+        const storage = context.projectionRuns
+        const runs: { readonly id: string }[] = []
+        const admit = async (id: string, identity: TelemetryIdentity = telemetryIdentity) => {
+          const input = {
+            id,
+            projectId,
+            identity,
+            target: objectTarget,
+            fixedBatchSize: 1,
+          } as const
+          await admitProjectionRun(context, input, queuedAt(runs.push(input)))
+          return input
+        }
+        const start = async (id: string, identity?: TelemetryIdentity) =>
+          takeTestProjectionRun(storage, await admit(id, identity))
+        const write = (claim: ProjectionRunClaim, inputExhausted: boolean) =>
+          storage.advanceTelemetryCheckpoint({
+            ...executionInput(claim),
+            batchOrdinal: 0,
+            batchRowCount: 1,
+            batchRowsSkipped: 0,
+            inputExhausted,
+          })
+        const succeed = (claim: ProjectionRunClaim, finishedAt: Date) =>
+          storage.finish({
+            ...executionInput(claim),
+            protocol: "telemetry",
+            status: "succeeded",
+            inputExhausted: true,
+            finishedAt,
+          })
+        const writers = async (id: string) =>
+          (await storage.listTelemetryWriters({ projectId, id })).map((run) => run.id).sort()
+
+        const before = await start("before")
+        await write(before, true)
+        expect(await writers("before")).toEqual([])
+        await succeed(before, before.run.startedAt!)
+        // The store's clock dates the starts: the next ones must come later than this end.
+        await new Promise((resolve) => setTimeout(resolve, 5))
+
+        const late = await start("late")
+        const silent = await start("silent")
+        const unfinished = await start("unfinished")
+        await write(unfinished, false)
+        expect(await writers("silent")).toEqual(["before", "unfinished"])
+
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        const last = await start("last")
+        const after = new Date(last.run.startedAt!.getTime() + 1_000)
+        await write(last, true)
+        await succeed(last, after)
+        await write(late, false)
+        await storage.finish({
+          ...executionInput(late),
+          protocol: "telemetry",
+          status: "cancelled",
+          finishedAt: after,
+        })
+        await succeed(silent, after)
+
+        const other = await start("other", {
+          ...telemetryIdentity,
+          projectionId: "contract.other-telemetry",
+        })
+        await write(other, true)
+        await admit("next")
+        expect(await writers("next")).toEqual(["last", "late", "unfinished"])
+        expect(await writers("other")).toEqual([])
+      })
+    })
+
     test("keeps a missing target until the batch it blocks commits", async () => {
       await withStorage(async (context) => {
         const storage = context.projectionRuns
@@ -1017,6 +1150,10 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
 }
 
 /** A run as a contract test queues it: its execution and queue time come from the helpers. */
+type TelemetryIdentity = Omit<typeof telemetryIdentity, "projectionId"> & {
+  readonly projectionId: string
+}
+
 type ContractRunInput = QueueProjectionRunInput extends infer TInput
   ? TInput extends QueueProjectionRunInput
     ? Omit<TInput, "executionId" | "queuedAt">

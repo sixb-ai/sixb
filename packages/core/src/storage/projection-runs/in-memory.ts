@@ -40,6 +40,7 @@ import {
   replacementProjectionOf,
   requireTelemetryProjectionRun,
   type StoredProjectionRunRecord,
+  selectTelemetryWriters,
 } from "./provider"
 import {
   type AdvanceProjectionTelemetryCheckpointInput,
@@ -50,6 +51,7 @@ import {
   type ListLatestProjectionRunsResult,
   type ListProjectionRunsInput,
   type ListProjectionRunsResult,
+  type ListTelemetryWritersInput,
   type LockProjectionRunForMaterializationInput,
   type ProjectionRunRecord,
   type ProjectionRunStorage,
@@ -387,6 +389,18 @@ export class InMemoryProjectionRunStorage implements ProjectionRunStorage {
             ) || compareText(right.id, left.id)
         )[0]
       return newest ? publicProjectionRunRecord(newest) : null
+    })
+  }
+
+  async listTelemetryWriters(
+    input: ListTelemetryWritersInput
+  ): Promise<readonly TelemetryProjectionRunRecord[]> {
+    return this.runRootOperation(() => {
+      const run = this.rows.get(projectionRunKey(input.projectId, input.id))
+      if (!run) throw projectionRunNotFound(input.projectId, input.id)
+      return selectTelemetryWriters(this.rows.values(), run).map((writer) =>
+        requireTelemetryProjectionRun(publicProjectionRunRecord(writer))
+      )
     })
   }
 
