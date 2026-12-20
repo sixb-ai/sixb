@@ -213,6 +213,22 @@ describe("applied markings", () => {
     expect(await app.refresh()).toBe(NO_APPLIED_MARKINGS)
   })
 
+  // Reproduce: key the states of createAppliedMarkings' read by projection alone; the objects that
+  // still hold the first version's titles then lose their marking as soon as the second starts.
+  test("a source applying a second version keeps the markings of both", async () => {
+    const app = await setup()
+    app.apply(await app.normalized(titleFromAmount))
+    const [whole] = app.active
+    app.apply(await app.normalized())
+    app.active.unshift(whole!)
+
+    const { properties } = plain(await app.applied.current())
+    expect(properties).toEqual({ Invoice: { title: ["financial"] } })
+
+    app.active.shift()
+    expect(await app.refresh()).toBe(NO_APPLIED_MARKINGS)
+  })
+
   test("a version without lineage seals its object type, once warned", async () => {
     const app = await setup()
     const legacy = await app.normalized(null)

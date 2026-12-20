@@ -30,6 +30,9 @@ import type { DatasetVersionMarkings } from "./dataset-version-markings"
  * surplus), and an object type or link whose key column carries markings is unreadable to readers
  * lacking them, like a type they have no view grant for.
  *
+ * A projection applies a version in several commits. Until the last one its objects hold values of
+ * every version it started from, so each of those versions adds its own markings.
+ *
  * Lifecycle: the snapshot is read when a read needs it, with no background work.
  * - A read reads it with one storage query for the projections' active sources; only projections
  *   whose applied version or definition changed are classified again. A project whose columns
@@ -71,9 +74,8 @@ export const APPLIED_MARKINGS_FRESH_MS = 5_000
 /** A read waits for a snapshot older than this, and a refresh that takes longer fails. */
 export const APPLIED_MARKINGS_MAX_AGE_MS = 10_000
 
-interface ProjectionState {
-  /** The applied version and revision the contribution was computed for. */
-  readonly key: string
+/** What one version a projection applied adds, kept by projection, version and revision. */
+interface AppliedState {
   /** The version could not be read: seal now, read it again on the next refresh. */
   readonly retry: boolean
   readonly contribution: AppliedContribution
@@ -89,7 +91,7 @@ export function createAppliedMarkings(options: AppliedMarkingsOptions): AppliedM
   let snapshot: AppliedMarkingsSnapshot | undefined
   let fingerprint: string | undefined
   let refreshedAt = 0
-  let states = new Map<string, ProjectionState>()
+  let states = new Map<string, AppliedState>()
   let generation = 0
   let refreshedGeneration = -1
   let inflight: Promise<void> | undefined
@@ -135,30 +137,29 @@ export function createAppliedMarkings(options: AppliedMarkingsOptions): AppliedM
     const startedGeneration = generation
 
     const active = await options.sources.listActive({ projectId: options.projectId })
-    const applied = new Map(active.map((source) => [source.source.projectionId, source]))
-    const projections: readonly SourceProjection[] = [
-      ...options.projections.listObjects(),
-      ...options.projections.listLinks(),
-    ]
+    const projections = new Map<string, SourceProjection>(
+      [...options.projections.listObjects(), ...options.projections.listLinks()].map(
+        (projection) => [projection.id, projection]
+      )
+    )
 
-    const next = new Map<string, ProjectionState>()
+    const next = new Map<string, AppliedState>()
     await Promise.all(
-      projections.map(async (projection) => {
-        const projectionId = projection.id
-
+      active.map(async (source) => {
         // A source the code no longer declares is read under the code's markings.
-        const source = applied.get(projectionId)
-        if (!source) return
+        const projection = projections.get(source.source.projectionId)
+        if (!projection) return
 
         const key = JSON.stringify([
+          projection.id,
           source.datasetVersion.datasetId,
           source.datasetVersion.versionId,
           source.projectionRevision,
         ])
 
-        const previous = states.get(projectionId)
-        if (previous && previous.key === key && !previous.retry) {
-          next.set(projectionId, previous)
+        const previous = states.get(key)
+        if (previous && !previous.retry) {
+          next.set(key, previous)
           return
         }
 
@@ -171,7 +172,7 @@ export function createAppliedMarkings(options: AppliedMarkingsOptions): AppliedM
           pipelineOf,
         })
 
-        next.set(projectionId, { key, retry: version.kind !== "read", contribution })
+        next.set(key, { retry: version.kind !== "read", contribution })
       })
     )
 
@@ -198,7 +199,7 @@ export function createAppliedMarkings(options: AppliedMarkingsOptions): AppliedM
     }
   }
 
-  const publish = (next: ReadonlyMap<string, ProjectionState>) => {
+  const publish = (next: ReadonlyMap<string, AppliedState>) => {
     const contributions = [...next]
       .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
       .flatMap(([, state]) => (state.contribution === NO_CONTRIBUTION ? [] : [state.contribution]))
