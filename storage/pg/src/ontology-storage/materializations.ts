@@ -36,15 +36,15 @@ import type {
   MaterializationStateRequestChunk,
   MaterializationVectorChangePage,
   OntologyCommitRecord,
+  OntologyCommitWrite,
   OntologyMaterializationStorage,
   ReadMaterializationStateInput,
   StageMaterializationWorkInput,
   StreamMaterializationStateInput,
   StreamMaterializationVectorChangesInput,
 } from "@sixb/core/storage"
-import { objectPartitionName } from "../objects/partitions"
 import type { SQLClient } from "../pg-client"
-import { runPgRepeatableReadTransaction } from "../transactions"
+import { pipelined, runPgRepeatableReadTransaction } from "../transactions"
 import { PgCommitLocks } from "./locks"
 import {
   type PgMaterializationSessionState,
@@ -63,7 +63,7 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
 
   constructor(
     private readonly sql: SQLClient,
-    context: PgOntologyTransactionContext | null
+    private readonly context: PgOntologyTransactionContext | null
   ) {
     this.sessions = new PgMaterializationSessions(sql, context)
     this.writer = new PgMaterializationWriter(sql)
@@ -85,7 +85,22 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
   async lock(input: LockMaterializationInput): Promise<void> {
     this.sessions.assertTransaction()
     assertMaterializationHeader(input.header)
-    await this.locks.lockCommit(input)
+    if (!this.plansAreStale(input.header.commit)) return this.locks.lockCommit(input)
+
+    await pipelined({
+      plans: this.sql`SET LOCAL plan_cache_mode = force_custom_plan`,
+      locks: this.locks.lockCommit(input),
+    })
+  }
+
+  /**
+   * Whether the plans PostgreSQL cached may predate the rows the tables hold now, and read all of
+   * them for each key: while the storage refreshes statistics, and in the first commit of a
+   * projection's run. Each statement is then planned for its own parameters.
+   */
+  private plansAreStale({ origin }: OntologyCommitWrite): boolean {
+    if (this.context?.statisticsRefreshing) return true
+    return origin.kind === "projection" && !origin.batchOrdinal
   }
 
   async begin(input: MaterializationPlanHeader): Promise<MaterializationSession> {
@@ -272,9 +287,10 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
       commitId: commit.id,
       committedAt: commit.committedAt,
     })
-    session.changedObjects = session.work.objectWritesByType()
-    session.changedLinks = applied.linkWrites
-    session.changedUniqueValues = applied.uniqueValueWrites
+    const changes = this.context?.changes
+    changes?.addObjects(session.work.objectWritesByType())
+    changes?.add("links", applied.linkWrites)
+    changes?.add("object_unique_values", applied.uniqueValueWrites)
     session.appliedEventCount = applied.eventCount
     return { eventCount: applied.eventCount }
   }
@@ -282,15 +298,6 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
   async finalize(input: FinalizeMaterializationInput): Promise<ApplyMaterializationResult> {
     const session = this.sessions.require(input.session)
     await this.assertFinalization(session, input)
-    // The next sparse projection must see the distribution of a newly published bulk load.
-    // With empty/stale statistics, a link lookup can scan every edge sharing its target.
-    await refreshObjectStatistics(this.sql, session.changedObjects)
-    await refreshMaterializedStatistics(this.sql, "links", session.changedLinks)
-    await refreshMaterializedStatistics(
-      this.sql,
-      "object_unique_values",
-      session.changedUniqueValues
-    )
     const record = await this.insertCommit(session.header, input)
     this.sessions.discard(session)
     return { commit: record }
@@ -462,69 +469,4 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
     }
     return commitRecord(rows[0])
   }
-}
-
-const STATISTICS_MINIMUM_CHANGES = 1_000
-
-/** Keep the first bulk publication queryable without analyzing every small subsequent delta.
- * Expression indexes make full ANALYZE expensive. Only a substantial current publication
- * forces synchronous work. Autovacuum accumulates smaller writes separately; its modification
- * count can still include a previous transaction's manually analyzed writes at this point. */
-async function refreshMaterializedStatistics(
-  sql: SQLClient,
-  table: string,
-  changed: number
-): Promise<void> {
-  if (changed < STATISTICS_MINIMUM_CHANGES) return
-  const [state] = await sql<{ rows: number }[]>`
-    SELECT reltuples AS rows FROM pg_class WHERE oid=${table}::regclass`
-  // At least doubling a small table changes its distribution, however few rows that took.
-  if (
-    !state ||
-    state.rows <= 0 ||
-    changed >= state.rows ||
-    changed >= Math.max(10_000, state.rows * 0.1)
-  )
-    await sql.unsafe(`ANALYZE ${table}`)
-}
-
-/**
- * A substantial publication refreshes the parent too, as it always has: autovacuum never analyzes a
- * partitioned parent, and its statistics plan queries that read across types. A smaller one only
- * refreshes partitions it changed substantially, which autovacuum may not reach before the next
- * projection. A routine update must not: ANALYZE over a partition's expression statistics takes
- * seconds, and a thousand changed rows in ten thousand took five times as long with it. Autovacuum
- * analyzes a partition once 2% of it changed (see `ensureObjectPartition`), and an ANALYZE here
- * resets that count, so the same change is never analyzed twice.
- */
-async function refreshObjectStatistics(
-  sql: SQLClient,
-  changes: ReadonlyMap<string, number>
-): Promise<void> {
-  const total = [...changes.values()].reduce((sum, changed) => sum + changed, 0)
-  if (total < STATISTICS_MINIMUM_CHANGES) return
-
-  const [parent] = await sql<{ rows: number }[]>`
-    SELECT reltuples AS rows FROM pg_class WHERE oid = 'objects'::regclass`
-  if (!parent || parent.rows <= 0 || total >= Math.max(10_000, parent.rows * 0.1)) {
-    await sql.unsafe("ANALYZE objects")
-    return
-  }
-  for (const [objectTypeId, changed] of changes) {
-    if (changed < STATISTICS_MINIMUM_CHANGES) continue
-    await refreshMaterializedStatistics(
-      sql,
-      await objectStatisticsTable(sql, objectTypeId),
-      changed
-    )
-  }
-}
-
-/** A type's rows are in its partition, or in the default until its first preparation. */
-async function objectStatisticsTable(sql: SQLClient, objectTypeId: string): Promise<string> {
-  const partition = objectPartitionName(objectTypeId)
-  const [row] = await sql<
-    { found: string | null }[]
-  >`SELECT to_regclass(${partition})::text AS found`
-  return row?.found ? partition : "objects_default"
 }

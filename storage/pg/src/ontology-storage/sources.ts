@@ -35,9 +35,13 @@ import {
   writeSourceChunk,
 } from "./source-chunk"
 import { purgeRetiredSourceRoots } from "./source-cleanup"
+import type { PgTableChanges } from "./statistics"
 
 export class PgOntologySourceStorage implements OntologySourceStorage {
-  constructor(private readonly runRootOperation: PgRootOperation) {}
+  constructor(
+    private readonly runRootOperation: PgRootOperation,
+    private readonly changes: PgTableChanges | undefined
+  ) {}
 
   async getActive(input: GetActiveOntologySourceInput): Promise<OntologySourceRecord | null> {
     return this.runRootOperation(async (sql) => {
@@ -98,6 +102,11 @@ export class PgOntologySourceStorage implements OntologySourceStorage {
 
   async writeChunk(input: WriteSourceChunkInput): Promise<void> {
     await this.runRootOperation((sql) => writeSourceChunk(sql, input))
+
+    const { writes, deletes } = input
+    const asserted = writes.reduce((count, { assertions }) => count + assertions.length, 0)
+    this.changes?.add("ontology_source_roots", writes.length + deletes.length)
+    this.changes?.add("ontology_source_rows", asserted + deletes.length)
   }
 
   async purgeRetired(input: PurgeRetiredSourceRootsInput): Promise<number> {
