@@ -4,7 +4,7 @@ import { commitExactObject, type OntologyContractStorage } from "./ontology-cont
 /** Stable logical failure points exercised by the provider-independent exact-plan fixture. */
 export type MaterializationFailureBoundary =
   | "effective.object.upsert"
-  | "outbox.insert"
+  | "events.append"
   | "finalize"
 
 export interface MaterializationFailureContractSuiteOptions<
@@ -33,14 +33,14 @@ export interface MaterializationFailureContractSuiteOptions<
 
 /**
  * Verifies that failures in the exact-plan write path leave no partial object,
- * commit, or outbox state. The suite is opt-in because production adapters do
+ * commit, or event. The suite is opt-in because production adapters do
  * not need to expose failure injection.
  */
 export function runMaterializationFailureContractSuite<
   TStorage extends OntologyContractStorage,
   TSnapshot,
 >(label: string, options: MaterializationFailureContractSuiteOptions<TStorage, TSnapshot>): void {
-  const boundaries = options.boundaries ?? ["effective.object.upsert", "outbox.insert", "finalize"]
+  const boundaries = options.boundaries ?? ["effective.object.upsert", "events.append", "finalize"]
 
   describe(label, () => {
     for (const boundary of boundaries) {

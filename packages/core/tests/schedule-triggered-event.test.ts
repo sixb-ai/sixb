@@ -1,9 +1,12 @@
 import { expect, test } from "bun:test"
-import { InMemoryBroker } from "../src"
 import { DomainEventService } from "../src/events"
+import { InMemoryStorage } from "../src/storage"
 
 test("schedule.triggered events land on the schedules topic, partitioned by schedule id", async () => {
-  const events = new DomainEventService({ projectId: "test-project", broker: new InMemoryBroker() })
+  const events = new DomainEventService({
+    projectId: "test-project",
+    storage: new InMemoryStorage(),
+  })
   const payload = {
     scheduleId: "nightly-sync",
     occurrenceAt: "2026-01-15T00:00:00.000Z",

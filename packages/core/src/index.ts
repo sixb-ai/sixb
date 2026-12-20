@@ -1132,7 +1132,6 @@ export type {
   OntologyMaintenanceHandle,
   OntologyMaintenanceOptions,
   OntologyOperationalStatus,
-  OutboxSummary,
   SixbReadiness,
 } from "./maintenance"
 export type { LakeMaintenanceOptions } from "./maintenance/lake-retention"

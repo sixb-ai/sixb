@@ -15,10 +15,8 @@ runtime telemetry       -> telemetry.append (origin: telemetry/runtime)
 
 `SixbHost` owns one unbound Materializer. `withScope(...)` closes its mutation port over one validated execution before the typed `objects(...)` SDK or a trusted worker can use it. The host never exposes a raw mutation port. Runtime single calls are atomic; runtime batches use `continue` mode and map per-item outcomes back to caller positions. No ingress appends domain events or writes object, link, or timeseries providers directly.
 
-Committed facts are published from the transactional outbox after the commit resolves.
-`OntologyOutboxDispatcher` owns that protocol: ingresses call `notify()` for prompt, non-blocking
-in-process delivery; `OntologyMaintenance`, hosted by the orchestrator, catches up the rest.
-Publication is best effort — delivery may lag, but a committed fact is never lost.
+A commit writes its events into the project's event log, in its own transaction: they exist if it
+commits, and whoever follows the log reads them from then on.
 
 ## Common commit pipeline
 
@@ -34,7 +32,7 @@ normalize + validate intent
   -> resolve effective state
   -> diff against committed state
   -> stage deterministic work
-  -> storage applies the work in dependency order and writes its outbox events
+  -> storage applies the work in dependency order and logs its events
   -> finalize ontology commit atomically
   -> advance a run resume checkpoint when required
 ```
@@ -66,7 +64,8 @@ and what it throws is final. A stale expectation is never retried: it is the cal
 
 ```text
 run storage       -> execution ownership, lifecycle, progress, and resume checkpoints
-ontology storage  -> sources, effective state, telemetry, commits, and outbox
+ontology storage  -> sources, effective state, telemetry, and commits
+event log         -> what each commit changed, for whoever follows the project
 Materializer      -> semantic planning and cross-store transaction orchestration
 ```
 
@@ -76,7 +75,7 @@ An event carries `correlationId` and `commitId`, not who asked for it or what wr
 
 An object or link event names what changed (`changes`: each property `created`, `updated` or `cleared`) and carries no values. Its stored payload also keeps `values` and `previous`: the values of the properties a view condition or a schedule `.where` reads (`MaterializerContext.ruleProperties`), as the write left them and, for an update, as they were. Delivery decides those rules on them and strips them, so a type no rule reads stores ids alone.
 
-Storage keeps an event once, as its draft: its type and payload. When the outbox claims a row, it rebuilds the event from the draft and its commit (`materializationEvent`), reading the correlation id from the commit's execution. An event therefore cannot disagree with its commit, and a large publication writes that context once instead of once per event.
+A plan stages an event as its draft: its type and payload. When the commit applies, storage completes each one with its commit's id and time and its execution's correlation id (`materializationEvent`), then logs them in their order in the commit.
 
 Run records do not duplicate ontology commit ids or semantic commit history. A projection of objects or links needs no resume checkpoint; projection telemetry stores only its next batch/row checkpoint on the run.
 
@@ -181,7 +180,7 @@ finish still commit atomically.
 - `effective/`: pure resolution, validation, diff, and event construction.
 - `execution/`: storage-neutral plan execution, replay, retry, and run correlation.
 - `shared/`: normalization, identity, batching, and chunking primitives.
-- `storage/ontology/`: durable ontology commit, source, materialization, and outbox contracts.
+- `storage/ontology/`: durable ontology commit, source, and materialization contracts.
 
 Keep use-case entrypoints explicit. Share mechanics only after they have identical semantics; do
 not hide projection chunks, edit continuation, or telemetry batching behind a generic

@@ -25,7 +25,6 @@ import {
   ref,
   valueTypeRef,
 } from "../src"
-import { EVENTS_STREAM } from "../src/events"
 import { InMemoryConnectorConnectionStorage } from "../src/storage/connector-connections"
 import { createTestSixb } from "../src/testing"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
@@ -393,7 +392,7 @@ export const MyEquipment = defineObjectType({
     }
   })
 
-  test("wires broker-backed events through runtime writes and schedules", async () => {
+  test("logs the events of runtime writes and schedules", async () => {
     jest.useFakeTimers()
 
     const Room = defineObjectType({
@@ -408,7 +407,7 @@ export const MyEquipment = defineObjectType({
     const runtimeDeps = createTestRuntimeDeps()
     const host = await createSixb({
       projectRoot: emptyRoot,
-      id: "broker-backed-runtime",
+      id: "logged-runtime",
       ontologies: [Room],
       schedules: [hourly],
       ...runtimeDeps,
@@ -417,11 +416,11 @@ export const MyEquipment = defineObjectType({
 
     try {
       await sixb.objects(Room).upsert({
-        properties: { id: "room:broker" },
+        properties: { id: "room:logged" },
       })
       await sixb
         .objects(Room)
-        .byId("room:broker")
+        .byId("room:logged")
         .telemetry(Room.p.temperature)
         .append({
           value: 71,
@@ -433,20 +432,13 @@ export const MyEquipment = defineObjectType({
       jest.advanceTimersByTime(60 * 60_000)
       await maintenance.stop()
 
-      // Runtime shutdown tracks the non-blocking outbox notifications before closing the broker.
-      await host.closeBroker()
       const eventTypes = (await sixb.events.read()).map((event) => event.type)
-      expect(eventTypes).toEqual(
-        expect.arrayContaining(["object.created", "telemetry.appended", "schedule.triggered"])
-      )
-
-      const brokerRecordNames = (
-        await runtimeDeps.broker.read({
-          projectId: "broker-backed-runtime",
-          streamId: EVENTS_STREAM.id,
-        })
-      ).records.map((record) => record.name)
-      expect(brokerRecordNames).toEqual(eventTypes)
+      expect(eventTypes).toEqual([
+        "object.created",
+        "object.updated",
+        "telemetry.appended",
+        "schedule.triggered",
+      ])
     } finally {
       jest.useRealTimers()
     }

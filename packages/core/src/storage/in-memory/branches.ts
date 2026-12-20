@@ -124,7 +124,6 @@ export function branchSnapshot(
       settledMigrations: production.ontology.settledMigrations,
       stagedMigrationValues: production.ontology.stagedMigrationValues,
       // Pending work.
-      outbox: empty.ontology.outbox,
       vectorIndexing: empty.ontology.vectorIndexing,
     },
     auth: {

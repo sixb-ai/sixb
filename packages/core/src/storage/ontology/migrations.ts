@@ -303,7 +303,7 @@ export interface OntologyMigrationStorage {
   /**
    * Applies the lane's next batch in one transaction: only rows that hold a key the steps remove
    * or rename, a link they remove, or values the run staged, set-based, each rewritten object at
-   * `version + 1` once; the commit when an object or an edit changed, and no outbox row; the
+   * `version + 1` once; the commit when an object or an edit changed, and no event; the
    * lane's cursor, batches and counts saved last.
    */
   applyBatch(input: ApplyOntologyMigrationBatchInput): Promise<OntologyMigrationLaneRecord>

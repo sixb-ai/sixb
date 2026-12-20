@@ -76,7 +76,7 @@ export interface OntologyMigrationContractProvider<TStorage extends Storage> {
 
 /**
  * What a run writes, on every provider: `removeProperty` across every store that holds the key, in
- * batches that each commit once, under the run's kernel execution and without outbox rows; what a
+ * batches that each commit once, under the run's kernel execution and without events; what a
  * crash leaves and how a resume finishes it; and when a migration settles.
  *
  * Removal proofs, each failing a case below: in a provider, drop the key condition of its objects
@@ -132,7 +132,7 @@ export function runOntologyMigrationContractSuite<TStorage extends Storage>(
       await withSeeded(async (storage) => {
         const before = await versions(storage)
         const updatedAt = (await object(storage, "j-1"))?.updatedAt
-        const outbox = await storage.ontology.outbox.summarize({ projectId: PROJECT })
+        const eventsEnd = await storage.events.end({ projectId: PROJECT })
 
         const run = await migrate(storage, { batchRows: 1_000 })
         expect(run?.status).toBe("applied")
@@ -195,8 +195,8 @@ export function runOntologyMigrationContractSuite<TStorage extends Storage>(
         })
         expect(latest?.value).toBe(21.5)
 
-        // No event, no outbox row: a migration changes the shape, not the business.
-        expect(await storage.ontology.outbox.summarize({ projectId: PROJECT })).toEqual(outbox)
+        // No event: a migration changes the shape, not the business.
+        expect(await storage.events.end({ projectId: PROJECT })).toBe(eventsEnd)
 
         const shapes = await storage.ontology.typeShapes.list({ projectId: PROJECT })
         expect(shapes.map((row) => [row.objectTypeId, row.state])).toEqual([

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, jest, test } from "bun:test"
+import { afterEach, describe, expect, jest, mock, spyOn, test } from "bun:test"
 import {
   InMemoryBlobStorage,
   InMemoryBroker,
@@ -7,8 +7,8 @@ import {
   SixbHost,
   type SixbHostOptions,
 } from "@sixb/core"
-import { BrokerCursorExpiredError } from "@sixb/core/broker"
-import type { DomainEventService, StableEventEnvelope } from "@sixb/core/internal/events"
+import type { OntologyMaterializationEvent } from "@sixb/core/storage"
+import { logOntologyEvents } from "@sixb/core/testing"
 import { parseSubscriptionMessage } from "../src/routes/ws/events"
 import { SixbServer } from "../src/server"
 import { createTestBrowserPolicy, nextWsMessage } from "./helpers"
@@ -57,7 +57,13 @@ describe("/ws/events subscriptions", () => {
   afterEach(() => jest.useRealTimers())
 
   test("accepts an immediate subscription while the initial cursor is loading", async () => {
-    const broker = new GatedLatestCursorBroker()
+    const storage = new InMemoryStorage()
+    const loading = Promise.withResolvers<void>()
+    const { end } = storage.events
+    storage.events.end = async (input) => {
+      await loading.promise
+      return end(input)
+    }
     await withWsServer(
       async ({ baseUrl }) => {
         const ws = new WebSocket(`${baseUrl.replace("http://", "ws://")}/ws/events`)
@@ -75,18 +81,20 @@ describe("/ws/events subscriptions", () => {
             message: "Message must be a JSON object.",
           })
 
-          broker.releaseLatestCursor()
+          loading.resolve()
           expect(await nextWsMessage(ws)).toEqual({ type: "connected", channel: "events" })
           expect(await nextWsMessage(ws)).toMatchObject({ type: "subscribed", topic: "objects" })
         } finally {
           ws.close()
         }
       },
-      { broker }
+      { storage }
     )
   })
 
   test("reports initialization failures and closes the websocket", async () => {
+    const storage = new InMemoryStorage()
+    storage.events.end = () => Promise.reject(new Error("latest cursor unavailable"))
     await withWsServer(
       async ({ baseUrl }) => {
         const ws = new WebSocket(`${baseUrl.replace("http://", "ws://")}/ws/events`)
@@ -102,7 +110,7 @@ describe("/ws/events subscriptions", () => {
           ws.close()
         }
       },
-      { broker: new FailingLatestCursorBroker() }
+      { storage }
     )
   })
 
@@ -113,10 +121,10 @@ describe("/ws/events subscriptions", () => {
       try {
         expect(await nextWsMessage(ws)).toEqual({ type: "connected", channel: "events" })
 
-        await (sixb.events as DomainEventService).publishEnvelopes([
+        await logOntologyEvents(sixb.storage, [
           telemetryEnvelope(sixb.id, "fan-2", 800, "2026-02-18T10:00:10.000Z"),
         ])
-        const [matching] = await (sixb.events as DomainEventService).publishEnvelopes([
+        const [matching] = await logOntologyEvents(sixb.storage, [
           telemetryEnvelope(sixb.id, "fan-1", 1200, "2026-02-18T10:00:11.000Z"),
         ])
 
@@ -204,13 +212,14 @@ describe("/ws/events subscriptions", () => {
     })
   })
 
-  // Reproduce: restore the per-socket `setInterval` poll of `events.read` in routes/ws/events.ts.
-  test("pushes events to every socket from one broker subscription without polling", async () => {
-    const broker = new CountingEventsBroker()
+  // Reproduce: subscribe the socket itself to `events` in routes/ws/events.ts, beside the hub.
+  test("reads the log once for every socket, and stops with the last one", async () => {
+    const storage = new InMemoryStorage()
+    const read = mock(storage.events.read)
+    storage.events.read = read
+    const watch = spyOn(storage.wakeups!, "watch")
     await withWsServer(
       async ({ baseUrl, sixb }) => {
-        // Fake time before the sockets subscribe, so a poll they start would run on it.
-        jest.useFakeTimers()
         const sockets: WebSocket[] = []
         try {
           for (const url of [0, 1].map(() => `${baseUrl.replace("http://", "ws://")}/ws/events`)) {
@@ -220,63 +229,56 @@ describe("/ws/events subscriptions", () => {
             ws.send(JSON.stringify({ type: "subscribe", topic: "telemetry" }))
             expect(await nextWsMessage(ws)).toMatchObject({ type: "subscribed" })
           }
-          expect(broker.eventSubscriptions).toBe(1)
 
-          // One replay read per socket; a minute of idle time reads nothing more.
-          expect(broker.eventReads).toBe(2)
-          jest.advanceTimersByTime(60_000)
-          expect(broker.eventReads).toBe(2)
-
-          const [stored] = await (sixb.events as DomainEventService).publishEnvelopes([
+          const delivered = sockets.map((ws) => nextWsMessage(ws))
+          read.mockClear()
+          const [stored] = await logOntologyEvents(sixb.storage, [
             telemetryEnvelope(sixb.id, "fan-1", 1200, "2026-02-18T10:00:10.000Z"),
           ])
-          const delivered = sockets.map((ws) => nextWsMessage(ws))
-          jest.advanceTimersByTime(10)
           for (const message of await Promise.all(delivered)) {
             expect(message).toMatchObject({ type: "event", event: { cursor: stored?.cursor } })
           }
-          expect(broker.eventReads).toBe(2)
+          expect(watch).toHaveBeenCalledTimes(1)
+          expect(read).toHaveBeenCalledTimes(1)
         } finally {
-          jest.useRealTimers()
           for (const ws of sockets) ws.close()
         }
-        await broker.released
       },
-      { broker }
+      { storage }
     )
   })
 
-  // Reproduce: drop the BrokerCursorExpiredError branch from `catchUp` in subscription-hub.ts.
+  // Reproduce: drop EventCursorExpiredError from `catchUp` in subscription-hub.ts. The cursor is
+  // one a broker gave, as a tab open across the upgrade still holds.
   test("reports an expired cursor once, then keeps streaming live events", async () => {
-    await withWsServer(
-      async ({ baseUrl, sixb }) => {
-        const ws = new WebSocket(`${baseUrl.replace("http://", "ws://")}/ws/events`)
+    await withWsServer(async ({ baseUrl, sixb }) => {
+      const ws = new WebSocket(`${baseUrl.replace("http://", "ws://")}/ws/events`)
 
-        try {
-          expect(await nextWsMessage(ws)).toEqual({ type: "connected", channel: "events" })
-          ws.send(JSON.stringify({ type: "subscribe", topic: "telemetry", afterCursor: "expired" }))
+      try {
+        expect(await nextWsMessage(ws)).toEqual({ type: "connected", channel: "events" })
+        ws.send(
+          JSON.stringify({ type: "subscribe", topic: "telemetry", afterCursor: "1767225600000-0" })
+        )
 
-          expect(await nextWsMessage(ws)).toMatchObject({ type: "subscribed" })
-          expect(await nextWsMessage(ws)).toEqual({
-            type: "error",
-            message:
-              "[SixbServer] Event cursor expired; refetch current state. Live events continue.",
-          })
+        expect(await nextWsMessage(ws)).toMatchObject({ type: "subscribed" })
+        expect(await nextWsMessage(ws)).toEqual({
+          type: "error",
+          message:
+            "[SixbServer] Event cursor expired; refetch current state. Live events continue.",
+        })
 
-          // Reported once: the live event is the next message on the still-open socket.
-          const [stored] = await (sixb.events as DomainEventService).publishEnvelopes([
-            telemetryEnvelope(sixb.id, "fan-1", 1200, "2026-02-18T10:00:10.000Z"),
-          ])
-          expect(await nextWsMessage(ws)).toMatchObject({
-            type: "event",
-            event: { cursor: stored?.cursor },
-          })
-        } finally {
-          ws.close()
-        }
-      },
-      { broker: new ExpiredCursorBroker() }
-    )
+        // Reported once: the live event is the next message on the still-open socket.
+        const [stored] = await logOntologyEvents(sixb.storage, [
+          telemetryEnvelope(sixb.id, "fan-1", 1200, "2026-02-18T10:00:10.000Z"),
+        ])
+        expect(await nextWsMessage(ws)).toMatchObject({
+          type: "event",
+          event: { cursor: stored?.cursor },
+        })
+      } finally {
+        ws.close()
+      }
+    })
   })
 })
 
@@ -284,75 +286,15 @@ function createSixbInstance(options: SixbHostOptions): SixbHost {
   return new SixbHost(options)
 }
 
-/** Counts reads of, and live subscriptions to, the domain event stream. */
-class CountingEventsBroker extends InMemoryBroker {
-  eventReads = 0
-  eventSubscriptions = 0
-  private readonly lastRelease = Promise.withResolvers<void>()
-  /** Settles when the last live subscription to the event stream is released. */
-  readonly released = this.lastRelease.promise
-
-  override async read(params: Parameters<InMemoryBroker["read"]>[0]) {
-    if (params.streamId === "__events") this.eventReads += 1
-    return super.read(params)
-  }
-
-  override async subscribe(
-    params: Parameters<InMemoryBroker["subscribe"]>[0],
-    handler: Parameters<InMemoryBroker["subscribe"]>[1]
-  ): Promise<() => void> {
-    const unsubscribe = await super.subscribe(params, handler)
-    if (params.streamId !== "__events") return unsubscribe
-    this.eventSubscriptions += 1
-    let subscribed = true
-    return () => {
-      if (subscribed) this.eventSubscriptions -= 1
-      subscribed = false
-      unsubscribe()
-      if (this.eventSubscriptions === 0) this.lastRelease.resolve()
-    }
-  }
-}
-
-/** Treats the cursor `expired` as one that retention has already dropped. */
-class ExpiredCursorBroker extends InMemoryBroker {
-  override async read(params: Parameters<InMemoryBroker["read"]>[0]) {
-    if (params.afterCursor === "expired") {
-      throw new BrokerCursorExpiredError("Cursor 'expired' is older than the retained range.")
-    }
-    return super.read(params)
-  }
-}
-
-/** Holds the cursor a socket loads on open until the test releases it. */
-class GatedLatestCursorBroker extends InMemoryBroker {
-  private readonly gate = Promise.withResolvers<void>()
-
-  releaseLatestCursor(): void {
-    this.gate.resolve()
-  }
-
-  override async latestCursor(params: Parameters<InMemoryBroker["latestCursor"]>[0]) {
-    await this.gate.promise
-    return super.latestCursor(params)
-  }
-}
-
-class FailingLatestCursorBroker extends InMemoryBroker {
-  override async latestCursor(): Promise<string | undefined> {
-    throw new Error("latest cursor unavailable")
-  }
-}
-
 async function withWsServer(
   run: (context: { baseUrl: string; sixb: SixbHost }) => Promise<void>,
-  options: { readonly broker?: InMemoryBroker } = {}
+  options: { readonly storage?: InMemoryStorage } = {}
 ): Promise<void> {
   const sixb = createSixbInstance({
     id: "ws-test-project",
     ontology: [],
-    broker: options.broker ?? new InMemoryBroker(),
-    storage: new InMemoryStorage(),
+    broker: new InMemoryBroker(),
+    storage: options.storage ?? new InMemoryStorage(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
   })
@@ -377,7 +319,7 @@ function telemetryEnvelope(
   objectId: string,
   value: number,
   at: string
-): StableEventEnvelope {
+): OntologyMaterializationEvent {
   return {
     id: `telemetry-${objectId}-${at}`,
     schemaVersion: 1,

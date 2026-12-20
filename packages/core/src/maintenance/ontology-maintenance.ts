@@ -1,5 +1,7 @@
 import { type BlobStorage, supportsDirectUpload } from "../blob-storage"
-import type { OntologyOutboxDispatcher } from "../events"
+import { moveOutboxToEventLog } from "../events/outbox-upgrade"
+import type { RuleProperties } from "../events/rule-properties"
+import { DEFAULT_EVENTS_MAX_BYTES, DEFAULT_EVENTS_RETENTION_MS } from "../events/service"
 import type { VectorIndexingDispatcher } from "../objects/vectors/indexing-dispatch"
 import {
   type FileUploadSession,
@@ -18,11 +20,8 @@ import type {
 } from "./types"
 
 const DEFAULT_INTERVAL_MS = 60_000
-const DEFAULT_RETENTION_MS = 24 * 60 * 60_000
 const DEFAULT_CLEANUP_LIMIT = 1_000
 const DEFAULT_SHUTDOWN_TIMEOUT_MS = 30_000
-// An event undelivered this many intervals after it was saved has been missed by that many passes.
-const PENDING_LIMIT_INTERVALS = 2
 // A request that passed the expiry gate may still be finishing blob I/O, and the API clock may
 // run ahead of the database's; the sweep leaves sessions alone until this long past expiry.
 const ABANDONED_UPLOAD_SWEEP_DELAY_MS = 5 * 60_000
@@ -37,7 +36,8 @@ const EXPIRED_FILE_DOWNLOAD_RETENTION_MS = 7 * 24 * 60 * 60_000
 interface OntologyMaintenanceDependencies {
   readonly projectId: string
   readonly storage: Storage
-  readonly dispatcher: OntologyOutboxDispatcher
+  /** What the events an earlier version left in its outbox keep when they move to the log. */
+  readonly ruleProperties?: RuleProperties
   readonly vectorIndexing?: VectorIndexingDispatcher
   /** Aborts the provider side of abandoned staged uploads. */
   readonly blobStorage?: BlobStorage
@@ -47,18 +47,17 @@ interface OntologyMaintenanceDependencies {
 }
 
 /**
- * Catch-up and retention. The process that commits delivers its own events right away; a pass
- * delivers what it left behind. The orchestrator runs `ontologyPass` on its loop; `start()` runs it
+ * Catch-up and retention. The process that commits dispatches its own vector indexing right away; a
+ * pass dispatches what it left behind. The orchestrator runs `ontologyPass` on its loop; `start()` runs it
  * on a loop of its own, for an embedded host with no orchestrator.
  */
 export class OntologyMaintenance {
   private readonly projectId: string
   private readonly storage: Storage
-  private readonly dispatcher: OntologyOutboxDispatcher
+  private readonly ruleProperties: RuleProperties | undefined
   private readonly vectorIndexing: VectorIndexingDispatcher | undefined
   private readonly blobStorage: BlobStorage | undefined
   readonly intervalMs: number
-  private readonly publishedOutboxRetentionMs: number
   private readonly cleanupLimit: number
   private readonly now: () => Date
   private readonly owners = new Set<symbol>()
@@ -70,14 +69,10 @@ export class OntologyMaintenance {
     const options = dependencies.options ?? {}
     this.projectId = dependencies.projectId
     this.storage = dependencies.storage
-    this.dispatcher = dependencies.dispatcher
+    this.ruleProperties = dependencies.ruleProperties
     this.vectorIndexing = dependencies.vectorIndexing
     this.blobStorage = dependencies.blobStorage
     this.intervalMs = positiveInteger(options.intervalMs ?? DEFAULT_INTERVAL_MS, "intervalMs")
-    this.publishedOutboxRetentionMs = nonnegativeInteger(
-      options.publishedOutboxRetentionMs ?? DEFAULT_RETENTION_MS,
-      "publishedOutboxRetentionMs"
-    )
     this.cleanupLimit = positiveInteger(
       options.cleanupLimit ?? DEFAULT_CLEANUP_LIMIT,
       "cleanupLimit"
@@ -133,23 +128,25 @@ export class OntologyMaintenance {
    * the heartbeat is what tells it whether anything does.
    */
   async getOperationalStatus(): Promise<OntologyOperationalStatus> {
-    const [outbox, heartbeats] = await Promise.all([
-      this.storage.ontology.outbox.summarize({ projectId: this.projectId }),
-      this.storage.maintenanceHeartbeats?.list({ projectId: this.projectId }) ?? [],
-    ])
+    const heartbeats =
+      (await this.storage.maintenanceHeartbeats?.list({ projectId: this.projectId })) ?? []
 
-    return operationalStatus({
-      heartbeats,
-      outbox,
-      pendingLimitMs: this.intervalMs * PENDING_LIMIT_INTERVALS,
-      now: this.now(),
-    })
+    return operationalStatus({ heartbeats, now: this.now() })
   }
 
   async runPass(signal: AbortSignal): Promise<void> {
     const failures: unknown[] = []
 
-    await captureFailure(() => this.dispatcher.drain(), failures)
+    await captureFailure(
+      () =>
+        moveOutboxToEventLog({
+          projectId: this.projectId,
+          storage: this.storage,
+          ruleProperties: this.ruleProperties,
+          signal,
+        }),
+      failures
+    )
     const vectorIndexing = this.vectorIndexing
     if (vectorIndexing) await captureFailure(() => vectorIndexing.drain(), failures)
     await this.cleanupExpiredRows(this.now(), failures, signal)
@@ -164,12 +161,10 @@ export class OntologyMaintenance {
   ): Promise<void> {
     await captureFailure(
       () =>
-        this.storage.ontology.outbox.purgePublished({
+        this.storage.events.trim({
           projectId: this.projectId,
-          publishedBefore: new Date(
-            started.getTime() - this.publishedOutboxRetentionMs
-          ).toISOString(),
-          limit: this.cleanupLimit,
+          maxAgeMs: DEFAULT_EVENTS_RETENTION_MS,
+          maxBytes: DEFAULT_EVENTS_MAX_BYTES,
         }),
       failures
     )

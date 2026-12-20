@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { MaterializationValidationError } from "../materialization/errors"
-import { createEventId } from "../materialization/identity"
+import { materializationEvent } from "../materialization/event-envelopes"
+import { createEventId, materializationEventKindOrdinal } from "../materialization/identity"
 import type {
   EditCommitResult,
   OntologyLinkRef,
@@ -11,6 +12,7 @@ import type {
 import { projectionEntityKey } from "../materialization/refs"
 import type { OntologyMaterializerDependencies } from "../materializer/materializer"
 import { defineObjectType, link, OntologyRegistry, prop } from "../ontology"
+import type { LoggedEvent } from "../storage/events"
 import { migrateStorage } from "../storage/migrations"
 import type {
   IncidentLinkKind,
@@ -20,11 +22,13 @@ import type {
   ListOntologyCommitsInput,
   MaterializationPlanHeader,
   MaterializationSession,
-  OntologyOutboxFailure,
+  OntologyMaterializationEventDraft,
   SourceChunkStep,
   SourceLinksPendingWrite,
 } from "../storage/ontology"
 import type { ProjectionRunStorage } from "../storage/projection-runs"
+import type { Storage } from "../storage/types"
+import { readOntologyEvents } from "./logged-events"
 import { createMaterializerTestFixture } from "./materializer-fixture"
 import {
   commitEmptyEdit,
@@ -77,19 +81,10 @@ interface ReplacementRun {
   readonly executionId: string
 }
 
-function ontologyOutboxFailure(message: string): OntologyOutboxFailure {
-  return {
-    code: "event.delivery_failed",
-    message,
-    retryable: true,
-    at: "2026-01-03T02:00:00.000Z",
-  }
-}
-
 /**
  * Runs provider-level ontology persistence contracts without asking the provider
  * to interpret ontology definitions, edits, or projection rows. Exact plans are
- * supplied directly and the suite checks durable lifecycle, CAS, outbox, and
+ * supplied directly and the suite checks durable lifecycle, CAS, events, and
  * cross-facade transaction behavior.
  */
 export function runOntologyStorageContractSuite<TStorage extends OntologyStorageContractStorage>(
@@ -214,16 +209,9 @@ export function runOntologyStorageContractSuite<TStorage extends OntologyStorage
           expect(attributed).not.toHaveProperty(copy)
         }
 
-        const claimed = await storage.ontology.outbox.claim({
-          projectId: "contract-project",
-          now: "2027-01-01T00:00:00.000Z",
-          limit: 10,
-          leaseId: "attribution-check",
-          leaseExpiresAt: "2027-01-01T01:00:00.000Z",
-        })
-        const envelopes = new Map(claimed.map((record) => [record.envelope.commitId, record]))
+        const events = await loggedEvents(storage)
         for (const id of ["attributed", "unattributed"]) {
-          const envelope = envelopes.get(id)?.envelope
+          const envelope = events.find(({ event }) => event.commitId === id)?.event
           expect(envelope?.correlationId).toBe(`contract-correlation:${id}`)
           // Who wrote it is the commit's lineage, not the event's.
           for (const attribution of ["requestedBy", "executor", "origin", "commitOrdinal"]) {
@@ -278,15 +266,7 @@ export function runOntologyStorageContractSuite<TStorage extends OntologyStorage
             id: "unfinished-session",
           })
         ).toBeNull()
-        expect(
-          await storage.ontology.outbox.claim({
-            projectId: "contract-project",
-            now: "2027-01-01T00:00:00.000Z",
-            limit: 10,
-            leaseId: "unfinished-session-check",
-            leaseExpiresAt: "2027-01-01T01:00:00.000Z",
-          })
-        ).toEqual([])
+        expect(await loggedEvents(storage)).toEqual([])
 
         let leakedSession: MaterializationSession | undefined
         await expect(
@@ -652,15 +632,7 @@ export function runOntologyStorageContractSuite<TStorage extends OntologyStorage
             id: "rolled-back",
           })
         ).toBeNull()
-        expect(
-          await storage.ontology.outbox.claim({
-            projectId: "contract-project",
-            now: "2027-01-01T00:00:00.000Z",
-            limit: 10,
-            leaseId: "rollback-check",
-            leaseExpiresAt: "2027-01-01T01:00:00.000Z",
-          })
-        ).toEqual([])
+        expect(await loggedEvents(storage)).toEqual([])
 
         await commitExactObject(storage, "committed")
         expect(
@@ -690,156 +662,58 @@ export function runOntologyStorageContractSuite<TStorage extends OntologyStorage
       })
     })
 
-    test("leases outbox rows exclusively, reclaims expiry, fences stale workers, and purges", async () => {
+    // Reproduce: in `materializationEventEntry`, give another key or id; or leave the drafts in the
+    // order they were staged.
+    test("logs the events of a commit whole, in their canonical order", async () => {
       await withStorage(async (storage) => {
-        const outboxB = await commitExactObject(storage, "outbox-b")
-        const outboxA = await commitExactObject(storage, "outbox-a")
-        await expect(
-          storage.ontology.outbox.claim({
-            projectId: "contract-project",
-            now: "2026-01-02T19:00:00-05:00",
-            limit: 1,
-            leaseId: "noncanonical-lease",
-            leaseExpiresAt: "2026-01-03T01:00:00.000Z",
-          })
-        ).rejects.toThrow("canonical UTC")
-        const first = await storage.ontology.outbox.claim({
-          projectId: "contract-project",
-          now: "2026-01-03T00:00:00.000Z",
-          limit: 1,
-          leaseId: "lease-one",
-          leaseExpiresAt: "2026-01-03T01:00:00.000Z",
-        })
-        expect(first).toHaveLength(1)
-        expect(first[0]).toMatchObject({ attempts: 1, leaseId: "lease-one" })
-        expect(first[0].envelope.id).toBe([outboxA.eventId, outboxB.eventId].sort()[0])
-        const concurrent = await storage.ontology.outbox.claim({
-          projectId: "contract-project",
-          now: "2026-01-03T00:30:00.000Z",
-          limit: 10,
-          leaseId: "lease-concurrent",
-          leaseExpiresAt: "2026-01-03T01:30:00.000Z",
-        })
-        expect(concurrent).toHaveLength(1)
-        expect(concurrent[0].envelope.id).not.toBe(first[0].envelope.id)
-
-        const reclaimed = await storage.ontology.outbox.claim({
-          projectId: "contract-project",
-          now: "2026-01-03T02:00:00.000Z",
-          limit: 1,
-          leaseId: "lease-two",
-          leaseExpiresAt: "2026-01-03T03:00:00.000Z",
-        })
-        expect(reclaimed[0].envelope.id).toBe(first[0].envelope.id)
-        await expect(
-          storage.ontology.outbox.markPublished({
-            projectId: "contract-project",
-            ids: [first[0].envelope.id],
-            leaseId: "lease-one",
-            publishedAt: "2026-01-03T02:10:00.000Z",
-          })
-        ).rejects.toThrow("lease does not match")
-        await storage.ontology.outbox.reschedule({
-          projectId: "contract-project",
-          ids: [reclaimed[0].envelope.id],
-          leaseId: "lease-two",
-          availableAt: "2026-01-04T00:00:00.000Z",
-          failure: ontologyOutboxFailure("broker unavailable"),
-        })
-        const retried = await storage.ontology.outbox.claim({
-          projectId: "contract-project",
-          now: "2026-01-04T00:00:00.000Z",
-          limit: 1,
-          leaseId: "lease-three",
-          leaseExpiresAt: "2026-01-04T01:00:00.000Z",
-        })
-        expect(retried[0]).toMatchObject({
-          attempts: 3,
-          lastFailure: ontologyOutboxFailure("broker unavailable"),
-        })
-        await storage.ontology.outbox.reschedule({
-          projectId: "contract-project",
-          ids: [retried[0].envelope.id],
-          leaseId: "lease-three",
-          availableAt: "2026-01-04T00:15:00.000Z",
-        })
-        const lifecycleRescheduled = await storage.ontology.outbox.claim({
-          projectId: "contract-project",
-          now: "2026-01-04T00:15:00.000Z",
-          limit: 1,
-          leaseId: "lease-four",
-          leaseExpiresAt: "2026-01-04T01:15:00.000Z",
-        })
-        expect(lifecycleRescheduled[0]).toMatchObject({
-          attempts: 4,
-          lastFailure: ontologyOutboxFailure("broker unavailable"),
-        })
-        expect(
-          await storage.ontology.outbox.summarize({ projectId: "contract-project" })
-        ).toMatchObject({ pendingCount: 2, retryingCount: 2, maxAttempts: 4 })
-        await storage.ontology.outbox.markPublished({
-          projectId: "contract-project",
-          ids: [lifecycleRescheduled[0].envelope.id],
-          leaseId: "lease-four",
-          publishedAt: "2026-01-04T00:30:00.000Z",
-        })
-        expect(
-          await storage.ontology.outbox.purgePublished({
-            projectId: "contract-project",
-            publishedBefore: "2026-01-05T00:00:00.000Z",
-            limit: 1,
-          })
-        ).toBe(1)
-      })
-    })
-
-    test.each([
-      "root",
-      "transaction",
-    ] as const)("keeps %s batch outbox settlement atomic when callers catch a stale lease", async (boundary) => {
-      await withStorage(async (storage) => {
-        await commitExactObject(storage, "lease-atomic-a")
-        await commitExactObject(storage, "lease-atomic-b")
-        const claimed = await storage.ontology.outbox.claim({
-          projectId: "contract-project",
-          now: "2026-01-03T00:00:00.000Z",
-          limit: 10,
-          leaseId: "lease-atomic-old",
-          leaseExpiresAt: "2026-01-03T01:00:00.000Z",
-        })
-        expect(claimed).toHaveLength(2)
-        const [reclaimed] = await storage.ontology.outbox.claim({
-          projectId: "contract-project",
-          now: "2026-01-03T02:00:00.000Z",
-          limit: 1,
-          leaseId: "lease-atomic-new",
-          leaseExpiresAt: "2026-01-03T03:00:00.000Z",
-        })
-        const untouched = claimed.find((row) => row.envelope.id !== reclaimed!.envelope.id)!
-
-        let conflict: unknown
-        const settle = async (tx: Pick<Storage, "ontology">) => {
-          try {
-            await tx.ontology.outbox.markPublished({
-              projectId: "contract-project",
-              ids: claimed.map((row) => row.envelope.id),
-              leaseId: "lease-atomic-old",
-              publishedAt: "2026-01-03T02:10:00.000Z",
-            })
-          } catch (error) {
-            conflict = error
-          }
+        const device = { objectTypeId: "ContractDevice", primaryId: 'd:"1"é' }
+        const link = {
+          sourceTypeId: "ContractDevice",
+          sourceId: device.primaryId,
+          linkId: "site",
+          targetTypeId: "ContractSite",
+          targetId: "s-1",
         }
-        if (boundary === "transaction") await storage.transaction(settle)
-        else await settle(storage)
-        expect(conflict).toMatchObject({ kind: "outbox-lease" })
+        const drafts: readonly OntologyMaterializationEventDraft[] = [
+          { type: "object.created", payload: { ...device, changes: { name: "created" } } },
+          {
+            type: "object.updated",
+            payload: {
+              ...device,
+              changes: { name: "updated" },
+              values: { name: "b", rank: null, parts: [1.5, "x"] },
+              previous: { name: "a" },
+            },
+          },
+          { type: "object.deleted", payload: { ...device, changes: { name: "cleared" } } },
+          { type: "link.created", payload: { ...link, changes: {} } },
+          { type: "link.updated", payload: { ...link, changes: { since: "updated" } } },
+          { type: "link.deleted", payload: { ...link, changes: {} } },
+          {
+            type: "telemetry.appended",
+            payload: {
+              objectTypeId: "ContractDevice",
+              objectId: device.primaryId,
+              propertyId: "temperature",
+              count: 2,
+              from: "2026-01-01T00:00:00.000Z",
+              to: "2026-01-01T00:01:00.000Z",
+              latest: { value: 21.5, at: "2026-01-01T00:01:00.000Z", unit: "C" },
+            },
+          },
+        ]
+        await commitEvents(storage, "first-commit", drafts)
+        await commitEvents(storage, "second-commit", drafts.slice(0, 1))
 
-        await storage.ontology.outbox.markPublished({
-          projectId: "contract-project",
-          ids: [untouched.envelope.id],
-          leaseId: "lease-atomic-old",
-          publishedAt: "2026-01-03T02:20:00.000Z",
-        })
+        const expected = [
+          ...expectedEvents("first-commit", drafts),
+          ...expectedEvents("second-commit", drafts.slice(0, 1)),
+        ]
+        const logged = await loggedEvents(storage)
+        expect(logged.map(({ event }) => event as unknown)).toEqual(expected)
+        expect(logged.map(({ type, key }) => ({ type, key }))).toEqual(
+          expected.map(({ type, partitionKey }) => ({ type, key: partitionKey }))
+        )
       })
     })
 
@@ -1133,22 +1007,15 @@ async function commitEventTypes(
   storage: OntologyStorageContractStorage,
   { commitId, eventCount }: EditCommitResult
 ): Promise<string[]> {
-  const claimed = await storage.ontology.outbox.claim({
-    projectId: "contract-project",
-    now: "2099-01-01T00:00:00.000Z",
-    limit: 1_000,
-    leaseId: commitId,
-    leaseExpiresAt: "2099-01-01T01:00:00.000Z",
-  })
-  const events = claimed.filter(({ envelope }) => envelope.commitId === commitId)
-  const types = new Map(events.map(({ envelope }) => [envelope.id, envelope.type]))
-  expect(types.size).toBe(eventCount)
+  const logged = await readOntologyEvents(storage, "contract-project")
+  const events = logged.filter((event) => event.commitId === commitId)
 
-  return Array.from({ length: eventCount }, (_, ordinal) => {
-    const type = types.get(createEventId("contract-project", commitId, ordinal))
-    if (!type) throw new Error(`No event ${ordinal} in commit '${commitId}'.`)
-    return type
-  })
+  expect(events.map(({ id }) => id)).toEqual(
+    Array.from({ length: eventCount }, (_, ordinal) =>
+      createEventId("contract-project", commitId, ordinal)
+    )
+  )
+  return events.map(({ type }) => type)
 }
 
 /** Links among `a`, `b` and `c`, and two from `a` to an object that is gone. */
@@ -1262,4 +1129,48 @@ function telemetryHeader(
     },
     expected: { sources: [], objects: [], links: [], linkScopes: [], points: [] },
   }
+}
+
+async function loggedEvents(storage: Pick<Storage, "events">): Promise<readonly LoggedEvent[]> {
+  const page = await storage.events.read({ projectId: "contract-project", limit: 100 })
+  return page.events
+}
+
+/** One commit whose plan holds only these events, staged out of their order. */
+async function commitEvents(
+  storage: OntologyStorageContractStorage,
+  id: string,
+  drafts: readonly OntologyMaterializationEventDraft[]
+): Promise<void> {
+  const header = contractEditHeader(id)
+  const records = drafts.map((draft, index) => ({
+    kind: "event" as const,
+    recordKey: `event:${index}:${id}`,
+    eventKindRank: materializationEventKindOrdinal(draft.type),
+    sortKey: "61",
+    draft,
+  }))
+
+  await storage.transaction(async (tx) => {
+    await ensureContractExecution(tx, header)
+    const session = await tx.ontology.materializations.begin(header)
+    await tx.ontology.materializations.stageWork({ session, records: [...records].reverse() })
+    await tx.ontology.materializations.apply({ session })
+    await tx.ontology.materializations.finalize({
+      session,
+      result: contractEditResult(id, drafts.length),
+    })
+  })
+}
+
+function expectedEvents(id: string, drafts: readonly OntologyMaterializationEventDraft[]) {
+  const { commit } = contractEditHeader(id)
+  return drafts.map((draft, ordinal) =>
+    materializationEvent(
+      draft,
+      createEventId(commit.projectId, commit.id, ordinal),
+      commit,
+      `contract-correlation:${id}`
+    )
+  )
 }

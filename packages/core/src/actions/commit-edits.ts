@@ -55,7 +55,7 @@ export interface ActionEditCommitResult {
  *
  * The batch lowers to canonical Materializer operations and the Materializer validates the Action run
  * identity, applies managed authority, resolves effective state, writes the authoritative commit,
- * inserts outbox facts, and records the run in one transaction. Repeating the call for the same run
+ * logs its events, and records the run in one transaction. Repeating the call for the same run
  * replays that commit without recording anything; a divergent request for the same run is a typed
  * idempotency conflict.
  */

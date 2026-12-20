@@ -441,7 +441,7 @@ export interface ApplyMaterializationInput {
 }
 
 export interface AppliedMaterialization {
-  /** Outbox events this call wrote. A commit numbers its own from zero, one part after another. */
+  /** Events this call logged. A commit numbers its own from zero, one part after another. */
   readonly eventCount: number
 }
 
@@ -535,8 +535,8 @@ export interface OntologyMaterializationStorage {
     input: StreamMaterializationVectorChangesInput
   ): AsyncIterable<MaterializationVectorChangePage>
   /**
-   * Applies the staged plan in phase order and writes the staged events to the outbox in canonical
-   * order. Once per session, before `finalize`.
+   * Applies the staged plan in phase order and writes the staged events to the event log in
+   * canonical order. Once per session, before `finalize`.
    */
   apply(input: ApplyMaterializationInput): Promise<AppliedMaterialization>
   /**

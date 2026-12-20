@@ -125,7 +125,7 @@ describe("materializer write ownership", () => {
     ]
     await expectSqlWritesOwnedBy(
       providerFiles,
-      /INSERT\s+INTO\s+ontology_(?:commits|outbox)\b/i,
+      /INSERT\s+INTO\s+ontology_commits\b/i,
       ["materializations.ts", "materialization-writer.ts"],
       runtimeCommits
     )

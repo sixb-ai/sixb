@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { InMemoryBroker } from "../src"
 import { DomainEventService } from "../src/events"
+import { InMemoryStorage } from "../src/storage"
 
 const PIPELINE_STEP_FAILURE = {
   code: "internal.unexpected",
@@ -51,7 +51,7 @@ describe("worker run lifecycle events", () => {
   test("stores sync and pipeline run lifecycles in order on their topic and run partition", async () => {
     const eventsRuntime = new DomainEventService({
       projectId: "project-a",
-      broker: new InMemoryBroker(),
+      storage: new InMemoryStorage(),
     })
 
     await eventsRuntime.append({
@@ -126,7 +126,7 @@ describe("worker run lifecycle events", () => {
   test("preserves sync, pipeline step, and pipeline run failure records", async () => {
     const eventsRuntime = new DomainEventService({
       projectId: "project-a",
-      broker: new InMemoryBroker(),
+      storage: new InMemoryStorage(),
     })
 
     await eventsRuntime.append({

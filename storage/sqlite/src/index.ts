@@ -34,6 +34,7 @@ import {
   type AiLimitStorage,
   type AiUsageStorage,
   type Branches,
+  type EventLogTransaction,
   type ShareGrantStorage,
   type ShareSessionStorage,
   StorageTransactionError,
@@ -358,11 +359,7 @@ export class SqliteStorage implements MigrationCapableStorage {
 
     return {
       ...stores,
-      events: {
-        append: async (input) => {
-          await stores.events.append(input)
-        },
-      },
+      events: eventLogTransaction(stores.events),
       ping: async () => {
         this.connection.db.query("SELECT 1").get()
       },
@@ -416,12 +413,14 @@ function createSqliteStores(
   const shareGrants = new SqliteShareGrantStorage({ connection })
   const shareSessions = new SqliteShareSessionStorage({ connection })
   const executions = new SqliteExecutionStorage(connection.db, auth, shareSessions)
+  const events = new SqliteEventLogStorage(connection)
   return {
     objects: new SqliteObjectStorage({ connection }),
     ontology: new SqliteOntologyStorage({
       db: connection.db,
       runRootOperation: options.runOntologyOperation,
       transactionContext: options.transactionContext,
+      events: eventLogTransaction(events),
     }),
     auth,
     executions,
@@ -445,7 +444,7 @@ function createSqliteStores(
     fileDownloadGrants: new SqliteFileDownloadGrantStorage(connection),
     maintenanceHeartbeats: new SqliteMaintenanceHeartbeatStorage(connection),
     lakeRetentionRuns: new SqliteLakeRetentionRunStorage(connection),
-    events: new SqliteEventLogStorage(connection),
+    events,
     jobs: new SqliteJobStorage(connection),
     activity: new SqliteActivityStorage(connection),
   }
@@ -482,3 +481,12 @@ interface SqliteStoreSet {
 }
 
 export { migrateSqliteStorage } from "./migrations"
+
+/** The log as a transaction writes it: only `append`, which says nothing of where it will be. */
+function eventLogTransaction(events: SqliteEventLogStorage): EventLogTransaction {
+  return {
+    append: async (input) => {
+      await events.append(input)
+    },
+  }
+}

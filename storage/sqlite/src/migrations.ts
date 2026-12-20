@@ -375,6 +375,7 @@ export const sqliteStorageMigrations = defineStorageMigrations({
     sqliteSql("141-one-row-per-source", oneRowPerSourceSql),
     sqliteSql("142-projection-chunk-commits", projectionChunkCommitsSql),
     sqliteSql("143-event-log", eventLogSql),
+    sqliteSql("144-event-log-upgrade", eventLogUpgradeSql),
   ],
 })
 
@@ -895,3 +896,4 @@ import projectionChunkCommitsSql from "./migrations/142-projection-chunk-commits
   type: "text",
 }
 import eventLogSql from "./migrations/143-event-log.sql" with { type: "text" }
+import eventLogUpgradeSql from "./migrations/144-event-log-upgrade.sql" with { type: "text" }

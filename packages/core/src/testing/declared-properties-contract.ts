@@ -125,8 +125,6 @@ export function runDeclaredPropertiesContractSuite<TStorage extends Storage>(
       const writer = new SixbHost({ ...hostOptions([DoorBefore, VaultBefore]), ...shared })
       hosts.push(writer)
       await seed(storage, writer)
-      // Its outbox drains on stop: every event it wrote is then in the shared broker.
-      await writer.closeBroker()
 
       await migrateStorage(storage, { projectId: PROJECT, ontology: after })
       const host = new SixbHost({ ...hostOptions([Door, Vault]), ...shared })

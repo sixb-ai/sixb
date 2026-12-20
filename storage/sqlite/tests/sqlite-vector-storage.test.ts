@@ -74,7 +74,7 @@ async function runtime(storage: SqliteStorage, embedding = model, id = projectId
     blobStorage: new InMemoryBlobStorage(),
     lakeStorage: new InMemoryLakeStorage(),
   })
-  // Exercise durable persistence without background outbox writers on the test connections.
+  // Exercise durable persistence without background writers on the test connections.
   await host.closeBroker()
   return createTestSixb(host)
 }

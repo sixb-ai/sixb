@@ -534,12 +534,8 @@ describe("SixbHost runtime", () => {
     ).rejects.toThrow("does not define link properties")
 
     // Latest telemetry is part of effective object state, so appending a point also updates the
-    // object it belongs to. The outbox is eventually dispatched and does not promise ordering
-    // between independent commits, so this assertion waits for and compares the complete fact set.
-    const stream = await waitFor(
-      () => sixb.events.read(),
-      (events) => events.length === 5
-    )
+    // object it belongs to. Every commit that returned has its events in the log.
+    const stream = await sixb.events.read()
     expect([...stream].map((event) => event.type).sort()).toEqual([
       "link.created",
       "object.created",

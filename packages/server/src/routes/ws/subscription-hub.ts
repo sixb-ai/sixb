@@ -1,4 +1,5 @@
 import { BrokerCursorExpiredError } from "@sixb/core/broker"
+import { EventCursorExpiredError } from "@sixb/core/storage"
 
 const MAX_CLIENT_RECORDS = 1_000
 const MAX_CLIENT_BYTES = 1_048_576
@@ -16,7 +17,7 @@ interface HubRecord {
   readonly cursor: string
 }
 
-/** One retained broker stream, as the hub consumes and frames it. */
+/** One retained stream, the event log or one of the broker's, as the hub consumes and frames it. */
 export interface HubSource<T extends HubRecord> {
   /**
    * Delivers records appended after the call. `trimmed` is called when the stream's retention
@@ -80,7 +81,7 @@ interface ClientState<T extends HubRecord> {
 }
 
 /**
- * One broker subscription per server/project and stream, multiplexed to all connected clients
+ * One subscription per server/project and stream, multiplexed to all connected clients
  * and released when the last one leaves. Each client has a bounded queue so a slow socket cannot
  * retain an unbounded portion of the process heap.
  */
@@ -253,7 +254,7 @@ export class SubscriptionHub<T extends HubRecord> {
         afterCursor = page.cursor ?? afterCursor
         hasMore = page.hasMore
         if (hasMore && !page.cursor) {
-          throw new Error("Broker returned hasMore without a cursor")
+          throw new Error("A page said more follows, and not from where")
         }
       }
 
@@ -279,7 +280,7 @@ export class SubscriptionHub<T extends HubRecord> {
       state.replayedPendingCursors.clear()
       state.pendingBytes = 0
 
-      if (error instanceof BrokerCursorExpiredError) {
+      if (error instanceof EventCursorExpiredError || error instanceof BrokerCursorExpiredError) {
         state.expiredAfterReplay = undefined
         try {
           this.send(state, await this.source.expired())

@@ -1,7 +1,5 @@
-import { parseSixbFailure } from "@sixb/core/internal/errors"
 import { MaterializationConflictError } from "@sixb/core/internal/materialization"
 import {
-  type ClaimedOutboxDraft,
   sourceAssertionFromColumns,
   sourceEntityFromKey,
 } from "@sixb/core/internal/ontology-storage-provider"
@@ -12,7 +10,6 @@ import type {
   SourceApplication,
   StoredSourceAssertion,
 } from "@sixb/core/storage"
-import { ONTOLOGY_OUTBOX_FAILURE_CODES } from "@sixb/core/storage"
 import type { PgWork } from "../admission"
 import type { SQLClient } from "../pg-client"
 
@@ -91,20 +88,6 @@ export interface PgStoredOverrideRow {
   readonly updated_at: Date | string
 }
 
-export interface PgOntologyOutboxRow {
-  readonly id: string
-  readonly commit_id: string
-  readonly commit_ordinal: number | string
-  readonly event: unknown
-  readonly available_at: Date | string
-  readonly attempts: number | string
-  readonly lease_id: string | null
-  readonly lease_expires_at: Date | string | null
-  readonly published_at: Date | string | null
-  readonly last_failure: unknown | null
-  readonly created_at: Date | string
-}
-
 export function jsonParameter(sql: SQLClient, value: unknown): ReturnType<SQLClient["json"]> {
   return sql.json(value as PgJsonValue)
 }
@@ -174,31 +157,6 @@ export function commitRecord(row: PgOntologyCommitRow): OntologyCommitRecord {
   const intent = structuredClone(row.intent) as OntologyCommitWrite["intent"]
   const result = structuredClone(row.result) as OntologyCommitRecord["result"]
   return { ...base, intent, result } as OntologyCommitRecord
-}
-
-/** A claimed row as stored: its draft, to rebuild from its commit. */
-export function claimedOutboxDraft(row: PgOntologyOutboxRow): ClaimedOutboxDraft {
-  if (row.lease_id === null || row.lease_expires_at === null) {
-    throw new MaterializationConflictError(
-      "outbox-lease",
-      "Ontology outbox claim returned an unpaired lease."
-    )
-  }
-  return {
-    id: row.id,
-    commitId: row.commit_id,
-    event: structuredClone(row.event) as ClaimedOutboxDraft["event"],
-    availableAt: toIsoString(row.available_at),
-    attempts: databaseSafeInteger(row.attempts, "Ontology outbox attempts"),
-    leaseId: row.lease_id,
-    leaseExpiresAt: toIsoString(row.lease_expires_at),
-    publishedAt: optionalIsoString(row.published_at),
-    lastFailure:
-      row.last_failure === null
-        ? null
-        : parseSixbFailure(row.last_failure, ONTOLOGY_OUTBOX_FAILURE_CODES),
-    createdAt: toIsoString(row.created_at),
-  }
 }
 
 export function jsonTupleExpression(parts: readonly string[]): string {

@@ -265,6 +265,7 @@ export class InMemoryStorage implements Storage {
       getMaterializationLifecycle: () => this.getActiveMaterializationLifecycle(),
       readExecution: (projectId, executionId) =>
         this.executionStorage.getById({ projectId, id: executionId }),
+      events: inMemoryEventLogTransaction(this.eventLog),
     })
     this.ontology = createOntologyOperationScope(this.ontologyStorage, scope)
     this.ontologyStorage.registerTestingAlias(this.ontology)

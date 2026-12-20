@@ -54,7 +54,7 @@ See [OAuth connection flows](../../docs/connectors/authentication.md#connect-an-
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET` | `/api/project` | Project metadata |
-| `GET` | `/api/status` | Upkeep status: `ok`, `degraded` or `unknown`, each maintenance pass, and the outbox |
+| `GET` | `/api/status` | Upkeep status: `ok`, `degraded` or `unknown`, and each maintenance pass |
 | `GET` | `/api/actions` | List registered actions |
 | `GET` | `/api/actions/:actionId` | Get action metadata |
 | `POST` | `/api/actions/:actionId` | Run an action and return its finished run (`subject` is optional for global actions) |
@@ -119,7 +119,7 @@ import type { SixbServerOptions } from "@sixb/server"
 
 - **`createSixbServer(options)`** -- Entrypoint for starting the API/auth/ws/docs server.
 - **`SixbServer`** -- Manages the server lifecycle (`start`, `stop`).
-- **`SixbServerOptions`** -- Config: `host` and `browser` (required), `port` (default 3000), `hostname` (default `"0.0.0.0"`), `quiet`, `trustedProxies` (default `["private"]`: loopback, private, and link-local networks whose `x-forwarded-for` entries identify the client). `timing` (`Server-Timing` header and slow-request log) defaults to the log alone. `ontologyMaintenance` (default true) delivers undelivered events and purges expired records: turn it off when an orchestrator runs. `ingestFlush` (default true) writes what `sixb.datasets.ingest` stored before the call returns: turn it off when a lake worker runs, as `sixb serve web` does. `webApp` mounts a browser app on the same `Bun.serve`: it answers every path outside `/api`, `/auth`, `/ws`, `/docs`, `/health` and `/ready`.
+- **`SixbServerOptions`** -- Config: `host` and `browser` (required), `port` (default 3000), `hostname` (default `"0.0.0.0"`), `quiet`, `trustedProxies` (default `["private"]`: loopback, private, and link-local networks whose `x-forwarded-for` entries identify the client). `timing` (`Server-Timing` header and slow-request log) defaults to the log alone. `ontologyMaintenance` (default true) purges expired records: turn it off when an orchestrator runs. `ingestFlush` (default true) writes what `sixb.datasets.ingest` stored before the call returns: turn it off when a lake worker runs, as `sixb serve web` does. `webApp` mounts a browser app on the same `Bun.serve`: it answers every path outside `/api`, `/auth`, `/ws`, `/docs`, `/health` and `/ready`.
 
 ## OpenAPI
 

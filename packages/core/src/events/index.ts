@@ -17,10 +17,7 @@ export {
   WORKFLOW_EVENT_DEFINITIONS,
 } from "./definitions"
 export { EventsError } from "./errors"
-export {
-  OntologyOutboxDispatcher,
-  type OntologyOutboxDispatcherOptions,
-} from "./outbox-dispatcher"
+export { appendEventsIn, type EventsAppendInput } from "./log-entries"
 export type { EventScopeKeys } from "./scope"
 export { scopeKeysForEvent } from "./scope"
 export {
@@ -69,13 +66,9 @@ export {
   type DomainEventLog,
   DomainEventService,
   type DomainEventServiceOptions,
-  EVENTS_STREAM,
-  type EventsAppendInput,
   type EventsEmitOptions,
   type EventsReadInput,
   type EventsSubscribeInput,
-  type StableEventEnvelope,
-  type StableEventPublisher,
 } from "./service"
 export type {
   ActionEventOrigin,

@@ -15998,37 +15998,9 @@
                             "required": ["id", "lastSucceededAt", "consecutiveFailures"],
                             "additionalProperties": false
                           }
-                        },
-                        "outbox": {
-                          "type": "object",
-                          "properties": {
-                            "pendingCount": {
-                              "type": "integer",
-                              "minimum": 0
-                            },
-                            "oldestPendingAt": {
-                              "type": "string",
-                              "nullable": true
-                            },
-                            "retryingCount": {
-                              "type": "integer",
-                              "minimum": 0
-                            },
-                            "maxAttempts": {
-                              "type": "integer",
-                              "minimum": 0
-                            }
-                          },
-                          "required": [
-                            "pendingCount",
-                            "oldestPendingAt",
-                            "retryingCount",
-                            "maxAttempts"
-                          ],
-                          "additionalProperties": false
                         }
                       },
-                      "required": ["owner", "beatAt", "stale", "passes", "outbox"],
+                      "required": ["owner", "beatAt", "stale", "passes"],
                       "additionalProperties": false
                     }
                   },

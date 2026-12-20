@@ -12,7 +12,7 @@ import { createScriptScope } from "../src/execution/scopes"
 import type { VideoModel } from "../src/models"
 import { bindScript } from "../src/runtime/script"
 import { InMemoryStorage } from "../src/storage"
-import { createTestSixb } from "../src/testing"
+import { createTestSixb, readLoggedEvents } from "../src/testing"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
 
 const projectId = "script-run"
@@ -104,10 +104,6 @@ const upsertCustomer = async ({ sixb }: ScriptContext) => {
   await sixb.objects(Customer).upsert({ properties: { id: "c1", email: "a@example.com" } })
 }
 
-async function pendingEvents(host: SixbHost): Promise<number> {
-  return (await host.storage.ontology.outbox.summarize({ projectId })).pendingCount
-}
-
 describe("bindScript", () => {
   test("writes with full access and records the script as the commit's execution", async () => {
     const host = createHost()
@@ -152,62 +148,20 @@ describe("bindScript", () => {
     }
   })
 
-  // Guard proof: remove `this.committedFacts.relinquish()` from `enterScriptProcess`, and the
-  // final drain in `closeBroker()` publishes the row, so the pending count drops to 0.
-  test("leaves its events in the outbox when the broker lives in another process", async () => {
-    const host = createHost()
+  // Guard proof: append to the broker from `DomainEventService.append`; the process that reads the
+  // project's storage afterwards finds nothing.
+  test("logs what its writes caused, and the events it appends, where every process reads them", async () => {
+    const storage = new InMemoryStorage()
+    const host = createHost({ storage })
 
     await run(host, upsertCustomer)
-    await host.closeBroker()
-
-    expect(await pendingEvents(host)).toBe(1)
-  })
-
-  // Guard proof: bind the script after the module loads in `sixb run`, as it first did, and a
-  // script that fails to load closes a host that drains the other process's row.
-  test("leaves the outbox alone from the moment it is bound, even if it never runs", async () => {
-    const storage = new InMemoryStorage()
-    await run(createHost({ storage }), upsertCustomer)
-
-    const second = createHost({ storage })
-    bindScript(second, "scripts/typo.ts")
-    await second.closeBroker()
-
-    expect(await pendingEvents(second)).toBe(1)
-  })
-
-  // Guard proof: drop the `events` override in `enterScriptProcess`, and the append succeeds into
-  // a broker no other process reads.
-  test("refuses events nobody would receive, and reports those emitted after work succeeded", async () => {
-    const failures: unknown[] = []
-    const host = createHost({ onError: (error) => failures.push(error) })
-
-    const error = await run(host, ({ sixb }: ScriptContext) =>
-      sixb.events.append({ events: [{ type: "artifact.updated", payload: artifactUpdate }] })
-    ).catch((caught: unknown) => caught)
-
-    expect(String(error)).toContain("A script cannot append events on this project's broker")
-    expect(failures).toEqual([])
-
     await run(host, ({ sixb }: ScriptContext) =>
-      sixb.events.emit(
-        { events: [{ type: "artifact.updated", payload: artifactUpdate }] },
-        { source: "ScriptRunTest" }
-      )
+      sixb.events.append({ events: [{ type: "artifact.updated", payload: artifactUpdate }] })
     )
-    expect(failures).toHaveLength(1)
-    expect(String(failures[0])).toContain("A script cannot append events")
-  })
-
-  test("publishes its own events when the broker is shared", async () => {
-    const host = createHost({ broker: shared })
-
-    await run(host, async ({ sixb }) => {
-      await sixb.objects(Customer).upsert({ properties: { id: "c1", email: "a@example.com" } })
-    })
     await host.closeBroker()
 
-    expect(await pendingEvents(host)).toBe(0)
+    const events = await readLoggedEvents(storage, projectId)
+    expect(events.map((event) => event.type)).toEqual(["object.created", "artifact.updated"])
   })
 
   // A script's work waits in the project's storage, which its workers claim from.

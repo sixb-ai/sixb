@@ -65,7 +65,7 @@ To send failures to a monitoring service, configure [onError](../logging/overvie
 | `dataset.version_incompatible` | No | Version does not match the required dataset or schema. | Materialize a compatible version. |
 | `dataset.version_not_found` | No | Version does not exist or nothing has been committed yet. | Check the ID or materialize the dataset. |
 | `dataset.version_read_inconsistent` | Yes | Read results conflict with immutable version metadata. | Retry, then inspect lake storage integrity. |
-| `event.delivery_failed` | Yes | A persisted event could not reach the event stream. | Let the outbox retry; inspect the broker if it persists. |
+| `event.delivery_failed` | Yes | Events given to `sixb.events.emit` could not be stored. | Emit them again, or use `append` to handle the failure yourself. |
 | `internal.unexpected` | No | The exception has no specific code yet. | Inspect its `onError` report and correlation details. |
 | `object.not_found` | No | No object visible to the caller holds the value a [`getBy()`](../objects/overview.md#read-an-object) lookup asked for. | Treat it as no match: the SDK and the CLI return `null`. |
 | `object.unique_violation` | No | A write would give a [unique property](../ontology/properties.md#unique-values)'s value to a second object of the type, so nothing was committed. | Write another value, or first take it from the object that holds it. |

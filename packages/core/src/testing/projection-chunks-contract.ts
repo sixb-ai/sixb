@@ -35,6 +35,7 @@ import type { ProjectionDefinition } from "../projections/types"
 import type { ProjectionExecution, ProjectionRunClaim, ProjectionRunStorage } from "../storage"
 import { migrateStorage } from "../storage/migrations"
 import type { OntologyCommitRecord } from "../storage/ontology"
+import { readOntologyEvents } from "./logged-events"
 import { overtakeWhen, pauseBefore } from "./paused-storage"
 import {
   endTestProjectionRun,
@@ -205,6 +206,7 @@ interface RunOptions {
   readonly onRead?: () => Promise<unknown>
   readonly sourceReadAt?: string
   readonly definitions?: Definitions
+  readonly onStarted?: (execution: ProjectionExecution) => void
 }
 
 interface ProjectOptions {
@@ -220,6 +222,7 @@ interface ProjectOptions {
   readonly circleRows?: number
   readonly circleBytes?: number
   readonly clock?: () => Date
+  readonly onSerializationRetry?: () => void
 }
 
 interface RunToStart {
@@ -245,17 +248,21 @@ export function runProjectionChunksContractSuite<TStorage extends Storage>(
   name: string,
   provider: ProjectionChunksContractProvider<TStorage>
 ): void {
-  async function withProject(
-    options: ProjectOptions,
-    run: (project: ReturnType<typeof openProject>, storage: TStorage) => Promise<void>
-  ): Promise<void> {
+  async function withStorage(run: (storage: TStorage) => Promise<void>): Promise<void> {
     const storage = await provider.createStorage()
     try {
       await migrateStorage(storage, { projectId: PROJECT, ontology: definitions.ontology })
-      await run(openProject(storage, options), storage)
+      await run(storage)
     } finally {
       await provider.cleanup?.(storage)
     }
+  }
+
+  function withProject(
+    options: ProjectOptions,
+    run: (project: ReturnType<typeof openProject>, storage: TStorage) => Promise<void>
+  ): Promise<void> {
+    return withStorage((storage) => run(openProject(storage, options), storage))
   }
 
   describe(`${name} projection chunks`, () => {
@@ -1150,6 +1157,134 @@ export function runProjectionChunksContractSuite<TStorage extends Storage>(
     })
   })
 
+  describe(`${name} projection chunks beside other commits`, () => {
+    // Links cross: a chunk of people waits for the teams another chunk creates, and one that loses
+    // to another runs again. Reproduce, on PostgreSQL: give `PgEventLogTransaction` the pool rather
+    // than the transaction.
+    test("log each change once, however many projections and edits run at once", async () => {
+      await withProject({ rows: 2, inFlight: 2 }, async (project) => {
+        const count = 20
+        const numbers = Array.from({ length: count }, (_, index) => index)
+        const edits = async () => {
+          for (const index of numbers) {
+            await project.edit({
+              id: "create",
+              kind: "object.create",
+              ref: { objectTypeId: Team.id, primaryId: `e${index}` },
+              properties: { name: "edited" },
+            })
+          }
+        }
+
+        await Promise.all([
+          project.run(
+            peopleProjection.id,
+            1,
+            numbers.map((index) => person({ id: `p${index}`, team: `t${count - 1 - index}` })),
+            { definitions: unrelatedPeople }
+          ),
+          project.run(
+            teamsProjection.id,
+            1,
+            numbers.map((index) => team(`t${index}`))
+          ),
+          edits(),
+        ])
+
+        expect(await project.events()).toEqual(
+          [
+            ...numbers.flatMap((index) =>
+              ["e", "p", "t"].map((prefix) => `object.created ${prefix}${index}`)
+            ),
+            ...numbers.map(() => "link.created"),
+          ].sort()
+        )
+        expect(replayEvents(await project.rawEvents())).toEqual({
+          objects: await project.objects(Person.id),
+          links: await project.links(),
+        })
+      })
+    })
+
+    // Reproduce, on PostgreSQL: take the lock of `place_event_batches` in `appendEvents`, so that a
+    // commit numbers its own events. The teams then wait for the people.
+    test.skipIf(!provider.waitForLockWait)(
+      "do not hold back the events of others while one is still open",
+      async () => {
+        await withStorage(async (storage) => {
+          const project = openProject(storage, {})
+          const paused = pauseBefore(storage, "finalize")
+          const open = openProject(paused.storage, { rows: 100 }).run(
+            peopleProjection.id,
+            1,
+            persons(3)
+          )
+          await Promise.race([paused.reached, open])
+
+          await project.run(teamsProjection.id, 1, [team("t0"), team("t1")])
+          const during = await project.events()
+          paused.release()
+          await open
+
+          expect(during).toEqual(["object.created t0", "object.created t1"])
+          expect(await project.events({ after: 2 })).toEqual(
+            ["p0", "p1", "p2"].map((id) => `object.created ${id}`)
+          )
+        })
+      }
+    )
+
+    // The other transaction logs first, then waits for the run the chunk holds; the chunk logs
+    // last. Reproduce: as above. Each then holds what the other waits for, and PostgreSQL ends one.
+    test.skipIf(!provider.waitForLockWait)(
+      "never wait for the log while a transaction that logged waits for them",
+      async () => {
+        await withStorage(async (storage) => {
+          let retries = 0
+          const paused = pauseBefore(storage, "apply")
+          const holding = Promise.withResolvers<ProjectionExecution>()
+          const project = openProject(paused.storage, {
+            rows: 100,
+            onSerializationRetry: () => {
+              retries += 1
+            },
+          })
+          const open = project.run(peopleProjection.id, 1, persons(3), {
+            onStarted: holding.resolve,
+          })
+          const { projectionRunId, executionToken } = await holding.promise
+          await Promise.race([paused.reached, open])
+          const run = await storage.projectionRuns?.getById({
+            projectId: PROJECT,
+            id: projectionRunId,
+          })
+
+          const ended = storage.transaction(async (tx) => {
+            await tx.events.append({
+              projectId: PROJECT,
+              events: [{ type: "projection.run.queued", key: projectionRunId, event: {} }],
+            })
+            return tx.projectionRuns?.finish({
+              projectId: PROJECT,
+              id: projectionRunId,
+              executionToken,
+              identity: run!.identity,
+              protocol: "replacement",
+              status: "cancelled",
+            })
+          })
+          await provider.waitForLockWait?.(storage, ended)
+          paused.release()
+
+          expect(await ended).toMatchObject({ status: "cancelled" })
+          await open.catch(() => undefined)
+          expect(retries).toBe(0)
+          expect(await project.objects(Person.id)).toEqual(["p0", "p1", "p2"])
+        })
+      }
+    )
+  })
+
   describe(`${name} projection chunks of any size`, () => {
     // Each seed draws six versions of people, addresses, teams and managers, read whole or as
     // changes, some of them stopped midway and tried again. Even seeds draw no managers, and the
@@ -1229,7 +1364,7 @@ async function editTeams(project: Project): Promise<void> {
 function openProject(storage: Storage, options: ProjectOptions) {
   const projectionRuns = requireProjectionRuns(storage)
   const stopped = new Map<string, Attempt>()
-  let ticks = 0
+  let starting: Promise<unknown> = Promise.resolve()
   let edits = 0
   let serializationRetries = 0
   let overtakes = false
@@ -1262,16 +1397,25 @@ function openProject(storage: Storage, options: ProjectOptions) {
           statePageRows: 2,
           planChunkRows: 2,
         },
-        // Events of two commits made in the same millisecond have no order in the outbox.
-        clock: options.clock ?? (() => new Date(Date.UTC(2026, 4, 1) + ticks++)),
+        clock: options.clock ?? (() => new Date(Date.UTC(2026, 4, 1))),
+        ...(options.onSerializationRetry
+          ? { onSerializationRetry: options.onSerializationRetry }
+          : {}),
       },
     })
 
   const source = (projectionId: string) =>
     storage.ontology.sources.getActive({ projectId: PROJECT, source: { projectionId } })
 
-  /** Starts a run, once the one that stopped before it has ended: they run one at a time. */
-  async function startRun(
+  /** Starts a run after those already starting: a claim takes the oldest one queued. */
+  function startRun(projectionId: string, run: RunToStart): Promise<ProjectionRunClaim> {
+    const started = starting.then(() => claimRun(projectionId, run))
+    starting = started.catch(() => undefined)
+    return started
+  }
+
+  /** Claims a run, once the one that stopped before it has ended: they run one at a time. */
+  async function claimRun(
     projectionId: string,
     { id, datasetVersion, resolved }: RunToStart
   ): Promise<ProjectionRunClaim> {
@@ -1357,16 +1501,7 @@ function openProject(storage: Storage, options: ProjectOptions) {
     return [...objects].sort((left, right) => (left.primaryId < right.primaryId ? -1 : 1))
   }
 
-  async function rawEvents() {
-    const rows = await storage.ontology.outbox.claim({
-      projectId: PROJECT,
-      now: "2100-01-01T00:00:00.000Z",
-      limit: 10_000,
-      leaseId: "projection-chunks-contract",
-      leaseExpiresAt: "2100-01-01T00:01:00.000Z",
-    })
-    return rows.map(({ envelope }) => envelope)
-  }
+  const rawEvents = () => readOntologyEvents(storage, PROJECT)
 
   /** Runs one version to its end, or to where it stops; returns its commits in order. */
   async function runVersion(
@@ -1391,6 +1526,7 @@ function openProject(storage: Storage, options: ProjectOptions) {
           execution: stopped.get(projectionId)!.execution,
         })
       : await startRun(projectionId, { id, datasetVersion, resolved })
+    run.onStarted?.(execution)
     const bound = await projector(definition, projectionId, id)
     const attempt = { bound, source: { projectionId }, datasetVersion, execution }
 
@@ -1542,7 +1678,7 @@ function openProject(storage: Storage, options: ProjectOptions) {
 
     /** Every object event, past the first `after` in the order they committed. */
     async events({ after = 0 }: { readonly after?: number } = {}): Promise<readonly string[]> {
-      return (await rawEvents())
+      return (await readOntologyEvents(storage, PROJECT))
         .slice(after)
         .map(({ type, payload }) =>
           "primaryId" in payload ? `${type} ${payload.primaryId}` : type

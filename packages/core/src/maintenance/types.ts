@@ -3,8 +3,6 @@ import type { MaintenanceLoopOwner } from "../storage"
 export interface OntologyMaintenanceOptions {
   /** Delay between completed passes. Defaults to 60 seconds. */
   readonly intervalMs?: number
-  /** Published outbox retention. Defaults to 24 hours. */
-  readonly publishedOutboxRetentionMs?: number
   /**
    * Maximum deletions attempted per cleanup domain and pass. Defaults to 1,000. Source rows an
    * earlier release left behind are deleted in larger batches until none is left or the pass
@@ -13,13 +11,6 @@ export interface OntologyMaintenanceOptions {
   readonly cleanupLimit?: number
   /** Report after this shutdown grace period, then wait for active operations. Defaults to 30 seconds. */
   readonly shutdownTimeoutMs?: number
-}
-
-export interface OutboxSummary {
-  readonly pendingCount: number
-  readonly oldestPendingAt: string | null
-  readonly retryingCount: number
-  readonly maxAttempts: number
 }
 
 export interface OntologyMaintenanceHandle {
@@ -44,7 +35,6 @@ export interface OntologyOperationalStatus {
     /** The loop stopped reporting: it stopped, or it cannot reach storage. */
     readonly stale: boolean
     readonly passes: readonly MaintenancePassStatus[]
-    readonly outbox: OutboxSummary
   }
 }
 

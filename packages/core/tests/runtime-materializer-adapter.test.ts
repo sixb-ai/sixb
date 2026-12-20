@@ -10,10 +10,9 @@ import {
   type SixbErrorHandler,
   SixbHost,
 } from "../src"
-import { DomainEventService, OntologyOutboxDispatcher } from "../src/events"
 import { getOntologyMutationRuntime } from "../src/runtime/internal"
 import { getInMemoryOntologyStorageTestingAdapter } from "../src/storage/ontology/in-memory/testing"
-import { createTestSixb } from "../src/testing"
+import { createTestSixb, readLoggedEvents } from "../src/testing"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
 
 const Sensor = defineObjectType({
@@ -71,7 +70,7 @@ async function commitOrigins(host: AdapterHost) {
   return commits.map((commit) => commit.origin.kind)
 }
 
-/** How many events each commit wrote to the outbox, smallest first. */
+/** How many events each commit logged, smallest first. */
 async function commitEventCounts(host: AdapterHost) {
   const { commits } = await host.storage.ontology.commits.list({ projectId: host.id })
   return commits.map((commit) => commit.result.eventCount).sort((left, right) => left - right)
@@ -93,8 +92,7 @@ describe("runtime object writes", () => {
   })
 
   test("typed and dynamic mutations all commit through the materializer as runtime origins", async () => {
-    const { deps, host, sixb } = createRuntime()
-    const published = nextPublication(deps.broker)
+    const { host, sixb } = createRuntime()
 
     await sixb.objects(Sensor).upsert({ properties: { id: "s1", name: "Temp" } })
     await sixb.objects.upsert("room", { id: "r1", name: "Kitchen" })
@@ -126,7 +124,6 @@ describe("runtime object writes", () => {
       correlationId: "runtime-adapter-correlation",
       authorizationRef: { type: "disabled" },
     })
-    await published
     const events = await sixb.events.read()
     expect(events.length).toBeGreaterThan(0)
     expect(events.every((event) => event.correlationId === sixb.execution.correlationId)).toBe(true)
@@ -431,67 +428,17 @@ describe("runtime link batches", () => {
 })
 
 describe("committed fact delivery", () => {
-  test("returns after the durable commit even when broker publication never settles", async () => {
+  test("a broker that is down fails no write, and its events are logged all the same", async () => {
     const deps = createTestRuntimeDeps()
-    const broker = new NeverSettlingBroker()
-    const sixb = createTestSixb({
-      id: "nonblocking-publication",
-      ontology: ONTOLOGY,
-      ...deps,
-      broker,
-    })
-
-    const created = await Promise.race([
-      sixb.objects.upsert("room", { id: "r1", name: "Kitchen" }),
-      new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error("mutation waited for broker publication")), 100)
-      ),
-    ])
-
-    expect(created.properties.name).toBe("Kitchen")
-    await broker.started
-    expect(
-      await deps.storage.objects.getByPrimaryId({
-        projectId: sixb.execution.projectId,
-        objectTypeId: "room",
-        primaryId: "r1",
-      })
-    ).not.toBeNull()
-  })
-
-  test("keeps committed facts durable through a broker outage and delivers them later", async () => {
-    const deliveryFailed = Promise.withResolvers<void>()
-    const { deps, host, sixb } = createRuntime({
-      onError: (_error, context) => {
-        if (context.type === "event.delivery.failed") deliveryFailed.resolve()
-      },
-    })
-    let outage = true
-    const publish = deps.broker.append.bind(deps.broker)
-    deps.broker.append = async (input) => {
-      if (outage) throw new Error("broker unavailable")
-      return publish(input)
-    }
+    const down = () => Promise.reject(new Error("broker unavailable"))
+    const broker = Object.assign(new InMemoryBroker(), { append: down, ensureStream: down })
+    const sixb = createTestSixb({ id: "broker-down", ontology: ONTOLOGY, ...deps, broker })
 
     const created = await sixb.objects.upsert("room", { id: "r1", name: "Kitchen" })
+
     expect(created.properties.name).toBe("Kitchen")
-    expect(await sixb.events.read({ types: ["object.created"] })).toHaveLength(0)
-    // Reported once the failed publication has handed its row back to the outbox.
-    await deliveryFailed.promise
-
-    outage = false
-    // A failed publication backs the row off before retrying, so recovery runs past that window.
-    await new OntologyOutboxDispatcher({
-      projectId: sixb.execution.projectId,
-      storage: deps.storage,
-      events: new DomainEventService({ projectId: host.id, broker: deps.broker }),
-      now: () => new Date(Date.now() + 60_000),
-    }).drain()
-
-    const delivered = await sixb.events.read({ types: ["object.created"] })
-    expect(
-      delivered.map((event) => ("primaryId" in event.payload ? event.payload.primaryId : undefined))
-    ).toEqual(["r1"])
+    const logged = await readLoggedEvents(deps.storage, "broker-down")
+    expect(logged.map((event) => event.type)).toEqual(["object.created"])
   })
 
   test("never appends events outside the materializer", async () => {
@@ -514,27 +461,3 @@ describe("committed fact delivery", () => {
     expect(appendSpy).not.toHaveBeenCalled()
   })
 })
-
-class NeverSettlingBroker extends InMemoryBroker {
-  private resolveStarted!: () => void
-  readonly started = new Promise<void>((resolve) => {
-    this.resolveStarted = resolve
-  })
-
-  override append(): ReturnType<InMemoryBroker["append"]> {
-    this.resolveStarted()
-    return new Promise(() => undefined)
-  }
-}
-
-/** Resolves once the broker has published the first committed facts after this call. */
-function nextPublication(broker: InMemoryBroker): Promise<void> {
-  const published = Promise.withResolvers<void>()
-  const append = broker.append.bind(broker)
-  broker.append = async (input) => {
-    const result = await append(input)
-    published.resolve()
-    return result
-  }
-  return published.promise
-}

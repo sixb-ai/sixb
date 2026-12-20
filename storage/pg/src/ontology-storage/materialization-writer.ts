@@ -7,8 +7,10 @@ import {
   type TelemetrySeriesRef,
   telemetryPointKey,
 } from "@sixb/core/internal/materialization"
-import { canonicalJson, effectiveConflict } from "@sixb/core/internal/ontology-storage-provider"
+import { effectiveConflict } from "@sixb/core/internal/ontology-storage-provider"
 import type {
+  EventLogEntry,
+  EventLogTransaction,
   MaterializationPlanWorkItem,
   UniquePropertyRef,
   UniqueValueRef,
@@ -22,8 +24,8 @@ import { claimPgUniqueValues, lockUniqueValueChanges, releasePgUniqueValues } fr
 
 export interface PgStagedPlanTarget {
   readonly work: PgSessionWork
-  /** The ordinal of its first event: how many the commit already wrote. */
-  readonly firstOrdinal: number
+  readonly events: readonly EventLogEntry[]
+  readonly log: EventLogTransaction
   readonly projectId: string
   readonly commitId: string
   readonly committedAt: string
@@ -42,7 +44,6 @@ export interface PgAppliedPlan {
   readonly objectWrites: number
   readonly linkWrites: number
   readonly uniqueValueWrites: number
-  readonly eventCount: number
 }
 
 interface WriteCounts {
@@ -86,14 +87,13 @@ export class PgMaterializationWriter {
       insertedHolders: target.work.has("artifact-holder-insert")
         ? this.insertArtifactHolders(target)
         : undefined,
-      events: this.writeOutbox(target),
+      events: target.log.append({ projectId: target.projectId, events: target.events }),
     })
 
     return {
       objectWrites: written.deletedObjects + written.upsertedObjects,
       linkWrites: written.deletedLinks + written.upsertedLinks,
       uniqueValueWrites: written.claimedValues,
-      eventCount: written.events,
     }
   }
 
@@ -624,51 +624,6 @@ export class PgMaterializationWriter {
     )
     const written = await pipelined({ inserted, updated })
     return written.inserted + written.updated
-  }
-
-  /**
-   * Writes the staged event drafts in canonical order. Event ids hash the canonical JSON of
-   * `[projectId, commitId, ordinal]`; the provider-fixed prefix is rendered here, the ordinal by
-   * PostgreSQL, so the outbox matches `createEventId` without one id crossing the wire.
-   */
-  private async writeOutbox(target: PgStagedPlanTarget): Promise<number> {
-    if (!target.work.hasEvents()) return 0
-
-    const prefix = `${canonicalJson([target.projectId, target.commitId]).slice(0, -1)},`
-    const [row] = await this.sql<WriteCounts[]>`
-      WITH candidates AS (${this.stagedEvents(target)}), identified AS (
-        SELECT draft, ordinal,
-          encode(sha256(convert_to(${prefix}::text || ordinal::text || ']', 'UTF8')), 'hex') AS id
-        FROM candidates
-      ), written AS (
-        INSERT INTO ontology_outbox (
-          project_id, id, commit_id, commit_ordinal, event,
-          available_at, attempts, lease_id, lease_expires_at,
-          published_at, last_failure, created_at
-        )
-        SELECT ${target.projectId}, id, ${target.commitId}, ordinal, draft,
-          ${target.committedAt}::timestamptz, 0, NULL, NULL, NULL, NULL,
-          ${target.committedAt}::timestamptz
-        FROM identified
-        ON CONFLICT DO NOTHING
-        RETURNING 1
-      )
-      ${counts(this.sql)}
-    `
-    const staged = Number(row?.staged ?? 0)
-    if (Number(row?.written ?? 0) !== staged) {
-      throw effectiveConflict(`Outbox events of commit '${target.commitId}' already exist.`)
-    }
-    return staged
-  }
-
-  /** The staged event drafts, numbered in canonical order after those the commit already wrote. */
-  private stagedEvents(target: PgStagedPlanTarget) {
-    return this.sql`
-      SELECT draft, position - 1 + ${target.firstOrdinal}::bigint AS ordinal
-      FROM jsonb_array_elements(${jsonParameter(this.sql, target.work.events())}::jsonb)
-        WITH ORDINALITY AS staged(draft, position)
-    `
   }
 
   private async write(

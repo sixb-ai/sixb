@@ -172,9 +172,7 @@ describe("role startup connection budget", () => {
           expect(logEntries).toContainEqual({ type: "lake-storage:close" })
           expect(logEntries).toContainEqual({ type: "storage:close" })
 
-          // Order, not just presence. Storage closes after the broker because the broker's
-          // final outbox drain reads from it; closing storage first would lose whatever that
-          // drain had left to publish.
+          // Order, not just presence. Storage closes last: whatever else stops may still write to it.
           const closes = eventTypes(logEntries).filter((type) => type.endsWith(":close"))
           expect(closes.indexOf("broker:close")).toBeLessThan(closes.indexOf("storage:close"))
         }

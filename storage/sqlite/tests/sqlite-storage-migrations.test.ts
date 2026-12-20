@@ -10,7 +10,6 @@ import { parseSixbFailure } from "@sixb/core/internal/errors"
 import { canonicalJson } from "@sixb/core/internal/ontology-storage-provider"
 import {
   AGENT_RUN_FAILURE_CODES,
-  ONTOLOGY_OUTBOX_FAILURE_CODES,
   PIPELINE_RUN_FAILURE_CODES,
   PROJECTION_RUN_FAILURE_CODES,
   SYNC_RUN_FAILURE_CODES,
@@ -258,6 +257,7 @@ const shippedMigrationIds = [
   "141-one-row-per-source",
   "142-projection-chunk-commits",
   "143-event-log",
+  "144-event-log-upgrade",
 ]
 
 afterEach(async () => {
@@ -2005,7 +2005,7 @@ describe("SQLite storage migrations", () => {
     }
 
     // Removal proof: keep `propertyChanges` in a created draft; the stored events no longer equal
-    // the drafts, and the claimed ones no longer equal the events written now.
+    // the drafts, and the ones read no longer equal the events written now.
     test("keeps every pending event and delivers it as an event written now", async () => {
       const db = databaseAt053()
       try {
@@ -2019,14 +2019,8 @@ describe("SQLite storage migrations", () => {
         expect(commitColumns).not.toContain("requested_by")
         expect(commitColumns).not.toContain("executor")
         const outbox = new SqliteOntologyOutboxStorage(db, async (run) => run())
-        const claimed = await outbox.claim({
-          projectId: "p",
-          now: "2026-10-01T09:00:00.000Z",
-          limit: 10,
-          leaseId: "lease",
-          leaseExpiresAt: "2026-10-01T09:01:00.000Z",
-        })
-        expect(claimed.map((row) => row.envelope)).toStrictEqual(eventsAfter054())
+        const pending = await outbox.read({ projectId: "p", limit: 10 })
+        expect(pending).toStrictEqual(eventsAfter054())
       } finally {
         db.close()
       }
@@ -2046,6 +2040,55 @@ describe("SQLite storage migrations", () => {
         db.close()
       }
     })
+  })
+
+  test("leaves the first orchestrator that reads the log what the last one may not have read", async () => {
+    // Removal proof: drop either half of the INSERT from 143, and the orchestrator of "quiet" or
+    // "embedded" starts where the log ends. Drop the DELETE, and every event the outbox still keeps
+    // is read again.
+    const db = replayedDatabase("144-event-log-upgrade")
+    const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
+    try {
+      const beat = db.query(
+        `INSERT INTO maintenance_heartbeats (project_id, owner, beat_at, every_ms, passes)
+         VALUES (?, ?, ?, 1000, json('[]'))`
+      )
+      beat.run("stopped", "orchestrator", ago(60))
+      beat.run("quiet", "orchestrator", ago(0))
+      beat.run("embedded", "embedded", ago(0))
+
+      const insert = db.query(
+        `INSERT INTO ontology_outbox (
+           project_id, id, commit_id, commit_ordinal, event, available_at, created_at, published_at
+         ) VALUES (?, ?, 'commit', ?, json('{"type":"object.created","payload":{}}'), ?, ?, ?)`
+      )
+      const left = (project: string, id: string, ordinal: number, publishedAt: string | null) =>
+        insert.run(project, id, ordinal, ago(90), ago(90), publishedAt)
+
+      db.run("PRAGMA foreign_keys = OFF")
+      left("stopped", "pending", 0, null)
+      left("stopped", "after-it-stopped", 1, ago(30))
+      left("stopped", "as-it-stopped", 2, ago(62))
+      left("stopped", "read", 3, ago(70))
+      left("embedded", "recent", 0, ago(1))
+      left("embedded", "old", 1, ago(10))
+
+      await migration("144-event-log-upgrade").up(db)
+
+      expect(db.query("SELECT id FROM ontology_outbox ORDER BY id").all()).toEqual([
+        { id: "after-it-stopped" },
+        { id: "as-it-stopped" },
+        { id: "pending" },
+        { id: "recent" },
+      ])
+      expect(db.query("SELECT * FROM event_log_readers ORDER BY project_id").all()).toEqual([
+        { project_id: "embedded", reader: "orchestrator", position: 0 },
+        { project_id: "quiet", reader: "orchestrator", position: 0 },
+        { project_id: "stopped", reader: "orchestrator", position: 0 },
+      ])
+    } finally {
+      db.close()
+    }
   })
 
   test("upgrades model accounting in one step without losing historical evidence or constraints", () => {
@@ -2949,7 +2992,7 @@ describe("SQLite storage migrations", () => {
         .query("SELECT id, last_failure FROM ontology_outbox ORDER BY id")
         .all() as Array<{ readonly id: string; readonly last_failure: string | null }>
       expect(rows[0]?.id).toBe("event-failed")
-      expect(parseSixbFailure(rows[0]?.last_failure, ONTOLOGY_OUTBOX_FAILURE_CODES)).toEqual({
+      expect(parseSixbFailure(rows[0]?.last_failure, ["event.delivery_failed"])).toEqual({
         code: "event.delivery_failed",
         message: "Event delivery failed.",
         retryable: true,

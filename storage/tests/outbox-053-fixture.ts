@@ -1,9 +1,9 @@
 import type { JsonValue } from "../../packages/core/src/json"
-import { materializationEvent } from "../../packages/core/src/materialization/event-envelopes"
 import type {
   OntologyMaterializationEvent,
   OntologyMaterializationEventDraft,
 } from "../../packages/core/src/materialization/events"
+import { storedOutboxEvent } from "../../packages/core/src/storage/ontology/provider-work"
 
 /** An event as 053 stored it, before events named what changed instead of carrying objects. */
 export interface DraftAt053 {
@@ -114,15 +114,17 @@ export function envelopesAt053(outbox: OutboxAt053 = outboxAt053): readonly Enve
   })
 }
 
-/** What a consumer receives for each of those events once 054 has kept just their drafts. */
+/** Each of those events as the outbox is read once 054 has kept just their drafts. */
 export function eventsAfter054(outbox: OutboxAt053 = outboxAt053): OntologyMaterializationEvent[] {
   const { commit, execution, drafts } = outbox
   return drafts.map((draft, ordinal) =>
-    materializationEvent(
+    storedOutboxEvent(
+      {
+        commit: { projectId: commit.projectId, id: commit.id, committedAt: commit.committedAt },
+        correlationId: execution.correlationId,
+      },
       draft as unknown as OntologyMaterializationEventDraft,
-      `e-${ordinal}`,
-      { projectId: commit.projectId, id: commit.id, committedAt: commit.committedAt },
-      execution.correlationId
+      `e-${ordinal}`
     )
   )
 }

@@ -1,58 +1,35 @@
-import { randomUUID } from "node:crypto"
-import type {
-  Broker,
-  BrokerCursor,
-  BrokerRecord,
-  BrokerStreamDefinition,
-  BrokerTrim,
-} from "../broker"
 import { type ErrorReporter, SixbErrorReporter } from "../error-reporting/reporter"
 import { reportEventDeliveryFailure } from "../error-reporting/reports"
-import { getInvalidJsonValueReason, type JsonValue } from "../json"
 import { objectPartitionKey } from "../materialization/event-envelopes"
-import type { OntologyMaterializationEvent } from "../materialization/events"
-import {
-  EVENT_DEFINITIONS,
-  EVENT_TYPES,
-  isDomainEventType,
-  isOntologyFactType,
-  resolveEventStorage,
-} from "./definitions"
-import { EventsError } from "./errors"
-import { currentEvent } from "./legacy"
+import type { EventCursor, EventLogPage, EventLogStorage, WorkWakeups } from "../storage"
+import { EVENT_DEFINITIONS, EVENT_TYPES } from "./definitions"
+import { EventFeed, type EventFeedPage, SUBSCRIPTION_PAGE_EVENTS } from "./feed"
+import { type EventsAppendInput, eventLogInput, storedDomainEvent } from "./log-entries"
+import { startEventSubscription } from "./subscription"
 import type {
   DomainEvent,
-  EventDraft,
-  StoredAuthorableEvent,
   StoredDomainEvent,
   StoredObjectDeletedEvent,
   StoredObjectMutationEvent,
 } from "./types"
 
-// Keep domain events as a short recent log. This is 2 days in milliseconds.
+/** How long the log keeps an event: two days. */
 export const DEFAULT_EVENTS_RETENTION_MS = 2 * 24 * 60 * 60 * 1000
 
-// However much one burst writes, the log holds at most this many bytes of events: several hundred
-// thousand object events, so two days of ordinary writes stay well under it.
+/**
+ * However much one burst writes, the log holds about this many bytes of events at most: several
+ * hundred thousand object events, so two days of ordinary writes stay well under it.
+ */
 export const DEFAULT_EVENTS_MAX_BYTES = 256 * 1024 * 1024
 
-export const EVENTS_STREAM: BrokerStreamDefinition = {
-  id: "__events",
-  retention: { maxAgeMs: DEFAULT_EVENTS_RETENTION_MS, maxBytes: DEFAULT_EVENTS_MAX_BYTES },
-}
+/** The events a read looks for at a time. */
+const READ_PAGE_EVENTS = 500
 
 export interface DomainEventServiceOptions {
   readonly projectId: string
-  readonly broker: Broker
-  readonly stream?: BrokerStreamDefinition
+  readonly storage: { readonly events: EventLogStorage; readonly wakeups?: WorkWakeups }
   /** Internal failure reporter. Defaults to the console when this runtime is used standalone. */
   readonly errorReporter?: ErrorReporter
-}
-
-export interface EventsAppendInput {
-  readonly correlationId?: string
-  readonly causationId?: string
-  readonly events: readonly EventDraft[]
 }
 
 export interface EventsEmitOptions {
@@ -67,16 +44,21 @@ export interface EventsReadInput {
   readonly types?: readonly DomainEvent["type"][]
 }
 
+export interface EventsTrim {
+  /** The newest event the log forgot. Events after it are still delivered. */
+  readonly lastTrimmedCursor: string
+}
+
 export interface EventsSubscribeInput {
   /** Defaults to live-only delivery. `afterCursor` takes precedence when provided. */
   readonly from?: "latest" | "earliest"
-  readonly afterCursor?: BrokerCursor
+  readonly afterCursor?: string
   readonly types?: readonly DomainEvent["type"][]
   /**
    * Called when the log's retention passed the subscription before it delivered every event:
    * events were missed, and delivery continues with the oldest retained one.
    */
-  readonly onTrimmed?: (trim: BrokerTrim) => void
+  readonly onTrimmed?: (trim: EventsTrim) => void
 }
 
 export interface ObjectEventBeforeInput {
@@ -88,10 +70,7 @@ export interface ObjectEventBeforeInput {
 
 const OBJECT_EVENT_TYPES = EVENT_TYPES.filter((type) => EVENT_DEFINITIONS[type].topic === "objects")
 
-/** Exact, already-identified materialization event persisted before broker publication. @internal */
-export type StableEventEnvelope = OntologyMaterializationEvent
-
-/** Public domain-event log. Stable ontology envelopes are intentionally absent. */
+/** Public domain-event log. Ontology facts are intentionally absent from what it appends. */
 export interface DomainEventLog {
   append(input: EventsAppendInput): Promise<readonly StoredDomainEvent[]>
   /**
@@ -120,39 +99,36 @@ export interface ObjectEventHistory {
   ): Promise<StoredObjectMutationEvent | StoredObjectDeletedEvent | undefined>
 }
 
-/** Narrow internal port used to publish envelopes already persisted in the ontology outbox. */
-export interface StableEventPublisher {
-  publishEnvelopes(envelopes: readonly StableEventEnvelope[]): Promise<readonly StoredDomainEvent[]>
-}
-
-/** Project-scoped domain event service backed by the shared broker provider. */
-export class DomainEventService
-  implements DomainEventLog, ObjectEventHistory, StableEventPublisher
-{
+/** A project's domain events, over the log its storage keeps. */
+export class DomainEventService implements DomainEventLog, ObjectEventHistory {
   private readonly projectId: string
-  private readonly broker: Broker
-  private readonly stream: BrokerStreamDefinition
+  private readonly log: EventLogStorage
   private readonly errorReporter: ErrorReporter
-  private readonly ensureStreamPromises = new Map<string, Promise<void>>()
+  private readonly feed: EventFeed
 
   constructor(options: DomainEventServiceOptions) {
     this.projectId = options.projectId
-    this.broker = options.broker
-    this.stream = options.stream ?? EVENTS_STREAM
+    this.log = options.storage.events
     this.errorReporter = options.errorReporter ?? new SixbErrorReporter()
+
+    const { wakeups } = options.storage
+    this.feed = new EventFeed({
+      projectId: this.projectId,
+      ...(wakeups ? { wakeups } : {}),
+      read: (input) => this.page(input),
+    })
   }
 
   /**
    * Append events after the work that produced them has already succeeded.
    *
-   * Unlike `append`, this never rejects: the caller's unit of work is done, so a broker outage must not
-   * turn a successful run into a failed one. It is not a swallow either — every event Sixb publishes is
-   * a potential trigger edge (an event schedule, a workflow's wait node), so a lost batch is a
-   * handler that silently never runs. The loss is escalated to `onError` as
-   * `event.delivery.failed`, or to the default console reporter when no handler was configured.
+   * Unlike `append`, this never rejects: the caller's unit of work is done, so a failed append must
+   * not turn a successful run into a failed one. It is not a swallow either — every event is a
+   * potential trigger edge (an event schedule, a workflow's wait node), so a lost one is a handler
+   * that silently never runs. The loss is escalated to `onError` as `event.delivery.failed`, or to
+   * the default console reporter when no handler was configured.
    *
-   * Framework emit sites want this. Application code wants `append`, which reports failure to the
-   * caller and returns the stored envelopes.
+   * Work that changes storage appends in its own transaction instead, with `appendEventsIn`.
    */
   async emit(input: EventsAppendInput, _options: EventsEmitOptions): Promise<void> {
     try {
@@ -171,128 +147,42 @@ export class DomainEventService
   }
 
   async append(input: EventsAppendInput): Promise<readonly StoredDomainEvent[]> {
-    if (input.events.length === 0) {
-      return []
-    }
-    for (const event of input.events) {
-      if (isOntologyFactType(event.type)) {
-        throw new EventsError(
-          `Event type '${event.type}' is an authoritative ontology fact and cannot be appended directly.`
-        )
-      }
-    }
+    if (input.events.length === 0) return []
 
-    const payloads = input.events.map((event) =>
-      toStoredEventPayload({
-        projectId: this.projectId,
-        correlationId: input.correlationId,
-        causationId: input.causationId,
-        event,
-      })
-    )
-
-    await this.ensureStream()
-    const records = await this.broker.append({
-      projectId: this.projectId,
-      streamId: this.stream.id,
-      records: payloads.map((payload) => ({
-        name: payload.type,
-        key: payload.partitionKey,
-        payload: toBrokerRecordPayload(payload),
-        idempotencyKey: payload.idempotencyKey,
-      })),
-    })
-
-    if (records.length !== payloads.length) {
-      throw new EventsError(
-        `Broker returned ${records.length} record(s) for ${payloads.length} appended event(s).`
-      )
-    }
-
-    return records.map(hydrateEventRecord)
+    const logged = await this.log.append(eventLogInput({ ...input, projectId: this.projectId }))
+    return logged.map(storedDomainEvent)
   }
 
-  /** Publishes persisted envelopes without changing their stable event identity. @internal */
-  async publishEnvelopes(
-    envelopes: readonly StableEventEnvelope[]
-  ): Promise<readonly StoredDomainEvent[]> {
-    if (envelopes.length === 0) {
-      return []
-    }
-
-    for (const envelope of envelopes) {
-      if (envelope.projectId !== this.projectId) {
-        throw new EventsError(
-          `Event '${envelope.id}' belongs to project '${envelope.projectId}', not '${this.projectId}'.`
-        )
-      }
-      if (!isDomainEventType(envelope.type)) {
-        throw new EventsError(`Event '${envelope.id}' has unknown event type.`)
-      }
-      if (EVENT_DEFINITIONS[envelope.type].topic !== envelope.topic) {
-        throw new EventsError(
-          `Event '${envelope.id}' topic '${envelope.topic}' does not match type '${envelope.type}'.`
-        )
-      }
-    }
-
-    await this.ensureStream()
-    const records = await this.broker.append({
-      projectId: this.projectId,
-      streamId: this.stream.id,
-      records: envelopes.map((envelope) => ({
-        name: envelope.type,
-        key: envelope.partitionKey,
-        payload: toBrokerRecordPayload(envelope),
-        idempotencyKey: envelope.id,
-      })),
-    })
-
-    if (records.length !== envelopes.length) {
-      throw new EventsError(
-        `Broker returned ${records.length} record(s) for ${envelopes.length} published event(s).`
-      )
-    }
-
-    return records.map(hydrateEventRecord)
-  }
-
+  /** The events after a cursor, as many as asked for when the log holds them. */
   async read(input: EventsReadInput = {}): Promise<readonly StoredDomainEvent[]> {
-    if (input.limit !== undefined && input.limit <= 0) {
-      return []
+    const limit = input.limit ?? Number.POSITIVE_INFINITY
+    const types = resolveTypeFilter(input)
+    if (limit <= 0 || types.length === 0) return []
+
+    const events: StoredDomainEvent[] = []
+    for (let after = input.afterCursor; ; ) {
+      const page = await this.page({
+        ...(after === undefined ? {} : { after }),
+        types,
+        limit: Math.min(READ_PAGE_EVENTS, limit - events.length),
+      })
+      events.push(...page.events)
+      if (!page.hasMore || events.length >= limit) return events
+
+      after = page.cursor
     }
-
-    const names = resolveTypeFilter(input)
-    if (names && names.length === 0) {
-      return []
-    }
-
-    await this.ensureStream()
-    const page = await this.broker.read({
-      projectId: this.projectId,
-      streamId: this.stream.id,
-      afterCursor: input.afterCursor,
-      limit: input.limit,
-      names,
-    })
-
-    return page.records.map(hydrateEventRecord)
   }
 
   async lastObjectEventBefore(
     input: ObjectEventBeforeInput
   ): Promise<StoredObjectMutationEvent | StoredObjectDeletedEvent | undefined> {
-    await this.ensureStream()
-    const page = await this.broker.tail({
+    const logged = await this.log.lastBefore({
       projectId: this.projectId,
-      streamId: this.stream.id,
-      beforeCursor: input.cursor,
-      limit: 1,
-      names: OBJECT_EVENT_TYPES,
-      keys: [objectPartitionKey(input)],
+      key: objectPartitionKey(input),
+      types: OBJECT_EVENT_TYPES,
+      before: input.cursor,
     })
-
-    const [event] = page.records.map(hydrateEventRecord)
+    const event = logged && storedDomainEvent(logged)
     if (event?.topic !== "objects") return undefined
 
     // A key joins two ids with a colon, so another object could share it: that one says nothing.
@@ -303,123 +193,58 @@ export class DomainEventService
   }
 
   async latestCursor(): Promise<string | undefined> {
-    await this.ensureStream()
-    return this.broker.latestCursor({
-      projectId: this.projectId,
-      streamId: this.stream.id,
-    })
+    return this.log.end({ projectId: this.projectId })
   }
 
+  /** Resolves once it is in place: every event that commits from then on is delivered. */
   async subscribe(
     input: EventsSubscribeInput,
     handler: (events: readonly StoredDomainEvent[]) => unknown
   ): Promise<() => void> {
-    await this.ensureStream()
-    return this.broker.subscribe(
-      {
-        projectId: this.projectId,
-        streamId: this.stream.id,
-        from: input.from,
-        afterCursor: input.afterCursor,
-        names: input.types && input.types.length > 0 ? input.types : EVENT_TYPES,
-      },
-      (records) => {
-        const events = records.map(hydrateEventRecord)
-        if (events.length === 0) {
-          return
-        }
+    const types = resolveTypeFilter(input)
+    const follower = this.feed.follow(types)
 
-        try {
-          return handler(events)
-        } catch {
-          // Preserve fire-and-forget subscriber semantics.
-        }
-      },
-      { onTrimmed: input.onTrimmed }
-    )
+    try {
+      const first = await this.firstPage(input, types)
+      return startEventSubscription({
+        follower,
+        first,
+        deliver: handler,
+        onTrimmed: (lastTrimmedCursor) => input.onTrimmed?.({ lastTrimmedCursor }),
+      })
+    } catch (error) {
+      follower.leave()
+      throw error
+    }
   }
 
-  private ensureStream(): Promise<void> {
-    const key = `${this.projectId}\0${this.stream.id}`
-    let promise = this.ensureStreamPromises.get(key)
-    if (!promise) {
-      promise = this.broker
-        .ensureStream({
-          projectId: this.projectId,
-          stream: this.stream,
-        })
-        .catch((error) => {
-          if (this.ensureStreamPromises.get(key) === promise) {
-            this.ensureStreamPromises.delete(key)
-          }
-          throw error
-        })
-      this.ensureStreamPromises.set(key, promise)
+  /** Where a subscription starts. A cursor that has expired fails here, before it is in place. */
+  private async firstPage(
+    input: EventsSubscribeInput,
+    types: readonly DomainEvent["type"][]
+  ): Promise<EventFeedPage> {
+    const { afterCursor } = input
+    if (afterCursor === undefined && input.from !== "earliest") {
+      const cursor = await this.log.end({ projectId: this.projectId })
+      return { events: [], cursor, hasMore: false }
     }
-    return promise
+
+    const after = afterCursor === undefined ? {} : { after: afterCursor }
+    return this.page({ ...after, types, limit: SUBSCRIPTION_PAGE_EVENTS })
+  }
+
+  private async page(input: {
+    readonly after?: EventCursor
+    readonly types: readonly DomainEvent["type"][]
+    readonly limit: number
+  }): Promise<EventFeedPage> {
+    const page: EventLogPage = await this.log.read({ projectId: this.projectId, ...input })
+    return { ...page, events: page.events.map(storedDomainEvent) }
   }
 }
 
 export function createDomainEventService(options: DomainEventServiceOptions): DomainEventService {
   return new DomainEventService(options)
-}
-
-type StoredEventPayload = Omit<StoredAuthorableEvent, "cursor">
-
-function toStoredEventPayload(params: {
-  projectId: string
-  correlationId?: string
-  causationId?: string
-  event: EventDraft
-}): StoredEventPayload {
-  const storage = resolveEventStorage(params.event)
-  const payload: Record<string, unknown> = {
-    id: randomUUID(),
-    schemaVersion: 1,
-    projectId: params.projectId,
-    occurredAt: params.event.occurredAt ?? new Date().toISOString(),
-    type: params.event.type,
-    topic: storage.topic,
-    partitionKey: storage.partitionKey,
-    payload: params.event.payload,
-  }
-
-  setIfDefined(payload, "correlationId", params.correlationId)
-  setIfDefined(payload, "causationId", params.causationId)
-  setIfDefined(payload, "idempotencyKey", params.event.idempotencyKey)
-  setIfDefined(payload, "origin", params.event.origin)
-  setIfDefined(payload, "metadata", params.event.metadata)
-
-  return payload as StoredEventPayload
-}
-
-function toBrokerRecordPayload(payload: StoredEventPayload | StableEventEnvelope): JsonValue {
-  const reason = getInvalidJsonValueReason(payload, `event '${payload.type}' payload`)
-  if (reason) {
-    throw new EventsError(`Event '${payload.type}' cannot be stored in broker; ${reason}`)
-  }
-
-  return payload as unknown as JsonValue
-}
-
-function hydrateEventRecord(record: BrokerRecord): StoredDomainEvent {
-  const payload = record.payload
-  if (!isObjectRecord(payload)) {
-    throw new EventsError(`Broker record at cursor '${record.cursor}' is not an event object.`)
-  }
-
-  const eventType = payload.type
-  if (typeof eventType !== "string" || !isDomainEventType(eventType)) {
-    throw new EventsError(`Broker record at cursor '${record.cursor}' has unknown event type.`)
-  }
-
-  if (record.name !== undefined && record.name !== eventType) {
-    throw new EventsError(
-      `Broker record name '${record.name}' does not match event type '${eventType}'.`
-    )
-  }
-
-  return currentEvent({ ...payload, cursor: record.cursor } as StoredDomainEvent)
 }
 
 function resolveTypeFilter(input: {
@@ -441,14 +266,4 @@ function resolveTypeFilter(input: {
 
   const requestedTypes = new Set(input.types)
   return topicTypes.filter((type) => requestedTypes.has(type))
-}
-
-function isObjectRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null
-}
-
-function setIfDefined(target: Record<string, unknown>, key: string, value: unknown): void {
-  if (value !== undefined) {
-    target[key] = value
-  }
 }

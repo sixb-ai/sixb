@@ -15,7 +15,6 @@ import type {
   StoredObjectOverride,
 } from "../materializations"
 import type { OntologyMigrationRunRecord, StagedObjectValues } from "../migrations"
-import type { OntologyMaterializationEventDraft, OntologyOutboxRecord } from "../outbox"
 import type {
   OntologySourceRecord,
   StoredSourceAssertion,
@@ -70,7 +69,6 @@ export interface InMemoryOntologyState {
   readonly objectOverrides: Map<string, InMemoryStoredObjectOverride>
   readonly linkOverrides: Map<string, InMemoryStoredLinkOverride>
   readonly linkSlotOverrides: Map<string, InMemoryStoredLinkSlotOverride>
-  readonly outbox: Map<string, InMemoryOutboxRow>
   readonly typeShapes: Map<string, StoredTypeShape & { readonly projectId: string }>
   /** Keyed by `[projectId, runId]`. */
   readonly migrationRuns: Map<string, OntologyMigrationRunRecord>
@@ -85,15 +83,6 @@ export type InMemoryExecutionReader = (
   projectId: string,
   executionId: string
 ) => Promise<ExecutionRecord | null>
-
-/** An outbox row as stored: the event's draft, rebuilt from its commit when claimed. */
-export interface InMemoryOutboxRow extends Omit<OntologyOutboxRecord, "envelope"> {
-  readonly projectId: string
-  readonly id: string
-  readonly commitId: string
-  readonly commitOrdinal: number
-  readonly event: OntologyMaterializationEventDraft
-}
 
 /** @internal Test-only failure injection for the in-memory ontology provider. */
 export interface InMemoryOntologyStorageTestHooks {
@@ -116,7 +105,6 @@ export function createInMemoryOntologyState(): InMemoryOntologyState {
     objectOverrides: new Map(),
     linkOverrides: new Map(),
     linkSlotOverrides: new Map(),
-    outbox: new Map(),
     typeShapes: new Map(),
     migrationRuns: new Map(),
     settledMigrations: new Map(),
@@ -173,10 +161,6 @@ export function commitOriginKey(projectId: string, origin: OntologyCommitOriginS
     case "telemetry":
       return JSON.stringify([projectId, origin.kind, origin.projectionRunId, origin.batchOrdinal])
   }
-}
-
-export function outboxKey(projectId: string, eventId: string): string {
-  return JSON.stringify([projectId, eventId])
 }
 
 export function cloneOntologyState(state: InMemoryOntologyState): InMemoryOntologyState {

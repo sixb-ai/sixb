@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite"
-import type { OntologyStorage } from "@sixb/core/storage"
+import type { EventLogTransaction, OntologyStorage } from "@sixb/core/storage"
 import { SqliteOntologyCommitStorage } from "./commits"
 import type { SqliteOntologyTransactionContext } from "./materialization-session"
 import { SqliteOntologyMaterializationStorage } from "./materializations"
@@ -27,12 +27,15 @@ export class SqliteOntologyStorage implements OntologyStorage {
     readonly db: Database
     readonly runRootOperation: SqliteRootOperation
     readonly transactionContext: SqliteOntologyTransactionContext | null
+    /** The log a commit's events go to. */
+    readonly events: EventLogTransaction
   }) {
     this.commits = new SqliteOntologyCommitStorage(input.db, input.runRootOperation)
     this.sources = new SqliteOntologySourceStorage(input.db, input.runRootOperation)
     this.materializations = new SqliteOntologyMaterializationStorage(
       input.db,
-      input.transactionContext
+      input.transactionContext,
+      input.events
     )
     this.vectorIndexing = new SqliteVectorIndexingStorage(
       input.db,

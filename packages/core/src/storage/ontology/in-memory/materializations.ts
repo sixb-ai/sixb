@@ -17,6 +17,7 @@ import {
   telemetryPointKey,
   telemetryPointSortKey,
 } from "../../../materialization/refs"
+import type { EventLogTransaction } from "../../events"
 import {
   getInMemoryObjectMaterializerAdapter,
   type InMemoryObjectStorage,
@@ -81,13 +82,11 @@ import {
   comparePlanWork,
   type MaterializationPlanChunk,
   materializationChunkRows,
-  materializationOutboxWrite,
+  materializationEventEntry,
   materializationPlanChunk,
-  type OntologyOutboxWrite,
   workUniquenessKey,
 } from "./materializations-work"
 import {
-  assertTimestamp,
   commitKey,
   commitOriginKey,
   type InMemoryExecutionReader,
@@ -95,7 +94,6 @@ import {
   type InMemoryOntologyStorageTestHooks,
   idempotencyKey,
   ontologyCommitOriginSelector,
-  outboxKey,
   projectEntityKey,
 } from "./shared-state"
 import type { InMemoryMaterializationStateReader } from "./state-reader"
@@ -112,7 +110,6 @@ export interface SessionState {
   readonly workUniqueKeys: Set<string>
   readonly applyWork: MaterializationPlanWorkRecord[]
   readonly eventWork: MaterializationEventWorkRecord[]
-  readonly outboxWrites: Map<number, OntologyOutboxWrite>
   workSealed: boolean
   vectorChangesStreamed: boolean
   applied: boolean
@@ -132,6 +129,7 @@ export class InMemoryOntologyMaterializationStorage implements OntologyMateriali
     private readonly getTransactionToken: () => object | null,
     private readonly getMaterializationLifecycle: () => ProviderMaterializationTransactionLifecycle | null,
     private readonly readExecution: InMemoryExecutionReader,
+    private readonly events: EventLogTransaction,
     private readonly hooks: InMemoryOntologyStorageTestHooks = {}
   ) {}
 
@@ -179,7 +177,6 @@ export class InMemoryOntologyMaterializationStorage implements OntologyMateriali
       workUniqueKeys: new Set<string>(),
       applyWork: [],
       eventWork: [],
-      outboxWrites: new Map<number, OntologyOutboxWrite>(),
       workSealed: false,
       vectorChangesStreamed: false,
       applied: false,
@@ -203,7 +200,6 @@ export class InMemoryOntologyMaterializationStorage implements OntologyMateriali
   private releaseSession(session: SessionState): void {
     session.active = false
     this.clearWork(session)
-    session.outboxWrites.clear()
     session.linkSlotStates = null
     this.liveSessions.delete(session)
     session.lifecycle.complete(session.providerToken)
@@ -397,16 +393,27 @@ export class InMemoryOntologyMaterializationStorage implements OntologyMateriali
       this.writeChunk(session, materializationPlanChunk(items))
       start = end
     }
-    const outbox = session.eventWork.map((record, ordinal) =>
-      materializationOutboxWrite(
-        session.header.commit,
-        record.draft,
-        session.appliedEventCount + ordinal
-      )
-    )
-    this.writeChunk(session, materializationPlanChunk([], outbox))
+    await this.appendEvents(session)
+    const eventCount = session.eventWork.length
     if (input.continues) this.clearWork(session)
-    return endMaterializationApply(session, input, outbox.length)
+    return endMaterializationApply(session, input, eventCount)
+  }
+
+  private async appendEvents(session: SessionState): Promise<void> {
+    const { commit } = session.header
+    const execution = await this.readExecution(commit.projectId, commit.executionId)
+    if (!execution) {
+      throw new Error(`[Sixb] Commit '${commit.id}' runs under no execution.`)
+    }
+
+    const context = { commit, correlationId: execution.correlationId }
+    this.hooks.beforeWrite?.("events.append", session.writeOrdinal++)
+    await this.events.append({
+      projectId: commit.projectId,
+      events: session.eventWork.map(({ draft }, ordinal) =>
+        materializationEventEntry(context, draft, session.appliedEventCount + ordinal)
+      ),
+    })
   }
 
   private writeChunk(session: SessionState, chunk: MaterializationPlanChunk): void {
@@ -561,37 +568,6 @@ export class InMemoryOntologyMaterializationStorage implements OntologyMateriali
           item.point
         )
       })
-    for (const item of chunk.outbox)
-      write("outbox.insert", () => {
-        assertTimestamp(item.createdAt, "Outbox createdAt")
-        const key = outboxKey(projectId, item.id)
-        if (this.state.outbox.has(key)) {
-          throw new MaterializationConflictError(
-            "effective-state",
-            `Duplicate outbox event '${item.id}'.`
-          )
-        }
-        if (session.outboxWrites.has(item.commitOrdinal))
-          throw new MaterializationConflictError(
-            "effective-state",
-            "Duplicate outbox commit ordinal."
-          )
-        this.state.outbox.set(key, {
-          projectId,
-          id: item.id,
-          commitId: session.header.commit.id,
-          commitOrdinal: item.commitOrdinal,
-          event: structuredClone(item.event),
-          availableAt: item.createdAt,
-          attempts: 0,
-          leaseId: null,
-          leaseExpiresAt: null,
-          publishedAt: null,
-          lastFailure: null,
-          createdAt: item.createdAt,
-        })
-        session.outboxWrites.set(item.commitOrdinal, structuredClone(item))
-      })
   }
 
   async finalize(input: FinalizeMaterializationInput): Promise<ApplyMaterializationResult> {
@@ -600,7 +576,7 @@ export class InMemoryOntologyMaterializationStorage implements OntologyMateriali
     // Recheck reservations at the durable boundary: callers may open more than one session in the
     // same transaction before either one finalizes.
     this.assertCommitAbsent(session.header)
-    assertFinalizationCorrelations(session, input.result, this.state)
+    assertFinalizationCorrelations(session, input.result)
     this.hooks.beforeWrite?.("finalize", session.writeOrdinal++)
     const record = {
       ...structuredClone(commit),

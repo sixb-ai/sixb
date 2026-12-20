@@ -444,7 +444,6 @@ describe("SixbServer HTTP contract", () => {
         maintenance: {
           stale: false,
           passes: [{ id: "ontology", consecutiveFailures: 0 }],
-          outbox: { pendingCount: 0 },
         },
       })
 

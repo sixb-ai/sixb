@@ -101,8 +101,7 @@ function loggingStorage() {
   }
 
   // `close` is logged so the role tests can assert the shutdown ORDER, not just that
-  // shutdown happened: storage must close after the broker has drained the outbox it
-  // reads from, or the final publication loses rows.
+  // shutdown happened: storage closes last, since whatever else stops may still write to it.
   // Declared shared, as the broker is: the role tests read only what each process starts.
   return Object.assign(new InMemoryStorage(), {
     scope: "shared" as const,

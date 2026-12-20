@@ -1,15 +1,17 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
-import { createEventId } from "@sixb/core/internal/materialization"
+import { createEventId, materializationEvent } from "@sixb/core/internal/materialization"
 import type {
   MaterializationPlanHeader,
   MaterializationPlanWorkItem,
   MaterializationWorkRecord,
 } from "@sixb/core/storage"
+import { readOntologyEvents } from "@sixb/core/testing"
 import type { PostgresStorage } from "../src"
 import { createPgClient, type SQL } from "../src/pg-client"
 import { createTestStorage, disposeTestStorage } from "./helpers"
 
 const projectId = "writer"
+const executionId = "execution"
 const committedAt = "2026-03-01T00:00:00.000Z"
 const object = (primaryId: string) => ({ objectTypeId: "Device", primaryId })
 const link = (sourceId: string, targetId: string) => ({
@@ -24,6 +26,14 @@ let sql: SQL
 beforeAll(async () => {
   const created = await createTestStorage()
   storage = created.storage
+  await storage.executions.create({
+    id: executionId,
+    projectId,
+    executor: { type: "request", requestId: "request" },
+    source: { type: "http", requestId: "request" },
+    correlationId: "correlation",
+    authorizationRef: { type: "disabled" },
+  })
   sql = createPgClient({
     connectionString: created.connectionString,
     schemaName: created.schemaName,
@@ -84,7 +94,7 @@ function header(id: string): MaterializationPlanHeader {
       id,
       idempotencyKey: `runtime:${id}`,
       requestHash: id,
-      executionId: `execution:${id}`,
+      executionId,
       origin: { kind: "runtime", requestId: id },
       ontologyRevision: "revision",
       intent: { kind: "edit", mode: "atomic", operationCount: 0 },
@@ -292,16 +302,8 @@ describe("PostgreSQL set-based plan writes", () => {
     await expect(apply(id, records)).rejects.toThrow("Expected link slot override changed.")
   })
 
-  test("writes staged rows and sequences the outbox like createEventId", async () => {
+  test("writes staged rows and logs the events materializationEvent describes, in order", async () => {
     const id = "writes-everything"
-    await storage.executions.create({
-      id: `execution:${id}`,
-      projectId,
-      executor: { type: "request", requestId: id },
-      source: { type: "http", requestId: id },
-      correlationId: id,
-      authorizationRef: { type: "disabled" },
-    })
     const events = ["d", "e"].map(
       (primaryId, index): MaterializationWorkRecord => ({
         kind: "event",
@@ -352,21 +354,16 @@ describe("PostgreSQL set-based plan writes", () => {
         },
       })
     })
-    const eventId = (ordinal: number) => createEventId(projectId, id, ordinal)
-    expect([
-      ...(await sql`
-        SELECT id, commit_ordinal::integer AS ordinal, event
-        FROM ontology_outbox WHERE commit_id = ${id} ORDER BY commit_ordinal
-      `),
-    ]).toEqual(
-      [0, 1].map((ordinal) => ({
-        id: eventId(ordinal),
-        ordinal,
-        event: {
-          type: "object.created",
-          payload: { objectTypeId: "Device", primaryId: ["d", "e"][ordinal], changes: {} },
-        },
-      }))
+    const logged = await readOntologyEvents(storage, projectId)
+    expect(logged.map(({ cursor: _, ...event }) => event)).toEqual(
+      (["d", "e"] as const).map((primaryId, ordinal) =>
+        materializationEvent(
+          { type: "object.created", payload: { objectTypeId: "Device", primaryId, changes: {} } },
+          createEventId(projectId, id, ordinal),
+          { projectId, id, committedAt },
+          "correlation"
+        )
+      )
     )
     expect([
       ...(await sql`

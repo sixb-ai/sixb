@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { InMemoryBroker, InMemoryStorage } from "../src"
-import { DomainEventService, OntologyOutboxDispatcher } from "../src/events"
+import { InMemoryStorage } from "../src"
 import { OntologyMaintenance } from "../src/maintenance/ontology-maintenance"
 
 const projectId = "project"
@@ -12,12 +11,10 @@ describe("expired frame grants", () => {
   // `OntologyMaintenance.cleanupExpiredRows`.
   test("a maintenance pass deletes them once they expire", async () => {
     const storage = new InMemoryStorage()
-    const events = new DomainEventService({ projectId, broker: new InMemoryBroker() })
     const errors: unknown[] = []
     const maintenance = new OntologyMaintenance({
       projectId,
       storage,
-      dispatcher: new OntologyOutboxDispatcher({ projectId, storage, events }),
       options: { intervalMs: 60_000 },
       now: () => now,
       onError: (error) => errors.push(error),

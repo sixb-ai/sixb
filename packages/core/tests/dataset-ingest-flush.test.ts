@@ -644,15 +644,13 @@ test("a batch that committed is found however many versions landed after it", as
 test("a version whose announcement fails is announced when its batch is resumed", async () => {
   // Regression proof: complete the batch before announcing it in \`flushBatches\`; the batch is
   // gone when the announcement fails, and no flush ever announces the version.
-  const { broker, ingest, flush, committed, lakeStorage } = setup()
+  const { storage, ingest, flush, committed, lakeStorage } = setup()
   await ingest(contacts, change.upsert({ id: "1", name: "Ada" }))
 
-  const append = broker.append.bind(broker)
-  broker.append = async () => {
-    throw new Error("broker offline")
-  }
+  const { append } = storage.events
+  storage.events.append = () => Promise.reject(new Error("storage offline"))
   const failed = await flush(contacts).catch((error) => error)
-  broker.append = append
+  storage.events.append = append
 
   expect(failed).toBeInstanceOf(DatasetIngestFlushError)
   expect(await committed()).toEqual([])

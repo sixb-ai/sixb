@@ -453,8 +453,7 @@ export interface Storage {
    * Release external resources (connections, pools, file handles).
    *
    * Optional: a provider that owns none omits it. Hosts must close storage
-   * *after* whatever claims from it — the CLI drains the outbox and closes the
-   * broker first, or the final publication loses the rows it was reading.
+   * *after* whatever reads it: the event subscriptions and the workers stop first.
    */
   close?(): void | Promise<void>
 }

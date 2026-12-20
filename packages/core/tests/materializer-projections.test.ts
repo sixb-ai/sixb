@@ -16,7 +16,7 @@ import {
   type StorageTransactionOptions,
 } from "../src/storage"
 import { getInMemoryOntologyStorageTestingAdapter } from "../src/storage/ontology/in-memory/testing"
-import { queueTestProjectionRun, startTestProjectionRun } from "../src/testing"
+import { queueTestProjectionRun, readOntologyEvents, startTestProjectionRun } from "../src/testing"
 import {
   atomic,
   claimProjectionExecution,
@@ -127,10 +127,10 @@ describe("ontology materializer projection replacement", () => {
     await materializer.projections.replace(replacement("physical-v2", "2026-01-02T00:00:00Z", []))
     const linkDelete = writes.indexOf("effective.link.delete")
     const objectDelete = writes.indexOf("effective.object.delete")
-    const outbox = writes.indexOf("outbox.insert")
+    const events = writes.indexOf("events.append")
     expect(linkDelete).toBeGreaterThanOrEqual(0)
     expect(linkDelete).toBeLessThan(objectDelete)
-    expect(objectDelete).toBeLessThan(outbox)
+    expect(objectDelete).toBeLessThan(events)
   })
 
   test("withdraws missing source, and preserves dormant edits", async () => {
@@ -613,7 +613,7 @@ describe("ontology materializer projection replacement", () => {
     const { materializer, storage } = createMaterializerFixture()
     getInMemoryOntologyStorageTestingAdapter(storage.ontology).setTestHooks({
       beforeWrite(boundary) {
-        if (boundary === "outbox.insert") controller.abort()
+        if (boundary === "events.append") controller.abort()
       },
     })
 
@@ -661,16 +661,11 @@ describe("ontology materializer projection replacement", () => {
       projectId: "project",
       source: { projectionId: "devices" },
     })
-    const [event] = await storage.ontology.outbox.claim({
-      projectId: "project",
-      now: "2027-01-01T00:00:00.000Z",
-      limit: 10,
-      leaseId: "retried-events",
-      leaseExpiresAt: "2027-01-01T01:00:00.000Z",
-    })
+    const events = await readOntologyEvents(storage, "project")
     expect(commit?.committedAt).toBe(result.committedAt)
     expect(active).toMatchObject({ lastCommitId: result.commitId, updatedAt: result.committedAt })
-    expect(event?.envelope).toMatchObject({
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({
       id: createEventId("project", result.commitId, 0),
       occurredAt: result.committedAt,
     })

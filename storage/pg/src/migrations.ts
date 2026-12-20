@@ -548,6 +548,7 @@ export const postgresStorageMigrations = defineStorageMigrations<PostgresMigrati
     pgSql("152-telemetry-writers", telemetryWritersSql),
     pgSql("153-link-source-row-indexes", linkSourceRowIndexesSql),
     pgSql("154-event-log", eventLogSql),
+    pgSql("155-event-log-upgrade", eventLogUpgradeSql),
   ],
 })
 
@@ -750,3 +751,4 @@ import linkSourceRowIndexesSql from "./migrations/153-link-source-row-indexes.sq
   type: "text",
 }
 import eventLogSql from "./migrations/154-event-log.sql" with { type: "text" }
+import eventLogUpgradeSql from "./migrations/155-event-log-upgrade.sql" with { type: "text" }

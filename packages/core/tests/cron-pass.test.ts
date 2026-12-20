@@ -1,15 +1,15 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test"
-import { InMemoryBroker } from "../src"
 import type { StoredScheduleTriggeredEvent } from "../src/events"
 import { DomainEventService } from "../src/events"
 import { type MaintenanceFailure, MaintenanceLoop } from "../src/maintenance/loop"
 import { type CronPassInput, cronPass } from "../src/maintenance/passes/cron-pass"
 import { defineSchedule } from "../src/schedules"
+import { InMemoryStorage } from "../src/storage"
 
 const PROJECT = "test"
 
 function createEvents() {
-  return new DomainEventService({ projectId: PROJECT, broker: new InMemoryBroker() })
+  return new DomainEventService({ projectId: PROJECT, storage: new InMemoryStorage() })
 }
 
 function createTestClock(initial: Date) {

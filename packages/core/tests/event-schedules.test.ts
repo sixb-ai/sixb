@@ -3,7 +3,6 @@ import {
   defineObjectType,
   defineSchedule,
   events,
-  InMemoryBroker,
   link,
   OntologyRegistry,
   prop,
@@ -12,6 +11,8 @@ import {
 import { DomainEventService } from "../src/events"
 import type { OntologyMaterializationEvent } from "../src/materialization/events"
 import { evaluateEventSchedule, validateSchedulesAtStartup } from "../src/schedules"
+import { InMemoryStorage } from "../src/storage"
+import { logOntologyEvents } from "../src/testing"
 
 const Outlook = { kind: "connector", id: "outlook" } as const
 
@@ -40,36 +41,38 @@ describe("evaluateEventSchedule", () => {
     const schedule = defineSchedule("invoice.high-value")
       .on(events.object(Invoice).updated())
       .where((event) => event.object.p.amount.gt(500))
-    const runtime = new DomainEventService({ projectId: "test", broker: new InMemoryBroker() })
-    const [crossed, remainedTrue, unchanged, beforeTheRule] = await runtime.publishEnvelopes([
-      objectUpdatedFact("event-crossed", {
-        objectTypeId: Invoice.id,
-        primaryId: "inv-1",
-        changes: { amount: "updated" },
-        values: { amount: 700 },
-        previous: { amount: 400 },
-      }),
-      objectUpdatedFact("event-remained", {
-        objectTypeId: Invoice.id,
-        primaryId: "inv-1",
-        changes: { amount: "updated" },
-        values: { amount: 800 },
-        previous: { amount: 700 },
-      }),
-      // Another property changed: the amount was already above 500.
-      objectUpdatedFact("event-unchanged", {
-        objectTypeId: Invoice.id,
-        primaryId: "inv-1",
-        changes: { id: "updated" },
-        values: { amount: 800 },
-      }),
-      // Stored before the rule read the amount.
-      objectUpdatedFact("event-before-rule", {
-        objectTypeId: Invoice.id,
-        primaryId: "inv-1",
-        changes: { amount: "updated" },
-      }),
-    ])
+    const [crossed, remainedTrue, unchanged, beforeTheRule] = await logOntologyEvents(
+      new InMemoryStorage(),
+      [
+        objectUpdatedFact("event-crossed", {
+          objectTypeId: Invoice.id,
+          primaryId: "inv-1",
+          changes: { amount: "updated" },
+          values: { amount: 700 },
+          previous: { amount: 400 },
+        }),
+        objectUpdatedFact("event-remained", {
+          objectTypeId: Invoice.id,
+          primaryId: "inv-1",
+          changes: { amount: "updated" },
+          values: { amount: 800 },
+          previous: { amount: 700 },
+        }),
+        // Another property changed: the amount was already above 500.
+        objectUpdatedFact("event-unchanged", {
+          objectTypeId: Invoice.id,
+          primaryId: "inv-1",
+          changes: { id: "updated" },
+          values: { amount: 800 },
+        }),
+        // Stored before the rule read the amount.
+        objectUpdatedFact("event-before-rule", {
+          objectTypeId: Invoice.id,
+          primaryId: "inv-1",
+          changes: { amount: "updated" },
+        }),
+      ]
+    )
 
     expect(evaluateEventSchedule(schedule, crossed!)).toMatchObject({
       event: { object: { objectTypeId: Invoice.id, primaryId: "inv-1" } },
@@ -87,8 +90,7 @@ describe("evaluateEventSchedule", () => {
     const schedule = defineSchedule("invoice.unpriced")
       .on(events.object(Invoice).created())
       .where((event) => event.object.p.amount.isMissing())
-    const runtime = new DomainEventService({ projectId: "test", broker: new InMemoryBroker() })
-    const [unpriced, beforeTheRule] = await runtime.publishEnvelopes([
+    const [unpriced, beforeTheRule] = await logOntologyEvents(new InMemoryStorage(), [
       objectUpdatedFact(
         "event-unpriced",
         {
@@ -110,35 +112,11 @@ describe("evaluateEventSchedule", () => {
     expect(evaluateEventSchedule(schedule, beforeTheRule!)).toBeNull()
   })
 
-  // Removal proof: return the values as they are from ruleValues in events/legacy.ts; the old
-  // creation, whose whole object has no amount, holds no amount and fires nothing.
-  test("an event retained from before events named their changes is decided on its object", async () => {
-    const schedule = defineSchedule("invoice.unpriced")
-      .on(events.object(Invoice).created())
-      .where((event) => event.object.p.amount.isMissing())
-    const runtime = new DomainEventService({ projectId: "test", broker: new InMemoryBroker() })
-    const wholeObject = (primaryId: string, properties: Record<string, unknown>) =>
-      objectUpdatedFact(
-        `event-${primaryId}`,
-        { objectTypeId: Invoice.id, primaryId, properties } as never,
-        "object.created"
-      )
-    await runtime.publishEnvelopes([
-      wholeObject("inv-1", { id: "inv-1" }),
-      wholeObject("inv-2", { id: "inv-2", amount: 120 }),
-    ])
-    const [unpriced, priced] = await runtime.read()
-
-    expect(evaluateEventSchedule(schedule, unpriced!)).not.toBeNull()
-    expect(evaluateEventSchedule(schedule, priced!)).toBeNull()
-  })
-
   test("a property an update sets was unset before it", async () => {
     const schedule = defineSchedule("invoice.priced")
       .on(events.object(Invoice).updated())
       .where((event) => event.object.p.amount.isPresent())
-    const runtime = new DomainEventService({ projectId: "test", broker: new InMemoryBroker() })
-    const [priced] = await runtime.publishEnvelopes([
+    const [priced] = await logOntologyEvents(new InMemoryStorage(), [
       objectUpdatedFact("event-priced", {
         objectTypeId: Invoice.id,
         primaryId: "inv-1",
@@ -153,7 +131,7 @@ describe("evaluateEventSchedule", () => {
   test("builds dataset occurrence context from the selected event", async () => {
     const invoices = { kind: "dataset", id: "raw.invoices" } as const
     const schedule = defineSchedule("invoices-updated").on(events.dataset(invoices).updated())
-    const runtime = new DomainEventService({ projectId: "test", broker: new InMemoryBroker() })
+    const runtime = new DomainEventService({ projectId: "test", storage: new InMemoryStorage() })
     const [event] = await runtime.append({
       events: [
         {
@@ -182,7 +160,7 @@ describe("evaluateEventSchedule", () => {
 
   test("builds a member's occurrence context from the selected event", async () => {
     const schedule = defineSchedule("member-joined").on(events.users().joined())
-    const runtime = new DomainEventService({ projectId: "test", broker: new InMemoryBroker() })
+    const runtime = new DomainEventService({ projectId: "test", storage: new InMemoryStorage() })
     const user = { id: "usr_ava", email: "ava@acme.com", status: "active" } as const
     const [joined, suspended] = await runtime.append({
       events: [
@@ -203,7 +181,7 @@ describe("evaluateEventSchedule", () => {
 
   test("builds a connection's occurrence context, for its own connector only", async () => {
     const schedule = defineSchedule("outlook-connected").on(events.connector(Outlook).connected())
-    const runtime = new DomainEventService({ projectId: "test", broker: new InMemoryBroker() })
+    const runtime = new DomainEventService({ projectId: "test", storage: new InMemoryStorage() })
     const connection = (connectorId: string) => ({
       id: `ccn_${connectorId}`,
       connectorId,

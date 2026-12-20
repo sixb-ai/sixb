@@ -105,7 +105,7 @@ function notifyWithoutAffectingCommit(notify: () => void): void {
   } catch (error) {
     // The ontology commit is already durable. A wake-up failure must never turn it into an apparent
     // mutation failure; the orchestrator's ontology maintenance remains the correctness fallback.
-    console.error("[Sixb] Failed to wake the ontology outbox dispatcher:", error)
+    console.error("[Sixb] Could not tell what a commit changed:", error)
   }
 }
 

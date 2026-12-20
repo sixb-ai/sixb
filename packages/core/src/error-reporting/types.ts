@@ -105,30 +105,16 @@ export interface SixbActionPhaseFailedContext extends SixbFailureContext<"action
 }
 
 /**
- * A batch of domain events never reached its subscribers.
+ * `events.emit()` could not store a batch of domain events, and does not try again.
  *
- * Every event Sixb publishes is a potential trigger edge — an event schedule, a workflow's wait
- * node — so a lost batch is a handler that silently never runs.
- *
- * Two paths report here, which is why `eventIds` is optional. The outbox dispatcher persists envelopes
- * before publishing them, so it has ids and reports a rising `attempts` as it retries. A rejected
- * `events.emit()` never got that far: nothing was persisted, so only the types are known and the
- * failure is terminal at `attempts: 1`. `eventTypes` is the field both paths can always fill, and the
- * one an operator reads first.
+ * Every event is a potential trigger edge — an event schedule, a workflow's wait node — so a lost
+ * batch is a handler that silently never runs.
  */
 export interface SixbEventDeliveryFailedContext
   extends SixbFailureContext<"event.delivery.failed"> {
-  /** Canonical delivery failure, also persisted when the outbox owns the delivery. */
   readonly failure: SixbFailure<"event.delivery_failed">
-  /** Delivery attempts so far. A rejected emit is terminal, so it reports 1. */
-  readonly attempts: number
-  /** Which event types never reached subscribers. Payloads are never included. */
+  /** The types of the lost events. Payloads are never included. */
   readonly eventTypes: readonly string[]
-  /**
-   * Stable envelope IDs, present only when the events were persisted before delivery failed.
-   * Payloads and lease identifiers are never exposed.
-   */
-  readonly eventIds?: readonly string[]
 }
 
 /**

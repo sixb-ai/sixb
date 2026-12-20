@@ -113,7 +113,7 @@ export type DomainEventDraft = {
   }
 }[DomainEvent["type"]]
 
-/** Events callers may author directly. Ontology facts are reserved for the Materializer outbox. */
+/** Events callers may author directly. Ontology facts are reserved for the Materializer. */
 export type AuthorableEventDraft = Extract<
   DomainEventDraft,
   { readonly type: AuthorableDomainEvent["type"] }

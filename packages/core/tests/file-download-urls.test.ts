@@ -1,9 +1,8 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test"
 import { createHash } from "node:crypto"
-import { type FileRef, InMemoryBroker, InMemoryStorage, SixbHost } from "../src"
+import { type FileRef, InMemoryStorage, SixbHost } from "../src"
 import { InMemoryBlobStorage } from "../src/blob-storage"
 import { resolveFileDownload } from "../src/blob-storage/download-urls"
-import { DomainEventService, OntologyOutboxDispatcher } from "../src/events"
 import { OntologyMaintenance } from "../src/maintenance/ontology-maintenance"
 import { setApiPublicOrigin } from "../src/runtime/public-origin"
 import { createTestSixb } from "../src/testing"
@@ -173,11 +172,9 @@ describe("expired download grants", () => {
   test("stay a week for audit, then a maintenance pass deletes them", async () => {
     const now = Date.parse("2026-10-05T12:00:00.000Z")
     const storage = new InMemoryStorage()
-    const events = new DomainEventService({ projectId: "project", broker: new InMemoryBroker() })
     const maintenance = new OntologyMaintenance({
       projectId: "project",
       storage,
-      dispatcher: new OntologyOutboxDispatcher({ projectId: "project", storage, events }),
       blobStorage: new InMemoryBlobStorage(),
       options: { intervalMs: 60_000 },
       now: () => new Date(now),

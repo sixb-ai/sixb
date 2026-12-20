@@ -2,8 +2,6 @@ import type {
   ConsumeConnectorAuthorizationAttemptInput,
   InMemoryConnectorConnectionStorageSnapshot,
   ObjectReadStorage,
-  OntologyOutboxFailureCode,
-  OntologyOutboxRecord,
   WebhookRunFailureCode,
   WebhookRunRecord,
 } from "../src/storage"
@@ -13,15 +11,6 @@ const connectorStorageSnapshot = {} as InMemoryConnectorConnectionStorageSnapsho
 
 void connectorAttemptInput
 void connectorStorageSnapshot
-
-const outboxFailureCode: OntologyOutboxFailureCode = "event.delivery_failed"
-const storedOutboxFailureCode: NonNullable<OntologyOutboxRecord["lastFailure"]>["code"] =
-  outboxFailureCode
-// @ts-expect-error The outbox exposes only its declared delivery-failure code.
-const unrelatedOutboxFailureCode: OntologyOutboxFailureCode = "internal.unexpected"
-
-void storedOutboxFailureCode
-void unrelatedOutboxFailureCode
 
 const webhookFailureCode: WebhookRunFailureCode = "webhook.delivery_failed"
 const storedWebhookFailureCode: NonNullable<WebhookRunRecord["error"]>["code"] = webhookFailureCode

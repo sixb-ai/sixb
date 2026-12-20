@@ -21,7 +21,6 @@ import type { MagicLinkAuthStrategy, OidcAuthStrategy } from "../../src/auth"
 import type { AuthStrategyDirectory } from "../../src/auth/strategy"
 import { reportMaintenancePassFailure } from "../../src/error-reporting/capability"
 import { isSixbError } from "../../src/errors/internal"
-import { EVENTS_STREAM } from "../../src/events/service"
 import { InMemoryLakeStorage, type LakeMaintenance } from "../../src/lake-storage"
 import { SyncRunDispatcher } from "../../src/syncs/run-dispatch"
 import { createTestSixb } from "../../src/testing"
@@ -428,30 +427,19 @@ describe("what a branch tells and shares", () => {
     expect(contexts[0]?.branch).toBe(ON_BRANCH)
   })
 
-  // Production's subscribers read the project's own stream of the shared broker: the branch's
-  // events are never there. Guard check: hand `options.broker` to the branch host unwrapped
+  // Production's subscribers read the project's own streams of the shared broker: what the branch
+  // writes live is never there. Guard check: hand `options.broker` to the branch host unwrapped
   // (`runtime/host.ts`).
-  test("keeps its events from production's subscribers on a shared broker", async () => {
+  test("keeps its live records from production's subscribers on a shared broker", async () => {
     const { broker } = createTestRuntimeDeps()
-    const host = await branchHost({ broker, ontology: [Invoice] })
+    const host = await branchHost({ broker })
+    const stream = { projectId: PROJECT_ID, streamId: "live" }
 
-    await createTestSixb(host)
-      .objects(Invoice)
-      .upsert({ properties: { id: "inv-branch" } })
+    await host.broker.ensureStream({ projectId: PROJECT_ID, stream: { id: "live" } })
+    await host.broker.append({ ...stream, records: [{ payload: "draft" }] })
 
-    const created = await waitFor(
-      () => host.events.read({ limit: 10 }),
-      (read) => read.some((event) => event.type === "object.created")
-    )
-    expect(created.filter((event) => event.type === "object.created")).toHaveLength(1)
-
-    // What production's subscribers read: the project's own event stream.
-    await broker.ensureStream({ projectId: PROJECT_ID, stream: EVENTS_STREAM })
-    const production = await broker.read({
-      projectId: PROJECT_ID,
-      streamId: EVENTS_STREAM.id,
-      limit: 10,
-    })
-    expect(production.records).toEqual([])
+    expect((await host.broker.read(stream)).records).toHaveLength(1)
+    await broker.ensureStream({ projectId: PROJECT_ID, stream: { id: "live" } })
+    expect((await broker.read(stream)).records).toEqual([])
   })
 })

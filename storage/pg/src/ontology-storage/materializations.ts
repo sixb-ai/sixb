@@ -20,6 +20,7 @@ import {
   beginMaterializationVectorChanges,
   endMaterializationApply,
   invalidCorrelation,
+  materializationEventEntry,
   prepareMaterializationStateRead,
   sameNonnegativeCounts as sameCounts,
   uniqueSorted,
@@ -113,7 +114,12 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
     const session = this.sessions.create(input)
     try {
       await this.locks.lockHeader(input)
-      await this.assertCommitAbsent(input)
+      const { correlationId } = await pipelined({
+        absent: this.assertCommitAbsent(input),
+        correlationId: this.correlationId(input.commit),
+      })
+      session.correlationId = correlationId
+
       const reader = new PgMaterializationStateReader(this.sql, input.commit.projectId)
       await this.assertSources(input.expected.sources, input.commit.projectId)
       const objectRevisions = await reader.effectiveObjectRevisions(
@@ -289,19 +295,26 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
     beginMaterializationApply(session, input)
 
     const { commit } = session.header
+    const context = { commit, correlationId: session.correlationId }
+    const first = session.appliedEventCount
+    const events = session.work
+      .events()
+      .map((draft, index) => materializationEventEntry(context, draft, first + index))
     const applied = await this.writer.applyStaged({
       work: session.work,
-      firstOrdinal: session.appliedEventCount,
+      events,
+      log: this.context!.events,
       projectId: commit.projectId,
       commitId: commit.id,
       committedAt: commit.committedAt,
     })
+
     const changes = this.context?.changes
     changes?.addObjects(session.work.objectWritesByType())
     changes?.add("links", applied.linkWrites)
     changes?.add("object_unique_values", applied.uniqueValueWrites)
     if (input.continues) session.work = new PgSessionWork()
-    return endMaterializationApply(session, input, applied.eventCount)
+    return endMaterializationApply(session, input, events.length)
   }
 
   async finalize(input: FinalizeMaterializationInput): Promise<ApplyMaterializationResult> {
@@ -384,6 +397,17 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
     }
   }
 
+  private async correlationId(commit: OntologyCommitWrite): Promise<string> {
+    const [execution] = await this.sql<{ readonly correlation_id: string }[]>`
+      SELECT correlation_id FROM executions
+      WHERE project_id = ${commit.projectId} AND id = ${commit.executionId}
+    `
+    if (!execution) {
+      throw new Error(`[SixbPg] Commit '${commit.id}' runs under no execution.`)
+    }
+    return execution.correlation_id
+  }
+
   private async assertFinalization(
     session: PgMaterializationSessionState,
     input: FinalizeMaterializationInput
@@ -391,28 +415,6 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
     const { commit } = session.header
     const { result } = input
     assertMaterializationFinalizationCorrelation(session, input)
-    const eventCount = session.appliedEventCount
-    const [outbox] = await this.sql<
-      {
-        readonly count: number | string
-        readonly minimum: number | string | null
-        readonly maximum: number | string | null
-      }[]
-    >`
-      SELECT COUNT(*) AS count, MIN(commit_ordinal) AS minimum,
-        MAX(commit_ordinal) AS maximum
-      FROM ontology_outbox
-      WHERE project_id = ${commit.projectId} AND commit_id = ${commit.id}
-    `
-    const outboxCount = Number(outbox?.count ?? 0)
-    const minimum = outbox?.minimum === null ? null : Number(outbox?.minimum)
-    const maximum = outbox?.maximum === null ? null : Number(outbox?.maximum)
-    if (
-      outboxCount !== eventCount ||
-      (eventCount > 0 && (minimum !== 0 || maximum !== eventCount - 1))
-    ) {
-      invalidCorrelation("Outbox event ordinals must be contiguous from zero.")
-    }
 
     if (commit.intent.kind === "telemetry") {
       const summary = this.telemetrySummary(session, commit.intent.pointCount)

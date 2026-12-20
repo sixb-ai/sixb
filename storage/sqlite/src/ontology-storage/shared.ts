@@ -1,7 +1,5 @@
-import { parseSixbFailure } from "@sixb/core/internal/errors"
 import { MaterializationConflictError } from "@sixb/core/internal/materialization"
 import {
-  type ClaimedOutboxDraft,
   sourceAssertionFromColumns,
   sourceEntityFromKey,
 } from "@sixb/core/internal/ontology-storage-provider"
@@ -12,7 +10,6 @@ import type {
   SourceApplication,
   StoredSourceAssertion,
 } from "@sixb/core/storage"
-import { ONTOLOGY_OUTBOX_FAILURE_CODES } from "@sixb/core/storage"
 
 export {
   assertNonblank,
@@ -86,20 +83,6 @@ export interface SqliteStoredOverrideRow {
   readonly updated_at: string
 }
 
-export interface SqliteOntologyOutboxRow {
-  readonly id: string
-  readonly commit_id: string
-  readonly commit_ordinal: number
-  readonly event: string
-  readonly available_at: string
-  readonly attempts: number
-  readonly lease_id: string | null
-  readonly lease_expires_at: string | null
-  readonly published_at: string | null
-  readonly last_failure: string | null
-  readonly created_at: string
-}
-
 export function parseJson<T>(value: string): T {
   return JSON.parse(value) as T
 }
@@ -155,31 +138,6 @@ export function commitRecord(row: SqliteOntologyCommitRow): OntologyCommitRecord
   const intent = parseJson<OntologyCommitWrite["intent"]>(row.intent)
   const result = parseJson<OntologyCommitRecord["result"]>(row.result)
   return { ...base, intent, result } as OntologyCommitRecord
-}
-
-/** A claimed row as stored: its draft, to rebuild from its commit. */
-export function claimedOutboxDraft(row: SqliteOntologyOutboxRow): ClaimedOutboxDraft {
-  if (row.lease_id === null || row.lease_expires_at === null) {
-    throw new MaterializationConflictError(
-      "outbox-lease",
-      "Ontology outbox claim returned an unpaired lease."
-    )
-  }
-  return {
-    id: row.id,
-    commitId: row.commit_id,
-    event: parseJson<ClaimedOutboxDraft["event"]>(row.event),
-    availableAt: row.available_at,
-    attempts: row.attempts,
-    leaseId: row.lease_id,
-    leaseExpiresAt: row.lease_expires_at,
-    publishedAt: row.published_at,
-    lastFailure:
-      row.last_failure === null
-        ? null
-        : parseSixbFailure(row.last_failure, ONTOLOGY_OUTBOX_FAILURE_CODES),
-    createdAt: row.created_at,
-  }
 }
 
 export function requireChanges(

@@ -111,12 +111,9 @@ so a worker that dies gives its run back within about a minute. On each outcome:
 - **abort** (shutdown mid-run) — the run is handed back at no cost, stays `running`, and the next
   claim resumes it at once.
 
-The orchestrator owns upkeep: immediate post-commit publication still runs in the process that
-committed, while its maintenance loop performs durable outbox catch-up and retention every 60
-seconds, fires cron schedules, and repairs lost triggers. Workers do not poll the outbox, and
-no dedicated outbox process is required. Deployments with separate roles must run one orchestrator
-per project, or none of that runs. An API embedded with `createSixbServer` runs the outbox catch-up
-and retention itself.
+The orchestrator owns upkeep: its maintenance loop applies retention every 60 seconds, fires cron
+schedules, and repairs lost triggers. Deployments with separate roles must run one orchestrator per
+project, or none of that runs. An API embedded with `createSixbServer` applies retention itself.
 
 Because run records live in durable, shared storage, a crashed worker
 loses no work: the unfinished run's lease expires and another worker claims it

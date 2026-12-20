@@ -882,9 +882,7 @@ describe("startSixbRuntime", () => {
       reportEventDeliveryFailure(sixb, new Error("final drain failed"), {
         projectId: sixb.id,
         occurredAt: "2026-01-02T03:04:05.000Z",
-        attempts: 2,
         eventTypes: ["object.updated"],
-        eventIds: ["event-final-drain"],
       })
     }
 
@@ -972,12 +970,12 @@ describe("split production runtime roles", () => {
     }
   })
 
-  // Reproduce: drop `sixb.startMaintenance(...)` from `startOrchestratorRuntime`; the event never
-  // arrives.
-  test("delivers the events a committing process left behind, with no route registered", async () => {
+  // Reproduce: drop `sixb.startMaintenance(...)` from `startOrchestratorRuntime`.
+  test("runs the project's passes with no route registered", async () => {
     const storage = new InMemoryStorage()
-    const providers = () => ({
-      id: "cli-orchestrator-outbox-recovery",
+    const projectId = "cli-orchestrator-passes"
+    const sixb = new SixbHost({
+      id: projectId,
       ontology: [Transaction],
       broker: new InMemoryBroker(),
       storage,
@@ -985,24 +983,15 @@ describe("split production runtime roles", () => {
       blobStorage: new InMemoryBlobStorage(),
     })
 
-    // A stopped process delivers nothing, so its commit stays in the outbox as after a crash.
-    const api = new SixbHost(providers())
-    await api.closeBroker()
-    await createTestSixb(api).objects.upsert("Transaction", { id: "tx-1", status: "posted" })
-
-    const sixb = new SixbHost(providers())
-    expect(await sixb.events.read()).toEqual([])
-
     const runtime = await startOrchestratorRuntime(sixb)
-
     try {
       expect(runtime.orchestratorWorker).toBeNull()
 
-      const events = await waitFor(
-        () => sixb.events.read(),
-        (value) => value.length === 1
+      const [beat] = await waitFor(
+        () => storage.maintenanceHeartbeats.list({ projectId }),
+        (beats) => beats.length === 1
       )
-      expect(events[0]?.type).toBe("object.created")
+      expect(beat).toMatchObject({ owner: "orchestrator" })
     } finally {
       await runtime.stop()
     }

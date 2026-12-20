@@ -4,7 +4,6 @@ import { parseSixbFailure } from "@sixb/core/internal/errors"
 import {
   defineStorageMigrations,
   type MigrationReport,
-  ONTOLOGY_OUTBOX_FAILURE_CODES,
   SYNC_RUN_FAILURE_CODES,
 } from "@sixb/core/storage"
 import {
@@ -192,6 +191,7 @@ const SHIPPED_MIGRATIONS = [
   "152-telemetry-writers",
   "153-link-source-row-indexes",
   "154-event-log",
+  "155-event-log-upgrade",
 ]
 
 const steps = postgresStorageMigrations.steps
@@ -1653,7 +1653,7 @@ describe("Postgres storage migrations", () => {
       const rows = await sql.unsafe<
         Array<{ readonly id: string; readonly last_failure: unknown | null }>
       >("SELECT id, last_failure FROM ontology_outbox ORDER BY id")
-      expect(parseSixbFailure(rows[0]?.last_failure, ONTOLOGY_OUTBOX_FAILURE_CODES)).toEqual({
+      expect(parseSixbFailure(rows[0]?.last_failure, ["event.delivery_failed"])).toEqual({
         code: "event.delivery_failed",
         message: "Event delivery failed.",
         retryable: true,
@@ -1753,7 +1753,7 @@ describe("Postgres storage migrations", () => {
     }
 
     // Removal proof: keep `propertyChanges` in a created draft; the stored events no longer equal
-    // the drafts, and the claimed ones no longer equal the events written now.
+    // the drafts, and the ones read no longer equal the events written now.
     test("keeps every pending event and delivers it as an event written now", async () => {
       await withDatabase({ migrateThrough: index }, async ({ storage, sql }) => {
         await seedAt053(sql, envelopes)
@@ -1766,14 +1766,8 @@ describe("Postgres storage migrations", () => {
         expect([...(await sql`SELECT event FROM ontology_outbox ORDER BY commit_ordinal`)]).toEqual(
           drafts.map((event) => ({ event }))
         )
-        const claimed = await storage.ontology.outbox.claim({
-          projectId: "p",
-          now: "2026-10-01T09:00:00.000Z",
-          limit: 10,
-          leaseId: "lease",
-          leaseExpiresAt: "2026-10-01T09:01:00.000Z",
-        })
-        expect(claimed.map((row) => row.envelope)).toStrictEqual(eventsAfter054(outbox))
+        const pending = await storage.ontology.outbox.read({ projectId: "p", limit: 10 })
+        expect(pending).toStrictEqual(eventsAfter054(outbox))
       })
     })
 
@@ -2696,6 +2690,65 @@ describe("Postgres storage migrations", () => {
       }
     })
   }, 30_000)
+
+  test("leaves the first orchestrator that reads the log what the last one may not have read", async () => {
+    // Removal proof: drop either half of the INSERT from 155, and the orchestrator of "quiet" or
+    // "embedded" starts where the log ends. Drop the DELETE, and every event the outbox still keeps
+    // is read again.
+    const index = indexOf("155-event-log-upgrade")
+    await withDatabase({ migrateThrough: index }, async ({ sql, context }) => {
+      await sql.unsafe(`
+        INSERT INTO maintenance_heartbeats (project_id, owner, beat_at, every_ms, passes) VALUES
+          ('stopped', 'orchestrator', now() - interval '1 hour', 1000, '[]'),
+          ('quiet', 'orchestrator', now(), 1000, '[]'),
+          ('embedded', 'embedded', now(), 1000, '[]');
+        INSERT INTO executions (
+          project_id, id, executor_kind, executor_id, source_kind, source_id, correlation_id,
+          authority_kind, created_at
+        )
+        SELECT project, 'x', 'request', 'r', 'http', 'r', 'c', 'disabled', now()
+        FROM unnest(ARRAY['stopped', 'embedded']) AS project;
+        INSERT INTO ontology_commits (
+          project_id, id, idempotency_key, request_hash, execution_id, origin_kind, origin,
+          ontology_revision, intent, result, committed_at
+        )
+        SELECT project, 'commit', 'k', 'hash', 'x', 'runtime',
+          '{"kind":"runtime","requestId":"r"}', 'revision', '{}', '{}', now()
+        FROM unnest(ARRAY['stopped', 'embedded']) AS project;
+        INSERT INTO ontology_outbox (
+          project_id, id, commit_id, commit_ordinal, event, available_at, created_at, published_at
+        )
+        SELECT project, id, 'commit', ordinal, '{"type":"object.created","payload":{}}', now(), now(),
+          now() - published_ago
+        FROM (VALUES
+          ('stopped', 'pending', 0, NULL::interval),
+          ('stopped', 'after-it-stopped', 1, interval '30 minutes'),
+          ('stopped', 'as-it-stopped', 2, interval '62 minutes'),
+          ('stopped', 'read', 3, interval '70 minutes'),
+          ('embedded', 'recent', 0, interval '1 minute'),
+          ('embedded', 'old', 1, interval '10 minutes')
+        ) AS event (project, id, ordinal, published_ago);
+      `)
+
+      await steps[index]!.up(context)
+
+      const left = await sql<{ id: string }[]>`SELECT id FROM ontology_outbox ORDER BY id`
+      expect(left.map((row) => row.id)).toEqual([
+        "after-it-stopped",
+        "as-it-stopped",
+        "pending",
+        "recent",
+      ])
+      const readers = await sql`
+        SELECT project_id, reader, position FROM event_log_readers ORDER BY project_id
+      `
+      expect([...readers]).toEqual([
+        { project_id: "embedded", reader: "orchestrator", position: "0" },
+        { project_id: "quiet", reader: "orchestrator", position: "0" },
+        { project_id: "stopped", reader: "orchestrator", position: "0" },
+      ])
+    })
+  })
 
   test("dirty migration history blocks storage migrations", async () => {
     // A started row above the applied ones: a dirty history has to block a schema that is

@@ -106,21 +106,12 @@ export type {
   StartOntologyMigrationRunInput,
 } from "./migrations"
 export type {
-  ClaimedOntologyOutboxRow,
-  ClaimOntologyOutboxInput,
-  CompleteOntologyOutboxLeaseInput,
+  DeleteOntologyOutboxInput,
   OntologyMaterializationEvent,
   OntologyMaterializationEventDraft,
-  OntologyOutboxFailure,
-  OntologyOutboxFailureCode,
-  OntologyOutboxRecord,
   OntologyOutboxStorage,
-  OntologyOutboxSummary,
-  PurgePublishedOntologyOutboxInput,
-  RescheduleOntologyOutboxLeaseInput,
-  SummarizeOntologyOutboxInput,
+  ReadOntologyOutboxInput,
 } from "./outbox"
-export { ONTOLOGY_OUTBOX_FAILURE_CODES } from "./outbox"
 export type {
   ActiveOntologySource,
   GetActiveOntologySourceInput,
@@ -170,7 +161,8 @@ export interface OntologyStorage {
   readonly commits: OntologyCommitStorage
   readonly sources: OntologySourceStorage
   readonly materializations: OntologyMaterializationStorage
-  readonly outbox: OntologyOutboxStorage
+  /** What an earlier version left unpublished. A storage that keeps nothing has none. */
+  readonly outbox?: OntologyOutboxStorage
   readonly uniqueValues: OntologyUniqueValueStorage
   readonly typeShapes: OntologyTypeShapeStorage
   /** Applies ontology migrations. Without it, a deploy a migration must run on refuses. */

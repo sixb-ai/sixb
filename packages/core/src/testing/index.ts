@@ -161,6 +161,11 @@ export {
   runLakeStorageContractSuite,
 } from "./lake-storage-contract"
 export {
+  logOntologyEvents,
+  readLoggedEvents,
+  readOntologyEvents,
+} from "./logged-events"
+export {
   type MaintenanceHeartbeatStorageContractSuiteOptions,
   runMaintenanceHeartbeatStorageContractSuite,
 } from "./maintenance-heartbeat-storage-contract"
@@ -201,6 +206,11 @@ export {
   type OntologyStorageContractSuiteOptions,
   runOntologyStorageContractSuite,
 } from "./ontology-storage-contract"
+export {
+  type OutboxUpgradeContractOptions,
+  runOutboxUpgradeContractSuite,
+  type StoredOutboxRow,
+} from "./outbox-upgrade-contract"
 export { pauseBefore } from "./paused-storage"
 export {
   createTestPipelineExecution,

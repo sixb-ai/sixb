@@ -24,12 +24,6 @@ const MaintenanceSummarySchema = z.object({
       consecutiveFailures: z.number().int().nonnegative(),
     })
   ),
-  outbox: z.object({
-    pendingCount: z.number().int().nonnegative(),
-    oldestPendingAt: z.string().nullable(),
-    retryingCount: z.number().int().nonnegative(),
-    maxAttempts: z.number().int().nonnegative(),
-  }),
 })
 
 export const StatusResponseSchema = z.object({

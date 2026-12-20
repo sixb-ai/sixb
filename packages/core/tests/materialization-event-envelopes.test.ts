@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { currentDraft } from "../src/events/legacy"
 import { NO_RULE_PROPERTIES, type RuleProperties } from "../src/events/rule-properties"
 import { eventAttribution, materializationEvent } from "../src/materialization/event-envelopes"
 import type {
@@ -283,7 +284,8 @@ describe("object and link events", () => {
 // properties and no event names its changes, and a telemetry draft keeps its one point.
 describe("drafts stored before events named their changes", () => {
   test("are read as events written now", () => {
-    const legacy = (draft: unknown) => event(draft as OntologyMaterializationEventDraft).payload
+    const legacy = (draft: unknown) =>
+      event(currentDraft(draft as OntologyMaterializationEventDraft)).payload
 
     expect(
       legacy({

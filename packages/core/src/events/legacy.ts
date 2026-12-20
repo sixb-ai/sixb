@@ -6,17 +6,14 @@ import type {
 } from "../materialization/events"
 import type { PropertyChangeOperation, PropertyChanges } from "./property-changes"
 import type { RuleProperties } from "./rule-properties"
-import type { StoredDomainEvent } from "./types"
 
 /**
- * Object and link events written before events named what changed carry whole objects, and
- * telemetry events one point each: drafts an outbox has yet to publish, and records the events
- * stream still retains. These read them as events written now. Remove them in the release after
- * the one that ships them.
+ * An outbox may hold drafts written before events named what changed: object and link events with
+ * their whole object, and telemetry events of one point each. These turn them into events as they
+ * are written now. They go with `outbox-upgrade.ts`.
  *
- * Their values become the stored rule values: the whole object, so a property one lacks was
- * unset. {@link ruleValues} reads it so, and the outbox keeps only the properties rules read
- * ({@link withRuleValuesOnly}) before it publishes one.
+ * A draft's whole object becomes its stored rule values, of which {@link withRuleValuesOnly} keeps
+ * the properties rules read: one the object lacks was unset.
  */
 export function currentDraft(
   draft: OntologyMaterializationEventDraft
@@ -33,30 +30,15 @@ export function currentDraft(
 const wholeObjects = new WeakSet<object>()
 
 /**
- * Stored values as a rule reading these properties sees them. A converted event holds its whole
- * object, so a property it lacks was unset and reads as null, as an event written now stores it.
- * Any other event's values are returned as they are.
- */
-export function ruleValues(
-  values: Readonly<Record<string, JsonValue>>,
-  read: readonly string[]
-): Readonly<Record<string, JsonValue>> {
-  if (!wholeObjects.has(values) || read.every((propertyId) => propertyId in values)) return values
-
-  const known: Record<string, JsonValue> = { ...values }
-  for (const propertyId of read) known[propertyId] ??= null
-  return known
-}
-
-/**
  * A converted event as one written now stores it: with the values of the properties rules read,
- * not its whole object. The outbox publishes old drafts through this, so they reach the log at the
- * size of an event written now.
+ * not its whole object, so it reaches the log at the size of an event written now.
  */
 export function withRuleValuesOnly(
   event: OntologyMaterializationEvent,
-  rules: RuleProperties
+  rules: RuleProperties | undefined
 ): OntologyMaterializationEvent {
+  if (!rules) return event
+
   switch (event.topic) {
     case "objects": {
       const { values, previous, ...payload } = event.payload
@@ -90,20 +72,6 @@ function readValues(
     if (previous !== undefined && propertyId in previous) before[propertyId] = previous[propertyId]!
   }
   return Object.keys(before).length > 0 ? { values: kept, previous: before } : { values: kept }
-}
-
-/** A retained broker record as an event written now, without the attribution events dropped. */
-export function currentEvent(event: StoredDomainEvent): StoredDomainEvent {
-  if (!isLegacyPayload(event)) return event
-
-  const {
-    origin: _origin,
-    executor: _executor,
-    requestedBy: _requestedBy,
-    commitOrdinal: _commitOrdinal,
-    ...envelope
-  } = event as StoredDomainEvent & Record<string, unknown>
-  return { ...envelope, payload: currentPayload(event.type, event.payload) } as StoredDomainEvent
 }
 
 type LegacyChange = { readonly operation: PropertyChangeOperation; readonly before?: JsonValue }
