@@ -108,7 +108,7 @@ hand-back, attempts.
 | Sync | `RunClaimWorker` | Its one commit: recorded if it landed, otherwise read again from the last checkpoint | `packages/sync-worker/src/run-sync-job.ts` |
 | Pipeline | `RunClaimWorker` | The steps not on record as succeeded, found by step id | `packages/pipeline-worker/src/run-pipeline-job.ts`, `run-step.ts` |
 | Workflow | `RunClaimWorker` | The first node not on record as finished; a due run, the node it waits on | `recoverRunning`, `createForResume`, `packages/workflow-worker` |
-| Projection | `RunClaimWorker` | Adopts its candidate; telemetry from its checkpoint | `packages/projection-worker` |
+| Projection | `RunClaimWorker` | What its source already holds is skipped; telemetry from its checkpoint | `packages/projection-worker` |
 | Agent turn | `AgentWorker` | None: ends `cancelled` with `finishReason: "interrupted"`, since a replay would repeat tools and bill the turn again | `endLapsedAgentRuns` |
 | Workflow agent node | `AgentWorker` | Replayed from its prompt | `packages/agent-worker/src/workflow-node-execution.ts` |
 | Webhook | None | Runs the handler again on the provider's retry, once its own lease lapsed | `canRetryWebhookRun`, `packages/core/src/webhooks/delivery-lease.ts` |
@@ -129,10 +129,10 @@ What stays specific, and why:
 - **Projections** fence every materializer commit with the token their claim made. An attempt reads
   its version again from the start, so a replacement run records when one reads past the last
   (`lastProgress`), and gives way or gives up only once it stops getting further
-  (`replacement-stall.ts` in the projection worker): two attempts in a row that read nothing new let
-  a newer version's run take over; five over an hour end the run `failed`, reported once. Its commit,
-  if it landed, still makes it `succeeded`. Telemetry runs retry without a cap: a batch waiting for
-  the objects its readings name retries on purpose. A run
+  (`replacement-stall.ts` in the projection worker): two attempts in a row that neither read further
+  nor committed let a newer version's run take over; five over an hour end the run `failed`, reported
+  once. The commit that closes its version, if it landed, still makes it `succeeded`. Telemetry runs
+  retry without a cap: a batch waiting for the objects its readings name retries on purpose. A run
   whose projection changed since it was queued fails on its claim, with the identity it no longer
   matches; the projections pass admits a run for the current revision from the lake.
 - **Agents** claim queued conversation turns with `claimNextAgentRun`, which starts the oldest one
@@ -292,7 +292,7 @@ trigger join one: a join is kept for good, and that run never reads what the tri
 | Sync, pipeline, workflow | queued, or its lease lapsed, 7 days ago (`STALE_RUN_AFTER_MS`); running with no lease 24 h after its start (`ORPHANED_RUN_AFTER_MS`). `cancelLost` ends it only if it is still lost, with the row locked, and its running steps or nodes in the same transaction | the next claim, before then |
 | Waiting workflow run | due 7 days ago (`listDue`), with what it waits for | the next claim of a worker that can resume it, before then |
 | Workflow child | its parent ended and its cascade did not reach it (`children.listOrphaned`) | the parent's cascade (`endWorkflowRunChildren`, a bounded batch inline) |
-| Projection | never here: a newer dataset version's run supersedes one that stopped getting further (`superseded`, on its claim), and a run stuck for an hour gives up (`failed`) | its claim, however long ago it was queued or its lease lapsed (`neverStale`): a late run only brings its objects to the version it was for, only the token releases its candidate, and a run whose commit landed must not fail |
+| Projection | never here: a newer dataset version's run supersedes one that stopped getting further (`superseded`, on its claim), and a run stuck for an hour gives up (`failed`) | its claim, however long ago it was queued or its lease lapsed (`neverStale`): a late run only brings its objects to the version it was for, its source may hold part of its version, and a run whose commit landed must not fail |
 | Agent turn | never here | the orchestrator's `agent-liveness` pass, which ends a lapsed turn `cancelled` (`interrupted`) with its children and held approvals, through a run session (`repairAgentLiveness`) |
 
 It asks each store for those runs alone (`listLost`, `listDue`), from the

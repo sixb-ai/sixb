@@ -1,25 +1,25 @@
 import type { ProjectionRunRecord } from "@sixb/core/storage"
 
 /**
- * Attempts in a row that read nothing new before a replacement run counts as stuck. One is not
- * enough: an attempt a connection drop ends at its first read reads nothing new either.
+ * Attempts in a row that read nothing new, and committed nothing, before a replacement run counts as
+ * stuck. One is not enough: an attempt a connection drop ends at its first read does neither.
  */
 export const STUCK_AFTER_ATTEMPTS = 2
 
-/** Attempts in a row that read nothing new before a replacement run gives up. */
+/** Such attempts in a row before a replacement run gives up. */
 export const GIVE_UP_AFTER_ATTEMPTS = 5
 
 /**
- * How long a replacement run must have read nothing new before it gives up, so an outage shorter
- * than this cannot end it, however quickly its attempts fail.
+ * How long a replacement run must have got no further before it gives up, so an outage shorter than
+ * this cannot end it, however quickly its attempts fail.
  */
 export const GIVE_UP_AFTER_MS = 60 * 60_000
 
 type StallRun = Pick<ProjectionRunRecord, "attempt" | "lastProgress" | "startedAt" | "queuedAt">
 
-/** How long a replacement run has read nothing new, as the attempt now starting finds it. */
+/** How long a replacement run has got no further, as the attempt now starting finds it. */
 export interface ReplacementStall {
-  /** Earlier attempts in a row that read nothing past what the run had read. */
+  /** Earlier attempts in a row that read nothing past what the run had read, and committed nothing. */
   readonly attempts: number
   /** Since when: the run's last progress, or its start when it has none. */
   readonly since: Date
@@ -27,8 +27,8 @@ export interface ReplacementStall {
 
 /**
  * Every attempt reads its version again from the start, so it gets further only once it reads past
- * the run's last progress. Failed and crashed attempts count alike; one a deploy stopped gives its
- * attempt back, so it counts as none.
+ * the run's last progress, or commits. Failed and crashed attempts count alike; one a deploy stopped
+ * gives its attempt back, so it counts as none.
  */
 export function replacementStall(run: StallRun): ReplacementStall {
   const last = run.lastProgress
