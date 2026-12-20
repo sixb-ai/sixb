@@ -1,5 +1,6 @@
 import { type BlobStorage, supportsDirectUpload } from "../blob-storage"
 import { moveOutboxToEventLog } from "../events/outbox-upgrade"
+import { ORCHESTRATOR_READER } from "../events/reader"
 import type { RuleProperties } from "../events/rule-properties"
 import { DEFAULT_EVENTS_MAX_BYTES, DEFAULT_EVENTS_RETENTION_MS } from "../events/service"
 import type { VectorIndexingDispatcher } from "../objects/vectors/indexing-dispatch"
@@ -128,10 +129,13 @@ export class OntologyMaintenance {
    * the heartbeat is what tells it whether anything does.
    */
   async getOperationalStatus(): Promise<OntologyOperationalStatus> {
-    const heartbeats =
-      (await this.storage.maintenanceHeartbeats?.list({ projectId: this.projectId })) ?? []
+    const { projectId, storage } = this
+    const [heartbeats, lag] = await Promise.all([
+      storage.maintenanceHeartbeats?.list({ projectId }) ?? [],
+      storage.events.readers.lag({ projectId, reader: ORCHESTRATOR_READER }),
+    ])
 
-    return operationalStatus({ heartbeats, now: this.now() })
+    return operationalStatus({ heartbeats, lag, now: this.now() })
   }
 
   async runPass(signal: AbortSignal): Promise<void> {

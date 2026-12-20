@@ -2,7 +2,6 @@ import { waitForSubscriber } from "../broker/subscriber"
 import { EventCursorExpiredError } from "../storage/events/cursor"
 import type { EventCursor } from "../storage/events/types"
 import type { EventFeedPage, EventFollower } from "./feed"
-import type { StoredDomainEvent } from "./types"
 
 /** The wait after a failed read, before trying again. */
 const RETRY_MS = 1_000
@@ -11,7 +10,8 @@ export interface EventSubscriptionInput {
   readonly follower: EventFollower
   /** The subscription's first page, or where it starts. */
   readonly first: EventFeedPage
-  readonly deliver: (events: readonly StoredDomainEvent[]) => unknown
+  /** Handed every page, the empty ones too: they say how far the log was read. */
+  readonly deliver: (page: EventFeedPage) => unknown
   /** The log forgot events before they were delivered, up to this cursor. */
   readonly onTrimmed: (lastTrimmed: EventCursor) => void
 }
@@ -31,19 +31,17 @@ export function startEventSubscription(input: EventSubscriptionInput): () => voi
 }
 
 async function deliverAll(input: EventSubscriptionInput, signal: AbortSignal): Promise<void> {
-  let page = input.first
-  let cursor: EventCursor | undefined = page.cursor
+  let cursor: EventCursor | undefined = input.first.cursor
+  await deliver(input, input.first, signal)
 
   while (!signal.aborted) {
-    if (page.events.length > 0) await deliver(input, page.events, signal)
-    if (signal.aborted) return
-
     try {
-      page = await input.follower.next(cursor)
-      cursor = page.cursor
-    } catch (error) {
-      page = { events: [], cursor: cursor ?? "", hasMore: false }
+      const page = await input.follower.next(cursor)
+      if (signal.aborted) return
 
+      cursor = page.cursor
+      await deliver(input, page, signal)
+    } catch (error) {
       if (error instanceof EventCursorExpiredError) {
         cursor = undefined
         announceTrim(input, error.lastTrimmed ?? error.cursor)
@@ -57,11 +55,11 @@ async function deliverAll(input: EventSubscriptionInput, signal: AbortSignal): P
 
 async function deliver(
   input: EventSubscriptionInput,
-  events: readonly StoredDomainEvent[],
+  page: EventFeedPage,
   signal: AbortSignal
 ): Promise<void> {
   try {
-    await waitForSubscriber(input.deliver(events), signal)
+    await waitForSubscriber(input.deliver(page), signal)
   } catch {
     // A handler's failure is its own: delivery goes on.
   }

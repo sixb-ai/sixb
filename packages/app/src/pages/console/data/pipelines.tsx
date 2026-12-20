@@ -55,6 +55,7 @@ import {
   useNumbers,
   useRunStatusLabels,
 } from "../../section-ui"
+import { LateEvents } from "../late-events"
 import { MetaSkeleton, PillSkeleton, SkeletonBlock, TrailingSkeleton } from "../skeletons"
 import { datasetGridColumns } from "./datasets"
 import { useDatasetLiveUpdates, usePipelineLiveUpdates } from "./live-updates"
@@ -75,6 +76,7 @@ export function ConsolePipelinesPage() {
 
   return (
     <SectionPage section="console" page="pipelines" {...browser.frame}>
+      <LateEvents />
       {pipelinesQuery.isSuccess && pipelinesQuery.data.length > 0 ? (
         <FolderContents browser={browser} rootLabel={messages.pipelines.title}>
           {(pipelines) => (

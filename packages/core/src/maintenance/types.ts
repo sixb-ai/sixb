@@ -36,6 +36,17 @@ export interface OntologyOperationalStatus {
     readonly stale: boolean
     readonly passes: readonly MaintenancePassStatus[]
   }
+  /** How far the orchestrator is in the event log. Null when none ever read it. */
+  readonly events: {
+    /** The events from the oldest one it is not done with: unread, or still retrying what it starts. */
+    readonly behind: number
+    /** When that oldest one was logged. Null when nothing is left. */
+    readonly since: string | null
+    /** The log forgot events before it read them: what they would have started never will. */
+    readonly missed: boolean
+    /** It was logged too long ago, or is gone: the work that events start is late. */
+    readonly late: boolean
+  } | null
 }
 
 export interface SixbReadiness {

@@ -86,7 +86,7 @@ Constructing the host starts no timers. All of a project's upkeep runs as passes
 | --- | --- |
 | `host.startMaintenance(passes)` | Run ontology maintenance, cron, lake retention requests and `passes` on one loop that beats to storage; returns a stop handle. The orchestrator calls it |
 | `host.startOntologyMaintenance()` | Run bounded retention and vector indexing recovery alone on a loop of its own; returns a stop handle |
-| `host.getOntologyOperationalStatus()` | Read the last heartbeat from storage. Works in a process that runs no pass |
+| `host.getOntologyOperationalStatus()` | Read from storage the last heartbeat and how far the orchestrator is in the event log. Works in a process that runs no pass |
 
 ```ts
 const host = await createSixb({ /* providers */ })
@@ -120,7 +120,7 @@ Every pass is a function that returns a `MaintenancePass`, in `packages/core/src
 - **A failure is the pass's own.** Throw from `run`. The loop counts it, reports it as `maintenance.pass.failed` and runs the pass again when it is next due. A pass that wants to do all it can collects its failures and throws an `AggregateError` at the end.
 - **Nothing durable but the heartbeat.** The loop rewrites one row per project and owner: when it beat, how often it promises to, and each pass's last success and consecutive failures. Whatever a pass remembers, such as a change-feed cursor, stays in memory, and its first run after a restart rebuilds it.
 
-`/api/status` turns a row into `ok`, `degraded` (the beat is older than two intervals, or a pass failed twice in a row) or `unknown` (no loop ever beat). The orchestrator's row decides whenever one exists, so an embedded loop cannot speak for it.
+`/api/status` turns a row into `ok`, `degraded` (the beat is older than two intervals, a pass failed twice in a row, or the orchestrator is more than five minutes behind in the event log, or missed events the log no longer keeps) or `unknown` (no loop ever beat). The orchestrator's row decides whenever one exists, so an embedded loop cannot speak for it.
 
 Release connector, blob, broker, and logger resources with `host.closeConnectors()`,
 `host.closeBlobs()`, `host.closeBroker()`, and `host.closeLogger()`.

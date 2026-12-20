@@ -78,7 +78,7 @@ export interface RuntimeApiServer {
 }
 
 export interface RunningOrchestratorRuntime {
-  readonly orchestratorWorker: OrchestratorWorker | null
+  readonly orchestratorWorker: OrchestratorWorker
   /** Runs the jobs an agent's work and vector profiles leave, which need no worker of their own. */
   readonly jobWorker: JobWorker | null
   readonly warnings: readonly string[]
@@ -171,17 +171,16 @@ export async function startOrchestratorRuntime(
     throw new Error("[SixbCLI] Projection dispatch requires storage.projectionRuns.")
   }
 
-  let orchestratorWorker: OrchestratorWorker | null = null
-  if (routes.size > 0) {
-    orchestratorWorker = new OrchestratorWorker({
-      projectId: sixb.id,
-      events: sixb.events,
-      routes,
-      dispatchers,
-      reporter: sixb,
-    })
-    await orchestratorWorker.start()
-  }
+  // Runs with or without routes too, and before the maintenance: its place in the log has to come
+  // before what the passes log.
+  const orchestratorWorker = new OrchestratorWorker({
+    projectId: sixb.id,
+    events: sixb.events,
+    routes,
+    dispatchers,
+    reporter: sixb,
+  })
+  await orchestratorWorker.start()
 
   const kinds = { ...agentJobHandlers(sixb), ...vectorIndexingJobHandlers(sixb) }
   const jobWorker =
@@ -196,7 +195,7 @@ export async function startOrchestratorRuntime(
       : null
   await jobWorker?.start()
 
-  // Runs with or without routes: every project commits events, and cron emits what routes consume.
+  // Every project commits events, and cron emits what routes consume.
   const maintenance = sixb.startMaintenance(
     createMaintenancePasses({
       projectId: sixb.id,
@@ -236,7 +235,7 @@ export async function startOrchestratorRuntime(
     async stop() {
       await stopQuietly(() => maintenance.stop())
       await stopQuietly(() => jobWorker?.stop() ?? Promise.resolve())
-      await stopQuietly(() => orchestratorWorker?.stop() ?? Promise.resolve())
+      await stopQuietly(() => orchestratorWorker.stop())
     },
   }
 }

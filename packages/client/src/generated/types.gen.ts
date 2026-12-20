@@ -5180,6 +5180,12 @@ export type GetStatusResponses = {
         consecutiveFailures: number
       }>
     }
+    events: {
+      behind: number
+      since: string | null
+      missed: boolean
+      late: boolean
+    } | null
   }
 }
 

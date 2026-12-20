@@ -26,6 +26,7 @@ function heartbeat(
 function statusOf(input: Partial<Omit<Parameters<typeof operationalStatus>[0], "now">>) {
   return operationalStatus({
     heartbeats: [],
+    lag: null,
     now: NOW,
     ...input,
   })
@@ -47,6 +48,39 @@ describe("operationalStatus", () => {
           },
         ],
       },
+      events: null,
+    })
+  })
+
+  // Reproduce: leave `late` out of the status; work that events start falls behind and nothing says.
+  test.each([
+    { waited: 5 * 60_000, status: "ok", late: false },
+    { waited: 5 * 60_000 + 1, status: "degraded", late: true },
+  ] as const)("an event that waited $waited ms for the orchestrator is $status", (expected) => {
+    const since = new Date(NOW.getTime() - expected.waited)
+
+    expect(
+      statusOf({ heartbeats: [heartbeat()], lag: { events: 12, since, missed: false } })
+    ).toMatchObject({
+      status: expected.status,
+      events: { behind: 12, since: since.toISOString(), late: expected.late },
+    })
+  })
+
+  test("an orchestrator that read everything is not late", () => {
+    const lag = { events: 0, since: null, missed: false }
+    expect(statusOf({ heartbeats: [heartbeat()], lag })).toMatchObject({
+      status: "ok",
+      events: { behind: 0, since: null, missed: false, late: false },
+    })
+  })
+
+  // Reproduce: leave `missed` out of `late`; a project that lost events reads as up to date.
+  test("an orchestrator whose events are gone is late, with nothing left to read", () => {
+    const lag = { events: 0, since: null, missed: true }
+    expect(statusOf({ heartbeats: [heartbeat()], lag })).toMatchObject({
+      status: "degraded",
+      events: { behind: 0, missed: true, late: true },
     })
   })
 

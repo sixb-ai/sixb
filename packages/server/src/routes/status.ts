@@ -55,12 +55,13 @@ export function registerStatusRoutes(
   return app.get(
     "/api/status",
     async () => {
-      const { status, maintenance } = await host.getOntologyOperationalStatus()
+      const { status, maintenance, events } = await host.getOntologyOperationalStatus()
 
       return {
         status,
         objectTypes: host.definitions.ontology.listObjectTypes().length,
         maintenance: { ...maintenance, passes: [...maintenance.passes] },
+        events,
       }
     },
     {

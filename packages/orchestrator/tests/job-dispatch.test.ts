@@ -7,6 +7,7 @@ import {
   type DispatchJob,
   type DispatchOutcome,
   JobDispatch,
+  MAX_HELD_JOBS,
 } from "../src/job-dispatch"
 
 /** The backoff up to the attempt that reports a job still retrying. */
@@ -278,8 +279,51 @@ describe("JobDispatch", () => {
     expect(attempts).toBe(2)
   })
 
-  // Reproduce: drop the `while` in `one`; the batch ends with every failed job in memory.
-  test("past its cap the line waits, so the backlog stays in the broker", async () => {
+  // Reproduce: retry every job of a target at once in `hold`; 70 attempts follow the first backoff.
+  test("a target whose jobs all fail retries 64 of them at a time, and holds up no other", async () => {
+    let attempts = 0
+    let sent = 0
+    const dispatch = createDispatch()
+
+    const bad = Array.from({ length: 70 }, () => failing("bad", () => attempts++))
+    const { finished } = await dispatch.all([
+      ...bad,
+      job("good", async () => {
+        sent += 1
+      }),
+    ])
+    expect({ attempts, sent }).toEqual({ attempts: 70, sent: 1 })
+
+    await advance(250)
+    expect(attempts).toBe(70 + 64)
+
+    controller.current.abort()
+    expect(await finished).toBe(false)
+  })
+
+  // Reproduce: answer `finished` without the retries in `all`; the batch is done while one waits.
+  test("a batch is finished once the last of its retries ended", async () => {
+    let attempts = 0
+    const dispatch = createDispatch()
+
+    let done: boolean | undefined
+    const { finished } = await dispatch.all([
+      job("recovers", async () => {
+        if (++attempts === 1) throw new Error("connection refused")
+      }),
+    ])
+    void finished.then((ended) => {
+      done = ended
+    })
+    await flush()
+    expect(done).toBeUndefined()
+
+    await advance(250)
+    expect(done).toBe(true)
+  })
+
+  // Reproduce: drop the `while` in `failed`; the batch ends with every failed job in memory.
+  test("past its cap the line waits, so the backlog stays in the log", async () => {
     let healthy = false
     const dispatch = createDispatch()
     const outage = (target: string) =>
@@ -288,7 +332,7 @@ describe("JobDispatch", () => {
       })
     let ended = false
 
-    await dispatch.all(Array.from({ length: 64 }, (_, index) => outage(`job:${index}`)))
+    await dispatch.all(Array.from({ length: MAX_HELD_JOBS }, () => outage("down")))
     const batch = dispatch.all([outage("one-too-many")]).then(() => {
       ended = true
     })
@@ -305,7 +349,7 @@ describe("JobDispatch", () => {
   test("a permanent failure takes no slot, so a full line still moves past it", async () => {
     const dispatch = createDispatch()
 
-    await dispatch.all(Array.from({ length: 64 }, (_, index) => failing(`bad:${index}`)))
+    await dispatch.all(Array.from({ length: MAX_HELD_JOBS }, () => failing("bad")))
     await dispatch.all([
       job("invalid", async () => {
         throw new WorkflowValidationError("bad input")
@@ -320,7 +364,7 @@ describe("JobDispatch", () => {
   test("stopping releases a line that waits for a slot", async () => {
     const dispatch = createDispatch()
 
-    await dispatch.all(Array.from({ length: 64 }, (_, index) => failing(`bad:${index}`)))
+    await dispatch.all(Array.from({ length: MAX_HELD_JOBS }, () => failing("bad")))
     const batch = dispatch.all([failing("one-too-many")])
     await flush()
 

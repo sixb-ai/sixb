@@ -471,7 +471,7 @@ async function answerRunId(
   })
 
   if (named.run) {
-    assertExistingWorkflowRun(named.run, input.workflow.id, request)
+    assertExistingWorkflowRun(input, named.run, request)
     return { run: named.run, created: false }
   }
 
@@ -491,7 +491,7 @@ async function answerJoin(
 ): Promise<Extract<PersistedWorkflowRun, { readonly joined: true }>> {
   const sameRequest =
     join.workflowId === input.workflow.id &&
-    isDeepStrictEqual(join.input, request.snapshot) &&
+    hasRequestedInput(input, join.input, request) &&
     request.simulate === undefined
   if (!sameRequest) {
     throw new WorkflowValidationError(
@@ -549,19 +549,32 @@ function resolveWorkflowRunId(runId: string | undefined): string {
 }
 
 function assertExistingWorkflowRun(
+  input: DispatchWorkflowRunInput,
   existing: WorkflowRunRecord,
-  workflowId: string,
   request: PreparedWorkflowRun
 ): void {
   const sameRequest =
-    existing.workflowId === workflowId &&
-    isDeepStrictEqual(existing.input, request.snapshot) &&
+    existing.workflowId === input.workflow.id &&
+    hasRequestedInput(input, existing.input, request) &&
     isDeepStrictEqual(existing.simulate, request.simulate)
   if (!sameRequest) {
     throw new WorkflowValidationError(
       `[Sixb] Workflow run '${existing.id}' already exists with a different request payload.`
     )
   }
+}
+
+/**
+ * Whether what was recorded under a run id had the input now requested. An automatic run is named
+ * after its event, which is read again after a restart: its trigger may map it to another input
+ * since, and the first run still answers it.
+ */
+function hasRequestedInput(
+  input: DispatchWorkflowRunInput,
+  recorded: WorkflowIOSnapshot,
+  request: PreparedWorkflowRun
+): boolean {
+  return input.source?.type === "schedule" || isDeepStrictEqual(recorded, request.snapshot)
 }
 
 function existingWorkflowRunResult(existing: WorkflowRunRecord): WorkflowRunRequestResult {

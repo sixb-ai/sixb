@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, jest, setSystemTime, test } from "bun:test"
 import { InMemoryStorage } from "../src"
-import { DEFAULT_EVENTS_RETENTION_MS } from "../src/events"
+import { DEFAULT_EVENTS_RETENTION_MS, ORCHESTRATOR_READER } from "../src/events"
 import { OntologyMaintenance } from "../src/maintenance/ontology-maintenance"
 import { VectorIndexingDispatcher } from "../src/objects/vectors/indexing-dispatch"
 import { readLoggedEvents } from "../src/testing"
@@ -221,6 +221,23 @@ describe("OntologyMaintenance", () => {
 
     await maintenance.runNow()
     expect(limits).toHaveLength(3)
+  })
+
+  // Reproduce: leave the reader's lag out of `getOperationalStatus`.
+  test("says how far behind the orchestrator is", async () => {
+    const storage = new InMemoryStorage()
+    const { materializer } = createMaterializerFixture({ storage })
+    const maintenance = new OntologyMaintenance({ projectId: "project", storage })
+    expect((await maintenance.getOperationalStatus()).events).toBeNull()
+
+    await storage.events.readers.advance({
+      projectId: "project",
+      reader: ORCHESTRATOR_READER,
+      cursor: await storage.events.end({ projectId: "project" }),
+    })
+    await seedObject(materializer)
+
+    expect((await maintenance.getOperationalStatus()).events).toMatchObject({ behind: 1 })
   })
 
   // Reproduce: leave `events.trim` out of `cleanupExpiredRows`.

@@ -33,7 +33,10 @@ export interface EventFeedInput {
 
 /** A subscription's place in the feed. */
 export interface EventFollower {
-  /** The next page after `cursor`. At the end of the log, it waits for one. */
+  /**
+   * The next page after `cursor`, empty when nothing between the two is wanted. At the end of the
+   * log, it waits for one.
+   */
   next(cursor: EventCursor | undefined): Promise<EventFeedPage>
   leave(): void
 }
@@ -97,9 +100,8 @@ export class EventFeed {
   private async next(
     member: Member,
     types: EventTypes,
-    cursor: EventCursor | undefined
+    after: EventCursor | undefined
   ): Promise<EventFeedPage> {
-    let after = cursor
     while (this.members.has(member)) {
       if (after !== undefined && this.isAtEnd(after)) {
         await this.arrival()
@@ -117,8 +119,8 @@ export class EventFeed {
       if (page.events.length > 0 || page.hasMore) return page
 
       // It has caught up: from here on it waits for the feed's looks.
-      after = page.cursor
-      if (this.head === undefined) this.startAt(after)
+      if (this.head === undefined) this.startAt(page.cursor)
+      if (page.cursor !== after) return page
     }
     return { events: [], cursor: after ?? "", hasMore: false }
   }

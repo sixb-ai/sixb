@@ -35,6 +35,7 @@ import {
   useNumbers,
   useRunStatusLabels,
 } from "../../section-ui"
+import { LateEvents } from "../late-events"
 import { MetaSkeleton, SkeletonBlock, StatsSkeleton, TrailingSkeleton } from "../skeletons"
 import { useDataMessages } from "./messages"
 
@@ -101,6 +102,7 @@ export function ConsoleProjectionsPage() {
 
   return (
     <SectionPage section="console" page="projections" {...browser.frame}>
+      <LateEvents />
       {all.length > 0 ? (
         <FolderContents browser={browser} rootLabel={messages.projections.title}>
           {(projections) => (

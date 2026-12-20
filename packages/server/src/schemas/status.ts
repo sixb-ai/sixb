@@ -30,4 +30,12 @@ export const StatusResponseSchema = z.object({
   status: z.enum(["ok", "degraded", "unknown"]),
   objectTypes: z.number().int().nonnegative(),
   maintenance: MaintenanceSummarySchema,
+  events: z
+    .object({
+      behind: z.number().int().nonnegative(),
+      since: z.string().nullable(),
+      missed: z.boolean(),
+      late: z.boolean(),
+    })
+    .nullable(),
 })

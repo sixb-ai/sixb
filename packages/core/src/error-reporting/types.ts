@@ -193,16 +193,14 @@ export interface SixbOrchestratorDispatchFailedContext
 }
 
 /**
- * An orchestrator subscription fell behind the events log's retention, so it never saw some events
- * of `eventType`: the runs and schedules they would have started did not start. It continues with
- * the oldest retained event. A burst larger than the log's byte limit, or an orchestrator stopped
+ * The orchestrator fell behind the event log's retention, so it never saw some events: the runs and
+ * schedules they would have started did not start. It continues with the oldest retained event. A burst larger than the log's byte limit, or an orchestrator stopped
  * for longer than its age limit, causes this.
  */
 export interface SixbOrchestratorEventsMissedContext
   extends SixbFailureContext<"orchestrator.events.missed"> {
   readonly failure: SixbFailure<"internal.unexpected">
-  readonly eventType: string
-  /** The newest event the log discarded before the subscription read it. */
+  /** The newest event the log discarded before the orchestrator read it. */
   readonly lastTrimmedCursor: string
 }
 
