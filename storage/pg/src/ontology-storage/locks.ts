@@ -38,18 +38,28 @@ const MODES = ["delete", "write", "read", "exists"] as const satisfies readonly 
 
 /**
  * How many locks stand for what does not exist: the absent objects of a type, the free values of a
- * unique property. Few, so that a commit creating thousands of objects does not fill the lock table.
+ * unique property. Few, so that a commit relying on thousands of absences does not fill the lock
+ * table.
  */
 const ABSENCE_LOCKS = 16
+
+/**
+ * Of a type's absence locks, the one the next transaction takes to create its objects. Turns from a
+ * random start, so that the transactions of one process take different ones.
+ */
+let nextCreatingLock = Math.floor(Math.random() * ABSENCE_LOCKS)
+
+/** What a commit does with an object that has no row. */
+type Absence = "creates" | "relies"
 
 interface WantedObject {
   readonly ref: OntologyObjectRef
   readonly mode: ObjectLockMode
   /**
-   * How the commit holds its absence from the start: shared when it may create it, exclusive when
-   * it expects it missing. Unset, its absence is held only once no row is found.
+   * How the commit holds its absence from the start: it may create it, or expects it missing.
+   * Unset, it relies on the absence only once no row is found.
    */
-  readonly absence?: AdvisoryLockMode
+  readonly absence?: Absence
 }
 
 type ObjectsByMode = {
@@ -62,6 +72,8 @@ export class PgCommitLocks {
   private readonly keys = new Map<string, AdvisoryLockMode>()
   /** Objects this commit may create, absent when it locked them: see `assertStillAbsent`. */
   private readonly toCreate = new Set<string>()
+  /** Of each type's absence locks, the one this transaction takes to create objects. */
+  private readonly creatingLock = takeCreatingLock()
 
   constructor(private readonly sql: SQLClient) {}
 
@@ -127,10 +139,11 @@ export class PgCommitLocks {
 
   /**
    * Advisory keys first, all in one sorted statement, then the rows. An absent object has no row:
-   * its absence lock stands for it. A commit that may create it holds that lock shared, since two
-   * creators meet at the primary key, where the second finds its write overtaken. Any other commit
-   * relies on the absence: it takes the lock exclusively, then looks again for a row committed
-   * before it had it.
+   * its type's absence locks stand for it. A commit that may create one takes one of them
+   * exclusively, which leaves other creators the rest: two creators meet at the primary key, where
+   * the second finds its write overtaken. Any other commit relies on the absence: it holds them all
+   * shared, which keeps out every creator of the type but no other commit relying on an absence,
+   * then looks again for a row committed before it had it.
    */
   private async acquire(
     projectId: string,
@@ -141,11 +154,12 @@ export class PgCommitLocks {
       const held = this.objects.get(objectRefKey(ref))
       return held === undefined || ROW_LOCKS[held].rank < ROW_LOCKS[mode].rank
     })
-    const absenceKeys = new Map<string, AdvisoryLockMode>()
-    for (const { ref, absence } of wanted) {
-      const key = absentObjectKey(projectId, ref)
-      if (absence && absenceKeys.get(key) !== "exclusive") absenceKeys.set(key, absence)
-    }
+    const relies = wanted.filter(({ absence }) => absence === "relies")
+    const creates = wanted.filter(({ absence }) => absence === "creates")
+    const absenceKeys = new Map([
+      ...relyingKeys(projectId, relies),
+      ...this.creatingKeys(projectId, creates),
+    ])
 
     const { found } = await pipelined({
       keys: this.lockKeys(new Map([...absenceKeys, ...keys])),
@@ -153,21 +167,30 @@ export class PgCommitLocks {
     })
 
     const absent = wanted.filter(({ ref }) => !found.has(objectRefKey(ref)))
-    for (const { ref } of absent.filter(({ absence }) => absence === "shared")) {
+    for (const { ref } of absent.filter(({ absence }) => absence === "creates")) {
       this.toCreate.add(objectRefKey(ref))
     }
 
     const missing = absent.filter(({ absence }) => absence === undefined)
     if (missing.length > 0) {
       await pipelined({
-        keys: this.lockKeys(
-          new Map(missing.map(({ ref }) => [absentObjectKey(projectId, ref), "exclusive"]))
-        ),
+        keys: this.lockKeys(new Map(relyingKeys(projectId, missing))),
         rows: this.lockRows(projectId, missing),
       })
     }
 
     for (const { ref, mode } of wanted) this.objects.set(objectRefKey(ref), mode)
+  }
+
+  /** One absence lock of each type it may create objects of, exclusively. */
+  private creatingKeys(
+    projectId: string,
+    objects: readonly WantedObject[]
+  ): [string, AdvisoryLockMode][] {
+    return typesOf(objects).map((objectTypeId) => [
+      absentObjectKey(projectId, objectTypeId, this.creatingLock),
+      "exclusive",
+    ])
   }
 
   private async lockKeys(modes: ReadonlyMap<string, AdvisoryLockMode>): Promise<void> {
@@ -250,9 +273,9 @@ function wantedObjects(
     readonly expectedMissing?: readonly OntologyObjectRef[]
   } = {}
 ): WantedObject[] {
-  const absences = new Map<string, AdvisoryLockMode>([
-    ...(absent.creates ?? []).map((ref) => [objectRefKey(ref), "shared"] as const),
-    ...(absent.expectedMissing ?? []).map((ref) => [objectRefKey(ref), "exclusive"] as const),
+  const absences = new Map<string, Absence>([
+    ...(absent.creates ?? []).map((ref) => [objectRefKey(ref), "creates"] as const),
+    ...(absent.expectedMissing ?? []).map((ref) => [objectRefKey(ref), "relies"] as const),
   ])
   const wanted = new Map<string, WantedObject>()
   for (const mode of MODES) {
@@ -309,13 +332,31 @@ function typeKeys(projectId: string, types: MaterializationTypeLocks): string[] 
   ]
 }
 
-function absentObjectKey(projectId: string, ref: OntologyObjectRef): string {
-  return ontologyLockKey(
-    "absent-objects",
-    projectId,
-    ref.objectTypeId,
-    absenceBucket(ref.primaryId)
+function takeCreatingLock(): number {
+  const lock = nextCreatingLock
+  nextCreatingLock = (nextCreatingLock + 1) % ABSENCE_LOCKS
+  return lock
+}
+
+function absentObjectKey(projectId: string, objectTypeId: string, lock: number): string {
+  return ontologyLockKey("absent-objects", projectId, objectTypeId, String(lock))
+}
+
+/** Every absence lock of each type, shared, as a commit relying on an absence holds them. */
+function relyingKeys(
+  projectId: string,
+  objects: readonly WantedObject[]
+): [string, AdvisoryLockMode][] {
+  return typesOf(objects).flatMap((objectTypeId) =>
+    Array.from({ length: ABSENCE_LOCKS }, (_, lock): [string, AdvisoryLockMode] => [
+      absentObjectKey(projectId, objectTypeId, lock),
+      "shared",
+    ])
   )
+}
+
+function typesOf(objects: readonly WantedObject[]): string[] {
+  return [...new Set(objects.map(({ ref }) => ref.objectTypeId))]
 }
 
 /** Held shared by who gives the value to an object, exclusively by who expects it free. */
