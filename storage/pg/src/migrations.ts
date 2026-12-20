@@ -546,6 +546,7 @@ export const postgresStorageMigrations = defineStorageMigrations<PostgresMigrati
     pgSql("150-projection-chunk-commits", projectionChunkCommitsSql),
     pgSql("151-drop-replacement-plans", dropReplacementPlansSql),
     pgSql("152-telemetry-writers", telemetryWritersSql),
+    pgSql("153-link-source-row-indexes", linkSourceRowIndexesSql),
   ],
 })
 
@@ -744,3 +745,6 @@ import dropReplacementPlansSql from "./migrations/151-drop-replacement-plans.sql
   type: "text",
 }
 import telemetryWritersSql from "./migrations/152-telemetry-writers.sql" with { type: "text" }
+import linkSourceRowIndexesSql from "./migrations/153-link-source-row-indexes.sql" with {
+  type: "text",
+}
