@@ -393,6 +393,12 @@ export interface Storage {
    * A storage that leaves it out is taken to reach every process that opens it.
    */
   readonly scope?: ProviderScope
+  /**
+   * How many operations this provider runs side by side in this process; further ones wait their
+   * turn. Workers size the runs they start at once from it. A provider that leaves it out is taken
+   * to run one at a time.
+   */
+  readonly maxConcurrentOperations?: number
   objects: ObjectStorage
   timeseries: TimeseriesStorage
   ontology: OntologyStorage
