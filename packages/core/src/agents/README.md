@@ -10,7 +10,7 @@ run-session-children.ts    a turn's children
 run-liveness.ts            ending a run whose lease lapsed
 run-fence.ts               AgentExecutionLostError, and the writes that report it
 run-turn.ts                what a turn or child starts from: AgentRunContext
-run-events.ts              the stream sink a session publishes live records through
+run-stream.ts              the stream sink a session publishes live records through
 workflow-node-session.ts   WorkflowAgentNodeSession: workflow agent steps
 ```
 

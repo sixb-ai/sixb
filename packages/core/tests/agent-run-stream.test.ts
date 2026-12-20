@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { InMemoryBroker } from "@sixb/core"
 import { AGENT_ACTIVITY_STREAM_ID } from "@sixb/core/agents/streams"
 import type { ConversationAgentRunRecord, SubagentRunRecord } from "@sixb/core/storage"
-import { SILENT_STREAM_SINK, withAgentActivityStream } from "../src/agents/run-events"
+import { SILENT_STREAM_SINK, withAgentActivityStream } from "../src/agents/run-stream"
 
 function runRecord(status: ConversationAgentRunRecord["status"]): ConversationAgentRunRecord {
   return {

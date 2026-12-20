@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { InMemoryBroker } from "../src"
-import { createBrokerStreamSink } from "../src/agents/run-events"
+import { createBrokerStreamSink } from "../src/agents/run-stream"
 import {
   type AgentRunStreamEvent,
   agentRunStepsStreamId,
