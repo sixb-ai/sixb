@@ -6,6 +6,16 @@ import type { SQLClient } from "../pg-client"
  * recorded, the candidates that were never published, and the versions this empties. Rows go before
  * the root they reference, and roots before their version. This release leaves none of it, so once
  * a project is drained each pass only finds that out.
+ *
+ * It runs for one release. To delete in the next one, whose migration deletes what is left:
+ * - this file, `purgeRetired` and `PurgeRetiredSourceRootsInput` in core's `storage/ontology/sources.ts`,
+ *   and `purgeRetiredSources` in `maintenance/ontology-maintenance.ts`;
+ * - `ontology_source_roots.retired_at` and `deleted`, with every filter on them, and `staging_ordinal`;
+ * - the columns of `ontology_sources` that nothing reads (`PgOntologySourceRow` lists those in use);
+ * - the table `ontology_commit_touches`, and its line in `branches/tables.ts`.
+ *
+ * `superseded` versions are no leftover: the live roots they hold are still the source's
+ * (`source-roots.ts`).
  */
 export async function purgeRetiredSourceRoots(
   sql: SQLClient,

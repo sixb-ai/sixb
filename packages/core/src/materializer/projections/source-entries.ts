@@ -68,16 +68,13 @@ export function deletedRoot(
 }
 
 /**
- * What every assertion of a root hashes to, in whatever order the projection made them. A
- * migration that rewrites a root's stored rows clears its hash: a later definition that maps a
+ * What every assertion of a root hashes to, in whatever order the projection made them, and the
+ * bytes it was computed from.
+ *
+ * A migration that rewrites a root's stored rows clears its hash: a later definition that maps a
  * removed property back would make assertions that hash as the old ones did, and the root, which
  * lost the property, would be left out.
  */
-export function hashSourceRootAssertions(assertions: readonly ProjectionSourceAssertion[]): string {
-  return weighAssertions(assertions).assertionsHash
-}
-
-/** The hash of the assertions, and the bytes it was computed from. */
 function weighAssertions(assertions: readonly ProjectionSourceAssertion[]): {
   readonly assertionsHash: string
   readonly bytes: number
