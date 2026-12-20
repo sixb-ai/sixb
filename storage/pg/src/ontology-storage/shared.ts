@@ -51,7 +51,7 @@ export interface PgOntologyCommitRow {
   readonly committed_at: Date | string
 }
 
-/** What the source's record reads of its row. The other columns are the previous release's. */
+/** What the source's record reads of its row. Other columns go with `source-cleanup.ts`. */
 export interface PgOntologySourceRow {
   readonly project_id: string
   readonly source_id: string
@@ -203,9 +203,4 @@ export function claimedOutboxDraft(row: PgOntologyOutboxRow): ClaimedOutboxDraft
 
 export function jsonTupleExpression(parts: readonly string[]): string {
   return `concat('[', ${parts.join(", ',', ")}, ']')`
-}
-
-/** The canonical JSON key of a row's identity columns, as `objectRefKey`/`linkRefKey` render it. */
-export function columnKeyExpression(columns: readonly string[]): string {
-  return jsonTupleExpression(columns.map((column) => `to_jsonb(${column})::text`))
 }

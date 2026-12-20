@@ -80,7 +80,7 @@ export const PG_BRANCH_EMPTY_TABLES: readonly string[] = [
   // The branch's migrations write their own history.
   "sixb_migrations",
 
-  // Written only by a release from before migration 151 while it stops; nothing reads it.
+  // Written only by a process from before migration 151 that was not stopped; nothing reads it.
   "ontology_commit_touches",
 
   // Sessions, credentials, invitations and sign-in attempts.

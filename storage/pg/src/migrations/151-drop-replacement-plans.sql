@@ -33,7 +33,8 @@ BEGIN
     ontology_replacement_plans, ontology_commit_touch_horizons;
   ALTER TABLE ontology_commits DROP COLUMN xact_id;
 
-  -- The processes of the previous release still write here while they are being replaced.
+  -- Kept empty, not dropped: every commit of the previous release writes here, and one of its
+  -- processes that was not stopped would fail the edits it receives.
   TRUNCATE ontology_commit_touches;
 
   -- They found the versions their cleanup had emptied through it.

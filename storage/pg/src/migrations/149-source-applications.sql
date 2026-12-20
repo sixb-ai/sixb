@@ -2,7 +2,8 @@
 -- says which run is applying it, and which versions it holds part of.
 --
 -- Roots no longer follow each other in the order their run staged them, so nothing numbers them:
--- `staging_ordinal` stays for the workers of the previous release, until they are gone.
+-- `staging_ordinal` stays, so that a worker of the previous release that was not stopped still
+-- writes rows this schema takes.
 --
 -- Nothing here reads or rewrites a row, whatever the tables hold. Each lock gives way to a long
 -- query, since every other query would wait behind it, and the migration fails cleanly if that

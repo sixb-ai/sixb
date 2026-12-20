@@ -127,7 +127,7 @@ export interface ListCreatedObjectsInput {
 export interface SourceRootWrite {
   readonly root: ProjectionEntityRef
   readonly assertions: readonly ProjectionSourceAssertion[]
-  /** What the assertions hash to (`hashSourceRootAssertions`). */
+  /** What the assertions hash to, in whatever order the projection made them. */
   readonly assertionsHash: string
 }
 
@@ -205,7 +205,8 @@ export interface OntologySourceStorage {
   writeChunk(input: WriteSourceChunkInput): Promise<void>
   /**
    * Deletes, a bounded number at a time, the rows an earlier release left behind that nothing
-   * reads, and returns how many it deleted. Absent from a store that keeps none.
+   * reads, and returns how many it deleted. Absent from a store that keeps none. It goes with the
+   * rows: `source-cleanup.ts` in `@sixb/pg` says what else does.
    */
   purgeRetired?(input: PurgeRetiredSourceRootsInput): Promise<number>
 }
