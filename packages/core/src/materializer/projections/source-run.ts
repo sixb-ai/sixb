@@ -240,7 +240,10 @@ export class ProjectionSourceRun {
         ? command.identity
         : createCommitIdentity({
             projectId: context.projectId,
-            idempotencyKey: createProjectionChunkIdempotencyKey(runIdentity, batchOrdinal),
+            idempotencyKey: createProjectionChunkIdempotencyKey(
+              command.execution.projectionRunId,
+              batchOrdinal
+            ),
             normalizedCallerIntent: { source, datasetVersion },
           })
 

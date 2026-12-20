@@ -396,7 +396,7 @@ describe("ontology materializer projection replacement", () => {
     ).rejects.toThrow("execution token is stale")
   })
 
-  test("refuses a run whose version another run applied meanwhile", async () => {
+  test("refuses a run whose source another run moved meanwhile", async () => {
     const { materializer, storage, projections } = createMaterializerFixture()
     const datasetVersion = {
       datasetId: "devices",
@@ -439,7 +439,7 @@ describe("ontology materializer projection replacement", () => {
     })
     resumed.resolve()
 
-    await expect(losing).rejects.toMatchObject({ kind: "idempotency" })
+    await expect(losing).rejects.toMatchObject({ kind: "source-materialization" })
     await materializer.projections.finishRun({
       protocol: "replacement",
       source: { projectionId: "devices" },

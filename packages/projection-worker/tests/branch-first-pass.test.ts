@@ -110,7 +110,7 @@ function branchCopy(production: InMemoryStorage): InMemoryStorage {
 }
 
 // Red check: in ProjectionRunDispatcher.dispatch (`projections/run-dispatch.ts`), drop the return
-// on `applied?.projectionRunId === runId && !applied.applying`: the first pass queues a run for the applied version.
+// on `holdsWhole`: the first pass queues a run for the applied version.
 test("a branch's first pass projects nothing production applied, then one run per commit", async () => {
   const lake = new InMemoryLakeStorage()
   const production = hostOn(new InMemoryStorage(), lake)
@@ -164,7 +164,7 @@ class InterruptedLake extends InMemoryLakeStorage {
   }
 }
 
-// Red check: in ProjectionRunDispatcher.dispatch, drop `&& !applied.applying`: the branch takes the
+// Red check: in `holdsWhole` (`projections/run-dispatch.ts`), drop `!source.applying`: the branch takes the
 // version for applied, and never gets the rest of it.
 test("a branch copied in the middle of a run applies the rest of its version", async () => {
   const warn = spyOn(console, "warn").mockImplementation(() => undefined)

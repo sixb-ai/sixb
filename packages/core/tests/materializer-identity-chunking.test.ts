@@ -4,7 +4,6 @@ import { chunkBySize } from "../src/materializer/shared/chunking"
 import {
   createCommitId,
   createCommitIdentity,
-  createProjectionIdempotencyKey,
   createProjectionTelemetryIdempotencyKey,
   createTimedCommitIdentity,
   sha256Canonical,
@@ -56,50 +55,6 @@ describe("materializer identity", () => {
     })
     expect(() => timestampCommitIdentity(identity, new Date("invalid"))).toThrow(
       "Materialization commit time must be a valid date."
-    )
-  })
-
-  test("hashes the complete projection replacement identity without delimiter collisions", () => {
-    const key = createProjectionIdempotencyKey(projectionIdentity)
-
-    expect(key).toMatch(/^projection:replace:[0-9a-f]{64}$/)
-    expect(key).toBe(createProjectionIdempotencyKey(projectionIdentity))
-    expect(key).not.toBe(
-      createProjectionIdempotencyKey({
-        ...projectionIdentity,
-        projectionId: "projection",
-        datasetVersion: {
-          ...projectionIdentity.datasetVersion,
-          datasetId: "a:dataset:b",
-        },
-      })
-    )
-    expect(key).not.toBe(
-      createProjectionIdempotencyKey({
-        ...projectionIdentity,
-        ontologyRevision: "ontology:other",
-      })
-    )
-    expect(key).not.toBe(
-      createProjectionIdempotencyKey({
-        ...projectionIdentity,
-        projectionKind: "link",
-      })
-    )
-    expect(key).not.toBe(
-      createProjectionIdempotencyKey({
-        ...projectionIdentity,
-        datasetVersion: {
-          ...projectionIdentity.datasetVersion,
-          createdAt: "2026-01-02T03:04:06.000Z",
-        },
-      })
-    )
-    expect(key).not.toBe(
-      createProjectionIdempotencyKey({
-        ...projectionIdentity,
-        ownershipHash: "ownership:other",
-      })
     )
   })
 

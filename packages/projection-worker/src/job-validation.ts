@@ -16,6 +16,7 @@ import {
 import {
   createProjectionRunId,
   getProjectionRegistry,
+  isProjectionRunId,
   type ProjectionDispatchDescriptor,
   projectionTargetOf,
 } from "@sixb/core/internal/projections"
@@ -223,8 +224,7 @@ function validatePinnedMarkings(input: {
 }
 
 export function assertProjectionJobId(projectId: string, job: ProjectionJob): void {
-  const expected = createProjectionRunId(projectId, job)
-  if (job.id === expected) return
+  if (isProjectionRunId(projectId, job, job.id)) return
   throw createSixbError(
     "projection.run_identity_mismatch",
     `[SixbProjectionWorker] Projection job id '${job.id}' does not match its pinned semantic identity.`,
@@ -232,7 +232,7 @@ export function assertProjectionJobId(projectId: string, job: ProjectionJob): vo
       details: {
         ...projectionRunContext(job),
         identityMismatches: collectIdentityMismatches([
-          { field: "runId", expected, actual: job.id },
+          { field: "runId", expected: createProjectionRunId(projectId, job), actual: job.id },
         ]),
       },
     }

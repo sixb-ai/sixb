@@ -24,17 +24,13 @@ export function createRuntimeIdempotencyKey(requestId: string): string {
   return `runtime:${requestId}`
 }
 
-type ReplacementMaterializationIdentity = Extract<
-  ProjectionMaterializationIdentity,
-  { readonly protocol: "replacement" }
->
 type TelemetryMaterializationIdentity = Extract<
   ProjectionMaterializationIdentity,
   { readonly protocol: "telemetry" }
 >
 
 function projectionIdentityTuple(
-  input: ProjectionMaterializationIdentity
+  input: TelemetryMaterializationIdentity
 ): readonly [string, string, string, string, string, string, string, string, string] {
   return [
     input.projectionId,
@@ -49,18 +45,17 @@ function projectionIdentityTuple(
   ]
 }
 
-export function createProjectionIdempotencyKey(
-  identity: ReplacementMaterializationIdentity
-): string {
-  return `projection:replace:${sha256Canonical(projectionIdentityTuple(identity))}`
+/** The commit that ends a run. Two runs may apply one version, so each names its own commits. */
+export function createProjectionIdempotencyKey(projectionRunId: string): string {
+  return `projection:replace:${projectionRunId}`
 }
 
-/** One commit of a run before the one that ends it, which `createProjectionIdempotencyKey` names. */
+/** One commit of a run before the one that ends it. */
 export function createProjectionChunkIdempotencyKey(
-  identity: ReplacementMaterializationIdentity,
+  projectionRunId: string,
   batchOrdinal: number
 ): string {
-  return `projection:chunk:${sha256Canonical([...projectionIdentityTuple(identity), batchOrdinal])}`
+  return `projection:chunk:${projectionRunId}:${batchOrdinal}`
 }
 
 export function createRuntimeTelemetryIdempotencyKey(requestId: string): string {

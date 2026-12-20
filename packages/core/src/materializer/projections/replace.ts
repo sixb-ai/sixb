@@ -18,7 +18,7 @@ import type { ProjectionRegistry } from "../../projections/registry"
 import { mayReadChanges } from "../../projections/revision"
 import type { OntologyCommitRecord, OntologySourceRecord } from "../../storage/ontology"
 import type { MaterializerContext, MaterializerStorage } from "../context"
-import { replayCommitRecord, withSerializationRetry } from "../execution/commit-lifecycle"
+import { withSerializationRetry } from "../execution/commit-lifecycle"
 import { lockProjectionRunForMaterialization } from "../execution/run-correlation"
 import {
   assertMaterializerRunExecution,
@@ -130,7 +130,7 @@ function prepareProjectionReplacement(
   })
   const identity = createCommitIdentity({
     projectId: context.projectId,
-    idempotencyKey: createProjectionIdempotencyKey(runIdentity),
+    idempotencyKey: createProjectionIdempotencyKey(execution.projectionRunId),
     normalizedCallerIntent: { source, datasetVersion },
   })
   const withdrawCreatesBefore = missingRemovalReadAt(resolved, raw.input.sourceReadAt)
@@ -219,12 +219,10 @@ async function admitProjectionExecution(
           capabilityErrorMessage:
             "Storage does not provide projection run capabilities required by source replacement.",
         })
-        const commit = await replayCommitRecord(
-          context,
-          command.identity,
-          command.scopeExecution.executionId,
-          storage
-        )
+        const commit = await storage.ontology.commits.getByOrigin({
+          projectId: context.projectId,
+          origin: { kind: "projection", projectionRunId: command.execution.projectionRunId },
+        })
         return commit ? projectionReplayResult(commit, command) : null
       },
       { isolation: "readCommitted" }
@@ -237,8 +235,8 @@ function projectionReplayResult(
   command: PreparedProjectionReplacement
 ): ProjectionCommitResult {
   if (
-    commit.origin.kind !== "projection" ||
-    commit.origin.projectionRunId !== command.execution.projectionRunId ||
+    commit.executionId !== command.scopeExecution.executionId ||
+    commit.requestHash !== command.identity.requestHash ||
     commit.result.kind !== "projection"
   ) {
     throw new MaterializationConflictError(
