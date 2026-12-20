@@ -18,7 +18,7 @@ const sixb = await createSixb({
 ```
 
 `logger` controls process output. `observability.logs` independently controls
-the temporary broker copy shown on the app's Logs page, including its capture
+the copy kept in storage and shown on the app's Logs page, including its capture
 level and retention limits.
 
 - `new PinoLogger()` writes structured JSON to stdout at `info`.

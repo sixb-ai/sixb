@@ -1,65 +1,69 @@
 import { SixbCliError } from "./errors"
 import type { LoadedSixbHost } from "./loadSixb"
 import type { ProductionRole } from "./production-roles"
+import type { WorkerType } from "./worker-registry"
+
+const STORAGE_REPLACEMENT = "@sixb/pg"
+const BROKER_REPLACEMENTS = "@sixb/broker-redis or @sixb/broker-nats"
 
 /**
- * The provider slots that can hold state no other process sees.
+ * Whether storage holds its rows in this process, where no other role sees them.
  *
- * Each declares its own scope. Work waits in storage's rows, so a role on an in-memory storage
- * claims only what it wrote itself. A file-backed storage declares none, because whether a
- * directory is a shared mount is not something the runtime can know, and a guess would either
- * block a single-node deployment or give false confidence about a multi-replica one.
+ * A file-backed storage declares no scope, because whether a directory is a shared mount is not
+ * something the runtime can know, and a guess would either block a single-node deployment or give
+ * false confidence about a multi-replica one.
  */
-const SLOTS = [
-  {
-    name: "storage",
-    isProcessLocal: (sixb: LoadedSixbHost) => sixb.storage.scope === "process",
-    configured: (sixb: LoadedSixbHost) => providerName(sixb.storage),
-    replacements: "@sixb/pg",
-  },
-  {
-    name: "broker",
-    isProcessLocal: (sixb: LoadedSixbHost) => sixb.broker.scope === "process",
-    configured: (sixb: LoadedSixbHost) => providerName(sixb.broker),
-    replacements: "@sixb/broker-redis or @sixb/broker-nats",
-  },
-] as const
-
-export interface ProcessLocalProvider {
-  /** The config slot: `storage` or `broker`. */
-  readonly slot: string
-  /** The configured class, so an operator can find it in `sixb.config.ts`. */
-  readonly configured: string
-  readonly replacements: string
+function isStorageProcessLocal(sixb: LoadedSixbHost): boolean {
+  return sixb.storage.scope === "process"
 }
 
-/** The same detection as {@link assertShareableProviders}, without the refusal. */
-export function findProcessLocalProviders(sixb: LoadedSixbHost): readonly ProcessLocalProvider[] {
-  return SLOTS.filter((slot) => slot.isProcessLocal(sixb)).map((slot) => ({
-    slot: slot.name,
-    configured: slot.configured(sixb),
-    replacements: slot.replacements,
-  }))
+/** A broker that reaches this process alone: nothing is lost with it, some of it shows later. */
+export function isBrokerProcessLocal(sixb: LoadedSixbHost): boolean {
+  return sixb.broker.scope === "process"
 }
 
 /**
- * Refuses to start a production role whose storage or broker cannot cross a process boundary.
+ * Refuses to start a production role whose storage cannot cross a process boundary.
  *
- * Deployed unchanged, the scaffolded in-memory providers give each role a private copy: the
- * orchestrator queues runs, the worker claims from an empty table, and nothing reports a problem.
- * Throws rather than warns, because an inert deployment is indistinguishable from an idle one.
+ * Deployed unchanged, in-memory storage gives each role a private copy: the orchestrator queues
+ * runs, the worker claims from an empty table, and nothing reports a problem. Throws rather than
+ * warns, because an inert deployment is indistinguishable from an idle one.
  */
-export function assertShareableProviders(sixb: LoadedSixbHost, role: ProductionRole): void {
-  for (const offender of findProcessLocalProviders(sixb)) {
-    throw new SixbCliError(
-      `[SixbCLI] \`sixb serve ${role}\` requires a ${offender.slot} provider that can be shared ` +
-        `across processes, but this project configures ${offender.configured}, which only works ` +
-        `inside one process. Work and events written here would be invisible to every other role.`,
-      {
-        remediation: `Use ${offender.replacements}, or keep the in-memory provider for \`sixb dev\` only.`,
-      }
-    )
-  }
+export function assertShareableStorage(sixb: LoadedSixbHost, role: ProductionRole): void {
+  if (!isStorageProcessLocal(sixb)) return
+
+  throw new SixbCliError(
+    `[SixbCLI] \`sixb serve ${role}\` requires a storage provider that can be shared across ` +
+      `processes, but this project configures ${providerName(sixb.storage)}, which only works ` +
+      `inside one process. Work and events written here would be invisible to every other role.`,
+    {
+      remediation: `Use ${STORAGE_REPLACEMENT}, or keep the in-memory provider for \`sixb dev\` only.`,
+    }
+  )
+}
+
+/** What `sixb check` says of the providers no other process reaches. */
+export function processLocalWarnings(sixb: LoadedSixbHost): readonly string[] {
+  if (!isStorageProcessLocal(sixb)) return []
+
+  return [
+    `storage is ${providerName(sixb.storage)}, which only works inside one process. ` +
+      `\`sixb dev\` is fine; production roles will refuse to start. Use ${STORAGE_REPLACEMENT}.`,
+  ]
+}
+
+/** What a worker that runs apart from the app cannot show there without a shared broker. */
+export function separateBrokerWarnings(
+  sixb: LoadedSixbHost,
+  workerTypes: readonly WorkerType[]
+): readonly string[] {
+  if (!isBrokerProcessLocal(sixb) || !workerTypes.includes("agent")) return []
+
+  return [
+    "This project has no broker that its processes share. Agent replies from this worker show in " +
+      "the app once they end, not word by word. To show them as they are written, set `broker` to " +
+      `${BROKER_REPLACEMENTS}.`,
+  ]
 }
 
 /** `?.constructor`: the contracts are structural, so a prototype-less object satisfies them. */

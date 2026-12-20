@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs"
 import { LocalBlobStorage } from "@sixb/blob-local"
-import { createSixb, InMemoryBroker } from "@sixb/core"
+import { createSixb } from "@sixb/core"
 import { DuckLakeStorage } from "@sixb/ducklake"
 import { SqliteStorage } from "@sixb/sqlite"
 
@@ -9,7 +9,6 @@ mkdirSync(".sixb/lake", { recursive: true })
 
 export const sixb = createSixb({
   id: projectId,
-  broker: new InMemoryBroker(),
   storage: new SqliteStorage({ path: ".sixb" }),
   lakeStorage: new DuckLakeStorage({
     catalog: {

@@ -10,7 +10,7 @@ Export the result of `createSixb()` as `sixb`. This local configuration matches 
 // sixb.config.ts
 import { mkdirSync } from "node:fs"
 import { LocalBlobStorage } from "@sixb/blob-local"
-import { createSixb, InMemoryBroker } from "@sixb/core"
+import { createSixb } from "@sixb/core"
 import { DuckLakeStorage } from "@sixb/ducklake"
 import { SqliteStorage } from "@sixb/sqlite"
 
@@ -24,7 +24,6 @@ export const sixb = createSixb({
     dataPath: ".sixb/lake/data",
   }),
   blobStorage: new LocalBlobStorage({ basePath: ".sixb/blobs" }),
-  broker: new InMemoryBroker(),
 })
 ```
 
@@ -32,16 +31,15 @@ The CLI waits for the configuration to load before starting your project. `bun s
 
 ## Required providers
 
-Each project supplies these five providers:
+Each project supplies these three providers:
 
 | Option | Stores or handles |
 | --- | --- |
-| `storage` | Objects, relationships, telemetry, users, execution history, and the background work waiting for a worker. |
+| `storage` | Objects, relationships, telemetry, users, events, execution history, and the background work waiting for a worker. |
 | `lakeStorage` | Datasets and their versions. |
 | `blobStorage` | Uploaded files and other binary content. |
-| `broker` | Event delivery between parts of your project. |
 
-Choose implementations from [Infrastructure providers](../infrastructure/overview.md). In-memory messaging works locally because everything shares a process. [Production services](../deployment/overview.md) need persistent providers that they can share.
+Choose implementations from [Infrastructure providers](../infrastructure/overview.md). [Production services](../deployment/overview.md) need persistent providers that they can share.
 
 ## Optional services
 
@@ -49,6 +47,7 @@ Add services as your project needs them:
 
 | Option | Purpose | Guide |
 | --- | --- | --- |
+| `broker` | Show agent replies as they are written when the project runs as several processes. | [Infrastructure providers](../infrastructure/overview.md#live-text) |
 | `auth` | Sign-in and sessions. | [Authentication](../auth/authentication.md) |
 | `models` | Language and embedding models for AI and semantic search. | [AI](../models/overview.md) |
 | `sandboxes` | Execution environments for agent tools. | [Sandboxes](../sandboxes/overview.md) |

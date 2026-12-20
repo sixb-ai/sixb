@@ -19,6 +19,7 @@ import {
   defineWorkflowStep,
   events,
   fromForeignKey,
+  InMemoryBroker,
   link,
   ProjectionValidationError,
   prop,
@@ -118,6 +119,24 @@ describe("createSixb", () => {
         ...dependencies,
       })
     ).resolves.toBeDefined()
+  })
+
+  // Reproduce: pass `options.broker` through undefined in `SixbHost`; nothing starts without one.
+  test("keeps its live streams in memory when the project sets no broker", async () => {
+    const { broker: _broker, ...dependencies } = createTestRuntimeDeps()
+    const sixb = await createSixb({
+      projectRoot: emptyRoot,
+      ontologies: [
+        defineObjectType({
+          id: "Invoice",
+          name: "Invoice",
+          properties: [prop("id", "string", { required: true, primary: true })],
+        }),
+      ],
+      ...dependencies,
+    })
+
+    expect(sixb.broker).toBeInstanceOf(InMemoryBroker)
   })
 
   test("registers explicit definitions without project folders", async () => {

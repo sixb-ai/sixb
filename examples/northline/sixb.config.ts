@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs"
 import { magicLink } from "@sixb/auth-magic-link"
 import { LocalBlobStorage } from "@sixb/blob-local"
-import { createSixb, InMemoryBroker } from "@sixb/core"
+import { createSixb } from "@sixb/core"
 import { DuckLakeStorage } from "@sixb/ducklake"
 import { LocalSandboxFactory } from "@sixb/sandboxes-local"
 import { SmolvmSandboxFactory } from "@sixb/sandboxes-smolvm"
@@ -21,7 +21,7 @@ export const sixb = createSixb({
   id: "northline",
   models: { language: languageModels, decision: decisionModels, image: imageModels },
   tools: [lookupResponsePolicy],
-  broker: production?.broker ?? new InMemoryBroker(),
+  broker: production?.broker,
   storage: production?.storage ?? new SqliteStorage({ path: ".sixb" }),
   lakeStorage:
     production?.lakeStorage ??

@@ -39,7 +39,7 @@ import { createSixb } from "@sixb/core"
 import { vercelGateway } from "@sixb/vercel-ai-gateway"
 
 export const sixb = createSixb({
-  // ...storage, broker, queues, sandboxes
+  // ...storage, sandboxes
   models: {
     language: [vercelGateway("openai/gpt-5.5")],
     webSearch: [exaSearch({ apiKey: process.env.EXA_API_KEY! })],

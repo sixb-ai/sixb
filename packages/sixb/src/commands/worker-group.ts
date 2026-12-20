@@ -6,6 +6,7 @@ import { resolveDrainTimeoutMs, runUntilSignal, stopQuietly } from "../lib/role-
 const DEFAULT_WORKER_DRAIN_TIMEOUT_MS = 60_000
 
 import { stopSixbProviders, waitForWorkerFailure } from "../lib/runtime"
+import { separateBrokerWarnings } from "../lib/shareable-providers"
 import { migrateStorageForRole } from "../lib/storage-migration"
 import { resolveSubagentConcurrency, resolveWorkerConcurrency } from "../lib/worker-concurrency"
 import {
@@ -116,6 +117,7 @@ export async function runWorkerGroup(options: WorkerGroupOptions = {}) {
         ? ["No queue worker types are registered; the worker group process is idle."]
         : []),
       ...omittedWorkerWarnings(host, workerTypes),
+      ...separateBrokerWarnings(host, workerTypes),
     ]
 
     app.stop()

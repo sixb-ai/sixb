@@ -12,8 +12,22 @@ import type {
   BrokerSubscribeOptions,
 } from "./types"
 
-/** As long as Redis and NATS remember a key by default. */
+/** As long as Redis and NATS remember a key by default, while the stream holds its record. */
 const DEDUPE_WINDOW_MS = 120_000
+
+const DEFAULT_MAX_BYTES = 64 * 1024 * 1024
+
+/** What a record takes besides its JSON: its object, its place in the stream, its key. */
+const RECORD_OVERHEAD_BYTES = 256
+
+/** How often records past their age, and streams left empty, are dropped. */
+const SWEEP_MS = 30_000
+
+/** How long an empty stream nobody follows waits for the append that its `ensureStream` is for. */
+const EMPTY_STREAM_MS = 60_000
+
+/** The most a subscriber is handed at once, past the first record: what a slow one holds on to. */
+const DELIVERY_MAX_BYTES = 1024 * 1024
 
 // Payloads are validated by assertBrokerPayload above the call site, so we can
 // skip the redundant validity walk that cloneJsonValue performs.
@@ -27,6 +41,7 @@ function cloneValidatedPayload(value: JsonValue): JsonValue {
 interface StoredRecord extends BrokerRecord {
   readonly publishedAtMs: number
   readonly byteSize: number
+  readonly idempotencyKey?: string
 }
 
 interface StoredStream {
@@ -34,8 +49,9 @@ interface StoredStream {
   nextSequence: bigint
   records: StoredRecord[]
   retainedBytes: number
-  /** The record each recent idempotency key stored, oldest first. */
+  /** The retained record each recent idempotency key stored, oldest first. */
   readonly deduped: Map<string, StoredRecord>
+  usedAtMs: number
 }
 
 interface Subscription {
@@ -52,16 +68,38 @@ interface Subscription {
 
 export interface InMemoryBrokerOptions {
   readonly streamRetention?: BrokerStreamRetention
+  /**
+   * The most every stream together keeps, 64 MiB by default. The streams written longest ago go
+   * first, whatever their own retention.
+   */
+  readonly maxBytes?: number
 }
 
+/**
+ * A broker for one process, in its memory: what it carries ends with the process. Records go at
+ * their age, a stream nobody follows goes once it is empty, and `maxBytes` bounds the whole.
+ */
 export class InMemoryBroker implements Broker {
   readonly scope = "process" as const
+  /** The stream written longest ago comes first. */
   private readonly streams = new Map<string, StoredStream>()
+  private readonly maxBytes: number
+  private retainedBytes = 0
+  /**
+   * Where the next stream starts. Past every cursor given before, by this process or by an earlier
+   * one, so that a cursor of a stream that is gone has expired instead of naming another record.
+   */
+  private firstSequence = BigInt(Date.now()) * 1_000n
+  private sweepTimer: ReturnType<typeof setTimeout> | undefined
   private readonly subscriptions = new Set<Subscription>()
   private readonly resolveStream: ReturnType<typeof createStreamRetentionResolver>
 
   constructor(options: InMemoryBrokerOptions = {}) {
     this.resolveStream = createStreamRetentionResolver(options.streamRetention)
+    this.maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES
+    if (!Number.isSafeInteger(this.maxBytes) || this.maxBytes <= 0) {
+      throw new BrokerError("maxBytes must be a positive integer")
+    }
   }
 
   async ensureStream(params: { projectId: string; stream: BrokerStreamDefinition }): Promise<void> {
@@ -110,6 +148,7 @@ export class InMemoryBroker implements Broker {
         payload: cloneValidatedPayload(record.payload as JsonValue),
         publishedAt: new Date(publishedAtMs).toISOString(),
         publishedAtMs,
+        idempotencyKey: record.idempotencyKey,
       }
       const sized = { ...storedRecord, byteSize: utf8Bytes(JSON.stringify(storedRecord)) }
 
@@ -121,8 +160,13 @@ export class InMemoryBroker implements Broker {
     }
 
     storedStream.records.push(...stored)
-    storedStream.retainedBytes += stored.reduce((total, record) => total + record.byteSize, 0)
+    for (const record of stored) {
+      storedStream.retainedBytes += record.byteSize
+      this.retainedBytes += record.byteSize + RECORD_OVERHEAD_BYTES
+    }
+    this.moveToLatest(params.projectId, storedStream)
     this.applyRetention(storedStream)
+    this.applyMaxBytes()
     const records = appended.map(toBrokerRecord)
     if (stored.length > 0) this.notify(params.projectId, params.streamId)
     return records
@@ -249,6 +293,7 @@ export class InMemoryBroker implements Broker {
     return () => {
       this.subscriptions.delete(subscription)
       subscription.controller.abort()
+      storedStream.usedAtMs = Date.now()
     }
   }
 
@@ -258,15 +303,18 @@ export class InMemoryBroker implements Broker {
     if (!storedStream) {
       storedStream = {
         definition: stream,
-        nextSequence: 1n,
+        nextSequence: this.firstSequence,
         records: [],
         retainedBytes: 0,
         deduped: new Map(),
+        usedAtMs: Date.now(),
       }
       this.streams.set(key, storedStream)
+      this.scheduleSweep()
     } else {
       // An existing stream takes the retention it is ensured with.
       storedStream.definition = stream
+      storedStream.usedAtMs = Date.now()
     }
     this.applyRetention(storedStream)
     return storedStream
@@ -333,11 +381,79 @@ export class InMemoryBroker implements Broker {
       }
     }
 
-    if (removeCount > 0) {
-      for (let index = 0; index < removeCount; index += 1) {
-        storedStream.retainedBytes -= records[index]!.byteSize
+    this.drop(storedStream, removeCount)
+  }
+
+  /** Forgets a stream's oldest records, and the keys that would give them back. */
+  private drop(storedStream: StoredStream, count: number): void {
+    if (count === 0) return
+
+    for (const record of storedStream.records.slice(0, count)) {
+      storedStream.retainedBytes -= record.byteSize
+      this.retainedBytes -= record.byteSize + RECORD_OVERHEAD_BYTES
+
+      const { idempotencyKey } = record
+      if (idempotencyKey !== undefined && storedStream.deduped.get(idempotencyKey) === record) {
+        storedStream.deduped.delete(idempotencyKey)
       }
-      storedStream.records = records.slice(removeCount)
+    }
+    storedStream.records = storedStream.records.slice(count)
+  }
+
+  private moveToLatest(projectId: string, storedStream: StoredStream): void {
+    const key = streamKey(projectId, storedStream.definition.id)
+    storedStream.usedAtMs = Date.now()
+    this.streams.delete(key)
+    this.streams.set(key, storedStream)
+  }
+
+  /** Empties the streams written longest ago; the one being written loses its oldest records. */
+  private applyMaxBytes(): void {
+    if (this.retainedBytes <= this.maxBytes) return
+
+    let left = this.streams.size
+    for (const stream of this.streams.values()) {
+      left -= 1
+      if (left > 0) {
+        this.drop(stream, stream.records.length)
+      } else {
+        this.drop(stream, this.countPastMaxBytes(stream))
+      }
+      if (this.retainedBytes <= this.maxBytes) return
+    }
+  }
+
+  private countPastMaxBytes({ records }: StoredStream): number {
+    let count = 0
+    for (let excess = this.retainedBytes - this.maxBytes; excess > 0; count += 1) {
+      excess -= records[count]!.byteSize + RECORD_OVERHEAD_BYTES
+    }
+    return count
+  }
+
+  private scheduleSweep(): void {
+    if (this.sweepTimer || this.streams.size === 0) return
+
+    this.sweepTimer = setTimeout(() => {
+      this.sweepTimer = undefined
+      this.sweep()
+      this.scheduleSweep()
+    }, SWEEP_MS)
+    this.sweepTimer.unref?.()
+  }
+
+  private sweep(): void {
+    const unused = Date.now() - EMPTY_STREAM_MS
+    const followed = new Set(
+      [...this.subscriptions].map(({ projectId, streamId }) => streamKey(projectId, streamId))
+    )
+
+    for (const [key, stream] of this.streams) {
+      this.applyRetention(stream)
+      if (stream.records.length > 0 || stream.usedAtMs > unused || followed.has(key)) continue
+
+      this.streams.delete(key)
+      if (stream.nextSequence > this.firstSequence) this.firstSequence = stream.nextSequence
     }
   }
 
@@ -359,6 +475,12 @@ export class InMemoryBroker implements Broker {
         `afterCursor '${afterCursor}' is outside the retained range for stream '${storedStream.definition.id}'. ` +
           `The next requested cursor sequence is '${requestedNextSequence}', but the earliest ` +
           `available cursor sequence is '${firstAvailableSequence}'.`
+      )
+    }
+    // A process that started later gave it, such as another one that serves the same page.
+    if (requestedNextSequence > storedStream.nextSequence) {
+      throw new BrokerCursorExpiredError(
+        `afterCursor '${afterCursor}' is past the end of stream '${storedStream.definition.id}'.`
       )
     }
   }
@@ -409,6 +531,7 @@ export class InMemoryBroker implements Broker {
         names: subscription.names,
         keys: subscription.keys,
         limit: 100,
+        maxBytes: DELIVERY_MAX_BYTES,
       })
       if (page.records.length === 0) {
         subscription.cursor = page.cursor ?? subscription.cursor
@@ -447,12 +570,15 @@ export class InMemoryBroker implements Broker {
     filters: {
       afterCursor?: string
       limit?: number
+      maxBytes?: number
       names?: readonly string[]
       keys?: readonly string[]
     }
   ): BrokerPage {
     const names = filters.names && filters.names.length > 0 ? new Set(filters.names) : undefined
     const keys = filters.keys && filters.keys.length > 0 ? new Set(filters.keys) : undefined
+    const { limit = Number.POSITIVE_INFINITY, maxBytes = Number.POSITIVE_INFINITY } = filters
+    let bytes = 0
     const afterCursor = filters.afterCursor ? BigInt(filters.afterCursor) : undefined
     const result: BrokerRecord[] = []
     let cursor = filters.afterCursor
@@ -466,7 +592,8 @@ export class InMemoryBroker implements Broker {
         continue
       }
       result.push(toBrokerRecord(record))
-      if (filters.limit !== undefined && result.length >= filters.limit) {
+      bytes += record.byteSize
+      if (result.length >= limit || bytes >= maxBytes) {
         stoppedAt = index + 1
         break
       }

@@ -50,6 +50,27 @@ function sinkWith(broker: InMemoryBroker, deltaWindowMs = 50) {
   return createBrokerStreamSink({ broker, projectId, deltaWindowMs })
 }
 
+// Reproduce: append without the second try in `BrokerStreamSink.append`; a turn that was quiet for
+// longer than its stream lives shows nothing more until it ends.
+test("a stream its broker forgot is made again for the next chunk", async () => {
+  const broker = new InMemoryBroker()
+  const sink = sinkWith(broker, 0)
+  const run = runRecord()
+  await sink.publishUiChunk({ run, chunkIndex: 0, chunk: { type: "start-step" } })
+
+  const streams = Reflect.get(broker, "streams") as Map<string, unknown>
+  streams.clear()
+  await sink.publishUiChunk({
+    run,
+    chunkIndex: 1,
+    chunk: { type: "text-delta", id: "t", delta: "x" },
+  })
+
+  expect(liveChunks(await liveEvents(broker))).toEqual([
+    { type: "text-delta", id: "t", delta: "x" },
+  ])
+})
+
 describe("agent run stream deltas", () => {
   test("go out as one record per span within the window, in order with what follows", async () => {
     const broker = new InMemoryBroker()

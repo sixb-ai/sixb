@@ -1,6 +1,6 @@
 import { checkStorageSchema } from "@sixb/core"
 import type { LoadedSixbHost } from "./loadSixb"
-import { findProcessLocalProviders } from "./shareable-providers"
+import { processLocalWarnings } from "./shareable-providers"
 
 /** An unreachable Postgres waits rather than refusing, so every probe is bounded. */
 const PROBE_TIMEOUT_MS = 5_000
@@ -26,8 +26,7 @@ export interface RuntimeCheck {
 /**
  * Probes the configured providers with read-only round trips.
  *
- * There is no `events` row because there is no events provider: `DomainEventService` is built over
- * the broker, so probing both was one round trip reported twice.
+ * There is no `events` row because there is no events provider: the event log is storage's.
  */
 export async function checkRuntimeHealth(
   sixb: LoadedSixbHost,
@@ -86,15 +85,7 @@ async function probeTimeseries(sixb: LoadedSixbHost): Promise<void> {
 async function probeBroker(sixb: LoadedSixbHost): Promise<void> {
   // `latestCursor` is the only read in the broker contract that neither writes nor
   // requires the stream to exist — it answers `undefined` for a missing one.
-  await sixb.events.latestCursor()
-}
-
-function processLocalWarnings(sixb: LoadedSixbHost): readonly string[] {
-  return findProcessLocalProviders(sixb).map(
-    (offender) =>
-      `${offender.slot} is ${offender.configured}, which only works inside one process. ` +
-      `\`sixb dev\` is fine; production roles will refuse to start. Use ${offender.replacements}.`
-  )
+  await sixb.broker.latestCursor({ projectId: sixb.id, streamId: "__sixb_check" })
 }
 
 /** `?.constructor`: the contracts are structural, so a prototype-less object satisfies them. */

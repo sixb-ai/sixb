@@ -25,7 +25,10 @@ export interface UseAgentActivityStreamOptions {
   readonly onError?: (message: string) => void
 }
 
-export type UseAgentActivityStreamResult = ReconnectingSocketState
+export interface UseAgentActivityStreamResult extends ReconnectingSocketState {
+  /** The feed does not carry every change: read what you show again from time to time. */
+  readonly partial: boolean
+}
 
 const DISCONNECTED: ReconnectingSocketState = { connected: false, reconnecting: false, error: null }
 
@@ -47,6 +50,7 @@ export function useAgentActivityStream(
   const onErrorRef = useRef(options.onError)
   onErrorRef.current = options.onError
   const [state, setState] = useState<ReconnectingSocketState>(DISCONNECTED)
+  const [partial, setPartial] = useState(false)
 
   useEffect(() => {
     if (!enabled) {
@@ -61,12 +65,15 @@ export function useAgentActivityStream(
       onApprovalActivity: (event) => onApprovalActivityRef.current?.(event),
       onComputerActivity: (event) => onComputerActivityRef.current?.(event),
       onThreadMoved: (event) => onThreadMovedRef.current?.(event),
-      onSubscribed: () => onSubscribedRef.current?.(),
+      onSubscribed: (subscription) => {
+        setPartial(subscription.partial)
+        onSubscribedRef.current?.()
+      },
       onError: (message) => onErrorRef.current?.(message),
       onStateChange: setState,
     })
     return () => socket.close()
   }, [enabled, reconnect, reconnectDelayMs, client])
 
-  return state
+  return { ...state, partial }
 }

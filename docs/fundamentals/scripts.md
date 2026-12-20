@@ -48,14 +48,6 @@ made stay made.
 
 Flags for `sixb` go before the script's path; everything after it goes to the script.
 
-With the in-memory broker of a local setup, a script runs beside `sixb dev`, not inside it:
-
-- Its changes are saved at once, but live updates and other event subscribers see them only
-  when `sixb dev` next picks up pending events, within a minute, or when it next starts.
-- It cannot append events of its own with `sixb.events`, which no other process would receive.
-  This fails with an error that says so. Append them from the app or the API, or use a shared
-  broker such as `@sixb/broker-redis`.
-
 Work the script starts, such as a workflow, a sync, or writing the changes it ingests into a
 dataset, waits in storage, and the workers of `sixb dev` take it.
 

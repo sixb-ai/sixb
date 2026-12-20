@@ -113,8 +113,9 @@ export interface AgentRunSession<TRun extends AgentRunRecord = AgentRunRecord> {
   readonly executionToken: string
   /**
    * Aborts once the run, or any run named in `cancelWith`, is cancelled: when the broker's cancel
-   * arrives, or at the claim or a lease renewal that reads a cancel recorded on the run. Also aborts,
-   * with an {@link AgentExecutionLostError}, once a renewal finds the run ended or taken over.
+   * arrives, or at the claim, a lease renewal or a look at storage that reads a cancel recorded on
+   * the run. Also aborts, with an {@link AgentExecutionLostError}, once a renewal finds the run ended
+   * or taken over.
    */
   readonly cancelled: AbortSignal
   /**
@@ -294,7 +295,6 @@ export interface AgentRunSessionHost extends AgentRunChildrenHost {
   readonly broker: Broker
   /** Where live records go; the host keeps them best effort (see isolateStreamSink). */
   readonly events: StreamSink
-  /** The project's domain events: what the run changes in artifacts is told there. */
   /** The project's security definitions, which decide a run's authority. */
   readonly security: SecurityDefinitionCatalog
   /** Where a project tool's logs go; the project's logging service when absent. */
@@ -437,7 +437,11 @@ export async function openAgentRunSession<TRun extends AgentRunRecord>(
     return requestedBy
   }
 
-  const cancel = await watchAgentRunCancel(host, [run.id, ...cancelWith])
+  const cancellable = [run.id, ...cancelWith]
+  const cancel = await watchAgentRunCancel(host, cancellable, async () => {
+    const runs = await agents.runs.getByIds({ projectId: host.projectId, ids: cancellable })
+    return runs.some((current) => current.cancelRequestedAt !== undefined)
+  })
   // A cancel recorded on the run reaches a runner the broker's cancel did not: at the claim, and at
   // each renewal of its lease.
   const recordedCancel = new AbortController()
@@ -847,13 +851,18 @@ export function agentRunPeople(
   }
 }
 
+/** How often storage is read for a cancel while the broker may not carry it here. */
+const RECORDED_CANCEL_MS = 2_000
+
 /**
  * Watch runs for a cancel, best effort: failing to attach a watch costs that run its
- * cancellability, never the run itself. `stop` unsubscribes.
+ * cancellability, never the run itself. A broker of this process alone does not carry the cancel of
+ * another, so `isRecorded` then looks for it in storage. `stop` unsubscribes.
  */
 export async function watchAgentRunCancel(
   host: Pick<AgentRunSessionHost, "projectId" | "broker">,
-  runIds: readonly string[]
+  runIds: readonly string[],
+  isRecorded: () => Promise<boolean>
 ): Promise<{
   readonly signal: AbortSignal
   abort(reason: unknown): void
@@ -870,10 +879,30 @@ export async function watchAgentRunCancel(
       })
     )
   )
+
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let stopped = false
+  const schedule = () => {
+    if (stopped || controller.signal.aborted) return
+    timer = setTimeout(() => void look(), RECORDED_CANCEL_MS)
+    timer.unref?.()
+  }
+  const look = async () => {
+    try {
+      if (await isRecorded()) controller.abort()
+    } catch (error) {
+      console.error(`[Sixb] Agent run '${runIds[0]}' could not be read for a cancel:`, error)
+    }
+    schedule()
+  }
+  if (host.broker.scope === "process") schedule()
+
   return {
     signal: controller.signal,
     abort: (reason) => controller.abort(reason),
     stop: () => {
+      stopped = true
+      clearTimeout(timer)
       for (const unsubscribe of unsubscribes) unsubscribe?.()
     },
   }

@@ -129,7 +129,8 @@ at, as their server vouched for it. A server shares its people's states at most 
 document's stream.
 
 An update the stream no longer holds reaches storage with a write-back, so a server that missed it
-gets it then.
+gets it then. On a broker that only its own process reaches, that is how every edit of another
+server arrives, and its people's presence does not.
 
 ## Lifetime
 

@@ -83,21 +83,18 @@ describe("checkRuntimeHealth", () => {
     expect(health.storage).toEqual({ ok: false, message: "InMemoryStorage · timed out after 25ms" })
   })
 
-  test("warns before deployment about providers that cannot cross a process", async () => {
+  test("warns before deployment about storage that cannot cross a process", async () => {
     const health = await checkRuntimeHealth(runtime())
 
     // Same detection that makes a production role refuse to start, reported at the point
     // where it is still cheap to change — a role refusing to boot is correct but late.
-    expect(health.warnings).toHaveLength(2)
+    expect(health.warnings).toHaveLength(1)
     expect(health.warnings.join("\n")).toContain("storage is InMemoryStorage")
-    expect(health.warnings.join("\n")).toContain("broker is InMemoryBroker")
     expect(health.warnings.join("\n")).toContain("@sixb/pg")
   })
 
-  test("stays quiet when both process-local slots are shareable", async () => {
-    const health = await checkRuntimeHealth(
-      runtime({ broker: sharedBroker(), storage: { scope: "shared" } })
-    )
+  test("stays quiet when storage is shareable, whatever the broker", async () => {
+    const health = await checkRuntimeHealth(runtime({ storage: { scope: "shared" } }))
 
     expect(health.warnings).toEqual([])
     expect(health.broker.ok).toBe(true)
@@ -105,11 +102,7 @@ describe("checkRuntimeHealth", () => {
 })
 
 function runtime(
-  overrides: {
-    migrators?: readonly StorageMigrator[]
-    broker?: unknown
-    storage?: { readonly scope: "shared" }
-  } = {}
+  overrides: { migrators?: readonly StorageMigrator[]; storage?: { readonly scope: "shared" } } = {}
 ): LoadedSixbHost {
   const storage = Object.assign(new InMemoryStorage(), {
     ...(overrides.migrators ? { migrators: overrides.migrators } : {}),
@@ -117,20 +110,11 @@ function runtime(
   })
 
   return {
+    id: "cli-health",
     projectId: "cli-health",
     storage,
-    broker: overrides.broker ?? new InMemoryBroker(),
-    events: { latestCursor: async () => undefined },
+    broker: new InMemoryBroker(),
   } as unknown as LoadedSixbHost
-}
-
-/** A broker that declares itself shareable, the way a real one does. */
-function sharedBroker() {
-  const inner = new InMemoryBroker()
-  return new (class SharedBroker {
-    scope = "shared" as const
-    latestCursor = inner.latestCursor.bind(inner)
-  })()
 }
 
 function currentStatus(): MigrationStatus {

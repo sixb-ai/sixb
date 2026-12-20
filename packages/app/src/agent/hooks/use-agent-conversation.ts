@@ -111,7 +111,7 @@ import type {
   LanguageModel,
 } from "../types"
 import { folderName } from "../utils/folders"
-import { markThreadReadsStale, threadQueryOptions } from "./thread-queries"
+import { activityRecoveryPollMs, markThreadReadsStale, threadQueryOptions } from "./thread-queries"
 import {
   ComputerUnavailableError,
   type NewThreadPlaceBody,
@@ -313,9 +313,7 @@ export function useAgentConversation({
     },
   })
 
-  // The project activity feed is primary. Poll only as a focus-aware recovery path while the
-  // socket is unavailable, rather than opening one connection per background thread.
-  const recoveryPollMs = !activityStream.connected || activityStream.error ? 10_000 : false
+  const recoveryPollMs = activityRecoveryPollMs(activityStream)
   // A thread's messages are its heaviest read, so they follow less often while the feed is away;
   // its runs and the thread still poll at the faster rate.
   const messagesRecoveryPollMs = recoveryPollMs === false ? false : MESSAGES_RECOVERY_POLL_MS

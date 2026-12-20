@@ -4,7 +4,6 @@ import {
   createSixb,
   type GroupDefinition,
   InMemoryBlobStorage,
-  InMemoryBroker,
   InMemoryLakeStorage,
 } from "@sixb/core"
 import { migrateSqliteStorage, SqliteStorage } from "@sixb/sqlite"
@@ -31,7 +30,6 @@ async function createAuthExampleSixb() {
 
   return createSixb({
     id: "auth-example",
-    broker: new InMemoryBroker(),
     storage: new SqliteStorage({ path: storagePath }),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),

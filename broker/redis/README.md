@@ -133,8 +133,8 @@ flight; its owner must cancel or drain it. Cursors are process-local, not durabl
 
 ### Retention
 
-The events stream keeps two days and at most 256 MB by default. Set
-`streamRetention: { __events: { maxBytes: 64 * 1024 * 1024 } }` on `RedisBroker` to change a limit.
+Set `streamRetention: { "agents.activity": { maxBytes: 64 * 1024 * 1024 } }` on `RedisBroker` to
+change a limit of one stream.
 Supplied limits must be positive safe integers; omitted limits keep the runtime's defaults.
 
 `maxRecords` maps to exact `XTRIM MAXLEN`, and `maxAgeMs` maps to exact

@@ -4,7 +4,7 @@ import { setApiPublicOrigin } from "@sixb/core/internal/runtime"
 import { type LoadedSixbHost, loadSixbFromEntry } from "./loadSixb"
 import type { ProductionRole } from "./production-roles"
 import { configuredOrigin } from "./public-origin"
-import { assertShareableProviders } from "./shareable-providers"
+import { assertShareableStorage } from "./shareable-providers"
 
 export interface RuntimeEntryOptions {
   readonly entry?: string
@@ -46,7 +46,7 @@ export async function loadProductionSixb(
   // for the role (`readConnectionBudget` in core).
   process.env.SIXB_ROLE = options.role
   const sixb = await loadSixbFromEntry(entry)
-  assertShareableProviders(sixb, options.role)
+  assertShareableStorage(sixb, options.role)
   recordApiPublicOrigin(sixb, options.publicOrigin)
 
   const paths = await resolveProductionPaths(entry)

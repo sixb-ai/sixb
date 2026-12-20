@@ -21,7 +21,7 @@ import {
  * cancelled. Who may stop it is the caller's decision.
  */
 export async function cancelAgentRun(
-  runtime: SixbRuntimeContext,
+  runtime: Pick<SixbRuntimeContext, "projectId" | "broker" | "storage">,
   run: ConversationAgentRunRecord
 ): Promise<ConversationAgentRunRecord> {
   const storage = runtime.storage.agents
@@ -45,6 +45,20 @@ export async function cancelAgentRun(
     current = queued.run
   }
 
+  if (current.status === "running") {
+    const recorded = await requestAgentRunCancel({ ...runtime, storage }, current.id)
+    // It may have paused since it was read: nothing was recorded, and it is stopped as a paused one.
+    if (recorded.kind !== "conversation" || !isAwaitingApprovalRun(recorded)) {
+      // A computer running it hears of no cancel on the broker: this brings its next renewal forward.
+      await publishAgentRunActivity(runtime.broker, current, { cancelRequested: true }).catch(
+        (error: unknown) =>
+          console.error(`[Sixb] Agent run '${current.id}' cancel activity publish failed:`, error)
+      )
+      return current
+    }
+    current = recorded
+  }
+
   // A paused turn is stopped from resuming: its waiting calls are cancelled, and the thread's next
   // message reports them and the decided ones. Nothing left to stop means it resumed already.
   if (
@@ -54,31 +68,28 @@ export async function cancelAgentRun(
     return current
   }
 
-  if (current.status !== "running") {
-    throw new AgentRequestError(
-      "run_not_active",
-      `[Sixb] Agent run '${current.id}' is not active: it is ${current.status}.`
-    )
-  }
-
-  await requestAgentRunCancel({ ...runtime, storage }, current.id)
-  // A computer running it hears of no cancel on the broker: this brings its next renewal forward.
-  await publishAgentRunActivity(runtime.broker, current, { cancelRequested: true })
-  return current
+  throw new AgentRequestError(
+    "run_not_active",
+    `[Sixb] Agent run '${current.id}' is not active: it is ${current.status}.`
+  )
 }
 
 /**
  * Ask a running turn or child to stop. The cancel is recorded on the run first, so its run token
- * stops working at once, its session over HTTP serves only its end, and a runner that never hears
- * the broker learns of it at its next lease renewal; the broker's cancel then stops a runner that
- * hears it right away.
+ * stops working at once, its session over HTTP serves only its end, and a runner the broker does not
+ * reach learns of it from storage; the broker's cancel then stops a runner that hears it right away.
+ * Returns the run as it is then: one that ended first is not asked anything.
  */
 export async function requestAgentRunCancel(
   host: { readonly projectId: string; readonly broker: Broker; readonly storage: AgentStorage },
   runId: string
-): Promise<void> {
-  await host.storage.runs.requestCancel({ projectId: host.projectId, id: runId })
-  await publishAgentRunCancel(host.broker, { projectId: host.projectId, runId })
+): Promise<AgentRunRecord> {
+  const run = await host.storage.runs.requestCancel({ projectId: host.projectId, id: runId })
+  await publishAgentRunCancel(host.broker, { projectId: host.projectId, runId }).catch(
+    (error: unknown) =>
+      console.error(`[Sixb] Agent run '${runId}' cancel could not be sent to its runner:`, error)
+  )
+  return run
 }
 
 /**

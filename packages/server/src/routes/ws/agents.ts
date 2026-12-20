@@ -1,4 +1,4 @@
-import { principalsEqual } from "@sixb/core"
+import { principalsEqual, type SixbHostView } from "@sixb/core"
 import type { AgentRunStepsEvent } from "@sixb/core/agents/streams"
 import {
   AGENT_ACTIVITY_STREAM_ID,
@@ -21,6 +21,7 @@ import { requestActor } from "../../auth/scope"
 import type { SixbServer } from "../../server"
 import { decodeWsMessage, safeSend, wsRequestSixb, wsStateKey } from "../../utils/ws"
 import { serializeAgentRun } from "../agents"
+import { AgentRunWatch } from "./agent-run-watch"
 
 interface AgentStreamSubscriptionState {
   channel: "run" | "activity" | null
@@ -175,17 +176,6 @@ async function subscribeAgentStream(
     return
   }
 
-  const streamId = agentRunStreamId(message.runId)
-  try {
-    await host.broker.ensureStream({
-      projectId: host.id,
-      stream: agentRunStreamDefinition(message.runId),
-    })
-  } catch (error) {
-    safeSend(ws, { type: "error", message: errorMessage(error) })
-    return
-  }
-
   const state = states.get(wsStateKey(ws)) ?? {
     channel: null,
     runId: null,
@@ -205,7 +195,15 @@ async function subscribeAgentStream(
       current ? records.filter((record) => !coveredBySteps(current, record.payload)) : records
     )
   }
+  const watch = new AgentRunWatch({
+    read: async () => {
+      const run = await sixb.agent.runs.getById(message.runId)
+      return run ? serializeAgentRun(run) : null
+    },
+    onChange: (run) => safeSend(ws, { type: "run.snapshot", run }),
+  })
   const receive = (records: readonly BrokerRecord[]): void => {
+    watch.heard()
     if (!live) {
       buffered.push(...records)
       return
@@ -213,50 +211,20 @@ async function subscribeAgentStream(
     send(records)
   }
 
-  // Set when the requested cursor had already been trimmed, so the client learns its resume point
-  // is gone instead of silently receiving a stream that starts after the gap.
-  let resumedFromEarliest = false
-  try {
-    state.unsubscribe = await host.broker.subscribe(
-      {
-        projectId: host.id,
-        streamId,
-        ...(message.afterCursor === undefined
-          ? { from: "earliest" as const }
-          : { afterCursor: message.afterCursor }),
-      },
-      receive
-    )
-    state.channel = "run"
-    state.runId = message.runId
-  } catch (error) {
-    // Retention can outrun a paused tab: an agent run stream keeps 5000 records and a streamed
-    // turn writes one per chunk. Replaying everything still retained beats leaving the socket
-    // open with a cursor the broker will reject forever.
-    if (error instanceof BrokerCursorExpiredError) {
-      try {
-        state.unsubscribe = await host.broker.subscribe(
-          { projectId: host.id, streamId, from: "earliest" },
-          receive
-        )
-        state.channel = "run"
-        state.runId = message.runId
-        resumedFromEarliest = true
-      } catch (retryError) {
-        state.unsubscribe = null
-        state.channel = null
-        state.runId = null
-        safeSend(ws, { type: "error", message: errorMessage(retryError) })
-        return
-      }
-    } else {
-      state.unsubscribe = null
-      state.channel = null
-      state.runId = null
-      safeSend(ws, { type: "error", message: errorMessage(error) })
-      return
-    }
+  const followed = await followRunStream(host, message, receive)
+  const { resumedFromEarliest } = followed
+  state.unsubscribe = () => {
+    followed.unsubscribe()
+    watch.stop()
   }
+  // The socket closed meanwhile: nothing else will end the subscription.
+  if (states.get(wsStateKey(ws)) !== state) {
+    stopSubscription(state)
+    return
+  }
+
+  state.channel = "run"
+  state.runId = message.runId
 
   safeSend(ws, {
     type: "subscribed",
@@ -271,12 +239,52 @@ async function subscribeAgentStream(
     if (steps) safeSend(ws, { type: "run.steps", event: steps })
   }
   send(buffered.splice(0))
-  if (!(await sendRunSnapshot(sixb, ws, message.runId))) {
+  const run = await sendRunSnapshot(sixb, ws, message.runId)
+  if (!run) {
     stopSubscription(state)
     return
   }
   live = true
   send(buffered.splice(0))
+  watch.start(run)
+}
+
+interface FollowedRunStream {
+  readonly unsubscribe: () => void
+  /** The reader's place in the stream is gone: it starts again from what is retained. */
+  readonly resumedFromEarliest: boolean
+}
+
+/** Follows the run's live stream. Without a broker to follow it on, the run's row tells the rest. */
+async function followRunStream(
+  host: SixbHostView,
+  message: SubscribeMessage,
+  receive: (records: readonly BrokerRecord[]) => void
+): Promise<FollowedRunStream> {
+  const { afterCursor, runId } = message
+  const stream = { projectId: host.id, streamId: agentRunStreamId(runId) }
+  const fromEarliest = () => host.broker.subscribe({ ...stream, from: "earliest" }, receive)
+
+  try {
+    await host.broker.ensureStream({ projectId: host.id, stream: agentRunStreamDefinition(runId) })
+    if (afterCursor === undefined) {
+      return { unsubscribe: await fromEarliest(), resumedFromEarliest: false }
+    }
+
+    try {
+      const unsubscribe = await host.broker.subscribe({ ...stream, afterCursor }, receive)
+      return { unsubscribe, resumedFromEarliest: false }
+    } catch (error) {
+      // Retention can outrun a paused tab: a run's stream keeps 5000 records, and a streamed turn
+      // writes one per chunk. Replaying everything still retained beats a cursor the broker will
+      // reject forever.
+      if (!(error instanceof BrokerCursorExpiredError)) throw error
+      return { unsubscribe: await fromEarliest(), resumedFromEarliest: true }
+    }
+  } catch (error) {
+    console.error(`[SixbServer] Agent run '${runId}' cannot be followed live:`, error)
+    return { unsubscribe: () => undefined, resumedFromEarliest: false }
+  }
 }
 
 /** The run's finished steps for its current attempt, or null: without them it streams as before. */
@@ -312,16 +320,6 @@ async function subscribeAgentActivity(
     return
   }
 
-  try {
-    await host.broker.ensureStream({
-      projectId: host.id,
-      stream: agentActivityStreamDefinition(),
-    })
-  } catch (error) {
-    safeSend(ws, { type: "error", message: errorMessage(error) })
-    return
-  }
-
   const state = states.get(wsStateKey(ws)) ?? {
     channel: null,
     runId: null,
@@ -330,7 +328,12 @@ async function subscribeAgentActivity(
   stopSubscription(state)
   states.set(wsStateKey(ws), state)
 
+  let partial = server.hasUnheardProcesses()
   try {
+    await host.broker.ensureStream({
+      projectId: host.id,
+      stream: agentActivityStreamDefinition(),
+    })
     state.unsubscribe = await host.broker.subscribe(
       {
         projectId: host.id,
@@ -347,17 +350,16 @@ async function subscribeAgentActivity(
         })
       }
     )
-    state.channel = "activity"
   } catch (error) {
-    state.unsubscribe = null
-    state.channel = null
-    safeSend(ws, { type: "error", message: errorMessage(error) })
-    return
+    console.error("[SixbServer] Agent activity cannot be followed live:", error)
+    partial = true
   }
+  state.channel = "activity"
 
   // The client reconciles its durable thread query on every subscription, closing the race between
-  // the initial HTTP snapshot and this live subscription and recovering changes missed offline.
-  safeSend(ws, { type: "subscribed.activity" })
+  // the initial HTTP snapshot and this live subscription and recovering changes missed offline. Of a
+  // partial feed it reads them again from time to time.
+  safeSend(ws, { type: "subscribed.activity", ...(partial ? { partial } : {}) })
 }
 
 async function sendVisibleActivityRecords(
@@ -454,21 +456,19 @@ async function sendRunSnapshot(
   sixb: Sixb,
   ws: { send: (message: string) => void },
   runId: string
-): Promise<boolean> {
+): Promise<ReturnType<typeof serializeAgentRun> | null> {
   try {
     const run = await sixb.agent.runs.getById(runId)
     if (!run) {
       safeSend(ws, { type: "error", message: "Agent run not found." })
-      return false
+      return null
     }
-    safeSend(ws, {
-      type: "run.snapshot",
-      run: serializeAgentRun(run),
-    })
-    return true
+    const snapshot = serializeAgentRun(run)
+    safeSend(ws, { type: "run.snapshot", run: snapshot })
+    return snapshot
   } catch (error) {
     safeSend(ws, { type: "error", message: errorMessage(error) })
-    return false
+    return null
   }
 }
 

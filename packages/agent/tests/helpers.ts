@@ -11,8 +11,8 @@ import { InMemoryBroker } from "@sixb/core"
 import {
   type AgentRunPlanDefinitions,
   type AgentRunSessionHost,
-  NOOP_STREAM_SINK,
   openAgentRunSession,
+  SILENT_STREAM_SINK,
   type StreamSink,
 } from "@sixb/core/internal/agents"
 import { createModelCatalog } from "@sixb/core/models"
@@ -121,7 +121,7 @@ export async function runTurnInSession(
     readonly storage: AgentRunSessionHost["storage"]
   }
 ) {
-  const { events = NOOP_STREAM_SINK, storage, ...turn } = input
+  const { events = SILENT_STREAM_SINK, storage, ...turn } = input
   const session = await openAgentRunSession(
     {
       projectId: turn.context.id,

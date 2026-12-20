@@ -134,7 +134,11 @@ export async function openWorkflowAgentNodeSession(
 
   const nodeRun = input.nodeRun
   const fence = { projectId, nodeRunId: nodeRun.id, executionToken }
-  const cancel = await watchAgentRunCancel(host, [nodeRun.id])
+  const isCancelled = async () => {
+    const current = await agentNodes.getByNodeRunId({ projectId, nodeRunId: nodeRun.id })
+    return current?.status === "cancelled"
+  }
+  const cancel = await watchAgentRunCancel(host, [nodeRun.id], isCancelled)
   let modelCalls: Promise<AiModelCallRecorder> | undefined
 
   const transaction = <T>(
@@ -160,10 +164,7 @@ export async function openWorkflowAgentNodeSession(
         throw new AgentExecutionLostError(nodeRun.id)
       }
     },
-    async wasCancelled() {
-      const current = await agentNodes.getByNodeRunId({ projectId, nodeRunId: nodeRun.id })
-      return current?.status === "cancelled"
-    },
+    wasCancelled: isCancelled,
     modelCalls() {
       modelCalls ??= openNodeModelCalls(host, node).catch((error: unknown) => {
         modelCalls = undefined

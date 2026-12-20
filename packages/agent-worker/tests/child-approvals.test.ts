@@ -1774,8 +1774,10 @@ const WAITS: ChildWait[] = [
     countReads: (agents, turnId) => {
       const reads = { count: 0 }
       const getByIds = agents.runs.getByIds.bind(agents.runs)
+      const collectId = createSubagentRunId(turnId, COLLECT.key)
       agents.runs.getByIds = (input) => {
-        if (input.ids.includes(createSubagentRunId(turnId, COLLECT.key))) reads.count += 1
+        // Collect's own session reads its run with the turn's, for a cancel.
+        if (input.ids.includes(collectId) && !input.ids.includes(turnId)) reads.count += 1
         return getByIds(input)
       }
       return reads

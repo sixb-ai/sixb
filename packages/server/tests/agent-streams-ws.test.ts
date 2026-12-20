@@ -1,6 +1,7 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, jest, spyOn, test } from "bun:test"
 import {
   type AuthorizationContext,
+  type Broker,
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
@@ -191,26 +192,86 @@ describe("/ws/agents", () => {
     })
   })
 
+  // A broker in the process's memory, with the worker in another process, carries nothing either.
+  // Reproduce: drop `watch.start(run)` in `ws/agents.ts`; the reader waits for an answer forever.
+  test("says a run started and ended when no broker carries its stream", async () => {
+    const broker = new InMemoryBroker()
+    const down = async () => {
+      throw new Error("broker down")
+    }
+    broker.ensureStream = down
+    const errors = spyOn(console, "error").mockImplementation(() => undefined)
+
+    await withAgentWsServer({ broker }, async ({ baseUrl, sixb }) => {
+      await queueDurableRun(sixb, runId)
+      const ws = new WebSocket(`${baseUrl.replace("http://", "ws://")}/ws/agents`)
+
+      try {
+        expect(await nextWsMessage(ws)).toEqual({ type: "connected", channel: "agents" })
+        jest.useFakeTimers()
+        ws.send(JSON.stringify({ type: "subscribe", runId }))
+        expect(await nextWsMessage(ws)).toEqual({ type: "subscribed", runId, afterCursor: null })
+        expect(await nextWsMessage(ws)).toMatchObject({
+          type: "run.snapshot",
+          run: { status: "queued" },
+        })
+
+        await advanceDurableRun(sixb, { type: "agent.run.started", runId })
+        jest.advanceTimersByTime(2_000)
+        expect(await nextWsMessage(ws)).toMatchObject({
+          type: "run.snapshot",
+          run: { status: "running" },
+        })
+
+        await advanceDurableRun(sixb, { type: "agent.run.finished", runId })
+        jest.advanceTimersByTime(2_000)
+        expect(await nextWsMessage(ws)).toMatchObject({
+          type: "run.snapshot",
+          run: { status: "succeeded" },
+        })
+      } finally {
+        jest.useRealTimers()
+        ws.close()
+      }
+    })
+    expect(errors).toHaveBeenCalledWith(
+      expect.stringContaining("cannot be followed live"),
+      expect.any(Error)
+    )
+    errors.mockRestore()
+  })
+
+  // Reproduce: send `{ type: "subscribed.activity" }` whatever the broker; the app never reads the
+  // lists again, and a thread answered by a worker elsewhere stays as it was.
+  test("says the activity feed is partial when other processes cannot reach it", async () => {
+    const subscribed = async (options: AgentWsServerOptions) => {
+      let message: Record<string, unknown> = {}
+      await withAgentWsServer(options, async ({ baseUrl }) => {
+        const ws = new WebSocket(`${baseUrl.replace("http://", "ws://")}/ws/agents`)
+        try {
+          await nextWsMessage(ws)
+          ws.send(JSON.stringify({ type: "subscribe.activity" }))
+          message = await nextWsMessage(ws)
+        } finally {
+          ws.close()
+        }
+      })
+      return message
+    }
+    const shared = Object.assign(new InMemoryBroker(), { scope: "shared" as const })
+
+    expect(await subscribed({ otherProcesses: true })).toEqual({
+      type: "subscribed.activity",
+      partial: true,
+    })
+    expect(await subscribed({ otherProcesses: true, broker: shared })).toEqual({
+      type: "subscribed.activity",
+    })
+  })
+
   test("streams a durable queued snapshot before the worker starts", async () => {
     await withAgentWsServer(async ({ baseUrl, sixb }) => {
-      const agents = agentStorage(sixb)
-      await agents.threads.create({
-        id: threadId,
-        projectId,
-        ownerPrincipal: { type: "system", id: "system" },
-      })
-      const executionId = await createTestAgentExecution(sixb.storage, {
-        projectId,
-        runId,
-      })
-      await agents.runs.create({
-        id: runId,
-        projectId,
-        executionId,
-        threadId,
-        triggerMessageId: "msg_queued",
-        spec: { model: { provider: "test", modelId: "test-model" } },
-      })
+      await queueDurableRun(sixb, runId)
       const ws = new WebSocket(`${baseUrl.replace("http://", "ws://")}/ws/agents`)
 
       try {
@@ -723,16 +784,22 @@ function createSixbInstance(options: SixbHostOptions): SixbHost {
   return new SixbHost(options)
 }
 
+interface AgentWsServerOptions {
+  readonly auth?: boolean
+  readonly broker?: Broker
+  readonly otherProcesses?: boolean
+}
+
 async function withAgentWsServer(
   run: (context: { baseUrl: string; sixb: SixbHost }) => Promise<void>
 ): Promise<void>
 async function withAgentWsServer(
-  options: { readonly auth?: boolean },
+  options: AgentWsServerOptions,
   run: (context: { baseUrl: string; sixb: SixbHost }) => Promise<void>
 ): Promise<void>
 async function withAgentWsServer(
   optionsOrRun:
-    | { readonly auth?: boolean }
+    | AgentWsServerOptions
     | ((context: { baseUrl: string; sixb: SixbHost }) => Promise<void>),
   maybeRun?: (context: { baseUrl: string; sixb: SixbHost }) => Promise<void>
 ): Promise<void> {
@@ -745,7 +812,7 @@ async function withAgentWsServer(
   const sixb = createSixbInstance({
     id: projectId,
     ontology: [],
-    broker: new InMemoryBroker(),
+    broker: options.broker,
     storage: new InMemoryStorage(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
@@ -757,6 +824,7 @@ async function withAgentWsServer(
     port: 0,
     quiet: true,
     browser: createTestBrowserPolicy(),
+    otherProcesses: options.otherProcesses,
   })
 
   await server.start()
@@ -791,6 +859,23 @@ async function appendAgentStreamRecord(
         payload: payload as unknown as JsonValue,
       },
     ],
+  })
+}
+
+async function queueDurableRun(sixb: SixbHost, id: string): Promise<void> {
+  const agents = agentStorage(sixb)
+  await agents.threads.create({
+    id: threadId,
+    projectId,
+    ownerPrincipal: { type: "system", id: "system" },
+  })
+  await agents.runs.create({
+    id,
+    projectId,
+    executionId: await createTestAgentExecution(sixb.storage, { projectId, runId: id }),
+    threadId,
+    triggerMessageId: "msg_queued",
+    spec: { model: { provider: "test", modelId: "test-model" } },
   })
 }
 

@@ -4,7 +4,7 @@ import {
   type AgentRunPlanDefinitions,
   createAgentRunExecutionToken,
   endLapsedAgentRuns,
-  NOOP_STREAM_SINK,
+  SILENT_STREAM_SINK,
 } from "../src/agents"
 import type { AgentRunRecord } from "../src/storage/agents"
 import { createTestAgentExecution } from "../src/testing"
@@ -20,7 +20,7 @@ function setup() {
     storage,
     broker: new InMemoryBroker(),
     events: {
-      ...NOOP_STREAM_SINK,
+      ...SILENT_STREAM_SINK,
       async publishRunFinished(run: AgentRunRecord) {
         finished.push(run)
       },

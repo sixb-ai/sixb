@@ -8,7 +8,7 @@ You need:
 
 - **A server** that meets the [host requirements](host-requirements.md): Ubuntu or Debian with systemd, Caddy, and an account you can reach over SSH. The page has a cloud-init script that sets a new server up.
 - **A domain** whose DNS you control, with a record pointing at the server for the name your project is served on. Ports 80 and 443 must be open; the server gets an HTTPS certificate for each name automatically.
-- **Production providers.** The services run as separate processes, so they need storage and a broker they can share, such as PostgreSQL and Redis, and [authentication](../auth/authentication.md) configured for production. See [Prepare your configuration](overview.md#prepare-your-configuration). The databases can run on the server or anywhere it can reach.
+- **Production providers.** The services run as separate processes, so they need storage they can share, such as PostgreSQL, and [authentication](../auth/authentication.md) configured for production. See [Prepare your configuration](overview.md#prepare-your-configuration). The database can run on the server or anywhere it can reach.
 
 Add the SSH target to the project:
 
@@ -84,7 +84,7 @@ export default defineDeploy({
 })
 ```
 
-The orchestrator always runs, and cannot be turned off: it runs cron schedules, delivers events whose first delivery failed, ends runs no worker will take back, repairs agent turns and approvals a crash left behind, and requests [storage maintenance](../datasets/overview.md#storage-maintenance), which runs in the `lake` worker. A worker takes back a run that lost its worker; the orchestrator ends one lost for a week, or left running by an older version. A projection run is never ended that way: a run for a newer dataset version replaces it. The `lake` worker also writes the changes [`ingest`](../datasets/ingestion.md) stores; without it they wait, and Console › Lake health shows them. `sixb deploy` warns when a deployment leaves the `lake` worker out.
+The orchestrator always runs, and cannot be turned off: it runs cron schedules, starts what events trigger, ends runs no worker will take back, repairs agent turns and approvals a crash left behind, and requests [storage maintenance](../datasets/overview.md#storage-maintenance), which runs in the `lake` worker. A worker takes back a run that lost its worker; the orchestrator ends one lost for a week, or left running by an older version. A projection run is never ended that way: a run for a newer dataset version replaces it. The `lake` worker also writes the changes [`ingest`](../datasets/ingestion.md) stores; without it they wait, and Console › Lake health shows them. `sixb deploy` warns when a deployment leaves the `lake` worker out.
 
 | Service | Settings |
 | --- | --- |

@@ -413,6 +413,27 @@ export function runAgentApprovalStorageContractSuite<
       })
     })
 
+    // Reproduce: answer false for `awaiting_approval` in `agentRunEndCancelsCalls`. The denied call
+    // then resumes the stopped turn, and the one still waiting can be approved into doing so.
+    test("a turn asked to stop before it could pause cancels its calls, and never resumes", async () => {
+      await withStorage(async (storage) => {
+        await startTurn(storage)
+        await storage.agents.approvals.request(approvalInput())
+        await storage.agents.approvals.request(approvalInput({ id: "apr_2", call: sendReminders }))
+        await storage.agents.approvals.decide({ ...decision("denied"), id: "apr_2" })
+        await storage.agents.runs.requestCancel({ projectId, id: "run_1" })
+
+        await finishTurn(storage, "succeeded", "awaiting_approval")
+
+        const approvals = (await storage.agents.approvals.list({ projectId })).approvals
+        expect(approvals.map(({ id, status }) => [id, status])).toEqual([
+          ["apr_1", "cancelled"],
+          ["apr_2", "denied"],
+        ])
+        expect(approvals.every((approval) => approval.turnStoppedAt !== undefined)).toBe(true)
+      })
+    })
+
     // A call can land after the turn's last check and before its finish.
     test("a turn that succeeds without pausing cancels a late call and never resumes", async () => {
       await withStorage(async (storage) => {

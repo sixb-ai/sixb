@@ -1699,6 +1699,19 @@ export function agentRunMayHoldCalls(run: AgentRunRecord): boolean {
   return (AGENT_HOLDING_APPROVAL_MODES as readonly unknown[]).includes(run.spec?.approvalMode)
 }
 
+/**
+ * Whether a run's end cancels its calls still waiting for a decision. A turn keeps them only to
+ * pause on them, unless it was asked to stop first: that stop may be recorded where its worker had
+ * not read it yet. A child leaves its turn's alone when it succeeds.
+ */
+export function agentRunEndCancelsCalls(
+  run: Pick<AgentRunRecord, "kind" | "cancelRequestedAt">,
+  input: FinishAgentRunInput
+): boolean {
+  if (input.finishReason === "awaiting_approval") return run.cancelRequestedAt !== undefined
+  return run.kind === "conversation" || input.status !== "succeeded"
+}
+
 /** Whether a stop request reaches this approval. */
 export function agentApprovalStops(
   approval: AgentApprovalRecord,

@@ -33,7 +33,7 @@ import {
 import { BRANCH_HANDOVER_STRATEGY_ID } from "../branches/handover"
 import { branchesUnavailable, branchSandboxUnavailable } from "../branches/hosting"
 import { captureProjectSource, type ProjectSource } from "../branches/source"
-import type { Broker } from "../broker"
+import { type Broker, InMemoryBroker } from "../broker"
 import { canonicalTimeZone } from "../calendar"
 import {
   registerConnectorConnectionCallbackProcess,
@@ -153,7 +153,11 @@ export interface SixbHostOptions<in out TParams extends ParamsConfig = ParamsCon
   /** IANA time zone of the project. Defaults to `"UTC"`. */
   timeZone?: string
   ontology: readonly OntologySource[]
-  broker: Broker
+  /**
+   * What carries the agent's live text and shared editing between the project's processes. Defaults
+   * to an `InMemoryBroker`, which reaches this process alone.
+   */
+  broker?: Broker
   storage: Storage
   lakeStorage: LakeStorage
   /** Automatic retention of replaced dataset versions and their files. On by default. */
@@ -162,7 +166,7 @@ export interface SixbHostOptions<in out TParams extends ParamsConfig = ParamsCon
   sandboxes?: SandboxFactory<TParams>
   /** Optional process-level output provider. What runs log is kept in storage with or without it. */
   logger?: LoggerProvider
-  /** Broker capture controls, independent from the output provider. */
+  /** Log capture controls, independent from the output provider. */
   observability?: ObservabilityOptions
   /** Records visits and page views in the project's app. Off by default. */
   activity?: ActivityOptions
@@ -267,7 +271,8 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
     this.locale = resolveProjectLocale(options.locale)
     this.timeZone = resolveProjectTimeZone(options.timeZone)
     const transportId = this.branch && branchTransportId(this.projectId, this.branch)
-    this.broker = transportId ? namespaceBroker(options.broker, transportId) : options.broker
+    const broker = options.broker ?? new InMemoryBroker()
+    this.broker = transportId ? namespaceBroker(broker, transportId) : broker
     this.eventService = createDomainEventService({
       projectId: this.projectId,
       storage: options.storage,

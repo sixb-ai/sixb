@@ -7,6 +7,7 @@ import { resolveDrainTimeoutMs, runUntilSignal, stopQuietly } from "../lib/role-
 const DEFAULT_WORKER_DRAIN_TIMEOUT_MS = 60_000
 
 import { stopSixbProviders, waitForWorkerFailure } from "../lib/runtime"
+import { separateBrokerWarnings } from "../lib/shareable-providers"
 import { migrateStorageForRole } from "../lib/storage-migration"
 import {
   resolveSingleWorkerConcurrency,
@@ -96,6 +97,7 @@ export async function runWorker(options: WorkerOptions = {}) {
           { label: "concurrency", value: String(worker.concurrency) },
         ],
         storage: migration.summary,
+        warnings: separateBrokerWarnings(sixb, [workerType]),
       })
     )
 

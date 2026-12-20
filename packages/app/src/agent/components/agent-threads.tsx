@@ -13,7 +13,11 @@ import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useStat
 import { PersonAvatar } from "../../artifacts/person-avatar"
 import { useCurrentUser } from "../../session"
 import { formatRelativeTime, groupThreadsByDate } from "../format"
-import { markThreadReadsStale, usePrefetchAgentThread } from "../hooks/thread-queries"
+import {
+  activityRecoveryPollMs,
+  markThreadReadsStale,
+  usePrefetchAgentThread,
+} from "../hooks/thread-queries"
 import { useAgentThreadLists } from "../hooks/use-thread-lists"
 import { useAgentMessages } from "../i18n"
 import { personName, threadOwner } from "../sharing"
@@ -67,7 +71,7 @@ export function AgentThreads({
   })
   const { threadsQuery, sharedThreadsQuery, threads, sharedThreads, waitingThreadIds } =
     useAgentThreadLists({
-      refetchInterval: !activity.connected || activity.error ? 10_000 : false,
+      refetchInterval: activityRecoveryPollMs(activity),
     })
   const [searchTerm, setSearchTerm] = useState("")
   const [filter, setFilter] = useState<"all" | "archived" | "shared">("all")

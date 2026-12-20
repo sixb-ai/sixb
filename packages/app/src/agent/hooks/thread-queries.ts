@@ -2,6 +2,7 @@ import {
   getAgentThreadOptions,
   listAgentThreadMessagesOptions,
   listAgentThreadRunsOptions,
+  type UseAgentActivityStreamResult,
 } from "@sixb/client/hooks"
 import { type QueryClient, queryOptions, useQueryClient } from "@tanstack/react-query"
 import { useCallback } from "react"
@@ -72,4 +73,13 @@ export function markThreadReadsStale(queryClient: QueryClient, threadId?: string
       refetchType: "none",
     })
   }
+}
+
+/**
+ * How often what the project's activity feed announces is read again: never while the feed carries
+ * every change. It does not while its socket is away, nor when the workers run in processes that
+ * cannot reach it.
+ */
+export function activityRecoveryPollMs(feed: UseAgentActivityStreamResult): number | false {
+  return !feed.connected || feed.error || feed.partial ? 10_000 : false
 }

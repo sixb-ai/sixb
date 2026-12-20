@@ -26,7 +26,6 @@ import { LocalSandboxFactory } from "@sixb/sandboxes-local"
 
 export const sixb = createSixb({
   storage,
-  broker,
   sandboxes: new LocalSandboxFactory({
     isolation: "auto",
     readOnlyPaths: [process.cwd()],

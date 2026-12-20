@@ -279,6 +279,25 @@ describe("createAgentRunSocket", () => {
     socket.close()
   })
 
+  // Reproduce: parse `subscribed.activity` without `partial`; lists are never read again.
+  test("says when the activity feed does not carry every change", () => {
+    const partial: boolean[] = []
+    const socket = createAgentActivitySocket({
+      reconnect: false,
+      onActivity: () => undefined,
+      onSubscribed: (subscription) => partial.push(subscription.partial),
+    })
+
+    const ws = FakeWebSocket.instances[0]
+    if (!ws) throw new Error("expected a websocket")
+    ws.onopen?.()
+    ws.onmessage?.({ data: JSON.stringify({ type: "subscribed.activity", partial: true }) })
+    ws.onmessage?.({ data: JSON.stringify({ type: "subscribed.activity" }) })
+    expect(partial).toEqual([true, false])
+
+    socket.close()
+  })
+
   // Guard proof: drop the `SERVICE_RESTART_CLOSE_CODE` branch in `ws-socket.ts`; `reconnecting`
   // flips to true at once and the socket waits the full 1000ms reconnect delay.
   test("hands off silently on 1012 Service Restart and resumes from the latest cursor", () => {

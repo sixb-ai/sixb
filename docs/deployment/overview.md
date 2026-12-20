@@ -11,7 +11,9 @@ Either way, start by preparing your configuration.
 
 ## Prepare your configuration
 
-Use shared [infrastructure providers](../infrastructure/overview.md) for storage, datasets, files, and events. In-memory providers cannot share state between production processes, and production services refuse to start on in-memory storage or an in-memory broker.
+Use shared [infrastructure providers](../infrastructure/overview.md) for storage, datasets, and files. In-memory providers cannot share state between production processes, and production services refuse to start on in-memory storage.
+
+A shared `broker`, such as Redis, is optional: without one, agent replies show in the app once they end, not word by word. See [Live text](../infrastructure/overview.md#live-text).
 
 Configure [authentication](../auth/authentication.md), and provide the same project ID, credentials, and OAuth encryption key to each service. Keep these settings in your deployment environment.
 

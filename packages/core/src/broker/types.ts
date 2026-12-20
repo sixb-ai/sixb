@@ -159,9 +159,8 @@ export interface Broker {
   /**
    * Whether this broker can be shared across processes.
    *
-   * A `"process"` broker means each role subscribes to its own private streams and no
-   * event ever crosses a process boundary. Production roles refuse to start against
-   * one. See {@link ProviderScope} for why it is required rather than inferred.
+   * With a `"process"` broker each role has its own private streams. Its live text then crosses no
+   * process boundary: a worker role publishes none, and the app reads a run from storage.
    */
   readonly scope: ProviderScope
 

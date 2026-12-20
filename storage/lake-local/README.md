@@ -27,7 +27,6 @@ const lakeStorage = new LocalLakeStorage({
 
 const sixb = await createSixb({
   id: "my-app",
-  broker: myBroker,
   storage: myStorage,
   lakeStorage,
   blobStorage,

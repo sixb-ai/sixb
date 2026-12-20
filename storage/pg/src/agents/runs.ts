@@ -1,4 +1,5 @@
 import {
+  agentRunEndCancelsCalls,
   agentRunMayHoldCalls,
   assertAgentRunExecution,
   assertAgentRunFinishPayload,
@@ -419,8 +420,9 @@ export class PgAgentRunStore implements AgentRunStore {
       `
 
       await this.releaseThread(tx, run, completedAt)
-      if (agentRunMayHoldCalls(rowToRunRecord(run))) {
-        await settleFinishedRunApprovals(tx, run.kind, input, completedAt)
+      const record = rowToRunRecord(run)
+      if (agentRunMayHoldCalls(record) && agentRunEndCancelsCalls(record, input)) {
+        await cancelFinishedRunApprovals(tx, record, completedAt)
       }
 
       return rowToRunRecord(row)
@@ -662,29 +664,23 @@ async function claimChildThread(
 }
 
 /**
- * A turn that pauses keeps its calls for their decision. A turn that ends any other way cancels
- * the ones still waiting, a late one included, and never resumes on the rest. A child that fails
- * or is cancelled takes its own pending calls with it.
+ * Cancels the calls still waiting as the run ends, a late one included. A turn then never resumes
+ * on the rest; a child leaves its turn's.
  */
-async function settleFinishedRunApprovals(
+async function cancelFinishedRunApprovals(
   tx: SQLClient,
-  kind: AgentRunRecord["kind"],
-  input: FinishAgentRunInput,
+  run: AgentRunRecord,
   completedAt: Date
 ): Promise<void> {
-  if (input.finishReason === "awaiting_approval") return
-  const turn = kind === "conversation"
-  if (!turn && input.status === "succeeded") return
-
   await tx`
     UPDATE agent_approvals SET status = 'cancelled'
-    WHERE project_id = ${input.projectId} AND status = 'pending'
-      AND (run_id = ${input.id} OR caller_run_id = ${input.id})
+    WHERE project_id = ${run.projectId} AND status = 'pending'
+      AND (run_id = ${run.id} OR caller_run_id = ${run.id})
   `
-  if (!turn) return
+  if (run.kind !== "conversation") return
   await tx`
     UPDATE agent_approvals SET turn_stopped_at = ${completedAt}
-    WHERE project_id = ${input.projectId} AND run_id = ${input.id}
+    WHERE project_id = ${run.projectId} AND run_id = ${run.id}
       AND reported_in_message_id IS NULL AND turn_stopped_at IS NULL
   `
 }
