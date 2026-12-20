@@ -41,12 +41,12 @@ catches the outbox up.
 | Table                                           | Purged                                                         | Default |
 | ----------------------------------------------- | -------------------------------------------------------------- | ------- |
 | `ontology_outbox`                               | published rows                                                 | 24 h    |
-| `ontology_source_roots`, `ontology_source_rows` | retired roots an earlier release left, with their rows | 24 h    |
-| `ontology_sources`                              | a version's record, once it holds no root                      | 24 h    |
+| `ontology_source_roots`, `ontology_source_rows` | retired roots an earlier release left, with their rows         | next pass |
+| `ontology_sources`                              | an earlier release's version, once it holds no root            | next pass |
 | `ontology_commits`                              | **nothing** — it grows with every commit                       | —       |
 
 Pending outbox rows are live data and are never purged by age. A version an earlier release
-abandoned was never published: it is purged whole, without waiting.
+abandoned was never published: it is purged whole.
 Size the disk with `ontology_commits` in mind: the pre-0.1 line has no purge for it.
 
 ## Maintenance heartbeat
