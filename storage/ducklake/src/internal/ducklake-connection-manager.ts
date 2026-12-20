@@ -6,7 +6,6 @@ import {
   isServerCatalog,
   localCatalogCoordinationKey,
 } from "./catalog-key"
-import type { DuckDbReader } from "./duckdb-reader"
 import {
   createDuckDbRuntime,
   type DuckDbExclusiveRuntime,
@@ -76,7 +75,7 @@ export class DuckLakeConnectionManager {
   private attached = false
   private closed = false
   private closePromise: Promise<void> | undefined
-  private pinnedReaders = 0
+  private dedicatedConnections = 0
   private refreshRequested = false
   /** A Quack catalog's server lost this runtime's connections; the next lease attaches again. */
   private reattachRequested = false
@@ -90,15 +89,10 @@ export class DuckLakeConnectionManager {
   private catalogCacheWarned = false
   private readonly shutdown = new AbortController()
   private readonly reads = new DuckLakeReadGate()
-  private readonly maxStreamingReads: number
   private readonly maxCatalogCacheBytes: number | false
 
   constructor(private readonly options: DuckLakeStorageOptions) {
     this.observedLocalCatalogGeneration = currentLocalCatalogGeneration(options)
-    this.maxStreamingReads = options.maxStreamingReads ?? 4
-    if (!Number.isSafeInteger(this.maxStreamingReads) || this.maxStreamingReads < 1) {
-      throw new LakeStorageError("[SixbDuckLake] maxStreamingReads must be a positive integer.")
-    }
     const idleMs = options.duckdb?.releaseMemoryAfterIdleMs
     if (idleMs !== undefined && idleMs !== false && !(Number.isFinite(idleMs) && idleMs >= 0)) {
       throw new LakeStorageError(
@@ -131,61 +125,10 @@ export class DuckLakeConnectionManager {
     return { signal: combined, release: await this.reads.acquire(combined) }
   }
 
-  private async nativeReaderLimit(runtime: DuckDbRuntime): Promise<number> {
-    // A Quack server answers each query on its own; nothing to pool.
-    if (this.options.catalog.type === "duckdb" || this.options.catalog.type === "quack") {
-      return this.maxStreamingReads
-    }
-    // SQLite metadata transactions keep a read lock for the native stream's lifetime.
-    // Unknown/custom catalogs use bounded queries too, without assuming their locking behavior.
-    if (this.options.catalog.type !== "postgres") return 0
-    const [setting] = await runtime.query(
-      "SELECT current_setting('pg_pool_max_connections') AS value"
-    )
-    const budget = Number(setting?.value)
-    // Reserve metadata/write headroom, including transient leases from bounded scans. A
-    // four-connection pool must stay paged: one paused native cursor can still starve an append.
-    // The extension can exceed its cache limit; this is not a server-wide connection guarantee.
-    return Number.isFinite(budget) ? Math.min(this.maxStreamingReads, Math.max(0, budget - 4)) : 0
-  }
-
-  /** Caller holds an attachment lease until this query has started. */
-  async openReader(
-    runtime: DuckDbRuntime,
-    sql: string,
-    signal: AbortSignal,
-    releaseRead: () => void
-  ): Promise<DuckDbReader | null> {
-    const limit = await this.nativeReaderLimit(runtime)
-    signal.throwIfAborted()
-    if (this.pinnedReaders >= limit) return null
-    this.pinnedReaders++
-    let starting = true
-    let released = false
-    const onClose = async () => {
-      if (released) return
-      released = true
-      this.pinnedReaders--
-      if (signal.aborted || this.closed) releaseRead()
-      // On startup failure the caller still holds its lease and will detach on release.
-      if (starting || this.closed) return
-      await this.settleAfterPinnedRead()
-    }
-    try {
-      return await runtime.openReader(sql, { signal, onClose })
-    } catch (error) {
-      if (isCatalogConnectionLost(error)) this.reattachRequested = true
-      await onClose()
-      throw error
-    } finally {
-      starting = false
-    }
-  }
-
   /**
-   * Runs `run` on a connection of its own, which holds the attachment and a read, as an open
-   * reader does, but not the attachment lock: the lake's other work goes on beside it, and file
-   * deletion waits for it. For long catalog work of several statements, such as copying a branch.
+   * Runs `run` on a connection of its own, which keeps the catalog attached and holds a
+   * read, but not the attachment lock: the lake's other work goes on beside it, and file deletion
+   * waits for it. For long catalog work of several statements, such as copying a branch.
    */
   async withDedicatedConnection<T>(
     run: (runtime: DuckDbExclusiveRuntime) => Promise<T>,
@@ -196,7 +139,7 @@ export class DuckLakeConnectionManager {
     try {
       const lease = await this.acquireAttachedRuntime()
       runtime = lease.runtime
-      this.pinnedReaders++
+      this.dedicatedConnections++
       await lease.release()
     } catch (error) {
       read.release()
@@ -206,26 +149,27 @@ export class DuckLakeConnectionManager {
     try {
       return await runtime.withConnection(run)
     } finally {
-      this.pinnedReaders--
+      this.dedicatedConnections--
       read.release()
       if (!this.closed) {
-        await this.settleAfterPinnedRead()
+        await this.settleAfterDedicatedConnection()
       }
     }
   }
 
   /**
-   * What a reader or a dedicated connection held back while it read the catalog: a reset, and
+   * What a dedicated connection held back while it used the catalog: a reset, and
    * freeing the catalog copies, which detach. A shared attachment is taken alone only for them.
    */
-  private async settleAfterPinnedRead(): Promise<void> {
+  private async settleAfterDedicatedConnection(): Promise<void> {
     if (this.sharesAttachment && !this.refreshRequested) {
       await this.freeOutgrownCatalogCacheShared()
       return
     }
 
     await this.withAttachmentLock(async () => {
-      if (this.pinnedReaders === 0 && this.refreshRequested) await this.resetRuntimeUnlocked()
+      if (this.dedicatedConnections === 0 && this.refreshRequested)
+        await this.resetRuntimeUnlocked()
       await this.detachCatalogAfterLease()
     })
   }
@@ -286,8 +230,8 @@ export class DuckLakeConnectionManager {
   /**
    * A lease on the attached catalog, until `release()`. Shared leases run together; an exclusive
    * one runs alone, after those before it, for what changes the attachment or the whole catalog.
-   * Only a PostgreSQL catalog's leases share it (see `sharesAttachment`). The lease ends before a
-   * streaming read yields rows: an open reader only keeps the attachment.
+   * Only a PostgreSQL catalog's leases share it (see `sharesAttachment`). A read
+   * takes one for each page, and holds none while its consumer has the rows.
    */
   async acquireAttachedRuntime(
     options: { readonly exclusive?: boolean } = {}
@@ -435,7 +379,7 @@ export class DuckLakeConnectionManager {
   }
 
   private async resetRuntimeUnlocked(): Promise<void> {
-    if (this.pinnedReaders > 0) {
+    if (this.dedicatedConnections > 0) {
       this.refreshRequested = true
       return
     }
@@ -525,7 +469,7 @@ export class DuckLakeConnectionManager {
     }
 
     try {
-      if (this.pinnedReaders === 0) {
+      if (this.dedicatedConnections === 0) {
         await runtime.run(`DETACH ${quoteIdentifier(duckLakeAlias(this.options))}`)
         this.attached = false
       }
@@ -676,7 +620,7 @@ export class DuckLakeConnectionManager {
   }
 
   private async detachCatalogAfterLease(): Promise<void> {
-    if (!this.attached || this.pinnedReaders > 0) {
+    if (!this.attached || this.dedicatedConnections > 0) {
       return
     }
 
@@ -715,8 +659,8 @@ export class DuckLakeConnectionManager {
    * Only detaching happens here, at the end of a lease whose work is done, and it does not need the
    * catalog's server. Attaching again is left to the next lease, which needs the catalog anyway: a
    * catalog that is unreachable then fails that lease as it would have, and the runtime, with the
-   * rows open writes staged on it, stays (see `keepRuntimeAfterFailedAttach`). An open reader
-   * still needs the catalog, so the copies stay until none is left.
+   * rows open writes staged on it, stays (see `keepRuntimeAfterFailedAttach`). A dedicated
+   * connection still needs the catalog, so the copies stay until none is left.
    *
    * The caller holds the attachment alone.
    */
@@ -748,7 +692,7 @@ export class DuckLakeConnectionManager {
 
   private async catalogCacheOutgrown(): Promise<boolean> {
     const budget = this.maxCatalogCacheBytes
-    if (budget === false || this.closed || !this.attached || this.pinnedReaders > 0) {
+    if (budget === false || this.closed || !this.attached || this.dedicatedConnections > 0) {
       return false
     }
 
@@ -792,7 +736,7 @@ export class DuckLakeConnectionManager {
   }
 
   private async detachRuntimeUnlocked(): Promise<void> {
-    if (this.pinnedReaders > 0) return
+    if (this.dedicatedConnections > 0) return
     if (this.attachPromise !== undefined) {
       await this.attachPromise
     }
@@ -842,7 +786,6 @@ export class DuckLakeConnectionManager {
     options: { readonly detach: boolean }
   ): Promise<void> {
     try {
-      await runtime.stopReaders()
       if (options.detach) {
         try {
           await runtime.run(`DETACH ${quoteIdentifier(duckLakeAlias(this.options))}`)

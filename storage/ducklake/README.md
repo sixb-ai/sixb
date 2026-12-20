@@ -96,7 +96,7 @@ provider therefore:
   the provider detaches the catalog when the operation in progress ends, which frees them, and the
   next operation attaches it and reads it once more (about 40 ms for 155 tables on a local server).
   Writes in progress keep the rows they staged, even when the catalog's server cannot be reached for
-  that attach. The copies stay while a streaming read is open, and a single copy larger than the
+  that attach. The copies stay while a branch is being copied, and a single copy larger than the
   budget is read again whenever reads move between schema versions, so keep the budget well above
   one copy. A DuckDB-file catalog detaches after every operation anyway.
 
@@ -248,20 +248,28 @@ partition.
 
 ### Read and Write Concurrency
 
-Large reads stream through dedicated connections in the same DuckDB engine, sharing its memory
-budget and PostgreSQL metadata pool. Metadata and writes remain available between yielded rows.
-Each read stays pinned to one immutable snapshot. Retention's file deletion waits until no reads
-remain; it blocks new reads only while deleting, so continuous traffic can postpone it.
+`readRows` returns a version in row id order, which compaction keeps, a page at a time
+(`src/internal/row-pages.ts`). A first query counts the rows of each block of 2,048 row ids; it reads
+no column. Each page is then a query over a range of row ids that holds enough rows, and opens only
+the files and row groups with rows in it. Deleted and rewritten rows leave gaps, which the counts
+step over, and an offset starts at its page without reading what comes before.
 
-`maxStreamingReads` limits native streaming readers per provider (default: `4`); extra reads use
-bounded pages, each an operation of its own. It does not limit pipeline inputs. Raise it when memory and
-catalog capacity allow. Finish the iterator, use `for await` with `break`, or pass `signal` to cancel
-it. Projection and pipeline workers propagate their cancellation automatically.
+A page holds up to 122,880 rows, or about 128 MiB of wider rows, and at least a block. DuckDB
+fetches it while the consumer works through the page before, so a read holds two at most whatever
+the dataset's size, and turns them into JavaScript objects a batch at a time.
 
-Small previews, SQLite/custom catalogs, and PostgreSQL reads without sufficient pool headroom
-use bounded pages. PostgreSQL streaming admits at most `maxConnections - 4` cursors to leave
-headroom for metadata and writes. Parallel scans can exceed the pool's cache limit, so this does
-not guarantee a server-wide connection count.
+DuckDB decodes a Parquet row group whole, again for each page that has rows in it. Row groups
+therefore end at 32 MB, or at 122,880 narrow rows (`src/internal/row-group-size.ts`). The first commit
+of a process sets this as DuckLake's `parquet_row_group_size_bytes` option for the whole lake, unless
+the lake has a value already. Files written before keep their row groups until something rewrites
+them: rows of several KiB read more slowly from those, and a whole row group has to fit in
+`memory_limit`.
+
+Between two pages a read holds no transaction and no catalog connection, so any number of inputs can
+be open, and metadata and writes stay available. Each read stays pinned to one immutable snapshot.
+Retention's file deletion waits until no reads remain; it blocks new reads only while deleting, so
+continuous traffic can postpone it. Finish the iterator, use `for await` with `break`, or pass
+`signal` to cancel it. Projection and pipeline workers propagate their cancellation automatically.
 
 Every engine uses its own spill subdirectory under `duckdb.config.temp_directory` (default:
 `.tmp` for an in-memory engine). Closing it removes only that subdirectory. Sharing spill filenames

@@ -6,7 +6,6 @@ import { SQL } from "bun"
 import { DuckLakeStorage, type DuckLakeStorageOptions } from "../../src"
 
 // Isolate the driver's resource lifecycle from GC and query timings in preceding tests.
-// With node-api 1.5.2-r.2, reserving only three pool slots can starve the immediate append below.
 const options = JSON.parse(process.argv[2]!) as DuckLakeStorageOptions
 const concurrency = Number(process.argv[3])
 const root = await mkdtemp(join(tmpdir(), "sixb-reader-pg-budget-"))
@@ -26,18 +25,17 @@ try {
     )
   }
   const first = await Promise.all(readers.map((reader) => reader.next()))
-  if (options.postgresPool?.maxConnections === 4 && options.catalog.type === "postgres") {
+  if (options.catalog.type === "postgres") {
     const catalog = options.catalog
     const url = new URL(`postgres://${catalog.host}:${catalog.port ?? 5432}/${catalog.database}`)
     url.username = catalog.user ?? "postgres"
     url.password = catalog.password ?? ""
     const admin = new SQL({ url: url.toString(), max: 1 })
     try {
-      // Assert the actual resource boundary too: GC/timing can hide a timeout, but a paused
-      // native reader still retains a PostgreSQL transaction in this version of the driver.
+      // Assert the resource boundary too: timing can hide a starved append.
       const [row] = await admin`SELECT count(*)::int AS count FROM pg_stat_activity
         WHERE application_name = ${catalog.applicationName} AND state = 'idle in transaction'`
-      if (Number(row?.count) !== 0) throw new Error("A small pool retained a streaming transaction")
+      if (Number(row?.count) !== 0) throw new Error("A paused read kept its transaction open")
     } finally {
       await admin.close()
     }

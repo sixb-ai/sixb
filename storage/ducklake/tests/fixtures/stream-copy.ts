@@ -24,15 +24,15 @@ try {
 
   const sourceWrite = await storage.beginWrite({ dataset: source, mode: "snapshot" })
   await sourceWrite.writeRows(
-    Array.from({ length: 5_001 }, (_, index) => ({ id: index, name: `Row ${index}` }))
+    Array.from({ length: 9_001 }, (_, index) => ({ id: index, name: `Row ${index}` }))
   )
   await sourceWrite.commit()
 
   const destinationWrite = await storage.beginWrite({ dataset: destination, mode: "snapshot" })
   await destinationWrite.writeRows(storage.readRows({ datasetId: source.id }))
   const version = await destinationWrite.commit()
-  if (version.rowCount !== 5_001) {
-    throw new Error(`Expected 5001 copied rows, received ${version.rowCount ?? "unknown"}.`)
+  if (version.rowCount !== 9_001) {
+    throw new Error(`Expected 9001 copied rows, received ${version.rowCount ?? "unknown"}.`)
   }
 } finally {
   await storage.close().catch(() => {})

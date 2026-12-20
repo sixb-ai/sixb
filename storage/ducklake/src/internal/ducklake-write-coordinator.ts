@@ -48,6 +48,7 @@ import {
 import { createDuckLakeWriteSession, type DuckLakeCommitWriteInput } from "./ducklake-write-session"
 import { encodeLineage } from "./lineage-encoding"
 import { encodeDatasetTableName } from "./names"
+import { limitRowGroupSize } from "./row-group-size"
 import {
   duckLakeAlias,
   duckLakeMetadataTableName,
@@ -110,6 +111,8 @@ const RECHECK_REPLACEMENT_EVERY = 8
  * commit_extra_info, no-op detection, and DatasetVersion hydration.
  */
 export class DuckLakeWriteCoordinator {
+  private rowGroupSizeLimited = false
+
   constructor(
     private readonly options: DuckLakeStorageOptions,
     private readonly connections: DuckLakeConnectionManager,
@@ -295,7 +298,17 @@ export class DuckLakeWriteCoordinator {
   ): Promise<T> {
     return withCatalogCommitLock(this.options, async () => {
       // A local catalog refreshes before the commit, then holds the attachment through it.
-      return this.connections.withAttachedConnection(run, { session })
+      return this.connections.withAttachedConnection(
+        async (runtime) => {
+          if (!this.rowGroupSizeLimited) {
+            await limitRowGroupSize(runtime, this.options)
+            this.rowGroupSizeLimited = true
+          }
+
+          return run(runtime)
+        },
+        { session }
+      )
     })
   }
 

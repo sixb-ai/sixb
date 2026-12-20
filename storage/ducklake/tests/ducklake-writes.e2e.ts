@@ -147,7 +147,7 @@ describe("DuckLakeStorage writes and latest reads", () => {
     ).resolves.toHaveLength(2)
   })
 
-  test("bounds large row streams on both the write and read paths", async () => {
+  test("writes and reads back more rows than one staged batch", async () => {
     const ROW_COUNT = 5_001
 
     const rows = Array.from({ length: ROW_COUNT }, (_, index) => ({
@@ -185,48 +185,56 @@ describe("DuckLakeStorage writes and latest reads", () => {
       orderCount: String(ROW_COUNT),
       metadata: null,
     })
+  })
 
-    const runtime = await (
-      storage as unknown as DuckLakeStorageInternals
-    ).connections.attachedRuntime()
-    const originalQuery = runtime.query
-    const originalOpenReader = runtime.openReader.bind(runtime)
-    const rowPageQueries: string[] = []
-    const streamedQueries: string[] = []
-    runtime.openReader = async (sql, options) => {
-      streamedQueries.push(sql)
-      return originalOpenReader(sql, options)
+  test("ends the row groups of wide rows early, unless the lake says where", async () => {
+    // Red check: skip limitRowGroupSize in withCommitRuntime; the 48 MB of rows are then one row
+    // group. Or drop its check for a value already set; the last file then has several again.
+    const documents = defineDataset("raw.documents", {
+      schema: [col("id", "string"), col("text", "string")],
+    })
+    await storage.createDataset(documents)
+    const write = async (mode: "append" | "snapshot", from: number) => {
+      const session = await storage.beginWrite({ dataset: documents, mode })
+      await session.writeRows(
+        (function* () {
+          for (let id = from; id < from + 6_000; id++) yield { id: `${id}`, text: textOf(id) }
+        })()
+      )
+      await session.commit()
     }
-    runtime.query = (sql, values) => {
-      if (sql.includes(" AT (VERSION => ")) rowPageQueries.push(sql)
-      return originalQuery.call(runtime, sql, values)
-    }
-    try {
-      await expect(
-        collectRows(
-          storage.readRows({
-            datasetId: ordersDataset.id,
-            columns: ["orderId"],
-            limit: ROW_COUNT,
-          })
-        )
-      ).resolves.toHaveLength(ROW_COUNT)
-    } finally {
-      runtime.query = originalQuery
-      runtime.openReader = originalOpenReader
-    }
+    const textOf = (id: number) => `${id} `.repeat(8_000 / `${id} `.length)
+    const runtime = () =>
+      (storage as unknown as DuckLakeStorageInternals).connections.attachedRuntime()
+    const rowGroupsByFile = async () =>
+      (
+        await (
+          await runtime()
+        ).query(`SELECT count(DISTINCT row_group_id) AS row_groups
+          FROM parquet_metadata(${quoteSqlString(join(rootDir, "data/**/*.parquet"))})
+          GROUP BY file_name ORDER BY file_name`)
+      ).map((file) => Number(file.row_groups))
 
-    // Red check: restore the parent's row reader. It issues two eager queries; large explicit
-    // limits now use one native stream with bounded conversion batches and no repeated scans.
-    expect(rowPageQueries).toHaveLength(0)
-    expect(streamedQueries).toHaveLength(1)
-    expect(streamedQueries[0]).toContain("LIMIT 5001")
+    await write("snapshot", 0)
+    const [limited] = await rowGroupsByFile()
+    expect(limited).toBeGreaterThan(1)
+
+    const ids = (await collectRows(storage.readRows({ datasetId: documents.id }))).map(
+      ({ id }) => id
+    )
+    expect(ids).toEqual(Array.from({ length: 6_000 }, (_, id) => `${id}`))
+
+    await (await runtime()).run(`CALL sixb_lake.set_option('parquet_row_group_size_bytes', '1GB')`)
+    await storage.close()
+    storage = createLocalDuckLakeStorage(rootDir)
+    await write("append", 6_000)
+    expect(await rowGroupsByFile()).toEqual([limited, 1])
   })
 
   test("streams one DuckLake dataset into another without deadlocking the shared runtime", async () => {
-    // Regression proof: restore DuckLakeRowReader's unbounded runtime.streamRows() path and this
-    // child reaches the destination appender's first flush, then times out. Keep it isolated in a
-    // child because a native stream waiting on its own runtime queue cannot be cancelled safely.
+    // Regression proof: hold the read's lease across yields in DuckLakeRowReader; the destination
+    // appender's first flush then waits for the read, which waits for the write. Keep it isolated in
+    // a child: a runtime waiting on itself cannot be closed either.
     const childRoot = await mkdtemp(join(tmpdir(), "sixb-ducklake-stream-copy-"))
     const child = Bun.spawn(
       ["bun", join(import.meta.dir, "fixtures", "stream-copy.ts"), childRoot],

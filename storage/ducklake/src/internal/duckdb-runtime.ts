@@ -9,7 +9,7 @@ import {
 import { LakeStorageError } from "@sixb/core/lake-storage"
 import type { DuckDbRuntimeOptions, DuckLakeStorageOptions } from "../types"
 import { prefetchDuckDbExtensions } from "./duckdb-extensions"
-import { type DuckDbReader, type DuckDbReaderOptions, NodeDuckDbReader } from "./duckdb-reader"
+import { type DuckDbRows, NodeDuckDbRows } from "./duckdb-rows"
 import { sixbDuckDbValueConverter } from "./duckdb-value-converter"
 import { defaultDuckDbLimits } from "./lake-limits"
 import { runSessionStatements, runSetupSql, type SessionStatement } from "./setup-sql"
@@ -43,11 +43,11 @@ export interface DuckDbQueryRuntime {
 export interface DuckDbRuntime extends DuckDbQueryRuntime {
   /**
    * Runs the project's setup SQL, which every connection then sees the same (see `runSetupSql`).
-   * Before any session, reader or connection is opened.
+   * Before any session or connection is opened.
    */
   setup(statements: readonly string[]): Promise<void>
-  openReader(sql: string, options?: DuckDbReaderOptions): Promise<DuckDbReader>
-  stopReaders(): Promise<void>
+  /** Runs a query to its end, and leaves its rows in DuckDB until they are read. */
+  queryRows(sql: string): Promise<DuckDbRows>
   /**
    * Run several statements on one connection, which nothing else uses meanwhile: a transaction,
    * or a temp table read back. Other operations run beside it on other connections. With a
@@ -84,7 +84,7 @@ export interface DuckDbRuntime extends DuckDbQueryRuntime {
 
 /**
  * One connection, which the caller has to itself for the time it is given: no nested exclusive
- * block, no streaming, no close. Settings it changes with `SET SESSION` stay on it.
+ * block, no close. Settings it changes with `SET SESSION` stay on it.
  */
 export interface DuckDbExclusiveRuntime extends DuckDbQueryRuntime {
   /**
@@ -168,7 +168,6 @@ class NodeDuckDbRuntime implements DuckDbRuntime {
   // What the setup SQL set for its connection, run on each connection that opens.
   private sessionStatements: readonly SessionStatement[] = []
   private readonly sessions = new Set<NodeDuckDbSession>()
-  private readonly readers = new Set<DuckDbReader>()
   private readonly connections = new Set<Promise<unknown>>()
   // Operations accepted and not yet settled: close() waits for them.
   private readonly operations = new Set<Promise<void>>()
@@ -205,31 +204,8 @@ class NodeDuckDbRuntime implements DuckDbRuntime {
     )
   }
 
-  async openReader(sql: string, options: DuckDbReaderOptions = {}): Promise<DuckDbReader> {
-    // Starting the query takes a turn; the rows it yields later do not.
-    return this.schedule(async () => {
-      const connection = await this.connect()
-      if (this.closing) {
-        connection.closeSync()
-        this.assertAcceptingOperations()
-      }
-      const reader = new NodeDuckDbReader(connection, {
-        ...options,
-        onClose: async () => {
-          this.readers.delete(reader)
-          this.scheduleIdleRelease()
-          await options.onClose?.()
-        },
-      })
-      this.readers.add(reader)
-      try {
-        await reader.start(sql)
-        return reader
-      } catch (error) {
-        await reader.close()
-        throw error
-      }
-    })
+  queryRows(sql: string): Promise<DuckDbRows> {
+    return this.schedule(() => this.onPooledConnection((runtime) => runtime.queryRows(sql)))
   }
 
   run(sql: string, values?: readonly DuckDBValue[]): Promise<void> {
@@ -366,16 +342,9 @@ class NodeDuckDbRuntime implements DuckDbRuntime {
     return this.closePromise
   }
 
-  async stopReaders(): Promise<void> {
-    const results = await Promise.allSettled([...this.readers].map((reader) => reader.close()))
-    const failed = results.find((result) => result.status === "rejected")
-    if (failed?.status === "rejected") throw failed.reason
-  }
-
   private async finish(): Promise<void> {
     this.closing = true
     this.cancelIdleRelease()
-    const results = await Promise.allSettled([...this.readers].map((reader) => reader.close()))
     // resetRuntime()/close() can run while an API read is still using this
     // runtime. Wait for accepted work before closing the native connections.
     await Promise.allSettled([...this.operations])
@@ -385,8 +354,6 @@ class NodeDuckDbRuntime implements DuckDbRuntime {
     for (const connection of this.idle.splice(0)) connection.closeSync()
     this.instance.closeSync()
     if (this.temporaryDirectory) await rm(this.temporaryDirectory, { recursive: true, force: true })
-    const failed = results.find((result) => result.status === "rejected")
-    if (failed?.status === "rejected") throw failed.reason
   }
 
   private async connect(): Promise<DuckDBConnection> {
@@ -403,7 +370,7 @@ class NodeDuckDbRuntime implements DuckDbRuntime {
 
   /** Runs on an idle connection of the pool, or a new one, and gives it back. */
   private async onPooledConnection<T>(
-    useRuntime: (runtime: DuckDbExclusiveRuntime) => Promise<T>
+    useRuntime: (runtime: NodeDuckDbExclusiveRuntime) => Promise<T>
   ): Promise<T> {
     const connection = this.idle.pop() ?? (await this.connect())
     const runtime = new NodeDuckDbExclusiveRuntime(connection)
@@ -454,13 +421,7 @@ class NodeDuckDbRuntime implements DuckDbRuntime {
 
   private scheduleIdleRelease(): void {
     const delay = this.releaseMemoryAfterIdleMs
-    if (
-      delay === false ||
-      this.closing ||
-      this.operations.size > 0 ||
-      this.readers.size > 0 ||
-      this.connections.size > 0
-    ) {
+    if (delay === false || this.closing || this.operations.size > 0 || this.connections.size > 0) {
       return
     }
     // New work and close() cancel the timer, so it fires only on an idle, open runtime.
@@ -624,6 +585,10 @@ class NodeDuckDbExclusiveRuntime implements DuckDbExclusiveRuntime {
       values === undefined ? undefined : [...values]
     )
     return reader.convertRowObjects(sixbDuckDbValueConverter)
+  }
+
+  async queryRows(sql: string): Promise<DuckDbRows> {
+    return new NodeDuckDbRows(await this.connection.run(sql))
   }
 
   async withAppender<T>(
