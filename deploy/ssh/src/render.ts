@@ -56,6 +56,8 @@ export function renderProcessManifest(
   }
 ): ProcessManifest {
   const project = input.release.project
+  const hostEnv = { SIXB_HOST_PROCESSES: String(countSixbProcesses(release)) }
+
   return {
     version: 1,
     name: release.name,
@@ -75,13 +77,20 @@ export function renderProcessManifest(
         service.command.program === "sixb"
           ? [input.projectSixb, ...service.command.args]
           : [...service.command.args],
-      env: serviceEnvWithDrain(service),
+      env: { ...hostEnv, ...serviceEnvWithDrain(service) },
       instances: service.instances,
       killTimeoutMs: service.process.killTimeoutMs,
       restartDelayMs: service.process.restartDelayMs,
       ...(service.process.maxMemory ? { maxMemory: service.process.maxMemory } : {}),
     })),
   }
+}
+
+/** The processes that divide the server's memory between them. A project's own scripts don't. */
+function countSixbProcesses(release: DeployRelease): number {
+  return release.services
+    .filter((service) => service.kind !== "script")
+    .reduce((total, service) => total + service.instances, 0)
 }
 
 /**

@@ -91,6 +91,23 @@ describe("deployment files", () => {
     expect(manifestFor(longTurns).services[0]?.env.SIXB_DRAIN_TIMEOUT_MS).toBe("890000")
   })
 
+  // Reproduce: drop hostEnv from renderProcessManifest; every process then assumes it is one of
+  // three, and two workers beside the web server and the orchestrator take a third of the memory each.
+  test("tell each process how many share the server, its scripts aside, unless the project does", () => {
+    const [web] = release.services
+    const script = release.services.at(-1)
+    if (!web || script?.kind !== "script") throw new Error("The fixture has a web and a script.")
+
+    const workers = { ...web, name: "workers", kind: "workers", instances: 2 } as const
+    const stated = { ...workers, env: { ...web.env, SIXB_HOST_PROCESSES: "6" } }
+    const hostProcesses = (services: DeployRelease["services"]) =>
+      manifestFor({ ...release, services }).services.map(({ env }) => env.SIXB_HOST_PROCESSES)
+
+    expect(hostProcesses([web, workers, script])).toEqual(["3", "3", "3"])
+    expect(hostProcesses([web])).toEqual(["1"])
+    expect(hostProcesses([web, stated])).toEqual(["3", "6"])
+  })
+
   test("start each slot's supervisor from a template unit that outlasts its drain", () => {
     const unit = renderSlotUnit(release, layout)
 
