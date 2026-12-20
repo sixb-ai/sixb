@@ -35,6 +35,7 @@ import type { ProjectionDefinition } from "../projections/types"
 import type { ProjectionExecution, ProjectionRunClaim, ProjectionRunStorage } from "../storage"
 import { migrateStorage } from "../storage/migrations"
 import type { OntologyCommitRecord } from "../storage/ontology"
+import { overtakeWhen } from "./paused-storage"
 import {
   endTestProjectionRun,
   reclaimTestProjectionRun,
@@ -641,6 +642,24 @@ export function runProjectionChunksContractSuite<TStorage extends Storage>(
       })
     }
 
+    // Removal proof: in `applyChunk`, always ask the reading for the root (`chunk.displace`). It gave
+    // p0's link to the first try, so the second finds the place held, and commits without p0.
+    test("move a link again when another commit overtakes the one that moved it", async () => {
+      await withProject({ rows: 2 }, async (project) => {
+        await project.run(peopleProjection.id, 1, persons(3))
+        await project.run(teamsProjection.id, 1, [team("t0"), team("t1")])
+        await project.run(desksProjection.id, 1, [linkEntry(linkTo("p0", "desk", "t0"))])
+
+        project.overtakeNextCommit()
+        await project.run(
+          desksProjection.id,
+          2,
+          ["p0", "p1", "p2"].map((id) => linkEntry(linkTo(id, "desk", "t1")))
+        )
+        expect(await project.links()).toEqual(["p0 desk t1", "p1 desk t1", "p2 desk t1"])
+      })
+    })
+
     test("fail when two rows give one object a link its type allows once, naming both", async () => {
       await withProject({ rows: 1 }, async (project) => {
         await project.run(peopleProjection.id, 1, persons(1))
@@ -807,13 +826,19 @@ function openProject(storage: Storage, options: ProjectOptions) {
   const stopped = new Map<string, Attempt>()
   let ticks = 0
   let edits = 0
+  let overtakes = false
+  const contended = overtakeWhen(storage, () => {
+    const due = overtakes
+    overtakes = false
+    return due
+  })
 
   const materializer = ({ ontology, projections }: Definitions) =>
     createOntologyMaterializer({
       projectId: PROJECT,
       ontology,
       projections,
-      storage,
+      storage: contended,
       dependencies: {
         batching: {
           projectionChunkRows: options.rows ?? 1,
@@ -975,6 +1000,11 @@ function openProject(storage: Storage, options: ProjectOptions) {
       stopped.delete(projectionId)
       await endRun(attempt)
       return commits
+    },
+
+    /** Another commit overtakes the next one, which has to run again. */
+    overtakeNextCommit(): void {
+      overtakes = true
     },
 
     async edit(...operations: readonly OntologyEditOperation[]): Promise<void> {

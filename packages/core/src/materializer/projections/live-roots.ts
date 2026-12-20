@@ -76,16 +76,6 @@ export class LiveRoots {
     this.unseen -= 1
   }
 
-  /** The delete of a displaced root did not commit: it is left to do. */
-  restore(rootKey: string): void {
-    const slot = this.find(keyDigest(rootKey))
-    const flags = this.flags[slot]!
-    if (!(flags & DISPLACED)) return
-
-    this.flags[slot] = flags & ~DISPLACED
-    if (!(flags & SEEN)) this.unseen += 1
-  }
-
   /** The slot of a digest, taken now if none holds it yet. */
   private slotOf(digest: Uint32Array): number {
     let slot = this.find(digest)

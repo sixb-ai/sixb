@@ -217,7 +217,6 @@ export class ProjectionSourceRun {
         expectedSourceCommitId: this.sourceCommitId,
         fence: this.input.fence,
         displace: (rootKey) => this.reading.displace(rootKey),
-        giveBack: (roots) => this.reading.giveBack(roots),
         divisible: !this.ordered,
         ...(command.signal ? { signal: command.signal } : {}),
       },

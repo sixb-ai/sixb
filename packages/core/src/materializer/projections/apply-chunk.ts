@@ -53,8 +53,6 @@ export interface ChunkCommit extends ChunkPlanInput {
   readonly fence: (storage: MaterializerStorage) => Promise<void>
   /** Takes the root that held a link's place, unless the dataset version may still hold it. */
   readonly displace: (rootKey: string) => DeletedRoot | null
-  /** Gives back the roots taken for a chunk that did not commit. */
-  readonly giveBack: (roots: readonly DeletedRoot[]) => void
   /** Whether the run can apply the chunk in two halves: a circle of claims only applies whole. */
   readonly divisible: boolean
 }
@@ -97,7 +95,8 @@ export async function applyChunk(
   chunk: ChunkCommit,
   entries: readonly SourceEntry[]
 ): Promise<ChunkOutcome> {
-  // Roots taken from the reading stay this chunk's when its transaction runs again.
+  // Roots taken from the reading stay this chunk's when its transaction runs again. A chunk that
+  // takes one commits: the deletion claims nothing, so nothing can leave it out.
   const displaced = new Map<string, DeletedRoot>()
   const displace = (rootKey: string): DeletedRoot | null => {
     const root = displaced.get(rootKey) ?? chunk.displace(rootKey)
@@ -114,7 +113,6 @@ export async function applyChunk(
       )
     })
   } catch (error) {
-    chunk.giveBack([...displaced.values()])
     if (error instanceof RolledBackChunk) return error.outcome
     throw error
   }
