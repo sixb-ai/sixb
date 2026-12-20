@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite"
-import type { OntologyLinkRef, OntologyObjectRef } from "@sixb/core/internal/materialization"
+import type { OntologyObjectRef } from "@sixb/core/internal/materialization"
 import {
   activeSourceVersions,
   assertSourceProject as assertProjectAndSource,
@@ -15,6 +15,7 @@ import type {
   OntologySourceStorage,
   ReadLiveSourceRootsInput,
   ReadSourceRootsInput,
+  SourceScopeLink,
   StoredSourceRoot,
   WriteSourceChunkInput,
 } from "@sixb/core/storage"
@@ -80,8 +81,8 @@ export class SqliteOntologySourceStorage implements OntologySourceStorage {
     return this.runRootOperation(() => readStoredRoots(this.db, input))
   }
 
-  async listScopeLinks(input: ListSourceScopeLinksInput): Promise<readonly OntologyLinkRef[]> {
-    assertProjectAndSource(input)
+  async listScopeLinks(input: ListSourceScopeLinksInput): Promise<readonly SourceScopeLink[]> {
+    assertNonblank(input.projectId, "Source scope links project id")
     return this.runRootOperation(() => listScopeLinks(this.db, input))
   }
 

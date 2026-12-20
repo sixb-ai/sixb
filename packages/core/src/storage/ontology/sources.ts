@@ -104,8 +104,13 @@ export interface StoredSourceRoot extends LiveSourceRoot {
 
 export interface ListSourceScopeLinksInput {
   readonly projectId: string
-  readonly source: ProjectionSourceRef
   readonly scopes: readonly OntologyLinkScopeRef[]
+}
+
+/** A link a live root asserts, and whose source the root is of. */
+export interface SourceScopeLink {
+  readonly source: ProjectionSourceRef
+  readonly ref: OntologyLinkRef
 }
 
 export interface ListCreatedObjectsInput {
@@ -185,8 +190,8 @@ export interface OntologySourceStorage {
   readLiveRoots(input: ReadLiveSourceRootsInput): AsyncIterable<readonly LiveSourceRoot[]>
   /** The live roots among those named, in no order. */
   readRoots(input: ReadSourceRootsInput): Promise<readonly StoredSourceRoot[]>
-  /** The links the source asserts in these link scopes, in no order. */
-  listScopeLinks(input: ListSourceScopeLinksInput): Promise<readonly OntologyLinkRef[]>
+  /** The links the project's sources assert in these link scopes, in no order. */
+  listScopeLinks(input: ListSourceScopeLinksInput): Promise<readonly SourceScopeLink[]>
   /**
    * Objects of a type that an edit created and no source asserts, by primary id. A projection that
    * removes what its dataset misses withdraws them.

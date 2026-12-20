@@ -132,6 +132,7 @@ export type {
   SourceApplication,
   SourceChunkStep,
   SourceRootWrite,
+  SourceScopeLink,
   SourceVersion,
   StoredSourceAssertion,
   StoredSourceLinkAssertion,

@@ -9,6 +9,7 @@ import type {
   MaterializationSession,
   MaterializationStateRequestChunk,
   MaterializationWorkRecord,
+  SourceScopeLink,
   StoredSourceRoot,
   WriteSourceChunkInput,
 } from "../../storage/ontology"
@@ -31,6 +32,7 @@ import {
 import {
   assertedLinks,
   assertedUniqueValues,
+  assertOwnSource,
   type ChunkPlanInput,
   linkWork,
   objectWork,
@@ -157,13 +159,14 @@ async function applyInTransaction(
     }),
   ])
 
-  const [session, stored, placeHolders] = await together([
+  const [session, stored, places] = await together([
     ontology.materializations.begin(header),
     readStoredRoots(context, storage, chunk, entries),
-    readPlaceHolders(context, storage, chunk, entries),
+    readPlaces(context, storage, entries),
   ])
   const changed = entries.filter((entry) => changesSource(entry, stored.get(entry.rootKey)))
   if (changed.length === 0 && !closes) throw new RolledBackChunk({ result: null, blocked: [] })
+  const placeHolders = ownPlaceHolders(context, chunk, changed, places)
 
   const { applied, blocked, states } = await planRoots(context, storage, session, chunk, {
     entries: [...changed, ...displacedRoots(chunk, changed, placeHolders)],
@@ -331,27 +334,50 @@ async function planRoots(
   return { applied, blocked, states: { links: state.links, exists } }
 }
 
-/** The roots that hold the places the entries' cardinality-one links take, by claim. */
-async function readPlaceHolders(
+/** What sources assert in the places the entries' cardinality-one links take. */
+async function readPlaces(
   context: MaterializerContext,
   storage: MaterializerStorage,
-  chunk: ChunkCommit,
   entries: readonly SourceEntry[]
-): Promise<ReadonlyMap<string, string>> {
-  const places = entries.flatMap(({ kind, root }) =>
-    kind === "assert" && root.kind === "link" && isCardinalityOne(context.ontology, root.ref)
-      ? [{ source: root.ref.source, linkId: root.ref.linkId }]
-      : []
-  )
-  if (places.length === 0) return new Map()
+): Promise<readonly SourceScopeLink[]> {
+  const places = entries.flatMap((entry) => assertedPlaces(context, entry))
+  if (places.length === 0) return []
 
-  const held = await storage.ontology.sources.listScopeLinks({
+  return storage.ontology.sources.listScopeLinks({
     projectId: context.projectId,
-    source: chunk.source,
     scopes: distinctBy(places, linkPlaceClaimKey),
   })
+}
+
+/** The roots of this source that hold a place the entries take, by claim. */
+function ownPlaceHolders(
+  context: MaterializerContext,
+  chunk: ChunkCommit,
+  entries: readonly SourceEntry[],
+  places: readonly SourceScopeLink[]
+): ReadonlyMap<string, string> {
+  if (places.length === 0) return new Map()
+
+  const taken = new Set(
+    entries.flatMap((entry) => assertedPlaces(context, entry)).map(linkPlaceClaimKey)
+  )
+  for (const { source, ref } of places) {
+    if (taken.has(linkPlaceClaimKey(ref)))
+      assertOwnSource(chunk.source, source, { kind: "link", ref })
+  }
+
+  // An object's root holds its own links: only the root of a link gives its place to another.
+  if (chunk.sourceWrite.projectionKind !== "link") return new Map()
   return new Map(
-    held.map((ref) => [linkPlaceClaimKey(ref), projectionEntityKey({ kind: "link", ref })])
+    places.map(({ ref }) => [linkPlaceClaimKey(ref), projectionEntityKey({ kind: "link", ref })])
+  )
+}
+
+function assertedPlaces(context: MaterializerContext, entry: SourceEntry): OntologyLinkRef[] {
+  return [...assertedLinks(entry).values()].flatMap(({ assertion }) =>
+    assertion.kind === "link" && isCardinalityOne(context.ontology, assertion.ref)
+      ? [assertion.ref]
+      : []
   )
 }
 
@@ -409,9 +435,14 @@ async function planLinks(
   return [...links].flatMap(([key, state]) => {
     if (!asserted.has(key) && !incidentKeys.has(key)) return []
 
+    const asserts = asserted.get(key)
+    if (asserts && state.source) {
+      assertOwnSource(chunk.source, state.source.source, { kind: "link", ref: state.ref })
+    }
+
     // What this source asserted of the link goes with its root; what another asserts stays.
     const own = state.source?.source.projectionId === chunk.source.projectionId
-    const source = asserted.get(key) ?? (asserted.has(key) && own ? null : state.source)
+    const source = asserts ?? (asserted.has(key) && own ? null : state.source)
     const change = planLink(
       context,
       chunk,

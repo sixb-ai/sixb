@@ -1,5 +1,5 @@
 import { compareStrings } from "../../../json"
-import type { OntologyLinkRef, OntologyObjectRef } from "../../../materialization/model"
+import type { OntologyObjectRef } from "../../../materialization/model"
 import { linkScopeSortKey, projectionEntityKey } from "../../../materialization/refs"
 import {
   activeSourceVersions,
@@ -18,6 +18,7 @@ import type {
   OntologySourceStorage,
   ReadLiveSourceRootsInput,
   ReadSourceRootsInput,
+  SourceScopeLink,
   StoredSourceRoot,
   WriteSourceChunkInput,
 } from "../sources"
@@ -82,18 +83,18 @@ export class InMemoryOntologySourceStorage implements OntologySourceStorage {
     })
   }
 
-  async listScopeLinks(input: ListSourceScopeLinksInput): Promise<readonly OntologyLinkRef[]> {
+  async listScopeLinks(input: ListSourceScopeLinksInput): Promise<readonly SourceScopeLink[]> {
     return this.runRootOperation(() => {
-      assertProjectAndSource(input)
+      assertNonblank(input.projectId, "Source scope links project id")
       const keys = new Set(
         input.scopes.map(({ source, linkId }) =>
           projectEntityKey(input.projectId, linkScopeSortKey(source, linkId))
         )
       )
       return [...keys].flatMap((key) =>
-        [...(this.state.activeSourceLinkScopes.get(key)?.values() ?? [])]
-          .filter(({ source }) => source.projectionId === input.source.projectionId)
-          .map(({ assertion }) => structuredClone(assertion.ref))
+        [...(this.state.activeSourceLinkScopes.get(key)?.values() ?? [])].map(
+          ({ source, assertion }) => structuredClone({ source, ref: assertion.ref })
+        )
       )
     })
   }
