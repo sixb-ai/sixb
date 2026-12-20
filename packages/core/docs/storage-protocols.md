@@ -50,6 +50,8 @@ transaction has no `logs`: what a run logged before it failed is what explains t
 is notified either, since a project may log far more than it changes: `sixb.logs.subscribe` looks for
 new lines every second while somebody follows them.
 
+## Ontology storage
+
 Cleanup removes the source roots earlier releases retired, children first. Live roots and
 `ontology_commits` are never removed by age.
 
@@ -57,6 +59,8 @@ Cleanup removes the source roots earlier releases retired, children first. Live 
 telemetry all write through the Materializer and its private `OntologyStorage.materializations`
 protocol. Providers must not expose an event-to-row writer or interpret domain events as storage
 commands.
+
+## Readiness
 
 The required `storage.ping()` readiness check must be lightweight and read-only. It must not open a
 write transaction, run migrations, or acquire a migration/advisory lock. Schema validation is a

@@ -9,7 +9,7 @@ import type {
 /** A place in a project's logs, as its storage writes it. Opaque, like an `EventCursor`. */
 export type LogCursor = string
 
-/** Which lines a read wants. An empty filter wants them all. */
+/** Which lines a read wants. A field left out wants them all; an empty list wants none. */
 export interface LogFilter {
   readonly kinds?: readonly SixbRunKind[]
   readonly levels?: readonly LogLevel[]

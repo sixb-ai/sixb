@@ -179,26 +179,6 @@ export function restoreOntologyState(
   }
 }
 
-/** Insert `value` into a sorted, size-bounded accumulator, dropping the largest entry past `limit`. */
-export function insertBounded<T>(
-  values: T[],
-  value: T,
-  limit: number,
-  compare: (left: T, right: T) => number
-): void {
-  if (limit <= 0) return
-  if (values.length >= limit && compare(value, values[values.length - 1]!) >= 0) return
-  let low = 0
-  let high = values.length
-  while (low < high) {
-    const middle = (low + high) >>> 1
-    if (compare(value, values[middle]!) < 0) high = middle
-    else low = middle + 1
-  }
-  values.splice(low, 0, value)
-  if (values.length > limit) values.pop()
-}
-
 export function assertNonblank(value: string, label: string): void {
   if (typeof value !== "string" || value.trim().length === 0) {
     throw new MaterializationValidationError(`${label} must be nonblank.`)

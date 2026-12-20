@@ -308,8 +308,10 @@ step that is not done yet is never lost: it waits for as long as it takes.
   processes paused for longer than a lease, each at its last moment.
 - An old worker running for longer than `ORPHANED_RUN_AFTER_MS` after its version was replaced has its
   run cancelled under it.
-- Events are not transactional with anything here: a step that finished before a crash does not
-  announce its version again.
+- A lake commit and its event are not one transaction either. A run's own events are written with its
+  row, but `dataset.version.committed` follows the commit it tells of: a process that dies between
+  the two leaves the version unannounced. The orchestrator's `projections` and `triggers` passes
+  find what such a version should have started.
 - A commit that fails its reply while still landing, and becomes visible only after the lookup, reads
   as not landed. The lake answers `COMMIT` once it is durable, so this takes a lake that replies
   before its own commit is readable.
