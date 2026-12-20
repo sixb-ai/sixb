@@ -31,6 +31,7 @@ import type {
   ApplyMaterializationInput,
   ApplyMaterializationResult,
   FinalizeMaterializationInput,
+  MaterializationCardinalityOccupantWorkRecord,
   MaterializationPlanHeader,
   MaterializationSession,
   MaterializationState,
@@ -55,7 +56,7 @@ import {
 } from "./materialization-session"
 import { linkSortExpression, PgMaterializationStateReader } from "./materialization-state"
 import { PgMaterializationWriter } from "./materialization-writer"
-import { boundReplacementPlan } from "./replacement-plans"
+import { boundReplacementPlan, PG_PLAN_WORK_TABLE } from "./replacement-plans"
 import {
   assertProjectionExecution,
   commitRecord,
@@ -68,13 +69,6 @@ import {
 } from "./shared"
 import { activateSourceRoots } from "./source-roots"
 import { pgUniqueHolders } from "./unique-values"
-
-interface TelemetrySummaryRow {
-  readonly classified_points: number | string
-  readonly points_created: number | string
-  readonly points_updated: number | string
-  readonly latest_objects_changed: number | string
-}
 
 export class PgOntologyMaterializationStorage implements OntologyMaterializationStorage {
   private readonly sessions: PgMaterializationSessions
@@ -102,7 +96,7 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
 
   async begin(input: MaterializationPlanHeader): Promise<MaterializationSession> {
     assertMaterializationHeader(input)
-    const session = await this.sessions.create(
+    const session = this.sessions.create(
       input,
       input.plan ? await boundReplacementPlan(this.sql, input) : null
     )
@@ -239,7 +233,7 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
   }
 
   async stageWork(input: StageMaterializationWorkInput): Promise<void> {
-    await this.sessions.stage(input)
+    this.sessions.stage(input)
   }
 
   async *streamVectorChanges(
@@ -248,7 +242,6 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
     const session = this.sessions.require(input.session)
     assertPageRows(input.pageRows)
     beginMaterializationVectorChanges(session)
-    await this.sessions.analyzeSealedWork(session)
     for await (const items of this.sessions.vectorChangePages(
       session,
       input.objectTypeIds,
@@ -261,28 +254,19 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
   async apply(input: ApplyMaterializationInput): Promise<AppliedMaterialization> {
     const session = this.sessions.require(input.session)
     beginMaterializationApply(session)
-    await this.sessions.analyzeSealedWork(session)
     await this.assertStagedCardinality(session)
+
     const { commit } = session.header
-    const applied = await this.writer.applyStaged({
-      workTable: session.workTable,
-      workId: session.workId,
+    const target = {
+      work: session.stagedWork,
       projectId: commit.projectId,
       commitId: commit.id,
       committedAt: commit.committedAt,
-      ...(session.plan
-        ? {}
-        : { uniqueWork: session.uniqueWork, artifactHolderWork: session.artifactHolderWork }),
-    })
-    // Below this no type can reach the statistics threshold, so the work table stays unread.
+    }
+    const applied = await this.writer.applyStaged(target)
+    // Below this no type can reach the statistics threshold, so a plan's table stays unread.
     if (applied.objectWrites >= STATISTICS_MINIMUM_CHANGES) {
-      session.changedObjects = await this.writer.stagedObjectWritesByType({
-        workTable: session.workTable,
-        workId: session.workId,
-        projectId: commit.projectId,
-        commitId: commit.id,
-        committedAt: commit.committedAt,
-      })
+      session.changedObjects = await this.writer.stagedObjectWritesByType(target)
     }
     session.changedLinks = applied.linkWrites
     session.changedUniqueValues = applied.uniqueValueWrites
@@ -292,7 +276,6 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
 
   async finalize(input: FinalizeMaterializationInput): Promise<ApplyMaterializationResult> {
     const session = this.sessions.require(input.session)
-    await this.assertCommitAbsent(session.header)
     await this.assertFinalization(session, input)
     for (const activation of input.finalization.sourceActivations) {
       await this.activateSource(session, activation)
@@ -307,7 +290,7 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
       session.changedUniqueValues
     )
     const record = await this.insertCommit(session.header, input)
-    await this.sessions.release(session)
+    this.sessions.discard(session)
     return { commit: record }
   }
 
@@ -315,50 +298,42 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
     this.sessions.deactivateAll()
   }
 
+  /**
+   * No commit holds this commit's id, idempotency key or origin, read in one statement. `begin`
+   * checks it under the identity's locks, which it holds until commit: nothing can take them
+   * meanwhile, and the insert's conflict reads them again only to name the one that clashed.
+   */
   private async assertCommitAbsent(header: MaterializationPlanHeader): Promise<void> {
-    const [duplicateIdentity] = await this.sql<
-      { readonly id: string; readonly idempotency_key: string }[]
-    >`
-      SELECT id, idempotency_key
+    const { commit } = header
+    const origin = originColumns(commit.origin)
+    const sameOrigin =
+      origin.runId === null
+        ? this.sql`FALSE`
+        : this.sql`(origin_kind = ${origin.kind} AND origin_run_id = ${origin.runId}
+            AND ${
+              origin.batchOrdinal === null
+                ? this.sql`origin_batch_ordinal IS NULL`
+                : this.sql`origin_batch_ordinal = ${origin.batchOrdinal}`
+            })`
+    const duplicates = await this.sql<{ readonly id: string; readonly same_identity: boolean }[]>`
+      SELECT id, (id = ${commit.id} OR idempotency_key = ${commit.idempotencyKey}) AS same_identity
       FROM ontology_commits
-      WHERE project_id = ${header.commit.projectId}
-        AND (id = ${header.commit.id} OR idempotency_key = ${header.commit.idempotencyKey})
-      ORDER BY CASE WHEN id = ${header.commit.id} THEN 0 ELSE 1 END
-      LIMIT 1
+      WHERE project_id = ${commit.projectId}
+        AND (id = ${commit.id} OR idempotency_key = ${commit.idempotencyKey} OR ${sameOrigin})
       FOR UPDATE
     `
-    if (duplicateIdentity) {
+
+    const identity =
+      duplicates.find((row) => row.id === commit.id) ?? duplicates.find((row) => row.same_identity)
+    if (identity) {
       throw new MaterializationConflictError(
         "idempotency",
-        duplicateIdentity.id === header.commit.id
-          ? `Ontology commit '${header.commit.id}' already exists.`
+        identity.id === commit.id
+          ? `Ontology commit '${commit.id}' already exists.`
           : "Ontology idempotency key already exists."
       )
     }
-
-    const origin = originColumns(header.commit.origin)
-    if (origin.runId === null) return
-    const [duplicateOrigin] =
-      origin.batchOrdinal === null
-        ? await this.sql<{ readonly id: string }[]>`
-            SELECT id FROM ontology_commits
-            WHERE project_id = ${header.commit.projectId}
-              AND origin_kind = ${origin.kind}
-              AND origin_run_id = ${origin.runId}
-              AND origin_batch_ordinal IS NULL
-            LIMIT 1
-            FOR UPDATE
-          `
-        : await this.sql<{ readonly id: string }[]>`
-            SELECT id FROM ontology_commits
-            WHERE project_id = ${header.commit.projectId}
-              AND origin_kind = ${origin.kind}
-              AND origin_run_id = ${origin.runId}
-              AND origin_batch_ordinal = ${origin.batchOrdinal}
-            LIMIT 1
-            FOR UPDATE
-          `
-    if (duplicateOrigin) {
+    if (duplicates.length > 0) {
       throw new MaterializationConflictError(
         "run-correlation",
         "Ontology commit origin already has an authoritative commit."
@@ -433,7 +408,7 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
     }
 
     if (commit.intent.kind === "telemetry") {
-      const summary = await this.telemetrySummary(session, commit.intent.pointCount)
+      const summary = this.telemetrySummary(session, commit.intent.pointCount)
       if (summary.classifiedPoints !== commit.intent.pointCount) {
         invalidCorrelation(
           "Telemetry point classification coverage does not match the commit intent."
@@ -455,14 +430,20 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
 
   /** Rejects a cardinality-one scope that two staged occupants claim, effective view first. */
   private async assertStagedCardinality(session: PgMaterializationSessionState): Promise<void> {
+    if (session.work) {
+      session.work.assertCardinality()
+      return
+    }
+
+    const workId = session.plan!.versionId
     // Cardinality records are unique per view, scope and link: two occupied in one scope is the
     // violation, and only its scope needs reading back.
     const [violation] = await this.sql<
       { readonly major_order: number; readonly sort_one: string }[]
     >`
       SELECT major_order, sort_one
-      FROM ${this.sql(session.workTable)}
-      WHERE work_id = ${session.workId} AND lane = 'cardinality'
+      FROM ${this.sql(PG_PLAN_WORK_TABLE)}
+      WHERE work_id = ${workId} AND lane = 'cardinality'
         AND cardinality_occupied
       GROUP BY major_order, sort_one
       HAVING COUNT(*) > 1
@@ -473,8 +454,8 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
     const [scope] = await this.sql<{ readonly source_type_id: string; readonly link_id: string }[]>`
       SELECT payload->'ref'->'source'->>'objectTypeId' AS source_type_id,
         payload->'ref'->>'linkId' AS link_id
-      FROM ${this.sql(session.workTable)}
-      WHERE work_id = ${session.workId} AND lane = 'cardinality'
+      FROM ${this.sql(PG_PLAN_WORK_TABLE)}
+      WHERE work_id = ${workId} AND lane = 'cardinality'
         AND major_order = ${violation.major_order} AND sort_one = ${violation.sort_one}
       LIMIT 1
     `
@@ -486,6 +467,58 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
   }
 
   private async assertFinalCardinality(session: PgMaterializationSessionState): Promise<void> {
+    const mismatch = session.work
+      ? await this.sessionCardinalityMismatch(session, session.work.cardinality)
+      : await this.planCardinalityMismatch(session)
+    if (mismatch) {
+      invalidCorrelation(
+        "Materialization cardinality work does not match the final effective link scope."
+      )
+    }
+  }
+
+  /** Whether a session's effective cardinality records differ from the links it wrote. */
+  private async sessionCardinalityMismatch(
+    session: PgMaterializationSessionState,
+    records: readonly MaterializationCardinalityOccupantWorkRecord[]
+  ): Promise<boolean> {
+    const work = records
+      .filter((record) => record.view === "effective")
+      .map((record) => ({
+        scope_sort_key: record.scopeSortKey,
+        link_sort_key: record.linkSortKey,
+        occupied: record.occupied,
+        source_type_id: record.ref.source.objectTypeId,
+        source_id: record.ref.source.primaryId,
+        link_id: record.ref.linkId,
+      }))
+    const [mismatch] = await this.sql<{ readonly mismatch: number }[]>`
+      WITH work AS (
+        SELECT * FROM jsonb_to_recordset(${jsonParameter(this.sql, work)}::jsonb) AS work(
+          scope_sort_key TEXT, link_sort_key TEXT, occupied BOOLEAN,
+          source_type_id TEXT, source_id TEXT, link_id TEXT
+        )
+      ), scopes AS (
+        SELECT DISTINCT scope_sort_key, source_type_id, source_id, link_id FROM work
+      ), expected AS (
+        SELECT scope_sort_key, link_sort_key FROM work WHERE occupied
+      ), actual AS (
+        SELECT scopes.scope_sort_key,
+          ${this.sql.unsafe(linkSortExpression("links"))} AS link_sort_key
+        FROM scopes
+        JOIN links USING (source_type_id, source_id, link_id)
+        WHERE links.project_id = ${session.header.commit.projectId}
+      ), differences AS (
+        (SELECT * FROM expected EXCEPT SELECT * FROM actual)
+        UNION ALL
+        (SELECT * FROM actual EXCEPT SELECT * FROM expected)
+      )
+      SELECT 1 AS mismatch FROM differences LIMIT 1
+    `
+    return mismatch !== undefined
+  }
+
+  private async planCardinalityMismatch(session: PgMaterializationSessionState): Promise<boolean> {
     // A mixed work table can hide a few occupied scopes among millions of other records.
     // Even ANALYZE can miss that population. Isolate it before planning the final join so
     // the planner sees a relation of scopes, without JSON/session selectivity guesses.
@@ -499,13 +532,13 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
           payload->'ref'->'source'->>'objectTypeId' AS source_type_id,
           payload->'ref'->'source'->>'primaryId' AS source_id,
           payload->'ref'->>'linkId' AS link_id
-        FROM ${session.workTable}
+        FROM ${PG_PLAN_WORK_TABLE}
         WHERE work_id = $1 AND lane = 'cardinality' AND major_order = 0`,
-      [session.workId]
+      [session.plan!.versionId]
     )
     await this.sql.unsafe(`ANALYZE ${table}`)
     // Apply already rejected a scope with two staged occupants; this checks what it wrote.
-    const [violation] = await this.sql.unsafe<{ readonly mismatch: number }[]>(
+    const [mismatch] = await this.sql.unsafe<{ readonly mismatch: number }[]>(
       `WITH work AS (
         SELECT * FROM ${table}
       ), scopes AS (
@@ -527,42 +560,26 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
       [session.header.commit.projectId]
     )
     await this.sql.unsafe(`DROP TABLE ${table}`)
-    if (violation) {
-      invalidCorrelation(
-        "Materialization cardinality work does not match the final effective link scope."
-      )
-    }
+    return mismatch !== undefined
   }
 
-  private async telemetrySummary(session: PgMaterializationSessionState, pointCount: number) {
-    const [row] = await this.sql<TelemetrySummaryRow[]>`
-      SELECT
-        COUNT(*) FILTER (
-          WHERE kind = 'classification' AND payload->>'entityKind' = 'point'
-        ) AS classified_points,
-        COUNT(*) FILTER (
-          WHERE kind = 'plan' AND payload->'item'->>'kind' = 'point-upsert'
-            AND payload->'item'->'value'->'expected'->>'lastCommitId' IS NULL
-        ) AS points_created,
-        COUNT(*) FILTER (
-          WHERE kind = 'plan' AND payload->'item'->>'kind' = 'point-upsert'
-            AND payload->'item'->'value'->'expected'->>'lastCommitId' IS NOT NULL
-        ) AS points_updated,
-        COUNT(*) FILTER (
-          WHERE kind = 'plan' AND payload->'item'->>'kind' = 'object-upsert'
-        ) AS latest_objects_changed
-      FROM ${this.sql(session.workTable)}
-      WHERE work_id = ${session.workId}
-    `
-    const pointsCreated = databaseCount(row?.points_created)
-    const pointsUpdated = databaseCount(row?.points_updated)
+  /** A telemetry commit stages its own work: plans are a projection's. */
+  private telemetrySummary(session: PgMaterializationSessionState, pointCount: number) {
+    const { work } = session
+    if (!work) invalidCorrelation("A telemetry commit stages its own work.")
+
+    const points = work.items("point-upsert")
+    const pointsCreated = points.filter(
+      (point) => point.value.expected.lastCommitId === null
+    ).length
+    const pointsUpdated = points.length - pointsCreated
     return {
-      classifiedPoints: databaseCount(row?.classified_points),
+      classifiedPoints: work.classifiedPoints,
       counts: {
         pointsCreated,
         pointsUpdated,
         pointsUnchanged: pointCount - pointsCreated - pointsUpdated,
-        latestObjectsChanged: databaseCount(row?.latest_objects_changed),
+        latestObjectsChanged: work.items("object-upsert").length,
       },
     }
   }
@@ -781,10 +798,6 @@ function materializationLockKeys(header: MaterializationPlanHeader): string[] {
       ontologyLockKey("point", commit.projectId, telemetryPointKey(value.series, value.at))
     ),
   ]
-}
-
-function databaseCount(value: number | string | undefined): number {
-  return Number(value ?? 0)
 }
 
 const STATISTICS_MINIMUM_CHANGES = 1_000

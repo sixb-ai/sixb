@@ -69,6 +69,11 @@ const OUT_OF_MEMORY = "53200"
 /** PostgreSQL SQLSTATE for a statement sent after an earlier one aborted its transaction. */
 const IN_FAILED_SQL_TRANSACTION = "25P02"
 
+/** True when PostgreSQL rejected a statement because an earlier one aborted its transaction. */
+export function isInFailedTransaction(error: unknown): boolean {
+  return pgErrorCode(error) === IN_FAILED_SQL_TRANSACTION
+}
+
 /** The SQLSTATE / system error code carried by a thrown database or connection error. */
 export function pgErrorCode(error: unknown): string | undefined {
   if (error instanceof Error) {
@@ -169,7 +174,7 @@ export function explainPgError(error: unknown): unknown {
   if (isStorageUnavailable(error)) {
     return storageUnavailable(error)
   }
-  if (pgErrorCode(error) === IN_FAILED_SQL_TRANSACTION) {
+  if (isInFailedTransaction(error)) {
     return failedStatementLost(error)
   }
   if (!(error instanceof Error) || pgErrorCode(error) !== OUT_OF_MEMORY) {
