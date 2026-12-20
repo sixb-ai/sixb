@@ -12,6 +12,7 @@ export type {
   ListProjectionRunsInput,
   ListProjectionRunsResult,
   LockProjectionRunForMaterializationInput,
+  LockProjectionRunForMaterializationOptions,
   ObjectProjectionRunRecord,
   ObjectProjectionTarget,
   PinnedDatasetVersion,

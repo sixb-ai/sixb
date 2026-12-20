@@ -201,6 +201,15 @@ export interface LockProjectionRunForMaterializationInput {
   readonly identity: ProjectionMaterializationIdentity
 }
 
+export interface LockProjectionRunForMaterializationOptions {
+  /**
+   * The transaction updates the run before it commits, as a telemetry batch advances its
+   * checkpoint and a finish ends it. Without it, a provider may let the run's own lease renewal through while the fence
+   * holds: a SERIALIZABLE update after such a renewal fails as a serialization conflict.
+   */
+  readonly updatesRun?: boolean
+}
+
 export interface UpdateProjectionRunInput extends LockProjectionRunForMaterializationInput {
   readonly progress: Partial<ProjectionRunProgress>
 }
@@ -291,9 +300,13 @@ export interface ProjectionRunStorage {
    * once the token no longer holds a running run: the run ended, or another claim took it.
    */
   handBack(input: HandBackRunInput): Promise<boolean>
-  /** Transactionally fences the current execution before ontology materialization writes. */
+  /**
+   * Transactionally fences the current execution before ontology materialization writes: no other
+   * execution takes the run until the transaction ends.
+   */
   lockForMaterialization(
-    input: LockProjectionRunForMaterializationInput
+    input: LockProjectionRunForMaterializationInput,
+    options?: LockProjectionRunForMaterializationOptions
   ): Promise<ProjectionRunRecord>
   /**
    * Updates physical source progress only. Progress past what the run had read records when, and

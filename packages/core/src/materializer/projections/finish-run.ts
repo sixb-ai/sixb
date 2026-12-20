@@ -119,6 +119,7 @@ async function finishProjectionRunTransaction(
         executionToken: command.input.execution.executionToken,
         identity: command.deployed.identity,
         resolved: command.deployed.resolved,
+        updatesRun: true,
       })
     : await lockProjectionRunAsStored(storage, command)
   assertMaterializerRunExecution(command.execution, run.executionId, `Projection run '${run.id}'`)
@@ -226,12 +227,15 @@ async function lockProjectionRunAsStored(
       `Projection run '${input.execution.projectionRunId}' does not match its finish decision.`
     )
   }
-  const run = await projectionRuns.lockForMaterialization({
-    id: stored.id,
-    projectId: command.projectId,
-    executionToken: input.execution.executionToken,
-    identity: stored.identity,
-  })
+  const run = await projectionRuns.lockForMaterialization(
+    {
+      id: stored.id,
+      projectId: command.projectId,
+      executionToken: input.execution.executionToken,
+      identity: stored.identity,
+    },
+    { updatesRun: true }
+  )
   return { projectionRuns, run }
 }
 

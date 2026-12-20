@@ -133,6 +133,34 @@ Nested transactions are rejected. A serialization conflict or deadlock surfaces 
 `StorageTransactionError` with `code: "serialization_failure"`, which is the signal that the
 operation is safe to retry.
 
+### Run fences
+
+Every transaction of a projection run that writes the ontology first locks the run's row and checks
+its execution token. A replacement's staging and commit lock it `FOR KEY SHARE`, not `FOR UPDATE`:
+under `FOR UPDATE`, the run's own lease renewal would wait for the whole commit, and a commit longer
+than the lease would lose the run it is committing for.
+
+Migration `147-projection-run-fence-key` adds a plain unique index on
+`(project_id, id, execution_token)`, which makes the token a key column. PostgreSQL then sorts the
+writes to a run's row:
+
+| Write | Row lock | While a commit holds the fence |
+|---|---|---|
+| Lease renewal, hand-back (token unchanged) | `FOR NO KEY UPDATE` | goes on |
+| Claim, reclaim after the lease lapsed (new token) | `FOR UPDATE … SKIP LOCKED` | passes the run by |
+| Finish: succeeded, failed, cancelled, superseded (token cleared) | `FOR UPDATE` | waits |
+| Delete | `FOR UPDATE` | waits |
+
+Every change of owner changes the token, and every status change that ends a run clears it, so
+no other execution writes for the run until the fenced commit ends. A hand-back changes neither:
+the claim that follows does, and waits. The claim and finish paths lock `FOR UPDATE` themselves;
+the index makes any token update wait, whichever statement issues it.
+
+A transaction that also updates the run, as a telemetry batch advancing its checkpoint or a finish
+ending it, asks for `updatesRun` and locks `FOR UPDATE`: at SERIALIZABLE, its update would fail after
+a renewal committed beside it. Both are short. Sync, pipeline and workflow runs lock their rows only in short transactions
+that read and write the run itself, with no commit under them, and keep `FOR UPDATE`.
+
 ## Branches
 
 `storage.branches` implements core's `Branches` contract: a branch is production's data at one

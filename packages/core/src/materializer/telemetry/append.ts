@@ -267,6 +267,8 @@ async function assertTelemetryExecution(
     resolved: command.resolvedProjection,
     capabilityErrorMessage:
       "Storage does not provide projection run capabilities required by telemetry projection.",
+    // The batch advances the run's checkpoint in this transaction.
+    updatesRun: true,
   })
   assertMaterializerRunExecution(
     command.execution,
