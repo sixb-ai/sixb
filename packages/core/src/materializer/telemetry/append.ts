@@ -12,6 +12,7 @@ import { telemetryOwnershipKey } from "../../materialization/refs"
 import type { ProjectionRegistry } from "../../projections/registry"
 import type { ProjectionRunRecord, ProjectionRunStorage } from "../../storage"
 import type {
+  MaterializationPlanHeader,
   MaterializationSession,
   OntologyCommitRecord,
   OntologyCommitWrite,
@@ -20,6 +21,7 @@ import type {
 import type { MaterializerContext, MaterializerStorage } from "../context"
 import { validateTelemetryPoint } from "../effective/validate"
 import { replayCommitRecord, withSerializationRetry } from "../execution/commit-lifecycle"
+import { telemetryLocks } from "../execution/commit-locks"
 import {
   type LockedProjectionExecution,
   lockProjectionRunForMaterialization,
@@ -350,10 +352,10 @@ async function executeTelemetryCommit(
   context: MaterializerContext,
   command: PreparedTelemetryAppend
 ): Promise<TelemetryCommitResult> {
-  return withSerializationRetry(context, () =>
+  return withSerializationRetry(context, ({ alone }) =>
     context.storage.transaction(
-      (storage) => executeTelemetryTransaction(context, storage, command),
-      { isolation: "serializable" }
+      (storage) => executeTelemetryTransaction(context, storage, command, alone),
+      { isolation: "readCommitted" }
     )
   )
 }
@@ -361,10 +363,18 @@ async function executeTelemetryCommit(
 async function executeTelemetryTransaction(
   context: MaterializerContext,
   storage: MaterializerStorage,
-  command: PreparedTelemetryAppend
+  command: PreparedTelemetryAppend,
+  alone: boolean
 ): Promise<TelemetryCommitResult> {
   await ensureMaterializerExecution(storage.executions, command.execution)
   const execution = await assertTelemetryExecution(storage, context.projectId, command)
+
+  const header = telemetryHeader(context.projectId, command)
+  await storage.ontology.materializations.lock({
+    header,
+    ...telemetryLocks(command.input.points, alone),
+  })
+
   const replay = await replayCommitRecord(
     context,
     command.identity,
@@ -389,8 +399,7 @@ async function executeTelemetryTransaction(
     }
   }
 
-  const origin = telemetryOrigin(command)
-  const session = await beginTelemetryMaterialization(context, storage, command, origin)
+  const session = await storage.ontology.materializations.begin(header)
   const counts = await planTelemetryAppend(
     context,
     storage.ontology.materializations,
@@ -433,22 +442,14 @@ function telemetryOrigin(command: PreparedTelemetryAppend): OntologyMaterializat
   }
 }
 
-async function beginTelemetryMaterialization(
-  context: Pick<MaterializerContext, "projectId">,
-  storage: MaterializerStorage,
-  command: PreparedTelemetryAppend,
-  origin: OntologyMaterializationOrigin
-): Promise<MaterializationSession> {
-  return storage.ontology.materializations.begin({
-    commit: telemetryCommit(context.projectId, command, origin),
-    expected: {
-      sources: [],
-      objects: [],
-      links: [],
-      linkScopes: [],
-      points: [],
-    },
-  })
+function telemetryHeader(
+  projectId: string,
+  command: PreparedTelemetryAppend
+): MaterializationPlanHeader {
+  return {
+    commit: telemetryCommit(projectId, command, telemetryOrigin(command)),
+    expected: { sources: [], objects: [], links: [], linkScopes: [], points: [] },
+  }
 }
 
 function telemetryCommit(

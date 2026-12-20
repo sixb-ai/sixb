@@ -13,14 +13,18 @@ import {
   materializationApplyPhase,
   materializationPlanKindRank,
 } from "@sixb/core/internal/ontology-storage-provider"
-import type { MaterializationPlanWorkItem } from "@sixb/core/storage"
+import type {
+  MaterializationPlanWorkItem,
+  UniquePropertyRef,
+  UniqueValueRef,
+} from "@sixb/core/storage"
 import type postgres from "postgres"
 import type { SQL, SQLClient } from "../pg-client"
 import { pipelined } from "../transactions"
 import { PG_PLAN_WORK_TABLE } from "./replacement-plans"
 import { PgSessionWork, type PgStagedWork } from "./session-work"
 import { jsonParameter } from "./shared"
-import { claimPgUniqueValues, heldValue } from "./unique-values"
+import { claimPgUniqueValues, heldValue, lockUniqueValueChanges } from "./unique-values"
 
 export interface PgStagedPlanTarget {
   readonly work: PgStagedWork
@@ -32,6 +36,10 @@ export interface PgStagedPlanTarget {
 interface PgUniqueWork {
   readonly releases: boolean
   readonly claims: boolean
+  /** The properties whose values it changes. */
+  readonly properties: readonly UniquePropertyRef[]
+  /** The values to hold. None for a plan: no commit expects one free while it has their type alone. */
+  readonly claimed: readonly UniqueValueRef[]
 }
 
 interface PgArtifactHolderWork {
@@ -78,6 +86,7 @@ export class PgMaterializationWriter {
       objectOverrides: this.applyObjectOverrides(target),
       linkOverrides: this.applyLinkOverrides(target),
       points: this.applyPoints(target),
+      heldValues: lockUniqueValueChanges(this.sql, target.projectId, uniqueValues),
       releasedValues: uniqueValues.releases ? this.releaseUniqueValues(target) : undefined,
       deletedHolders: artifactHolders.deletes ? this.deleteArtifactHolders(target) : undefined,
       deletedLinks: this.deleteLinks(target),
@@ -114,11 +123,21 @@ export class PgMaterializationWriter {
     return new Map(rows.map((row) => [row.object_type_id, Number(row.writes)]))
   }
 
-  /** Two probes of the plan's lane index: a commit with no unique values runs nothing else. */
+  /**
+   * Which unique values the commit gives up and takes, and of which properties. For a plan, two
+   * probes of its lane index: one with no unique values reads nothing else.
+   */
   private async stagedUniqueWork(target: PgStagedPlanTarget): Promise<PgUniqueWork> {
     const { work } = target
     if (work instanceof PgSessionWork) {
-      return { releases: work.has("unique-value-release"), claims: work.has("unique-value-claim") }
+      const releases = work.items("unique-value-release")
+      const claims = work.items("unique-value-claim")
+      return {
+        releases: releases.length > 0,
+        claims: claims.length > 0,
+        properties: [...releases, ...claims].map((item) => item.value),
+        claimed: claims.map((item) => item.value),
+      }
     }
 
     const probe = (kind: "unique-value-release" | "unique-value-claim") => this.sql`
@@ -132,7 +151,26 @@ export class PgMaterializationWriter {
     const [row] = await this.sql<{ readonly releases: boolean; readonly claims: boolean }[]>`
       SELECT ${probe("unique-value-release")} AS releases, ${probe("unique-value-claim")} AS claims
     `
-    return { releases: row?.releases ?? false, claims: row?.claims ?? false }
+    const releases = row?.releases ?? false
+    const claims = row?.claims ?? false
+    if (!releases && !claims) return { releases, claims, properties: [], claimed: [] }
+
+    const properties = await this.sql<{ object_type_id: string; property_id: string }[]>`
+      SELECT object_type_id, property_id
+      FROM (${this.stagedUniqueValues(target, "unique-value-release")}) AS released
+      UNION
+      SELECT object_type_id, property_id
+      FROM (${this.stagedUniqueValues(target, "unique-value-claim")}) AS claimed
+    `
+    return {
+      releases,
+      claims,
+      properties: properties.map((property) => ({
+        objectTypeId: property.object_type_id,
+        propertyId: property.property_id,
+      })),
+      claimed: [],
+    }
   }
 
   /** The same probes for the artifact holder index: most commits hold no artifact. */

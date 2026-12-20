@@ -19,12 +19,14 @@ import {
   ARTIFACT,
   closeReleases,
   dumpStores,
+  entry,
   firstRelease,
   INSPECTION,
   JOB,
   jobRef,
   openReplacementPlan,
   PROJECT,
+  publish,
   release,
   removeGate,
   removeLinks,
@@ -40,10 +42,16 @@ import {
   wideRelease,
 } from "./ontology-migration-contract-fixture"
 import { runOntologyMigrationValueCases } from "./ontology-migration-values-contract"
+import { pauseBefore } from "./paused-storage"
 
 export interface OntologyMigrationContractProvider<TStorage extends Storage> {
   readonly createStorage: () => TStorage | Promise<TStorage>
   readonly cleanup?: (storage: TStorage) => void | Promise<void>
+  /**
+   * Write transactions run side by side instead of one after another. Resolves once `competing`
+   * waits on a lock another transaction holds, or once it settles without waiting.
+   */
+  readonly waitForLockWait?: (storage: TStorage, competing: Promise<unknown>) => Promise<void>
   /** Empties an edit's times, as legacy rows store them, for a provider that has such rows. */
   readonly clearEditTimes?: (
     storage: TStorage,
@@ -501,6 +509,44 @@ export function runOntologyMigrationContractSuite<TStorage extends Storage>(
     TIMEOUT_MS
   )
 
+  // The deploy stopped the workers, but the last commit of one may still be landing: the run waits
+  // for it, then rewrites what it wrote. Removal proof, for PostgreSQL: drop `lock: true` in
+  // `boundReplacementPlan`, and the source is lost.
+  test(
+    `${name} starts a run after the source a worker is still writing`,
+    async () => {
+      await withSeeded(async (storage) => {
+        const paused = pauseBefore(storage, "apply")
+        const writing = publish(
+          paused.storage,
+          9,
+          [entry("late", "G-late", "t-2")],
+          "2026-04-09T00:00:00.000Z"
+        )
+        await paused.reached
+
+        // Removing links touches no index, whose rebuild would hold the two apart on its own.
+        const migrating = migrate(storage, {
+          migrations: [removeLinks],
+          ontology: unlinked.ontology,
+        })
+        await provider.waitForLockWait?.(storage, migrating)
+        paused.release()
+
+        await expect(writing).resolves.toMatchObject({ created: true })
+        expect((await migrating)?.status).toBe("applied")
+        expect((await object(storage, "late"))?.properties).toMatchObject({ gate: "G-late" })
+        const stored = await storage.objects.listLinks({
+          projectId: PROJECT,
+          objectTypeId: JOB,
+          objectId: "late",
+        })
+        expect(stored.map((row) => row.linkId)).toEqual(["depot"])
+      })
+    },
+    TIMEOUT_MS
+  )
+
   // Removal proof: in `applyTypeShapes`, prepare unique values before the run; the removed `gate`
   // loses its values before the point of no return, and the old release restarts without.
   test(
@@ -872,7 +918,11 @@ export function runOntologyMigrationContractSuite<TStorage extends Storage>(
         })
         await deploy(storage, plain.ontology)
         await storage.transaction(async (tx) => {
-          await tx.ontology.uniqueValues.lockPreparation({ projectId: PROJECT })
+          await tx.ontology.uniqueValues.lockPreparation({
+            projectId: PROJECT,
+            objectTypeId: JOB,
+            propertyId: "gateCode",
+          })
           await tx.ontology.uniqueValues.markPrepared({
             ...gate,
             projectId: PROJECT,

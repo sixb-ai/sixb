@@ -16,7 +16,7 @@ export class InMemoryOntologyUniqueValueStorage implements OntologyUniqueValueSt
   ) {}
 
   /** In-memory transactions already run one at a time. */
-  async lockPreparation(_input: { readonly projectId: string }): Promise<void> {}
+  async lockPreparation(): Promise<void> {}
 
   async listPrepared(input: {
     readonly projectId: string

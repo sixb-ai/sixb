@@ -50,23 +50,38 @@ export async function loadEditWorkingState(
     operations.filter(isRevivingObjectOperation).map((operation) => objectRefKey(operation.ref))
   )
 
-  for await (const page of storage.streamState({
-    session,
-    requests: oneStateRequest(readSet),
-    pageRows: context.batching.statePageRows,
-  })) {
-    mergeWorkingState(context.ontology, loadedState, page)
-    for (const link of page.links) {
-      const key = linkRefKey(link.ref)
-      if (
-        linkCardinality(context.ontology, link.ref) !== "one" &&
-        explicitLinkKeys.has(key) &&
-        !state.links.edges.has(key)
-      ) {
-        state.links.edges.set(key, workingLinkEdgeFromState(link))
+  async function read(request: MaterializationStateRequestChunk): Promise<void> {
+    for await (const page of storage.streamState({
+      session,
+      requests: oneStateRequest(request),
+      pageRows: context.batching.statePageRows,
+    })) {
+      mergeWorkingState(context.ontology, loadedState, page)
+      for (const link of page.links) {
+        const key = linkRefKey(link.ref)
+        if (
+          linkCardinality(context.ontology, link.ref) !== "one" &&
+          explicitLinkKeys.has(key) &&
+          !state.links.edges.has(key)
+        ) {
+          state.links.edges.set(key, workingLinkEdgeFromState(link))
+        }
+        if (request.incidentObjects.length > 0) incidentLinks.set(key, link)
       }
-      if (readSet.incidentObjects.length > 0) incidentLinks.set(key, link)
     }
+  }
+
+  await read(readSet)
+
+  const appearing = appearingObjects(operations, state.objects)
+  if (appearing.length > 0) {
+    await read({
+      objects: [],
+      links: [],
+      linkScopes: [],
+      incidentObjects: appearing,
+      points: [],
+    })
   }
 
   await mergeMissingLinkSlotEndpoints(context, storage, session, state)
@@ -84,6 +99,24 @@ export async function loadEditWorkingState(
     ? await WorkingUniqueValues.load(context, storage, session, operations, state.objects)
     : WorkingUniqueValues.untracked(context.ontology)
   return { ...state, uniqueValues }
+}
+
+/**
+ * The objects created or upserted that do not exist yet. An upsert of one that exists changes no
+ * link, so it neither reads its links nor holds the objects they belong to.
+ */
+function appearingObjects(
+  operations: Parameters<typeof buildEditReadSet>[1],
+  objects: LoadingEditWorkingState["objects"]
+): OntologyObjectRef[] {
+  const appearing = new Map<string, OntologyObjectRef>()
+  for (const { kind, ref } of operations) {
+    if (kind !== "object.create" && kind !== "object.upsert") continue
+
+    const key = objectRefKey(ref)
+    if (objects.get(key)?.before === null) appearing.set(key, ref)
+  }
+  return [...appearing.values()]
 }
 
 function isRevivingObjectOperation(
@@ -110,22 +143,13 @@ async function mergeIncidentState(
   const knownIncidentStates = incidentStates.filter((link) =>
     isKnownLinkRef(context.ontology, link.ref)
   )
-  const missingEndpoints = new Map<string, OntologyObjectRef>()
-  for (const link of knownIncidentStates) {
-    for (const ref of [link.ref.source, link.ref.target]) {
-      if (!state.objects.has(objectRefKey(ref))) missingEndpoints.set(objectRefKey(ref), ref)
-    }
-  }
-
-  if (missingEndpoints.size > 0) {
-    await mergeLoadedState(context, storage, session, state, {
-      objects: [...missingEndpoints.values()],
-      links: [],
-      linkScopes: [],
-      incidentObjects: [],
-      points: [],
-    })
-  }
+  await mergeMissingEndpoints(
+    context,
+    storage,
+    session,
+    state,
+    knownIncidentStates.map(({ ref }) => ({ source: ref.source, targets: [ref.target] }))
+  )
 
   const relevantStates = knownIncidentStates.filter((link) => {
     if (link.effective) return true
@@ -185,21 +209,49 @@ async function mergeMissingLinkSlotEndpoints(
   session: MaterializationSession,
   state: LoadingEditWorkingState
 ): Promise<void> {
+  await mergeMissingEndpoints(
+    context,
+    storage,
+    session,
+    state,
+    [...state.links.slots.values()].map((working) => ({
+      source: working.ref.source,
+      targets: [
+        working.source?.assertion.ref.target,
+        working.override?.target,
+        working.before?.ref.target,
+      ],
+    }))
+  )
+}
+
+/**
+ * Loads the endpoints not loaded yet of links this edit may change: their sources, which own
+ * them, and their targets, read only for their existence.
+ */
+async function mergeMissingEndpoints(
+  context: MaterializerContext,
+  storage: OntologyMaterializationStorage,
+  session: MaterializationSession,
+  state: LoadingEditWorkingState,
+  links: readonly {
+    readonly source: OntologyObjectRef
+    readonly targets: readonly (OntologyObjectRef | undefined)[]
+  }[]
+): Promise<void> {
   const missing = new Map<string, OntologyObjectRef>()
-  for (const working of state.links.slots.values()) {
-    const refs = [
-      working.ref.source,
-      working.source?.assertion.ref.target,
-      working.override?.target,
-      working.before?.ref.target,
-    ]
-    for (const ref of refs) {
+  const sources = new Set<string>()
+  for (const { source, targets } of links) {
+    sources.add(objectRefKey(source))
+    for (const ref of [source, ...targets]) {
       if (ref && !state.objects.has(objectRefKey(ref))) missing.set(objectRefKey(ref), ref)
     }
   }
   if (missing.size === 0) return
+
   await mergeLoadedState(context, storage, session, state, {
     objects: [...missing.values()],
+    existenceOnly: [...missing].filter(([key]) => !sources.has(key)).map(([, ref]) => ref),
     links: [],
     linkScopes: [],
     incidentObjects: [],

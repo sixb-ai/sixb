@@ -2,16 +2,20 @@ import {
   uniquePropertyNotPrepared,
   uniqueValueViolation,
 } from "@sixb/core/internal/ontology-storage-provider"
-import type {
-  ExactUniqueValueWrite,
-  OntologyUniqueValueStorage,
-  PreparedUniqueProperty,
-  UniqueValueEntry,
-  UniqueValueRef,
+import {
+  type ExactUniqueValueWrite,
+  type OntologyUniqueValueStorage,
+  type PreparedUniqueProperty,
+  StorageTransactionError,
+  type UniquePropertyRef,
+  type UniqueValueEntry,
+  type UniqueValueRef,
 } from "@sixb/core/storage"
 import type postgres from "postgres"
 import type { SQLClient } from "../pg-client"
-import { jsonParameter, type PgRootOperation } from "./shared"
+import { lockAdvisoryKeyModes, lockAdvisoryKeys } from "../transactions"
+import { uniqueValueKey } from "./locks"
+import { jsonParameter, ontologyLockKey, type PgRootOperation } from "./shared"
 
 type Query = postgres.PendingQuery<postgres.Row[]>
 
@@ -30,9 +34,10 @@ interface PgClaimCounts {
  * The insert goes first and conflicts do nothing, as the plan writer's statements do: only when
  * it writes fewer rows than it was given does a second query look for the holder to name. A value
  * another object holds, or that two candidates give to different objects, throws
- * `UniqueValueViolationError`; a value already held by its own object is no conflict. A value a
- * concurrent transaction claimed after this one's snapshot fails serialization instead, so the
- * commit retries and then finds it held.
+ * `UniqueValueViolationError`; a value already held by its own object is no conflict. The insert
+ * waits for a concurrent transaction that claims or releases the same value. One that released it
+ * between the insert and that second query leaves no holder to name: the claim fails as a
+ * serialization conflict, and the commit runs again.
  */
 export async function claimPgUniqueValues(
   sql: SQLClient,
@@ -89,7 +94,7 @@ export async function claimPgUniqueValues(
   return written
 }
 
-/** Names a candidate whose value another object holds, now that every candidate was inserted. */
+/** Throws unless each candidate holds its value, now that every candidate was inserted. */
 async function assertNoOtherHolder(
   sql: SQLClient,
   projectId: string,
@@ -99,7 +104,7 @@ async function assertNoOtherHolder(
     {
       readonly object_type_id: string
       readonly property_id: string
-      readonly holder: string
+      readonly holder: string | null
       readonly claimant: string
     }[]
   >`
@@ -107,11 +112,18 @@ async function assertNoOtherHolder(
     SELECT candidates.object_type_id, candidates.property_id,
       held.primary_id AS holder, candidates.primary_id AS claimant
     FROM candidates
-    CROSS JOIN LATERAL (${heldValue(sql, projectId)} LIMIT 1) AS held
-    WHERE held.primary_id <> candidates.primary_id
+    LEFT JOIN LATERAL (${heldValue(sql, projectId)} LIMIT 1) AS held ON TRUE
+    WHERE held.primary_id IS DISTINCT FROM candidates.primary_id
+    ORDER BY held.primary_id IS NULL
     LIMIT 1
   `
   if (!conflict) return
+  if (conflict.holder === null) {
+    throw new StorageTransactionError(
+      `[SixbPg] A value of unique property '${conflict.object_type_id}.${conflict.property_id}' was given up by another commit while this one was taking it.`,
+      { code: "serialization_failure" }
+    )
+  }
 
   throw uniqueValueViolation(
     { objectTypeId: conflict.object_type_id, propertyId: conflict.property_id },
@@ -134,6 +146,32 @@ export function heldValue(sql: SQLClient, projectId: string) {
       AND stored.value_hash = sha256(convert_to(candidates.value_key, 'UTF8'))
       AND stored.value_key = candidates.value_key
   `
+}
+
+/**
+ * Holds what a commit changes of its unique values, until its transaction ends. Their properties,
+ * against a preparation: it sees every change committed before it, and a change that waited for it
+ * applies to what it prepared. The values it claims, against a commit that expects them free.
+ */
+export async function lockUniqueValueChanges(
+  sql: SQLClient,
+  projectId: string,
+  changes: {
+    readonly properties: readonly UniquePropertyRef[]
+    readonly claimed: readonly UniqueValueRef[]
+  }
+): Promise<void> {
+  await lockAdvisoryKeyModes(
+    sql,
+    new Map([
+      ...changes.properties.map((ref) => [uniquePropertyKey(projectId, ref), "shared"] as const),
+      ...changes.claimed.map((value) => [uniqueValueKey(projectId, value), "shared"] as const),
+    ])
+  )
+}
+
+function uniquePropertyKey(projectId: string, ref: UniquePropertyRef): string {
+  return ontologyLockKey("unique-property", projectId, ref.objectTypeId, ref.propertyId)
 }
 
 /** The objects holding these unique values; a value no object holds is left out. */
@@ -176,16 +214,10 @@ export async function pgUniqueHolders(
 export class PgOntologyUniqueValueStorage implements OntologyUniqueValueStorage {
   constructor(private readonly runRootOperation: PgRootOperation) {}
 
-  /**
-   * `LOCK TABLE` takes no snapshot, so as the transaction's first statement it waits before the
-   * serializable snapshot is taken, and a preparer that waited sees the values the previous one
-   * built instead of building them again. An advisory lock would be taken by a `SELECT`, after
-   * the snapshot. Only preparation writes this table, so claims, which read it, never wait.
-   */
-  async lockPreparation(_input: { readonly projectId: string }): Promise<void> {
-    await this.runRootOperation(async (sql) => {
-      await sql`LOCK TABLE object_unique_properties IN SHARE ROW EXCLUSIVE MODE`
-    })
+  async lockPreparation(input: UniquePropertyRef & { readonly projectId: string }): Promise<void> {
+    await this.runRootOperation((sql) =>
+      lockAdvisoryKeys(sql, [uniquePropertyKey(input.projectId, input)])
+    )
   }
 
   async listPrepared(input: {

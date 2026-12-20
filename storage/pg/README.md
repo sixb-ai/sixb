@@ -270,6 +270,54 @@ code made it.
 A table whose rows workers claim needs its triggers here, its topic in `WorkTopic`, its writes in
 `announceReadyWork`, and when its held or delayed rows are ready in `READY_AT`.
 
+## Concurrent commits
+
+Every ontology commit (an edit, a telemetry append, a replacement) runs at READ COMMITTED and locks
+what it rests on before it reads it, so what it read stays as read until it commits. The code is in
+`src/ontology-storage/locks.ts`; core says what a commit touches (`commit-locks.ts` in its
+materializer) and runs again one that was overtaken.
+
+**What is locked, in this order.** Advisory locks go first, in one statement and one sorted order:
+
+| Lock | Held by | For |
+| --- | --- | --- |
+| the commit's id, idempotency key and origin; the source replaced | itself, exclusively | two attempts of one commit: the second waits, then replays |
+| a type's objects, a type's links | edits and appends shared, a replacement exclusively | a replacement, which decides a whole source at once |
+| a type's absent objects, 1 of 16 by primary id | creators shared, who relies on an absence exclusively | an object with no row to lock |
+| a unique property's values, 1 of 16 by value | who expects it free exclusively, who gives it to an object shared, as it writes | a value with no holder to lock |
+| the row in `objects` | `KEY SHARE` the target of a link, `SHARE` an expected object, `NO KEY UPDATE` a written one, `UPDATE` a deleted one | everything else, by type then primary id |
+| a unique property | commits that change its values shared, its preparation exclusively | taken just before the values are written |
+
+**A link belongs to its source.** Every write of a link locks its source as written and its target as
+existing. Whoever holds an object as deleted therefore holds back every change to its links.
+
+| Commit | Reads before it locks | Locks | Then |
+| --- | --- | --- | --- |
+| object patch, vector publish | its execution | identity; its types' objects; the rows | reads each object's state, writes against the revision it read |
+| object create, upsert | its execution | the same, its absence shared, and the links of the types it can be linked with | an object that did not exist: reads the links that wait for it, then locks their other ends; one that appeared since starts it again; two creators meet at the primary key |
+| object restore | its execution | the same | reads its links, then locks their other ends |
+| object delete | its execution | the same, its row as deleted | reads its links, then locks their other ends |
+| link write | its execution | identity; both types' links; source written, target existing | reads the link or its slot under the source's lock |
+| with expectations | its execution | the same, expected objects and links' sources as read; objects expected missing and values expected free, by their absence | a stale expectation is a read conflict |
+| unique value | its execution | the same; as it writes, the property and the value, both shared | the primary key of `object_unique_values` gives it to one object |
+| telemetry append | its execution and run | identity; its types' objects; each object as written | newest reading decided under the object's lock |
+| replacement | its plan, outside the transaction; its execution and run | identity, source and types, exclusively | refreshes the plan, applies it |
+| end of a projection run | its execution | the run's row | reads whether the run's commit landed |
+| object type migration | its plan, with the app's writes paused | the objects of each batch; the replacement plans it drops | an edit that read before finds its revision moved |
+
+**Losing anyway.** Commits that lock the same objects in crossing orders deadlock, and PostgreSQL ends
+one. An insert or a revision check can find that another commit got there first. Core runs such a
+commit again. Its last attempt takes every type it names exclusively, objects and links both, so no
+commit that could lock one of its objects runs beside it.
+
+**One release at a time.** A process of a release from before these locks takes none of them, and its
+SERIALIZABLE transactions see no conflict with READ COMMITTED ones: side by side, one can link an
+object the other deletes. Stop every process of such a release before starting this one.
+`sixb deploy` does so whenever storage migrations are pending.
+
+**No session locks.** Every lock ends with the transaction, by commit or rollback, so a statement
+that fails while it waits for one leaves nothing on the connection that goes back to the pool.
+
 ## Branches
 
 `storage.branches` implements core's `Branches` contract: a branch is production's data at one
@@ -405,7 +453,8 @@ framework-owned structures have not been manually dropped or changed.
 run `bun sixb db migrate` before starting the new release. Ordinary indexes build concurrently. A text
 hint also adds STORED generated columns: the initial call rewrites the objects table under an
 exclusive lock.
-Making a property unique reads every object of its type once, in one serializable transaction.
+Making a property unique reads every object of its type once, in one transaction. Commits that set or
+clear that property wait for it; others do not.
 Provide all definitions together, allow temporary disk headroom, and measure projection throughput.
 Preparation attempts to install `pg_trgm` in `public`; the database administrator must provide that
 extension when the maintenance role cannot install it.

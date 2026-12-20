@@ -35,6 +35,7 @@ import type {
   ExpectedSourceRevision,
   ExpectedTimeseriesPointRevision,
   FinalizeMaterializationInput,
+  LockMaterializationInput,
   MaterializationCardinalityOccupantWorkRecord,
   MaterializationEventWorkRecord,
   MaterializationLinkScopeRevision,
@@ -148,14 +149,14 @@ export class InMemoryOntologyMaterializationStorage implements OntologyMateriali
     private readonly hooks: InMemoryOntologyStorageTestHooks = {}
   ) {}
 
+  /** Transactions run one at a time: holding one is the lock. */
+  async lock(input: LockMaterializationInput): Promise<void> {
+    this.requireTransaction()
+    assertMaterializationHeader(input.header)
+  }
+
   async begin(input: MaterializationPlanHeader): Promise<MaterializationSession> {
-    const transactionToken = this.getTransactionToken()
-    const lifecycle = this.getMaterializationLifecycle()
-    if (!transactionToken || !lifecycle) {
-      throw new MaterializationValidationError(
-        "Materialization sessions require an active storage transaction."
-      )
-    }
+    const { transactionToken, lifecycle } = this.requireTransaction()
     assertMaterializationHeader(input)
     if (!(await this.readExecution(input.commit.projectId, input.commit.executionId))) {
       throw new MaterializationValidationError(
@@ -234,6 +235,17 @@ export class InMemoryOntologyMaterializationStorage implements OntologyMateriali
     session.linkSlotStates = null
     this.liveSessions.delete(session)
     session.lifecycle.complete(session.providerToken)
+  }
+
+  private requireTransaction() {
+    const transactionToken = this.getTransactionToken()
+    const lifecycle = this.getMaterializationLifecycle()
+    if (!transactionToken || !lifecycle) {
+      throw new MaterializationValidationError(
+        "Materialization sessions require an active storage transaction."
+      )
+    }
+    return { transactionToken, lifecycle }
   }
 
   async *streamState(

@@ -7,16 +7,15 @@ import {
   uniquePropertiesOf,
   uniqueValueKey,
 } from "../../ontology/unique-values"
-import { isStorageSerializationFailure } from "../errors"
-import type { PreparedUniqueProperty, UniqueValueEntry } from "../ontology/unique-values"
+import type {
+  PreparedUniqueProperty,
+  UniquePropertyRef,
+  UniqueValueEntry,
+} from "../ontology/unique-values"
 import type { Storage } from "../types"
 
 /** Objects read, and values inserted, per round of a property's backfill. */
 const BACKFILL_PAGE_ROWS = 1_000
-
-/** A write committing during a backfill makes it fail serialization: start it over. */
-const MAX_PREPARATION_ATTEMPTS = 5
-const FIRST_RETRY_DELAY_MS = 50
 
 interface DeclaredUniqueProperty extends UniquePropertyDefinition {
   readonly objectTypeId: string
@@ -58,8 +57,8 @@ export function uniqueValuesMove(
  * those of a property that is no longer unique. Object writes keep them current from then on, and
  * refuse to claim a value of a property this has not prepared.
  *
- * Each property is prepared in its own serializable transaction, which first takes the provider's
- * preparation lock. Two objects already sharing a value fail the preparation, naming both, and
+ * Each property is prepared in its own transaction, which first takes the property's preparation
+ * lock: no commit takes or gives up one of its values meanwhile. Two objects already sharing a value fail the preparation, naming both, and
  * leave the property unprepared.
  */
 export async function prepareUniqueProperties(input: {
@@ -79,14 +78,14 @@ export async function prepareUniqueProperties(input: {
   const declaredKeys = new Set(declared.map(propertyKey))
 
   for (const property of declared) {
-    await withRetries(property, () =>
+    await namingProperty(property, () =>
       storage.transaction(
         (tx) =>
           backfillProperty(tx, projectId, property, {
             announce: true,
             rebuild: rebuild.has(propertyKey(property)),
           }),
-        { isolation: "serializable" }
+        { isolation: "readCommitted" }
       )
     )
   }
@@ -106,14 +105,12 @@ export async function clearUniqueProperties(input: {
   const { storage, projectId } = input
 
   for (const { objectTypeId, propertyId } of input.properties) {
-    await withRetries({ objectTypeId, propertyId }, () =>
-      storage.transaction(
-        async (tx) => {
-          await tx.ontology.uniqueValues.lockPreparation({ projectId })
-          await tx.ontology.uniqueValues.clear({ projectId, objectTypeId, propertyId })
-        },
-        { isolation: "serializable" }
-      )
+    await storage.transaction(
+      async (tx) => {
+        await tx.ontology.uniqueValues.lockPreparation({ projectId, objectTypeId, propertyId })
+        await tx.ontology.uniqueValues.clear({ projectId, objectTypeId, propertyId })
+      },
+      { isolation: "readCommitted" }
     )
   }
 }
@@ -186,7 +183,7 @@ export async function findUniqueDuplicates(
     if (rename && uniqueValuesMove(prepared, rename, property.kind)) continue
 
     const storedKey = rename?.from ?? property.propertyId
-    const checked = withRetries(property, () =>
+    const checked = namingProperty(property, () =>
       storage.transaction(
         async (tx) => {
           await backfillProperty(tx, projectId, property, {
@@ -196,7 +193,7 @@ export async function findUniqueDuplicates(
           })
           throw new DryRunRollback()
         },
-        { isolation: "serializable" }
+        { isolation: "readCommitted" }
       )
     )
     await checked.catch((error: unknown) => {
@@ -209,11 +206,6 @@ export async function findUniqueDuplicates(
   }
 
   return duplicates
-}
-
-interface UniquePropertyRef {
-  readonly objectTypeId: string
-  readonly propertyId: string
 }
 
 /**
@@ -244,19 +236,12 @@ function declaredUniqueProperties(ontology: OntologyDefinitionCatalog): Declared
   )
 }
 
-async function withRetries(
-  property: { readonly objectTypeId: string; readonly propertyId: string },
-  run: () => Promise<void>
-): Promise<void> {
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      return await run()
-    } catch (error) {
-      if (!isStorageSerializationFailure(error) || attempt >= MAX_PREPARATION_ATTEMPTS) {
-        throw preparationError(property, error)
-      }
-      await new Promise((resolve) => setTimeout(resolve, FIRST_RETRY_DELAY_MS * 2 ** (attempt - 1)))
-    }
+/** Runs a preparation; two objects sharing a value fail it with an error naming the property. */
+async function namingProperty(property: UniquePropertyRef, run: () => Promise<void>) {
+  try {
+    await run()
+  } catch (error) {
+    throw preparationError(property, error)
   }
 }
 
@@ -274,7 +259,7 @@ async function backfillProperty(
   const { objectTypeId, propertyId } = property
   const storedKey = options.storedKey ?? propertyId
   const values = tx.ontology.uniqueValues
-  await values.lockPreparation({ projectId })
+  await values.lockPreparation({ projectId, objectTypeId, propertyId })
 
   const current = (await values.listPrepared({ projectId })).find(
     (prepared) => propertyKey(prepared) === propertyKey(property)

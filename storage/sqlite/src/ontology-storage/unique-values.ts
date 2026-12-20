@@ -104,7 +104,7 @@ export class SqliteOntologyUniqueValueStorage implements OntologyUniqueValueStor
   ) {}
 
   /** A SQLite database has one writer at a time: preparers already take turns. */
-  async lockPreparation(_input: { readonly projectId: string }): Promise<void> {}
+  async lockPreparation(): Promise<void> {}
 
   async listPrepared(input: {
     readonly projectId: string

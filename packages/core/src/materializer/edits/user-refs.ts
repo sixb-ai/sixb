@@ -1,7 +1,7 @@
 /**
  * Existence checks for `userRef` values written by managed edits.
  *
- * Auth storage is read once per commit, before the serializable transaction opens: every user id
+ * Auth storage is read once per commit, before its transaction opens: every user id
  * the operations carry is looked up, deduplicated, and the statuses travel into the synchronous
  * edit pass. There, an operation may only introduce a user that exists and is active. A value the
  * object already held is never re-checked, so suspending a user leaves the objects that reference

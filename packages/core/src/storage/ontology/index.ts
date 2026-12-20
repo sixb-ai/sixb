@@ -47,6 +47,7 @@ export type {
   ExpectedSourceRevision,
   ExpectedTimeseriesPointRevision,
   FinalizeMaterializationInput,
+  LockMaterializationInput,
   MaterializationApplyPhase,
   MaterializationCardinalityOccupantWorkRecord,
   MaterializationCasState,
@@ -58,6 +59,7 @@ export type {
   MaterializationLinkState,
   MaterializationObjectExistence,
   MaterializationObjectExistenceWorkRecord,
+  MaterializationObjectLocks,
   MaterializationObjectState,
   MaterializationPlanFinalization,
   MaterializationPlanHeader,
@@ -67,6 +69,7 @@ export type {
   MaterializationState,
   MaterializationStatePage,
   MaterializationStateRequestChunk,
+  MaterializationTypeLocks,
   MaterializationVectorChange,
   MaterializationVectorChangePage,
   MaterializationWorkEntityKind,
@@ -176,6 +179,7 @@ export type {
 export type {
   OntologyUniqueValueStorage,
   PreparedUniqueProperty,
+  UniquePropertyRef,
   UniqueValueEntry,
 } from "./unique-values"
 

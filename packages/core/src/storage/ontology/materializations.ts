@@ -156,6 +156,8 @@ export interface SourceReplacementLinkState extends Omit<MaterializationLinkStat
 
 export interface MaterializationStateRequestChunk {
   readonly objects: readonly OntologyObjectRef[]
+  /** Of `objects`, those read only to know whether they exist, as the target of a link. */
+  readonly existenceOnly?: readonly OntologyObjectRef[]
   readonly links: readonly OntologyLinkRef[]
   readonly linkScopes: readonly {
     readonly source: OntologyObjectRef
@@ -479,7 +481,56 @@ export interface MaterializationObjectExistence {
   readonly exists: boolean
 }
 
+/**
+ * The object types a commit touches, apart by what it touches of them, so that a replacement of one
+ * type holds back only the commits it could disturb.
+ */
+export interface MaterializationTypeLocks {
+  /** Types whose objects the commit reads or writes. */
+  readonly objects: readonly string[]
+  /** Types whose links, or whose objects' existence, it reads or writes. */
+  readonly links: readonly string[]
+}
+
+/** What a commit does to the objects it names; one named twice takes the stronger use. */
+export interface MaterializationObjectLocks {
+  /** Read only to know whether they exist, as the target of a link. */
+  readonly exists?: readonly OntologyObjectRef[]
+  /** Written, or the source of a link that is. */
+  readonly writes?: readonly OntologyObjectRef[]
+  /** Written, and brought into existence when they are absent. */
+  readonly creates?: readonly OntologyObjectRef[]
+  readonly deletes?: readonly OntologyObjectRef[]
+}
+
+export interface LockMaterializationInput {
+  readonly header: MaterializationPlanHeader
+  readonly types: MaterializationTypeLocks
+  /**
+   * No other commit of these types runs beside this one. A replacement needs it, since it decides
+   * a whole source at once; so does the last attempt of a commit others kept overtaking.
+   */
+  readonly alone: boolean
+  readonly objects?: MaterializationObjectLocks
+  /** Unique values the commit expects no object to hold: none may take one until it ends. */
+  readonly freeValues?: readonly UniqueValueRef[]
+}
+
+/**
+ * Commits that overlap end as if they had run one after the other. A provider that runs several
+ * at once gets there with locks, under READ COMMITTED: `lock` takes what the commit names, and a
+ * session locks any other object before it reads it. What a commit read therefore stays as read
+ * until it commits, what it found missing or free included, and a write whose row moved anyway
+ * throws a `MaterializationConflictError`, which core retries.
+ */
 export interface OntologyMaterializationStorage {
+  /**
+   * Locks a commit's identity, its types and the objects it names until its transaction ends.
+   * Called before the transaction reads anything these protect, its replay check included: another
+   * attempt of the same commit waits here, then finds it committed. A provider that runs one write
+   * transaction at a time has nothing to take.
+   */
+  lock(input: LockMaterializationInput): Promise<void>
   begin(input: MaterializationPlanHeader): Promise<MaterializationSession>
   streamState(input: StreamMaterializationStateInput): AsyncIterable<MaterializationStatePage>
   /**

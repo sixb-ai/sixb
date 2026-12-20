@@ -51,7 +51,11 @@ interface DeployedProjectionIdentity {
   readonly resolved: ResolvedProjection<ProjectionDefinition>
 }
 
-/** Ends the run and returns it as it ended, which for a replacement run its commit decides. */
+/**
+ * Ends the run and returns it as it ended, which for a replacement run its commit decides. Under
+ * READ COMMITTED, locking the run waits for a commit of the run still in progress, and what is
+ * read next sees it: a snapshot taken before the wait would miss that commit.
+ */
 export async function finishProjectionRun(
   context: MaterializerContext,
   raw: MaterializerCommand<ProjectionRunFinishInput>
@@ -59,7 +63,7 @@ export async function finishProjectionRun(
   const command = prepareProjectionRunFinish(context, raw)
   return withSerializationRetry(context, () =>
     context.storage.transaction((storage) => finishProjectionRunTransaction(storage, command), {
-      isolation: "serializable",
+      isolation: "readCommitted",
     })
   )
 }

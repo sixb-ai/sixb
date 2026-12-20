@@ -34,6 +34,7 @@ import type {
   ApplyMaterializationInput,
   ApplyMaterializationResult,
   FinalizeMaterializationInput,
+  LockMaterializationInput,
   MaterializationPlanHeader,
   MaterializationPlanWorkRecord,
   MaterializationSession,
@@ -143,6 +144,12 @@ export class SqliteOntologyMaterializationStorage implements OntologyMaterializa
         "Vector mutation does not belong to this materialization session."
       )
     }
+  }
+
+  /** Write transactions run one at a time (`BEGIN IMMEDIATE`): holding one is the lock. */
+  async lock(input: LockMaterializationInput): Promise<void> {
+    this.sessions.assertTransaction()
+    assertMaterializationHeader(input.header)
   }
 
   async begin(input: MaterializationPlanHeader): Promise<MaterializationSession> {

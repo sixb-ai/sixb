@@ -15,7 +15,7 @@ import { createTestSixb, runOntologyMigrationContractSuite } from "@sixb/core/te
 import { PostgresStorage } from "../src"
 import { objectPartitionName } from "../src/objects/partitions"
 import { createPgClient } from "../src/pg-client"
-import { createTestStorage, disposeTestStorage, type TestStorage } from "./helpers"
+import { createTestStorage, disposeTestStorage, type TestStorage, waitForLockWait } from "./helpers"
 
 const connections = new WeakMap<PostgresStorage, TestStorage>()
 
@@ -45,6 +45,8 @@ runOntologyMigrationContractSuite("PostgreSQL storage", {
     return created.storage
   },
   cleanup: (storage) => disposeTestStorage(storage),
+  waitForLockWait: (storage, competing) =>
+    waitForLockWait(connections.get(storage)!.connectionString, competing),
   clearEditTimes: (storage, ref) =>
     withClient(storage, async (sql) => {
       await sql`

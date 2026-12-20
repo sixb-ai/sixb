@@ -205,9 +205,11 @@ export class PgOntologyMigrationStorage implements OntologyMigrationStorage {
 
       await dropMigratedQueryStructures(sql, plan)
 
-      // Plans are caches, and one built before the run may hold a key it removes.
+      // Plans are caches, and one built before the run may hold a key it removes. Their rows go
+      // first: a commit applying one holds it, so the run waits for that commit.
       const versions = await sql<{ readonly version_id: string }[]>`
-        SELECT version_id FROM ontology_replacement_plans WHERE project_id = ${projectId}
+        DELETE FROM ontology_replacement_plans WHERE project_id = ${projectId}
+        RETURNING version_id
       `
       const ids = versions.map((version) => version.version_id)
       if (ids.length > 0) {
@@ -215,7 +217,6 @@ export class PgOntologyMigrationStorage implements OntologyMigrationStorage {
         await sql`
           DELETE FROM ontology_replacement_plan_identities WHERE version_id = ANY(${ids}::bigint[])
         `
-        await sql`DELETE FROM ontology_replacement_plans WHERE version_id = ANY(${ids}::bigint[])`
       }
       await discardStaged(sql, { projectId, runId: run.id, others: true })
 

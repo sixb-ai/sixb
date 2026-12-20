@@ -865,7 +865,7 @@ describe("runAction", () => {
         return (run: (tx: Storage) => unknown, options?: StorageTransactionOptions) =>
           target.transaction(async (tx) => {
             const result = await run(tx)
-            if (options?.isolation !== "serializable" || failures === 0) return result
+            if (options?.isolation !== "readCommitted" || failures === 0) return result
 
             failures -= 1
             throw new StorageTransactionError("[Sixb] Forced serialization failure.", {

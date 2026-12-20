@@ -12,9 +12,14 @@ import type {
   OntologyOperationOutcome,
 } from "../../materialization/model"
 import type { RecordActionRunInput, Storage } from "../../storage"
-import type { MaterializationSession, OntologyCommitWrite } from "../../storage/ontology"
+import type {
+  MaterializationPlanHeader,
+  MaterializationSession,
+  OntologyCommitWrite,
+} from "../../storage/ontology"
 import type { MaterializerContext, MaterializerStorage } from "../context"
 import { replayCommit, withSerializationRetry } from "../execution/commit-lifecycle"
+import { editLocks } from "../execution/commit-locks"
 import {
   assertMaterializerRunExecution,
   assertRuntimeMutationExecution,
@@ -175,20 +180,29 @@ async function executeEditCommit(
   context: MaterializerContext,
   command: PreparedEditCommit
 ): Promise<EditCommitResult> {
-  return withSerializationRetry(context, () =>
-    context.storage.transaction((storage) => executeEditTransaction(context, storage, command), {
-      isolation: "serializable",
-    })
+  return withSerializationRetry(context, ({ alone }) =>
+    context.storage.transaction(
+      (storage) => executeEditTransaction(context, storage, command, alone),
+      { isolation: "readCommitted" }
+    )
   )
 }
 
 async function executeEditTransaction(
   context: MaterializerContext,
   storage: MaterializerStorage,
-  command: PreparedEditCommit
+  command: PreparedEditCommit,
+  alone: boolean
 ): Promise<EditCommitResult> {
   await ensureMaterializerExecution(storage.executions, command.execution)
   await validateMutationExecution(storage, context.projectId, command.input, command.execution)
+
+  const { input } = command
+  const header = editHeader(context, command)
+  await storage.ontology.materializations.lock({
+    header,
+    ...editLocks(context.ontology, input, header.expected, alone),
+  })
 
   const replay = await replayCommit<EditCommitResult>(
     context,
@@ -198,23 +212,22 @@ async function executeEditTransaction(
   )
   if (replay) return replay
 
-  await recordActionRun(storage, command.input)
+  await recordActionRun(storage, input)
 
-  const session = await beginEditMaterialization(context, storage, command)
-  if (command.input.mode === "atomic") {
-    await assertValuesUnclaimed(
-      context,
-      storage.ontology.materializations,
-      session,
-      command.input.expectedUnclaimedValues ?? []
-    )
-  }
+  const session = await storage.ontology.materializations.begin(header)
+  const expectedUnclaimed = input.mode === "atomic" ? (input.expectedUnclaimedValues ?? []) : []
+  await assertValuesUnclaimed(
+    context,
+    storage.ontology.materializations,
+    session,
+    expectedUnclaimed
+  )
   const workingState = await loadEditWorkingState(
     context,
     storage.ontology.materializations,
     session,
-    command.input.operations,
-    { checkUniqueValuesPerItem: command.input.mode === "continue" }
+    input.operations,
+    { checkUniqueValuesPerItem: input.mode === "continue" }
   )
   const outcomes = applyEditOperations(context, workingState, command)
   const changes = await stageEditPlan(
@@ -224,8 +237,10 @@ async function executeEditTransaction(
     workingState,
     command.identity
   )
-  const eventCount = await applyStagedWork(context, storage, session)
-  await commitVectorWrites(context, storage, command.input, command.identity.commitId, session)
+  const eventCount = await applyStagedWork(context, storage, session, {
+    readUniqueValues: input.mode === "continue" || expectedUnclaimed.length > 0,
+  })
+  await commitVectorWrites(context, storage, input, command.identity.commitId, session)
 
   const result: EditCommitResult = {
     kind: "edit",
@@ -239,20 +254,14 @@ async function executeEditTransaction(
   return finalizeEditMaterialization(storage, session, result)
 }
 
-async function beginEditMaterialization(
+function editHeader(
   context: Pick<MaterializerContext, "projectId" | "projectionRegistry">,
-  storage: MaterializerStorage,
   command: PreparedEditCommit
-): Promise<MaterializationSession> {
-  const commit = buildEditCommit(context, command)
-  return storage.ontology.materializations.begin({
-    commit,
-    expected: {
-      sources: [],
-      ...editExpectations(command.input),
-      points: [],
-    },
-  })
+): MaterializationPlanHeader {
+  return {
+    commit: buildEditCommit(context, command),
+    expected: { sources: [], ...editExpectations(command.input), points: [] },
+  }
 }
 
 function buildEditCommit(
