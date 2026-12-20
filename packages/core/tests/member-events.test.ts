@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { defineGroup, defineMembershipPolicy, type SixbErrorContext, SixbHost } from "../src"
+import { defineGroup, defineMembershipPolicy, SixbHost } from "../src"
 import {
   type AuthenticatedUserRequestSession,
   createSessionCredential,
@@ -8,10 +8,9 @@ import {
   type OidcAuthStrategy,
 } from "../src/auth"
 import { type AuthorizationContext, emptyGrantIndex } from "../src/authorization"
-import { flushSixbErrors } from "../src/error-reporting/internal"
 import type { StoredDomainEvent } from "../src/events"
 import { createDelegatedRequestScope } from "../src/execution/scopes"
-import { createTestSixb } from "../src/testing"
+import { createTestSixb, dieLogging } from "../src/testing"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
 
 const admins = defineGroup("admins")
@@ -105,7 +104,7 @@ function oidcStrategy(provider: ProviderProfile): OidcAuthStrategy {
 
 function createRuntime(
   auth: MagicLinkAuthStrategy | OidcAuthStrategy,
-  options: { readonly deps?: Deps; readonly onError?: (context: SixbErrorContext) => void } = {}
+  options: { readonly deps?: Deps } = {}
 ) {
   const deps = options.deps ?? createTestRuntimeDeps()
   const sixb = new SixbHost({
@@ -121,7 +120,6 @@ function createRuntime(
       }),
     ],
     auth,
-    ...(options.onError ? { onError: (_error, context) => options.onError?.(context) } : {}),
   })
 
   return { deps, sixb }
@@ -432,27 +430,65 @@ describe("member events", () => {
     expect(events[0]?.payload).not.toHaveProperty("groupIds")
   })
 
-  test("keep the auth change when its event cannot be delivered", async () => {
-    const deps = createTestRuntimeDeps()
-    const failure = new Error("log unavailable")
-    const reports: SixbErrorContext[] = []
-    const { sixb } = createRuntime(magicLinkStrategy({ status: "sent" }), {
-      deps,
-      onError: (context) => reports.push(context),
+  // Reproduce: log the events in `writeMember` or `signInAuthStorage` once the write committed; the
+  // change is then kept, and nobody is told of it.
+  test("go with their change or not at all, when the process dies logging them", async () => {
+    const { deps, sixb } = createRuntime(magicLinkStrategy({ status: "sent" }))
+    const { auth } = deps.storage
+    const admin = await seedSignedIn(sixb, deps, {
+      userId: "usr_admin",
+      email: "admin@acme.com",
+      groupId: "admins",
     })
-    const ava = await seedSignedIn(sixb, deps, {
-      userId: "usr_ava",
+    await auth.invitations.createOrUpdateActive({
+      id: "inv_ava",
+      projectId: sixb.id,
       email: "ava@acme.com",
-      groupId: "team",
+      groupIds: [team.id],
+      expiresAt: new Date(Date.now() + 60_000),
     })
-    deps.storage.events.append = () => Promise.reject(failure)
+    const user = (id: string) => auth.users.getById({ projectId: sixb.id, id })
 
-    const { profile } = await sixb.auth.updateProfile(ava, { displayName: "Ava Lovelace" })
-    await flushSixbErrors(sixb)
+    const changes = [
+      ["user.joined", "usr_ava", (id: string) => signInWithMagicLink(sixb, deps, id)],
+      [
+        "user.profile.updated",
+        "usr_admin",
+        () => sixb.auth.updateProfile(admin, { displayName: "Grace Hopper" }),
+      ],
+      ["user.suspended", "usr_ava", () => sixb.auth.suspendMember(admin, { userId: "usr_ava" })],
+      [
+        "user.reactivated",
+        "usr_ava",
+        () => sixb.auth.reactivateMember(admin, { userId: "usr_ava" }),
+      ],
+    ] as const
 
-    expect(profile.displayName).toBe("Ava Lovelace")
-    expect(reports).toMatchObject([
-      { type: "event.delivery.failed", eventTypes: ["user.profile.updated"] },
-    ])
+    for (const [type, userId, change] of changes) {
+      const before = await user(userId)
+      const first = dieLogging(deps.storage, type)
+      await change("ml_1").catch(() => {})
+      expect(first.died).toBe(true)
+      expect(await user(userId)).toEqual(before)
+
+      first.revive()
+      await change("ml_2")
+    }
+
+    expect((await memberEvents(sixb)).map((event) => event.type)).toEqual(
+      changes.map(([type]) => type)
+    )
+  })
+
+  // Reproduce: let `signInAuthStorage` throw the refusal in its transaction; the link is given back.
+  test("leave a refused sign-in its used link", async () => {
+    const { deps, sixb } = createRuntime(magicLinkStrategy({ status: "sent" }))
+
+    const refused = await signInWithMagicLink(sixb, deps, "ml_1").catch((error) => error)
+    expect(refused).toMatchObject({ code: "user_creation_not_allowed" })
+
+    expect(
+      await deps.storage.auth.magicLinks.getById({ projectId: sixb.id, id: "ml_1" })
+    ).toMatchObject({ consumedAt: expect.any(Date) })
   })
 })

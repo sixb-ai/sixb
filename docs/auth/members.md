@@ -126,7 +126,7 @@ The other selectors are `.invited()`, `.suspended()`, `.reactivated()`, and `.pr
 
 Reading these events requires `can.view(project.users)`, like the directory. Workflows and other trusted code always receive them.
 
-An event is published after the change is saved. If the event stream is unavailable at that moment, the change is kept, the event is lost, and the failure is reported to [`onError`](../logging/overview.md#report-failures) as `event.delivery.failed`. Do not rely on these events as the only record of membership: read the directory for the current state.
+An event is saved with the change it tells of, so a change is never without its event. `user.invited` is the exception: it is saved once the invitation is sent. Events are kept for two days. For the current state, read the directory.
 
 ## Service accounts and tokens
 

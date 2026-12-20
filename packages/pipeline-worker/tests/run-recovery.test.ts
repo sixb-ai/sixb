@@ -398,6 +398,15 @@ describe("PipelineWorker recovery", () => {
       { stepId: "clean", status: "succeeded" },
       { stepId: "publish", status: "cancelled" },
     ])
+
+    // It stood second in the pipeline that started it, and no longer has a place in this one.
+    const ended = await deployed.events.read({ types: ["pipeline.run.step.finished"] })
+    expect(ended.at(-1)?.payload).toMatchObject({
+      stepId: "publish",
+      stepIndex: 1,
+      totalSteps: 2,
+      status: "cancelled",
+    })
   })
 
   // Run every step of a resumed run to watch the first one append its rows twice.
@@ -503,6 +512,7 @@ describe("PipelineWorker recovery", () => {
     expect(starts).toEqual({ clean: 0, publish: 0 })
   })
 
+  // Reproduce: end the steps with `finishStep` in `failRunningSteps`; nothing tells that this one did.
   test("a run given up on is failed, with the step it left running", async () => {
     const { pipeline } = createPipeline()
     const host = await createHost(pipeline)
@@ -527,8 +537,13 @@ describe("PipelineWorker recovery", () => {
 
     await runWorkerUntil(host, async () => (await runStatus(host)) === "failed")
 
-    const [finished] = await host.events.read({ types: ["pipeline.run.finished"] })
-    expect(finished?.payload).toMatchObject({ runId, status: "failed" })
+    const ended = await host.events.read({
+      types: ["pipeline.run.step.finished", "pipeline.run.finished"],
+    })
+    expect(ended).toMatchObject([
+      { payload: { runId, stepId: "clean", stepIndex: 0, totalSteps: 2, status: "failed" } },
+      { payload: { runId, status: "failed" } },
+    ])
     expect((await readSteps(host)).steps).toMatchObject([{ stepId: "clean", status: "failed" }])
   })
 })

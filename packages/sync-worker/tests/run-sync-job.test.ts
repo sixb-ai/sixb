@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test"
 import type {
   BlobStorage,
   DatasetDefinition,
@@ -20,12 +20,15 @@ import {
 } from "@sixb/core"
 import { writeDataset } from "@sixb/core/internal/datasets"
 import type { SyncConnectorSourceResolver } from "@sixb/core/internal/syncs"
-import type { ExecutionStorage, SyncRunRecord, SyncRunStorage } from "@sixb/core/storage"
-import { claimTestRun, startTestRun } from "@sixb/core/testing"
+import {
+  claimTestRun,
+  dieLogging,
+  readLoggedEvents,
+  replaceRunWrites,
+  startTestRun,
+} from "@sixb/core/testing"
 import { runSyncJob as runSyncJobWithDurableRun } from "../src/run-sync-job"
 import type { RunSyncJobInput, SyncWorkerContext } from "../src/types"
-
-const executionsByRunStorage = new WeakMap<SyncRunStorage, ExecutionStorage>()
 
 const erpDb = defineConnector("erpDb", {
   type: "sql",
@@ -73,15 +76,18 @@ function storedErpCheckpoint(value: JsonValue): JsonValue {
   }
 }
 
+/** The worker's context over a whole in-memory storage, which the tests queue runs in. */
+type TestRuntime = SyncWorkerContext & { readonly storage: InMemoryStorage }
+
 function createRuntime(options: {
   sync: SyncDefinition
-  syncRunsStorage?: SyncRunStorage
+  storage?: InMemoryStorage
   lakeStorage?: LakeStorage
   blobStorage?: BlobStorage
   client?: unknown
   onConnect?: () => Promise<void> | void
-}): SyncWorkerContext {
-  const syncRunsStorage = options.syncRunsStorage ?? createSyncRunStorage()
+}): TestRuntime {
+  const storage = options.storage ?? new InMemoryStorage()
   const lakeStorage = options.lakeStorage ?? new InMemoryLakeStorage()
   const blobStorage = options.blobStorage ?? new InMemoryBlobStorage()
   const client = options.client ?? {}
@@ -101,7 +107,8 @@ function createRuntime(options: {
 
   return {
     id: "project-1",
-    syncRunsStorage,
+    storage,
+    syncRunsStorage: storage.syncRuns,
     lakeStorage,
     blobs: blobStorage,
     datasets: {
@@ -118,20 +125,6 @@ function createRuntime(options: {
   }
 }
 
-function createSyncRunStorage(): SyncRunStorage {
-  const provider = new InMemoryStorage()
-  executionsByRunStorage.set(provider.syncRuns, provider.executions)
-  return provider.syncRuns
-}
-
-function registerSyncRunStorage(
-  storage: SyncRunStorage,
-  executions: ExecutionStorage
-): SyncRunStorage {
-  executionsByRunStorage.set(storage, executions)
-  return storage
-}
-
 interface TestSyncJob {
   readonly id: string
   readonly syncId: string
@@ -139,20 +132,19 @@ interface TestSyncJob {
   readonly commitMessage?: string
 }
 
-type TestRunSyncJobInput = Omit<RunSyncJobInput, "claim"> & {
+type TestRunSyncJobInput = Omit<RunSyncJobInput, "claim" | "correlationId" | "runtime"> & {
+  readonly runtime: TestRuntime
   readonly job: TestSyncJob
 }
 
-async function queueTestSyncRun(runtime: SyncWorkerContext, job: TestSyncJob) {
+async function queueTestSyncRun(runtime: TestRuntime, job: TestSyncJob) {
   const existing = await runtime.syncRunsStorage.getById({ projectId: runtime.id, id: job.id })
   if (existing) return existing
 
   const sync = runtime.syncs.getById(job.syncId)
   if (!sync) throw new Error(`[Test] Unknown Sync '${job.syncId}'.`)
-  const executions = executionsByRunStorage.get(runtime.syncRunsStorage)
-  if (!executions) throw new Error("[Test] Sync run storage has no associated execution storage.")
   const executionId = `exec:${job.id}`
-  await executions.create({
+  await runtime.storage.executions.create({
     id: executionId,
     projectId: runtime.id,
     executor: { type: "primitive", kind: "sync", runId: job.id },
@@ -179,11 +171,11 @@ async function runSyncJob(input: TestRunSyncJobInput) {
   const { job, ...options } = input
   const run = await queueTestSyncRun(input.runtime, job)
   const claim = await claimTestRun(input.runtime.syncRunsStorage, run)
-  return runSyncJobWithDurableRun({ ...options, claim })
+  return runSyncJobWithDurableRun({ ...options, claim, correlationId: `correlation:${run.id}` })
 }
 
 async function startSyncRun(
-  storage: SyncRunStorage,
+  storage: InMemoryStorage,
   input: {
     readonly id: string
     readonly projectId: string
@@ -192,10 +184,8 @@ async function startSyncRun(
     readonly mode: "snapshot" | "append" | "merge"
   }
 ) {
-  const executions = executionsByRunStorage.get(storage)
-  if (!executions) throw new Error("[Test] Sync run storage has no associated execution storage.")
   const executionId = `exec:${input.id}`
-  await executions.create({
+  await storage.executions.create({
     id: executionId,
     projectId: input.projectId,
     executor: { type: "primitive", kind: "sync", runId: input.id },
@@ -206,8 +196,8 @@ async function startSyncRun(
       primitive: { kind: "sync", id: input.syncId, runId: input.id },
     },
   })
-  await storage.queue({ ...input, executionId })
-  return startTestRun(storage, input)
+  await storage.syncRuns.queue({ ...input, executionId })
+  return startTestRun(storage.syncRuns, input)
 }
 
 async function collectRows(rows: AsyncIterable<DatasetRow>): Promise<DatasetRow[]> {
@@ -216,6 +206,39 @@ async function collectRows(rows: AsyncIterable<DatasetRow>): Promise<DatasetRow[
     result.push(row)
   }
   return result
+}
+
+afterEach(() => {
+  setSystemTime()
+})
+
+/** What the log says of how the project's runs ended. */
+async function finishedEvents(storage: InMemoryStorage) {
+  const events = await readLoggedEvents(storage, "project-1")
+  return events.filter((event) => event.type === "sync.run.finished")
+}
+
+/** What the log says of a run that ended, its process having died once logging `diesLogging`. */
+async function history(diesLogging?: string): Promise<readonly string[]> {
+  const storage = new InMemoryStorage()
+  const sync = defineSync("sync-orders")
+    .from(erpDb)
+    .read(() => [{ orderId: "ord_1" }])
+    .intoDataset(rawOrdersDataset)
+  const runtime = createRuntime({ sync, storage })
+  const first = diesLogging === undefined ? null : dieLogging(storage, diesLogging)
+
+  await runSyncJob({ runtime, job: { id: "run_1", syncId: sync.id } }).catch(() => {})
+  if (first) {
+    expect(first.died).toBe(true)
+    first.revive()
+
+    // Past the lease of the process that died.
+    setSystemTime(Date.now() + 120_000)
+    await runSyncJob({ runtime, job: { id: "run_1", syncId: sync.id } })
+  }
+
+  return (await readLoggedEvents(storage, "project-1")).map((event) => event.type)
 }
 
 describe("runSyncJob", () => {
@@ -378,18 +401,15 @@ describe("runSyncJob", () => {
       })
       .intoDataset(rawOrdersDataset)
 
-    const syncRunsStorage = createSyncRunStorage()
-    const runtime = createRuntime({ sync, syncRunsStorage })
-    const finishedRuns: SyncRunRecord[] = []
+    const storage = new InMemoryStorage()
+    const syncRunsStorage = storage.syncRuns
+    const runtime = createRuntime({ sync, storage })
 
     const result = await runSyncJob({
       runtime,
       job: {
         id: "run_1",
         syncId: "sync-orders",
-      },
-      onRunFinished(run) {
-        finishedRuns.push(run)
       },
     })
 
@@ -420,8 +440,9 @@ describe("runSyncJob", () => {
         versionId: result.version!.versionId,
       },
     })
-    if (!run) throw new Error("Expected the sync run to be persisted.")
-    expect(finishedRuns).toEqual([run])
+    expect(await finishedEvents(storage)).toMatchObject([
+      { payload: { runId: run?.id, status: run?.status } },
+    ])
 
     const rows = await collectRows(runtime.lakeStorage.readRows({ datasetId: "raw.erp.orders" }))
     expect(rows).toEqual([
@@ -478,8 +499,9 @@ describe("runSyncJob", () => {
   })
 
   test("passes the latest successful checkpoint and stores the next checkpoint", async () => {
-    const syncRunsStorage = createSyncRunStorage()
-    await startSyncRun(syncRunsStorage, {
+    const storage = new InMemoryStorage()
+    const syncRunsStorage = storage.syncRuns
+    await startSyncRun(storage, {
       id: "run_previous",
       projectId: "project-1",
       syncId: "sync-orders",
@@ -513,7 +535,7 @@ describe("runSyncJob", () => {
     await runSyncJob({
       runtime: createRuntime({
         sync,
-        syncRunsStorage,
+        storage,
       }),
       job: {
         id: "run_1",
@@ -531,7 +553,8 @@ describe("runSyncJob", () => {
 
   test("streams ordered merge changes and stores the successful checkpoint", async () => {
     const lakeStorage = new InMemoryLakeStorage()
-    const syncRunsStorage = createSyncRunStorage()
+    const storage = new InMemoryStorage()
+    const syncRunsStorage = storage.syncRuns
     const sync = defineSync("sync-keyed-orders", { mode: "merge" })
       .checkpoint<{ cursor: string }>()
       .from(erpDb)
@@ -544,7 +567,7 @@ describe("runSyncJob", () => {
       .intoDataset(keyedOrdersDataset)
 
     const result = await runSyncJob({
-      runtime: createRuntime({ sync, syncRunsStorage, lakeStorage }),
+      runtime: createRuntime({ sync, storage, lakeStorage }),
       job: { id: "run_merge", syncId: sync.id },
     })
 
@@ -575,7 +598,8 @@ describe("runSyncJob", () => {
   // `createInitialVersion` from the sync worker's `writeDataset` call.
   test("commits an empty first version for an initial merge no-op, and nothing after", async () => {
     const lakeStorage = new InMemoryLakeStorage()
-    const syncRunsStorage = createSyncRunStorage()
+    const storage = new InMemoryStorage()
+    const syncRunsStorage = storage.syncRuns
     const sync = defineSync("sync-keyed-orders", { mode: "merge" })
       .checkpoint<{ cursor: string }>()
       .from(erpDb)
@@ -584,7 +608,7 @@ describe("runSyncJob", () => {
         context.setCheckpoint({ cursor: "event-1" })
       })
       .intoDataset(keyedOrdersDataset)
-    const runtime = createRuntime({ sync, syncRunsStorage, lakeStorage })
+    const runtime = createRuntime({ sync, storage, lakeStorage })
 
     const first = await runSyncJob({ runtime, job: { id: "run_initial_noop", syncId: sync.id } })
 
@@ -609,7 +633,8 @@ describe("runSyncJob", () => {
 
   test("rejects a stale requested merge version before connecting to the source", async () => {
     const lakeStorage = new InMemoryLakeStorage()
-    const syncRunsStorage = createSyncRunStorage()
+    const storage = new InMemoryStorage()
+    const syncRunsStorage = storage.syncRuns
     await lakeStorage.createDataset(keyedOrdersDataset)
     const seed = await lakeStorage.beginMerge({ dataset: keyedOrdersDataset })
     await seed.writeChanges([change.upsert({ orderId: "ord_1", status: "open" })])
@@ -629,7 +654,7 @@ describe("runSyncJob", () => {
       runSyncJob({
         runtime: createRuntime({
           sync,
-          syncRunsStorage,
+          storage,
           lakeStorage,
           onConnect() {
             connectorCalls += 1
@@ -652,8 +677,9 @@ describe("runSyncJob", () => {
   })
 
   test("does not advance checkpoints from failed runs", async () => {
-    const syncRunsStorage = createSyncRunStorage()
-    await startSyncRun(syncRunsStorage, {
+    const storage = new InMemoryStorage()
+    const syncRunsStorage = storage.syncRuns
+    await startSyncRun(storage, {
       id: "run_previous",
       projectId: "project-1",
       syncId: "sync-orders",
@@ -694,7 +720,7 @@ describe("runSyncJob", () => {
       runSyncJob({
         runtime: createRuntime({
           sync,
-          syncRunsStorage,
+          storage,
         }),
         job: {
           id: "run_failed",
@@ -713,7 +739,7 @@ describe("runSyncJob", () => {
     await runSyncJob({
       runtime: createRuntime({
         sync,
-        syncRunsStorage,
+        storage,
       }),
       job: {
         id: "run_succeeded",
@@ -730,7 +756,8 @@ describe("runSyncJob", () => {
   })
 
   test("rejects non-JSON checkpoint values", async () => {
-    const syncRunsStorage = createSyncRunStorage()
+    const storage = new InMemoryStorage()
+    const syncRunsStorage = storage.syncRuns
     const sync = defineSync("sync-orders", { mode: "append" })
       .checkpoint<unknown>()
       .from(erpDb)
@@ -744,7 +771,7 @@ describe("runSyncJob", () => {
       runSyncJob({
         runtime: createRuntime({
           sync,
-          syncRunsStorage,
+          storage,
         }),
         job: {
           id: "run_1",
@@ -765,7 +792,8 @@ describe("runSyncJob", () => {
   })
 
   test("writes the running record before connector execution", async () => {
-    const syncRunsStorage = createSyncRunStorage()
+    const storage = new InMemoryStorage()
+    const syncRunsStorage = storage.syncRuns
     let seenStatus: string | undefined
 
     const sync = defineSync("sync-orders")
@@ -775,7 +803,7 @@ describe("runSyncJob", () => {
 
     const runtime = createRuntime({
       sync,
-      syncRunsStorage,
+      storage,
       onConnect: async () => {
         seenStatus = (
           await syncRunsStorage.getById({
@@ -798,7 +826,8 @@ describe("runSyncJob", () => {
   })
 
   test("marks the run failed and commits nothing when a row is invalid", async () => {
-    const syncRunsStorage = createSyncRunStorage()
+    const storage = new InMemoryStorage()
+    const syncRunsStorage = storage.syncRuns
     const lakeStorage = new InMemoryLakeStorage()
 
     const sync = defineSync("sync-orders")
@@ -808,7 +837,7 @@ describe("runSyncJob", () => {
 
     await expect(
       runSyncJob({
-        runtime: createRuntime({ sync, syncRunsStorage, lakeStorage }),
+        runtime: createRuntime({ sync, storage, lakeStorage }),
         job: {
           id: "run_1",
           syncId: "sync-orders",
@@ -840,7 +869,8 @@ describe("runSyncJob", () => {
   })
 
   test("rejects unsupported top-level read results", async () => {
-    const syncRunsStorage = createSyncRunStorage()
+    const storage = new InMemoryStorage()
+    const syncRunsStorage = storage.syncRuns
     const sync = defineSync("sync-orders")
       .from(erpDb)
       .read(() => 42)
@@ -850,7 +880,7 @@ describe("runSyncJob", () => {
       runSyncJob({
         runtime: createRuntime({
           sync,
-          syncRunsStorage,
+          storage,
         }),
         job: {
           id: "run_1",
@@ -881,7 +911,8 @@ describe("runSyncJob", () => {
   })
 
   test("lets sync read handlers store blobs and return validated fileRefs", async () => {
-    const syncRunsStorage = createSyncRunStorage()
+    const storage = new InMemoryStorage()
+    const syncRunsStorage = storage.syncRuns
     const blobStorage = new InMemoryBlobStorage()
     const body = new TextEncoder().encode("hello from a synced document")
     let storedFileRef: FileRef | undefined
@@ -903,7 +934,7 @@ describe("runSyncJob", () => {
 
     const runtime = createRuntime({
       sync,
-      syncRunsStorage,
+      storage,
       blobStorage,
     })
 
@@ -945,7 +976,8 @@ describe("runSyncJob", () => {
   // A stopped worker says nothing about the run. Finish it on an aborted signal to watch this fail.
   test("leaves the run running when the signal aborts during iteration", async () => {
     const controller = new AbortController()
-    const syncRunsStorage = createSyncRunStorage()
+    const storage = new InMemoryStorage()
+    const syncRunsStorage = storage.syncRuns
 
     const sync = defineSync("sync-orders")
       .from(erpDb)
@@ -960,7 +992,7 @@ describe("runSyncJob", () => {
       runSyncJob({
         runtime: createRuntime({
           sync,
-          syncRunsStorage,
+          storage,
         }),
         job: {
           id: "run_1",
@@ -1012,64 +1044,29 @@ describe("runSyncJob", () => {
     expect(result.version!.parentVersionId).toBe(initialVersion.versionId)
   })
 
-  test("surfaces bookkeeping failures after the lake commit clearly", async () => {
-    const delegate = createSyncRunStorage()
-    const syncRunsStorage: SyncRunStorage = {
-      joins: delegate.joins,
-      queue(input) {
-        return delegate.queue(input)
-      },
-      claimNext(input) {
-        return delegate.claimNext(input)
-      },
-      renew(input) {
-        return delegate.renew(input)
-      },
-      handBack(input) {
-        return delegate.handBack(input)
-      },
-      listLost(input) {
-        return delegate.listLost(input)
-      },
-      cancelLost(input) {
-        return delegate.cancelLost(input)
-      },
-      prepareCommit(input) {
-        return delegate.prepareCommit(input)
-      },
-      finish(input) {
-        if (input.status === "succeeded") {
-          throw new Error("finish exploded")
-        }
+  // Removal proof: log the events in `finishRun` once its transaction committed, or say
+  // `sync.run.started` only for a claim that starts the run.
+  test.each([
+    "sync.run.started",
+    "dataset.version.committed",
+    "sync.run.finished",
+  ])("says all that happened once, whoever dies logging %s", async (type) => {
+    const undisturbed = await history()
+    expect(undisturbed).toContain(type)
 
-        return delegate.finish(input)
+    expect(await history(type)).toEqual(undisturbed)
+  })
+
+  test("surfaces bookkeeping failures after the lake commit clearly", async () => {
+    const storage = new InMemoryStorage()
+    replaceRunWrites(storage, "syncRuns", (runs) => ({
+      finish: async (input) => {
+        if (input.status === "succeeded") throw new Error("finish exploded")
+        return runs.finish(input)
       },
-      getById(params) {
-        return delegate.getById(params)
-      },
-      list(input) {
-        return delegate.list(input)
-      },
-      listLatestBySyncIds(input) {
-        return delegate.listLatestBySyncIds(input)
-      },
-      listLatestByConnection(input) {
-        return delegate.listLatestByConnection(input)
-      },
-      oldestQueued(input) {
-        return delegate.oldestQueued(input)
-      },
-      lockRunId(params) {
-        return delegate.lockRunId(params)
-      },
-      getRequested(params) {
-        return delegate.getRequested(params)
-      },
-    }
-    registerSyncRunStorage(syncRunsStorage, executionsByRunStorage.get(delegate)!)
+    }))
 
     const lakeStorage = new InMemoryLakeStorage()
-    const finishedRuns: SyncRunRecord[] = []
     const sync = defineSync("sync-orders")
       .from(erpDb)
       .read(() => [{ orderId: "ord_1" }])
@@ -1079,15 +1076,12 @@ describe("runSyncJob", () => {
       runSyncJob({
         runtime: createRuntime({
           sync,
-          syncRunsStorage,
+          storage,
           lakeStorage,
         }),
         job: {
           id: "run_1",
           syncId: "sync-orders",
-        },
-        onRunFinished(run) {
-          finishedRuns.push(run)
         },
       })
     ).rejects.toMatchObject({
@@ -1108,11 +1102,11 @@ describe("runSyncJob", () => {
       runId: "run_1",
     })
 
-    const run = await delegate.getById({
+    const run = await storage.syncRuns.getById({
       projectId: "project-1",
       id: "run_1",
     })
     expect(run?.status).toBe("running")
-    expect(finishedRuns).toHaveLength(0)
+    expect(await finishedEvents(storage)).toEqual([])
   })
 })

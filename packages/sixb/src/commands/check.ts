@@ -294,7 +294,6 @@ async function lostRunWarnings(
   const counts = await countLostRuns({
     projectId: sixb.id,
     storage: sixb.storage,
-    events: sixb.events,
     now: new Date(),
     workflowConcurrencyLimits: workflowConcurrencyLimits(sixb.definitions.workflows.list()),
   }).catch(() => [])

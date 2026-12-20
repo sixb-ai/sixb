@@ -824,8 +824,8 @@ export interface WorkflowRunStorage {
    */
   listLost(input: ListLostWorkflowRunsInput): Promise<readonly LostWorkflowRunRecord[]>
   /**
-   * Ends the run and its active nodes in one transaction, only while `listLost` would still list it:
-   * null when a claim took it since. Its children are the caller's.
+   * Ends the run and its active nodes in one transaction, at one time, only while `listLost` would
+   * still list it: null when a claim took it since. Its children are the caller's.
    */
   cancelLost(input: CancelLostWorkflowRunInput): Promise<WorkflowRunRecord | null>
   /** Runs left waiting past their wake time: the runs pass ends those due for a week. */

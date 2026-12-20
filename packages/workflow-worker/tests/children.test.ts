@@ -144,7 +144,7 @@ describe(".then(childWorkflow)", () => {
       error,
       agentError: () => error,
     })
-    await endWorkflowRunChildren(host, run, { source: "test" })
+    await endWorkflowRunChildren(host, run)
 
     // The child ends while its step is still held.
     await announced(

@@ -384,7 +384,7 @@ describe("retrying a run that runs others", () => {
     expect((await ended(sixbHost, "history")).status).toBe("failed")
 
     // Each child's end names its parent, whose page counts it live. Removal proof: drop
-    // `parentRunId` from `onRunFinished` in events.ts; this waits for good.
+    // `parentRunId` from `workflowRunFinishedEvent`; this waits for good.
     await announced(
       sixbHost,
       "workflow.run.finished",

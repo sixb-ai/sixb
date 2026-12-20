@@ -3,6 +3,7 @@ import { type AuthorizationContext, resolveAuthorizationContext } from "../autho
 import type { SixbBranch } from "../branch-mode"
 import { branchRefusals } from "../branch-mode/refusals"
 import { BRANCH_HANDOVER_STRATEGY_ID } from "../branches/handover"
+import { writeWithEvents } from "../events/log-entries"
 import type { DomainEventLog } from "../events/service"
 import type { EventDraft } from "../events/types"
 import {
@@ -25,6 +26,7 @@ import {
   type ServiceAccountGroupMembershipRecord,
   type ServiceAccountRecord,
   type SessionRecord,
+  type UpdateAuthUserResult,
   type UserRecord,
 } from "../storage/auth"
 import { paginate } from "../storage/pagination"
@@ -39,12 +41,7 @@ import { getRequestClientAddress } from "./client-address"
 import { getCookie, type ResolvedAuthCookieOptions } from "./cookies"
 import { type DirectorySchedule, directorySchedule, planDirectoryPass } from "./directory"
 import { AuthRuntimeError } from "./errors"
-import {
-  invitedEvents,
-  profileUpdatedEvents,
-  signInEvents,
-  statusChangedEvents,
-} from "./member-events"
+import { invitedEvents, profileUpdatedEvents, statusChangedEvents } from "./member-events"
 import { normalizeProfileChanges, signInDisplayName } from "./profile"
 import { SessionCache } from "./session-cache"
 import {
@@ -58,6 +55,7 @@ import {
   SESSION_REFRESH_TOKEN_PREFIX,
   type SessionCredential,
 } from "./sessions"
+import { signInAuthStorage } from "./sign-in-storage"
 import type {
   AuthenticatedAuthSession,
   AuthenticatedRequestAuthSession,
@@ -756,18 +754,14 @@ export class AuthRuntime {
       )
     }
 
-    const result = await strategy.completeMagicLinkSignIn({
+    return strategy.completeMagicLinkSignIn({
       projectId: this.projectId,
-      authStorage: this.requireAuthStorage(),
+      authStorage: this.signInStorage(),
       magicLinkId: input.magicLinkId,
       token: input.token,
       session: input.session,
       displayName: signInDisplayName(input.displayName),
     })
-
-    await this.emitMemberEvents(signInEvents(result))
-
-    return result
   }
 
   /** Finish an OIDC sign-in from the provider's callback and start the session the server minted. */
@@ -784,7 +778,7 @@ export class AuthRuntime {
 
     const result = await strategy.completeOidcSignIn({
       projectId: this.projectId,
-      authStorage: this.requireAuthStorage(),
+      authStorage: this.signInStorage(),
       requestUrl: input.requestUrl,
       requestOrigin: input.requestOrigin,
       session: input.session,
@@ -793,8 +787,6 @@ export class AuthRuntime {
     // The provider may have changed the person's name, picture or directory groups, which their
     // other sessions hold in the cache.
     this.sessionCache?.invalidateUser(result.user.id)
-
-    await this.emitMemberEvents(signInEvents(result))
 
     return result
   }
@@ -1365,27 +1357,36 @@ export class AuthRuntime {
 
   /** Reactivates a member for server code, whoever suspended them. Sessions stay ended. */
   async reactivateUser(userId: string): Promise<UserRecord> {
-    const { user, previousUser } = await this.requireAuthStorage().users.updateStatus({
-      projectId: this.projectId,
-      id: assertNonEmpty(userId, "User id"),
-      status: "active",
-      updatedAt: new Date(),
-    })
-    await this.afterStatusChange(previousUser, user)
-    return user
+    this.requireAuthStorage()
+    return this.reactivate(assertNonEmpty(userId, "User id"))
   }
 
-  private async suspend(
+  private reactivate(
     userId: string,
     caller?: AuthenticatedUserRequestSession
   ): Promise<UserRecord> {
-    const { user, previousUser } = await this.requireAuthStorage().suspendUserAndRevokeSessions({
-      projectId: this.projectId,
-      userId,
-      suspendedAt: new Date(),
-    })
-    await this.afterStatusChange(previousUser, user, caller)
-    return user
+    return this.changeStatus(
+      (auth) =>
+        auth.users.updateStatus({
+          projectId: this.projectId,
+          id: userId,
+          status: "active",
+          updatedAt: new Date(),
+        }),
+      caller
+    )
+  }
+
+  private suspend(userId: string, caller?: AuthenticatedUserRequestSession): Promise<UserRecord> {
+    return this.changeStatus(
+      (auth) =>
+        auth.suspendUserAndRevokeSessions({
+          projectId: this.projectId,
+          userId,
+          suspendedAt: new Date(),
+        }),
+      caller
+    )
   }
 
   /** How often the orchestrator checks the directory. Undefined when the strategy has none. */
@@ -1418,13 +1419,14 @@ export class AuthRuntime {
     for (const { user, verdict } of changes) {
       signal.throwIfAborted()
       try {
-        const applied = await storage.applyDirectoryVerdict({
-          projectId: this.projectId,
-          userId: user.id,
-          verdict,
-          appliedAt: new Date(),
-        })
-        await this.afterStatusChange(applied.previousUser, applied.user)
+        await this.changeStatus((auth) =>
+          auth.applyDirectoryVerdict({
+            projectId: this.projectId,
+            userId: user.id,
+            verdict,
+            appliedAt: new Date(),
+          })
+        )
       } catch (error) {
         failures.push(error)
       }
@@ -1437,13 +1439,16 @@ export class AuthRuntime {
     }
   }
 
-  // Ends what a changed status leaves behind: cached sessions, which carry the old status and
-  // groups, and, for a suspension, the person's own connections. Then tells the project.
-  private async afterStatusChange(
-    previousUser: UserRecord,
-    user: UserRecord,
+  // Changes a member's status and logs it, then ends what it leaves behind: cached sessions, which
+  // carry the old status and groups, and, for a suspension, the person's own connections.
+  private async changeStatus(
+    change: (auth: AuthStorage) => Promise<UpdateAuthUserResult>,
     caller?: AuthenticatedUserRequestSession
-  ): Promise<void> {
+  ): Promise<UserRecord> {
+    const { previousUser, user } = await this.writeMember(change, (changed) =>
+      statusChangedEvents(changed.previousUser, changed.user, caller)
+    )
+
     this.sessionCache?.invalidateUser(user.id)
     if (previousUser.status === "active" && user.status === "suspended") {
       await this.onUserSuspended?.(user.id).catch((error: unknown) => {
@@ -1454,7 +1459,7 @@ export class AuthRuntime {
         )
       })
     }
-    await this.emitMemberEvents(statusChangedEvents(previousUser, user, caller))
+    return user
   }
 
   async reactivateMember(
@@ -1472,14 +1477,7 @@ export class AuthRuntime {
     )
 
     // Reactivation restores access but not sessions; the user signs in again.
-    const { user: reactivated, previousUser } = await storage.users.updateStatus({
-      projectId: this.projectId,
-      id: user.id,
-      status: "active",
-      updatedAt: new Date(),
-    })
-
-    await this.afterStatusChange(previousUser, reactivated, caller)
+    const reactivated = await this.reactivate(user.id, caller)
 
     return { user: reactivated, groupIds, managedGroupIds }
   }
@@ -1522,12 +1520,16 @@ export class AuthRuntime {
       )
     }
 
-    const { user, previousUser } = await storage.users.updateProfile({
-      projectId: this.projectId,
-      id: caller.user.id,
-      ...changes,
-      updatedAt: new Date(),
-    })
+    const { user, previousUser } = await this.writeMember(
+      (auth) =>
+        auth.users.updateProfile({
+          projectId: this.projectId,
+          id: caller.user.id,
+          ...changes,
+          updatedAt: new Date(),
+        }),
+      (updated) => profileUpdatedEvents(caller, updated.previousUser, updated.user)
+    )
 
     // Every session of this person caches their profile; drop them so all show the change.
     const changed =
@@ -1535,8 +1537,6 @@ export class AuthRuntime {
     if (changed) {
       this.sessionCache?.invalidateUser(user.id)
     }
-
-    await this.emitMemberEvents(profileUpdatedEvents(caller, previousUser, user))
 
     return { profile: toUserProfile(user), managedFields }
   }
@@ -1728,7 +1728,8 @@ export class AuthRuntime {
       throw this.createInvitationDeliveryError(delivery.status)
     }
 
-    await this.emitMemberEvents(invitedEvents(caller, invitation))
+    // No write goes with it: the person is invited once the message is on its way.
+    await this.events.emit({ events: invitedEvents(caller, invitation) })
 
     return { invitation, delivery }
   }
@@ -1794,15 +1795,24 @@ export class AuthRuntime {
     }
   }
 
-  /**
-   * Member events follow the auth write that caused them, which has already committed. Auth
-   * storage keeps no outbox, so an event the broker refuses is reported through `onError` and lost:
-   * delivery is at most once.
-   */
-  private async emitMemberEvents(events: readonly EventDraft[]): Promise<void> {
-    if (events.length === 0) return
+  /** Changes a member, and logs what tells of it: the two go together or not. */
+  private writeMember<T>(
+    write: (auth: AuthStorage) => Promise<T>,
+    events: (written: T) => readonly EventDraft[]
+  ): Promise<T> {
+    return writeWithEvents(
+      { projectId: this.projectId, storage: this.storage },
+      (tx) => {
+        if (!tx.auth) throw new Error("[Sixb] Auth storage is not configured.")
+        return write(tx.auth)
+      },
+      events
+    )
+  }
 
-    await this.events.emit({ events }, { source: "Sixb" })
+  private signInStorage(): AuthStorage {
+    const { projectId, storage } = this
+    return signInAuthStorage({ projectId, storage }, this.requireAuthStorage())
   }
 
   private requireAuthStorage() {

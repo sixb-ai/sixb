@@ -301,7 +301,7 @@ async function runTokenArtifacts(
   if (!run || !sixb) throw new AgentExecutionLostError(runId)
 
   return agentRunArtifacts(
-    { projectId: host.id, storage: host.storage, domainEvents: host.events, broker: host.broker },
+    { projectId: host.id, storage: host.storage, broker: host.broker },
     run,
     executionToken,
     () => Promise.resolve(sixb)

@@ -328,7 +328,6 @@ export class AgentWorker extends ClaimWorker<AgentWork> {
       storage: context.storage,
       broker: this.host.broker,
       events: context.streamSink,
-      domainEvents: this.host.events,
       security: this.host.definitions.security,
       maxActiveChildren: context.subagentConcurrencyPerRun,
       sdk: this.host,

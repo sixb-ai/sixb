@@ -5,6 +5,7 @@ import { quoteArtifactComment } from "../src/artifacts"
 import { CANVAS_FILE } from "../src/artifacts/canvas"
 import { emptyGrantIndex, type GrantIndex } from "../src/authorization/types"
 import { bindRequestExecution } from "../src/execution/request"
+import { dieLogging } from "../src/testing"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
 
 // Comments on a canvas: Marie owns it, Bob takes part in the conversation that shares it, so he
@@ -50,28 +51,29 @@ async function setup() {
     path,
     file: await deps.blobStorage.put({ body: new TextEncoder().encode(body), fileName: path }),
   })
+  const files = async (heading: string) => [
+    await put(
+      CANVAS_FILE,
+      JSON.stringify({
+        items: [
+          {
+            id: "welcome",
+            type: "board",
+            file: "boards/welcome.html",
+            x: 0,
+            y: 0,
+            w: 390,
+            h: 844,
+          },
+        ],
+      })
+    ),
+    await put("boards/welcome.html", `<main><h1>${heading}</h1></main>`),
+  ]
   const created = await marie.artifacts.create({
     kind: "canvas",
     title: "Flow",
-    files: [
-      await put(
-        CANVAS_FILE,
-        JSON.stringify({
-          items: [
-            {
-              id: "welcome",
-              type: "board",
-              file: "boards/welcome.html",
-              x: 0,
-              y: 0,
-              w: 390,
-              h: 844,
-            },
-          ],
-        })
-      ),
-      await put("boards/welcome.html", "<main><h1>Welcome</h1></main>"),
-    ],
+    files: await files("Welcome"),
   })
   const artifactId = created.artifact.id
   await storage.artifacts?.publish({
@@ -83,6 +85,8 @@ async function setup() {
 
   return {
     host,
+    storage,
+    files,
     artifactId,
     marie,
     bob: as("bob"),
@@ -96,6 +100,70 @@ const refusal = (promise: Promise<unknown>) =>
     () => null,
     (error: unknown) => (error as { code?: string }).code ?? error
   )
+
+describe("an artifact's events", () => {
+  // Guard proof: log them in `writeVersion` or in the comments' `write` once the change committed.
+  test("go with their change or not at all, when the process dies logging them", async () => {
+    const { artifactId, host, marie, files, storage } = await setup()
+    const open = await marie.artifacts.getVersion(artifactId, "latest")
+    if (!open) throw new Error("Expected the canvas.")
+    // A turn's write keeps the revision it replaces, to restore.
+    await storage.artifacts.publish({
+      projectId,
+      artifactId,
+      kind: "canvas",
+      version: open,
+      turnRunId: "run_marie",
+    })
+    const cursor = await host.events.latestCursor()
+
+    const state = async () => [
+      await marie.artifacts.getVersion(artifactId, "latest"),
+      await marie.artifacts.listRestorePoints(artifactId),
+      await marie.artifacts.listComments(artifactId),
+    ]
+    const comment = async () => (await marie.artifacts.listComments(artifactId))?.[0]?.id ?? ""
+
+    const changes: readonly (readonly [type: string, change: () => Promise<unknown>])[] = [
+      [
+        "artifact.updated",
+        async () =>
+          marie.artifacts.update(artifactId, {
+            kind: "canvas",
+            title: "Flow, again",
+            files: await files("Welcome back"),
+          }),
+      ],
+      ["artifact.updated", () => marie.artifacts.restore(artifactId, 2)],
+      ["artifact.updated", () => marie.artifacts.freeze(artifactId)],
+      ["artifact.commented", () => marie.artifacts.addComment(artifactId, { body: "Warmer" })],
+      [
+        "artifact.commented",
+        async () => marie.artifacts.resolveComment(artifactId, await comment()),
+      ],
+      [
+        "artifact.commented",
+        async () => marie.artifacts.deleteComment(artifactId, await comment()),
+      ],
+    ]
+
+    for (const [type, change] of changes) {
+      const before = await state()
+      const first = dieLogging(storage, type)
+      await change().catch(() => {})
+      expect(first.died).toBe(true)
+      expect(await state()).toEqual(before)
+
+      first.revive()
+      await change()
+    }
+
+    const told = await host.events.read({ afterCursor: cursor })
+    expect(told.map((event) => event.type)).toEqual(
+      changes.map(([type]) => type as (typeof told)[number]["type"])
+    )
+  })
+})
 
 describe("comments on an artifact", () => {
   test("are read and added by whoever reads it, a reply about what it replies to", async () => {

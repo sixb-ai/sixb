@@ -2,7 +2,6 @@ import type {
   BrokerCursor,
   DomainEventLog,
   EventsAppendInput,
-  EventsEmitOptions,
   EventsReadInput,
   EventsSubscribeInput,
   StoredDomainEvent,
@@ -18,13 +17,12 @@ void events.latestCursor()
  * interface cannot be annotated — let alone implemented — from outside. Writing the port out by hand
  * with root-exported names only is the check: an unexported type fails to resolve here.
  *
- * This caught real holes. `EventsEmitOptions` was exported nowhere at all, so `emit`'s second
- * parameter had no name, and `StoredDomainEvent` never reached the root even though `append` returns
- * it and the public execution-bound `Sixb.events.read()` returns it.
+ * This caught a real hole: `StoredDomainEvent` never reached the root even though `append` returns it
+ * and the public execution-bound `Sixb.events.read()` returns it.
  */
 declare const handWritten: {
   append(input: EventsAppendInput): Promise<readonly StoredDomainEvent[]>
-  emit(input: EventsAppendInput, options: EventsEmitOptions): Promise<void>
+  emit(input: EventsAppendInput): Promise<void>
   read(input?: EventsReadInput): Promise<readonly StoredDomainEvent[]>
   latestCursor(): Promise<string | undefined>
   subscribe(

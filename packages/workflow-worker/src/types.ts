@@ -1,5 +1,5 @@
 import type {
-  DomainEventLog,
+  Broker,
   OntologyDefinitionCatalog,
   Sixb,
   SixbFailure,
@@ -15,7 +15,6 @@ import type {
   WorkflowRunRecord,
   WorkflowRunSimulation,
   WorkflowRunStorage,
-  WorkflowWaitReason,
 } from "@sixb/core/storage"
 
 export type WorkflowLogSession = ReturnType<LoggingService["startExecution"]>
@@ -25,8 +24,8 @@ export interface WorkflowWorkerContext {
   readonly ontology: OntologyDefinitionCatalog
   readonly storage: Storage
   readonly workflowRuns: WorkflowRunStorage
-  /** Where the children a workflow node starts are announced. */
-  readonly events: Pick<DomainEventLog, "emit">
+  /** Tells the agent steps of the children a failed run leaves to stop, when the host has one. */
+  readonly broker?: Broker
   readonly sixb: Sixb
   readonly logging?: LoggingService
 }
@@ -65,7 +64,6 @@ export interface RunWorkflowJobInput {
   readonly claim: HeldRun<WorkflowRunRecord>
   readonly job: WorkflowJob
   readonly signal?: AbortSignal
-  readonly observer?: WorkflowRunObserver
   readonly onRunFailed?: WorkflowRunFailureReporter
 }
 
@@ -73,7 +71,6 @@ export interface RunWorkflowResumeJobInput {
   readonly runtime: WorkflowWorkerContext
   readonly job: WorkflowResumeJob
   readonly signal?: AbortSignal
-  readonly observer?: WorkflowRunObserver
   readonly onRunFailed?: WorkflowRunFailureReporter
 }
 
@@ -84,31 +81,4 @@ export interface WorkflowRunResult {
   readonly run: WorkflowRunRecord
   readonly nodes: readonly WorkflowNodeRunRecord[]
   readonly steps: WorkflowStepOutputs
-}
-
-export interface WorkflowNodeLifecycleContext {
-  readonly totalNodes: number
-}
-
-export interface WorkflowWaitingLifecycleContext {
-  readonly waitingAt: Date
-  readonly reason: WorkflowWaitReason
-  /** Set when the wait ends at a known time. */
-  readonly wakeAt?: Date
-}
-
-export interface WorkflowRunObserver {
-  onRunStarted(run: WorkflowRunRecord): Promise<void>
-  onNodeStarted(node: WorkflowNodeRunRecord, context: WorkflowNodeLifecycleContext): Promise<void>
-  onRunWaiting?(run: WorkflowRunRecord, context: WorkflowWaitingLifecycleContext): Promise<void>
-  /** A waiting run that a delivery took up again: its wait ended. */
-  onRunResumed?(run: WorkflowRunRecord, context: { readonly resumedAt: Date }): Promise<void>
-  onNodeWaiting?(
-    node: WorkflowNodeRunRecord,
-    context: WorkflowNodeLifecycleContext & WorkflowWaitingLifecycleContext
-  ): Promise<void>
-  /** A node whose condition was false, recorded `skipped`. */
-  onNodeSkipped?(node: WorkflowNodeRunRecord, context: WorkflowNodeLifecycleContext): Promise<void>
-  onNodeFinished(node: WorkflowNodeRunRecord, context: WorkflowNodeLifecycleContext): Promise<void>
-  onRunFinished(run: WorkflowRunRecord): Promise<void>
 }

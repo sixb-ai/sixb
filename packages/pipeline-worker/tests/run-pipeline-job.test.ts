@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test"
 import type {
   DatasetDefinition,
   DatasetRow,
@@ -20,18 +20,9 @@ import type {
   ExecuteSqlTransformInput,
   LakeSqlTransformCapabilities,
 } from "@sixb/core/lake-storage"
-import type {
-  ExecutionStorage,
-  FinishPipelineRunInput,
-  PipelineRunRecord,
-  PipelineRunStorage,
-} from "@sixb/core/storage"
-import { InMemoryPipelineRunStorage } from "@sixb/core/storage"
-import { claimTestRun } from "@sixb/core/testing"
+import { claimTestRun, dieLogging, readLoggedEvents, replaceRunWrites } from "@sixb/core/testing"
 import { runPipelineJob as runPipelineJobWithDurableRun } from "../src/run-pipeline-job"
 import type { PipelineWorkerContext, RunPipelineJobInput } from "../src/types"
-
-const executionsByRunStorage = new WeakMap<PipelineRunStorage, ExecutionStorage>()
 
 const rawCustomersDataset = defineDataset("raw.customers", {
   schema: [col("id", "string"), col("name", "string"), col("email", "string", { nullable: true })],
@@ -45,12 +36,16 @@ const customerStatsDataset = defineDataset("customer_stats", {
   schema: [col("metric", "string"), col("value", "int64")],
 })
 
+/** The worker's context over a whole in-memory storage, which the tests queue runs in. */
+type TestRuntime = PipelineWorkerContext & { readonly storage: InMemoryStorage }
+
 function createRuntime(options: {
   readonly pipelines?: readonly PipelineDefinition[]
   readonly datasets?: readonly DatasetDefinition[]
   readonly lakeStorage?: LakeStorage
-  readonly pipelineRunsStorage?: PipelineRunStorage
-}): PipelineWorkerContext {
+  readonly storage?: InMemoryStorage
+}): TestRuntime {
+  const storage = options.storage ?? new InMemoryStorage()
   const pipelinesById = new Map(
     (options.pipelines ?? []).map((pipeline) => [pipeline.id, pipeline])
   )
@@ -58,7 +53,8 @@ function createRuntime(options: {
 
   return {
     id: "project-1",
-    pipelineRunsStorage: options.pipelineRunsStorage ?? createPipelineRunStorage(),
+    storage,
+    pipelineRunsStorage: storage.pipelineRuns,
     lakeStorage: options.lakeStorage ?? new InMemoryLakeStorage(),
     pipelines: {
       getById(pipelineId) {
@@ -73,32 +69,25 @@ function createRuntime(options: {
   }
 }
 
-function createPipelineRunStorage(): PipelineRunStorage {
-  const provider = new InMemoryStorage()
-  executionsByRunStorage.set(provider.pipelineRuns, provider.executions)
-  return provider.pipelineRuns
-}
-
 interface TestPipelineJob {
   readonly id: string
   readonly pipelineId: string
 }
 
-type TestRunPipelineJobInput = Omit<RunPipelineJobInput, "claim"> & {
+type TestRunPipelineJobInput = Omit<RunPipelineJobInput, "claim" | "correlationId" | "runtime"> & {
+  readonly runtime: TestRuntime
   readonly job: TestPipelineJob
 }
 
-async function queueTestPipelineRun(runtime: PipelineWorkerContext, job: TestPipelineJob) {
+async function queueTestPipelineRun(runtime: TestRuntime, job: TestPipelineJob) {
   const existing = await runtime.pipelineRunsStorage.getById({
     projectId: runtime.id,
     id: job.id,
   })
   if (existing) return existing
 
-  const executions = executionsByRunStorage.get(runtime.pipelineRunsStorage)
-  if (!executions) throw new Error("[Test] Pipeline run storage has no execution storage.")
   const executionId = `exec:${job.id}`
-  await executions.create({
+  await runtime.storage.executions.create({
     id: executionId,
     projectId: runtime.id,
     executor: { type: "primitive", kind: "pipeline", runId: job.id },
@@ -121,7 +110,7 @@ async function runPipelineJob(input: TestRunPipelineJobInput) {
   const { job, ...options } = input
   const run = await queueTestPipelineRun(input.runtime, job)
   const claim = await claimTestRun(input.runtime.pipelineRunsStorage, run)
-  return runPipelineJobWithDurableRun({ ...options, claim })
+  return runPipelineJobWithDurableRun({ ...options, claim, correlationId: `correlation:${run.id}` })
 }
 
 async function seedDatasetVersion(
@@ -188,13 +177,66 @@ class SqlTransformLakeStorage extends InMemoryLakeStorage implements LakeStorage
   }
 }
 
-class RejectingFinishPipelineRunStorage extends InMemoryPipelineRunStorage {
-  override async finish(_input: FinishPipelineRunInput): Promise<PipelineRunRecord> {
-    throw new Error("pipeline run storage unavailable")
+afterEach(() => {
+  setSystemTime()
+})
+
+/** What the log says of how the project's runs ended. */
+async function finishedEvents(storage: InMemoryStorage) {
+  const events = await readLoggedEvents(storage, "project-1")
+  return events.filter((event) => event.type === "pipeline.run.finished")
+}
+
+/** What the log says of a run that ended, its process having died once logging `diesLogging`. */
+async function history(diesLogging?: string): Promise<readonly string[]> {
+  const storage = new InMemoryStorage()
+  const lakeStorage = new InMemoryLakeStorage()
+  await seedDatasetVersion(lakeStorage, rawCustomersDataset, [{ id: "cust_1", name: "Ada" }])
+  const pipeline = definePipeline("customers").then(
+    definePipelineStep("clean-customers")
+      .inputs({ rawCustomers: rawCustomersDataset })
+      .output(customersDataset)
+      .run(async ({ output }) => {
+        await output.writeRows([{ id: "cust_1", name: "Ada" }])
+      })
+  )
+  const runtime = createRuntime({
+    pipelines: [pipeline],
+    datasets: [rawCustomersDataset, customersDataset],
+    lakeStorage,
+    storage,
+  })
+  const first = diesLogging === undefined ? null : dieLogging(storage, diesLogging)
+
+  await runPipelineJob({ runtime, job: { id: "run_1", pipelineId: pipeline.id } }).catch(() => {})
+  if (first) {
+    expect(first.died).toBe(true)
+    first.revive()
+
+    // Past the lease of the process that died.
+    setSystemTime(Date.now() + 120_000)
+    await runPipelineJob({ runtime, job: { id: "run_1", pipelineId: pipeline.id } })
   }
+
+  return (await readLoggedEvents(storage, "project-1")).map((event) => event.type)
 }
 
 describe("runPipelineJob", () => {
+  // Removal proof: log the events in `writeRun` once its transaction committed, or say
+  // `pipeline.run.started` only for a claim that starts the run.
+  test.each([
+    "pipeline.run.started",
+    "pipeline.run.step.started",
+    "pipeline.run.step.finished",
+    "dataset.version.committed",
+    "pipeline.run.finished",
+  ])("says all that happened once, whoever dies logging %s", async (type) => {
+    const undisturbed = await history()
+    expect(undisturbed).toContain(type)
+
+    expect(await history(type)).toEqual(undisturbed)
+  })
+
   test("fails clearly when the pipeline is missing", async () => {
     const runtime = createRuntime({})
 
@@ -224,18 +266,20 @@ describe("runPipelineJob", () => {
         await output.writeRows(inputs.rawCustomers.readRows({ columns: ["id", "name"] }))
       })
     const pipeline = definePipeline("customers").then(step)
-    const pipelineRunsStorage = createPipelineRunStorage()
-    const finishStep = pipelineRunsStorage.finishStep.bind(pipelineRunsStorage)
+    const storage = new InMemoryStorage()
+    const pipelineRunsStorage = storage.pipelineRuns
     const finishCause = new Error("step finish unavailable")
-    pipelineRunsStorage.finishStep = async (input) => {
-      if (input.status === "succeeded") throw finishCause
-      return finishStep(input)
-    }
+    replaceRunWrites(storage, "pipelineRuns", (runs) => ({
+      finishStep: async (input) => {
+        if (input.status === "succeeded") throw finishCause
+        return runs.finishStep(input)
+      },
+    }))
     const runtime = createRuntime({
       pipelines: [pipeline],
       datasets: [rawCustomersDataset, customersDataset],
       lakeStorage,
-      pipelineRunsStorage,
+      storage,
     })
 
     const error = await runPipelineJob({
@@ -280,23 +324,20 @@ describe("runPipelineJob", () => {
         await output.writeRows([{ metric: "customers", value: count }])
       })
     const pipeline = definePipeline("customers").then(cleanStep).then(countStep)
-    const pipelineRunsStorage = createPipelineRunStorage()
+    const storage = new InMemoryStorage()
+    const pipelineRunsStorage = storage.pipelineRuns
     const runtime = createRuntime({
       pipelines: [pipeline],
       datasets: [rawCustomersDataset, customersDataset, customerStatsDataset],
       lakeStorage,
-      pipelineRunsStorage,
+      storage,
     })
     const failed: unknown[] = []
-    const finished: PipelineRunRecord[] = []
 
     const notReady = await runPipelineJob({
       runtime,
       job: { id: "run_before_input", pipelineId: "customers" },
       onRunFailed: (error) => failed.push(error),
-      onRunFinished: (run) => {
-        finished.push(run)
-      },
     })
 
     expect(notReady.run).toMatchObject({
@@ -314,7 +355,7 @@ describe("runPipelineJob", () => {
       },
     })
     expect(failed).toEqual([])
-    expect(finished.map((run) => run.status)).toEqual(["cancelled"])
+    expect(await finishedEvents(storage)).toMatchObject([{ payload: { status: "cancelled" } }])
     const { steps } = await pipelineRunsStorage.listSteps({
       projectId: runtime.id,
       pipelineRunId: "run_before_input",
@@ -343,23 +384,23 @@ describe("runPipelineJob", () => {
       .run(async ({ inputs, output }) => {
         await output.writeRows(inputs.rawCustomers.readRows({ columns: ["id", "name"] }))
       })
-    const provider = new InMemoryStorage()
-    const pipelineRunsStorage = new RejectingFinishPipelineRunStorage(provider.executions)
-    executionsByRunStorage.set(pipelineRunsStorage, provider.executions)
+    const storage = new InMemoryStorage()
+    const pipelineRunsStorage = storage.pipelineRuns
+    replaceRunWrites(storage, "pipelineRuns", () => ({
+      finish: async () => {
+        throw new Error("pipeline run storage unavailable")
+      },
+    }))
     const runtime = createRuntime({
       pipelines: [definePipeline("customers").then(cleanStep)],
       datasets: [rawCustomersDataset, customersDataset],
       lakeStorage,
-      pipelineRunsStorage,
+      storage,
     })
-    const finishedRuns: PipelineRunRecord[] = []
 
     const error = await runPipelineJob({
       runtime,
       job: { id: "run_finish_rejected", pipelineId: "customers" },
-      onRunFinished(run) {
-        finishedRuns.push(run)
-      },
     }).catch((caught: unknown) => caught)
 
     expect(error).toMatchObject({
@@ -369,7 +410,7 @@ describe("runPipelineJob", () => {
         String((await lakeStorage.getLatestVersion(customersDataset.id))?.versionId)
       ),
     })
-    expect(finishedRuns).toHaveLength(0)
+    expect(await finishedEvents(storage)).toEqual([])
     expect(
       await pipelineRunsStorage.getById({ projectId: runtime.id, id: "run_finish_rejected" })
     ).toMatchObject({ status: "running" })
@@ -401,23 +442,20 @@ describe("runPipelineJob", () => {
         await output.writeRows(rows)
       })
     const pipeline = definePipeline("customers").then(cleanStep)
-    const pipelineRunsStorage = createPipelineRunStorage()
+    const storage = new InMemoryStorage()
+    const pipelineRunsStorage = storage.pipelineRuns
     const runtime = createRuntime({
       pipelines: [pipeline],
       datasets: [rawCustomersDataset, customersDataset],
       lakeStorage,
-      pipelineRunsStorage,
+      storage,
     })
-    const finishedRuns: PipelineRunRecord[] = []
 
     const result = await runPipelineJob({
       runtime,
       job: {
         id: "run_clean",
         pipelineId: "customers",
-      },
-      onRunFinished(run) {
-        finishedRuns.push(run)
       },
     })
 
@@ -470,8 +508,9 @@ describe("runPipelineJob", () => {
         versionId: result.version?.versionId,
       },
     })
-    if (!run) throw new Error("Expected the pipeline run to be persisted.")
-    expect(finishedRuns).toEqual([run])
+    expect(await finishedEvents(storage)).toMatchObject([
+      { payload: { runId: run?.id, status: run?.status } },
+    ])
 
     const stepRuns = await pipelineRunsStorage.listSteps({
       projectId: runtime.id,
@@ -665,14 +704,14 @@ describe("runPipelineJob", () => {
         throw new Error("stats exploded")
       })
     const pipeline = definePipeline("customers").then(cleanStep).then(failingStep)
-    const pipelineRunsStorage = createPipelineRunStorage()
+    const storage = new InMemoryStorage()
+    const pipelineRunsStorage = storage.pipelineRuns
     const runtime = createRuntime({
       pipelines: [pipeline],
       datasets: [rawCustomersDataset, customersDataset, customerStatsDataset],
       lakeStorage,
-      pipelineRunsStorage,
+      storage,
     })
-    const finishedRuns: PipelineRunRecord[] = []
 
     await expect(
       runPipelineJob({
@@ -680,9 +719,6 @@ describe("runPipelineJob", () => {
         job: {
           id: "run_failure",
           pipelineId: "customers",
-        },
-        onRunFinished(run) {
-          finishedRuns.push(run)
         },
       })
     ).rejects.toThrow("stats exploded")
@@ -693,8 +729,9 @@ describe("runPipelineJob", () => {
     })
     expect(run?.status).toBe("failed")
     expect(run?.output).toBeUndefined()
-    if (!run) throw new Error("Expected the failed pipeline run to be persisted.")
-    expect(finishedRuns).toEqual([run])
+    expect(await finishedEvents(storage)).toMatchObject([
+      { payload: { runId: run?.id, status: run?.status } },
+    ])
 
     const stepRuns = await pipelineRunsStorage.listSteps({
       projectId: runtime.id,
@@ -850,7 +887,8 @@ describe("runPipelineJob", () => {
   test("fails SQL steps clearly when lake storage has no SQL transform support", async () => {
     const lakeStorage = new InMemoryLakeStorage()
     await seedDatasetVersion(lakeStorage, rawCustomersDataset, [{ id: "cust_1", name: "Ada" }])
-    const pipelineRunsStorage = createPipelineRunStorage()
+    const storage = new InMemoryStorage()
+    const pipelineRunsStorage = storage.pipelineRuns
 
     const statsStep = definePipelineStep("customer-stats")
       .inputs({ rawCustomers: rawCustomersDataset })
@@ -861,7 +899,7 @@ describe("runPipelineJob", () => {
       pipelines: [pipeline],
       datasets: [rawCustomersDataset, customerStatsDataset],
       lakeStorage,
-      pipelineRunsStorage,
+      storage,
     })
 
     await expect(

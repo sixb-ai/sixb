@@ -1,15 +1,13 @@
-import {
-  type SixbFailure,
-  type Storage,
-  type WorkflowDefinition,
-  WorkflowValidationError,
-} from "@sixb/core"
+import { type Broker, type SixbFailure, type Storage, WorkflowValidationError } from "@sixb/core"
 import { captureSixbFailure, isSixbError, withFailureMessage } from "@sixb/core/internal/errors"
+import { appendEventsIn } from "@sixb/core/internal/events"
 import {
   createWorkflowNodeFailure,
+  endWorkflowRunChildren,
   failWaitingWorkflowRun,
   unwrapWorkflowNodeFailure,
   type WorkflowNodeFailureIdentity,
+  workflowRunStartedEvent,
 } from "@sixb/core/internal/workflows"
 import type {
   WorkflowNodeRunRecord,
@@ -22,11 +20,11 @@ import { isPutBack } from "./execution/definition-check"
 import { workflowNodeExecutors } from "./execution/node-executors"
 import { WorkflowRunSession } from "./execution/workflow-run-session"
 import { statusForFailure } from "./normalize"
+import { endRunningWorkflowRun } from "./run-writes"
 import type {
   RunWorkflowJobInput,
   RunWorkflowResumeJobInput,
   WorkflowRunFailureReporter,
-  WorkflowRunObserver,
   WorkflowRunResult,
 } from "./types"
 
@@ -35,6 +33,14 @@ import type {
  * node records. A stopped worker writes nothing: the run stays running for the next delivery.
  */
 export async function runWorkflowJob(input: RunWorkflowJobInput): Promise<WorkflowRunResult> {
+  // Keyed by the start, so whichever claim goes first says so once, before anything else is done.
+  const { projectId, storage, sixb } = input.runtime
+  await appendEventsIn(storage, {
+    projectId,
+    correlationId: sixb.execution.correlationId,
+    events: [workflowRunStartedEvent(input.claim.run)],
+  })
+
   let session: WorkflowRunSession
   try {
     // A run a retry queued again starts with its node runs, and goes on from them as a run
@@ -51,8 +57,6 @@ export async function runWorkflowJob(input: RunWorkflowJobInput): Promise<Workfl
   }
 
   try {
-    if (input.claim.outcome === "started") await session.announceStarted(input.claim.run)
-
     const waitingRun = await session.runAllNodes()
     if (waitingRun) {
       return session.finishWaiting(waitingRun)
@@ -88,11 +92,10 @@ export async function runWorkflowResumeJob(
         {
           projectId: input.runtime.projectId,
           storage: input.runtime.storage,
-          workflow: input.runtime.sixb.workflows.getById(input.job.workflowId),
           runId: input.job.id,
           nodeRunId: input.job.nodeRunId,
           execution: input.job.execution,
-          observer: input.observer,
+          ...(input.runtime.broker ? { broker: input.runtime.broker } : {}),
           onRunFailed: input.onRunFailed,
         },
         error
@@ -138,42 +141,19 @@ async function failRunBeforeItsSession(input: RunWorkflowJobInput, error: unknow
     details: { workflowId: input.job.workflowId, runId: input.job.id },
   })
 
-  const runs = input.runtime.workflowRuns
-
   // A recovered run fails with the node it left running, not beside it.
-  const { nodes } = await runs.nodes.list({
+  const failed = await endRunningWorkflowRun({
     projectId: input.runtime.projectId,
-    workflowRunId: input.job.id,
-    statuses: ["running"],
-  })
-  for (const node of nodes) {
-    await runs.nodes.finish({
-      projectId: input.runtime.projectId,
-      id: node.id,
-      executionToken: input.job.execution.token,
-      status,
-      error: failure,
-    })
-  }
-
-  const failed = await runs.finish({
-    projectId: input.runtime.projectId,
-    id: input.job.id,
-    executionToken: input.job.execution.token,
+    storage: input.runtime.storage,
+    ...(input.runtime.broker ? { broker: input.runtime.broker } : {}),
+    runId: input.job.id,
+    execution: input.job.execution,
     status,
     error: failure,
   })
 
   if (failed.status === "failed") {
     input.onRunFailed?.(error, failed, failure)
-  }
-
-  try {
-    await input.observer?.onRunFinished(failed)
-  } catch (observerError) {
-    // Lost event batches are reported by the observer itself. Anything reaching here is a broken
-    // invariant in a custom observer, not a delivery failure.
-    console.error("[SixbWorkflowWorker] Workflow lifecycle observer failed:", observerError)
   }
 }
 
@@ -188,14 +168,13 @@ export function cannotResume(error: unknown): boolean {
 export interface FailRunThatCannotResumeInput {
   readonly projectId: string
   readonly storage: Storage
-  /** Absent when the run's workflow is gone: its node event is then left out. */
-  readonly workflow: WorkflowDefinition | null
   readonly runId: string
   /** The node the run waits on. */
   readonly nodeRunId: string
   /** The claim that took the run as it waits. */
   readonly execution: WorkflowRunExecution
-  readonly observer?: WorkflowRunObserver
+  /** Tells the agent steps of the children the end cancels to stop, when the host has one. */
+  readonly broker?: Broker
   readonly onRunFailed?: WorkflowRunFailureReporter
 }
 
@@ -221,8 +200,6 @@ async function endRunThatCannotResume(
   input: FailRunThatCannotResumeInput,
   error: unknown
 ): Promise<void> {
-  const { workflow } = input
-
   const failed = await failWaitingWorkflowRun(input.storage, {
     projectId: input.projectId,
     runId: input.runId,
@@ -234,18 +211,7 @@ async function endRunThatCannotResume(
   if (!failed) return
 
   input.onRunFailed?.(unwrapWorkflowNodeFailure(error), failed.run, failed.failure)
-
-  const observer = input.observer
-  if (!observer) return
-
-  try {
-    if (failed.node && workflow) {
-      await observer.onNodeFinished(failed.node, { totalNodes: workflow.nodes.length })
-    }
-    await observer.onRunFinished(failed.run)
-  } catch (observerError) {
-    console.error("[SixbWorkflowWorker] Workflow lifecycle observer failed:", observerError)
-  }
+  await endWorkflowRunChildren(input, failed.run)
 }
 
 function resumeFailure(

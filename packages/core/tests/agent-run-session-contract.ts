@@ -194,7 +194,7 @@ function projectOver(storage: InMemoryStorage, broker: InMemoryBroker) {
     broker,
     lakeStorage: new InMemoryLakeStorage(),
   })
-  return { session: { sdk, definitions: sdk.definitions, domainEvents: sdk.events }, blobs }
+  return { session: { sdk, definitions: sdk.definitions }, blobs }
 }
 
 /** A queued turn in a fresh storage, with the host a session works against. */

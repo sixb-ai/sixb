@@ -1,4 +1,4 @@
-import type { DomainEventLog, LakeStorage, SixbDefinitions, SixbFailure, Storage } from "@sixb/core"
+import type { LakeStorage, SixbDefinitions, SixbFailure, Storage } from "@sixb/core"
 import type { LoggingService } from "@sixb/core/internal/logging"
 import type { PrimitiveExecutionHost } from "@sixb/core/internal/primitive-execution"
 import type { HeldRun } from "@sixb/core/internal/workers"
@@ -14,6 +14,7 @@ export type PipelineLogSession = ReturnType<LoggingService["startExecution"]>
 
 export interface PipelineWorkerContext {
   readonly id: string
+  readonly storage: Pick<Storage, "transaction" | "events">
   readonly pipelineRunsStorage: PipelineRunStorage
   readonly lakeStorage: LakeStorage
   readonly logging?: LoggingService
@@ -23,7 +24,6 @@ export interface PipelineWorkerContext {
 
 export interface PipelineWorkerHost extends PrimitiveExecutionHost {
   readonly id: string
-  readonly events?: DomainEventLog
   readonly logging?: LoggingService
   readonly lakeStorage: LakeStorage
   readonly storage: Storage
@@ -35,47 +35,25 @@ export interface PipelineJob {
   readonly pipelineId: string
   /** Fences what this execution writes to the run's record. */
   readonly executionToken: string
+  /** Ties the run's events together: its execution's. */
+  readonly correlationId: string
 }
 
 export interface RunPipelineJobInput {
   readonly runtime: PipelineWorkerContext
   /** The run this worker holds, and whether an earlier execution already worked on it. */
   readonly claim: HeldRun<PipelineRunRecord>
+  /** Ties the run's events together: its execution's. */
+  readonly correlationId: string
   readonly signal?: AbortSignal
-  readonly onRunStarted?: PipelineRunStartedHandler
-  readonly onRunFinished?: PipelineRunFinishedHandler
   readonly onRunFailed?: PipelineRunFailedHandler
-  readonly onStepStarted?: PipelineStepStartedHandler
-  readonly onStepFinished?: PipelineStepFinishedHandler
-  readonly onStepCommitted?: PipelineStepCommittedHandler
 }
-
-export type PipelineStepCommittedHandler = (result: PipelineStepRunResult) => Promise<void> | void
-
-export type PipelineRunStartedHandler = (run: PipelineRunRecord) => Promise<void> | void
-
-export type PipelineRunFinishedHandler = (run: PipelineRunRecord) => Promise<void> | void
 
 export type PipelineRunFailedHandler = (
   error: unknown,
   run: PipelineRunRecord,
   failure: SixbFailure<PipelineRunFailureCode>
 ) => void
-
-export interface PipelineStepLifecycleContext {
-  readonly stepIndex: number
-  readonly totalSteps: number
-}
-
-export type PipelineStepStartedHandler = (
-  step: PipelineStepRunRecord,
-  context: PipelineStepLifecycleContext
-) => Promise<void> | void
-
-export type PipelineStepFinishedHandler = (
-  step: PipelineStepRunRecord,
-  context: PipelineStepLifecycleContext
-) => Promise<void> | void
 
 export interface PipelineStepRunResult {
   readonly run: PipelineStepRunRecord

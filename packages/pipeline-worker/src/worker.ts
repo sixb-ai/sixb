@@ -2,15 +2,8 @@ import { reportRunFailure } from "@sixb/core/internal/error-reporting"
 import { bindDurablePrimitiveExecution } from "@sixb/core/internal/primitive-execution"
 import { type HeldRun, RunClaimWorker } from "@sixb/core/internal/workers"
 import type { PipelineRunRecord, PipelineRunStorage } from "@sixb/core/storage"
-import {
-  emitDatasetVersionCommitted,
-  emitPipelineRunFinished,
-  emitPipelineRunStarted,
-  emitPipelineRunStepFinished,
-  emitPipelineRunStepStarted,
-} from "./events"
 import { runPipelineJob } from "./run-pipeline-job"
-import type { PipelineWorkerContext, PipelineWorkerHost, RunPipelineJobInput } from "./types"
+import type { PipelineWorkerContext, PipelineWorkerHost } from "./types"
 
 export interface PipelineWorkerOptions {
   /** Pipeline runs this worker executes at once. Defaults to 1. */
@@ -62,21 +55,7 @@ export class PipelineWorker extends RunClaimWorker<PipelineRunRecord> {
       runtime: this.context,
       claim,
       signal,
-      ...this.hooksFor(run, durableExecution.correlationId),
-    })
-  }
-
-  /** What a run tells others as it goes, all under the correlation id of its execution. */
-  private hooksFor(
-    run: PipelineRunRecord,
-    correlationId: string
-  ): Omit<RunPipelineJobInput, "runtime" | "claim" | "signal"> {
-    const { events } = this.host
-
-    return {
-      onRunStarted: (started) => emitPipelineRunStarted(events, started, correlationId),
-      onRunFinished: (finished) => emitPipelineRunFinished(events, finished, correlationId),
-
+      correlationId: durableExecution.correlationId,
       onRunFailed: (error, failed, failure) => {
         reportRunFailure(this.host, error, {
           projectId: this.host.id,
@@ -86,21 +65,7 @@ export class PipelineWorker extends RunClaimWorker<PipelineRunRecord> {
           failure,
         })
       },
-
-      onStepStarted: (step, context) =>
-        emitPipelineRunStepStarted(events, step, context, correlationId),
-
-      onStepFinished: (step, context) =>
-        emitPipelineRunStepFinished(events, step, context, correlationId),
-
-      onStepCommitted: (step) =>
-        emitDatasetVersionCommitted(
-          events,
-          { id: run.id, pipelineId: run.pipelineId },
-          step,
-          correlationId
-        ),
-    }
+    })
   }
 }
 
@@ -110,6 +75,7 @@ function buildPipelineContext(
 ): PipelineWorkerContext {
   return {
     id: host.id,
+    storage: host.storage,
     pipelineRunsStorage,
     lakeStorage: host.lakeStorage,
     logging: host.logging,

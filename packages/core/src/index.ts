@@ -273,7 +273,6 @@ export type {
   EventSelectorSpec,
   EventSelectors,
   EventsAppendInput,
-  EventsEmitOptions,
   EventsReadInput,
   EventsSubscribeInput,
   InferEventSelectorContext,

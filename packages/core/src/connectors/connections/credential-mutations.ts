@@ -3,6 +3,7 @@ import type {
   ClaimConnectorCredentialMutationResult,
   ConnectorAuthorizationRecord,
   ConnectorConnectionStorage,
+  ConnectorCredentialMutationFence,
   ConnectorCredentialMutationKind,
   ConnectorStagedCredentials,
 } from "../../storage"
@@ -16,6 +17,12 @@ import {
   storageBoundaryError,
 } from "../errors"
 import type { ConnectorAccountCandidate } from "../types"
+import {
+  type ConnectorDisconnectedReason,
+  connectedEvents,
+  disconnectedEvents,
+  type WriteConnectorConnections,
+} from "./events"
 import { runBoundedConnectorProviderOperation } from "./provider-operation"
 import { withConnectorStorageBoundary } from "./storage-boundary"
 import { delay, positiveDuration, sameIds } from "./validation"
@@ -36,6 +43,7 @@ export type ConnectorCredentialMutationClaimOutcome =
 export interface ConnectorCredentialMutationCoordinatorOptions {
   readonly projectId: string
   readonly storage: ConnectorConnectionStorage
+  readonly write: WriteConnectorConnections
   readonly leaseDurationMs: number
   readonly operationTimeoutMs: number
   /** Returns the current host signal; the host may replace its controller after closing. */
@@ -63,6 +71,7 @@ export interface StageConnectorCredentialMutationInput {
 export class ConnectorCredentialMutationCoordinator {
   private readonly projectId: string
   private readonly storage: ConnectorConnectionStorage
+  private readonly write: WriteConnectorConnections
   private readonly leaseDurationMs: number
   private readonly operationTimeoutMs: number
   private readonly hostSignal: () => AbortSignal
@@ -76,6 +85,7 @@ export class ConnectorCredentialMutationCoordinator {
   constructor(options: ConnectorCredentialMutationCoordinatorOptions) {
     this.projectId = options.projectId
     this.storage = options.storage
+    this.write = options.write
     this.leaseDurationMs = positiveDuration(
       options.leaseDurationMs,
       "credential mutation lease duration"
@@ -93,8 +103,13 @@ export class ConnectorCredentialMutationCoordinator {
     connectorId: string,
     initial: ConnectorAuthorizationRecord,
     kind: ConnectorCredentialMutationKind,
-    expectedConnectionIds?: readonly string[]
+    options: {
+      readonly expectedConnectionIds?: readonly string[]
+      /** Why a revocation ends the connections that use the grant. */
+      readonly disconnectedReason?: ConnectorDisconnectedReason
+    } = {}
   ): Promise<ConnectorCredentialMutationClaimOutcome> {
+    const { expectedConnectionIds, disconnectedReason = "revoked" } = options
     const waitDeadline = Date.now() + MUTATION_WAIT_MS
     const initialRevision = initial.revision
     let authorization = initial
@@ -103,16 +118,21 @@ export class ConnectorCredentialMutationCoordinator {
       const claimed = await withConnectorStorageBoundary(
         "Connector credential mutation could not be claimed.",
         () =>
-          this.storage.claimCredentialMutation({
-            projectId: this.projectId,
-            connectorId,
-            authorizationId: authorization.id,
-            expectedRevision: authorization.revision,
-            mutation: { id: `ccm_${randomUUID()}`, kind, holderId: this.holderId },
-            ...(expectedConnectionIds === undefined ? {} : { expectedConnectionIds }),
-            leaseDurationMs: this.leaseDurationMs,
-            operationTimeoutMs: this.operationTimeoutMs,
-          })
+          this.write(
+            (connections) =>
+              connections.claimCredentialMutation({
+                projectId: this.projectId,
+                connectorId,
+                authorizationId: authorization.id,
+                expectedRevision: authorization.revision,
+                mutation: { id: `ccm_${randomUUID()}`, kind, holderId: this.holderId },
+                ...(expectedConnectionIds === undefined ? {} : { expectedConnectionIds }),
+                leaseDurationMs: this.leaseDurationMs,
+                operationTimeoutMs: this.operationTimeoutMs,
+              }),
+            // The claim of a revocation is what ends the connections, whatever the provider says next.
+            (claim) => (claim ? disconnectedEvents(claim.disconnected, disconnectedReason) : [])
+          )
       )
       if (claimed) return { type: "claimed", claim: claimed }
 
@@ -300,10 +320,7 @@ export class ConnectorCredentialMutationCoordinator {
         )
       }
       try {
-        finalized = await this.storage.finalizeReauthorization({
-          ...fence,
-          accounts,
-        })
+        finalized = await this.finalizeReauthorization(fence, accounts)
       } catch (error) {
         if (isConnectorStorageError(error)) {
           await recoverConnectorFailure(
@@ -331,6 +348,27 @@ export class ConnectorCredentialMutationCoordinator {
       "internal.unexpected",
       "Connector credential mutation could not be finalized safely."
     )
+  }
+
+  private async finalizeReauthorization(
+    fence: ConnectorCredentialMutationFence,
+    accounts: readonly ConnectorAccountCandidate[]
+  ): Promise<ConnectorAuthorizationRecord | null> {
+    const { authorization } = await this.write(
+      async (connections) => {
+        const authorization = await connections.finalizeReauthorization({ ...fence, accounts })
+        const reconnected = authorization
+          ? await connections.listConnectionsByAuthorization(fence)
+          : []
+        return { authorization, reconnected }
+      },
+      ({ reconnected }) =>
+        connectedEvents(
+          reconnected.filter((connection) => connection.status === "connected"),
+          "reconnected"
+        )
+    )
+    return authorization
   }
 
   async markNeedsReauthorization(

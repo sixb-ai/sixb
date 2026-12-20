@@ -5,16 +5,26 @@ import {
   type Logger,
   type SyncDefinition,
 } from "@sixb/core"
-import { findProducedVersion, writeDataset } from "@sixb/core/internal/datasets"
+import {
+  datasetVersionCommittedEvent,
+  findProducedVersion,
+  writeDataset,
+} from "@sixb/core/internal/datasets"
 import {
   captureSixbFailure,
   createSixbError,
   isSixbError,
   summarizeErrorMessage,
 } from "@sixb/core/internal/errors"
+import { appendEventsIn, writeWithEvents } from "@sixb/core/internal/events"
 import { resolveLoggingService } from "@sixb/core/internal/logging"
+import { syncRunFinishedEvent, syncRunStartedEvent } from "@sixb/core/internal/syncs"
 import { type DatasetVersion, LakeConcurrencyError } from "@sixb/core/lake-storage"
-import { SYNC_RUN_FAILURE_CODES, type SyncRunRecord } from "@sixb/core/storage"
+import {
+  type FinishSyncRunInput,
+  SYNC_RUN_FAILURE_CODES,
+  type SyncRunRecord,
+} from "@sixb/core/storage"
 import { throwIfAborted } from "./normalize"
 import {
   readSyncValues,
@@ -22,7 +32,7 @@ import {
   SyncRunSourceGoneError,
   type SyncSourceValue,
 } from "./source-read"
-import type { RunSyncJobInput, SyncRunFinishedHandler, SyncRunResult } from "./types"
+import type { RunSyncJobInput, SyncRunResult } from "./types"
 
 /** What the execution behind a commit read, which the run records once it finds that commit. */
 interface LandedRead {
@@ -178,7 +188,12 @@ export async function runSyncJob(input: RunSyncJobInput): Promise<SyncRunResult>
 
   throwIfAborted(signal)
 
-  if (claim.outcome === "started") await input.onRunStarted?.(run)
+  // Keyed by the start, so whichever claim goes first says so once, before anything else is done.
+  await appendEventsIn(runtime.storage, {
+    projectId: runtime.id,
+    correlationId: input.correlationId,
+    events: [syncRunStartedEvent(run)],
+  })
 
   const logSession = resolveLoggingService(runtime.id, runtime.logging).startExecution({
     kind: "sync",
@@ -294,7 +309,6 @@ async function prepareCommit(execution: SyncExecution): Promise<void> {
   execution.reachedCommit = true
 }
 
-/** The lake and the run agree from here: what is left is only telling others. */
 async function finishSucceeded(
   execution: SyncExecution,
   result: LandedRead & {
@@ -302,7 +316,7 @@ async function finishSucceeded(
     readonly versionCreated: boolean
   }
 ): Promise<SyncRunResult> {
-  const { run, committedVersion } = execution
+  const { run } = execution
   const { version, versionCreated, rowsRead } = result
 
   const finished = await recordSucceeded(execution, result)
@@ -312,8 +326,6 @@ async function finishSucceeded(
     runId: run.id,
     finishedAt: finished.finishedAt,
   })
-
-  await notifyRunFinished(execution.input.onRunFinished, finished, committedVersion)
 
   const summary = {
     id: run.id,
@@ -333,14 +345,10 @@ async function recordSucceeded(
   result: LandedRead & { readonly version: DatasetVersion | null | undefined }
 ): Promise<SyncRunRecord> {
   const { run, committedVersion } = execution
-  const { runtime, claim } = execution.input
   const { version, rowsRead, checkpoint } = result
 
   try {
-    return await runtime.syncRunsStorage.finish({
-      projectId: runtime.id,
-      id: run.id,
-      executionToken: claim.execution.token,
+    return await finishRun(execution, {
       status: "succeeded",
       rowsRead,
       ...(version
@@ -414,7 +422,7 @@ function landedRead(execution: SyncExecution, caught: unknown): LandedRead {
 /** The shared writer has already cleaned up its session. Finalize the failed sync run. */
 async function recordFailed(execution: SyncExecution, error: unknown): Promise<void> {
   const { run, rowsRead } = execution
-  const { runtime, claim, onRunFinished, onRunFailed } = execution.input
+  const { onRunFailed } = execution.input
 
   try {
     const failure = captureSixbFailure(
@@ -430,16 +438,12 @@ async function recordFailed(execution: SyncExecution, error: unknown): Promise<v
       }
     )
 
-    const failedRun = await runtime.syncRunsStorage.finish({
-      projectId: runtime.id,
-      id: run.id,
-      executionToken: claim.execution.token,
+    const failedRun = await finishRun(execution, {
       status: "failed",
       rowsRead,
       error: failure,
     })
 
-    await notifyRunFinished(onRunFinished, failedRun)
     onRunFailed?.(error, failedRun, failure)
   } catch {
     // The run did not transition: a later claim, or the execution that holds it, ends it.
@@ -448,14 +452,8 @@ async function recordFailed(execution: SyncExecution, error: unknown): Promise<v
 
 /** The run had nothing left to read: nothing failed, so nothing is reported. */
 async function recordCancelled(execution: SyncExecution, reason: Error): Promise<void> {
-  const { run } = execution
-  const { runtime, claim, onRunFinished } = execution.input
-
   try {
-    const cancelled = await runtime.syncRunsStorage.finish({
-      projectId: runtime.id,
-      id: run.id,
-      executionToken: claim.execution.token,
+    await finishRun(execution, {
       status: "cancelled",
       rowsRead: 0,
       error: captureSixbFailure(createSixbError("runtime.cancelled", reason.message), {
@@ -463,11 +461,47 @@ async function recordCancelled(execution: SyncExecution, reason: Error): Promise
         defaultCode: "runtime.cancelled",
       }),
     })
-
-    await notifyRunFinished(onRunFinished, cancelled)
   } catch {
     // The run did not transition: a later claim, or the execution that holds it, ends it.
   }
+}
+
+/** How a run ends: what `finish` takes, but for the run, which the execution holds. */
+type SyncRunEnd = FinishSyncRunInput extends infer TInput
+  ? TInput extends unknown
+    ? Omit<TInput, "id" | "projectId" | "executionToken">
+    : never
+  : never
+
+/** Ends the run and logs it, with the version this run committed: the two go together or not. */
+function finishRun(execution: SyncExecution, end: SyncRunEnd): Promise<SyncRunRecord> {
+  const { run, committedVersion } = execution
+  const { runtime, claim, correlationId } = execution.input
+
+  return writeWithEvents(
+    { projectId: runtime.id, storage: runtime.storage, correlationId },
+    (tx) => {
+      if (!tx.syncRuns) throw new Error("[SixbSyncWorker] Sync run storage is not configured.")
+      return tx.syncRuns.finish({
+        projectId: runtime.id,
+        id: run.id,
+        executionToken: claim.execution.token,
+        ...end,
+      })
+    },
+    (finished) => [
+      ...(committedVersion
+        ? [
+            datasetVersionCommittedEvent(committedVersion, {
+              kind: "sync",
+              id: run.syncId,
+              runId: run.id,
+            }),
+          ]
+        : []),
+      syncRunFinishedEvent(finished),
+    ]
+  )
 }
 
 function cloneCheckpoint(checkpoint: JsonValue | undefined): JsonValue | undefined {
@@ -564,20 +598,6 @@ async function findLandedCommit(execution: SyncExecution): Promise<DatasetVersio
     producer: { kind: "sync", runId: run.id },
     since: commitPreparedAt,
   })
-}
-
-async function notifyRunFinished(
-  handler: SyncRunFinishedHandler | undefined,
-  run: SyncRunRecord,
-  createdVersion?: DatasetVersion
-): Promise<void> {
-  try {
-    await handler?.(run, createdVersion)
-  } catch (error) {
-    // The built-in event log reports lost batches itself. Anything reaching here is a broken
-    // invariant in a custom lifecycle handler and must not change an already durable outcome.
-    console.error("[SixbSyncWorker] Sync run lifecycle handler failed:", error)
-  }
 }
 
 function requireStartedAt(runId: string, startedAt: Date | undefined): Date {

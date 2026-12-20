@@ -174,7 +174,7 @@ function runArtifactsFor(
   })
   options.reader?.(sdk.artifacts)
   return agentRunArtifacts(
-    { projectId, storage, domainEvents: host.events, broker: host.broker },
+    { projectId, storage, broker: host.broker },
     { id: publishing.id, projectId, kind: "conversation", threadId: publishing.threadId },
     options.executionToken ?? publishing.executionToken,
     async () => sdk

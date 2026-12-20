@@ -12,6 +12,10 @@ import { join } from "node:path"
 // - the producer lookup in `runSyncJob` or `runStep`: `after-commit` writes the rows twice.
 // - `prepareCommit` in `runSyncJob`: `after-commit` re-reads the source in the next run.
 // - the lookup in the catch of `runSyncJob` or `runStep`: `lost-reply` writes the rows twice.
+// - the event of a commit found again, in `runSyncJob` or `runStep`: after `after-commit`, nothing
+//   tells what starts on the dataset.
+// - the transaction of `writeWithEvents`, or of a commit and its events: `as-it-logs` leaves events
+//   of what was not written, then logs them again.
 
 const PROCESS = join(import.meta.dir, "fixtures/run-recovery/process.ts")
 const PROCESS_BUDGET_MS = 60_000
@@ -54,10 +58,11 @@ function letLeaseRunOut(stateDir: string): void {
 
   database.run("UPDATE sync_runs SET execution_lease_expires_at = ?", [past])
   database.run("UPDATE pipeline_runs SET execution_lease_expires_at = ?", [past])
+  database.run("UPDATE projection_runs SET execution_lease_expires_at = ?", [past])
   database.close()
 }
 
-async function crashThenResume(primitive: "sync" | "pipeline", crashPoint: string) {
+async function crashThenResume(primitive: "sync" | "pipeline" | "projection", crashPoint: string) {
   const stateDir = await createStateDir()
 
   const crashed = await runProcess(stateDir, primitive, crashPoint)
@@ -108,6 +113,8 @@ describe("a run whose process was killed", () => {
     const after = await crashThenResume("sync", "after-commit")
 
     expect(after.run).toMatchObject({ status: "succeeded", attempt: 2 })
+    // What starts on the dataset still hears of the version.
+    expect(after.events).toMatchObject({ "dataset.version.committed": 1 })
     expect(after.orders).toEqual([{ id: "after-start" }, { id: "after-read-once" }])
   }, 120_000)
 
@@ -128,9 +135,25 @@ describe("a run whose process was killed", () => {
     expect(after.run).toMatchObject({ status: "succeeded", attempt: 2 })
     expect(after.orders).toHaveLength(2)
     expect(after.published).toHaveLength(2)
+    expect(after.events).toMatchObject({ "dataset.version.committed": 2 })
     expect(after.steps.map((step: { status: string }) => step.status)).toEqual([
       "succeeded",
       "succeeded",
     ])
   }, 120_000)
+
+  test.each([
+    ["sync" as const, { "sync.run.finished": 1, "dataset.version.committed": 1 }],
+    ["pipeline" as const, { "pipeline.run.finished": 1, "pipeline.run.step.finished": 2 }],
+    ["projection" as const, { "object.created": 1_001 }],
+  ])(
+    "a %s killed as it logs its last events tells each of them once",
+    async (primitive, events) => {
+      const after = await crashThenResume(primitive, "as-it-logs")
+
+      expect(after.run).toMatchObject({ status: "succeeded", attempt: 2 })
+      expect(after.events).toMatchObject(events)
+    },
+    120_000
+  )
 })

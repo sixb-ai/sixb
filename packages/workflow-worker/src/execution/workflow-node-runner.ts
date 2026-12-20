@@ -93,7 +93,7 @@ export class WorkflowNodeRunner {
         )
       }
 
-      await this.dependencies.recorder.recordParkedNode(park)
+      this.dependencies.recorder.recordParkedNode(park)
 
       return { status: "waiting", run: park.run }
     }

@@ -37,9 +37,10 @@ import {
   claimTestWorkflowRun,
   createTestSixb,
   createTestWorkflowExecution,
+  replaceNodeWrites,
+  replaceRunWrites,
   testRunExecution,
 } from "@sixb/core/testing"
-import { EventsRuntimeWorkflowRunObserver } from "../src/events"
 import {
   runWorkflowJob as executeWorkflowJob,
   runWorkflowResumeJob as executeWorkflowResumeJob,
@@ -47,7 +48,6 @@ import {
 import type {
   RunWorkflowJobInput,
   RunWorkflowResumeJobInput,
-  WorkflowRunObserver,
   WorkflowWorkerContext,
 } from "../src/types"
 import type { WorkflowWorkerHost } from "../src/worker"
@@ -275,7 +275,6 @@ function createRuntime(host: WorkflowWorkerHost): WorkflowWorkerContext {
       ontology: host.definitions.ontology,
       storage: host.storage,
       workflowRuns: requireWorkflowRunsStorage(host),
-      events: host.events,
       logging: host.logging,
       sixb: execution.sixb,
     },
@@ -444,32 +443,13 @@ async function bindToRunExecution(
 }
 
 describe("runWorkflowJob", () => {
-  test("notifies lifecycle observer after storage transitions", async () => {
+  test("logs each step of a run with the write that takes it", async () => {
     const workflow = defineWorkflow("observed-workflow")
       .input({
         transaction: ref(Transaction),
       })
       .then(findBestInvoice)
     const sixb = createSixb({ workflows: [workflow] })
-    const calls: string[] = []
-    const observer: WorkflowRunObserver = {
-      async onRunStarted(run) {
-        const stored = await sixb.storage.workflowRuns!.getById({
-          projectId: sixb.id,
-          id: run.id,
-        })
-        calls.push(`run-started:${stored?.status}`)
-      },
-      async onNodeStarted(node, context) {
-        calls.push(`node-started:${node.nodeIndex}/${context.totalNodes}:${node.status}`)
-      },
-      async onNodeFinished(node) {
-        calls.push(`node-finished:${node.nodeIndex}:${node.status}`)
-      },
-      async onRunFinished(run) {
-        calls.push(`run-finished:${run.status}`)
-      },
-    }
     const workflowInput = {
       transaction: { objectTypeId: "Transaction", primaryId: "txn_1" },
     }
@@ -489,7 +469,6 @@ describe("runWorkflowJob", () => {
         workflowId: workflow.id,
         input: workflowInput,
       },
-      observer,
     })
 
     const run = await sixb.storage.workflowRuns!.getById({
@@ -498,11 +477,11 @@ describe("runWorkflowJob", () => {
     })
 
     expect(run?.queuedAt?.toISOString()).toBe(queuedAt.toISOString())
-    expect(calls).toEqual([
-      "run-started:running",
-      "node-started:0/1:running",
-      "node-finished:0:succeeded",
-      "run-finished:succeeded",
+    expect(await sixb.events.read({ topics: ["workflows"] })).toMatchObject([
+      { type: "workflow.run.started", payload: { runId: "wfrun_observed" } },
+      { type: "workflow.run.node.started", payload: { nodeIndex: 0, totalNodes: 1 } },
+      { type: "workflow.run.node.finished", payload: { nodeIndex: 0, status: "succeeded" } },
+      { type: "workflow.run.finished", payload: { status: "succeeded" } },
     ])
   })
 
@@ -705,7 +684,6 @@ describe("runWorkflowJob", () => {
           transaction: { objectTypeId: "Transaction", primaryId: "txn_1" },
         },
       },
-      observer: new EventsRuntimeWorkflowRunObserver(sixb.events),
     })
 
     expect(waiting.status).toBe("waiting")
@@ -854,52 +832,6 @@ describe("runWorkflowJob", () => {
       status: "waiting",
     })
     expect(await listNodes()).toEqual(nodesWaitingOnConfirmation)
-  })
-
-  test("isolates lifecycle observer failures from the run and from later notifications", async () => {
-    const workflow = defineWorkflow("agent-waiting-observer-fails")
-      .input({ transaction: ref(Transaction) })
-      .then(resolveInvoiceWithAgent)
-    const sixb = createSixb({ workflows: [workflow] })
-    const reportedFailures: unknown[] = []
-    let runWaitingNotified = false
-    const observer: WorkflowRunObserver = {
-      async onRunStarted() {
-        throw new Error("run started observer failed")
-      },
-      onNodeStarted: async () => undefined,
-      async onNodeWaiting() {
-        throw new Error("node waiting observer failed")
-      },
-      async onRunWaiting() {
-        runWaitingNotified = true
-      },
-      onNodeFinished: async () => undefined,
-      onRunFinished: async () => undefined,
-    }
-
-    const originalConsoleError = console.error
-    console.error = () => undefined
-    try {
-      const result = await runWorkflowJob({
-        runtime: createRuntime(sixb),
-        job: {
-          id: "wfrun_agent_waiting_observer_fails",
-          workflowId: workflow.id,
-          input: {
-            transaction: { objectTypeId: "Transaction", primaryId: "txn_1" },
-          },
-        },
-        observer,
-        onRunFailed: (error) => reportedFailures.push(error),
-      })
-
-      expect(result.status).toBe("waiting")
-      expect(runWaitingNotified).toBe(true)
-      expect(reportedFailures).toHaveLength(0)
-    } finally {
-      console.error = originalConsoleError
-    }
   })
 
   test("rejects a foreign resume node before recovering a running delivery", async () => {
@@ -1076,7 +1008,6 @@ describe("runWorkflowJob", () => {
       })
       .then(findBestInvoice)
     const sixb = createSixb({ workflows: [workflow] })
-    const observerCalls: string[] = []
 
     await queueWorkflowRunFixture(sixb, {
       id: "wfrun_queued_invalid_input",
@@ -1093,14 +1024,6 @@ describe("runWorkflowJob", () => {
           workflowId: workflow.id,
           input: {},
         },
-        observer: {
-          onRunStarted: async () => undefined,
-          onNodeStarted: async () => undefined,
-          onNodeFinished: async () => undefined,
-          onRunFinished: async (run) => {
-            observerCalls.push(`${run.status}:${run.error?.message}`)
-          },
-        },
       })
     ).rejects.toBeInstanceOf(WorkflowValidationError)
 
@@ -1109,8 +1032,11 @@ describe("runWorkflowJob", () => {
       id: "wfrun_queued_invalid_input",
     })
     expect(run?.status).toBe("failed")
-    expect(observerCalls).toHaveLength(1)
-    expect(observerCalls[0]).toBe("failed:An unexpected internal error occurred.")
+    expect(await sixb.events.read({ types: ["workflow.run.finished"] })).toMatchObject([
+      {
+        payload: { status: "failed", error: { message: "An unexpected internal error occurred." } },
+      },
+    ])
   })
 
   test("marks the active step and workflow failed when step output validation fails", async () => {
@@ -1229,14 +1155,15 @@ describe("runWorkflowJob", () => {
       .then(findBestInvoice)
     const sixb = createSixb({ workflows: [workflow] })
     const runtime = createRuntime(sixb)
-    const finish = runtime.workflowRuns.finish.bind(runtime.workflowRuns)
     const finishCause = new Error("workflow finish unavailable")
-    runtime.workflowRuns.finish = async (input) => {
-      if (input.status === "succeeded") {
-        throw finishCause
-      }
-      return finish(input)
-    }
+    replaceRunWrites(sixb.storage, "workflowRuns", (runs) => ({
+      finish: async (input) => {
+        if (input.status === "succeeded") {
+          throw finishCause
+        }
+        return runs.finish(input)
+      },
+    }))
 
     await expect(
       runWorkflowJob({
@@ -1286,15 +1213,16 @@ describe("runWorkflowJob", () => {
       .then(findBestInvoice)
     const sixb = createSixb({ workflows: [workflow] })
     const runtime = createRuntime(sixb)
-    const finish = runtime.workflowRuns.finish.bind(runtime.workflowRuns)
     let conflicts = 0
-    runtime.workflowRuns.finish = async (input) => {
-      if (input.status === "succeeded" && conflicts === 0) {
-        conflicts += 1
-        throw new StorageTransactionError("deadlock detected", { code: "serialization_failure" })
-      }
-      return finish(input)
-    }
+    replaceRunWrites(sixb.storage, "workflowRuns", (runs) => ({
+      finish: async (input) => {
+        if (input.status === "succeeded" && conflicts === 0) {
+          conflicts += 1
+          throw new StorageTransactionError("deadlock detected", { code: "serialization_failure" })
+        }
+        return runs.finish(input)
+      },
+    }))
 
     const result = await runWorkflowJob({
       runtime,
@@ -1325,15 +1253,16 @@ describe("runWorkflowJob", () => {
       .then(invalidOutputStep)
     const sixb = createSixb({ workflows: [workflow] })
     const runtime = createRuntime(sixb)
-    const finish = runtime.workflowRuns.finish.bind(runtime.workflowRuns)
     let conflicts = 0
-    runtime.workflowRuns.finish = async (input) => {
-      if (input.status === "failed" && conflicts === 0) {
-        conflicts += 1
-        throw new StorageTransactionError("deadlock detected", { code: "serialization_failure" })
-      }
-      return finish(input)
-    }
+    replaceRunWrites(sixb.storage, "workflowRuns", (runs) => ({
+      finish: async (input) => {
+        if (input.status === "failed" && conflicts === 0) {
+          conflicts += 1
+          throw new StorageTransactionError("deadlock detected", { code: "serialization_failure" })
+        }
+        return runs.finish(input)
+      },
+    }))
 
     const error = await runWorkflowJob({
       runtime,
@@ -1360,12 +1289,13 @@ describe("runWorkflowJob", () => {
       .then(findBestInvoice)
     const sixb = createSixb({ workflows: [workflow] })
     const runtime = createRuntime(sixb)
-    const finishNode = runtime.workflowRuns.nodes.finish.bind(runtime.workflowRuns.nodes)
     const finishCause = new Error("node finish unavailable")
-    runtime.workflowRuns.nodes.finish = async (input) => {
-      if (input.status === "succeeded") throw finishCause
-      return finishNode(input)
-    }
+    replaceNodeWrites(sixb.storage, (nodes) => ({
+      finish: async (input) => {
+        if (input.status === "succeeded") throw finishCause
+        return nodes.finish(input)
+      },
+    }))
 
     await expect(
       runWorkflowJob({

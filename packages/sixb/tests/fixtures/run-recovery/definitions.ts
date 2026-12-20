@@ -2,9 +2,12 @@ import {
   col,
   defineConnector,
   defineDataset,
+  defineObjectType,
   definePipeline,
   definePipelineStep,
+  defineProjection,
   defineSync,
+  prop,
 } from "@sixb/core"
 
 /** The project of the run recovery tests. `die` is where a test kills the process. */
@@ -45,5 +48,14 @@ export function createDefinitions(die: (point: "mid-read") => void) {
 
   const pipeline = definePipeline("orders-pipeline").then(fill).then(publish)
 
-  return { source, orders, published, erp, ordersSync, pipeline }
+  const Order = defineObjectType({
+    id: "Order",
+    name: "Order",
+    properties: [prop("id", "string", { required: true, primary: true })],
+  })
+  const projection = defineProjection("orders-projection", Order)
+    .fromDataset(source)
+    .properties({ id: "id" })
+
+  return { source, orders, published, erp, ordersSync, pipeline, Order, projection }
 }

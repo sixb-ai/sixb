@@ -915,17 +915,18 @@ function describeLostRunChildren<TStorage extends RunClaimStorageContractStorage
         error: failure,
       })
 
-      await expect(
-        runs.cancelLost({ projectId, id: "run", lost, error: lostWorker })
-      ).resolves.toMatchObject({ status: "cancelled" })
+      const ended = await runs.cancelLost({ projectId, id: "run", lost, error: lostWorker })
+      expect(ended).toMatchObject({ status: "cancelled" })
 
       const { steps } = await runs.listSteps({ projectId, pipelineRunId: "run" })
       expect(Object.fromEntries(steps.map((s) => [s.stepId, s.status]))).toEqual({
         clean: "cancelled",
         load: "failed",
       })
-      expect(steps.find((s) => s.stepId === "clean")?.error).toMatchObject({
-        code: "runtime.cancelled",
+      // At the run's own time, which tells what ended with it from what had ended before.
+      expect(steps.find((s) => s.stepId === "clean")).toMatchObject({
+        error: { code: "runtime.cancelled" },
+        finishedAt: ended?.finishedAt,
       })
     })
   })
@@ -954,13 +955,13 @@ function describeLostRunChildren<TStorage extends RunClaimStorageContractStorage
         executionToken: execution.token,
       })
 
-      await expect(
-        runs.cancelLost({ projectId, id: "run", lost, error: lostWorker })
-      ).resolves.toMatchObject({ status: "cancelled" })
+      const ended = await runs.cancelLost({ projectId, id: "run", lost, error: lostWorker })
+      expect(ended).toMatchObject({ status: "cancelled" })
 
       await expect(runs.nodes.getById({ projectId, id: "run:node:0" })).resolves.toMatchObject({
         status: "cancelled",
         error: { code: "runtime.cancelled" },
+        finishedAt: ended?.finishedAt,
       })
     })
   })

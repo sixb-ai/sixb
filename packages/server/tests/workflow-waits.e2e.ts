@@ -174,7 +174,6 @@ async function runRunsPass(host: SixbHost, laterByMs = 31_000) {
   return endLostRuns({
     projectId: host.id,
     storage: host.storage,
-    events: host.events,
     now: new Date(Date.now() + laterByMs),
   })
 }
@@ -371,7 +370,6 @@ describe("ending a run that cannot resume", () => {
         {
           projectId: host.id,
           storage: host.storage,
-          workflow: checkInvoice(),
           runId,
           nodeRunId: `${runId}:node:1`,
           execution,

@@ -61,6 +61,7 @@ export function createFixture(
     lakeStorage,
     runtime: {
       id: "project-1",
+      storage,
       syncRunsStorage: storage.syncRuns,
       lakeStorage,
       blobs: new InMemoryBlobStorage(),
@@ -114,6 +115,7 @@ export async function run(
   const queued = await queueRun(fixture, syncId, runId, options.connectionId)
   return runSyncJobWithDurableRun({
     runtime: fixture.runtime,
+    correlationId: `correlation:${runId}`,
     claim: await claimTestRun(fixture.runtime.syncRunsStorage, queued),
     ...(options.signal === undefined ? {} : { signal: options.signal }),
   })

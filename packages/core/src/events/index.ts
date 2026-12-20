@@ -17,7 +17,7 @@ export {
   WORKFLOW_EVENT_DEFINITIONS,
 } from "./definitions"
 export { EventsError } from "./errors"
-export { appendEventsIn, type EventsAppendInput } from "./log-entries"
+export { appendEventsIn, type EventsAppendInput, writeWithEvents } from "./log-entries"
 export type { EventScopeKeys } from "./scope"
 export { scopeKeysForEvent } from "./scope"
 export {
@@ -66,7 +66,6 @@ export {
   type DomainEventLog,
   DomainEventService,
   type DomainEventServiceOptions,
-  type EventsEmitOptions,
   type EventsReadInput,
   type EventsSubscribeInput,
 } from "./service"

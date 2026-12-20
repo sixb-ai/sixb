@@ -292,7 +292,6 @@ if (phase === "orphan") {
   const result = await endLostRuns({
     projectId,
     storage,
-    events: host.events,
     now: new Date(),
   })
 

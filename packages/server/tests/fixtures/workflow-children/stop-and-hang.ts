@@ -26,18 +26,16 @@ if (point === "child") {
   onHeld.started = () => console.log("holding")
   await sixb.workflows.requestById({ workflowId: routeThread.id, runId, input: thread("t7") })
 } else {
-  // Each batch is announced once it committed: the third waits here, before it starts.
-  const emit = host.events.emit.bind(host.events)
+  // Each batch commits in a transaction of its own: the second holds the worker once it committed.
+  const transaction = host.storage.transaction.bind(host.storage)
   let batches = 0
-  host.events.emit = async (input, options) => {
-    const children = input.events.filter(
-      (event) => event.type === "workflow.run.queued" && "parentRunId" in event.payload
-    )
-    if (children.length > 0 && ++batches === 2) {
+  host.storage.transaction = async (run, options) => {
+    const result = await transaction(run, options)
+    if (isChildBatch(result) && ++batches === 2) {
       console.log("dispatching")
       await new Promise(() => {})
     }
-    return emit(input, options)
+    return result
   }
   await sixb.workflows.requestById({
     workflowId: classifyHistory.id,
@@ -47,3 +45,7 @@ if (point === "child") {
 }
 
 await new WorkflowWorker(host).start()
+
+function isChildBatch(result: unknown): boolean {
+  return Array.isArray(result) && result.length > 0 && result[0].parentRunId === runId
+}

@@ -1,15 +1,17 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test"
 import { InMemoryBroker, InMemoryStorage } from "../src"
 import { AGENT_RUN_CANCEL_RECORD, agentRunControlStreamId } from "../src/agents/streams/protocol"
-import type { EventsAppendInput } from "../src/events/log-entries"
 import type { PipelineRunRecord, SyncRunRecord, WorkflowRunRecord } from "../src/storage"
 import { ORPHANED_RUN_AFTER_MS, RUN_LEASE_MS } from "../src/storage/run-claim"
 import {
   claimTestRun,
   claimTestWorkflowRun,
   createTestWorkflowExecution,
+  dieLogging,
   queueTestPipelineRun,
   queueTestProjectionRun,
+  readLoggedEvents,
+  replaceRunWrites,
   takeTestProjectionRun,
 } from "../src/testing"
 import { queueTestSyncRun } from "../src/testing/sync-execution"
@@ -36,19 +38,12 @@ type ClaimedRun = SyncRunRecord | PipelineRunRecord | WorkflowRunRecord
 
 function createFixture() {
   const storage = new InMemoryStorage()
-  const emitted: EventsAppendInput["events"][number][] = []
-  const events = {
-    async emit(input: EventsAppendInput) {
-      emitted.push(...input.events)
-    },
-  }
 
   return {
     storage,
-    events,
-    emitted,
-    pass: (limit?: number, at = now) => endLostRuns({ projectId, storage, events, now: at, limit }),
-    count: () => countLostRuns({ projectId, storage, events, now }),
+    logged: () => readLoggedEvents(storage, projectId),
+    pass: (limit?: number, at = now) => endLostRuns({ projectId, storage, now: at, limit }),
+    count: () => countLostRuns({ projectId, storage, now }),
     queueSync: (id: string, queuedAt = longAgo) =>
       queueTestSyncRun(storage, {
         id,
@@ -203,17 +198,27 @@ describe("endLostRuns", () => {
     await fixture.queuePipeline("pipeline-old")
     await fixture.claim("syncRuns", "sync-old", startedAt)
     const pipeline = await fixture.claim("pipelineRuns", "pipeline-old", startedAt)
-    await fixture.storage.pipelineRuns.startStep({
-      projectId,
-      id: "pipeline-old:step:1:clean",
-      executionToken: pipeline.execution.token,
-      pipelineRunId: "pipeline-old",
-      pipelineId: "customers",
-      stepId: "clean",
-      datasetId: "customers",
-      mode: "append",
-      inputs: [],
-    })
+    for (const stepId of ["load", "clean"]) {
+      const step = { projectId, id: stepId, executionToken: pipeline.execution.token }
+      await fixture.storage.pipelineRuns.startStep({
+        ...step,
+        pipelineRunId: "pipeline-old",
+        pipelineId: "customers",
+        stepId,
+        datasetId: "customers",
+        mode: "append",
+        inputs: [],
+        startedAt: new Date(startedAt.getTime() + (stepId === "load" ? 0 : 1)),
+      })
+      // Ended earlier, as a step a deploy removed is.
+      if (stepId === "load") {
+        await fixture.storage.pipelineRuns.finishStep({
+          ...step,
+          status: "cancelled",
+          finishedAt: startedAt,
+        })
+      }
+    }
 
     const syncs = runRows(fixture.storage, "syncRuns")
     const pipelines = runRows(fixture.storage, "pipelineRuns")
@@ -251,15 +256,42 @@ describe("endLostRuns", () => {
     // Listed after the running one: a running run comes first.
     await fixture.queuePipeline("pipeline-stale", new Date(now.getTime() - 7 * 24 * 60 * 60_000))
 
-    const finish = fixture.storage.pipelineRuns.finish.bind(fixture.storage.pipelineRuns)
-    fixture.storage.pipelineRuns.finish = (input) =>
-      input.id === "pipeline-old" ? Promise.reject(new Error("row refused")) : finish(input)
+    replaceRunWrites(fixture.storage, "pipelineRuns", (runs) => ({
+      cancelLost: async (input) => {
+        if (input.id === "pipeline-old") throw new Error("row refused")
+        return runs.cancelLost(input)
+      },
+    }))
 
     await expect(fixture.pass()).rejects.toThrow("Could not end every lost run")
 
     await expect(
       fixture.storage.pipelineRuns.getById({ projectId, id: "pipeline-stale" })
     ).resolves.toMatchObject({ status: "cancelled" })
+  })
+
+  // Reproduce: append the event in `endRun` on `input.storage`, once its transaction committed.
+  test("a process that dies ending lost runs leaves them to the next pass, which says so once", async () => {
+    const fixture = createFixture()
+    const longer = new Date(now.getTime() - 7 * 24 * 60 * 60_000)
+    await fixture.queueSync("sync-stale", longer)
+    await fixture.queuePipeline("pipeline-stale", longer)
+    await fixture.queueWorkflow("workflow-stale", longer)
+
+    for (const kind of ["sync", "pipeline", "workflow"] as const) {
+      const process = dieLogging(fixture.storage, `${kind}.run.finished`)
+      await fixture.pass().catch(() => {})
+      expect(process.died).toBe(true)
+      process.revive()
+    }
+    await fixture.pass()
+
+    expect((await fixture.logged()).map((event) => event.type).sort()).toEqual([
+      "pipeline.run.finished",
+      "sync.run.finished",
+      "workflow.run.finished",
+    ])
+    expect(await fixture.pass()).toEqual({ ended: 0 })
   })
 
   // Reproduce: list with `orphanedBefore` as `queuedBefore`; the runs stay ready a week too long.
@@ -402,8 +434,43 @@ describe("endLostRuns", () => {
     expect(run).toMatchObject({ status: "cancelled", error: { code: "runtime.cancelled" } })
     expect(run?.error?.message).toContain("due a week ago")
     expect(nodes.nodes.map((node) => node.status)).toEqual(["cancelled"])
-    expect(fixture.emitted).toMatchObject([
+    expect(await fixture.logged()).toMatchObject([
+      { type: "workflow.run.node.finished", payload: { runId: "wf-stale", status: "cancelled" } },
       { type: "workflow.run.finished", payload: { runId: "wf-stale", status: "cancelled" } },
+    ])
+  })
+
+  // Reproduce: log the run's event alone in `cancel`. Whoever saw the node start never sees it end.
+  test("says that the node a lost workflow run left running ended with it", async () => {
+    const fixture = createFixture()
+    const runs = fixture.storage.workflowRuns
+    const longer = new Date(now.getTime() - 7 * 24 * 60 * 60_000)
+    await fixture.queueWorkflow("wf-lost", longer)
+    const { execution } = await fixture.claim("workflowRuns", "wf-lost", longer)
+    for (const nodeIndex of [0, 1]) {
+      const node = { projectId, id: `wf-lost:node:${nodeIndex}`, executionToken: execution.token }
+      await runs.nodes.start({
+        ...node,
+        workflowRunId: "wf-lost",
+        workflowId: "review",
+        nodeIndex,
+        nodeType: "step",
+        nodeId: `step-${nodeIndex}`,
+        nodeKey: `step${nodeIndex}`,
+        input: {},
+      })
+      if (nodeIndex === 0) await runs.nodes.finish({ ...node, status: "succeeded" })
+    }
+    fixture.setLease("workflowRuns", "wf-lost", longer)
+
+    await expect(fixture.pass()).resolves.toEqual({ ended: 1 })
+
+    expect(await fixture.logged()).toMatchObject([
+      {
+        type: "workflow.run.node.finished",
+        payload: { nodeRunId: "wf-lost:node:1", nodeIndex: 1, status: "cancelled" },
+      },
+      { type: "workflow.run.finished", payload: { runId: "wf-lost", status: "cancelled" } },
     ])
   })
 
@@ -414,7 +481,7 @@ describe("endLostRuns", () => {
     const broker = new InMemoryBroker()
     await fixture.parkWorkflow("wf-stale", new Date(now.getTime() - 7 * 24 * 60 * 60_000))
 
-    await endLostRuns({ projectId, storage: fixture.storage, events: fixture.events, broker, now })
+    await endLostRuns({ projectId, storage: fixture.storage, broker, now })
 
     const control = await broker.read({
       projectId,
@@ -485,12 +552,17 @@ describe("endLostRuns", () => {
       projectId,
       pipelineRunId: "pipeline-old",
     })
-    expect(steps.map((step) => step.status)).toEqual(["cancelled"])
+    expect(steps.map((step) => step.status)).toEqual(["cancelled", "cancelled"])
 
-    expect(fixture.emitted.map((event) => event.type).sort()).toEqual([
+    const logged = await fixture.logged()
+    expect(logged.map((event) => event.type).sort()).toEqual([
       "pipeline.run.finished",
+      "pipeline.run.step.finished",
       "sync.run.finished",
     ])
+    expect(logged.find((event) => event.type === "pipeline.run.step.finished")).toMatchObject({
+      payload: { stepId: "clean", stepIndex: 1, totalSteps: 2, status: "cancelled" },
+    })
   })
 })
 

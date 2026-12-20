@@ -6,13 +6,14 @@ import {
   defineMarking,
   defineObjectType,
   defineRole,
+  type InMemoryStorage,
   prop,
   SixbHost,
 } from "../src"
 import { boardPreview, boardPreviews } from "../src/artifacts/publish"
 import { emptyGrantIndex } from "../src/authorization"
 import { bindRequestExecution } from "../src/execution/request"
-import { createTestAgentExecution, createTestSixb } from "../src/testing"
+import { createTestAgentExecution, createTestSixb, dieLogging } from "../src/testing"
 import { testLanguageModel } from "./helpers/language-model"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
 
@@ -910,6 +911,12 @@ describe("artifacts a shared conversation shares", () => {
     await comment("art_turnchart", alice)
     await comment("art_turntable", bob)
     const cursor = await host.events.latestCursor()
+
+    // A process that dies telling of it leaves the turn as it was, to retry again.
+    const first = dieLogging(host.storage as InMemoryStorage, "artifact.updated")
+    await owner.agent.runs.retry(run.id).catch(() => {})
+    expect(first.died).toBe(true)
+    first.revive()
 
     await owner.agent.runs.retry(run.id)
 

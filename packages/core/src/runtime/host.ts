@@ -346,7 +346,6 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
     this.connectorService = new ConnectorService(this.projectId, connectors, {
       storage: this.storage,
       credentialProtector,
-      events: this.eventService,
       branch: this.branch,
     })
     if (this.connectorService.connectionProcess) {

@@ -1,16 +1,24 @@
 import type { Broker } from "../broker"
 import { captureSixbFailure, withFailureMessage } from "../errors/internal"
 import type { SixbFailure } from "../errors/types"
-import type { EventsAppendInput } from "../events/log-entries"
-import type { DomainEventLog } from "../events/service"
-import type { ListLostRunsInput, LostRunBounds, Storage } from "../storage"
+import { appendEventsIn } from "../events/log-entries"
+import type { EventDraft } from "../events/types"
+import {
+  pipelineRunFinishedEvent,
+  pipelineStepFinishedEvent,
+  pipelineStepPosition,
+} from "../pipelines/run-events"
+import type { PipelineDefinition } from "../pipelines/types"
+import type { ListLostRunsInput, LostRunBounds, Storage, StorageTransaction } from "../storage"
 import { type ClaimableRun, ORPHANED_RUN_AFTER_MS, STALE_RUN_AFTER_MS } from "../storage/run-claim"
+import { syncRunFinishedEvent } from "../syncs/run-events"
 import {
   cancelWorkflowChildren,
   cancelWorkflowRunWithWaits,
   endWorkflowRunChildren,
   signalAgentNodes,
 } from "../workflows/cancel"
+import { workflowRunEndedEvents } from "../workflows/run-events"
 
 const DEFAULT_LIMIT = 100
 
@@ -20,7 +28,6 @@ const ORPHANS_BUDGET = 1000
 /** Most runs of each primitive `countLostRuns` says it found. */
 const COUNT_LIMIT = 1_000
 
-const SOURCE = "SixbRunRecovery"
 const LOST_WORKER = "Its worker was lost, and it was too old or too unclear to resume."
 const STALE_WAKE = "It was due a week ago and never resumed: what it would do next is too late now."
 const ORPHANED_CHILD = "The run that started it ended, so nothing waits for it any more."
@@ -31,11 +38,7 @@ function orphanedCause(run: LostRunCandidate): Error {
 
 export interface EndLostRunsInput {
   readonly projectId: string
-  readonly storage: Pick<
-    Storage,
-    "executions" | "syncRuns" | "pipelineRuns" | "workflowRuns" | "transaction"
-  >
-  readonly events: Pick<DomainEventLog, "emit">
+  readonly storage: Pick<Storage, "syncRuns" | "pipelineRuns" | "workflowRuns" | "transaction">
   /** Tells the workflow agent steps a cancel ends to stop, as a cancel from the API does. */
   readonly broker?: Broker
   readonly now: Date
@@ -46,6 +49,8 @@ export interface EndLostRunsInput {
    * room under the limit. Without it, only once nothing of its key is in progress.
    */
   readonly workflowConcurrencyLimits?: ReadonlyMap<string, number>
+  /** Where a step that ends with its run stands. One it does not know stands where its run got. */
+  readonly pipelines?: { getById(id: string): PipelineDefinition | null }
 }
 
 interface EndLostRunsResult {
@@ -66,8 +71,6 @@ interface LostRunCandidate extends ClaimableRun {
 
 type LostRunFailure = SixbFailure<"runtime.cancelled">
 
-type FinishedEvent = EventsAppendInput["events"][number]
-
 /** What differs between the primitives this pass looks after. */
 interface RunKind<TRun extends LostRunCandidate> {
   readonly primitive: LostRunCount["primitive"]
@@ -76,16 +79,19 @@ interface RunKind<TRun extends LostRunCandidate> {
   /** Waiting runs due since before `dueBy`, oldest first: a claim takes them, if one can. */
   listDue?(input: { readonly dueBy: Date; readonly limit: number }): Promise<readonly TRun[]>
   /** End a run due so long ago it should not go on, with what it waits for. */
-  cancelDue?(run: TRun, failure: LostRunFailure): Promise<FinishedEvent>
+  cancelDue?(run: TRun, failure: LostRunFailure): Promise<void>
   /**
-   * Ends the run if it is still lost by `lost`, and says so with the event its primitive announces
-   * an end with, if it has one. Null when a claim took the run since it was listed: it goes on.
+   * Ends the run if it is still lost by `lost`, and gives the events that tell of it and of what
+   * ended with it. Null when a claim took the run since it was listed: it goes on.
    */
   cancel(
+    tx: StorageTransaction,
     run: TRun,
     failure: LostRunFailure,
     lost: LostRunBounds
-  ): Promise<{ readonly finished?: FinishedEvent } | null>
+  ): Promise<readonly EventDraft[] | null>
+  /** What is left to do once a run's end is committed. */
+  cancelled?(run: TRun): Promise<void>
   /** End what runs that ended left running: children a cancel did not reach. How many ended. */
   settleOrphans?(failure: (run: TRun) => LostRunFailure): Promise<number>
 }
@@ -230,17 +236,20 @@ async function endRun<TRun extends LostRunCandidate>(
   // Only if it is still lost: a claim may have taken it since it was listed. The store ends its
   // running steps or nodes in the same transaction, so a failure leaves the run lost for the next
   // pass.
-  const end = await kind.cancel(run, failure, lost)
-  if (!end) return false
+  const ended = await input.storage.transaction(async (tx) => {
+    const events = await kind.cancel(tx, run, failure, lost)
+    if (!events) return false
 
-  if (end.finished) {
-    await input.events.emit(
-      { events: [end.finished], correlationId: await readCorrelationId(input, run) },
-      { source: SOURCE }
-    )
-  }
+    await appendEventsIn(tx, {
+      projectId: input.projectId,
+      correlationId: await readCorrelationId(tx, input.projectId, run),
+      events,
+    })
+    return true
+  })
 
-  return true
+  if (ended) await kind.cancelled?.(run)
+  return ended
 }
 
 async function endDueRun<TRun extends LostRunCandidate>(
@@ -252,17 +261,12 @@ async function endDueRun<TRun extends LostRunCandidate>(
 
   const stale = new Error(`[Sixb] Run '${run.id}' was due a week ago and never resumed.`)
   const failure = runFailure(input, run, stale, STALE_WAKE)
-  const finished = await kind.cancelDue(run, failure)
-
-  await input.events.emit(
-    { events: [finished], correlationId: await readCorrelationId(input, run) },
-    { source: SOURCE }
-  )
+  await kind.cancelDue(run, failure)
 }
 
 type KindInput = Pick<
   EndLostRunsInput,
-  "projectId" | "storage" | "events" | "broker" | "now" | "workflowConcurrencyLimits"
+  "projectId" | "storage" | "broker" | "now" | "workflowConcurrencyLimits" | "pipelines"
 >
 
 function syncRuns({ projectId, storage }: KindInput) {
@@ -273,28 +277,14 @@ function syncRuns({ projectId, storage }: KindInput) {
     primitive: "sync",
     listLost: (filter) => runs.listLost({ ...filter, projectId }),
 
-    async cancel(run, failure, lost) {
-      const cancelled = await runs.cancelLost({ projectId, id: run.id, lost, error: failure })
-      if (!cancelled) return null
-
-      return {
-        finished: {
-          type: "sync.run.finished",
-          payload: {
-            syncId: run.syncId,
-            runId: run.id,
-            ...(run.connectionId === undefined ? {} : { connectionId: run.connectionId }),
-            status: "cancelled",
-            datasetId: run.datasetId,
-            error: failure,
-          },
-        },
-      }
+    async cancel(tx, run, failure, lost) {
+      const ended = await tx.syncRuns?.cancelLost({ projectId, id: run.id, lost, error: failure })
+      return ended ? [syncRunFinishedEvent(ended)] : null
     },
   } satisfies RunKind<NonNullable<Awaited<ReturnType<typeof runs.getById>>>>
 }
 
-function pipelineRuns({ projectId, storage }: KindInput) {
+function pipelineRuns({ projectId, storage, pipelines }: KindInput) {
   const runs = storage.pipelineRuns
   if (!runs) return undefined
 
@@ -302,33 +292,35 @@ function pipelineRuns({ projectId, storage }: KindInput) {
     primitive: "pipeline",
     listLost: (filter) => runs.listLost({ ...filter, projectId }),
 
-    async cancel(run, failure, lost) {
-      const cancelled = await runs.cancelLost({ projectId, id: run.id, lost, error: failure })
-      if (!cancelled) return null
+    async cancel(tx, run, failure, lost) {
+      const ended = await tx.pipelineRuns?.cancelLost({
+        projectId,
+        id: run.id,
+        lost,
+        error: failure,
+      })
+      if (!tx.pipelineRuns || !ended) return null
 
-      return {
-        finished: {
-          type: "pipeline.run.finished",
-          payload: {
-            pipelineId: run.pipelineId,
-            runId: run.id,
-            status: "cancelled",
-            error: failure,
-          },
-        },
-      }
+      const { steps } = await tx.pipelineRuns.listSteps({
+        projectId,
+        pipelineRunId: run.id,
+        order: "asc",
+      })
+      const pipeline = pipelines?.getById(ended.pipelineId)
+
+      return [
+        ...steps
+          .filter((step) => endedWith(ended, step))
+          .map((step) =>
+            pipelineStepFinishedEvent(step, pipelineStepPosition(pipeline, steps, step))
+          ),
+        pipelineRunFinishedEvent(ended),
+      ]
     },
   } satisfies RunKind<NonNullable<Awaited<ReturnType<typeof runs.getById>>>>
 }
 
-function workflowRuns({
-  projectId,
-  storage,
-  events,
-  broker,
-  now,
-  workflowConcurrencyLimits,
-}: KindInput) {
+function workflowRuns({ projectId, storage, broker, now, workflowConcurrencyLimits }: KindInput) {
   const runs = storage.workflowRuns
   if (!runs) return undefined
 
@@ -352,47 +344,35 @@ function workflowRuns({
         agentError: () => failure,
       })
       await signalAgentNodes(broker, projectId, nodes)
-      await endWorkflowRunChildren({ storage, events, broker }, cancelled, { source: SOURCE })
-
-      return {
-        type: "workflow.run.finished",
-        payload: {
-          workflowId: run.workflowId,
-          runId: run.id,
-          status: "cancelled",
-          finishedAt: (cancelled.finishedAt ?? now).toISOString(),
-          error: failure,
-          ...(run.parentRunId === undefined ? {} : { parentRunId: run.parentRunId }),
-        },
-      }
+      await endWorkflowRunChildren({ storage, broker }, cancelled)
     },
 
-    async cancel(run, failure, lost) {
-      const finished = await runs.cancelLost({
+    async cancel(tx, run, failure, lost) {
+      const ended = await tx.workflowRuns?.cancelLost({
         projectId,
         id: run.id,
         lost,
         error: failure,
         ...(workflowConcurrencyLimits ? { concurrencyLimits: workflowConcurrencyLimits } : {}),
       })
-      if (!finished) return null
 
-      await endWorkflowRunChildren({ storage, events, broker }, finished, { source: SOURCE })
+      if (!tx.workflowRuns || !ended) return null
 
-      return {
-        finished: {
-          type: "workflow.run.finished",
-          payload: {
-            workflowId: run.workflowId,
-            runId: run.id,
-            status: "cancelled",
-            finishedAt: (finished.finishedAt ?? now).toISOString(),
-            error: failure,
-            ...(run.parentRunId === undefined ? {} : { parentRunId: run.parentRunId }),
-          },
-        },
-      }
+      const { nodes } = await tx.workflowRuns.nodes.list({
+        projectId,
+        workflowRunId: run.id,
+        statuses: ["cancelled"],
+        order: "asc",
+      })
+      return workflowRunEndedEvents(
+        tx.workflowRuns,
+        ended,
+        nodes.filter((node) => endedWith(ended, node))
+      )
     },
+
+    cancelled: (run) =>
+      endWorkflowRunChildren({ storage, broker }, { ...run, status: "cancelled" }),
 
     // A parent that ended before it could cancel its children: each orphan's parent is cascaded.
     async settleOrphans(failure) {
@@ -411,8 +391,6 @@ function workflowRuns({
           error,
           agentError: () => error,
           budget: ORPHANS_BUDGET,
-          events,
-          source: SOURCE,
         })
         await signalAgentNodes(broker, projectId, cancelled.nodes)
         settled += cancelled.runs.length
@@ -421,6 +399,14 @@ function workflowRuns({
       return settled
     },
   } satisfies RunKind<NonNullable<Awaited<ReturnType<typeof runs.getById>>>>
+}
+
+/** `cancelLost` ends a run and what it left running at one time. */
+function endedWith(
+  run: { readonly finishedAt?: Date },
+  part: { readonly status: string; readonly finishedAt?: Date }
+): boolean {
+  return part.status === "cancelled" && part.finishedAt?.getTime() === run.finishedAt?.getTime()
 }
 
 function lostWorkerFailure(input: EndLostRunsInput, run: LostRunCandidate): LostRunFailure {
@@ -444,10 +430,11 @@ function runFailure(
 }
 
 /** Its execution ties its events together. A run may have lost even that: its id then does. */
-async function readCorrelationId(input: EndLostRunsInput, run: LostRunCandidate): Promise<string> {
-  const execution = await input.storage.executions
-    .getById({ projectId: input.projectId, id: run.executionId })
-    .catch(() => null)
-
+async function readCorrelationId(
+  tx: StorageTransaction,
+  projectId: string,
+  run: LostRunCandidate
+): Promise<string> {
+  const execution = await tx.executions.getById({ projectId, id: run.executionId })
   return execution?.correlationId ?? run.id
 }

@@ -1,4 +1,4 @@
-import type { DomainEventLog, LakeStorage, SixbDefinitions, SixbFailure, Storage } from "@sixb/core"
+import type { LakeStorage, SixbDefinitions, SixbFailure, Storage } from "@sixb/core"
 import { reportRunFailure } from "@sixb/core/internal/error-reporting"
 import type { LoggingService } from "@sixb/core/internal/logging"
 import {
@@ -7,20 +7,11 @@ import {
 } from "@sixb/core/internal/primitive-execution"
 import { resolveSyncConnectorSources } from "@sixb/core/internal/syncs"
 import { type HeldRun, RunClaimWorker } from "@sixb/core/internal/workers"
-import type { DatasetVersion } from "@sixb/core/lake-storage"
-import type {
-  SyncRunFailureCode,
-  SyncRunRecord,
-  SyncRunStatus,
-  SyncRunStorage,
-} from "@sixb/core/storage"
+import type { SyncRunFailureCode, SyncRunRecord, SyncRunStorage } from "@sixb/core/storage"
 import { runSyncJob } from "./run-sync-job"
 import type { SyncWorkerContext } from "./types"
 
-const SOURCE = "SixbSyncWorker"
-
 export interface SyncWorkerHost extends PrimitiveExecutionHost {
-  readonly events?: DomainEventLog
   readonly logging?: LoggingService
   readonly lakeStorage: LakeStorage
   readonly storage: Storage
@@ -66,15 +57,7 @@ export class SyncWorker extends RunClaimWorker<SyncRunRecord> {
       runtime: buildSyncContext(this.host, execution.sixb),
       claim,
       signal,
-      onRunStarted: (started) =>
-        emitSyncRunStarted(this.host, started, durableExecution.correlationId),
-      onRunFinished: (finished, createdVersion) =>
-        emitSyncRunFinishedEvents(
-          this.host,
-          finished,
-          durableExecution.correlationId,
-          createdVersion
-        ),
+      correlationId: durableExecution.correlationId,
       onRunFailed: (error, run, failure) => {
         if (isPersonalReconnect(failure)) return
         reportRunFailure(this.host, error, {
@@ -92,86 +75,6 @@ export class SyncWorker extends RunClaimWorker<SyncRunRecord> {
   }
 }
 
-async function emitSyncRunStarted(
-  host: SyncWorkerHost,
-  run: Pick<SyncRunRecord, "id" | "syncId" | "connectionId" | "startedAt">,
-  correlationId: string
-): Promise<void> {
-  if (!run.startedAt) {
-    throw new Error(`[SixbSyncWorker] Sync run '${run.id}' started without a timestamp.`)
-  }
-  await host.events?.emit(
-    {
-      events: [
-        {
-          type: "sync.run.started",
-          payload: {
-            syncId: run.syncId,
-            runId: run.id,
-            ...(run.connectionId === undefined ? {} : { connectionId: run.connectionId }),
-            startedAt: run.startedAt.toISOString(),
-          },
-        },
-      ],
-      correlationId,
-    },
-    { source: SOURCE }
-  )
-}
-
-async function emitSyncRunFinishedEvents(
-  host: SyncWorkerHost,
-  run: Pick<
-    SyncRunRecord,
-    "id" | "syncId" | "connectionId" | "datasetId" | "status" | "output" | "error"
-  >,
-  correlationId: string,
-  createdVersion?: DatasetVersion
-): Promise<void> {
-  // Sync owns notification after its run is finalized; the shared dataset writer returns the
-  // created version but does not publish events. If these are lost, the `projections` and
-  // `triggers` passes find the version in the lake.
-  await host.events?.emit(
-    {
-      events: [
-        ...(createdVersion
-          ? [
-              {
-                type: "dataset.version.committed" as const,
-                payload: {
-                  datasetId: createdVersion.datasetId,
-                  versionId: createdVersion.versionId,
-                  createdAt: createdVersion.createdAt.toISOString(),
-                  producer: {
-                    kind: "sync" as const,
-                    id: run.syncId,
-                    runId: run.id,
-                  },
-                  rowsChanged: createdVersion.rowsChanged,
-                  lineageChanged: createdVersion.lineageChanged,
-                },
-              },
-            ]
-          : []),
-        {
-          type: "sync.run.finished",
-          payload: {
-            syncId: run.syncId,
-            runId: run.id,
-            ...(run.connectionId === undefined ? {} : { connectionId: run.connectionId }),
-            status: requireTerminalStatus(run.status, `Sync run '${run.id}'`),
-            datasetId: run.datasetId,
-            ...(run.output ? { versionId: run.output.versionId } : {}),
-            ...(run.error ? { error: run.error } : {}),
-          },
-        },
-      ],
-      correlationId,
-    },
-    { source: SOURCE }
-  )
-}
-
 /** A person's own connection needs reconnecting: theirs to fix, so not the project's error. */
 function isPersonalReconnect(failure: SixbFailure<SyncRunFailureCode>): boolean {
   const details = failure.details
@@ -180,17 +83,6 @@ function isPersonalReconnect(failure: SixbFailure<SyncRunFailureCode>): boolean 
     isRecord(details) &&
     details.ownerType === "user"
   )
-}
-
-function requireTerminalStatus(
-  status: SyncRunStatus,
-  context: string
-): Exclude<SyncRunStatus, "queued" | "running"> {
-  if (status === "queued" || status === "running") {
-    throw new Error(`[SixbSyncWorker] ${context} is not terminal.`)
-  }
-
-  return status
 }
 
 function requireSyncRuns(host: SyncWorkerHost): SyncRunStorage {
@@ -206,6 +98,7 @@ function buildSyncContext(
 ): SyncWorkerContext {
   return {
     id: host.id,
+    storage: host.storage,
     syncRunsStorage: requireSyncRuns(host),
     lakeStorage: host.lakeStorage,
     blobs: sixb.blobs,

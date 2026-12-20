@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import type { EventDraft } from "../src/events/types"
+import { dieLogging, readLoggedEvents } from "../src/testing"
 import {
   callbackUrl,
   connectAccount,
@@ -11,34 +11,29 @@ import {
 
 const connectorId = "social"
 
-/** A harness whose connection events land in `emitted`, as the host's event service would get them. */
+/** A harness with what its log says of its connections. */
 function harnessWithEvents(options: Parameters<typeof createHarness>[0] = {}) {
-  const emitted: EventDraft[] = []
-  const harness = createHarness({
-    ...options,
-    events: {
-      async emit(input) {
-        emitted.push(...input.events)
-      },
-    },
-  })
-  const announced = () =>
-    emitted.map((event) =>
+  const harness = createHarness(options)
+  const logged = () => readLoggedEvents(harness.storage, "project")
+  const announced = async () =>
+    (await logged()).map((event) =>
       event.type === "connector.connection.connected" ||
       event.type === "connector.connection.disconnected"
         ? `${event.type.slice("connector.connection.".length)}:${event.payload.reason}:${event.payload.connection.account.id}`
         : event.type
     )
-  return { harness, emitted, announced }
+
+  return { harness, logged, announced }
 }
 
 describe("connection events", () => {
-  // Countercheck: drop `this.events.connected` from ConnectorConnectionService.selectAccount.
+  // Countercheck: drop `connectedEvents` from ConnectorConnectionService.selectAccount.
   test("connecting announces the connection, with its account and nothing secret", async () => {
-    const { harness, emitted, announced } = harnessWithEvents()
+    const { harness, logged, announced } = harnessWithEvents()
     const { connection } = await connectAccount(harness)
 
-    expect(announced()).toEqual(["connected:connected:account-a"])
+    expect(await announced()).toEqual(["connected:connected:account-a"])
+    const emitted = await logged()
     expect(emitted[0]?.payload).toEqual({
       connectorId,
       connection: {
@@ -70,7 +65,7 @@ describe("connection events", () => {
       callbackBinding: started.callbackBinding.secret,
     })
 
-    expect(announced()).toEqual(["connected:connected:account-a"])
+    expect(await announced()).toEqual(["connected:connected:account-a"])
   })
 
   test("replacing a slot's account announces it as replaced", async () => {
@@ -84,10 +79,13 @@ describe("connection events", () => {
       replace: true,
     })
 
-    expect(announced()).toEqual(["connected:connected:account-a", "connected:replaced:account-b"])
+    expect(await announced()).toEqual([
+      "connected:connected:account-a",
+      "connected:replaced:account-b",
+    ])
   })
 
-  // Countercheck: drop `this.events.connected` from completeReauthorization.
+  // Countercheck: drop `connectedEvents` from finalizeReauthorization.
   test("reconnecting announces each connection on the renewed grant", async () => {
     const { harness, announced } = harnessWithEvents()
     const { authorizationId } = await connectAccount(harness)
@@ -103,7 +101,7 @@ describe("connection events", () => {
       redirectUri: callbackUrl,
     })
 
-    expect(announced()).toEqual([
+    expect(await announced()).toEqual([
       "connected:connected:account-a",
       "connected:reconnected:account-a",
     ])
@@ -117,7 +115,7 @@ describe("connection events", () => {
       connectorId,
       first.connection.id
     )
-    expect(disconnecting.announced()).toEqual([
+    expect(await disconnecting.announced()).toEqual([
       "connected:connected:account-a",
       "disconnected:disconnected:account-a",
     ])
@@ -129,15 +127,15 @@ describe("connection events", () => {
       connectorId,
       second.connection.id
     )
-    expect(revoking.announced()).toEqual([
+    expect(await revoking.announced()).toEqual([
       "connected:connected:account-a",
       "disconnected:revoked:account-a",
     ])
   })
 
-  // Countercheck: drop `this.events.disconnected` from revokeUserConnections.
+  // Countercheck: drop `reason: "suspended"` from revokeUserConnections.
   test("a suspension announces each of the person's connections, and no one else's", async () => {
-    const { harness, emitted } = harnessWithEvents({ owners: ["project", "user"] })
+    const { harness, logged } = harnessWithEvents({ owners: ["project", "user"] })
     const own = (userId: "user-a" | "user-b") =>
       // The fixture seeds a session for each of them.
       managementCommand(userId === "user-a" ? "session-a" : "session-b", {
@@ -166,23 +164,24 @@ describe("connection events", () => {
         slot: "default",
       })
     }
-    emitted.length = 0
+    const before = (await logged()).length
 
     await harness.service.revokeUserConnections("user-a")
 
     expect(
-      emitted.map((event) =>
-        event.type === "connector.connection.disconnected"
-          ? [event.payload.reason, event.payload.connection.owner]
-          : event.type
-      )
+      (await logged())
+        .slice(before)
+        .map((event) =>
+          event.type === "connector.connection.disconnected"
+            ? [event.payload.reason, event.payload.connection.owner]
+            : event.type
+        )
     ).toEqual([["suspended", { type: "user", id: "user-a" }]])
   })
 
   test("a write that fails announces nothing", async () => {
-    const { harness, emitted } = harnessWithEvents()
+    const { harness, announced } = harnessWithEvents()
     const { authorizationId } = await connectAccount(harness)
-    emitted.length = 0
 
     // The slot holds account-a; another account needs an explicit replacement.
     await rejectionOf(
@@ -193,6 +192,48 @@ describe("connection events", () => {
         slot: "social",
       })
     )
-    expect(emitted).toEqual([])
+    expect(await announced()).toEqual(["connected:connected:account-a"])
+  })
+
+  // Countercheck: log the events in `connectorConnectionWrites` once the change committed.
+  test("go with their change or not at all, when the process dies logging them", async () => {
+    const { harness, announced } = harnessWithEvents()
+    const command = managementCommand()
+
+    /** Dies making `change`, checks nothing of it is left, and makes it again. */
+    const diesOnce = async (type: string, change: () => Promise<unknown>) => {
+      const [before, said] = [
+        await harness.process.listConnections(command, connectorId),
+        await announced(),
+      ]
+      const first = dieLogging(harness.storage, type)
+      await change().catch(() => {})
+      expect(first.died).toBe(true)
+      expect(await harness.process.listConnections(command, connectorId)).toEqual(before)
+      expect(await announced()).toEqual(said)
+
+      first.revive()
+      await change()
+    }
+
+    const { connection, authorizationId } = await connectAccount(harness)
+    await diesOnce("connector.connection.connected", () =>
+      harness.process.selectAccount(command, connectorId, {
+        authorizationId,
+        accountId: "account-b",
+        owner: projectOwner,
+        slot: "social",
+        replace: true,
+      })
+    )
+    await diesOnce("connector.connection.disconnected", () =>
+      harness.process.revokeConnection(command, connectorId, connection.id)
+    )
+
+    expect(await announced()).toEqual([
+      "connected:connected:account-a",
+      "connected:replaced:account-b",
+      "disconnected:revoked:account-b",
+    ])
   })
 })

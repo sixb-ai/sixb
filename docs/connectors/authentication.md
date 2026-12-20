@@ -209,9 +209,8 @@ for (const { connection, client } of await sixb.connector.connections(gmail).lis
 }
 ```
 
-`forAccount(accountId)` returns the connections of one account instead. Sixb announces each change
-once, after it is saved. An announcement lost to a broker outage or a crash is not repeated, so
-pair a `connected` schedule with a timed one that checks every connection.
+`forAccount(accountId)` returns the connections of one account instead. Each change is saved
+with its event, so a schedule never misses one.
 
 ### Act with a person's account
 

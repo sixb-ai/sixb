@@ -54,6 +54,7 @@ export interface WriteDatasetInput<TValue extends DatasetWriteValue = DatasetWri
 }
 
 export { findProducedVersion } from "./produced-version"
+export { datasetVersionCommittedEvent } from "./version-event"
 
 export type WriteDatasetResult = DatasetMergeCommitResult & { readonly rowsRead: number }
 
