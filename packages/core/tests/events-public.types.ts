@@ -4,6 +4,7 @@ import type {
   EventsAppendInput,
   EventsReadInput,
   EventsSubscribeInput,
+  EventsTrim,
   StoredDomainEvent,
 } from "../src"
 
@@ -24,7 +25,7 @@ declare const handWritten: {
   append(input: EventsAppendInput): Promise<readonly StoredDomainEvent[]>
   emit(input: EventsAppendInput): Promise<void>
   read(input?: EventsReadInput): Promise<readonly StoredDomainEvent[]>
-  latestCursor(): Promise<string | undefined>
+  latestCursor(): Promise<string>
   subscribe(
     input: EventsSubscribeInput,
     handler: (events: readonly StoredDomainEvent[]) => void
@@ -36,3 +37,4 @@ const _portHasNothingElse: typeof handWritten = events
 
 const _cursor: BrokerCursor = "evt-0000000001"
 const _resumeFromCursor: EventsSubscribeInput = { afterCursor: _cursor }
+const _onTrimmed: EventsSubscribeInput["onTrimmed"] = (_trim: EventsTrim) => {}

@@ -84,7 +84,8 @@ export interface DomainEventLog {
    */
   emit(input: EventsAppendInput): Promise<void>
   read(input?: EventsReadInput): Promise<readonly StoredDomainEvent[]>
-  latestCursor(): Promise<string | undefined>
+  /** Where the log ends: reading after it gives what comes next, and nothing else. */
+  latestCursor(): Promise<string>
   subscribe(
     input: EventsSubscribeInput,
     handler: (events: readonly StoredDomainEvent[]) => unknown
@@ -195,7 +196,7 @@ export class DomainEventService implements DomainEventLog, ObjectEventHistory {
     return event
   }
 
-  async latestCursor(): Promise<string | undefined> {
+  latestCursor(): Promise<string> {
     return this.log.end({ projectId: this.projectId })
   }
 

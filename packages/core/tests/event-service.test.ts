@@ -129,7 +129,7 @@ describe("DomainEventService", () => {
       events: [syncRunStarted("run-1"), syncRunStarted("run-2")],
     })
 
-    expect(await runtime.latestCursor()).toBe(appended.at(-1)?.cursor)
+    expect(await runtime.latestCursor()).toBe(appended.at(-1)!.cursor)
     expect((await runtime.read({ afterCursor: start })).map(runIds)).toEqual(["run-1", "run-2"])
   })
 

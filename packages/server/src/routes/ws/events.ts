@@ -13,7 +13,7 @@ const DEFAULT_READ_LIMIT = 200
 
 interface EventSocketState {
   /** The first subscription replays from where the stream ended when the socket opened. */
-  replayFrom: { readonly afterCursor?: string } | null
+  replayFrom: { readonly afterCursor: string } | null
   initialized: Promise<void>
   initializationFailureHandled: boolean
 }

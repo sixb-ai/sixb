@@ -275,6 +275,7 @@ export type {
   EventsAppendInput,
   EventsReadInput,
   EventsSubscribeInput,
+  EventsTrim,
   InferEventSelectorContext,
   InferEventSelectorEvent,
   LinkCreatedEvent,
