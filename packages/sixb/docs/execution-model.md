@@ -68,8 +68,13 @@ them; otherwise `sixb serve worker` and `worker-group` use:
 | Worker | Slots | Why |
 | --- | --- | --- |
 | `pipeline`, `sync` | the lake's operations (`lakeStorage.maxConcurrentOperations`) | Their runs end in the lake, where more of them would mostly wait |
-| `projection`, `workflow` | 1 | Their runs commit to storage, where more of them conflict |
+| `workflow` | the storage's operations (`storage.maxConcurrentOperations`, a PostgreSQL pool's connections), less 2 | A run waits on storage, not on a core. The 2 are what writes never take: a connection for short work such as claims, and a place for reads that scan |
+| `projection` | half of the workflow slots, at most 2 per core | A run reads and compares on a core, then keeps two chunk commits in flight, each on a connection |
 | `agent`, `lake`, `render` | the worker's own default | |
+
+A provider that names no limit runs one operation at a time, as SQLite does: its projections and
+workflows keep one slot. Slots may add up to more than the pool: it bounds what the database sees,
+and the rest waits in the process. Lease renewals never wait there, on connections of their own.
 
 The lake sizes its operations from the cores and memory the process may use
 ([`@sixb/core/internal/machine`](../../core/src/machine/index.ts)): its cgroup's limits when it has

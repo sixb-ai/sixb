@@ -225,7 +225,8 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
   private readonly options: PostgresStorageOptions
   private readonly schemaName: string
   private readonly shutdownTimeoutSeconds: number
-  private readonly poolSize: number
+  /** The pool's connections: each operation holds one. */
+  readonly maxConcurrentOperations: number
   private readonly transactionScope = new AsyncLocalStorage<boolean>()
   private readonly sortIndexes = new PgSortIndexCatalog()
 
@@ -262,7 +263,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
     // In a process on a branch, production's storage only opens the branch (`createSixb`), and the
     // branch's storage takes the budget: one connection, let go a second after its last query.
     const opensTheBranchOnly = budget.onBranch && branch === undefined
-    this.poolSize = opensTheBranchOnly ? 1 : resolvePoolSize(options.max, budget)
+    this.maxConcurrentOperations = opensTheBranchOnly ? 1 : resolvePoolSize(options.max, budget)
 
     const statementTimeoutMillis = resolveTimeoutMillis(
       options.statementTimeoutMillis,
@@ -310,11 +311,11 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
     }
     this.sql = createPgClient({
       ...client,
-      max: this.poolSize,
+      max: this.maxConcurrentOperations,
       ...(opensTheBranchOnly ? { idleTimeoutMillis: OPENS_THE_BRANCH_IDLE_MS } : {}),
     })
     limitLastingWork(this.sql, {
-      connections: this.poolSize,
+      connections: this.maxConcurrentOperations,
       aggregates: options.maxConcurrentAggregates,
     })
     this.leaseSql = createPgClient({ ...client, max: 1 })
@@ -326,7 +327,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
       : new PgStorageBranches<PostgresStorage>({
           schemaName: this.schemaName,
           sql: this.sql,
-          poolSize: this.poolSize,
+          poolSize: this.maxConcurrentOperations,
           connect: (input) =>
             createPgClient({
               ...this.connectionOptions(),
@@ -341,7 +342,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
               sortIndexes: new PgSortIndexCatalog(),
               runOntologyOperation: (run, work) => runPgTransaction(sql, run, { work }),
               transactionContext: null,
-              poolSize: this.poolSize,
+              poolSize: this.maxConcurrentOperations,
             }).executions,
           open: (session) => PostgresStorage.#openBranch(this.options, session),
         })
@@ -351,7 +352,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
       sortIndexes: this.sortIndexes,
       runOntologyOperation: (run, work) => runPgTransaction(this.sql, run, { work }),
       transactionContext: null,
-      poolSize: this.poolSize,
+      poolSize: this.maxConcurrentOperations,
       leases: this.leaseSql,
     })
     const scope = createStorageOperationScope(

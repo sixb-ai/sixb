@@ -5,7 +5,6 @@ import { resolveDrainTimeoutMs, runUntilSignal, stopQuietly } from "../lib/role-
 // Leaves 10 s inside the default 70 s kill timeout for abort finalization and provider shutdown.
 const DEFAULT_WORKER_DRAIN_TIMEOUT_MS = 60_000
 
-import { withLakeConcurrency } from "../lib/lake-concurrency"
 import { stopSixbProviders, waitForWorkerFailure } from "../lib/runtime"
 import { migrateStorageForRole } from "../lib/storage-migration"
 import { resolveSubagentConcurrency, resolveWorkerConcurrency } from "../lib/worker-concurrency"
@@ -18,6 +17,7 @@ import {
   resolveWorkerTypeToStart,
   type WorkerProcess,
 } from "../lib/worker-registry"
+import { withWorkerSlots } from "../lib/worker-slots"
 import {
   printStopping,
   renderCliError,
@@ -105,7 +105,7 @@ export async function runWorkerGroup(options: WorkerGroupOptions = {}) {
     workers = workerTypes.map((workerType) =>
       createWorkerForType(host, workerType, {
         agentApiBaseUrl: options.publicOrigin,
-        workerConcurrency: withLakeConcurrency(workerConcurrency, host.lakeStorage),
+        workerConcurrency: withWorkerSlots(workerConcurrency, host),
         ...subagents,
       })
     )

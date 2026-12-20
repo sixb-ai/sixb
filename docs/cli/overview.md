@@ -149,7 +149,15 @@ sixb serve worker sync --concurrency 2
 sixb serve worker-group sync agent --concurrency sync=2 --concurrency agent=8
 ```
 
-Agent workers default to 8 concurrent jobs, lake workers to 4, render workers to 2, and other types to 1. `sixb serve` runs more pipelines and syncs when the [dataset storage](https://github.com/sixb-ai/sixb/tree/main/storage/ducklake#runtime-and-connections) runs several operations at once, as a lake with a PostgreSQL catalog does: 2 of each in `serve worker-group`, up to 4 with more [connections](../deployment/overview.md#database-connections) and [memory](../deployment/overview.md#memory). The same per-type options work with `sixb dev`.
+Agent workers default to 8 concurrent jobs, lake workers to 4, render workers to 2, and other types to 1. `sixb serve` runs more of the other types when its providers allow it:
+
+| Workers | Default with `sixb serve` |
+| --- | --- |
+| Pipelines, syncs | Up to 4 of each with a [dataset storage](https://github.com/sixb-ai/sixb/tree/main/storage/ducklake#runtime-and-connections) that runs several operations at once, as a lake with a PostgreSQL catalog does, depending on the cores and [memory](../deployment/overview.md#memory) of the process |
+| Workflows | 8 with PostgreSQL: its connection pool (`max`, 10 by default) less 2 |
+| Projections | 4 with PostgreSQL: half of the workflows, at most 2 per core |
+
+The same per-type options work with `sixb dev`.
 
 Set `SIXB_<TYPE>_WORKER_CONCURRENCY` to configure concurrency through the environment. Command flags take precedence. Replicas multiply the total concurrency.
 
