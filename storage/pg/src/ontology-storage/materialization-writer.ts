@@ -16,27 +16,25 @@ import {
 import type { MaterializationPlanWorkItem } from "@sixb/core/storage"
 import type postgres from "postgres"
 import type { SQL, SQLClient } from "../pg-client"
+import { pipelined } from "../transactions"
+import { PG_PLAN_WORK_TABLE } from "./replacement-plans"
+import { PgSessionWork, type PgStagedWork } from "./session-work"
+import { jsonParameter } from "./shared"
 import { claimPgUniqueValues, heldValue } from "./unique-values"
 
 export interface PgStagedPlanTarget {
-  /** The work table and the id its rows carry: a session's temp table, or a durable plan. */
-  readonly workTable: string
-  readonly workId: string
+  readonly work: PgStagedWork
   readonly projectId: string
   readonly commitId: string
   readonly committedAt: string
-  /** Whether unique value items were staged; probed in the work table when unknown. */
-  readonly uniqueWork?: PgUniqueWork
-  /** Whether artifact holder items were staged; probed in the work table when unknown. */
-  readonly artifactHolderWork?: PgArtifactHolderWork
 }
 
-export interface PgUniqueWork {
+interface PgUniqueWork {
   readonly releases: boolean
   readonly claims: boolean
 }
 
-export interface PgArtifactHolderWork {
+interface PgArtifactHolderWork {
   readonly deletes: boolean
   readonly inserts: boolean
 }
@@ -55,10 +53,12 @@ interface WriteCounts {
 
 type Fragment = ReturnType<SQL["unsafe"]>
 type Query = postgres.PendingQuery<postgres.Row[]>
+type PlanKind = MaterializationPlanWorkItem["kind"]
 
 /**
- * Applies a session's staged plan where it is stored: each statement reads one item kind from the
- * work table and writes it set-based, so planned rows never travel back through the client.
+ * Applies a session's staged plan set-based, one statement per item kind. A durable plan is read
+ * where it is stored, so its rows never travel back through the client; work a session staged
+ * itself is sent with the statement that writes it.
  *
  * Every write still checks the revision its plan expected. A statement that writes fewer rows than
  * it staged is a conflict; only then does a second, indexed query find the entity to name, so the
@@ -68,26 +68,40 @@ export class PgMaterializationWriter {
   constructor(private readonly sql: SQLClient) {}
 
   async applyStaged(target: PgStagedPlanTarget): Promise<PgAppliedPlan> {
-    await this.applyObjectOverrides(target)
-    await this.applyLinkOverrides(target)
-    await this.applyPoints(target)
-    const uniqueWork = target.uniqueWork ?? (await this.stagedUniqueWork(target))
-    const holderWork = target.artifactHolderWork ?? (await this.stagedArtifactHolderWork(target))
-    if (uniqueWork.releases) await this.releaseUniqueValues(target)
-    if (holderWork.deletes) await this.deleteArtifactHolders(target)
-    let linkWrites = await this.deleteLinks(target)
-    let objectWrites = await this.deleteObjects(target)
-    objectWrites += await this.upsertObjects(target)
-    linkWrites += await this.upsertLinks(target)
-    const uniqueValueWrites = uniqueWork.claims ? await this.claimUniqueValues(target) : 0
-    if (holderWork.inserts) await this.insertArtifactHolders(target)
-    const eventCount = await this.writeOutbox(target)
-    await this.writeTouches(target)
-    return { objectWrites, linkWrites, uniqueValueWrites, eventCount }
+    const { uniqueValues, artifactHolders } = await pipelined({
+      uniqueValues: this.stagedUniqueWork(target),
+      artifactHolders: this.stagedArtifactHolderWork(target),
+    })
+
+    // PostgreSQL runs these in this order; each count is checked as its answer comes.
+    const written = await pipelined({
+      objectOverrides: this.applyObjectOverrides(target),
+      linkOverrides: this.applyLinkOverrides(target),
+      points: this.applyPoints(target),
+      releasedValues: uniqueValues.releases ? this.releaseUniqueValues(target) : undefined,
+      deletedHolders: artifactHolders.deletes ? this.deleteArtifactHolders(target) : undefined,
+      deletedLinks: this.deleteLinks(target),
+      deletedObjects: this.deleteObjects(target),
+      upsertedObjects: this.upsertObjects(target),
+      upsertedLinks: this.upsertLinks(target),
+      claimedValues: uniqueValues.claims ? this.claimUniqueValues(target) : 0,
+      insertedHolders: artifactHolders.inserts ? this.insertArtifactHolders(target) : undefined,
+      events: this.writeOutbox(target),
+      touches: this.writeTouches(target),
+    })
+
+    return {
+      objectWrites: written.deletedObjects + written.upsertedObjects,
+      linkWrites: written.deletedLinks + written.upsertedLinks,
+      uniqueValueWrites: written.claimedValues,
+      eventCount: written.events,
+    }
   }
 
   /** How many staged object writes each type has, for types a publication changed substantially. */
   async stagedObjectWritesByType(target: PgStagedPlanTarget): Promise<ReadonlyMap<string, number>> {
+    if (target.work instanceof PgSessionWork) return target.work.objectWritesByType()
+
     const rows = await this.sql<{ readonly object_type_id: string; readonly writes: string }[]>`
       SELECT object_type_id, COUNT(*) AS writes FROM (
         SELECT value->'row'->'ref'->>'objectTypeId' AS object_type_id
@@ -100,12 +114,17 @@ export class PgMaterializationWriter {
     return new Map(rows.map((row) => [row.object_type_id, Number(row.writes)]))
   }
 
-  /** Two probes of the work table's lane index: a commit with no unique values runs nothing else. */
+  /** Two probes of the plan's lane index: a commit with no unique values runs nothing else. */
   private async stagedUniqueWork(target: PgStagedPlanTarget): Promise<PgUniqueWork> {
+    const { work } = target
+    if (work instanceof PgSessionWork) {
+      return { releases: work.has("unique-value-release"), claims: work.has("unique-value-claim") }
+    }
+
     const probe = (kind: "unique-value-release" | "unique-value-claim") => this.sql`
       EXISTS (
-        SELECT 1 FROM ${this.sql(target.workTable)}
-        WHERE work_id = ${target.workId} AND lane = 'apply'
+        SELECT 1 FROM ${this.sql(PG_PLAN_WORK_TABLE)}
+        WHERE work_id = ${work.planVersionId} AND lane = 'apply'
           AND major_order = ${materializationApplyPhase(kind)}
           AND minor_order = ${materializationPlanKindRank(kind)}
       )
@@ -120,10 +139,18 @@ export class PgMaterializationWriter {
   private async stagedArtifactHolderWork(
     target: PgStagedPlanTarget
   ): Promise<PgArtifactHolderWork> {
+    const { work } = target
+    if (work instanceof PgSessionWork) {
+      return {
+        deletes: work.has("artifact-holder-delete"),
+        inserts: work.has("artifact-holder-insert"),
+      }
+    }
+
     const probe = (kind: "artifact-holder-delete" | "artifact-holder-insert") => this.sql`
       EXISTS (
-        SELECT 1 FROM ${this.sql(target.workTable)}
-        WHERE work_id = ${target.workId} AND lane = 'apply'
+        SELECT 1 FROM ${this.sql(PG_PLAN_WORK_TABLE)}
+        WHERE work_id = ${work.planVersionId} AND lane = 'apply'
           AND major_order = ${materializationApplyPhase(kind)}
           AND minor_order = ${materializationPlanKindRank(kind)}
       )
@@ -136,23 +163,40 @@ export class PgMaterializationWriter {
   }
 
   /** The staged values of one plan item kind, as `value`. */
-  private staged(target: PgStagedPlanTarget, kind: MaterializationPlanWorkItem["kind"]) {
+  private staged(target: PgStagedPlanTarget, kind: PlanKind) {
+    const { work } = target
+    if (work instanceof PgSessionWork) {
+      const values = jsonParameter(this.sql, work.values(kind))
+      return this.sql`SELECT value FROM jsonb_array_elements(${values}::jsonb) AS staged(value)`
+    }
+
     return this.sql`
       SELECT payload->'item'->'value' AS value
-      FROM ${this.sql(target.workTable)}
-      WHERE work_id = ${target.workId} AND lane = 'apply'
+      FROM ${this.sql(PG_PLAN_WORK_TABLE)}
+      WHERE work_id = ${work.planVersionId} AND lane = 'apply'
         AND major_order = ${materializationApplyPhase(kind)}
         AND minor_order = ${materializationPlanKindRank(kind)}
     `
   }
 
+  /**
+   * Whether the commit may have work of one of these kinds. Only a session's own work tells: a
+   * plan's is found by the statement that writes it.
+   */
+  private mayHave(target: PgStagedPlanTarget, ...kinds: readonly PlanKind[]): boolean {
+    const { work } = target
+    return !(work instanceof PgSessionWork) || kinds.some((kind) => work.has(kind))
+  }
+
   private async applyObjectOverrides(target: PgStagedPlanTarget): Promise<void> {
+    if (!this.mayHave(target, "object-override-upsert", "object-override-delete")) return
+
     const { projectId } = target
     const inserts = this.sql`
       SELECT value FROM (${this.staged(target, "object-override-upsert")}) AS staged
       WHERE value->>'expectedLastCommitId' IS NULL
     `
-    await this.write(
+    const inserted = this.write(
       this.sql<WriteCounts[]>`
         WITH candidates AS (${inserts}), written AS (
           INSERT INTO ontology_object_overrides (
@@ -175,7 +219,7 @@ export class PgMaterializationWriter {
       SELECT value FROM (${this.staged(target, "object-override-upsert")}) AS staged
       WHERE value->>'expectedLastCommitId' IS NOT NULL
     `
-    await this.write(
+    const updated = this.write(
       this.sql<WriteCounts[]>`
         WITH candidates AS (${updates}), written AS (
           UPDATE ontology_object_overrides AS stored
@@ -193,7 +237,7 @@ export class PgMaterializationWriter {
         throw objectOverrideConflict()
       }
     )
-    await this.write(
+    const deleted = this.write(
       this.sql<WriteCounts[]>`
         WITH candidates AS (${this.staged(target, "object-override-delete")}), written AS (
           DELETE FROM ontology_object_overrides AS stored USING candidates
@@ -207,16 +251,26 @@ export class PgMaterializationWriter {
         throw objectOverrideConflict()
       }
     )
+    await pipelined({ inserted, updated, deleted })
   }
 
   private async applyLinkOverrides(target: PgStagedPlanTarget): Promise<void> {
+    if (
+      !this.mayHave(
+        target,
+        "link-override-upsert",
+        "link-slot-override-upsert",
+        "link-override-delete",
+        "link-slot-override-delete"
+      )
+    ) {
+      return
+    }
+
     const { projectId, commitId } = target
     // An edge is keyed by its whole link ref and targets it; a slot is keyed by its scope and
     // targets the member its value names.
-    const identified = (
-      edges: MaterializationPlanWorkItem["kind"],
-      slots: MaterializationPlanWorkItem["kind"]
-    ) => this.sql`
+    const identified = (edges: PlanKind, slots: PlanKind) => this.sql`
       SELECT 'edge' AS identity_kind,
         jsonb_build_array(
           value->'ref'->'source'->>'objectTypeId', value->'ref'->'source'->>'primaryId',
@@ -254,7 +308,7 @@ export class PgMaterializationWriter {
       `
       throw linkOverrideConflict(row?.identity_kind)
     }
-    await this.write(
+    const inserted = this.write(
       this.sql<WriteCounts[]>`
         WITH candidates AS (${writes(true)}), written AS (
           INSERT INTO ontology_link_overrides (
@@ -273,7 +327,7 @@ export class PgMaterializationWriter {
       `,
       firstUnwritten(writes(true))
     )
-    await this.write(
+    const updated = this.write(
       this.sql<WriteCounts[]>`
         WITH candidates AS (${writes(false)}), written AS (
           UPDATE ontology_link_overrides AS stored
@@ -293,7 +347,7 @@ export class PgMaterializationWriter {
       `,
       firstUnwritten(writes(false))
     )
-    await this.write(
+    const deleted = this.write(
       this.sql<WriteCounts[]>`
         WITH candidates AS (${deletes}), written AS (
           DELETE FROM ontology_link_overrides AS stored USING candidates
@@ -312,9 +366,12 @@ export class PgMaterializationWriter {
         throw linkOverrideConflict(row?.identity_kind)
       }
     )
+    await pipelined({ inserted, updated, deleted })
   }
 
   private async applyPoints(target: PgStagedPlanTarget): Promise<void> {
+    if (!this.mayHave(target, "point-upsert")) return
+
     const { projectId, commitId } = target
     const points = (inserts: boolean) => this.sql`
       SELECT value->'point'->'series'->'object'->>'objectTypeId' AS object_type_id,
@@ -364,7 +421,7 @@ export class PgMaterializationWriter {
       `
       throw pointConflict(row?.point)
     }
-    await this.write(
+    const inserted = this.write(
       this.sql<WriteCounts[]>`
         WITH candidates AS (${points(true)}), written AS (
           INSERT INTO timeseries (
@@ -380,7 +437,7 @@ export class PgMaterializationWriter {
       `,
       firstUnwritten(true)
     )
-    await this.write(
+    const updated = this.write(
       this.sql<WriteCounts[]>`
         WITH candidates AS (${points(false)}), written AS (
           UPDATE timeseries AS stored
@@ -399,6 +456,7 @@ export class PgMaterializationWriter {
       `,
       firstUnwritten(false)
     )
+    await pipelined({ inserted, updated })
   }
 
   /** The staged unique values of one item kind, as the columns their table keys them by. */
@@ -484,6 +542,8 @@ export class PgMaterializationWriter {
   }
 
   private async deleteLinks(target: PgStagedPlanTarget): Promise<number> {
+    if (!this.mayHave(target, "link-delete")) return 0
+
     const candidates = this.staged(target, "link-delete")
     return this.write(
       this.sql<WriteCounts[]>`
@@ -503,6 +563,8 @@ export class PgMaterializationWriter {
   }
 
   private async deleteObjects(target: PgStagedPlanTarget): Promise<number> {
+    if (!this.mayHave(target, "object-delete")) return 0
+
     const candidates = this.staged(target, "object-delete")
     return this.write(
       this.sql<WriteCounts[]>`
@@ -523,12 +585,14 @@ export class PgMaterializationWriter {
   }
 
   private async upsertObjects(target: PgStagedPlanTarget): Promise<number> {
+    if (!this.mayHave(target, "object-upsert")) return 0
+
     const { projectId } = target
     const subset = (exists: boolean) => this.sql`
       SELECT value FROM (${this.staged(target, "object-upsert")}) AS staged
       WHERE ((value->'expected'->>'exists')::boolean IS TRUE) = ${exists}
     `
-    const inserted = await this.write(
+    const inserted = this.write(
       this.sql<WriteCounts[]>`
         WITH candidates AS (${subset(false)}), written AS (
           INSERT INTO objects (
@@ -558,7 +622,7 @@ export class PgMaterializationWriter {
         )
       }
     )
-    const updated = await this.write(
+    const updated = this.write(
       this.sql<WriteCounts[]>`
         WITH candidates AS (${subset(true)}), written AS (
           UPDATE objects AS stored
@@ -587,16 +651,19 @@ export class PgMaterializationWriter {
         throw effectiveObjectConflict(ref as OntologyObjectRef | undefined)
       }
     )
-    return inserted + updated
+    const written = await pipelined({ inserted, updated })
+    return written.inserted + written.updated
   }
 
   private async upsertLinks(target: PgStagedPlanTarget): Promise<number> {
+    if (!this.mayHave(target, "link-upsert")) return 0
+
     const { projectId } = target
     const subset = (exists: boolean) => this.sql`
       SELECT value FROM (${this.staged(target, "link-upsert")}) AS staged
       WHERE ((value->'expected'->>'exists')::boolean IS TRUE) = ${exists}
     `
-    const inserted = await this.write(
+    const inserted = this.write(
       this.sql<WriteCounts[]>`
         WITH candidates AS (${subset(false)}), written AS (
           INSERT INTO links (
@@ -628,7 +695,7 @@ export class PgMaterializationWriter {
         )
       }
     )
-    const updated = await this.write(
+    const updated = this.write(
       this.sql<WriteCounts[]>`
         WITH candidates AS (${subset(true)}), written AS (
           UPDATE links AS stored
@@ -655,7 +722,8 @@ export class PgMaterializationWriter {
         throw effectiveLinkConflict(ref as OntologyLinkRef | undefined)
       }
     )
-    return inserted + updated
+    const written = await pipelined({ inserted, updated })
+    return written.inserted + written.updated
   }
 
   /**
@@ -664,16 +732,11 @@ export class PgMaterializationWriter {
    * PostgreSQL, so the outbox matches `createEventId` without one id crossing the wire.
    */
   private async writeOutbox(target: PgStagedPlanTarget): Promise<number> {
+    if (target.work instanceof PgSessionWork && !target.work.hasEvents()) return 0
+
     const prefix = `${canonicalJson([target.projectId, target.commitId]).slice(0, -1)},`
     const [row] = await this.sql<WriteCounts[]>`
-      WITH candidates AS (
-        SELECT payload->'draft' AS draft,
-          row_number() OVER (
-            ORDER BY major_order, minor_order, sort_one, sort_two, record_key
-          ) - 1 AS ordinal
-        FROM ${this.sql(target.workTable)}
-        WHERE work_id = ${target.workId} AND lane = 'event'
-      ), identified AS (
+      WITH candidates AS (${this.stagedEvents(target)}), identified AS (
         SELECT draft, ordinal,
           encode(sha256(convert_to(${prefix}::text || ordinal::text || ']', 'UTF8')), 'hex') AS id
         FROM candidates
@@ -699,11 +762,34 @@ export class PgMaterializationWriter {
     return staged
   }
 
+  /** The staged event drafts, numbered from zero in canonical order. */
+  private stagedEvents(target: PgStagedPlanTarget) {
+    const { work } = target
+    if (work instanceof PgSessionWork) {
+      return this.sql`
+        SELECT draft, position - 1 AS ordinal
+        FROM jsonb_array_elements(${jsonParameter(this.sql, work.events())}::jsonb)
+          WITH ORDINALITY AS staged(draft, position)
+      `
+    }
+
+    return this.sql`
+      SELECT payload->'draft' AS draft,
+        row_number() OVER (
+          ORDER BY major_order, minor_order, sort_one, sort_two, record_key
+        ) - 1 AS ordinal
+      FROM ${this.sql(PG_PLAN_WORK_TABLE)}
+      WHERE work_id = ${work.planVersionId} AND lane = 'event'
+    `
+  }
+
   /**
    * Records the entities whose plan inputs this commit changed, once each, as the in-memory
    * `touchPlanItem` does: a replacement plan's refresh rechecks only those.
    */
   private async writeTouches(target: PgStagedPlanTarget): Promise<void> {
+    if (target.work instanceof PgSessionWork && target.work.isEmpty()) return
+
     await this.sql`
       INSERT INTO ontology_commit_touches (project_id, entity_kind, identity_key)
       SELECT DISTINCT ${target.projectId}, entity.kind,
@@ -716,9 +802,9 @@ export class PgMaterializationWriter {
             entity.ref->'source'->'primaryId', ',', entity.ref->'linkId', ',',
             entity.ref->'target'->'objectTypeId', ',', entity.ref->'target'->'primaryId', ']')
         END
-      FROM ${this.sql(target.workTable)} AS work
+      FROM (${this.stagedItems(target)}) AS work
       CROSS JOIN LATERAL (
-        SELECT CASE work.payload->'item'->>'kind'
+        SELECT CASE work.item->>'kind'
             WHEN 'object-upsert' THEN 'object'
             WHEN 'object-delete' THEN 'object'
             WHEN 'object-override-upsert' THEN 'object'
@@ -731,17 +817,31 @@ export class PgMaterializationWriter {
             WHEN 'link-slot-override-upsert' THEN 'scope'
             WHEN 'link-slot-override-delete' THEN 'scope'
           END AS kind,
-          CASE work.payload->'item'->>'kind'
-            WHEN 'object-upsert' THEN work.payload->'item'->'value'->'row'->'ref'
-            WHEN 'link-upsert' THEN work.payload->'item'->'value'->'row'->'ref'
-            WHEN 'point-upsert' THEN work.payload->'item'->'value'->'point'->'series'->'object'
-            ELSE work.payload->'item'->'value'->'ref'
+          CASE work.item->>'kind'
+            WHEN 'object-upsert' THEN work.item->'value'->'row'->'ref'
+            WHEN 'link-upsert' THEN work.item->'value'->'row'->'ref'
+            WHEN 'point-upsert' THEN work.item->'value'->'point'->'series'->'object'
+            ELSE work.item->'value'->'ref'
           END AS ref
       ) AS entity
-      WHERE work.work_id = ${target.workId} AND work.lane = 'apply'
-        -- Unique values are no plan input: a stale claim fails when it applies. Nor are the
-        -- artifacts objects hold, which follow the objects.
-        AND entity.kind IS NOT NULL
+      -- Unique values are no plan input: a stale claim fails when it applies. Nor are the
+      -- artifacts objects hold, which follow the objects.
+      WHERE entity.kind IS NOT NULL
+    `
+  }
+
+  /** Every staged plan item, as `item`. */
+  private stagedItems(target: PgStagedPlanTarget) {
+    const { work } = target
+    if (work instanceof PgSessionWork) {
+      const items = jsonParameter(this.sql, work.refs())
+      return this.sql`SELECT item FROM jsonb_array_elements(${items}::jsonb) AS staged(item)`
+    }
+
+    return this.sql`
+      SELECT payload->'item' AS item
+      FROM ${this.sql(PG_PLAN_WORK_TABLE)}
+      WHERE work_id = ${work.planVersionId} AND lane = 'apply'
     `
   }
 

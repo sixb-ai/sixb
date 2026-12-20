@@ -1,7 +1,13 @@
 import { createHash } from "node:crypto"
 import { admitPgWork, type PgWork } from "./admission"
 import { PG_LOCK_SCOPE_SETTING, type ReservedSQL, type SQL, type SQLClient } from "./pg-client"
-import { explainPgError, isConnectionLost, isLockTimeout, lockHeld } from "./storage-errors"
+import {
+  explainPgError,
+  isConnectionLost,
+  isInFailedTransaction,
+  isLockTimeout,
+  lockHeld,
+} from "./storage-errors"
 
 // Transactions are driven here on a reserved connection, with BEGIN, COMMIT and ROLLBACK sent by
 // hand rather than through porsager's `sql.begin`: the isolation level is part of `BEGIN`, a
@@ -235,6 +241,31 @@ export async function undoOnFailure<T>(
     }
     throw error
   }
+}
+
+/**
+ * Waits for works whose statements were sent on one connection without waiting for each other's
+ * answer: PostgreSQL runs them in the order they were sent, in fewer round trips. Every work ends
+ * before this does, so none sends anything once the caller rolls back. The first to fail, in that
+ * order, is the failure; the statements PostgreSQL then rejected for it are not.
+ */
+export async function pipelined<Works extends Readonly<Record<string, unknown>>>(
+  works: Works
+): Promise<{ -readonly [Name in keyof Works]: Awaited<Works[Name]> }> {
+  const outcomes = await Promise.allSettled(Object.values(works))
+  const failures = outcomes.filter((outcome) => outcome.status === "rejected")
+  if (failures.length > 0) {
+    const first = failures.find(({ reason }) => !isInFailedTransaction(reason)) ?? failures[0]!
+    throw first.reason
+  }
+
+  const names = Object.keys(works)
+  return Object.fromEntries(
+    outcomes.map((outcome, index) => [
+      names[index]!,
+      (outcome as PromiseFulfilledResult<unknown>).value,
+    ])
+  ) as { -readonly [Name in keyof Works]: Awaited<Works[Name]> }
 }
 
 /**

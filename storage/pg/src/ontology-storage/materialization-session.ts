@@ -1,6 +1,8 @@
-import { MaterializationConflictError } from "@sixb/core/internal/materialization"
 import {
-  duplicateMaterializationWork as duplicateWork,
+  MaterializationConflictError,
+  type OntologyObjectRef,
+} from "@sixb/core/internal/materialization"
+import {
   materializationApplyPhase,
   materializationPlanKindRank,
   ProviderMaterializationSessionState,
@@ -15,14 +17,13 @@ import type {
   StageMaterializationWorkInput,
 } from "@sixb/core/storage"
 import type { SQLClient } from "../pg-client"
-import { isUniqueViolation } from "../storage-errors"
-import { PG_MATERIALIZATION_WORK_TABLE } from "./materialization-state"
 import {
   assertReplacementPlanCoverage,
   PG_PLAN_WORK_TABLE,
   type PgReplacementPlan,
   replacementPlanCounts,
 } from "./replacement-plans"
+import { PgSessionWork, type PgStagedWork, vectorChangeRef } from "./session-work"
 import { jsonParameter } from "./shared"
 
 export interface PgOntologyTransactionContext {
@@ -32,18 +33,11 @@ export interface PgOntologyTransactionContext {
 }
 
 export class PgMaterializationSessionState extends ProviderMaterializationSessionState {
-  stagedWorkCount = 0
   changedObjects: ReadonlyMap<string, number> = new Map()
   changedLinks = 0
   changedUniqueValues = 0
-  /** What unique value items this session staged, known without reading its work back. */
-  readonly uniqueWork = { releases: false, claims: false }
-  /** What artifact holder items this session staged, likewise. */
-  readonly artifactHolderWork = { deletes: false, inserts: false }
-  workAnalyzed = false
-  /** Work staged on the session lives in a temp table; a plan-bound session reads its plan's. */
-  readonly workTable: string
-  readonly workId: string
+  /** Work staged on the session; null when it is bound to a plan, which holds it. */
+  readonly work: PgSessionWork | null
 
   constructor(
     header: MaterializationPlanHeader,
@@ -51,40 +45,41 @@ export class PgMaterializationSessionState extends ProviderMaterializationSessio
     readonly plan: PgReplacementPlan | null
   ) {
     super(header, transactionId)
-    this.workTable = plan ? PG_PLAN_WORK_TABLE : PG_MATERIALIZATION_WORK_TABLE
-    this.workId = plan ? plan.versionId : this.id
+    this.work = plan ? null : new PgSessionWork()
+  }
+
+  get stagedWork(): PgStagedWork {
+    return this.work ?? { planVersionId: this.plan!.versionId }
   }
 }
 
 export class PgMaterializationSessions {
   private readonly sessions = new WeakMap<object, PgMaterializationSessionState>()
   private readonly live = new Set<PgMaterializationSessionState>()
-  private tablesReady = false
 
   constructor(
     private readonly sql: SQLClient,
     private readonly context: PgOntologyTransactionContext | null
   ) {}
 
-  async create(
+  assertTransaction(): void {
+    if (this.context?.active) return
+    throw new MaterializationConflictError(
+      "effective-state",
+      "Materialization sessions require an active storage transaction."
+    )
+  }
+
+  create(
     header: MaterializationPlanHeader,
     plan: PgReplacementPlan | null
-  ): Promise<PgMaterializationSessionState> {
-    if (!this.context?.active) {
-      throw new MaterializationConflictError(
-        "effective-state",
-        "Materialization sessions require an active storage transaction."
-      )
-    }
-    await this.ensureTables()
-    const session = new PgMaterializationSessionState(
-      structuredClone(header),
-      this.context.id,
-      plan
-    )
+  ): PgMaterializationSessionState {
+    this.assertTransaction()
+    const context = this.context!
+    const session = new PgMaterializationSessionState(structuredClone(header), context.id, plan)
     this.sessions.set(session.providerToken, session)
     this.live.add(session)
-    this.context.materializations.register(session.providerToken)
+    context.materializations.register(session.providerToken)
     return session
   }
 
@@ -104,17 +99,11 @@ export class PgMaterializationSessions {
     return value
   }
 
-  async release(session: PgMaterializationSessionState): Promise<void> {
-    if (!session.active) return
-    // A plan's rows outlive the session: maintenance deletes them once the candidate moved on.
-    if (!session.plan) await this.deleteWork(session.id)
-    this.discard(session)
-  }
-
   /**
-   * Ends a session without sending SQL, for a session that failed before staging any work. The
-   * failure may be a statement PostgreSQL already aborted the transaction for: anything sent after
-   * it fails with 25P02 and replaces the original error, a retryable 40001 included.
+   * Ends a session without sending SQL. A session's own work lives in memory, and a plan's rows
+   * outlive it: maintenance deletes them once the candidate moved on. The failure that ends a
+   * session early may be a statement PostgreSQL already aborted the transaction for: anything sent
+   * after it fails with 25P02 and replaces the original error, a retryable 40001 included.
    */
   discard(session: PgMaterializationSessionState): void {
     session.active = false
@@ -127,68 +116,13 @@ export class PgMaterializationSessions {
     this.live.clear()
   }
 
-  async stage(input: StageMaterializationWorkInput): Promise<void> {
+  stage(input: StageMaterializationWorkInput): void {
     const session = this.require(input.session)
     const records = prepareMaterializationWork(session, input)
     if (records.length === 0) return
-    const payload = records.map(({ record, uniqueKey, columns }) => {
-      return {
-        recordKey: record.recordKey,
-        uniqueKey,
-        kind: record.kind,
-        lane: columns.lane,
-        majorOrder: columns.majorOrder,
-        minorOrder: columns.minorOrder,
-        sortOne: columns.sortOne,
-        sortTwo: columns.sortTwo,
-        occupied: record.kind === "cardinality" ? record.occupied : null,
-        record,
-      }
-    })
-    // This session is the only writer to its transaction-local temp rows. Let the two unique
-    // constraints arbitrate cross-chunk duplicates instead of issuing a duplicate probe before
-    // every insert; a violation aborts the enclosing materialization transaction and is mapped
-    // back to the provider contract below.
-    try {
-      await this.sql`
-        WITH staged AS (
-          SELECT value FROM jsonb_array_elements(${jsonParameter(this.sql, payload)}::jsonb)
-        )
-        INSERT INTO ${this.sql(PG_MATERIALIZATION_WORK_TABLE)} (
-          work_id, record_key, unique_key, kind, lane,
-          major_order, minor_order, sort_one, sort_two, cardinality_occupied, payload
-        )
-        SELECT ${session.id}, value->>'recordKey', value->>'uniqueKey', value->>'kind',
-          value->>'lane', (value->>'majorOrder')::integer, (value->>'minorOrder')::integer,
-          value->>'sortOne', value->>'sortTwo', (value->>'occupied')::boolean, value->'record'
-        FROM staged
-      `
-    } catch (error) {
-      if (isUniqueViolation(error)) {
-        throw duplicateWork()
-      }
-      throw error
-    }
-    session.stagedWorkCount += records.length
-    for (const { record } of records) {
-      if (record.kind !== "plan") continue
-      if (record.item.kind === "unique-value-release") session.uniqueWork.releases = true
-      if (record.item.kind === "unique-value-claim") session.uniqueWork.claims = true
-      if (record.item.kind === "artifact-holder-delete") session.artifactHolderWork.deletes = true
-      if (record.item.kind === "artifact-holder-insert") session.artifactHolderWork.inserts = true
-    }
-  }
 
-  /**
-   * Refreshes the work table's statistics once planning has finished writing a large population,
-   * before set-based reads join it; small edits avoid the extra round trip.
-   */
-  async analyzeSealedWork(session: PgMaterializationSessionState): Promise<void> {
-    if (session.workAnalyzed) return
-    session.workAnalyzed = true
-    // A plan's shared tables are analyzed as it is planned, outside any commit transaction.
-    if (session.plan || session.stagedWorkCount < 10_000) return
-    await this.sql`ANALYZE ${this.sql(session.workTable)}`
+    // `prepareMaterializationWork` refuses a plan-bound session: this one keeps its own work.
+    session.work!.add(records)
   }
 
   /** Staged object upserts and deletes of profiled types, or of objects with a stored vector. */
@@ -203,6 +137,72 @@ export class PgMaterializationSessions {
       `
       if (!stored) return
     }
+
+    if (session.work) {
+      yield* this.sessionVectorChangePages(session, session.work, objectTypeIds, pageRows)
+    } else {
+      yield* this.planVectorChangePages(session, objectTypeIds, pageRows)
+    }
+  }
+
+  private async *sessionVectorChangePages(
+    session: PgMaterializationSessionState,
+    work: PgSessionWork,
+    objectTypeIds: readonly string[],
+    pageRows: number
+  ): AsyncIterable<readonly MaterializationVectorChange[]> {
+    const profiled = new Set(objectTypeIds)
+    for (const kind of ["object-delete", "object-upsert"] as const) {
+      const changes: readonly MaterializationVectorChange[] = work.items(kind)
+      const unprofiled = changes
+        .map(vectorChangeRef)
+        .filter((ref) => !profiled.has(ref.objectTypeId))
+      const stored = await this.storedVectorRefs(session.header.commit.projectId, unprofiled)
+      const selected = changes.filter((change) => {
+        const ref = vectorChangeRef(change)
+        return profiled.has(ref.objectTypeId) || stored.has(vectorRefKey(ref))
+      })
+
+      for (let offset = 0; offset < selected.length; offset += pageRows) {
+        this.require(session.publicSession())
+        yield selected.slice(offset, offset + pageRows)
+      }
+    }
+  }
+
+  /** Which of these objects hold a stored vector, by `vectorRefKey`. */
+  private async storedVectorRefs(
+    projectId: string,
+    refs: readonly OntologyObjectRef[]
+  ): Promise<ReadonlySet<string>> {
+    if (refs.length === 0) return new Set()
+
+    const requested = refs.map((ref) => ({
+      object_type_id: ref.objectTypeId,
+      primary_id: ref.primaryId,
+    }))
+    const rows = await this.sql<{ readonly object_type_id: string; readonly primary_id: string }[]>`
+      SELECT DISTINCT stored.object_type_id, stored.primary_id
+      FROM jsonb_to_recordset(${jsonParameter(this.sql, requested)}::jsonb)
+        AS requested(object_type_id TEXT, primary_id TEXT)
+      JOIN object_vectors AS stored
+        ON stored.project_id = ${projectId}
+       AND stored.object_type_id = requested.object_type_id
+       AND stored.primary_id = requested.primary_id
+    `
+    return new Set(
+      rows.map((row) =>
+        vectorRefKey({ objectTypeId: row.object_type_id, primaryId: row.primary_id })
+      )
+    )
+  }
+
+  private async *planVectorChangePages(
+    session: PgMaterializationSessionState,
+    objectTypeIds: readonly string[],
+    pageRows: number
+  ): AsyncIterable<readonly MaterializationVectorChange[]> {
+    const workId = session.plan!.versionId
     // Each kind is one range of the lane index, paged in its order.
     for (const kind of ["object-delete", "object-upsert"] as const) {
       let after: readonly [string, string, string] = ["", "", ""]
@@ -220,8 +220,8 @@ export class PgMaterializationSessions {
             SELECT sort_one, sort_two, record_key, payload,
               COALESCE(payload->'item'->'value'->'row'->'ref', payload->'item'->'value'->'ref')
                 AS ref
-            FROM ${this.sql(session.workTable)}
-            WHERE work_id = ${session.workId} AND lane = 'apply'
+            FROM ${this.sql(PG_PLAN_WORK_TABLE)}
+            WHERE work_id = ${workId} AND lane = 'apply'
               AND major_order = ${materializationApplyPhase(kind)}
               AND minor_order = ${materializationPlanKindRank(kind)}
               AND (sort_one, sort_two, record_key) > (${after[0]}, ${after[1]}, ${after[2]})
@@ -248,9 +248,11 @@ export class PgMaterializationSessions {
   }
 
   async hasCardinalityWork(session: PgMaterializationSessionState): Promise<boolean> {
+    if (session.work) return session.work.cardinality.length > 0
+
     const [row] = await this.sql`
-      SELECT 1 FROM ${this.sql(session.workTable)}
-      WHERE work_id = ${session.workId} AND lane = 'cardinality'
+      SELECT 1 FROM ${this.sql(PG_PLAN_WORK_TABLE)}
+      WHERE work_id = ${session.plan!.versionId} AND lane = 'cardinality'
       LIMIT 1
     `
     return row !== undefined
@@ -263,39 +265,8 @@ export class PgMaterializationSessions {
   async projectionCounts(session: PgMaterializationSessionState) {
     return session.plan ? replacementPlanCounts(this.sql, session.plan.versionId) : null
   }
+}
 
-  private async ensureTables(): Promise<void> {
-    if (this.tablesReady) return
-    await this.sql`
-      CREATE TEMP TABLE ${this.sql(PG_MATERIALIZATION_WORK_TABLE)} (
-        work_id TEXT NOT NULL,
-        record_key TEXT COLLATE "C" NOT NULL,
-        unique_key TEXT NOT NULL,
-        kind TEXT NOT NULL,
-        lane TEXT NOT NULL,
-        major_order INTEGER NOT NULL,
-        minor_order INTEGER NOT NULL,
-        sort_one TEXT COLLATE "C" NOT NULL,
-        sort_two TEXT COLLATE "C" NOT NULL,
-        cardinality_occupied BOOLEAN,
-        payload JSONB NOT NULL,
-        PRIMARY KEY (work_id, record_key),
-        UNIQUE (work_id, unique_key)
-      ) ON COMMIT DROP
-    `
-    await this.sql`
-      CREATE INDEX ontology_materialization_work_lane
-      ON ${this.sql(PG_MATERIALIZATION_WORK_TABLE)} (
-        work_id, lane, major_order, minor_order, sort_one, sort_two, record_key
-      )
-    `
-    this.tablesReady = true
-  }
-
-  private async deleteWork(sessionId: string): Promise<void> {
-    if (!this.tablesReady) return
-    await this.sql`
-      DELETE FROM ${this.sql(PG_MATERIALIZATION_WORK_TABLE)} WHERE work_id = ${sessionId}
-    `
-  }
+function vectorRefKey(ref: OntologyObjectRef): string {
+  return JSON.stringify([ref.objectTypeId, ref.primaryId])
 }

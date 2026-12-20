@@ -54,8 +54,6 @@ import {
   sourceAssertionColumns,
 } from "./source-roots"
 
-export const PG_MATERIALIZATION_WORK_TABLE = "ontology_materialization_work"
-
 interface EffectiveObjectRow {
   readonly object_type_id: string
   readonly primary_id: string
