@@ -43,6 +43,7 @@ import {
   isExclusiveService,
   loadProcessManifest,
   type ProcessManifest,
+  type ProcessServiceManifest,
   responseDir,
   statePath,
 } from "./manifest"
@@ -69,7 +70,12 @@ export interface ReleaseHost {
   reloadCaddy(): Promise<boolean>
   /** Whether a URL answers with a 2xx. */
   answers(url: string): Promise<boolean>
-  supervise(runDir: string, command: SupervisorCommand, service: string): Promise<void>
+  supervise(
+    runDir: string,
+    command: SupervisorCommand,
+    service: string,
+    options?: { readonly timeoutMs?: number }
+  ): Promise<void>
   readState(runDir: string): Promise<ProcessState | null>
   /** The entry of the project's own `@sixb/sixb` package, which its services and release steps run on. */
   projectSixb(project: string): string
@@ -81,6 +87,12 @@ const READY_ATTEMPTS = 90
 /** A process that exits in its first seconds fails the check: services that start must stay up. */
 const QUIET_MS = 5_000
 const SUPERVISOR_START_MS = 15_000
+/** How long the orchestrator, alone, gets to read what the processes before it reported last. */
+const LAST_EVENTS_MS = 2_000
+/** What a supervisor takes to answer past the kill timeouts of what it stops. */
+const STOP_MARGIN_MS = 20_000
+/** How long the previous release gets to answer, once started again after a failed deploy. */
+const RESTARTED_READY_ATTEMPTS = 15
 /** How long a service left draining by an earlier deploy gets before it is killed for this one. */
 const LEFTOVER_STOP_MS = 10_000
 
@@ -90,6 +102,9 @@ type Undo = () => Promise<void>
 type Live =
   | { readonly kind: "slot"; readonly slot: DeploySlot; readonly manifest: ProcessManifest }
   | { readonly kind: "legacy"; readonly slot: DeploySlot; readonly manifest: ProcessManifest }
+
+/** The previous release, stopped for the migrations and started again: whether it still works. */
+type Restarted = "ready" | "degraded"
 
 /**
  * Rolls a release out beside the live one, under the deploy lock the bootstrap holds. The live
@@ -147,8 +162,8 @@ export async function runRelease(
   let committed = false
   /** An ontology migration got past its point of no return: the previous release can't come back. */
   let rolledForward = false
-  /** The previous release, stopped for the migrations, started again and stayed up. */
-  let restarted = false
+  /** Set once the previous release, stopped for the migrations, started again and stayed up. */
+  let restarted: Restarted | null = null
 
   if (release.steps.env) {
     const pull = release.steps.env
@@ -194,8 +209,7 @@ export async function runRelease(
 
         const stopped = serving
         const restart: Undo = async () => {
-          await startLive(layout, stopped, host)
-          restarted = true
+          restarted = await startLive(layout, stopped, host)
         }
         host.print("Stopping the services while the storage schema migrates.")
         undo.push(restart)
@@ -316,8 +330,7 @@ function afterRollback(input: {
   readonly live: Live | null
   readonly serving: Live | null
   readonly forwardOnly: boolean
-  /** Whether the previous release, stopped for the migration, started again and stayed up. */
-  readonly restarted: boolean
+  readonly restarted: Restarted | null
 }): string {
   const { live, serving, forwardOnly, restarted } = input
   if (serving) return "\nThe previous release is still serving."
@@ -331,6 +344,13 @@ function afterRollback(input: {
     return (
       "\nThe previous release, stopped for the migration, didn't start again: see why above. Fix " +
       "this release and deploy again."
+    )
+  }
+  if (live && restarted === "degraded") {
+    return (
+      "\nThe previous release, stopped for the migration, has started again, but it isn't ready: " +
+      "the database is newer than it knows, and part of its work fails. Fix this release and " +
+      "deploy again. Going back to the previous one takes a backup from before this deploy."
     )
   }
   if (live) return "\nThe previous release, stopped for the migration, has started again."
@@ -360,11 +380,13 @@ async function findLive(layout: DeploymentLayout, host: ReleaseHost): Promise<Li
  */
 function slotOfPorts(manifest: ProcessManifest): DeploySlot {
   const green = new Set<string>(Object.values(SLOT_PORTS.green).map(String))
-  const ports = manifest.services.flatMap((service) => {
-    const at = service.args.indexOf("--port")
-    return at >= 0 && service.args[at + 1] ? [service.args[at + 1]] : []
-  })
+  const ports = manifest.services.map((service) => optionOf(service, "--port"))
   return ports.some((port) => green.has(port ?? "")) ? "green" : "blue"
+}
+
+function optionOf(service: ProcessServiceManifest, option: string): string | undefined {
+  const at = service.args.indexOf(option)
+  return at >= 0 ? service.args[at + 1] : undefined
 }
 
 /** With nothing live, the slot after the last one used, so a stopped deployment alternates too. */
@@ -511,43 +533,82 @@ async function controlLive(
   layout: DeploymentLayout,
   command: "start" | "stop",
   service: string,
-  host: ReleaseHost
+  host: ReleaseHost,
+  options: { readonly timeoutMs?: number } = {}
 ): Promise<void> {
   if (live.kind === "slot") {
-    await host.supervise(slotLayout(layout, live.slot).runDir, command, service)
+    await host.supervise(slotLayout(layout, live.slot).runDir, command, service, options)
   } else if ((await host.run([layout.ctl, command, service])) !== 0) {
     throw new Error(`[SshTarget] The previous release did not ${command} ${service}.`)
   }
 }
 
-/** For a storage migration: the live release's services stop before it runs. */
+/**
+ * For a storage migration: the live release's services stop before it runs, the orchestrator last.
+ * A release that hears of events from its broker forgets its place there once it stops: what a
+ * worker finished after its orchestrator would start nothing. The unit goes once nothing runs,
+ * since stopping it signals every service at once.
+ */
 async function stopLive(layout: DeploymentLayout, live: Live, host: ReleaseHost): Promise<void> {
-  if (live.kind === "legacy") {
-    await host.systemctl("stop", legacyLayout(layout).unit)
-    return
+  for (const service of inStopOrder(live.manifest.services)) {
+    if (service.name === ORCHESTRATOR) await host.sleep(LAST_EVENTS_MS)
+
+    // Its instances stop one after the other, each given its own time to finish its work.
+    const timeoutMs = service.instances * service.killTimeoutMs + STOP_MARGIN_MS
+    await controlLive(live, layout, "stop", service.name, host, { timeoutMs }).catch(
+      (error: unknown) => host.print(errorMessage(error))
+    )
   }
-  const slot = slotLayout(layout, live.slot)
-  for (const service of live.manifest.services) {
-    await host.supervise(slot.runDir, "stop", service.name).catch(() => {})
+  await host.systemctl("stop", liveUnit(layout, live))
+}
+
+const ORCHESTRATOR = "orchestrator"
+
+/** What takes requests and work first, then the project's scripts, then the orchestrator. */
+function inStopOrder(
+  services: readonly ProcessServiceManifest[]
+): readonly ProcessServiceManifest[] {
+  const rank = (service: ProcessServiceManifest) => {
+    if (service.name === ORCHESTRATOR) return 2
+    return isExclusiveService(service) ? 1 : 0
   }
-  await host.systemctl("stop", slot.unit)
+  return [...services].sort((left, right) => rank(left) - rank(right))
+}
+
+function liveUnit(layout: DeploymentLayout, live: Live): string {
+  return live.kind === "legacy" ? legacyLayout(layout).unit : slotLayout(layout, live.slot).unit
 }
 
 /**
  * Undoes `stopLive` when the deploy fails after it, and checks a slot stays up as `Check services`
  * does: its roles refuse to start on stored objects they no longer fit, as after a deploy that
- * retyped a property both ways.
+ * retyped a property both ways. On a migrated database it can stay up and still not be ready.
  */
-async function startLive(layout: DeploymentLayout, live: Live, host: ReleaseHost): Promise<void> {
-  const unit =
-    live.kind === "legacy" ? legacyLayout(layout).unit : slotLayout(layout, live.slot).unit
+async function startLive(
+  layout: DeploymentLayout,
+  live: Live,
+  host: ReleaseHost
+): Promise<Restarted> {
+  const unit = liveUnit(layout, live)
   if ((await host.systemctl("start", unit)) !== 0) {
     throw new Error(`[SshTarget] systemd did not start the previous release, ${unit}.`)
   }
-  if (live.kind === "legacy") return
+  if (live.kind === "slot") {
+    await host.sleep(QUIET_MS)
+    await assertHealthy(slotLayout(layout, live.slot), host, false)
+  }
 
-  await host.sleep(QUIET_MS)
-  await assertHealthy(slotLayout(layout, live.slot), host, false)
+  // `web` answers for the schema; before it there was `api`.
+  const web = live.manifest.services.find(({ name }) => name === "web" || name === "api")
+  const port = web && optionOf(web, "--port")
+  if (!port) return "ready"
+
+  const url = `http://${optionOf(web, "--host") ?? "127.0.0.1"}:${port}/ready`
+  for (let attempt = 0; attempt < RESTARTED_READY_ATTEMPTS; attempt++) {
+    if (await host.answers(url)) return "ready"
+    await host.sleep(1_000)
+  }
+  return "degraded"
 }
 
 /**

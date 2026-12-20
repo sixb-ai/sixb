@@ -64,6 +64,8 @@ class FakeServer implements ReleaseHost {
   readonly crashes = new Set<string>()
   /** Calls that throw, as `calls` records them. */
   readonly refuses = new Set<string>()
+  /** How long each supervisor command may take, by call. */
+  readonly timeouts = new Map<string, number | undefined>()
   /** Units that keep running after `stop --no-block`, as a draining service does. */
   readonly drains = new Set<string>()
   routes: string | null = null
@@ -156,9 +158,15 @@ class FakeServer implements ReleaseHost {
     return this.ready
   }
 
-  async supervise(runDir: string, command: string, service: string) {
+  async supervise(
+    runDir: string,
+    command: string,
+    service: string,
+    options: { readonly timeoutMs?: number } = {}
+  ) {
     const call = `${runDir.split("/").at(-1)} ${command} ${service}`
     this.calls.push(call)
+    this.timeouts.set(call, options.timeoutMs)
     if (this.refuses.has(call)) throw new Error(`refused: ${call}`)
     const state = this.states.get(runDir)
     if (!state) throw new Error("not running")
@@ -180,7 +188,7 @@ class FakeServer implements ReleaseHost {
     return this.states.get(runDir) ?? null
   }
 
-  async sleep() {}
+  async sleep(_ms: number) {}
 
   print(line: string) {
     this.printed.push(line)
@@ -604,6 +612,41 @@ describe("a release with storage migrations", () => {
     expect(server.routedPort()).toBe("3011")
   })
 
+  // A worker finishes a sync while it stops, and only a running orchestrator hears of it. Reproduce:
+  // stop the services in the order of the manifest, or stop the unit first.
+  test("stops blue's orchestrator last, once its workers have finished", async () => {
+    const server = new FakeServer()
+    const orchestrator = release.services.find(({ name }) => name === "orchestrator")!
+    await liveInBlue(server, {
+      ...release,
+      services: [
+        ...release.services,
+        { ...orchestrator, name: "workers", kind: "workers", instances: 3 },
+      ],
+    })
+    server.pendingMigrations = true
+    server.sleep = async (ms) => {
+      server.calls.push(`sleep ${ms}`)
+    }
+
+    await runRelease(plan(), server, { home, user: "deploy" })
+
+    const migrate = server.calls.indexOf("bun sixb check --migrate --lake")
+    const stopping = server.calls.slice(0, migrate).filter((call) => /stop|sleep/.test(call))
+    expect(stopping).toEqual([
+      "blue stop web",
+      "blue stop workers",
+      "blue stop watcher",
+      "sleep 2000",
+      "blue stop orchestrator",
+      "systemctl stop sixb-northline@blue.service",
+    ])
+    // Three workers stop one after the other: giving up earlier would stop the orchestrator first.
+    expect(server.timeouts.get("blue stop workers")).toBeGreaterThan(
+      3 * orchestrator.process.killTimeoutMs
+    )
+  })
+
   // Reproduce: drop the undo that starts blue again; a release that fails after migrating then
   // leaves nothing serving.
   test("starts blue again when the release fails after they ran", async () => {
@@ -616,7 +659,11 @@ describe("a release with storage migrations", () => {
       (failure: unknown) => failure
     )
 
-    expect(String(error)).toContain("The previous release, stopped for the migration, has started")
+    // Its web server runs, and says the database is newer than it. Reproduce: leave `/ready` out of
+    // `startLive`; the deploy then says that all is as before.
+    expect(String(error)).toContain("has started again, but it isn't ready")
+    expect(String(error)).toContain("Fix this release and deploy again.")
+    expect(server.calls.at(-2)).toBe("ready http://127.0.0.1:3001/ready")
     expect(server.active).toEqual(new Set(["sixb-northline@blue.service"]))
     expect(server.routedPort()).toBe("3001")
   })
@@ -686,7 +733,9 @@ describe("a release with storage migrations", () => {
       (failure: unknown) => failure
     )
 
-    expect(String(error)).toContain("The previous release, stopped for the migration, has started")
+    expect(String(error)).toEndWith(
+      "The previous release, stopped for the migration, has started again."
+    )
     expect(server.active).toEqual(new Set(["sixb-northline@blue.service"]))
   })
 
@@ -907,6 +956,23 @@ describe("the first slot deploy on a server from before slots", () => {
     await runRelease(plan(), server, { home, user: "deploy" })
 
     expect(server.calls).toContain("systemctl start sixb-northline@blue.service")
+  })
+
+  // Reproduce: stop the old unit alone, which signals its orchestrator and its workers at once.
+  test("with migrations pending, stops the old service's orchestrator last", async () => {
+    const server = new FakeServer()
+    await legacyInGreen(server)
+    server.pendingMigrations = true
+
+    await runRelease(plan(), server, { home, user: "deploy" })
+
+    const migrate = server.calls.indexOf("bun sixb check --migrate --lake")
+    const stopping = server.calls.slice(0, migrate).filter((call) => call.includes(" stop "))
+    expect(stopping.slice(-2)).toEqual([
+      expect.stringMatching(/ctl stop orchestrator$/),
+      "systemctl stop sixb-northline.service",
+    ])
+    expect(stopping.length).toBeGreaterThan(2)
   })
 
   test("with migrations pending, still retires the service it stopped", async () => {

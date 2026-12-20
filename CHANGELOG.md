@@ -52,6 +52,20 @@ Sixb packages are versioned independently. Each release entry names the packages
   storage, the newest 256 MB of them, unless it was more than five minutes behind. The end of a
   sync, a pipeline or a workflow, a member who joined and an account connected are not: start by
   hand what they should have triggered. The same is true of events from a process you did not stop.
+  two versions do not run side by side. `sixb deploy` does this for you.
+- **Stop the previous orchestrator last**: web servers first, then workers, and the orchestrator a
+  few seconds after the last worker has exited. Then start web servers, workers and the
+  orchestrator. `sixb deploy` follows this order; `systemctl stop` on the project's unit does not,
+  it stops everything at once.
+- What the previous orchestrator had not read in Redis or NATS when it stopped is not read. Changes
+  to objects, links and telemetry are taken up from storage, the newest 256 MB of them, unless it
+  was more than five minutes behind. A new dataset version starts its projections and pipelines, but
+  not the workflows and syncs on `events.dataset(...).updated()`. The end of a sync, a pipeline or a
+  workflow, a member who joined and an account connected start nothing: start by hand what they
+  should have. The same is true of events from a process you did not stop.
+- The previous version does not start on a migrated database: to go back to it, restore your backup.
+  When `sixb deploy` fails after the migration, it starts the previous release again so that your
+  app answers, but part of its work fails, projections among it: fix the release and deploy again.
 - A process that runs workers opens up to 3 PostgreSQL connections outside its pool: 2 to renew its
   runs and 1 to hear of queued work. Count them where the server's connections are few.
 - PostgreSQL 14 is the oldest version supported.

@@ -78,13 +78,15 @@ Run each needed command as a separate managed process or container:
 | `bun sixb serve orchestrator` | Run cron schedules, dispatch event-triggered work, and keep the project healthy. |
 | `bun sixb serve worker-group` | Run workers for the project's registered work, [lake cleanup](../datasets/overview.md#storage-maintenance) and [ingested changes](../datasets/ingestion.md) included. |
 
-Keep the orchestrator running even when the project has no schedules: it starts what events trigger, repairs triggers that were lost, purges expired records, and requests lake cleanup. Start workers before the orchestrator. On shutdown, stop producers before workers.
+Keep the orchestrator running even when the project has no schedules: it starts what events trigger, repairs triggers that were lost, purges expired records, and requests lake cleanup.
+
+Start the web server, then the workers, then the orchestrator. Stop them in this order too: the web server, the workers once they have finished their work, and the orchestrator last, a few seconds later, so that it reads what the workers reported as they stopped.
 
 In development, `bun sixb dev` starts these services together. Use the separate commands in production so your process manager can restart and scale them independently.
 
 ## Migrations
 
-Two versions of your project don't run side by side when the new one brings storage migrations: stop every process of the old one first. [`sixb deploy`](servers.md) does this for you.
+Two versions of your project don't run side by side when the new one brings storage migrations: stop every process of the old one first, the orchestrator last. [`sixb deploy`](servers.md) does this for you.
 
 API, worker, and orchestrator processes apply storage migrations at startup. If your release step already ran them, pass `--no-migrate` or set `SIXB_SKIP_MIGRATION=1` on those processes.
 

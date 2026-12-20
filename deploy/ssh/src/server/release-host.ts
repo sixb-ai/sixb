@@ -72,8 +72,8 @@ export function createReleaseHost(): ReleaseHost {
       const response = await fetch(url, { signal: AbortSignal.timeout(2_000) }).catch(() => null)
       return response?.ok === true
     },
-    supervise: async (runDir, command, service) => {
-      await sendSupervisorCommand({ runDir }, command, { service })
+    supervise: async (runDir, command, service, options) => {
+      await sendSupervisorCommand({ runDir }, command, { service, ...options })
     },
     readState: (runDir) => readProcessState(join(runDir, "state.json")),
     projectSixb: resolveProjectSixb,
