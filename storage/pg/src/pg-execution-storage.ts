@@ -35,74 +35,69 @@ export class PgExecutionStorage implements ExecutionStorage {
     })
     const row = executionRecordToStorageRow(record)
 
-    try {
-      const [created] = await this.sql<PgExecutionRow[]>`
-        INSERT INTO executions (
-          project_id,
-          id,
-          executor_kind,
-          executor_id,
-          source_kind,
-          source_id,
-          requested_by_user_id,
-          requested_by_service_account_id,
-          requester_group_ids,
-          correlation_id,
-          parent_execution_id,
-          authority_kind,
-          authority_user_id,
-          authority_service_account_id,
-          authority_session_id,
-          authority_access_token_id,
-          authority_primitive_kind,
-          authority_primitive_id,
-          authority_kernel_operation,
-          authority_delegation_kind,
-          authority_delegation_id,
-          authority_delegation_session_id,
-          created_at
-        ) VALUES (
-          ${row.projectId},
-          ${row.id},
-          ${row.executorKind},
-          ${row.executorId},
-          ${row.sourceKind},
-          ${row.sourceId},
-          ${row.requestedByUserId},
-          ${row.requestedByServiceAccountId},
-          ${JSON.stringify(row.requesterGroupIds)}::text::jsonb,
-          ${row.correlationId},
-          ${row.parentExecutionId},
-          ${row.authorityKind},
-          ${row.authorityUserId},
-          ${row.authorityServiceAccountId},
-          ${row.authoritySessionId},
-          ${row.authorityAccessTokenId},
-          ${row.authorityPrimitiveKind},
-          ${row.authorityPrimitiveId},
-          ${row.authorityKernelOperation},
-          ${row.authorityDelegationKind},
-          ${row.authorityDelegationId},
-          ${row.authorityDelegationSessionId},
-          ${row.createdAt}
-        )
-        RETURNING *
-      `
+    const [created] = await this.sql<PgExecutionRow[]>`
+      INSERT INTO executions (
+        project_id,
+        id,
+        executor_kind,
+        executor_id,
+        source_kind,
+        source_id,
+        requested_by_user_id,
+        requested_by_service_account_id,
+        requester_group_ids,
+        correlation_id,
+        parent_execution_id,
+        authority_kind,
+        authority_user_id,
+        authority_service_account_id,
+        authority_session_id,
+        authority_access_token_id,
+        authority_primitive_kind,
+        authority_primitive_id,
+        authority_kernel_operation,
+        authority_delegation_kind,
+        authority_delegation_id,
+        authority_delegation_session_id,
+        created_at
+      ) VALUES (
+        ${row.projectId},
+        ${row.id},
+        ${row.executorKind},
+        ${row.executorId},
+        ${row.sourceKind},
+        ${row.sourceId},
+        ${row.requestedByUserId},
+        ${row.requestedByServiceAccountId},
+        ${JSON.stringify(row.requesterGroupIds)}::text::jsonb,
+        ${row.correlationId},
+        ${row.parentExecutionId},
+        ${row.authorityKind},
+        ${row.authorityUserId},
+        ${row.authorityServiceAccountId},
+        ${row.authoritySessionId},
+        ${row.authorityAccessTokenId},
+        ${row.authorityPrimitiveKind},
+        ${row.authorityPrimitiveId},
+        ${row.authorityKernelOperation},
+        ${row.authorityDelegationKind},
+        ${row.authorityDelegationId},
+        ${row.authorityDelegationSessionId},
+        ${row.createdAt}
+      )
+      ON CONFLICT DO NOTHING
+      RETURNING *
+    `
 
-      if (!created) {
-        throw new Error("[SixbPg] Execution insert returned no row.")
-      }
-      return pgExecutionRecord(created)
-    } catch (error) {
-      if (isUniqueViolation(error)) {
-        throw new ExecutionStorageError(
-          "duplicate_execution",
-          `[SixbPg] Execution '${record.id}' already exists in project '${record.projectId}'.`,
-          { cause: error }
-        )
-      }
-      throw error
+    // Answered rather than raised, a conflict leaves the caller's transaction usable: it can read
+    // the execution that won.
+    if (!created) {
+      throw new ExecutionStorageError(
+        "duplicate_execution",
+        `[SixbPg] Execution '${record.id}' already exists in project '${record.projectId}'.`
+      )
     }
+    return pgExecutionRecord(created)
   }
 
   /**

@@ -93,6 +93,10 @@ export {
   runBrokerContractSuite,
 } from "./broker-contract"
 export {
+  type ConcurrentCommitsContractProvider,
+  runConcurrentCommitsContractSuite,
+} from "./concurrent-commits-contract"
+export {
   type ConnectorConnectionStorageContractStorage,
   type ConnectorConnectionStorageContractSuiteOptions,
   runConnectorConnectionStorageContractSuite,
@@ -192,6 +196,7 @@ export {
   type OntologyStorageContractSuiteOptions,
   runOntologyStorageContractSuite,
 } from "./ontology-storage-contract"
+export { pauseBefore } from "./paused-storage"
 export {
   createTestPipelineExecution,
   queueTestPipelineRun,

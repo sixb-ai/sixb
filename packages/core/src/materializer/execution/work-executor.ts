@@ -10,6 +10,7 @@ import { scheduleVectorChanges } from "../effective/vector-indexing"
 import { invalidateVectorChanges } from "../effective/vectors"
 import { throwIfAborted } from "../shared/abort"
 import { chunkBySize } from "../shared/chunking"
+import { OvertakenWriteError, wasOvertaken } from "./commit-lifecycle"
 
 type BatchingContext = Pick<MaterializerContext, "batching">
 
@@ -36,9 +37,14 @@ export async function applyStagedWork(
   context: Pick<MaterializerContext, "batching" | "projectId" | "ontology" | "clock">,
   transactionStorage: Storage,
   session: MaterializationSession,
-  signal?: AbortSignal,
-  projection = false
+  options: {
+    readonly signal?: AbortSignal
+    readonly projection?: boolean
+    /** The commit checked the unique values it takes before planning: see `wasOvertaken`. */
+    readonly readUniqueValues?: boolean
+  } = {}
 ): Promise<number> {
+  const { signal, projection = false, readUniqueValues = false } = options
   const ontologyStorage = transactionStorage.ontology
   const storage = ontologyStorage.materializations
   if (ontologyStorage.vectorIndexing || ontologyStorage.vectors) {
@@ -56,6 +62,11 @@ export async function applyStagedWork(
     }
   }
   throwIfAborted(signal)
-  const { eventCount } = await storage.apply({ session })
-  return eventCount
+
+  try {
+    const { eventCount } = await storage.apply({ session })
+    return eventCount
+  } catch (error) {
+    throw wasOvertaken(error, { readUniqueValues }) ? new OvertakenWriteError(error) : error
+  }
 }

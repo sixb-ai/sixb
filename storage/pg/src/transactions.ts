@@ -314,22 +314,38 @@ export function authLockKey(kind: string, ...parts: readonly string[]): string {
   return ["auth", kind, ...parts].join(":")
 }
 
+export type AdvisoryLockMode = "shared" | "exclusive"
+
 /**
- * Takes these keys' advisory locks until the transaction ends. A branch's session holds them apart
+ * Takes these keys' advisory locks until the transaction ends, in one order whoever asks, so two
+ * transactions never wait for each other's. A branch's session holds them apart
  * from production's: its first half is XORed with a hash of the session's lock scope, which only a
  * branch's sessions set (`PG_LOCK_SCOPE_SETTING`). Production's keys are what they always were, so
  * processes of different versions still take the same ones.
  */
 export async function lockAdvisoryKeys(sql: SQLClient, keys: readonly string[]): Promise<void> {
-  const locks = [...new Set(keys)].sort().map(advisoryLockParts)
+  await lockAdvisoryKeyModes(sql, new Map(keys.map((key) => [key, "exclusive"])))
+}
+
+/** `lockAdvisoryKeys` for keys some transactions may hold together. */
+export async function lockAdvisoryKeyModes(
+  sql: SQLClient,
+  modes: ReadonlyMap<string, AdvisoryLockMode>
+): Promise<void> {
+  const keys = [...modes.keys()].sort()
+  const locks = keys.map(advisoryLockParts)
   if (locks.length === 0) return
 
   await sql`
-    SELECT pg_advisory_xact_lock(locks.first_key # scope.mask, locks.second_key)
+    SELECT CASE WHEN locks.shared
+      THEN pg_advisory_xact_lock_shared(locks.first_key # scope.mask, locks.second_key)
+      ELSE pg_advisory_xact_lock(locks.first_key # scope.mask, locks.second_key)
+    END
     FROM unnest(
       ${locks.map(([first]) => first)}::integer[],
-      ${locks.map(([, second]) => second)}::integer[]
-    ) WITH ORDINALITY AS locks(first_key, second_key, lock_order),
+      ${locks.map(([, second]) => second)}::integer[],
+      ${keys.map((key) => String(modes.get(key) === "shared"))}::text[]::boolean[]
+    ) WITH ORDINALITY AS locks(first_key, second_key, shared, lock_order),
     (SELECT ${sql.unsafe(PG_LOCK_SCOPE_MASK)} AS mask) AS scope
     ORDER BY locks.lock_order
   `

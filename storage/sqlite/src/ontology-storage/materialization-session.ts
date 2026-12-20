@@ -100,25 +100,25 @@ export class SqliteMaterializationSessions {
     private readonly context: SqliteOntologyTransactionContext | null
   ) {}
 
+  assertTransaction(): void {
+    if (this.context?.active) return
+    throw new MaterializationConflictError(
+      "effective-state",
+      "Materialization sessions require an active storage transaction."
+    )
+  }
+
   create(
     header: MaterializationPlanHeader,
     plan: SqliteReplacementPlan | null
   ): SqliteMaterializationSessionState {
-    if (!this.context?.active) {
-      throw new MaterializationConflictError(
-        "effective-state",
-        "Materialization sessions require an active storage transaction."
-      )
-    }
+    this.assertTransaction()
+    const context = this.context!
     this.ensureTables()
-    const session = new SqliteMaterializationSessionState(
-      structuredClone(header),
-      this.context.id,
-      plan
-    )
+    const session = new SqliteMaterializationSessionState(structuredClone(header), context.id, plan)
     this.sessions.set(session.providerToken, session)
     this.live.add(session)
-    this.context.materializations.register(session.providerToken)
+    context.materializations.register(session.providerToken)
     return session
   }
 

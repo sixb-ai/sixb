@@ -1,7 +1,7 @@
 /**
  * Checks for the `artifactRef` values written by managed edits.
  *
- * Artifact storage is read once per commit, before the serializable transaction opens: every
+ * Artifact storage is read once per commit, before its transaction opens: every
  * artifact id the operations carry is looked up, and the ids that exist travel into the
  * synchronous edit pass. There, an operation may only give an object an artifact that exists. A
  * runtime commit also lists the artifacts its author may not change, and each of them is refused

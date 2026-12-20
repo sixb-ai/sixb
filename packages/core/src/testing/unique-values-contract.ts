@@ -27,6 +27,7 @@ import { UNIQUE_VALUE_KEY_VERSION } from "../ontology/unique-values"
 import { migrateStorage } from "../storage/migrations"
 import { compileSelectedObjectReadScope } from "../storage/objects"
 import type { UniqueValueRef } from "../storage/ontology"
+import { pauseBefore } from "./paused-storage"
 import { endTestProjectionRun, startTestProjectionRun } from "./projection-execution"
 
 export interface UniqueValuesContractProvider<TStorage extends Storage> {
@@ -415,7 +416,10 @@ export function runUniqueValuesContractSuite<TStorage extends Storage>(
     // The second commit reads before the first one commits; storage still lets one value win.
     test(`${name} gives a value to one of two concurrent commits`, async () => {
       await withStorage(async (storage) => {
-        const paused = pauseBeforeFinalize(storage)
+        // Records the execution both commits run in: the second then waits on the value alone.
+        await editor(storage).commit([create("seed", {})])
+
+        const paused = pauseBefore(storage, "finalize")
         const first = editor(paused.storage).commit([create("a", { email: "race@example.com" })])
         await paused.reached
 
@@ -431,11 +435,35 @@ export function runUniqueValuesContractSuite<TStorage extends Storage>(
       })
     })
 
-    // The backfill read `a` before the write gave its value up. Removal proof: drop the
-    // `isolation: "serializable"` of the backfill in `prepareUniqueProperties`, and `a` keeps
-    // holding the value; set `MAX_PREPARATION_ATTEMPTS` to 1, and the preparation fails. Its one
-    // retry waits the preparation's first backoff, 50 ms.
-    test(`${name} prepares a property again when a write commits during its backfill`, async () => {
+    // The batch read the value as free, and a commit that took it since holds it. Removal proof:
+    // in `executeEditTransaction`, pass no `readUniqueValues`, and the whole batch fails.
+    test(`${name} fails only the item of a batch that a concurrent commit beat`, async () => {
+      await withStorage(async (storage) => {
+        // Records the execution both commits run in: the second then waits on the value alone.
+        await editor(storage).commit([create("seed", {})])
+
+        const paused = pauseBefore(storage, "finalize")
+        const first = editor(paused.storage).commit([create("a", { email: "race@example.com" })])
+        await paused.reached
+
+        const batch = editor(storage).commitEach([
+          create("b", { email: "race@example.com" }),
+          create("c", { email: "c@example.com" }),
+        ])
+        await waitForLockWait(storage, batch)
+        paused.release()
+
+        await expect(first).resolves.toMatchObject({ created: true })
+        const { outcomes } = await batch
+        expect(outcomes.map((outcome) => outcome.ok)).toEqual([false, true])
+        expect(await emails(storage, ["b", "c"])).toEqual([undefined, "c@example.com"])
+      })
+    })
+
+    // The backfill read `a` before the write gives its value up, so the write waits, and gives up
+    // the value the backfill stored. Removal proof: in PostgreSQL's `applyStaged`, drop
+    // `uniqueProperties`, and `a` keeps holding the value.
+    test(`${name} holds back a write of a value while its property is being prepared`, async () => {
       await withStorage(
         async (storage) => {
           await migrateStorage(storage, { projectId: PROJECT, ontology: plainOntology })
@@ -445,9 +473,11 @@ export function runUniqueValuesContractSuite<TStorage extends Storage>(
           const preparing = migrateStorage(paused.storage, { projectId: PROJECT, ontology })
           await paused.reached
 
-          await editor(storage).commit([unsetEmail("a")])
+          const writing = editor(storage).commit([unsetEmail("a")])
+          await waitForLockWait(storage, writing)
           paused.release()
           await preparing
+          await writing
 
           expect(await holderOf(storage, "email", "a@example.com")).toBeNull()
           await editor(storage).commit([create("b", { email: "a@example.com" })])
@@ -871,43 +901,4 @@ function pauseBeforeUniqueValueInsert(storage: Storage) {
     },
   })
   return { storage: proxied, reached: reached.promise, release: () => released.resolve() }
-}
-
-/** The same storage, whose transactions wait before they finalize until released. */
-function pauseBeforeFinalize(storage: Storage) {
-  const reached = Promise.withResolvers<void>()
-  const released = Promise.withResolvers<void>()
-  const paused = new Proxy(storage, {
-    get(target, property) {
-      if (property !== "transaction") {
-        const value = Reflect.get(target, property, target)
-        return typeof value === "function" ? value.bind(target) : value
-      }
-      return (run: (tx: Storage) => unknown, options?: Parameters<Storage["transaction"]>[1]) =>
-        target.transaction((tx) => {
-          const materializations = new Proxy(tx.ontology.materializations, {
-            get(store, key) {
-              const value = Reflect.get(store, key, store)
-              if (key !== "finalize") return typeof value === "function" ? value.bind(store) : value
-              return async (...args: Parameters<typeof store.finalize>) => {
-                reached.resolve()
-                await released.promise
-                return store.finalize(...args)
-              }
-            },
-          })
-          const ontologyStorage = new Proxy(tx.ontology, {
-            get: (store, key) =>
-              key === "materializations" ? materializations : Reflect.get(store, key, store),
-          })
-          return run(
-            new Proxy(tx, {
-              get: (store, key) =>
-                key === "ontology" ? ontologyStorage : Reflect.get(store, key, store),
-            })
-          )
-        }, options)
-    },
-  })
-  return { storage: paused, reached: reached.promise, release: () => released.resolve() }
 }

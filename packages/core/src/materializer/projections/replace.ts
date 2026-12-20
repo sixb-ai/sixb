@@ -19,6 +19,7 @@ import type { ProjectionRegistry } from "../../projections/registry"
 import { assertsLikeSource } from "../../projections/revision"
 import type {
   AdoptedSourceMaterialization,
+  MaterializationPlanHeader,
   OntologyCommitRecord,
   OntologyCommitWrite,
   OntologyMaterializationStorage,
@@ -30,6 +31,7 @@ import type {
 } from "../../storage/ontology"
 import type { MaterializerContext, MaterializerStorage } from "../context"
 import { replayCommitRecord, withSerializationRetry } from "../execution/commit-lifecycle"
+import { replacementTypeLocks } from "../execution/commit-locks"
 import { lockProjectionRunForMaterialization } from "../execution/run-correlation"
 import {
   assertMaterializerRunExecution,
@@ -233,7 +235,7 @@ async function admitProjectionExecution(
         )
         return commit ? projectionReplayResult(commit, command) : null
       },
-      { isolation: "serializable" }
+      { isolation: "readCommitted" }
     )
   )
 }
@@ -414,7 +416,7 @@ async function commitProjectionCandidate(
     const attempt = await withSerializationRetry(context, () =>
       context.storage.transaction(
         (storage) => executeProjectionTransaction(context, storage, command, ready, commit, plan),
-        { isolation: "serializable" }
+        { isolation: "readCommitted" }
       )
     )
     if (attempt.kind === "committed") return attempt.result
@@ -446,6 +448,14 @@ async function executeProjectionTransaction(
 ): Promise<ProjectionCommitAttempt> {
   await ensureMaterializerExecution(storage.executions, command.scopeExecution)
   await assertProjectionExecution(storage, context.projectId, command)
+
+  const header = projectionHeader(command, ready, commit)
+  await storage.ontology.materializations.lock({
+    header,
+    types: replacementTypeLocks(context.ontology, command.resolved.definition),
+    alone: true,
+  })
+
   const replay = await replayCommitRecord(
     context,
     command.identity,
@@ -465,18 +475,11 @@ async function executeProjectionTransaction(
   throwIfAborted(command.signal)
   const status = await refreshProjectionPlan(context, storage, command, commit, plan)
   if (!status.fresh) return { kind: "stale", unplanned: status.unplanned }
-  const session = await storage.ontology.materializations.begin({
-    commit,
-    expected: {
-      sources: [ready.expectedSource],
-      objects: [],
-      links: [],
-      linkScopes: [],
-      points: [],
-    },
-    plan: { source: command.source, materializationId: ready.materializationId },
+  const session = await storage.ontology.materializations.begin(header)
+  const eventCount = await applyStagedWork(context, storage, session, {
+    projection: true,
+    ...(command.signal ? { signal: command.signal } : {}),
   })
-  const eventCount = await applyStagedWork(context, storage, session, command.signal, true)
   const result: ProjectionCommitResult = {
     kind: "projection",
     commitId: commit.id,
@@ -499,10 +502,29 @@ async function executeProjectionTransaction(
   }
 }
 
+function projectionHeader(
+  command: PreparedProjectionReplacement,
+  ready: ReadyProjectionReplacement,
+  commit: OntologyCommitWrite
+): MaterializationPlanHeader {
+  return {
+    commit,
+    expected: {
+      sources: [ready.expectedSource],
+      objects: [],
+      links: [],
+      linkScopes: [],
+      points: [],
+    },
+    plan: { source: command.source, materializationId: ready.materializationId },
+  }
+}
+
 /**
  * Refreshes the plan within the commit transaction. When it finds no more stale identities than
- * the transaction may plan itself, they are planned here: nothing can change them again before the
- * commit, so the second refresh finds the plan fresh.
+ * the transaction may plan itself, they are planned here: the transaction runs alone on the types
+ * the plan reads, so nothing changes them again before the commit and the second refresh finds the
+ * plan fresh.
  */
 async function refreshProjectionPlan(
   context: MaterializerContext,

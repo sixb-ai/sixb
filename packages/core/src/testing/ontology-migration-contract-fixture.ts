@@ -486,7 +486,7 @@ function patch(
 }
 
 /** One dataset row: the job's projected `gate`, or `gate` named absent, its lead and its depot. */
-function entry(primaryId: string, gate?: string, lead?: string): ProjectionSourceEntry {
+export function entry(primaryId: string, gate?: string, lead?: string): ProjectionSourceEntry {
   const ref = jobRef(primaryId)
   return {
     root: { kind: "object", ref },
@@ -514,7 +514,7 @@ function entry(primaryId: string, gate?: string, lead?: string): ProjectionSourc
 }
 
 /** Replaces the projection's source with `values`, each stamped as updated at `sourceUpdatedAt`. */
-async function publish(
+export async function publish(
   storage: Storage,
   version: number,
   values: readonly ProjectionSourceEntry[],

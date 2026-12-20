@@ -422,39 +422,7 @@ export class PgOntologyReplacementPlanStorage implements OntologyReplacementPlan
     return runPgTransaction(this.sql, async (sql) => {
       const { candidate } = await requirePlan(sql, input)
       const versionId = candidate.version_id
-      const pending = await unplannedCount(sql, versionId)
-      if (pending > 0) return { fresh: false, unplanned: pending }
-      if (!(await committedSince(sql, versionId, input.projectId))) {
-        return { fresh: true, counts: await replacementPlanCounts(sql, versionId) }
-      }
-      const whole = await touchesIncomplete(sql, versionId, input.projectId)
-      // Taken before the revisions are read, so a commit they might miss stays past the watermark.
-      const [seen] = await sql<{ readonly snapshot: string }[]>`
-        SELECT pg_current_snapshot()::text AS snapshot
-      `
-      let unplanned = 0
-      for (const kind of ["object", "link"] as const) {
-        const stale = await sql.unsafe(
-          `${whole ? "" : `WITH ${TOUCHED}`}
-           UPDATE ${IDENTITIES} AS identities
-           SET read_revision = NULL, planned_revision = NULL, classified = FALSE, change = NULL,
-             planned_exists = NULL, flips = FALSE
-           WHERE identities.version_id = $2 AND identities.entity_kind = '${kind}'
-             ${whole ? "" : `AND identities.identity_key = ANY(ARRAY(${touchedIdentities(kind)}))`}
-             AND identities.planned_revision IS DISTINCT FROM ${revision(kind)}`,
-          [input.projectId, versionId]
-        )
-        if (stale.count === 0) continue
-        await dropUnplannedWork(sql, versionId, kind)
-        unplanned += stale.count
-      }
-      unplanned += whole
-        ? await expandLinks(sql, versionId, input.projectId, "all")
-        : await expandTouched(sql, versionId, input.projectId)
-      await sql`
-        UPDATE ontology_replacement_plans SET watermark = ${seen!.snapshot}::pg_snapshot
-        WHERE version_id = ${versionId}
-      `
+      const unplanned = await unplanStaleIdentities(sql, versionId, input.projectId)
       if (unplanned > 0) return { fresh: false, unplanned }
       return { fresh: true, counts: await replacementPlanCounts(sql, versionId) }
     })
@@ -545,6 +513,51 @@ async function giveBackPlanSpace(client: SQLClient): Promise<void> {
   }
 }
 
+/**
+ * Returns to planning every identity whose effective row moved since it was planned, and counts
+ * those the plan still has to plan. Nothing is checked when no commit landed since the last time.
+ */
+async function unplanStaleIdentities(
+  sql: SQLClient,
+  versionId: string,
+  projectId: string
+): Promise<number> {
+  const pending = await unplannedCount(sql, versionId)
+  if (pending > 0 || !(await committedSince(sql, versionId, projectId))) return pending
+
+  const whole = await touchesIncomplete(sql, versionId, projectId)
+  // Taken before the revisions are read, so a commit they might miss stays past the watermark.
+  const [seen] = await sql<{ readonly snapshot: string }[]>`
+    SELECT pg_current_snapshot()::text AS snapshot
+  `
+
+  let unplanned = 0
+  for (const kind of ["object", "link"] as const) {
+    const stale = await sql.unsafe(
+      `${whole ? "" : `WITH ${TOUCHED}`}
+       UPDATE ${IDENTITIES} AS identities
+       SET read_revision = NULL, planned_revision = NULL, classified = FALSE, change = NULL,
+         planned_exists = NULL, flips = FALSE
+       WHERE identities.version_id = $2 AND identities.entity_kind = '${kind}'
+         ${whole ? "" : `AND identities.identity_key = ANY(ARRAY(${touchedIdentities(kind)}))`}
+         AND identities.planned_revision IS DISTINCT FROM ${revision(kind)}`,
+      [projectId, versionId]
+    )
+    if (stale.count === 0) continue
+    await dropUnplannedWork(sql, versionId, kind)
+    unplanned += stale.count
+  }
+  unplanned += whole
+    ? await expandLinks(sql, versionId, projectId, "all")
+    : await expandTouched(sql, versionId, projectId)
+
+  await sql`
+    UPDATE ontology_replacement_plans SET watermark = ${seen!.snapshot}::pg_snapshot
+    WHERE version_id = ${versionId}
+  `
+  return unplanned
+}
+
 /** The fresh, fully planned plan a session applies, with exactly its commit. */
 export async function boundReplacementPlan(
   sql: SQLClient,
@@ -560,7 +573,8 @@ export async function boundReplacementPlan(
   const candidate = ref
     ? await sourceRow(sql, header.commit.projectId, ref.source.projectionId, ref.materializationId)
     : null
-  const plan = candidate ? await planRow(sql, candidate.version_id) : null
+  // Held until the commit ends: an object type migration deletes the plans no commit is applying.
+  const plan = candidate ? await planRow(sql, candidate.version_id, { lock: true }) : null
   if (!ref || !candidate || !plan || header.commit.intent.kind !== "projection") {
     throw new MaterializationConflictError(
       "source-materialization",
@@ -573,10 +587,9 @@ export async function boundReplacementPlan(
       "A plan-bound session must begin with the commit its plan carries."
     )
   }
-  if (
-    (await unplannedCount(sql, candidate.version_id)) > 0 ||
-    (await committedSince(sql, candidate.version_id, header.commit.projectId))
-  ) {
+
+  // Commits of other object types keep landing after the plan's refresh: they move nothing it read.
+  if ((await unplanStaleIdentities(sql, candidate.version_id, header.commit.projectId)) > 0) {
     throw new MaterializationValidationError(
       "A replacement plan applies only fully planned and just refreshed."
     )
@@ -1160,12 +1173,17 @@ async function deletePlan(sql: SQLClient, versionId: string): Promise<void> {
   await sql`DELETE FROM ontology_replacement_plans WHERE version_id = ${versionId}`
 }
 
-async function planRow(sql: SQLClient, versionId: string): Promise<PlanRow | null> {
+async function planRow(
+  sql: SQLClient,
+  versionId: string,
+  options: { readonly lock?: boolean } = {}
+): Promise<PlanRow | null> {
   const [row] = await sql<PlanRow[]>`
     SELECT version_id, commit_id, committed_at, replaced_materialization_id,
       replaced_last_commit_id
     FROM ontology_replacement_plans
     WHERE version_id = ${versionId}
+    ${options.lock ? sql`FOR UPDATE` : sql``}
   `
   return row ?? null
 }

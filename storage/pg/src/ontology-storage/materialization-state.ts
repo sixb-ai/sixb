@@ -324,17 +324,8 @@ export class PgMaterializationStateReader {
     })
   }
 
-  async exactPoint(
-    series: TelemetrySeriesRef,
-    at: string,
-    lock = false
-  ): Promise<StoredTelemetryPoint | null> {
-    return (await this.exactPoints([{ series, at }], lock))[0] ?? null
-  }
-
   async exactPoints(
-    points: readonly { readonly series: TelemetrySeriesRef; readonly at: string }[],
-    lock = false
+    points: readonly { readonly series: TelemetrySeriesRef; readonly at: string }[]
   ): Promise<readonly StoredTelemetryPoint[]> {
     if (points.length === 0) return []
     const requested = points.map(({ series, at }) => ({
@@ -343,7 +334,6 @@ export class PgMaterializationStateReader {
       property_id: series.propertyId,
       at,
     }))
-    const lockFragment = lock ? this.sql`FOR UPDATE OF timeseries` : this.sql``
     const rows = await this.sql<TelemetryRow[]>`
       WITH requested AS (
         SELECT DISTINCT * FROM jsonb_to_recordset(${jsonParameter(this.sql, requested)}) AS requested_values(
@@ -353,7 +343,6 @@ export class PgMaterializationStateReader {
       SELECT timeseries.* FROM timeseries
       JOIN requested USING (object_type_id, object_id, property_id, at)
       WHERE timeseries.project_id = ${this.projectId}
-      ${lockFragment}
     `
     const found = new Map(
       rows.map((row) => {
@@ -644,16 +633,8 @@ export class PgMaterializationStateReader {
     })
   }
 
-  async effectiveObjectRevision(
-    ref: OntologyObjectRef,
-    lock = false
-  ): Promise<{ readonly version: number; readonly lastCommitId: string | null } | null> {
-    return (await this.effectiveObjectRevisions([ref], lock)).get(objectRefKey(ref)) ?? null
-  }
-
   async effectiveObjectRevisions(
-    refs: readonly OntologyObjectRef[],
-    lock = false
+    refs: readonly OntologyObjectRef[]
   ): Promise<
     ReadonlyMap<string, { readonly version: number; readonly lastCommitId: string | null }>
   > {
@@ -662,7 +643,6 @@ export class PgMaterializationStateReader {
       object_type_id: ref.objectTypeId,
       primary_id: ref.primaryId,
     }))
-    const lockFragment = lock ? this.sql`FOR UPDATE OF objects` : this.sql``
     const rows = await this.sql<
       {
         readonly object_type_id: string
@@ -679,7 +659,6 @@ export class PgMaterializationStateReader {
         objects.last_commit_id
       FROM objects JOIN requested USING (object_type_id, primary_id)
       WHERE objects.project_id = ${this.projectId}
-      ${lockFragment}
     `
     return new Map(
       rows.map(
@@ -692,16 +671,8 @@ export class PgMaterializationStateReader {
     )
   }
 
-  async effectiveLinkLastCommit(
-    ref: OntologyLinkRef,
-    lock = false
-  ): Promise<string | null | undefined> {
-    return (await this.effectiveLinkLastCommits([ref], lock)).get(linkRefKey(ref))
-  }
-
   async effectiveLinkLastCommits(
-    refs: readonly OntologyLinkRef[],
-    lock = false
+    refs: readonly OntologyLinkRef[]
   ): Promise<ReadonlyMap<string, string | null>> {
     if (refs.length === 0) return new Map()
     const requested = refs.map((ref) => ({
@@ -711,7 +682,6 @@ export class PgMaterializationStateReader {
       target_type_id: ref.target.objectTypeId,
       target_id: ref.target.primaryId,
     }))
-    const lockFragment = lock ? this.sql`FOR UPDATE OF links` : this.sql``
     const rows = await this.sql<EffectiveLinkRow[]>`
       WITH requested AS (
         SELECT DISTINCT * FROM jsonb_to_recordset(${jsonParameter(this.sql, requested)})
@@ -723,7 +693,6 @@ export class PgMaterializationStateReader {
       SELECT links.* FROM links
       JOIN requested USING (source_type_id, source_id, link_id, target_type_id, target_id)
       WHERE links.project_id = ${this.projectId}
-      ${lockFragment}
     `
     return new Map(
       rows.map((row) => [linkRefKey(linkRefFromColumns(row)), row.last_commit_id] as const)

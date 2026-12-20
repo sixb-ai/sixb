@@ -130,8 +130,8 @@ interface AtomicOntologyEditCommit extends BaseOntologyEditCommit {
   readonly expectedLinks: readonly ExpectedLinkRevision[]
   readonly expectedLinkScopes: readonly ExpectedLinkScopeRevision[]
   /**
-   * Unique values no object held when the commit's author read them: a commit that lands after
-   * and gives one to an object makes this commit fail with an `expectation` conflict.
+   * Unique values no object held when the commit's author read them: another commit that gives
+   * one to an object before this one ends makes it fail with an `expectation` conflict.
    */
   readonly expectedUnclaimedValues?: readonly UniqueValueRef[]
 }

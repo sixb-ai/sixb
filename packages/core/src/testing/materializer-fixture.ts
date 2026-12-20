@@ -49,6 +49,8 @@ export function createMaterializerTestFixture(input: {
   readonly ontology: OntologyRegistry
   readonly storage: Storage
   readonly dependencies?: OntologyMaterializerDependencies
+  /** Tells its commits apart from those of another fixture on the same project. */
+  readonly name?: string
 }): MaterializerTestFixture {
   const projections = new ProjectionRegistry({
     projections: [],
@@ -73,7 +75,7 @@ export function createMaterializerTestFixture(input: {
 
   function nextRequestId(kind: "edit" | "telemetry"): string {
     requestOrdinal += 1
-    return `materializer-fixture:${kind}:${requestOrdinal}`
+    return `${input.name ?? "materializer-fixture"}:${kind}:${requestOrdinal}`
   }
 
   async function commit(operations: readonly OntologyEditOperation[]): Promise<EditCommitResult> {

@@ -108,8 +108,7 @@ export async function commitRuntimeBatch(
     .filter((group) => group.operations.length > 1)
     .map((group) => group.operations.map((operation) => operation.id))
 
-  // Items that collide fail alone; a duplicate storage still finds, claimed by a commit that
-  // landed meanwhile, fails the whole batch.
+  // Items that collide fail alone, even with a commit that lands meanwhile: the batch then runs again.
   const mutations = getOntologyMutationRuntime(ctx)
   let commit: EditCommitResult
   try {

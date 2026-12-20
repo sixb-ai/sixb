@@ -13,7 +13,10 @@ import {
 import type { OntologyRegistry } from "../../ontology"
 import type { MaterializationStateRequestChunk } from "../../storage/ontology"
 
-/** Builds the complete state read set required by an ordered edit commit. */
+/**
+ * Builds the state an ordered edit commit reads first. Links follow the existence of their ends, so
+ * those of an object being created are read next, once it is known not to exist yet (`load-state.ts`).
+ */
 export function buildEditReadSet(
   ontology: OntologyRegistry,
   operations: readonly OntologyEditOperation[]
@@ -22,12 +25,15 @@ export function buildEditReadSet(
   const links = new Map<string, OntologyLinkRef>()
   const scopes = new Map<string, { readonly source: OntologyObjectRef; readonly linkId: string }>()
   const incidentObjects = new Map<string, OntologyObjectRef>()
+  // A link belongs to its source, which its edit writes; its target only has to exist.
+  const written = new Set<string>()
 
   for (const operation of operations) {
     if (isObjectOperation(operation)) {
       if (!ontology.getObjectTypeById(operation.ref.objectTypeId)) continue
       objects.set(objectRefKey(operation.ref), operation.ref)
-      if (operation.kind !== "object.patch") {
+      written.add(objectRefKey(operation.ref))
+      if (operation.kind === "object.delete" || operation.kind === "object.restore") {
         incidentObjects.set(objectRefKey(operation.ref), operation.ref)
       }
       continue
@@ -37,14 +43,17 @@ export function buildEditReadSet(
     links.set(linkRefKey(operation.ref), operation.ref)
     objects.set(objectRefKey(operation.ref.source), operation.ref.source)
     objects.set(objectRefKey(operation.ref.target), operation.ref.target)
+    written.add(objectRefKey(operation.ref.source))
     if (linkCardinality(ontology, operation.ref) === "one") {
       const scope = { source: operation.ref.source, linkId: operation.ref.linkId }
       scopes.set(linkScopeKey(scope.source, scope.linkId), scope)
     }
   }
 
+  const sortedObjects = [...objects.values()].sort(compareObjectRefs)
   return {
-    objects: [...objects.values()].sort(compareObjectRefs),
+    objects: sortedObjects,
+    existenceOnly: sortedObjects.filter((ref) => !written.has(objectRefKey(ref))),
     links: [...links.values()].sort(compareLinkRefs),
     linkScopes: [...scopes.values()].sort((left, right) =>
       linkScopeKey(left.source, left.linkId).localeCompare(linkScopeKey(right.source, right.linkId))

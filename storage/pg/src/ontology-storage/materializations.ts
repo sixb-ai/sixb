@@ -31,11 +31,13 @@ import type {
   ApplyMaterializationInput,
   ApplyMaterializationResult,
   FinalizeMaterializationInput,
+  LockMaterializationInput,
   MaterializationCardinalityOccupantWorkRecord,
   MaterializationPlanHeader,
   MaterializationSession,
   MaterializationState,
   MaterializationStatePage,
+  MaterializationStateRequestChunk,
   MaterializationVectorChangePage,
   OntologyCommitRecord,
   OntologyMaterializationStorage,
@@ -48,7 +50,8 @@ import type {
 import { objectPartitionName } from "../objects/partitions"
 import type { SQLClient } from "../pg-client"
 import { isUniqueViolation } from "../storage-errors"
-import { lockAdvisoryKeys, runPgRepeatableReadTransaction } from "../transactions"
+import { runPgRepeatableReadTransaction } from "../transactions"
+import { PgCommitLocks } from "./locks"
 import {
   type PgMaterializationSessionState,
   PgMaterializationSessions,
@@ -61,7 +64,6 @@ import {
   assertProjectionExecution,
   commitRecord,
   jsonParameter,
-  ontologyLockKey,
   originColumns,
   type PgOntologyCommitRow,
   type PgOntologySourceRow,
@@ -73,6 +75,7 @@ import { pgUniqueHolders } from "./unique-values"
 export class PgOntologyMaterializationStorage implements OntologyMaterializationStorage {
   private readonly sessions: PgMaterializationSessions
   private readonly writer: PgMaterializationWriter
+  private readonly locks: PgCommitLocks
 
   constructor(
     private readonly sql: SQLClient,
@@ -80,6 +83,7 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
   ) {
     this.sessions = new PgMaterializationSessions(sql, context)
     this.writer = new PgMaterializationWriter(sql)
+    this.locks = new PgCommitLocks(sql)
   }
 
   assertVectorSession(session: MaterializationSession, projectId: string, commitId?: string): void {
@@ -94,6 +98,12 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
     }
   }
 
+  async lock(input: LockMaterializationInput): Promise<void> {
+    this.sessions.assertTransaction()
+    assertMaterializationHeader(input.header)
+    await this.locks.lockCommit(input)
+  }
+
   async begin(input: MaterializationPlanHeader): Promise<MaterializationSession> {
     assertMaterializationHeader(input)
     const session = this.sessions.create(
@@ -101,13 +111,12 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
       input.plan ? await boundReplacementPlan(this.sql, input) : null
     )
     try {
-      await lockAdvisoryKeys(this.sql, materializationLockKeys(input))
+      await this.locks.lockHeader(input)
       await this.assertCommitAbsent(input)
       const reader = new PgMaterializationStateReader(this.sql, input.commit.projectId)
       await this.assertSources(input.expected.sources, input.commit.projectId)
       const objectRevisions = await reader.effectiveObjectRevisions(
-        input.expected.objects.map((expected) => expected.ref),
-        true
+        input.expected.objects.map((expected) => expected.ref)
       )
       for (const expected of input.expected.objects) {
         assertExpectedObjectRevision(
@@ -116,8 +125,7 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
         )
       }
       const linkRevisions = await reader.effectiveLinkLastCommits(
-        input.expected.links.map((expected) => expected.ref),
-        true
+        input.expected.links.map((expected) => expected.ref)
       )
       for (const expected of input.expected.links) {
         assertExpectedLinkRevision(linkRevisions.get(linkRefKey(expected.ref)), expected)
@@ -126,7 +134,7 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
       for (const [index, expected] of input.expected.linkScopes.entries()) {
         assertExpectedLinkScopeRevision(linkScopeRevisions[index]?.fingerprint, expected)
       }
-      const points = await reader.exactPoints(input.expected.points, true)
+      const points = await reader.exactPoints(input.expected.points)
       const pointRevisions = new Map(
         points.map(
           (point) => [telemetryPointKey(point.series, point.at), point.lastCommitId] as const
@@ -158,9 +166,12 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
     const reader = new PgMaterializationStateReader(this.sql, session.header.commit.projectId)
     for await (const request of input.requests) {
       this.sessions.require(input.session)
+      await this.lockRequested(session.header.commit.projectId, request)
+
       const objects = uniqueSorted(request.objects, objectRefKey, objectRefSortKey)
       for (let offset = 0; offset < objects.length; offset += input.pageRows) {
         const states = await reader.objectStates(objects.slice(offset, offset + input.pageRows))
+        for (const state of states) this.locks.assertStillAbsent(state.effective)
         yield { objects: states, links: [], linkScopes: [], points: [] }
       }
       const links = uniqueSorted(request.links, linkRefKey, linkRefSortKey)
@@ -214,6 +225,24 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
         }
       }
     }
+  }
+
+  /** Holds what a request reads, as what an edit may do with it: a link belongs to its source. */
+  private async lockRequested(
+    projectId: string,
+    request: MaterializationStateRequestChunk
+  ): Promise<void> {
+    const existenceOnly = new Set((request.existenceOnly ?? []).map(objectRefKey))
+    await this.locks.lockObjects(projectId, {
+      write: [
+        ...request.objects.filter((ref) => !existenceOnly.has(objectRefKey(ref))),
+        ...request.incidentObjects,
+        ...request.links.map((ref) => ref.source),
+        ...request.linkScopes.map((scope) => scope.source),
+        ...request.points.map((point) => point.series.object),
+      ],
+      exists: [...(request.existenceOnly ?? []), ...request.links.map((ref) => ref.target)],
+    })
   }
 
   async readState(input: ReadMaterializationStateInput): Promise<MaterializationState> {
@@ -757,47 +786,6 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
     `
     return row ?? null
   }
-}
-
-function materializationLockKeys(header: MaterializationPlanHeader): string[] {
-  const { commit, expected } = header
-  const origin = originColumns(commit.origin)
-  return [
-    ontologyLockKey("commit-id", commit.projectId, commit.id),
-    ontologyLockKey("commit-idempotency", commit.projectId, commit.idempotencyKey),
-    ...(origin.runId === null
-      ? []
-      : [
-          ontologyLockKey(
-            "commit-origin",
-            commit.projectId,
-            origin.kind,
-            origin.runId,
-            origin.batchOrdinal === null ? "" : String(origin.batchOrdinal)
-          ),
-        ]),
-    ...expected.sources.map((value) =>
-      ontologyLockKey("source", commit.projectId, value.source.projectionId)
-    ),
-    ...expected.objects.map((value) =>
-      ontologyLockKey("object", commit.projectId, objectRefKey(value.ref))
-    ),
-    ...expected.links.map((value) =>
-      ontologyLockKey("link", commit.projectId, linkRefKey(value.ref))
-    ),
-    ...expected.linkScopes.map((value) =>
-      ontologyLockKey(
-        "link-scope",
-        commit.projectId,
-        value.source.objectTypeId,
-        value.source.primaryId,
-        value.linkId
-      )
-    ),
-    ...expected.points.map((value) =>
-      ontologyLockKey("point", commit.projectId, telemetryPointKey(value.series, value.at))
-    ),
-  ]
 }
 
 const STATISTICS_MINIMUM_CHANGES = 1_000

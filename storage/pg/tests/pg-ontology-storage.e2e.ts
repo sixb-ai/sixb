@@ -7,7 +7,7 @@ import {
 import postgres from "postgres"
 import type { PostgresStorage } from "../src"
 import { quoteIdent } from "../src/migrations"
-import { createTestStorage, disposeTestStorage, type TestStorage } from "./helpers"
+import { createTestStorage, disposeTestStorage, type TestStorage, waitForLockWait } from "./helpers"
 
 runOntologyStorageContractSuite("PostgreSQL ontology storage contract", {
   createStorage: async () => (await createTestStorage()).storage,
@@ -25,7 +25,8 @@ async function createSchemaStorage(): Promise<PostgresStorage> {
 runMaterializerStorageContractSuite("PostgreSQL materializer storage contract", {
   createStorage: createSchemaStorage,
   cleanup: disposeTestStorage,
-  concurrentTransactions: true,
+  waitForLockWait: (storage, competing) =>
+    waitForLockWait(created.get(storage)!.connectionString, competing),
   restoreFromClusterAhead(storage) {
     // A billion transactions ahead of this cluster, for commits and plans alike.
     return withDatabase(storage, async (sql, schema) => {

@@ -42,9 +42,9 @@ export class PgActionRunStorage implements ActionRunStorage {
 
     // A conflict with a committed record is answered as a refusal rather than raised: a raised
     // unique violation would abort the caller's transaction before the error could say what
-    // conflicted. A conflict with a concurrent transaction's insert waits for that transaction;
-    // under the serializable isolation of an Action commit, it then fails with a serialization
-    // error, which the Materializer retries into a replay of the commit that won.
+    // conflicted. A conflict with a concurrent transaction's insert waits for that transaction.
+    // Two commits of one run never meet here: the second waits for the first at their shared
+    // identity, then replays it.
     const [row] = await this.sql<DatabaseRow[]>`
       INSERT INTO action_runs (
         project_id,

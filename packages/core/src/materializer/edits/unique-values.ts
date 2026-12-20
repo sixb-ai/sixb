@@ -148,7 +148,8 @@ export class WorkingUniqueValues {
 /**
  * Rejects a commit whose author read a unique value as unclaimed when an object now holds it: an
  * Action that found nothing and creates the holder is then replayed against the current state,
- * instead of failing on the duplicate.
+ * instead of failing on the duplicate. `editLocks` holds these values, so none is taken between this
+ * read and the commit.
  */
 export async function assertValuesUnclaimed(
   context: Pick<MaterializerContext, "batching">,

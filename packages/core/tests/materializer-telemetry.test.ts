@@ -645,13 +645,13 @@ describe("ontology materializer telemetry", () => {
     await expect(materializer.telemetry.append(projectionAppend)).resolves.toMatchObject({
       created: true,
     })
-    expect(storage.transactions).toEqual([{ isolation: "serializable" }])
+    expect(storage.transactions).toEqual([{ isolation: "readCommitted" }])
 
     storage.transactions = []
     await expect(materializer.telemetry.append(projectionAppend)).resolves.toMatchObject({
       created: false,
     })
-    expect(storage.transactions).toEqual([{ isolation: "serializable" }])
+    expect(storage.transactions).toEqual([{ isolation: "readCommitted" }])
 
     const runtimeAppend = {
       source: { kind: "runtime" as const, requestId: "runtime-cheap-replay" },
@@ -661,13 +661,13 @@ describe("ontology materializer telemetry", () => {
     await expect(materializer.telemetry.append(runtimeAppend)).resolves.toMatchObject({
       created: true,
     })
-    expect(storage.transactions).toEqual([{ isolation: "serializable" }])
+    expect(storage.transactions).toEqual([{ isolation: "readCommitted" }])
 
     storage.transactions = []
     await expect(materializer.telemetry.append(runtimeAppend)).resolves.toMatchObject({
       created: false,
     })
-    expect(storage.transactions).toEqual([{ isolation: "serializable" }])
+    expect(storage.transactions).toEqual([{ isolation: "readCommitted" }])
   })
 
   test("uses physical input size for telemetry batch continuation after equal deduplication", async () => {

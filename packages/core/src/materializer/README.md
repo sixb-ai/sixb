@@ -27,8 +27,10 @@ normalize + validate intent
   -> derive deterministic identity
   -> validate the execution/authority binding
   -> persist or verify the durable execution
-  -> verify run ownership when run-backed and check replay
-  -> begin serializable materialization session
+  -> verify run ownership when run-backed
+  -> lock the commit's identity, its types and the objects it names
+  -> check replay
+  -> begin materialization session
   -> resolve effective state
   -> diff against committed state
   -> stage deterministic work
@@ -42,6 +44,22 @@ their session; a projection replacement stages it on the candidate's durable pla
 way the Materializer plans and storage applies: it validates cardinality, writes every item in
 phase order and sequences the events, so planned rows are not read back to be sent again. Vector
 profiles see the changed objects first, while those still hold their previous values.
+
+## Concurrent commits
+
+Commits that overlap end as if they had run one after the other, whatever the storage. SQLite and
+in-memory storage run one write transaction at a time. PostgreSQL runs them side by side, and holds
+back those that meet: `materializations.lock` gives it, before anything is read, the types a commit
+touches, what it does to each object it names, and the unique values it expects free
+(`execution/commit-locks.ts`). What an author found missing is held like what it found. An object a
+commit only comes to later, such as the other end of a link it deletes, is locked as `streamState`
+reads it; a link's target is read `existenceOnly`, so two objects can link to one at once.
+
+A commit that still loses runs again (`withSerializationRetry`): after a deadlock, or after a write
+that found its row moved since it was planned. The last attempt runs `alone` on every type it names,
+and what it throws is final. A stale expectation is never retried: it is the caller's read conflict.
+
+`testing/concurrent-commits-contract.ts` states what every provider guarantees.
 
 ## Durable ownership
 
@@ -107,7 +125,7 @@ endpoints), so its cost follows the commits, not the plan. A plan older than the
 still keeps (PostgreSQL purge can race a plan's opening) is checked whole.
 
 A refresh that finds no more stale identities than `transactionReplanRows` (one state page) plans
-them inside the commit transaction, where nothing changes them again, and commits. More are given
+them inside the commit transaction, which holds the types it reads alone, and commits. More are given
 back to another round outside it. A commit that keeps finding many stale identities gives the
 delivery back after three rounds; the next delivery resumes the same plan, as does any redelivery
 of the run, unless the active source the plan replaces moved meanwhile: the plan then starts over.
@@ -143,12 +161,12 @@ describe a different change. Staging resumes by reading the entries again from t
 sound because they are deterministic for the pinned dataset version and definition.
 
 Projection runs finish only through `projections.finishRun(...)`, including a failure found before
-materialization began. For a replacement run, its serializable transaction reads the run's ontology
-commit first, and the commit decides: a run whose commit landed ends `succeeded`, whatever the
-caller asked, and one without a commit cannot succeed. The commit is checked against the identity
-stored on the run, not the deployed definition, so a run pinned to a definition a deploy has since
-replaced can still end. Any other end releases the run's candidate before the fenced run
-transition. Only a telemetry success must match the deployed definition.
+materialization began. For a replacement run, its transaction locks the run, which waits for a
+commit still landing, then reads that commit, which decides: a run whose commit landed ends
+`succeeded`, whatever the caller asked, and one without a commit cannot succeed. The commit is
+checked against the identity stored on the run, not the deployed definition, so a run pinned to a
+definition a deploy has since replaced can still end. Any other end releases the run's candidate
+before the fenced run transition. Only a telemetry success must match the deployed definition.
 
 A replacement run ends `superseded`, without materializing, when a run of the same projection
 pinned to a later dataset version is queued, running, or succeeded, and the run has nothing worth

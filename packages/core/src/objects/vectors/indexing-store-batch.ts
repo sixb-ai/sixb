@@ -12,9 +12,9 @@ import {
 } from "./indexing-shared"
 
 /**
- * Publish a current subset atomically; reprepare conflicts without repeating inference. Groups
- * published at once can fail each other's serializable commit, so that conflict is retried here too,
- * at once, rather than waiting for the job's delivery retry.
+ * Publish a current subset atomically; reprepare conflicts without repeating inference. A commit
+ * that lost to others on each of its attempts is retried here too, at once, rather than waiting for
+ * the job's delivery retry.
  */
 export async function storeVectorBatch(
   runtime: SixbHostContext,

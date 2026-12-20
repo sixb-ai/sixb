@@ -48,6 +48,7 @@ import {
   createTestActionRunRecord,
   recordTestActionRun,
 } from "./action-execution"
+import { pauseBefore } from "./paused-storage"
 import {
   createTestProjectionExecution,
   endTestProjectionRun,
@@ -58,8 +59,11 @@ import {
 export interface MaterializerStorageContractProvider<TStorage extends Storage> {
   readonly createStorage: () => TStorage | Promise<TStorage>
   readonly cleanup?: (storage: TStorage) => void | Promise<void>
-  /** Write transactions run side by side instead of one after another. */
-  readonly concurrentTransactions?: boolean
+  /**
+   * Write transactions run side by side instead of one after another. Resolves once `competing`
+   * waits on a lock another transaction holds, or once it settles without waiting.
+   */
+  readonly waitForLockWait?: (storage: TStorage, competing: Promise<unknown>) => Promise<void>
   /**
    * Moves the transaction ids that commits and plans recorded far ahead of the store's own, as a
    * logical restore from a cluster further along leaves them.
@@ -195,6 +199,8 @@ export function runMaterializerStorageContractSuite<TStorage extends Storage>(
   name: string,
   provider: MaterializerStorageContractProvider<TStorage>
 ): void {
+  const { waitForLockWait } = provider
+
   // Regression: replacing previousSourceRows with only the latest manifest loses "a" at v3.
   // Removing root retirement checks from cleanup deletes "a" when v1 becomes terminal.
   test(`${name} retains current roots across deltas, cleanup, overrides and full replacement`, async () => {
@@ -999,7 +1005,7 @@ export function runMaterializerStorageContractSuite<TStorage extends Storage>(
   })
 
   // A store whose transactions run one after another cannot read beside one in flight.
-  if (provider.concurrentTransactions) {
+  if (waitForLockWait) {
     test(`${name} reads state without what a commit in flight applied`, async () => {
       const createdStorage = await provider.createStorage()
       const storage = requireContractStorage(createdStorage)
@@ -1888,10 +1894,11 @@ export function runMaterializerStorageContractSuite<TStorage extends Storage>(
   })
 
   // Two processes can execute one run id, each under an execution of its own, and commit its edits
-  // at the same time: the second commit waits for the first, then replays it and is refused.
-  // Removal proof: drop `recordActionRun` from `executeEditTransaction`
-  // (`materializer/edits/commit.ts`), and no record holds the run that committed.
-  if (provider.concurrentTransactions) {
+  // at the same time: the second commit waits for the first before it reads anything, then replays
+  // it and is refused. Removal proof: drop `recordActionRun` from `executeEditTransaction`
+  // (`materializer/edits/commit.ts`), and no record holds the run that committed. Drop
+  // `identityKeys` from PostgreSQL's `lockCommit`, and the second commit has to run again.
+  if (waitForLockWait) {
     test(`${name} commits a run id once when two of its executions commit together`, async () => {
       const createdStorage = await provider.createStorage()
       const storage = requireContractStorage(createdStorage)
@@ -1946,8 +1953,7 @@ export function runMaterializerStorageContractSuite<TStorage extends Storage>(
         await paused.reached
 
         let retries = 0
-        const recording = observeActionRunRecords(storage)
-        const second = contractMaterializer(recording.storage, {
+        const second = contractMaterializer(storage, {
           onSerializationRetry: () => {
             retries += 1
           },
@@ -1958,8 +1964,7 @@ export function runMaterializerStorageContractSuite<TStorage extends Storage>(
             () => null,
             (error: unknown) => error
           )
-        // Its transaction reads before the first one commits, and then records the run too.
-        await recording.reached
+        await waitForLockWait(createdStorage, second)
         paused.release()
 
         await expect(first).resolves.toMatchObject({ created: true })
@@ -1968,7 +1973,7 @@ export function runMaterializerStorageContractSuite<TStorage extends Storage>(
         expect(refused instanceof MaterializationConflictError ? refused.kind : refused).toBe(
           "idempotency"
         )
-        expect(retries).toBeGreaterThan(0)
+        expect(retries).toBe(0)
         expect(
           await storage.actionRuns.getById({ projectId: CONTRACT_PROJECT, id: "shared-run" })
         ).toMatchObject({ executionId: firstRun.executionId })
@@ -1981,12 +1986,11 @@ export function runMaterializerStorageContractSuite<TStorage extends Storage>(
   }
 
   // Two commits fence the same read of one object, as an Action's commit fences its subject. The
-  // second opens its transaction, then the first commits: its fenced read fails as a serialization
-  // conflict, the retry reads afresh, and the read conflict is what it reports.
-  // Removal proof: in PostgreSQL's `begin()`, release the failed session with
-  // `await this.sessions.release(session)`: its DELETE fails with 25P02 and nothing retries.
-  if (provider.concurrentTransactions) {
-    test(`${name} retries a commit whose fenced read a concurrent commit changed`, async () => {
+  // second waits for the first before it reads the object, and reports the read conflict at once.
+  // Removal proof: make PostgreSQL's `lockCommit` and `lockHeader` lock no object; the second then
+  // reads the old revision, and only a retry finds that it changed.
+  if (waitForLockWait) {
+    test(`${name} refuses a commit whose fenced read a concurrent commit changed`, async () => {
       const createdStorage = await provider.createStorage()
       const storage = requireContractStorage(createdStorage)
       const ref = deviceRef("shared")
@@ -2034,25 +2038,22 @@ export function runMaterializerStorageContractSuite<TStorage extends Storage>(
         const committing = rename(first.storage, "first", fence)
         await first.reached
 
-        // Its transaction is open, and has read, before the first commit lands.
-        const second = pauseBefore(storage, "begin")
-        const refused = rename(second.storage, "second", fence, () => {
+        const refused = rename(storage, "second", fence, () => {
           retries += 1
         }).then(
           () => null,
           (error: unknown) => error
         )
-        await second.reached
+        await waitForLockWait(createdStorage, refused)
         first.release()
         await expect(committing).resolves.toMatchObject({ created: true })
-        second.release()
 
         const error = await refused
         expect(error).toBeInstanceOf(MaterializationConflictError)
         expect(error instanceof MaterializationConflictError ? error.kind : error).toBe(
           "expectation"
         )
-        expect(retries).toBe(1)
+        expect(retries).toBe(0)
         expect(await device(storage, "shared")).toMatchObject({ properties: { name: "first" } })
       } finally {
         await provider.cleanup?.(createdStorage)
@@ -2060,9 +2061,151 @@ export function runMaterializerStorageContractSuite<TStorage extends Storage>(
     })
   }
 
+  if (waitForLockWait) {
+    // The replacement decided that `b` goes, with no link to take along. Removal proof: pass
+    // `alone: false` in `executeProjectionTransaction` (`materializer/projections/replace.ts`), and
+    // the link is committed to an object that is gone.
+    test(`${name} holds back an edit of the types a replacement is applying`, async () => {
+      const createdStorage = await provider.createStorage()
+      const storage = requireContractStorage(createdStorage)
+      const paused = pauseBefore(storage, "apply")
+      try {
+        await publishDevices(contractMaterializer(storage), storage, 1, [
+          sourceEntry("a", "A"),
+          sourceEntry("b", "B"),
+        ])
+        const replacing = publishDevices(contractMaterializer(paused.storage), storage, 2, [
+          sourceEntry("a", "A2"),
+        ])
+        await paused.reached
+
+        const linking = contractMaterializer(storage)
+          .withScope(runtimeScope())
+          .edits.commit({
+            mode: "atomic",
+            source: { kind: "runtime", requestId: "link-beside-replacement" },
+            operations: [
+              {
+                id: "link",
+                kind: "link.upsert",
+                ref: { source: deviceRef("a"), linkId: "peers", target: deviceRef("b") },
+              },
+            ],
+            expectedObjects: [],
+            expectedLinks: [],
+            expectedLinkScopes: [],
+          })
+          .then(
+            () => null,
+            (error: unknown) => error
+          )
+        await waitForLockWait(createdStorage, linking)
+        paused.release()
+
+        await expect(replacing).resolves.toMatchObject({ created: true })
+        expect(await linking).toBeInstanceOf(MaterializationValidationError)
+        expect(await device(storage, "a")).toMatchObject({ properties: { name: "A2" } })
+        expect(await device(storage, "b")).toBeNull()
+        expect(
+          await storage.objects.listLinks({
+            projectId: CONTRACT_PROJECT,
+            objectTypeId: Device.id,
+            objectId: "a",
+          })
+        ).toEqual([])
+      } finally {
+        paused.release()
+        await provider.cleanup?.(createdStorage)
+      }
+    })
+
+    // The plan was refreshed, and the edit is of a type it never read. Removal proof: in
+    // PostgreSQL's `boundReplacementPlan`, refuse a plan whenever `committedSince` says so.
+    test(`${name} applies a replacement beside an edit of another type`, async () => {
+      const createdStorage = await provider.createStorage()
+      const storage = requireContractStorage(createdStorage)
+      const paused = pauseBefore(storage, "begin")
+      const other = { objectTypeId: ConflictDevice.id, primaryId: "other" }
+      try {
+        const replacing = publishDevices(contractMaterializer(paused.storage), storage, 1, [
+          sourceEntry("a", "A"),
+        ])
+        await paused.reached
+
+        await contractMaterializer(storage)
+          .withScope(runtimeScope())
+          .edits.commit({
+            mode: "atomic",
+            source: { kind: "runtime", requestId: "edit-beside-replacement" },
+            operations: [
+              {
+                id: "create",
+                kind: "object.create",
+                ref: other,
+                properties: { id: "other", name: "Other", state: "on" },
+              },
+            ],
+            expectedObjects: [],
+            expectedLinks: [],
+            expectedLinkScopes: [],
+          })
+        paused.release()
+
+        await expect(replacing).resolves.toMatchObject({ created: true })
+        expect(await device(storage, "a")).toMatchObject({ properties: { name: "A" } })
+        expect(
+          await storage.objects.getByPrimaryId({ projectId: CONTRACT_PROJECT, ...other })
+        ).not.toBeNull()
+      } finally {
+        paused.release()
+        await provider.cleanup?.(createdStorage)
+      }
+    })
+
+    // A worker gives a run up while the commit it sent is still landing. Removal proof: run
+    // `finishProjectionRun` under `isolation: "serializable"` without its retry; its snapshot
+    // misses the commit it waited for, and the run cannot end.
+    test(`${name} ends a run as succeeded when its commit lands meanwhile`, async () => {
+      const createdStorage = await provider.createStorage()
+      const storage = requireContractStorage(createdStorage)
+      const paused = pauseBefore(storage, "finalize")
+      try {
+        const execution = await claimDevices(storage, 1)
+        const replacing = publishDevices(
+          contractMaterializer(paused.storage),
+          storage,
+          1,
+          [sourceEntry("a", "A")],
+          execution
+        )
+        await paused.reached
+
+        const bound = await projectionMaterializer(
+          contractMaterializer(storage),
+          storage,
+          devices.id,
+          execution.projectionRunId
+        )
+        const ending = endTestProjectionRun(bound, {
+          source: { projectionId: devices.id },
+          datasetVersion: deviceVersion(1),
+          execution,
+        })
+        await waitForLockWait(createdStorage, ending)
+        paused.release()
+
+        await expect(replacing).resolves.toMatchObject({ created: true })
+        expect(await ending).toMatchObject({ status: "succeeded" })
+      } finally {
+        paused.release()
+        await provider.cleanup?.(createdStorage)
+      }
+    })
+  }
+
   // Removal proof: in PostgreSQL's `committedSince`, count only commits at or past the
   // watermark's xmax; the edit, in flight when the plan opened, is then taken as seen.
-  if (provider.concurrentTransactions) {
+  if (waitForLockWait) {
     test(`${name} plans again what a commit in flight when the plan opened changed`, async () => {
       const createdStorage = await provider.createStorage()
       const storage = requireContractStorage(createdStorage)
@@ -2772,85 +2915,6 @@ function observePlanning(
     })
   }
   return observe(storage, false)
-}
-
-/** Resolves `reached` when a transaction of `storage` first records an Action run. */
-function observeActionRunRecords(storage: ContractStorage) {
-  const reached = Promise.withResolvers<void>()
-  const observed = new Proxy(storage, {
-    get(target, property) {
-      if (property !== "transaction") {
-        const value = Reflect.get(target, property, target)
-        return typeof value === "function" ? value.bind(target) : value
-      }
-      return (run: (tx: Storage) => unknown, options?: Parameters<Storage["transaction"]>[1]) =>
-        target.transaction((tx) => {
-          const actionRuns = tx.actionRuns
-          if (!actionRuns) return run(tx)
-          const recording: ActionRunStorage = {
-            record: (input) => {
-              reached.resolve()
-              return actionRuns.record(input)
-            },
-            recordEffects: (input) => actionRuns.recordEffects(input),
-            getById: (input) => actionRuns.getById(input),
-            getByExecutionIds: (input) => actionRuns.getByExecutionIds(input),
-            list: (input) => actionRuns.list(input),
-          }
-          return run(
-            new Proxy(tx, {
-              get: (store, key) =>
-                key === "actionRuns" ? recording : Reflect.get(store, key, store),
-            })
-          )
-        }, options)
-    },
-  })
-  return { storage: observed, reached: reached.promise }
-}
-
-/** The same storage, whose transactions wait before `step` until `release` is called. */
-function pauseBefore(storage: ContractStorage, step: "begin" | "finalize") {
-  let reach!: () => void
-  const reached = new Promise<void>((resolve) => {
-    reach = resolve
-  })
-  let release!: () => void
-  const released = new Promise<void>((resolve) => {
-    release = resolve
-  })
-  const paused = new Proxy(storage, {
-    get(target, property) {
-      if (property !== "transaction") {
-        const value = Reflect.get(target, property, target)
-        return typeof value === "function" ? value.bind(target) : value
-      }
-      return (run: (tx: Storage) => unknown, options?: Parameters<Storage["transaction"]>[1]) =>
-        target.transaction((tx) => {
-          const materializations = new Proxy(tx.ontology.materializations, {
-            get(store, key) {
-              const value = Reflect.get(store, key, store)
-              if (key !== step) return typeof value === "function" ? value.bind(store) : value
-              return async (...args: unknown[]) => {
-                reach()
-                await released
-                return Reflect.apply(value, store, args)
-              }
-            },
-          })
-          const ontology = new Proxy(tx.ontology, {
-            get: (store, key) =>
-              key === "materializations" ? materializations : Reflect.get(store, key, store),
-          })
-          return run(
-            new Proxy(tx, {
-              get: (store, key) => (key === "ontology" ? ontology : Reflect.get(store, key, store)),
-            })
-          )
-        }, options)
-    },
-  })
-  return { storage: paused, reached, release }
 }
 
 function deviceVersion(version: number) {
