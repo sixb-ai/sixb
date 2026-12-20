@@ -86,6 +86,15 @@ API, worker, and orchestrator processes apply storage migrations at startup. If 
 
 PostgreSQL serializes concurrent migrations. With SQLite, run migrations separately before starting multiple processes against the same file.
 
+## Memory
+
+A process sizes its dataset engine, and how many pipelines and syncs it runs at once, from the memory it can use:
+
+- **In a container with a memory limit**: all of it. Run one service per container.
+- **Otherwise**: a third of the machine's, so that the web server, the orchestrator and the workers fit on one server.
+
+When another number of Sixb processes share that memory, set `SIXB_HOST_PROCESSES` to it on each one: `1` for workers alone on their server, for example. [`sixb deploy`](servers.md) sets it for you.
+
 ## Scaling and health
 
 API and browser services can run multiple replicas. Workers can also scale through replicas or [concurrency settings](../cli/overview.md#worker-options).
