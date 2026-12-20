@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import {
   col,
+  type DatasetDefinition,
   defineDataset,
   defineObjectType,
   defineProjection,
@@ -16,6 +17,7 @@ import type {
   ExpectedLinkScopeRevision,
   ExpectedObjectRevision,
   OntologyObjectRef,
+  ProjectionSourceEntry,
 } from "../materialization"
 import {
   createLinkScopeFingerprint,
@@ -25,8 +27,8 @@ import {
 } from "../materializer"
 import type { OntologyMaterializerDependencies } from "../materializer/materializer"
 import { migrateStorage } from "../storage/migrations"
-import type { UniqueValueRef } from "../storage/ontology"
-import { pauseBefore } from "./paused-storage"
+import type { MaterializationStatePage, UniqueValueRef } from "../storage/ontology"
+import { pauseAfterRead, pauseBefore } from "./paused-storage"
 import { endTestProjectionRun, startTestProjectionRun } from "./projection-execution"
 
 /**
@@ -77,6 +79,9 @@ const ontology = new OntologyRegistry({ sources: [Device, Site] })
 const ends = { schema: [col("source_id", "string"), col("target_id", "string")] }
 const parents = defineDataset("concurrent_contract_parents", ends)
 const peers = defineDataset("concurrent_contract_peers", ends)
+const devices = defineDataset("concurrent_contract_devices", {
+  schema: [col("id", "string"), col("name", "string")],
+})
 const projections = new ProjectionRegistry({
   projections: [
     defineProjection(parents.id, Device.l.parent)
@@ -87,9 +92,12 @@ const projections = new ProjectionRegistry({
       .fromDataset(peers)
       .sourceField("source_id")
       .targetField("target_id"),
+    defineProjection(devices.id, Device)
+      .fromDataset(devices)
+      .properties({ id: "id", name: "name" }),
   ],
   ontology,
-  datasetsById: new Map([parents, peers].map((dataset) => [dataset.id, dataset] as const)),
+  datasetsById: new Map([parents, peers, devices].map((dataset) => [dataset.id, dataset] as const)),
 })
 
 type Write = (commits: ReturnType<typeof writer>) => Promise<unknown>
@@ -434,6 +442,91 @@ export function runConcurrentCommitsContractSuite<TStorage extends Storage>(
       })
     })
 
+    // In the four tests below a projection commits once an edit has read part of what it decides
+    // from, or the other way round. Nothing of what they leave would be repaired later: a source
+    // skips what it holds already.
+
+    // Removal proof, for PostgreSQL: count a restore among the `creates` of `editObjectLocks`. The
+    // restore then finds no object, reads the link next, and takes it from the object just created.
+    test("keeps the links of an object its source brings while an edit restores it", async () => {
+      await withDevices(["a"], async (storage) => {
+        await projectLink(storage, "peers", "a", "b")
+
+        const race = await overlap(
+          storage,
+          (first) => first.edit([restore("b")]),
+          (second) => second.project(devices, 1, [asserted("b")]),
+          { holdFirstAfterReading: ({ objects }) => objects.length > 0 }
+        )
+
+        expect(race).toMatchObject({ first: "committed", second: "committed" })
+        expect(await device(storage, "b")).toMatchObject({ properties: { name: "projected" } })
+        expect(await links(storage, "a")).toEqual(["peers:b"])
+      })
+    })
+
+    // Removal proof, for PostgreSQL: the same, and never `lockHidden` in `streamState`.
+    test("keeps an object its source brings back while an edit restores it", async () => {
+      await withDevices([], async (storage) => {
+        await hideProjected(storage, "b")
+
+        const race = await overlap(
+          storage,
+          (first) => first.edit([restore("b")]),
+          (second) => second.project(devices, 3, [asserted("b")]),
+          { holdFirstAfterReading: ({ objects }) => objects.length > 0 }
+        )
+
+        expect(race).toMatchObject({ first: "committed", second: "committed" })
+        expect(await device(storage, "b")).toMatchObject({ properties: { name: "projected" } })
+      })
+    })
+
+    // Removal proof, for PostgreSQL: never `lockHidden` in `streamState`. Whichever reads first
+    // decides without the other: the object lacks what only its source gives.
+    for (const reads of ["edit", "projection"] as const) {
+      test(`keeps what its source gives an object an edit makes again, the ${reads} reading first`, async () => {
+        await withDevices([], async (storage) => {
+          await hideProjected(storage, "b")
+
+          const edit: Write = (commits) => commits.edit([upsert("b", { state: "on" })])
+          const projection: Write = (commits) => commits.project(devices, 3, [asserted("b")])
+          const race = await overlap(
+            storage,
+            reads === "edit" ? edit : projection,
+            reads === "edit" ? projection : edit,
+            { holdFirstAfterReading: ({ objects }) => objects.length > 0 }
+          )
+
+          expect(race).toMatchObject({ first: "committed", second: "committed" })
+          expect(await device(storage, "b")).toMatchObject({
+            properties: { name: "projected", state: "on" },
+          })
+        })
+      })
+    }
+
+    // Removal proof: read the links of every object a restore names, in `buildEditReadSet`. The
+    // restore holds the link it read, whose source is missing, while the link's own source drops it.
+    test("shows no link its source drops while an edit restores its target", async () => {
+      await withDevices(["b"], async (storage) => {
+        await projectLink(storage, "peers", "a", "b")
+
+        const race = await overlap(
+          storage,
+          (first) => first.edit([restore("b")]),
+          async (second) => {
+            await second.project(peers, 2, [])
+            await second.edit([create("a", {})])
+          },
+          { holdFirstAfterReading: ({ links }) => links.length > 0 }
+        )
+
+        expect(race).toMatchObject({ first: "committed", second: "committed" })
+        expect(await links(storage, "a")).toEqual([])
+      })
+    })
+
     test("runs two commits that cross one after the other", async () => {
       await withDevices(["a", "b"], async (storage) => {
         const race = await overlap(
@@ -482,10 +575,14 @@ export function runConcurrentCommitsContractSuite<TStorage extends Storage>(
     options: {
       /** `begin` holds `first` with only what it names locked, before it reads. */
       readonly holdFirstBefore?: "begin" | "finalize"
+      /** Holds `first` in the middle of its reading instead, once a page matches. */
+      readonly holdFirstAfterReading?: (page: MaterializationStatePage) => boolean
       readonly secondOnLastAttempt?: boolean
     } = {}
   ) {
-    const paused = pauseBefore(storage, options.holdFirstBefore ?? "finalize")
+    const paused = options.holdFirstAfterReading
+      ? pauseAfterRead(storage, options.holdFirstAfterReading)
+      : pauseBefore(storage, options.holdFirstBefore ?? "finalize")
     let firstRuns = 1
     const holding = outcome(
       first(
@@ -563,6 +660,11 @@ function writer(
           { series: { object: deviceRef(primaryId), propertyId: "temperature" }, at, value },
         ],
       }),
+    project: (
+      dataset: DatasetDefinition,
+      version: number,
+      entries: readonly ProjectionSourceEntry[]
+    ) => projectVersion(storage, dataset, version, entries),
   }
 }
 
@@ -613,6 +715,10 @@ function patch(primaryId: string, set: Properties): OntologyEditOperation {
   }
 }
 
+function restore(primaryId: string): OntologyEditOperation {
+  return { id: `restore-${primaryId}`, kind: "object.restore", ref: deviceRef(primaryId) }
+}
+
 function remove(object: Named): OntologyEditOperation {
   const ref = refOf(object)
   return { id: `delete-${ref.primaryId}`, kind: "object.delete", ref }
@@ -639,6 +745,22 @@ function value(propertyId: string, valueKey: string): UniqueValueRef {
   return { objectTypeId: Device.id, propertyId, valueKey }
 }
 
+/** What the devices' source says of one. */
+function asserted(primaryId: string): ProjectionSourceEntry {
+  const ref = deviceRef(primaryId)
+  return {
+    root: { kind: "object", ref },
+    assertions: [{ kind: "object", ref, properties: { name: "projected" } }],
+  }
+}
+
+/** Leaves only the edit that deleted a device its source no longer holds. */
+async function hideProjected(storage: Storage, primaryId: string): Promise<void> {
+  await projectVersion(storage, devices, 1, [asserted(primaryId)])
+  await writer(storage, "hide").edit([remove(primaryId)])
+  await projectVersion(storage, devices, 2, [])
+}
+
 /** Has a source link two objects, whether they exist or not. */
 async function projectLink(
   storage: Storage,
@@ -646,29 +768,52 @@ async function projectLink(
   sourceId: string,
   targetId: string
 ): Promise<void> {
-  const dataset = linkId === "parent" ? parents : peers
+  const ref = { source: deviceRef(sourceId), linkId, target: deviceRef(targetId) }
+  await projectVersion(storage, linkId === "parent" ? parents : peers, 1, [
+    { root: { kind: "link", ref }, assertions: [{ kind: "link", ref }] },
+  ])
+}
+
+/** Runs the projection of a dataset over one whole version. */
+async function projectVersion(
+  storage: Storage,
+  dataset: DatasetDefinition,
+  version: number,
+  entries: readonly ProjectionSourceEntry[]
+): Promise<void> {
   const source = { projectionId: dataset.id }
   const datasetVersion = {
     datasetId: dataset.id,
-    versionId: `${dataset.id}-v1`,
-    createdAt: "2026-01-01T00:00:00.000Z",
+    versionId: `${dataset.id}-v${version}`,
+    createdAt: `2026-01-0${version}T00:00:00.000Z`,
   }
-  const resolved = projections.resolveSource(dataset.id)
-  const runId = `${dataset.id}-run`
-  const { execution } = await startTestProjectionRun(storage, {
-    id: runId,
-    projectId: PROJECT,
-    identity: {
-      projectionId: dataset.id,
-      datasetVersion,
-      ontologyRevision: resolved.ontologyRevision,
-      projectionRevision: resolved.projectionRevision,
-      ownershipHash: resolved.ownershipHash,
-      projectionKind: "link",
-      protocol: "replacement",
-    },
-    target: { sourceObjectTypeId: Device.id, targetObjectTypeId: Device.id },
-  })
+  const { ontologyRevision, projectionRevision, ownershipHash } = projections.resolveSource(
+    dataset.id
+  )
+  const runId = `${dataset.id}-run-${version}`
+  const identity = {
+    projectionId: dataset.id,
+    datasetVersion,
+    ontologyRevision,
+    projectionRevision,
+    ownershipHash,
+    protocol: "replacement",
+  } as const
+  const run = { id: runId, projectId: PROJECT }
+  const { execution } = await startTestProjectionRun(
+    storage,
+    dataset === devices
+      ? {
+          ...run,
+          identity: { ...identity, projectionKind: "object" },
+          target: { objectTypeId: Device.id },
+        }
+      : {
+          ...run,
+          identity: { ...identity, projectionKind: "link" },
+          target: { sourceObjectTypeId: Device.id, targetObjectTypeId: Device.id },
+        }
+  )
 
   const stored = await storage.executions.getById({
     projectId: PROJECT,
@@ -687,13 +832,12 @@ async function projectLink(
     })
   )
 
-  const ref = { source: deviceRef(sourceId), linkId, target: deviceRef(targetId) }
   await bound.projections.replace({
     source,
     datasetVersion,
     execution,
     entries: (async function* () {
-      yield { root: { kind: "link", ref }, assertions: [{ kind: "link", ref }] }
+      yield* entries
     })(),
   })
   await endTestProjectionRun(bound, { source, datasetVersion, execution })

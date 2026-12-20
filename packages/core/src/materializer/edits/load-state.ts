@@ -102,17 +102,15 @@ export async function loadEditWorkingState(
 }
 
 /**
- * The objects created or upserted that do not exist yet. An upsert of one that exists changes no
- * link, so it neither reads its links nor holds the objects they belong to.
+ * The objects created, upserted or restored that do not exist yet. An operation on one that exists
+ * changes no link, so it neither reads its links nor holds the objects they belong to.
  */
 function appearingObjects(
   operations: Parameters<typeof buildEditReadSet>[1],
   objects: LoadingEditWorkingState["objects"]
 ): OntologyObjectRef[] {
   const appearing = new Map<string, OntologyObjectRef>()
-  for (const { kind, ref } of operations) {
-    if (kind !== "object.create" && kind !== "object.upsert") continue
-
+  for (const { ref } of operations.filter(isRevivingObjectOperation)) {
     const key = objectRefKey(ref)
     if (objects.get(key)?.before === null) appearing.set(key, ref)
   }
