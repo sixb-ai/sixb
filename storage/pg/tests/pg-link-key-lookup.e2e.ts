@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { jsonParameter } from "../src/ontology-storage/shared"
 import { createPgClient } from "../src/pg-client"
 import { createTestStorage, disposeTestStorage } from "./helpers"
 
@@ -63,6 +64,71 @@ test("a link looked up by its whole key from an expression reads one row, whatev
     const root = (plan[0]?.["QUERY PLAN"] as readonly { readonly Plan: PlanNode }[])[0]!.Plan
 
     expect(visits(root, "links")).toBe(20)
+  } finally {
+    await sql.end()
+    await disposeTestStorage(storage)
+  }
+}, 60_000)
+
+// Red proof: drop 153. Statistics taken before the project had link rows rate both link indexes
+// empty, and the planner reads a lookup by source through the target index: every link row, for
+// each key.
+test("a source's link rows are read from the index of the end they are looked up by", async () => {
+  const { storage, schemaName, connectionString } = await createTestStorage()
+  const sql = createPgClient({ connectionString, schemaName, max: 1 })
+  try {
+    // Rows without their roots, which the lookups do not read: no foreign key is checked.
+    await sql`SET session_replication_role = replica`
+
+    // Customers were imported and analyzed before any ticket linked to one.
+    await sql`
+      INSERT INTO ontology_source_rows (root_id, entity_kind, object_type_id, primary_id)
+      SELECT n, 'object', 'Customer', 'customer-' || n FROM generate_series(1, 10000) AS n
+    `
+    await sql`ANALYZE ontology_source_rows`
+    await sql`
+      INSERT INTO ontology_source_rows (
+        root_id, entity_kind, source_type_id, source_primary_id, link_id, target_type_id,
+        target_primary_id
+      )
+      SELECT n, 'link', 'Ticket', 'ticket-' || n, 'customer', 'Customer', 'customer-' || n
+      FROM generate_series(1, 10000) AS n
+    `
+
+    const keys = Array.from({ length: 20 }, (_, index) => ({
+      source_type_id: "Ticket",
+      source_primary_id: `ticket-${index + 1}`,
+      link_id: "customer",
+      target_type_id: "Customer",
+      target_primary_id: `customer-${index + 1}`,
+    }))
+    const read = async (end: "source" | "target") => {
+      const match =
+        end === "source"
+          ? sql`rows.source_type_id = requested.source_type_id
+              AND rows.source_primary_id = requested.source_primary_id
+              AND rows.link_id = requested.link_id`
+          : sql`rows.target_type_id = requested.target_type_id
+              AND rows.target_primary_id = requested.target_primary_id`
+      const plan = await sql`
+        EXPLAIN (ANALYZE, FORMAT JSON, TIMING OFF)
+        SELECT found.* FROM jsonb_to_recordset(${jsonParameter(sql, keys)})
+          AS requested(
+            source_type_id TEXT, source_primary_id TEXT, link_id TEXT, target_type_id TEXT,
+            target_primary_id TEXT
+          )
+        CROSS JOIN LATERAL (
+          SELECT rows.root_id FROM ontology_source_rows AS rows
+          WHERE rows.entity_kind = 'link' AND ${match}
+          OFFSET 0
+        ) AS found
+      `
+      const root = (plan[0]?.["QUERY PLAN"] as readonly { readonly Plan: PlanNode }[])[0]!.Plan
+      return visits(root, "ontology_source_rows")
+    }
+
+    expect(await read("source")).toBe(20)
+    expect(await read("target")).toBe(20)
   } finally {
     await sql.end()
     await disposeTestStorage(storage)

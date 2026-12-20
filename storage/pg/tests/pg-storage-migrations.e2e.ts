@@ -190,6 +190,7 @@ const SHIPPED_MIGRATIONS = [
   "150-projection-chunk-commits",
   "151-drop-replacement-plans",
   "152-telemetry-writers",
+  "153-link-source-row-indexes",
 ]
 
 const steps = postgresStorageMigrations.steps

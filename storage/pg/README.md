@@ -340,7 +340,9 @@ the whole table for each key.
 
 - **Lookups start from their keys.** The reads a chunk makes for its roots and links probe an index
   from each requested key, in a `LATERAL` with `OFFSET 0` the planner cannot flatten: no join order
-  can start from every row of the project, whatever the statistics say.
+  can start from every row of the project, whatever the statistics say. The two indexes of link
+  rows, by source and by target, each name their own end in their predicate, so a lookup by one end
+  cannot read the other's index and filter every link row.
 - **ANALYZE as tables grow** (`src/ontology-storage/statistics.ts`). Each commit counts the rows it
   changed in each type's partition, `objects` as a whole, `links`, `object_unique_values` and the
   source tables. Once a table's changes since its last refresh reach the rows it then held, and at

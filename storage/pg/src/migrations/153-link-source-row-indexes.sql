@@ -1,0 +1,18 @@
+-- A source's link rows are looked up by their source, to find who holds a place, and by their
+-- target, to find the links waiting for an object. Both indexes had the same predicate, so either
+-- could serve either lookup, the wrong one as a full scan filtering every link row. Statistics
+-- taken before a project had link rows rate both indexes empty, and the planner took the target
+-- index for source lookups: a chunk of a thousand links read every link row a thousand times, more
+-- with each chunk, until the next ANALYZE.
+--
+-- Each predicate now names the column its own lookups compare, which the other lookups do not
+-- imply. A link row has both ends, so each index holds the same rows as before.
+DROP INDEX idx_ontology_source_rows_link_source;
+CREATE INDEX idx_ontology_source_rows_link_source
+  ON ontology_source_rows (source_type_id, source_primary_id, link_id)
+  WHERE entity_kind = 'link' AND source_primary_id IS NOT NULL;
+
+DROP INDEX idx_ontology_source_rows_link_target;
+CREATE INDEX idx_ontology_source_rows_link_target
+  ON ontology_source_rows (target_type_id, target_primary_id)
+  WHERE entity_kind = 'link' AND target_primary_id IS NOT NULL;
