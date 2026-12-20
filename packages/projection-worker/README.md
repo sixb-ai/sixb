@@ -10,7 +10,7 @@ The worker claims a queued projection run straight from its row in storage. The 
 - validate the pinned projection and dataset-version identity
 - fence every commit with the token its claim returned
 - read the exact committed dataset version from lake storage
-- stage and atomically activate object/link replacement snapshots through the Materializer
+- bring object and link sources to that version in small commits, through the Materializer
 - append telemetry in resumable fixed physical batches
 - hand a transiently failed run back with its progress, to be claimed again after a backoff; end the run only on a confirmed outcome
 
@@ -29,13 +29,15 @@ await worker.start()
 
 ## Notes
 
-- Object/link projections are authoritative replacement snapshots: missing source assertions are
-  withdrawn when the candidate activates.
-- Replacement staging remains invisible until one atomic activation commit succeeds.
+- An object or link run applies its version in commits of about 1,000 rows, and readers see each one
+  as it lands. An attempt reads the version again from the start, and skips what the source already
+  holds: see [how a source is applied](../core/src/materializer/projections/README.md).
+- What the version no longer holds is withdrawn once the rest is read.
 - Telemetry resumes from its durable physical row offset and batch ordinal; terminal success
   requires a separately persisted EOF observation.
 - The run's lease owns liveness; the opaque execution token fences every durable write.
-- Retryable failures use capped exponential backoff and remain retryable without an attempt limit.
+- Retryable failures use capped exponential backoff. An object or link run whose attempts stop
+  getting further for an hour gives up (`replacement-stall.ts`); a telemetry run goes on trying.
 - Semantic outcomes live in `ontology_commits`; run records contain lifecycle and physical progress.
 - A projection that maps `userRef.fromEmail` or `userRef.fromId` reads the member directory once
   per run, before its first row, so every row of the run resolves against the same members. It
