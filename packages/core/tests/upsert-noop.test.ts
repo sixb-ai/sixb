@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { defineObjectType, link, prop } from "../src"
 import { objectBatchKey } from "../src/storage"
-import { getInMemoryOntologyStorageTestingAdapter } from "../src/storage/ontology/in-memory/testing"
-import { createTestSixb } from "../src/testing"
+import { createTestSixb, readLoggedEvents } from "../src/testing"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
 
 const Target = defineObjectType({
@@ -26,21 +25,14 @@ const Source = defineObjectType({
   ],
 })
 
-/**
- * Every published event is first a durable outbox fact, so the facts a mutation adds are exactly
- * the events it will emit. Reading them needs no wait for asynchronous delivery.
- */
 function createRuntime() {
   const deps = createTestRuntimeDeps()
   const sixb = createTestSixb({ ontology: [Source, Target], ...deps })
-  const facts = () => [
-    ...getInMemoryOntologyStorageTestingAdapter(deps.storage.ontology).snapshot().outbox.values(),
-  ]
-  /** The event types, sorted, that the mutations since the last call added to the outbox. */
+  /** The event types, sorted, that the mutations since the last call logged. */
   let seen = 0
-  const newFacts = () => {
-    const all = facts()
-    const added = all.slice(seen).map((row) => row.event.type)
+  const newFacts = async () => {
+    const all = await readLoggedEvents(deps.storage, sixb.execution.projectId)
+    const added = all.slice(seen).map((event) => event.type)
     seen = all.length
     return added.sort()
   }
@@ -59,12 +51,12 @@ describe("upsert no-op suppression", () => {
     const { deps, sixb, newFacts } = createRuntime()
     const source1 = await sixb.objects.upsert("noop-source", { id: "source-1", name: "One" })
     await sixb.objects.upsert("noop-source", { id: "source-2", name: "Before" })
-    expect(newFacts()).toEqual(["object.created", "object.created"])
+    expect(await newFacts()).toEqual(["object.created", "object.created"])
 
     expect(await sixb.objects.upsert("noop-source", { id: "source-1", name: "One" })).toEqual(
       source1
     )
-    expect(newFacts()).toEqual([])
+    expect(await newFacts()).toEqual([])
 
     const batch = [
       { properties: { id: "source-1", name: "One" } },
@@ -78,7 +70,7 @@ describe("upsert no-op suppression", () => {
       "source-3",
     ])
     if (results[0].ok) expect(results[0].value).toEqual(source1)
-    expect(newFacts()).toEqual(["object.created", "object.updated"])
+    expect(await newFacts()).toEqual(["object.created", "object.updated"])
 
     const rowsBeforeReplay = await deps.storage.objects.getByPrimaryIdBatch({
       projectId: sixb.execution.projectId,
@@ -88,7 +80,7 @@ describe("upsert no-op suppression", () => {
       })),
     })
     const replayed = await sixb.objects.upsertBatch("noop-source", batch)
-    expect(newFacts()).toEqual([])
+    expect(await newFacts()).toEqual([])
     expect(replayed.map((result) => result.ok)).toEqual([true, true, true])
     for (const result of replayed) {
       if (!result.ok) continue
@@ -115,7 +107,7 @@ describe("upsert no-op suppression", () => {
       ...toTarget1,
       properties: { role: "primary" },
     })
-    expect(newFacts()).toEqual([])
+    expect(await newFacts()).toEqual([])
     expect(await listTargets()).toEqual(created)
 
     const batch = [
@@ -136,14 +128,14 @@ describe("upsert no-op suppression", () => {
       true,
       true,
     ])
-    expect(newFacts()).toEqual(["link.created"])
+    expect(await newFacts()).toEqual(["link.created"])
 
     const linksBeforeReplay = await listTargets()
     expect((await sixb.objects.upsertLinkBatch(batch)).map((result) => result.ok)).toEqual([
       true,
       true,
     ])
-    expect(newFacts()).toEqual([])
+    expect(await newFacts()).toEqual([])
     expect(await listTargets()).toEqual(linksBeforeReplay)
   })
 
@@ -183,7 +175,7 @@ describe("upsert no-op suppression", () => {
     ])
 
     expect(results.map((result) => result.ok)).toEqual([true, true])
-    expect(newFacts()).toEqual(["link.created"])
+    expect(await newFacts()).toEqual(["link.created"])
     expect(
       (await listTargets())
         .map((row) => [row.targetId, row.properties?.amount])

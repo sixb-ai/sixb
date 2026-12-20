@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, jest, spyOn, test } from "bun:test"
-import type { SixbErrorContext } from "../src"
-import type { Broker } from "../src/broker"
+import { InMemoryStorage, type SixbErrorContext } from "../src"
 import {
   attachSixbErrorReporter,
   type ErrorReporter,
@@ -77,52 +76,6 @@ describe("Sixb error reporting", () => {
     expect(reports[0].context.failure).toBe(failure)
   })
 
-  test("reports delivery failures with envelope IDs only", async () => {
-    const host = {}
-    const reports: Array<{ error: Error; context: SixbErrorContext }> = []
-    attachSixbErrorReporter(
-      host,
-      (error, context) => {
-        reports.push({ error, context })
-      },
-      null
-    )
-
-    const failure = {
-      code: "event.delivery_failed" as const,
-      message: "broker unavailable",
-      retryable: true,
-      at: "2026-01-02T03:04:05.000Z",
-      details: {
-        attempts: 3,
-        eventTypes: ["object.updated"],
-        eventIds: ["event-a", "event-b"],
-      },
-    }
-    reportEventDeliveryFailure(host, new Error("broker unavailable"), {
-      projectId: PROJECT_ID,
-      occurredAt: "2026-01-02T03:04:05.000Z",
-      failure,
-      attempts: 3,
-      eventTypes: ["object.updated"],
-      eventIds: ["event-b", "event-a"],
-    })
-    await flushSixbErrors(host)
-
-    expect(reports[0]?.context).toEqual({
-      type: "event.delivery.failed",
-      notificationId: "project:error-reporting-tests:event-delivery:events:event-a:attempt:3",
-      projectId: PROJECT_ID,
-      occurredAt: "2026-01-02T03:04:05.000Z",
-      failure,
-      attempts: 3,
-      eventTypes: ["object.updated"],
-      eventIds: ["event-a", "event-b"],
-    })
-    expect(JSON.stringify(reports[0]?.context)).not.toContain("payload")
-    expect(JSON.stringify(reports[0]?.context)).not.toContain("lease")
-  })
-
   test("two concurrent losses of the same event types are two notifications", async () => {
     const host = {}
     const reports: SixbErrorContext[] = []
@@ -134,13 +87,10 @@ describe("Sixb error reporting", () => {
       null
     )
 
-    // The case that forced an identity onto this path: a broker outage during one scheduler tick loses
-    // `schedule.triggered` for every due schedule at once. Nothing was persisted, so there are no
-    // envelope ids; `attempts` is 1 for all of them; and the reports land in the same millisecond, which
-    // is why the timestamp cannot separate them. Both are passed the *same* `occurredAt` on purpose — a
-    // consumer deduplicating on `notificationId` must still see two losses.
+    // Two callers losing events of the same type in one outage report in the same millisecond, so
+    // neither the types nor the time tells the losses apart.
     for (const _loss of [1, 2]) {
-      reportEventDeliveryFailure(host, new Error("broker unavailable"), {
+      reportEventDeliveryFailure(host, new Error("storage unavailable"), {
         projectId: PROJECT_ID,
         occurredAt: "2026-01-02T03:04:05.000Z",
         eventTypes: ["schedule.triggered"],
@@ -163,7 +113,7 @@ describe("Sixb error reporting", () => {
       null
     )
 
-    reportEventDeliveryFailure(host, new Error("broker unavailable"), {
+    reportEventDeliveryFailure(host, new Error("storage unavailable"), {
       projectId: PROJECT_ID,
       occurredAt: "2026-01-02T03:04:05.000Z",
       eventTypes: ["schedule.triggered"],
@@ -327,7 +277,7 @@ describe("Sixb error reporting", () => {
         },
         null
       )
-      const appendFailure = new Error("broker unavailable")
+      const appendFailure = new Error("storage unavailable")
       const events = eventServiceFor(reporter)
       spyOn(events, "append").mockImplementation(() => Promise.reject(appendFailure))
 
@@ -366,7 +316,7 @@ describe("Sixb error reporting", () => {
       },
     })
     spyOn(events, "append").mockImplementation(() =>
-      Promise.reject(new Error("broker unavailable"))
+      Promise.reject(new Error("storage unavailable"))
     )
 
     await expect(
@@ -387,7 +337,7 @@ describe("Sixb error reporting", () => {
   test("a failed standalone emit falls back to the console", async () => {
     const consoleError = spyOn(console, "error").mockImplementation(() => {})
     try {
-      const appendFailure = new Error("broker unavailable")
+      const appendFailure = new Error("storage unavailable")
       const events = eventServiceFor()
       spyOn(events, "append").mockImplementation(() => Promise.reject(appendFailure))
 
@@ -417,7 +367,7 @@ describe("Sixb error reporting", () => {
     }
   })
 
-  test("an emit that reaches the broker reports nothing", async () => {
+  test("an emit that reaches the log reports nothing", async () => {
     const reports: SixbErrorContext[] = []
     const reporter = new SixbErrorReporter((_error, context) => {
       reports.push(context)
@@ -442,7 +392,11 @@ describe("Sixb error reporting", () => {
   })
 })
 
-// The broker is never reached: every test here spies on `append`, which is the seam `emit` wraps.
+// The log is never reached: every test here spies on `append`, which is the seam `emit` wraps.
 function eventServiceFor(errorReporter?: ErrorReporter): DomainEventService {
-  return new DomainEventService({ projectId: PROJECT_ID, broker: {} as Broker, errorReporter })
+  return new DomainEventService({
+    projectId: PROJECT_ID,
+    storage: new InMemoryStorage(),
+    errorReporter,
+  })
 }

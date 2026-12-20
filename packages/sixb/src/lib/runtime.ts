@@ -138,9 +138,8 @@ export async function stopSixbProviders(sixb: LoadedSixbHost): Promise<void> {
   await stopQuietly(() => drainActionRuns(sixb, ACTION_RUN_DRAIN_TIMEOUT_MS))
   await stopQuietly(() => flushSixbErrors(sixb))
   await stopQuietly(() => sixb.closeConnectors())
-  // Stop tracked outbox publication before closing the storage it claims from.
+  // Stops maintenance too, which can still report a failure: both go before the storage they use.
   await stopQuietly(() => sixb.closeBroker())
-  // The final outbox drain can report delivery failures after the initial error flush.
   await stopQuietly(() => flushSixbErrors(sixb))
   await stopQuietly(() => closeProvider(sixb.storage))
   await stopQuietly(() => closeProvider(sixb.lakeStorage))

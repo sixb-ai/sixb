@@ -732,7 +732,7 @@ describe("what the dev process writes", () => {
     output.report(() => shown.push("Dev process exited (1)."))
     for (const answer of asked) answer(false)
     await flush()
-    output.write("[Sixb] Outbox dispatcher error", "stderr")
+    output.write("[Sixb] Could not read the event log", "stderr")
 
     expect(shown).toEqual(["stdout: Ready"])
   })

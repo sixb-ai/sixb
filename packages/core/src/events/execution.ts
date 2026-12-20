@@ -9,12 +9,8 @@ import {
   readableUnder,
 } from "../objects/property-clearance"
 import type { SixbRuntimeContext } from "../runtime/types"
-import type {
-  EventsAppendInput,
-  EventsEmitOptions,
-  EventsReadInput,
-  EventsSubscribeInput,
-} from "./service"
+import type { EventsAppendInput } from "./log-entries"
+import type { EventsEmitOptions, EventsReadInput, EventsSubscribeInput } from "./service"
 import type { StoredDomainEvent } from "./types"
 import {
   type ObjectHistory,

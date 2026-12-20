@@ -259,7 +259,7 @@ export function runMaterializerStorageContractSuite<TStorage extends Storage>(
       const initialA = await object("a")
       const initialB = await object("b")
       const transact = storage.transaction.bind(storage)
-      // Fail after finalize has moved the source pointers, written the commit and its outbox.
+      // Fail after finalize has moved the source pointers, written the commit and its events.
       // Removing the enclosing transaction rollback must fail these head/value assertions.
       storage.transaction = (run, options) =>
         transact(async (tx) => {

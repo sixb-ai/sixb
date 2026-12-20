@@ -289,7 +289,7 @@ export function runOntologyMigrationValueCases<TStorage extends Storage>(
     async () => {
       await withSeeded(async (storage) => {
         const before = await readJobs(storage)
-        const outbox = await storage.ontology.outbox.summarize({ projectId: PROJECT })
+        const eventsEnd = await storage.events.end({ projectId: PROJECT })
         const calls = { fill: 0, convert: 0 }
 
         const result = await deploy(storage, hourly.ontology, hourMigrations(calls))
@@ -338,7 +338,7 @@ export function runOntologyMigrationValueCases<TStorage extends Storage>(
         }
 
         expect(calls).toEqual({ fill: 1, convert: 5 })
-        expect(await storage.ontology.outbox.summarize({ projectId: PROJECT })).toEqual(outbox)
+        expect(await storage.events.end({ projectId: PROJECT })).toBe(eventsEnd)
       })
     },
     TIMEOUT_MS

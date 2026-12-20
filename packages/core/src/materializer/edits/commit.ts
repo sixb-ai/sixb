@@ -155,7 +155,7 @@ async function validateMutationExecution(
 }
 
 /**
- * Insert the run that made these edits, in the commit's transaction: the edits, their outbox facts,
+ * Insert the run that made these edits, in the commit's transaction: the edits, their events,
  * and the run record land together or not at all. A run already recorded fails the commit, since a
  * run id is recorded once.
  */

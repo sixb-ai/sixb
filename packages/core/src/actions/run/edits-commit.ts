@@ -22,7 +22,7 @@ export interface CommittedActionRun {
  * Object and link-scope reads performed by the writeback and edits handlers, including every object
  * a query or listing returned, are captured as expected revisions so a commit fails when that state
  * changes. Query membership and telemetry history stay call-level snapshots. Domain events are
- * durable outbox facts written inside the commit, so this phase never appends events itself.
+ * logged inside the commit, so this phase never appends events itself.
  *
  * `signal` stops the edits handler and the step before the commit; the commit itself is never
  * interrupted.

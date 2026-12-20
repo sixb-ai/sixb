@@ -1,5 +1,3 @@
-import { stableJsonStringify } from "../../../json"
-import { createEventId } from "../../../materialization/identity"
 import type { TelemetryCommitResult } from "../../../materialization/model"
 import type {
   FinalizeMaterializationInput,
@@ -7,13 +5,11 @@ import type {
   MaterializationWorkEntityKind,
 } from "../materializations"
 import type { SessionState } from "./materializations"
-import { compareEventWork, invalidCorrelation } from "./materializations-work"
-import { type InMemoryOntologyState, outboxKey } from "./shared-state"
+import { invalidCorrelation } from "./materializations-work"
 
 export function assertFinalizationCorrelations(
   session: SessionState,
-  result: FinalizeMaterializationInput["result"],
-  state: InMemoryOntologyState
+  result: FinalizeMaterializationInput["result"]
 ): void {
   const { commit } = session.header
   if (
@@ -23,14 +19,9 @@ export function assertFinalizationCorrelations(
     result.created !== true ||
     !Number.isSafeInteger(result.eventCount) ||
     result.eventCount < 0 ||
-    result.eventCount !== session.outboxWrites.size
+    result.eventCount !== session.appliedEventCount
   ) {
     invalidCorrelation("Materialization result does not correlate with its commit intent.")
-  }
-  for (let ordinal = 0; ordinal < result.eventCount; ordinal += 1) {
-    if (!session.outboxWrites.has(ordinal)) {
-      invalidCorrelation("Outbox event ordinals must be contiguous from zero.")
-    }
   }
 
   if (commit.intent.kind === "edit") {
@@ -39,7 +30,7 @@ export function assertFinalizationCorrelations(
     }
   }
 
-  assertFinalizedWork(session, state)
+  assertFinalizedWork(session)
   if (
     commit.intent.kind === "telemetry" &&
     (result.kind !== "telemetry" ||
@@ -80,7 +71,7 @@ function telemetryCountsCorrelate(
   )
 }
 
-function assertFinalizedWork(session: SessionState, state: InMemoryOntologyState): void {
+function assertFinalizedWork(session: SessionState): void {
   if (!session.applied) {
     invalidCorrelation("A materialization plan must apply before it finalizes.")
   }
@@ -90,32 +81,6 @@ function assertFinalizedWork(session: SessionState, state: InMemoryOntologyState
       invalidCorrelation(
         "Telemetry point classification coverage does not match the commit intent."
       )
-    }
-  }
-
-  // The session holds the work of its last apply: earlier ones wrote the events before it.
-  const expectedEvents = [...session.eventWork].sort(compareEventWork)
-  const first = session.appliedEventCount - expectedEvents.length
-  if (session.outboxWrites.size !== session.appliedEventCount) {
-    invalidCorrelation("Materialization event work was not fully written to the outbox.")
-  }
-  for (let ordinal = first; ordinal < session.appliedEventCount; ordinal += 1) {
-    const expected = expectedEvents[ordinal - first]
-    const actual = session.outboxWrites.get(ordinal)
-    if (!expected || !actual) {
-      invalidCorrelation("Materialization event work was not fully written to the outbox.")
-    }
-    if (
-      actual.commitOrdinal !== ordinal ||
-      actual.id !==
-        createEventId(session.header.commit.projectId, session.header.commit.id, ordinal) ||
-      stableJsonStringify(actual.event) !== stableJsonStringify(expected.draft)
-    ) {
-      invalidCorrelation("Materialization outbox event does not match its staged event work.")
-    }
-    const persisted = state.outbox.get(outboxKey(session.header.commit.projectId, actual.id))
-    if (!persisted || stableJsonStringify(persisted.event) !== stableJsonStringify(actual.event)) {
-      invalidCorrelation("Materialization outbox event was not persisted.")
     }
   }
 }

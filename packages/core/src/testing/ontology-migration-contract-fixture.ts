@@ -302,7 +302,7 @@ export function firstRelease(
 
 const hosts = new WeakMap<Storage, SixbHost[]>()
 
-/** Stops the clients' outbox dispatch, which would otherwise outlive the storage it reads. */
+/** Closes what the clients hold, before the storage they read. */
 export async function closeReleases(storage: Storage): Promise<void> {
   for (const host of hosts.get(storage) ?? []) await host.closeBroker()
   hosts.delete(storage)

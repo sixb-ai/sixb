@@ -1398,12 +1398,14 @@ describe("an artifact edited live, under strain", () => {
       tail: context.broker.tail.bind(context.broker),
       subscribe: () => Promise.reject(new Error("broker down")),
     } as unknown as typeof context.broker
+    // The rooms follow events for as long as they run: left out, for its timer is not the room's.
+    const events = { subscribe: async () => () => {} } as unknown as typeof context.host.events
     const rooms = new LiveRooms({
       projectId,
       storage: context.storage,
       blobStorage: context.blobStorage,
       broker,
-      events: context.host.events,
+      events,
       instance: "server-a",
       errorReporterHost: context.host,
     })

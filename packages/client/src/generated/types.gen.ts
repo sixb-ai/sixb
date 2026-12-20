@@ -5179,12 +5179,6 @@ export type GetStatusResponses = {
         lastSucceededAt: string | null
         consecutiveFailures: number
       }>
-      outbox: {
-        pendingCount: number
-        oldestPendingAt: string | null
-        retryingCount: number
-        maxAttempts: number
-      }
     }
   }
 }

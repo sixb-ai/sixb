@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { InMemoryBroker } from "../src"
 import { DomainEventService } from "../src/events"
+import { InMemoryStorage } from "../src/storage"
 
 const WORKFLOW_FAILURE = {
   code: "internal.unexpected",
@@ -29,7 +29,7 @@ describe("workflow runtime events", () => {
   test("stores workflow lifecycle events under the workflow topic and run partition", async () => {
     const eventsRuntime = new DomainEventService({
       projectId: "project-a",
-      broker: new InMemoryBroker(),
+      storage: new InMemoryStorage(),
     })
 
     await eventsRuntime.append({

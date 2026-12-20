@@ -74,7 +74,7 @@ type OntologyTelemetryMaterializationEvent = OntologyMaterializationEventBase & 
   readonly payload: Readonly<TelemetryAppendedEventPayload<JsonValue>>
 }
 
-/** Exact JSON-safe domain event stored transactionally before broker publication. */
+/** Exact JSON-safe domain event, logged in the transaction of the commit that caused it. */
 export type OntologyMaterializationEvent =
   | OntologyObjectMaterializationEvent
   | OntologyLinkMaterializationEvent

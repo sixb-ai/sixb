@@ -101,15 +101,15 @@ runMaterializationFailureContractSuite("SQLite materialization failure contract"
         .query("SELECT * FROM objects ORDER BY project_id, object_type_id, primary_id")
         .all(),
       commits: db.query("SELECT * FROM ontology_commits ORDER BY project_id, id").all(),
-      outbox: db.query("SELECT * FROM ontology_outbox ORDER BY project_id, id").all(),
+      events: db.query("SELECT * FROM event_log ORDER BY position").all(),
     }))
   },
   injectFailure(storage, boundary, failure) {
     const table =
       boundary === "effective.object.upsert"
         ? "objects"
-        : boundary === "outbox.insert"
-          ? "ontology_outbox"
+        : boundary === "events.append"
+          ? "event_log"
           : "ontology_commits"
     withDatabase(storage.testDatabasePath, (db) => {
       db.run(`

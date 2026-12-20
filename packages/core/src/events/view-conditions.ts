@@ -8,7 +8,6 @@ import type { JsonValue } from "../json"
 import type { ObjectQueryPredicate } from "../objects/query/ir"
 import { matchesPredicate } from "../objects/query/matches-predicate"
 import { type ObjectBatchKey, objectBatchKey } from "../storage"
-import { ruleValues } from "./legacy"
 import type { PropertyChangeOperation, PropertyChanges } from "./property-changes"
 import { queryPredicateProperties } from "./rule-properties"
 import type {
@@ -177,10 +176,7 @@ export function withoutHiddenPriorState(
   const condition = conditions.get(stored.payload.objectTypeId)
   if (!condition) return shown
 
-  const { previous, changes } = stored.payload
-  const values =
-    stored.payload.values &&
-    ruleValues(stored.payload.values, conditionProperties(condition.predicate))
+  const { values, previous, changes } = stored.payload
   if (matchesStored(values && priorValues(values, previous, changes), condition)) return shown
 
   const shownChanges: Record<string, PropertyChangeOperation> = {}
@@ -217,13 +213,12 @@ function matchesStored(
   condition: ReaderViewCondition
 ): boolean | undefined {
   const reads = conditionProperties(condition.predicate)
-  const known = values && ruleValues(values, reads)
-  if (reads.length > 0 && (known === undefined || reads.some((id) => !(id in known)))) {
+  if (reads.length > 0 && (values === undefined || reads.some((id) => !(id in values)))) {
     return undefined
   }
 
   const properties: Record<string, JsonValue> = {}
-  for (const [propertyId, value] of Object.entries(known ?? {})) {
+  for (const [propertyId, value] of Object.entries(values ?? {})) {
     if (value !== null) properties[propertyId] = value
   }
   return matchesPredicate({ properties }, condition.predicate)

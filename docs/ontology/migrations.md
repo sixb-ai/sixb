@@ -166,7 +166,7 @@ Nothing of a batch in flight was written. Run `sixb db migrate` to resume it.
 
 ## What it doesn't rewrite
 
-- Events already in the outbox, workflow runs in flight and event history keep the old keys.
+- Workflow runs in flight and event history keep the old keys.
 - Telemetry series: removing a telemetry property isn't supported yet.
 
 ## `sixb dev`

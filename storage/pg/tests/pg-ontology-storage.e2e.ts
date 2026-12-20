@@ -65,15 +65,15 @@ runMaterializationFailureContractSuite("PostgreSQL materialization failure contr
         `SELECT * FROM ${schema}.objects ORDER BY project_id, object_type_id, primary_id`
       ),
       commits: await sql.unsafe(`SELECT * FROM ${schema}.ontology_commits ORDER BY project_id, id`),
-      outbox: await sql.unsafe(`SELECT * FROM ${schema}.ontology_outbox ORDER BY project_id, id`),
+      events: await sql.unsafe(`SELECT * FROM ${schema}.event_log`),
     }))
   },
   injectFailure(storage, boundary, failure) {
     const table =
       boundary === "effective.object.upsert"
         ? "objects"
-        : boundary === "outbox.insert"
-          ? "ontology_outbox"
+        : boundary === "events.append"
+          ? "event_log"
           : "ontology_commits"
     return withDatabase(storage, async (sql, schema) => {
       await sql.unsafe(`
@@ -90,7 +90,7 @@ runMaterializationFailureContractSuite("PostgreSQL materialization failure contr
   },
   clearFailure(storage) {
     return withDatabase(storage, async (sql, schema) => {
-      for (const table of ["objects", "ontology_outbox", "ontology_commits"]) {
+      for (const table of ["objects", "event_log", "ontology_commits"]) {
         await sql.unsafe(`DROP TRIGGER IF EXISTS ontology_contract_failure ON ${schema}.${table}`)
       }
       await sql.unsafe(`DROP FUNCTION IF EXISTS ${schema}.ontology_contract_failure()`)

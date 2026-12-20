@@ -1,11 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import {
-  defineGroup,
-  defineMembershipPolicy,
-  InMemoryBroker,
-  type SixbErrorContext,
-  SixbHost,
-} from "../src"
+import { defineGroup, defineMembershipPolicy, type SixbErrorContext, SixbHost } from "../src"
 import {
   type AuthenticatedUserRequestSession,
   createSessionCredential,
@@ -440,11 +434,10 @@ describe("member events", () => {
 
   test("keep the auth change when its event cannot be delivered", async () => {
     const deps = createTestRuntimeDeps()
-    const broker = new InMemoryBroker()
-    const failure = new Error("broker unavailable")
+    const failure = new Error("log unavailable")
     const reports: SixbErrorContext[] = []
     const { sixb } = createRuntime(magicLinkStrategy({ status: "sent" }), {
-      deps: { ...deps, broker },
+      deps,
       onError: (context) => reports.push(context),
     })
     const ava = await seedSignedIn(sixb, deps, {
@@ -452,7 +445,7 @@ describe("member events", () => {
       email: "ava@acme.com",
       groupId: "team",
     })
-    broker.append = () => Promise.reject(failure)
+    deps.storage.events.append = () => Promise.reject(failure)
 
     const { profile } = await sixb.auth.updateProfile(ava, { displayName: "Ava Lovelace" })
     await flushSixbErrors(sixb)

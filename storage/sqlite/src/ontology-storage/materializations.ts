@@ -21,7 +21,7 @@ import {
   beginMaterializationVectorChanges,
   endMaterializationApply,
   invalidCorrelation,
-  materializationOutboxWrite,
+  materializationEventEntry,
   materializationPlanChunk,
   prepareMaterializationStateRead,
   sameNonnegativeCounts as sameCounts,
@@ -31,6 +31,7 @@ import type {
   AppliedMaterialization,
   ApplyMaterializationInput,
   ApplyMaterializationResult,
+  EventLogTransaction,
   FinalizeMaterializationInput,
   IncidentLinkPage,
   ListIncidentLinksInput,
@@ -75,7 +76,8 @@ export class SqliteOntologyMaterializationStorage implements OntologyMaterializa
 
   constructor(
     private readonly db: Database,
-    context: SqliteOntologyTransactionContext | null
+    context: SqliteOntologyTransactionContext | null,
+    private readonly events: EventLogTransaction
   ) {
     this.sessions = new SqliteMaterializationSessions(db, context)
     this.writer = new SqliteMaterializationWriter(db)
@@ -236,6 +238,7 @@ export class SqliteOntologyMaterializationStorage implements OntologyMaterializa
     const session = this.sessions.require(input.session)
     beginMaterializationApply(session, input)
     const { commit } = session.header
+    const context = { commit, correlationId: this.correlationId(commit) }
     const firstOrdinal = session.appliedEventCount
     let ordinal = firstOrdinal
     this.db.run("SAVEPOINT sixb_ontology_apply")
@@ -253,10 +256,12 @@ export class SqliteOntologyMaterializationStorage implements OntologyMaterializa
         await yieldSqliteEventLoop()
       }
       for (const records of this.sessions.lanePages(session, "event", APPLY_PAGE_ROWS)) {
-        const outbox = records.map((record) =>
-          materializationOutboxWrite(commit, record.draft, ordinal++)
-        )
-        this.writer.apply(commit.projectId, commit.id, materializationPlanChunk([], outbox))
+        await this.events.append({
+          projectId: commit.projectId,
+          events: records.map((record) =>
+            materializationEventEntry(context, record.draft, ordinal++)
+          ),
+        })
         await yieldSqliteEventLoop()
       }
       this.db.run("RELEASE SAVEPOINT sixb_ontology_apply")
@@ -344,6 +349,16 @@ export class SqliteOntologyMaterializationStorage implements OntologyMaterializa
     }
   }
 
+  private correlationId(commit: MaterializationPlanHeader["commit"]): string {
+    const execution = this.db
+      .query("SELECT correlation_id FROM executions WHERE project_id = ? AND id = ?")
+      .get(commit.projectId, commit.executionId) as { readonly correlation_id: string } | null
+    if (!execution) {
+      throw new Error(`[SixbSqlite] Commit '${commit.id}' runs under no execution.`)
+    }
+    return execution.correlation_id
+  }
+
   private async assertFinalization(
     session: SqliteMaterializationSessionState,
     input: FinalizeMaterializationInput
@@ -351,26 +366,6 @@ export class SqliteOntologyMaterializationStorage implements OntologyMaterializa
     const { commit } = session.header
     const { result } = input
     assertMaterializationFinalizationCorrelation(session, input)
-    await yieldSqliteEventLoop()
-    const eventCount = session.appliedEventCount
-    const outbox = this.db
-      .query(
-        `
-          SELECT COUNT(*) AS count, MIN(commit_ordinal) AS minimum, MAX(commit_ordinal) AS maximum
-          FROM ontology_outbox WHERE project_id = ? AND commit_id = ?
-        `
-      )
-      .get(commit.projectId, commit.id) as {
-      readonly count: number
-      readonly minimum: number | null
-      readonly maximum: number | null
-    }
-    if (
-      outbox.count !== eventCount ||
-      (eventCount > 0 && (outbox.minimum !== 0 || outbox.maximum !== eventCount - 1))
-    ) {
-      invalidCorrelation("Outbox event ordinals must be contiguous from zero.")
-    }
     await yieldSqliteEventLoop()
 
     if (commit.intent.kind === "telemetry") {

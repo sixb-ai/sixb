@@ -23,14 +23,15 @@ import { attachSixbErrorReporter, flushSixbErrors } from "@sixb/core/internal/er
 import {
   DomainEventService,
   type EventDraft,
-  type StableEventEnvelope,
+  type StoredDomainEvent,
 } from "@sixb/core/internal/events"
 import { PipelineRunDispatcher } from "@sixb/core/internal/pipelines"
 import type { ProjectionDispatchDescriptor } from "@sixb/core/internal/projections"
 import { SyncRunDispatcher } from "@sixb/core/internal/syncs"
 import { WorkflowRunDispatcher } from "@sixb/core/internal/workflows"
 import type { DatasetVersion } from "@sixb/core/lake-storage"
-import { startTestRun } from "@sixb/core/testing"
+import type { OntologyMaterializationEvent } from "@sixb/core/storage"
+import { logOntologyEvents, startTestRun } from "@sixb/core/testing"
 import {
   LakeChangeFeed,
   type LakeChangeFeedInput,
@@ -90,8 +91,29 @@ const connector = defineConnector("source", {
 const rawInvoices = defineDataset("raw.invoices", { schema: [col("id", "string")] })
 const cleanInvoices = defineDataset("clean.invoices", { schema: [col("id", "string")] })
 
-function createEvents(projectId = PROJECT_ID, broker = new InMemoryBroker()): DomainEventService {
-  return new DomainEventService({ projectId, broker })
+/** A project's events, with the ontology facts only a commit logs. */
+class TestEvents extends DomainEventService {
+  constructor(
+    private readonly project: string,
+    readonly storage: InMemoryStorage
+  ) {
+    super({ projectId: project, storage })
+  }
+
+  publish(events: readonly OntologyMaterializationEvent[]): Promise<readonly StoredDomainEvent[]> {
+    return logOntologyEvents(this.storage, events)
+  }
+
+  /** Forgets every event but the last two: the events of these tests are all about one size. */
+  async keepTwo(): Promise<void> {
+    const [event] = await this.read({ limit: 1 })
+    const maxBytes = JSON.stringify(event).length
+    await this.storage.events.trim({ projectId: this.project, maxAgeMs: 86_400_000, maxBytes })
+  }
+}
+
+function createEvents(projectId = PROJECT_ID, storage = new InMemoryStorage()): TestEvents {
+  return new TestEvents(projectId, storage)
 }
 
 function makeScheduleTriggeredEvent(
@@ -113,7 +135,7 @@ function makeInvoiceUpdatedEvent(
   amountBefore: number,
   amountAfter: number,
   projectId = PROJECT_ID
-): StableEventEnvelope {
+): OntologyMaterializationEvent {
   return {
     id: `invoice-updated-${projectId}-${amountBefore}-${amountAfter}`,
     schemaVersion: 1,
@@ -173,14 +195,15 @@ async function waitFor(fn: () => Promise<boolean> | boolean, timeoutMs = 2_000):
 }
 
 /**
- * Fires the one pending fake timer at its delay, and shows it was not due sooner. Asserted here,
- * not left to the next `waitFor`: fake timers stop `Date.now()`, so that one never times out.
+ * Fires the pending retry at its delay, and shows it was not due sooner: the other timer is the
+ * event log's next look. Asserted here, not left to the next `waitFor`: fake timers stop
+ * `Date.now()`, so that one never times out.
  */
 function fireTimerDueIn(delayMs: number): void {
   jest.advanceTimersByTime(delayMs - 1)
-  expect(jest.getTimerCount()).toBe(1)
+  expect(jest.getTimerCount()).toBe(2)
   jest.advanceTimersByTime(1)
-  expect(jest.getTimerCount()).toBe(0)
+  expect(jest.getTimerCount()).toBe(1)
 }
 
 /** Lets queued work run for a few event-loop turns, to show that something did not happen. */
@@ -244,23 +267,23 @@ class TestRuns {
 // Revert the returned processing promise in consumeBatches: all retained batches enter at once.
 // Drop `from: "earliest"` from consumeRetainedEventSchedules: the events published before start are
 // never delivered. Skip the retry in JobDispatch: the run that failed is never queued.
-// The broker delivers retained events in pages of 100, so 150 events make two batches.
+// A subscription reads 200 events at a time, so 250 events make two batches.
 test("retained event schedules catch up with backpressure and replay a failed dispatch", async () => {
-  const broker = new InMemoryBroker()
+  const storage = new InMemoryStorage()
   const dispatched = new TestRuns()
-  const eventRuntime = createEvents(PROJECT_ID, broker)
+  const eventRuntime = createEvents(PROJECT_ID, storage)
   const host = new SixbHost({
     id: PROJECT_ID,
     ontology: [Invoice],
     workflows: [highValueInvoiceWorkflow],
     schedules: [highValueInvoice],
-    broker,
-    storage: new InMemoryStorage(),
+    broker: new InMemoryBroker(),
+    storage,
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
   })
-  await eventRuntime.publishEnvelopes(
-    Array.from({ length: 150 }, (_, i) => makeInvoiceUpdatedEvent(0, 700 + i))
+  await eventRuntime.publish(
+    Array.from({ length: 250 }, (_, i) => makeInvoiceUpdatedEvent(0, 700 + i))
   )
   let release!: () => void
   const blocked = new Promise<void>((resolve) => {
@@ -302,19 +325,19 @@ test("retained event schedules catch up with backpressure and replay a failed di
       expect(deliveries).toBe(1)
       release()
       // The failed run left the line: every other event is queued while it waits out its 250ms.
-      await waitFor(() => acknowledged === 149)
+      await waitFor(() => acknowledged === 249)
       expect(deliveries).toBe(2)
-      await waitFor(() => jest.getTimerCount() === 1)
+      await waitFor(() => jest.getTimerCount() === 2)
       fireTimerDueIn(250)
-      await waitFor(() => acknowledged === 150)
+      await waitFor(() => acknowledged === 250)
     })
-    expect(attempts).toBe(151)
+    expect(attempts).toBe(251)
     expect(deliveries).toBe(2)
     const queued = await host.storage.workflowRuns!.list({
       projectId: PROJECT_ID,
       statuses: ["queued"],
     })
-    expect(queued.total).toBe(150)
+    expect(queued.total).toBe(250)
   } finally {
     release()
     jest.useRealTimers()
@@ -324,8 +347,7 @@ test("retained event schedules catch up with backpressure and replay a failed di
 // Removal proof: drop `onTrimmed` from consumeBatches' subscription; the busy schedule misses the
 // events retention discarded under it and nothing is reported.
 test("reports events an event schedule missed while retention discarded them", async () => {
-  const broker = new InMemoryBroker({ streamRetention: { __events: { maxRecords: 2 } } })
-  const eventRuntime = createEvents(PROJECT_ID, broker)
+  const eventRuntime = createEvents()
   const dispatched = new TestRuns()
   const reporter = {}
   const reported: SixbErrorContext[] = []
@@ -352,11 +374,12 @@ test("reports events an event schedule missed while retention discarded them", a
       createTestWorkflowRunDispatcher(dispatched),
       reporter
     )
-    await eventRuntime.publishEnvelopes([makeInvoiceUpdatedEvent(400, 700)])
+    await eventRuntime.publish([makeInvoiceUpdatedEvent(400, 700)])
     await waitFor(() => enqueued === 1)
     for (const amount of [1, 2, 3, 4]) {
-      await eventRuntime.publishEnvelopes([makeInvoiceUpdatedEvent(amount, amount + 1)])
+      await eventRuntime.publish([makeInvoiceUpdatedEvent(amount, amount + 1)])
     }
+    await eventRuntime.keepTwo()
     release()
     await waitFor(() => reported.length > 0)
     await flushSixbErrors(reporter)
@@ -377,8 +400,7 @@ test("reports events an event schedule missed while retention discarded them", a
 // in across two batches is reported twice. Never end a gap on a clean batch, and the second gap is
 // not reported.
 test("reports a gap the schedule stays behind in once, and the next gap again", async () => {
-  const broker = new InMemoryBroker({ streamRetention: { __events: { maxRecords: 2 } } })
-  const eventRuntime = createEvents(PROJECT_ID, broker)
+  const eventRuntime = createEvents()
   const dispatched = new TestRuns()
   const reporter = {}
   const reported: SixbErrorContext[] = []
@@ -408,8 +430,9 @@ test("reports a gap the schedule stays behind in once, and the next gap again", 
   // Each event crosses the schedule's threshold, so each one queues a run.
   const publish = async (...events: number[]) => {
     for (const n of events) {
-      await eventRuntime.publishEnvelopes([makeInvoiceUpdatedEvent(400 + n, 700 + n)])
+      await eventRuntime.publish([makeInvoiceUpdatedEvent(400 + n, 700 + n)])
     }
+    await eventRuntime.keepTwo()
   }
 
   await startWorker(
@@ -650,9 +673,9 @@ describe("OrchestratorWorker", () => {
   // Events reach a subscription in publication order, so once the edge is dispatched, the earlier
   // events have been judged too.
   test("event schedules fire only on their own project's false-to-true transitions", async () => {
-    const broker = new InMemoryBroker()
-    const eventRuntime = createEvents(PROJECT_ID, broker)
-    const otherEvents = createEvents("other-project", broker)
+    const storage = new InMemoryStorage()
+    const eventRuntime = createEvents(PROJECT_ID, storage)
+    const otherEvents = createEvents("other-project", storage)
     const dispatched = new TestRuns()
     const dispatches: WorkflowDispatchInput[] = []
     await startWorker(
@@ -664,9 +687,9 @@ describe("OrchestratorWorker", () => {
       createTestWorkflowRunDispatcher(dispatched, dispatches)
     )
 
-    await otherEvents.publishEnvelopes([makeInvoiceUpdatedEvent(400, 700, "other-project")])
-    await eventRuntime.publishEnvelopes([makeInvoiceUpdatedEvent(600, 700)])
-    const [sourceEvent] = await eventRuntime.publishEnvelopes([makeInvoiceUpdatedEvent(400, 700)])
+    await otherEvents.publish([makeInvoiceUpdatedEvent(400, 700, "other-project")])
+    await eventRuntime.publish([makeInvoiceUpdatedEvent(600, 700)])
+    const [sourceEvent] = await eventRuntime.publish([makeInvoiceUpdatedEvent(400, 700)])
     await waitFor(() => dispatches.length > 0)
 
     expect(dispatches).toEqual([
@@ -699,7 +722,7 @@ describe("OrchestratorWorker", () => {
       .then(emptyStep)
 
     const eventRuntime = createEvents()
-    const published = await eventRuntime.publishEnvelopes([
+    const published = await eventRuntime.publish([
       makeInvoiceUpdatedEvent(1, 100),
       makeInvoiceUpdatedEvent(2, 900),
       makeInvoiceUpdatedEvent(3, 100),
@@ -1307,7 +1330,7 @@ describe("OrchestratorWorker", () => {
         await startWorker(eventRuntime, dispatched, routes)
         await eventRuntime.append({ events: [makeScheduleTriggeredEvent(daily.id)] })
         // Only the sync sibling failed, and only it waits out a 250ms retry backoff.
-        await waitFor(() => pipelineDispatches === 1 && jest.getTimerCount() === 1)
+        await waitFor(() => pipelineDispatches === 1 && jest.getTimerCount() === 2)
         fireTimerDueIn(250)
         await waitFor(() => syncAttempts === 2)
       })
@@ -1439,12 +1462,12 @@ describe("OrchestratorWorker", () => {
     const eventRuntime = createEvents()
 
     await startWorker(eventRuntime, dispatched, routes, PROJECT_ID, undefined, undefined, reporter)
-    await eventRuntime.publishEnvelopes([
+    await eventRuntime.publish([
       makeInvoiceUpdatedEvent(0, 700),
       {
         ...makeInvoiceUpdatedEvent(0, 800),
         payload: { ...makeInvoiceUpdatedEvent(0, 800).payload, primaryId: "inv-2" },
-      } as StableEventEnvelope,
+      } as OntologyMaterializationEvent,
     ])
 
     await waitFor(() => dispatched.workflowRuns.take().length === 1)
@@ -1533,9 +1556,8 @@ describe("OrchestratorWorker", () => {
           .output(cleanInvoices)
           .run(() => {})
       )
-    const broker = new InMemoryBroker()
-    const eventRuntime = createEvents(PROJECT_ID, broker)
     const storage = new InMemoryStorage()
+    const eventRuntime = createEvents(PROJECT_ID, storage)
     const host = new SixbHost({
       id: PROJECT_ID,
       ontology: [Invoice],
@@ -1544,7 +1566,7 @@ describe("OrchestratorWorker", () => {
       syncs: [sync],
       pipelines: [pipeline],
       schedules: [changed],
-      broker,
+      broker: new InMemoryBroker(),
       storage,
       lakeStorage: new InMemoryLakeStorage(),
       blobStorage: new InMemoryBlobStorage(),
@@ -1573,7 +1595,7 @@ describe("OrchestratorWorker", () => {
     }
 
     // Two changes while the runs wait: the second joins the run the first queued.
-    await eventRuntime.publishEnvelopes([
+    await eventRuntime.publish([
       makeInvoiceUpdatedEvent(400, 700),
       makeInvoiceUpdatedEvent(700, 800),
     ])
@@ -1616,10 +1638,21 @@ describe("OrchestratorWorker", () => {
     const routes = compileRoutes({ schedules: [daily], syncs: [sync], pipelines: [] })
     const eventRuntime = createEvents()
     const dispatched = new TestRuns()
+    const queue = dispatched.syncRuns.queue.bind(dispatched.syncRuns)
+    const reached = Promise.withResolvers<void>()
+    const released = Promise.withResolvers<void>()
+    dispatched.syncRuns.queue = async (runId) => {
+      reached.resolve()
+      await released.promise
+      return queue(runId)
+    }
     const worker = await startWorker(eventRuntime, dispatched, routes)
 
     await eventRuntime.append({ events: [makeScheduleTriggeredEvent(daily.id)] })
-    await worker.stop()
+    await reached.promise
+    const stopped = worker.stop()
+    released.resolve()
+    await stopped
 
     expect(dispatched.syncRuns.take()).toHaveLength(1)
   })

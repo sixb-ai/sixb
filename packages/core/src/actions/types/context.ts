@@ -190,7 +190,7 @@ export interface ActionRuntimeFacade {
 /**
  * The authoritative ontology commit the run's edits produced.
  *
- * Domain events are already durable outbox facts, so effects consume this persisted result rather
+ * The commit logged its domain events already, so effects consume this persisted result rather
  * than reconstructed event drafts.
  */
 export interface ActionPhaseCommit {

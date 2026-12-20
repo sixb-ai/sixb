@@ -10,6 +10,7 @@ import type {
   OntologyEditOperation,
 } from "../src/materializer"
 import { getInMemoryOntologyStorageTestingAdapter } from "../src/storage/ontology/in-memory/testing"
+import { readOntologyEvents } from "../src/testing"
 import { atomic, createMaterializerFixture, replacement, sourceEntry } from "./materializer-fixture"
 
 describe("ontology materializer reference sequence", () => {
@@ -454,19 +455,10 @@ async function runGeneratedSequence(seed: number): Promise<void> {
   await appendPoint(`model-${seed}-latest`, "2026-02-02T00:00:00.000Z", seed + 0.5)
   await appendPoint(`model-${seed}-older`, "2026-02-01T00:00:00.000Z", seed - 0.5)
 
-  const outbox = await storage.ontology.outbox.claim({
-    projectId: "project",
-    now: "2027-01-01T00:00:00.000Z",
-    limit: 1_000,
-    leaseId: `model-${seed}`,
-    leaseExpiresAt: "2027-01-01T01:00:00.000Z",
-  })
+  const events = await readOntologyEvents(storage, "project")
   const actualEventsByCommit = new Map<string, number>()
-  for (const row of outbox) {
-    actualEventsByCommit.set(
-      row.envelope.commitId,
-      (actualEventsByCommit.get(row.envelope.commitId) ?? 0) + 1
-    )
+  for (const { commitId } of events) {
+    actualEventsByCommit.set(commitId, (actualEventsByCommit.get(commitId) ?? 0) + 1)
   }
   expect(actualEventsByCommit).toEqual(expectedEventsByCommit)
 }

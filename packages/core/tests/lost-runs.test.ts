@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test"
 import { InMemoryBroker, InMemoryStorage } from "../src"
 import { AGENT_RUN_CANCEL_RECORD, agentRunControlStreamId } from "../src/agents/streams/protocol"
-import type { EventsAppendInput } from "../src/events/service"
+import type { EventsAppendInput } from "../src/events/log-entries"
 import type { PipelineRunRecord, SyncRunRecord, WorkflowRunRecord } from "../src/storage"
 import { ORPHANED_RUN_AFTER_MS, RUN_LEASE_MS } from "../src/storage/run-claim"
 import {

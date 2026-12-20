@@ -1,3 +1,4 @@
+import type { EventLogTransaction } from "../../events"
 import type { InMemoryObjectStorage } from "../../objects/in-memory"
 import { getInMemoryObjectMaterializerAdapter } from "../../objects/in-memory"
 import type { InMemoryTimeseriesStorage } from "../../timeseries/store"
@@ -6,7 +7,6 @@ import type { ProviderMaterializationTransactionLifecycle } from "../provider"
 import { InMemoryOntologyCommitStorage } from "./commits"
 import { InMemoryOntologyMaterializationStorage } from "./materializations"
 import { InMemoryOntologyMigrationStorage } from "./migrations"
-import { InMemoryOntologyOutboxStorage } from "./outbox"
 import {
   cloneOntologyState,
   createInMemoryOntologyState,
@@ -31,6 +31,8 @@ interface InMemoryOntologyStorageOptions {
   readonly getTransactionToken: () => object | null
   readonly getMaterializationLifecycle: () => ProviderMaterializationTransactionLifecycle | null
   readonly readExecution: InMemoryExecutionReader
+  /** The log a commit's events go to. */
+  readonly events: EventLogTransaction
 }
 
 import { InMemoryVectorIndexingStorage } from "./vector-indexing"
@@ -43,7 +45,6 @@ export class InMemoryOntologyStorage implements OntologyStorage {
   readonly commits: InMemoryOntologyCommitStorage
   readonly sources: InMemoryOntologySourceStorage
   readonly materializations: InMemoryOntologyMaterializationStorage
-  readonly outbox: InMemoryOntologyOutboxStorage
   readonly uniqueValues: InMemoryOntologyUniqueValueStorage
   readonly typeShapes: InMemoryOntologyTypeShapeStorage
   readonly migrations: InMemoryOntologyMigrationStorage
@@ -74,11 +75,6 @@ export class InMemoryOntologyStorage implements OntologyStorage {
     )
     this.commits = new InMemoryOntologyCommitStorage(this.state, options.runRootOperation)
     this.sources = new InMemoryOntologySourceStorage(this.state, options.runRootOperation)
-    this.outbox = new InMemoryOntologyOutboxStorage(
-      this.state,
-      options.runRootOperation,
-      options.readExecution
-    )
     this.uniqueValues = new InMemoryOntologyUniqueValueStorage(objects, options.runRootOperation)
     this.typeShapes = new InMemoryOntologyTypeShapeStorage(
       this.state,
@@ -106,6 +102,7 @@ export class InMemoryOntologyStorage implements OntologyStorage {
       options.getTransactionToken,
       options.getMaterializationLifecycle,
       options.readExecution,
+      options.events,
       hooks
     )
     registerInMemoryOntologyStorageTestingAdapter(this, this.testingAdapter)

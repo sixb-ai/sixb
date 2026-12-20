@@ -13,6 +13,7 @@ import { getInMemoryOntologyStorageTestingAdapter } from "../src/storage/ontolog
 import { decorateOperationScopedMethodForTesting } from "../src/storage/operation-scope"
 import {
   createTestActionRunRecord,
+  readOntologyEvents,
   recordTestActionRun,
   type TestActionRunInput,
 } from "../src/testing"
@@ -85,17 +86,11 @@ describe("ontology materializer edits", () => {
     await expect(
       storage.ontology.commits.getById({ projectId: "project", id: result.commitId })
     ).resolves.toMatchObject({ executionId: "principal-execution" })
-    const [event] = await storage.ontology.outbox.claim({
-      projectId: "project",
-      now: "2027-01-01T00:00:00.000Z",
-      limit: 10,
-      leaseId: "principal-events",
-      leaseExpiresAt: "2027-01-01T01:00:00.000Z",
-    })
-    expect(event.envelope.correlationId).toBe("principal-correlation")
+    const [event] = await readOntologyEvents(storage, "project")
+    expect(event?.correlationId).toBe("principal-correlation")
     // Who asked is the execution's to say, as lineage reads it: the event does not repeat it.
-    expect(event.envelope).not.toHaveProperty("requestedBy")
-    expect(event.envelope).not.toHaveProperty("executor")
+    expect(event).not.toHaveProperty("requestedBy")
+    expect(event).not.toHaveProperty("executor")
   })
 
   test("attributes an Action write to its requester and its exact run", async () => {
@@ -1464,17 +1459,10 @@ describe("ontology materializer edits", () => {
         },
       ])
     )
-    const rows = await storage.ontology.outbox.claim({
-      projectId: "project",
-      now: "2027-01-01T00:00:00.000Z",
-      limit: 10,
-      leaseId: "event-lease",
-      leaseExpiresAt: "2027-01-01T01:00:00.000Z",
-    })
-    // The outbox hands a commit's events over in their order in it, which their ids record.
-    const envelopes = rows
-      .map((row) => row.envelope)
-      .filter((event) => event.commitId === created.commitId)
+    // The log keeps a commit's events in their order in it, which their ids record.
+    const eventsOf = async (commitId: string) =>
+      (await readOntologyEvents(storage, "project")).filter((event) => event.commitId === commitId)
+    const envelopes = await eventsOf(created.commitId)
     expect(envelopes.map((event) => event.type)).toEqual([
       "object.created",
       "object.created",
@@ -1488,12 +1476,6 @@ describe("ontology materializer edits", () => {
     expect(envelopes.map((event) => event.id)).toEqual(
       [0, 1, 2].map((ordinal) => createEventId("project", created.commitId, ordinal))
     )
-    await storage.ontology.outbox.markPublished({
-      projectId: "project",
-      ids: rows.map((row) => row.envelope.id),
-      leaseId: "event-lease",
-      publishedAt: "2027-01-01T00:30:00.000Z",
-    })
 
     const updated = await materializer.edits.commit(
       atomic("event-removal", [
@@ -1507,14 +1489,8 @@ describe("ontology materializer edits", () => {
         },
       ])
     )
-    const [removal] = await storage.ontology.outbox.claim({
-      projectId: "project",
-      now: "2027-01-02T00:00:00.000Z",
-      limit: 10,
-      leaseId: "removal-lease",
-      leaseExpiresAt: "2027-01-02T01:00:00.000Z",
-    })
-    expect(removal.envelope).toMatchObject({
+    const [removal] = await eventsOf(updated.commitId)
+    expect(removal).toMatchObject({
       id: createEventId("project", updated.commitId, 0),
       type: "object.updated",
       partitionKey: "Device:a",
@@ -1526,17 +1502,7 @@ describe("ontology materializer edits", () => {
     const deleted = await materializer.edits.commit(
       atomic("event-delete", [{ id: "delete", kind: "object.delete", ref: ref("a") }])
     )
-    const deletions = (
-      await storage.ontology.outbox.claim({
-        projectId: "project",
-        now: "2027-01-03T00:00:00.000Z",
-        limit: 10,
-        leaseId: "delete-lease",
-        leaseExpiresAt: "2027-01-03T01:00:00.000Z",
-      })
-    )
-      .map((row) => row.envelope)
-      .filter((event) => event.commitId === deleted.commitId)
+    const deletions = await eventsOf(deleted.commitId)
     expect(deletions.map((event) => [event.id, event.type])).toEqual([
       [createEventId("project", deleted.commitId, 0), "object.deleted"],
       [createEventId("project", deleted.commitId, 1), "link.deleted"],

@@ -165,8 +165,8 @@ own failure count. See `packages/core/docs/runtime-lifecycle.md`.
 
 | Pass | When | Does |
 | --- | --- | --- |
-| `ontology` | 60 s | Delivers outbox rows left undelivered by a crash or a failed publish, dispatches pending vector indexing, and purges expired outbox rows, superseded sources, abandoned uploads and expired grants |
-| `cron` | Each occurrence, to the second | Appends `schedule.triggered`, which the direct route consumes like any other event. An occurrence the broker refuses fails the pass and is retried every 10 seconds |
+| `ontology` | 60 s | Dispatches pending vector indexing, and purges expired events, superseded sources, abandoned uploads and expired grants |
+| `cron` | Each occurrence, to the second | Appends `schedule.triggered`, which the direct route consumes like any other event. An occurrence storage refuses fails the pass and is retried every 10 seconds |
 | `projections` | 30 s, with projection routes | See above |
 | `triggers` | 30 s, with dataset-triggered pipelines | See above |
 | `ingest` | 30 s, when a dataset can be ingested | The only part of ingestion here, and a safety net: `ingest` asks for its own flush, and asks again when a request stays open for 30 s. Asks for the `dataset.ingest.flush` job of every dataset whose deliveries wait with no flush holding it, keyed by the request the inbox holds, so a request that has a job asks for nothing more. Reports a dataset nothing wrote for 10 minutes, once per stall, as `dataset.ingest.flush.failed`, and purges refused deliveries after a week |
@@ -175,9 +175,8 @@ own failure count. See `packages/core/docs/runtime-lifecycle.md`.
 | `agent-work` | 30 s, with agent storage | `repairAgentWork`: repairs held calls and thread inboxes, and asks to index conversations behind. Apart from `agent-liveness` because a held call runs its action, which can take minutes |
 | `lake-retention` | Each `cleanupEvery` from the epoch, when retention runs on its own | Asks for a `lake.retention` job, keyed by the interval's start. A lake worker runs it: one slow catalog write here would stall the project's other upkeep |
 
-Outbox rows are claimed under a lease, so passes in two processes never claim the same row together.
-A second orchestrator is otherwise harmless too: both emit each cron occurrence, and `occurrenceKey`
-as the idempotency key lets the broker store one, within its window of two minutes by default.
+A second orchestrator is harmless: both append each cron occurrence, and `occurrenceKey` as the
+idempotency key lets the log keep one.
 `sixb deploy` runs one.
 
 The loop writes a heartbeat to storage, which is how `/api/status` in another process knows it runs.

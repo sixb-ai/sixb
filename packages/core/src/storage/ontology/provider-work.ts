@@ -1,14 +1,20 @@
+import { currentDraft } from "../../events/legacy"
+import type { JsonObject } from "../../json"
 import {
   MaterializationValidationError,
   UniquePropertyNotPreparedError,
   UniqueValueViolationError,
 } from "../../materialization/errors"
 import { materializationEvent } from "../../materialization/event-envelopes"
-import type { OntologyMaterializationEventCommit } from "../../materialization/events"
+import type {
+  OntologyMaterializationEvent,
+  OntologyMaterializationEventCommit,
+  OntologyMaterializationEventDraft,
+} from "../../materialization/events"
 import { createEventId, materializationEventKindOrdinal } from "../../materialization/identity"
 import type { OntologyLinkRef, OntologyObjectRef } from "../../materialization/model"
 import { linkRefKey, objectRefKey, telemetryPointKey } from "../../materialization/refs"
-import type { OntologyCommitWrite } from "./commits"
+import type { EventLogEntry } from "../events"
 import {
   type ExactArtifactHolderWrite,
   type ExactEffectiveLinkDelete,
@@ -32,7 +38,6 @@ import {
   materializationApplyPhase,
   type UniqueValueRef,
 } from "./materializations"
-import type { ClaimedOntologyOutboxRow, OntologyMaterializationEventDraft } from "./outbox"
 import { assertTimestamp, invalidCorrelation } from "./provider-validation"
 
 export { invalidCorrelation } from "./provider-validation"
@@ -58,8 +63,7 @@ export function materializationChunkRows(chunk: MaterializationPlanChunk): numbe
     chunk.unique.releases.length +
     chunk.unique.claims.length +
     chunk.artifactHolders.deletes.length +
-    chunk.artifactHolders.inserts.length +
-    chunk.outbox.length
+    chunk.artifactHolders.inserts.length
   )
 }
 
@@ -103,20 +107,18 @@ export interface ExactArtifactHolderWrites {
   readonly inserts: readonly ExactArtifactHolderWrite[]
 }
 
-/** Plan items and outbox writes of one bounded provider write, grouped by table. */
+/** Plan items of one bounded provider write, grouped by table. */
 export interface MaterializationPlanChunk {
   readonly overrides: ExactOverrideWrites
   readonly effective: ExactEffectiveWrites
   readonly timeseries: ExactTimeseriesWrites
   readonly unique: ExactUniqueValueWrites
   readonly artifactHolders: ExactArtifactHolderWrites
-  readonly outbox: readonly OntologyOutboxWrite[]
 }
 
-/** Groups staged plan items, already in apply order, and outbox writes into one provider write. */
+/** Groups staged plan items, already in apply order, into one provider write. */
 export function materializationPlanChunk(
-  items: readonly MaterializationPlanWorkItem[],
-  outbox: readonly OntologyOutboxWrite[] = []
+  items: readonly MaterializationPlanWorkItem[]
 ): MaterializationPlanChunk {
   const chunk = {
     overrides: {
@@ -150,7 +152,6 @@ export function materializationPlanChunk(
       deletes: [] as ExactArtifactHolderWrite[],
       inserts: [] as ExactArtifactHolderWrite[],
     },
-    outbox,
   }
   for (const item of items) {
     switch (item.kind) {
@@ -204,63 +205,33 @@ export function materializationPlanChunk(
   return chunk
 }
 
-/**
- * One outbox row: a staged event draft at its commit ordinal. The draft is all a provider stores
- * of the event; the commit's own row holds the context every event of that commit shares.
- */
-export interface OntologyOutboxWrite {
-  readonly id: string
-  readonly commitOrdinal: number
-  readonly event: OntologyMaterializationEventDraft
-  /** The commit time: an event is due, and ordered, from the moment its commit is. */
-  readonly createdAt: string
-}
-
-/** The outbox write of a staged event draft at its commit ordinal. */
-export function materializationOutboxWrite(
-  commit: Pick<OntologyCommitWrite, "projectId" | "id" | "committedAt">,
-  event: OntologyMaterializationEventDraft,
-  commitOrdinal: number
-): OntologyOutboxWrite {
-  return {
-    id: createEventId(commit.projectId, commit.id, commitOrdinal),
-    commitOrdinal,
-    event,
-    createdAt: commit.committedAt,
-  }
-}
-
-/** A claimed outbox row as a provider reads it back: its draft and its commit's id. */
-export interface ClaimedOutboxDraft extends Omit<ClaimedOntologyOutboxRow, "envelope"> {
-  readonly id: string
-  readonly commitId: string
-  readonly event: OntologyMaterializationEventDraft
-}
-
-/** The commit an event belongs to, and the correlation id of the execution it ran under. */
-export interface OutboxEventContext {
+/** What the events of one commit share: the commit, and the correlation id of its execution. */
+export interface MaterializationEventContext {
   readonly commit: OntologyMaterializationEventCommit
   readonly correlationId: string
 }
 
-/**
- * Claimed rows with their events rebuilt from their commits and executions. Both outlive their
- * events, so a missing one is corrupt storage, not a retryable state.
- */
-export function claimedOutboxRows(
-  rows: readonly ClaimedOutboxDraft[],
-  contextOf: (commitId: string) => OutboxEventContext | undefined
-): ClaimedOntologyOutboxRow[] {
-  return rows.map(({ id, commitId, event, ...row }) => {
-    const context = contextOf(commitId)
-    if (!context) {
-      throw new Error(`[Sixb] Ontology outbox event '${id}' has no commit '${commitId}'.`)
-    }
-    return {
-      ...row,
-      envelope: materializationEvent(event, id, context.commit, context.correlationId),
-    }
-  })
+/** A staged event draft as the log holds it, at its place among its commit's events. */
+export function materializationEventEntry(
+  { commit, correlationId }: MaterializationEventContext,
+  draft: OntologyMaterializationEventDraft,
+  ordinal: number
+): EventLogEntry {
+  const id = createEventId(commit.projectId, commit.id, ordinal)
+  return ontologyEventEntry(materializationEvent(draft, id, commit, correlationId))
+}
+
+/** An event of the outbox an earlier version left, from its draft there. See `outbox-upgrade.ts`. */
+export function storedOutboxEvent(
+  { commit, correlationId }: MaterializationEventContext,
+  draft: OntologyMaterializationEventDraft,
+  id: string
+): OntologyMaterializationEvent {
+  return materializationEvent(currentDraft(draft), id, commit, correlationId)
+}
+
+export function ontologyEventEntry(event: OntologyMaterializationEvent): EventLogEntry {
+  return { type: event.type, key: event.partitionKey, event: event as unknown as JsonObject }
 }
 
 /**

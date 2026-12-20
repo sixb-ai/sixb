@@ -34,7 +34,7 @@ When `onError` is omitted, Sixb reports the same failures to `console.error`; th
 Configuring `onError` replaces that default console destination, so each failure is reported once.
 
 The callback covers failed action, agent, pipeline, projection, sync, workflow, and webhook runs;
-post-commit Action effects failures; failed ontology-outbox publication attempts; failed maintenance
+post-commit Action effects failures; events `sixb.events.emit` could not store; failed maintenance
 passes; and jobs the orchestrator dropped or keeps failing to dispatch.
 It does not run for successes, cancellations, retries that remain recoverable, workflow nodes or
 pipeline steps separately, or routine webhook 4xx rejections.
@@ -92,7 +92,7 @@ without a cast. Every `run` carries a `runId`.
 `action.phase.failed` is separate because an `effects` failure happens after commit: its failure is
 stored, but the Action run remains succeeded.
 
-`failure` is the machine-readable contract. For run failures and persisted outbox attempts it is the
+`failure` is the machine-readable contract. For run failures it is the
 same object sent to durable storage, not a second normalization. The first `error` argument remains the
 native exception when one exists, preserving its stack and identity for diagnostics.
 For every context variant, `occurredAt` equals `failure.at`; notification identity and the portable
@@ -100,19 +100,11 @@ record therefore share one canonical failure timestamp.
 
 ### Lost events
 
-`event.delivery.failed` means a batch of domain events never reached its subscribers. That matters
+`event.delivery.failed` means a batch of domain events given to `sixb.events.emit` was not stored.
+`emit` never rejects, so this report is the only sign of it, and nothing tries again. That matters
 because every event Sixb publishes can be a trigger edge — an event schedule, a workflow wait node — so a lost batch is a handler that silently never runs.
 
-Two paths report it, which is why `eventIds` is optional:
-
-| Path | `eventIds` | `attempts` |
-| --- | --- | --- |
-| Ontology outbox publication | present — the envelopes were persisted first | rises as Sixb retries |
-| A rejected framework emit | absent — nothing was persisted | always `1`; the failure is terminal |
-
-`eventTypes` is filled on both paths, so it is the field to read first. Payloads are never included.
-For persisted outbox attempts, `failure` is the exact record stored with the envelopes. A rejected
-framework emit has no storage record, so Sixb normalizes it once when reporting the terminal loss.
+`eventTypes` names what was lost. Payloads are never included.
 
 Narrow `context.runKind` to access the definition identifier and exact failure for that run:
 
@@ -120,7 +112,7 @@ Narrow `context.runKind` to access the definition identifier and exact failure f
 onError(error, context) {
   if (context.type === "event.delivery.failed") {
     console.error(
-      `Delivery attempt ${context.attempts} failed with ${context.failure.code}`,
+      `Events lost: ${context.failure.code}`,
       context.eventTypes,
       error,
     )
@@ -180,7 +172,6 @@ Each boundary exposes only the codes it can persist.
 | Pipeline run or step | `internal.unexpected`, `pipeline.step_failed`, `queue.enqueue_failed`, `runtime.cancelled` |
 | Workflow run or node | `ai.usage_limit_exceeded`, `ai.usage_limit_unavailable`, `internal.unexpected`, `runtime.cancelled`, `workflow.node_failed` |
 | Webhook run | `internal.unexpected`, `webhook.delivery_failed`, `webhook.delivery_rejected` |
-| Ontology outbox | `event.delivery_failed` |
 
 Additional rules:
 
@@ -189,7 +180,6 @@ Additional rules:
 - `agent.run.finished.error` reuses the failure stored on the Agent run.
 - Webhook retryability is carried by the persisted failure: retryable outcomes use
   `webhook.delivery_failed`; terminal handler responses use `webhook.delivery_rejected`.
-- The outbox retains `event.delivery_failed` while publication is retried.
 
 ## Reporting
 

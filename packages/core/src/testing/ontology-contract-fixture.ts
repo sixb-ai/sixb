@@ -78,7 +78,7 @@ export async function commitEmptyEdit(
 }
 
 /**
- * Applies a provider-authored exact object row and matching outbox row. The
+ * Applies a provider-authored exact object row and its event. The
  * fixture contains no ontology merge or diff logic; all semantic decisions are
  * already represented by the exact plan.
  */

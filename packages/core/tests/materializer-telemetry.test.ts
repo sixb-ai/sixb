@@ -3,7 +3,7 @@ import { InMemoryStorage } from "../src"
 import type { StorageTransaction, StorageTransactionOptions } from "../src/storage"
 import { getInMemoryOntologyStorageTestingAdapter } from "../src/storage/ontology/in-memory/testing"
 import { decorateOperationScopedMethodForTesting } from "../src/storage/operation-scope"
-import { startTestProjectionRun } from "../src/testing"
+import { readOntologyEvents, startTestProjectionRun } from "../src/testing"
 import {
   claimProjectionExecution,
   createMaterializerFixture,
@@ -391,16 +391,9 @@ describe("ontology materializer telemetry", () => {
         propertyId: "temperature",
       })
     ).toHaveLength(2)
-    const events = await storage.ontology.outbox.claim({
-      projectId: "project",
-      now: "2027-01-01T00:00:00.000Z",
-      limit: 100,
-      leaseId: "telemetry-events",
-      leaseExpiresAt: "2027-01-01T01:00:00.000Z",
-    })
+    const events = await readOntologyEvents(storage, "project")
     expect(
       events
-        .map((row) => row.envelope)
         .filter((event) => event.type === "telemetry.appended")
         .map((event) => event.partitionKey)
     ).toEqual(["Device:one:temperature", "Device:one:temperature", "Device:one:temperature"])
@@ -440,13 +433,7 @@ describe("ontology materializer telemetry", () => {
     })
 
     expect(result).toMatchObject({ pointsCreated: 1_000, latestObjectsChanged: 2, eventCount: 5 })
-    const claimed = await storage.ontology.outbox.claim({
-      projectId: "project",
-      now: "2027-01-01T00:00:00.000Z",
-      limit: 100,
-      leaseId: "series-events",
-      leaseExpiresAt: "2027-01-01T01:00:00.000Z",
-    })
+    const claimed = await readOntologyEvents(storage, "project")
     const appended = (objectId: string, propertyId: string, count: number) => ({
       objectTypeId: "Device",
       objectId,
@@ -457,9 +444,7 @@ describe("ontology materializer telemetry", () => {
       latest: { value: count - 1, at: at(count - 1) },
     })
     expect(
-      claimed
-        .map((row) => row.envelope)
-        .flatMap((event) => (event.type === "telemetry.appended" ? [event.payload] : []))
+      claimed.flatMap((event) => (event.type === "telemetry.appended" ? [event.payload] : []))
     ).toEqual([
       appended("one", "humidity", 300),
       appended("one", "temperature", 400),

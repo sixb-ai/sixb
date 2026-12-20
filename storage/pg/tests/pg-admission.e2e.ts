@@ -139,13 +139,10 @@ test("edits that wait for a row leave a place to lists, of a web server's pool",
   const edits = Promise.all(ids.map((id) => edit(id, 2)))
   await waitForLockWait(connectionString, edits, 2)
   const list = await within(2_000, storage.objects.list({ projectId: PROJECT }))
-  // As `GET /api/status` asks.
-  const outbox = await within(2_000, storage.ontology.outbox.summarize({ projectId: PROJECT }))
   await lock.release()
   await edits
 
   expect(list).toMatchObject({ total: 4 })
-  expect(outbox).toMatchObject({ retryingCount: 0 })
 })
 
 test("lists that take long leave a place to an edit, of a web server's pool", async () => {

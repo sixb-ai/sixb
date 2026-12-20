@@ -57,71 +57,41 @@ export function reportActionPhaseFailure(
 
 export interface ReportEventDeliveryFailureInput {
   readonly projectId: string
-  /** Exact durable failure when this delivery was persisted by the ontology outbox. */
-  readonly failure?: SixbFailure<"event.delivery_failed">
-  /** Event types that never reached subscribers. Payloads must not be passed in. */
+  /** The types of the lost events. Payloads must not be passed in. */
   readonly eventTypes: readonly string[]
   readonly occurredAt?: Date | string
-  /** Delivery attempts so far. Defaults to 1, which is right for a rejected emit. */
-  readonly attempts?: number
-  /** Envelope ids, when the events were persisted before delivery failed. */
-  readonly eventIds?: readonly string[]
-  /**
-   * Identity of this loss, used only when nothing was persisted. Defaults to a fresh id; pass one to
-   * make a report reproducible in a test.
-   */
+  /** What tells this loss from another. Pass one to make a report reproducible in a test. */
   readonly occurrenceId?: string
 }
 
 /**
- * Report that domain events were lost.
+ * Report that domain events were lost: an `events.emit()` was rejected, so nothing was stored.
  *
- * Both delivery paths land here: the outbox dispatcher, which has persisted envelope ids and retries,
- * and a rejected `events.emit()`, which has only the types. Reporting must work for both — an earlier
- * version returned early on an empty `eventIds`, which silently dropped exactly the case this exists
- * to surface.
- *
- * Each path keys on the strongest identity it has. The outbox persisted its envelopes, so the ids plus
- * the attempt number name the loss exactly and stay stable if one report is delivered twice. A rejected
- * emit persisted nothing and is always terminal at attempt 1, so the type list alone was its whole
- * correlation — and two schedules losing `schedule.triggered` in the same broker outage are dispatched
- * concurrently, land in the same millisecond, and were therefore one notification. A timestamp does not
- * fix that; an identity does.
+ * The notification is keyed on an identity of its own. Two schedules losing `schedule.triggered` in
+ * one outage can land in the same millisecond with the same types: neither tells them apart.
  */
 export function reportEventDeliveryFailure(
   reporter: ErrorReporter,
   error: unknown,
   input: ReportEventDeliveryFailureInput
 ): void {
-  const occurredAt = input.failure?.at ?? resolveOccurredAt(input.occurredAt)
-  const attempts = input.attempts ?? 1
-  const eventIds = input.eventIds === undefined ? undefined : [...input.eventIds].sort()
+  const occurredAt = resolveOccurredAt(input.occurredAt)
   const eventTypes = [...input.eventTypes]
-  const failure =
-    input.failure ??
-    captureSixbFailure(error, {
-      allowedCodes: ["event.delivery_failed"],
-      defaultCode: "event.delivery_failed",
-      details: {
-        attempts,
-        eventTypes,
-        ...(eventIds === undefined ? {} : { eventIds }),
-      },
-      at: new Date(occurredAt),
-    })
-  const firstEventId = eventIds?.[0]
-  const occurrence = firstEventId
-    ? `events:${firstEventId}:attempt:${attempts}`
-    : `emit:${input.occurrenceId ?? randomUUID()}`
+  const failure = captureSixbFailure(error, {
+    allowedCodes: ["event.delivery_failed"],
+    defaultCode: "event.delivery_failed",
+    details: { eventTypes },
+    at: new Date(occurredAt),
+  })
+
+  const occurrence = input.occurrenceId ?? randomUUID()
   reporter.report(error, {
     type: "event.delivery.failed",
-    notificationId: `project:${input.projectId}:event-delivery:${occurrence}`,
+    notificationId: `project:${input.projectId}:event-delivery:emit:${occurrence}`,
     projectId: input.projectId,
     occurredAt,
     failure,
-    attempts,
     eventTypes,
-    ...(eventIds === undefined ? {} : { eventIds }),
   })
 }
 

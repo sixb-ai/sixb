@@ -116,7 +116,7 @@ lanes beside them; each batch is one `applyBatch`, in one transaction, set-based
   key then adding each `to` the row held is one expression (`moveKeys`, and in SQL `moved`).
 - The batch commit (runtime origin, the run's start as its time, no change listed, as a
   snapshot's base commit) is named by (run, lane, batch) and written only when an object or an edit
-  changed. No outbox row.
+  changed. No event.
 - Each lane's cursor, batch count and counts are saved last, in the batch's transaction, on the
   lane's row; `applyBatch` refuses a stale `batches`, so two appliers never both apply a batch. A
   crash rolls back the batches in flight and nothing else.

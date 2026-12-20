@@ -34,6 +34,8 @@ export interface PgOntologyTransactionContext {
 export class PgMaterializationSessionState extends ProviderMaterializationSessionState {
   /** What it staged since it last applied. */
   work = new PgSessionWork()
+  /** What the commit's events say of the execution it runs under. */
+  correlationId = ""
 }
 
 export class PgMaterializationSessions {

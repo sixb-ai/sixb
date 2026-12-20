@@ -1,4 +1,3 @@
-import { currentDraft } from "../events/legacy"
 import type { ExecutionRecord } from "../storage/executions/types"
 import type {
   EventExecutor,
@@ -17,17 +16,15 @@ export function objectPartitionKey(object: {
 }
 
 /**
- * The event consumers receive, rebuilt from the draft storage keeps, the commit it belongs to and
- * the correlation id of the execution that commit ran under. It is the exact event core would
- * have built in one piece, so storing drafts changes nothing a consumer can observe.
+ * The event consumers receive, from its staged draft, the commit it belongs to and the correlation
+ * id of the execution that commit ran under.
  */
 export function materializationEvent(
-  stored: OntologyMaterializationEventDraft,
+  draft: OntologyMaterializationEventDraft,
   id: string,
   commit: OntologyMaterializationEventCommit,
   correlationId: string
 ): OntologyMaterializationEvent {
-  const draft = currentDraft(stored)
   const context = {
     id,
     schemaVersion: 1 as const,

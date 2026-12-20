@@ -56,18 +56,16 @@ separate cached check and retries failures with a cooldown.
 
 ## Retention tables
 
-The orchestrator purges expired rows every 60 seconds, in the same maintenance pass that
-catches the outbox up.
+The orchestrator purges expired rows every 60 seconds.
 
 | Table                                           | Purged                                                         | Default |
 | ----------------------------------------------- | -------------------------------------------------------------- | ------- |
-| `ontology_outbox`                               | published rows                                                 | 24 h    |
+| the event log                                   | events past its age, and the oldest past 256 MiB               | 2 days  |
 | `ontology_source_roots`, `ontology_source_rows` | retired roots an earlier release left, with their rows         | next pass |
 | `ontology_sources`                              | an earlier release's version, once it holds no root            | next pass |
 | `ontology_commits`                              | **nothing** — it grows with every commit                       | —       |
 
-Pending outbox rows are live data and are never purged by age. A version an earlier release
-abandoned was never published: it is purged whole.
+A version an earlier release abandoned was never published: it is purged whole.
 Size the disk with `ontology_commits` in mind: the pre-0.1 line has no purge for it.
 
 ## Maintenance heartbeat

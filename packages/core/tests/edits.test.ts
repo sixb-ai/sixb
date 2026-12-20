@@ -307,7 +307,7 @@ describe("EditBatch lowering", () => {
 })
 
 describe("Action edit commits", () => {
-  test("commits action-origin authority, effective state, and outbox facts together", async () => {
+  test("commits action-origin authority, effective state, and events together", async () => {
     const { host, sixb } = createRuntime()
     await seedInvoice(sixb)
     await startActionRun(host, "act_commit")

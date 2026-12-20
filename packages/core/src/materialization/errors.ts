@@ -10,7 +10,6 @@ export type MaterializationConflictKind =
   /** A state the commit was told to expect (an Action's reads) no longer matches. */
   | "expectation"
   | "timeseries-point"
-  | "outbox-lease"
 
 function prefixMessage(message: string): string {
   return message.startsWith("[Sixb]") ? message : `[Sixb] ${message}`

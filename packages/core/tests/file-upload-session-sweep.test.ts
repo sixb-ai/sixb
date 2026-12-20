@@ -1,12 +1,11 @@
 import { describe, expect, test } from "bun:test"
-import { InMemoryBroker, InMemoryStorage } from "../src"
+import { InMemoryStorage } from "../src"
 import {
   type AbortBlobUploadInput,
   type BlobStorage,
   type BlobUploadSession,
   InMemoryBlobStorage,
 } from "../src/blob-storage"
-import { DomainEventService, OntologyOutboxDispatcher } from "../src/events"
 import { OntologyMaintenance } from "../src/maintenance/ontology-maintenance"
 import { DEFAULT_FILE_UPLOAD_TERMINAL_SESSION_TTL_MS } from "../src/storage"
 
@@ -123,12 +122,10 @@ describe("OntologyMaintenance abandoned upload sweep", () => {
 
 function setup(blobStorage: BlobStorage, options: { readonly cleanupLimit?: number } = {}) {
   const storage = new InMemoryStorage()
-  const events = new DomainEventService({ projectId: "project", broker: new InMemoryBroker() })
   const errors: string[] = []
   const maintenance = new OntologyMaintenance({
     projectId: "project",
     storage,
-    dispatcher: new OntologyOutboxDispatcher({ projectId: "project", storage, events }),
     blobStorage,
     options: { intervalMs: 60_000, ...options },
     onError: (error) => errors.push(...failureMessages(error)),

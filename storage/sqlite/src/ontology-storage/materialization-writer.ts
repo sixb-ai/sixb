@@ -10,7 +10,7 @@ import {
   type MaterializationPlanChunk,
 } from "@sixb/core/internal/ontology-storage-provider"
 import type { ExactEffectiveLinkWrite, ExactEffectiveObjectWrite } from "@sixb/core/storage"
-import { assertTimestamp, canonicalJson, isSqliteConstraintError, requireChanges } from "./shared"
+import { canonicalJson, isSqliteConstraintError, requireChanges } from "./shared"
 import {
   assertSqliteUniquePrepared,
   claimSqliteUniqueValue,
@@ -31,13 +31,12 @@ function linkOverrideConflict(identityKind: "edge" | "slot"): MaterializationCon
 export class SqliteMaterializationWriter {
   constructor(private readonly db: Database) {}
 
-  apply(projectId: string, commitId: string, chunk: MaterializationPlanChunk): void {
+  apply(projectId: string, _commitId: string, chunk: MaterializationPlanChunk): void {
     this.applyOverrides(projectId, chunk)
     this.applyEffective(projectId, chunk)
     this.applyTimeseries(projectId, chunk)
     this.applyUniqueValues(projectId, chunk)
     this.applyArtifactHolders(projectId, chunk)
-    this.applyOutbox(projectId, commitId, chunk)
   }
 
   /** The index only follows what objects hold: a row already gone, or already there, is fine. */
@@ -470,37 +469,6 @@ export class SqliteMaterializationWriter {
           "timeseries-point",
           `Telemetry point ${telemetryPointKey(point.series, point.at)} changed.`
         )
-      }
-    }
-  }
-
-  private applyOutbox(projectId: string, commitId: string, chunk: MaterializationPlanChunk): void {
-    const insert = this.db.query(
-      `
-        INSERT INTO ontology_outbox (
-          project_id, id, commit_id, commit_ordinal, event,
-          available_at, attempts, lease_id, lease_expires_at,
-          published_at, last_failure, created_at
-        ) VALUES (?, ?, ?, ?, json(?), ?, 0, NULL, NULL, NULL, NULL, ?)
-      `
-    )
-    for (const item of chunk.outbox) {
-      assertTimestamp(item.createdAt, "Outbox createdAt")
-      try {
-        insert.run(
-          projectId,
-          item.id,
-          commitId,
-          item.commitOrdinal,
-          canonicalJson(item.event),
-          item.createdAt,
-          item.createdAt
-        )
-      } catch (error) {
-        if (isSqliteConstraintError(error)) {
-          throw effectiveConflict(`Duplicate outbox event '${item.id}'.`)
-        }
-        throw error
       }
     }
   }

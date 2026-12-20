@@ -79,7 +79,7 @@ function fixture(
     embeddingModels: host.definitions.models?.embedding,
     actionRegistry: host.definitions.actions,
     broker: host.broker,
-    events: createDomainEventService({ projectId: host.id, broker: host.broker }),
+    events: createDomainEventService({ projectId: host.id, storage: host.storage }),
     storage: f.storage,
   }
   const writer = createOntologyMaterializer({

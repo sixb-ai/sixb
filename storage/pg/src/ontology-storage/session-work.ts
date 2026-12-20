@@ -64,11 +64,7 @@ export class PgSessionWork {
     return this.items(kind).map((item) => item.value)
   }
 
-  hasEvents(): boolean {
-    return this.eventRecords.length > 0
-  }
-
-  /** Event drafts in the outbox's canonical order. */
+  /** Event drafts in their canonical order. */
   events(): OntologyMaterializationEventDraft[] {
     return [...this.eventRecords]
       .sort(

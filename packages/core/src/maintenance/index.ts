@@ -6,6 +6,5 @@ export type {
   OntologyMaintenanceHandle,
   OntologyMaintenanceOptions,
   OntologyOperationalStatus,
-  OutboxSummary,
   SixbReadiness,
 } from "./types"

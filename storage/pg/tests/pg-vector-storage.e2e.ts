@@ -96,7 +96,7 @@ async function fixture(options: TestStorageOptions = {}) {
         properties: { id: "a", title: "Title", description: "Description", context: "Context" },
       }),
     async close() {
-      // A commit's outbox drain and vector dispatch run after it returns; let them finish.
+      // A commit's vector dispatch runs after it returns; let it finish.
       await Promise.all(hosts.splice(0).map((host) => host.closeBroker()))
       await sql.end()
       await disposeTestStorage(storage)

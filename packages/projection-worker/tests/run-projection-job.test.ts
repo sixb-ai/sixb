@@ -24,7 +24,6 @@ import {
   valueTypeRef,
 } from "@sixb/core"
 import { createSixbError } from "@sixb/core/internal/errors"
-import type { DomainEventService } from "@sixb/core/internal/events"
 import { bindDurablePrimitiveExecution } from "@sixb/core/internal/primitive-execution"
 import {
   createProjectionRunId,
@@ -2028,18 +2027,7 @@ describe("runProjectionJob", () => {
       await createTestSixb(sixb).objects.upsert("Building", { id: buildingId, name: buildingId })
     }
 
-    const events = sixb.events as DomainEventService
-    const publish = events.publishEnvelopes.bind(events)
-    const publishedB1Creates: string[] = []
-    events.publishEnvelopes = async (envelopes) => {
-      for (const envelope of envelopes) {
-        if (envelope.type === "link.created" && envelope.payload.targetId === "b1") {
-          publishedB1Creates.push(envelope.id)
-        }
-      }
-      return publish(envelopes)
-    }
-
+    const start = await sixb.events.latestCursor()
     const version = await commitDatasetVersion(deps.lakeStorage, roomsDataset, [
       { room_id: "r1", room_name: "Kitchen", building_ref: "b1" },
       { room_id: "r1", room_name: "Kitchen", building_ref: "b2" },
@@ -2057,7 +2045,7 @@ describe("runProjectionJob", () => {
         },
       })
     ).rejects.toThrow("repeats root")
-    expect(publishedB1Creates).toEqual([])
+    expect(await sixb.events.read({ afterCursor: start, types: ["link.created"] })).toEqual([])
     expect(
       await deps.storage.projectionRuns.getById({
         projectId: sixb.id,
@@ -2912,22 +2900,12 @@ describe("runProjectionJob", () => {
       },
       deps
     )
-    const events = sixb.events as DomainEventService
-    const publish = events.publishEnvelopes.bind(events)
-    let aborted = false
-    events.publishEnvelopes = async (envelopes) => {
-      const published = await publish(envelopes)
-      if (
-        !aborted &&
-        envelopes.some(
-          (envelope) => envelope.type === "object.created" || envelope.type === "object.updated"
-        )
-      ) {
-        aborted = true
-        abortController.abort()
-      }
-      return published
-    }
+    // Told once the commit's transaction is over, as every reader of the log is.
+    const watch = sixb.storage.wakeups!.watch({
+      projectId: sixb.id,
+      topics: ["events"],
+      onReady: () => abortController.abort(),
+    })
     const version = await commitDatasetVersion(deps.lakeStorage, roomsDataset, [
       { room_id: "r1", room_name: "Kitchen", building_ref: null },
     ])
@@ -2948,8 +2926,10 @@ describe("runProjectionJob", () => {
       projectId: sixb.id,
       id: canonicalRunId("projrun-abort-final-flush"),
     })
+    expect(abortController.signal.aborted).toBe(true)
     expect(result.run.status).toBe("succeeded")
     expect(run?.status).toBe("succeeded")
+    watch.stop()
   })
 
   test("records explicit cancellation after claim without committing source state", async () => {

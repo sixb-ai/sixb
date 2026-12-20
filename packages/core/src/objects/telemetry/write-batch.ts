@@ -2,8 +2,8 @@
  * Low-level write: append normalized telemetry points through the ontology Materializer.
  *
  * Shared by the batch operation and the per-property appenders in ObjectByIdHandle. The Materializer
- * persists immutable point history, derives latest telemetry state, and writes the commit's outbox
- * facts in one transaction, so this leaf never appends events or writes providers itself.
+ * persists immutable point history, derives latest telemetry state, and logs the commit's
+ * events in one transaction, so this leaf never appends events or writes providers itself.
  */
 import { randomUUID } from "node:crypto"
 import type { AuthorizationContext } from "../../authorization"

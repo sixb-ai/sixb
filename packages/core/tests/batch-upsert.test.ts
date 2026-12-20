@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { defineObjectType, link, ObjectNotFoundError, OntologyValidationError, prop } from "../src"
-import { getInMemoryOntologyStorageTestingAdapter } from "../src/storage/ontology/in-memory/testing"
-import { createTestSixb } from "../src/testing"
+import { createTestSixb, readOntologyEvents } from "../src/testing"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
 
 // ── Test fixtures ────────────────────────────────────────────
@@ -35,10 +34,8 @@ const Sensor = defineObjectType({
 function createRuntime() {
   const deps = createTestRuntimeDeps()
   const sixb = createTestSixb({ ontology: [Building, Room, Sensor], ...deps })
-  /** Durable outbox facts: every event a commit will publish, readable without waiting. */
-  const facts = () => [
-    ...getInMemoryOntologyStorageTestingAdapter(deps.storage.ontology).snapshot().outbox.values(),
-  ]
+  /** Every event a commit logged. */
+  const facts = () => readOntologyEvents(deps.storage, sixb.execution.projectId)
   return { deps, sixb, facts }
 }
 
@@ -77,7 +74,7 @@ describe("upsertObjectBatch", () => {
     ])
 
     expect(results.map((result) => result.ok)).toEqual([false, false])
-    expect(facts()).toEqual([])
+    expect(await facts()).toEqual([])
   })
 
   test("commits the whole batch once", async () => {
@@ -89,8 +86,8 @@ describe("upsertObjectBatch", () => {
       { properties: { id: "r3", name: "C" } },
     ])
 
-    const batchFacts = facts()
-    expect(batchFacts.map((row) => row.event.type)).toEqual([
+    const batchFacts = await facts()
+    expect(batchFacts.map((row) => row.type)).toEqual([
       "object.created",
       "object.created",
       "object.created",
@@ -113,7 +110,7 @@ describe("upsertLinkBatch", () => {
     await sixb.objects.upsert("room", { id: "r2", name: "Room 2" })
     await sixb.objects.upsert("sensor", { id: "s1", name: "Temp" })
     await sixb.objects.upsert("sensor", { id: "s2", name: "Humidity" })
-    const before = facts().length
+    const before = (await facts()).length
 
     const results = await sixb.objects.upsertLinkBatch([
       {
@@ -145,8 +142,8 @@ describe("upsertLinkBatch", () => {
     })
     expect(links.map((row) => row.targetId).sort()).toEqual(["s1", "s2"])
 
-    const batchFacts = facts().slice(before)
-    expect(batchFacts.map((row) => row.event.type)).toEqual([
+    const batchFacts = (await facts()).slice(before)
+    expect(batchFacts.map((row) => row.type)).toEqual([
       "link.created",
       "link.created",
       "link.created",

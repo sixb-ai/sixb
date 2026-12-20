@@ -22,7 +22,7 @@ function materializerWithEventCount(
 }
 
 describe("ontology mutation runtime", () => {
-  test("wakes the outbox once after each commit that created facts", async () => {
+  test("notifies once after each commit that created facts", async () => {
     let wakes = 0
     const bound = materializerWithEventCount(2)
     const runtime = createOntologyMutationRuntime({
@@ -40,8 +40,8 @@ describe("ontology mutation runtime", () => {
     expect(wakes).toBe(3)
   })
 
-  // Reproduce: wake the outbox on the replacement's result instead of on each of its commits.
-  test("wakes the outbox and refreshes readers at each commit of a replacement", async () => {
+  // Reproduce: notify on the replacement's result instead of on each of its commits.
+  test("notifies and refreshes readers at each commit of a replacement", async () => {
     const seen: string[] = []
     const runtime = createOntologyMutationRuntime({
       materializer: materializerWithEventCount(2, 3),

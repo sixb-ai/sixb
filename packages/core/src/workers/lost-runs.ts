@@ -1,7 +1,8 @@
 import type { Broker } from "../broker"
 import { captureSixbFailure, withFailureMessage } from "../errors/internal"
 import type { SixbFailure } from "../errors/types"
-import type { DomainEventLog, EventsAppendInput } from "../events/service"
+import type { EventsAppendInput } from "../events/log-entries"
+import type { DomainEventLog } from "../events/service"
 import type { ListLostRunsInput, LostRunBounds, Storage } from "../storage"
 import { type ClaimableRun, ORPHANED_RUN_AFTER_MS, STALE_RUN_AFTER_MS } from "../storage/run-claim"
 import {

@@ -15,14 +15,17 @@ import {
   type MaterializationSession,
   type OntologyCommitRecord,
   type OntologyCommitWrite,
-  type OntologyOutboxFailure,
   type Storage,
   StorageTransactionError,
 } from "../src/storage"
 import { getInMemoryStorageTestingAdapter } from "../src/storage/in-memory/testing"
 import { getInMemoryOntologyStorageTestingAdapter } from "../src/storage/ontology/in-memory/testing"
 import type { MaterializationPlanChunk } from "../src/storage/ontology/provider-work"
-import { createTestActionRunRecord, startTestProjectionRun } from "../src/testing"
+import {
+  createTestActionRunRecord,
+  readOntologyEvents,
+  startTestProjectionRun,
+} from "../src/testing"
 import {
   atomic,
   createMaterializerFixture,
@@ -31,13 +34,6 @@ import {
   replacement,
   sourceEntry,
 } from "./materializer-fixture"
-
-const TEST_OUTBOX_FAILURE = {
-  code: "event.delivery_failed",
-  message: "broker down",
-  retryable: true,
-  at: "2027-01-01T00:00:00.000Z",
-} as const satisfies OntologyOutboxFailure
 
 describe("in-memory ontology storage", () => {
   test("uniquely indexes authoritative commits by logical Action and projection origin", async () => {
@@ -217,7 +213,7 @@ describe("in-memory ontology storage", () => {
       "effective.link.upsert",
       "effective.link.delete",
       "timeseries.point.upsert",
-      "outbox.insert",
+      "events.append",
       "finalize",
     ] as const
 
@@ -506,14 +502,8 @@ describe("in-memory ontology storage", () => {
     await expect(
       storage.ontology.materializations.apply({ session: closedSession! })
     ).rejects.toThrow("inactive")
-    const events = await storage.ontology.outbox.claim({
-      projectId: "project",
-      now: "2026-01-01T00:00:00.000Z",
-      limit: 10,
-      leaseId: "work-lease",
-      leaseExpiresAt: "2026-01-01T01:00:00.000Z",
-    })
-    expect(events.map(({ envelope }) => [envelope.partitionKey, envelope.id])).toEqual([
+    const events = await readOntologyEvents(storage, "project")
+    expect(events.map((event) => [event.partitionKey, event.id])).toEqual([
       ["Device:a", createEventId("project", "work-commit", 0)],
       ["Device:b", createEventId("project", "work-commit", 1)],
     ])
@@ -604,119 +594,6 @@ describe("in-memory ontology storage", () => {
       hasMore: false,
     })
     expect((await materializer.edits.commit(action)).created).toBe(false)
-  })
-
-  test("reclaims expired outbox leases in parent-spec createdAt and event-id order", async () => {
-    const times = [new Date("2026-01-01T00:00:00Z"), new Date("2026-01-02T00:00:00Z")]
-    const { materializer, storage } = createMaterializerFixture({
-      dependencies: { clock: () => times.shift() ?? new Date("2026-01-03T00:00:00Z") },
-    })
-    await materializer.edits.commit(
-      atomic("outbox-first", [
-        {
-          id: "b",
-          kind: "object.create",
-          ref: { objectTypeId: "Device", primaryId: "b" },
-          properties: { name: "b" },
-        },
-        {
-          id: "a",
-          kind: "object.create",
-          ref: { objectTypeId: "Device", primaryId: "a" },
-          properties: { name: "a" },
-        },
-      ])
-    )
-    await materializer.edits.commit(
-      atomic("outbox-second", [
-        {
-          id: "c",
-          kind: "object.create",
-          ref: { objectTypeId: "Device", primaryId: "c" },
-          properties: { name: "c" },
-        },
-      ])
-    )
-    const claimed = await storage.ontology.outbox.claim({
-      projectId: "project",
-      now: "2026-01-03T00:00:00.000Z",
-      limit: 10,
-      leaseId: "lease-1",
-      leaseExpiresAt: "2026-01-03T01:00:00.000Z",
-    })
-    expect(claimed.map((row) => row.createdAt)).toEqual([
-      "2026-01-01T00:00:00.000Z",
-      "2026-01-01T00:00:00.000Z",
-      "2026-01-02T00:00:00.000Z",
-    ])
-    expect(claimed.slice(0, 2).map((row) => row.envelope.id)).toEqual(
-      claimed
-        .slice(0, 2)
-        .map((row) => row.envelope.id)
-        .sort()
-    )
-    expect(
-      await storage.ontology.outbox.claim({
-        projectId: "project",
-        now: "2026-01-03T00:30:00.000Z",
-        limit: 10,
-        leaseId: "lease-early",
-        leaseExpiresAt: "2026-01-03T01:30:00.000Z",
-      })
-    ).toEqual([])
-    const reclaimed = await storage.ontology.outbox.claim({
-      projectId: "project",
-      now: "2026-01-03T02:00:00.000Z",
-      limit: 10,
-      leaseId: "lease-2",
-      leaseExpiresAt: "2026-01-03T03:00:00.000Z",
-    })
-    const ids = reclaimed.map((row) => row.envelope.id)
-    await expect(
-      storage.ontology.outbox.markPublished({
-        projectId: "project",
-        ids,
-        leaseId: "lease-1",
-        publishedAt: "2026-01-03T02:30:00.000Z",
-      })
-    ).rejects.toThrow("lease does not match")
-    await expect(
-      storage.ontology.outbox.reschedule({
-        projectId: "project",
-        ids,
-        leaseId: "lease-1",
-        availableAt: "2026-01-04T00:00:00.000Z",
-        failure: TEST_OUTBOX_FAILURE,
-      })
-    ).rejects.toThrow("lease does not match")
-    await expect(
-      storage.ontology.outbox.markPublished({
-        projectId: "project",
-        ids: [ids[0], "missing"],
-        leaseId: "lease-2",
-        publishedAt: "2026-01-03T02:30:00.000Z",
-      })
-    ).rejects.toThrow("lease does not match")
-    await storage.ontology.outbox.markPublished({
-      projectId: "project",
-      ids,
-      leaseId: "lease-2",
-      publishedAt: "2026-01-03T02:30:00.000Z",
-    })
-    expect(
-      await storage.ontology.outbox.purgePublished({
-        projectId: "project",
-        publishedBefore: "2026-01-04T00:00:00.000Z",
-        limit: 2,
-      })
-    ).toBe(2)
-    expect(
-      await storage.ontology.outbox.purgePublished({
-        projectId: "project",
-        publishedBefore: "2026-01-04T00:00:00.000Z",
-        limit: 2,
-      })
-    ).toBe(1)
   })
 
   test("checks exact link, link-scope, and point CAS dependencies", async () => {
@@ -1122,7 +999,6 @@ describe("in-memory ontology storage", () => {
       timeseries: { pointUpserts: [] },
       unique: { releases: [], claims: [] },
       artifactHolders: { deletes: [], inserts: [] },
-      outbox: [],
     })
     const stagedPlanItem = (
       value: ReturnType<typeof chunk>
@@ -1400,7 +1276,7 @@ describe("in-memory ontology storage", () => {
     }
   })
 
-  test("rejects a result whose event count differs from the applied outbox, with rollback", async () => {
+  test("rejects a result whose event count differs from the applied events, with rollback", async () => {
     const storage = new InMemoryStorage()
     const committedAt = "2026-01-01T00:00:00.000Z"
     const header = (id: string, operationCount = 0): MaterializationPlanHeader => ({
@@ -1602,16 +1478,10 @@ describe("in-memory ontology storage", () => {
         },
       ])
     )
-    const [event] = await storage.ontology.outbox.claim({
-      projectId: "project",
-      now: "2027-01-01T00:00:00.000Z",
-      limit: 10,
-      leaseId: "stable-lease",
-      leaseExpiresAt: "2027-01-01T01:00:00.000Z",
-    })
+    const [event] = await readOntologyEvents(storage, "project")
     expect(clockCalls).toBe(1)
     expect(failures).toBe(2)
-    expect(event.envelope).toMatchObject({
+    expect(event).toMatchObject({
       id: createEventId("project", result.commitId, 0),
       commitId: result.commitId,
       occurredAt: "2026-01-01T00:00:00.000Z",
