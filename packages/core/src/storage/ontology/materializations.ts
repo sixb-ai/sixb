@@ -12,9 +12,7 @@ import type {
   OntologyLinkRef,
   OntologyLinkScopeRef,
   OntologyObjectRef,
-  PinnedDatasetVersion,
   ProjectionCommitResult,
-  ProjectionExecution,
   ProjectionSourceRef,
   TelemetryCommitResult,
   TelemetrySeriesRef,
@@ -144,16 +142,6 @@ export type MaterializationState = Pick<
   "objects" | "links" | "linkScopes"
 >
 
-export interface SourceReplacementObjectState extends Omit<MaterializationObjectState, "source"> {
-  readonly candidateSource: StoredSourceObjectAssertion | null
-}
-
-export interface SourceReplacementLinkState extends Omit<MaterializationLinkState, "source"> {
-  readonly candidateSource: StoredSourceLinkAssertion | null
-  /** False only for an unchanged existing member included to validate a complete link scope. */
-  readonly diffRequired: boolean
-}
-
 export interface MaterializationStateRequestChunk {
   readonly objects: readonly OntologyObjectRef[]
   /** Of `objects`, those read only to know whether they exist, as the target of a link. */
@@ -183,7 +171,6 @@ export interface MaterializationSession {
 
 export interface ExpectedSourceRevision {
   readonly source: ProjectionSourceRef
-  readonly activeMaterializationId?: string | null
   readonly lastCommitId: string | null
 }
 
@@ -198,19 +185,11 @@ export interface MaterializationCasState {
 export interface MaterializationPlanHeader {
   /**
    * Core must fence Action/projection execution through the matching run facade on this same
-   * transaction before opening the exact-plan session. Replacement activation and telemetry
-   * checkpoint writes recheck the token before commit.
+   * transaction before opening the exact-plan session. Telemetry checkpoint writes recheck the
+   * token before commit.
    */
   readonly commit: OntologyCommitWrite
   readonly expected: MaterializationCasState
-  /**
-   * A projection commit applies the durable plan of this candidate, refreshed in the same
-   * transaction, instead of work staged on the session.
-   */
-  readonly plan?: {
-    readonly source: ProjectionSourceRef
-    readonly materializationId: string
-  }
 }
 
 export interface ExactObjectOverrideWrite {
@@ -278,29 +257,9 @@ export interface ExactTimeseriesPointWrite {
   readonly expected: ExpectedTimeseriesPointRevision
 }
 
-export interface SourceActivationWrite {
-  readonly source: ProjectionSourceRef
-  readonly materializationId: string
-  readonly execution: ProjectionExecution
-  readonly projectionKind: "object" | "link"
-  readonly protocol: "replacement"
-  readonly datasetVersion: PinnedDatasetVersion
-  readonly projectionRevision: string
-  readonly ownershipHash: string
-  readonly ontologyRevision: string
-  readonly expected: ExpectedSourceRevision
-  readonly lastCommitId: string
-  readonly updatedAt: string
-}
-
-export interface MaterializationPlanFinalization {
-  readonly sourceActivations: readonly SourceActivationWrite[]
-  readonly result: EditCommitResult | ProjectionCommitResult | TelemetryCommitResult
-}
-
 export interface FinalizeMaterializationInput {
   readonly session: MaterializationSession
-  readonly finalization: MaterializationPlanFinalization
+  readonly result: EditCommitResult | ProjectionCommitResult | TelemetryCommitResult
 }
 
 export interface ApplyMaterializationResult {
@@ -328,32 +287,6 @@ export interface MaterializationClassificationWorkRecord {
   readonly recordKey: string
   readonly entityKind: MaterializationWorkEntityKind
   readonly identityKey: string
-}
-
-/** Replacement plans only: the existence an object is planned to have, read by its links. */
-export interface MaterializationObjectExistenceWorkRecord {
-  readonly kind: "object-existence"
-  readonly recordKey: string
-  readonly ref: OntologyObjectRef
-  readonly exists: boolean
-}
-
-/** Replacement plans only: an object whose existence flips, so its links join the plan. */
-export interface MaterializationIncidentObjectWorkRecord {
-  readonly kind: "incident-object"
-  readonly recordKey: string
-  readonly ref: OntologyObjectRef
-}
-
-export interface MaterializationCardinalityOccupantWorkRecord {
-  readonly kind: "cardinality"
-  readonly recordKey: string
-  /** Projection candidates are validated independently from the final effective scope. */
-  readonly view: "candidate" | "effective"
-  readonly scopeSortKey: string
-  readonly linkSortKey: string
-  readonly ref: OntologyLinkRef
-  readonly occupied: boolean
 }
 
 export type MaterializationPlanWorkItem =
@@ -436,18 +369,12 @@ export interface MaterializationEventWorkRecord {
 
 export type MaterializationWorkRecord =
   | MaterializationClassificationWorkRecord
-  | MaterializationObjectExistenceWorkRecord
-  | MaterializationIncidentObjectWorkRecord
-  | MaterializationCardinalityOccupantWorkRecord
   | MaterializationPlanWorkRecord
   | MaterializationEventWorkRecord
 
 export interface StageMaterializationWorkInput {
   readonly session: MaterializationSession
-  /**
-   * Insert-only and batch-atomic. Staging closes once vector changes stream or the plan applies.
-   * Object existence and incident objects belong to replacement plans and are rejected here.
-   */
+  /** Insert-only and batch-atomic. Staging closes once vector changes stream or the plan applies. */
   readonly records: readonly MaterializationWorkRecord[]
 }
 
@@ -476,14 +403,9 @@ export interface AppliedMaterialization {
   readonly eventCount: number
 }
 
-export interface MaterializationObjectExistence {
-  readonly ref: OntologyObjectRef
-  readonly exists: boolean
-}
-
 /**
- * The object types a commit touches, apart by what it touches of them, so that a replacement of one
- * type holds back only the commits it could disturb.
+ * The object types a commit touches, apart by what it touches of them, so that one that runs alone
+ * holds back only the commits it could disturb.
  */
 export interface MaterializationTypeLocks {
   /** Types whose objects the commit reads or writes. */
@@ -507,8 +429,8 @@ export interface LockMaterializationInput {
   readonly header: MaterializationPlanHeader
   readonly types: MaterializationTypeLocks
   /**
-   * No other commit of these types runs beside this one. A replacement needs it, since it decides
-   * a whole source at once; so does the last attempt of a commit others kept overtaking.
+   * No other commit of these types runs beside this one: the last attempt of a commit others kept
+   * overtaking.
    */
   readonly alone: boolean
   readonly objects?: MaterializationObjectLocks
@@ -540,7 +462,6 @@ export interface OntologyMaterializationStorage {
    * canonical ref order.
    */
   readState(input: ReadMaterializationStateInput): Promise<MaterializationState>
-  /** Not on a plan-bound session: its work is the durable plan. */
   stageWork(input: StageMaterializationWorkInput): Promise<void>
   /**
    * Staged object upserts and deletes that vector profiles must see before they apply: those of
@@ -551,8 +472,8 @@ export interface OntologyMaterializationStorage {
     input: StreamMaterializationVectorChangesInput
   ): AsyncIterable<MaterializationVectorChangePage>
   /**
-   * Validates the staged cardinality, applies the staged plan in phase order and writes the staged
-   * events to the outbox in canonical order. Once per session, before `finalize`.
+   * Applies the staged plan in phase order and writes the staged events to the outbox in canonical
+   * order. Once per session, before `finalize`.
    */
   apply(input: ApplyMaterializationInput): Promise<AppliedMaterialization>
   /**

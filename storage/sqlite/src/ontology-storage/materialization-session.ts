@@ -1,8 +1,5 @@
 import type { Database } from "bun:sqlite"
-import {
-  type EffectiveChangeCounts,
-  MaterializationConflictError,
-} from "@sixb/core/internal/materialization"
+import { MaterializationConflictError } from "@sixb/core/internal/materialization"
 import {
   duplicateMaterializationWork as duplicateWork,
   ProviderMaterializationSessionState,
@@ -10,7 +7,6 @@ import {
   prepareMaterializationWork,
 } from "@sixb/core/internal/ontology-storage-provider"
 import type {
-  MaterializationCardinalityOccupantWorkRecord,
   MaterializationEventWorkRecord,
   MaterializationPlanHeader,
   MaterializationPlanWorkRecord,
@@ -20,12 +16,6 @@ import type {
   StageMaterializationWorkInput,
 } from "@sixb/core/storage"
 import { SQLITE_MATERIALIZATION_WORK_TABLE } from "./materialization-state"
-import {
-  assertReplacementPlanCoverage,
-  replacementPlanCounts,
-  SQLITE_PLAN_WORK_TABLE,
-  type SqliteReplacementPlan,
-} from "./replacement-plans"
 import { canonicalJson, isSqliteConstraintError, parseJson } from "./shared"
 
 export interface SqliteOntologyTransactionContext {
@@ -51,43 +41,27 @@ interface WorkDatabaseRow {
   readonly payload: string
 }
 
+/** What a telemetry result is checked against. */
 interface WorkSummary {
-  objectClassifications: number
-  linkClassifications: number
   pointClassifications: number
-  objectsCreated: number
-  objectsUpdated: number
-  objectsDeleted: number
-  linksCreated: number
-  linksUpdated: number
-  linksDeleted: number
   pointsCreated: number
   pointsUpdated: number
   latestObjectsChanged: number
 }
 
-type WorkLane = "apply" | "cardinality" | "event"
+type WorkLane = "apply" | "event"
 
 interface LaneRecord {
   readonly apply: MaterializationPlanWorkRecord
-  readonly cardinality: MaterializationCardinalityOccupantWorkRecord
   readonly event: MaterializationEventWorkRecord
 }
 
 export class SqliteMaterializationSessionState extends ProviderMaterializationSessionState {
-  readonly summary: WorkSummary = emptyWorkSummary()
-  /** Work staged on the session lives in a temp table; a plan-bound session reads its plan's. */
-  readonly workTable: string
-  readonly workId: string | number
-
-  constructor(
-    header: MaterializationPlanHeader,
-    transactionId: object,
-    readonly plan: SqliteReplacementPlan | null
-  ) {
-    super(header, transactionId)
-    this.workTable = plan ? SQLITE_PLAN_WORK_TABLE : SQLITE_MATERIALIZATION_WORK_TABLE
-    this.workId = plan ? plan.versionId : this.id
+  readonly summary: WorkSummary = {
+    pointClassifications: 0,
+    pointsCreated: 0,
+    pointsUpdated: 0,
+    latestObjectsChanged: 0,
   }
 }
 
@@ -108,14 +82,11 @@ export class SqliteMaterializationSessions {
     )
   }
 
-  create(
-    header: MaterializationPlanHeader,
-    plan: SqliteReplacementPlan | null
-  ): SqliteMaterializationSessionState {
+  create(header: MaterializationPlanHeader): SqliteMaterializationSessionState {
     this.assertTransaction()
     const context = this.context!
     this.ensureTables()
-    const session = new SqliteMaterializationSessionState(structuredClone(header), context.id, plan)
+    const session = new SqliteMaterializationSessionState(structuredClone(header), context.id)
     this.sessions.set(session.providerToken, session)
     this.live.add(session)
     context.materializations.register(session.providerToken)
@@ -145,9 +116,8 @@ export class SqliteMaterializationSessions {
     // The normal transaction has one session. Dropping its transaction-local spool avoids an
     // indexed DELETE over hundreds of thousands of rows and releases temp pages immediately.
     // Preserve per-session deletion only when another live session still shares the tables.
-    // A plan's rows outlive the session: maintenance deletes them once the candidate moved on.
     if (this.live.size === 0) this.dropWorkTables()
-    else if (!session.plan) this.deleteWork(session.id)
+    else this.deleteWork(session.id)
     this.context?.materializations.complete(session.providerToken)
   }
 
@@ -164,11 +134,8 @@ export class SqliteMaterializationSessions {
         INSERT INTO ${SQLITE_MATERIALIZATION_WORK_TABLE} (
           work_id, record_key, unique_key, kind, lane,
           major_order, minor_order, sort_one, sort_two,
-          classification_entity_kind, classification_identity_key,
-          cardinality_view, cardinality_occupied, cardinality_source_type_id,
-          cardinality_source_primary_id, cardinality_link_id,
-          cardinality_target_type_id, cardinality_target_primary_id, payload
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, json(?))
+          payload
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, json(?))
       `
     )
     this.db.run("SAVEPOINT sixb_ontology_stage_work")
@@ -176,8 +143,6 @@ export class SqliteMaterializationSessions {
     try {
       for (const { record, uniqueKey, columns } of records) {
         currentRecordKey = record.recordKey
-        const classification = record.kind === "classification" ? record : null
-        const cardinality = record.kind === "cardinality" ? record : null
         insert.run(
           session.id,
           record.recordKey,
@@ -188,15 +153,6 @@ export class SqliteMaterializationSessions {
           columns.minorOrder,
           columns.sortOne,
           columns.sortTwo,
-          classification?.entityKind ?? null,
-          classification?.identityKey ?? null,
-          cardinality?.view ?? null,
-          cardinality ? Number(cardinality.occupied) : null,
-          cardinality?.ref.source.objectTypeId ?? null,
-          cardinality?.ref.source.primaryId ?? null,
-          cardinality?.ref.linkId ?? null,
-          cardinality?.ref.target.objectTypeId ?? null,
-          cardinality?.ref.target.primaryId ?? null,
           canonicalJson(record)
         )
       }
@@ -254,7 +210,7 @@ export class SqliteMaterializationSessions {
               json_extract(payload, '$.item.value.row.ref.primaryId'),
               json_extract(payload, '$.item.value.ref.primaryId')
             ) AS primary_id
-          FROM ${session.workTable}
+          FROM ${SQLITE_MATERIALIZATION_WORK_TABLE}
           WHERE work_id = ? AND lane = 'apply' AND kind = 'plan'
             AND json_extract(payload, '$.item.kind') IN ('object-upsert', 'object-delete')
             AND record_key > ?
@@ -274,7 +230,7 @@ export class SqliteMaterializationSessions {
     while (true) {
       this.require(session.publicSession())
       const rows = query.all(
-        session.workId,
+        session.id,
         after,
         JSON.stringify(objectTypeIds),
         session.header.commit.projectId,
@@ -285,29 +241,6 @@ export class SqliteMaterializationSessions {
       yield rows.map(
         (row) => parseJson<MaterializationPlanWorkRecord>(row.payload).item
       ) as MaterializationVectorChange[]
-    }
-  }
-
-  projectionCounts(session: SqliteMaterializationSessionState): EffectiveChangeCounts {
-    if (session.plan) return replacementPlanCounts(this.db, session.plan.versionId)
-    const summary = session.summary
-    return {
-      objectsCreated: summary.objectsCreated,
-      objectsUpdated: summary.objectsUpdated,
-      objectsDeleted: summary.objectsDeleted,
-      objectsUnchanged:
-        summary.objectClassifications -
-        summary.objectsCreated -
-        summary.objectsUpdated -
-        summary.objectsDeleted,
-      linksCreated: summary.linksCreated,
-      linksUpdated: summary.linksUpdated,
-      linksDeleted: summary.linksDeleted,
-      linksUnchanged:
-        summary.linkClassifications -
-        summary.linksCreated -
-        summary.linksUpdated -
-        summary.linksDeleted,
     }
   }
 
@@ -324,10 +257,6 @@ export class SqliteMaterializationSessions {
     }
   }
 
-  assertClassificationCoverage(session: SqliteMaterializationSessionState): void {
-    if (session.plan) assertReplacementPlanCoverage(this.db, session.plan)
-  }
-
   private readLane(
     session: SqliteMaterializationSessionState,
     lane: WorkLane,
@@ -339,23 +268,23 @@ export class SqliteMaterializationSessions {
     if (!cursor) {
       return this.db
         .query(
-          `SELECT ${selected} FROM ${session.workTable}
+          `SELECT ${selected} FROM ${SQLITE_MATERIALIZATION_WORK_TABLE}
            WHERE work_id = ? AND lane = ?
            ORDER BY major_order, minor_order, sort_one, sort_two, record_key
            LIMIT ?`
         )
-        .all(session.workId, lane, limit) as WorkDatabaseRow[]
+        .all(session.id, lane, limit) as WorkDatabaseRow[]
     }
     return this.db
       .query(
-        `SELECT ${selected} FROM ${session.workTable}
+        `SELECT ${selected} FROM ${SQLITE_MATERIALIZATION_WORK_TABLE}
          WHERE work_id = ? AND lane = ?
            AND (major_order, minor_order, sort_one, sort_two, record_key) > (?, ?, ?, ?, ?)
          ORDER BY major_order, minor_order, sort_one, sort_two, record_key
          LIMIT ?`
       )
       .all(
-        session.workId,
+        session.id,
         lane,
         cursor.majorOrder,
         cursor.minorOrder,
@@ -378,15 +307,6 @@ export class SqliteMaterializationSessions {
         minor_order INTEGER NOT NULL,
         sort_one TEXT NOT NULL,
         sort_two TEXT NOT NULL,
-        classification_entity_kind TEXT,
-        classification_identity_key TEXT,
-        cardinality_view TEXT,
-        cardinality_occupied INTEGER,
-        cardinality_source_type_id TEXT,
-        cardinality_source_primary_id TEXT,
-        cardinality_link_id TEXT,
-        cardinality_target_type_id TEXT,
-        cardinality_target_primary_id TEXT,
         payload TEXT NOT NULL CHECK (json_valid(payload)),
         PRIMARY KEY (work_id, record_key),
         UNIQUE (work_id, unique_key)
@@ -421,56 +341,16 @@ function workCursor(row: WorkDatabaseRow): WorkCursor {
   }
 }
 
-function emptyWorkSummary(): WorkSummary {
-  return {
-    objectClassifications: 0,
-    linkClassifications: 0,
-    pointClassifications: 0,
-    objectsCreated: 0,
-    objectsUpdated: 0,
-    objectsDeleted: 0,
-    linksCreated: 0,
-    linksUpdated: 0,
-    linksDeleted: 0,
-    pointsCreated: 0,
-    pointsUpdated: 0,
-    latestObjectsChanged: 0,
-  }
-}
-
 function recordSummary(summary: WorkSummary, record: MaterializationWorkRecord): void {
   if (record.kind === "classification") {
-    if (record.entityKind === "object") summary.objectClassifications += 1
-    if (record.entityKind === "link") summary.linkClassifications += 1
     if (record.entityKind === "point") summary.pointClassifications += 1
     return
   }
   if (record.kind !== "plan") return
 
-  switch (record.item.kind) {
-    case "object-upsert":
-      summary.latestObjectsChanged += 1
-      if (record.item.value.expected.exists) summary.objectsUpdated += 1
-      else summary.objectsCreated += 1
-      return
-    case "object-delete":
-      summary.objectsDeleted += 1
-      return
-    case "link-upsert":
-      if (record.item.value.expected.exists) summary.linksUpdated += 1
-      else summary.linksCreated += 1
-      return
-    case "link-delete":
-      summary.linksDeleted += 1
-      return
-    case "point-upsert":
-      if (record.item.value.expected.lastCommitId === null) summary.pointsCreated += 1
-      else summary.pointsUpdated += 1
-      return
-    case "object-override-upsert":
-    case "object-override-delete":
-    case "link-override-upsert":
-    case "link-override-delete":
-      return
+  if (record.item.kind === "object-upsert") summary.latestObjectsChanged += 1
+  if (record.item.kind === "point-upsert") {
+    if (record.item.value.expected.lastCommitId === null) summary.pointsCreated += 1
+    else summary.pointsUpdated += 1
   }
 }

@@ -382,11 +382,11 @@ describe("ontology materializer edits", () => {
   })
 
   test("skips incident hubs for presence-preserving patches and pages them for deletion", async () => {
-    // Just past every boundary below: several incident pages, plan chunks and stage batches.
+    // Just past every boundary below: several incident pages and plan chunks.
     const leafCount = 8
     const { materializer, storage } = createMaterializerFixture({
       dependencies: {
-        batching: { sourceStageRows: 5, statePageRows: 2, planChunkRows: 7 },
+        batching: { statePageRows: 2, planChunkRows: 7 },
       },
     })
     const values = [sourceEntry("hub", "hub")]
@@ -718,15 +718,11 @@ describe("ontology materializer edits", () => {
     expect(withoutSourceNote?.properties.name).toBe("E")
     expect(withoutSourceNote?.properties).not.toHaveProperty("note")
 
-    const activeSource = [
-      ...getInMemoryOntologyStorageTestingAdapter(storage.ontology)
-        .snapshot()
-        .sourceMaterializations.values(),
-    ].find((source) => source.status === "active")
-    const activeObjectAssertion = [...(activeSource?.rowsByEntity.values() ?? [])].find(
-      (row) => row.assertion.kind === "object"
-    )?.assertion
-    expect(activeObjectAssertion).toEqual({
+    const { sources } = getInMemoryOntologyStorageTestingAdapter(storage.ontology).snapshot()
+    const [assertion] = [...sources.values()]
+      .flatMap(({ roots }) => [...roots.values()])
+      .flatMap(({ assertions }) => [...assertions.values()])
+    expect(assertion).toEqual({
       kind: "object",
       ref: ref("one"),
       properties: { name: "E" },

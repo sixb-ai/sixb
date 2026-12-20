@@ -219,7 +219,6 @@ export interface ProjectionSourceDeletion {
 
 /** Exact committed source state against which a complete delta was calculated. */
 export interface ProjectionSourceBase {
-  readonly materializationId: string
   readonly lastCommitId: string
 }
 
@@ -396,17 +395,6 @@ export type EffectiveLinkChange =
       readonly propertyChanges: OntologyMaterializationPropertyChangeMap
     }
 
-export interface EffectiveChangeCounts {
-  readonly objectsCreated: number
-  readonly objectsUpdated: number
-  readonly objectsDeleted: number
-  readonly objectsUnchanged: number
-  readonly linksCreated: number
-  readonly linksUpdated: number
-  readonly linksDeleted: number
-  readonly linksUnchanged: number
-}
-
 export type OntologyOperationOutcome =
   | {
       readonly id: string
@@ -442,7 +430,6 @@ export interface EditCommitResult extends BaseCommitResult {
 
 export interface ProjectionCommitResult extends BaseCommitResult {
   readonly kind: "projection"
-  readonly counts?: EffectiveChangeCounts
 }
 
 export interface TelemetryCommitResult extends BaseCommitResult {

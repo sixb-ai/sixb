@@ -2,7 +2,6 @@ import type { OntologyCommitStorage } from "./commits"
 import type { OntologyMaterializationStorage } from "./materializations"
 import type { OntologyMigrationStorage } from "./migrations"
 import type { OntologyOutboxStorage } from "./outbox"
-import type { OntologyReplacementPlanStorage } from "./replacement-plans"
 import type { OntologySourceStorage } from "./sources"
 import type { OntologyTypeShapeStorage } from "./type-shapes"
 import type { OntologyUniqueValueStorage } from "./unique-values"
@@ -49,19 +48,14 @@ export type {
   FinalizeMaterializationInput,
   LockMaterializationInput,
   MaterializationApplyPhase,
-  MaterializationCardinalityOccupantWorkRecord,
   MaterializationCasState,
   MaterializationClassificationWorkRecord,
   MaterializationEventWorkRecord,
-  MaterializationIncidentObjectWorkRecord,
   MaterializationLinkScopeRevision,
   MaterializationLinkScopeState,
   MaterializationLinkState,
-  MaterializationObjectExistence,
-  MaterializationObjectExistenceWorkRecord,
   MaterializationObjectLocks,
   MaterializationObjectState,
-  MaterializationPlanFinalization,
   MaterializationPlanHeader,
   MaterializationPlanWorkItem,
   MaterializationPlanWorkRecord,
@@ -76,9 +70,6 @@ export type {
   MaterializationWorkRecord,
   OntologyMaterializationStorage,
   ReadMaterializationStateInput,
-  SourceActivationWrite,
-  SourceReplacementLinkState,
-  SourceReplacementObjectState,
   StageMaterializationWorkInput,
   StoredLinkOverride,
   StoredLinkSlotOverride,
@@ -127,50 +118,21 @@ export type {
 } from "./outbox"
 export { ONTOLOGY_OUTBOX_FAILURE_CODES } from "./outbox"
 export type {
-  OntologyReplacementPlanStorage,
-  OpenedReplacementPlan,
-  OpenReplacementPlanInput,
-  PlannedReplacementIdentity,
-  PurgeReplacementPlansInput,
-  ReplacementPlanRef,
-  ReplacementPlanStatePage,
-  ReplacementPlanStatus,
-  StageReplacementPlanInput,
-  StreamReplacementPlanStateInput,
-} from "./replacement-plans"
-export type {
-  AbandonRunSourceMaterializationInput,
-  AbandonSourceMaterializationCandidateInput,
-  AbandonSourceMaterializationInput,
   ActiveOntologySource,
-  AdoptedSourceMaterialization,
-  AdoptSourceMaterializationInput,
-  AssertSourceMaterializationExecution,
-  AssertSourceMaterializationExecutionInput,
-  BeginSourceMaterializationInput,
-  CleanupTerminalSourceMaterializationsInput,
-  CleanupTerminalSourceMaterializationsResult,
   GetActiveOntologySourceInput,
   ListActiveOntologySourcesInput,
   ListCreatedObjectsInput,
-  ListLiveSourceRootsInput,
   ListSourceScopeLinksInput,
   LiveSourceRoot,
-  MarkSourceMaterializationReadyInput,
-  OntologySourceMaterializationStatus,
   OntologySourceRecord,
   OntologySourceStorage,
-  PurgeAbandonedSourceMaterializationsInput,
+  PurgeRetiredSourceRootsInput,
   ReadLiveSourceRootsInput,
   ReadSourceRootsInput,
   SourceApplication,
   SourceChunkStep,
   SourceRootWrite,
   SourceVersion,
-  StageSourceAssertion,
-  StageSourceRoot,
-  StageSourceRowsInput,
-  StageSourceRowsResult,
   StoredSourceAssertion,
   StoredSourceLinkAssertion,
   StoredSourceObjectAssertion,
@@ -201,7 +163,6 @@ export interface OntologyStorage {
   readonly commits: OntologyCommitStorage
   readonly sources: OntologySourceStorage
   readonly materializations: OntologyMaterializationStorage
-  readonly replacementPlans: OntologyReplacementPlanStorage
   readonly outbox: OntologyOutboxStorage
   readonly uniqueValues: OntologyUniqueValueStorage
   readonly typeShapes: OntologyTypeShapeStorage

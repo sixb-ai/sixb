@@ -4,19 +4,16 @@ import type {
   ProjectionExecution,
   ProjectionMaterializationIdentity,
 } from "../materialization/model"
-import { linkRefSortKey, linkScopeSortKey } from "../materialization/refs"
+import { projectionEntityKey } from "../materialization/refs"
 import type {
   ListOntologyCommitsInput,
-  MaterializationPlanFinalization,
   MaterializationPlanHeader,
   MaterializationSession,
-  MaterializationWorkRecord,
   OntologyOutboxFailure,
-  OntologySourceRecord,
+  SourceChunkStep,
 } from "../storage/ontology"
 import type { ProjectionRunStorage } from "../storage/projection-runs"
 import {
-  CONTRACT_COMMITTED_AT,
   commitEmptyEdit,
   commitExactObject,
   contractEditHeader,
@@ -24,7 +21,7 @@ import {
   ensureContractExecution,
   type OntologyContractStorage,
 } from "./ontology-contract-fixture"
-import { reclaimTestProjectionRun, startTestProjectionRun } from "./projection-execution"
+import { startTestProjectionRun } from "./projection-execution"
 
 export interface OntologyStorageContractStorage extends OntologyContractStorage {
   readonly projectionRuns: ProjectionRunStorage
@@ -58,25 +55,12 @@ const replacementIdentity = (
   ownershipHash: "ownership-contract-hash",
 })
 
-const emptyProjectionCounts = {
-  objectsCreated: 0,
-  objectsUpdated: 0,
-  objectsDeleted: 0,
-  objectsUnchanged: 0,
-  linksCreated: 0,
-  linksUpdated: 0,
-  linksDeleted: 0,
-  linksUnchanged: 0,
-} as const
-
-interface ReadyCandidate {
+interface ReplacementRun {
   readonly identity: Extract<
     ProjectionMaterializationIdentity,
     { readonly projectionKind: "object" }
   >
   readonly execution: ProjectionExecution
-  readonly materializationId: string
-  readonly source: { readonly projectionId: string }
   readonly executionId: string
 }
 
@@ -245,10 +229,7 @@ export function runOntologyStorageContractSuite<TStorage extends OntologyStorage
             await tx.ontology.materializations.apply({ session })
             await tx.ontology.materializations.finalize({
               session,
-              finalization: {
-                sourceActivations: [],
-                result: contractEditResult(header.commit.id),
-              },
+              result: contractEditResult(header.commit.id),
             })
           })
         ).rejects.toThrow()
@@ -308,656 +289,150 @@ export function runOntologyStorageContractSuite<TStorage extends OntologyStorage
           await expect(
             tx.ontology.materializations.finalize({
               session: staleSession,
-              finalization: {
-                sourceActivations: [],
-                result: contractEditResult("leaked-session"),
-              },
+              result: contractEditResult("leaked-session"),
             })
           ).rejects.toThrow("inactive")
         })
       })
     })
 
-    test("stages insert-only source rows, seals counts, and fences stale execution tokens", async () => {
+    test("moves a source with the commits of one run, each on the head it expects", async () => {
       await withStorage(async (storage) => {
-        const identity = replacementIdentity("01")
-        const claimed = await startTestProjectionRun(storage, {
-          id: "staging-run",
-          projectId: "contract-project",
-          identity,
-          target: { objectTypeId: "ContractDevice" },
-        })
-        const execution = claimed.execution
-        const source = { projectionId: identity.projectionId }
-        await expect(
-          storage.ontology.sources.beginMaterialization({
-            projectId: "contract-project",
-            source,
-            materializationId: "mismatched-candidate",
-            execution,
-            projectionKind: "link",
-            protocol: "replacement",
-            datasetVersion: identity.datasetVersion,
-            projectionRevision: identity.projectionRevision,
-            ownershipHash: identity.ownershipHash,
-            ontologyRevision: identity.ontologyRevision,
-            assertionRevision: "assertion-contract-revision",
-            createdAt: "2026-01-01T00:00:00.000Z",
-          })
-        ).rejects.toThrow("identity")
-        const begin = {
-          projectId: "contract-project",
-          source,
-          materializationId: "staging-candidate",
-          execution,
-          projectionKind: "object",
-          protocol: "replacement",
-          datasetVersion: identity.datasetVersion,
-          projectionRevision: identity.projectionRevision,
-          ownershipHash: identity.ownershipHash,
-          ontologyRevision: identity.ontologyRevision,
-          assertionRevision: "assertion-contract-revision",
-          createdAt: "2026-01-01T00:00:00.000Z",
+        const first = await startReplacement(storage, "run-first", "01")
+        const opens = {
+          kind: "opens",
+          applying: {
+            projectionRunId: "run-first",
+            versions: [sourceVersion(first)],
+            first: true,
+            changesSuffice: false,
+          },
         } as const
-        const staging = await storage.ontology.sources.beginMaterialization(begin)
-        expect(staging).toMatchObject({
-          status: "staging",
-          executionToken: execution.executionToken,
-          rootCount: null,
-          assertionCount: null,
-          readyAt: null,
+        await commitSourceChunk(storage, first, {
+          id: "first-opens",
+          at: "2026-01-03T00:00:00.000Z",
+          step: opens,
+          head: null,
+          batchOrdinal: 0,
+          writes: ["one"],
         })
-        expect(await storage.ontology.sources.beginMaterialization(begin)).toEqual(staging)
-        expect(
-          await storage.ontology.sources.getActive({ projectId: "contract-project", source })
-        ).toBeNull()
-
-        const row = {
-          root: {
-            kind: "object" as const,
-            ref: { objectTypeId: "ContractDevice", primaryId: "one" },
-          },
-          assertion: {
-            kind: "object" as const,
-            ref: { objectTypeId: "ContractDevice", primaryId: "one" },
-            properties: { name: "one" },
-          },
-          stagingOrdinal: 0,
-        }
-        expect(
-          await storage.ontology.sources.stageRows({
-            projectId: "contract-project",
-            source,
-            materializationId: "staging-candidate",
-            execution,
-            rows: [row],
-          })
-        ).toEqual({ inserted: 1, unchanged: 0 })
-        expect(
-          await storage.ontology.sources.stageRows({
-            projectId: "contract-project",
-            source,
-            materializationId: "staging-candidate",
-            execution,
-            rows: [row],
-          })
-        ).toEqual({ inserted: 0, unchanged: 1 })
-        await expect(
-          storage.ontology.sources.stageRows({
-            projectId: "contract-project",
-            source,
-            materializationId: "staging-candidate",
-            execution,
-            rows: [
-              {
-                ...row,
-                assertion: { ...row.assertion, properties: { name: "different" } },
-              },
-            ],
-          })
-        ).rejects.toThrow()
-
-        const seal = {
-          projectId: "contract-project",
-          source,
-          materializationId: "staging-candidate",
-          execution,
-          rootCount: 1,
-          assertionCount: 1,
-          readyAt: "2026-01-01T00:01:00.000Z",
-        } as const
-        const ready = await storage.ontology.sources.markReady(seal)
-        expect(ready).toMatchObject({
-          status: "ready",
-          rootCount: 1,
-          assertionCount: 1,
-          readyAt: seal.readyAt,
+        await commitSourceChunk(storage, first, {
+          id: "first-continues",
+          at: "2026-01-03T00:01:00.000Z",
+          step: { kind: "continues" },
+          batchOrdinal: 1,
+          writes: ["two"],
         })
-        expect(await storage.ontology.sources.markReady(seal)).toEqual(ready)
-        await expect(
-          storage.ontology.sources.stageRows({
-            projectId: "contract-project",
-            source,
-            materializationId: "staging-candidate",
-            execution,
-            rows: [],
-          })
-        ).rejects.toThrow("cannot accept rows")
-
-        const reclaimed = await reclaimTestProjectionRun(storage.projectionRuns, {
-          projectId: claimed.run.projectId,
-          execution: claimed.execution,
-        })
-        await expect(
-          storage.ontology.sources.stageRows({
-            projectId: "contract-project",
-            source,
-            materializationId: "staging-candidate",
-            execution,
-            rows: [],
-          })
-        ).rejects.toMatchObject({ kind: "execution-lost" })
-        await expect(
-          storage.ontology.sources.markReady({
-            projectId: "contract-project",
-            source,
-            materializationId: "staging-candidate",
-            execution,
-            rootCount: 1,
-            assertionCount: 1,
-            readyAt: "2026-01-01T00:03:00.000Z",
-          })
-        ).rejects.toMatchObject({ kind: "execution-lost" })
-        await expect(
-          storage.ontology.sources.abandon({
-            kind: "candidate",
-            projectId: "contract-project",
-            source,
-            materializationId: "staging-candidate",
-            execution,
-            abandonedAt: "2026-01-01T00:03:00.000Z",
-          })
-        ).rejects.toMatchObject({ kind: "execution-lost" })
-        const adopted = await storage.ontology.sources.adopt({
-          projectId: "contract-project",
-          source,
-          execution: reclaimed.execution,
-          adoptedAt: "2026-01-01T00:01:30.000Z",
-        })
-        expect(adopted).toMatchObject({
-          record: {
-            materializationId: "staging-candidate",
-            status: "ready",
-            executionToken: reclaimed.execution.executionToken,
-            updatedAt: "2026-01-01T00:01:30.000Z",
-          },
-          resumeStagingOrdinal: 1,
-        })
-        // Adopting twice from the same execution is a no-op, not a second owner change.
-        expect(
-          await storage.ontology.sources.adopt({
-            projectId: "contract-project",
-            source,
-            execution: reclaimed.execution,
-            adoptedAt: "2026-01-01T00:01:40.000Z",
-          })
-        ).toMatchObject({ record: { executionToken: reclaimed.execution.executionToken } })
-
-        const abandoned = await storage.ontology.sources.abandon({
-          kind: "run",
-          projectId: "contract-project",
-          source,
-          execution: reclaimed.execution,
-          abandonedAt: "2026-01-01T00:02:00.000Z",
-        })
-        expect(abandoned).toMatchObject({ status: "abandoned", executionToken: null })
-        expect(
-          await storage.ontology.sources.abandon({
-            kind: "run",
-            projectId: "contract-project",
-            source,
-            execution: reclaimed.execution,
-            abandonedAt: "2026-01-01T00:02:00.000Z",
-          })
-        ).toBeNull()
-        expect(
-          await storage.ontology.sources.adopt({
-            projectId: "contract-project",
-            source,
-            execution: reclaimed.execution,
-            adoptedAt: "2026-01-01T00:02:10.000Z",
-          })
-        ).toBeNull()
-
-        // Superseded retention does not hold an abandoned candidate back.
-        expect(
-          await storage.ontology.sources.cleanupTerminal({
-            projectId: "contract-project",
-            terminalBefore: "2026-02-01T00:00:00.000Z",
-            limit: 10,
-          })
-        ).toEqual({ rowsDeleted: 0, materializationsDeleted: 0 })
-        expect(
-          await storage.ontology.sources.purgeAbandoned({ projectId: "contract-project", limit: 1 })
-        ).toEqual({ rowsDeleted: 1, materializationsDeleted: 0 })
-        expect(
-          await storage.ontology.sources.purgeAbandoned({ projectId: "contract-project", limit: 1 })
-        ).toEqual({ rowsDeleted: 1, materializationsDeleted: 0 })
-        expect(
-          await storage.ontology.sources.purgeAbandoned({ projectId: "contract-project", limit: 1 })
-        ).toEqual({ rowsDeleted: 0, materializationsDeleted: 1 })
-        expect(
-          await storage.ontology.sources.purgeAbandoned({ projectId: "contract-project", limit: 1 })
-        ).toEqual({ rowsDeleted: 0, materializationsDeleted: 0 })
-
-        // Released, the run begins a candidate again.
-        expect(
-          await storage.ontology.sources.beginMaterialization({
-            ...begin,
-            materializationId: "next-candidate",
-            execution: reclaimed.execution,
-            createdAt: "2026-01-01T00:03:00.000Z",
-          })
-        ).toMatchObject({ status: "staging", executionToken: reclaimed.execution.executionToken })
-      })
-    })
-
-    test("resumes an adopted staging candidate and seals only contiguous, exactly counted roots", async () => {
-      await withStorage(async (storage) => {
-        const identity = replacementIdentity("01")
-        const claimed = await startTestProjectionRun(storage, {
-          id: "resumed-run",
-          projectId: "contract-project",
-          identity,
-          target: { objectTypeId: "ContractDevice" },
-        })
-        const source = { projectionId: identity.projectionId }
-        const begin = {
-          projectId: "contract-project",
-          source,
-          materializationId: "resumed-candidate",
-          execution: claimed.execution,
-          projectionKind: "object",
-          protocol: "replacement",
-          datasetVersion: identity.datasetVersion,
-          projectionRevision: identity.projectionRevision,
-          ownershipHash: identity.ownershipHash,
-          ontologyRevision: identity.ontologyRevision,
-          assertionRevision: "assertion-contract-revision",
-          createdAt: "2026-01-01T00:00:00.000Z",
-        } as const
-        await storage.ontology.sources.beginMaterialization(begin)
-        const row = (primaryId: string, stagingOrdinal: number) => ({
-          root: { kind: "object" as const, ref: { objectTypeId: "ContractDevice", primaryId } },
-          assertion: {
-            kind: "object" as const,
-            ref: { objectTypeId: "ContractDevice", primaryId },
-            properties: { name: primaryId },
-          },
-          stagingOrdinal,
-        })
-        await storage.ontology.sources.stageRows({
-          projectId: "contract-project",
-          source,
-          materializationId: "resumed-candidate",
-          execution: claimed.execution,
-          rows: [row("zero", 0), row("one", 1)],
+        // Only the commits that move the record are its head.
+        expect(await activeSource(storage, first)).toMatchObject({
+          projectionRunId: "run-first",
+          applying: opens.applying,
+          lastCommitId: "first-opens",
+          createdAt: "2026-01-03T00:00:00.000Z",
         })
 
-        const reclaimed = await reclaimTestProjectionRun(storage.projectionRuns, {
-          projectId: claimed.run.projectId,
-          execution: claimed.execution,
+        await commitSourceChunk(storage, first, {
+          id: "first-closes",
+          at: "2026-01-03T00:02:00.000Z",
+          step: { kind: "closes" },
+          head: "first-opens",
+          deletes: ["one"],
         })
-        await expect(
-          storage.ontology.sources.beginMaterialization({
-            ...begin,
-            materializationId: "competing-candidate",
-            execution: reclaimed.execution,
-          })
-        ).rejects.toThrow("adopt it before beginning another")
-        const adopted = await storage.ontology.sources.adopt({
-          projectId: "contract-project",
-          source,
-          execution: reclaimed.execution,
-          adoptedAt: "2026-01-01T00:01:00.000Z",
+        expect(await activeSource(storage, first)).toMatchObject({
+          applying: null,
+          lastCommitId: "first-closes",
+          createdAt: "2026-01-03T00:00:00.000Z",
+          updatedAt: "2026-01-03T00:02:00.000Z",
         })
-        expect(adopted).toMatchObject({
-          record: { status: "staging", executionToken: reclaimed.execution.executionToken },
-          resumeStagingOrdinal: 1,
-        })
-        // The previous execution lost the candidate with the run.
-        await expect(
-          storage.ontology.sources.stageRows({
-            projectId: "contract-project",
-            source,
-            materializationId: "resumed-candidate",
-            execution: claimed.execution,
-            rows: [row("two", 2)],
-          })
-        ).rejects.toMatchObject({ kind: "execution-lost" })
-        expect(
-          await storage.ontology.sources.stageRows({
-            projectId: "contract-project",
-            source,
-            materializationId: "resumed-candidate",
-            execution: reclaimed.execution,
-            rows: [row("one", 1), row("two", 2)],
-          })
-        ).toEqual({ inserted: 1, unchanged: 1 })
-
-        const stage = (rows: ReturnType<typeof row>[]) =>
-          storage.ontology.sources.stageRows({
-            projectId: "contract-project",
-            source,
-            materializationId: "resumed-candidate",
-            execution: reclaimed.execution,
-            rows,
-          })
-        const seal = (rootCount: number, assertionCount: number) =>
-          storage.ontology.sources.markReady({
-            projectId: "contract-project",
-            source,
-            materializationId: "resumed-candidate",
-            execution: reclaimed.execution,
-            rootCount,
-            assertionCount,
-            readyAt: "2026-01-01T00:02:00.000Z",
-          })
-        // A batch is staged whole or not at all: four is new again once its batch fails.
-        await expect(stage([row("four", 4), row("five", 4)])).rejects.toThrow("stream ordinal 4")
-        expect(await stage([row("four", 4)])).toEqual({ inserted: 1, unchanged: 0 })
-        // Ordinal 3 is missing.
-        await expect(seal(4, 4)).rejects.toMatchObject({ name: "MaterializationValidationError" })
-        await stage([row("three", 3)])
-        await expect(seal(5, 4)).rejects.toThrow("do not match")
-        expect(await seal(5, 5)).toMatchObject({ status: "ready", rootCount: 5 })
-      })
-    })
-
-    // Removal proof: make adopt() resume an empty candidate at 1; ordinal 0 is never staged.
-    test("resumes an adopted candidate that staged nothing from ordinal zero", async () => {
-      await withStorage(async (storage) => {
-        const identity = replacementIdentity("01")
-        const run = {
-          id: "empty-resumed-run",
-          projectId: "contract-project",
-          identity,
-          target: { objectTypeId: "ContractDevice" },
-        }
-        const claimed = await startTestProjectionRun(storage, run)
-        const source = { projectionId: identity.projectionId }
-        await storage.ontology.sources.beginMaterialization({
-          projectId: "contract-project",
-          source,
-          materializationId: "empty-resumed-candidate",
-          execution: claimed.execution,
-          projectionKind: "object",
-          protocol: "replacement",
-          datasetVersion: identity.datasetVersion,
-          projectionRevision: identity.projectionRevision,
-          ownershipHash: identity.ownershipHash,
-          ontologyRevision: identity.ontologyRevision,
-          assertionRevision: "assertion-contract-revision",
-          createdAt: "2026-01-01T00:00:00.000Z",
-        })
-
-        const reclaimed = await reclaimTestProjectionRun(storage.projectionRuns, {
-          projectId: run.projectId,
-          execution: claimed.execution,
-        })
-        expect(
-          await storage.ontology.sources.adopt({
-            projectId: "contract-project",
-            source,
-            execution: reclaimed.execution,
-            adoptedAt: "2026-01-01T00:01:00.000Z",
-          })
-        ).toMatchObject({
-          record: { materializationId: "empty-resumed-candidate", status: "staging" },
-          resumeStagingOrdinal: 0,
-        })
-      })
-    })
-
-    test("atomically activates explicit empty candidates and rejects competing stale heads", async () => {
-      await withStorage(async (storage) => {
-        const first = await createReadyEmptyCandidate(storage, "run-one", "candidate-one", "01")
-        await activateEmptyCandidate(
-          storage,
-          first,
-          null,
-          "commit-source-one",
-          "2026-01-03T00:00:00.000Z"
-        )
-        const activeOne = await storage.ontology.sources.getActive({
-          projectId: "contract-project",
-          source: first.source,
-        })
-        expect(activeOne).toMatchObject({
-          materializationId: first.materializationId,
-          status: "active",
-          rootCount: 0,
-          assertionCount: 0,
-          executionToken: null,
-        })
+        expect(await liveRootKeys(storage, first)).toEqual([rootKey("two")])
+        // A run names the commit that closed it, whichever others it took.
         expect(
           await storage.ontology.commits.getByOrigin({
             projectId: "contract-project",
-            origin: { kind: "projection", projectionRunId: first.execution.projectionRunId },
+            origin: { kind: "projection", projectionRunId: "run-first" },
           })
-        ).toMatchObject({ id: "commit-source-one" })
-        // An active candidate has no plan to open again.
-        await expect(
-          activateEmptyCandidate(
-            storage,
-            first,
-            activeOne,
-            "duplicate-projection-origin",
-            "2026-01-03T01:00:00.000Z"
-          )
-        ).rejects.toMatchObject({ kind: "source-materialization" })
-        // Another candidate of the same run reaches its commit, which repeats the run's origin.
-        const again = { ...first, materializationId: "candidate-one-again" }
-        await storage.ontology.sources.beginMaterialization({
-          projectId: "contract-project",
-          source: again.source,
-          materializationId: again.materializationId,
-          execution: again.execution,
-          projectionKind: "object",
-          protocol: "replacement",
-          datasetVersion: again.identity.datasetVersion,
-          projectionRevision: again.identity.projectionRevision,
-          ownershipHash: again.identity.ownershipHash,
-          ontologyRevision: again.identity.ontologyRevision,
-          assertionRevision: "assertion-contract-revision",
-          createdAt: "2026-01-03T00:30:00.000Z",
-        })
-        await storage.ontology.sources.markReady({
-          projectId: "contract-project",
-          source: again.source,
-          materializationId: again.materializationId,
-          execution: again.execution,
-          rootCount: 0,
-          assertionCount: 0,
-          readyAt: "2026-01-03T00:31:00.000Z",
-        })
-        await expect(
-          activateEmptyCandidate(
-            storage,
-            again,
-            activeOne,
-            "duplicate-projection-origin",
-            "2026-01-03T01:00:00.000Z"
-          )
-        ).rejects.toMatchObject({ kind: "run-correlation" })
+        ).toMatchObject({ id: "first-closes" })
 
-        // One run of a projection runs at a time, so each candidate below waits for the run before.
+        const again = { step: { kind: "closes" }, writes: ["three"] } as const
+        await expect(
+          commitSourceChunk(storage, first, {
+            ...again,
+            id: "first-closes-twice",
+            at: "2026-01-03T00:03:00.000Z",
+            head: "first-closes",
+          })
+        ).rejects.toMatchObject({ kind: "run-correlation" })
         await endRun(storage, first)
 
-        const left = await createReadyEmptyCandidate(storage, "run-left", "candidate-left", "02")
-        await activateEmptyCandidate(
-          storage,
-          left,
-          activeOne!,
-          "commit-source-left",
-          "2026-01-04T00:00:00.000Z"
-        )
-        await endRun(storage, left)
-
-        // Staged against the source `left` has since replaced.
-        const right = await createReadyEmptyCandidate(storage, "run-right", "candidate-right", "03")
+        const second = await startReplacement(storage, "run-second", "02")
         await expect(
-          activateEmptyCandidate(
-            storage,
-            right,
-            activeOne!,
-            "commit-source-right",
-            "2026-01-05T00:00:00.000Z"
-          )
-        ).rejects.toMatchObject({ kind: "source-materialization" })
-        const currentActive = await storage.ontology.sources.getActive({
-          projectId: "contract-project",
-          source: first.source,
-        })
-        expect(currentActive).toMatchObject({ materializationId: left.materializationId })
-        const abandonRight = {
-          kind: "candidate",
-          projectId: "contract-project",
-          source: right.source,
-          materializationId: right.materializationId,
-          execution: right.execution,
-          abandonedAt: "2026-02-02T00:00:00.000Z",
-        } as const
-        const abandoned = await storage.ontology.sources.abandon(abandonRight)
-        expect(abandoned).toMatchObject({ status: "abandoned" })
-        expect(await storage.ontology.sources.abandon(abandonRight)).toEqual(abandoned)
-        await endRun(storage, right)
-
-        const stale = await createReadyEmptyCandidate(
-          storage,
-          "run-stale-activation",
-          "candidate-stale-activation",
-          "04"
-        )
-        const reclaimed = await reclaimTestProjectionRun(storage.projectionRuns, {
-          projectId: "contract-project",
-          execution: stale.execution,
-        })
-        await expect(
-          activateEmptyCandidate(
-            storage,
-            stale,
-            currentActive,
-            "commit-stale-activation",
-            "2026-01-06T00:00:00.000Z"
-          )
-        ).rejects.toThrow("execution token is stale")
-        await storage.ontology.sources.abandon({
-          kind: "run",
-          projectId: "contract-project",
-          source: stale.source,
-          execution: reclaimed.execution,
-          abandonedAt: "2026-01-06T00:01:00.000Z",
-        })
-
-        const cleanup = await storage.ontology.sources.purgeAbandoned({
-          projectId: "contract-project",
-          limit: 10,
-        })
-        expect(cleanup.materializationsDeleted).toBeGreaterThanOrEqual(1)
-        expect(
-          await storage.ontology.sources.getActive({
-            projectId: "contract-project",
-            source: first.source,
+          commitSourceChunk(storage, second, {
+            ...again,
+            id: "second-stale-head",
+            at: "2026-01-04T00:00:00.000Z",
+            head: "first-opens",
           })
-        ).toMatchObject({ materializationId: left.materializationId })
+        ).rejects.toMatchObject({ kind: "source-materialization" })
+        await expect(
+          commitSourceChunk(storage, second, {
+            id: "second-never-opened",
+            at: "2026-01-04T00:00:00.000Z",
+            step: { kind: "continues" },
+            batchOrdinal: 1,
+            writes: ["three"],
+          })
+        ).rejects.toMatchObject({ kind: "source-materialization" })
+        // Neither left anything behind.
+        expect(await liveRootKeys(storage, first)).toEqual([rootKey("two")])
+        expect(await activeSource(storage, first)).toMatchObject({ lastCommitId: "first-closes" })
       })
     })
 
-    test("orders source activation after candidate readiness and the active update", async () => {
+    test("lists the versions each source holds values of, in one read", async () => {
       await withStorage(async (storage) => {
-        // Ready one second after its dataset version was created.
-        const early = await createReadyEmptyCandidate(storage, "run-early", "candidate-early", "01")
-        await expect(
-          activateEmptyCandidate(storage, early, null, "commit-early", "2026-01-01T00:00:00.500Z")
-        ).rejects.toMatchObject({ name: "MaterializationValidationError" })
-        await endRun(storage, early)
+        const list = async (projectId = "contract-project") => {
+          const active = await storage.ontology.sources.listActive({ projectId })
+          return active
+            .map(({ source, datasetVersion, projectionRevision }) =>
+              [source.projectionId, datasetVersion.versionId, projectionRevision].join(" ")
+            )
+            .sort()
+        }
+        expect(await list()).toEqual([])
 
-        // The same activation commits once it follows readiness.
-        const ready = await createReadyEmptyCandidate(storage, "run-ready", "candidate-ready", "02")
-        await activateEmptyCandidate(
-          storage,
-          ready,
-          null,
-          "commit-ready",
-          "2026-01-05T00:00:00.000Z"
-        )
-        const active = await storage.ontology.sources.getActive({
-          projectId: "contract-project",
-          source: ready.source,
-        })
-        await endRun(storage, ready)
-
-        // Ready on Jan 3, but activated before the active source's Jan 5 update.
-        const late = await createReadyEmptyCandidate(storage, "run-late", "candidate-late", "03")
-        await expect(
-          activateEmptyCandidate(storage, late, active, "commit-late", "2026-01-04T00:00:00.000Z")
-        ).rejects.toThrow("cannot precede the active materialization update")
-      })
-    })
-
-    test("lists the dataset version each active source applied, in one read", async () => {
-      await withStorage(async (storage) => {
-        expect(
-          await storage.ontology.sources.listActive({ projectId: "contract-project" })
-        ).toEqual([])
-
-        const devices = await createReadyEmptyCandidate(storage, "run-a", "candidate-a", "01")
-        await activateEmptyCandidate(storage, devices, null, "commit-a", "2026-01-03T00:00:00.000Z")
+        const devices = await startReplacement(storage, "run-a", "01")
+        const closes = { step: { kind: "closes" }, head: null } as const
+        const at = "2026-01-06T00:00:00.000Z"
+        await commitSourceChunk(storage, devices, { ...closes, id: "commit-a", at })
         await endRun(storage, devices)
+        const others = await startReplacement(storage, "run-b", "02", "contract.others")
+        await commitSourceChunk(storage, others, { ...closes, id: "commit-b", at })
 
-        const others = await createReadyEmptyCandidate(
-          storage,
-          "run-b",
-          "candidate-b",
-          "02",
-          "contract.others"
-        )
-        await activateEmptyCandidate(storage, others, null, "commit-b", "2026-01-04T00:00:00.000Z")
-
-        // A newer version supersedes the first one; a ready candidate is not active yet.
-        const newer = await createReadyEmptyCandidate(storage, "run-c", "candidate-c", "05")
-        const activeDevices = await storage.ontology.sources.getActive({
-          projectId: "contract-project",
-          source: devices.source,
+        // A run that started and committed nothing has no version to list.
+        await startReplacement(storage, "run-d", "07", "contract.pending")
+        const newer = await startReplacement(storage, "run-c", "05")
+        await commitSourceChunk(storage, newer, {
+          id: "commit-c",
+          at,
+          step: {
+            kind: "opens",
+            applying: {
+              projectionRunId: "run-c",
+              versions: [sourceVersion(newer)],
+              first: false,
+              changesSuffice: false,
+            },
+          },
+          head: "commit-a",
+          batchOrdinal: 0,
         })
-        await activateEmptyCandidate(
-          storage,
-          newer,
-          activeDevices,
-          "commit-c",
-          "2026-01-06T00:00:00.000Z"
-        )
-        await createReadyEmptyCandidate(storage, "run-d", "candidate-d", "07", "contract.pending")
 
-        const active = await storage.ontology.sources.listActive({ projectId: "contract-project" })
-        expect(
-          [...active].sort((a, b) => a.source.projectionId.localeCompare(b.source.projectionId))
-        ).toEqual([
-          {
-            source: { projectionId: "contract.devices" },
-            datasetVersion: newer.identity.datasetVersion,
-            projectionRevision: "projection-contract-revision",
-          },
-          {
-            source: { projectionId: "contract.others" },
-            datasetVersion: others.identity.datasetVersion,
-            projectionRevision: "projection-contract-revision",
-          },
+        expect(await list()).toEqual([
+          "contract.devices 01 projection-contract-revision",
+          "contract.devices 05 projection-contract-revision",
+          "contract.others 02 projection-contract-revision",
         ])
-        expect(await storage.ontology.sources.listActive({ projectId: "other-project" })).toEqual(
-          []
-        )
+        expect(await list("other-project")).toEqual([])
       })
     })
 
@@ -1014,81 +489,6 @@ export function runOntologyStorageContractSuite<TStorage extends OntologyStorage
             primaryId: "committed",
           })
         ).toMatchObject({ properties: { name: "committed" }, lastCommitId: "committed" })
-      })
-    })
-
-    test("rescans final link scopes instead of trusting staged occupancy", async () => {
-      await withStorage(async (storage) => {
-        const ref = {
-          source: { objectTypeId: "ContractDevice", primaryId: "one" },
-          linkId: "parent",
-          target: { objectTypeId: "ContractDevice", primaryId: "two" },
-        }
-        const commit = async (id: string, records: readonly MaterializationWorkRecord[]) => {
-          const header = contractEditHeader(id)
-          await storage.transaction(async (tx) => {
-            await ensureContractExecution(tx, header)
-            const session = await tx.ontology.materializations.begin(header)
-            await tx.ontology.materializations.stageWork({ session, records })
-            await tx.ontology.materializations.apply({ session })
-            await tx.ontology.materializations.finalize({
-              session,
-              finalization: { sourceActivations: [], result: contractEditResult(id) },
-            })
-          })
-        }
-        const written = {
-          createdAt: CONTRACT_COMMITTED_AT,
-          updatedAt: CONTRACT_COMMITTED_AT,
-          lastCommitId: "existing-link",
-        }
-        await commit("existing-link", [
-          ...[ref.source, ref.target].map(
-            (object, index): MaterializationWorkRecord => ({
-              kind: "plan",
-              recordKey: `plan:object-upsert:${index}`,
-              applyPhase: 4,
-              sortKey: `6${index}`,
-              item: {
-                kind: "object-upsert",
-                value: {
-                  row: {
-                    ref: object,
-                    properties: { name: object.primaryId },
-                    version: 1,
-                    ...written,
-                  },
-                  expected: { ref: object, exists: false },
-                },
-              },
-            })
-          ),
-          {
-            kind: "plan",
-            recordKey: "plan:link-upsert",
-            applyPhase: 5,
-            sortKey: "62",
-            item: {
-              kind: "link-upsert",
-              value: { row: { ref, ...written }, expected: { ref, exists: false } },
-            },
-          },
-        ])
-
-        // Apply accepts the dishonest record; finalization must inspect the durable scope.
-        await expect(
-          commit("dishonest-empty-scope", [
-            {
-              kind: "cardinality",
-              recordKey: "cardinality:dishonest-empty-scope",
-              view: "effective",
-              scopeSortKey: linkScopeSortKey(ref.source, ref.linkId),
-              linkSortKey: linkRefSortKey(ref),
-              ref,
-              occupied: false,
-            },
-          ])
-        ).rejects.toThrow("does not match the final effective link scope")
       })
     })
 
@@ -1277,19 +677,16 @@ export function runOntologyStorageContractSuite<TStorage extends OntologyStorage
             await tx.ontology.materializations.apply({ session })
             await tx.ontology.materializations.finalize({
               session,
-              finalization: {
-                sourceActivations: [],
-                result: {
-                  kind: "telemetry",
-                  commitId: header.commit.id,
-                  created: true,
-                  eventCount: 0,
-                  committedAt: header.commit.committedAt,
-                  pointsCreated: 0,
-                  pointsUpdated: 0,
-                  pointsUnchanged: 0,
-                  latestObjectsChanged: 0,
-                },
+              result: {
+                kind: "telemetry",
+                commitId: header.commit.id,
+                created: true,
+                eventCount: 0,
+                committedAt: header.commit.committedAt,
+                pointsCreated: 0,
+                pointsUpdated: 0,
+                pointsUnchanged: 0,
+                latestObjectsChanged: 0,
               },
             })
             await tx.projectionRuns.advanceTelemetryCheckpoint({
@@ -1336,162 +733,157 @@ export function runOntologyStorageContractSuite<TStorage extends OntologyStorage
   })
 }
 
-async function createReadyEmptyCandidate(
+async function startReplacement(
   storage: OntologyStorageContractStorage,
   runId: string,
-  materializationId: string,
   versionId: string,
   projectionId?: string
-): Promise<ReadyCandidate> {
+): Promise<ReplacementRun> {
   const identity = replacementIdentity(versionId, projectionId)
-  const run = await startTestProjectionRun(storage, {
+  const { run, execution } = await startTestProjectionRun(storage, {
     id: runId,
     projectId: "contract-project",
     identity,
     target: { objectTypeId: "ContractDevice" },
   })
-  const execution = run.execution
-  const source = { projectionId: identity.projectionId }
-  await storage.ontology.sources.beginMaterialization({
-    projectId: run.run.projectId,
-    source,
-    materializationId,
-    execution,
-    projectionKind: "object",
-    protocol: "replacement",
-    datasetVersion: identity.datasetVersion,
-    projectionRevision: identity.projectionRevision,
-    ownershipHash: identity.ownershipHash,
-    ontologyRevision: identity.ontologyRevision,
-    assertionRevision: "assertion-contract-revision",
-    createdAt: identity.datasetVersion.createdAt,
-  })
-  await storage.ontology.sources.markReady({
-    projectId: run.run.projectId,
-    source,
-    materializationId,
-    execution,
-    rootCount: 0,
-    assertionCount: 0,
-    readyAt: new Date(Date.parse(identity.datasetVersion.createdAt) + 1_000).toISOString(),
-  })
-  return { identity, execution, materializationId, source, executionId: run.run.executionId }
+  return { identity, execution, executionId: run.executionId }
 }
 
-/** Ends the run that staged `candidate`, so the next run of its projection may start. */
+/** Ends the run, so the next one of its projection may start. */
 async function endRun(
   storage: OntologyStorageContractStorage,
-  candidate: ReadyCandidate
+  { identity, execution }: ReplacementRun
 ): Promise<void> {
   await storage.projectionRuns.finish({
     projectId: "contract-project",
-    id: candidate.execution.projectionRunId,
-    identity: candidate.identity,
-    executionToken: candidate.execution.executionToken,
+    id: execution.projectionRunId,
+    identity,
+    executionToken: execution.executionToken,
     protocol: "replacement",
     status: "succeeded",
   })
 }
 
-async function activateEmptyCandidate(
+interface SourceChunkCommit {
+  readonly id: string
+  readonly at: string
+  readonly step: SourceChunkStep
+  /** The source's last commit, checked when given; null when it has none. */
+  readonly head?: string | null
+  readonly batchOrdinal?: number
+  readonly writes?: readonly string[]
+  readonly deletes?: readonly string[]
+}
+
+async function commitSourceChunk(
   storage: OntologyStorageContractStorage,
-  candidate: ReadyCandidate,
-  expectedActive: OntologySourceRecord | null,
-  commitId: string,
-  committedAt: string
+  { identity, execution, executionId }: ReplacementRun,
+  chunk: SourceChunkCommit
 ): Promise<void> {
-  const expected = {
-    source: candidate.source,
-    activeMaterializationId: expectedActive?.materializationId ?? null,
-    lastCommitId: expectedActive?.lastCommitId ?? null,
-  }
+  const projectId = "contract-project"
+  const source = { projectionId: identity.projectionId }
+  const { projectionRunId } = execution
+  const { ontologyRevision, projectionRevision, ownershipHash, datasetVersion } = identity
   const header: MaterializationPlanHeader = {
     commit: {
-      projectId: "contract-project",
-      id: commitId,
-      idempotencyKey: `projection:${commitId}`,
-      requestHash: `hash:${commitId}`,
-      executionId: candidate.executionId,
+      projectId,
+      id: chunk.id,
+      idempotencyKey: `projection:${chunk.id}`,
+      requestHash: `hash:${chunk.id}`,
+      executionId,
       origin: {
         kind: "projection",
-        projectionId: candidate.source.projectionId,
-        projectionRunId: candidate.execution.projectionRunId,
-        datasetId: candidate.identity.datasetVersion.datasetId,
-        datasetVersionId: candidate.identity.datasetVersion.versionId,
+        projectionId: source.projectionId,
+        projectionRunId,
+        datasetId: datasetVersion.datasetId,
+        datasetVersionId: datasetVersion.versionId,
+        ...(chunk.batchOrdinal === undefined ? {} : { batchOrdinal: chunk.batchOrdinal }),
       },
-      ontologyRevision: candidate.identity.ontologyRevision,
-      projectionRevision: candidate.identity.projectionRevision,
-      ownershipHash: candidate.identity.ownershipHash,
-      intent: {
-        kind: "projection",
-        source: candidate.source,
-        datasetVersion: candidate.identity.datasetVersion,
-      },
-      committedAt,
+      ontologyRevision,
+      projectionRevision,
+      ownershipHash,
+      intent: { kind: "projection", source, datasetVersion },
+      committedAt: chunk.at,
     },
-    expected: { sources: [expected], objects: [], links: [], linkScopes: [], points: [] },
-  }
-  const finalization: MaterializationPlanFinalization = {
-    sourceActivations: [
-      {
-        source: candidate.source,
-        materializationId: candidate.materializationId,
-        execution: candidate.execution,
-        projectionKind: "object",
-        protocol: "replacement",
-        datasetVersion: candidate.identity.datasetVersion,
-        projectionRevision: candidate.identity.projectionRevision,
-        ownershipHash: candidate.identity.ownershipHash,
-        ontologyRevision: candidate.identity.ontologyRevision,
-        expected,
-        lastCommitId: commitId,
-        updatedAt: committedAt,
-      },
-    ],
-    result: {
-      kind: "projection",
-      commitId,
-      created: true,
-      eventCount: 0,
-      committedAt,
-      counts: emptyProjectionCounts,
+    expected: {
+      sources: chunk.head === undefined ? [] : [{ source, lastCommitId: chunk.head }],
+      objects: [],
+      links: [],
+      linkScopes: [],
+      points: [],
     },
   }
-  const plan = {
-    projectId: header.commit.projectId,
-    source: candidate.source,
-    materializationId: candidate.materializationId,
-    execution: candidate.execution,
-  }
-  await storage.ontology.replacementPlans.open({ ...plan, commit: header.commit })
-  for (const entityKind of ["object", "link"] as const) {
-    for await (const _page of storage.ontology.replacementPlans.streamState({
-      ...plan,
-      entityKind,
-      pageRows: 1,
-    })) {
-      // Empty output intentionally has no identities to plan.
-    }
-  }
+
   await storage.transaction(async (tx) => {
-    if (!tx.projectionRuns) {
-      throw new Error("Contract transaction omitted required storage facades.")
-    }
-    await tx.projectionRuns.lockForMaterialization({
-      id: candidate.execution.projectionRunId,
-      projectId: header.commit.projectId,
-      identity: candidate.identity,
-      executionToken: candidate.execution.executionToken,
-    })
-    const status = await tx.ontology.replacementPlans.refresh(plan)
-    if (!status.fresh) throw new Error("An empty plan has nothing to plan again.")
-    const session = await tx.ontology.materializations.begin({
-      ...header,
-      plan: { source: candidate.source, materializationId: candidate.materializationId },
+    const session = await tx.ontology.materializations.begin(header)
+    await tx.ontology.sources.writeChunk({
+      projectId,
+      source,
+      projectionRunId,
+      projectionKind: "object",
+      datasetVersion,
+      projectionRevision,
+      ownershipHash,
+      ontologyRevision,
+      assertionRevision: "assertion-contract-revision",
+      step: chunk.step,
+      writes: (chunk.writes ?? []).map((primaryId) => ({
+        root: deviceRoot(primaryId),
+        assertionsHash: `hash:${primaryId}`,
+        assertions: [{ ...deviceRoot(primaryId), properties: { name: primaryId } }],
+      })),
+      deletes: (chunk.deletes ?? []).map(deviceRoot),
+      commitId: chunk.id,
+      committedAt: chunk.at,
     })
     await tx.ontology.materializations.apply({ session })
-    await tx.ontology.materializations.finalize({ session, finalization })
+    await tx.ontology.materializations.finalize({
+      session,
+      result: {
+        kind: "projection",
+        commitId: chunk.id,
+        created: true,
+        eventCount: 0,
+        committedAt: chunk.at,
+      },
+    })
   })
+}
+
+function activeSource(storage: OntologyStorageContractStorage, { identity }: ReplacementRun) {
+  return storage.ontology.sources.getActive({
+    projectId: "contract-project",
+    source: { projectionId: identity.projectionId },
+  })
+}
+
+async function liveRootKeys(
+  storage: OntologyStorageContractStorage,
+  { identity }: ReplacementRun
+): Promise<string[]> {
+  const pages = await Array.fromAsync(
+    storage.ontology.sources.readLiveRoots({
+      projectId: "contract-project",
+      source: { projectionId: identity.projectionId },
+      pageRows: 1,
+    })
+  )
+  return pages.flat().map((root) => root.rootKey)
+}
+
+function sourceVersion({ identity }: ReplacementRun) {
+  return {
+    datasetVersion: identity.datasetVersion,
+    projectionRevision: identity.projectionRevision,
+  }
+}
+
+function deviceRoot(primaryId: string) {
+  return { kind: "object", ref: { objectTypeId: "ContractDevice", primaryId } } as const
+}
+
+function rootKey(primaryId: string): string {
+  return projectionEntityKey(deviceRoot(primaryId))
 }
 
 function telemetryHeader(

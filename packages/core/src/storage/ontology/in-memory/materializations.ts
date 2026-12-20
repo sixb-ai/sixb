@@ -36,7 +36,6 @@ import type {
   ExpectedTimeseriesPointRevision,
   FinalizeMaterializationInput,
   LockMaterializationInput,
-  MaterializationCardinalityOccupantWorkRecord,
   MaterializationEventWorkRecord,
   MaterializationLinkScopeRevision,
   MaterializationLinkScopeState,
@@ -72,15 +71,12 @@ import {
   uniqueSorted,
 } from "../provider"
 import { assertFinalizationCorrelations } from "./materializations-finalization"
-import { findActiveSourceMaterialization, storedPoint, uniqueBy } from "./materializations-state"
+import { findSource, storedPoint, uniqueBy } from "./materializations-state"
 import {
   assertLastCommit,
   assertPageRows,
-  compareCardinalityWork,
   compareEventWork,
   comparePlanWork,
-  createCardinalityValidator,
-  invalidCorrelation,
   type MaterializationPlanChunk,
   materializationChunkRows,
   materializationOutboxWrite,
@@ -88,12 +84,6 @@ import {
   type OntologyOutboxWrite,
   workUniquenessKey,
 } from "./materializations-work"
-import {
-  emptyCommitTouches,
-  type InMemoryReplacementPlan,
-  replacementPlanKey,
-  touchPlanItem,
-} from "./replacement-plans"
 import {
   assertTimestamp,
   commitKey,
@@ -105,9 +95,7 @@ import {
   ontologyCommitOriginSelector,
   outboxKey,
   projectEntityKey,
-  sourceMaterializationKey,
 } from "./shared-state"
-import { activateSourceRoots } from "./source-roots"
 import type { InMemoryMaterializationStateReader } from "./state-reader"
 import { vectorObjectKey } from "./vectors"
 
@@ -121,7 +109,6 @@ export interface SessionState {
   readonly work: Map<string, MaterializationWorkRecord>
   readonly workUniqueKeys: Set<string>
   readonly applyWork: MaterializationPlanWorkRecord[]
-  readonly cardinalityWork: MaterializationCardinalityOccupantWorkRecord[]
   readonly eventWork: MaterializationEventWorkRecord[]
   readonly outboxWrites: Map<number, OntologyOutboxWrite>
   workSealed: boolean
@@ -130,8 +117,6 @@ export interface SessionState {
   appliedEventCount: number
   incidentLinksByObject: Map<string, readonly OntologyLinkRef[]> | null
   linkSlotStates: Map<string, MaterializationLinkScopeState> | null
-  /** The durable replacement plan this session applies instead of staged work. */
-  readonly plan: InMemoryReplacementPlan | null
 }
 
 export class InMemoryOntologyMaterializationStorage implements OntologyMaterializationStorage {
@@ -180,7 +165,6 @@ export class InMemoryOntologyMaterializationStorage implements OntologyMateriali
       assertExpectedLinkScopeRevision(current.fingerprint, expected)
     }
     for (const expected of input.expected.points) this.assertPoint(expected, input.commit.projectId)
-    const plan = input.plan ? this.requirePlan(input) : null
 
     const providerToken = {}
     const session = {
@@ -193,7 +177,6 @@ export class InMemoryOntologyMaterializationStorage implements OntologyMateriali
       work: new Map<string, MaterializationWorkRecord>(),
       workUniqueKeys: new Set<string>(),
       applyWork: [],
-      cardinalityWork: [],
       eventWork: [],
       outboxWrites: new Map<number, OntologyOutboxWrite>(),
       workSealed: false,
@@ -202,12 +185,6 @@ export class InMemoryOntologyMaterializationStorage implements OntologyMateriali
       appliedEventCount: 0,
       incidentLinksByObject: null,
       linkSlotStates: new Map(),
-      plan,
-    }
-    if (plan) {
-      for (const identity of plan.identities.values()) {
-        for (const record of structuredClone(identity.records)) this.addWork(session, record)
-      }
     }
     this.sessions.set(providerToken, session)
     this.liveSessions.add(session)
@@ -228,7 +205,6 @@ export class InMemoryOntologyMaterializationStorage implements OntologyMateriali
     session.work.clear()
     session.workUniqueKeys.clear()
     session.applyWork.length = 0
-    session.cardinalityWork.length = 0
     session.eventWork.length = 0
     session.outboxWrites.clear()
     session.incidentLinksByObject = null
@@ -298,8 +274,7 @@ export class InMemoryOntologyMaterializationStorage implements OntologyMateriali
         this.requireSession(input.session)
         const value = this.linkSlotState(session, scope.source, scope.linkId)
         // Scope rows are currently only requested for cardinality-one links, so the complete member
-        // set is bounded by the ontology invariant. Replacement scope enumeration is flattened in
-        // its dedicated stream and never uses this shape.
+        // set is bounded by the ontology invariant.
         yield { objects: [], links: [], linkScopes: [value], points: [] }
       }
 
@@ -376,7 +351,6 @@ export class InMemoryOntologyMaterializationStorage implements OntologyMateriali
     session.work.set(record.recordKey, record)
     session.workUniqueKeys.add(workUniquenessKey(record))
     if (record.kind === "plan") session.applyWork.push(record)
-    if (record.kind === "cardinality") session.cardinalityWork.push(record)
     if (record.kind === "event") session.eventWork.push(record)
   }
 
@@ -407,8 +381,6 @@ export class InMemoryOntologyMaterializationStorage implements OntologyMateriali
   async apply(input: ApplyMaterializationInput): Promise<AppliedMaterialization> {
     const session = this.requireSession(input.session)
     this.sealWork(session, beginMaterializationApply)
-    const cardinality = createCardinalityValidator()
-    for (const record of session.cardinalityWork) cardinality.accept(record)
     for (let start = 0; start < session.applyWork.length; ) {
       const phase = session.applyWork[start]!.applyPhase
       let end = start
@@ -616,72 +588,13 @@ export class InMemoryOntologyMaterializationStorage implements OntologyMateriali
     // Recheck reservations at the durable boundary: callers may open more than one session in the
     // same transaction before either one finalizes.
     this.assertCommitAbsent(session.header)
-    assertFinalizationCorrelations(session, input.finalization, this.state, this.objects)
+    assertFinalizationCorrelations(session, input.result, this.state)
     this.hooks.beforeWrite?.("finalize", session.writeOrdinal++)
-    const touches = emptyCommitTouches(commit.projectId)
-    for (const record of session.applyWork) touchPlanItem(touches, record.item)
-    for (const activation of input.finalization.sourceActivations) {
-      this.hooks.beforeWrite?.("source.activate", session.writeOrdinal++)
-      assertTimestamp(activation.datasetVersion.createdAt, "Source dataset version createdAt")
-      assertTimestamp(activation.updatedAt, "Source activation updatedAt")
-      this.assertSource(activation.expected, commit.projectId)
-      const candidateKey = sourceMaterializationKey(
-        commit.projectId,
-        activation.source.projectionId,
-        activation.materializationId
-      )
-      const candidate = this.state.sourceMaterializations.get(candidateKey)
-      if (!candidate || candidate.status !== "ready")
-        throw new MaterializationConflictError(
-          "source-materialization",
-          "Source activation candidate is missing or is not ready."
-        )
-      const previous = findActiveSourceMaterialization(
-        this.state,
-        commit.projectId,
-        activation.source.projectionId
-      )
-      if (previous) {
-        this.state.sourceMaterializations.set(
-          sourceMaterializationKey(
-            previous.projectId,
-            previous.source.projectionId,
-            previous.materializationId
-          ),
-          {
-            ...previous,
-            status: "superseded",
-            executionToken: null,
-            terminalAt: activation.updatedAt,
-            updatedAt: activation.updatedAt,
-          }
-        )
-      }
-      activateSourceRoots(this.state, candidate, activation, touches)
-      this.state.sourceMaterializations.set(candidateKey, {
-        ...candidate,
-        status: "active",
-        executionToken: null,
-        activatedAt: activation.updatedAt,
-        lastCommitId: activation.lastCommitId,
-        updatedAt: activation.updatedAt,
-      })
-    }
-    if (session.plan) {
-      this.state.replacementPlans.delete(
-        replacementPlanKey({
-          projectId: commit.projectId,
-          source: { projectionId: session.plan.sourceId },
-          materializationId: session.plan.materializationId,
-        })
-      )
-    }
     const record = {
       ...structuredClone(commit),
-      result: structuredClone(input.finalization.result),
+      result: structuredClone(input.result),
     } as OntologyCommitRecord
     this.state.commitsById.set(commitKey(commit.projectId, commit.id), record)
-    this.state.commitTouches.set(this.state.commitsById.size, touches)
     this.state.commitIdByIdempotency.set(
       idempotencyKey(commit.projectId, commit.idempotencyKey),
       commit.id
@@ -713,32 +626,7 @@ export class InMemoryOntologyMaterializationStorage implements OntologyMateriali
     begin(session)
     if (sealed) return
     session.applyWork.sort(comparePlanWork)
-    session.cardinalityWork.sort(compareCardinalityWork)
     session.eventWork.sort(compareEventWork)
-  }
-
-  /** The fresh, fully planned plan a projection commit applies, with exactly its commit. */
-  private requirePlan(header: MaterializationPlanHeader): InMemoryReplacementPlan {
-    const { commit, plan: ref } = header
-    const plan = ref
-      ? this.state.replacementPlans.get(replacementPlanKey({ projectId: commit.projectId, ...ref }))
-      : undefined
-    if (!plan || commit.intent.kind !== "projection") {
-      throw new MaterializationConflictError(
-        "source-materialization",
-        "A plan-bound session needs the open plan of a projection candidate."
-      )
-    }
-    if (plan.commitId !== commit.id || plan.committedAt !== commit.committedAt) {
-      invalidCorrelation("A plan-bound session must begin with the commit its plan carries.")
-    }
-    if (
-      plan.watermark !== this.state.commitsById.size ||
-      [...plan.identities.values()].some((identity) => identity.plannedRevision === null)
-    ) {
-      invalidCorrelation("A replacement plan applies only fully planned and just refreshed.")
-    }
-    return plan
   }
 
   private requireSession(session: MaterializationSession): SessionState {
@@ -787,16 +675,8 @@ export class InMemoryOntologyMaterializationStorage implements OntologyMateriali
   }
 
   private assertSource(expected: ExpectedSourceRevision, projectId: string): void {
-    const current = findActiveSourceMaterialization(
-      this.state,
-      projectId,
-      expected.source.projectionId
-    )
-    if (
-      (expected.activeMaterializationId !== undefined &&
-        (current?.materializationId ?? null) !== expected.activeMaterializationId) ||
-      (current?.lastCommitId ?? null) !== expected.lastCommitId
-    ) {
+    const current = findSource(this.state, projectId, expected.source.projectionId)
+    if ((current?.lastCommitId ?? null) !== expected.lastCommitId) {
       throw new MaterializationConflictError(
         "source-materialization",
         `Source '${expected.source.projectionId}' changed.`

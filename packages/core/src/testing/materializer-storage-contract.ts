@@ -187,8 +187,7 @@ export function runMaterializerStorageContractSuite<TStorage extends Storage>(
   const { waitForLockWait } = provider
 
   // Regression: replacing previousSourceRows with only the latest manifest loses "a" at v3.
-  // Removing root retirement checks from cleanup deletes "a" when v1 becomes terminal.
-  test(`${name} retains current roots across deltas, cleanup, overrides and full replacement`, async () => {
+  test(`${name} retains current roots across deltas, overrides and full replacement`, async () => {
     const createdStorage = await provider.createStorage()
     const storage = requireContractStorage(createdStorage)
     let ordinal = 0
@@ -204,7 +203,7 @@ export function runMaterializerStorageContractSuite<TStorage extends Storage>(
     const active = async (): Promise<ProjectionSourceBase> => {
       const current = await materializer.projections.getActive(source)
       if (!current?.lastCommitId) throw new Error("Missing source head")
-      return { materializationId: current.materializationId, lastCommitId: current.lastCommitId }
+      return { lastCommitId: current.lastCommitId }
     }
     const replace = async (
       values: readonly (ProjectionSourceEntry | ProjectionSourceDeletion)[],
@@ -300,14 +299,6 @@ export function runMaterializerStorageContractSuite<TStorage extends Storage>(
       await replace([sourceEntry("c", "C2")], await active())
       expect(await object("a")).toEqual(initialA)
       expect(await object("b")).toMatchObject({ properties: { name: "B2" } })
-      for (let pass = 0; pass < 20; pass++) {
-        const result = await storage.ontology.sources.cleanupTerminal({
-          projectId,
-          terminalBefore: "2100-01-01T00:00:00.000Z",
-          limit: 2,
-        })
-        if (result.rowsDeleted + result.materializationsDeleted === 0) break
-      }
       const scoped = materializer.withScope(runtimeScope())
       const edit = (operations: readonly OntologyEditOperation[]) =>
         scoped.edits.commit({
@@ -1316,9 +1307,7 @@ export function runMaterializerStorageContractSuite<TStorage extends Storage>(
         execution,
         entries: entries(values),
         sourceReadAt: options.sourceReadAt,
-        ...(base?.lastCommitId
-          ? { base: { materializationId: base.materializationId, lastCommitId: base.lastCommitId } }
-          : {}),
+        ...(base?.lastCommitId ? { base: { lastCommitId: base.lastCommitId } } : {}),
       })
     }
     const customer = (primaryId: string) =>

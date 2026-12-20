@@ -99,7 +99,7 @@ export async function prepareIncrementalReplacement(input: {
       throw inconsistent("Change reader row count differs from the pinned target version.")
     }
     return {
-      base: { materializationId: active.materializationId, lastCommitId: active.lastCommitId },
+      base: { lastCommitId: active.lastCommitId },
       entries: mapChanges(delta, mapRow, runtime, execution, signal),
       close: () => delta.close(),
     }

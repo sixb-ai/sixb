@@ -44,9 +44,6 @@ import type {
   ReadDatasetRowsInput,
 } from "@sixb/core/lake-storage"
 import type {
-  AbandonRunSourceMaterializationInput,
-  AbandonSourceMaterializationCandidateInput,
-  OntologySourceRecord,
   ProjectionRunClaim,
   ProjectionRunRecord,
   ProjectionRunStorage,
@@ -786,9 +783,7 @@ describe("runProjectionJob", () => {
     ).toMatchObject({ status: "failed", error: { retryable: false } })
   })
 
-  // Reverting the worker to finish such a run through projection run storage directly (as it did
-  // before materialization began) leaves this candidate staging forever.
-  test("reports only differing identity fields and releases a candidate an earlier delivery left", async () => {
+  test("reports only the identity fields that differ, when a later delivery finds them", async () => {
     const deps = createDeps()
     const sixb = createSixb({ datasets: [roomsDataset], projections: [roomProjection] }, deps)
     const version = await commitDatasetVersion(deps.lakeStorage, roomsDataset, [
@@ -821,24 +816,10 @@ describe("runProjectionJob", () => {
       projectId: sixb.id,
       id: runId,
     })
-    await deps.storage.ontology.sources.beginMaterialization({
-      projectId: sixb.id,
-      source: { projectionId: roomProjection.id },
-      materializationId: "left-by-earlier-delivery",
-      execution: earlier.execution,
-      projectionKind: "object",
-      protocol: "replacement",
-      datasetVersion: identity.datasetVersion,
-      projectionRevision: identity.projectionRevision,
-      ownershipHash: identity.ownershipHash,
-      ontologyRevision: identity.ontologyRevision,
-      assertionRevision: "assertion",
-      createdAt: new Date().toISOString(),
-    })
 
     const error = await runCanonicalProjectionJob({
       runtime: await bindRuntimeToRun(createRuntime(sixb), run),
-      // A later delivery takes the run over from the one that left the candidate.
+      // A later delivery takes the run over.
       claim: await reclaimTestProjectionRun(deps.storage.projectionRuns, {
         projectId: sixb.id,
         execution: earlier.execution,
@@ -865,10 +846,6 @@ describe("runProjectionJob", () => {
     expect(
       await deps.storage.projectionRuns.getById({ projectId: sixb.id, id: runId })
     ).toMatchObject({ status: "failed", attempt: 2 })
-    // The only terminal source version is the abandoned candidate.
-    expect(
-      await deps.storage.ontology.sources.purgeAbandoned({ projectId: sixb.id, limit: 1_000 })
-    ).toMatchObject({ materializationsDeleted: 1 })
   })
 
   test("resumes telemetry from the durable offset without an exact-multiple empty commit", async () => {
@@ -1835,60 +1812,6 @@ describe("runProjectionJob", () => {
     const recovered = await run()
     expect(recovered).toMatchObject({ status: "succeeded", attempt: 3 })
     expect(recovered?.error).toBeUndefined()
-  })
-
-  test("keeps the run running when its candidate cannot be released with it", async () => {
-    const deps = createDeps()
-    const sixb = createSixb({ datasets: [roomsDataset], projections: [roomProjection] }, deps)
-    const version = await commitDatasetVersion(deps.lakeStorage, roomsDataset, [
-      { room_id: "r1", room_name: "Kitchen", building_ref: null },
-      { room_id: "r1", room_name: "Kitchen", building_ref: null },
-    ])
-    const abandonmentFailure = new Error("candidate abandonment unavailable")
-    const restoreAbandon = decorateOperationScopedMethodForTesting(
-      deps.storage.ontology.sources,
-      "abandon",
-      (abandon) => {
-        function failRunRelease(
-          input: AbandonSourceMaterializationCandidateInput
-        ): Promise<OntologySourceRecord>
-        function failRunRelease(
-          input: AbandonRunSourceMaterializationInput
-        ): Promise<OntologySourceRecord | null>
-        async function failRunRelease(
-          input: AbandonSourceMaterializationCandidateInput | AbandonRunSourceMaterializationInput
-        ): Promise<OntologySourceRecord | null> {
-          // The run ends in the same transaction as the release, so it cannot end without it.
-          if (input.kind === "run") throw abandonmentFailure
-          return abandon(input)
-        }
-        return failRunRelease
-      }
-    )
-
-    try {
-      await expect(
-        runProjectionJob({
-          runtime: createRuntime(sixb),
-          job: {
-            id: "projrun-abandonment-fails",
-            projectionId: roomProjection.id,
-            projectionKind: "object",
-            datasetId: roomsDataset.id,
-            versionId: version.versionId,
-          },
-        })
-      ).rejects.toBe(abandonmentFailure)
-    } finally {
-      restoreAbandon()
-    }
-
-    expect(
-      await deps.storage.projectionRuns.getById({
-        projectId: sixb.id,
-        id: canonicalRunId("projrun-abandonment-fails"),
-      })
-    ).toMatchObject({ status: "running", attempt: 1 })
   })
 
   test("fails the run on repetitions of the same object root instead of merging them", async () => {

@@ -309,7 +309,6 @@ export function createOntologyOperationScope<T extends OntologyStorage>(
     commits: createOperationScopedFacade(target.commits, scope),
     sources: createOperationScopedFacade(target.sources, scope),
     materializations: createOperationScopedFacade(target.materializations, scope),
-    replacementPlans: createOperationScopedFacade(target.replacementPlans, scope),
     outbox: createOperationScopedFacade(target.outbox, scope),
     uniqueValues: createOperationScopedFacade(target.uniqueValues, scope),
     typeShapes: createOperationScopedFacade(target.typeShapes, scope),

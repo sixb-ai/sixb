@@ -1,11 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { ProjectionMaterializationIdentity } from "../src/materialization/model"
 import { InMemoryStorage } from "../src/storage/in-memory/index"
-import {
-  createTestActionRunRecord,
-  reclaimTestProjectionRun,
-  startTestProjectionRun,
-} from "../src/testing"
+import { createTestActionRunRecord, startTestProjectionRun } from "../src/testing"
 
 function actionRunInput(id: string) {
   return {
@@ -101,55 +97,6 @@ test("telemetry runs move progress only through bounded, unexhausted checkpoints
 })
 
 describe("in-memory run root lock", () => {
-  test("fences source staging with the current projection execution token", async () => {
-    const storage = new InMemoryStorage()
-    const start = {
-      id: "replacement-run",
-      projectId: "project",
-      identity: replacementIdentity,
-      target: { objectTypeId: "Device" },
-    } as const
-    const first = await startTestProjectionRun(storage, start)
-    const source = { projectionId: replacementIdentity.projectionId }
-    await storage.ontology.sources.beginMaterialization({
-      projectId: "project",
-      source,
-      materializationId: "materialization-1",
-      execution: first.execution,
-      projectionKind: "object",
-      protocol: "replacement",
-      datasetVersion: replacementIdentity.datasetVersion,
-      ontologyRevision: replacementIdentity.ontologyRevision,
-      projectionRevision: replacementIdentity.projectionRevision,
-      ownershipHash: replacementIdentity.ownershipHash,
-      assertionRevision: "assertion",
-      createdAt: "2026-01-01T00:00:01.000Z",
-    })
-
-    const reclaimed = await reclaimTestProjectionRun(storage.projectionRuns, {
-      projectId: "project",
-      execution: first.execution,
-    })
-    await expect(
-      storage.ontology.sources.stageRows({
-        projectId: "project",
-        source,
-        materializationId: "materialization-1",
-        execution: first.execution,
-        rows: [],
-      })
-    ).rejects.toThrow("execution token is stale")
-    await expect(
-      storage.ontology.sources.abandon({
-        kind: "run",
-        projectId: "project",
-        source,
-        execution: reclaimed.execution,
-        abandonedAt: "2026-01-01T00:00:02.000Z",
-      })
-    ).resolves.toMatchObject({ status: "abandoned", executionToken: null })
-  })
-
   test("serializes projection and action run writes after a failed transaction rollback", async () => {
     const storage = new InMemoryStorage()
     const projectionInput = {

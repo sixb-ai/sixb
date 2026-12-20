@@ -165,15 +165,6 @@ export class SqliteOntologyMigrationStorage implements OntologyMigrationStorage 
           .run(projectId, type.objectTypeId, JSON.stringify(type.fromShape), run.startedAt)
       }
 
-      // Plans are caches, and one built before the run may hold a key it removes.
-      const plans = `SELECT version_id FROM ontology_replacement_plans WHERE project_id = ?`
-      this.db
-        .query(`DELETE FROM ontology_replacement_plan_work WHERE work_id IN (${plans})`)
-        .run(projectId)
-      this.db
-        .query(`DELETE FROM ontology_replacement_plan_identities WHERE version_id IN (${plans})`)
-        .run(projectId)
-      this.db.query(`DELETE FROM ontology_replacement_plans WHERE project_id = ?`).run(projectId)
       discardStaged(this.db, { projectId, runId: run.id, others: true })
 
       return run
@@ -355,7 +346,6 @@ export class SqliteOntologyMigrationStorage implements OntologyMigrationStorage 
       edits: edits + (values.edits ?? 0),
     }
 
-    // No touch: `startRun` dropped every plan that would read one.
     if (rewritten.objects + rewritten.edits > 0) insertSqliteRuntimeCommit(this.db, input.commit)
 
     return {
@@ -693,10 +683,9 @@ export class SqliteOntologyMigrationStorage implements OntologyMigrationStorage 
   }
 
   /**
-   * The next source rows, of every version, of a removed link whose source is of the type: those
-   * of the source ids the next `batchRows` rows after the cursor reach, in the order of the
-   * link-source index `(source_type_id, source_primary_id, link_id)`, and their versions'
-   * assertion counts with them. The batch is a range of that index, as in PostgreSQL: a batch that
+   * The next source rows of a removed link whose source is of the type: those of the source ids the
+   * next `batchRows` rows after the cursor reach, in the order of the link-source index
+   * `(source_type_id, source_primary_id, link_id)`. The batch is a range of that index, as in PostgreSQL: a batch that
    * took the first rows left would walk again every other link's entry the batches before it did.
    */
   private deleteSourceLinks(
@@ -753,11 +742,10 @@ export class SqliteOntologyMigrationStorage implements OntologyMigrationStorage 
   }
 
   /**
-   * Up to `batchRows` source roots of the lane's root-key range in one version, by root key, every
-   * version in turn (active, candidates and retired, deletions included), found through
-   * `(version_id, root_key)`. Their rows lose the keys from their values and from
-   * `absentSourcePropertyIds`, renamed ones under their new id, and the list goes once empty, as a
-   * staged row never holds an empty one.
+   * Up to `batchRows` source roots of the lane's root-key range in one source, by root key, every
+   * source in turn, found through `(version_id, root_key)`. Their rows lose the keys from their
+   * values and from `absentSourcePropertyIds`, renamed ones under their new id, and the list goes
+   * once empty, as no row holds an empty one.
    */
   private applySources(
     plan: OntologyMigrationRunPlan,
@@ -815,7 +803,7 @@ export class SqliteOntologyMigrationStorage implements OntologyMigrationStorage 
     let sources = 0
     if (bound.last) {
       // A rewritten root no longer holds what its hash says, so the next read of the whole version
-      // stages it again. Cleared first, while the rows still hold the keys that find them.
+      // writes it again. Cleared first, while the rows still hold the keys that find them.
       this.db
         .query(
           `UPDATE ontology_source_roots SET assertions_hash = NULL
@@ -842,14 +830,14 @@ export class SqliteOntologyMigrationStorage implements OntologyMigrationStorage 
       }
     }
 
-    // The next version starts over at the lane's range.
+    // The next source starts over at the lane's range.
     const next = this.nextVersion(projectId, versionId)
     if (next === undefined) return { counts: { sources }, cursor: null }
     const start = "after" in lane && lane.after !== undefined ? { afterRootKey: lane.after } : {}
     return { counts: { sources }, cursor: { kind: "sources", versionId: next, ...start } }
   }
 
-  /** The project's next object source version after `after`, by id. */
+  /** The project's next object source after `after`, by id. */
   private nextVersion(projectId: string, after: string | undefined): string | undefined {
     const row = this.db
       .query(

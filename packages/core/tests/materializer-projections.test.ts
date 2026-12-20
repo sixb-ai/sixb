@@ -492,8 +492,7 @@ describe("ontology materializer projection replacement", () => {
       projectId: "project",
       source: { projectionId: "devices" },
     })
-    expect(activeAfter?.materializationId).toBe(activeBefore?.materializationId)
-    expect(activeAfter?.datasetVersion.versionId).toBe("stable-v1")
+    expect(activeAfter).toEqual(activeBefore)
     expect(
       await storage.objects.getByPrimaryId({
         projectId: "project",
@@ -797,7 +796,6 @@ describe("ontology materializer projection replacement", () => {
       storage,
       dependencies: {
         clock: () => new Date("2026-01-01T00:00:00Z"),
-        materializationId: () => "owned-materialization",
       },
     })
     const datasetVersion = {

@@ -29,7 +29,6 @@ export { createEventId } from "./identity"
 export type {
   BaseCommitResult,
   EditCommitResult,
-  EffectiveChangeCounts,
   EffectiveLinkChange,
   EffectiveLinkSnapshot,
   EffectiveObjectChange,

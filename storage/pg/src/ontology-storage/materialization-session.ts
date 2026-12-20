@@ -3,27 +3,18 @@ import {
   type OntologyObjectRef,
 } from "@sixb/core/internal/materialization"
 import {
-  materializationApplyPhase,
-  materializationPlanKindRank,
   ProviderMaterializationSessionState,
   type ProviderMaterializationTransactionLifecycle,
   prepareMaterializationWork,
 } from "@sixb/core/internal/ontology-storage-provider"
 import type {
   MaterializationPlanHeader,
-  MaterializationPlanWorkRecord,
   MaterializationSession,
   MaterializationVectorChange,
   StageMaterializationWorkInput,
 } from "@sixb/core/storage"
 import type { SQLClient } from "../pg-client"
-import {
-  assertReplacementPlanCoverage,
-  PG_PLAN_WORK_TABLE,
-  type PgReplacementPlan,
-  replacementPlanCounts,
-} from "./replacement-plans"
-import { PgSessionWork, type PgStagedWork, vectorChangeRef } from "./session-work"
+import { PgSessionWork, vectorChangeRef } from "./session-work"
 import { jsonParameter } from "./shared"
 
 export interface PgOntologyTransactionContext {
@@ -36,21 +27,7 @@ export class PgMaterializationSessionState extends ProviderMaterializationSessio
   changedObjects: ReadonlyMap<string, number> = new Map()
   changedLinks = 0
   changedUniqueValues = 0
-  /** Work staged on the session; null when it is bound to a plan, which holds it. */
-  readonly work: PgSessionWork | null
-
-  constructor(
-    header: MaterializationPlanHeader,
-    transactionId: object,
-    readonly plan: PgReplacementPlan | null
-  ) {
-    super(header, transactionId)
-    this.work = plan ? null : new PgSessionWork()
-  }
-
-  get stagedWork(): PgStagedWork {
-    return this.work ?? { planVersionId: this.plan!.versionId }
-  }
+  readonly work = new PgSessionWork()
 }
 
 export class PgMaterializationSessions {
@@ -70,13 +47,10 @@ export class PgMaterializationSessions {
     )
   }
 
-  create(
-    header: MaterializationPlanHeader,
-    plan: PgReplacementPlan | null
-  ): PgMaterializationSessionState {
+  create(header: MaterializationPlanHeader): PgMaterializationSessionState {
     this.assertTransaction()
     const context = this.context!
-    const session = new PgMaterializationSessionState(structuredClone(header), context.id, plan)
+    const session = new PgMaterializationSessionState(structuredClone(header), context.id)
     this.sessions.set(session.providerToken, session)
     this.live.add(session)
     context.materializations.register(session.providerToken)
@@ -100,9 +74,8 @@ export class PgMaterializationSessions {
   }
 
   /**
-   * Ends a session without sending SQL. A session's own work lives in memory, and a plan's rows
-   * outlive it: maintenance deletes them once the candidate moved on. The failure that ends a
-   * session early may be a statement PostgreSQL already aborted the transaction for: anything sent
+   * Ends a session without sending SQL: its work lives in memory. The failure that ends a session
+   * early may be a statement PostgreSQL already aborted the transaction for: anything sent
    * after it fails with 25P02 and replaces the original error, a retryable 40001 included.
    */
   discard(session: PgMaterializationSessionState): void {
@@ -119,10 +92,7 @@ export class PgMaterializationSessions {
   stage(input: StageMaterializationWorkInput): void {
     const session = this.require(input.session)
     const records = prepareMaterializationWork(session, input)
-    if (records.length === 0) return
-
-    // `prepareMaterializationWork` refuses a plan-bound session: this one keeps its own work.
-    session.work!.add(records)
+    if (records.length > 0) session.work.add(records)
   }
 
   /** Staged object upserts and deletes of profiled types, or of objects with a stored vector. */
@@ -138,22 +108,9 @@ export class PgMaterializationSessions {
       if (!stored) return
     }
 
-    if (session.work) {
-      yield* this.sessionVectorChangePages(session, session.work, objectTypeIds, pageRows)
-    } else {
-      yield* this.planVectorChangePages(session, objectTypeIds, pageRows)
-    }
-  }
-
-  private async *sessionVectorChangePages(
-    session: PgMaterializationSessionState,
-    work: PgSessionWork,
-    objectTypeIds: readonly string[],
-    pageRows: number
-  ): AsyncIterable<readonly MaterializationVectorChange[]> {
     const profiled = new Set(objectTypeIds)
     for (const kind of ["object-delete", "object-upsert"] as const) {
-      const changes: readonly MaterializationVectorChange[] = work.items(kind)
+      const changes: readonly MaterializationVectorChange[] = session.work.items(kind)
       const unprofiled = changes
         .map(vectorChangeRef)
         .filter((ref) => !profiled.has(ref.objectTypeId))
@@ -195,75 +152,6 @@ export class PgMaterializationSessions {
         vectorRefKey({ objectTypeId: row.object_type_id, primaryId: row.primary_id })
       )
     )
-  }
-
-  private async *planVectorChangePages(
-    session: PgMaterializationSessionState,
-    objectTypeIds: readonly string[],
-    pageRows: number
-  ): AsyncIterable<readonly MaterializationVectorChange[]> {
-    const workId = session.plan!.versionId
-    // Each kind is one range of the lane index, paged in its order.
-    for (const kind of ["object-delete", "object-upsert"] as const) {
-      let after: readonly [string, string, string] = ["", "", ""]
-      while (true) {
-        this.require(session.publicSession())
-        const rows = await this.sql<
-          {
-            readonly sort_one: string
-            readonly sort_two: string
-            readonly record_key: string
-            readonly payload: unknown
-          }[]
-        >`
-          WITH changes AS (
-            SELECT sort_one, sort_two, record_key, payload,
-              COALESCE(payload->'item'->'value'->'row'->'ref', payload->'item'->'value'->'ref')
-                AS ref
-            FROM ${this.sql(PG_PLAN_WORK_TABLE)}
-            WHERE work_id = ${workId} AND lane = 'apply'
-              AND major_order = ${materializationApplyPhase(kind)}
-              AND minor_order = ${materializationPlanKindRank(kind)}
-              AND (sort_one, sort_two, record_key) > (${after[0]}, ${after[1]}, ${after[2]})
-          )
-          SELECT sort_one, sort_two, record_key, payload FROM changes
-          WHERE ref->>'objectTypeId' = ANY(${[...objectTypeIds]}::text[])
-            OR EXISTS (
-              SELECT 1 FROM object_vectors
-              WHERE project_id = ${session.header.commit.projectId}
-                AND object_type_id = changes.ref->>'objectTypeId'
-                AND primary_id = changes.ref->>'primaryId'
-            )
-          ORDER BY sort_one, sort_two, record_key
-          LIMIT ${pageRows}
-        `
-        if (rows.length === 0) break
-        const last = rows[rows.length - 1]!
-        after = [last.sort_one, last.sort_two, last.record_key]
-        yield rows.map(
-          (row) => (row.payload as MaterializationPlanWorkRecord).item
-        ) as MaterializationVectorChange[]
-      }
-    }
-  }
-
-  async hasCardinalityWork(session: PgMaterializationSessionState): Promise<boolean> {
-    if (session.work) return session.work.cardinality.length > 0
-
-    const [row] = await this.sql`
-      SELECT 1 FROM ${this.sql(PG_PLAN_WORK_TABLE)}
-      WHERE work_id = ${session.plan!.versionId} AND lane = 'cardinality'
-      LIMIT 1
-    `
-    return row !== undefined
-  }
-
-  async assertClassificationCoverage(session: PgMaterializationSessionState): Promise<void> {
-    if (session.plan) await assertReplacementPlanCoverage(this.sql, session.plan)
-  }
-
-  async projectionCounts(session: PgMaterializationSessionState) {
-    return session.plan ? replacementPlanCounts(this.sql, session.plan.versionId) : null
   }
 }
 

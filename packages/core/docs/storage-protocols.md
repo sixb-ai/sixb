@@ -41,12 +41,12 @@ catches the outbox up.
 | Table                                           | Purged                                                         | Default |
 | ----------------------------------------------- | -------------------------------------------------------------- | ------- |
 | `ontology_outbox`                               | published rows                                                 | 24 h    |
-| `ontology_source_roots`, `ontology_source_rows` | retired roots of a superseded materialization, with their rows | 24 h    |
-| `ontology_sources`                              | its manifest, once those roots are gone                        | 24 h    |
+| `ontology_source_roots`, `ontology_source_rows` | retired roots an earlier release left, with their rows | 24 h    |
+| `ontology_sources`                              | a version's record, once it holds no root                      | 24 h    |
 | `ontology_commits`                              | **nothing** — it grows with every commit                       | —       |
 
-Pending outbox rows and nonterminal sources are live data and are never purged by age. An
-abandoned materialization was never published: it is purged whole, without waiting.
+Pending outbox rows are live data and are never purged by age. A version an earlier release
+abandoned was never published: it is purged whole, without waiting.
 Size the disk with `ontology_commits` in mind: the pre-0.1 line has no purge for it.
 
 ## Maintenance heartbeat
@@ -67,27 +67,26 @@ run.
 
 Direct snapshot/append sessions and SQL-transform writes to sequenced datasets are rejected. Writes use the merge path to preserve source ordering.
 
-## Incremental projection materialization
+## Object and link projections
 
-With DuckLake or InMemoryLakeStorage, object and link projections compare pinned dataset versions
-and recompute changed roots, including their FK links. Unchanged source values remain available
-for conflict resolution and resets. Retention removes only retired root versions.
+A run applies its dataset version in small commits. `materializer/projections/README.md` says how it
+resumes, what makes entries wait, and how large a commit is.
+
+With DuckLake or InMemoryLakeStorage, a run reads what the dataset changed since the version its
+source holds, and recomputes those roots, including their FK links.
 
 The first run, unavailable snapshots, ambiguous identities, and a definition change that can alter
-what the projection asserts read the whole version, with the same validation rules as a complete
-replacement: a new mapping, dataset column, ownership, mapped property or link, link target
-supertype, or property every object must hold. Any other change, such as a property nothing maps,
-reads only what the dataset changed; at the same dataset version that is nothing, and the run
-records the new revisions. Comparing snapshots can still scan the dataset; incremental
-materialization does not imply incremental ingestion. Telemetry keeps its batch protocol.
+what the projection asserts read the whole version: a new mapping, dataset column, ownership, mapped
+property or link, link target supertype, or property every object must hold. Any other change, such
+as a property nothing maps, reads only what the dataset changed; at the same dataset version that is
+nothing, and the run records the new revisions. Comparing snapshots can still scan the dataset.
 
-A read of the whole version writes only what it changes when the active source projects the same
-dataset with the same kind and ownership. Each live root keeps a hash of its assertions, which an
-ontology migration that rewrites the root's rows clears; the read stages the roots whose hash
-differs or is cleared, plus any that lack a property every object must hold so the run fails on
-them, and stages a deletion for each live root it did not see. A root the read
-repeats fails the run. The source then advances as a delta of the active one, and a retry resumes
-only a candidate staged from a read of the same kind. Otherwise the read replaces the source.
+A read of the whole version writes only what it changes. Each root keeps a hash of its assertions,
+which an ontology migration that rewrites the root's rows clears. The read skips the roots whose hash
+it finds again, except those that lack a property every object must hold, so that the run fails on
+them, and deletes the roots it did not see. A root the read repeats fails the run.
+
+Telemetry keeps its batch protocol.
 
 Run records count **changes read** for incremental attempts and **rows read** for complete reads.
 These counters describe input work, not the number of published objects or a recovery cursor.

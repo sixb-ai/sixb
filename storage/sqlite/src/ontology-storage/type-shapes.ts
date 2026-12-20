@@ -8,7 +8,7 @@ import type {
   TypeShapeWrite,
 } from "@sixb/core/storage"
 import type { SqliteRootOperation } from "./shared"
-import { LIVE_SOURCE_ROWS_JOIN, PUBLISHED } from "./source-roots"
+import { PROJECT_SOURCE_ROWS_JOIN } from "./source-roots"
 
 /** One store's query and its parameters, selecting the primary id of each object it finds. */
 interface Holder {
@@ -127,7 +127,7 @@ export class SqliteOntologyTypeShapeStorage implements OntologyTypeShapeStorage 
            SELECT link_id FROM ontology_link_overrides
            WHERE project_id = ? AND identity_kind IN ('edge', 'slot') AND source_type_id = ?
            UNION
-           SELECT rows.link_id FROM ontology_source_rows AS rows ${LIVE_SOURCE_ROWS_JOIN}
+           SELECT rows.link_id FROM ontology_source_rows AS rows ${PROJECT_SOURCE_ROWS_JOIN}
            WHERE rows.entity_kind = 'link' AND rows.source_type_id = ?
            ORDER BY 1`
         )
@@ -221,7 +221,7 @@ function probeHolders(input: TypeShapeProbeInput): Holder[] {
           params: [projectId, type, path, path, key, path],
         },
         {
-          sql: `SELECT rows.primary_id FROM ontology_source_rows AS rows ${LIVE_SOURCE_ROWS_JOIN}
+          sql: `SELECT rows.primary_id FROM ontology_source_rows AS rows ${PROJECT_SOURCE_ROWS_JOIN}
                 WHERE rows.entity_kind = 'object' AND rows.object_type_id = ?
                   AND (json_type(rows.payload, '$.properties' || ?) IS NOT NULL
                     OR EXISTS (
@@ -240,7 +240,7 @@ function probeHolders(input: TypeShapeProbeInput): Holder[] {
 
     case "missingRequired":
       return [
-        // An object created by an edit has no live source row: its root key is its own.
+        // An object created by an edit has no source row: its root key is its own.
         {
           sql: `SELECT edits.primary_id FROM ontology_object_overrides AS edits
                 WHERE edits.project_id = ? AND edits.object_type_id = ?
@@ -248,9 +248,7 @@ function probeHolders(input: TypeShapeProbeInput): Holder[] {
                   AND json_type(edits.value, '$.properties' || ?) IS NULL
                   AND NOT EXISTS (
                     SELECT 1 FROM ontology_source_roots AS roots
-                    JOIN ontology_sources AS versions ON versions.version_id = roots.version_id
-                      AND versions.status IN ${PUBLISHED}
-                    WHERE roots.project_id = ? AND roots.retired_at IS NULL AND roots.deleted = 0
+                    WHERE roots.project_id = ?
                       AND roots.root_key = json_array('object', edits.object_type_id, edits.primary_id)
                   )`,
           params: [projectId, type, keyPath(probe.propertyId), projectId],
@@ -283,7 +281,7 @@ function probeHolders(input: TypeShapeProbeInput): Holder[] {
           params: [projectId, type],
         },
         {
-          sql: `SELECT rows.primary_id FROM ontology_source_rows AS rows ${LIVE_SOURCE_ROWS_JOIN}
+          sql: `SELECT rows.primary_id FROM ontology_source_rows AS rows ${PROJECT_SOURCE_ROWS_JOIN}
                 WHERE rows.entity_kind = 'object' AND rows.object_type_id = ?`,
           params: [projectId, type],
         },
@@ -313,7 +311,7 @@ function linkHolders(projectId: string, type: string, linkId: string | undefined
       params: [projectId, type, ...linkParams],
     },
     {
-      sql: `SELECT rows.source_primary_id FROM ontology_source_rows AS rows ${LIVE_SOURCE_ROWS_JOIN}
+      sql: `SELECT rows.source_primary_id FROM ontology_source_rows AS rows ${PROJECT_SOURCE_ROWS_JOIN}
             WHERE rows.entity_kind = 'link' AND rows.source_type_id = ? ${link}`,
       params: [projectId, type, ...linkParams],
     },

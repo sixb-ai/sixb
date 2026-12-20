@@ -20,7 +20,6 @@ import { restoreTrustedPrimitiveExecutionScope } from "../execution/durable"
 import { createTestingScope } from "../execution/scopes"
 import type { JsonValue } from "../json"
 import { InMemoryLakeStorage } from "../lake-storage"
-import type { ProjectionExecution } from "../materialization/model"
 import {
   createOntologyMaterializer,
   type OntologyEditOperation,
@@ -309,88 +308,6 @@ export async function closeReleases(storage: Storage): Promise<void> {
   hosts.delete(storage)
 }
 
-/**
- * Opens the plan of a ready, empty candidate of the jobs projection, its commit timed `at`, and
- * returns the time the plan keeps: a plan opened again keeps its first one, unless it was dropped.
- */
-export async function openReplacementPlan(storage: Storage, at: string): Promise<string> {
-  const resolved = v1.projections.resolveSource(v1.projection.id)
-  const datasetVersion = { datasetId: v1.jobs.id, versionId: "jobs-plan", createdAt: AT }
-  const identity = {
-    projectionId: v1.projection.id,
-    datasetVersion,
-    ontologyRevision: resolved.ontologyRevision,
-    projectionRevision: resolved.projectionRevision,
-    ownershipHash: resolved.ownershipHash,
-    projectionKind: "object" as const,
-    protocol: "replacement" as const,
-  }
-  const source = { projectionId: v1.projection.id }
-  const runId = "migration-jobs-plan"
-
-  let execution = (await storage.projectionRuns?.getById({ projectId: PROJECT, id: runId }))
-    ? undefined
-    : (
-        await startTestProjectionRun(storage, {
-          id: runId,
-          projectId: PROJECT,
-          identity,
-          target: { objectTypeId: JOB },
-        })
-      ).execution
-  if (execution) {
-    const ready = { projectId: PROJECT, source, materializationId: "plan", execution }
-    await storage.ontology.sources.beginMaterialization({
-      ...ready,
-      projectionKind: "object",
-      protocol: "replacement",
-      datasetVersion,
-      projectionRevision: identity.projectionRevision,
-      ownershipHash: identity.ownershipHash,
-      ontologyRevision: identity.ontologyRevision,
-      assertionRevision: "assertion-contract-revision",
-      createdAt: AT,
-    })
-    await storage.ontology.sources.markReady({
-      ...ready,
-      rootCount: 0,
-      assertionCount: 0,
-      readyAt: AT,
-    })
-    planExecutions.set(storage, execution)
-  }
-  execution = planExecutions.get(storage)!
-
-  const opened = await storage.ontology.replacementPlans.open({
-    projectId: PROJECT,
-    source,
-    materializationId: "plan",
-    execution,
-    commit: {
-      projectId: PROJECT,
-      id: `plan-commit-${at}`,
-      idempotencyKey: `projection:plan-commit-${at}`,
-      requestHash: `hash:plan-commit-${at}`,
-      executionId: `test_projection_execution:${runId}`,
-      origin: {
-        kind: "projection",
-        projectionId: v1.projection.id,
-        projectionRunId: runId,
-        datasetId: datasetVersion.datasetId,
-        datasetVersionId: datasetVersion.versionId,
-      },
-      ontologyRevision: identity.ontologyRevision,
-      projectionRevision: identity.projectionRevision,
-      ownershipHash: identity.ownershipHash,
-      intent: { kind: "projection", source, datasetVersion },
-      committedAt: at,
-    },
-  })
-  return opened.committedAt
-}
-
-const planExecutions = new WeakMap<Storage, ProjectionExecution>()
-
 /** Every write path a removal reaches, as stored: compared whole before and after a failed run. */
 export async function dumpStores(storage: Storage) {
   const objects = []
@@ -429,7 +346,7 @@ export function technicianRef(primaryId: string) {
   return { objectTypeId: Technician.id, primaryId }
 }
 
-function at(seconds: number): string {
+export function at(seconds: number): string {
   return new Date(Date.parse(AT) + seconds * 1_000).toISOString()
 }
 
@@ -457,14 +374,18 @@ function edits(storage: Storage, committedAt: string) {
   }
 }
 
-function materializerFor(storage: Storage, committedAt: string) {
+function materializerFor(
+  storage: Storage,
+  committedAt: string,
+  code: Pick<ReturnType<typeof release>, "ontology" | "projections"> = v1
+) {
   return createOntologyMaterializer({
     projectId: PROJECT,
-    ontology: v1.ontology,
-    projections: v1.projections,
+    ontology: code.ontology,
+    projections: code.projections,
     storage,
     dependencies: {
-      batching: { sourceStageRows: 1, statePageRows: 1, planChunkRows: 1 },
+      batching: { statePageRows: 1, planChunkRows: 1, projectionChunkRows: 1 },
       clock: () => new Date(committedAt),
     },
   })
@@ -485,8 +406,16 @@ function patch(
   }
 }
 
-/** One dataset row: the job's projected `gate`, or `gate` named absent, its lead and its depot. */
-export function entry(primaryId: string, gate?: string, lead?: string): ProjectionSourceEntry {
+/**
+ * One dataset row: the job's projected `gate`, or `gate` named absent, its lead and its depot.
+ * `gateId` is the property's id in the release that reads the row.
+ */
+export function entry(
+  primaryId: string,
+  gate?: string,
+  lead?: string,
+  gateId = "gate"
+): ProjectionSourceEntry {
   const ref = jobRef(primaryId)
   return {
     root: { kind: "object", ref },
@@ -494,8 +423,8 @@ export function entry(primaryId: string, gate?: string, lead?: string): Projecti
       {
         kind: "object",
         ref,
-        properties: gate === undefined ? { id: primaryId } : { id: primaryId, gate },
-        ...(gate === undefined ? { absentSourcePropertyIds: ["gate"] } : {}),
+        properties: gate === undefined ? { id: primaryId } : { id: primaryId, [gateId]: gate },
+        ...(gate === undefined ? { absentSourcePropertyIds: [gateId] } : {}),
       },
       {
         kind: "link" as const,
@@ -513,25 +442,30 @@ export function entry(primaryId: string, gate?: string, lead?: string): Projecti
   }
 }
 
-/** Replaces the projection's source with `values`, each stamped as updated at `sourceUpdatedAt`. */
+/**
+ * Replaces the projection's source with `values`, each stamped as updated at `sourceUpdatedAt`.
+ * `stopsAfter` fails the run after that many commits.
+ */
 export async function publish(
   storage: Storage,
   version: number,
   values: readonly ProjectionSourceEntry[],
-  sourceUpdatedAt: string
+  sourceUpdatedAt: string,
+  options: { readonly code?: ReturnType<typeof release>; readonly stopsAfter?: number } = {}
 ) {
+  const code = options.code ?? v1
   const datasetVersion = {
-    datasetId: v1.jobs.id,
+    datasetId: code.jobs.id,
     versionId: `jobs-v${version}`,
     createdAt: sourceUpdatedAt,
   }
-  const resolved = v1.projections.resolveSource(v1.projection.id)
-  const runId = `migration-jobs-run-${version}`
+  const resolved = code.projections.resolveSource(code.projection.id)
+  const runId = `migration-jobs-run-${version}${code === v1 ? "" : "-later"}`
   const { execution } = await startTestProjectionRun(storage, {
     id: runId,
     projectId: PROJECT,
     identity: {
-      projectionId: v1.projection.id,
+      projectionId: code.projection.id,
       datasetVersion,
       ontologyRevision: resolved.ontologyRevision,
       projectionRevision: resolved.projectionRevision,
@@ -548,10 +482,10 @@ export async function publish(
   })
   if (!stored) throw new Error(`Test execution for '${runId}' is missing.`)
 
-  const bound = materializerFor(storage, sourceUpdatedAt).withScope(
+  const bound = materializerFor(storage, sourceUpdatedAt, code).withScope(
     restoreTrustedPrimitiveExecutionScope({
       execution: stored,
-      primitive: { kind: "projection", id: v1.projection.id, runId },
+      primitive: { kind: "projection", id: code.projection.id, runId },
     })
   )
   const stamped = values.map((value) => ({
@@ -561,12 +495,17 @@ export async function publish(
     ),
   }))
 
-  const source = { projectionId: v1.projection.id }
+  const source = { projectionId: code.projection.id }
+  let commits = 0
   try {
     return await bound.projections.replace({
       source,
       datasetVersion,
       execution,
+      onCommit: () => {
+        commits += 1
+        if (commits === options.stopsAfter) throw new Error("[Test] The run stopped.")
+      },
       entries: (async function* () {
         yield* stamped
       })(),

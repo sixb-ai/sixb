@@ -6,9 +6,9 @@ export interface OntologyMaintenanceOptions {
   /** Published outbox retention. Defaults to 24 hours. */
   readonly publishedOutboxRetentionMs?: number
   /**
-   * Maximum deletions attempted per cleanup domain and pass. Defaults to 1,000. Source rows a
-   * re-read retired, abandoned candidates and spent replacement plans are deleted in larger batches
-   * until none is left or the pass reaches `intervalMs`.
+   * Maximum deletions attempted per cleanup domain and pass. Defaults to 1,000. Source rows an
+   * earlier release left behind are deleted in larger batches until none is left or the pass
+   * reaches `intervalMs`.
    */
   readonly cleanupLimit?: number
   /** Report after this shutdown grace period, then wait for active operations. Defaults to 30 seconds. */

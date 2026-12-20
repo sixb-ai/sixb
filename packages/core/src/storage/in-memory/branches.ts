@@ -109,16 +109,12 @@ export function branchSnapshot(
       commitsById,
       commitIdByIdempotency: production.ontology.commitIdByIdempotency,
       commitIdByOrigin: production.ontology.commitIdByOrigin,
-      sourceMaterializations: production.ontology.sourceMaterializations,
-      activeSourceHeads: production.ontology.activeSourceHeads,
-      activeSourceRoots: production.ontology.activeSourceRoots,
+      sources: production.ontology.sources,
       activeSourceRows: production.ontology.activeSourceRows,
       activeSourceLinkScopes: production.ontology.activeSourceLinkScopes,
       objectOverrides: production.ontology.objectOverrides,
       linkOverrides: production.ontology.linkOverrides,
       linkSlotOverrides: production.ontology.linkSlotOverrides,
-      replacementPlans: production.ontology.replacementPlans,
-      commitTouches: production.ontology.commitTouches,
       // The shape each type's objects fit: the branch's code is checked against it, as a deploy is.
       typeShapes: production.ontology.typeShapes,
       // Ontology migrations: those each type settled, and the runs, so the branch runs only those

@@ -255,7 +255,7 @@ const shippedMigrationIds = [
   "138-source-assertion-revisions",
   "139-source-root-hashes",
   "140-pipeline-runs-one-at-a-time",
-  "141-source-applications",
+  "141-one-row-per-source",
   "142-projection-chunk-commits",
 ]
 
@@ -521,13 +521,9 @@ describe("SQLite storage migrations", () => {
       return db
     }
 
-    /** Every migration from 052 on, in one transaction, as the runner commits or rolls back 052. */
-    function migrateFrom052(db: Database): void {
-      const steps = sqliteStorageMigrations.steps
-      const from = steps.indexOf(migration("052-compact-source-storage"))
-      db.transaction(() => {
-        for (const step of steps.slice(from)) step.up(db)
-      })()
+    /** In a transaction, as the runner commits or rolls it back. */
+    function migrate052(db: Database): void {
+      db.transaction(() => migration("052-compact-source-storage").up(db))()
     }
 
     // Red proofs: drop the CASE fallback to `versions.updated_at` in migration 052 and the superseded
@@ -538,7 +534,7 @@ describe("SQLite storage migrations", () => {
         // A published root neither active nor retired must not come back to life.
         db.exec(`UPDATE ontology_source_roots SET retired_at = NULL
           WHERE materialization_id = 'superseded'`)
-        migrateFrom052(db)
+        migrate052(db)
 
         const key = '["object","Device","a"]'
         expect(
@@ -566,20 +562,6 @@ describe("SQLite storage migrations", () => {
         })
         expect(db.query("PRAGMA foreign_key_check").all()).toEqual([])
 
-        const [state] = new SqliteMaterializationStateReader(db, "p").objectStates([
-          { objectTypeId: "Device", primaryId: "a" },
-        ])
-        expect(state?.source).toEqual({
-          source: { projectionId: "source" },
-          materializationId: "active",
-          root: { kind: "object", ref: { objectTypeId: "Device", primaryId: "a" } },
-          assertion: {
-            kind: "object",
-            ref: { objectTypeId: "Device", primaryId: "a" },
-            properties: { id: "a", name: "active" },
-          },
-          stagingOrdinal: 0,
-        })
         expect(
           db
             .query("SELECT DISTINCT payload FROM ontology_source_rows WHERE entity_kind = 'link'")
@@ -601,7 +583,7 @@ describe("SQLite storage migrations", () => {
       try {
         db.exec(`DELETE FROM ontology_source_roots WHERE materialization_id = 'staging'`)
 
-        expect(() => migrateFrom052(db)).toThrow(
+        expect(() => migrate052(db)).toThrow(
           "Source versions, roots or rows were lost while compacting source storage."
         )
         expect(
@@ -613,6 +595,61 @@ describe("SQLite storage migrations", () => {
         db.close()
       }
     })
+  })
+
+  // Red proofs, in migration 140: take the roots of the active version alone and `kept` is lost;
+  // drop a filter on `retired_at` or `deleted` and a root nothing asserts comes back; keep the rows
+  // of the roots it drops and the foreign keys break.
+  test("gathers each source's versions into one row, with what they still assert", () => {
+    const db = replayedDatabase("038-projection-source-roots")
+    try {
+      const steps = sqliteStorageMigrations.steps
+      const to = steps.indexOf(migration("141-one-row-per-source"))
+      db.exec(legacySourceFixture())
+      for (const step of steps.slice(steps.indexOf(migration("038-projection-source-roots")), to)) {
+        step.up(db)
+      }
+
+      // What a run in progress and the runs before it leave: a plan for the ready candidate, and a
+      // replaced version that still holds one live root, one retired and one deletion.
+      const version = (status: string) =>
+        `(SELECT version_id FROM ontology_sources WHERE materialization_id = '${status}')`
+      db.exec(`
+        INSERT INTO ontology_replacement_plans (
+          version_id, project_id, commit_id, committed_at, watermark
+        ) VALUES (${version("ready")}, 'p', 'next', '2026-01-02T00:00:00.000Z', 0);
+        INSERT INTO ontology_source_roots (
+          id, version_id, project_id, root_key, staging_ordinal, deleted, retired_at
+        ) VALUES
+          (101, ${version("superseded")}, 'p', '["object","Device","kept"]', 1, 0, NULL),
+          (102, ${version("superseded")}, 'p', '["object","Device","retired"]', 2, 0, '2026-01-02'),
+          (103, ${version("superseded")}, 'p', '["object","Device","deleted"]', 3, 1, NULL);
+        INSERT INTO ontology_source_rows (root_id, entity_kind, object_type_id, primary_id, payload)
+        VALUES (101, 'object', 'Device', 'kept', '{"properties":{"id":"kept"}}'),
+          (102, 'object', 'Device', 'retired', '{"properties":{"id":"retired"}}');
+      `)
+      migration("141-one-row-per-source").up(db)
+
+      expect(
+        db.query("SELECT source_id, dataset_version_id, applying FROM ontology_sources").all()
+      ).toEqual([{ source_id: "source", dataset_version_id: "active", applying: null }])
+      expect(
+        db.query("SELECT root_key FROM ontology_source_roots ORDER BY root_key").all()
+      ).toEqual([
+        { root_key: '["object","Device","a"]' },
+        { root_key: '["object","Device","kept"]' },
+      ])
+      expect(db.query("PRAGMA foreign_key_check").all()).toEqual([])
+
+      const [current, kept, retired] = new SqliteMaterializationStateReader(db, "p").objectStates(
+        ["a", "kept", "retired"].map((primaryId) => ({ objectTypeId: "Device", primaryId }))
+      )
+      expect(current?.source?.assertion.properties).toEqual({ id: "a", name: "active" })
+      expect(kept?.source?.assertion.properties).toEqual({ id: "kept" })
+      expect(retired?.source).toBeNull()
+    } finally {
+      db.close()
+    }
   })
 
   test("keeps projection runs and admits superseded runs and retrying failures", async () => {
@@ -3023,7 +3060,6 @@ describe("SQLite storage migrations", () => {
     try {
       const ontologyTables = readMemoryTableNames(db).filter((name) => name.startsWith("ontology_"))
       expect(ontologyTables).toEqual([
-        "ontology_commit_touches",
         "ontology_commits",
         "ontology_link_overrides",
         "ontology_migration_run_lanes",
@@ -3032,9 +3068,6 @@ describe("SQLite storage migrations", () => {
         "ontology_migrations_settled",
         "ontology_object_overrides",
         "ontology_outbox",
-        "ontology_replacement_plan_identities",
-        "ontology_replacement_plan_work",
-        "ontology_replacement_plans",
         "ontology_source_roots",
         "ontology_source_rows",
         "ontology_sources",

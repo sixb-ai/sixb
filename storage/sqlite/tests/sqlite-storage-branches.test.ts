@@ -113,7 +113,7 @@ describe("SqliteStorage branches", () => {
       try {
         db.run("PRAGMA foreign_keys = OFF")
         db.run(
-          "INSERT INTO ontology_source_roots (id, version_id, project_id, root_key, staging_ordinal) VALUES (1, 404, 'p', 'k', 0)"
+          "INSERT INTO ontology_source_roots (id, version_id, project_id, root_key) VALUES (1, 404, 'p', 'k')"
         )
       } finally {
         db.close()

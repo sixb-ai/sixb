@@ -372,7 +372,7 @@ export const sqliteStorageMigrations = defineStorageMigrations({
     sqliteSql("138-source-assertion-revisions", sourceAssertionRevisionsSql),
     sqliteSql("139-source-root-hashes", sourceRootHashesSql),
     sqliteSql("140-pipeline-runs-one-at-a-time", pipelineRunsOneAtATimeSql),
-    sqliteSql("141-source-applications", sourceApplicationsSql),
+    sqliteSql("141-one-row-per-source", oneRowPerSourceSql),
     sqliteSql("142-projection-chunk-commits", projectionChunkCommitsSql),
   ],
 })
@@ -889,7 +889,7 @@ import sourceRootHashesSql from "./migrations/139-source-root-hashes.sql" with {
 import pipelineRunsOneAtATimeSql from "./migrations/140-pipeline-runs-one-at-a-time.sql" with {
   type: "text",
 }
-import sourceApplicationsSql from "./migrations/141-source-applications.sql" with { type: "text" }
+import oneRowPerSourceSql from "./migrations/141-one-row-per-source.sql" with { type: "text" }
 import projectionChunkCommitsSql from "./migrations/142-projection-chunk-commits.sql" with {
   type: "text",
 }

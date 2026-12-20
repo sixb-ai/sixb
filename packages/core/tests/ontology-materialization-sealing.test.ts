@@ -1,267 +1,17 @@
 import { describe, expect, test } from "bun:test"
 import { InMemoryStorage } from "../src"
-import { linkRefSortKey, linkScopeSortKey } from "../src/materialization/refs"
+import type { EditCommitResult } from "../src/materialization/model"
 import type {
-  MaterializationCardinalityOccupantWorkRecord,
-  MaterializationPlanFinalization,
   MaterializationPlanHeader,
   MaterializationPlanWorkRecord,
   MaterializationSession,
   MaterializationStatePage,
-  ProjectionRunClaim,
   Storage,
 } from "../src/storage"
 import { getInMemoryOntologyStorageTestingAdapter } from "../src/storage/ontology/in-memory/testing"
-import { startTestProjectionRun } from "../src/testing"
 
 const projectId = "project"
 const ontologyRevision = "ontology-revision"
-const projectionRevision = "projection-revision"
-const ownershipHash = "ownership-hash"
-
-type ReplacementKind = "object" | "link"
-
-interface CandidateFixture {
-  readonly source: { readonly projectionId: string }
-  readonly materializationId: string
-  readonly projectionKind: ReplacementKind
-  readonly execution: { readonly projectionRunId: string; readonly executionToken: string }
-  readonly executionId: string
-  readonly datasetVersion: {
-    readonly datasetId: string
-    readonly versionId: string
-    readonly createdAt: string
-  }
-  readonly readyAt: string
-}
-
-async function prepareEmptyCandidate(
-  storage: InMemoryStorage,
-  input: {
-    readonly projectionId: string
-    readonly datasetId?: string
-    readonly projectionKind: ReplacementKind
-    readonly runId: string
-    readonly materializationId: string
-    readonly versionId: string
-    readonly datasetCreatedAt: string
-    readonly candidateCreatedAt: string
-    readonly readyAt: string
-  }
-): Promise<CandidateFixture> {
-  const source = { projectionId: input.projectionId }
-  const datasetVersion = {
-    datasetId: input.datasetId ?? input.projectionId,
-    versionId: input.versionId,
-    createdAt: input.datasetCreatedAt,
-  }
-  let run: ProjectionRunClaim
-  const common = { id: input.runId, projectId }
-  if (input.projectionKind === "object") {
-    run = await startTestProjectionRun(storage, {
-      ...common,
-      identity: {
-        projectionId: input.projectionId,
-        projectionKind: "object",
-        protocol: "replacement",
-        datasetVersion,
-        ontologyRevision,
-        projectionRevision,
-        ownershipHash,
-      },
-      target: { objectTypeId: "Device" },
-    })
-  } else {
-    run = await startTestProjectionRun(storage, {
-      ...common,
-      identity: {
-        projectionId: input.projectionId,
-        projectionKind: "link",
-        protocol: "replacement",
-        datasetVersion,
-        ontologyRevision,
-        projectionRevision,
-        ownershipHash,
-      },
-      target: { sourceObjectTypeId: "Device", targetObjectTypeId: "Device" },
-    })
-  }
-  const execution = run.execution
-  await storage.ontology.sources.beginMaterialization({
-    projectId,
-    source,
-    materializationId: input.materializationId,
-    execution,
-    projectionKind: input.projectionKind,
-    protocol: "replacement",
-    datasetVersion,
-    ontologyRevision,
-    projectionRevision,
-    ownershipHash,
-    assertionRevision: "assertion",
-    createdAt: input.candidateCreatedAt,
-  })
-  await storage.ontology.sources.markReady({
-    projectId,
-    source,
-    materializationId: input.materializationId,
-    execution,
-    rootCount: 0,
-    assertionCount: 0,
-    readyAt: input.readyAt,
-  })
-  return {
-    source,
-    materializationId: input.materializationId,
-    projectionKind: input.projectionKind,
-    execution,
-    executionId: run.run.executionId,
-    datasetVersion,
-    readyAt: input.readyAt,
-  }
-}
-
-/** Ends the run that staged `candidate`, so the next run of its projection may start. */
-async function endRun(storage: InMemoryStorage, candidate: CandidateFixture): Promise<void> {
-  const run = await storage.projectionRuns.getById({
-    projectId,
-    id: candidate.execution.projectionRunId,
-  })
-  if (!run)
-    throw new Error(
-      `[SixbTest] Projection run '${candidate.execution.projectionRunId}' is missing.`
-    )
-  await storage.projectionRuns.finish({
-    projectId,
-    id: run.id,
-    identity: run.identity,
-    executionToken: candidate.execution.executionToken,
-    protocol: "replacement",
-    status: "succeeded",
-  })
-}
-
-function replacementHeader(
-  candidate: CandidateFixture,
-  commitId: string,
-  committedAt: string,
-  active: { readonly materializationId: string; readonly commitId: string } | null = null
-): MaterializationPlanHeader {
-  return {
-    commit: {
-      projectId,
-      id: commitId,
-      idempotencyKey: `projection:${commitId}`,
-      requestHash: commitId,
-      executionId: candidate.executionId,
-      origin: {
-        kind: "projection",
-        projectionId: candidate.source.projectionId,
-        projectionRunId: candidate.execution.projectionRunId,
-        datasetId: candidate.datasetVersion.datasetId,
-        datasetVersionId: candidate.datasetVersion.versionId,
-      },
-      ontologyRevision,
-      projectionRevision,
-      ownershipHash,
-      intent: {
-        kind: "projection",
-        source: candidate.source,
-        datasetVersion: candidate.datasetVersion,
-      },
-      committedAt,
-    },
-    expected: {
-      sources: [
-        {
-          source: candidate.source,
-          activeMaterializationId: active?.materializationId ?? null,
-          lastCommitId: active?.commitId ?? null,
-        },
-      ],
-      objects: [],
-      links: [],
-      linkScopes: [],
-      points: [],
-    },
-  }
-}
-
-function replacementFinalization(
-  candidate: CandidateFixture,
-  header: MaterializationPlanHeader
-): MaterializationPlanFinalization {
-  if (header.commit.intent.kind !== "projection") throw new Error("Expected projection intent")
-  const counts = {
-    objectsCreated: 0,
-    objectsUpdated: 0,
-    objectsDeleted: 0,
-    objectsUnchanged: 0,
-    linksCreated: 0,
-    linksUpdated: 0,
-    linksDeleted: 0,
-    linksUnchanged: 0,
-  }
-  return {
-    sourceActivations: [
-      {
-        source: candidate.source,
-        materializationId: candidate.materializationId,
-        execution: candidate.execution,
-        projectionKind: candidate.projectionKind,
-        protocol: "replacement",
-        datasetVersion: candidate.datasetVersion,
-        ontologyRevision,
-        projectionRevision,
-        ownershipHash,
-        expected: header.expected.sources[0],
-        lastCommitId: header.commit.id,
-        updatedAt: header.commit.committedAt,
-      },
-    ],
-    result: {
-      kind: "projection",
-      commitId: header.commit.id,
-      created: true,
-      eventCount: 0,
-      committedAt: header.commit.committedAt,
-      counts,
-    },
-  }
-}
-
-/** Plans an empty candidate inside `tx`, so a failed commit forgets the plan with it. */
-async function beginPlanned(
-  tx: Pick<Storage, "executions" | "ontology">,
-  header: MaterializationPlanHeader,
-  candidate: CandidateFixture
-): Promise<MaterializationSession> {
-  if (!tx.ontology) throw new Error("missing ontology")
-  const plan = {
-    projectId,
-    source: candidate.source,
-    materializationId: candidate.materializationId,
-    execution: candidate.execution,
-  }
-  await tx.ontology.replacementPlans.open({ ...plan, commit: header.commit })
-  for (const entityKind of candidate.projectionKind === "object"
-    ? (["object", "link"] as const)
-    : (["link"] as const)) {
-    for await (const _page of tx.ontology.replacementPlans.streamState({
-      ...plan,
-      entityKind,
-      pageRows: 1,
-    })) {
-      // Empty candidates have no identity to plan.
-    }
-  }
-  const status = await tx.ontology.replacementPlans.refresh(plan)
-  if (!status.fresh) throw new Error("An empty plan has nothing to plan again.")
-  return beginMaterialization(tx, {
-    ...header,
-    plan: { source: candidate.source, materializationId: candidate.materializationId },
-  })
-}
 
 function emptyEditHeader(commitId: string): MaterializationPlanHeader {
   return {
@@ -280,18 +30,15 @@ function emptyEditHeader(commitId: string): MaterializationPlanHeader {
   }
 }
 
-function emptyEditFinalization(header: MaterializationPlanHeader): MaterializationPlanFinalization {
+function emptyEditResult(header: MaterializationPlanHeader): EditCommitResult {
   return {
-    sourceActivations: [],
-    result: {
-      kind: "edit",
-      commitId: header.commit.id,
-      created: true,
-      eventCount: 0,
-      committedAt: header.commit.committedAt,
-      outcomes: [],
-      changes: { objects: [], links: [] },
-    },
+    kind: "edit",
+    commitId: header.commit.id,
+    created: true,
+    eventCount: 0,
+    committedAt: header.commit.committedAt,
+    outcomes: [],
+    changes: { objects: [], links: [] },
   }
 }
 
@@ -398,61 +145,8 @@ describe("in-memory ontology materialization finalization", () => {
     await expect(leaked.next()).rejects.toThrow("session is inactive")
   })
 
-  test("begins a plan-bound session only with the commit its plan carries", async () => {
+  test("requires telemetry classification coverage", async () => {
     const storage = new InMemoryStorage()
-    const candidate = await prepareEmptyCandidate(storage, {
-      projectionId: "devices",
-      projectionKind: "object",
-      runId: "empty-object-run",
-      materializationId: "empty-object-candidate",
-      versionId: "v1",
-      datasetCreatedAt: "2026-01-01T00:00:00.000Z",
-      candidateCreatedAt: "2026-01-02T00:00:00.000Z",
-      readyAt: "2026-01-02T00:01:00.000Z",
-    })
-    const header = replacementHeader(candidate, "empty-object-commit", "2026-01-03T00:00:00.000Z")
-    await expect(
-      storage.transaction(async (tx) => {
-        await beginPlanned(tx, header, candidate)
-        await beginMaterialization(tx, {
-          ...replacementHeader(candidate, "empty-object-commit", "2026-01-03T00:00:01.000Z"),
-          plan: { source: candidate.source, materializationId: candidate.materializationId },
-        })
-      })
-    ).rejects.toThrow("must begin with the commit its plan carries")
-  })
-
-  test("keeps a plan-bound session to its plan and requires telemetry classification coverage", async () => {
-    const storage = new InMemoryStorage()
-    const candidate = await prepareEmptyCandidate(storage, {
-      projectionId: "device-links",
-      projectionKind: "link",
-      runId: "classification-run",
-      materializationId: "classification-candidate",
-      versionId: "v1",
-      datasetCreatedAt: "2026-01-01T00:00:00.000Z",
-      candidateCreatedAt: "2026-01-02T00:00:00.000Z",
-      readyAt: "2026-01-02T00:01:00.000Z",
-    })
-    const header = replacementHeader(candidate, "classification-commit", "2026-01-03T00:00:00.000Z")
-    await expect(
-      storage.transaction(async (tx) => {
-        if (!tx.ontology) throw new Error("missing ontology")
-        const session = await beginPlanned(tx, header, candidate)
-        await tx.ontology.materializations.stageWork({
-          session,
-          records: [
-            {
-              kind: "classification",
-              recordKey: "classification:link:61",
-              entityKind: "link",
-              identityKey: "unexpected-link",
-            },
-          ],
-        })
-      })
-    ).rejects.toThrow("applies its plan and stages no work")
-
     const telemetryHeader: MaterializationPlanHeader = {
       commit: {
         projectId,
@@ -482,19 +176,16 @@ describe("in-memory ontology materialization finalization", () => {
         await tx.ontology.materializations.apply({ session })
         await tx.ontology.materializations.finalize({
           session,
-          finalization: {
-            sourceActivations: [],
-            result: {
-              kind: "telemetry",
-              commitId: telemetryHeader.commit.id,
-              created: true,
-              eventCount: 0,
-              committedAt: telemetryHeader.commit.committedAt,
-              pointsCreated: 0,
-              pointsUpdated: 0,
-              pointsUnchanged: 1,
-              latestObjectsChanged: 0,
-            },
+          result: {
+            kind: "telemetry",
+            commitId: telemetryHeader.commit.id,
+            created: true,
+            eventCount: 0,
+            committedAt: telemetryHeader.commit.committedAt,
+            pointsCreated: 0,
+            pointsUpdated: 0,
+            pointsUnchanged: 1,
+            latestObjectsChanged: 0,
           },
         })
       })
@@ -514,7 +205,7 @@ describe("in-memory ontology materialization finalization", () => {
         })
         await tx.ontology.materializations.finalize({
           session,
-          finalization: emptyEditFinalization(header),
+          result: emptyEditResult(header),
         })
       })
     ).rejects.toThrow("must apply before it finalizes")
@@ -580,7 +271,7 @@ describe("in-memory ontology materialization finalization", () => {
       )
       await tx.ontology.materializations.finalize({
         session,
-        finalization: emptyEditFinalization(header),
+        result: emptyEditResult(header),
       })
     })
     expect(writes.filter((boundary) => boundary.startsWith("effective."))).toEqual([
@@ -588,194 +279,5 @@ describe("in-memory ontology materialization finalization", () => {
       "effective.object.upsert",
       "effective.link.upsert",
     ])
-  })
-
-  test("rejects a cardinality-one scope with two occupants before applying", async () => {
-    const storage = new InMemoryStorage()
-    const header = emptyEditHeader("cardinality-seal")
-    const sourceRef = { objectTypeId: "Device", primaryId: "one" }
-    const records: MaterializationCardinalityOccupantWorkRecord[] = ["two", "three"].map(
-      (primaryId) => {
-        const ref = {
-          source: sourceRef,
-          linkId: "parent",
-          target: { objectTypeId: "Device", primaryId },
-        }
-        return {
-          kind: "cardinality",
-          recordKey: `cardinality:${primaryId}`,
-          view: "effective",
-          scopeSortKey: linkScopeSortKey(sourceRef, "parent"),
-          linkSortKey: linkRefSortKey(ref),
-          ref,
-          occupied: true,
-        }
-      }
-    )
-
-    await expect(
-      storage.transaction(async (tx) => {
-        if (!tx.ontology) throw new Error("missing ontology")
-        const session = await beginMaterialization(tx, header)
-        await tx.ontology.materializations.stageWork({ session, records })
-        await tx.ontology.materializations.apply({ session })
-      })
-    ).rejects.toThrow("Link scope 'Device.parent' has cardinality one.")
-  })
-
-  test("rejects activation of a candidate other than the one opened by the session", async () => {
-    const storage = new InMemoryStorage()
-    // One run of a projection runs at a time: the candidate activated belongs to a run that ended.
-    const activated = await prepareEmptyCandidate(storage, {
-      projectionId: "devices",
-      projectionKind: "object",
-      runId: "activated-run",
-      materializationId: "activated-candidate",
-      versionId: "v2",
-      datasetCreatedAt: "2026-01-02T00:00:00.000Z",
-      candidateCreatedAt: "2026-01-02T00:02:00.000Z",
-      readyAt: "2026-01-02T00:03:00.000Z",
-    })
-    await endRun(storage, activated)
-    const opened = await prepareEmptyCandidate(storage, {
-      projectionId: "devices",
-      projectionKind: "object",
-      runId: "opened-run",
-      materializationId: "opened-candidate",
-      versionId: "v1",
-      datasetCreatedAt: "2026-01-01T00:00:00.000Z",
-      candidateCreatedAt: "2026-01-02T00:00:00.000Z",
-      readyAt: "2026-01-02T00:01:00.000Z",
-    })
-    const header = replacementHeader(
-      activated,
-      "wrong-candidate-commit",
-      "2026-01-03T00:00:00.000Z"
-    )
-    await expect(
-      storage.transaction(async (tx) => {
-        if (!tx.ontology) throw new Error("missing ontology")
-        const session = await beginPlanned(tx, header, opened)
-        await tx.ontology.materializations.apply({ session })
-        await tx.ontology.materializations.finalize({
-          session,
-          finalization: replacementFinalization(activated, header),
-        })
-      })
-    ).rejects.toThrow("does not match the replacement plan the session applies")
-  })
-
-  test("fences source dataset watermarks at provider activation and starts one per dataset", async () => {
-    const storage = new InMemoryStorage()
-    const active = await prepareEmptyCandidate(storage, {
-      projectionId: "devices",
-      projectionKind: "object",
-      runId: "watermark-active-run",
-      materializationId: "watermark-active-candidate",
-      versionId: "v2",
-      datasetCreatedAt: "2026-01-02T00:00:00.000Z",
-      candidateCreatedAt: "2026-01-03T00:00:00.000Z",
-      readyAt: "2026-01-03T01:00:00.000Z",
-    })
-    const activeHeader = replacementHeader(
-      active,
-      "watermark-active-commit",
-      "2026-01-04T00:00:00.000Z"
-    )
-    await storage.transaction(async (tx) => {
-      if (!tx.ontology) throw new Error("missing ontology")
-      const session = await beginPlanned(tx, activeHeader, active)
-      await tx.ontology.materializations.apply({ session })
-      await tx.ontology.materializations.finalize({
-        session,
-        finalization: replacementFinalization(active, activeHeader),
-      })
-    })
-    await endRun(storage, active)
-
-    const cases = [
-      {
-        name: "regression",
-        datasetId: "devices",
-        versionId: "v1",
-        datasetCreatedAt: "2026-01-01T00:00:00.000Z",
-        message: "older than the active watermark",
-      },
-      {
-        name: "ambiguous equal timestamp",
-        datasetId: "devices",
-        versionId: "v3",
-        datasetCreatedAt: "2026-01-02T00:00:00.000Z",
-        message: "watermark is ambiguous",
-      },
-    ] as const
-
-    for (const [index, testCase] of cases.entries()) {
-      const candidate = await prepareEmptyCandidate(storage, {
-        projectionId: "devices",
-        datasetId: testCase.datasetId,
-        projectionKind: "object",
-        runId: `watermark-${index}-run`,
-        materializationId: `watermark-${index}-candidate`,
-        versionId: testCase.versionId,
-        datasetCreatedAt: testCase.datasetCreatedAt,
-        candidateCreatedAt: "2026-01-05T00:00:00.000Z",
-        readyAt: "2026-01-05T01:00:00.000Z",
-      })
-      const header = replacementHeader(
-        candidate,
-        `watermark-${index}-commit`,
-        "2026-01-06T00:00:00.000Z",
-        { materializationId: active.materializationId, commitId: activeHeader.commit.id }
-      )
-      await expect(
-        storage.transaction(async (tx) => {
-          if (!tx.ontology) throw new Error("missing ontology")
-          const session = await beginPlanned(tx, header, candidate)
-          await tx.ontology.materializations.apply({ session })
-          await tx.ontology.materializations.finalize({
-            session,
-            finalization: replacementFinalization(candidate, header),
-          })
-        }),
-        testCase.name
-      ).rejects.toThrow(testCase.message)
-      await endRun(storage, candidate)
-    }
-
-    // Red proof: restore the "dataset-mismatch" conflict in comparePinnedDatasetWatermarks; this
-    // rebind, with a version older than the active one, is rejected as a mismatch.
-    const rebound = await prepareEmptyCandidate(storage, {
-      projectionId: "devices",
-      datasetId: "devices.v2",
-      projectionKind: "object",
-      runId: "watermark-rebound-run",
-      materializationId: "watermark-rebound-candidate",
-      versionId: "v1",
-      datasetCreatedAt: "2026-01-01T00:00:00.000Z",
-      candidateCreatedAt: "2026-01-05T00:00:00.000Z",
-      readyAt: "2026-01-05T01:00:00.000Z",
-    })
-    const reboundHeader = replacementHeader(
-      rebound,
-      "watermark-rebound-commit",
-      "2026-01-06T00:00:00.000Z",
-      { materializationId: active.materializationId, commitId: activeHeader.commit.id }
-    )
-    await storage.transaction(async (tx) => {
-      if (!tx.ontology) throw new Error("missing ontology")
-      const session = await beginPlanned(tx, reboundHeader, rebound)
-      await tx.ontology.materializations.apply({ session })
-      await tx.ontology.materializations.finalize({
-        session,
-        finalization: replacementFinalization(rebound, reboundHeader),
-      })
-    })
-    expect(
-      await storage.ontology.sources.getActive({ projectId, source: rebound.source })
-    ).toMatchObject({
-      materializationId: rebound.materializationId,
-      datasetVersion: { datasetId: "devices.v2", versionId: "v1" },
-    })
   })
 })

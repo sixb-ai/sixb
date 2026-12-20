@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { defineObjectType, InMemoryStorage, link, OntologyRegistry, prop } from "../src"
 import { createTestingScope } from "../src/execution/scopes"
+import type { ProjectionCommitResult } from "../src/materialization/model"
 import {
   createEventId,
   createLinkScopeFingerprint,
@@ -9,7 +10,6 @@ import {
 } from "../src/materializer"
 import { planWork } from "../src/materializer/execution/work-records"
 import {
-  type MaterializationPlanFinalization,
   type MaterializationPlanHeader,
   type MaterializationPlanWorkItem,
   type MaterializationSession,
@@ -117,7 +117,6 @@ describe("in-memory ontology storage", () => {
   test("isolates replacement heads and incident override scans by project", async () => {
     const fixture = createMaterializerFixture()
     const { storage, ontology, projections, materializer } = fixture
-    let otherMaterialization = 0
     const other = createOntologyMaterializer({
       projectId: "other-project",
       ontology,
@@ -125,7 +124,6 @@ describe("in-memory ontology storage", () => {
       storage: storage as typeof storage & { ontology: NonNullable<typeof storage.ontology> },
       dependencies: {
         clock: () => new Date("2026-01-03T00:00:00Z"),
-        materializationId: () => `other-materialization-${++otherMaterialization}`,
       },
     })
     await materializer.projections.replace(
@@ -352,88 +350,6 @@ describe("in-memory ontology storage", () => {
     }
   })
 
-  test("serializes source staging with failed transaction snapshots", async () => {
-    const storage = new InMemoryStorage()
-    const { projections } = createMaterializerFixture({ storage })
-    const source = { projectionId: "devices" }
-    const datasetVersion = {
-      datasetId: "devices",
-      versionId: "concurrent",
-      createdAt: "2026-01-01T00:00:00.000Z",
-    }
-    const execution = await claimReplacementExecution(storage, projections, {
-      projectId: "project",
-      runId: "concurrent-run",
-      datasetVersion,
-    })
-    const resolved = projections.resolveSource(source.projectionId)
-    await storage.ontology.sources.beginMaterialization({
-      projectId: "project",
-      source,
-      materializationId: "concurrent-candidate",
-      execution,
-      projectionKind: "object",
-      protocol: "replacement",
-      datasetVersion,
-      projectionRevision: resolved.projectionRevision,
-      ownershipHash: resolved.ownershipHash,
-      ontologyRevision: resolved.ontologyRevision,
-      assertionRevision: "assertion",
-      createdAt: "2026-01-01T00:00:00.000Z",
-    })
-    let release!: () => void
-    const blocked = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    let entered!: () => void
-    const transactionEntered = new Promise<void>((resolve) => {
-      entered = resolve
-    })
-    const failed = storage.transaction(async () => {
-      entered()
-      await blocked
-      throw new Error("rollback after concurrent stage")
-    })
-    await transactionEntered
-
-    let stagingFinished = false
-    const row = {
-      root: { kind: "object" as const, ref: { objectTypeId: "Device", primaryId: "one" } },
-      assertion: {
-        kind: "object" as const,
-        ref: { objectTypeId: "Device", primaryId: "one" },
-        properties: { name: "one" },
-      },
-      stagingOrdinal: 0,
-    }
-    const staged = storage.ontology.sources
-      .stageRows({
-        projectId: "project",
-        source,
-        materializationId: "concurrent-candidate",
-        execution,
-        rows: [row],
-      })
-      .then((result) => {
-        stagingFinished = true
-        return result
-      })
-    await Promise.resolve()
-    expect(stagingFinished).toBe(false)
-    release()
-    await expect(failed).rejects.toThrow("rollback after concurrent stage")
-    expect(await staged).toEqual({ inserted: 1, unchanged: 0 })
-    expect(
-      await storage.ontology.sources.stageRows({
-        projectId: "project",
-        source,
-        materializationId: "concurrent-candidate",
-        execution,
-        rows: [row],
-      })
-    ).toEqual({ inserted: 0, unchanged: 1 })
-  })
-
   test("stages insert-only session work atomically and applies it in canonical order", async () => {
     const storage = new InMemoryStorage()
     const header = {
@@ -477,19 +393,6 @@ describe("in-memory ontology storage", () => {
         materializations.stageWork({ session, records: [classification] })
       ).rejects.toThrow("Duplicate materialization work key")
 
-      await expect(
-        materializations.stageWork({
-          session,
-          records: [
-            {
-              kind: "object-existence",
-              recordKey: "existence:61",
-              ref: { objectTypeId: "Device", primaryId: "a" },
-              exists: true,
-            },
-          ],
-        })
-      ).rejects.toThrow("staged on a replacement plan")
       await materializations.stageWork({
         session,
         records: [
@@ -588,17 +491,14 @@ describe("in-memory ontology storage", () => {
       await expect(materializations.apply({ session })).rejects.toThrow("applies once per session")
       await materializations.finalize({
         session,
-        finalization: {
-          sourceActivations: [],
-          result: {
-            kind: "edit",
-            commitId: "work-commit",
-            created: true,
-            eventCount: 2,
-            committedAt: header.commit.committedAt,
-            outcomes: [],
-            changes: { objects: [], links: [] },
-          },
+        result: {
+          kind: "edit",
+          commitId: "work-commit",
+          created: true,
+          eventCount: 2,
+          committedAt: header.commit.committedAt,
+          outcomes: [],
+          changes: { objects: [], links: [] },
         },
       })
       await expect(materializations.stageWork({ session, records: [] })).rejects.toThrow("inactive")
@@ -932,7 +832,6 @@ describe("in-memory ontology storage", () => {
           sources: [
             {
               source: { projectionId: "devices" },
-              activeMaterializationId: active.materializationId,
               lastCommitId: "stale",
             },
           ],
@@ -1045,7 +944,6 @@ describe("in-memory ontology storage", () => {
           sources: [
             {
               source: { projectionId: "devices" },
-              activeMaterializationId: active.materializationId,
               lastCommitId: active.lastCommitId,
             },
           ],
@@ -1082,17 +980,14 @@ describe("in-memory ontology storage", () => {
       await tx.ontology.materializations.apply({ session })
       await tx.ontology.materializations.finalize({
         session,
-        finalization: {
-          sourceActivations: [],
-          result: {
-            kind: "edit",
-            commitId: "valid-cas",
-            created: true,
-            eventCount: 0,
-            committedAt: baseHeader("valid-cas").commit.committedAt,
-            outcomes: [],
-            changes: { objects: [], links: [] },
-          },
+        result: {
+          kind: "edit",
+          commitId: "valid-cas",
+          created: true,
+          eventCount: 0,
+          committedAt: baseHeader("valid-cas").commit.committedAt,
+          outcomes: [],
+          changes: { objects: [], links: [] },
         },
       })
     })
@@ -1195,17 +1090,14 @@ describe("in-memory ontology storage", () => {
       await tx.ontology.materializations.apply({ session })
       await tx.ontology.materializations.finalize({
         session,
-        finalization: {
-          sourceActivations: [],
-          result: {
-            kind: "edit",
-            commitId: "unicode-cas",
-            created: true,
-            eventCount: 0,
-            committedAt: "2026-01-02T00:00:00.000Z",
-            outcomes: [],
-            changes: { objects: [], links: [] },
-          },
+        result: {
+          kind: "edit",
+          commitId: "unicode-cas",
+          created: true,
+          eventCount: 0,
+          committedAt: "2026-01-02T00:00:00.000Z",
+          outcomes: [],
+          changes: { objects: [], links: [] },
         },
       })
     })
@@ -1560,17 +1452,14 @@ describe("in-memory ontology storage", () => {
         })
         await tx.ontology.materializations.finalize({
           session,
-          finalization: {
-            sourceActivations: [],
-            result: {
-              kind: "edit",
-              commitId: "ordinal-gap",
-              created: true,
-              eventCount: 2,
-              committedAt: header("ordinal-gap").commit.committedAt,
-              outcomes: [],
-              changes: { objects: [], links: [] },
-            },
+          result: {
+            kind: "edit",
+            commitId: "ordinal-gap",
+            created: true,
+            eventCount: 2,
+            committedAt: header("ordinal-gap").commit.committedAt,
+            outcomes: [],
+            changes: { objects: [], links: [] },
           },
         })
       })
@@ -1578,169 +1467,12 @@ describe("in-memory ontology storage", () => {
     expect(getInMemoryOntologyStorageTestingAdapter(storage.ontology).snapshot()).toEqual(before)
   })
 
-  test("refuses activation until the plan covers its replacement state", async () => {
-    const storage = new InMemoryStorage()
-    const source = { projectionId: "devices" }
-    const datasetVersion = {
-      datasetId: "devices",
-      versionId: "sealed-candidate",
-      createdAt: "2026-01-01T00:00:00.000Z",
-    }
-    const identity = {
-      projectionId: "devices",
-      projectionKind: "object" as const,
-      protocol: "replacement" as const,
-      datasetVersion,
-      ontologyRevision: "ontology-revision",
-      projectionRevision: "projection-revision",
-      ownershipHash: "ownership-hash",
-    }
-    const run = await startTestProjectionRun(storage, {
-      id: "sealed-run",
-      projectId: "project",
-      identity,
-      target: { objectTypeId: "Device" },
-    })
-    const execution = run.execution
-    await storage.ontology.sources.beginMaterialization({
-      projectId: "project",
-      source,
-      materializationId: "sealed-candidate",
-      execution,
-      projectionKind: "object",
-      protocol: "replacement",
-      datasetVersion,
-      ontologyRevision: identity.ontologyRevision,
-      projectionRevision: identity.projectionRevision,
-      ownershipHash: identity.ownershipHash,
-      assertionRevision: "assertion",
-      createdAt: "2026-01-01T00:00:00.000Z",
-    })
-    await storage.ontology.sources.stageRows({
-      projectId: "project",
-      source,
-      materializationId: "sealed-candidate",
-      execution,
-      rows: [
-        {
-          root: { kind: "object", ref: { objectTypeId: "Device", primaryId: "one" } },
-          assertion: {
-            kind: "object",
-            ref: { objectTypeId: "Device", primaryId: "one" },
-            properties: { name: "one" },
-          },
-          stagingOrdinal: 0,
-        },
-      ],
-    })
-    await storage.ontology.sources.markReady({
-      projectId: "project",
-      source,
-      materializationId: "sealed-candidate",
-      execution,
-      rootCount: 1,
-      assertionCount: 1,
-      readyAt: "2026-01-01T00:01:00.000Z",
-    })
-    const counts = zeroReplacementCounts()
-    const header: MaterializationPlanHeader = {
-      commit: {
-        projectId: "project",
-        id: "sealed-commit",
-        idempotencyKey: "projection:sealed",
-        requestHash: "sealed",
-        executionId: "execution:sealed",
-        origin: {
-          kind: "projection",
-          projectionId: "devices",
-          projectionRunId: run.run.id,
-          datasetId: datasetVersion.datasetId,
-          datasetVersionId: datasetVersion.versionId,
-        },
-        ontologyRevision: identity.ontologyRevision,
-        projectionRevision: identity.projectionRevision,
-        ownershipHash: identity.ownershipHash,
-        intent: { kind: "projection", source, datasetVersion },
-        committedAt: "2026-01-02T00:00:00.000Z",
-      },
-      expected: {
-        sources: [{ source, activeMaterializationId: null, lastCommitId: null }],
-        objects: [],
-        links: [],
-        linkScopes: [],
-        points: [],
-      },
-    }
-    const finalization: MaterializationPlanFinalization = {
-      sourceActivations: [
-        {
-          source,
-          materializationId: "sealed-candidate",
-          execution,
-          projectionKind: "object",
-          protocol: "replacement",
-          datasetVersion,
-          ontologyRevision: identity.ontologyRevision,
-          projectionRevision: identity.projectionRevision,
-          ownershipHash: identity.ownershipHash,
-          expected: { source, activeMaterializationId: null, lastCommitId: null },
-          lastCommitId: "sealed-commit",
-          updatedAt: "2026-01-02T00:00:00.000Z",
-        },
-      ],
-      result: {
-        kind: "projection",
-        commitId: "sealed-commit",
-        created: true,
-        eventCount: 0,
-        committedAt: "2026-01-02T00:00:00.000Z",
-        counts,
-      },
-    }
-    const plan = { projectId: "project", source, materializationId: "sealed-candidate", execution }
-    const finalizeWithoutSemanticWork = (planned: boolean) =>
-      storage.transaction(async (tx) => {
-        if (!tx.ontology) throw new Error("missing ontology")
-        if (planned) await tx.ontology.replacementPlans.refresh(plan)
-        const session = await beginMaterialization(
-          tx,
-          planned ? { ...header, plan: { source, materializationId: "sealed-candidate" } } : header
-        )
-        await tx.ontology.materializations.apply({ session })
-        return tx.ontology.materializations.finalize({ session, finalization })
-      })
-
-    await expect(finalizeWithoutSemanticWork(false)).rejects.toThrow(
-      "does not match the replacement plan the session applies"
-    )
-    // A plan whose identity stages no classification cannot activate its candidate.
-    await storage.ontology.replacementPlans.open({ ...plan, commit: header.commit })
-    for (const entityKind of ["object", "link"] as const) {
-      for await (const page of storage.ontology.replacementPlans.streamState({
-        ...plan,
-        entityKind,
-        pageRows: 1,
-      })) {
-        await storage.ontology.replacementPlans.stage({
-          ...plan,
-          commit: header.commit,
-          planned: page.objects.map((state) => ({
-            identity: { kind: "object" as const, ref: state.ref },
-            records: [],
-          })),
-        })
-      }
-    }
-    await expect(finalizeWithoutSemanticWork(true)).rejects.toThrow("classification coverage")
-    expect(await storage.ontology.sources.getActive({ projectId: "project", source })).toBeNull()
-  })
-
-  test("rejects projection header, activation, and result correlation mismatches", async () => {
+  test("rejects projection header and result correlation mismatches", async () => {
     const cases: readonly {
       readonly name: string
       readonly mutate: (
         header: DeepMutable<MaterializationPlanHeader>,
-        finalization: DeepMutable<MaterializationPlanFinalization>
+        result: DeepMutable<ProjectionCommitResult>
       ) => void
       readonly message: string
     }[] = [
@@ -1761,51 +1493,9 @@ describe("in-memory ontology storage", () => {
         message: "Projection run id must be nonblank",
       },
       {
-        name: "activation source",
-        mutate(_header, finalization) {
-          finalization.sourceActivations[0].source.projectionId = "other"
-        },
-        message: "Source activation does not correlate",
-      },
-      {
-        name: "activation dataset",
-        mutate(_header, finalization) {
-          finalization.sourceActivations[0].datasetVersion.versionId = "other"
-        },
-        message: "Source activation does not correlate",
-      },
-      {
-        name: "activation projection revision",
-        mutate(_header, finalization) {
-          finalization.sourceActivations[0].projectionRevision = "other"
-        },
-        message: "Source activation does not correlate",
-      },
-      {
-        name: "activation ownership",
-        mutate(_header, finalization) {
-          finalization.sourceActivations[0].ownershipHash = "other"
-        },
-        message: "Source activation does not correlate",
-      },
-      {
-        name: "activation ontology revision",
-        mutate(_header, finalization) {
-          finalization.sourceActivations[0].ontologyRevision = "other"
-        },
-        message: "Source activation does not correlate",
-      },
-      {
-        name: "activation commit",
-        mutate(_header, finalization) {
-          finalization.sourceActivations[0].lastCommitId = "other"
-        },
-        message: "Source activation does not correlate",
-      },
-      {
         name: "result commit",
-        mutate(_header, finalization) {
-          finalization.result.commitId = "other"
+        mutate(_header, result) {
+          result.commitId = "other"
         },
         message: "result does not correlate",
       },
@@ -1819,7 +1509,7 @@ describe("in-memory ontology storage", () => {
         versionId: "v1",
         createdAt: "2026-01-01T00:00:00.000Z",
       }
-      const run = await startTestProjectionRun(storage, {
+      await startTestProjectionRun(storage, {
         id: "run",
         projectId: "project",
         identity: {
@@ -1832,47 +1522,6 @@ describe("in-memory ontology storage", () => {
           ownershipHash: "ownership-hash",
         },
         target: { objectTypeId: "Device" },
-      })
-      const execution = run.execution
-      await storage.ontology.sources.beginMaterialization({
-        projectId: "project",
-        source,
-        materializationId: "candidate",
-        execution,
-        projectionKind: "object",
-        protocol: "replacement",
-        datasetVersion,
-        projectionRevision: "projection-revision",
-        ownershipHash: "ownership-hash",
-        ontologyRevision: "ontology-revision",
-        assertionRevision: "assertion",
-        createdAt: "2026-01-01T00:00:00.000Z",
-      })
-      await storage.ontology.sources.stageRows({
-        projectId: "project",
-        source,
-        materializationId: "candidate",
-        execution,
-        rows: [
-          {
-            root: { kind: "object", ref: { objectTypeId: "Device", primaryId: "one" } },
-            assertion: {
-              kind: "object",
-              ref: { objectTypeId: "Device", primaryId: "one" },
-              properties: { name: "one" },
-            },
-            stagingOrdinal: 0,
-          },
-        ],
-      })
-      await storage.ontology.sources.markReady({
-        projectId: "project",
-        source,
-        materializationId: "candidate",
-        execution,
-        rootCount: 1,
-        assertionCount: 1,
-        readyAt: "2026-01-01T00:01:00.000Z",
       })
       const header: DeepMutable<MaterializationPlanHeader> = {
         commit: {
@@ -1895,57 +1544,28 @@ describe("in-memory ontology storage", () => {
           committedAt: "2026-01-02T00:00:00.000Z",
         },
         expected: {
-          sources: [{ source, activeMaterializationId: null, lastCommitId: null }],
+          sources: [{ source, lastCommitId: null }],
           objects: [],
           links: [],
           linkScopes: [],
           points: [],
         },
       }
-      const emptyCounts = {
-        objectsCreated: 0,
-        objectsUpdated: 0,
-        objectsDeleted: 0,
-        objectsUnchanged: 0,
-        linksCreated: 0,
-        linksUpdated: 0,
-        linksDeleted: 0,
-        linksUnchanged: 0,
+      const result: DeepMutable<ProjectionCommitResult> = {
+        kind: "projection",
+        commitId: header.commit.id,
+        created: true,
+        eventCount: 0,
+        committedAt: header.commit.committedAt,
       }
-      const finalization = structuredClone({
-        sourceActivations: [
-          {
-            source,
-            materializationId: "candidate",
-            execution: { ...execution },
-            projectionKind: "object",
-            protocol: "replacement",
-            datasetVersion,
-            projectionRevision: "projection-revision",
-            ownershipHash: "ownership-hash",
-            ontologyRevision: "ontology-revision",
-            expected: { source, activeMaterializationId: null, lastCommitId: null },
-            lastCommitId: header.commit.id,
-            updatedAt: header.commit.committedAt,
-          },
-        ],
-        result: {
-          kind: "projection",
-          commitId: header.commit.id,
-          created: true,
-          eventCount: 0,
-          committedAt: header.commit.committedAt,
-          counts: emptyCounts,
-        },
-      }) as DeepMutable<MaterializationPlanFinalization>
-      testCase.mutate(header, finalization)
+      testCase.mutate(header, result)
       const before = getInMemoryOntologyStorageTestingAdapter(storage.ontology).snapshot()
       await expect(
         storage.transaction(async (tx) => {
           if (!tx.ontology) throw new Error("missing ontology")
           const session = await beginMaterialization(tx, header)
           await tx.ontology.materializations.apply({ session })
-          await tx.ontology.materializations.finalize({ session, finalization })
+          await tx.ontology.materializations.finalize({ session, result })
         })
       ).rejects.toThrow(testCase.message)
       expect(getInMemoryOntologyStorageTestingAdapter(storage.ontology).snapshot()).toEqual(before)
@@ -2097,18 +1717,5 @@ function replacementIdentity(
     ontologyRevision: resolved.ontologyRevision,
     projectionRevision: resolved.projectionRevision,
     ownershipHash: resolved.ownershipHash,
-  }
-}
-
-function zeroReplacementCounts() {
-  return {
-    objectsCreated: 0,
-    objectsUpdated: 0,
-    objectsDeleted: 0,
-    objectsUnchanged: 0,
-    linksCreated: 0,
-    linksUpdated: 0,
-    linksDeleted: 0,
-    linksUnchanged: 0,
   }
 }

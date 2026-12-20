@@ -27,8 +27,8 @@ const PENDING_LIMIT_INTERVALS = 2
 // run ahead of the database's; the sweep leaves sessions alone until this long past expiry.
 const ABANDONED_UPLOAD_SWEEP_DELAY_MS = 5 * 60_000
 const ABANDONED_UPLOAD_ABORT_GRACE_MS = 15 * 60_000
-// A re-read of a large projection retires, and an abandoned candidate leaves, hundreds of thousands
-// of source rows. Batches this size keep each delete short while clearing them within a pass.
+// An earlier release kept the source rows its re-reads replaced: hundreds of thousands for a large
+// projection. Batches this size keep each delete short while clearing them within a few passes.
 const SOURCE_PURGE_BATCH = 50_000
 // An expired download URL serves nothing, but its grant records which execution exposed which
 // file. It stays this long for that audit trail.
@@ -173,10 +173,7 @@ export class OntologyMaintenance {
         }),
       failures
     )
-    // Plans go first: a source version is cleaned only once its plan is gone.
-    await captureFailure(() => this.purgeSpentPlans(started, signal), failures)
     await captureFailure(() => this.purgeRetiredSources(started, signal), failures)
-    await captureFailure(() => this.purgeAbandonedSources(started, signal), failures)
     const uploads = this.storage.fileUploadSessions
     if (uploads) {
       // Retire abandoned uploads first: the store never reaps one that is still pending.
@@ -211,43 +208,17 @@ export class OntologyMaintenance {
     }
   }
 
-  /**
-   * Deletes the source rows a re-read retired, batch after batch, until none is left or the pass
-   * runs long. Nothing reads a retired row, so it goes at the first pass after its re-read.
-   */
+  /** Deletes what an earlier release left, batch after batch, until done or the pass runs long. */
   private async purgeRetiredSources(started: Date, signal: AbortSignal): Promise<void> {
-    while (true) {
-      const purged = await this.storage.ontology.sources.cleanupTerminal({
-        projectId: this.projectId,
-        terminalBefore: started.toISOString(),
-        limit: SOURCE_PURGE_BATCH,
-      })
-      const exhausted = purged.rowsDeleted + purged.materializationsDeleted < SOURCE_PURGE_BATCH
-      if (exhausted || this.passedInterval(started) || signal.aborted) return
-    }
-  }
+    const { sources } = this.storage.ontology
+    if (!sources.purgeRetired) return
 
-  /** Deletes abandoned candidates batch after batch, until none is left or the pass runs long. */
-  private async purgeAbandonedSources(started: Date, signal: AbortSignal): Promise<void> {
     while (true) {
-      const purged = await this.storage.ontology.sources.purgeAbandoned({
+      const purged = await sources.purgeRetired({
         projectId: this.projectId,
         limit: SOURCE_PURGE_BATCH,
       })
-      const exhausted = purged.rowsDeleted + purged.materializationsDeleted < SOURCE_PURGE_BATCH
-      if (exhausted || this.passedInterval(started) || signal.aborted) return
-    }
-  }
-
-  /** Deletes the plans of candidates that left `ready`, batch after batch, like candidates. */
-  private async purgeSpentPlans(started: Date, signal: AbortSignal): Promise<void> {
-    while (true) {
-      const purged = await this.storage.ontology.replacementPlans.purge({
-        projectId: this.projectId,
-        limit: SOURCE_PURGE_BATCH,
-      })
-      const exhausted = purged < SOURCE_PURGE_BATCH
-      if (exhausted || this.passedInterval(started) || signal.aborted) return
+      if (purged < SOURCE_PURGE_BATCH || this.passedInterval(started) || signal.aborted) return
     }
   }
 

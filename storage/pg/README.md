@@ -214,9 +214,9 @@ operation is safe to retry.
 ### Run fences
 
 Every transaction of a projection run that writes the ontology first locks the run's row and checks
-its execution token. A replacement's staging and commit lock it `FOR KEY SHARE`, not `FOR UPDATE`:
-under `FOR UPDATE`, the run's own lease renewal would wait for the whole commit, and a commit longer
-than the lease would lose the run it is committing for.
+its execution token. The chunks of an object or link projection lock it `FOR KEY SHARE`, not
+`FOR UPDATE`: under `FOR UPDATE`, the run's own lease renewal would wait for the commit, and its
+chunks, which commit side by side, for each other.
 
 Migration `147-run-claim-keys` adds a plain unique index on
 `(project_id, id, execution_token)`, which makes the token a key column. PostgreSQL then sorts the
@@ -274,9 +274,9 @@ A table whose rows workers claim needs its triggers here, its topic in `WorkTopi
 
 ## Concurrent commits
 
-Every ontology commit (an edit, a telemetry append, a replacement) runs at READ COMMITTED and locks
-what it rests on before it reads it, so what it read stays as read until it commits. The code is in
-`src/ontology-storage/locks.ts`; core says what a commit touches (`commit-locks.ts` in its
+Every ontology commit (an edit, a telemetry append, a chunk of a projection) runs at READ COMMITTED
+and locks what it rests on before it reads it, so what it read stays as read until it commits. The
+code is in `src/ontology-storage/locks.ts`; core says what a commit touches (`commit-locks.ts` in its
 materializer) and runs again one that was overtaken.
 
 **What is locked, in this order.** Advisory locks go first, in one statement, in the order of the
@@ -286,8 +286,8 @@ absence another commit of those types could come to ask for.
 
 | Lock | Held by | For |
 | --- | --- | --- |
-| the commit's id, idempotency key and origin; the source replaced | itself, exclusively | two attempts of one commit: the second waits, then replays |
-| a type's objects, a type's links | edits and appends shared, a replacement exclusively | a replacement, which decides a whole source at once |
+| the commit's id, idempotency key and origin; the source whose record it moves | itself, exclusively | two attempts of one commit: the second waits, then replays |
+| a type's objects, a type's links | every commit shared; its last attempt, and the start of a type migration, exclusively | who must not be overtaken |
 | a type's absent objects, 16 of them | who may create one of its objects one, exclusively; who relies on an absence all, shared | an object with no row to lock |
 | a unique property's values, 1 of 16 by value | who expects it free exclusively, who gives it to an object shared, as it writes | a value with no holder to lock |
 | the row in `objects` | `KEY SHARE` the target of a link, `SHARE` an expected object, `NO KEY UPDATE` a written one, `UPDATE` a deleted one | everything else, by type then primary id |
@@ -306,9 +306,9 @@ existing. Whoever holds an object as deleted therefore holds back every change t
 | with expectations | its execution | the same, expected objects and links' sources as read; objects expected missing and values expected free, by their absence | a stale expectation is a read conflict |
 | unique value | its execution | the same; as it writes, the property and the value, both shared | the primary key of `object_unique_values` gives it to one object |
 | telemetry append | its execution and run | identity; its types' objects; each object as written | newest reading decided under the object's lock |
-| replacement | its plan, outside the transaction; its execution and run | identity, source and types, exclusively | refreshes the plan, applies it |
+| chunk of a projection | its execution and run | identity; its types' objects and links; its roots' objects, as an upsert or a delete locks them, and its links as a link write does | reads their state and the source's roots, writes against the revisions it read |
 | end of a projection run | its execution | the run's row | reads whether the run's commit landed |
-| object type migration | its plan, with the app's writes paused | the objects of each batch; the replacement plans it drops | an edit that read before finds its revision moved |
+| object type migration | its plan, with the app's writes paused | to start, its types, exclusively, after the last commit still landing; then the objects of each batch | an edit that read before finds its revision moved |
 
 **Absences are held by type.** A commit that relies on an object being absent holds back every
 commit that may create an object of that type until it ends, and two creators in different

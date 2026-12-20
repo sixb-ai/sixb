@@ -213,7 +213,7 @@ async function applyInTransaction(
   }
   await ontology.materializations.finalize({
     session,
-    finalization: { sourceActivations: [], result },
+    result,
   })
   return { result, blocked }
 }

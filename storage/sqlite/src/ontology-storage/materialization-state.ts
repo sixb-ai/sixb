@@ -4,7 +4,6 @@ import type {
   EffectiveObjectSnapshot,
   OntologyLinkRef,
   OntologyObjectRef,
-  ProjectionEntityRef,
   TelemetrySeriesRef,
 } from "@sixb/core/internal/materialization"
 import {
@@ -26,8 +25,6 @@ import type {
   MaterializationLinkScopeState,
   MaterializationLinkState,
   MaterializationObjectState,
-  SourceReplacementLinkState,
-  SourceReplacementObjectState,
   StoredLinkOverride,
   StoredLinkSlotOverride,
   StoredObjectOverride,
@@ -43,13 +40,13 @@ import {
   parseJson,
   type SqliteOntologySourceAssertionRow,
   type SqliteStoredOverrideRow,
-  sourceAssertion,
+  storedSourceAssertion,
 } from "./shared"
 import {
   activeSourceRows,
-  LIVE_SOURCE_ROWS_JOIN,
-  replacementAssertionRows,
+  PROJECT_SOURCE_ROWS_JOIN,
   SOURCE_ASSERTION_COLUMNS,
+  SOURCE_ROWS_JOIN,
 } from "./source-roots"
 
 export const SQLITE_MATERIALIZATION_WORK_TABLE = "ontology_materialization_work"
@@ -126,18 +123,6 @@ interface LinkSlotOverrideRow {
   readonly value: string
   readonly last_commit_id: string
   readonly updated_at: string
-}
-
-interface ReplacementSources {
-  readonly owned: ReadonlySet<string>
-  readonly byMaterialization: ReadonlyMap<string, ReadonlyMap<string, StoredSourceAssertion>>
-}
-
-/** A link a replacement plan decides, and whether its plan needs a diff. */
-export interface ReplacementLinkIdentity {
-  readonly ref: OntologyLinkRef
-  readonly sortKey: string
-  readonly diffRequired: boolean
 }
 
 export class SqliteMaterializationStateReader {
@@ -420,7 +405,7 @@ export class SqliteMaterializationStateReader {
           AND rows.source_type_id = requested.source_type_id
           AND rows.source_primary_id = requested.source_primary_id
           AND rows.link_id = requested.link_id
-         ${LIVE_SOURCE_ROWS_JOIN}`
+         ${SOURCE_ROWS_JOIN}`
       )
       .all(requestedJson, this.projectId) as SqliteOntologySourceAssertionRow[]
     const slotOverrideRows = this.db
@@ -540,7 +525,7 @@ export class SqliteMaterializationStateReader {
               SELECT rows.source_type_id, rows.source_primary_id, rows.link_id,
                 rows.target_type_id, rows.target_primary_id
               FROM ontology_source_rows AS rows
-              ${LIVE_SOURCE_ROWS_JOIN}
+              ${PROJECT_SOURCE_ROWS_JOIN}
               WHERE rows.entity_kind = 'link'
             ), selected AS (
               SELECT DISTINCT links.*,
@@ -573,61 +558,6 @@ export class SqliteMaterializationStateReader {
       yield rows.map(linkRefFromColumns)
       cursor = rows[rows.length - 1]?.sort_key ?? null
     }
-  }
-
-  replacementObjectStates(
-    sourceId: string,
-    candidateMaterializationId: string,
-    refs: readonly OntologyObjectRef[]
-  ): readonly SourceReplacementObjectState[] {
-    const base = this.objectStates(refs)
-    const candidates = this.replacementSources(
-      sourceId,
-      [candidateMaterializationId],
-      refs.map((ref) => ({ kind: "object" as const, ref }))
-    )
-    return base.map((state) => ({
-      ref: state.ref,
-      candidateSource: sourceObject(
-        candidates.byMaterialization
-          .get(candidateMaterializationId)
-          ?.get(projectionEntityKey({ kind: "object", ref: state.ref }))
-      ),
-      override: state.override,
-      effective: state.effective,
-      latestTelemetry: state.latestTelemetry,
-    }))
-  }
-
-  replacementLinkStates(
-    sourceId: string,
-    candidateMaterializationId: string,
-    materializationIds: readonly string[],
-    identities: readonly ReplacementLinkIdentity[],
-    incremental = false
-  ): readonly SourceReplacementLinkState[] {
-    const refs = identities.map((identity) => identity.ref)
-    const base = this.linkStates(refs)
-    const replacements = this.replacementSources(
-      sourceId,
-      materializationIds,
-      refs.map((ref) => ({ kind: "link" as const, ref })),
-      incremental
-    )
-    const candidate = replacements.byMaterialization.get(candidateMaterializationId)
-    return base.map((state, index) => {
-      const key = projectionEntityKey({ kind: "link", ref: state.ref })
-      return {
-        ref: state.ref,
-        candidateSource: replacements.owned.has(key)
-          ? sourceLink(candidate?.get(key))
-          : state.source,
-        override: state.override,
-        slotOverride: state.slotOverride,
-        effective: state.effective,
-        diffRequired: identities[index]!.diffRequired,
-      }
-    })
   }
 
   effectiveObjectRevision(ref: OntologyObjectRef): {
@@ -665,36 +595,6 @@ export class SqliteMaterializationStateReader {
       ) as { readonly last_commit_id: string | null } | null
     return row ? row.last_commit_id : undefined
   }
-
-  private replacementSources(
-    sourceId: string,
-    materializationIds: readonly string[],
-    refs: readonly ProjectionEntityRef[],
-    incremental = false
-  ): ReplacementSources {
-    if (materializationIds.length === 0 || refs.length === 0) {
-      return { owned: new Set(), byMaterialization: new Map() }
-    }
-    const rows = replacementAssertionRows(this.db, {
-      projectId: this.projectId,
-      sourceId,
-      materializationId: materializationIds[0]!,
-      incremental,
-      includePrevious: materializationIds.length > 1,
-      refs,
-    })
-    const owned = new Set<string>()
-    const byMaterialization = new Map<string, Map<string, StoredSourceAssertion>>()
-    for (const row of rows) {
-      const source = storedSource(row)
-      const key = projectionEntityKey(source.assertion)
-      owned.add(key)
-      const materialization = byMaterialization.get(row.materialization_id) ?? new Map()
-      materialization.set(key, source)
-      byMaterialization.set(row.materialization_id, materialization)
-    }
-    return { owned, byMaterialization }
-  }
 }
 
 function activeSourceMap(
@@ -702,7 +602,7 @@ function activeSourceMap(
 ): ReadonlyMap<string, StoredSourceAssertion> {
   const result = new Map<string, StoredSourceAssertion>()
   for (const row of rows) {
-    const source = storedSource(row)
+    const source = storedSourceAssertion(row)
     const key = projectionEntityKey(source.assertion)
     if (result.has(key)) {
       throw new MaterializationConflictError(
@@ -720,7 +620,7 @@ function activeScopeSourceMap(
 ): ReadonlyMap<string, StoredSourceLinkAssertion> {
   const result = new Map<string, StoredSourceLinkAssertion>()
   for (const row of rows) {
-    const source = sourceLink(storedSource(row))
+    const source = sourceLink(storedSourceAssertion(row))
     if (!source) continue
     const ref = source.assertion.ref
     const key = linkScopeSortKey(ref.source, ref.linkId)
@@ -792,14 +692,6 @@ function linkScopeLabel(scope: {
   readonly linkId: string
 }): string {
   return JSON.stringify([scope.source.objectTypeId, scope.source.primaryId, scope.linkId])
-}
-
-function storedSource(row: SqliteOntologySourceAssertionRow): StoredSourceAssertion {
-  return {
-    source: { projectionId: row.source_id },
-    materializationId: row.materialization_id,
-    ...sourceAssertion(row),
-  } as StoredSourceAssertion
 }
 
 function effectiveObjectSnapshot(row: EffectiveObjectRow): EffectiveObjectSnapshot {

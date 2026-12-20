@@ -188,6 +188,7 @@ const SHIPPED_MIGRATIONS = [
   "148-work-wakeups",
   "149-source-applications",
   "150-projection-chunk-commits",
+  "151-drop-replacement-plans",
 ]
 
 const steps = postgresStorageMigrations.steps
@@ -1861,7 +1862,6 @@ describe("Postgres storage migrations", () => {
   test("fresh schema installs the exact ontology table set, provenance columns, and no retired column", async () => {
     await withDatabase({}, async ({ sql }) => {
       expect((await readTableNames(sql)).filter((name) => name.startsWith("ontology_"))).toEqual([
-        "ontology_commit_touch_horizons",
         "ontology_commit_touches",
         "ontology_commits",
         "ontology_link_overrides",
@@ -1871,9 +1871,6 @@ describe("Postgres storage migrations", () => {
         "ontology_migrations_settled",
         "ontology_object_overrides",
         "ontology_outbox",
-        "ontology_replacement_plan_identities",
-        "ontology_replacement_plan_work",
-        "ontology_replacement_plans",
         "ontology_source_roots",
         "ontology_source_rows",
         "ontology_sources",

@@ -730,7 +730,7 @@ function createMaterializer(
     ontology: registry,
     projections: registryProjections,
     storage,
-    dependencies: { batching: { sourceStageRows: 1, statePageRows: 1, planChunkRows: 1 } },
+    dependencies: { batching: { statePageRows: 1, planChunkRows: 1 } },
   })
 }
 

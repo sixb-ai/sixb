@@ -951,7 +951,7 @@ function materializerFor(storage: Storage, committedAt: string) {
     projections: projections,
     storage,
     dependencies: {
-      batching: { sourceStageRows: 1, statePageRows: 1, planChunkRows: 1 },
+      batching: { statePageRows: 1, planChunkRows: 1 },
       clock: () => new Date(committedAt),
     },
   })

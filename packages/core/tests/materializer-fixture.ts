@@ -124,7 +124,6 @@ export function createMaterializerFixture(
     storage,
     dependencies: {
       clock: () => new Date("2026-01-02T03:04:05.000Z"),
-      materializationId: materializationSequence(),
       ...input.dependencies,
     },
   })
@@ -497,9 +496,4 @@ export function atomic(requestId: string, operations: readonly OntologyEditOpera
     expectedLinks: [],
     expectedLinkScopes: [],
   } as const
-}
-
-function materializationSequence(): () => string {
-  let value = 0
-  return () => `materialization-${++value}`
 }

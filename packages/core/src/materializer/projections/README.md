@@ -1,0 +1,90 @@
+# Projection sources
+
+A projection run brings its source, what the projection asserts, to one dataset version. It does so
+in commits of about a thousand rows, and each commit is complete: objects, links, unique values and
+events change together. Other readers and writers see the version come in commit by commit.
+
+```text
+entries of the dataset version
+  -> one root per entry, with the hash of what it asserts
+  -> roots whose hash the source already holds are skipped, unread        (a read of the whole version)
+  -> chunk: lock, read what its roots decide, plan, write, commit         (a few chunks side by side)
+  -> roots the version no longer holds
+  -> entries that waited for a value or a place another root held
+  -> closing commit: the source holds the version
+```
+
+## What the source says
+
+`ontology_sources` holds one record per projection: the dataset version and the revisions the source
+holds whole, and `applying` while a run is in the middle of a version.
+
+| Step | Commit | The record |
+| --- | --- | --- |
+| `opens` | the first of a run that takes several | `applying` names the run and each version the source now holds part of |
+| `continues` | any in between | unchanged, so chunks commit side by side |
+| `closes` | the last, or the only one | the version and revisions of the run; `applying` is cleared |
+
+Commits that move the record expect the commit that moved it last (`lastCommitId`). In-between ones
+expect the source to be `applying` their run.
+
+## Why a run can stop anywhere
+
+No position is stored. A chunk decides from the state it locks, so a root that already is what the
+version says changes nothing and writes nothing. The next attempt reads its entries again from the
+start, and what earlier commits applied costs a comparison of hashes, or of one chunk's state. The
+order of the entries does not matter, so nothing has to keep it between two attempts.
+
+What a run may read depends on the record (`mayReadChanges`):
+
+- A source that is whole, under a definition that asserts the same, only needs the dataset's changes
+  since its version.
+- A run that stopped reads those changes again: every root it touched is among them.
+- Any other run reads the whole version. What another run left part of is not in its changes, so it
+  compares every root, and deletes those the version does not hold.
+
+A new version replaces a run that keeps failing: it closes the source whatever the earlier run left.
+
+## Entries that wait
+
+Chunks do not follow the order values move in, so an entry can find what it needs still held by
+another root of the same source:
+
+- **A unique value.** A gives `x` to B while taking `y` from it.
+- **The place of a cardinality-one link.** In one commit when the version drops the root that holds
+  it: the chunk takes that deletion with it (`displace`). Otherwise the entry waits.
+
+Such an entry leaves its chunk, which commits without it, and is kept in memory (`set-aside.ts`).
+Once the version is read, the entries left are tied into groups and applied holder first; entries
+that form a circle go in one commit. An entry still blocked when nothing else can move is a conflict
+of the data, and the run fails naming both objects.
+
+A chunk splits in two when its objects carry more links than one commit should hold
+(`projectionChunkLinks`).
+
+## Bounds
+
+`projectionChunkRows` and `projectionChunkBytes` end a chunk, whichever comes first.
+`projectionChunksInFlight` chunks commit side by side, except the first, which marks the source, those
+of entries that waited, and those of a type that links to itself, whose chunks would wait on each
+other's objects. A commit that meets an edit of the same object waits for it, or makes it wait, for
+the length of one chunk (`../README.md`, "Concurrent commits").
+
+Memory holds the hash of every root of the source during a read of a whole version, and the entries
+that wait.
+
+## Required properties and removed rows
+
+- An object missing a required property fails its run, named, before its chunk writes.
+- An object an edit created exists through its `create` override, whatever the source holds. With
+  `.whenMissing("remove")`, a run hands that existence to the source once the dataset was read after
+  the edit (`sourceReadAt`): the `create` of an object the version misses becomes a `patch`, and the
+  object goes like any other its source withdraws. Its edited values stay, for when the row returns.
+
+## The end of a run
+
+Runs finish only through `projections.finishRun(...)`. The closing commit decides: a run that has one
+ends `succeeded` whatever the caller asked, and one without it cannot. Every other commit carries its
+`batchOrdinal`, and says nothing about the end.
+
+`testing/projection-chunks-contract.ts` states all of this for every storage.

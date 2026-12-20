@@ -1,6 +1,5 @@
 import type { Database } from "bun:sqlite"
 import {
-  assertPinnedDatasetWatermark,
   linkRefKey,
   linkRefSortKey,
   linkScopeSortKey,
@@ -18,10 +17,8 @@ import {
   assertMaterializationFinalizationCorrelation,
   assertMaterializationHeader,
   assertPageRows,
-  assertSourceActivationCorrelation,
   beginMaterializationApply,
   beginMaterializationVectorChanges,
-  createCardinalityValidator,
   invalidCorrelation,
   materializationOutboxWrite,
   materializationPlanChunk,
@@ -44,7 +41,6 @@ import type {
   OntologyCommitRecord,
   OntologyMaterializationStorage,
   ReadMaterializationStateInput,
-  SourceActivationWrite,
   StageMaterializationWorkInput,
   StreamMaterializationStateInput,
   StreamMaterializationVectorChangesInput,
@@ -57,70 +53,17 @@ import {
 } from "./materialization-session"
 import { SqliteMaterializationStateReader } from "./materialization-state"
 import { SqliteMaterializationWriter } from "./materialization-writer"
-import { boundReplacementPlan } from "./replacement-plans"
 import {
-  assertProjectionExecution,
   canonicalJson,
   commitRecord,
   isSqliteConstraintError,
   originColumns,
-  requireChanges,
   type SqliteOntologyCommitRow,
-  type SqliteOntologySourceRow,
 } from "./shared"
-import { activateSourceRoots } from "./source-roots"
 import { sqliteUniqueHolder } from "./unique-values"
 
 /** Rows the provider reads and writes at once while it applies a staged plan. */
 const APPLY_PAGE_ROWS = 1_000
-
-/**
- * Records the entities whose plan inputs a commit's applied work changed, once each, as the
- * in-memory `touchPlanItem` does: a replacement plan's refresh rechecks only those.
- */
-function touchAppliedWorkStatement(workTable: string): string {
-  return `
-  INSERT INTO ontology_commit_touches (project_id, commit_id, entity_kind, identity_key)
-  SELECT DISTINCT $projectId, $commitId, kind, CASE kind
-    WHEN 'object' THEN
-      json_array(json_extract(ref, '$.objectTypeId'), json_extract(ref, '$.primaryId'))
-    WHEN 'scope' THEN json_array(
-      json_extract(ref, '$.source.objectTypeId'), json_extract(ref, '$.source.primaryId'),
-      json_extract(ref, '$.linkId')
-    )
-    ELSE json_array(
-      json_extract(ref, '$.source.objectTypeId'), json_extract(ref, '$.source.primaryId'),
-      json_extract(ref, '$.linkId'), json_extract(ref, '$.target.objectTypeId'),
-      json_extract(ref, '$.target.primaryId')
-    )
-  END
-  FROM (
-    SELECT CASE json_extract(payload, '$.item.kind')
-        WHEN 'object-upsert' THEN 'object'
-        WHEN 'object-delete' THEN 'object'
-        WHEN 'object-override-upsert' THEN 'object'
-        WHEN 'object-override-delete' THEN 'object'
-        WHEN 'point-upsert' THEN 'object'
-        WHEN 'link-upsert' THEN 'link'
-        WHEN 'link-delete' THEN 'link'
-        WHEN 'link-override-upsert' THEN 'link'
-        WHEN 'link-override-delete' THEN 'link'
-        WHEN 'link-slot-override-upsert' THEN 'scope'
-        WHEN 'link-slot-override-delete' THEN 'scope'
-      END AS kind,
-      CASE json_extract(payload, '$.item.kind')
-        WHEN 'object-upsert' THEN json_extract(payload, '$.item.value.row.ref')
-        WHEN 'link-upsert' THEN json_extract(payload, '$.item.value.row.ref')
-        WHEN 'point-upsert' THEN json_extract(payload, '$.item.value.point.series.object')
-        ELSE json_extract(payload, '$.item.value.ref')
-      END AS ref
-    FROM ${workTable}
-    WHERE work_id = $workId AND lane = 'apply'
-  )
-  -- Unique values are no plan input: a stale claim fails when it applies. Nor are the artifacts
-  -- objects hold, which follow the objects.
-  WHERE kind IS NOT NULL`
-}
 
 export class SqliteOntologyMaterializationStorage implements OntologyMaterializationStorage {
   private readonly sessions: SqliteMaterializationSessions
@@ -154,10 +97,7 @@ export class SqliteOntologyMaterializationStorage implements OntologyMaterializa
 
   async begin(input: MaterializationPlanHeader): Promise<MaterializationSession> {
     assertMaterializationHeader(input)
-    const session = this.sessions.create(
-      input,
-      input.plan ? boundReplacementPlan(this.db, input) : null
-    )
+    const session = this.sessions.create(input)
     try {
       this.assertCommitAbsent(input)
       const reader = new SqliteMaterializationStateReader(this.db, input.commit.projectId)
@@ -292,10 +232,6 @@ export class SqliteOntologyMaterializationStorage implements OntologyMaterializa
     const session = this.sessions.require(input.session)
     beginMaterializationApply(session)
     const { commit } = session.header
-    const cardinality = createCardinalityValidator()
-    for (const records of this.sessions.lanePages(session, "cardinality", APPLY_PAGE_ROWS)) {
-      for (const record of records) cardinality.accept(record)
-    }
     let eventCount = 0
     this.db.run("SAVEPOINT sixb_ontology_apply")
     try {
@@ -318,9 +254,6 @@ export class SqliteOntologyMaterializationStorage implements OntologyMaterializa
         this.writer.apply(commit.projectId, commit.id, materializationPlanChunk([], outbox))
         await yieldSqliteEventLoop()
       }
-      this.db
-        .query(touchAppliedWorkStatement(session.workTable))
-        .run({ $projectId: commit.projectId, $commitId: commit.id, $workId: session.workId })
       this.db.run("RELEASE SAVEPOINT sixb_ontology_apply")
     } catch (error) {
       this.db.run("ROLLBACK TO SAVEPOINT sixb_ontology_apply")
@@ -335,9 +268,6 @@ export class SqliteOntologyMaterializationStorage implements OntologyMaterializa
     const session = this.sessions.require(input.session)
     this.assertCommitAbsent(session.header)
     await this.assertFinalization(session, input)
-    for (const activation of input.finalization.sourceActivations) {
-      this.activateSource(session, activation)
-    }
     const record = this.insertCommit(session.header, input)
     this.sessions.release(session)
     return { commit: record }
@@ -398,12 +328,10 @@ export class SqliteOntologyMaterializationStorage implements OntologyMaterializa
     expected: MaterializationPlanHeader["expected"]["sources"][number],
     projectId: string
   ): void {
-    const active = this.getActiveSource(projectId, expected.source.projectionId)
-    if (
-      (expected.activeMaterializationId !== undefined &&
-        (active?.materialization_id ?? null) !== expected.activeMaterializationId) ||
-      (active?.last_commit_id ?? null) !== expected.lastCommitId
-    ) {
+    const source = this.db
+      .query(`SELECT last_commit_id FROM ontology_sources WHERE project_id = ? AND source_id = ?`)
+      .get(projectId, expected.source.projectionId) as { readonly last_commit_id: string } | null
+    if ((source?.last_commit_id ?? null) !== expected.lastCommitId) {
       throw new MaterializationConflictError(
         "source-materialization",
         `Source '${expected.source.projectionId}' changed.`
@@ -416,9 +344,8 @@ export class SqliteOntologyMaterializationStorage implements OntologyMaterializa
     input: FinalizeMaterializationInput
   ): Promise<void> {
     const { commit } = session.header
-    const { result } = input.finalization
+    const { result } = input
     assertMaterializationFinalizationCorrelation(session, input)
-    this.assertFinalCardinality(session)
     await yieldSqliteEventLoop()
     const eventCount = session.appliedEventCount
     const outbox = this.db
@@ -453,168 +380,6 @@ export class SqliteOntologyMaterializationStorage implements OntologyMaterializa
         invalidCorrelation("Telemetry result counts do not correlate with finalized work.")
       }
     }
-    if (commit.intent.kind === "projection") {
-      if (result.kind !== "projection" || !result.counts) return
-      this.sessions.assertClassificationCoverage(session)
-      await yieldSqliteEventLoop()
-      const counts = this.sessions.projectionCounts(session)
-      await yieldSqliteEventLoop()
-      if (!sameCounts(result.counts, counts)) {
-        invalidCorrelation("Projection result counts do not correlate with finalized work.")
-      }
-    }
-  }
-
-  private assertFinalCardinality(session: SqliteMaterializationSessionState): void {
-    const violation = this.db
-      .query(
-        `
-          WITH scopes AS (
-            SELECT sort_one AS scope_sort_key,
-              cardinality_source_type_id AS source_type_id,
-              cardinality_source_primary_id AS source_id,
-              cardinality_link_id AS link_id,
-              SUM(cardinality_occupied) AS expected_count,
-              MAX(CASE WHEN cardinality_occupied = 1
-                THEN cardinality_target_type_id END) AS expected_target_type_id,
-              MAX(CASE WHEN cardinality_occupied = 1
-                THEN cardinality_target_primary_id END) AS expected_target_id
-            FROM ${session.workTable}
-            WHERE work_id = ? AND kind = 'cardinality'
-              AND cardinality_view = 'effective'
-            GROUP BY sort_one, cardinality_source_type_id,
-              cardinality_source_primary_id, cardinality_link_id
-          ), validated AS (
-            SELECT scopes.scope_sort_key, scopes.expected_count,
-              COUNT(links.source_id) AS actual_count,
-              COUNT(links.source_id) FILTER (
-                WHERE links.target_type_id = scopes.expected_target_type_id
-                  AND links.target_id = scopes.expected_target_id
-              ) AS matching_count
-            FROM scopes
-            LEFT JOIN links
-              ON links.project_id = ?
-             AND links.source_type_id = scopes.source_type_id
-             AND links.source_id = scopes.source_id
-             AND links.link_id = scopes.link_id
-            GROUP BY scopes.scope_sort_key, scopes.expected_count,
-              scopes.expected_target_type_id, scopes.expected_target_id
-          )
-          SELECT 1 AS mismatch
-          FROM validated
-          WHERE actual_count <> expected_count OR matching_count <> expected_count
-          LIMIT 1
-        `
-      )
-      .get(session.workId, session.header.commit.projectId)
-    // Apply already rejected a scope with two staged occupants; this checks what it wrote.
-    if (violation) {
-      invalidCorrelation(
-        "Materialization cardinality work does not match the final effective link scope."
-      )
-    }
-  }
-
-  private activateSource(
-    session: SqliteMaterializationSessionState,
-    activation: SourceActivationWrite
-  ): void {
-    const { commit } = session.header
-    assertSourceActivationCorrelation(session, activation)
-    const candidate = this.getSource(
-      commit.projectId,
-      activation.source.projectionId,
-      activation.materializationId
-    )
-    if (!candidate || candidate.status !== "ready" || candidate.execution_token === null) {
-      throw new MaterializationConflictError(
-        "source-materialization",
-        "Source activation candidate is missing or is not ready."
-      )
-    }
-    assertProjectionExecution(this.db, {
-      projectId: commit.projectId,
-      sourceId: activation.source.projectionId,
-      projectionRunId: activation.execution.projectionRunId,
-      executionToken: activation.execution.executionToken,
-    })
-    if (
-      candidate.projection_run_id !== activation.execution.projectionRunId ||
-      candidate.execution_token !== activation.execution.executionToken ||
-      candidate.projection_kind !== activation.projectionKind ||
-      candidate.protocol !== activation.protocol ||
-      candidate.dataset_id !== activation.datasetVersion.datasetId ||
-      candidate.dataset_version_id !== activation.datasetVersion.versionId ||
-      candidate.dataset_version_created_at !== activation.datasetVersion.createdAt ||
-      candidate.projection_revision !== activation.projectionRevision ||
-      candidate.ownership_hash !== activation.ownershipHash ||
-      candidate.ontology_revision !== activation.ontologyRevision ||
-      candidate.ready_at === null ||
-      activation.updatedAt < candidate.ready_at
-    ) {
-      invalidCorrelation("Source activation does not match its ready candidate identity.")
-    }
-    this.assertSource(activation.expected, commit.projectId)
-    activateSourceRoots(this.db, commit.projectId, commit.id, candidate, activation)
-    const previous = this.getActiveSource(commit.projectId, activation.source.projectionId)
-    if (previous) {
-      assertPinnedDatasetWatermark(
-        {
-          datasetId: previous.dataset_id,
-          versionId: previous.dataset_version_id,
-          createdAt: previous.dataset_version_created_at,
-        },
-        activation.datasetVersion,
-        "Source activation"
-      )
-      if (activation.updatedAt < previous.updated_at) {
-        invalidCorrelation("Source activation cannot precede the active materialization update.")
-      }
-      requireChanges(
-        this.db
-          .query(
-            `
-              UPDATE ontology_sources
-              SET status = 'superseded', execution_token = NULL, terminal_at = ?, updated_at = ?
-              WHERE project_id = ? AND source_id = ? AND materialization_id = ?
-                AND status = 'active' AND last_commit_id = ?
-            `
-          )
-          .run(
-            activation.updatedAt,
-            activation.updatedAt,
-            commit.projectId,
-            activation.source.projectionId,
-            previous.materialization_id,
-            activation.expected.lastCommitId
-          ).changes,
-        "projection-fence",
-        `Source '${activation.source.projectionId}' changed.`
-      )
-    }
-    requireChanges(
-      this.db
-        .query(
-          `
-            UPDATE ontology_sources
-            SET status = 'active', execution_token = NULL, activated_at = ?,
-              last_commit_id = ?, updated_at = ?
-            WHERE project_id = ? AND source_id = ? AND materialization_id = ?
-              AND status = 'ready' AND execution_token = ?
-          `
-        )
-        .run(
-          activation.updatedAt,
-          activation.lastCommitId,
-          activation.updatedAt,
-          commit.projectId,
-          activation.source.projectionId,
-          activation.materializationId,
-          activation.execution.executionToken
-        ).changes,
-      "source-materialization",
-      "Source activation candidate changed."
-    )
   }
 
   private insertCommit(
@@ -649,7 +414,7 @@ export class SqliteOntologyMaterializationStorage implements OntologyMaterializa
           commit.projectionRevision ?? null,
           commit.ownershipHash ?? null,
           canonicalJson(commit.intent),
-          canonicalJson(input.finalization.result),
+          canonicalJson(input.result),
           commit.committedAt
         )
     } catch (error) {
@@ -665,28 +430,6 @@ export class SqliteOntologyMaterializationStorage implements OntologyMaterializa
       .query("SELECT * FROM ontology_commits WHERE project_id = ? AND id = ?")
       .get(commit.projectId, commit.id) as SqliteOntologyCommitRow
     return commitRecord(row)
-  }
-
-  private getActiveSource(projectId: string, sourceId: string): SqliteOntologySourceRow | null {
-    return this.db
-      .query(
-        `SELECT * FROM ontology_sources
-         WHERE project_id = ? AND source_id = ? AND status = 'active'`
-      )
-      .get(projectId, sourceId) as SqliteOntologySourceRow | null
-  }
-
-  private getSource(
-    projectId: string,
-    sourceId: string,
-    materializationId: string
-  ): SqliteOntologySourceRow | null {
-    return this.db
-      .query(
-        `SELECT * FROM ontology_sources
-         WHERE project_id = ? AND source_id = ? AND materialization_id = ?`
-      )
-      .get(projectId, sourceId, materializationId) as SqliteOntologySourceRow | null
   }
 }
 

@@ -17,6 +17,7 @@ import { migrationRunTotals } from "../storage/ontology/migrations"
 import { sourceEntityFromKey } from "../storage/ontology/provider"
 import {
   ARTIFACT,
+  at,
   closeReleases,
   dumpStores,
   entry,
@@ -24,7 +25,6 @@ import {
   INSPECTION,
   JOB,
   jobRef,
-  openReplacementPlan,
   PROJECT,
   publish,
   release,
@@ -232,12 +232,14 @@ export function runOntologyMigrationContractSuite<TStorage extends Storage>(
       for (const [ontology, migration, rewritten] of cases) {
         await withSeeded(async (storage) => {
           const hashes = async () => {
-            const roots = await storage.ontology.sources.listLiveRoots({
-              projectId: PROJECT,
-              source: { projectionId: v1.projection.id },
-              roots: { kind: "object", objectTypeId: JOB },
-              limit: 100,
-            })
+            const pages = await Array.fromAsync(
+              storage.ontology.sources.readLiveRoots({
+                projectId: PROJECT,
+                source: { projectionId: v1.projection.id },
+                pageRows: 100,
+              })
+            )
+            const roots = pages.flat().sort((a, b) => (a.rootKey < b.rootKey ? -1 : 1))
             return new Map(
               roots.map((root) => {
                 const entity = sourceEntityFromKey(root.rootKey)
@@ -262,6 +264,53 @@ export function runOntologyMigrationContractSuite<TStorage extends Storage>(
       }
     },
     TIMEOUT_MS * 2
+  )
+
+  // A run stopped halfway, then a deploy that renames what it writes: the next run, of the new
+  // release, finishes the version over rows of both.
+  test(
+    `${name} rewrites a source a projection run left half applied, which the next run finishes`,
+    async () => {
+      await withSeeded(async (storage) => {
+        const source = () =>
+          storage.ontology.sources.getActive({
+            projectId: PROJECT,
+            source: { projectionId: v1.projection.id },
+          })
+        const gates = async () => {
+          const ids = ["p-1", "p-2", "p-3", "p-5"]
+          const jobs = await Promise.all(ids.map((id) => object(storage, id)))
+          return jobs.map((job) => job?.properties.gateCode ?? job?.properties.gate ?? null)
+        }
+
+        const stopped = await publish(
+          storage,
+          3,
+          [entry("p-1", "P1c"), entry("p-3", "P3"), entry("p-4", "P4"), entry("p-5", "P5")],
+          at(5),
+          { stopsAfter: 1 }
+        ).catch((error: unknown) => error)
+        expect(String(stopped)).toContain("The run stopped")
+        expect(await source()).toMatchObject({ applying: expect.anything() })
+        expect(await gates()).toEqual(["P1c", "P2", null, null])
+
+        await deploy(storage, renamed.ontology, [renameGate])
+        const named = (id: string, gate: string) => entry(id, gate, undefined, "gateCode")
+        await publish(
+          storage,
+          3,
+          [named("p-1", "P1c"), named("p-3", "P3"), named("p-4", "P4"), named("p-5", "P5")],
+          at(5),
+          { code: renamed }
+        )
+
+        expect(await source()).toMatchObject({ applying: null })
+        expect(await gates()).toEqual(["P1c", null, "P3", "P5"])
+        expect((await object(storage, "p-1"))?.properties).not.toHaveProperty("gate")
+        expect(await object(storage, "p-2")).toBeNull()
+      })
+    },
+    TIMEOUT_MS
   )
 
   test(
@@ -491,27 +540,9 @@ export function runOntologyMigrationContractSuite<TStorage extends Storage>(
     TIMEOUT_MS
   )
 
-  // Removal proof: drop the replacement plans' delete from a provider's `startRun`; the plan
-  // opened before the run then keeps its time, and may hold `gate`.
-  test(
-    `${name} drops the replacement plans a run's keys may be in`,
-    async () => {
-      await withSeeded(async (storage) => {
-        const first = "2026-04-02T00:00:00.000Z"
-        const later = "2026-04-03T00:00:00.000Z"
-        expect(await openReplacementPlan(storage, first)).toBe(first)
-        expect(await openReplacementPlan(storage, later)).toBe(first)
-
-        await migrate(storage)
-        expect(await openReplacementPlan(storage, later)).toBe(later)
-      })
-    },
-    TIMEOUT_MS
-  )
-
   // The deploy stopped the workers, but the last commit of one may still be landing: the run waits
-  // for it, then rewrites what it wrote. Removal proof, for PostgreSQL: drop `lock: true` in
-  // `boundReplacementPlan`, and the source is lost.
+  // for it, then rewrites what it wrote. Removal proof, for PostgreSQL: drop the types' locks from
+  // `startRun`, and the source is lost.
   test(
     `${name} starts a run after the source a worker is still writing`,
     async () => {
