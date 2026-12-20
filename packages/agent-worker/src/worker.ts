@@ -15,7 +15,6 @@ import {
   sandboxCredentialIssue,
   withAgentActivityStream,
 } from "@sixb/core/internal/agents"
-import { subscribeQueuedAgentTurns } from "@sixb/core/internal/agents/streams"
 import { getSandboxConnectionTokenAccess } from "@sixb/core/internal/connector-connections"
 import { reportRunFailure } from "@sixb/core/internal/error-reporting"
 import { createSixbError } from "@sixb/core/internal/errors"
@@ -137,38 +136,12 @@ export class AgentWorker extends ClaimWorker<AgentWork> {
     await work.session.close()
   }
 
-  /**
-   * The storage says when a turn or a node is ready. A queued turn's activity on the broker says it
-   * too: someone waits for its answer, and a storage may hear nothing of other processes' writes.
-   */
-  protected override async watch(onReady: () => void): Promise<WorkWatch | undefined> {
-    const projectId = this.requireContext().id
-    const unsubscribe = await this.watchActivity(projectId, onReady)
-    const stored = this.host.storage.wakeups?.watch({
-      projectId,
+  protected override watch(onReady: () => void): WorkWatch | undefined {
+    return this.host.storage.wakeups?.watch({
+      projectId: this.requireContext().id,
       topics: ["agent.turn", "agent.node"],
       onReady,
     })
-
-    return {
-      nextReadyMs: async () => (stored ? stored.nextReadyMs() : 0),
-      stop: () => {
-        unsubscribe()
-        stored?.stop()
-      },
-    }
-  }
-
-  private async watchActivity(projectId: string, onReady: () => void): Promise<() => void> {
-    try {
-      return await subscribeQueuedAgentTurns(this.host.broker, projectId, onReady)
-    } catch (error) {
-      console.error(
-        "[SixbAgentWorker] Could not watch for queued agent turns on the broker.",
-        error
-      )
-      return () => {}
-    }
   }
 
   /** A turn or a workflow agent node, from the table the last claim did not look at first. */

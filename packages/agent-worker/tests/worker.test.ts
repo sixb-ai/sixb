@@ -12594,8 +12594,8 @@ describe("AgentWorker", () => {
     }
   })
 
-  // Removal proof: leave the storage's wake-ups out of `AgentWorker.watch`; no activity tells the
-  // broker of a node, which waits for the next poll.
+  // Removal proof: drop "agent.node" from the topics of `AgentWorker.watch`; the node waits for the
+  // next poll.
   test("starts a workflow's agent node handed back while it is idle without waiting for its next poll", async () => {
     const { sixb, runs, nodeRunId } = await queueWorkflowAgentNode({
       model: structuredAnswerModel(),
