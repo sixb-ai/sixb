@@ -14,7 +14,7 @@ import { collectRows, createLocalDuckLakeStorage, localDuckLakeOptions } from ".
 interface DuckLakeStorageInternals {
   readonly connections: {
     attachedRuntime(): Promise<DuckDbRuntime>
-    withExclusiveAttached<T>(run: (runtime: DuckDbExclusiveRuntime) => Promise<T>): Promise<T>
+    withAttachedConnection<T>(run: (runtime: DuckDbExclusiveRuntime) => Promise<T>): Promise<T>
   }
   readonly snapshotReader: {
     getLatestVersionForTableRef: DuckLakeSnapshotReader["getLatestVersionForTableRef"]
@@ -846,7 +846,7 @@ describe("DuckLakeStorage keyed snapshot writes", () => {
     let latest = (await guardedSnapshot(accounts, rows, null)).versionId
 
     const insertDuplicate = async () => {
-      await (storage as unknown as DuckLakeStorageInternals).connections.withExclusiveAttached(
+      await (storage as unknown as DuckLakeStorageInternals).connections.withAttachedConnection(
         async (runtime) => {
           await runtime.run(
             `INSERT INTO sixb_lake.main.${quoteIdentifier(encodeDatasetTableName(accounts.id))}

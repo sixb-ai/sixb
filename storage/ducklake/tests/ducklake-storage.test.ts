@@ -107,18 +107,19 @@ describe("DuckLakeStorage", () => {
     await expect(runtime.query("SELECT 1")).rejects.toThrow("closed")
   })
 
-  test("runtime withAppender closes staged rows before the next operation", async () => {
+  test("runtime withAppender closes staged rows before the next call on its session", async () => {
     const runtime = await createDuckDbRuntime()
 
     try {
-      await runtime.run("CREATE TEMP TABLE staged_rows (id VARCHAR, count BIGINT)")
-      await runtime.withAppender("staged_rows", (appender) => {
+      const session = await runtime.openSession()
+      await session.run("CREATE TEMP TABLE staged_rows (id VARCHAR, count BIGINT)")
+      await session.withAppender("staged_rows", (appender) => {
         appender.appendVarchar("ord_1")
         appender.appendBigInt(1n)
         appender.endRow()
       })
 
-      await expect(runtime.query("SELECT count(*) AS row_count FROM staged_rows")).resolves.toEqual(
+      await expect(session.query("SELECT count(*) AS row_count FROM staged_rows")).resolves.toEqual(
         [{ row_count: 1n }]
       )
     } finally {
@@ -126,41 +127,12 @@ describe("DuckLakeStorage", () => {
     }
   })
 
-  test("runtime withExclusive blocks normal operations until the callback finishes", async () => {
-    const runtime = await createDuckDbRuntime()
-    const enteredExclusive = createDeferred<void>()
-    const releaseExclusive = createDeferred<void>()
-
-    try {
-      await runtime.run("CREATE TEMP TABLE exclusive_rows (id INTEGER)")
-
-      const exclusive = runtime.withExclusive(async (exclusiveRuntime) => {
-        await exclusiveRuntime.run("INSERT INTO exclusive_rows VALUES (1)")
-        enteredExclusive.resolve()
-        await releaseExclusive.promise
-        await exclusiveRuntime.run("INSERT INTO exclusive_rows VALUES (2)")
-      })
-
-      await withTimeout(enteredExclusive.promise, "exclusive block did not start")
-
-      const blockedQuery = runtime.query("SELECT count(*) AS row_count FROM exclusive_rows")
-      expect(await resolvesWithin(blockedQuery, 25)).toBe(false)
-
-      releaseExclusive.resolve()
-
-      await exclusive
-      await expect(blockedQuery).resolves.toEqual([{ row_count: 2n }])
-    } finally {
-      releaseExclusive.resolve()
-      await runtime.close()
-    }
-  })
-
-  test("runtime withExclusive releases the queue after a failed callback", async () => {
+  test("runtime withExclusive gives its turn back after a failed callback", async () => {
+    // One connection: the next operation runs only once the failed one gave its turn back.
     const runtime = await createDuckDbRuntime()
 
     try {
-      await runtime.run("CREATE TEMP TABLE exclusive_failures (id INTEGER)")
+      await runtime.run("CREATE TABLE exclusive_failures (id INTEGER)")
 
       await expect(
         runtime.withExclusive(async (exclusiveRuntime) => {
@@ -216,25 +188,6 @@ async function withTimeout<T>(promise: Promise<T>, message: string): Promise<T> 
       promise,
       new Promise<never>((_, reject) => {
         timeout = setTimeout(() => reject(new Error(message)), 1_000)
-      }),
-    ])
-  } finally {
-    if (timeout !== undefined) {
-      clearTimeout(timeout)
-    }
-  }
-}
-
-async function resolvesWithin(promise: Promise<unknown>, milliseconds: number): Promise<boolean> {
-  let timeout: Timer | undefined
-  try {
-    return await Promise.race([
-      promise.then(
-        () => true,
-        () => true
-      ),
-      new Promise<boolean>((resolve) => {
-        timeout = setTimeout(() => resolve(false), milliseconds)
       }),
     ])
   } finally {

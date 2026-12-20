@@ -14,7 +14,7 @@ type CommitRuntime = <T>(run: (runtime: DuckDbQueryRuntime) => Promise<T>) => Pr
 
 interface DuckLakeStorageInternals {
   readonly connections: {
-    withExclusiveAttached<T>(run: (runtime: DuckDbExclusiveRuntime) => Promise<T>): Promise<T>
+    withAttachedConnection<T>(run: (runtime: DuckDbExclusiveRuntime) => Promise<T>): Promise<T>
     detachLocalCatalogAfterCommit(runtime: DuckDbExclusiveRuntime): Promise<void>
     /** The provider's DuckDB runtime; its instance takes more connections. */
     runtime(): Promise<{
@@ -585,7 +585,7 @@ describe("DuckLakeStorage compaction", () => {
 
   /** The rows each live data file of the dataset was written with, deleted ones included. */
   async function liveFileRows(dataset: DatasetDefinition): Promise<number[]> {
-    const files = await internals(storage).connections.withExclusiveAttached((runtime) =>
+    const files = await internals(storage).connections.withAttachedConnection((runtime) =>
       runtime.query(`
         SELECT file.record_count
         FROM __ducklake_metadata_sixb_lake.main.ducklake_data_file file
@@ -603,14 +603,14 @@ describe("DuckLakeStorage compaction", () => {
       localDuckLakeOptions(rootDir),
       "ducklake_snapshot_changes"
     )
-    const commits = await internals(storage).connections.withExclusiveAttached((runtime) =>
+    const commits = await internals(storage).connections.withAttachedConnection((runtime) =>
       runtime.query(`SELECT 1 FROM ${changes} WHERE changes_made LIKE '%rewrite_delete%'`)
     )
     return commits.length
   }
 
   async function catalogFormat(): Promise<unknown> {
-    return internals(storage).connections.withExclusiveAttached(async (runtime) => {
+    return internals(storage).connections.withAttachedConnection(async (runtime) => {
       const [row] = await runtime.query(
         `SELECT value FROM ${duckLakeMetadataTableName(localDuckLakeOptions(rootDir), "ducklake_metadata")} WHERE key = 'version'`
       )
@@ -624,7 +624,7 @@ describe("DuckLakeStorage compaction", () => {
 
   /** Runs DuckLake's maintenance calls in one transaction, as any DuckLake client could. */
   async function maintain(calls: readonly string[]): Promise<void> {
-    await internals(storage).connections.withExclusiveAttached(async (runtime) => {
+    await internals(storage).connections.withAttachedConnection(async (runtime) => {
       await runtime.run("BEGIN TRANSACTION")
       for (const call of calls) {
         await runtime.run(call)

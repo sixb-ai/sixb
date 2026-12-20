@@ -12,12 +12,14 @@ import {
   getDatasetMergeChangeValidationError,
   LakeStorageError,
 } from "@sixb/core/lake-storage"
-import type { DuckDbRuntime } from "./duckdb-runtime"
+import type { DuckDbSession } from "./duckdb-runtime"
 import { appendDatasetRow } from "./row-appender"
 import { datasetSchemaToDuckDbNullableColumnsSql } from "./schema"
 import { quoteIdentifier } from "./sql"
 
 export interface DuckLakeCommitMergeInput {
+  /** The connection the changes are staged on, which commits them. */
+  readonly session: DuckDbSession
   readonly merge: BeginDatasetMergeInput
   readonly baseVersionId: string | null
   readonly commit?: CommitDatasetMergeInput
@@ -40,7 +42,7 @@ interface StagedMergeChange {
 
 interface CreateDuckLakeMergeSessionInput {
   readonly commitMerge: DuckLakeCommitMerge
-  readonly runtime: DuckDbRuntime
+  readonly session: DuckDbSession
   readonly merge: BeginDatasetMergeInput
   readonly baseVersionId: string | null
 }
@@ -53,18 +55,23 @@ export async function createDuckLakeMergeSession(
   const sequenceColumnName = `sixb_merge_sequence_${suffix}`
   const kindColumnName = `sixb_merge_kind_${suffix}`
 
-  await input.runtime.run(`
-    CREATE TEMP TABLE ${quoteIdentifier(stagingTableName)} (
-      ${quoteIdentifier(sequenceColumnName)} UBIGINT NOT NULL,
-      ${quoteIdentifier(kindColumnName)} VARCHAR NOT NULL,
-      ${input.merge.dataset.sequenceBy === undefined ? "" : `${quoteIdentifier(`${sequenceColumnName}_source`)} VARCHAR NOT NULL,`}
-      ${datasetSchemaToDuckDbNullableColumnsSql(input.merge.dataset.schema)}
-    )
-  `)
+  try {
+    await input.session.run(`
+      CREATE TEMP TABLE ${quoteIdentifier(stagingTableName)} (
+        ${quoteIdentifier(sequenceColumnName)} UBIGINT NOT NULL,
+        ${quoteIdentifier(kindColumnName)} VARCHAR NOT NULL,
+        ${input.merge.dataset.sequenceBy === undefined ? "" : `${quoteIdentifier(`${sequenceColumnName}_source`)} VARCHAR NOT NULL,`}
+        ${datasetSchemaToDuckDbNullableColumnsSql(input.merge.dataset.schema)}
+      )
+    `)
+  } catch (error) {
+    await input.session.close()
+    throw error
+  }
 
   return new DuckLakeMergeSession(
     input.commitMerge,
-    input.runtime,
+    input.session,
     input.merge,
     input.baseVersionId,
     stagingTableName,
@@ -81,7 +88,7 @@ class DuckLakeMergeSession implements LakeMergeSession {
 
   constructor(
     private readonly commitMerge: DuckLakeCommitMerge,
-    private readonly runtime: DuckDbRuntime,
+    private readonly session: DuckDbSession,
     private readonly input: BeginDatasetMergeInput,
     private readonly baseVersionId: string | null,
     private readonly stagingTableName: string,
@@ -125,7 +132,7 @@ class DuckLakeMergeSession implements LakeMergeSession {
   }
 
   private async appendBatchToStagingTable(batch: readonly StagedMergeChange[]): Promise<void> {
-    await this.runtime.withAppender(this.stagingTableName, (appender) => {
+    await this.session.withAppender(this.stagingTableName, (appender) => {
       for (const staged of batch) {
         appender.appendBigInt(staged.sequence)
         appender.appendVarchar(staged.change.kind)
@@ -152,6 +159,7 @@ class DuckLakeMergeSession implements LakeMergeSession {
     let committed = false
     try {
       const result = await this.commitMerge({
+        session: this.session,
         merge: this.input,
         baseVersionId: this.baseVersionId,
         commit: input,
@@ -192,10 +200,9 @@ class DuckLakeMergeSession implements LakeMergeSession {
     }
 
     this.cleanedUp = true
-    try {
-      await this.runtime.run(`DROP TABLE IF EXISTS ${quoteIdentifier(this.stagingTableName)}`)
-    } catch {
-      // Preserve the commit/abort outcome. Temp tables disappear when the storage runtime closes.
-    }
+    // Closing the session drops its temp tables with its connection.
+    await this.session.close().catch(() => {
+      // Preserve the commit/abort outcome. The runtime closes what is left when it closes.
+    })
   }
 }

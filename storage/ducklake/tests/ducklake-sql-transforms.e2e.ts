@@ -1334,29 +1334,31 @@ function failNextPersistentInsert(
   let transactionAborted = false
   let insertFailed = false
 
-  runtime.withExclusive = (useRuntime) =>
-    originalWithExclusive((exclusiveRuntime) =>
-      useRuntime(
-        wrapExclusiveRuntime(exclusiveRuntime, async (sql, values) => {
-          if (!insertFailed && sql.startsWith(`INSERT INTO ${targetTable} `)) {
-            insertFailed = true
-            transactionAborted = true
-            throw writeError
-          }
+  runtime.withExclusive = (useRuntime, session) =>
+    originalWithExclusive(
+      (exclusiveRuntime) =>
+        useRuntime(
+          wrapExclusiveRuntime(exclusiveRuntime, async (sql, values) => {
+            if (!insertFailed && sql.startsWith(`INSERT INTO ${targetTable} `)) {
+              insertFailed = true
+              transactionAborted = true
+              throw writeError
+            }
 
-          if (transactionAborted && sql.startsWith('DROP TABLE IF EXISTS "sixb_sql_transform_')) {
-            throw new Error(
-              "TransactionContext Error: Current transaction is aborted (please ROLLBACK)"
-            )
-          }
+            if (transactionAborted && sql.startsWith('DROP TABLE IF EXISTS "sixb_sql_transform_')) {
+              throw new Error(
+                "TransactionContext Error: Current transaction is aborted (please ROLLBACK)"
+              )
+            }
 
-          if (sql === "ROLLBACK") {
-            transactionAborted = false
-          }
+            if (sql === "ROLLBACK") {
+              transactionAborted = false
+            }
 
-          await exclusiveRuntime.run(sql, values)
-        })
-      )
+            await exclusiveRuntime.run(sql, values)
+          })
+        ),
+      session
     )
 
   return () => {
@@ -1373,5 +1375,6 @@ function wrapExclusiveRuntime(
     runStatements: (statements) => runtime.runStatements(statements),
     query: (sql, values) => runtime.query(sql, values),
     withAppender: (tableName, useAppender) => runtime.withAppender(tableName, useAppender),
+    discard: () => runtime.discard(),
   }
 }

@@ -236,13 +236,15 @@ export class DuckLakeMaintenance implements LakeMaintenance {
       return 0
     }
 
-    const expired = await this.connections.withExclusiveAttached((runtime) =>
-      runtime.query(
-        procedureSql("ducklake_expire_snapshots", this.aliasSql(), {
-          dryRun,
-          selection: `versions => [${snapshotIds.join(", ")}]`,
-        })
-      )
+    const expired = await this.connections.withAttachedConnection(
+      (runtime) =>
+        runtime.query(
+          procedureSql("ducklake_expire_snapshots", this.aliasSql(), {
+            dryRun,
+            selection: `versions => [${snapshotIds.join(", ")}]`,
+          })
+        ),
+      { exclusive: true }
     )
 
     return expired.length

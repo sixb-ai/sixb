@@ -166,6 +166,14 @@ describe("DuckLakeStorage remote catalogs", () => {
       // A first empty write is a metadata-only snapshot, found through its Sixb commit metadata.
       const emptyVersion = await commit(empty, [])
       const cursor = (await storage.listLatestVersionsSince({ cursor: null }))?.cursor ?? null
+      // A dataset's first commit starts a compaction check in the background. Its catalog reads
+      // run beside the lookups below, once lake operations no longer wait in one line: let it end.
+      const { datasets: compactions } = (
+        storage as unknown as {
+          compaction: { datasets: Map<string, { running: Promise<void> | undefined }> }
+        }
+      ).compaction
+      await Promise.all([...compactions.values()].map((state) => state.running))
 
       const runtime = await (
         storage as unknown as { connections: { attachedRuntime(): Promise<DuckDbRuntime> } }

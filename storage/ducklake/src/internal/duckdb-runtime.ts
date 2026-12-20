@@ -11,6 +11,8 @@ import type { DuckDbRuntimeOptions, DuckLakeStorageOptions } from "../types"
 import { prefetchDuckDbExtensions } from "./duckdb-extensions"
 import { type DuckDbReader, type DuckDbReaderOptions, NodeDuckDbReader } from "./duckdb-reader"
 import { sixbDuckDbValueConverter } from "./duckdb-value-converter"
+import { defaultDuckDbLimits } from "./lake-limits"
+import { runSessionStatements, runSetupSql, type SessionStatement } from "./setup-sql"
 import {
   buildAttachStatements,
   buildCreateSecretSql,
@@ -25,8 +27,8 @@ import {
  * Narrow adapter around `@duckdb/node-api`.
  *
  * Keeping the public provider behind this interface confines the driver types to
- * this module instead of leaking them into `DuckLakeStorage`. Main-connection calls
- * share one queue; readers use separate connections to the same DuckDB instance.
+ * this module instead of leaking them into `DuckLakeStorage`. Each operation runs on a
+ * connection of its own to the one DuckDB instance; a bounded number run at once.
  */
 export interface DuckDbQueryRuntime {
   run(sql: string, values?: readonly DuckDBValue[]): Promise<void>
@@ -39,18 +41,31 @@ export interface DuckDbQueryRuntime {
 }
 
 export interface DuckDbRuntime extends DuckDbQueryRuntime {
+  /**
+   * Runs the project's setup SQL, which every connection then sees the same (see `runSetupSql`).
+   * Before any session, reader or connection is opened.
+   */
+  setup(statements: readonly string[]): Promise<void>
   openReader(sql: string, options?: DuckDbReaderOptions): Promise<DuckDbReader>
   stopReaders(): Promise<void>
   /**
-   * Reserve the runtime queue for a multi-statement critical section.
-   *
-   * Use this for sequences such as BEGIN/read metadata/write/COMMIT where an
-   * interleaved read or write would observe the wrong connection state.
+   * Run several statements on one connection, which nothing else uses meanwhile: a transaction,
+   * or a temp table read back. Other operations run beside it on other connections. With a
+   * session, on the session's connection, after the calls made on it before.
    */
-  withExclusive<T>(useRuntime: (runtime: DuckDbExclusiveRuntime) => Promise<T>): Promise<T>
+  withExclusive<T>(
+    useRuntime: (runtime: DuckDbExclusiveRuntime) => Promise<T>,
+    session?: DuckDbSession
+  ): Promise<T>
   /**
-   * Run on a connection of its own, outside the main connection's queue: the runtime's other work
-   * goes on beside it. For long work of several statements, such as copying a branch's
+   * A connection the caller keeps across operations, for temp tables that outlive one of them,
+   * such as a staged write. Each call on it waits for its turn as any operation does, and runs
+   * through `withExclusive`.
+   */
+  openSession(): Promise<DuckDbSession>
+  /**
+   * Run on a connection of its own, outside the operations that take turns: the runtime's other
+   * work goes on beside it. For long work of several statements, such as copying a branch's
    * catalog. Closing the runtime waits for it.
    */
   withConnection<T>(useRuntime: (runtime: DuckDbExclusiveRuntime) => Promise<T>): Promise<T>
@@ -68,12 +83,22 @@ export interface DuckDbRuntime extends DuckDbQueryRuntime {
 }
 
 /**
- * Runtime surface available while the caller already owns the queue slot.
- *
- * This is the query/appender subset only: no streaming, no close, and no nested
- * exclusive block.
+ * One connection, which the caller has to itself for the time it is given: no nested exclusive
+ * block, no streaming, no close. Settings it changes with `SET SESSION` stay on it.
  */
-export type DuckDbExclusiveRuntime = DuckDbQueryRuntime
+export interface DuckDbExclusiveRuntime extends DuckDbQueryRuntime {
+  /**
+   * Close the connection once the caller gives it back, rather than hand it out again: for
+   * session state that could not be restored, such as a setting whose `RESET` failed.
+   */
+  discard(): void
+}
+
+/** A connection kept across operations (see `DuckDbRuntime.openSession`). */
+export interface DuckDbSession extends DuckDbQueryRuntime {
+  /** Waits for the calls already made, then closes the connection and its temp tables. */
+  close(): Promise<void>
+}
 
 export interface DuckDbAppender {
   appendNull(): void
@@ -125,16 +150,29 @@ const DUCKDB_CONFIG_DEFAULTS: Readonly<Record<string, string>> = {
  */
 const DEFAULT_RELEASE_MEMORY_AFTER_IDLE_MS = 60_000
 
+interface ScheduleOptions {
+  /** Slots the operation holds: all of them keeps every other operation out. */
+  readonly weight?: number
+  /** Settles before the operation waits for its slots: an earlier call on the same session. */
+  readonly after?: Promise<unknown>
+  /** `false` keeps a release from scheduling the next one. */
+  readonly releaseWhenIdle?: boolean
+}
+
 class NodeDuckDbRuntime implements DuckDbRuntime {
   private closing = false
   private closed = false
-  // Serialize main-connection calls so transactions and staged writes cannot interleave.
-  private operations: Promise<void> = Promise.resolve()
+  private readonly slots: OperationSlots
+  // Connections of finished operations, handed to the next ones.
+  private readonly idle: DuckDBConnection[] = []
+  // What the setup SQL set for its connection, run on each connection that opens.
+  private sessionStatements: readonly SessionStatement[] = []
+  private readonly sessions = new Set<NodeDuckDbSession>()
   private readonly readers = new Set<DuckDbReader>()
   private readonly connections = new Set<Promise<unknown>>()
+  // Operations accepted and not yet settled: close() waits for them.
+  private readonly operations = new Set<Promise<void>>()
   private closePromise: Promise<void> | undefined
-  // Operations accepted and not yet settled, on the main connection.
-  private active = 0
   private idleTimer: ReturnType<typeof setTimeout> | undefined
   // The limit releaseMemory() re-applies, and what DuckDB reported once it was applied. DuckDB
   // reports the limit rounded to a tenth of a unit, so re-applying what it reports would lower it
@@ -144,15 +182,33 @@ class NodeDuckDbRuntime implements DuckDbRuntime {
 
   constructor(
     private readonly instance: DuckDBInstance,
-    private readonly connection: DuckDBConnection,
+    maxOperations: number,
     private readonly releaseMemoryAfterIdleMs: number | false,
     private readonly temporaryDirectory?: string
-  ) {}
+  ) {
+    this.slots = new OperationSlots(maxOperations)
+  }
+
+  async setup(statements: readonly string[]): Promise<void> {
+    if (statements.length === 0) {
+      return
+    }
+
+    await this.schedule(
+      async () => {
+        this.sessionStatements = await runSetupSql(this.instance, statements)
+
+        // Opened before the setup: the next operations open theirs with it.
+        for (const connection of this.idle.splice(0)) connection.closeSync()
+      },
+      { weight: this.slots.size }
+    )
+  }
 
   async openReader(sql: string, options: DuckDbReaderOptions = {}): Promise<DuckDbReader> {
-    return this.enqueue(async () => {
-      this.assertAcceptingOperations()
-      const connection = await this.instance.connect()
+    // Starting the query takes a turn; the rows it yields later do not.
+    return this.schedule(async () => {
+      const connection = await this.connect()
       if (this.closing) {
         connection.closeSync()
         this.assertAcceptingOperations()
@@ -176,58 +232,66 @@ class NodeDuckDbRuntime implements DuckDbRuntime {
     })
   }
 
-  async run(sql: string, values?: readonly DuckDBValue[]): Promise<void> {
-    await this.enqueue(async () => {
-      await this.connection.run(sql, values === undefined ? undefined : [...values])
-    })
+  run(sql: string, values?: readonly DuckDBValue[]): Promise<void> {
+    return this.schedule(() => this.onPooledConnection((runtime) => runtime.run(sql, values)))
   }
 
-  async runStatements(statements: readonly string[]): Promise<void> {
-    await this.enqueue(async () => {
-      for (const sql of statements) {
-        await this.connection.run(sql)
-      }
-    })
+  runStatements(statements: readonly string[]): Promise<void> {
+    return this.schedule(() =>
+      this.onPooledConnection((runtime) => runtime.runStatements(statements))
+    )
   }
 
-  async query(
-    sql: string,
-    values?: readonly DuckDBValue[]
-  ): Promise<readonly Record<string, unknown>[]> {
-    return this.enqueue(async () => {
-      const reader = await this.connection.runAndReadAll(
-        sql,
-        values === undefined ? undefined : [...values]
-      )
-      return reader.convertRowObjects(sixbDuckDbValueConverter)
-    })
+  query(sql: string, values?: readonly DuckDBValue[]): Promise<readonly Record<string, unknown>[]> {
+    return this.schedule(() => this.onPooledConnection((runtime) => runtime.query(sql, values)))
   }
 
-  async withAppender<T>(
+  withAppender<T>(
     tableName: string,
     useAppender: (appender: DuckDbAppender) => T | Promise<T>
   ): Promise<T> {
-    return this.enqueue(async () => {
-      const appender = await this.connection.createAppender(tableName)
-      try {
-        return await useAppender(new NodeDuckDbAppenderAdapter(appender))
-      } finally {
-        appender.closeSync()
-      }
-    })
+    return this.schedule(() =>
+      this.onPooledConnection((runtime) => runtime.withAppender(tableName, useAppender))
+    )
   }
 
-  async withExclusive<T>(useRuntime: (runtime: DuckDbExclusiveRuntime) => Promise<T>): Promise<T> {
-    return this.enqueue(async () => {
-      // The exclusive adapter talks directly to the underlying connection while
-      // this queued operation is active. Do not pass `this` into the callback.
-      return useRuntime(new NodeDuckDbExclusiveRuntime(this.connection))
-    })
+  withExclusive<T>(
+    useRuntime: (runtime: DuckDbExclusiveRuntime) => Promise<T>,
+    session?: DuckDbSession
+  ): Promise<T> {
+    if (session === undefined) {
+      return this.schedule(() => this.onPooledConnection(useRuntime))
+    }
+
+    if (!(session instanceof NodeDuckDbSession) || !this.sessions.has(session)) {
+      return Promise.reject(
+        new LakeStorageError("[SixbDuckLake] The DuckDB session is closed, or not this runtime's.")
+      )
+    }
+
+    // A discarded session connection is closed with the session, which ends soon after.
+    return session.enqueue((connection, after) =>
+      this.schedule(() => useRuntime(new NodeDuckDbExclusiveRuntime(connection)), { after })
+    )
+  }
+
+  async openSession(): Promise<DuckDbSession> {
+    this.assertAcceptingOperations()
+    const connection = await this.connect()
+    if (this.closing) {
+      connection.closeSync()
+      this.assertAcceptingOperations()
+    }
+
+    const session = new NodeDuckDbSession(this, connection, () => this.sessions.delete(session))
+    this.sessions.add(session)
+    return session
   }
 
   async withConnection<T>(useRuntime: (runtime: DuckDbExclusiveRuntime) => Promise<T>): Promise<T> {
-    const connection = await this.enqueue(() => this.instance.connect())
+    this.assertAcceptingOperations()
     const used = (async () => {
+      const connection = await this.connect()
       try {
         return await useRuntime(new NodeDuckDbExclusiveRuntime(connection))
       } finally {
@@ -251,48 +315,50 @@ class NodeDuckDbRuntime implements DuckDbRuntime {
    *
    * Turning the external file cache off drops what it holds; it is turned back on for the next
    * burst of work. Setting `memory_limit` makes DuckDB flush its allocator (`malloc_trim(0)`).
+   * Both are settings of the whole instance: no other operation runs meanwhile.
    */
   async releaseMemory(): Promise<void> {
-    await this.enqueue(async () => {
-      const reader = await this.connection.runAndReadAll(
-        "SELECT current_setting('enable_external_file_cache') AS cache, current_setting('memory_limit') AS memory_limit"
-      )
-      const [settings] = reader.convertRowObjects(sixbDuckDbValueConverter)
-      if (settings?.cache === true) {
-        try {
-          await this.connection.run("SET GLOBAL enable_external_file_cache = false")
-        } finally {
-          // A cache left off would read as the project's own setting on every later release.
-          await this.connection.run("SET GLOBAL enable_external_file_cache = true")
-        }
-      }
+    await this.schedule(
+      () =>
+        this.onPooledConnection(async (runtime) => {
+          const [settings] = await runtime.query(
+            "SELECT current_setting('enable_external_file_cache') AS cache, current_setting('memory_limit') AS memory_limit"
+          )
+          if (settings?.cache === true) {
+            try {
+              await runtime.run("SET GLOBAL enable_external_file_cache = false")
+            } finally {
+              // A cache left off would read as the project's own setting on every later release.
+              await runtime.run("SET GLOBAL enable_external_file_cache = true")
+            }
+          }
 
-      const reported = String(settings?.memory_limit)
-      if (reported !== this.reportedMemoryLimit) this.memoryLimit = reported
-      await this.connection.run(
-        `SET GLOBAL memory_limit = ${quoteSqlString(this.memoryLimit ?? reported)}`
-      )
-      this.reportedMemoryLimit = await this.currentMemoryLimit()
-    }, false)
-  }
+          const reported = String(settings?.memory_limit)
+          if (reported !== this.reportedMemoryLimit) this.memoryLimit = reported
+          await runtime.run(
+            `SET GLOBAL memory_limit = ${quoteSqlString(this.memoryLimit ?? reported)}`
+          )
 
-  objectCacheBytes(): Promise<number> {
-    return this.enqueue(async () => {
-      const reader = await this.connection.runAndReadAll(
-        "SELECT coalesce(sum(memory_usage_bytes), 0)::BIGINT AS bytes FROM duckdb_memory() WHERE tag = 'OBJECT_CACHE'"
-      )
-      const [row] = reader.convertRowObjects(sixbDuckDbValueConverter)
-
-      return Number(row?.bytes ?? 0)
-    })
-  }
-
-  private async currentMemoryLimit(): Promise<string> {
-    const reader = await this.connection.runAndReadAll(
-      "SELECT current_setting('memory_limit') AS memory_limit"
+          const [current] = await runtime.query(
+            "SELECT current_setting('memory_limit') AS memory_limit"
+          )
+          this.reportedMemoryLimit = String(current?.memory_limit)
+        }),
+      { weight: this.slots.size, releaseWhenIdle: false }
     )
-    const [settings] = reader.convertRowObjects(sixbDuckDbValueConverter)
-    return String(settings?.memory_limit)
+  }
+
+  async objectCacheBytes(): Promise<number> {
+    // Not through query(): this bookkeeping is no lake read.
+    const [row] = await this.schedule(() =>
+      this.onPooledConnection((runtime) =>
+        runtime.query(
+          "SELECT coalesce(sum(memory_usage_bytes), 0)::BIGINT AS bytes FROM duckdb_memory() WHERE tag = 'OBJECT_CACHE'"
+        )
+      )
+    )
+
+    return Number(row?.bytes ?? 0)
   }
 
   close(): Promise<void> {
@@ -311,36 +377,77 @@ class NodeDuckDbRuntime implements DuckDbRuntime {
     this.cancelIdleRelease()
     const results = await Promise.allSettled([...this.readers].map((reader) => reader.close()))
     // resetRuntime()/close() can run while an API read is still using this
-    // runtime. Wait for accepted work before closing the native connection.
-    await this.operations.catch(() => {})
+    // runtime. Wait for accepted work before closing the native connections.
+    await Promise.allSettled([...this.operations])
     await Promise.allSettled([...this.connections])
     this.closed = true
-    this.connection.closeSync()
+    for (const session of this.sessions) session.closeConnection()
+    for (const connection of this.idle.splice(0)) connection.closeSync()
     this.instance.closeSync()
     if (this.temporaryDirectory) await rm(this.temporaryDirectory, { recursive: true, force: true })
     const failed = results.find((result) => result.status === "rejected")
     if (failed?.status === "rejected") throw failed.reason
   }
 
-  /** `releaseWhenIdle: false` keeps a release from scheduling the next one. */
-  private enqueue<T>(operation: () => T | Promise<T>, releaseWhenIdle = true): Promise<T> {
-    this.assertAcceptingOperations()
-    this.cancelIdleRelease()
-    this.active++
+  private async connect(): Promise<DuckDBConnection> {
+    const connection = await this.instance.connect()
 
-    // Keep the chain alive after failures so one rejected query does not block
-    // all later work on this runtime.
-    const result = this.operations.then(async () => {
-      this.assertNotClosed()
-      return operation()
-    })
-    this.operations = result.then(
+    try {
+      await runSessionStatements(connection, this.sessionStatements)
+      return connection
+    } catch (error) {
+      connection.closeSync()
+      throw error
+    }
+  }
+
+  /** Runs on an idle connection of the pool, or a new one, and gives it back. */
+  private async onPooledConnection<T>(
+    useRuntime: (runtime: DuckDbExclusiveRuntime) => Promise<T>
+  ): Promise<T> {
+    const connection = this.idle.pop() ?? (await this.connect())
+    const runtime = new NodeDuckDbExclusiveRuntime(connection)
+    try {
+      return await useRuntime(runtime)
+    } finally {
+      if (runtime.discarded) {
+        connection.closeSync()
+      } else {
+        this.idle.push(connection)
+      }
+    }
+  }
+
+  /**
+   * Accepts an operation, then runs it once it has its slots: at most `maxOperations`
+   * operations run at once, and they start in the order they were accepted.
+   */
+  private schedule<T>(operation: () => Promise<T>, options: ScheduleOptions = {}): Promise<T> {
+    if (this.closing || this.closed) {
+      return Promise.reject(new LakeStorageError("[SixbDuckLake] DuckDB runtime is closed."))
+    }
+    this.cancelIdleRelease()
+
+    const result = (async () => {
+      await options.after?.catch(() => {})
+      const release = await this.slots.acquire(options.weight ?? 1)
+      try {
+        this.assertNotClosed()
+        return await operation()
+      } finally {
+        release()
+      }
+    })()
+
+    // Keep failures observable to the caller only: one rejected query must not reach close().
+    const settled = result.then(
       () => {},
       () => {}
     )
-    void this.operations.then(() => {
-      this.active--
-      if (releaseWhenIdle) this.scheduleIdleRelease()
+    this.operations.add(settled)
+    void settled.then(() => {
+      this.operations.delete(settled)
+      if (options.releaseWhenIdle ?? true) this.scheduleIdleRelease()
     })
     return result
   }
@@ -350,7 +457,7 @@ class NodeDuckDbRuntime implements DuckDbRuntime {
     if (
       delay === false ||
       this.closing ||
-      this.active > 0 ||
+      this.operations.size > 0 ||
       this.readers.size > 0 ||
       this.connections.size > 0
     ) {
@@ -388,8 +495,115 @@ class NodeDuckDbRuntime implements DuckDbRuntime {
   }
 }
 
+/**
+ * The runtime's turns: a FIFO counting semaphore. An operation that needs every slot waits for
+ * the ones running, and holds back the ones after it.
+ */
+class OperationSlots {
+  private used = 0
+  private readonly waiting: { readonly weight: number; readonly grant: () => void }[] = []
+
+  constructor(readonly size: number) {}
+
+  acquire(weight: number): Promise<() => void> {
+    return new Promise((resolve) => {
+      this.waiting.push({ weight, grant: () => resolve(this.releaser(weight)) })
+      this.grantWaiting()
+    })
+  }
+
+  private releaser(weight: number): () => void {
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      this.used -= weight
+      this.grantWaiting()
+    }
+  }
+
+  private grantWaiting(): void {
+    for (
+      let next = this.waiting[0];
+      next !== undefined && this.used + next.weight <= this.size;
+      next = this.waiting[0]
+    ) {
+      this.waiting.shift()
+      this.used += next.weight
+      next.grant()
+    }
+  }
+}
+
+/** Its calls run one after the other, in order, each in a turn of the runtime. */
+class NodeDuckDbSession implements DuckDbSession {
+  private calls: Promise<unknown> = Promise.resolve()
+  private closePromise: Promise<void> | undefined
+  private connectionClosed = false
+
+  constructor(
+    private readonly runtime: DuckDbRuntime,
+    private readonly connection: DuckDBConnection,
+    private readonly onClose: () => void
+  ) {}
+
+  run(sql: string, values?: readonly DuckDBValue[]): Promise<void> {
+    return this.runtime.withExclusive((runtime) => runtime.run(sql, values), this)
+  }
+
+  runStatements(statements: readonly string[]): Promise<void> {
+    return this.runtime.withExclusive((runtime) => runtime.runStatements(statements), this)
+  }
+
+  query(sql: string, values?: readonly DuckDBValue[]): Promise<readonly Record<string, unknown>[]> {
+    return this.runtime.withExclusive((runtime) => runtime.query(sql, values), this)
+  }
+
+  withAppender<T>(
+    tableName: string,
+    useAppender: (appender: DuckDbAppender) => T | Promise<T>
+  ): Promise<T> {
+    return this.runtime.withExclusive(
+      (runtime) => runtime.withAppender(tableName, useAppender),
+      this
+    )
+  }
+
+  /** Runs `call` once the calls made before it settled. */
+  enqueue<T>(
+    call: (connection: DuckDBConnection, after: Promise<unknown>) => Promise<T>
+  ): Promise<T> {
+    if (this.closePromise !== undefined) {
+      return Promise.reject(new LakeStorageError("[SixbDuckLake] DuckDB session is closed."))
+    }
+
+    const result = call(this.connection, this.calls)
+    this.calls = result.catch(() => {})
+    return result
+  }
+
+  close(): Promise<void> {
+    this.closePromise ??= this.calls.then(() => this.closeConnection())
+    return this.closePromise
+  }
+
+  /** The runtime closes what its sessions left open. */
+  closeConnection(): void {
+    if (this.connectionClosed) return
+    this.connectionClosed = true
+    this.connection.closeSync()
+    this.onClose()
+  }
+}
+
 class NodeDuckDbExclusiveRuntime implements DuckDbExclusiveRuntime {
+  discarded = false
+
   constructor(private readonly connection: DuckDBConnection) {}
+
+  discard(): void {
+    this.discarded = true
+  }
 
   async run(sql: string, values?: readonly DuckDBValue[]): Promise<void> {
     await this.connection.run(sql, values === undefined ? undefined : [...values])
@@ -458,10 +672,11 @@ class NodeDuckDbAppenderAdapter implements DuckDbAppender {
 }
 
 /**
- * Create the DuckDB runtime used by the provider.
+ * Create the DuckDB runtime used by the provider. It runs up to `maxOperations` operations at once.
  */
 export async function createDuckDbRuntime(
-  options: DuckDbRuntimeOptions = {}
+  options: DuckDbRuntimeOptions = {},
+  maxOperations = 1
 ): Promise<DuckDbRuntime> {
   const path = options.path ?? ":memory:"
   const base = options.config?.temp_directory ?? (path === ":memory:" ? ".tmp" : `${path}.tmp`)
@@ -477,12 +692,13 @@ export async function createDuckDbRuntime(
   try {
     instance = await DuckDBInstance.create(path, {
       ...DUCKDB_CONFIG_DEFAULTS,
+      ...defaultDuckDbLimits(options.config),
       ...options.config,
       ...(temporaryDirectory ? { temp_directory: temporaryDirectory } : {}),
     })
     return new NodeDuckDbRuntime(
       instance,
-      await instance.connect(),
+      maxOperations,
       options.releaseMemoryAfterIdleMs ?? DEFAULT_RELEASE_MEMORY_AFTER_IDLE_MS,
       temporaryDirectory
     )
@@ -532,9 +748,7 @@ export async function setupDuckLake(
     await runtime.run(`LOAD ${quoteIdentifier(extension)}`)
   }
 
-  for (const sql of options.setupSql ?? []) {
-    await runtime.run(sql)
-  }
+  await runtime.setup(options.setupSql ?? [])
 
   if (options.catalog.type === "postgres") {
     await runtime.runStatements(buildSetPostgresPoolSql(options))

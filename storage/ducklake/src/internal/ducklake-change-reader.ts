@@ -10,7 +10,7 @@ import {
 } from "@sixb/core/lake-storage"
 import type { DuckLakeStorageOptions } from "../types"
 import { getBigIntLike } from "./duckdb-row"
-import type { DuckDbQueryRuntime } from "./duckdb-runtime"
+import type { DuckDbQueryRuntime, DuckDbSession } from "./duckdb-runtime"
 import type { DuckLakeConnectionManager } from "./ducklake-connection-manager"
 import { type DatasetTableRef, resolveDatasetTableRef } from "./ducklake-dataset-table-ref"
 import type { DatasetSnapshotRow, DuckLakeSnapshotReader } from "./ducklake-snapshot-reader"
@@ -78,10 +78,17 @@ export class DuckLakeChangeReader {
     if (!columns || !before || !after) return null
 
     const lease = await this.connections.acquireAttachedRuntime()
-    const runtime = lease.runtime
+    // The delta is a temp table, which belongs to its connection: the change read keeps one until
+    // its changes are read.
+    let runtime: DuckDbSession
+    try {
+      runtime = await lease.runtime.openSession()
+    } catch (error) {
+      await lease.release()
+      throw error
+    }
     const temporary = quoteIdentifier(`sixb_delta_${randomUUID().replaceAll("-", "")}`)
     let retained = false
-    let created = false
     try {
       const ref = await resolveDatasetTableRef(this.options, runtime, input.datasetId)
       if (!ref) return null
@@ -103,14 +110,14 @@ export class DuckLakeChangeReader {
           ? { from: feed.fromRowCount, to: feed.toRowCount }
           : await this.compareVersions(runtime, temporary, ref, input, columns, [before, after])
       if (rowCounts === null) return null
-      created = true
 
       const [count] = await runtime.query(`SELECT count(*) AS count FROM ${temporary}`)
       const changeCount = safeCount(count!, "count")
       input.signal?.throwIfAborted()
       let closePromise: Promise<void> | undefined
       const close = () => {
-        closePromise ??= runtime.run(`DROP TABLE IF EXISTS ${temporary}`)
+        // Closing the session drops the delta with its connection.
+        closePromise ??= runtime.close()
         return closePromise
       }
       const changes = (async function* (): AsyncIterable<DatasetRowChange> {
@@ -152,7 +159,7 @@ export class DuckLakeChangeReader {
       // The delta is a DuckDB temp table, independent of the attached DuckLake catalog. Release
       // the local attachment lock before returning it, otherwise consumer lake operations deadlock.
       try {
-        if (!retained && created) await runtime.run(`DROP TABLE IF EXISTS ${temporary}`)
+        if (!retained) await runtime.close()
       } finally {
         await lease.release()
       }
