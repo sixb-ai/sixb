@@ -72,6 +72,9 @@ describe("DuckLakeStorage changes between versions of identical rows", () => {
     const runtime = await internals.connections.attachedRuntime()
     const query = runtime.query.bind(runtime)
     const execute = runtime.run.bind(runtime)
+    // A change read runs its statements on a session: in exclusive sections.
+    const original = runtime.withExclusive
+    const withExclusive = original.bind(runtime)
     const reads: string[] = []
     const record = (sql: string) => {
       if (/\bAT\s*\(\s*VERSION\s*=>/i.test(sql)) reads.push(sql)
@@ -85,12 +88,32 @@ describe("DuckLakeStorage changes between versions of identical rows", () => {
       record(sql)
       return execute(sql, values)
     }) satisfies DuckDbRuntime["run"]
+    runtime.withExclusive = (use, session) =>
+      withExclusive(
+        (connection) =>
+          use({
+            run: (sql, values) => {
+              record(sql)
+              return connection.run(sql, values)
+            },
+            runStatements: (statements) => connection.runStatements(statements),
+            query: (sql, values) => {
+              record(sql)
+              return connection.query(sql, values)
+            },
+            withAppender: (tableName, useAppender) =>
+              connection.withAppender(tableName, useAppender),
+            discard: () => connection.discard(),
+          }),
+        session
+      )
 
     try {
       return { result: await run(), reads }
     } finally {
       runtime.query = query
       runtime.run = execute
+      runtime.withExclusive = original
     }
   }
 
@@ -172,7 +195,7 @@ describe("DuckLakeStorage changes between versions of identical rows", () => {
     const first = await write(rows)
     const changed = await write([rows[0]!, { id: "B", value: "new" }])
     const provenanceOnly = await write([rows[0]!, { id: "B", value: "new" }])
-    await internals(storage).connections.withExclusiveAttached(async (runtime) => {
+    await internals(storage).connections.withAttachedConnection(async (runtime) => {
       await runtime.run(
         `CALL ducklake_expire_snapshots('sixb_lake', versions => [${parseVersionId(changed)}])`
       )
@@ -212,7 +235,7 @@ interface ChangeReaderInternals {
   }
   readonly connections: {
     attachedRuntime(): Promise<DuckDbRuntime>
-    withExclusiveAttached<T>(run: (runtime: DuckDbExclusiveRuntime) => Promise<T>): Promise<T>
+    withAttachedConnection<T>(run: (runtime: DuckDbExclusiveRuntime) => Promise<T>): Promise<T>
   }
 }
 
@@ -355,7 +378,7 @@ describe("DuckLakeStorage changes from the change feed", () => {
     )
 
     // A version written outside Sixb, with no record of what it changed.
-    await internals(storage).connections.withExclusiveAttached(async (runtime) => {
+    await internals(storage).connections.withAttachedConnection(async (runtime) => {
       await runtime.run(
         `UPDATE sixb_lake.main.${quoteIdentifier(encodeDatasetTableName(accounts.id))} SET name = 'outside' WHERE id = 'a9'`
       )
@@ -369,7 +392,7 @@ describe("DuckLakeStorage changes from the change feed", () => {
     const middle = (await snapshot(edited(await currentRows(), { rename: ["a11"] }))).versionId
     const last = (await snapshot(edited(await currentRows(), { rename: ["a12"] }))).versionId
     const expected = await expectedChanges(after, last)
-    await internals(storage).connections.withExclusiveAttached(async (runtime) => {
+    await internals(storage).connections.withAttachedConnection(async (runtime) => {
       await runtime.run(
         `CALL ducklake_expire_snapshots('sixb_lake', versions => [${parseVersionId(middle)}])`
       )
@@ -466,7 +489,7 @@ describe("DuckLakeStorage changes from the change feed", () => {
     }
 
     const first = await write(rows)
-    await internals(storage).connections.withExclusiveAttached(async (runtime) => {
+    await internals(storage).connections.withAttachedConnection(async (runtime) => {
       const table = `sixb_lake.main.${quoteIdentifier(encodeDatasetTableName(notes.id))}`
       await runtime.run(`ALTER TABLE ${table} DROP COLUMN note`)
       await runtime.run(`ALTER TABLE ${table} ADD COLUMN note VARCHAR`)
@@ -493,7 +516,7 @@ describe("DuckLakeStorage changes from the change feed", () => {
   }, 60_000)
 
   async function backdateHistory(interval: string) {
-    await internals(storage).connections.withExclusiveAttached(async (runtime) => {
+    await internals(storage).connections.withAttachedConnection(async (runtime) => {
       await runtime.run(`
         UPDATE ${duckLakeMetadataTableName(localDuckLakeOptions(rootDir), "ducklake_snapshot")}
         SET snapshot_time = snapshot_time - INTERVAL ${quoteSqlString(interval)}
@@ -571,7 +594,7 @@ async function compact(storage: DuckLakeStorage, datasetId: string) {
       `CALL ducklake_merge_adjacent_files('sixb_lake', ${table})`,
     ],
   ]) {
-    await internals(storage).connections.withExclusiveAttached(async (runtime) => {
+    await internals(storage).connections.withAttachedConnection(async (runtime) => {
       await runtime.run("BEGIN TRANSACTION")
       for (const call of calls) await runtime.run(call)
       await runtime.run("COMMIT")

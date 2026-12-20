@@ -33,7 +33,7 @@ import {
 } from "./dataset-row-commit"
 import { applyDatasetMergeFromRelation } from "./dataset-row-merge"
 import { getBigIntLike } from "./duckdb-row"
-import type { DuckDbQueryRuntime } from "./duckdb-runtime"
+import type { DuckDbExclusiveRuntime, DuckDbQueryRuntime, DuckDbSession } from "./duckdb-runtime"
 import type { DuckLakeConnectionManager } from "./ducklake-connection-manager"
 import type { DuckLakeDatasetCatalog } from "./ducklake-dataset-catalog"
 import { createDuckLakeMergeSession, type DuckLakeCommitMergeInput } from "./ducklake-merge-session"
@@ -82,7 +82,7 @@ interface DuckLakeCommitVersionOutcomeInput
 }
 
 interface DuckLakeCommitVersionOutcomeRuntimeInput extends DuckLakeCommitVersionOutcomeInput {
-  readonly runtime: DuckDbQueryRuntime
+  readonly runtime: DuckDbExclusiveRuntime
 }
 
 export interface DuckLakeApplyChangesContext {
@@ -132,14 +132,11 @@ export class DuckLakeWriteCoordinator {
     const mode = input.mode ?? "snapshot"
     assertDatasetWriteMode(mode, "write")
 
-    // Staging tables are connection-scoped in DuckDB. In the single-runtime
-    // model every active write session creates a uniquely named temp table on
-    // the shared runtime; the durable commit later runs on that same
-    // connection under an exclusive queue slot.
-    const runtime = await this.connections.stagingRuntime()
+    // Staging tables are connection-scoped in DuckDB. Every write session stages its rows in a
+    // temp table on a connection of its own; the durable commit later runs on that connection.
     return createDuckLakeWriteSession({
       commitWrite: (options) => this.commitWrite(options),
-      runtime,
+      session: await this.connections.stagingSession(),
       write: {
         ...input,
         dataset: definition,
@@ -181,10 +178,9 @@ export class DuckLakeWriteCoordinator {
         `[SixbDuckLake] Optimistic merge start failed for dataset '${definition.id}': expected latest version '${input.expectedLatestVersionId}', found '${latestVersion?.versionId ?? "none"}'.`
       )
     }
-    const runtime = await this.connections.stagingRuntime()
     return createDuckLakeMergeSession({
       commitMerge: (options) => this.commitMerge(options),
-      runtime,
+      session: await this.connections.stagingSession(),
       merge: { ...input, dataset: definition },
       baseVersionId: latestVersion?.versionId ?? null,
     })
@@ -195,7 +191,7 @@ export class DuckLakeWriteCoordinator {
     assertDatasetWriteMode(mode, "write")
 
     // The definition is read again on the commit's own attachment, as the commit begins.
-    return this.withCommitRuntime(async (runtime) =>
+    return this.withCommitRuntime(input.session, async (runtime) =>
       this.commitDatasetVersionOnExclusiveRuntime(runtime, {
         dataset: await this.currentDefinition(runtime, input.write.dataset.id),
         mode,
@@ -219,7 +215,7 @@ export class DuckLakeWriteCoordinator {
     let definition: DatasetDefinition | undefined
 
     return retryDatasetMergeCommit(input.merge, input.commit, (rebase) =>
-      this.withCommitRuntime(async (runtime) => {
+      this.withCommitRuntime(input.session, async (runtime) => {
         // Read on the first attempt's attachment, as the commit begins; reruns keep it.
         definition ??= await this.currentMergeDefinition(runtime, input.merge.dataset.id)
         const merged = definition
@@ -288,16 +284,23 @@ export class DuckLakeWriteCoordinator {
     return definition
   }
 
-  async withCommitRuntime<T>(run: (runtime: DuckDbQueryRuntime) => Promise<T>): Promise<T> {
+  /**
+   * Runs a commit on a connection of its own: the session's when its rows are staged there. On a
+   * PostgreSQL catalog, commits run beside each other and beside reads; DuckLake refuses the one that
+   * conflicts, which reruns (see `rerunWhenCatalogMoves`).
+   */
+  async withCommitRuntime<T>(
+    session: DuckDbSession | undefined,
+    run: (runtime: DuckDbExclusiveRuntime) => Promise<T>
+  ): Promise<T> {
     return withCatalogCommitLock(this.options, async () => {
-      // `withExclusiveAttached` refreshes local catalogs before the exclusive
-      // slot, then holds the local attachment boundary through the commit.
-      return this.connections.withExclusiveAttached(run)
+      // A local catalog refreshes before the commit, then holds the attachment through it.
+      return this.connections.withAttachedConnection(run, { session })
     })
   }
 
   async commitDatasetVersionOnExclusiveRuntime(
-    runtime: DuckDbQueryRuntime,
+    runtime: DuckDbExclusiveRuntime,
     input: DuckLakeCommitDatasetVersionInput
   ): Promise<DatasetWriteCommitResult> {
     assertUnsequencedDatasetWrite(input.dataset)
@@ -312,7 +315,7 @@ export class DuckLakeWriteCoordinator {
   }
 
   private async commitVersionOutcomeOnExclusiveRuntime(
-    runtime: DuckDbQueryRuntime,
+    runtime: DuckDbExclusiveRuntime,
     input: DuckLakeCommitVersionOutcomeInput
   ): Promise<DatasetMergeCommitResult> {
     // Staged rows outlive a failed transaction, so a rerun applies exactly the same changes.
@@ -332,9 +335,9 @@ export class DuckLakeWriteCoordinator {
   private async commitDatasetVersionUnlocked(
     input: DuckLakeCommitVersionOutcomeRuntimeInput
   ): Promise<DatasetMergeCommitResult> {
-    // Capture the write connection's last committed DuckLake snapshot before
-    // and after COMMIT. The commitId in DuckLake commit_extra_info proves
-    // which snapshot belongs to this transaction.
+    // Capture this process's last committed DuckLake snapshot before and after
+    // COMMIT. The commitId in DuckLake commit_extra_info proves which snapshot
+    // belongs to this transaction.
     const previousWriteSnapshotId = await this.lastCommittedSnapshotId(input.runtime)
 
     let committed = false
@@ -401,8 +404,6 @@ export class DuckLakeWriteCoordinator {
         input.runtime,
         input.dataset.id,
         createsVersion && mustCommitOnReadSnapshot(input, changeResult)
-          ? { poisonRuntime: () => this.connections.poisonRuntime() }
-          : undefined
       )
       committed = true
 
@@ -437,9 +438,6 @@ export class DuckLakeWriteCoordinator {
       readonly noOpBaseVersionId: string | null
     }
   ): Promise<DatasetMergeCommitResult> {
-    // Hydrate the committed version on the same exclusive runtime. That keeps
-    // snapshot matching and row-count fallback inside the same serialized
-    // connection state that just committed.
     const ownSnapshotId = await this.findOwnSnapshotId(
       input.runtime,
       input.dataset.id,
@@ -699,7 +697,7 @@ export class DuckLakeWriteCoordinator {
   }
 
   private async lastCommittedSnapshotId(runtime: DuckDbQueryRuntime): Promise<string | null> {
-    // DuckLake reports the last snapshot committed by this connection.
+    // Every connection of this DuckDB shares it: a commit made beside this one may be the last.
     const [row] = await runtime.query(
       `SELECT id FROM ${quoteIdentifier(duckLakeAlias(this.options))}.last_committed_snapshot()`
     )
@@ -714,23 +712,23 @@ export class DuckLakeWriteCoordinator {
     runtime: DuckDbQueryRuntime,
     datasetId: string,
     commitId: string,
-    snapshotId?: string
+    snapshots: { readonly id: string } | { readonly after: string | null }
   ): Promise<string | null> {
-    if (snapshotId !== undefined) {
-      assertDuckLakeSnapshotId(snapshotId)
-    }
-
     const ducklakeSnapshotChanges = duckLakeMetadataTableName(
       this.options,
       "ducklake_snapshot_changes"
     )
-    const whereSql = snapshotId === undefined ? "" : `WHERE snapshot_id = ${snapshotId}`
-    const orderSql = snapshotId === undefined ? "ORDER BY snapshot_id DESC" : ""
+    const bound = "id" in snapshots ? snapshots.id : snapshots.after
+    if (bound !== null) {
+      assertDuckLakeSnapshotId(bound)
+    }
+
+    const whereSql =
+      bound === null ? "" : `WHERE snapshot_id ${"id" in snapshots ? "=" : ">"} ${bound}`
     const rows = await runtime.query(`
       SELECT snapshot_id, commit_extra_info
       FROM ${ducklakeSnapshotChanges}
       ${whereSql}
-      ${orderSql}
     `)
 
     for (const row of rows) {
@@ -754,19 +752,18 @@ export class DuckLakeWriteCoordinator {
       return null
     }
 
-    const exactMatch = await this.findSnapshotIdByCommitId(
-      runtime,
-      datasetId,
-      commitId,
-      committedWriteSnapshotId
-    )
+    const exactMatch = await this.findSnapshotIdByCommitId(runtime, datasetId, commitId, {
+      id: committedWriteSnapshotId,
+    })
     if (exactMatch !== null) {
       return exactMatch
     }
 
-    // Defensive fallback for driver/version edge cases. The expected hot path
-    // above reads a single metadata row keyed by last_committed_snapshot().
-    return this.findSnapshotIdByCommitId(runtime, datasetId, commitId)
+    // Another operation of this process committed in between. Both snapshots came after the last
+    // one this commit saw, unless it is the process's first.
+    return this.findSnapshotIdByCommitId(runtime, datasetId, commitId, {
+      after: previousWriteSnapshotId,
+    })
   }
 
   private assertExpectedLatestVersion(input: {

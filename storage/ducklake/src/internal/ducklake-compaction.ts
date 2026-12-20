@@ -1,6 +1,6 @@
 import type { DatasetDefinition } from "@sixb/core"
 import type { DuckLakeStorageOptions } from "../types"
-import type { DuckDbQueryRuntime } from "./duckdb-runtime"
+import type { DuckDbExclusiveRuntime } from "./duckdb-runtime"
 import type { DuckLakeConnectionManager } from "./ducklake-connection-manager"
 import { type DatasetTableRef, resolveDatasetTableRef } from "./ducklake-dataset-table-ref"
 import {
@@ -11,7 +11,11 @@ import {
   SMALL_FILE_BYTES,
   tableRowCount,
 } from "./ducklake-storage-stats"
-import { CatalogMovedError, commitVersionTransaction } from "./ducklake-version-transaction"
+import {
+  CatalogMovedError,
+  commitVersionTransaction,
+  withDuckLakeRetries,
+} from "./ducklake-version-transaction"
 import { encodeDatasetSequenceTableName } from "./names"
 import { duckLakeAlias, quoteIdentifier, quoteSqlString } from "./sql"
 import type { SixbCommitMetadata } from "./versions"
@@ -39,8 +43,8 @@ const REWRITE_MAX_FILES = 4
 
 /**
  * DuckLake commits a transaction on top of non-conflicting commits that landed since it began,
- * waiting before each retry: 10 retries and about 11 s of waiting by default, while this
- * provider's connection waits too. Compaction retries 3 times, about half a second. A conflict
+ * waiting before each retry: 10 retries and about 11 s of waiting by default, while the commit
+ * holds one of this provider's connections. Compaction retries 3 times, about half a second. A conflict
  * fails at once whatever the count, and the compaction yields.
  */
 const COMPACTION_COMMIT_RETRIES = 3
@@ -88,7 +92,7 @@ export class DuckLakeCompaction {
     private readonly options: DuckLakeStorageOptions,
     private readonly connections: DuckLakeConnectionManager,
     private readonly withCommitRuntime: <T>(
-      run: (runtime: DuckDbQueryRuntime) => Promise<T>
+      run: (runtime: DuckDbExclusiveRuntime) => Promise<T>
     ) => Promise<T>
   ) {}
 
@@ -262,16 +266,10 @@ export class DuckLakeCompaction {
     })
   }
 
-  private async commit(runtime: DuckDbQueryRuntime, dataset: DatasetDefinition): Promise<void> {
-    await runtime.run(`SET ducklake_max_retry_count = ${COMPACTION_COMMIT_RETRIES}`)
-    try {
-      await commitVersionTransaction(runtime, dataset.id)
-    } finally {
-      await runtime.run("RESET ducklake_max_retry_count").catch(() => {
-        // Session state on a shared connection: never reuse it with the setting changed.
-        this.connections.poisonRuntime()
-      })
-    }
+  private commit(runtime: DuckDbExclusiveRuntime, dataset: DatasetDefinition): Promise<void> {
+    return withDuckLakeRetries(runtime, COMPACTION_COMMIT_RETRIES, () =>
+      commitVersionTransaction(runtime, dataset.id)
+    )
   }
 
   /** Warns once per process about a partitioned dataset too small for partitioning to pay. */

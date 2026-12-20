@@ -119,42 +119,46 @@ export class DuckLakeDatasetCatalog {
     const tableName = encodeDatasetTableName(definition.id)
     const qualifiedName = qualifiedTableName(this.options, tableName)
 
-    // Creating a dataset can be several catalog DDL statements. Keep them in
-    // one transaction and runtime slot so nothing can observe a partial definition.
-    await this.connections.withExclusiveAttached(async (runtime) => {
-      await runtime.run("BEGIN TRANSACTION")
-      let committed = false
-      try {
-        await runtime.run(
-          `CREATE TABLE ${qualifiedName} (${datasetSchemaToDuckDbColumnsSql(definition.schema)})`
-        )
-
-        if (definition.description !== undefined) {
+    // Creating a dataset can be several catalog DDL statements. Keep them in one transaction. A
+    // change to the catalog's tables runs alone: DDL is rare, and nothing beside it then reads a
+    // catalog that changes under it.
+    await this.connections.withAttachedConnection(
+      async (runtime) => {
+        await runtime.run("BEGIN TRANSACTION")
+        let committed = false
+        try {
           await runtime.run(
-            `COMMENT ON TABLE ${qualifiedName} IS ${quoteSqlString(definition.description)}`
+            `CREATE TABLE ${qualifiedName} (${datasetSchemaToDuckDbColumnsSql(definition.schema)})`
           )
-        }
 
-        await this.applyPrimaryKey(runtime, qualifiedName, definition)
-        if (definition.sequenceBy !== undefined) {
-          await runtime.run(
-            `COMMENT ON COLUMN ${qualifiedName}.${quoteIdentifier(definition.sequenceBy)} IS ${quoteSqlString(DATASET_SEQUENCE_COLUMN_COMMENT)}`
-          )
-          await runtime.run(
-            `CREATE TABLE ${qualifiedTableName(this.options, encodeDatasetSequenceTableName(definition.id))} (source_key VARCHAR NOT NULL, sequence VARCHAR NOT NULL, content VARCHAR)`
-          )
-        }
-        await this.applyPartitionBy(runtime, qualifiedName, definition)
+          if (definition.description !== undefined) {
+            await runtime.run(
+              `COMMENT ON TABLE ${qualifiedName} IS ${quoteSqlString(definition.description)}`
+            )
+          }
 
-        await runtime.run("COMMIT")
-        committed = true
-      } catch (error) {
-        if (!committed) {
-          await this.rollbackTransaction(runtime)
+          await this.applyPrimaryKey(runtime, qualifiedName, definition)
+          if (definition.sequenceBy !== undefined) {
+            await runtime.run(
+              `COMMENT ON COLUMN ${qualifiedName}.${quoteIdentifier(definition.sequenceBy)} IS ${quoteSqlString(DATASET_SEQUENCE_COLUMN_COMMENT)}`
+            )
+            await runtime.run(
+              `CREATE TABLE ${qualifiedTableName(this.options, encodeDatasetSequenceTableName(definition.id))} (source_key VARCHAR NOT NULL, sequence VARCHAR NOT NULL, content VARCHAR)`
+            )
+          }
+          await this.applyPartitionBy(runtime, qualifiedName, definition)
+
+          await runtime.run("COMMIT")
+          committed = true
+        } catch (error) {
+          if (!committed) {
+            await this.rollbackTransaction(runtime)
+          }
+          throw error
         }
-        throw error
-      }
-    })
+      },
+      { exclusive: true }
+    )
     this.connections.markLocalCatalogChanged()
 
     return structuredClone(definition)
@@ -330,8 +334,9 @@ export class DuckLakeDatasetCatalog {
     const { schema } = plan
 
     if (schema.kind === "none") {
-      await this.connections.withExclusiveAttached((runtime) =>
-        this.applyMetadataDelta(runtime, qualifiedName, plan)
+      await this.connections.withAttachedConnection(
+        (runtime) => this.applyMetadataDelta(runtime, qualifiedName, plan),
+        { exclusive: true }
       )
       return
     }
@@ -341,36 +346,37 @@ export class DuckLakeDatasetCatalog {
     // treat it as this dataset's schema-change version. It keeps the rows of
     // the latest version, and so its lineage. ALTER TABLE claims the table, and
     // changes no rows: it commits on the snapshot it read, or fails and reruns.
-    await this.connections.withExclusiveAttached(async (runtime) => {
-      let committed = false
-      try {
-        const parent = await beginTransactionOnLatestVersion({
-          options: this.options,
-          runtime,
-          datasetId: plan.definition.id,
-          readLatestVersion: () => readLatestVersion(runtime, plan.definition),
-        })
+    await this.connections.withAttachedConnection(
+      async (runtime) => {
+        let committed = false
+        try {
+          const parent = await beginTransactionOnLatestVersion({
+            options: this.options,
+            runtime,
+            datasetId: plan.definition.id,
+            readLatestVersion: () => readLatestVersion(runtime, plan.definition),
+          })
 
-        await this.applySchemaEvolutionDdl(runtime, qualifiedName, schema)
-        await this.applyMetadataDelta(runtime, qualifiedName, plan)
-        await this.setSchemaEvolutionCommitMetadata(
-          runtime,
-          plan.definition.id,
-          schema,
-          lineageAtCommit({ mode: "schema", schema: plan.definition.schema, parent })
-        )
+          await this.applySchemaEvolutionDdl(runtime, qualifiedName, schema)
+          await this.applyMetadataDelta(runtime, qualifiedName, plan)
+          await this.setSchemaEvolutionCommitMetadata(
+            runtime,
+            plan.definition.id,
+            schema,
+            lineageAtCommit({ mode: "schema", schema: plan.definition.schema, parent })
+          )
 
-        await commitVersionTransaction(runtime, plan.definition.id, {
-          poisonRuntime: () => this.connections.poisonRuntime(),
-        })
-        committed = true
-      } catch (error) {
-        if (!committed) {
-          await this.rollbackTransaction(runtime)
+          await commitVersionTransaction(runtime, plan.definition.id, true)
+          committed = true
+        } catch (error) {
+          if (!committed) {
+            await this.rollbackTransaction(runtime)
+          }
+          throw error
         }
-        throw error
-      }
-    })
+      },
+      { exclusive: true }
+    )
   }
 
   private async applySchemaEvolutionDdl(

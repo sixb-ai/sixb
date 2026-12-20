@@ -121,7 +121,7 @@ export class DuckLakeSqlExecutor implements LakeSqlExecutor<"duckdb"> {
 
     const template = createDuckLakeSqlTransformTemplate(Object.keys(input.sources), input.sql)
 
-    return this.writes.withCommitRuntime(async (runtime) => {
+    return this.writes.withCommitRuntime(undefined, async (runtime) => {
       const target = await this.resolveTargetDataset(runtime, input.target)
       const sources = await this.resolveSources(runtime, input.sources)
       const sql = template.render(renderDuckLakeSourceRelations(this.options, sources.relations))

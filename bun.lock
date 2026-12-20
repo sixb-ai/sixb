@@ -1273,7 +1273,7 @@
         "typescript": "^5.7.0",
       },
       "peerDependencies": {
-        "@sixb/core": "workspace:^",
+        "@sixb/core": "workspace:*",
       },
     },
     "storage/lake-local": {

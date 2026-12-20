@@ -57,7 +57,9 @@ export interface QuackDuckLakeCatalogOptions {
 export interface DuckDbRuntimeOptions {
   readonly path?: string
   /**
-   * DuckDB settings, applied over the provider's defaults. The provider sets
+   * DuckDB settings, applied over the provider's defaults. The provider sets `memory_limit` to 60%
+   * of the memory this process may use (DuckDB: 80% of the host's; README, "Memory"), `threads` to
+   * the cores, at most one per 256 MiB of that limit (DuckDB: the cores),
    * `allocator_background_threads` to `"true"` (DuckDB: false) and
    * `allocator_bulk_deallocation_flush_threshold` to `"32MB"` (DuckDB: 512 MB); everything else is
    * DuckDB's default.
@@ -168,10 +170,22 @@ export interface DuckLakeStorageOptions {
   readonly alias?: string
   readonly duckdb?: DuckDbRuntimeOptions
   readonly postgresPool?: DuckLakePostgresPoolOptions
+  /**
+   * How many lake operations run side by side on a PostgreSQL catalog, each on its own DuckDB
+   * connection: writes, SQL transforms, metadata reads and pages of rows. Further ones wait their
+   * turn. Every other catalog runs one at a time. Default: the cores, at most 4, one per 256 MiB of
+   * DuckDB's `memory_limit`, and one per two of `postgresPool.maxConnections` when it is set.
+   */
+  readonly maxConcurrentOperations?: number
   /** Maximum native streaming readers per provider; extra reads use pages. Default: 4. */
   readonly maxStreamingReads?: number
   readonly secrets?: readonly DuckDbSecretOptions[]
-  /** Runs after DuckLake/catalog extensions load and before ATTACH. */
+  /**
+   * SQL run once when DuckDB starts, after DuckLake and the catalog's extensions load and before
+   * ATTACH. What it sets for its connection (`SET`, `USE`, `SET VARIABLE`) is set on every
+   * connection the provider opens. Nothing else it creates may be `TEMP`: no other connection
+   * would see it.
+   */
   readonly setupSql?: readonly string[]
   readonly createIfNotExists?: boolean
   readonly readOnly?: boolean

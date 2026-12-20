@@ -94,7 +94,7 @@ describe.each(["duckdb", "sqlite"] as const)("DuckLakeStorage %s keyed merges", 
     expect(statements.filter((sql) => sql.includes("row_number() OVER"))).toHaveLength(0)
     expect(statements.filter((sql) => sql.includes("CREATE TEMP VIEW"))).toHaveLength(1)
     expect(statements.some((sql) => sql.includes("max_key_count"))).toBe(false)
-    expect(await temporaryMergeTableNames(storage)).toEqual([])
+    expect(await openStagingSessions(storage)).toBe(0)
     await expect(
       collectRows(storage.readRows({ datasetId: invoices.id, versionId: seedVersion.versionId }))
     ).resolves.toEqual([
@@ -201,7 +201,7 @@ describe.each(["duckdb", "sqlite"] as const)("DuckLakeStorage %s keyed merges", 
       { id: "inv_1", status: "open", note: null },
       { id: "inv_1", status: "paid", note: null },
     ])
-    expect(await temporaryMergeTableNames(storage)).toEqual([])
+    expect(await openStagingSessions(storage)).toBe(0)
   })
 
   test("rolls back deletes when the matching insert fails", async () => {
@@ -238,7 +238,7 @@ describe.each(["duckdb", "sqlite"] as const)("DuckLakeStorage %s keyed merges", 
       { id: "inv_1", status: "open", note: null },
       { id: "inv_2", status: "open", note: null },
     ])
-    expect(await temporaryMergeTableNames(storage)).toEqual([])
+    expect(await openStagingSessions(storage)).toBe(0)
   })
 
   test("preserves ordering across staging batches and writeChanges calls", async () => {
@@ -321,7 +321,7 @@ describe.each(["duckdb", "sqlite"] as const)("DuckLakeStorage %s keyed merges", 
     await failed.writeChanges([change.upsert({ id: "0", revision: 1, name: "conflict" })])
     await expect(failed.commit()).rejects.toThrow("conflicting content")
     expect(await storage.getLatestVersion(dataset.id)).toBeNull()
-    expect(await temporaryMergeTableNames(storage)).toEqual([])
+    expect(await openStagingSessions(storage)).toBe(0)
 
     const merge = await storage.beginMerge({ dataset })
     await merge.writeChanges(changes)
@@ -338,7 +338,7 @@ describe.each(["duckdb", "sqlite"] as const)("DuckLakeStorage %s keyed merges", 
     const rows = await collectRows(storage.readRows({ datasetId: dataset.id }))
     expect(rows.find((row) => row.id === "0")?.name).toBe("newer")
     expect(rows.some((row) => row.id === "2000")).toBe(false)
-    expect(await temporaryMergeTableNames(storage)).toEqual([])
+    expect(await openStagingSessions(storage)).toBe(0)
   })
 })
 
@@ -373,32 +373,32 @@ async function latestCommitMessage(
   })
 }
 
-async function temporaryMergeTableNames(storage: DuckLakeStorage): Promise<readonly string[]> {
+/**
+ * Sessions left open: a merge stages its changes in a temp table on a session of its own, and
+ * closing the session drops the table with its connection.
+ */
+async function openStagingSessions(storage: DuckLakeStorage): Promise<number> {
   const runtime = await internals(storage).connections.runtime()
-  const rows = await runtime.query(`
-    SELECT table_name
-    FROM duckdb_tables()
-    WHERE temporary AND starts_with(table_name, 'sixb_merge_')
-    ORDER BY table_name
-  `)
-  return rows.map((row) => String(row.table_name))
+  return (runtime as unknown as { readonly sessions: ReadonlySet<unknown> }).sessions.size
 }
 
 function failNextInsert(runtime: DuckDbRuntime, targetTable: string, error: Error): () => void {
   const originalWithExclusive = runtime.withExclusive.bind(runtime)
   let failed = false
 
-  runtime.withExclusive = (useRuntime) =>
-    originalWithExclusive((exclusiveRuntime) =>
-      useRuntime(
-        wrapExclusiveRuntime(exclusiveRuntime, async (sql, values) => {
-          if (!failed && sql.includes(`INSERT INTO ${targetTable}`)) {
-            failed = true
-            throw error
-          }
-          await exclusiveRuntime.run(sql, values)
-        })
-      )
+  runtime.withExclusive = (useRuntime, session) =>
+    originalWithExclusive(
+      (exclusiveRuntime) =>
+        useRuntime(
+          wrapExclusiveRuntime(exclusiveRuntime, async (sql, values) => {
+            if (!failed && sql.includes(`INSERT INTO ${targetTable}`)) {
+              failed = true
+              throw error
+            }
+            await exclusiveRuntime.run(sql, values)
+          })
+        ),
+      session
     )
 
   return () => {
@@ -415,6 +415,7 @@ function wrapExclusiveRuntime(
     runStatements: (statements) => runtime.runStatements(statements),
     query: (sql, values) => runtime.query(sql, values),
     withAppender: (tableName, useAppender) => runtime.withAppender(tableName, useAppender),
+    discard: () => runtime.discard(),
   }
 }
 
@@ -430,26 +431,29 @@ async function captureExclusiveSql<T>(
   const statements: string[] = []
   let maxQueryRows = 0
 
-  runtime.withExclusive = (useRuntime) =>
-    originalWithExclusive((exclusiveRuntime) =>
-      useRuntime({
-        run: async (sql, values) => {
-          statements.push(sql)
-          await exclusiveRuntime.run(sql, values)
-        },
-        runStatements: async (sqlStatements) => {
-          statements.push(...sqlStatements)
-          await exclusiveRuntime.runStatements(sqlStatements)
-        },
-        query: async (sql, values) => {
-          statements.push(sql)
-          const rows = await exclusiveRuntime.query(sql, values)
-          maxQueryRows = Math.max(maxQueryRows, rows.length)
-          return rows
-        },
-        withAppender: (tableName, useAppender) =>
-          exclusiveRuntime.withAppender(tableName, useAppender),
-      })
+  runtime.withExclusive = (useRuntime, session) =>
+    originalWithExclusive(
+      (exclusiveRuntime) =>
+        useRuntime({
+          run: async (sql, values) => {
+            statements.push(sql)
+            await exclusiveRuntime.run(sql, values)
+          },
+          runStatements: async (sqlStatements) => {
+            statements.push(...sqlStatements)
+            await exclusiveRuntime.runStatements(sqlStatements)
+          },
+          query: async (sql, values) => {
+            statements.push(sql)
+            const rows = await exclusiveRuntime.query(sql, values)
+            maxQueryRows = Math.max(maxQueryRows, rows.length)
+            return rows
+          },
+          withAppender: (tableName, useAppender) =>
+            exclusiveRuntime.withAppender(tableName, useAppender),
+          discard: () => exclusiveRuntime.discard(),
+        }),
+      session
     )
 
   try {
@@ -484,23 +488,26 @@ async function recordStatements(storage: DuckLakeStorage) {
     return original.query.call(runtime, statement, values)
   }
   const withExclusive = original.withExclusive.bind(runtime)
-  runtime.withExclusive = (use) =>
-    withExclusive((exclusive) =>
-      use({
-        run: (statement, values) => {
-          sql.push(statement)
-          return exclusive.run(statement, values)
-        },
-        runStatements: (statements) => {
-          sql.push(...statements)
-          return exclusive.runStatements(statements)
-        },
-        query: (statement, values) => {
-          sql.push(statement)
-          return exclusive.query(statement, values)
-        },
-        withAppender: exclusive.withAppender.bind(exclusive),
-      })
+  runtime.withExclusive = (use, session) =>
+    withExclusive(
+      (exclusive) =>
+        use({
+          run: (statement, values) => {
+            sql.push(statement)
+            return exclusive.run(statement, values)
+          },
+          runStatements: (statements) => {
+            sql.push(...statements)
+            return exclusive.runStatements(statements)
+          },
+          query: (statement, values) => {
+            sql.push(statement)
+            return exclusive.query(statement, values)
+          },
+          withAppender: exclusive.withAppender.bind(exclusive),
+          discard: () => exclusive.discard(),
+        }),
+      session
     )
 
   return {

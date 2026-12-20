@@ -1,7 +1,7 @@
 import { LakeConcurrencyError, LakeStorageError } from "@sixb/core/lake-storage"
 import type { DuckLakeCatalogOptions, DuckLakeStorageOptions } from "../types"
 import { getBigIntLike } from "./duckdb-row"
-import type { DuckDbQueryRuntime } from "./duckdb-runtime"
+import type { DuckDbExclusiveRuntime, DuckDbQueryRuntime } from "./duckdb-runtime"
 import { duckLakeAlias, quoteIdentifier } from "./sql"
 
 /**
@@ -77,11 +77,6 @@ export async function beginTransactionOnLatestVersion<T>(
   return latestVersion
 }
 
-export interface CommitOnReadSnapshot {
-  /** Recycles the connection when its DuckLake retry setting cannot be restored. */
-  readonly poisonRuntime: () => void
-}
-
 /**
  * Commits a version transaction. A conflict with a concurrent commit fails before DuckLake stores
  * anything, and is raised as a `CatalogMovedError` for the transaction to rerun.
@@ -92,26 +87,42 @@ export interface CommitOnReadSnapshot {
  * rows DuckLake could check, needs it.
  */
 export async function commitVersionTransaction(
-  runtime: DuckDbQueryRuntime,
+  runtime: DuckDbExclusiveRuntime,
   datasetId: string,
-  onReadSnapshot?: CommitOnReadSnapshot
+  onReadSnapshot = false
 ): Promise<void> {
-  if (onReadSnapshot) {
-    await runtime.run("SET ducklake_max_retry_count = 0")
+  await withDuckLakeRetries(runtime, onReadSnapshot ? 0 : undefined, async () => {
+    try {
+      await runtime.run("COMMIT")
+    } catch (error) {
+      throw catalogMovedError(error, datasetId) ?? error
+    }
+  })
+}
+
+/**
+ * Runs `run` with DuckLake retrying a commit on top of concurrent ones `retries` times, on this
+ * connection only: other connections commit at the same time, with their own. Undefined keeps
+ * DuckLake's default.
+ */
+export async function withDuckLakeRetries<T>(
+  runtime: DuckDbExclusiveRuntime,
+  retries: number | undefined,
+  run: () => Promise<T>
+): Promise<T> {
+  if (retries === undefined) {
+    return run()
   }
 
+  await runtime.run(`SET SESSION ducklake_max_retry_count = ${retries}`)
   try {
-    await runtime.run("COMMIT")
-  } catch (error) {
-    throw catalogMovedError(error, datasetId) ?? error
+    return await run()
   } finally {
-    if (onReadSnapshot) {
-      await runtime.run("RESET ducklake_max_retry_count").catch(() => {
-        // The setting is session state on a shared connection, and the commit already succeeded
-        // or failed durably: never change that outcome, but never reuse the connection either.
-        onReadSnapshot.poisonRuntime()
-      })
-    }
+    await runtime.run("RESET SESSION ducklake_max_retry_count").catch(() => {
+      // The commit already succeeded or failed durably: never change that outcome, but never hand
+      // the connection out again with the setting changed.
+      runtime.discard()
+    })
   }
 }
 

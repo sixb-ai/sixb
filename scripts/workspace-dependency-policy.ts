@@ -30,6 +30,7 @@ export const coreInternalCompanions: ReadonlySet<string> = new Set([
   "@sixb/agent",
   "@sixb/agent-worker",
   "@sixb/branch-worker",
+  "@sixb/ducklake",
   "@sixb/lake-worker",
   "@sixb/orchestrator",
   "@sixb/pg",
@@ -58,9 +59,16 @@ const extensionRoots = new Set([
   "storage",
 ])
 
+/** The internal companions a project chooses and installs itself. */
+const storageProviders: ReadonlySet<string> = new Set([
+  "@sixb/ducklake",
+  "@sixb/pg",
+  "@sixb/sqlite",
+])
+
 /** The internal companions the `@sixb/sixb` package constructs around its own exact core runtime. */
 const cliRuntimeCompanions = new Set(
-  [...coreInternalCompanions].filter((name) => name !== "@sixb/pg" && name !== "@sixb/sqlite")
+  [...coreInternalCompanions].filter((name) => !storageProviders.has(name))
 )
 
 /**

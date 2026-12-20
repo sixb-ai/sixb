@@ -14,24 +14,27 @@ try {
   ).connections.runtime()
   const exclusive = runtime.withExclusive.bind(runtime)
   let firstCommit = true
-  runtime.withExclusive = (run) =>
-    exclusive((transaction) =>
-      run({
-        query: (sql, values) => transaction.query(sql, values),
-        runStatements: (statements) => transaction.runStatements(statements),
-        withAppender: (table, use) => transaction.withAppender(table, use),
-        async run(sql, values) {
-          if (sql === "COMMIT" && firstCommit) {
-            firstCommit = false
-            const released = new Promise<void>((resolve) =>
-              process.once("message", () => resolve())
-            )
-            process.send?.({ type: "ready" })
-            await released
-          }
-          await transaction.run(sql, values)
-        },
-      })
+  runtime.withExclusive = (run, session) =>
+    exclusive(
+      (transaction) =>
+        run({
+          query: (sql, values) => transaction.query(sql, values),
+          runStatements: (statements) => transaction.runStatements(statements),
+          withAppender: (table, use) => transaction.withAppender(table, use),
+          discard: () => transaction.discard(),
+          async run(sql, values) {
+            if (sql === "COMMIT" && firstCommit) {
+              firstCommit = false
+              const released = new Promise<void>((resolve) =>
+                process.once("message", () => resolve())
+              )
+              process.send?.({ type: "ready" })
+              await released
+            }
+            await transaction.run(sql, values)
+          },
+        }),
+      session
     )
   await session.commit({ retryOnConflict: true })
 } catch (error) {

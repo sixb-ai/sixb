@@ -29,16 +29,25 @@ await lakeStorage.close()
 instance. DuckLake attaches lazily on the first lake operation, so constructing
 the provider does not immediately open catalog connections.
 
-Within one provider instance, DuckDB work is queued on that runtime. This keeps
-writes, SQL transforms, and metadata reads predictable and keeps PostgreSQL
-connection use bounded.
+On a PostgreSQL catalog, the runtime runs several lake operations side by side, each on a DuckDB
+connection of its own: writes, SQL transforms, metadata reads and pages of rows. The rest wait their
+turn, in order. Commits to one dataset that conflict are rerun by the provider. What attaches or
+detaches the catalog, creates or evolves a dataset, or deletes files waits for the operations in
+progress and runs alone. Every other catalog runs one operation at a time: two connections to a
+SQLite file lock each other out, a DuckDB file detaches after each operation, and a Quack server
+answers one query at a time.
 
 ```txt
 one DuckLakeStorage instance
-  -> one DuckDB runtime
+  -> one DuckDB runtime: one memory limit and one set of threads, shared by its operations
+  -> up to maxConcurrentOperations at once
   -> one DuckLake attachment
   -> one bounded PostgreSQL extension pool, when catalog.type is "postgres"
 ```
+
+`maxConcurrentOperations` defaults to the cores the process can use, at most 4, and lower when there
+is less than 256 MiB of `memory_limit` or two catalog connections (`postgresPool.maxConnections`) for
+each. Pipeline and sync workers size how many runs they start at once from it.
 
 For PostgreSQL catalogs, `postgresPool.maxConnections` is a per-instance budget.
 If four production processes each create a `DuckLakeStorage` with
@@ -101,19 +110,27 @@ new DuckLakeStorage({
       allocator_background_threads: "false", // back to DuckDB's default
       allocator_bulk_deallocation_flush_threshold: "512MB", // back to DuckDB's default
       enable_external_file_cache: "false", // never cache remote files
-      memory_limit: "1GB",
-      threads: "2",
+      memory_limit: "2GB", // default: see below
+      threads: "2", // default: see below
     },
   },
 })
 ```
 
-`memory_limit` and `threads` stay DuckDB's defaults: 80% of the memory and every core the process
-can use, from the container's cgroup limits when there are any. Each DuckDB has its own limit, so
-several processes on one host can together go past it at once. `memory_limit` covers what DuckDB
-keeps in its buffer pool, not every allocation: a process's memory can peak well past it. Past the limit
-DuckDB spills to `temp_directory` where an operator can, and otherwise fails the query. On a small
-server shared by several processes or projects, set `memory_limit` so their peaks fit together.
+`memory_limit` is 60% of the memory the process can use, and `threads` its cores, at most one per
+256 MiB of `memory_limit`. The process can use:
+
+- in a container with a memory limit, all of it: a container runs one service;
+- otherwise a third of the host's, as the web server, the orchestrator and the workers of a project
+  deployed on one machine share it.
+
+`SIXB_HOST_PROCESSES` is the number of Sixb processes that share that memory when it is another one:
+`1` for a worker alone on its server, `3` for a container that runs all three services. `sixb deploy`
+sets it from the services it runs.
+
+`memory_limit` covers what DuckDB keeps in its buffer pool, not every allocation: a process's memory
+can peak past it. Past the limit DuckDB spills to `temp_directory` where an operator can, and
+otherwise fails the query.
 
 ### Extensions
 
@@ -237,7 +254,7 @@ Each read stays pinned to one immutable snapshot. Retention's file deletion wait
 remain; it blocks new reads only while deleting, so continuous traffic can postpone it.
 
 `maxStreamingReads` limits native streaming readers per provider (default: `4`); extra reads use
-bounded pages on the main connection. It does not limit pipeline inputs. Raise it when memory and
+bounded pages, each an operation of its own. It does not limit pipeline inputs. Raise it when memory and
 catalog capacity allow. Finish the iterator, use `for await` with `break`, or pass `signal` to cancel
 it. Projection and pipeline workers propagate their cancellation automatically.
 
@@ -250,11 +267,11 @@ Every engine uses its own spill subdirectory under `duckdb.config.temp_directory
 `.tmp` for an in-memory engine). Closing it removes only that subdirectory. Sharing spill filenames
 between engines can corrupt results. An empty `temp_directory` still disables spilling.
 
-A write does not hold the runtime while its source iterable is producing rows.
-`writeRows(...)` validates and stages rows in bounded in-memory batches, then
-takes a queue slot only to flush each batch into the staging table. Slow external
-reads (pagination, APIs, SFTP, retries) run outside the queue, so other reads and
-write batches can interleave between a write's batches. Large in-memory writes
+A write does not hold a connection's turn while its source iterable is producing
+rows. `writeRows(...)` validates and stages rows in bounded in-memory batches, then
+takes a turn only to flush each batch into the staging table, on the write's own
+connection. Slow external reads (pagination, APIs, SFTP, retries) run outside any
+turn, so other operations run between a write's batches. Large in-memory writes
 also yield to the event loop between batches.
 
 Datasets must declare a schema before they can be stored in DuckLake:
@@ -676,6 +693,10 @@ observing real latency and PostgreSQL connection use.
 | Normal production service | `"2"` to `"4"` | `8` to `16` | Good default range for API and worker processes. |
 | Larger read-heavy deployment | `"4"` or more | `16` or more | Scale only with PostgreSQL headroom and monitoring. |
 
+Each operation in progress uses up to two catalog connections, so by default a pool of `4` runs two
+operations at once and a pool of `8` four. A higher `maxConcurrentOperations` opens connections past
+the pool's limit.
+
 The budget multiplies by process count:
 
 ```txt
@@ -747,9 +768,15 @@ const lakeStorage = new DuckLakeStorage({
 })
 ```
 
-`setupSql` runs after required DuckDB extensions load and before DuckLake
+`setupSql` runs once per process, after required DuckDB extensions load and before DuckLake
 `ATTACH`, so callers can install extra extensions, set DuckDB options, or create
-secrets manually when the typed options are not enough.
+secrets manually when the typed options are not enough. What it sets holds for every lake operation,
+whichever connection runs it: the provider repeats `SET`, `USE` and `SET VARIABLE` statements on each
+connection it opens. Create macros, tables and secrets without `TEMP`, which no operation would see.
+
+```ts
+setupSql: ["SET TimeZone = 'Europe/Paris'", "CREATE MACRO cents(x) AS CAST(x * 100 AS BIGINT)"],
+```
 
 ## Quack Catalog
 

@@ -125,38 +125,6 @@ describe("DuckLakeConnectionManager", () => {
     }
   })
 
-  test("recycles a poisoned runtime on release so leaked session state cannot reach a later lease", async () => {
-    const first = new RecordingRuntime()
-    const second = new RecordingRuntime()
-    const runtimes = [first, second]
-    const connections = new TestConnectionManager(() => {
-      const runtime = runtimes.shift()
-      if (!runtime) {
-        throw new Error("test did not expect another runtime")
-      }
-      return runtime
-    })
-
-    try {
-      const lease = await connections.acquireAttachedRuntime()
-      expect(lease.runtime).toBe(first)
-
-      // A guarded commit that could not RESET a session pragma poisons the
-      // runtime. Release must then drop the connection instead of detaching and
-      // reusing it, so the leftover setting cannot affect a later commit.
-      connections.poisonRuntime()
-      await lease.release()
-      expect(first.closed).toBe(true)
-
-      const next = await connections.acquireAttachedRuntime()
-      expect(next.runtime).toBe(second)
-      expect(second.closed).toBe(false)
-      await next.release()
-    } finally {
-      await connections.close()
-    }
-  })
-
   test("does not run readers between DuckLake DETACH and ATTACH during reset", async () => {
     const runtime = new PausedRefreshRuntime()
     const connections = new TestConnectionManager(() => runtime)
@@ -187,6 +155,113 @@ describe("DuckLakeConnectionManager", () => {
       runtime.resumeDetach()
       await connections.close()
     }
+  })
+
+  describe("leases on the attachment", () => {
+    test("on a PostgreSQL catalog, run at once; a reset waits for them, and holds back later ones", async () => {
+      // Red check: make every lease exclusive (sharesAttachment false); the second lease then waits
+      // for the first, and times out. Make resetRuntime take a shared lease; it detaches under the
+      // leases still running.
+      const runtime = new RecordingRuntime()
+      const connections = new TestConnectionManager(() => runtime, serverOptions(false))
+      const events = runtime.statements
+
+      try {
+        const first = await connections.acquireAttachedRuntime()
+        const second = await withTimeout(
+          connections.acquireAttachedRuntime(),
+          "a second lease waited for the first"
+        )
+
+        const reset = connections.resetRuntime()
+        const later = connections.acquireAttachedRuntime().then((lease) => {
+          events.push("later lease")
+          return lease
+        })
+        await new Promise<void>((resolve) => setImmediate(resolve))
+
+        events.push("first released")
+        await first.release()
+        await new Promise<void>((resolve) => setImmediate(resolve))
+        events.push("second released")
+        await second.release()
+
+        await reset
+        await (await later).release()
+        expect(events.filter((event) => !/^(SET|FROM) /.test(event))).toEqual([
+          expect.stringMatching(/^ATTACH /),
+          "first released",
+          "second released",
+          expect.stringMatching(/^DETACH /),
+          expect.stringMatching(/^ATTACH /),
+          "later lease",
+        ])
+      } finally {
+        await connections.close()
+      }
+    })
+
+    test("an exclusive lease runs alone, after the shared ones before it", async () => {
+      // Red check: grant an exclusive lease while shared ones hold the attachment (drop
+      // `this.shared > 0` from AttachmentLock); it is then granted before they end.
+      const runtime = new RecordingRuntime()
+      const connections = new TestConnectionManager(() => runtime, serverOptions(false))
+      const events: string[] = []
+
+      try {
+        const shared = await connections.acquireAttachedRuntime()
+        const exclusive = connections.acquireAttachedRuntime({ exclusive: true }).then((lease) => {
+          events.push("exclusive lease")
+          return lease
+        })
+        const after = connections.acquireAttachedRuntime().then((lease) => {
+          events.push("shared lease after it")
+          return lease
+        })
+        await new Promise<void>((resolve) => setImmediate(resolve))
+
+        events.push("shared released")
+        await shared.release()
+        const held = await exclusive
+        await new Promise<void>((resolve) => setImmediate(resolve))
+        events.push("exclusive released")
+        await held.release()
+        await (await after).release()
+
+        expect(events).toEqual([
+          "shared released",
+          "exclusive lease",
+          "exclusive released",
+          "shared lease after it",
+        ])
+      } finally {
+        await connections.close()
+      }
+    })
+
+    test("on a local catalog, run one at a time", async () => {
+      // Red check: let a local catalog share its attachment (sharesAttachment true); the second
+      // lease is then granted while the first holds it.
+      const runtime = new RecordingRuntime()
+      const connections = new TestConnectionManager(() => runtime)
+      const events: string[] = []
+
+      try {
+        const first = await connections.acquireAttachedRuntime()
+        const second = connections.acquireAttachedRuntime().then((lease) => {
+          events.push("second lease")
+          return lease
+        })
+        await new Promise<void>((resolve) => setImmediate(resolve))
+
+        events.push("first released")
+        await first.release()
+        await (await second).release()
+        expect(events).toEqual(["first released", "second lease"])
+      } finally {
+        await connections.close()
+      }
+    })
   })
 
   describe("catalog copies DuckLake caches", () => {
@@ -496,6 +571,12 @@ class RecordingRuntime implements DuckDbRuntime {
     return useRuntime(new RecordingExclusiveRuntime(this))
   }
 
+  async setup(): Promise<void> {}
+
+  openSession(): Promise<never> {
+    throw new Error("Not used in this test")
+  }
+
   withConnection<T>(useRuntime: (runtime: DuckDbExclusiveRuntime) => Promise<T>): Promise<T> {
     return this.withExclusive(useRuntime)
   }
@@ -514,6 +595,8 @@ class RecordingRuntime implements DuckDbRuntime {
 
 class RecordingExclusiveRuntime implements DuckDbExclusiveRuntime {
   constructor(private readonly runtime: RecordingRuntime) {}
+
+  discard(): void {}
 
   run(sql: string, values?: readonly DuckDBValue[]): Promise<void> {
     return this.runtime.run(sql, values)
@@ -618,6 +701,12 @@ class PausedRefreshRuntime implements DuckDbRuntime {
     return this.enqueue(() => useRuntime(new PausedRefreshExclusiveRuntime(this)))
   }
 
+  async setup(): Promise<void> {}
+
+  openSession(): Promise<never> {
+    throw new Error("Not used in this test")
+  }
+
   withConnection<T>(useRuntime: (runtime: DuckDbExclusiveRuntime) => Promise<T>): Promise<T> {
     return this.withExclusive(useRuntime)
   }
@@ -660,6 +749,8 @@ class PausedRefreshRuntime implements DuckDbRuntime {
 
 class PausedRefreshExclusiveRuntime implements DuckDbExclusiveRuntime {
   constructor(private readonly runtime: PausedRefreshRuntime) {}
+
+  discard(): void {}
 
   run(sql: string, values?: readonly DuckDBValue[]): Promise<void> {
     void values

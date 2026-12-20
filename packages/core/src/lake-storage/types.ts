@@ -222,6 +222,12 @@ export interface LakeWriteSession {
 export interface LakeStorage {
   readonly standard?: LakeStandardDescriptor
   /**
+   * How many operations (writes, SQL transforms, reads) this provider runs side by side in this
+   * process; further ones wait their turn. Workers size the runs they start at once from it. A
+   * provider that leaves it out is taken to run one at a time.
+   */
+  readonly maxConcurrentOperations?: number
+  /**
    * Whether this provider stores `DatasetVersion.lineage` on every version it commits, as
    * `lineageAtCommit` returns it.
    *

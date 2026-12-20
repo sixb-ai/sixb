@@ -12,10 +12,12 @@ import {
   type DuckDbExclusiveRuntime,
   type DuckDbQueryRuntime,
   type DuckDbRuntime,
+  type DuckDbSession,
   installDuckLakeExtensions,
   setupDuckLake,
 } from "./duckdb-runtime"
 import { DuckLakeReadGate } from "./ducklake-read-gate"
+import { resolveMaxConcurrentOperations } from "./lake-limits"
 import {
   buildAttachStatements,
   buildDetachStatements,
@@ -47,21 +49,33 @@ const CATALOG_RERUN_DELAYS_MS = [0, 100, 250, 500, 1_000, 1_500]
  * attachment. The runtime starts unattached so construction and non-lake setup
  * do not immediately open DuckLake metadata connections; reads and commits
  * attach lazily through `attachedRuntime()`.
+ *
+ * The attachment belongs to the whole DuckDB instance, so every connection sees it attached or
+ * not. Each lake operation holds a lease on it (see `acquireAttachedRuntime`): on a PostgreSQL
+ * catalog, leases are shared and their operations run at once, each on its own connection; what
+ * attaches or detaches takes it alone.
  */
 export class DuckLakeConnectionManager {
   private runtimePromise: Promise<DuckDbRuntime> | undefined
   private installExtensionsPromise: Promise<void> | undefined
   private attachPromise: Promise<void> | undefined
   private refreshPromise: Promise<void> | undefined
-  // Local catalogs need DETACH/ATTACH to refresh metadata visibility. Keep
-  // those attachment changes outside whole read operations so a read cannot
-  // observe the DuckLake alias disappearing between its metadata queries.
-  private attachmentLock: Promise<void> = Promise.resolve()
+  // DETACH/ATTACH must never run under an operation: it would see the DuckLake alias disappear
+  // between its queries, or a transaction lose its catalog.
+  private readonly attachment = new AttachmentLock()
+  /**
+   * A PostgreSQL catalog's leases share the attachment. A local catalog's are all exclusive: it
+   * detaches after each commit to see other processes' (and after every operation for a DuckDB
+   * file, which one process at a time may open), and its commits take a lock of their own. So are
+   * a Quack catalog's, on its one connection (see the constructor).
+   */
+  private readonly sharesAttachment: boolean
+  /** Operations the runtime runs at once. */
+  readonly maxConcurrentOperations: number
   private observedLocalCatalogGeneration: number
   private attached = false
   private closed = false
   private closePromise: Promise<void> | undefined
-  private runtimePoisoned = false
   private pinnedReaders = 0
   private refreshRequested = false
   /** A Quack catalog's server lost this runtime's connections; the next lease attaches again. */
@@ -103,6 +117,9 @@ export class DuckLakeConnectionManager {
       )
     }
     this.maxCatalogCacheBytes = cacheBytes ?? DEFAULT_MAX_CATALOG_CACHE_BYTES
+    this.sharesAttachment = options.catalog.type === "postgres"
+    // The runtime's own limit, not only the leases': what runs without a lease takes its turn too.
+    this.maxConcurrentOperations = resolveMaxConcurrentOperations(options)
   }
 
   async acquireRead(signal?: AbortSignal): Promise<{
@@ -149,13 +166,10 @@ export class DuckLakeConnectionManager {
       if (released) return
       released = true
       this.pinnedReaders--
-      if (signal.aborted || this.closed || this.runtimePoisoned) releaseRead()
+      if (signal.aborted || this.closed) releaseRead()
       // On startup failure the caller still holds its lease and will detach on release.
-      if (starting || this.closed || this.runtimePoisoned) return
-      await this.withAttachmentLock(async () => {
-        if (this.pinnedReaders === 0 && this.refreshRequested) await this.resetRuntimeUnlocked()
-        await this.detachCatalogAfterLease()
-      })
+      if (starting || this.closed) return
+      await this.settleAfterPinnedRead()
     }
     try {
       return await runtime.openReader(sql, { signal, onClose })
@@ -195,12 +209,25 @@ export class DuckLakeConnectionManager {
       this.pinnedReaders--
       read.release()
       if (!this.closed) {
-        await this.withAttachmentLock(async () => {
-          if (this.pinnedReaders === 0 && this.refreshRequested) await this.resetRuntimeUnlocked()
-          await this.detachCatalogAfterLease()
-        })
+        await this.settleAfterPinnedRead()
       }
     }
+  }
+
+  /**
+   * What a reader or a dedicated connection held back while it read the catalog: a reset, and
+   * freeing the catalog copies, which detach. A shared attachment is taken alone only for them.
+   */
+  private async settleAfterPinnedRead(): Promise<void> {
+    if (this.sharesAttachment && !this.refreshRequested) {
+      await this.freeOutgrownCatalogCacheShared()
+      return
+    }
+
+    await this.withAttachmentLock(async () => {
+      if (this.pinnedReaders === 0 && this.refreshRequested) await this.resetRuntimeUnlocked()
+      await this.detachCatalogAfterLease()
+    })
   }
 
   /** Throws `DuckLakeReadsBusy` when reads stay open past the gate's wait. */
@@ -209,7 +236,7 @@ export class DuckLakeConnectionManager {
     run: (runtime: DuckDbExclusiveRuntime) => Promise<T>
   ): Promise<T> {
     return this.reads.withMaintenance(this.untilShutdown(signal), () =>
-      this.withExclusiveAttached(run)
+      this.withAttachedConnection(run, { exclusive: true })
     )
   }
 
@@ -256,12 +283,24 @@ export class DuckLakeConnectionManager {
     })
   }
 
-  async acquireAttachedRuntime(): Promise<DuckLakeAttachedRuntimeLease> {
+  /**
+   * A lease on the attached catalog, until `release()`. Shared leases run together; an exclusive
+   * one runs alone, after those before it, for what changes the attachment or the whole catalog.
+   * Only a PostgreSQL catalog's leases share it (see `sharesAttachment`). The lease ends before a
+   * streaming read yields rows: an open reader only keeps the attachment.
+   */
+  async acquireAttachedRuntime(
+    options: { readonly exclusive?: boolean } = {}
+  ): Promise<DuckLakeAttachedRuntimeLease> {
     this.assertOpen()
+    const exclusive = options.exclusive === true || !this.sharesAttachment
 
-    // Keep attachment changes and native-query preparation outside each other's critical section.
-    // The lease ends before rows are yielded; an active reader only retains the attachment.
-    const releaseLock = await this.acquireAttachmentLock()
+    // A shared lease cannot attach again under the others: that takes the attachment alone.
+    if (!exclusive && this.reattachRequested) {
+      await this.withAttachmentLock(() => this.reattachIfRequestedUnlocked())
+    }
+
+    const releaseLock = await this.attachment.acquire(exclusive)
     let released = false
     const release = async () => {
       if (released) {
@@ -269,24 +308,24 @@ export class DuckLakeConnectionManager {
       }
 
       released = true
+      if (!exclusive) {
+        releaseLock()
+        await this.freeOutgrownCatalogCacheShared()
+        return
+      }
+
       try {
-        if (this.runtimePoisoned) {
-          await this.discardRuntimeUnlocked()
-          this.runtimePoisoned = false
-        } else {
-          await this.detachCatalogAfterLease()
-        }
+        await this.detachCatalogAfterLease()
       } finally {
         releaseLock()
       }
     }
 
     try {
-      if (this.reattachRequested) {
-        this.reattachRequested = false
-        await this.resetRuntimeUnlocked()
+      if (exclusive) {
+        await this.reattachIfRequestedUnlocked()
+        await this.refreshForExternalChangesUnlocked()
       }
-      await this.refreshForExternalChangesUnlocked()
       const runtime = await this.attachedRuntime()
       return { runtime, release }
     } catch (error) {
@@ -295,15 +334,29 @@ export class DuckLakeConnectionManager {
     }
   }
 
-  async withExclusiveAttached<T>(run: (runtime: DuckDbExclusiveRuntime) => Promise<T>): Promise<T> {
+  /**
+   * Runs `run` attached, on one connection it has to itself: the session's when given, where its
+   * staged rows are. `exclusive` keeps this provider's other lake operations out meanwhile.
+   */
+  async withAttachedConnection<T>(
+    run: (runtime: DuckDbExclusiveRuntime) => Promise<T>,
+    options: { readonly exclusive?: boolean; readonly session?: DuckDbSession } = {}
+  ): Promise<T> {
     return this.rerunWhenConnectionLost(async () => {
-      const lease = await this.acquireAttachedRuntime()
+      const lease = await this.acquireAttachedRuntime(options)
       try {
-        return await lease.runtime.withExclusive(run)
+        return await lease.runtime.withExclusive(run, options.session)
       } finally {
         await lease.release()
       }
     })
+  }
+
+  private async reattachIfRequestedUnlocked(): Promise<void> {
+    if (this.reattachRequested) {
+      this.reattachRequested = false
+      await this.resetRuntimeUnlocked()
+    }
   }
 
   /**
@@ -335,7 +388,11 @@ export class DuckLakeConnectionManager {
     }
   }
 
-  async stagingRuntime(): Promise<DuckDbRuntime> {
+  /**
+   * A session to stage a write's rows on: DuckDB temp tables belong to their connection, and the
+   * commit runs on the same one.
+   */
+  async stagingSession(): Promise<DuckDbSession> {
     const runtime = await this.runtime()
 
     if (!isServerCatalog(this.options.catalog)) {
@@ -345,7 +402,7 @@ export class DuckLakeConnectionManager {
       await this.detachRuntime()
     }
 
-    return runtime
+    return runtime.openSession()
   }
 
   /**
@@ -356,7 +413,7 @@ export class DuckLakeConnectionManager {
   async createRuntime(): Promise<DuckDbRuntime> {
     this.assertOpen()
 
-    const runtime = await createDuckDbRuntime(this.options.duckdb)
+    const runtime = await createDuckDbRuntime(this.options.duckdb, this.maxConcurrentOperations)
     try {
       await this.ensureExtensionsInstalled(runtime)
       await setupDuckLake(runtime, this.options, {
@@ -374,12 +431,7 @@ export class DuckLakeConnectionManager {
   }
 
   async resetRuntime(): Promise<void> {
-    const releaseLock = await this.acquireAttachmentLock()
-    try {
-      await this.resetRuntimeUnlocked()
-    } finally {
-      releaseLock()
-    }
+    await this.withAttachmentLock(() => this.resetRuntimeUnlocked())
   }
 
   private async resetRuntimeUnlocked(): Promise<void> {
@@ -623,22 +675,13 @@ export class DuckLakeConnectionManager {
     await this.withAttachmentLock(() => this.detachRuntimeUnlocked())
   }
 
-  /**
-   * Mark the active runtime as unusable for reuse. The next lease release
-   * discards the connection so session state that could not be cleaned up
-   * (such as a SET pragma whose RESET failed) cannot reach a later operation.
-   */
-  poisonRuntime(): void {
-    this.runtimePoisoned = true
-  }
-
   private async detachCatalogAfterLease(): Promise<void> {
     if (!this.attached || this.pinnedReaders > 0) {
       return
     }
 
     if (this.options.catalog.type !== "duckdb") {
-      await this.freeOutgrownCatalogCache()
+      await this.freeOutgrownCatalogCacheUnlocked()
       return
     }
 
@@ -674,42 +717,67 @@ export class DuckLakeConnectionManager {
    * catalog that is unreachable then fails that lease as it would have, and the runtime, with the
    * rows open writes staged on it, stays (see `keepRuntimeAfterFailedAttach`). An open reader
    * still needs the catalog, so the copies stay until none is left.
+   *
+   * The caller holds the attachment alone.
    */
-  private async freeOutgrownCatalogCache(): Promise<void> {
-    const budget = this.maxCatalogCacheBytes
-    if (budget === false || this.closed) {
-      return
-    }
-
+  private async freeOutgrownCatalogCacheUnlocked(): Promise<void> {
     try {
-      const runtime = await this.runtime()
-      const cached = await runtime.objectCacheBytes()
-
-      if (this.catalogCacheBaseline === undefined) {
-        if (cached > this.catalogCacheFloor) {
-          this.catalogCacheBaseline = cached
-        }
-        return
-      }
-
-      if (cached - this.catalogCacheBaseline > budget) {
+      if (await this.catalogCacheOutgrown()) {
         await this.detachRuntimeUnlocked()
       }
     } catch (error) {
       // The lease's work is done: never fail it for this. The next lease tries again.
-      if (this.closed || this.catalogCacheWarned) {
-        return
-      }
-
-      this.catalogCacheWarned = true
-      const reason = withoutCatalogSecrets(
-        error instanceof Error ? error.message : String(error),
-        this.options.catalog
-      )
-      console.warn(
-        `[SixbDuckLake] Could not free the catalog copies DuckLake cached (${reason}). The next operation tries again.`
-      )
+      this.warnCatalogCacheOnce(error)
     }
+  }
+
+  /** After a shared lease: measured beside the others, and detached alone only once outgrown. */
+  private async freeOutgrownCatalogCacheShared(): Promise<void> {
+    let outgrown: boolean
+    try {
+      outgrown = await this.catalogCacheOutgrown()
+    } catch (error) {
+      this.warnCatalogCacheOnce(error)
+      return
+    }
+
+    if (outgrown) {
+      await this.withAttachmentLock(() => this.freeOutgrownCatalogCacheUnlocked())
+    }
+  }
+
+  private async catalogCacheOutgrown(): Promise<boolean> {
+    const budget = this.maxCatalogCacheBytes
+    if (budget === false || this.closed || !this.attached || this.pinnedReaders > 0) {
+      return false
+    }
+
+    const runtime = await this.runtime()
+    const cached = await runtime.objectCacheBytes()
+
+    if (this.catalogCacheBaseline === undefined) {
+      if (cached > this.catalogCacheFloor) {
+        this.catalogCacheBaseline = cached
+      }
+      return false
+    }
+
+    return cached - this.catalogCacheBaseline > budget
+  }
+
+  private warnCatalogCacheOnce(error: unknown): void {
+    if (this.closed || this.catalogCacheWarned) {
+      return
+    }
+
+    this.catalogCacheWarned = true
+    const reason = withoutCatalogSecrets(
+      error instanceof Error ? error.message : String(error),
+      this.options.catalog
+    )
+    console.warn(
+      `[SixbDuckLake] Could not free the catalog copies DuckLake cached (${reason}). The next operation tries again.`
+    )
   }
 
   // Close and forget the current runtime so the next `runtime()` builds a fresh
@@ -738,33 +806,13 @@ export class DuckLakeConnectionManager {
     this.attached = false
   }
 
+  /** Runs `run` holding the attachment alone. */
   private async withAttachmentLock<T>(run: () => Promise<T>): Promise<T> {
-    const releaseLock = await this.acquireAttachmentLock()
+    const releaseLock = await this.attachment.acquire(true)
     try {
       return await run()
     } finally {
       releaseLock()
-    }
-  }
-
-  private async acquireAttachmentLock(): Promise<() => void> {
-    const previous = this.attachmentLock.catch(() => {})
-    let release!: () => void
-    const current = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    this.attachmentLock = previous.then(() => current)
-
-    await previous
-
-    let released = false
-    return () => {
-      if (released) {
-        return
-      }
-
-      released = true
-      release()
     }
   }
 
@@ -804,6 +852,45 @@ export class DuckLakeConnectionManager {
       }
     } finally {
       await runtime.close()
+    }
+  }
+}
+
+/**
+ * Leases on the attachment: shared ones run together, an exclusive one alone, in the order they
+ * asked. An exclusive lease that waits holds back the shared ones that ask after it.
+ */
+class AttachmentLock {
+  private shared = 0
+  private exclusive = false
+  private readonly waiting: { readonly exclusive: boolean; readonly grant: () => void }[] = []
+
+  acquire(exclusive: boolean): Promise<() => void> {
+    return new Promise((resolve) => {
+      this.waiting.push({ exclusive, grant: () => resolve(this.releaser(exclusive)) })
+      this.grantWaiting()
+    })
+  }
+
+  private releaser(exclusive: boolean): () => void {
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      if (exclusive) this.exclusive = false
+      else this.shared--
+      this.grantWaiting()
+    }
+  }
+
+  private grantWaiting(): void {
+    for (let next = this.waiting[0]; next !== undefined; next = this.waiting[0]) {
+      if (this.exclusive || (next.exclusive && this.shared > 0)) return
+
+      this.waiting.shift()
+      if (next.exclusive) this.exclusive = true
+      else this.shared++
+      next.grant()
     }
   }
 }

@@ -10,6 +10,7 @@ import {
   type DuckDbRuntime,
   setupDuckLake,
 } from "../src/internal/duckdb-runtime"
+import type { DuckLakeConnectionManager } from "../src/internal/ducklake-connection-manager"
 import { encodeDatasetTableName } from "../src/internal/names"
 import { quoteSqlString } from "../src/internal/sql"
 import { createLocalDuckLakeStorage, localDuckLakeOptions } from "./test-utils"
@@ -370,7 +371,10 @@ describe("DuckLakeStorage dataset metadata", () => {
     const schemaEvolution = storage.createDataset(evolvedSchemaDataset)
     await withTimeout(pause.paused, "schema evolution did not begin a transaction")
 
-    const concurrentCommitBlock = runtime.withExclusive(async (runtime) => {
+    // A commit holds a lease on the attachment; the runtime's connections alone run side by side.
+    const connections = (storage as unknown as { readonly connections: DuckLakeConnectionManager })
+      .connections
+    const concurrentCommitBlock = connections.withAttachedConnection(async (runtime) => {
       await runtime.run("BEGIN TRANSACTION")
       await runtime.run("COMMIT")
     })
@@ -496,9 +500,10 @@ function pauseAfterNextBeginTransaction(runtime: DuckDbRuntime): {
     await pauseIfNeeded(sql)
   }
 
-  runtime.withExclusive = (useRuntime) =>
-    originalWithExclusive((exclusiveRuntime) =>
-      useRuntime(wrapExclusiveRuntime(exclusiveRuntime, pauseIfNeeded))
+  runtime.withExclusive = (useRuntime, session) =>
+    originalWithExclusive(
+      (exclusiveRuntime) => useRuntime(wrapExclusiveRuntime(exclusiveRuntime, pauseIfNeeded)),
+      session
     )
 
   return {
@@ -518,22 +523,25 @@ function failNextExclusiveRun(
   const statements: string[] = []
   let failed = false
 
-  runtime.withExclusive = (useRuntime) =>
-    originalWithExclusive((exclusiveRuntime) =>
-      useRuntime({
-        run: async (sql, values) => {
-          statements.push(sql)
-          if (!failed && matches(sql)) {
-            failed = true
-            throw new Error("injected DDL failure")
-          }
-          await exclusiveRuntime.run(sql, values)
-        },
-        runStatements: (sql) => exclusiveRuntime.runStatements(sql),
-        query: (sql, values) => exclusiveRuntime.query(sql, values),
-        withAppender: (tableName, useAppender) =>
-          exclusiveRuntime.withAppender(tableName, useAppender),
-      })
+  runtime.withExclusive = (useRuntime, session) =>
+    originalWithExclusive(
+      (exclusiveRuntime) =>
+        useRuntime({
+          run: async (sql, values) => {
+            statements.push(sql)
+            if (!failed && matches(sql)) {
+              failed = true
+              throw new Error("injected DDL failure")
+            }
+            await exclusiveRuntime.run(sql, values)
+          },
+          runStatements: (sql) => exclusiveRuntime.runStatements(sql),
+          query: (sql, values) => exclusiveRuntime.query(sql, values),
+          withAppender: (tableName, useAppender) =>
+            exclusiveRuntime.withAppender(tableName, useAppender),
+          discard: () => exclusiveRuntime.discard(),
+        }),
+      session
     )
 
   return {
@@ -585,6 +593,7 @@ function wrapExclusiveRuntime(
     runStatements: (statements) => runtime.runStatements(statements),
     query: (sql, values) => runtime.query(sql, values),
     withAppender: (tableName, useAppender) => runtime.withAppender(tableName, useAppender),
+    discard: () => runtime.discard(),
   }
 }
 

@@ -12,12 +12,14 @@ import {
   getDatasetPrimaryKeyColumns,
   LakeStorageError,
 } from "@sixb/core/lake-storage"
-import type { DuckDbRuntime } from "./duckdb-runtime"
+import type { DuckDbSession } from "./duckdb-runtime"
 import { appendDatasetRow } from "./row-appender"
 import { datasetSchemaToDuckDbColumnsSql } from "./schema"
 import { quoteIdentifier } from "./sql"
 
 export interface DuckLakeCommitWriteInput {
+  /** The connection the rows are staged on, which commits them. */
+  readonly session: DuckDbSession
   readonly write: BeginDatasetWriteInput
   readonly commit?: CommitDatasetWriteInput
   readonly stagingTableName: string
@@ -27,13 +29,13 @@ export interface DuckLakeCommitWriteInput {
 type DuckLakeCommitWrite = (options: DuckLakeCommitWriteInput) => Promise<DatasetWriteCommitResult>
 
 // Rows are staged in bounded in-memory batches so a slow source iterable never
-// holds the DuckDB runtime queue. Only the per-batch appender flush takes a
-// queue slot. 1000 keeps memory bounded while amortizing appender open/close.
+// holds a turn of the DuckDB runtime. Only the per-batch appender flush takes
+// one. 1000 keeps memory bounded while amortizing appender open/close.
 const WRITE_ROW_BATCH_SIZE = 1000
 
 interface CreateDuckLakeWriteSessionInput {
   readonly commitWrite: DuckLakeCommitWrite
-  readonly runtime: DuckDbRuntime
+  readonly session: DuckDbSession
   readonly write: BeginDatasetWriteInput
 }
 
@@ -42,16 +44,21 @@ export async function createDuckLakeWriteSession(
 ): Promise<LakeWriteSession> {
   const stagingTableName = `sixb_write_${randomUUID().replaceAll("-", "")}`
 
-  // The temp table lives only on this runtime connection. That keeps
+  // The temp table lives only on the session's connection. That keeps
   // partially written rows invisible until DuckLakeStorage commits them into
   // the durable dataset table.
-  await input.runtime.run(
-    `CREATE TEMP TABLE ${quoteIdentifier(stagingTableName)} (${datasetSchemaToDuckDbColumnsSql(
-      input.write.dataset.schema
-    )})`
-  )
+  try {
+    await input.session.run(
+      `CREATE TEMP TABLE ${quoteIdentifier(stagingTableName)} (${datasetSchemaToDuckDbColumnsSql(
+        input.write.dataset.schema
+      )})`
+    )
+  } catch (error) {
+    await input.session.close()
+    throw error
+  }
 
-  return new DuckLakeWriteSession(input.commitWrite, input.runtime, input.write, stagingTableName)
+  return new DuckLakeWriteSession(input.commitWrite, input.session, input.write, stagingTableName)
 }
 
 /**
@@ -69,7 +76,7 @@ class DuckLakeWriteSession implements LakeWriteSession {
 
   constructor(
     private readonly commitWrite: DuckLakeCommitWrite,
-    private readonly runtime: DuckDbRuntime,
+    private readonly session: DuckDbSession,
     private readonly input: BeginDatasetWriteInput,
     private readonly stagingTableName: string
   ) {}
@@ -77,9 +84,9 @@ class DuckLakeWriteSession implements LakeWriteSession {
   async writeRows(rows: Iterable<DatasetRow> | AsyncIterable<DatasetRow>): Promise<void> {
     this.assertOpen()
 
-    // Drain and validate the source OUTSIDE the DuckDB queue so slow external
-    // reads (pagination, APIs, SFTP, retries) never hold a runtime slot. Only
-    // appendBatchToStagingTable below briefly enters the queue.
+    // Drain and validate the source OUTSIDE the DuckDB runtime's turns so slow
+    // external reads (pagination, APIs, SFTP, retries) never hold one. Only
+    // appendBatchToStagingTable below briefly takes a turn.
     let batch: DatasetRow[] = []
     let batchPrimaryKeys = new Set<string>()
     for await (const row of rows) {
@@ -122,9 +129,9 @@ class DuckLakeWriteSession implements LakeWriteSession {
     batch: readonly DatasetRow[],
     primaryKeys: ReadonlySet<string>
   ): Promise<void> {
-    // Synchronous callback: no awaits inside the queue slot. The appender
+    // Synchronous callback: no awaits inside the turn. The appender
     // buffers and flushes the whole batch into the staging temp table on close.
-    await this.runtime.withAppender(this.stagingTableName, (appender) => {
+    await this.session.withAppender(this.stagingTableName, (appender) => {
       for (const [index, row] of batch.entries()) {
         appendDatasetRow(appender, this.input.dataset.schema, row, this.rowsWritten + index)
       }
@@ -144,6 +151,7 @@ class DuckLakeWriteSession implements LakeWriteSession {
     let committed = false
     try {
       const result = await this.commitWrite({
+        session: this.session,
         write: this.input,
         commit: input,
         rowsWritten: this.rowsWritten,
@@ -184,15 +192,9 @@ class DuckLakeWriteSession implements LakeWriteSession {
 
     this.cleanedUp = true
     this.stagedPrimaryKeys.clear()
-    await this.dropStagingTable()
-  }
-
-  private async dropStagingTable(): Promise<void> {
-    try {
-      await this.runtime.run(`DROP TABLE IF EXISTS ${quoteIdentifier(this.stagingTableName)}`)
-    } catch {
-      // Preserve the commit/abort failure. Temp tables are connection-scoped
-      // and will disappear when the storage runtime closes.
-    }
+    // Closing the session drops its temp tables with its connection.
+    await this.session.close().catch(() => {
+      // Preserve the commit/abort failure. The runtime closes what is left when it closes.
+    })
   }
 }

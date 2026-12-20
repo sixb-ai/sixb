@@ -44,6 +44,10 @@ export class DuckLakeStorage implements LakeStorageWithSql<"duckdb"> {
    */
   readonly branches: DuckLakeBranches<DuckLakeStorage> | undefined
 
+  get maxConcurrentOperations(): number {
+    return this.connections.maxConcurrentOperations
+  }
+
   private readonly connections: DuckLakeConnectionManager
   private readonly datasets: DuckLakeDatasetCatalog
   private readonly rows: DuckLakeRowReader
@@ -103,7 +107,7 @@ export class DuckLakeStorage implements LakeStorageWithSql<"duckdb"> {
       (dataset) => this.compaction.afterCommit(dataset)
     )
     this.compaction = new DuckLakeCompaction(normalizedOptions, this.connections, (run) =>
-      this.writes.withCommitRuntime(run)
+      this.writes.withCommitRuntime(undefined, run)
     )
     this.sql = new DuckLakeSqlExecutor(
       normalizedOptions,
