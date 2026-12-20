@@ -166,7 +166,11 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
 
       const objects = uniqueSorted(request.objects, objectRefKey, objectRefSortKey)
       for (let offset = 0; offset < objects.length; offset += input.pageRows) {
-        const states = await reader.objectStates(objects.slice(offset, offset + input.pageRows))
+        const refs = objects.slice(offset, offset + input.pageRows)
+        let states = await reader.objectStates(refs)
+        if (await this.locks.lockHidden(session.header.commit.projectId, states)) {
+          states = await reader.objectStates(refs)
+        }
         for (const state of states) this.locks.assertStillAbsent(state.effective)
         yield { objects: states, links: [], linkScopes: [], points: [] }
       }

@@ -420,7 +420,10 @@ export interface MaterializationObjectLocks {
   readonly exists?: readonly OntologyObjectRef[]
   /** Written, or the source of a link that is. */
   readonly writes?: readonly OntologyObjectRef[]
-  /** Written, and brought into existence when they are absent. */
+  /**
+   * Written, and brought into existence when they are absent. Two commits may name one object here:
+   * they meet as they write it, or an edit of it that keeps it absent.
+   */
   readonly creates?: readonly OntologyObjectRef[]
   readonly deletes?: readonly OntologyObjectRef[]
 }

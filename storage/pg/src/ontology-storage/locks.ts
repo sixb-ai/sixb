@@ -6,6 +6,7 @@ import {
 } from "@sixb/core/internal/materialization"
 import {
   type LockMaterializationInput,
+  type MaterializationObjectState,
   type MaterializationPlanHeader,
   type MaterializationTypeLocks,
   StorageTransactionError,
@@ -77,6 +78,8 @@ export class PgCommitLocks {
   private readonly keys = new Map<string, AdvisoryLockMode>()
   /** Objects this commit may create, absent when it locked them: see `assertStillAbsent`. */
   private readonly toCreate = new Set<string>()
+  /** Absent objects whose edits' row this commit holds: see `lockHidden`. */
+  private readonly hidden = new Set<string>()
   /** Of each type's absence locks, the one this transaction takes to create objects. */
   private readonly creatingLock = takeCreatingLock()
 
@@ -140,6 +143,27 @@ export class PgCommitLocks {
       `[SixbPg] Object '${effective.ref.objectTypeId}:${effective.ref.primaryId}' was created by another commit while this one was creating it.`,
       { code: "serialization_failure" }
     )
+  }
+
+  /**
+   * Two commits that may create one object share its absence, and meet at the primary key. Where an
+   * edit hides the object, one of them may create nothing: a chunk writes what its source asserts
+   * and leaves the object deleted. They then meet at the edits' row, which stands for the object.
+   * Returns whether it locked one: what was read before may have changed since.
+   */
+  async lockHidden(
+    projectId: string,
+    states: readonly MaterializationObjectState[]
+  ): Promise<boolean> {
+    const hidden = states
+      .filter(({ effective, override }) => !effective && override)
+      .map(({ ref }) => ref)
+      .filter((ref) => this.toCreate.has(objectRefKey(ref)) && !this.hidden.has(objectRefKey(ref)))
+    if (hidden.length === 0) return false
+
+    await this.lockOverrideRows(projectId, hidden)
+    for (const ref of hidden) this.hidden.add(objectRefKey(ref))
+    return true
   }
 
   /**
@@ -236,6 +260,24 @@ export class PgCommitLocks {
 
     const found = await pipelined(Object.fromEntries(statements.entries()))
     return new Set(Object.values(found).flat())
+  }
+
+  private async lockOverrideRows(
+    projectId: string,
+    refs: readonly OntologyObjectRef[]
+  ): Promise<void> {
+    const wanted = refs.map((ref): WantedObject => ({ ref, mode: "write" }))
+    const statements = lockRuns(wanted).map(
+      ({ objectTypeId, primaryIds }) => this.sql`
+        SELECT FROM ontology_object_overrides
+        WHERE project_id = ${projectId}
+          AND object_type_id = ${objectTypeId}
+          AND primary_id = ANY(${primaryIds}::text[])
+        ORDER BY primary_id COLLATE "C"
+        FOR NO KEY UPDATE
+      `
+    )
+    await pipelined(Object.fromEntries(statements.entries()))
   }
 }
 

@@ -15,7 +15,7 @@ import type { MaterializationStateRequestChunk } from "../../storage/ontology"
 
 /**
  * Builds the state an ordered edit commit reads first. Links follow the existence of their ends, so
- * those of an object being created are read next, once it is known not to exist yet (`load-state.ts`).
+ * those of an object being created or restored are read next, once it is known not to exist yet (`load-state.ts`).
  */
 export function buildEditReadSet(
   ontology: OntologyRegistry,
@@ -33,7 +33,7 @@ export function buildEditReadSet(
       if (!ontology.getObjectTypeById(operation.ref.objectTypeId)) continue
       objects.set(objectRefKey(operation.ref), operation.ref)
       written.add(objectRefKey(operation.ref))
-      if (operation.kind === "object.delete" || operation.kind === "object.restore") {
+      if (operation.kind === "object.delete") {
         incidentObjects.set(objectRefKey(operation.ref), operation.ref)
       }
       continue

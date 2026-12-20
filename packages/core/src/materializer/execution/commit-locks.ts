@@ -110,8 +110,9 @@ function editObjectLocks(
   return {
     exists: existenceOnly,
     writes: [...objects.filter((ref) => !onlyExist.has(ref)), ...alsoWritten],
+    // A restore may leave the object absent: it relies on the absence, and creates nothing.
     creates: named
-      .filter(({ kind }) => kind !== "object.patch" && kind !== "object.delete")
+      .filter(({ kind }) => kind === "object.create" || kind === "object.upsert")
       .map(({ ref }) => ref),
     deletes: named.filter(({ kind }) => kind === "object.delete").map(({ ref }) => ref),
   }
