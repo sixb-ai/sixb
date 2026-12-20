@@ -94,6 +94,38 @@ export async function claimPgUniqueValues(
   return written
 }
 
+/**
+ * Gives up the candidates' values. One whose row already names another object, or none, is simply no
+ * longer the candidate's.
+ *
+ * Both steps are materialized. Merged into the delete, the lookup is a join the planner may hash on
+ * the property alone, guessing few candidates: a commit that gives up n values compares each of
+ * them with every value stored.
+ */
+export async function releasePgUniqueValues(
+  sql: SQLClient,
+  projectId: string,
+  candidates: Query
+): Promise<void> {
+  await sql`
+    WITH candidates AS MATERIALIZED (${candidates}),
+    released AS MATERIALIZED (
+      SELECT candidates.object_type_id, candidates.property_id, held.value_hash
+      FROM candidates
+      CROSS JOIN LATERAL (
+        ${heldValue(sql, projectId)}
+          AND stored.primary_id = candidates.primary_id
+        LIMIT 1
+      ) AS held
+    )
+    DELETE FROM object_unique_values AS stored USING released
+    WHERE stored.project_id = ${projectId}
+      AND stored.object_type_id = released.object_type_id
+      AND stored.property_id = released.property_id
+      AND stored.value_hash = released.value_hash
+  `
+}
+
 /** Throws unless each candidate holds its value, now that every candidate was inserted. */
 async function assertNoOtherHolder(
   sql: SQLClient,
