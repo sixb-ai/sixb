@@ -7,6 +7,8 @@ auth, agents, the immutable execution and AI usage ledgers, timeseries, and the 
 actions, syncs, pipelines, projections, workflows, webhooks, and managed connector connections.
 This is the provider to use for anything you intend to operate.
 
+Needs PostgreSQL 14 or later: `migrate()` refuses an older server before it changes anything.
+
 ## Install
 
 ```bash

@@ -171,7 +171,9 @@ export function createPostgresMigrator(params: {
         rows: await readPostgresHistory(params.sql, params.schemaName, params.migrations.adapterId),
       })
     },
-    migrate() {
+    async migrate() {
+      await requireSupportedServer(params.sql)
+
       return withPostgresMigrationLock(params, async (sql) => {
         const session = postgresMigrationSession(sql, params.schemaName)
         return runMigrationSet({
@@ -322,6 +324,23 @@ async function readPostgresHistory(
     [adapterId]
   )
   return rows.map(rowToMigrationRecord)
+}
+
+/** The oldest PostgreSQL the migrations and queries are written for. */
+const MINIMUM_POSTGRES_MAJOR = 14
+
+/** Refuses an older server before any schema change, instead of failing inside one of them. */
+async function requireSupportedServer(sql: SQL): Promise<void> {
+  const [server] = await sql.unsafe<{ number: number; version: string }[]>(`
+    SELECT current_setting('server_version_num')::int AS number,
+      current_setting('server_version') AS version
+  `)
+  if (server && server.number >= MINIMUM_POSTGRES_MAJOR * 10_000) return
+
+  throw new Error(
+    `[SixbPg] Sixb needs PostgreSQL ${MINIMUM_POSTGRES_MAJOR} or later; this server runs ` +
+      `${server?.version}. Nothing was migrated: upgrade the server, then start again.`
+  )
 }
 
 async function withPostgresMigrationLock<T>(

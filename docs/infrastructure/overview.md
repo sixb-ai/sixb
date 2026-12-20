@@ -11,7 +11,7 @@ The `storage` provider stores objects, relationships, telemetry, authentication 
 | Provider | Use for |
 | --- | --- |
 | <a href="https://github.com/sixb-ai/sixb/tree/main/storage/sqlite#readme" target="_blank" rel="noopener noreferrer">SQLite</a> | Persistent local development. |
-| <a href="https://github.com/sixb-ai/sixb/tree/main/storage/pg#readme" target="_blank" rel="noopener noreferrer">PostgreSQL</a> | Shared storage for production services. |
+| <a href="https://github.com/sixb-ai/sixb/tree/main/storage/pg#readme" target="_blank" rel="noopener noreferrer">PostgreSQL</a> | Shared storage for production services. Needs PostgreSQL 14 or later. |
 
 ## Dataset storage
 
