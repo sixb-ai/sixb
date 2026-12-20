@@ -224,7 +224,7 @@ writes to a run's row:
 
 | Write | Row lock | While a commit holds the fence |
 |---|---|---|
-| Lease renewal, hand-back (token unchanged) | `FOR NO KEY UPDATE` | goes on |
+| Lease renewal, hand-back, progress (token unchanged) | `FOR NO KEY UPDATE` | goes on |
 | Claim, reclaim after the lease lapsed (new token) | `FOR UPDATE … SKIP LOCKED` | passes the run by |
 | Finish: succeeded, failed, cancelled, superseded (token cleared) | `FOR UPDATE` | waits |
 | Delete | `FOR UPDATE` | waits |

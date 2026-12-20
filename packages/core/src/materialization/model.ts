@@ -227,7 +227,10 @@ export interface ProjectionSourceReplacement {
   readonly source: ProjectionSourceRef
   readonly datasetVersion: PinnedDatasetVersion
   readonly execution: ProjectionExecution
-  /** Without a base, entries replace the whole source. With a base, unchanged roots are retained. */
+  /**
+   * Without a base, every root of the version: the source loses those it does not name. With a
+   * base, what changed since the version the source holds.
+   */
   readonly entries: AsyncIterable<ProjectionSourceEntry | ProjectionSourceDeletion>
   readonly base?: ProjectionSourceBase
   /**
@@ -237,6 +240,8 @@ export interface ProjectionSourceReplacement {
    */
   readonly sourceReadAt?: string
   readonly signal?: AbortSignal
+  /** Called after each commit of the replacement, which takes as many as its size asks for. */
+  readonly onCommit?: (commit: ProjectionCommitResult) => void
 }
 
 interface ProjectionRunFinishBase {
@@ -437,7 +442,7 @@ export interface EditCommitResult extends BaseCommitResult {
 
 export interface ProjectionCommitResult extends BaseCommitResult {
   readonly kind: "projection"
-  readonly counts: EffectiveChangeCounts
+  readonly counts?: EffectiveChangeCounts
 }
 
 export interface TelemetryCommitResult extends BaseCommitResult {

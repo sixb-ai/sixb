@@ -1,4 +1,7 @@
 import type {
+  OntologyLinkRef,
+  OntologyLinkScopeRef,
+  OntologyObjectRef,
   PinnedDatasetVersion,
   ProjectionEntityRef,
   ProjectionExecution,
@@ -38,6 +41,8 @@ export interface OntologySourceRecord {
    * delta of this source, whatever else changed. Null for a source written before it was kept.
    */
   readonly assertionRevision: string | null
+  /** The run applying a version in chunks, until it closes the source; null once whole. */
+  readonly applying: SourceApplication | null
   readonly base?: ProjectionSourceBase
   /**
    * Staged from a read of the whole dataset version as a delta of `base`: the roots whose
@@ -55,6 +60,31 @@ export interface OntologySourceRecord {
   readonly terminalAt: string | null
   readonly lastCommitId: string | null
   readonly updatedAt: string
+}
+
+/**
+ * A run that changed part of a source and has not finished. The source's dataset version and
+ * revisions still say what it last held whole, unless it never did.
+ */
+export interface SourceApplication {
+  readonly projectionRunId: string
+  /** No run has finished this source yet: its dataset version and revisions are this run's. */
+  readonly first: boolean
+  /**
+   * The run started from a source that held its whole version, under a definition that asserts
+   * what that version's did. Then every root the run may have changed is among the dataset's
+   * changes since that version, and the same run may read only those again. Any other run reads
+   * the whole version.
+   */
+  readonly changesSuffice: boolean
+  /** The versions whose runs changed part of the source since it was whole, this run's included. */
+  readonly versions: readonly SourceVersion[]
+}
+
+/** A dataset version, as one revision of the projection reads it. */
+export interface SourceVersion {
+  readonly datasetVersion: PinnedDatasetVersion
+  readonly projectionRevision: string
 }
 
 export interface StoredSourceObjectAssertion {
@@ -84,6 +114,80 @@ export interface ListActiveOntologySourcesInput {
   readonly projectId: string
 }
 
+export interface ReadLiveSourceRootsInput {
+  readonly projectId: string
+  readonly source: ProjectionSourceRef
+  /** Roots a page holds at most. */
+  readonly pageRows: number
+}
+
+export interface ReadSourceRootsInput {
+  readonly projectId: string
+  readonly source: ProjectionSourceRef
+  readonly roots: readonly ProjectionEntityRef[]
+}
+
+/** What a live root asserted, as the chunk that changes it needs it. */
+export interface StoredSourceRoot extends LiveSourceRoot {
+  /** The links it asserts: they change with it. */
+  readonly links: readonly OntologyLinkRef[]
+}
+
+export interface ListSourceScopeLinksInput {
+  readonly projectId: string
+  readonly source: ProjectionSourceRef
+  readonly scopes: readonly OntologyLinkScopeRef[]
+}
+
+export interface ListCreatedObjectsInput {
+  readonly projectId: string
+  readonly objectTypeId: string
+  /** Only objects whose edit is older: exclusive. */
+  readonly editedBefore: string
+  /** The primary id the page starts after. */
+  readonly after?: string
+  readonly limit: number
+}
+
+/** A root, with every assertion it makes from now on. */
+export interface SourceRootWrite {
+  readonly root: ProjectionEntityRef
+  readonly assertions: readonly ProjectionSourceAssertion[]
+  /** What the assertions hash to (`hashSourceRootAssertions`). */
+  readonly assertionsHash: string
+}
+
+/**
+ * Where a chunk stands in its run:
+ * - `opens`: the first commit of a run that takes several. The source, created if need be, is
+ *   `applying` the run's version.
+ * - `continues`: the source's record stays as it is, so chunks commit side by side.
+ * - `closes`: the source holds the run's version, and nothing is `applying`.
+ */
+export type SourceChunkStep =
+  | { readonly kind: "opens"; readonly applying: SourceApplication }
+  | { readonly kind: "continues" }
+  | { readonly kind: "closes" }
+
+export interface WriteSourceChunkInput {
+  readonly projectId: string
+  readonly source: ProjectionSourceRef
+  readonly projectionRunId: string
+  readonly projectionKind: "object" | "link"
+  readonly datasetVersion: PinnedDatasetVersion
+  readonly projectionRevision: string
+  readonly ownershipHash: string
+  readonly ontologyRevision: string
+  readonly assertionRevision: string
+  readonly step: SourceChunkStep
+  /** Each root is named once, across `writes` and `deletes`. */
+  readonly writes: readonly SourceRootWrite[]
+  /** One the source does not hold is no conflict. */
+  readonly deletes: readonly ProjectionEntityRef[]
+  readonly commitId: string
+  readonly committedAt: string
+}
+
 /** A page of a source's live roots, after `after` in root-key order. */
 export interface ListLiveSourceRootsInput {
   readonly projectId: string
@@ -103,15 +207,9 @@ export interface LiveSourceRoot {
   readonly assertionsHash: string | null
 }
 
-/**
- * What one source applied: the dataset version its active materialization replaced the source
- * with, under which projection revision. A delta applies like a full replacement by its version,
- * so the version describes every value of the source.
- */
-export interface ActiveOntologySource {
+/** One dataset version whose values a source holds, under the projection revision that read it. */
+export interface ActiveOntologySource extends SourceVersion {
   readonly source: ProjectionSourceRef
-  readonly datasetVersion: PinnedDatasetVersion
-  readonly projectionRevision: string
 }
 
 export interface BeginSourceMaterializationInput {
@@ -264,13 +362,33 @@ export interface OntologySourceStorage {
   stageRows(input: StageSourceRowsInput): Promise<StageSourceRowsResult>
   markReady(input: MarkSourceMaterializationReadyInput): Promise<OntologySourceRecord>
   getActive(input: GetActiveOntologySourceInput): Promise<OntologySourceRecord | null>
-  /** Every source of the project with an active materialization, in no particular order. */
+  /**
+   * Every version the project's sources hold values of, in no particular order: one for a whole
+   * source, and those a run left or leaves part of beside it.
+   */
   listActive(input: ListActiveOntologySourcesInput): Promise<readonly ActiveOntologySource[]>
   /**
    * The source's live roots and their assertions hashes, ordered by root key (by its UTF-8 bytes
    * where the provider sorts text), in pages. A read of the whole version compares against them.
    */
   listLiveRoots(input: ListLiveSourceRootsInput): Promise<readonly LiveSourceRoot[]>
+  /** Every live root of the source with its hash, in pages, each root once. */
+  readLiveRoots(input: ReadLiveSourceRootsInput): AsyncIterable<readonly LiveSourceRoot[]>
+  /** The live roots among those named, in no order. */
+  readRoots(input: ReadSourceRootsInput): Promise<readonly StoredSourceRoot[]>
+  /** The links the source asserts in these link scopes, in no order. */
+  listScopeLinks(input: ListSourceScopeLinksInput): Promise<readonly OntologyLinkRef[]>
+  /**
+   * Objects of a type that an edit created and no source asserts, by primary id. A projection that
+   * removes what its dataset misses withdraws them.
+   */
+  listCreatedObjects(input: ListCreatedObjectsInput): Promise<readonly OntologyObjectRef[]>
+  /**
+   * Writes the roots of one chunk, within its commit. The run is fenced, and runs of one projection
+   * follow each other, so nothing else writes the source meanwhile. A chunk that `continues`
+   * finds the source applying its run, or throws a `source-materialization` conflict.
+   */
+  writeChunk(input: WriteSourceChunkInput): Promise<void>
   /** Hands a redelivered run's candidate to its current execution; null when it has none. */
   adopt(input: AdoptSourceMaterializationInput): Promise<AdoptedSourceMaterialization | null>
   abandon(input: AbandonSourceMaterializationCandidateInput): Promise<OntologySourceRecord>

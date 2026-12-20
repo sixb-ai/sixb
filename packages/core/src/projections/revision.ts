@@ -121,6 +121,25 @@ export function assertsLikeSource(
   )
 }
 
+/**
+ * Whether a run may read only what its dataset changed since the version its source holds: the
+ * source holds that version whole, or this same run has already applied part of those changes. A
+ * source another run left part of holds roots no change since that version names.
+ */
+export function mayReadChanges(
+  source: SourceRevisions & Pick<OntologySourceRecord, "applying" | "datasetVersion">,
+  run: {
+    readonly id: string
+    readonly datasetId: string
+    readonly resolved: Pick<ResolvedProjection<ProjectionDefinition>, keyof SourceRevisions>
+  }
+): boolean {
+  if (source.datasetVersion.datasetId !== run.datasetId) return false
+  if (!assertsLikeSource(source, run.resolved)) return false
+  if (!source.applying) return true
+  return source.applying.projectionRunId === run.id && source.applying.changesSuffice
+}
+
 function mappedPropertyIds(projection: ProjectionDefinition): readonly string[] {
   if (projection._tag === "LinkProjectionDefinition") return []
   if (projection._tag === "TelemetryProjectionDefinition") return Object.keys(projection.properties)

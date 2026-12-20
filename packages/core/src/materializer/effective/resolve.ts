@@ -42,10 +42,14 @@ export function usableLinkSlotOverride(
   )
 }
 
+/** What a source asserts of an object or a link, wherever it is kept. */
+export type SourceObjectAssertion = Pick<StoredSourceObjectAssertion, "assertion">
+export type SourceLinkAssertion = Pick<StoredSourceLinkAssertion, "assertion">
+
 export interface EffectiveObjectInput {
   readonly ref: OntologyObjectRef
   readonly primaryPropertyId: string
-  readonly source: StoredSourceObjectAssertion | null
+  readonly source: SourceObjectAssertion | null
   readonly override: ObjectOverride | null
   readonly editedAt: Readonly<Record<string, string>>
   readonly latestTelemetry: readonly StoredTelemetryPoint[]
@@ -137,7 +141,7 @@ function resolveObject(
 }
 
 function resolveObjectAuthority(
-  source: StoredSourceObjectAssertion | null,
+  source: SourceObjectAssertion | null,
   override: ObjectOverride | null,
   editedAt: Readonly<Record<string, string>>,
   record: PropertyAuthorityRecorder | undefined
@@ -164,7 +168,7 @@ function resolveObjectAuthority(
 }
 
 function resolveSourceAndEdits(
-  source: StoredSourceObjectAssertion,
+  source: SourceObjectAssertion,
   override: Exclude<ObjectOverride, { readonly kind: "delete" }>,
   editedAt: Readonly<Record<string, string>>,
   record: PropertyAuthorityRecorder | undefined
@@ -206,7 +210,7 @@ function resolveSourceAndEdits(
 }
 
 function recordSourceProperties(
-  source: StoredSourceObjectAssertion,
+  source: SourceObjectAssertion,
   record: PropertyAuthorityRecorder | undefined
 ): void {
   if (!record) return
@@ -291,7 +295,7 @@ type LinkAuthorityRecorder = (authority: LinkAuthority) => void
 export function resolveEffectiveLink(
   input: {
     readonly ref: OntologyLinkRef
-    readonly source: StoredSourceLinkAssertion | null
+    readonly source: SourceLinkAssertion | null
     readonly override: LinkOverride | null
     readonly sourceEndpointExists: boolean
     readonly targetEndpointExists: boolean
@@ -314,7 +318,7 @@ export function resolveEffectiveLink(
 export function resolveEffectiveLinkSlot(
   input: {
     readonly scope: OntologyLinkScopeRef
-    readonly source: StoredSourceLinkAssertion | null
+    readonly source: SourceLinkAssertion | null
     readonly override: LinkSlotOverride | null
     readonly endpointExists: (ref: OntologyObjectRef) => boolean
   },
@@ -348,7 +352,7 @@ export function resolveEffectiveLinkSlot(
 export function resolveEffectiveLinkSlotMember(
   input: {
     readonly ref: OntologyLinkRef
-    readonly source: StoredSourceLinkAssertion | null
+    readonly source: SourceLinkAssertion | null
     readonly override: LinkSlotOverride | null
     readonly endpointExists: (ref: OntologyObjectRef) => boolean
   },

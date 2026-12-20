@@ -186,6 +186,8 @@ const SHIPPED_MIGRATIONS = [
   "146-source-root-hashes",
   "147-run-claim-keys",
   "148-work-wakeups",
+  "149-source-applications",
+  "150-projection-chunk-commits",
 ]
 
 const steps = postgresStorageMigrations.steps

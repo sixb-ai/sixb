@@ -1,8 +1,17 @@
 import { compareStrings, stableJsonStringify } from "../../../json"
 import { MaterializationValidationError } from "../../../materialization/errors"
-import type { ProjectionExecution } from "../../../materialization/model"
-import { projectionEntityKey, projectionEntityKeyRange } from "../../../materialization/refs"
+import type {
+  OntologyLinkRef,
+  OntologyObjectRef,
+  ProjectionExecution,
+} from "../../../materialization/model"
 import {
+  linkScopeSortKey,
+  projectionEntityKey,
+  projectionEntityKeyRange,
+} from "../../../materialization/refs"
+import {
+  activeSourceVersions,
   assertSourceBeginInput as assertBeginInput,
   assertTimestamp as assertCanonicalTimestamp,
   assertSourceProject as assertProjectAndSource,
@@ -29,15 +38,21 @@ import type {
   CleanupTerminalSourceMaterializationsResult,
   GetActiveOntologySourceInput,
   ListActiveOntologySourcesInput,
+  ListCreatedObjectsInput,
   ListLiveSourceRootsInput,
+  ListSourceScopeLinksInput,
   LiveSourceRoot,
   MarkSourceMaterializationReadyInput,
   OntologySourceRecord,
   OntologySourceStorage,
   PurgeAbandonedSourceMaterializationsInput,
+  ReadLiveSourceRootsInput,
+  ReadSourceRootsInput,
   StageSourceAssertion,
   StageSourceRowsInput,
   StageSourceRowsResult,
+  StoredSourceRoot,
+  WriteSourceChunkInput,
 } from "../sources"
 import { findActiveSourceMaterialization } from "./materializations-state"
 import {
@@ -50,6 +65,7 @@ import {
   sourceMaterializationKey,
   sourceMaterializationRecord,
 } from "./shared-state"
+import { liveSourceRootRows, requireLiveSourceRoot, writeSourceChunk } from "./source-chunk"
 
 export class InMemoryOntologySourceStorage implements OntologySourceStorage {
   constructor(
@@ -104,6 +120,7 @@ export class InMemoryOntologySourceStorage implements OntologySourceStorage {
         ownershipHash: input.ownershipHash,
         ontologyRevision: input.ontologyRevision,
         assertionRevision: input.assertionRevision,
+        applying: null,
         ...(input.base ? { base: structuredClone(input.base) } : {}),
         wholeVersion: input.wholeVersion ?? false,
         rootCount: null,
@@ -233,19 +250,81 @@ export class InMemoryOntologySourceStorage implements OntologySourceStorage {
     return this.runRootOperation(() => {
       assertNonblank(input.projectId, "Source project id")
 
-      const active: ActiveOntologySource[] = []
-      for (const materialization of this.state.sourceMaterializations.values()) {
-        if (materialization.projectId !== input.projectId) continue
-        if (materialization.status !== "active") continue
-        active.push({
-          source: { projectionId: materialization.source.projectionId },
-          datasetVersion: { ...materialization.datasetVersion },
-          projectionRevision: materialization.projectionRevision,
-        })
-      }
-
-      return active
+      return [...this.state.sourceMaterializations.values()]
+        .filter(({ projectId, status }) => projectId === input.projectId && status === "active")
+        .flatMap(activeSourceVersions)
     })
+  }
+
+  async *readLiveRoots(input: ReadLiveSourceRootsInput): AsyncIterable<readonly LiveSourceRoot[]> {
+    assertProjectAndSource(input)
+    assertPositiveInteger(input.pageRows, "Live source root page rows")
+    const roots = await this.runRootOperation(() =>
+      this.liveRootKeys(input).map((rootKey) => this.liveRoot(input, rootKey))
+    )
+    for (let offset = 0; offset < roots.length; offset += input.pageRows) {
+      yield roots.slice(offset, offset + input.pageRows)
+    }
+  }
+
+  async readRoots(input: ReadSourceRootsInput): Promise<readonly StoredSourceRoot[]> {
+    return this.runRootOperation(() => {
+      assertProjectAndSource(input)
+      const live = new Set(this.liveRootKeys(input))
+      return [...new Set(input.roots.map(projectionEntityKey))]
+        .filter((rootKey) => live.has(rootKey))
+        .map((rootKey) => ({
+          ...this.liveRoot(input, rootKey),
+          links: liveSourceRootRows(this.state, input, rootKey).flatMap(({ assertion }) =>
+            assertion.kind === "link" ? [structuredClone(assertion.ref)] : []
+          ),
+        }))
+    })
+  }
+
+  async listScopeLinks(input: ListSourceScopeLinksInput): Promise<readonly OntologyLinkRef[]> {
+    return this.runRootOperation(() => {
+      assertProjectAndSource(input)
+      const keys = new Set(
+        input.scopes.map(({ source, linkId }) =>
+          projectEntityKey(input.projectId, linkScopeSortKey(source, linkId))
+        )
+      )
+      return [...keys].flatMap((key) =>
+        [...(this.state.activeSourceLinkScopes.get(key)?.values() ?? [])]
+          .filter(({ source }) => source.projectionId === input.source.projectionId)
+          .map(({ assertion }) => structuredClone(assertion.ref))
+      )
+    })
+  }
+
+  async listCreatedObjects(input: ListCreatedObjectsInput): Promise<readonly OntologyObjectRef[]> {
+    return this.runRootOperation(() => {
+      assertNonblank(input.projectId, "Created objects project id")
+      assertCanonicalTimestamp(input.editedBefore, "Created objects editedBefore")
+      assertPositiveInteger(input.limit, "Created objects limit")
+
+      const { after } = input
+      return [...this.state.objectOverrides.values()]
+        .filter(
+          ({ projectId, ref, value, updatedAt }) =>
+            projectId === input.projectId &&
+            ref.objectTypeId === input.objectTypeId &&
+            value.kind === "create" &&
+            updatedAt < input.editedBefore &&
+            (after === undefined || compareStrings(ref.primaryId, after) > 0) &&
+            !this.state.activeSourceRows.has(
+              projectEntityKey(projectId, projectionEntityKey({ kind: "object", ref }))
+            )
+        )
+        .map(({ ref }) => structuredClone(ref))
+        .sort((left, right) => compareStrings(left.primaryId, right.primaryId))
+        .slice(0, input.limit)
+    })
+  }
+
+  async writeChunk(input: WriteSourceChunkInput): Promise<void> {
+    return this.runRootOperation(() => writeSourceChunk(this.state, input))
   }
 
   async adopt(
@@ -348,6 +427,18 @@ export class InMemoryOntologySourceStorage implements OntologySourceStorage {
         .sort(compareTerminalMaterializations)
       return this.deleteRetiredRoots(abandoned, input.limit, () => true)
     })
+  }
+
+  private liveRootKeys(input: GetActiveOntologySourceInput): string[] {
+    const live = this.state.activeSourceRoots.get(
+      projectEntityKey(input.projectId, input.source.projectionId)
+    )
+    return [...(live?.keys() ?? [])].sort(compareStrings)
+  }
+
+  private liveRoot(input: GetActiveOntologySourceInput, rootKey: string): LiveSourceRoot {
+    const { assertionsHash } = requireLiveSourceRoot(this.state, input, rootKey)
+    return { rootKey, assertionsHash }
   }
 
   private deleteRetiredRoots(

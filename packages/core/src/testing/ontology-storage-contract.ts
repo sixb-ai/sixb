@@ -814,7 +814,7 @@ export function runOntologyStorageContractSuite<TStorage extends OntologyStorage
             "commit-source-right",
             "2026-01-05T00:00:00.000Z"
           )
-        ).rejects.toMatchObject({ kind: "projection-fence" })
+        ).rejects.toMatchObject({ kind: "source-materialization" })
         const currentActive = await storage.ontology.sources.getActive({
           projectId: "contract-project",
           source: first.source,

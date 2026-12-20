@@ -172,7 +172,10 @@ export function ontologyCommitOriginSelector(
 ): OntologyCommitOriginSelector | null {
   if (origin.kind === "action") return { kind: "action", actionRunId: origin.runId }
   if (origin.kind === "projection") {
-    return { kind: "projection", projectionRunId: origin.projectionRunId }
+    // A run has many commits. The one that ends it is the only one its run names.
+    return origin.batchOrdinal === undefined
+      ? { kind: "projection", projectionRunId: origin.projectionRunId }
+      : null
   }
   if (origin.kind === "telemetry" && origin.source.kind === "projection") {
     return {

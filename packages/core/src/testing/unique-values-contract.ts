@@ -487,7 +487,7 @@ export function runUniqueValuesContractSuite<TStorage extends Storage>(
     })
   }
 
-  test(`${name} fails a publication whose objects share a value and keeps the previous one`, async () => {
+  test(`${name} fails a projection run whose objects share a value, naming both`, async () => {
     await withStorage(async (storage) => {
       await publish(storage, 1, [entry("p-1", "1@example.com"), entry("p-2", "2@example.com")])
 
@@ -498,7 +498,8 @@ export function runUniqueValuesContractSuite<TStorage extends Storage>(
 
       expect(refused).toBeInstanceOf(UniqueValueViolationError)
       expect(refused).toMatchObject({ holderPrimaryId: "p-1", claimantPrimaryId: "p-2" })
-      expect(await emails(storage, ["p-1", "p-2"])).toEqual(["1@example.com", "2@example.com"])
+      // The run stops there: p-1 already has its new value, and p-2 keeps its own.
+      expect(await emails(storage, ["p-1", "p-2"])).toEqual(["same@example.com", "2@example.com"])
     })
   })
 

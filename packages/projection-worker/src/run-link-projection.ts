@@ -50,7 +50,7 @@ export function mapLinkProjectionEntries(input: {
             await failCurrentRow(progress, error.message)
           throw error
         }
-        await progress.recordRow(entry === null)
+        progress.recordRow(entry === null)
         if (entry) yield entry
       }
       progress.assertComplete()
@@ -93,7 +93,7 @@ function requireIdentity(value: unknown, projectionId: string, column: string): 
 }
 
 async function failCurrentRow(progress: ReplacementProgress, message: string): Promise<never> {
-  await progress.recordRow(false)
+  progress.recordRow(false)
   await progress.flush()
   throw new MaterializationValidationError(message)
 }

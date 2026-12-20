@@ -1042,12 +1042,7 @@ async function deleteSourceLinks(
       DELETE FROM ontology_source_rows AS rows USING ontology_source_roots AS roots
       WHERE ${ofLink} ${lower} AND rows.source_primary_id <= ${bound.through}
         AND roots.id = rows.root_id AND roots.project_id = ${projectId}
-      RETURNING roots.version_id, rows.root_id
-    ), counted AS (
-      UPDATE ontology_sources AS versions
-      SET assertion_count = versions.assertion_count - removed.rows
-      FROM (SELECT version_id, count(*) AS rows FROM deleted GROUP BY version_id) AS removed
-      WHERE versions.version_id = removed.version_id
+      RETURNING rows.root_id
     ), forgotten AS (
       -- As in applySources: a root that loses rows loses its hash.
       UPDATE ontology_source_roots SET assertions_hash = NULL

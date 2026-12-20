@@ -59,10 +59,10 @@ export async function mapObjectProjectionEntries(input: {
           throw error
         }
         if (!entry) {
-          await progress.recordRow(true)
+          progress.recordRow(true)
           continue
         }
-        await progress.recordRow(false)
+        progress.recordRow(false)
         yield entry
       }
       progress.assertComplete()
@@ -168,7 +168,7 @@ function createProgress(
 }
 
 async function failCurrentRow(progress: ReplacementProgress, message: string): Promise<never> {
-  await progress.recordRow(false)
+  progress.recordRow(false)
   await progress.flush()
   throw new MaterializationValidationError(message)
 }

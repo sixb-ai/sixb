@@ -146,7 +146,8 @@ export class SqliteProjectionRunStorage implements ProjectionRunStorage {
       const existing = restoreProjectionRunRow(existingRow)
       assertGenericProgressDoesNotAdvanceTelemetry(existing, input.progress)
       const progress = mergeProjectionRunProgress(existing.progress, input.progress)
-      const progressed = projectionRunProgressed(existing.progress, progress)
+      const progressed =
+        input.committed === true || projectionRunProgressed(existing.progress, progress)
       const result = this.updateProgress(existingRow, progress, input.executionToken, progressed)
       if (result !== 1) throw staleProjectionRunExecution(input.id)
       return rowToProjectionRunRecord(this.requireRow(input.projectId, input.id))

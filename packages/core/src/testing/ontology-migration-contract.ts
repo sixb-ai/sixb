@@ -621,8 +621,6 @@ export function runOntologyMigrationContractSuite<TStorage extends Storage>(
         const state = await readJobs(storage)
         const queued = await queuedIndexing(storage, "j-2")
         expect(queued?.configuration).toBe(vectorConfiguration(v1.Job.search!.vectors!.gates!))
-        const jobsSource = { projectId: PROJECT, source: { projectionId: v1.projection.id } }
-        const assertions = (await storage.ontology.sources.getActive(jobsSource))?.assertionCount
 
         await deploy(storage, renamed.ontology, [renameGate])
 
@@ -639,10 +637,6 @@ export function runOntologyMigrationContractSuite<TStorage extends Storage>(
           }
         }
         await expectVersionsBumpedOnce(storage, before)
-        // The active version's two projected leads went, and its count with them.
-        expect((await storage.ontology.sources.getActive(jobsSource))?.assertionCount).toBe(
-          assertions! - 2
-        )
 
         // Values, edits and their times, source rows and absent ids, under the new ids.
         const after = await readJobs(storage)
@@ -974,21 +968,19 @@ export function runOntologyMigrationContractSuite<TStorage extends Storage>(
     TIMEOUT_MS
   )
 
-  // Removal proof: in a provider's source-link batch, delete only the first `batchRows` rows and
-  // move the cursor past their last source; `p-1`'s second lead, in another version, then stays.
+  // Removal proof: in a provider's source-link batch, delete rows whatever their link; the depots
+  // then go with the leads.
   test(
-    `${name} removes a link's source rows one source at a time, and keeps another link's`,
+    `${name} removes a link's source rows, and keeps another link's`,
     async () => {
       await withSeeded(async (storage) => {
-        const jobsSource = { projectId: PROJECT, source: { projectionId: v1.projection.id } }
-        const assertions = (await storage.ontology.sources.getActive(jobsSource))?.assertionCount
         const depots = ["p-1", "p-2", "p-3", "p-4"].map((id) => ({
           source: jobRef(id),
           linkId: "depot",
           target: technicianRef("t-1"),
         }))
 
-        // One row a batch: `p-1` and `p-3` each hold a lead in both versions, beside their depot.
+        // One row a batch: `p-1` and `p-3` each hold a lead beside their depot.
         const run = await migrate(storage, {
           batchRows: 1,
           migrations: [renameGate],
@@ -998,10 +990,7 @@ export function runOntologyMigrationContractSuite<TStorage extends Storage>(
         const derived = run?.lanes.find(
           (lane) => lane.lane.kind === "derived" && lane.lane.objectTypeId === JOB
         )
-        expect(derived?.counts.sources).toBe(4)
-        expect((await storage.ontology.sources.getActive(jobsSource))?.assertionCount).toBe(
-          assertions! - 2
-        )
+        expect(derived?.counts.sources).toBe(2)
 
         const state = await storage.ontology.materializations.readState({
           projectId: PROJECT,

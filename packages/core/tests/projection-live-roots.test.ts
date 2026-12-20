@@ -34,7 +34,27 @@ describe("live roots of a whole-version read", () => {
     expect(live.see(key(0), hash("v1-0"))).toBe("repeated")
     expect(live.seen(key(2))).toBe(true)
     expect(live.seen(key(3))).toBe(false)
-    expect(live.seen(key(count))).toBe(false)
+    expect(live.seen(key(count))).toBe(true)
+    expect(live.unseenCount).toBe(count / 2)
+  })
+
+  test("deletes a root once, unless what deleted it did not commit", () => {
+    const live = new LiveRoots()
+    live.add(key(1), hash("v1"))
+    live.displace(key(1))
+    expect(live.isUnseen(key(1))).toBe(false)
+    expect(live.unseenCount).toBe(0)
+
+    live.restore(key(1))
+    expect(live.isUnseen(key(1))).toBe(true)
+    expect(live.unseenCount).toBe(1)
+
+    // Read after it was deleted, it is asserted again whatever its hash, and no longer deletable.
+    live.displace(key(1))
+    expect(live.see(key(1), hash("v1"))).toBe("changed")
+    live.restore(key(1))
+    expect(live.isUnseen(key(1))).toBe(false)
+    expect(live.unseenCount).toBe(0)
   })
 
   test("keeps the first hash of a root listed twice", () => {

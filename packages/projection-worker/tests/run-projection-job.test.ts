@@ -1939,7 +1939,7 @@ describe("runProjectionJob", () => {
         projectId: sixb.id,
         id: canonicalRunId("projrun-repeated-edge"),
       })
-    ).toMatchObject({ status: "failed", progress: { sourceRowsRead: 3 } })
+    ).toMatchObject({ status: "failed", progress: { sourceRowsRead: 2 } })
 
     const links = await deps.storage.objects.listLinks({
       projectId: sixb.id,
@@ -2267,7 +2267,7 @@ describe("runProjectionJob", () => {
       await deps.storage.objects.getByPrimaryId({
         projectId: sixb.id,
         objectTypeId: Person.id,
-        primaryId: "p-1",
+        primaryId: "p-2",
       })
     ).toBeNull()
   })

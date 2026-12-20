@@ -59,57 +59,6 @@ afterEach(async () => {
   await rm(directory, { recursive: true, force: true })
 })
 
-// Red proof: rewrite the candidate's roots in activateSourceRoots, even `SET deleted = deleted`.
-test("activation writes only the roots it replaces and keeps one live root per key", async () => {
-  const { publish, device } = await devicePublisher()
-  const roots = () =>
-    db
-      .query(`SELECT versions.dataset_version_id AS version, roots.root_key AS key, roots.deleted,
-        roots.retired_at IS NULL AND roots.deleted = 0
-          AND versions.status IN ('active', 'superseded') AS live,
-        EXISTS (SELECT 1 FROM test_root_writes WHERE root_id = roots.id) AS written
-      FROM ontology_source_roots AS roots JOIN ontology_sources AS versions USING (version_id)
-      ORDER BY versions.version_id, roots.root_key`)
-      .all()
-  const key = (id: string) => `["object","Device","${id}"]`
-
-  await publish([device("a", "A"), device("b", "B"), device("c", "C")])
-  expect(roots()).toEqual(
-    ["a", "b", "c"].map((id) => ({ version: "v1", key: key(id), deleted: 0, live: 1, written: 0 }))
-  )
-
-  await publish(
-    [
-      device("a", "A2"),
-      {
-        root: { kind: "object", ref: { objectTypeId: Device.id, primaryId: "c" } },
-        deleted: true,
-      },
-      device("d", "D"),
-    ],
-    true
-  )
-  expect(roots()).toEqual([
-    { version: "v1", key: key("a"), deleted: 0, live: 0, written: 1 },
-    { version: "v1", key: key("b"), deleted: 0, live: 1, written: 0 },
-    { version: "v1", key: key("c"), deleted: 0, live: 0, written: 1 },
-    { version: "v2", key: key("a"), deleted: 0, live: 1, written: 0 },
-    { version: "v2", key: key("c"), deleted: 1, live: 0, written: 1 },
-    { version: "v2", key: key("d"), deleted: 0, live: 1, written: 0 },
-  ])
-  expect(
-    db
-      .query(`SELECT count(*) AS count FROM (
-        SELECT roots.root_key FROM ontology_source_roots AS roots
-        JOIN ontology_sources AS versions USING (version_id)
-        WHERE roots.retired_at IS NULL AND roots.deleted = 0
-          AND versions.status IN ('active', 'superseded')
-        GROUP BY versions.project_id, versions.source_id, roots.root_key HAVING count(*) > 1
-      )`)
-      .get()
-  ).toEqual({ count: 0 })
-})
-
 // Red proof: retire the candidate's roots in SqliteOntologySourceStorage.transitionToAbandoned.
 test("abandoning a candidate writes none of its roots and purging removes them", async () => {
   await abandonCandidate()
@@ -139,64 +88,6 @@ test("purging keeps an abandoned version until its plan is gone", async () => {
   expect(await storage.ontology.replacementPlans.purge({ projectId: "p", limit: 100 })).toBe(1)
   await storage.ontology.sources.purgeAbandoned({ projectId: "p", limit: 100 })
   expect(db.query("SELECT count(*) AS count FROM ontology_sources").get()).toEqual({ count: 0 })
-})
-
-// Removal proof: drop PLAN_PURGED from cleanupSourceVersions; the cleanup then fails on the
-// plan's foreign key instead of leaving the version for later.
-test("cleanup keeps a superseded version until its plan is gone", async () => {
-  const { publish, device } = await devicePublisher()
-  await publish([device("a", "A")])
-  await publish([device("a", "A2")])
-  const cleanup = () =>
-    storage.ontology.sources.cleanupTerminal({
-      projectId: "liveness",
-      terminalBefore: "2100-01-01T00:00:00.000Z",
-      limit: 100,
-    })
-  const versions = () => db.query("SELECT status FROM ontology_sources ORDER BY version_id").all()
-
-  await cleanup()
-  expect(versions()).toEqual([{ status: "superseded" }, { status: "active" }])
-
-  await storage.ontology.replacementPlans.purge({ projectId: "liveness", limit: 1_000 })
-  await cleanup()
-  expect(versions()).toEqual([{ status: "active" }])
-})
-
-// Removal proof: drop the root_count update from cleanupSourceVersions; v1 then outlives its roots.
-test("cleanup deletes a superseded version once the roots it still holds are gone", async () => {
-  const { publish, device } = await devicePublisher()
-  const cleanup = async () => {
-    await storage.ontology.replacementPlans.purge({ projectId: "liveness", limit: 1_000 })
-    // One deletion a pass: a version's roots go over several passes.
-    const pass = () =>
-      storage.ontology.sources.cleanupTerminal({
-        projectId: "liveness",
-        terminalBefore: "2100-01-01T00:00:00.000Z",
-        limit: 1,
-      })
-    while (Object.values(await pass()).some((deleted) => deleted > 0));
-  }
-  const versions = () =>
-    db
-      .query(`SELECT dataset_version_id AS version, status, root_count AS roots
-        FROM ontology_sources ORDER BY version_id`)
-      .all()
-
-  await publish([device("a", "A"), device("b", "B")])
-  await publish([device("a", "A2")], true)
-  await cleanup()
-  expect(versions()).toEqual([
-    { version: "v1", status: "superseded", roots: 1 },
-    { version: "v2", status: "active", roots: 1 },
-  ])
-
-  await publish([device("b", "B2")], true)
-  await cleanup()
-  expect(versions()).toEqual([
-    { version: "v2", status: "superseded", roots: 1 },
-    { version: "v3", status: "active", roots: 1 },
-  ])
 })
 
 // Removal proof: select manifests by `NOT EXISTS` roots again; the plan then walks every

@@ -38,10 +38,12 @@ import type {
 import { assertNonblank, assertTimestamp } from "./provider-validation"
 import { assertWorkRecord, materializationPlanKindRank, workUniquenessKey } from "./provider-work"
 import type {
+  ActiveOntologySource,
   AssertSourceMaterializationExecutionInput,
   BeginSourceMaterializationInput,
   OntologySourceRecord,
   StageSourceAssertion,
+  WriteSourceChunkInput,
 } from "./sources"
 
 /**
@@ -356,10 +358,8 @@ export function assertMaterializationFinalizationCorrelation(
       )
     }
   } else if (commit.intent.kind === "projection") {
-    if (result.kind !== "projection" || sourceActivations.length !== 1) {
-      invalidMaterializationCorrelation(
-        "Projection result requires exactly one correlated source activation."
-      )
+    if (result.kind !== "projection" || sourceActivations.length > 1) {
+      invalidMaterializationCorrelation("Projection result activates at most one source.")
     }
   } else if (result.kind !== "telemetry" || sourceActivations.length !== 0) {
     invalidMaterializationCorrelation("Telemetry result does not correlate with its point intent.")
@@ -578,7 +578,11 @@ export function originColumns(origin: OntologyCommitWrite["origin"]): {
     return { kind: "action", runId: origin.runId, batchOrdinal: null }
   }
   if (origin.kind === "projection") {
-    return { kind: "projection", runId: origin.projectionRunId, batchOrdinal: null }
+    return {
+      kind: "projection",
+      runId: origin.projectionRunId,
+      batchOrdinal: origin.batchOrdinal ?? null,
+    }
   }
   if (origin.kind === "telemetry" && origin.source.kind === "projection") {
     return {
@@ -1016,4 +1020,53 @@ export function isExactStagingManifest(
 
 export function sourceConflict(message: string): MaterializationConflictError {
   return new MaterializationConflictError("source-materialization", message)
+}
+
+/** The versions a source holds values of: what it last held whole, and what runs applied since. */
+export function activeSourceVersions(
+  source: Pick<
+    OntologySourceRecord,
+    "source" | "datasetVersion" | "projectionRevision" | "applying"
+  >
+): ActiveOntologySource[] {
+  const { datasetVersion, projectionRevision, applying } = source
+  // A source no run has finished only holds what its runs applied.
+  const whole = applying?.first ? [] : [{ datasetVersion, projectionRevision }]
+  return [...whole, ...(applying?.versions ?? [])].map((version) => ({
+    source: { projectionId: source.source.projectionId },
+    datasetVersion: { ...version.datasetVersion },
+    projectionRevision: version.projectionRevision,
+  }))
+}
+
+/** A chunk after the one that opened its run found the source in other hands. */
+export function assertSourceApplying(
+  source: Pick<OntologySourceRecord, "applying"> | null | undefined,
+  input: Pick<WriteSourceChunkInput, "source" | "projectionRunId">
+): void {
+  if (source?.applying?.projectionRunId === input.projectionRunId) return
+
+  throw sourceConflict(
+    `Source '${input.source.projectionId}' is not being applied by run '${input.projectionRunId}'.`
+  )
+}
+
+export function assertSourceChunk(input: WriteSourceChunkInput): void {
+  assertNonblank(input.projectId, "Source project id")
+  assertNonblank(input.source.projectionId, "Source projection id")
+  assertNonblank(input.projectionRunId, "Source projection run id")
+  assertNonblank(input.commitId, "Source commit id")
+  assertTimestamp(input.committedAt, "Source committedAt")
+
+  const named = [...input.writes.map(({ root }) => root), ...input.deletes].map(projectionEntityKey)
+  if (new Set(named).size !== named.length) {
+    throw new MaterializationValidationError("A source chunk names one root twice.")
+  }
+  const unmatched = input.writes.find(
+    ({ root, assertions }) =>
+      !assertions.some((assertion) => projectionEntityKey(assertion) === projectionEntityKey(root))
+  )
+  if (unmatched) {
+    throw new MaterializationValidationError("A source root must assert the entity it names.")
+  }
 }

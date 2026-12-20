@@ -31166,6 +31166,7 @@ export type ListEventsResponses = {
                 projectionRunId: string
                 datasetId: string
                 datasetVersionId: string
+                batchOrdinal?: number
               }
             | {
                 kind: "telemetry"

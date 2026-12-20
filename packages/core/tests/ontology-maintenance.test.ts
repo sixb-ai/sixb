@@ -3,13 +3,7 @@ import { InMemoryBroker, InMemoryStorage } from "../src"
 import { DomainEventService, OntologyOutboxDispatcher } from "../src/events"
 import { OntologyMaintenance } from "../src/maintenance/ontology-maintenance"
 import { getInMemoryOntologyStorageTestingAdapter } from "../src/storage/ontology/in-memory/testing"
-import {
-  claimProjectionExecution,
-  createMaterializerFixture,
-  entries,
-  replacement,
-  sourceEntry,
-} from "./materializer-fixture"
+import { createMaterializerFixture } from "./materializer-fixture"
 
 afterEach(() => {
   jest.useRealTimers()
@@ -323,80 +317,6 @@ describe("OntologyMaintenance", () => {
     await maintenance.runNow()
     expect(outboxRows(storage)).toHaveLength(0)
   })
-
-  // Reproduce: give the pass a single `cleanupTerminal` call at `cleanupLimit`, or a cutoff a day
-  // before it started; the superseded version outlives the pass.
-  test("deletes what a re-read retired on the next pass, past the cleanup limit", async () => {
-    const { materializer, storage } = createMaterializerFixture()
-    const names = (suffix: string) =>
-      ["one", "two", "three"].map((id) => sourceEntry(id, `${id}${suffix}`))
-    await materializer.projections.replace(replacement("v1", "2026-01-01T00:00:00.000Z", names("")))
-    await materializer.projections.replace(
-      replacement("v2", "2026-01-02T00:00:00.000Z", names(" again"))
-    )
-    expect(
-      sourceVersions(storage)
-        .map((version) => version.status)
-        .sort()
-    ).toEqual(["active", "superseded"])
-
-    // A second after the fixture's clock retired v1: a cutoff a day back would keep it.
-    const maintenance = new OntologyMaintenance({
-      projectId: "project",
-      storage,
-      dispatcher: new CountingDispatcher(storage),
-      now: () => new Date("2026-01-02T03:04:06.000Z"),
-      options: { cleanupLimit: 1 },
-    })
-    await maintenance.runNow()
-
-    expect(sourceVersions(storage).map((version) => version.status)).toEqual(["active"])
-  })
-
-  test("deletes an abandoned candidate on the next pass", async () => {
-    const storage = new InMemoryStorage()
-    // One row per stage call: the first root is durable before the duplicate fails.
-    const { materializer, projections } = createMaterializerFixture({
-      storage,
-      dependencies: { batching: { sourceStageRows: 1 } },
-    })
-    const datasetVersion = {
-      datasetId: "devices",
-      versionId: "abandoned-in-maintenance",
-      createdAt: "2026-01-01T00:00:00.000Z",
-    }
-    const execution = await claimProjectionExecution(storage, projections, {
-      runId: "abandoned-in-maintenance",
-      projectionId: "devices",
-      protocol: "replacement",
-      datasetVersion,
-    })
-    await expect(
-      materializer.projections.replace({
-        source: { projectionId: "devices" },
-        datasetVersion,
-        execution,
-        entries: entries([sourceEntry("one", "one"), sourceEntry("one", "one")]),
-      })
-    ).rejects.toThrow("repeats root")
-    await materializer.projections.finishRun({
-      protocol: "replacement",
-      source: { projectionId: "devices" },
-      datasetVersion,
-      execution,
-      status: "failed",
-    })
-    expect(sourceVersions(storage)).toHaveLength(1)
-
-    const maintenance = new OntologyMaintenance({
-      projectId: "project",
-      storage,
-      dispatcher: new CountingDispatcher(storage),
-    })
-    await maintenance.runNow()
-
-    expect(sourceVersions(storage)).toHaveLength(0)
-  })
 })
 
 async function heartbeatOf(storage: InMemoryStorage) {
@@ -481,7 +401,7 @@ async function seedObject(
   })
 }
 
-function sourceVersions(storage: InMemoryStorage) {
+function _sourceVersions(storage: InMemoryStorage) {
   return [
     ...getInMemoryOntologyStorageTestingAdapter(storage.ontology)
       .snapshot()

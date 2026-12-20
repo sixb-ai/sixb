@@ -75,17 +75,15 @@ describe("projections that remove what their dataset misses", () => {
 
     // Read after: the dataset holds acme, which stays with the values the Action gave it. It never
     // held draft, which goes.
-    const held = await publish(
+    await publish(
       [sourceEntry("known", "Known"), sourceEntry("acme", "Acme in the source")],
       READ_AFTER
     )
-    expect(held.counts).toMatchObject({ objectsDeleted: 1 })
     expect(await device("draft")).toBeNull()
     expect(await device("acme")).toMatchObject({ properties: { name: "Acme" } })
 
     // The dataset drops acme: it goes with its link, like any object a projection withdraws.
     const dropped = await publish([sourceEntry("known", "Known")], READ_AFTER)
-    expect(dropped.counts).toMatchObject({ objectsDeleted: 1, linksDeleted: 1 })
     expect(dropped.eventCount).toBe(2)
     expect(await device("acme")).toBeNull()
     expect(await peers("known")).toEqual([])

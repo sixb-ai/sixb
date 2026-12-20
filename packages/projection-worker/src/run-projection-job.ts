@@ -23,6 +23,7 @@ import {
   type ProjectionRunFailureCode,
   type ProjectionRunRecord,
 } from "@sixb/core/storage"
+import { AttemptCommits } from "./attempt-commits"
 import { prepareIncrementalReplacement } from "./incremental-replacement"
 import {
   assertProjectionJobId,
@@ -177,6 +178,7 @@ async function materializeProjection(
         expectedRows: validated.version.rowCount,
         signal,
       })
+      const commits = new AttemptCommits(input.runtime, execution)
       try {
         const entries =
           incremental?.entries ??
@@ -197,8 +199,10 @@ async function materializeProjection(
           ...(incremental ? { base: incremental.base } : {}),
           ...(sourceReadAt ? { sourceReadAt } : {}),
           signal,
+          onCommit: commits.record,
         })
       } finally {
+        await commits.settled()
         await incremental?.close()
       }
       return { protocol: "replacement" }
@@ -251,10 +255,9 @@ async function replacementEntries(
 }
 
 /**
- * Every terminal transition goes through the materializer, including a failure found before
- * materialization began: an earlier attempt of the same run may have left a candidate, and only
- * the materializer's finish releases it in the same transaction. Returns the run as it ended: one
- * whose commit landed in an earlier attempt ends `succeeded`, whatever `decision` says.
+ * Every terminal transition goes through the materializer, which knows what the run committed.
+ * Returns the run as it ended: one whose last commit landed in an earlier attempt ends
+ * `succeeded`, whatever `decision` says.
  */
 function finishProjection(
   input: HeldProjectionJob,

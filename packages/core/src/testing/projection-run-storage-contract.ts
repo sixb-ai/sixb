@@ -695,6 +695,28 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
       })
     })
 
+    test("records that an attempt got further when it commits, whatever it read", async () => {
+      await withStorage(async (context) => {
+        const storage = context.projectionRuns
+        const input = replacementInput("committed-progress-run")
+        await admitProjectionRun(context, input)
+        const first = await takeTestProjectionRun(storage, input)
+        const read = { progress: { sourceRowsRead: 3 } }
+        await storage.update({ ...executionInput(first), ...read })
+
+        const second = await reclaimTestProjectionRun(storage, {
+          projectId,
+          execution: first.execution,
+        })
+        const committed = await storage.update({
+          ...executionInput(second),
+          ...read,
+          committed: true,
+        })
+        expect(committed.lastProgress?.attempt).toBe(2)
+      })
+    })
+
     test("persists independent incremental progress across reclaim without a physical-row floor", async () => {
       await withStorage(async (context) => {
         const storage = context.projectionRuns

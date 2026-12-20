@@ -738,17 +738,6 @@ export class SqliteOntologyMigrationStorage implements OntologyMigrationStorage 
     }
     const inBatch = "SELECT value FROM json_each(?)"
 
-    this.db
-      .query(
-        `UPDATE ontology_sources SET assertion_count = assertion_count - removed.rows
-         FROM (
-           SELECT roots.version_id, count(*) AS rows FROM ontology_source_rows AS rows
-           JOIN ontology_source_roots AS roots ON roots.id = rows.root_id
-           WHERE rows.rowid IN (${inBatch}) GROUP BY roots.version_id
-         ) AS removed
-         WHERE ontology_sources.version_id = removed.version_id`
-      )
-      .run(batch.ids)
     // As in `applySources`: a root that loses rows loses its hash.
     this.db
       .query(

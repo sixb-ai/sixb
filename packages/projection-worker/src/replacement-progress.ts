@@ -1,6 +1,7 @@
 import { createSixbError } from "@sixb/core/internal/errors"
 import type { ProjectionMaterializationIdentity } from "@sixb/core/internal/materialization"
 import type { ProjectionRunStorage } from "@sixb/core/storage"
+import { ProgressWrites } from "./progress-writes"
 
 const DEFAULT_PROGRESS_FLUSH_INTERVAL = 500
 
@@ -15,6 +16,7 @@ export class ReplacementProgress {
   private sourceRowsSkipped = 0
   private lastFlushedRowsRead: number
   private lastFlushedRowsSkipped: number
+  private readonly writes = new ProgressWrites(() => this.write())
 
   constructor(
     private readonly input: {
@@ -33,13 +35,17 @@ export class ReplacementProgress {
     this.lastFlushedRowsSkipped = input.persistedRowsSkipped
   }
 
-  async recordRow(skipped: boolean): Promise<void> {
+  recordRow(skipped: boolean): void {
     this.sourceRowsRead += 1
     if (skipped) this.sourceRowsSkipped += 1
-    if (this.shouldFlush()) await this.flush()
+    if (this.shouldFlush()) this.writes.start()
   }
 
-  async flush(): Promise<void> {
+  flush(): Promise<void> {
+    return this.writes.finish()
+  }
+
+  private async write(): Promise<void> {
     if (!this.hasReachedPersistedFloor() || !this.hasNewProgress()) return
     const run = await this.input.storage.update({
       projectId: this.input.projectId,

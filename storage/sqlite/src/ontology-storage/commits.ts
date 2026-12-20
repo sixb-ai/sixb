@@ -100,10 +100,11 @@ export class SqliteOntologyCommitStorage implements OntologyCommitStorage {
       const totalRow = this.db
         .query(`SELECT COUNT(*) AS total FROM ontology_commits WHERE ${where}`)
         .get(...values) as { readonly total: number }
-      const direction = input.order === "desc" ? "DESC" : "ASC"
+      const descending = input.order === "desc"
+      const direction = descending ? "DESC" : "ASC"
       const order =
         input.run?.kind === "projection"
-          ? `CASE WHEN origin_kind = 'telemetry' THEN origin_batch_ordinal ELSE -1 END ${direction}, committed_at ${direction}, id ${direction}`
+          ? `origin_batch_ordinal ${descending ? "DESC NULLS FIRST" : "ASC NULLS LAST"}`
           : `committed_at ${direction}, id ${direction}`
       const rows = this.db
         .query(

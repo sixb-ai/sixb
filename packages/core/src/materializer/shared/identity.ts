@@ -57,6 +57,14 @@ export function createProjectionIdempotencyKey(
   return `projection:replace:${sha256Canonical(projectionIdentityTuple(identity))}`
 }
 
+/** One commit of a run before the one that ends it, which `createProjectionIdempotencyKey` names. */
+export function createProjectionChunkIdempotencyKey(
+  identity: ReplacementMaterializationIdentity,
+  batchOrdinal: number
+): string {
+  return `projection:chunk:${sha256Canonical([...projectionIdentityTuple(identity), batchOrdinal])}`
+}
+
 export function createRuntimeTelemetryIdempotencyKey(requestId: string): string {
   return `telemetry:runtime:${requestId}`
 }

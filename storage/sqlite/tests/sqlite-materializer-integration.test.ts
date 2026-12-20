@@ -5,12 +5,6 @@ import { getSqliteStorageTestingAdapter } from "../src/testing"
 runMaterializerStorageContractSuite("SQLite materializer storage contract", {
   createStorage: () => new SqliteStorage(),
   cleanup: (storage) => storage.close(),
-  async countCommitTouches(storage) {
-    const row = getSqliteStorageTestingAdapter(storage)
-      .db.query("SELECT COUNT(*) AS count FROM ontology_commit_touches")
-      .get() as { readonly count: number }
-    return row.count
-  },
   async claimBesideRunning(storage, run) {
     // The projection's running runs hide their lease meanwhile, as runs an older version started
     // have none, so none holds the projection.

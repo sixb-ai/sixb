@@ -27,40 +27,6 @@ runMaterializerStorageContractSuite("PostgreSQL materializer storage contract", 
   cleanup: disposeTestStorage,
   waitForLockWait: (storage, competing) =>
     waitForLockWait(created.get(storage)!.connectionString, competing),
-  restoreFromClusterAhead(storage) {
-    // A billion transactions ahead of this cluster, for commits and plans alike.
-    return withDatabase(storage, async (sql, schema) => {
-      await sql.unsafe(`
-        UPDATE ${schema}.ontology_commits
-        SET xact_id = (xact_id::text::numeric + 1000000000)::text::xid8;
-        UPDATE ${schema}.ontology_replacement_plans
-        SET watermark = (
-          (pg_snapshot_xmax(pg_current_snapshot())::text::numeric + 1000000000)::text || ':' ||
-          (pg_snapshot_xmax(pg_current_snapshot())::text::numeric + 1000000000)::text || ':'
-        )::pg_snapshot;
-      `)
-    })
-  },
-  countCommitTouches(storage) {
-    return withDatabase(storage, async (sql, schema) => {
-      const [row] = await sql.unsafe(
-        `SELECT COUNT(*)::int AS count FROM ${schema}.ontology_commit_touches`
-      )
-      return row!.count as number
-    })
-  },
-  losePlanTouchesToPurge(storage) {
-    // A purge that does not see the plan yet takes every touch up to its own snapshot.
-    return withDatabase(storage, async (sql, schema) => {
-      await sql.unsafe(`
-        INSERT INTO ${schema}.ontology_commit_touch_horizons (project_id, xact_id)
-        SELECT DISTINCT project_id, pg_snapshot_xmin(pg_current_snapshot())
-        FROM ${schema}.ontology_commit_touches
-        ON CONFLICT (project_id) DO UPDATE SET xact_id = EXCLUDED.xact_id;
-        DELETE FROM ${schema}.ontology_commit_touches;
-      `)
-    })
-  },
   claimBesideRunning(storage, run) {
     // The projection's running runs hide their lease meanwhile, as runs an older version started
     // have none, so none holds the projection.

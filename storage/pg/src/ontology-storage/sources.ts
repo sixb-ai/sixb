@@ -1,5 +1,7 @@
+import type { OntologyLinkRef, OntologyObjectRef } from "@sixb/core/internal/materialization"
 import { MaterializationValidationError } from "@sixb/core/internal/materialization"
 import {
+  activeSourceVersions,
   assertSourceBeginInput as assertBeginInput,
   assertSourceExecutionIdentity as assertExecutionIdentity,
   assertSourceProject as assertProjectAndSource,
@@ -29,14 +31,20 @@ import type {
   CleanupTerminalSourceMaterializationsResult,
   GetActiveOntologySourceInput,
   ListActiveOntologySourcesInput,
+  ListCreatedObjectsInput,
   ListLiveSourceRootsInput,
+  ListSourceScopeLinksInput,
   LiveSourceRoot,
   MarkSourceMaterializationReadyInput,
   OntologySourceRecord,
   OntologySourceStorage,
   PurgeAbandonedSourceMaterializationsInput,
+  ReadLiveSourceRootsInput,
+  ReadSourceRootsInput,
   StageSourceRowsInput,
   StageSourceRowsResult,
+  StoredSourceRoot,
+  WriteSourceChunkInput,
 } from "@sixb/core/storage"
 import type { SQLClient } from "../pg-client"
 import { lockAdvisoryKeys, ontologyLockKey } from "../transactions"
@@ -54,6 +62,14 @@ import {
   sourceRecord,
   toIsoString,
 } from "./shared"
+import {
+  createdObjectRows,
+  listScopeLinks,
+  liveRootPage,
+  liveRootPages,
+  readStoredRoots,
+  writeSourceChunk,
+} from "./source-chunk"
 import { cleanupSourceVersions, purgeAbandonedSourceVersions } from "./source-cleanup"
 import {
   assertSourceRootCoverage,
@@ -279,23 +295,45 @@ export class PgOntologySourceStorage implements OntologySourceStorage {
       assertNonblank(input.projectId, "Source project id")
 
       // Served by the partial index on active sources.
-      const rows = await sql<ActiveSourceRow[]>`
-        SELECT source_id, dataset_id, dataset_version_id, dataset_version_created_at,
-          projection_revision
-        FROM ontology_sources
+      const rows = await sql<PgOntologySourceRow[]>`
+        SELECT * FROM ontology_sources
         WHERE project_id = ${input.projectId} AND status = 'active'
       `
-
-      return rows.map((row) => ({
-        source: { projectionId: row.source_id },
-        datasetVersion: {
-          datasetId: row.dataset_id,
-          versionId: row.dataset_version_id,
-          createdAt: toIsoString(row.dataset_version_created_at),
-        },
-        projectionRevision: row.projection_revision,
-      }))
+      return rows.flatMap((row) => activeSourceVersions(sourceRecord(row)))
     }, "short")
+  }
+
+  async *readLiveRoots(input: ReadLiveSourceRootsInput): AsyncIterable<readonly LiveSourceRoot[]> {
+    assertProjectAndSource(input)
+    assertPositiveInteger(input.pageRows, "Live source root page rows")
+
+    yield* liveRootPages(
+      (after) => this.runRootOperation((sql) => liveRootPage(sql, input, after)),
+      input.pageRows
+    )
+  }
+
+  async readRoots(input: ReadSourceRootsInput): Promise<readonly StoredSourceRoot[]> {
+    assertProjectAndSource(input)
+    return this.runRootOperation((sql) => readStoredRoots(sql, input))
+  }
+
+  async listScopeLinks(input: ListSourceScopeLinksInput): Promise<readonly OntologyLinkRef[]> {
+    assertProjectAndSource(input)
+    return this.runRootOperation((sql) => listScopeLinks(sql, input))
+  }
+
+  async listCreatedObjects(input: ListCreatedObjectsInput): Promise<readonly OntologyObjectRef[]> {
+    assertNonblank(input.projectId, "Created objects project id")
+    assertTimestamp(input.editedBefore, "Created objects editedBefore", true)
+    assertPositiveInteger(input.limit, "Created objects limit")
+
+    const rows = await this.runRootOperation((sql) => createdObjectRows(sql, input))
+    return rows.map((row) => ({ objectTypeId: input.objectTypeId, primaryId: row.primary_id }))
+  }
+
+  async writeChunk(input: WriteSourceChunkInput): Promise<void> {
+    await this.runRootOperation((sql) => writeSourceChunk(sql, input))
   }
 
   async adopt(
@@ -681,12 +719,3 @@ export class PgOntologySourceStorage implements OntologySourceStorage {
 function numberOrNull(value: number | string | null): number | null {
   return value === null ? null : Number(value)
 }
-
-type ActiveSourceRow = Pick<
-  PgOntologySourceRow,
-  | "source_id"
-  | "dataset_id"
-  | "dataset_version_id"
-  | "dataset_version_created_at"
-  | "projection_revision"
->

@@ -207,6 +207,10 @@ export {
   runPipelineRunReadContractSuite,
 } from "./pipeline-run-read-contract"
 export {
+  type ProjectionChunksContractProvider,
+  runProjectionChunksContractSuite,
+} from "./projection-chunks-contract"
+export {
   endTestProjectionRun,
   queueTestProjectionRun,
   reclaimTestProjectionRun,

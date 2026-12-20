@@ -66,6 +66,9 @@ function assertProjectionCommit(
 
   assertProjectionSemanticMetadata(commit)
   assertNonblank(commit.origin.projectionRunId, "Projection run id")
+  if (commit.origin.batchOrdinal !== undefined) {
+    assertNonnegativeInteger(commit.origin.batchOrdinal, "Projection commit batch ordinal")
+  }
   assertTimestamp(intent.datasetVersion.createdAt, "Projection dataset version createdAt")
 
   if (commit.origin.projectionId !== intent.source.projectionId) {
