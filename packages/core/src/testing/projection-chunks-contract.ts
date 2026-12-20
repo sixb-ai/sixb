@@ -204,6 +204,10 @@ interface ProjectOptions {
   readonly bytes?: number
   readonly links?: number
   readonly inFlight?: number
+  /** What the entries set aside may weigh in memory: past 1 byte, each waits in a file. */
+  readonly setAsideBytes?: number
+  readonly circleRows?: number
+  readonly circleBytes?: number
   readonly clock?: () => Date
 }
 
@@ -439,31 +443,34 @@ export function runProjectionChunksContractSuite<TStorage extends Storage>(
 
   describe(`${name} projection chunks with unique values`, () => {
     // Removal proof: apply entries in the order they come, without `SetAsideEntries`: p0 then
-    // fails on the address p9 gives up nine chunks later.
-    test("hand values from one object to the next across chunks", async () => {
-      await withProject({ rows: 1 }, async (project) => {
-        const count = 10
-        const mail = (index: number) => `${index}@example.com`
-        const version = (shift: number) =>
-          Array.from({ length: count }, (_, index) =>
-            person({ id: `p${index}`, email: mail(index + shift) })
+    // fails on the address p9 gives up nine chunks later. It is no circle, so however long it is,
+    // the limit of one does not count. The entries wait in memory, then in a file.
+    for (const setAsideBytes of [undefined, 1]) {
+      test(`hand values from one object to the next across chunks${setAsideBytes ? ", from a file" : ""}`, async () => {
+        await withProject({ rows: 1, circleRows: 1, setAsideBytes }, async (project) => {
+          const count = 10
+          const mail = (index: number) => `${index}@example.com`
+          const version = (shift: number) =>
+            Array.from({ length: count }, (_, index) =>
+              person({ id: `p${index}`, email: mail(index + shift) })
+            )
+          await project.run(peopleProjection.id, 1, version(0))
+
+          // Each takes the address of the next, and the last a new one.
+          await project.run(peopleProjection.id, 2, version(1))
+          expect(await project.emails()).toEqual(
+            Array.from({ length: count }, (_, index) => mail(index + 1))
           )
-        await project.run(peopleProjection.id, 1, version(0))
 
-        // Each takes the address of the next, and the last a new one.
-        await project.run(peopleProjection.id, 2, version(1))
-        expect(await project.emails()).toEqual(
-          Array.from({ length: count }, (_, index) => mail(index + 1))
-        )
-
-        // Back: the last address is freed first, by the object read last.
-        await project.run(peopleProjection.id, 3, version(0))
-        expect(await project.emails()).toEqual(Array.from({ length: count }, (_, i) => mail(i)))
+          // Back: the last address is freed first, by the object read last.
+          await project.run(peopleProjection.id, 3, version(0))
+          expect(await project.emails()).toEqual(Array.from({ length: count }, (_, i) => mail(i)))
+        })
       })
-    })
+    }
 
     test("swap values in a circle longer than a chunk, in one commit", async () => {
-      await withProject({ rows: 2 }, async (project) => {
+      await withProject({ rows: 2, circleRows: 5, setAsideBytes: 1 }, async (project) => {
         const ring = (shift: number) =>
           [0, 1, 2, 3, 4].map((index) =>
             person({ id: `p${index}`, email: `${(index + shift) % 5}@example.com` })
@@ -477,6 +484,36 @@ export function runProjectionChunksContractSuite<TStorage extends Storage>(
         )
       })
     })
+
+    for (const limit of [{ circleRows: 4 }, { circleBytes: 600 }]) {
+      test(`refuse a circle past ${Object.keys(limit)}, naming the property and how many objects`, async () => {
+        await withProject({ rows: 2, ...limit }, async (project) => {
+          const ring = (shift: number) =>
+            [0, 1, 2, 3, 4].map((index) =>
+              person({ id: `p${index}`, email: `${(index + shift) % 5}@example.com` })
+            )
+          await project.run(peopleProjection.id, 1, ring(0))
+          const refused = await project
+            .run(peopleProjection.id, 2, ring(1))
+            .catch((error: unknown) => error)
+
+          expect(refused).toBeInstanceOf(MaterializationValidationError)
+          expect(String(refused)).toContain(
+            `5 objects (1 MiB) exchange the values of unique property '${Person.id}.email' in one circle`
+          )
+
+          // As the error says: some of them take a value no other holds, then the rest is no circle.
+          await project.run(peopleProjection.id, 3, [
+            ...ring(0).slice(1),
+            person({ id: "p0", email: "free@example.com" }),
+          ])
+          await project.run(peopleProjection.id, 4, ring(1))
+          expect(await project.emails()).toEqual(
+            [1, 2, 3, 4, 0].map((index) => `${index}@example.com`)
+          )
+        })
+      })
+    }
 
     // p0 takes the badge of p1 and the address of p2, p1 the badge of p2, and p2 both of p0's.
     // Removal proof: in `settleClaims`, record only the claims that block. Where p0 and p1 share a
@@ -780,10 +817,12 @@ export function runProjectionChunksContractSuite<TStorage extends Storage>(
 
   describe(`${name} projection chunks of any size`, () => {
     // Each seed draws six versions of people, addresses, teams and managers, read whole or as
-    // changes, some of them stopped midway and tried again. Even seeds draw no managers.
+    // changes, some of them stopped midway and tried again. Even seeds draw no managers, and the
+    // last two keep what waits in a file.
     for (const seed of [1, 2, 3, 4]) {
       test(`end as the last version says, seed ${seed}`, async () => {
-        await withProject({ rows: 1 + (seed % 3), inFlight: 3 }, async (project) => {
+        const setAsideBytes = seed > 2 ? 1 : undefined
+        await withProject({ rows: 1 + (seed % 3), inFlight: 3, setAsideBytes }, async (project) => {
           const random = seededRandom(seed)
           const managers = seed % 2 === 1
           const definition = managers ? definitions : unrelatedPeople
@@ -845,6 +884,13 @@ function openProject(storage: Storage, options: ProjectOptions) {
           ...(options.bytes === undefined ? {} : { projectionChunkBytes: options.bytes }),
           ...(options.links === undefined ? {} : { projectionChunkLinks: options.links }),
           projectionChunksInFlight: options.inFlight ?? 2,
+          ...(options.setAsideBytes === undefined
+            ? {}
+            : { projectionSetAsideBytes: options.setAsideBytes }),
+          ...(options.circleRows === undefined ? {} : { projectionCircleRows: options.circleRows }),
+          ...(options.circleBytes === undefined
+            ? {}
+            : { projectionCircleBytes: options.circleBytes }),
           statePageRows: 2,
           planChunkRows: 2,
         },

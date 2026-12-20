@@ -98,12 +98,20 @@ export function createMaterializerFixture(
     readonly conflictResolution?: "editsWin" | "mostRecent"
     /** Builds the device projection with `.whenMissing("remove")`. */
     readonly removeMissing?: boolean
+    /** Two devices may not share a name. */
+    readonly uniqueNames?: boolean
   } = {}
 ) {
   const devicesProjection =
     input.conflictResolution === "mostRecent" ? mostRecentDeviceProjection : deviceProjection
   const ontology = new OntologyRegistry({
-    sources: [input.search ? defineObjectType({ ...Device, search: input.search }) : Device],
+    sources: [
+      defineObjectType({
+        ...Device,
+        ...(input.search ? { search: input.search } : {}),
+        ...(input.uniqueNames ? { properties: Device.properties.map(uniqueName) } : {}),
+      }),
+    ],
   })
   const projections = new ProjectionRegistry({
     projections: [
@@ -200,6 +208,10 @@ export function createMaterializerFixture(
     },
   }
   return { materializer, storage, ontology, projections }
+}
+
+function uniqueName(property: (typeof Device.properties)[number]) {
+  return property.id === "name" ? { ...property, unique: true as const } : property
 }
 
 /** The scope of the execution an Action commit's run record names. */

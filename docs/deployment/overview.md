@@ -97,6 +97,8 @@ A process sizes its dataset engine, and how many pipelines and syncs it runs at 
 
 When another number of Sixb processes share that memory, set `SIXB_HOST_PROCESSES` to it on each one: `1` for workers alone on their server, for example. [`sixb deploy`](servers.md) sets it for you.
 
+Workers also use the temporary directory of their system, for the rows of a dataset that have to wait for others while its objects are updated. Give it as much room as your largest dataset, or set `TMPDIR` to a directory that has it.
+
 ## Database connections
 
 Each process opens at most a fixed number of PostgreSQL connections, set by its service:

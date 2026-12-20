@@ -12,6 +12,12 @@ export interface MaterializationBatching {
   readonly projectionChunkLinks: number
   /** Commits of one projection run in progress at once. */
   readonly projectionChunksInFlight: number
+  /** What the entries a run sets aside may weigh in memory, before they go to a file. */
+  readonly projectionSetAsideBytes: number
+  /** Objects that may exchange unique values in one circle, in one commit then. */
+  readonly projectionCircleRows: number
+  /** What those objects may weigh. */
+  readonly projectionCircleBytes: number
 }
 
 export const DEFAULT_MATERIALIZATION_BATCHING: MaterializationBatching = Object.freeze({
@@ -22,6 +28,9 @@ export const DEFAULT_MATERIALIZATION_BATCHING: MaterializationBatching = Object.
   projectionChunkBytes: 4 * 1024 * 1024,
   projectionChunkLinks: 20_000,
   projectionChunksInFlight: 2,
+  projectionSetAsideBytes: 32 * 1024 * 1024,
+  projectionCircleRows: 20_000,
+  projectionCircleBytes: 64 * 1024 * 1024,
 })
 
 /** Internal test/provider override. Application configuration never exposes these chunk targets. */

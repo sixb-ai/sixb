@@ -200,8 +200,10 @@ in full.
 
 A run that would give one [unique value](../ontology/properties.md#unique-values) to two of its
 objects, or to an object while another keeps it, fails and names both. A value can move from one
-object to another within a version, in any order of rows. With the default conflict strategy, a value
-an app edit set stays with its object until the edit is reset.
+object to another within a version, in any order of rows. Only an exchange where more than 20,000
+objects (or 64 MiB of them) take from each other in one circle is refused, and its error says how to
+make it in two versions. With the default conflict strategy, a value an app edit set stays with its
+object until the edit is reset.
 
 When several versions wait, only the newest runs. The others end `superseded`, because their output
 would be stale.
