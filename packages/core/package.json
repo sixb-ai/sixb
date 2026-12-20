@@ -311,6 +311,12 @@
       "import": "./dist/logging/internal.js",
       "default": "./dist/logging/internal.js"
     },
+    "./internal/machine": {
+      "types": "./dist/machine/index.d.ts",
+      "bun": "./src/machine/index.ts",
+      "import": "./dist/machine/index.js",
+      "default": "./dist/machine/index.js"
+    },
     "./internal/materialization": {
       "types": "./dist/materialization/index.d.ts",
       "bun": "./src/materialization/index.ts",
