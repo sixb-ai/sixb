@@ -60,6 +60,21 @@ ones go side by side, and so do a workflow's, unless it sets a concurrency key.
 
 Actions have no queue and no worker.
 
+#### Concurrency
+
+Each worker claims as many runs as it has slots. A flag or `SIXB_<TYPE>_WORKER_CONCURRENCY` sets
+them; otherwise `sixb serve worker` and `worker-group` use:
+
+| Worker | Slots | Why |
+| --- | --- | --- |
+| `pipeline`, `sync` | the lake's operations (`lakeStorage.maxConcurrentOperations`) | Their runs end in the lake, where more of them would mostly wait |
+| `projection`, `workflow` | 1 | Their runs commit to storage, where more of them conflict |
+| `agent`, `lake`, `render` | the worker's own default | |
+
+The lake sizes its operations from the cores and memory the process may use
+([`@sixb/core/internal/machine`](../../core/src/machine/index.ts)): its cgroup's limits when it has
+some, else the host's cores and a share of its memory. `sixb dev` uses each worker's own default.
+
 ### Run records
 
 Every queued execution writes a durable **run record** to `storage`, so progress
