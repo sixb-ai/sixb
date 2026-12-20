@@ -73,6 +73,7 @@ import { PgFileDownloadGrantStorage } from "./pg-file-download-grant-storage"
 import { PgFileUploadSessionStorage } from "./pg-file-upload-session-storage"
 import { PgJobStorage } from "./pg-job-storage"
 import { PgLakeRetentionRunStorage } from "./pg-lake-retention-run-storage"
+import { PgLogStorage } from "./pg-log-storage"
 import { PgMaintenanceHeartbeatStorage } from "./pg-maintenance-heartbeat-storage"
 import { PgPipelineRunStorage } from "./pg-pipeline-run-storage"
 import { PgProjectionRunStorage } from "./pg-projection-run-storage"
@@ -215,6 +216,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
   readonly maintenanceHeartbeats: PgMaintenanceHeartbeatStorage
   readonly lakeRetentionRuns: PgLakeRetentionRunStorage
   readonly events: PgEventLogStorage
+  readonly logs: PgLogStorage
   readonly jobs: PgJobStorage
   readonly wakeups: PgWorkWakeups
   private readonly statistics: PgStatisticsRefresh
@@ -396,6 +398,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
       new PgEventLogStorage(this.sql, () => this.wakeups.announceEvents()),
       scope
     )
+    this.logs = createOperationScopedFacade(new PgLogStorage(this.sql), scope)
     this.jobs = createOperationScopedFacade(stores.jobs, scope)
 
     registerPostgresStorageTestingAdapter(

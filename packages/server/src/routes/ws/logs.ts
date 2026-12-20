@@ -60,16 +60,13 @@ export function parseLogSubscriptionMessage(
 
 export function createLogSubscriptionHub(logging: LoggingService): SubscriptionHub<StoredLogLine> {
   return new SubscriptionHub({
-    subscribe: (deliver) => logging.subscribe({ from: "latest" }, deliver),
+    subscribe: (deliver, onTrimmed) => logging.subscribe({ from: "latest", onTrimmed }, deliver),
     frames: (logs) => [{ type: "logs", logs }],
-    expired: async () => {
-      const latest = await logging.tail({ limit: 1 })
-      return {
-        type: "reset",
-        reason: "cursor_expired",
-        cursor: latest.lines.at(-1)?.cursor ?? latest.cursor,
-      }
-    },
+    expired: async () => ({
+      type: "reset",
+      reason: "cursor_expired",
+      cursor: await logging.latestCursor(),
+    }),
   })
 }
 

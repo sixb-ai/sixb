@@ -1,5 +1,4 @@
-import { formatEventCursor, parseEventCursor } from "./cursor"
-import { assertEventCursorHeld } from "./rows"
+import { EVENT_CURSORS } from "./cursor"
 import type {
   AppendEventsInput,
   EventCursor,
@@ -42,7 +41,7 @@ export class InMemoryEventLogStorage implements EventLogStorage {
   readonly readers: EventReaderStorage = {
     position: async (input) => {
       const position = this.log(input.projectId).readers.get(input.reader)
-      return position === undefined ? null : formatEventCursor(position)
+      return position === undefined ? null : EVENT_CURSORS.format(position)
     },
     advance: async (input) => this.advance(input, input.cursor),
     lag: async (input) => this.lag(input),
@@ -87,17 +86,17 @@ export class InMemoryEventLogStorage implements EventLogStorage {
     let scanned = after
     for (const stored of eventsAfter(log, after)) {
       if (events.length === input.limit) {
-        return { events, cursor: formatEventCursor(scanned), hasMore: true }
+        return { events, cursor: EVENT_CURSORS.format(scanned), hasMore: true }
       }
       scanned = stored.position
       if (!input.types || input.types.includes(stored.entry.type))
         events.push(toLoggedEvent(stored))
     }
-    return { events, cursor: formatEventCursor(scanned), hasMore: false }
+    return { events, cursor: EVENT_CURSORS.format(scanned), hasMore: false }
   }
 
   async lastBefore(input: LastEventBeforeInput): Promise<LoggedEvent | null> {
-    const [before = 0] = parseEventCursor(input.before, 1)
+    const [before = 0] = EVENT_CURSORS.parse(input.before, 1)
     const { events } = this.log(input.projectId)
 
     for (let index = events.length - 1; index >= 0; index -= 1) {
@@ -109,7 +108,7 @@ export class InMemoryEventLogStorage implements EventLogStorage {
   }
 
   async end(input: { readonly projectId: string }): Promise<EventCursor> {
-    return formatEventCursor(this.log(input.projectId).end)
+    return EVENT_CURSORS.format(this.log(input.projectId).end)
   }
 
   async trim(input: TrimEventsInput): Promise<number> {
@@ -143,7 +142,7 @@ export class InMemoryEventLogStorage implements EventLogStorage {
 
   private advance(input: EventReaderInput, cursor: EventCursor): void {
     const log = this.log(input.projectId)
-    const [position = 0] = parseEventCursor(cursor, 1)
+    const [position = 0] = EVENT_CURSORS.parse(cursor, 1)
     if (position < (log.readers.get(input.reader) ?? 0)) return
 
     this.write(input.projectId, {
@@ -167,8 +166,8 @@ export class InMemoryEventLogStorage implements EventLogStorage {
 
   /** The position a cursor names, if every event after it is still here. */
   private position(log: ProjectLog, cursor: EventCursor): number {
-    const place = parseEventCursor(cursor, 1)
-    assertEventCursorHeld(cursor, place, { trimmed: [log.trimmed], end: [log.end] })
+    const place = EVENT_CURSORS.parse(cursor, 1)
+    EVENT_CURSORS.assertHeld(cursor, place, { trimmed: [log.trimmed], end: [log.end] })
     return place[0] ?? 0
   }
 
@@ -205,5 +204,5 @@ function eventsAfter(log: ProjectLog, position: number): readonly StoredEvent[] 
 }
 
 function toLoggedEvent({ position, entry }: StoredEvent): LoggedEvent {
-  return { ...structuredClone(entry), cursor: formatEventCursor(position) }
+  return { ...structuredClone(entry), cursor: EVENT_CURSORS.format(position) }
 }

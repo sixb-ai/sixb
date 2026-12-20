@@ -1,5 +1,4 @@
-import { describe, expect, spyOn, test } from "bun:test"
-import { InMemoryBroker } from "../src/broker"
+import { afterEach, describe, expect, jest, spyOn, test } from "bun:test"
 import type { JsonValue } from "../src/json"
 import {
   isLevelEnabled,
@@ -14,8 +13,6 @@ import {
   SIXB_RUN_KINDS,
 } from "../src/logging"
 import { ConsoleLogger, noopLoggerProvider } from "../src/logging/console-logger"
-import { type RunLogCaptureOptions, RunLogSession } from "../src/logging/run-logger"
-import { LoggingService, resolveLoggingService } from "../src/logging/service"
 import {
   DEFAULT_LOG_BATCH_MAX_BYTES,
   DEFAULT_LOG_BATCH_MAX_DELAY_MS,
@@ -23,14 +20,20 @@ import {
   DEFAULT_LOG_MAX_BUFFERED_BYTES,
   DEFAULT_MAX_LINES_PER_EXECUTION,
   DEFAULT_MAX_LOG_RECORD_BYTES,
-  LOGS_STREAM,
-} from "../src/logging/stream"
+} from "../src/logging/limits"
+import { type RunLogCaptureOptions, RunLogSession } from "../src/logging/run-logger"
+import {
+  LoggingService,
+  type LogsObservabilityOptions,
+  resolveLoggingService,
+} from "../src/logging/service"
+import { InMemoryStorage } from "../src/storage"
 
 const PROJECT = "logging-tests"
 
-async function readLines(broker: InMemoryBroker): Promise<readonly LogRecord[]> {
-  const { records } = await broker.read({ projectId: PROJECT, streamId: LOGS_STREAM.id })
-  return records.map((record) => record.payload as unknown as LogRecord)
+async function readLines(storage: InMemoryStorage): Promise<readonly LogRecord[]> {
+  const { lines } = await storage.logs.read({ projectId: PROJECT, limit: 1_000 })
+  return lines.map(({ cursor, ...record }) => record)
 }
 
 function recordingProvider(): { provider: LoggerProvider; entries: LogEntry[] } {
@@ -41,20 +44,18 @@ function recordingProvider(): { provider: LoggerProvider; entries: LogEntry[] } 
   }
 }
 
-describe("LoggingService broker capture", () => {
-  test("publishes a routed, run-tagged record", async () => {
-    const broker = new InMemoryBroker()
-    const logs = new LoggingService({ projectId: PROJECT, broker })
+describe("LoggingService capture", () => {
+  test("stores a run-tagged line", async () => {
+    const storage = new InMemoryStorage()
+    const logs = new LoggingService({ projectId: PROJECT, storage })
     const session = logs.startExecution({ kind: "sync", id: "run-1" })
 
     session.logger.info("Reviewing invoice", { invoice: "INV-1" })
     await session.flush()
 
-    const { records } = await broker.read({ projectId: PROJECT, streamId: LOGS_STREAM.id })
-    expect(records).toHaveLength(1)
-    expect(records[0]?.name).toBe("sync.info")
-    expect(records[0]?.key).toBe("sync:run-1")
-    expect(records[0]?.payload).toMatchObject({
+    const lines = await readLines(storage)
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toMatchObject({
       level: "info",
       message: "Reviewing invoice",
       fields: { invoice: "INV-1" },
@@ -62,18 +63,18 @@ describe("LoggingService broker capture", () => {
     })
   })
 
-  test("defaults to broker-only logging without an output provider", async () => {
+  test("writes nothing to the console without an output provider", async () => {
     const infoSpy = spyOn(console, "info").mockImplementation(() => undefined)
     try {
-      const broker = new InMemoryBroker()
-      const logs = new LoggingService({ projectId: PROJECT, broker })
-      const session = logs.startExecution({ kind: "sync", id: "broker-only" })
+      const storage = new InMemoryStorage()
+      const logs = new LoggingService({ projectId: PROJECT, storage })
+      const session = logs.startExecution({ kind: "sync", id: "no-provider" })
 
       session.logger.info("captured without stdout")
       await session.flush()
 
       expect(infoSpy).not.toHaveBeenCalled()
-      expect((await readLines(broker)).map((line) => line.message)).toEqual([
+      expect((await readLines(storage)).map((line) => line.message)).toEqual([
         "captured without stdout",
       ])
     } finally {
@@ -81,35 +82,12 @@ describe("LoggingService broker capture", () => {
     }
   })
 
-  test("rejects malformed retained log records during hydration", async () => {
-    const broker = new InMemoryBroker()
-    const logs = new LoggingService({ projectId: PROJECT, broker })
-    await broker.ensureStream({ projectId: PROJECT, stream: LOGS_STREAM })
-    await broker.append({
-      projectId: PROJECT,
-      streamId: LOGS_STREAM.id,
-      records: [
-        {
-          payload: {
-            level: "info",
-            message: "malformed",
-            fields: [],
-            at: "2026-07-11T00:00:00.000Z",
-            context: { run: { kind: "workflow", id: "wf-1" } },
-          },
-        },
-      ],
-    })
-
-    await expect(logs.read()).rejects.toThrow("is not a log line")
-  })
-
   test("uses a capture level independent from the output provider", async () => {
-    const broker = new InMemoryBroker()
+    const storage = new InMemoryStorage()
     const { provider, entries } = recordingProvider()
     const logs = new LoggingService({
       projectId: PROJECT,
-      broker,
+      storage,
       logger: provider,
       observability: { level: "warn" },
     })
@@ -120,14 +98,14 @@ describe("LoggingService broker capture", () => {
     await session.flush()
 
     expect(entries.map((entry) => entry.message)).toEqual(["provider only", "captured"])
-    expect((await readLines(broker)).map((line) => line.message)).toEqual(["captured"])
+    expect((await readLines(storage)).map((line) => line.message)).toEqual(["captured"])
   })
 
   test("caps one complete execution across step loggers", async () => {
-    const broker = new InMemoryBroker()
+    const storage = new InMemoryStorage()
     const logs = new LoggingService({
       projectId: PROJECT,
-      broker,
+      storage,
       logger: noopLoggerProvider,
       observability: { maxLinesPerExecution: 3 },
     })
@@ -141,7 +119,7 @@ describe("LoggingService broker capture", () => {
     }
     await session.flush()
 
-    const lines = await readLines(broker)
+    const lines = await readLines(storage)
     expect(lines.map((line) => line.message)).toEqual([
       "extract 0",
       "extract 1",
@@ -152,8 +130,8 @@ describe("LoggingService broker capture", () => {
   })
 
   test("keeps framework context separate from user bindings", async () => {
-    const broker = new InMemoryBroker()
-    const logs = new LoggingService({ projectId: PROJECT, broker, logger: noopLoggerProvider })
+    const storage = new InMemoryStorage()
+    const logs = new LoggingService({ projectId: PROJECT, storage, logger: noopLoggerProvider })
     const session = logs.startExecution({ kind: "workflow", id: "run-4" })
 
     session
@@ -162,7 +140,7 @@ describe("LoggingService broker capture", () => {
       .info("safe")
     await session.flush()
 
-    const line = (await readLines(broker))[0]
+    const line = (await readLines(storage))[0]
     expect(line?.context).toEqual({
       run: { kind: "workflow", id: "run-4" },
       stepId: "review",
@@ -171,26 +149,26 @@ describe("LoggingService broker capture", () => {
   })
 
   test("normalizes errors and invalid fields without throwing", async () => {
-    const broker = new InMemoryBroker()
-    const logs = new LoggingService({ projectId: PROJECT, broker, logger: noopLoggerProvider })
+    const storage = new InMemoryStorage()
+    const logs = new LoggingService({ projectId: PROJECT, storage, logger: noopLoggerProvider })
     const session = logs.startExecution({ kind: "action", id: "run-5" })
 
     session.logger.error(new Error("boom"), { phase: "commit" })
     session.logger.info("invalid", { fn: (() => undefined) as unknown as JsonValue })
     await session.flush()
 
-    const lines = await readLines(broker)
+    const lines = await readLines(storage)
     expect(lines[0]?.message).toBe("boom")
     expect((lines[0]?.fields?.error as { name?: string } | undefined)?.name).toBe("Error")
     expect(typeof lines[1]?.fields?.sixb_unloggableFields).toBe("string")
   })
 
-  test("redacts and byte-bounds only the broker copy", async () => {
-    const broker = new InMemoryBroker()
+  test("redacts and byte-bounds only the stored copy", async () => {
+    const storage = new InMemoryStorage()
     const { provider, entries } = recordingProvider()
     const logs = new LoggingService({
       projectId: PROJECT,
-      broker,
+      storage,
       logger: provider,
       observability: {
         redact: { paths: ["credentials.token"] },
@@ -206,19 +184,19 @@ describe("LoggingService broker capture", () => {
     expect((entries[0]?.fields?.credentials as { token?: string } | undefined)?.token).toBe(
       "secret"
     )
-    const line = (await readLines(broker))[0]!
+    const line = (await readLines(storage))[0]!
     expect(new TextEncoder().encode(JSON.stringify(line)).byteLength).toBeLessThanOrEqual(
       DEFAULT_MAX_LOG_RECORD_BYTES
     )
     expect(line.fields).toMatchObject({ sixb_truncated: true })
   })
 
-  test("redacts nested and wildcard field paths only in broker capture", async () => {
-    const broker = new InMemoryBroker()
+  test("redacts nested and wildcard field paths only in what is stored", async () => {
+    const storage = new InMemoryStorage()
     const { provider, entries } = recordingProvider()
     const logs = new LoggingService({
       projectId: PROJECT,
-      broker,
+      storage,
       logger: provider,
       observability: { redact: { paths: ["credentials.token", "users.*.email"] } },
     })
@@ -231,7 +209,7 @@ describe("LoggingService broker capture", () => {
     await session.flush()
 
     expect((entries[0]?.fields?.credentials as { token?: string }).token).toBe("secret")
-    const fields = (await readLines(broker))[0]?.fields
+    const fields = (await readLines(storage))[0]?.fields
     expect((fields?.credentials as { token?: string }).token).toBe("[REDACTED]")
     expect((fields?.users as Array<{ email?: string }>).map((user) => user.email)).toEqual([
       "[REDACTED]",
@@ -239,7 +217,7 @@ describe("LoggingService broker capture", () => {
     ])
   })
 
-  test("batches ordered broker appends", async () => {
+  test("batches appends in order", async () => {
     const batches: LogRecord[][] = []
     const session = new RunLogSession({
       run: { kind: "sync", id: "run-7" },
@@ -292,12 +270,12 @@ describe("LoggingService broker capture", () => {
     expect(publisher.maxBatchBytes).toBeLessThanOrEqual(512)
   })
 
-  test("can disable broker forwarding without disabling the provider", async () => {
-    const broker = new InMemoryBroker()
+  test("can disable capture without disabling the provider", async () => {
+    const storage = new InMemoryStorage()
     const { provider, entries } = recordingProvider()
     const logs = new LoggingService({
       projectId: PROJECT,
-      broker,
+      storage,
       logger: provider,
       observability: { enabled: false },
     })
@@ -307,9 +285,146 @@ describe("LoggingService broker capture", () => {
     await session.flush()
 
     expect(entries).toHaveLength(1)
-    expect((await broker.read({ projectId: PROJECT, streamId: LOGS_STREAM.id })).records).toEqual(
-      []
+    expect(await readLines(storage)).toEqual([])
+  })
+})
+
+describe("LoggingService storage", () => {
+  const started: Array<() => void> = []
+  afterEach(() => {
+    for (const stop of started.splice(0)) stop()
+    jest.useRealTimers()
+  })
+
+  function setup(observability?: LogsObservabilityOptions) {
+    const storage = new InMemoryStorage()
+    const service = () => new LoggingService({ projectId: PROJECT, storage, observability })
+    return { storage, service, logs: service() }
+  }
+
+  // Reproduce: call `writeAll` without `outsideTransactions` in writer.ts; storage refuses its root
+  // and the line is lost.
+  test("keeps what a handler logs inside a storage transaction, rolled back or not", async () => {
+    const { storage, logs } = setup()
+    const session = logs.startExecution({ kind: "sync", id: "s1" })
+
+    await storage
+      .transaction(async () => {
+        // Enough of them to be appended before the transaction ends.
+        for (let line = 0; line < DEFAULT_LOG_BATCH_MAX_RECORDS; line += 1) {
+          session.logger.info("inside")
+        }
+        await Promise.resolve()
+        throw new Error("rolled back")
+      })
+      .catch(() => undefined)
+    await session.flush()
+
+    expect(await readLines(storage)).toHaveLength(DEFAULT_LOG_BATCH_MAX_RECORDS)
+  })
+
+  // Reproduce: take one batch per append in `writeAll`.
+  test("runs that log at once share their appends, one at a time", async () => {
+    const { storage, logs } = setup()
+    const append = storage.logs.append.bind(storage.logs)
+    const sizes: number[] = []
+    storage.logs.append = async (input) => {
+      sizes.push(input.lines.length)
+      await append(input)
+    }
+
+    const sessions = Array.from({ length: 11 }, (_, index) =>
+      logs.startExecution({ kind: "action", id: `a${index}` })
     )
+    for (const session of sessions) session.logger.info("done")
+    await Promise.all(sessions.map((session) => session.flush()))
+
+    expect(sizes).toEqual([1, 10])
+  })
+
+  test("a failed append is reported, and the next one goes on", async () => {
+    const errorSpy = spyOn(console, "error").mockImplementation(() => undefined)
+    try {
+      const { storage, logs } = setup()
+      const append = storage.logs.append.bind(storage.logs)
+      storage.logs.append = async () => {
+        throw new Error("storage is down")
+      }
+      const session = logs.startExecution({ kind: "sync", id: "s1" })
+      session.logger.info("lost")
+      await session.flush()
+      expect(errorSpy).toHaveBeenCalledTimes(1)
+
+      storage.logs.append = append
+      const next = logs.startExecution({ kind: "sync", id: "s2" })
+      next.logger.info("kept")
+      await next.flush()
+      expect((await readLines(storage)).map(({ message }) => message)).toEqual(["kept"])
+    } finally {
+      errorSpy.mockRestore()
+    }
+  })
+
+  test("follows what every process logs, filtered, from the end or from a cursor", async () => {
+    jest.useFakeTimers()
+    const { logs, service } = setup()
+    const other = service().startExecution({ kind: "sync", id: "other-process" })
+    other.logger.info("before")
+    await other.flush()
+
+    const fromEnd: string[] = []
+    const errors: string[] = []
+    started.push(
+      await logs.subscribe({}, (lines) => fromEnd.push(...lines.map(({ message }) => message))),
+      await logs.subscribe({ from: "earliest", levels: ["error"] }, (lines) =>
+        errors.push(...lines.map(({ message }) => message))
+      )
+    )
+
+    const own = logs.startExecution({ kind: "workflow", id: "w1" })
+    own.logger.info("here")
+    own.logger.error("here, failed")
+    await own.flush()
+    const later = service().startExecution({ kind: "sync", id: "other-process" })
+    later.logger.error("elsewhere, failed")
+    await later.flush()
+
+    for (let tries = 0; tries < 50 && fromEnd.length < 3; tries += 1) {
+      jest.advanceTimersByTime(1_000)
+      await new Promise((resolve) => setImmediate(resolve))
+    }
+    expect(fromEnd).toEqual(["here", "here, failed", "elsewhere, failed"])
+    expect(errors).toEqual(["here, failed", "elsewhere, failed"])
+  })
+
+  test("trims to the project's retention, and says so to whoever was still reading", async () => {
+    const { storage, logs } = setup({ retention: { maxRecords: 1 } })
+    const session = logs.startExecution({ kind: "sync", id: "s1" })
+    session.logger.info("first")
+    await session.flush()
+
+    const { promise: trimmed, resolve: onTrimmed } = Promise.withResolvers<void>()
+    const { promise: caughtUp, resolve: done } = Promise.withResolvers<void>()
+    const handling = Promise.withResolvers<void>()
+    const delivered: string[] = []
+    started.push(
+      await logs.subscribe({ from: "earliest", onTrimmed }, async (lines) => {
+        delivered.push(...lines.map(({ message }) => message))
+        if (delivered.includes("third")) done()
+        await handling.promise
+      })
+    )
+
+    const next = logs.startExecution({ kind: "sync", id: "s2" })
+    next.logger.info("second")
+    next.logger.info("third")
+    await next.flush()
+    await logs.trim()
+    expect((await readLines(storage)).map(({ message }) => message)).toEqual(["third"])
+
+    handling.resolve()
+    await Promise.all([trimmed, caughtUp])
+    expect(delivered).toEqual(["first", "third"])
   })
 })
 
@@ -347,13 +462,13 @@ describe("logging failure isolation and lifecycle", () => {
     ).toThrow("observability.logs.redact.censor")
   })
 
-  test("a throwing provider cannot fail a handler or block broker capture", async () => {
+  test("a throwing provider cannot fail a handler or block capture", async () => {
     const errorSpy = spyOn(console, "error").mockImplementation(() => undefined)
     try {
-      const broker = new InMemoryBroker()
+      const storage = new InMemoryStorage()
       const logs = new LoggingService({
         projectId: PROJECT,
-        broker,
+        storage,
         logger: {
           write() {
             throw new Error("sink failed")
@@ -364,7 +479,7 @@ describe("logging failure isolation and lifecycle", () => {
 
       expect(() => session.logger.info("still captured")).not.toThrow()
       await session.flush()
-      expect((await readLines(broker))[0]?.message).toBe("still captured")
+      expect((await readLines(storage))[0]?.message).toBe("still captured")
       expect(errorSpy).toHaveBeenCalledTimes(1)
     } finally {
       errorSpy.mockRestore()

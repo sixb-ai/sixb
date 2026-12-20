@@ -148,6 +148,8 @@ export const SQLITE_BRANCH_EMPTIED_TABLES = [
   "event_log",
   "event_log_trims",
   "event_log_readers",
+  "log_lines",
+  "log_trims",
   "ontology_outbox",
   "object_vector_indexing",
   "dataset_ingest_deliveries",

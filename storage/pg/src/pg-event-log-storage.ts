@@ -1,10 +1,8 @@
 import {
-  assertEventCursorHeld,
   comparePlaces,
+  EVENT_CURSORS,
   type EventLogRow,
   eventLogRow,
-  formatEventCursor,
-  parseEventCursor,
   parseEventLogRow,
 } from "@sixb/core/internal/storage"
 import type {
@@ -194,7 +192,7 @@ export class PgEventLogStorage implements EventLogStorage {
 
   async read(input: ReadEventsInput): Promise<EventLogPage> {
     const types = input.types ? [...input.types] : null
-    const after = input.after === undefined ? null : parseEventCursor(input.after, 2)
+    const after = input.after === undefined ? null : EVENT_CURSORS.parse(input.after, 2)
     const scan = input.types ? Math.max(input.limit, FILTERED_SCAN_EVENTS) : input.limit
     await placeBatches(this.sql, input.projectId)
 
@@ -211,7 +209,7 @@ export class PgEventLogStorage implements EventLogStorage {
     const trimmed = [Number(bounds?.trimmedPosition ?? 0), bounds?.trimmedRank ?? 0]
     const end = bounds?.endPosition ? [Number(bounds.endPosition), bounds.endRank ?? 0] : trimmed
     if (input.after !== undefined && after) {
-      assertEventCursorHeld(input.after, after, { trimmed, end })
+      EVENT_CURSORS.assertHeld(input.after, after, { trimmed, end })
     }
 
     const matching = rows.filter((row): row is PageRow & StoredEventRow => row.type !== null)
@@ -226,13 +224,13 @@ export class PgEventLogStorage implements EventLogStorage {
       : (after ?? trimmed)
     return {
       events,
-      cursor: formatEventCursor(...scanned),
+      cursor: EVENT_CURSORS.format(...scanned),
       hasMore: comparePlaces(scanned, end) < 0,
     }
   }
 
   async lastBefore(input: LastEventBeforeInput): Promise<LoggedEvent | null> {
-    const [position = 0, rank = 0] = parseEventCursor(input.before, 2)
+    const [position = 0, rank = 0] = EVENT_CURSORS.parse(input.before, 2)
     const [row] = await this.sql<StoredEventRow[]>`
       SELECT placed.position, event.rank, event.type, event.key, event.event,
         event.idempotency_key AS "idempotencyKey"
@@ -258,7 +256,7 @@ export class PgEventLogStorage implements EventLogStorage {
       ORDER BY position DESC
       LIMIT 1
     `
-    return formatEventCursor(Number(row?.position ?? 0), row?.rank ?? 0)
+    return EVENT_CURSORS.format(Number(row?.position ?? 0), row?.rank ?? 0)
   }
 
   /** Forgets whole batches, the oldest first, in transactions that each delete a bounded part. */
@@ -351,11 +349,11 @@ class PgEventReaderStorage implements EventReaderStorage {
       SELECT position, rank FROM event_log_readers
       WHERE project_id = ${input.projectId} AND reader = ${input.reader}
     `
-    return row ? formatEventCursor(Number(row.position), row.rank) : null
+    return row ? EVENT_CURSORS.format(Number(row.position), row.rank) : null
   }
 
   async advance(input: EventReaderInput & { readonly cursor: EventCursor }): Promise<void> {
-    const [position = 0, rank = 0] = parseEventCursor(input.cursor, 2)
+    const [position = 0, rank = 0] = EVENT_CURSORS.parse(input.cursor, 2)
     await this.sql`
       INSERT INTO event_log_readers (project_id, reader, position, rank)
       VALUES (${input.projectId}, ${input.reader}, ${position}::bigint, ${rank}::integer)
@@ -461,5 +459,5 @@ function eventBatches(events: readonly EventLogEntry[]): readonly (readonly Even
 }
 
 function toLoggedEvent(row: StoredEventRow): LoggedEvent {
-  return parseEventLogRow(row, formatEventCursor(Number(row.position), row.rank))
+  return parseEventLogRow(row, EVENT_CURSORS.format(Number(row.position), row.rank))
 }

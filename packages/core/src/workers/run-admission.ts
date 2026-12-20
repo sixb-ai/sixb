@@ -42,10 +42,10 @@ export type RunDispatchProvenance =
   | { readonly type: "schedule" | "event"; readonly eventId: string }
   | { readonly type: "datasetVersion"; readonly datasetId: string; readonly versionId: string }
 
-/** What a primitive supplies to admission: everything else about it is shared. */
 /** What a run is found and recorded in: a storage, or one transaction of it. */
-export type RunStores = Omit<Storage, "events">
+export type RunStores = Omit<Storage, "events" | "logs">
 
+/** What a primitive supplies to admission: everything else about it is shared. */
 export interface RunAdmissionPrimitive<TRun extends QueuedRun> {
   /** Capitalized, as error messages name it. */
   readonly label: string

@@ -34,7 +34,7 @@ Keep fields JSON-serializable and avoid logging credentials. Let failures propag
 
 Open **Console › Logs** from your app's user menu to follow logs live and filter them by kind or level. Workflow and action run pages include their own logs. Reading logs requires `can.observe(project.logs)` in a [role](../auth/authorization.md).
 
-Capture is enabled at `info` level by default. Stored logs have bounded retention; use an external output provider when you need longer retention.
+Capture is enabled at `info` level by default. Logs are kept in your project's [storage](../infrastructure/overview.md): the last 30 days, up to 100,000 lines and 256 MB. Change these limits with `retention` under `observability.logs`, or use an external output provider to keep them elsewhere.
 
 To read logs in your own interface, use the [Client SDK](../client/overview.md#read-run-logs).
 

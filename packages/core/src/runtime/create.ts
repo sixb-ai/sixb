@@ -62,7 +62,7 @@ export interface CreateSixbOptions<in out TParams extends ParamsConfig = ParamsC
   lakeMaintenance?: LakeMaintenanceOptions
   blobStorage: BlobStorage
   sandboxes?: SandboxFactory<TParams>
-  /** Optional process-level output provider. Omit for broker-only logging. */
+  /** Optional process-level output provider. What runs log is kept in storage with or without it. */
   logger?: LoggerProvider
   /** Broker capture controls, independent from the output provider. */
   observability?: ObservabilityOptions

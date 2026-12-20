@@ -12,10 +12,10 @@ import type {
 } from "./types"
 import { isLevelEnabled, normalizeLogError } from "./types"
 
-/** Publishes one ordered batch to the backing broker stream. */
+/** Stores one ordered batch. */
 export type LogPublisher = (records: readonly LogRecord[]) => Promise<void>
 
-/** @internal Fixed broker-capture safeguards for one execution. */
+/** @internal Fixed capture safeguards for one execution. */
 export interface RunLogCaptureOptions {
   readonly publish: LogPublisher
   readonly level: LogLevel
@@ -47,7 +47,7 @@ type EmitLog = (
  * Internal state and lifecycle for every handler logger created during one worker execution.
  *
  * Handler loggers are immutable views over this session. They all share its capture quota,
- * ordered broker queue, and final flush boundary.
+ * ordered queue, and final flush boundary.
  */
 export class RunLogSession {
   readonly logger: Logger
@@ -78,7 +78,7 @@ export class RunLogSession {
     return new ContextLogger(this.emitFromContext, {}, { ...context })
   }
 
-  /** Flush this execution's broker capture. It never flushes or closes the process provider. */
+  /** Flush this execution's capture. It never flushes or closes the process provider. */
   flush(): Promise<void> {
     this.flushPromise ??= this.flushCapture()
     return this.flushPromise
@@ -198,7 +198,7 @@ export class RunLogSession {
     const bytes = serializedBytes(marker)
     if (bytes > capture.maxBufferedBytes) {
       reportLoggingFailure(
-        "broker capture",
+        "capture",
         new Error("The log truncation marker exceeds the internal capture buffer bound.")
       )
       return
@@ -248,7 +248,7 @@ export class RunLogSession {
       } catch (error) {
         if (!this.publisherFailureReported) {
           this.publisherFailureReported = true
-          reportLoggingFailure("broker capture", error)
+          reportLoggingFailure("capture", error)
         }
       } finally {
         this.bufferedBytes -= batch.bytes

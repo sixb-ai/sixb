@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { DomainEventService, EventsError, type StoredDomainEvent } from "../src/events"
 import { objectPartitionKey } from "../src/materialization/event-envelopes"
 import type { OntologyMaterializationEvent } from "../src/materialization/events"
-import { EventCursorExpiredError, InMemoryStorage } from "../src/storage"
+import { InMemoryStorage, StorageCursorExpiredError } from "../src/storage"
 import { logOntologyEvents } from "../src/testing"
 
 function syncRunStarted(runId: string) {
@@ -165,7 +165,7 @@ describe("DomainEventService", () => {
       .read({ afterCursor: "1767225600000-0" })
       .catch((error: unknown) => error)
 
-    expect(failure).toBeInstanceOf(EventCursorExpiredError)
+    expect(failure).toBeInstanceOf(StorageCursorExpiredError)
   })
 
   test("refuses an event whose type this version does not know", async () => {

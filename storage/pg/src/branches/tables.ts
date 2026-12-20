@@ -165,11 +165,13 @@ export const PG_BRANCH_EMPTY_TABLES: readonly string[] = [
   // The workflow shapes production's workers registered. The branch's workers register their own.
   "workflow_definitions",
 
-  // What happened in production. The branch logs its own events.
+  // What happened in production, and what its runs logged. The branch keeps its own.
   "event_log",
   "event_log_placements",
   "event_log_trims",
   "event_log_readers",
+  "log_lines",
+  "log_trims",
 
   // Pending work: deliveries, indexing, leases.
   "ontology_outbox",

@@ -110,7 +110,7 @@ export interface EventLogStorage {
   append(input: AppendEventsInput): Promise<readonly LoggedEvent[]>
 
   /**
-   * A page after `after`, oldest first. Throws `EventCursorExpiredError` when events after it were
+   * A page after `after`, oldest first. Throws `StorageCursorExpiredError` when events after it were
    * trimmed, and for a cursor this log did not give.
    */
   read(input: ReadEventsInput): Promise<EventLogPage>

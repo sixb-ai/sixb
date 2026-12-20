@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from "bun:test"
-import { InMemoryBroker } from "@sixb/core"
-import { LOGS_STREAM, LoggingService } from "@sixb/core/internal/logging"
+import { InMemoryStorage } from "@sixb/core"
+import { LoggingService } from "@sixb/core/internal/logging"
+import type { LogRecord } from "@sixb/core/storage"
 import { createLogSubscriptionHub, logSubscription } from "../src/routes/ws/logs"
 import { SubscriptionHub } from "../src/routes/ws/subscription-hub"
 
@@ -29,14 +30,13 @@ class TestLogSocket {
   }
 }
 
-class CountingSubscribeBroker extends InMemoryBroker {
+class CountingLogging extends LoggingService {
   active = 0
 
   override async subscribe(
-    params: Parameters<InMemoryBroker["subscribe"]>[0],
-    handler: Parameters<InMemoryBroker["subscribe"]>[1]
+    ...[input, handler]: Parameters<LoggingService["subscribe"]>
   ): Promise<() => void> {
-    const unsubscribe = await super.subscribe(params, handler)
+    const unsubscribe = await super.subscribe(input, handler)
     this.active += 1
     let subscribed = true
     return () => {
@@ -47,7 +47,7 @@ class CountingSubscribeBroker extends InMemoryBroker {
   }
 }
 
-class DelayedSubscribeBroker extends InMemoryBroker {
+class DelayedLogging extends LoggingService {
   private readonly subscribeStarted = new Deferred<void>()
   private readonly subscribeRelease = new Deferred<void>()
 
@@ -60,12 +60,11 @@ class DelayedSubscribeBroker extends InMemoryBroker {
   }
 
   override async subscribe(
-    params: Parameters<InMemoryBroker["subscribe"]>[0],
-    handler: Parameters<InMemoryBroker["subscribe"]>[1]
+    ...[input, handler]: Parameters<LoggingService["subscribe"]>
   ): Promise<() => void> {
     this.subscribeStarted.resolve()
     await this.subscribeRelease.promise
-    return super.subscribe(params, handler)
+    return super.subscribe(input, handler)
   }
 }
 
@@ -117,8 +116,7 @@ describe("SubscriptionHub", () => {
   })
 
   test("does not install a client that unsubscribes while hub startup is pending", async () => {
-    const broker = new DelayedSubscribeBroker()
-    const logging = new LoggingService({ projectId: PROJECT_ID, broker })
+    const logging = new DelayedLogging({ projectId: PROJECT_ID, storage: new InMemoryStorage() })
     const hub = createLogSubscriptionHub(logging)
     const socket = new TestLogSocket()
     const key = {}
@@ -127,9 +125,9 @@ describe("SubscriptionHub", () => {
     const pendingSubscribe = hub.subscribe(key, socket, logSubscription(logging, {}), () => {
       subscribed = true
     })
-    await broker.waitForSubscribeStart()
+    await logging.waitForSubscribeStart()
     hub.unsubscribe(key)
-    broker.releaseSubscribe()
+    logging.releaseSubscribe()
 
     try {
       await pendingSubscribe
@@ -140,8 +138,7 @@ describe("SubscriptionHub", () => {
   })
 
   test("only installs the latest subscription when two requests race during startup", async () => {
-    const broker = new DelayedSubscribeBroker()
-    const logging = new LoggingService({ projectId: PROJECT_ID, broker })
+    const logging = new DelayedLogging({ projectId: PROJECT_ID, storage: new InMemoryStorage() })
     const hub = createLogSubscriptionHub(logging)
     const socket = new TestLogSocket()
     const key = {}
@@ -150,7 +147,7 @@ describe("SubscriptionHub", () => {
     const first = hub.subscribe(key, socket, logSubscription(logging, { kinds: ["sync"] }), () => {
       subscribed.push("first")
     })
-    await broker.waitForSubscribeStart()
+    await logging.waitForSubscribeStart()
     const second = hub.subscribe(
       key,
       socket,
@@ -159,7 +156,7 @@ describe("SubscriptionHub", () => {
         subscribed.push("second")
       }
     )
-    broker.releaseSubscribe()
+    logging.releaseSubscribe()
 
     try {
       await Promise.all([first, second])
@@ -170,8 +167,7 @@ describe("SubscriptionHub", () => {
   })
 
   test("does not install a pending client after the hub closes", async () => {
-    const broker = new DelayedSubscribeBroker()
-    const logging = new LoggingService({ projectId: PROJECT_ID, broker })
+    const logging = new DelayedLogging({ projectId: PROJECT_ID, storage: new InMemoryStorage() })
     const hub = createLogSubscriptionHub(logging)
     let subscribed = false
 
@@ -183,9 +179,9 @@ describe("SubscriptionHub", () => {
         subscribed = true
       }
     )
-    await broker.waitForSubscribeStart()
+    await logging.waitForSubscribeStart()
     await hub.close()
-    broker.releaseSubscribe()
+    logging.releaseSubscribe()
     await pendingSubscribe
 
     expect(subscribed).toBe(false)
@@ -193,9 +189,9 @@ describe("SubscriptionHub", () => {
 
   // Reproduce: drop the `release()` call from `deleteClient`, or the restart loop in `subscribe`,
   // in subscription-hub.ts.
-  test("releases the broker subscription when the last client leaves and restarts it on demand", async () => {
-    const broker = new CountingSubscribeBroker()
-    const logging = new LoggingService({ projectId: PROJECT_ID, broker })
+  test("releases its subscription when the last client leaves and restarts it on demand", async () => {
+    const storage = new InMemoryStorage()
+    const logging = new CountingLogging({ projectId: PROJECT_ID, storage })
     const hub = createLogSubscriptionHub(logging)
     const first = {}
     const second = {}
@@ -208,12 +204,12 @@ describe("SubscriptionHub", () => {
         logSubscription(logging, {}),
         () => undefined
       )
-      expect(broker.active).toBe(1)
+      expect(logging.active).toBe(1)
 
       hub.unsubscribe(first)
-      expect(broker.active).toBe(1)
+      expect(logging.active).toBe(1)
       hub.unsubscribe(second)
-      await advanceUntil(() => broker.active === 0)
+      await advanceUntil(() => logging.active === 0)
 
       await hub.subscribe(first, new TestLogSocket(), logSubscription(logging, {}), () => undefined)
       // The last client leaves while the next subscribe waits on the started subscription.
@@ -221,17 +217,13 @@ describe("SubscriptionHub", () => {
       const pending = hub.subscribe(second, socket, logSubscription(logging, {}), () => undefined)
       hub.unsubscribe(first)
       await pending
-      await advanceUntil(() => broker.active === 1)
-      await broker.append({
-        projectId: PROJECT_ID,
-        streamId: LOGS_STREAM.id,
-        records: [{ name: "workflow.info", payload: logPayload("after restart") }],
-      })
+      await advanceUntil(() => logging.active === 1)
+      await storage.logs.append({ projectId: PROJECT_ID, lines: [logLine("after restart")] })
       await advanceUntil(() => socket.deliveredLogCount === 1)
     } finally {
       await hub.close()
     }
-    await advanceUntil(() => broker.active === 0)
+    await advanceUntil(() => logging.active === 0)
   })
 
   // Reproduce: ignore `trimmed` in the hub's `start`; neither socket learns it missed records.
@@ -452,38 +444,27 @@ async function createReplayHub(): Promise<{
   readonly hub: ReturnType<typeof createLogSubscriptionHub>
   readonly logging: LoggingService
 }> {
-  const broker = new InMemoryBroker()
-  const logging = new LoggingService({ projectId: PROJECT_ID, broker })
+  const storage = new InMemoryStorage()
+  const logging = new LoggingService({ projectId: PROJECT_ID, storage })
   const hub = createLogSubscriptionHub(logging)
 
-  await broker.ensureStream({ projectId: PROJECT_ID, stream: LOGS_STREAM })
-  const [anchor] = await broker.append({
+  await storage.logs.append({ projectId: PROJECT_ID, lines: [logLine("anchor")] })
+  const anchorCursor = await storage.logs.end({ projectId: PROJECT_ID })
+  await storage.logs.append({
     projectId: PROJECT_ID,
-    streamId: LOGS_STREAM.id,
-    records: [{ payload: logPayload("anchor") }],
-  })
-  if (!anchor) throw new Error("Expected an anchor log record")
-
-  await broker.append({
-    projectId: PROJECT_ID,
-    streamId: LOGS_STREAM.id,
-    records: Array.from({ length: REPLAY_COUNT }, (_, index) => ({
-      name: "workflow.info",
-      key: "workflow:wf-1",
-      payload: logPayload(`replayed ${index + 1}`),
-    })),
+    lines: Array.from({ length: REPLAY_COUNT }, (_, index) => logLine(`replayed ${index + 1}`)),
   })
 
-  return { anchorCursor: anchor.cursor, hub, logging }
+  return { anchorCursor, hub, logging }
 }
 
-function logPayload(message: string) {
+function logLine(message: string): LogRecord {
   return {
     level: "info",
     message,
     at: "2026-07-11T00:00:00.000Z",
     context: { run: { kind: "workflow", id: "wf-1" } },
-  } as const
+  }
 }
 
 /** Advances fake time one flush delay at a time, letting the hub run between steps. */

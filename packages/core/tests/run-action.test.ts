@@ -22,7 +22,6 @@ import { ACTION_TIMEOUT_MS, ActionRunSignals } from "../src/actions/run/signals"
 import type { ActionRunContext, PendingActionRun } from "../src/actions/run/types"
 import { attachSixbErrorReporter } from "../src/error-reporting/internal"
 import { bindDurablePrimitiveExecution } from "../src/execution/primitive"
-import { LOGS_STREAM } from "../src/logging/stream"
 import {
   defineLanguageModel,
   type LanguageModel,
@@ -1058,7 +1057,7 @@ describe("runAction", () => {
     expect(invoked).toBe(0)
   })
 
-  test("streams a run-scoped log line to the broker", async () => {
+  test("keeps what a run logs", async () => {
     const noteStatus = defineAction("noteStatus")
       .on(Device)
       .params({ status: param("string") })
@@ -1076,16 +1075,13 @@ describe("runAction", () => {
 
     await executePreparedRun({ host, runId: "act_log" })
 
-    const { records } = await host.broker.read({
+    const { lines } = await host.storage.logs.read({
       projectId: host.id,
-      streamId: LOGS_STREAM.id,
-      names: ["action.info"],
+      run: { kind: "action", id: "act_log" },
+      limit: 10,
     })
-    const line = records.find(
-      (record) => (record.payload as { message?: string }).message === "Applying status"
-    )
-    expect(line?.key).toBe("action:act_log")
-    expect(line?.payload).toMatchObject({
+    const line = lines.find(({ message }) => message === "Applying status")
+    expect(line).toMatchObject({
       level: "info",
       fields: { status: "active" },
       context: { phase: "writeback", run: { kind: "action", id: "act_log" } },

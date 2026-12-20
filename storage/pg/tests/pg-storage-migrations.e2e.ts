@@ -192,6 +192,7 @@ const SHIPPED_MIGRATIONS = [
   "153-link-source-row-indexes",
   "154-event-log",
   "155-event-log-upgrade",
+  "156-run-logs",
 ]
 
 const steps = postgresStorageMigrations.steps

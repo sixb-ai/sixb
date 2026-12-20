@@ -1,6 +1,7 @@
 import type { WorkWakeups, WorkWatch } from "../storage"
 import { compareEventCursors } from "../storage/events/cursor"
 import type { EventCursor } from "../storage/events/types"
+import type { StorageFollower } from "../storage/subscription"
 import type { DomainEvent, StoredDomainEvent } from "./types"
 
 /** The events one look reads, and one subscription that reads alone. */
@@ -29,16 +30,6 @@ export interface EventFeedInput {
     readonly types: EventTypes
     readonly limit: number
   }) => Promise<EventFeedPage>
-}
-
-/** A subscription's place in the feed. */
-export interface EventFollower {
-  /**
-   * The next page after `cursor`, empty when nothing between the two is wanted. At the end of the
-   * log, it waits for one.
-   */
-  next(cursor: EventCursor | undefined): Promise<EventFeedPage>
-  leave(): void
 }
 
 interface Member {
@@ -76,7 +67,8 @@ export class EventFeed {
 
   constructor(private readonly input: EventFeedInput) {}
 
-  follow(types: EventTypes): EventFollower {
+  /** A page is empty when nothing between the two cursors is wanted. */
+  follow(types: EventTypes): StorageFollower<EventFeedPage> {
     const member: Member = { types: new Set(types) }
     this.members.add(member)
     if (types.some((type) => !this.types.has(type))) this.widen()

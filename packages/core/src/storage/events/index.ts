@@ -1,4 +1,3 @@
-export { EventCursorExpiredError } from "./cursor"
 export { InMemoryEventLogStorage } from "./in-memory"
 export type {
   AppendEventsInput,

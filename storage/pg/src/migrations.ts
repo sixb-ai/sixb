@@ -549,6 +549,7 @@ export const postgresStorageMigrations = defineStorageMigrations<PostgresMigrati
     pgSql("153-link-source-row-indexes", linkSourceRowIndexesSql),
     pgSql("154-event-log", eventLogSql),
     pgSql("155-event-log-upgrade", eventLogUpgradeSql),
+    pgSql("156-run-logs", runLogsSql),
   ],
 })
 
@@ -752,3 +753,4 @@ import linkSourceRowIndexesSql from "./migrations/153-link-source-row-indexes.sq
 }
 import eventLogSql from "./migrations/154-event-log.sql" with { type: "text" }
 import eventLogUpgradeSql from "./migrations/155-event-log-upgrade.sql" with { type: "text" }
+import runLogsSql from "./migrations/156-run-logs.sql" with { type: "text" }

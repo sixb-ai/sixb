@@ -3,7 +3,7 @@ import type { LogEntry, LogFields, LogRecord } from "./types"
 
 const textEncoder = new TextEncoder()
 
-/** Build the provider-independent, redacted and byte-bounded broker copy. */
+/** Build the provider-independent, redacted and byte-bounded copy that is kept. */
 export function sanitizeRecord(
   entry: LogEntry,
   options: {

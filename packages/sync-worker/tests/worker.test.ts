@@ -16,7 +16,6 @@ import {
   SixbHost,
   type SyncDefinition,
 } from "@sixb/core"
-import { LOGS_STREAM } from "@sixb/core/internal/logging"
 import { SyncWorker } from "../src"
 
 const Room = defineObjectType({
@@ -209,7 +208,7 @@ describe("SyncWorker", () => {
     })
   })
 
-  test("streams a run-scoped log line to the broker", async () => {
+  test("keeps what a run logs", async () => {
     const dataset = makeDataset("raw.erp.orders")
     const sync = defineSync("sync-logged")
       .from(erpDb)
@@ -230,23 +229,15 @@ describe("SyncWorker", () => {
     )
     await worker.stop()
 
-    const { records } = await sixb.broker.read({
+    const { lines } = await sixb.storage.logs.read({
       projectId: sixb.id,
-      streamId: LOGS_STREAM.id,
-      names: ["sync.info"],
+      run: { kind: "sync", id: "run-log" },
+      limit: 10,
     })
-    const line = records.find(
-      (record) => (record.payload as { message?: string }).message === "Reading orders"
-    )
-    expect(line?.key).toBe("sync:run-log")
-    const payload = line?.payload as {
-      level: string
-      fields?: { source?: string }
-      context?: { run?: { kind?: string; id?: string } }
-    }
-    expect(payload.level).toBe("info")
-    expect(payload.fields?.source).toBe("erp")
-    expect(payload.context?.run).toEqual({ kind: "sync", id: "run-log" })
+    const line = lines.find(({ message }) => message === "Reading orders")
+    expect(line?.level).toBe("info")
+    expect(line?.fields?.source).toBe("erp")
+    expect(line?.context.run).toEqual({ kind: "sync", id: "run-log" })
   })
 
   test("retries an aborted in-flight sync without reporting it", async () => {

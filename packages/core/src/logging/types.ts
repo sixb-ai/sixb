@@ -65,10 +65,10 @@ export interface LogEntry {
   readonly context: LogContext
 }
 
-/** One sanitized, bounded log line stored in the `__logs` broker stream. */
+/** One sanitized, bounded log line, as it is stored. */
 export type LogRecord = LogEntry
 
-/** A broker-backed log line tagged with its opaque stream cursor. */
+/** A stored log line, with its opaque place in the project's logs. */
 export type StoredLogLine = LogRecord & { readonly cursor: string }
 
 /**
