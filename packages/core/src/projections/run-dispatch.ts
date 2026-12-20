@@ -86,7 +86,8 @@ export class ProjectionRunDispatcher implements ProjectionRunDispatchPort {
       projectId: this.dependencies.id,
       source: { projectionId: input.projectionId },
     })
-    if (applied?.projectionRunId === runId) {
+    // A copy taken in the middle of a run holds part of its version: the branch applies the rest.
+    if (applied?.projectionRunId === runId && !applied.applying) {
       return {
         projectionId: input.projectionId,
         runId,
