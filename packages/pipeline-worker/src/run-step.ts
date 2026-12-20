@@ -1,6 +1,15 @@
 import type { DatasetDefinition, PipelineDefinition, PipelineStepDefinition } from "@sixb/core"
-import { findProducedVersion, lakeDatasetDefinition } from "@sixb/core/internal/datasets"
+import {
+  datasetVersionCommittedEvent,
+  findProducedVersion,
+  lakeDatasetDefinition,
+} from "@sixb/core/internal/datasets"
 import { captureSixbFailure } from "@sixb/core/internal/errors"
+import {
+  type PipelineStepPosition,
+  pipelineStepFinishedEvent,
+  pipelineStepStartedEvent,
+} from "@sixb/core/internal/pipelines"
 import type { DatasetVersion } from "@sixb/core/lake-storage"
 import { PIPELINE_RUN_FAILURE_CODES, type PipelineStepRunRecord } from "@sixb/core/storage"
 import {
@@ -13,14 +22,12 @@ import {
 } from "./errors"
 import { executeRunStep } from "./execute-run-step"
 import { executeSqlStep } from "./execute-sql-step"
+import { writeRun } from "./run-writes"
 import { type ResolvedStepInput, resolveStepInputs } from "./step-inputs"
 import type {
   PipelineJob,
   PipelineLogSession,
-  PipelineStepFinishedHandler,
-  PipelineStepLifecycleContext,
   PipelineStepRunResult,
-  PipelineStepStartedHandler,
   PipelineWorkerContext,
 } from "./types"
 
@@ -42,8 +49,6 @@ interface RunStepInput {
   readonly recorded?: PipelineStepRunRecord
   /** The run has no attempts left: what landed is recorded, and nothing new starts. */
   readonly givenUp?: Error
-  readonly onStepStarted?: PipelineStepStartedHandler
-  readonly onStepFinished?: PipelineStepFinishedHandler
 }
 
 function pipelineStepRunId(
@@ -85,7 +90,7 @@ export async function runStep(input: RunStepInput): Promise<PipelineStepRunResul
     const landed = input.recorded
       ? await findLandedStep(input, outputDataset, input.recorded.startedAt)
       : null
-    if (landed) return await recordLandedStep(input, stepRunId, landed)
+    if (landed) return await recordSucceededStep(input, stepRunId, landedStep(landed))
 
     if (input.givenUp) throw input.givenUp
 
@@ -110,18 +115,23 @@ export async function runStep(input: RunStepInput): Promise<PipelineStepRunResul
   }
   const inputRefs = resolvedInputs.map((resolved) => resolved.ref)
 
-  const startedStepRun = await runtime.pipelineRunsStorage.startStep({
-    projectId: runtime.id,
-    id: stepRunId,
-    executionToken: job.executionToken,
-    pipelineRunId: job.id,
-    pipelineId: pipeline.id,
-    stepId: step.id,
-    datasetId: outputDataset.id,
-    mode: step.mode,
-    inputs: inputRefs,
-  })
-  await input.onStepStarted?.(startedStepRun, stepLifecycle(input))
+  const startedStepRun = await writeRun(
+    runtime,
+    job,
+    (runs) =>
+      runs.startStep({
+        projectId: runtime.id,
+        id: stepRunId,
+        executionToken: job.executionToken,
+        pipelineRunId: job.id,
+        pipelineId: pipeline.id,
+        stepId: step.id,
+        datasetId: outputDataset.id,
+        mode: step.mode,
+        inputs: inputRefs,
+      }),
+    (started) => [pipelineStepStartedEvent(started, stepPosition(input))]
+  )
 
   let committedVersion: DatasetVersion | undefined
   let rowsWritten: number | undefined
@@ -141,36 +151,7 @@ export async function runStep(input: RunStepInput): Promise<PipelineStepRunResul
     committedVersion = execution.version
     rowsWritten = execution.rowsWritten
 
-    let stepRun: PipelineStepRunRecord
-    try {
-      stepRun = await runtime.pipelineRunsStorage.finishStep({
-        projectId: runtime.id,
-        id: stepRunId,
-        executionToken: job.executionToken,
-        status: "succeeded",
-        output: {
-          datasetId: committedVersion.datasetId,
-          versionId: committedVersion.versionId,
-        },
-        rowsWritten,
-      })
-    } catch (error) {
-      throw createStepBookkeepingError({
-        pipelineId: pipeline.id,
-        pipelineRunId: job.id,
-        stepId: step.id,
-        stepRunId,
-        version: committedVersion,
-        cause: error,
-      })
-    }
-    await input.onStepFinished?.(stepRun, stepLifecycle(input))
-
-    return {
-      run: stepRun,
-      version: committedVersion,
-      versionCreated: execution.versionCreated,
-    }
+    return await recordSucceededStep(input, stepRunId, execution)
   } catch (error) {
     if (committedVersion || signal.aborted) throw error
 
@@ -184,7 +165,7 @@ export async function runStep(input: RunStepInput): Promise<PipelineStepRunResul
         )
       }
     )
-    if (landed) return recordLandedStep(input, stepRunId, landed)
+    if (landed) return recordSucceededStep(input, stepRunId, landedStep(landed))
 
     const status = statusForFailure(error)
     const failureError =
@@ -197,35 +178,35 @@ export async function runStep(input: RunStepInput): Promise<PipelineStepRunResul
             cause: error,
           })
         : error
-    const failedStepRun = await runtime.pipelineRunsStorage
-      .finishStep({
-        projectId: runtime.id,
-        id: stepRunId,
-        executionToken: job.executionToken,
-        status,
-        rowsWritten,
-        error: captureSixbFailure(failureError, {
-          allowedCodes: PIPELINE_RUN_FAILURE_CODES,
-          defaultCode: status === "cancelled" ? "runtime.cancelled" : "internal.unexpected",
-          details: {
-            pipelineId: pipeline.id,
-            pipelineRunId: job.id,
-            stepId: step.id,
-            stepRunId,
-          },
+    await writeRun(
+      runtime,
+      job,
+      (runs) =>
+        runs.finishStep({
+          projectId: runtime.id,
+          id: stepRunId,
+          executionToken: job.executionToken,
+          status,
+          rowsWritten,
+          error: captureSixbFailure(failureError, {
+            allowedCodes: PIPELINE_RUN_FAILURE_CODES,
+            defaultCode: status === "cancelled" ? "runtime.cancelled" : "internal.unexpected",
+            details: {
+              pipelineId: pipeline.id,
+              pipelineRunId: job.id,
+              stepId: step.id,
+              stepRunId,
+            },
+          }),
         }),
-      })
-      .catch(() => null)
-
-    if (failedStepRun) {
-      await input.onStepFinished?.(failedStepRun, stepLifecycle(input))
-    }
+      (failed) => [pipelineStepFinishedEvent(failed, stepPosition(input))]
+    ).catch(() => null)
 
     throw failureError
   }
 }
 
-function stepLifecycle(input: RunStepInput): PipelineStepLifecycleContext {
+function stepPosition(input: RunStepInput): PipelineStepPosition {
   return { stepIndex: input.stepIndex, totalSteps: input.pipeline.graph.nodes.length }
 }
 
@@ -243,23 +224,48 @@ function findLandedStep(
   })
 }
 
-/** Record a commit that nothing recorded yet: the step does not run again. */
-async function recordLandedStep(
+/** A commit that nothing recorded yet: the step does not run again. */
+function landedStep(version: DatasetVersion): StepExecutionResult {
+  return { version, versionCreated: true }
+}
+
+/** Records the step's output, and tells of the version right away: who reads it need not wait. */
+async function recordSucceededStep(
   input: RunStepInput,
   stepRunId: string,
-  version: DatasetVersion
+  { version, versionCreated, rowsWritten }: StepExecutionResult
 ): Promise<PipelineStepRunResult> {
   const { runtime, pipeline, step, job } = input
 
-  let stepRun: PipelineStepRunRecord
   try {
-    stepRun = await runtime.pipelineRunsStorage.finishStep({
-      projectId: runtime.id,
-      id: stepRunId,
-      executionToken: job.executionToken,
-      status: "succeeded",
-      output: { datasetId: version.datasetId, versionId: version.versionId },
-    })
+    const stepRun = await writeRun(
+      runtime,
+      job,
+      (runs) =>
+        runs.finishStep({
+          projectId: runtime.id,
+          id: stepRunId,
+          executionToken: job.executionToken,
+          status: "succeeded",
+          output: { datasetId: version.datasetId, versionId: version.versionId },
+          ...(rowsWritten === undefined ? {} : { rowsWritten }),
+        }),
+      (finished) => [
+        pipelineStepFinishedEvent(finished, stepPosition(input)),
+        ...(versionCreated
+          ? [
+              datasetVersionCommittedEvent(version, {
+                kind: "pipeline",
+                id: pipeline.id,
+                runId: job.id,
+                stepId: step.id,
+              }),
+            ]
+          : []),
+      ]
+    )
+
+    return { run: stepRun, version, versionCreated }
   } catch (error) {
     throw createStepBookkeepingError({
       pipelineId: pipeline.id,
@@ -270,9 +276,6 @@ async function recordLandedStep(
       cause: error,
     })
   }
-
-  await input.onStepFinished?.(stepRun, stepLifecycle(input))
-  return { run: stepRun, version, versionCreated: true }
 }
 
 async function executeStep(input: {

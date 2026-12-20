@@ -222,7 +222,6 @@ describe("beside the `runs` pass", () => {
     return endLostRuns({
       projectId: "project",
       storage: scene.storage,
-      events: { emit: async () => {} },
       now: new Date(Date.now() + 2 * INTERVAL_MS),
     })
   }

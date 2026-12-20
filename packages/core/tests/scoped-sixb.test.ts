@@ -860,9 +860,7 @@ describe("bound Sixb operational access", () => {
     const operator = bindPrincipal(host, contextFor(host, ["commercial"]))
 
     expect(() => operator.events.append({ events: [] })).toThrow(AuthorizationError)
-    expect(() => operator.events.emit({ events: [] }, { source: "test" })).toThrow(
-      AuthorizationError
-    )
+    expect(() => operator.events.emit({ events: [] })).toThrow(AuthorizationError)
   })
 
   test("workflow permission encapsulates agent nodes", async () => {

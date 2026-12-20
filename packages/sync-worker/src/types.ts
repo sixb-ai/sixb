@@ -1,4 +1,11 @@
-import type { BlobStorage, LakeStorage, SixbDefinitions, SixbFailure, SyncMode } from "@sixb/core"
+import type {
+  BlobStorage,
+  LakeStorage,
+  SixbDefinitions,
+  SixbFailure,
+  Storage,
+  SyncMode,
+} from "@sixb/core"
 import type { LoggingService } from "@sixb/core/internal/logging"
 import type { SyncConnectorSourceResolver } from "@sixb/core/internal/syncs"
 import type { HeldRun } from "@sixb/core/internal/workers"
@@ -7,6 +14,7 @@ import type { SyncRunFailureCode, SyncRunRecord, SyncRunStorage } from "@sixb/co
 
 export interface SyncWorkerContext {
   readonly id: string
+  readonly storage: Pick<Storage, "transaction" | "events">
   readonly syncRunsStorage: SyncRunStorage
   readonly lakeStorage: LakeStorage
   readonly blobs: BlobStorage
@@ -21,19 +29,11 @@ export interface RunSyncJobInput {
   readonly runtime: SyncWorkerContext
   /** The run this worker holds, and whether an earlier execution already worked on it. */
   readonly claim: HeldRun<SyncRunRecord>
+  /** Ties the run's events together: its execution's. */
+  readonly correlationId: string
   readonly signal?: AbortSignal
-  readonly onRunStarted?: SyncRunStartedHandler
-  readonly onRunFinished?: SyncRunFinishedHandler
   readonly onRunFailed?: SyncRunFailedHandler
 }
-
-export type SyncRunStartedHandler = (run: SyncRunRecord) => Promise<void> | void
-
-export type SyncRunFinishedHandler = (
-  run: SyncRunRecord,
-  /** Dataset version created by this run, when the durable output is new. */
-  createdVersion?: DatasetVersion
-) => Promise<void> | void
 
 export type SyncRunFailedHandler = (
   error: unknown,

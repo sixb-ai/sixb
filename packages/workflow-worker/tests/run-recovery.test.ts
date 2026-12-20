@@ -196,8 +196,14 @@ test("a run given up on ends failed, with the node it left running", async () =>
   const { nodes } = await workflowRuns.nodes.list({ projectId: host.id, workflowRunId: runId })
   expect(nodes.filter((node) => node.status === "running")).toEqual([])
 
-  const [finished] = await host.events.read({ types: ["workflow.run.finished"] })
-  expect(finished?.payload).toMatchObject({ runId, status: "failed" })
+  // Log the run's event alone in `endRunningWorkflowRun` to watch its node end unsaid.
+  const ended = await host.events.read({
+    types: ["workflow.run.node.finished", "workflow.run.finished"],
+  })
+  expect(ended).toMatchObject([
+    { payload: { runId, nodeIndex: 0, status: "failed" } },
+    { payload: { runId, status: "failed" } },
+  ])
 
   gate.open()
   await dead.stop()

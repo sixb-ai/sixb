@@ -1,5 +1,5 @@
 import { ArtifactRequestError } from "../artifacts/errors"
-import { announceArtifactUpdates } from "../artifacts/events"
+import { artifactUpdatedEvents } from "../artifacts/events"
 import {
   type ArtifactsRuntime,
   artifactAccessRule,
@@ -21,9 +21,9 @@ import {
 import { type Principal, principalsEqual } from "../auth/types"
 import type { FileRef } from "../blob-storage"
 import type { Broker } from "../broker"
-import type { DomainEventLog } from "../events/service"
+import { writeWithEvents } from "../events/log-entries"
 import type { Sixb } from "../runtime/sixb"
-import type { Storage } from "../storage"
+import type { Storage, StorageTransaction } from "../storage"
 import type { AgentStorage, ConversationAgentRunRecord, SubagentRunRecord } from "../storage/agents"
 import type {
   ArtifactFile,
@@ -103,8 +103,6 @@ export type AgentRunArtifactPublish = {
 export interface AgentRunArtifactsHost {
   readonly projectId: string
   readonly storage: Storage
-  /** Where `artifact.updated` goes once a write to an artifact is stored. */
-  readonly domainEvents: Pick<DomainEventLog, "emit">
   /** Where the turn's presence on a canvas it writes goes, for whoever has it open. */
   readonly broker: Pick<Broker, "ensureStream" | "append">
 }
@@ -219,7 +217,7 @@ export function agentRunArtifacts(
           ...(document ? { document } : {}),
         })
         const ruleIn = await artifactTransactionRules(reader)
-        const stored = await storage.transaction(async (tx) => {
+        const publish = async (tx: StorageTransaction) => {
           await assertAgentRunOwned(requireAgents(tx), fence)
           if (run.kind === "subagent") await assertParentActive(requireAgents(tx), run)
           if (execution.requestedBy) {
@@ -235,7 +233,10 @@ export function agentRunArtifacts(
             prepared,
             (each) => ruleIn(tx).publishAccess(each, threadId)
           )
-        })
+        }
+        const stored = await writeWithEvents({ projectId, storage }, publish, ({ version }) =>
+          "artifactId" in input ? artifactUpdatedEvents([version]) : []
+        )
         return { prepared, stored }
       }
 
@@ -272,7 +273,6 @@ export function agentRunArtifacts(
               )),
               merged: false,
             }
-      if ("artifactId" in input) await announceArtifactUpdates(host.domainEvents, [stored.version])
       if (announces) await announceAgentBoards(host, turnRunId, before, stored.version)
 
       // The render worker pictures what the boards miss, with their queries answered now, as the

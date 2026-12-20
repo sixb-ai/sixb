@@ -10,7 +10,7 @@ import {
 } from "../objects/property-clearance"
 import type { SixbRuntimeContext } from "../runtime/types"
 import type { EventsAppendInput } from "./log-entries"
-import type { EventsEmitOptions, EventsReadInput, EventsSubscribeInput } from "./service"
+import type { EventsReadInput, EventsSubscribeInput } from "./service"
 import type { StoredDomainEvent } from "./types"
 import {
   type ObjectHistory,
@@ -27,7 +27,7 @@ export interface EventsRuntime {
    */
   visible(events: readonly StoredDomainEvent[]): Promise<readonly StoredDomainEvent[]>
   append(input: EventsAppendInput): Promise<readonly StoredDomainEvent[]>
-  emit(input: EventsAppendInput, options: EventsEmitOptions): Promise<void>
+  emit(input: EventsAppendInput): Promise<void>
   read(input?: EventsReadInput): Promise<readonly StoredDomainEvent[]>
   latestCursor(): Promise<string | undefined>
   /**
@@ -137,9 +137,9 @@ export function createEventsRuntime(
       assertPrivileged(runtime, "events.append")
       return runtime.events.append(input)
     },
-    emit: (input, options) => {
+    emit: (input) => {
       assertPrivileged(runtime, "events.emit")
-      return runtime.events.emit(input, options)
+      return runtime.events.emit(input)
     },
     read: async (input) => {
       switch (authority.type) {

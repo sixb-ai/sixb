@@ -2,7 +2,7 @@ import { publishAgentRunCancel } from "../agents/streams/protocol"
 import type { Broker } from "../broker"
 import { captureSixbFailure } from "../errors/internal"
 import type { SixbFailure } from "../errors/types"
-import type { DomainEventLog } from "../events"
+import { appendEventsIn } from "../events/log-entries"
 import type { Storage } from "../storage"
 import type { AgentRunFailureCode } from "../storage/agents"
 import { isStorageSerializationFailure } from "../storage/errors"
@@ -12,6 +12,11 @@ import type {
   WorkflowRunFailureCode,
   WorkflowRunRecord,
 } from "../storage/workflow-runs"
+import {
+  workflowRunCorrelationId,
+  workflowRunEndedEvents,
+  workflowRunFinishedEvent,
+} from "./run-events"
 
 export interface CancelWorkflowRunWithWaitsInput {
   readonly projectId: string
@@ -31,7 +36,7 @@ const CANCEL_BACKOFF_MS = 20
  * nodes and the run. That is the order every writer of them takes their locks in: an agent step
  * its own row, its node, then the run; a worker a node, then the run. A node that started or
  * parked after the first read makes the storage cancel refuse, and the cancel goes round again, so
- * no wait outlives the run.
+ * no wait outlives the run. Its events are logged with it.
  */
 export async function cancelWorkflowRunWithWaits(
   storage: Pick<Storage, "transaction">,
@@ -78,13 +83,21 @@ async function cancelOnce(
       })
     }
 
-    return runs.cancel({
+    const cancelled = await runs.cancel({
       projectId,
       id: runId,
       cancelledAt,
       error: input.error,
       nodeRunIds: nodes.map((node) => node.id),
     })
+
+    await appendEventsIn(tx, {
+      projectId,
+      correlationId: await workflowRunCorrelationId(tx, cancelled.run),
+      events: await workflowRunEndedEvents(runs, cancelled.run, cancelled.nodes),
+    })
+
+    return cancelled
   })
 }
 
@@ -97,8 +110,6 @@ export interface CancelWorkflowChildrenInput
   readonly parentRunId: string
   /** About how many runs one call ends: the rest is for the next call, `more` says so. */
   readonly budget: number
-  readonly events: Pick<DomainEventLog, "emit">
-  readonly source: string
 }
 
 export interface CancelledWorkflowChildren {
@@ -118,7 +129,7 @@ export interface CancelledWorkflowChildren {
  * runs pass's, which finishes a cascade a crash cut short (`children.listOrphaned`).
  */
 export async function cancelWorkflowChildren(
-  storage: Pick<Storage, "transaction" | "workflowRuns" | "executions">,
+  storage: Pick<Storage, "transaction" | "workflowRuns">,
   input: CancelWorkflowChildrenInput
 ): Promise<CancelledWorkflowChildren> {
   const ended: WorkflowRunRecord[] = []
@@ -150,7 +161,7 @@ export async function cancelWorkflowChildren(
 
 /** One level of {@link cancelWorkflowChildren}: the children of `parentRunId`, not theirs. */
 async function cancelChildrenOf(
-  storage: Pick<Storage, "transaction" | "workflowRuns" | "executions">,
+  storage: Pick<Storage, "transaction" | "workflowRuns">,
   input: CancelWorkflowChildrenInput
 ): Promise<CancelledWorkflowChildren> {
   const runs = storage.workflowRuns
@@ -163,15 +174,8 @@ async function cancelChildrenOf(
 
   // Queued ones first, a batch at a time: they have nothing to wait for, nor children.
   while (ended.length < input.budget) {
-    const queued = await runs.children.cancelQueued({
-      projectId,
-      parentRunId,
-      limit: batch,
-      cancelledAt: input.cancelledAt,
-      error: input.error,
-    })
+    const queued = await cancelQueuedChildren(storage, input, batch)
     ended.push(...queued)
-    await announceCancelled(storage, input, queued)
 
     if (queued.length < batch) break
   }
@@ -210,7 +214,6 @@ async function cancelChildrenOf(
 
       ended.push(cancelled.run)
       nodes.push(...cancelled.nodes)
-      await announceCancelled(storage, input, [cancelled.run])
     }
   }
 
@@ -220,45 +223,42 @@ async function cancelChildrenOf(
   return { runs: ended, nodes, more: left.length > 0 }
 }
 
-/** The finished events of children a cascade ended. */
-async function announceCancelled(
-  storage: Pick<Storage, "workflowRuns" | "executions">,
+/** One batch of a parent's queued children, ended with their events. */
+function cancelQueuedChildren(
+  storage: Pick<Storage, "transaction">,
   input: CancelWorkflowChildrenInput,
-  cancelled: readonly WorkflowRunRecord[]
-): Promise<void> {
-  const [first] = cancelled
-  if (!first || !storage.workflowRuns) return
+  limit: number
+): Promise<readonly WorkflowRunRecord[]> {
+  const { projectId, parentRunId } = input
 
-  // Children share their parent's correlation, as they share its requester.
-  const execution = await storage.executions.getById({
-    projectId: input.projectId,
-    id: first.executionId,
+  return storage.transaction(async (tx) => {
+    if (!tx.workflowRuns) throw new Error("[Sixb] Workflow run storage is not configured.")
+
+    const cancelled = await tx.workflowRuns.children.cancelQueued({
+      projectId,
+      parentRunId,
+      limit,
+      cancelledAt: input.cancelledAt,
+      error: input.error,
+    })
+    const [first] = cancelled
+    if (!first) return cancelled
+
+    await appendEventsIn(tx, {
+      projectId,
+      // Children share their parent's correlation, as they share its requester.
+      correlationId: await workflowRunCorrelationId(tx, first),
+      events: cancelled.map(workflowRunFinishedEvent),
+    })
+    return cancelled
   })
-  await input.events.emit(
-    {
-      events: cancelled.map((run) => ({
-        type: "workflow.run.finished" as const,
-        payload: {
-          workflowId: run.workflowId,
-          runId: run.id,
-          status: "cancelled" as const,
-          finishedAt: (run.finishedAt ?? input.cancelledAt).toISOString(),
-          error: input.error,
-          ...(run.parentRunId === undefined ? {} : { parentRunId: run.parentRunId }),
-        },
-      })),
-      ...(execution ? { correlationId: execution.correlationId } : {}),
-    },
-    { source: input.source }
-  )
 }
 
 /** Children one call to {@link endWorkflowRunChildren} ends, by default. */
 const END_CHILDREN_BUDGET = 1_000
 
 export interface EndWorkflowRunChildrenHost {
-  readonly storage: Pick<Storage, "transaction" | "workflowRuns" | "executions">
-  readonly events: Pick<DomainEventLog, "emit">
+  readonly storage: Pick<Storage, "transaction" | "workflowRuns">
   /** Tells the agent steps the cascade ends to stop, when the host has one. */
   readonly broker?: Broker
 }
@@ -272,7 +272,7 @@ export interface EndWorkflowRunChildrenHost {
 export async function endWorkflowRunChildren(
   host: EndWorkflowRunChildrenHost,
   run: WorkflowRunRecord,
-  options: { readonly source: string; readonly budget?: number }
+  options: { readonly budget?: number } = {}
 ): Promise<void> {
   if (run.status !== "failed" && run.status !== "cancelled") return
 
@@ -295,8 +295,6 @@ export async function endWorkflowRunChildren(
       error,
       agentError: () => error,
       budget: options.budget ?? END_CHILDREN_BUDGET,
-      events: host.events,
-      source: options.source,
     })
 
     await signalAgentNodes(host.broker, run.projectId, ended.nodes)

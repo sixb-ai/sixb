@@ -107,7 +107,6 @@ export async function executeWorkflowAgentNode(
       projectId: context.id,
       storage: context.storage,
       broker: input.host.broker,
-      events: input.host.events,
       security: input.host.definitions.security,
     },
     { node: executionRecord, nodeRun }
@@ -117,7 +116,6 @@ export async function executeWorkflowAgentNode(
 
   let environment: AgentExecutionEnvironment | null = null
   let modelId = reserved.modelId
-  let totalNodes: number | undefined
   let preparationComplete = false
   const turnSignal = AbortSignal.any([signal, session.cancelled])
   // The step's project tools log here, as the step.
@@ -129,15 +127,11 @@ export async function executeWorkflowAgentNode(
   const ended = new AbortController()
 
   try {
-    if (input.givenUp) {
-      // Ends as any failed node does, announced with its place in the workflow.
-      totalNodes = input.host.definitions.workflows.getById(nodeRun.workflowId)?.nodes.length
-      throw input.givenUp
-    }
+    if (input.givenUp) throw input.givenUp
+
     const { workflow, node, actorId, durableExecution, valueTypesById } =
       await resolveWorkflowAgentNodeExecution(input, loaded, session)
     usageRecorder = await session.modelCalls()
-    totalNodes = workflow.nodes.length
     const configuredPlan = resolveWorkflowAgentStepPlan(input.host.definitions, {
       workflowId: workflow.id,
       step: node.agentStep,
@@ -314,7 +308,6 @@ export async function executeWorkflowAgentNode(
       nodeRun,
       agentStepId: nodeRun.nodeId,
       modelId,
-      totalNodes,
       status,
       error: executionError,
       trace: debug?.trace,
@@ -467,8 +460,6 @@ async function finishWorkflowAgentNodeFailed(input: {
   readonly nodeRun: WorkflowNodeRunRecord
   readonly agentStepId: string
   readonly modelId?: string
-  /** The workflow's node count; absent when its definition is gone. */
-  readonly totalNodes?: number
   readonly status: "failed" | "cancelled"
   readonly error: unknown
   readonly finishReason?: AgentRunFinishReason
@@ -525,7 +516,6 @@ async function finishWorkflowAgentNodeFailed(input: {
       details: agentErrorDetails,
     }),
     workflowError: workflowFailure,
-    ...(input.totalNodes === undefined ? {} : { totalNodes: input.totalNodes }),
   })
   return { ...finished, failure: workflowFailure }
 }

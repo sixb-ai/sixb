@@ -1,5 +1,6 @@
 import { captureSixbFailure } from "../errors/internal"
 import type { SixbFailure } from "../errors/types"
+import { appendEventsIn } from "../events/log-entries"
 import type { RunExecution, Storage, StorageTransaction } from "../storage"
 import { AGENT_RUN_FAILURE_CODES } from "../storage/agents/types"
 import type {
@@ -8,6 +9,7 @@ import type {
   WorkflowRunRecord,
 } from "../storage/workflow-runs"
 import { waitsOnNode } from "../storage/workflow-runs/wait"
+import { workflowRunCorrelationId, workflowRunEndedEvents } from "./run-events"
 
 export interface FailWaitingWorkflowRunInput {
   readonly projectId: string
@@ -34,7 +36,7 @@ export interface FailedWaitingWorkflowRun {
 
 /**
  * Ends `failed` a waiting run that cannot go on, with what it waited on: its agent step ends, and
- * its node fails. Null when the run no longer waits on that node, or another claim holds it now.
+ * its node fails. Its events are logged with it. Null when the run no longer waits on that node, or another claim holds it now.
  *
  * The run is taken as a resume takes it, under the claim's token. The locks are taken in the order
  * every writer takes them: the agent step's row, the node, then the run.
@@ -84,6 +86,12 @@ export async function failWaitingWorkflowRun(
         executionToken: execution.token,
         status: "failed",
         error: failure,
+      })
+
+      await appendEventsIn(tx, {
+        projectId,
+        correlationId: await workflowRunCorrelationId(tx, run),
+        events: await workflowRunEndedEvents(runs, run, node ? [node] : []),
       })
 
       return { node, run, failure }

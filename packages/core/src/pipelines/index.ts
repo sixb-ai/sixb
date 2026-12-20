@@ -15,6 +15,14 @@ export {
   type PipelineRunDispatcherDependencies,
   type PipelineRunDispatchPort,
 } from "./run-dispatch"
+export {
+  type PipelineStepPosition,
+  pipelineRunFinishedEvent,
+  pipelineRunStartedEvent,
+  pipelineStepFinishedEvent,
+  pipelineStepPosition,
+  pipelineStepStartedEvent,
+} from "./run-events"
 export type {
   PipelineBuilder,
   PipelineDefinition,

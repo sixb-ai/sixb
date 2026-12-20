@@ -12,6 +12,7 @@ import type {
   LanguageModelTier,
   ModelCatalogInput,
 } from "../src/models"
+import { dieLogging } from "../src/testing"
 import { testLanguageModel } from "./helpers/language-model"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
 
@@ -468,10 +469,8 @@ describe("editing an Agent thread message", () => {
     })
   })
 
-  test("takes back an artifact two rewound turns wrote, as it was before the first", async () => {
-    // Guard proof: pass `laterTurnRunIds: []` in rewindAgentThread, undoing each turn alone;
-    // undoing turn 2 moves the plan's revision, so turn 1 counts as touched by someone else and
-    // its plan stays, though the turn that made it is gone from the thread.
+  /** Alice's thread, whose first turn wrote a plan, and whose second rewrote it. */
+  const writtenByTwoTurns = async () => {
     const { host, storage } = setup()
     const sixb = await userScope(host, "alice")
     const thread = await sixb.agent.threads.create({ title: "Q4 plan" })
@@ -538,9 +537,39 @@ describe("editing an Agent thread message", () => {
       })
     )
 
+    const plan = () => storage.artifacts.get({ projectId: host.id, id: "art_plan" })
+    return { host, storage, sixb, thread, plan }
+  }
+
+  test("takes back an artifact two rewound turns wrote, as it was before the first", async () => {
+    // Guard proof: pass `laterTurnRunIds: []` in rewindAgentThread, undoing each turn alone;
+    // undoing turn 2 moves the plan's revision, so turn 1 counts as touched by someone else and
+    // its plan stays, though the turn that made it is gone from the thread.
+    const { sixb, thread, plan } = await writtenByTwoTurns()
+
     await editNow(sixb, { threadId: thread.id, messageId: "u1", text: "Write the Q1 plan" })
 
-    expect(await storage.artifacts.get({ projectId: host.id, id: "art_plan" })).toBeNull()
+    expect(await plan()).toBeNull()
+  })
+
+  test("tells an artifact's readers of what an edit takes back, or takes nothing back", async () => {
+    // Guard proof: log `artifact.updated` once the rewind committed; the process that dies there
+    // has taken the turn back, and nobody reading the plan is told.
+    const { host, storage, sixb, thread, plan } = await writtenByTwoTurns()
+    const editSecond = () =>
+      editNow(sixb, { threadId: thread.id, messageId: "u2", text: "Add the travel budget" })
+
+    const first = dieLogging(storage, "artifact.updated")
+    await editSecond().catch(() => {})
+    expect(first.died).toBe(true)
+    first.revive()
+    expect(await plan()).toMatchObject({ title: "Q4 plan with hiring" })
+
+    await editSecond()
+    expect(await plan()).toMatchObject({ title: "Q4 plan" })
+    expect(
+      (await host.events.read({ types: ["artifact.updated"] })).map((event) => event.partitionKey)
+    ).toEqual(["art_plan"])
   })
 
   test("refuses to edit a message a turn read while it was answering, and leaves the thread as it was", async () => {

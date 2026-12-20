@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { appendEventsIn } from "../events/log-entries"
 import {
   createPrimitiveExecutionRecord,
   ensureExecutionRecord,
@@ -15,6 +16,7 @@ import {
 import { isParentBusy } from "../storage/workflow-runs/provider"
 import { startedNodeChange } from "./definition-change"
 import { WorkflowRunRetryError, type WorkflowRunRetryRefusal } from "./errors"
+import { workflowRunRetriedEvent } from "./run-events"
 import type { WorkflowDefinition } from "./types"
 
 /** Where a failed run restarts, or why it can't. */
@@ -206,37 +208,31 @@ export async function retryWorkflowRun(
         })
       )
 
-      return tx.workflowRuns.retry({
+      const queued = await tx.workflowRuns.retry({
         projectId: run.projectId,
         id: run.id,
         nodeIndex: plan.nodeIndex,
         retriedAt,
       })
+
+      await appendEventsIn(tx, {
+        projectId: run.projectId,
+        correlationId: caller.correlationId,
+        events: [
+          workflowRunRetriedEvent(
+            queued,
+            { nodeIndex: plan.nodeIndex, ...(plan.node ? { nodeId: plan.node.id } : {}) },
+            retriedAt
+          ),
+        ],
+      })
+
+      return queued
     })
     .catch(async (error: unknown) => {
       if (!(error instanceof WorkflowRunError)) throw error
       throw await refusalSince(storage, run, workflow)
     })
-
-  await runtime.events.emit(
-    {
-      events: [
-        {
-          type: "workflow.run.retried",
-          payload: {
-            workflowId: run.workflowId,
-            runId: run.id,
-            nodeIndex: plan.nodeIndex,
-            ...(plan.node ? { nodeId: plan.node.id } : {}),
-            retriedAt: retriedAt.toISOString(),
-            ...(run.parentRunId === undefined ? {} : { parentRunId: run.parentRunId }),
-          },
-        },
-      ],
-      correlationId: caller.correlationId,
-    },
-    { source: "Sixb" }
-  )
 
   return { run: retried, nodeIndex: plan.nodeIndex }
 }

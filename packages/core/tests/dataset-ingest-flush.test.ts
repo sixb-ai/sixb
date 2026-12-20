@@ -561,10 +561,9 @@ test("a flush that dies after its commit is resumed without writing its batch ag
   expect(await lakeStorage.listVersions(contacts.id)).toHaveLength(2)
   expect((await rows(contacts)).map((row) => row.name)).toEqual(["From the sync"])
 
-  // The dead flush announced its version before it died, and the resumed one again: at least once.
+  // The dead flush logged its version before it died, and the resumed one again, under one key.
   const announced = await committed()
-  expect(announced.map((event) => event.payload.datasetId)).toEqual([contacts.id, contacts.id])
-  expect(new Set(announced.map((event) => event.payload.versionId)).size).toBe(1)
+  expect(announced.map((event) => event.payload.datasetId)).toEqual([contacts.id])
 })
 
 test("a batch resumes however many versions landed while its flush was down", async () => {

@@ -683,7 +683,7 @@ describe("SyncWorker recovery", () => {
     expect(reads).toEqual([undefined, "moved"])
   })
 
-  // Skip `onRunFinished` on the failure path of `runSyncJob` to watch a schedule on this sync never
+  // Drop `syncRunFinishedEvent` from `finishRun` to watch a schedule on this sync never
   // hear of it.
   test("a run given up on is failed for everyone who reads the outcome", async () => {
     const sync = defineSync("orders-sync", { mode: "append" })

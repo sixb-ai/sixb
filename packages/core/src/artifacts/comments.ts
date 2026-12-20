@@ -1,6 +1,7 @@
 import type { Principal } from "../auth"
 import { principalsEqual } from "../auth"
-import type { DomainEventLog } from "../events/service"
+import { writeWithEvents } from "../events/log-entries"
+import type { EventDraft } from "../events/types"
 import { ArtifactStorageError } from "../storage/artifacts/errors"
 import type {
   ArtifactCommentAnchor,
@@ -13,7 +14,7 @@ import type {
 import type { ArtifactAccess } from "./access"
 import { videoSceneAt } from "./comment-place"
 import { ArtifactRequestError } from "./errors"
-import { announceArtifactComment } from "./events"
+import { artifactCommentedEvent } from "./events"
 import { createArtifactCommentId } from "./ids"
 import { ARTIFACT_COMMENT_LIMITS } from "./limits"
 import type { ArtifactOutline } from "./outline"
@@ -84,7 +85,8 @@ const MAX_ELEMENT_ADDRESS_LENGTH = 1024
 export function createArtifactCommentsRuntime(input: {
   readonly projectId: string
   readonly storage: () => ArtifactStorage
-  readonly events: Pick<DomainEventLog, "emit">
+  /** Where a comment and the event that tells of it are written together. */
+  readonly transactions: Pick<Storage, "transaction">
   /** Who writes a comment the caller adds. */
   readonly author: () => Promise<ArtifactCommentAuthor>
   /** Who resolves or deletes one; throws `not_allowed` for a caller who never may. */
@@ -98,7 +100,24 @@ export function createArtifactCommentsRuntime(input: {
     artifactId: string
   ) => Promise<{ readonly artifact: ArtifactRecord; readonly access: ArtifactAccess } | null>
 }): ArtifactCommentsRuntime {
-  const { projectId, events, guest } = input
+  const { projectId, guest } = input
+
+  /** Changes a comment and logs what tells of it: the two go together or not. */
+  const write = <T>(
+    change: (comments: ArtifactStorage) => Promise<T>,
+    event: (changed: T) => EventDraft | null
+  ): Promise<T> =>
+    writeWithEvents(
+      { projectId, storage: input.transactions },
+      (tx) => {
+        if (!tx.artifacts) throw new Error("[Sixb] Storage transactions hold no artifacts.")
+        return change(tx.artifacts)
+      },
+      (changed) => {
+        const told = event(changed)
+        return told ? [told] : []
+      }
+    )
 
   /** The thread a comment is in: the comment itself, or the one it replies to. */
   const threadOf = (comment: ArtifactCommentRecord) =>
@@ -189,19 +208,21 @@ export function createArtifactCommentsRuntime(input: {
       }
 
       try {
-        const created = await storage.createComment({
-          projectId,
-          artifactId,
-          id: createArtifactCommentId(),
-          ...(comment.parentId === undefined ? {} : { parentId: comment.parentId }),
-          anchor,
-          body,
-          author,
-          ...(comment.origin ? { origin: comment.origin } : {}),
-          createdAt: new Date(),
-        })
-        await announceArtifactComment(events, created, threadLink(parent ?? created), "created")
-        return created
+        return await write(
+          (comments) =>
+            comments.createComment({
+              projectId,
+              artifactId,
+              id: createArtifactCommentId(),
+              ...(comment.parentId === undefined ? {} : { parentId: comment.parentId }),
+              anchor,
+              body,
+              author,
+              ...(comment.origin ? { origin: comment.origin } : {}),
+              createdAt: new Date(),
+            }),
+          (created) => artifactCommentedEvent(created, threadLink(parent ?? created), "created")
+        )
       } catch (error) {
         throw commentRequestError(error)
       }
@@ -209,29 +230,31 @@ export function createArtifactCommentsRuntime(input: {
 
     async resolveComment(artifactId, commentId, resolved = true) {
       const { thread } = await managed(artifactId, commentId)
-      const changed = await input.storage().resolveComment({
-        projectId,
-        artifactId,
-        id: commentId,
-        resolved: resolved ? { at: new Date(), by: input.manager() } : null,
-      })
+      const manager = input.manager()
+      const changed = await write(
+        (comments) =>
+          comments.resolveComment({
+            projectId,
+            artifactId,
+            id: commentId,
+            resolved: resolved ? { at: new Date(), by: manager } : null,
+          }),
+        (comment) =>
+          comment &&
+          artifactCommentedEvent(comment, threadLink(thread), resolved ? "resolved" : "reopened")
+      )
       if (!changed) throw commentNotFound(artifactId, commentId)
 
-      await announceArtifactComment(
-        events,
-        changed,
-        threadLink(thread),
-        resolved ? "resolved" : "reopened"
-      )
       return changed
     },
 
     async deleteComment(artifactId, commentId) {
       const { comment, thread } = await managed(artifactId, commentId)
-      const deleted = await input.storage().deleteComment({ projectId, artifactId, id: commentId })
+      const deleted = await write(
+        (comments) => comments.deleteComment({ projectId, artifactId, id: commentId }),
+        (gone) => (gone ? artifactCommentedEvent(comment, threadLink(thread), "deleted") : null)
+      )
       if (!deleted) throw commentNotFound(artifactId, commentId)
-
-      await announceArtifactComment(events, comment, threadLink(thread), "deleted")
     },
   }
 }

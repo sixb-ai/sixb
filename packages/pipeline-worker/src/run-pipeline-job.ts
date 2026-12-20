@@ -1,8 +1,16 @@
 import type { PipelineDefinition, SixbFailure } from "@sixb/core"
 import { captureSixbFailure, createSixbError, withFailureMessage } from "@sixb/core/internal/errors"
+import { appendEventsIn } from "@sixb/core/internal/events"
 import { resolveLoggingService } from "@sixb/core/internal/logging"
+import {
+  pipelineRunFinishedEvent,
+  pipelineRunStartedEvent,
+  pipelineStepFinishedEvent,
+  pipelineStepPosition,
+} from "@sixb/core/internal/pipelines"
 import type { DatasetVersionRef } from "@sixb/core/lake-storage"
 import {
+  type FinishPipelineRunInput,
   PIPELINE_RUN_FAILURE_CODES,
   type PipelineRunFailureCode,
   type PipelineRunRecord,
@@ -19,12 +27,13 @@ import {
   unwrapPipelineStepFailure,
 } from "./errors"
 import { runStep } from "./run-step"
+import { writeRun } from "./run-writes"
 import { findUnreadyInputs, type UnreadyStepInput } from "./step-inputs"
 import type {
   PipelineJob,
-  PipelineRunFinishedHandler,
   PipelineRunResult,
   PipelineStepRunResult,
+  PipelineWorkerContext,
   RunPipelineJobInput,
 } from "./types"
 
@@ -43,6 +52,7 @@ export async function runPipelineJob(input: RunPipelineJobInput): Promise<Pipeli
     id: durableRun.id,
     pipelineId: durableRun.pipelineId,
     executionToken: claim.execution.token,
+    correlationId: input.correlationId,
   }
   const signal = input.signal ?? new AbortController().signal
 
@@ -63,7 +73,12 @@ export async function runPipelineJob(input: RunPipelineJobInput): Promise<Pipeli
   throwIfAborted(signal)
 
   try {
-    if (claim.outcome === "started") await input.onRunStarted?.(durableRun)
+    // Keyed by the start, so whichever claim goes first says so once, before anything else is done.
+    await appendEventsIn(runtime.storage, {
+      projectId: runtime.id,
+      correlationId: input.correlationId,
+      events: [pipelineRunStartedEvent(durableRun)],
+    })
 
     const pipeline = requirePipeline(runtime.pipelines.getById(job.pipelineId), job)
     const recordedSteps = await readRecordedSteps(input)
@@ -72,16 +87,12 @@ export async function runPipelineJob(input: RunPipelineJobInput): Promise<Pipeli
     // queued once the input has a version reads it.
     const unready = recordedSteps.size === 0 ? await findUnreadyInputs({ runtime, pipeline }) : []
     if (unready.length > 0) {
-      const run = await runtime.pipelineRunsStorage.finish({
-        projectId: runtime.id,
-        id: job.id,
-        executionToken: job.executionToken,
+      const run = await finishRun(runtime, job, {
         status: "cancelled",
         error: inputsNotReady(job, unready),
       })
 
       finished = true
-      await notifyRunFinished(input.onRunFinished, run)
       return { run, steps }
     }
 
@@ -114,24 +125,17 @@ export async function runPipelineJob(input: RunPipelineJobInput): Promise<Pipeli
         logSession,
         recorded,
         givenUp: claim.givenUp,
-        onStepStarted: input.onStepStarted,
-        onStepFinished: input.onStepFinished,
       })
 
       steps.push(stepResult)
       output = stepResult.version
-      // This is the durability boundary for per-step output events.
-      await input.onStepCommitted?.(stepResult)
     }
 
     await cancelStepsNoLongerDefined(input, pipeline, recordedSteps)
 
     let run: PipelineRunRecord
     try {
-      run = await runtime.pipelineRunsStorage.finish({
-        projectId: runtime.id,
-        id: job.id,
-        executionToken: job.executionToken,
+      run = await finishRun(runtime, job, {
         status: "succeeded",
         output: output ? { datasetId: output.datasetId, versionId: output.versionId } : undefined,
       })
@@ -156,7 +160,6 @@ export async function runPipelineJob(input: RunPipelineJobInput): Promise<Pipeli
     }
 
     finished = true
-    await notifyRunFinished(input.onRunFinished, finishedRun)
     return { run: finishedRun, steps, version: steps.at(-1)?.version }
   } catch (error) {
     const reportedError = unwrapPipelineStepFailure(error)
@@ -171,15 +174,8 @@ export async function runPipelineJob(input: RunPipelineJobInput): Promise<Pipeli
         })
         if (reportedError === claim.givenUp) await failRunningSteps(input, failure)
 
-        const run = await runtime.pipelineRunsStorage.finish({
-          projectId: runtime.id,
-          id: job.id,
-          executionToken: job.executionToken,
-          status,
-          error: failure,
-        })
+        const run = await finishRun(runtime, job, { status, error: failure })
         if (status === "failed") input.onRunFailed?.(reportedError, run, failure)
-        await notifyRunFinished(input.onRunFinished, run)
       } catch {
         // The run did not transition: a later claim, or the execution that holds it, ends it.
       }
@@ -189,6 +185,32 @@ export async function runPipelineJob(input: RunPipelineJobInput): Promise<Pipeli
   } finally {
     await logSession.flush()
   }
+}
+
+/** How a run ends: what `finish` takes, but for the run, which the job names. */
+type PipelineRunEnd = FinishPipelineRunInput extends infer TInput
+  ? TInput extends unknown
+    ? Omit<TInput, "id" | "projectId" | "executionToken">
+    : never
+  : never
+
+function finishRun(
+  runtime: PipelineWorkerContext,
+  job: PipelineJob,
+  end: PipelineRunEnd
+): Promise<PipelineRunRecord> {
+  return writeRun(
+    runtime,
+    job,
+    (runs) =>
+      runs.finish({
+        projectId: runtime.id,
+        id: job.id,
+        executionToken: job.executionToken,
+        ...end,
+      }),
+    (finished) => [pipelineRunFinishedEvent(finished)]
+  )
 }
 
 /** Why a run ended before its first step, as the run keeps it. */
@@ -249,12 +271,7 @@ async function cancelStepsNoLongerDefined(
 
   for (const step of recordedSteps.values()) {
     if (step.status === "running" && !defined.has(step.stepId)) {
-      await input.runtime.pipelineRunsStorage.finishStep({
-        projectId: input.runtime.id,
-        id: step.id,
-        executionToken: input.claim.execution.token,
-        status: "cancelled",
-      })
+      await endStep(input, step, [...recordedSteps.values()], { status: "cancelled" })
     }
   }
 }
@@ -264,33 +281,40 @@ async function failRunningSteps(
   input: RunPipelineJobInput,
   failure: SixbFailure<PipelineRunFailureCode>
 ): Promise<void> {
-  const { runtime, claim } = input
-  const { steps } = await runtime.pipelineRunsStorage.listSteps({
-    projectId: runtime.id,
-    pipelineRunId: claim.run.id,
-    statuses: ["running"],
+  const { steps } = await input.runtime.pipelineRunsStorage.listSteps({
+    projectId: input.runtime.id,
+    pipelineRunId: input.claim.run.id,
+    order: "asc",
   })
 
   for (const step of steps) {
-    await runtime.pipelineRunsStorage.finishStep({
-      projectId: runtime.id,
-      id: step.id,
-      executionToken: claim.execution.token,
-      status: "failed",
-      error: failure,
-    })
+    if (step.status === "running") {
+      await endStep(input, step, steps, { status: "failed", error: failure })
+    }
   }
 }
 
-async function notifyRunFinished(
-  handler: PipelineRunFinishedHandler | undefined,
-  run: PipelineRunRecord
+/** Ends one of the steps the run recorded, and logs it, for a step no execution is running. */
+async function endStep(
+  { runtime, claim, correlationId }: RunPipelineJobInput,
+  step: PipelineStepRunRecord,
+  steps: readonly PipelineStepRunRecord[],
+  end:
+    | { readonly status: "cancelled" }
+    | { readonly status: "failed"; readonly error: SixbFailure<PipelineRunFailureCode> }
 ): Promise<void> {
-  try {
-    await handler?.(run)
-  } catch (error) {
-    // The built-in event log reports lost batches itself. Anything reaching here is a broken
-    // invariant in a custom lifecycle handler and must not change an already durable outcome.
-    console.error("[SixbPipelineWorker] Pipeline run lifecycle handler failed:", error)
-  }
+  const pipeline = runtime.pipelines.getById(claim.run.pipelineId)
+
+  await writeRun(
+    runtime,
+    { correlationId },
+    (runs) =>
+      runs.finishStep({
+        ...end,
+        projectId: runtime.id,
+        id: step.id,
+        executionToken: claim.execution.token,
+      }),
+    (ended) => [pipelineStepFinishedEvent(ended, pipelineStepPosition(pipeline, steps, ended))]
+  )
 }

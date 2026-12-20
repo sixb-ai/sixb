@@ -15,7 +15,7 @@ import { artifactLiveStream } from "../src/artifacts/live/presence"
 import { emptyGrantIndex } from "../src/authorization/types"
 import { bindDurableAgentExecution } from "../src/execution/agent"
 import { bindRequestExecution } from "../src/execution/request"
-import { createTestAgentExecution, createTestSixb } from "../src/testing"
+import { createTestAgentExecution, createTestSixb, dieLogging } from "../src/testing"
 import { takeJobs } from "./ready-jobs"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
 
@@ -138,7 +138,7 @@ async function setup() {
     },
   })
   const artifacts = agentRunArtifacts(
-    { projectId, storage, domainEvents: host.events, broker: host.broker },
+    { projectId, storage, broker: host.broker },
     started,
     "exec_bob",
     async () => runSdk
@@ -358,7 +358,7 @@ describe("a run's artifacts", () => {
       },
     }
     const artifacts = agentRunArtifacts(
-      { projectId, storage, domainEvents: { emit: async () => {} }, broker: new InMemoryBroker() },
+      { projectId, storage, broker: new InMemoryBroker() },
       started,
       "exec_bob",
       async () => ({
@@ -422,7 +422,7 @@ describe("a run's artifacts", () => {
       execution: { token: "exec_child", leaseExpiresAt: new Date("2099-01-01") },
     })
     const child = agentRunArtifacts(
-      { projectId, storage, domainEvents: { emit: async () => {} }, broker: new InMemoryBroker() },
+      { projectId, storage, broker: new InMemoryBroker() },
       startedChild,
       "exec_child",
       async () => runSdk
@@ -452,10 +452,11 @@ describe("a run's artifacts", () => {
     )
   })
 
-  // Guard proof: drop the announcement from AgentRunArtifacts.publish; a reader outside the
-  // conversation never learns that the artifact changed.
+  // Guard proof: drop `artifactUpdatedEvents` from AgentRunArtifacts.publish; a reader outside the
+  // conversation never learns that the artifact changed. Log it once the write committed, and the
+  // process that dies there has written a version nobody is told of.
   test("tells whoever reads an artifact it writes that it changed", async () => {
-    const { host, artifacts, document } = await setup()
+    const { host, artifacts, document, storage } = await setup()
     const created = await artifacts.publish({
       kind: "document",
       title: "Plan",
@@ -463,12 +464,22 @@ describe("a run's artifacts", () => {
     })
     const cursor = await host.events.latestCursor()
 
-    const written = await artifacts.publish({
-      artifactId: created.artifact.id,
-      title: "Plan",
-      files: await document("# Plan, revised\n"),
+    const write = async () =>
+      artifacts.publish({
+        artifactId: created.artifact.id,
+        title: "Plan",
+        files: await document("# Plan, revised\n"),
+      })
+
+    const first = dieLogging(storage, "artifact.updated")
+    await write().catch(() => {})
+    expect(first.died).toBe(true)
+    first.revive()
+    expect(await storage.artifacts.get({ projectId, id: created.artifact.id })).toMatchObject({
+      revision: created.version.revision,
     })
 
+    const written = await write()
     const events = await host.events.read({
       ...(cursor === undefined ? {} : { afterCursor: cursor }),
       types: ["artifact.updated"],
@@ -506,7 +517,7 @@ describe("a run's artifacts", () => {
       files: await canvas({ "welcome.html": "<main><h1>Hello</h1></main>" }),
     })
     await announceAgentTurnEnded(
-      { projectId, storage: deps.storage, domainEvents: host.events, broker: host.broker },
+      { projectId, storage: deps.storage, broker: host.broker },
       "run_bob"
     )
 

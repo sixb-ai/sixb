@@ -20,6 +20,7 @@ import { DatasetValidationError } from "./errors"
 import { datasetDefinitionHash } from "./ingest-flush-job"
 import { findProducedVersion } from "./produced-version"
 import type { DatasetDefinition } from "./types"
+import { datasetVersionCommittedEvent } from "./version-event"
 import { writeDataset } from "./write"
 
 const CONCURRENCY_ATTEMPTS = 3
@@ -232,24 +233,12 @@ export class IngestBatchWriter {
 
   /** Appends `dataset.version.committed`. A failure fails the attempt, which announces again. */
   async announce(committed: CommittedBatch): Promise<void> {
-    const { dataset, events } = this.input
+    const { events } = this.input
     const { version, producer, deliveries } = committed
     if (!version) return
 
     await events.append({
-      events: [
-        {
-          type: "dataset.version.committed",
-          payload: {
-            datasetId: dataset.id,
-            versionId: version.versionId,
-            createdAt: version.createdAt.toISOString(),
-            producer,
-            rowsChanged: version.rowsChanged,
-            lineageChanged: version.lineageChanged,
-          },
-        },
-      ],
+      events: [datasetVersionCommittedEvent(version, producer)],
       ...(deliveries[0] ? { correlationId: deliveries[0].correlationId } : {}),
     })
   }

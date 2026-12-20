@@ -5,7 +5,6 @@ import type {
   ConnectorAuthorizationAttemptRecord,
   ConnectorAuthorizationRecord,
   ConnectorConnectionRecord,
-  ConnectorConnectionStorage,
   CreateConnectorAuthorizationAttemptInput,
   Storage,
 } from "../../storage"
@@ -32,6 +31,7 @@ import type {
   StartConnectorAuthorizationResult,
 } from "./contracts"
 import { runBoundedConnectorProviderOperation } from "./provider-operation"
+import { requireConnectorConnectionStorage } from "./storage-boundary"
 import {
   assertAuthorizationUrlParameters,
   connectorPkceEnabled,
@@ -470,14 +470,4 @@ export class ConnectorAuthorizationRequestHandler {
       redirectUri: input.redirectUri,
     })
   }
-}
-
-function requireConnectorConnectionStorage(
-  storage: Pick<Storage, "connectorConnections">
-): ConnectorConnectionStorage {
-  if (storage.connectorConnections) return storage.connectorConnections
-  throw createConnectorCodedError(
-    "internal.unexpected",
-    "Connector connection storage is unavailable inside the storage transaction."
-  )
 }

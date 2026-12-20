@@ -213,7 +213,6 @@ async function runRunsPass(host: SixbHost) {
   return endLostRuns({
     projectId,
     storage: host.storage,
-    events: host.events,
     now: new Date(),
   })
 }

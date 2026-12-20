@@ -1,5 +1,7 @@
 import type { StorageTransaction } from "@sixb/core"
 import { createSixbError } from "@sixb/core/internal/errors"
+import { appendEventsIn } from "@sixb/core/internal/events"
+import { workflowNodeWaitingEvent, workflowRunWaitingEvent } from "@sixb/core/internal/workflows"
 import type {
   ParkedWorkflowRun,
   WorkflowNodeRunRecord,
@@ -69,6 +71,19 @@ export async function parkWorkflowRun(input: WorkflowParkInput): Promise<Workflo
     })
 
     const alongside = await input.alongside?.(tx)
+
+    await appendEventsIn(tx, {
+      projectId: runtime.projectId,
+      correlationId: runtime.sixb.execution.correlationId,
+      events: [
+        workflowNodeWaitingEvent(parked.node, context.workflow.nodes.length, {
+          reason: input.reason,
+          waitingAt: input.waitingAt,
+          ...(input.wakeAt ? { wakeAt: input.wakeAt } : {}),
+        }),
+        workflowRunWaitingEvent(parked.run, input.waitingAt),
+      ],
+    })
     if (!alongside?.wakeAt) return parked
 
     const woken = await workflowRuns.wake({

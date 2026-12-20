@@ -1,6 +1,6 @@
 import type { Broker } from "../broker"
 import type { SixbFailure } from "../errors/types"
-import type { DomainEventLog } from "../events/service"
+import { appendEventsIn } from "../events/log-entries"
 import type { AuthorizationRef } from "../execution"
 import type { JsonValue } from "../json"
 import {
@@ -9,7 +9,7 @@ import {
   type ModelCallAccountingStorage,
 } from "../models/execution/index"
 import type { SecurityDefinitionCatalog } from "../security"
-import type { Storage } from "../storage"
+import type { Storage, StorageTransaction } from "../storage"
 import type { AgentRunFailureCode, AgentRunFinishReason } from "../storage/agents"
 import type { AuthStorage } from "../storage/auth"
 import type { ExecutionRecord } from "../storage/executions/types"
@@ -21,6 +21,11 @@ import type {
   WorkflowRunStorage,
 } from "../storage/workflow-runs"
 import { endWorkflowRunChildren } from "../workflows/cancel"
+import {
+  workflowNodeFinishedEvent,
+  workflowRunCorrelationId,
+  workflowRunEndedEvents,
+} from "../workflows/run-events"
 import { resolveAgentExecutionAuthorization } from "./authority"
 import type { AgentMessagePart } from "./message"
 import { AgentExecutionLostError } from "./run-fence"
@@ -29,8 +34,8 @@ import { type AgentRunPeople, agentRunPeople, watchAgentRunCancel } from "./run-
 /**
  * A workflow agent step's session: the step's agent node, as a claim took it under a fresh
  * execution token, and what the step does to shared state. Its finish ends the node in one
- * transaction fenced by the token, with the workflow run: made due for a claim to resume, once the
- * node succeeded, or ended with it. Then it publishes the outcome.
+ * transaction fenced by the token, with the workflow run, made due for a claim to resume once the
+ * node succeeded, or ended with it, and the events that say so.
  */
 export interface WorkflowAgentNodeSession {
   /** The agent node as the claim left it: `running`, with this session's execution. */
@@ -73,8 +78,6 @@ export interface WorkflowAgentNodeSession {
     readonly trace?: readonly AgentMessagePart[]
     readonly agentError: SixbFailure<AgentRunFailureCode>
     readonly workflowError: SixbFailure<WorkflowRunFailureCode>
-    /** Absent when the workflow's definition is gone: its node event is then left out. */
-    readonly totalNodes?: number
   }): Promise<{ readonly node: WorkflowNodeRunRecord; readonly run: WorkflowRunRecord }>
   close(): void
 }
@@ -83,7 +86,6 @@ export interface WorkflowAgentNodeSessionHost {
   readonly projectId: string
   readonly storage: Storage & { readonly auth: AuthStorage } & ModelCallAccountingStorage
   readonly broker: Broker
-  readonly events: DomainEventLog
   readonly security: SecurityDefinitionCatalog
 }
 
@@ -135,12 +137,14 @@ export async function openWorkflowAgentNodeSession(
   const cancel = await watchAgentRunCancel(host, [nodeRun.id])
   let modelCalls: Promise<AiModelCallRecorder> | undefined
 
-  const transaction = <T>(write: (runs: WorkflowRunStorage) => Promise<T>) =>
+  const transaction = <T>(
+    write: (runs: WorkflowRunStorage, tx: StorageTransaction) => Promise<T>
+  ) =>
     host.storage.transaction(async (tx) => {
       if (!tx.workflowRuns) {
         throw new Error("[Sixb] Workflow storage disappeared during finalization.")
       }
-      return write(tx.workflowRuns)
+      return write(tx.workflowRuns, tx)
     })
 
   return {
@@ -181,7 +185,7 @@ export async function openWorkflowAgentNodeSession(
       // The agent already answered: a storage blip here must not fail its workflow.
       const finished = await retryFinish(
         () =>
-          transaction(async (runs) => {
+          transaction(async (runs, tx) => {
             await runs.agentNodes.finish({
               ...fence,
               status: "succeeded",
@@ -199,6 +203,16 @@ export async function openWorkflowAgentNodeSession(
             // The run is due from this commit on: the next workflow claim takes it up.
             await runs.wake({ projectId, id: nodeRun.workflowRunId, nodeRunId: nodeRun.id })
 
+            await appendEventsIn(tx, {
+              projectId,
+              // The step's execution has its run's.
+              correlationId: await workflowRunCorrelationId(tx, {
+                projectId,
+                id: nodeRun.workflowRunId,
+                executionId: node.executionId,
+              }),
+              events: [workflowNodeFinishedEvent(finishedNode, result.totalNodes)],
+            })
             return finishedNode
           }),
         // A commit whose answer was lost: the node is already succeeded. Another runner that
@@ -216,14 +230,10 @@ export async function openWorkflowAgentNodeSession(
           return current?.status === "succeeded" ? current : null
         }
       )
-      await host.events.emit(
-        { events: [nodeFinishedEvent(finished, result.totalNodes, "succeeded")] },
-        { source: "SixbAgentWorker" }
-      )
       return finished
     },
     async finishFailed(input) {
-      const failed = await transaction(async (runs) => {
+      const failed = await transaction(async (runs, tx) => {
         await runs.agentNodes.finish({
           ...fence,
           status: input.status,
@@ -247,34 +257,15 @@ export async function openWorkflowAgentNodeSession(
           finishedAt: input.at,
           error: input.workflowError,
         })
+
+        await appendEventsIn(tx, {
+          projectId,
+          correlationId: await workflowRunCorrelationId(tx, run),
+          events: await workflowRunEndedEvents(runs, run, [finishedNode]),
+        })
         return { node: finishedNode, run }
       })
-      await host.events.emit(
-        {
-          events: [
-            // A removed definition has no trustworthy node count; the durable failure and run
-            // event still describe the outcome without inventing workflow metadata.
-            ...(input.totalNodes === undefined
-              ? []
-              : [nodeFinishedEvent(failed.node, input.totalNodes, input.status)]),
-            {
-              type: "workflow.run.finished",
-              payload: {
-                workflowId: failed.run.workflowId,
-                runId: failed.run.id,
-                status: input.status,
-                finishedAt: requireFinishedAt(failed.run).toISOString(),
-                ...(failed.run.error ? { error: failed.run.error } : {}),
-                ...(failed.run.parentRunId === undefined
-                  ? {}
-                  : { parentRunId: failed.run.parentRunId }),
-              },
-            },
-          ],
-        },
-        { source: "SixbAgentWorker" }
-      )
-      await endWorkflowRunChildren(host, failed.run, { source: "SixbAgentWorker" })
+      await endWorkflowRunChildren(host, failed.run)
       return failed
     },
     close: cancel.stop,
@@ -307,34 +298,4 @@ async function openNodeModelCalls(
       requesterGroupIds: execution.requesterGroupIds,
     }),
   })
-}
-
-function nodeFinishedEvent(
-  node: WorkflowNodeRunRecord,
-  totalNodes: number,
-  status: "succeeded" | "failed" | "cancelled"
-) {
-  return {
-    type: "workflow.run.node.finished" as const,
-    payload: {
-      workflowId: node.workflowId,
-      runId: node.workflowRunId,
-      nodeRunId: node.id,
-      nodeIndex: node.nodeIndex,
-      totalNodes,
-      nodeType: "agent" as const,
-      nodeId: node.nodeId,
-      nodeKey: node.nodeKey,
-      status,
-      finishedAt: requireFinishedAt(node).toISOString(),
-      ...(status !== "succeeded" && node.error ? { error: node.error } : {}),
-    },
-  }
-}
-
-function requireFinishedAt(record: WorkflowNodeRunRecord | WorkflowRunRecord): Date {
-  if (!record.finishedAt) {
-    throw new Error(`[Sixb] Workflow record '${record.id}' finished without a finish time.`)
-  }
-  return record.finishedAt
 }

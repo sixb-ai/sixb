@@ -16,6 +16,7 @@ export {
   type SyncRunDispatcherDependencies,
   type SyncRunDispatchPort,
 } from "./run-dispatch"
+export { syncRunFinishedEvent, syncRunStartedEvent } from "./run-events"
 export {
   resolveSyncConnectorSources,
   type SyncConnectorSource,

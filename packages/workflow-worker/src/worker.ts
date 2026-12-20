@@ -1,4 +1,4 @@
-import type { Broker, DomainEventLog, Sixb, SixbDefinitions, Storage } from "@sixb/core"
+import type { Broker, Sixb, SixbDefinitions, Storage } from "@sixb/core"
 import { reportRunFailure } from "@sixb/core/internal/error-reporting"
 import { captureSixbFailure, isSixbError } from "@sixb/core/internal/errors"
 import type { LoggingService } from "@sixb/core/internal/logging"
@@ -13,7 +13,6 @@ import {
   RunClaimWorker,
 } from "@sixb/core/internal/workers"
 import {
-  endWorkflowRunChildren,
   hashWorkflowShape,
   workflowConcurrencyLimits,
   workflowShape,
@@ -24,15 +23,11 @@ import type {
   WorkflowRunStorage,
 } from "@sixb/core/storage"
 import { WORKFLOW_RUN_FAILURE_CODES } from "@sixb/core/storage"
-import { EventsRuntimeWorkflowRunObserver } from "./events"
 import { isPutBack, type WorkflowPutBackError } from "./execution/definition-check"
 import { isRequestedRunFailure } from "./execution/requested-failure"
 import { failRunThatCannotResume, runWorkflowJob, runWorkflowResumeJob } from "./run-workflow-job"
-import type {
-  WorkflowRunFailureReporter,
-  WorkflowRunObserver,
-  WorkflowWorkerContext,
-} from "./types"
+import { endRunningWorkflowRun } from "./run-writes"
+import type { WorkflowRunFailureReporter, WorkflowWorkerContext } from "./types"
 
 export interface WorkflowWorkerOptions {
   /** Maximum workflow runs this worker claims and executes at once. Defaults to 1. */
@@ -47,9 +42,6 @@ export interface WorkflowWorkerOptions {
  */
 const PUT_BACK_BACKOFF: BackoffPolicy = { initialMs: 10_000, maxMs: 60_000 }
 
-/** Where the events this worker emits come from. */
-const SOURCE = "SixbWorkflowWorker"
-
 /**
  * Claims workflow runs from their table: a queued run its parent and its concurrency key let
  * start, a running one whose lease lapsed, and a waiting one that is due, which it takes as it
@@ -57,7 +49,6 @@ const SOURCE = "SixbWorkflowWorker"
  */
 export class WorkflowWorker extends RunClaimWorker<WorkflowRunRecord> {
   private readonly host: WorkflowWorkerHost
-  private readonly observer: WorkflowRunObserver
   private readonly workflowRuns: WorkflowRunStorage
   /** Runs this worker put back for a newer release, so that it says so once per run. */
   private readonly putBack = new Set<string>()
@@ -100,7 +91,6 @@ export class WorkflowWorker extends RunClaimWorker<WorkflowRunRecord> {
     })
 
     this.host = host
-    this.observer = new WorkflowWorkerObserver(host)
     this.workflowRuns = workflowRuns
     this.definitions = definitions
     this.definitionHashes = definitionHashes
@@ -185,7 +175,6 @@ export class WorkflowWorker extends RunClaimWorker<WorkflowRunRecord> {
           definitionHash,
         },
         signal,
-        observer: this.observer,
         onRunFailed,
       })
       return
@@ -203,7 +192,6 @@ export class WorkflowWorker extends RunClaimWorker<WorkflowRunRecord> {
         definitionHash,
       },
       signal,
-      observer: this.observer,
       onRunFailed,
     })
   }
@@ -221,11 +209,10 @@ export class WorkflowWorker extends RunClaimWorker<WorkflowRunRecord> {
         {
           projectId: this.host.id,
           storage: this.host.storage,
-          workflow: this.host.definitions.workflows.getById(run.workflowId),
           runId: run.id,
           nodeRunId: requireWaitNode(run),
           execution,
-          observer: this.observer,
+          ...(this.host.broker ? { broker: this.host.broker } : {}),
           onRunFailed: (cause, failed, failure) => this.reportFailedRun(cause, failed, failure),
         },
         error
@@ -239,30 +226,15 @@ export class WorkflowWorker extends RunClaimWorker<WorkflowRunRecord> {
       details: { workflowId: run.workflowId, runId: run.id },
     })
 
-    const { nodes } = await this.workflowRuns.nodes.list({
+    const failed = await endRunningWorkflowRun({
       projectId: this.host.id,
-      workflowRunId: run.id,
-      statuses: ["running"],
-    })
-    for (const node of nodes) {
-      await this.workflowRuns.nodes.finish({
-        projectId: this.host.id,
-        id: node.id,
-        executionToken: execution.token,
-        status: "failed",
-        error: failure,
-      })
-    }
-
-    const failed = await this.workflowRuns.finish({
-      projectId: this.host.id,
-      id: run.id,
-      executionToken: execution.token,
+      storage: this.host.storage,
+      ...(this.host.broker ? { broker: this.host.broker } : {}),
+      runId: run.id,
+      execution,
       status: "failed",
       error: failure,
     })
-
-    await this.observer.onRunFinished(failed)
     this.reportFailedRun(error, failed, failure)
   }
 
@@ -305,21 +277,6 @@ export class WorkflowWorker extends RunClaimWorker<WorkflowRunRecord> {
   }
 }
 
-/** Lifecycle events, and a run that failed or was cancelled ends what it started. */
-class WorkflowWorkerObserver extends EventsRuntimeWorkflowRunObserver {
-  constructor(private readonly host: WorkflowWorkerHost) {
-    super(host.events)
-  }
-
-  override async onRunFinished(run: WorkflowRunRecord): Promise<void> {
-    try {
-      await super.onRunFinished(run)
-    } finally {
-      await endWorkflowRunChildren(this.host, run, { source: SOURCE })
-    }
-  }
-}
-
 /** A claim takes a waiting run only when it is due, and records why it waits. */
 function requireWaitNode(run: WorkflowRunRecord): string {
   if (run.wait) return run.wait.nodeRunId
@@ -337,7 +294,7 @@ function buildWorkflowContext(
     ontology: host.definitions.ontology,
     storage: host.storage,
     workflowRuns,
-    events: host.events,
+    ...(host.broker ? { broker: host.broker } : {}),
     logging: host.logging,
     sixb,
   }
@@ -347,7 +304,6 @@ export interface WorkflowWorkerHost extends PrimitiveExecutionHost {
   /** Tells the agent steps a cascade cancels to stop, when the host has one. */
   readonly broker?: Broker
   readonly storage: Storage
-  readonly events: DomainEventLog
   readonly logging?: LoggingService
   readonly definitions: Pick<SixbDefinitions, "ontology" | "workflows">
 }

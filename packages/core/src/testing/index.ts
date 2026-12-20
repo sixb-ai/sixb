@@ -110,6 +110,12 @@ export {
   runDeclaredPropertiesContractSuite,
 } from "./declared-properties-contract"
 export {
+  type DyingProcess,
+  dieLogging,
+  replaceNodeWrites,
+  replaceRunWrites,
+} from "./dying-process"
+export {
   type EffectiveStorageContractSuiteOptions,
   runEffectiveStorageContractSuite,
 } from "./effective-storage-contract"

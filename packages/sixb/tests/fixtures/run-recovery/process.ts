@@ -1,8 +1,8 @@
 /**
- * One process of the run recovery end-to-end test: a real sync and pipeline worker on SQLite and
- * DuckLake files, which `crash` phases kill with SIGKILL at a chosen point.
+ * One process of the run recovery end-to-end test: a real sync, pipeline or projection worker on
+ * SQLite and DuckLake files, which `crash` phases kill with SIGKILL at a chosen point.
  *
- * bun process.ts <state directory> <sync|pipeline> <crash point|resume|lost-reply|queue-only>
+ * bun process.ts <state directory> <sync|pipeline|projection> <crash point|resume|lost-reply|queue-only>
  *
  * `lost-reply` kills nothing: the first commit lands and answers with an error, as a connection
  * lost during COMMIT does, and the process runs on. `queue-only` queues the run and exits, and the
@@ -11,8 +11,10 @@
 import { mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { type DatasetRow, InMemoryBlobStorage, InMemoryBroker, SixbHost } from "@sixb/core"
+import { ProjectionRunDispatcher } from "@sixb/core/internal/projections"
 import { DuckLakeStorage } from "@sixb/ducklake"
 import { PipelineWorker } from "@sixb/pipeline-worker"
+import { ProjectionWorker } from "@sixb/projection-worker"
 import { migrateSqliteStorage, SqliteStorage } from "@sixb/sqlite"
 import { SyncWorker } from "@sixb/sync-worker"
 import { createDefinitions } from "./definitions"
@@ -21,22 +23,29 @@ type Phase =
   | "mid-read"
   | "after-commit"
   | "after-sql-commit"
+  | "as-it-logs"
   | "resume"
   | "lost-reply"
   | "queue-only"
 
-const [stateDir, primitive, phase] = process.argv.slice(2) as [string, "sync" | "pipeline", Phase]
+const [stateDir, primitive, phase] = process.argv.slice(2) as [
+  string,
+  "sync" | "pipeline" | "projection",
+  Phase,
+]
 
 const projectId = "recovery-e2e"
 const runId = "run-1"
+
+/** A projection commits 1,000 objects at a time: the last one is alone in the second commit. */
+const PROJECTED_ROWS = 1_001
 
 function die(point: Phase): void {
   if (phase === point) process.kill(process.pid, "SIGKILL")
 }
 
-const { source, orders, published, erp, ordersSync, pipeline } = createDefinitions((point) =>
-  die(point)
-)
+const { source, orders, published, erp, ordersSync, pipeline, Order, projection } =
+  createDefinitions((point) => die(point))
 
 mkdirSync(join(stateDir, "lake"), { recursive: true })
 
@@ -48,6 +57,21 @@ const lakeStorage = new DuckLakeStorage({
   catalog: { type: "duckdb", path: join(stateDir, "lake", "catalog.ducklake") },
   dataPath: join(stateDir, "lake", "data"),
 })
+
+// Dies with the last write of a run uncommitted, and what tells of it logged beside it.
+const eventLog = Object.getPrototypeOf(storage.events) as Pick<typeof storage.events, "append">
+const { append } = eventLog
+let projected = 0
+eventLog.append = async function (input) {
+  const logged = await append.call(this, input)
+  projected += input.events.filter(({ type }) => type === "object.created").length
+  if (
+    projected === PROJECTED_ROWS ||
+    input.events.some(({ type }) => type.endsWith(".run.finished"))
+  )
+    die("as-it-logs")
+  return logged
+}
 
 let replyLost = phase !== "lost-reply"
 
@@ -77,7 +101,7 @@ lakeStorage.sql.execute = async (input) => {
 
 const host = new SixbHost({
   id: projectId,
-  ontology: [],
+  ontology: [Order],
   connectors: [erp],
   broker: new InMemoryBroker(),
   storage,
@@ -86,6 +110,7 @@ const host = new SixbHost({
   datasets: [source, orders, published],
   syncs: [ordersSync],
   pipelines: [pipeline],
+  projections: [projection],
 })
 
 async function queueSyncRun(id: string): Promise<void> {
@@ -130,11 +155,19 @@ async function queuePipelineRun(id: string): Promise<void> {
   })
 }
 
-async function seedSource(): Promise<void> {
+async function seedSource(rows: number) {
   await lakeStorage.createDataset(source)
   const seed = await beginWrite({ dataset: source, mode: "snapshot" })
-  await seed.writeRows([{ id: "row-1" }, { id: "row-2" }])
-  await seed.commit()
+  await seed.writeRows(Array.from({ length: rows }, (_, index) => ({ id: `row-${index + 1}` })))
+  return seed.commit()
+}
+
+async function queueProjectionRun(): Promise<void> {
+  const { datasetId, versionId, createdAt } = await seedSource(PROJECTED_ROWS)
+  await new ProjectionRunDispatcher(host).dispatch({
+    projectionId: projection.id,
+    datasetVersion: { datasetId, versionId, createdAt: createdAt.toISOString() },
+  })
 }
 
 async function readRows(datasetId: string): Promise<DatasetRow[]> {
@@ -146,9 +179,23 @@ async function readRows(datasetId: string): Promise<DatasetRow[]> {
 }
 
 async function readRun(id = runId) {
-  return primitive === "sync"
-    ? storage.syncRuns.getById({ projectId, id })
-    : storage.pipelineRuns.getById({ projectId, id })
+  if (primitive === "sync") return storage.syncRuns.getById({ projectId, id })
+  if (primitive === "pipeline") return storage.pipelineRuns.getById({ projectId, id })
+
+  // Its id comes from the version it reads: it is the only one.
+  const { runs } = await storage.projectionRuns.list({ projectId })
+  return runs[0]
+}
+
+/** How many events of each type tell of the first run. */
+async function countEvents(): Promise<Record<string, number>> {
+  const { events } = await storage.events.read({ projectId, limit: 2 * PROJECTED_ROWS })
+  const counts: Record<string, number> = {}
+  for (const { type, event } of events) {
+    if (JSON.stringify(event).includes('"run-2"')) continue
+    counts[type] = (counts[type] ?? 0) + 1
+  }
+  return counts
 }
 
 async function settled(id: string): Promise<void> {
@@ -159,7 +206,12 @@ async function settled(id: string): Promise<void> {
   }
 }
 
-const worker = primitive === "sync" ? new SyncWorker(host) : new PipelineWorker(host)
+const workers = {
+  sync: SyncWorker,
+  pipeline: PipelineWorker,
+  projection: ProjectionWorker,
+}
+const worker = new workers[primitive](host)
 
 /** Runs what is left, then the next sync, which reads from the checkpoint this one paid for. */
 async function finishAndReport(): Promise<never> {
@@ -180,6 +232,7 @@ async function finishAndReport(): Promise<never> {
         primitive === "pipeline"
           ? (await storage.pipelineRuns.listSteps({ projectId, pipelineRunId: runId })).steps
           : [],
+      events: await countEvents(),
     })
   )
   process.exit(0)
@@ -192,9 +245,11 @@ if (phase === "resume") {
 
 if (primitive === "sync") {
   await queueSyncRun(runId)
-} else {
-  await seedSource()
+} else if (primitive === "pipeline") {
+  await seedSource(2)
   await queuePipelineRun(runId)
+} else {
+  await queueProjectionRun()
 }
 
 if (phase === "queue-only") process.exit(0)

@@ -16,8 +16,12 @@ import {
 } from "@sixb/core"
 import { bindDurablePrimitiveExecution } from "@sixb/core/internal/primitive-execution"
 import type { WorkflowNodeRunRecord, WorkflowRunRecord } from "@sixb/core/storage"
-import { claimTestWorkflowRun, createTestSixb, testRunExecution } from "@sixb/core/testing"
-import { EventsRuntimeWorkflowRunObserver } from "../src/events"
+import {
+  claimTestWorkflowRun,
+  createTestSixb,
+  replaceRunWrites,
+  testRunExecution,
+} from "@sixb/core/testing"
 import { IN_PROCESS_RETRY_MAX_MS } from "../src/nodes/step-node-executor"
 import { runWorkflowJob, runWorkflowResumeJob } from "../src/run-workflow-job"
 import type { WorkflowRunResult, WorkflowWorkerContext } from "../src/types"
@@ -119,7 +123,6 @@ async function runtimeFor(target: Project, run: WorkflowRunRecord): Promise<Work
 
   return {
     projectId,
-    events: target.host.events,
     ontology: target.host.definitions.ontology,
     storage: target.host.storage,
     workflowRuns: target.runs,
@@ -142,7 +145,6 @@ async function deliver(
     claim,
     job: { id: run.id, workflowId: run.workflowId, input: run.input, execution: claim.execution },
     signal: options.signal,
-    observer: new EventsRuntimeWorkflowRunObserver(target.host.events),
   })
 }
 
@@ -159,7 +161,6 @@ async function resume(target: Project, runId: string): Promise<WorkflowRunResult
       nodeRunId: run.wait.nodeRunId,
       execution: testRunExecution(run.id, `resume:${Date.now()}`),
     },
-    observer: new EventsRuntimeWorkflowRunObserver(target.host.events),
   })
 }
 
@@ -683,9 +684,8 @@ describe(".sleep()", () => {
     ])
   })
 
-  // Removal proof: drop `announceResumed` from createForTimedResume, or `parentRunId` from the
-  // observer's waiting or resumed event; the wake goes unsaid, or a child's parent goes unnamed.
-  test("says when the run waits and when it wakes, a child naming the run that waits on it", async () => {
+  // Removal proof: drop the resumed event from `resumeWorkflowRun`; the wake goes unsaid.
+  test("says when the run waits and when it wakes", async () => {
     const target = project(
       defineWorkflow("follow-up")
         .input({ thread: ref(EmailThread) })
@@ -717,18 +717,6 @@ describe(".sleep()", () => {
       runId: "run-1",
       resumedAt: wakeAt.toISOString(),
     })
-
-    // A child's waits and wakes reach its parent's page, as its start and end do.
-    const child = { ...(await readRun(target, "run-1")), parentRunId: "run-parent" }
-    const observer = new EventsRuntimeWorkflowRunObserver(target.host.events)
-    await observer.onRunWaiting(child, { waitingAt: NOW, reason: "sleep" })
-    await observer.onRunResumed(child, { resumedAt: wakeAt })
-
-    const childEvents = (await target.host.events.read({ topics: ["workflows"] })).slice(-2)
-    expect(childEvents).toMatchObject([
-      { type: "workflow.run.waiting", payload: { parentRunId: "run-parent" } },
-      { type: "workflow.run.resumed", payload: { parentRunId: "run-parent" } },
-    ])
   })
 
   test("sleeps until the time a mapper reads from the steps, and not at all once it passed", async () => {
@@ -828,14 +816,14 @@ describe(".sleep()", () => {
     // The worker stops between the sleep's start and its park.
     spyOn(console, "error").mockImplementation(() => {})
     const stopped = new AbortController()
-    const storage = target.host.storage
-    const transaction = storage.transaction
-    storage.transaction = (async () => {
-      stopped.abort()
-      throw new Error("The worker stopped.")
-    }) as typeof storage.transaction
+    const restore = replaceRunWrites(target.host.storage, "workflowRuns", () => ({
+      park: async () => {
+        stopped.abort()
+        throw new Error("The worker stopped.")
+      },
+    }))
     await deliver(target, "run-1", { signal: stopped.signal }).catch((error) => error)
-    storage.transaction = transaction
+    restore()
 
     expect(await readRun(target, "run-1")).toMatchObject({ status: "running" })
     const [started] = await readNodes(target, "run-1")

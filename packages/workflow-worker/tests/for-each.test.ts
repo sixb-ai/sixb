@@ -325,7 +325,7 @@ describe("cancelling a parent", () => {
       error,
       agentError: () => error,
     })
-    await endWorkflowRunChildren(host, run, { source: "test" })
+    await endWorkflowRunChildren(host, run)
 
     // Its children end; the held ones stay held meanwhile.
     await announced(

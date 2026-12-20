@@ -141,6 +141,7 @@ import {
   createTestAgentExecution,
   createTestSixb,
   createTestWorkflowExecution,
+  dieLogging,
   runRunRecoveryContractSuite,
   startTestWorkflowRun,
 } from "@sixb/core/testing"
@@ -2251,7 +2252,6 @@ function runSessionOf<TRun extends AgentRunRecord>(sixb: TestSixb, run: TRun) {
       storage: workerStorageOf(sixb.storage),
       broker: sixb.broker,
       events: NOOP_STREAM_SINK,
-      domainEvents: sixb.events,
       security: sixb.definitions.security,
       sdk: sixb,
       definitions: sixb.definitions,
@@ -2305,7 +2305,6 @@ function childRunnerOf(sixb: TestSixb, capacity = 4): ChildRunner {
       storage: context.storage,
       broker: sixb.broker,
       events: context.streamSink,
-      domainEvents: sixb.events,
       security: sixb.definitions.security,
       sdk: sixb,
       definitions: sixb.definitions,
@@ -7876,8 +7875,7 @@ describe("AgentWorker", () => {
   })
 
   // Removal proof: drop `givenUp` from AgentWorker.holdNode; the node's prompt runs a sixth time,
-  // and a node that crashes its worker is claimed again every lease, for good. Leave `totalNodes`
-  // unset on the give-up path of `executeWorkflowAgentNode`, and the node ends unannounced.
+  // and a node that crashes its worker is claimed again every lease, for good.
   test("gives up a workflow agent node past its attempts, and fails its workflow run", async () => {
     let modelCalls = 0
     const { sixb, runs, nodeRunId } = await queueWorkflowAgentNode({
@@ -7886,12 +7884,6 @@ describe("AgentWorker", () => {
       }),
       runId: "workflow-node-given-up",
     })
-    const emitted: string[] = []
-    const emit = sixb.events.emit.bind(sixb.events)
-    sixb.events.emit = async (input, options) => {
-      emitted.push(...input.events.map((event) => event.type))
-      return emit(input, options)
-    }
     // Five attempts that never finished, as five workers that failed it.
     for (let attempt = 1; attempt <= 5; attempt += 1) {
       const taken = await runs.agentNodes.claimNext({ projectId: PROJECT_ID })
@@ -7916,7 +7908,11 @@ describe("AgentWorker", () => {
         await runs.getById({ projectId: PROJECT_ID, id: "workflow-node-given-up" })
       ).toMatchObject({ status: "failed" })
       // Announced as any failed node is, and its run ends once.
-      expect(emitted).toEqual(["workflow.run.node.finished", "workflow.run.finished"])
+      const logged = await sixb.events.read({ topics: ["workflows"] })
+      expect(logged.slice(-2).map((event) => event.type)).toEqual([
+        "workflow.run.node.finished",
+        "workflow.run.finished",
+      ])
     } finally {
       await worker.stop()
     }
@@ -8046,17 +8042,10 @@ describe("AgentWorker", () => {
       model: structuredAnswerModel(),
       runId: "workflow-stale-finish",
     })
-    const emitted: string[] = []
-    const emit = sixb.events.emit.bind(sixb.events)
-    sixb.events.emit = async (input, options) => {
-      emitted.push(...input.events.map((event) => event.type))
-      return emit(input, options)
-    }
     const host = {
       projectId: PROJECT_ID,
       storage: workerStorageOf(sixb.storage),
       broker: sixb.broker,
-      events: sixb.events,
       security: sixb.definitions.security,
     }
     const open = async () => {
@@ -8083,7 +8072,72 @@ describe("AgentWorker", () => {
     const error = await stale.finishSucceeded(result).catch((reason: unknown) => reason)
 
     expect(error).toBeInstanceOf(AgentExecutionLostError)
-    expect(emitted.filter((type) => type === "workflow.run.node.finished")).toHaveLength(1)
+    expect(await sixb.events.read({ types: ["workflow.run.node.finished"] })).toHaveLength(1)
+  })
+
+  // Removal proof: log the events in `openWorkflowAgentNodeSession` once its transaction committed.
+  test.each([
+    ["succeeds", "workflow.run.node.finished"],
+    ["fails", "workflow.run.finished"],
+  ])("a worker that dies as its step %s leaves the step to the next", async (outcome, type) => {
+    const storage = new InMemoryStorage()
+    const { sixb, runs, nodeRunId } = await queueWorkflowAgentNode({
+      model: structuredAnswerModel(),
+      storage,
+      runId: "workflow-dying-finish",
+    })
+    const node = (await runs.agentNodes.claimNext({ projectId: PROJECT_ID }))?.run
+    const nodeRun = await runs.nodes.getById({ projectId: PROJECT_ID, id: nodeRunId })
+    if (!node || !nodeRun) throw new Error("Expected the agent node.")
+    const session = await openWorkflowAgentNodeSession(
+      {
+        projectId: PROJECT_ID,
+        storage: workerStorageOf(sixb.storage),
+        broker: sixb.broker,
+        security: sixb.definitions.security,
+      },
+      { node, nodeRun }
+    )
+    const failure = {
+      code: "internal.unexpected",
+      message: "The model is down.",
+      retryable: false,
+      at: new Date().toISOString(),
+    } as const
+    const finish = () =>
+      outcome === "succeeds"
+        ? session.finishSucceeded({
+            modelId: "test-model",
+            finishReason: "stop",
+            trace: [],
+            output: { answer: "alpha", confidence: 1 },
+            totalNodes: 1,
+          })
+        : session.finishFailed({
+            status: "failed",
+            at: new Date(),
+            agentError: failure,
+            workflowError: failure,
+          })
+
+    const first = dieLogging(storage, type)
+    await finish().catch(() => {})
+    expect(first.died).toBe(true)
+    expect(
+      await runs.agentNodes.getByNodeRunId({ projectId: PROJECT_ID, nodeRunId })
+    ).toMatchObject({ status: "running" })
+
+    first.revive()
+    await finish()
+    const [ended, ...others] = await sixb.events.read({ types: ["workflow.run.node.finished"] })
+    expect(others).toEqual([])
+
+    // Reproduce: leave `correlationId` out; whoever follows the run by it misses the end of its step.
+    const execution = await storage.executions.getById({
+      projectId: PROJECT_ID,
+      id: node.executionId,
+    })
+    expect(ended?.correlationId).toBe(execution?.correlationId ?? "missing")
   })
 
   // Reproduce: compare the node's lease with Date.now() in its session's assertOwned. A lease
@@ -8101,7 +8155,6 @@ describe("AgentWorker", () => {
         projectId: PROJECT_ID,
         storage: workerStorageOf(sixb.storage),
         broker: sixb.broker,
-        events: sixb.events,
         security: sixb.definitions.security,
       },
       { node, nodeRun }
@@ -13455,7 +13508,6 @@ describe("AgentWorker", () => {
           storage: context.storage,
           broker: host.broker,
           events: context.streamSink,
-          domainEvents: host.events,
           security: host.definitions.security,
           sdk: host,
           definitions: host.definitions,

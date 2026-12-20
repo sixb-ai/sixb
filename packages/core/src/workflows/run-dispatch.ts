@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 import { SYSTEM_PRINCIPAL } from "../auth"
-import type { DomainEventLog } from "../events"
+import { eventLogInput } from "../events/log-entries"
 import type { RunDispatcher } from "../execution/dispatch"
 import { createPrimitiveExecutionRecord } from "../execution/durable"
 import type { SchemaOrRef, ValueType } from "../ontology"
@@ -22,6 +22,7 @@ import { runAdmissionTransaction } from "../workers/run-admission"
 import { workflowRunConcurrencyKey } from "./concurrency"
 import { WorkflowValidationError } from "./errors"
 import type { WorkflowRunRequestResult } from "./request"
+import { queuedAtOf, workflowRunQueuedEvent } from "./run-events"
 import { snapshotWorkflowInput } from "./snapshot"
 import type { WorkflowDefinition, WorkflowIOSnapshot, WorkflowRunSource } from "./types"
 
@@ -48,7 +49,6 @@ export interface WorkflowRunDispatcherDependencies {
   readonly id: string
   readonly definitions: Pick<SixbDefinitions, "ontology" | "workflows">
   readonly storage: Storage
-  readonly events: DomainEventLog
 }
 
 interface DispatchWorkflowRunInput {
@@ -56,7 +56,6 @@ interface DispatchWorkflowRunInput {
   readonly workflow: WorkflowDefinition
   readonly valueTypesById: ReadonlyMap<string, ValueType>
   readonly storage: Storage
-  readonly events: DomainEventLog
   readonly runId?: string
   readonly input?: Readonly<Record<string, unknown>>
   /** What the request decided for its steps' writebacks, admitted against the workflow. */
@@ -130,21 +129,13 @@ export class WorkflowRunDispatcher implements WorkflowRunDispatchPort {
     const batched = await this.newRuns(inputs, findRequested)
     const queued = await this.queueTogether(batched)
 
-    // Each run's event carries its own correlation: one append each, all at once.
-    const announced = new Map(
-      await Promise.all(
-        [...queued].map(
-          async ([index, persisted]) =>
-            [index, await announceWorkflowRun(persisted.input, persisted)] as const
-        )
-      )
-    )
-
     const results: PromiseSettledResult<WorkflowRunRequestResult>[] = []
     for (const [index, input] of inputs.entries()) {
-      const value = announced.get(index)
+      const run = queued.get(index)
       results.push(
-        value ? { status: "fulfilled", value } : await settle(() => this.dispatch(input))
+        run
+          ? { status: "fulfilled", value: createdWorkflowRunResult(run) }
+          : await settle(() => this.dispatch(input))
       )
     }
     return results
@@ -211,13 +202,14 @@ export class WorkflowRunDispatcher implements WorkflowRunDispatchPort {
       }))
     )
 
-    const queueAll = async (tx: StorageTransaction) => {
+    const { storage } = this.dependencies
+    return runAdmissionTransaction(storage, { joinsQueuedRun: false }, async (tx) => {
       if (!tx.workflowRuns?.queueMany) {
         throw new WorkflowValidationError("[Sixb] Workflow run storage cannot queue a batch.")
       }
 
       await tx.executions.createMany(runs.map((run) => run.execution))
-      return tx.workflowRuns.queueMany({
+      const records = await tx.workflowRuns.queueMany({
         projectId: this.dependencies.id,
         runs: runs.map(({ input, request, execution }) => ({
           id: request.runId,
@@ -229,30 +221,18 @@ export class WorkflowRunDispatcher implements WorkflowRunDispatchPort {
             : { concurrencyKey: request.concurrencyKey }),
         })),
       })
-    }
-    const records = await runAdmissionTransaction(
-      this.dependencies.storage,
-      { joinsQueuedRun: false },
-      queueAll
-    )
 
-    return new Map(
-      runs.map((run, position) => {
-        const record = records[position]
-        if (!record) {
-          throw new WorkflowRunError(`[Sixb] Workflow run '${run.request.runId}' was not queued.`)
+      const queued = runs.map(({ index, input, request, execution }, position) => {
+        const run = records[position]
+        if (!run) {
+          throw new WorkflowRunError(`[Sixb] Workflow run '${request.runId}' was not queued.`)
         }
-        return [
-          run.index,
-          {
-            input: run.input,
-            run: record,
-            execution: run.execution,
-            created: true,
-          },
-        ]
+        return { index, run, execution, source: input.source, created: true as const }
       })
-    )
+      await appendQueuedEvents(tx, this.dependencies.id, queued)
+
+      return new Map(queued.map((run) => [run.index, run]))
+    })
   }
 
   /** What `dispatch` admits for one automatic request: its run, as the trigger names it. */
@@ -268,7 +248,6 @@ export class WorkflowRunDispatcher implements WorkflowRunDispatchPort {
       workflow,
       valueTypesById: this.dependencies.definitions.ontology.getValueTypesById(),
       storage: this.dependencies.storage,
-      events: this.dependencies.events,
       runId: input.runId,
       input: input.input,
       source: {
@@ -300,9 +279,7 @@ interface BatchedWorkflowRun {
   readonly request: PreparedWorkflowRun
 }
 
-type QueuedWorkflowRun = Extract<PersistedWorkflowRun, { readonly created: true }> & {
-  readonly input: DispatchWorkflowRunInput
-}
+type QueuedWorkflowRun = Extract<PersistedWorkflowRun, { readonly created: true }>
 
 /** Each in turn, as a batch dispatched alone goes. */
 async function settleEach<TInput, TResult>(
@@ -337,7 +314,7 @@ export async function dispatchWorkflowRun(
     await input.validateExistingRun?.(persisted.run)
     return existingWorkflowRunResult(persisted.run)
   }
-  return announceWorkflowRun(input, persisted)
+  return createdWorkflowRunResult(persisted)
 }
 
 function prepareWorkflowRun(input: DispatchWorkflowRunInput): PreparedWorkflowRun {
@@ -439,6 +416,7 @@ async function persistWorkflowRun(
             ? {}
             : { concurrencyKey: request.concurrencyKey }),
         })
+        await appendQueuedEvents(tx, input.projectId, [{ run, execution, source: input.source }])
         return { run, execution, created: true }
       }
     )
@@ -532,39 +510,34 @@ async function answerJoin(
   return { run, created: false, joined: true, join, replayed: true }
 }
 
-async function announceWorkflowRun(
-  input: DispatchWorkflowRunInput,
+function createdWorkflowRunResult(
   persisted: Extract<PersistedWorkflowRun, { readonly created: true }>
-): Promise<WorkflowRunRequestResult> {
-  const queuedAt = queuedAtOf(persisted.run)
-
-  await input.events.emit(
-    {
-      events: [
-        {
-          type: "workflow.run.queued",
-          payload: {
-            workflowId: persisted.run.workflowId,
-            runId: persisted.run.id,
-            queuedAt,
-            ...(input.source === undefined ? {} : { source: input.source }),
-            ...(persisted.run.concurrencyKey === undefined
-              ? {}
-              : { concurrencyKey: persisted.run.concurrencyKey }),
-          },
-        },
-      ],
-      correlationId: persisted.execution.correlationId,
-    },
-    { source: "Sixb" }
-  )
-
+): WorkflowRunRequestResult {
   return {
     workflowId: persisted.run.workflowId,
     runId: persisted.run.id,
-    queuedAt,
+    queuedAt: queuedAtOf(persisted.run),
     created: true,
   }
+}
+
+/** Logs that runs were queued, in the transaction that queues them, each under its correlation. */
+function appendQueuedEvents(
+  tx: StorageTransaction,
+  projectId: string,
+  runs: readonly (Omit<QueuedWorkflowRun, "created"> & { readonly source?: WorkflowRunSource })[]
+): Promise<void> {
+  return tx.events.append({
+    projectId,
+    events: runs.flatMap(
+      ({ run, execution, source }) =>
+        eventLogInput({
+          projectId,
+          correlationId: execution.correlationId,
+          events: [workflowRunQueuedEvent(run, source)],
+        }).events
+    ),
+  })
 }
 
 function resolveWorkflowRunId(runId: string | undefined): string {
@@ -598,10 +571,6 @@ function existingWorkflowRunResult(existing: WorkflowRunRecord): WorkflowRunRequ
     queuedAt: queuedAtOf(existing),
     created: false,
   }
-}
-
-function queuedAtOf(run: WorkflowRunRecord): string {
-  return (run.queuedAt ?? run.startedAt).toISOString()
 }
 
 function assertAutomaticDispatchInput(input: AutomaticWorkflowRunDispatchInput): void {

@@ -37,7 +37,6 @@ export function agentRunSessionHost(host: AgentRepairsHost): AgentRunSessionHost
         host.broker
       )
     ),
-    domainEvents: host.events,
     security: host.definitions.security,
     sdk: host,
     definitions: host.definitions,

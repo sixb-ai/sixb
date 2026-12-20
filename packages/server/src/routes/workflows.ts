@@ -21,12 +21,7 @@ import {
   workflowConditionShape,
   workflowShape,
 } from "@sixb/core/internal/workflows"
-import type {
-  WorkflowNodeRunRecord,
-  WorkflowRunRecord,
-  WorkflowRunStorage,
-  WorkflowShape,
-} from "@sixb/core/storage"
+import type { WorkflowRunStorage, WorkflowShape } from "@sixb/core/storage"
 import { AGENT_RUN_FAILURE_CODES, WORKFLOW_RUN_FAILURE_CODES } from "@sixb/core/storage"
 import type { Elysia } from "elysia"
 import { z } from "zod"
@@ -561,79 +556,6 @@ function serializeWorkflowNode(node: WorkflowNodeDefinition) {
   return { type: "end" as const, id: node.id, key: node.key }
 }
 
-async function emitWorkflowRunCancelled(input: {
-  readonly host: SixbHostView
-  readonly workflow: WorkflowDefinition | null
-  readonly run: WorkflowRunRecord
-  readonly nodes: readonly WorkflowNodeRunRecord[]
-}): Promise<void> {
-  const { host, workflow, run, nodes } = input
-  if (!run.finishedAt) {
-    throw new Error(`[SixbServer] Cancelled workflow run '${run.id}' has no finishedAt.`)
-  }
-
-  const totalNodes = nodes.length > 0 ? await countWorkflowNodes(host, workflow, run, nodes) : 0
-  await host.events.append({
-    events: [
-      ...nodes.flatMap((node) =>
-        node.finishedAt
-          ? [
-              {
-                type: "workflow.run.node.finished" as const,
-                payload: {
-                  workflowId: node.workflowId,
-                  runId: node.workflowRunId,
-                  nodeRunId: node.id,
-                  nodeIndex: node.nodeIndex,
-                  totalNodes,
-                  nodeType: node.nodeType,
-                  nodeId: node.nodeId,
-                  nodeKey: node.nodeKey,
-                  status: "cancelled" as const,
-                  finishedAt: node.finishedAt.toISOString(),
-                  ...(node.error ? { error: node.error } : {}),
-                },
-              },
-            ]
-          : []
-      ),
-      {
-        type: "workflow.run.finished",
-        payload: {
-          workflowId: run.workflowId,
-          runId: run.id,
-          status: "cancelled",
-          finishedAt: run.finishedAt.toISOString(),
-          ...(run.error ? { error: run.error } : {}),
-          ...(run.parentRunId === undefined ? {} : { parentRunId: run.parentRunId }),
-        },
-      },
-    ],
-  })
-}
-
-/**
- * A run of a workflow a deploy removed can still be cancelled: its node count comes from the shape it
- * last ran on, or, for a run that never recorded one, from how far it got.
- */
-async function countWorkflowNodes(
-  host: SixbHostView,
-  workflow: WorkflowDefinition | null,
-  run: WorkflowRunRecord,
-  nodes: readonly WorkflowNodeRunRecord[]
-): Promise<number> {
-  if (workflow) return workflow.nodes.length
-
-  const stored = run.definitionHash
-    ? await host.storage.workflowRuns?.definitions.get({
-        projectId: host.id,
-        hash: run.definitionHash,
-      })
-    : null
-
-  return stored?.shape.nodes.length ?? Math.max(...nodes.map((node) => node.nodeIndex)) + 1
-}
-
 export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
   return app
     .get(
@@ -873,8 +795,6 @@ export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
             set.status = 404
             return { error: "Workflow run not found" }
           }
-          // A deploy may have removed the workflow: its runs can still be cancelled.
-          const workflow = sixb.workflows.getById(existing.workflowId)
           if (existing.status === "cancelled") {
             const nodes = await sixb.workflows.runs.listNodes(existing.id, { order: "asc" })
             if (!nodes) {
@@ -913,16 +833,11 @@ export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
                 nodeRunId: node.id,
               }),
           })
-
-          await emitWorkflowRunCancelled({ host, workflow, ...result })
           await signalAgentNodes(host.broker, host.id, result.nodes)
 
           // The run is fenced: it starts no child from here, and a claim takes none of its queued
           // ones. What it started ends here, a first batch of it, and the runs pass ends the rest.
-          await endWorkflowRunChildren(host, result.run, {
-            source: "SixbServer",
-            budget: CANCEL_CHILDREN_BUDGET,
-          })
+          await endWorkflowRunChildren(host, result.run, { budget: CANCEL_CHILDREN_BUDGET })
           const nodes = await sixb.workflows.runs.listNodes(existing.id, { order: "asc" })
           if (!nodes) {
             throw new Error(

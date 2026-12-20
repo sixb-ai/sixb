@@ -1,6 +1,14 @@
 import { isDeepStrictEqual } from "node:util"
-import type { WorkflowDefinition } from "@sixb/core"
+import type { EventDraft, WorkflowDefinition } from "@sixb/core"
+import { writeWithEvents } from "@sixb/core/internal/events"
 import type { WorkflowIOSnapshot } from "@sixb/core/internal/workflows"
+import {
+  endWorkflowRunChildren,
+  workflowNodeFinishedEvent,
+  workflowNodeSkippedEvent,
+  workflowNodeStartedEvent,
+  workflowRunFinishedEvent,
+} from "@sixb/core/internal/workflows"
 import type {
   SixbFailure,
   WorkflowNodeRunRecord,
@@ -11,18 +19,8 @@ import type {
 } from "@sixb/core/storage"
 import { isStorageSerializationFailure } from "@sixb/core/storage"
 import type { WorkflowPark } from "./execution/park"
-import type { WorkflowNodeLifecycleContext, WorkflowRunObserver } from "./types"
-
-export const noopWorkflowRunObserver: WorkflowRunObserver = {
-  onRunStarted: async () => undefined,
-  onNodeStarted: async () => undefined,
-  onRunWaiting: async () => undefined,
-  onRunResumed: async () => undefined,
-  onNodeWaiting: async () => undefined,
-  onNodeSkipped: async () => undefined,
-  onNodeFinished: async () => undefined,
-  onRunFinished: async () => undefined,
-}
+import { requireRuns } from "./run-writes"
+import type { WorkflowWorkerContext } from "./types"
 
 export class WorkflowRunRecorder {
   private readonly nodeRuns: WorkflowNodeRunRecord[]
@@ -34,11 +32,9 @@ export class WorkflowRunRecorder {
 
   constructor(
     private readonly dependencies: {
-      readonly projectId: string
+      readonly runtime: WorkflowWorkerContext
       readonly workflow: WorkflowDefinition
       readonly runId: string
-      readonly workflowRuns: WorkflowRunStorage
-      readonly observer: WorkflowRunObserver
       readonly initialCompletedNodes?: readonly WorkflowNodeRunRecord[]
       readonly initialRunningNode?: WorkflowNodeRunRecord
       /** The failed node a retry of the run restarts, which runs again on its next attempt. */
@@ -82,16 +78,6 @@ export class WorkflowRunRecorder {
     return recovered
   }
 
-  async announceStarted(run: WorkflowRunRecord): Promise<void> {
-    await this.notify(() => this.dependencies.observer.onRunStarted(run))
-  }
-
-  async announceResumed(run: WorkflowRunRecord, resumedAt: Date): Promise<void> {
-    await this.notify(async () => {
-      await this.dependencies.observer.onRunResumed?.(run, { resumedAt })
-    })
-  }
-
   async startNode(params: {
     readonly nodeIndex: number
     readonly nodeType: WorkflowNodeRunRecord["nodeType"]
@@ -104,15 +90,18 @@ export class WorkflowRunRecorder {
     // A retry restarts the node that failed, on its next attempt, with the input it starts from.
     const restart = this.dependencies.initialRestartNode
     if (restart && !this.restartConsumed && restart.nodeIndex === params.nodeIndex) {
-      const node = await this.dependencies.workflowRuns.nodes.restart({
-        projectId: this.dependencies.projectId,
-        id: restart.id,
-        input: params.input,
-        executionToken: this.dependencies.execution?.token,
-      })
+      const node = await this.write(
+        (runs) =>
+          runs.nodes.restart({
+            projectId: this.dependencies.runtime.projectId,
+            id: restart.id,
+            input: params.input,
+            executionToken: this.dependencies.execution?.token,
+          }),
+        (started) => [workflowNodeStartedEvent(started, this.totalNodes)]
+      )
       this.restartConsumed = true
       this.activeNodeRunId = node.id
-      await this.notify(() => this.dependencies.observer.onNodeStarted(node, this.nodeContext()))
       return node
     }
 
@@ -135,20 +124,24 @@ export class WorkflowRunRecorder {
       this.activeNodeRunId = recovered.id
       return recovered
     }
-    const node = await this.dependencies.workflowRuns.nodes.start({
-      projectId: this.dependencies.projectId,
-      id: nodeRunId,
-      workflowRunId: this.dependencies.runId,
-      workflowId: this.dependencies.workflow.id,
-      nodeIndex: params.nodeIndex,
-      nodeType: params.nodeType,
-      nodeId: params.nodeId,
-      nodeKey: params.nodeKey,
-      input: params.input,
-      executionToken: this.dependencies.execution?.token,
-    })
+
+    const node = await this.write(
+      (runs) =>
+        runs.nodes.start({
+          projectId: this.dependencies.runtime.projectId,
+          id: nodeRunId,
+          workflowRunId: this.dependencies.runId,
+          workflowId: this.dependencies.workflow.id,
+          nodeIndex: params.nodeIndex,
+          nodeType: params.nodeType,
+          nodeId: params.nodeId,
+          nodeKey: params.nodeKey,
+          input: params.input,
+          executionToken: this.dependencies.execution?.token,
+        }),
+      (started) => [workflowNodeStartedEvent(started, this.totalNodes)]
+    )
     this.activeNodeRunId = node.id
-    await this.notify(() => this.dependencies.observer.onNodeStarted(node, this.nodeContext()))
     return node
   }
 
@@ -159,111 +152,83 @@ export class WorkflowRunRecorder {
     readonly nodeId: string
     readonly nodeKey: string
   }): Promise<WorkflowNodeRunRecord> {
-    const node = await this.dependencies.workflowRuns.nodes.start({
-      projectId: this.dependencies.projectId,
-      id: this.nodeRunIdFor(params.nodeIndex),
-      workflowRunId: this.dependencies.runId,
-      workflowId: this.dependencies.workflow.id,
-      nodeIndex: params.nodeIndex,
-      nodeType: params.nodeType,
-      nodeId: params.nodeId,
-      nodeKey: params.nodeKey,
-      input: {},
-      status: "skipped",
-      executionToken: this.dependencies.execution?.token,
-    })
+    const node = await this.write(
+      (runs) =>
+        runs.nodes.start({
+          projectId: this.dependencies.runtime.projectId,
+          id: this.nodeRunIdFor(params.nodeIndex),
+          workflowRunId: this.dependencies.runId,
+          workflowId: this.dependencies.workflow.id,
+          nodeIndex: params.nodeIndex,
+          nodeType: params.nodeType,
+          nodeId: params.nodeId,
+          nodeKey: params.nodeKey,
+          input: {},
+          status: "skipped",
+          executionToken: this.dependencies.execution?.token,
+        }),
+      (skipped) => [workflowNodeSkippedEvent(skipped, this.totalNodes)]
+    )
 
     this.nodeRuns.push(node)
-    await this.notify(async () => {
-      await this.dependencies.observer.onNodeSkipped?.(node, this.nodeContext())
-    })
     return node
   }
 
-  /** Announces a park: the node, then the run, waiting for the same reason. */
-  async recordParkedNode(park: WorkflowPark): Promise<void> {
-    const waiting = {
-      waitingAt: park.waitingAt,
-      reason: park.reason,
-      ...(park.run.wait?.wakeAt ? { wakeAt: park.run.wait.wakeAt } : {}),
-    }
-
+  /** A node its park left waiting, with the run. */
+  recordParkedNode(park: WorkflowPark): void {
     this.nodeRuns.push(park.node)
     if (this.activeNodeRunId === park.node.id) this.activeNodeRunId = null
-
-    await this.notify(async () => {
-      await this.dependencies.observer.onNodeWaiting?.(park.node, {
-        ...this.nodeContext(),
-        ...waiting,
-      })
-    })
-    await this.notify(async () => {
-      await this.dependencies.observer.onRunWaiting?.(park.run, waiting)
-    })
   }
 
   async finishNodeSucceeded(params: {
     readonly nodeRunId: string
     readonly output?: WorkflowIOSnapshot
   }): Promise<WorkflowNodeRunRecord> {
-    const node = await this.dependencies.workflowRuns.nodes.finish({
-      projectId: this.dependencies.projectId,
-      id: params.nodeRunId,
-      status: "succeeded",
-      output: params.output,
-      executionToken: this.dependencies.execution?.token,
-    })
-    await this.recordFinishedNode(node)
+    const node = await this.write(
+      (runs) =>
+        runs.nodes.finish({
+          projectId: this.dependencies.runtime.projectId,
+          id: params.nodeRunId,
+          status: "succeeded",
+          output: params.output,
+          executionToken: this.dependencies.execution?.token,
+        }),
+      (finished) => [workflowNodeFinishedEvent(finished, this.totalNodes)]
+    )
+    this.recordFinishedNode(node)
     return node
   }
 
-  /** Announces a node a write elsewhere finished: a sleep, as the run resumed. */
-  async recordFinishedNode(node: WorkflowNodeRunRecord): Promise<void> {
+  /** A node that finished, here or in a write elsewhere: a sleep, as the run resumed. */
+  recordFinishedNode(node: WorkflowNodeRunRecord): void {
     this.nodeRuns.push(node)
     this.activeNodeRunId = null
-    await this.notify(() => this.dependencies.observer.onNodeFinished(node, this.nodeContext()))
   }
 
   async finishActiveNodeAfterError(params: {
     readonly status: "failed" | "cancelled"
     readonly error: SixbFailure<WorkflowRunFailureCode>
   }): Promise<void> {
-    if (!this.activeNodeRunId) {
-      return
-    }
+    const { activeNodeRunId } = this
+    if (!activeNodeRunId) return
 
-    const node = await this.dependencies.workflowRuns.nodes
-      .finish({
-        projectId: this.dependencies.projectId,
-        id: this.activeNodeRunId,
-        status: params.status,
-        error: params.error,
-        executionToken: this.dependencies.execution?.token,
-      })
-      .catch(() => null)
+    const node = await this.write(
+      (runs) =>
+        runs.nodes.finish({
+          projectId: this.dependencies.runtime.projectId,
+          id: activeNodeRunId,
+          status: params.status,
+          error: params.error,
+          executionToken: this.dependencies.execution?.token,
+        }),
+      (finished) => [workflowNodeFinishedEvent(finished, this.totalNodes)]
+    ).catch(() => null)
 
-    if (!node) {
-      return
-    }
-
-    this.nodeRuns.push(node)
-    this.activeNodeRunId = null
-    await this.notify(() => this.dependencies.observer.onNodeFinished(node, this.nodeContext()))
+    if (node) this.recordFinishedNode(node)
   }
 
   async finishRunSucceeded(output: WorkflowIOSnapshot): Promise<WorkflowRunRecord> {
-    const run = await writeAgainOnConflict(() =>
-      this.dependencies.workflowRuns.finish({
-        projectId: this.dependencies.projectId,
-        id: this.dependencies.runId,
-        status: "succeeded",
-        output,
-        executionToken: this.dependencies.execution?.token,
-      })
-    )
-    this.finished = true
-    await this.notify(() => this.dependencies.observer.onRunFinished(run))
-    return run
+    return this.finishRun({ status: "succeeded", output })
   }
 
   async finishRunAfterError(params: {
@@ -271,18 +236,10 @@ export class WorkflowRunRecorder {
     readonly error: SixbFailure<WorkflowRunFailureCode>
     readonly onTransition?: (run: WorkflowRunRecord) => void
   }): Promise<WorkflowRunRecord> {
-    const run = await writeAgainOnConflict(() =>
-      this.dependencies.workflowRuns.finish({
-        projectId: this.dependencies.projectId,
-        id: this.dependencies.runId,
-        status: params.status,
-        error: params.error,
-        executionToken: this.dependencies.execution?.token,
-      })
-    )
-    this.finished = true
+    const run = await this.finishRun({ status: params.status, error: params.error })
     params.onTransition?.(run)
-    await this.notify(() => this.dependencies.observer.onRunFinished(run))
+
+    await endWorkflowRunChildren(this.dependencies.runtime, run)
     return run
   }
 
@@ -290,20 +247,45 @@ export class WorkflowRunRecorder {
     return `${this.dependencies.runId}:node:${nodeIndex}`
   }
 
-  private nodeContext(): WorkflowNodeLifecycleContext {
-    return {
-      totalNodes: this.dependencies.workflow.nodes.length,
-    }
+  private get totalNodes(): number {
+    return this.dependencies.workflow.nodes.length
   }
 
-  private async notify(fn: () => Promise<void>): Promise<void> {
-    try {
-      await fn()
-    } catch (error) {
-      // Lost event batches are reported by the observer itself. Anything reaching here is a broken
-      // invariant in a custom observer, not a delivery failure.
-      console.error("[SixbWorkflowWorker] Workflow lifecycle observer failed:", error)
-    }
+  private async finishRun(
+    end:
+      | { readonly status: "succeeded"; readonly output: WorkflowIOSnapshot }
+      | {
+          readonly status: "failed" | "cancelled"
+          readonly error: SixbFailure<WorkflowRunFailureCode>
+        }
+  ): Promise<WorkflowRunRecord> {
+    const run = await writeAgainOnConflict(() =>
+      this.write(
+        (runs) =>
+          runs.finish({
+            projectId: this.dependencies.runtime.projectId,
+            id: this.dependencies.runId,
+            executionToken: this.dependencies.execution?.token,
+            ...end,
+          }),
+        (finished) => [workflowRunFinishedEvent(finished)]
+      )
+    )
+    this.finished = true
+    return run
+  }
+
+  private write<T>(
+    write: (runs: WorkflowRunStorage) => Promise<T>,
+    events: (written: T) => readonly EventDraft[]
+  ): Promise<T> {
+    const { projectId, storage, sixb } = this.dependencies.runtime
+    const { correlationId } = sixb.execution
+    return writeWithEvents(
+      { projectId, storage, correlationId },
+      (tx) => write(requireRuns(tx)),
+      events
+    )
   }
 }
 

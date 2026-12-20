@@ -281,17 +281,14 @@ describe("Sixb error reporting", () => {
       const events = eventServiceFor(reporter)
       spyOn(events, "append").mockImplementation(() => Promise.reject(appendFailure))
 
-      await events.emit(
-        {
-          events: [
-            {
-              type: "sync.run.finished",
-              payload: { syncId: "nightly", runId: "sync-run-1", status: "failed" },
-            },
-          ],
-        },
-        { source: "SixbTestWorker" }
-      )
+      await events.emit({
+        events: [
+          {
+            type: "sync.run.finished",
+            payload: { syncId: "nightly", runId: "sync-run-1", status: "failed" },
+          },
+        ],
+      })
       await flushSixbErrors(host)
 
       expect(reports).toHaveLength(1)
@@ -320,17 +317,14 @@ describe("Sixb error reporting", () => {
     )
 
     await expect(
-      events.emit(
-        {
-          events: [
-            {
-              type: "sync.run.finished",
-              payload: { syncId: "nightly", runId: "sync-run-1", status: "failed" },
-            },
-          ],
-        },
-        { source: "SixbTestWorker" }
-      )
+      events.emit({
+        events: [
+          {
+            type: "sync.run.finished",
+            payload: { syncId: "nightly", runId: "sync-run-1", status: "failed" },
+          },
+        ],
+      })
     ).resolves.toBeUndefined()
   })
 
@@ -341,17 +335,14 @@ describe("Sixb error reporting", () => {
       const events = eventServiceFor()
       spyOn(events, "append").mockImplementation(() => Promise.reject(appendFailure))
 
-      await events.emit(
-        {
-          events: [
-            {
-              type: "sync.run.finished",
-              payload: { syncId: "nightly", runId: "sync-run-1", status: "failed" },
-            },
-          ],
-        },
-        { source: "SixbTestWorker" }
-      )
+      await events.emit({
+        events: [
+          {
+            type: "sync.run.finished",
+            payload: { syncId: "nightly", runId: "sync-run-1", status: "failed" },
+          },
+        ],
+      })
 
       expect(consoleError).toHaveBeenCalledTimes(1)
       expect(consoleError).toHaveBeenCalledWith(
@@ -375,17 +366,14 @@ describe("Sixb error reporting", () => {
     const events = eventServiceFor(reporter)
     spyOn(events, "append").mockImplementation(() => Promise.resolve([]))
 
-    await events.emit(
-      {
-        events: [
-          {
-            type: "sync.run.finished",
-            payload: { syncId: "nightly", runId: "sync-run-1", status: "failed" },
-          },
-        ],
-      },
-      { source: "SixbTestWorker" }
-    )
+    await events.emit({
+      events: [
+        {
+          type: "sync.run.finished",
+          payload: { syncId: "nightly", runId: "sync-run-1", status: "failed" },
+        },
+      ],
+    })
     await reporter.flush()
 
     expect(reports).toEqual([])

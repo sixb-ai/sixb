@@ -588,7 +588,6 @@ describe("a run of a workflow the worker doesn't define", () => {
       endLostRuns({
         projectId: v2.id,
         storage: shared.storage,
-        events: v2.events,
         now,
       })
 

@@ -18,8 +18,13 @@ import {
 import { bindDurablePrimitiveExecution } from "@sixb/core/internal/primitive-execution"
 import type { LanguageModel } from "@sixb/core/models"
 import type { WorkflowNodeRunRecord, WorkflowRunRecord } from "@sixb/core/storage"
-import { claimTestWorkflowRun, createTestSixb, testRunExecution } from "@sixb/core/testing"
-import { EventsRuntimeWorkflowRunObserver } from "../src/events"
+import {
+  claimTestWorkflowRun,
+  createTestSixb,
+  replaceNodeWrites,
+  replaceRunWrites,
+  testRunExecution,
+} from "@sixb/core/testing"
 import { runWorkflowJob, runWorkflowResumeJob } from "../src/run-workflow-job"
 import type { WorkflowRunResult, WorkflowWorkerContext } from "../src/types"
 
@@ -143,7 +148,6 @@ async function runtimeFor(target: Project, run: WorkflowRunRecord): Promise<Work
 
   return {
     projectId,
-    events: target.host.events,
     ontology: target.host.definitions.ontology,
     storage: target.host.storage,
     workflowRuns: target.runs,
@@ -166,7 +170,6 @@ async function deliver(
     claim,
     job: { id: run.id, workflowId: run.workflowId, input: run.input, execution: claim.execution },
     signal: options.signal,
-    observer: new EventsRuntimeWorkflowRunObserver(target.host.events),
   })
 }
 
@@ -186,7 +189,6 @@ async function resume(
       nodeRunId,
       execution: testRunExecution(run.id, `resume:${crypto.randomUUID()}`),
     },
-    observer: new EventsRuntimeWorkflowRunObserver(target.host.events),
   })
 }
 
@@ -347,16 +349,17 @@ describe("a node on a condition", () => {
     // The worker stops as the node after the skip starts.
     spyOn(console, "error").mockImplementation(() => {})
     const stopped = new AbortController()
-    const start = v1.runs.nodes.start.bind(v1.runs.nodes)
-    v1.runs.nodes.start = async (input) => {
-      if (input.nodeId === "archive") {
-        stopped.abort()
-        throw new Error("The worker stopped.")
-      }
-      return start(input)
-    }
+    const restore = replaceNodeWrites(storage, (nodes) => ({
+      start: async (input) => {
+        if (input.nodeId === "archive") {
+          stopped.abort()
+          throw new Error("The worker stopped.")
+        }
+        return nodes.start(input)
+      },
+    }))
     await deliver(v1, "thread-418", { signal: stopped.signal }).catch((error) => error)
-    v1.runs.nodes.start = start
+    restore()
 
     expect(statuses(await readNodes(v1, "thread-418")).at(-1)).toBe("record-invoice:skipped")
 
@@ -472,13 +475,14 @@ describe(".endIf()", () => {
     // The worker stops as it ends the run.
     spyOn(console, "error").mockImplementation(() => {})
     const stopped = new AbortController()
-    const finish = target.runs.finish.bind(target.runs)
-    target.runs.finish = async () => {
-      stopped.abort()
-      throw new Error("The worker stopped.")
-    }
+    const restore = replaceRunWrites(target.host.storage, "workflowRuns", () => ({
+      finish: async () => {
+        stopped.abort()
+        throw new Error("The worker stopped.")
+      },
+    }))
     await deliver(target, "thread-419", { signal: stopped.signal }).catch((error) => error)
-    target.runs.finish = finish
+    restore()
 
     expect(await readRun(target, "thread-419")).toMatchObject({ status: "running" })
 
@@ -506,13 +510,14 @@ test("a run recovered after its end held checks its output against the workflow 
   // The worker stops as it ends the run.
   spyOn(console, "error").mockImplementation(() => {})
   const stopped = new AbortController()
-  const finish = v1.runs.finish.bind(v1.runs)
-  v1.runs.finish = async () => {
-    stopped.abort()
-    throw new Error("The worker stopped.")
-  }
+  const restore = replaceRunWrites(storage, "workflowRuns", () => ({
+    finish: async () => {
+      stopped.abort()
+      throw new Error("The worker stopped.")
+    },
+  }))
   await deliver(v1, "thread-419", { signal: stopped.signal }).catch((error) => error)
-  v1.runs.finish = finish
+  restore()
 
   // A deploy declares the run's output, which the recorded end does not fit.
   jest.setSystemTime(new Date(NOW.getTime() + 61_000))

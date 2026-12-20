@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto"
 import { isSixbError } from "../../errors/internal"
-import type { DomainEventService } from "../../events"
 import type {
   AuthUserStore,
   ConnectorConnectionRecord,
@@ -64,7 +63,12 @@ import type {
   StartConnectorConnectionRunResult,
 } from "./contracts"
 import { connectorAuthorizationStatusError } from "./credential-mutations"
-import { ConnectorConnectionEvents } from "./events"
+import {
+  connectedEvents,
+  connectorConnectionWrites,
+  disconnectedEvents,
+  type WriteConnectorConnections,
+} from "./events"
 import { runBoundedConnectorProviderOperation } from "./provider-operation"
 import { ConnectorAuthorizationRequestHandler } from "./request"
 import { ConnectorConnectionRunService } from "./runs"
@@ -89,8 +93,6 @@ export interface ConnectorConnectionServiceOptions {
   readonly connectionRunProcessingTtlMs?: number
   readonly refreshSkewMs?: number
   readonly now?: () => Date
-  /** Where connection events go. Without it, connecting and disconnecting announce nothing. */
-  readonly events?: Pick<DomainEventService, "emit">
 }
 
 /** Process-owned composition of connector connection lookup and OAuth lifecycle state. */
@@ -103,7 +105,7 @@ export class ConnectorConnectionService implements ConnectorConnectionProcess {
   private readonly authorizations: DefaultConnectorAuthorizationLifecycle
   private readonly requests: ConnectorAuthorizationRequestHandler
   private readonly runs: ConnectorConnectionRunService
-  private readonly events: ConnectorConnectionEvents
+  private readonly write: WriteConnectorConnections
   readonly callbackProcess: ConnectorConnectionCallbackProcess
 
   constructor(
@@ -125,7 +127,7 @@ export class ConnectorConnectionService implements ConnectorConnectionProcess {
       "provider operation timeout"
     )
     this.providerOperationTimeoutMs = providerOperationTimeoutMs
-    this.events = new ConnectorConnectionEvents(options.events)
+    this.write = connectorConnectionWrites(projectId, storage.root)
 
     this.authorizations = new DefaultConnectorAuthorizationLifecycle({
       projectId,
@@ -139,7 +141,7 @@ export class ConnectorConnectionService implements ConnectorConnectionProcess {
       providerOperationTimeoutMs,
       refreshSkewMs: options.refreshSkewMs ?? DEFAULT_REFRESH_SKEW_MS,
       now,
-      events: this.events,
+      write: this.write,
     })
     this.requests = new ConnectorAuthorizationRequestHandler({
       projectId,
@@ -161,7 +163,7 @@ export class ConnectorConnectionService implements ConnectorConnectionProcess {
         options.connectionRunProcessingTtlMs ?? providerOperationTimeoutMs * 2 + 30_000,
       selectionTtlMs: accountSelectionTtlMs,
       now,
-      events: this.events,
+      write: this.write,
     })
     this.callbackProcess = Object.freeze({
       completeConnectionRun: (input: CompleteConnectorConnectionRunInput) =>
@@ -298,7 +300,6 @@ export class ConnectorConnectionService implements ConnectorConnectionProcess {
   async revokeUserConnections(userId: string): Promise<void> {
     const principal = { type: "user", id: nonblank(userId, "user id") } as const
     const failures: unknown[] = []
-    const suspended: ConnectorConnectionRecord[] = []
     for (const definition of this.definitionsById.values()) {
       if (!isOAuthConnectorDefinition(definition)) continue
       if (!connectorConnectionOwners(definition).includes("user")) continue
@@ -318,18 +319,17 @@ export class ConnectorConnectionService implements ConnectorConnectionProcess {
       )
       for (const authorizationId of authorizationIds) {
         try {
-          const revoked = await this.authorizations.revokeAuthorization({
+          await this.authorizations.revokeAuthorization({
             definition,
             authorizationId,
             principal,
+            reason: "suspended",
           })
-          suspended.push(...revoked.disconnected)
         } catch (error) {
           failures.push(error)
         }
       }
     }
-    await this.events.disconnected(suspended, "suspended")
     if (failures.length > 0) {
       throw new AggregateError(
         failures,
@@ -615,16 +615,20 @@ export class ConnectorConnectionService implements ConnectorConnectionProcess {
 
     let result: PutConnectorConnectionResult
     try {
-      result = await this.connectionStorage.putConnection({
-        id: `ccn_${randomUUID()}`,
-        projectId: this.projectId,
-        connectorId: definition.id,
-        owner: input.owner,
-        slot: input.slot,
-        authorizationId: authorization.id,
-        account,
-        replace: input.replace === true,
-      })
+      result = await this.write(
+        (connections) =>
+          connections.putConnection({
+            id: `ccn_${randomUUID()}`,
+            projectId: this.projectId,
+            connectorId: definition.id,
+            owner: input.owner,
+            slot: input.slot,
+            authorizationId: authorization.id,
+            account,
+            replace: input.replace === true,
+          }),
+        (put) => connectedEvents([put.connection], put.replaced ? "replaced" : "connected")
+      )
     } catch (error) {
       if (isConnectorStorageError(error, "authorization_conflict")) {
         await this.continueRevocationIfPending(definition, authorization.id)
@@ -643,7 +647,6 @@ export class ConnectorConnectionService implements ConnectorConnectionProcess {
       }
       throw storageBoundaryError(error, "Connector account selection could not be persisted.")
     }
-    await this.events.connected([result.connection], result.replaced ? "replaced" : "connected")
     if (result.revocationPendingAuthorizationId) {
       await this.continuePendingRevocation(definition, result.revocationPendingAuthorizationId)
     }
@@ -694,13 +697,16 @@ export class ConnectorConnectionService implements ConnectorConnectionProcess {
     )
     if (!connection || !canSeeConnectorConnection(command, actor, connection)) return null
     try {
-      const disconnected = await this.connectionStorage.disconnectConnection({
-        projectId: this.projectId,
-        connectorId: definition.id,
-        connectionId: normalizedConnectionId,
-      })
+      const disconnected = await this.write(
+        (connections) =>
+          connections.disconnectConnection({
+            projectId: this.projectId,
+            connectorId: definition.id,
+            connectionId: normalizedConnectionId,
+          }),
+        (result) => (result ? disconnectedEvents([result.connection], "disconnected") : [])
+      )
       if (!disconnected) return null
-      await this.events.disconnected([disconnected.connection], "disconnected")
       if (disconnected.revocationPendingAuthorizationId) {
         await this.continuePendingRevocation(
           definition,
@@ -734,8 +740,8 @@ export class ConnectorConnectionService implements ConnectorConnectionProcess {
         "connector.authorization_invalid"
       ),
       principal: actor.principal,
+      reason: "revoked",
     })
-    await this.events.disconnected(revoked.disconnected, "revoked")
     return {
       affectedConnections: revoked.disconnected.map((connection) =>
         connectorConnectionView(connection, "revoked")

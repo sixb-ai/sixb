@@ -36,7 +36,6 @@ function sessionHost(
     storage: host.storage as AgentRunSessionHost["storage"],
     broker: deps.broker,
     events: NOOP_STREAM_SINK,
-    domainEvents: { emit: async () => {} },
     security: host.definitions.security,
     sdk: host,
     definitions: host.definitions,

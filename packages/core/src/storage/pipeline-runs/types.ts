@@ -199,7 +199,7 @@ export interface PipelineRunStorage {
   handBack(input: HandBackRunInput): Promise<boolean>
   listLost(input: ListLostRunsInput): Promise<readonly PipelineRunRecord[]>
   /**
-   * Ends the run and its running steps in one transaction. Null when a claim took the run since
+   * Ends the run and its running steps in one transaction, at one time. Null when a claim took the run since
    * `listLost` returned it.
    */
   cancelLost(input: CancelLostRunInput): Promise<PipelineRunRecord | null>

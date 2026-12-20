@@ -3,6 +3,7 @@ import { type Principal, SYSTEM_PRINCIPAL } from "../auth"
 import { AuthorizationError, isRuntimeAllowed } from "../authorization"
 import type { BlobStorage, FileRef } from "../blob-storage/types"
 import { computeBlobDigest } from "../blob-storage/utils"
+import { writeWithEvents } from "../events/log-entries"
 import { resolveRuntimeAuthorizationForProject } from "../execution/authorization"
 import { type AuthorizedObjectReader, objectReadersIn } from "../execution/authorized-object-reader"
 import type { SharedAccessDelegationRef } from "../execution/types"
@@ -27,7 +28,7 @@ import type {
   ListArtifactVersionsResult,
   PublishedArtifactVersion,
 } from "../storage/artifacts/types"
-import type { Storage } from "../storage/types"
+import type { Storage, StorageTransaction } from "../storage/types"
 import {
   type ArtifactAccess,
   type ArtifactAccessRule,
@@ -39,7 +40,7 @@ import { parseArtifactAddress } from "./address"
 import { type ArtifactCommentsRuntime, createArtifactCommentsRuntime } from "./comments"
 import { documentMarks, fillDocumentHtml, frozenDocumentHtml } from "./document-fill"
 import { ArtifactRequestError } from "./errors"
-import { announceArtifactUpdates } from "./events"
+import { artifactUpdatedEvents } from "./events"
 import { type DocumentQueryResult, documentData } from "./frames/document-data"
 import { type ArtifactHolding, readableHoldings } from "./holders"
 import type { ArtifactKind } from "./kinds"
@@ -974,17 +975,28 @@ export function createArtifactsRuntime(
   const store = async (prepared: PreparedArtifactVersion) => {
     const ruleIn = await transactionArtifactAccessRules(runtime)
 
-    return runtime.storage.transaction(async (tx) => {
-      const storage = tx.artifacts
-      if (!storage) throw new Error("[Sixb] Storage transactions hold no artifacts.")
-
-      return storeArtifactVersion(
+    return writeVersion((tx, storage) =>
+      storeArtifactVersion(
         { projectId: runtime.projectId, storage, blobStorage },
         prepared,
         (artifact) => ruleIn(tx).publishAccess(artifact)
       )
-    })
+    )
   }
+
+  /** Writes an artifact's latest version and logs that it changed, when `changes` says it did. */
+  const writeVersion = <T extends PublishedArtifactVersion>(
+    write: (tx: StorageTransaction, storage: ArtifactStorage) => Promise<T>,
+    changes: (written: T) => boolean = () => true
+  ): Promise<T> =>
+    writeWithEvents(
+      { projectId: runtime.projectId, storage: runtime.storage },
+      (tx) => {
+        if (!tx.artifacts) throw new Error("[Sixb] Storage transactions hold no artifacts.")
+        return write(tx, tx.artifacts)
+      },
+      (written) => (changes(written) ? artifactUpdatedEvents([written.version]) : [])
+    )
 
   /**
    * Changes an artifact the caller may update, in one transaction that decides it there, so a
@@ -992,16 +1004,14 @@ export function createArtifactsRuntime(
    */
   const change = async (
     artifactId: string,
-    write: (storage: ArtifactStorage, author: Principal) => Promise<PublishedArtifactVersion>
+    write: (storage: ArtifactStorage, author: Principal) => Promise<PublishedArtifactVersion>,
+    changes?: (written: PublishedArtifactVersion) => boolean
   ) => {
     const author = requireCaller()
     requireStorage()
     const ruleIn = await transactionArtifactAccessRules(runtime)
 
-    return runtime.storage.transaction(async (tx) => {
-      const storage = tx.artifacts
-      if (!storage) throw new Error("[Sixb] Storage transactions hold no artifacts.")
-
+    return writeVersion(async (tx, storage) => {
       const artifact = await storage.get({ projectId: runtime.projectId, id: artifactId })
       if (!artifact) throw notFound(artifactId)
       assertUpdatable(artifactId, await ruleIn(tx).publishAccess(artifact))
@@ -1011,7 +1021,7 @@ export function createArtifactsRuntime(
       } catch (error) {
         throw artifactRequestError(error)
       }
-    })
+    }, changes)
   }
 
   /**
@@ -1063,7 +1073,6 @@ export function createArtifactsRuntime(
         checkQuery,
       })
       const stored = await store(prepared)
-      await announceArtifactUpdates(runtime.events, [stored.version])
       await requestPreviews(stored.version)
 
       return {
@@ -1093,7 +1102,7 @@ export function createArtifactsRuntime(
     ...createArtifactCommentsRuntime({
       projectId: runtime.projectId,
       storage: requireStorage,
-      events: runtime.events,
+      transactions: runtime.storage,
       author: commentAuthor,
       manager: requireCaller,
       reach,
@@ -1166,21 +1175,19 @@ export function createArtifactsRuntime(
       }
 
       const frozenAt = new Date()
-      const frozen = await change(artifactId, (storage, author) =>
-        storage.freeze({
-          projectId: runtime.projectId,
-          artifactId,
-          ...(baseRevision === undefined ? {} : { baseRevision }),
-          frozenAt,
-          frozenBy: author,
-        })
+      return change(
+        artifactId,
+        (storage, author) =>
+          storage.freeze({
+            projectId: runtime.projectId,
+            artifactId,
+            ...(baseRevision === undefined ? {} : { baseRevision }),
+            frozenAt,
+            frozenBy: author,
+          }),
+        // A version frozen before changes nothing.
+        (frozen) => frozen.version.frozenAt?.getTime() === frozenAt.getTime()
       )
-
-      // A version frozen before changed nothing to announce.
-      if (frozen.version.frozenAt?.getTime() === frozenAt.getTime()) {
-        await announceArtifactUpdates(runtime.events, [frozen.version])
-      }
-      return frozen
     },
 
     async listRestorePoints(artifactId) {
@@ -1223,7 +1230,6 @@ export function createArtifactsRuntime(
             })
           )
       )
-      await announceArtifactUpdates(runtime.events, [restored.version])
 
       // Pictures of live boards show their author's data: a restore by someone else leaves the
       // ones it misses to the boards that read none.

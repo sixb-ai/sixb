@@ -64,7 +64,6 @@ export async function runChildren(input: {
     await dispatchWorkflowChildren({
       projectId: runtime.projectId,
       storage: runtime.storage,
-      events: runtime.events,
       parent: {
         runId: job.id,
         nodeRunId: nodeRun.id,

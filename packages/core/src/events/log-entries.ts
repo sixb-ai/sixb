@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto"
 import { getInvalidJsonValueReason, type JsonObject } from "../json"
-import type { AppendEventsInput, EventLogEntry, LoggedEvent, StorageTransaction } from "../storage"
+import type {
+  AppendEventsInput,
+  EventLogEntry,
+  LoggedEvent,
+  Storage,
+  StorageTransaction,
+} from "../storage"
 import { isDomainEventType, isOntologyFactType, resolveEventStorage } from "./definitions"
 import { EventsError } from "./errors"
 import type { EventDraft, StoredDomainEvent } from "./types"
@@ -14,12 +20,32 @@ export interface EventsAppendInput {
 /**
  * Appends events in the transaction that does the work they tell of: they exist if it commits, and
  * nothing can end between the two. What a run, a member or an artifact does goes through here.
+ * Storage itself also fits, for an event keyed so that whoever does the work again says it once.
  */
-export function appendEventsIn(
-  tx: Pick<StorageTransaction, "events">,
+export async function appendEventsIn(
+  tx: { readonly events: { append(input: AppendEventsInput): Promise<unknown> } },
   input: EventsAppendInput & { readonly projectId: string }
 ): Promise<void> {
-  return tx.events.append(eventLogInput(input))
+  await tx.events.append(eventLogInput(input))
+}
+
+/** Runs `write` in a transaction that also logs the events telling of what it wrote. */
+export function writeWithEvents<T>(
+  host: {
+    readonly projectId: string
+    readonly storage: Pick<Storage, "transaction">
+    readonly correlationId?: string
+  },
+  write: (tx: StorageTransaction) => Promise<T>,
+  events: (written: T) => readonly EventDraft[]
+): Promise<T> {
+  const { projectId, correlationId } = host
+
+  return host.storage.transaction(async (tx) => {
+    const written = await write(tx)
+    await appendEventsIn(tx, { projectId, correlationId, events: events(written) })
+    return written
+  })
 }
 
 /** Event drafts as the log stores them: whole, but for the cursor it gives them. */

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import type { DomainEventLog } from "../events"
+import { appendEventsIn } from "../events/log-entries"
 import { createPrimitiveExecutionRecord } from "../execution/durable"
 import type { Storage } from "../storage"
 import type { ExecutionRecord } from "../storage/executions"
@@ -11,6 +11,7 @@ import {
 } from "../storage/workflow-runs"
 import { workflowRunConcurrencyKey } from "./concurrency"
 import { WorkflowValidationError } from "./errors"
+import { workflowRunQueuedEvent } from "./run-events"
 import type { WorkflowDefinition, WorkflowIOSnapshot } from "./types"
 
 /** Children one transaction queues: short enough to hold the parent's row briefly. */
@@ -31,7 +32,6 @@ export interface WorkflowChildRunRequest {
 export interface DispatchWorkflowChildrenInput {
   readonly projectId: string
   readonly storage: Pick<Storage, "transaction" | "executions">
-  readonly events: Pick<DomainEventLog, "emit">
   readonly parent: {
     readonly runId: string
     readonly nodeRunId: string
@@ -79,23 +79,6 @@ export async function dispatchWorkflowChildren(
       parentExecution,
       input.children.slice(start, start + CHILD_BATCH),
       queuedAt
-    )
-
-    await input.events.emit(
-      {
-        events: runs.map((run) => ({
-          type: "workflow.run.queued" as const,
-          payload: {
-            workflowId: run.workflowId,
-            runId: run.id,
-            queuedAt: queuedAt.toISOString(),
-            parentRunId: parent.runId,
-            ...(run.concurrencyKey === undefined ? {} : { concurrencyKey: run.concurrencyKey }),
-          },
-        })),
-        correlationId: parentExecution.correlationId,
-      },
-      { source: "Sixb" }
     )
 
     queued.push(...runs)
@@ -149,7 +132,7 @@ async function queueBatch(
           }
         })
 
-        return tx.workflowRuns.children.queue({
+        const queued = await tx.workflowRuns.children.queue({
           projectId,
           parentRunId: parent.runId,
           parentNodeRunId: parent.nodeRunId,
@@ -158,6 +141,13 @@ async function queueBatch(
           ...(input.siblingLimit === undefined ? {} : { siblingLimit: input.siblingLimit }),
           runs: children,
         })
+
+        await appendEventsIn(tx, {
+          projectId,
+          correlationId: parentExecution.correlationId,
+          events: queued.map((run) => workflowRunQueuedEvent(run)),
+        })
+        return queued
       })
     } catch (error) {
       if (!(error instanceof WorkflowReplacedChildRetriedError)) throw error

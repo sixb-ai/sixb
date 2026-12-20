@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { announceArtifactUpdates } from "../artifacts/events"
+import { artifactUpdatedEvents } from "../artifacts/events"
 import { undoneTurnDocuments } from "../artifacts/publish/merge"
 import type { Principal } from "../auth"
 import { principalsEqual, SYSTEM_PRINCIPAL } from "../auth"
@@ -8,6 +8,7 @@ import type { FileRef } from "../blob-storage"
 import type { BlobStorage } from "../blob-storage/types"
 import { isValidFileRef } from "../blob-storage/validation"
 import { canonicalTimeZone } from "../calendar"
+import { appendEventsIn } from "../events/log-entries"
 import {
   canInheritAgentRequestAuthorization,
   createInheritedAgentExecutionRecord,
@@ -451,7 +452,7 @@ export async function editAgentMessage(
   const documents = await rewoundTurnDocuments(runtime, blobStorage, rewoundRuns, tail)
 
   let run: ConversationAgentRunRecord
-  let rewind: AgentThreadRewind | undefined
+  let cancelled: readonly AgentApprovalRecord[] = []
   let superseded: readonly AgentApprovalRecord[] = []
   try {
     run = await runtime.storage.transaction(async (tx) => {
@@ -463,7 +464,7 @@ export async function editAgentMessage(
         )
       }
 
-      rewind = await rewindAgentThread(tx, txAgents, {
+      cancelled = await rewindAgentThread(tx, txAgents, {
         projectId,
         thread,
         messageId: edit.target.id,
@@ -505,7 +506,7 @@ export async function editAgentMessage(
     throw error
   }
 
-  await announceAgentThreadRewind(runtime, rewind, superseded)
+  await announceAgentApprovals(runtime.broker, [...cancelled, ...superseded])
   await publishRunActivity(runtime, run)
   return { kind: "turn", run, createdThread: false }
 }
@@ -607,17 +608,12 @@ async function deferAgentMessageEdit(
   return item
 }
 
-/** What a rewind took back, for the events that tell watchers. */
-interface AgentThreadRewind {
-  readonly restoredVersions: readonly PublishedArtifactVersion["version"][]
-  readonly cancelledApprovals: readonly AgentApprovalRecord[]
-}
-
 /**
  * Take the thread back to just before the edited message, in the caller's transaction: undo the
  * artifact writes of the turns it removes, newest first, drop their approvals and the summaries
  * that saw them, then delete the message and everything after it. It checks again what the edit
  * checked, as the thread may have moved on since, and writes nothing when a check fails.
+ * Returns the approvals it cancelled.
  */
 async function rewindAgentThread(
   tx: StorageTransaction,
@@ -631,7 +627,7 @@ async function rewindAgentThread(
     /** Restore documents of the rewound turns' canvases, read before the transaction. */
     readonly documents: ReadonlyMap<string, Record<string, FileRef>>
   }
-): Promise<AgentThreadRewind> {
+): Promise<readonly AgentApprovalRecord[]> {
   const { projectId, thread, editor } = input
 
   const target = await agents.messages.getById({ projectId, id: input.messageId })
@@ -663,6 +659,7 @@ async function rewindAgentThread(
       for (const deletedId of undone.deleted) restored.delete(deletedId)
     }
   }
+  await appendEventsIn(tx, { projectId, events: artifactUpdatedEvents([...restored.values()]) })
 
   const approvals = await agents.approvals.rewind({
     projectId,
@@ -678,7 +675,7 @@ async function rewindAgentThread(
   await agents.messages.deleteFromSeq({ projectId, threadId: thread.id, fromSeq: target.seq })
   await queueWaitingSteers(agents, projectId, thread.id, editor)
 
-  return { restoredVersions: [...restored.values()], cancelledApprovals: approvals.cancelled }
+  return approvals.cancelled
 }
 
 /**
@@ -752,18 +749,6 @@ function oldestFirst(
     run,
     later: ordered.slice(index + 1).map((each) => each.id),
   }))
-}
-
-async function announceAgentThreadRewind(
-  runtime: SixbRuntimeContext,
-  rewind: AgentThreadRewind | undefined,
-  superseded: readonly AgentApprovalRecord[]
-): Promise<void> {
-  await announceArtifactUpdates(runtime.events, rewind?.restoredVersions ?? [])
-  await announceAgentApprovals(runtime.broker, [
-    ...(rewind?.cancelledApprovals ?? []),
-    ...superseded,
-  ])
 }
 
 function assertEditableMessageAuthority(
@@ -990,7 +975,7 @@ export async function retryAgentRun(
         )
       : {}
 
-  const { run, undone } = await runtime.storage.transaction(async (tx) => {
+  const run = await runtime.storage.transaction(async (tx) => {
     const agents = tx.agents
     if (!agents) {
       throw new AgentRequestError("storage_unavailable", "[Sixb] Agent storage is not configured.")
@@ -1015,8 +1000,13 @@ export async function retryAgentRun(
       documents,
       ...(requester ? { requester } : {}),
     })
+    await appendEventsIn(tx, {
+      projectId: runtime.projectId,
+      events: artifactUpdatedEvents((undone?.restored ?? []).map(({ version }) => version)),
+    })
+
     await tx.executions.create(durableExecution)
-    const run = await agents.runs.create({
+    return agents.runs.create({
       id: runId,
       projectId: runtime.projectId,
       executionId: durableExecution.id,
@@ -1028,12 +1018,7 @@ export async function retryAgentRun(
           (await resolveConversationRunSpec({ models, selection: {}, settings: {} }))
       ),
     })
-    return { run, undone }
   })
-  await announceArtifactUpdates(
-    runtime.events,
-    (undone?.restored ?? []).map(({ version }) => version)
-  )
   await publishRunActivity(runtime, run)
   return { run, createdThread: false }
 }
@@ -1468,7 +1453,7 @@ export async function startQueuedAgentTurnFromInbox(
   const documents = await waitingEditDocuments(runtime, blobStorage, thread, principal)
 
   let started: ConversationAgentRunRecord | null
-  let rewind: AgentThreadRewind | undefined
+  let cancelled: readonly AgentApprovalRecord[] = []
   let dropped: { readonly item: AgentInboxItemRecord; readonly reason: unknown } | undefined
   let superseded: readonly AgentApprovalRecord[] = []
   try {
@@ -1492,7 +1477,7 @@ export async function startQueuedAgentTurnFromInbox(
       // since it was sent (that message is gone) is dropped: the checks write nothing.
       if (item.replacesMessageId !== undefined) {
         try {
-          rewind = await rewindAgentThread(tx, agents, {
+          cancelled = await rewindAgentThread(tx, agents, {
             projectId,
             thread,
             messageId: item.replacesMessageId,
@@ -1565,7 +1550,7 @@ export async function startQueuedAgentTurnFromInbox(
   }
   if (!started) return { status: "nothing" }
 
-  await announceAgentThreadRewind(runtime, rewind, superseded)
+  await announceAgentApprovals(runtime.broker, [...cancelled, ...superseded])
   await publishRunActivity(runtime, started)
   return { status: "started", run: started }
 }

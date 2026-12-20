@@ -30,12 +30,12 @@ import type {
   StartConnectorConnectionRunInput,
   StartConnectorConnectionRunResult,
 } from "./contracts"
-import type { ConnectorConnectionEvents } from "./events"
+import { connectedEvents, type WriteConnectorConnections } from "./events"
 import type {
   ConnectorAuthorizationRequestHandler,
   ResolveOAuthConnectorDefinition,
 } from "./request"
-import { withConnectorStorageBoundary } from "./storage-boundary"
+import { requireConnectorConnectionStorage, withConnectorStorageBoundary } from "./storage-boundary"
 import {
   hashSecret,
   nonblank,
@@ -57,7 +57,7 @@ export interface ConnectorConnectionRunServiceOptions {
   readonly processingTtlMs: number
   readonly selectionTtlMs: number
   readonly now: () => Date
-  readonly events: ConnectorConnectionEvents
+  readonly write: WriteConnectorConnections
 }
 
 /** Durable orchestration for the user-visible connector connection flow. */
@@ -71,7 +71,7 @@ export class ConnectorConnectionRunService {
   private readonly processingTtlMs: number
   private readonly selectionTtlMs: number
   private readonly now: () => Date
-  private readonly events: ConnectorConnectionEvents
+  private readonly write: WriteConnectorConnections
   private readonly maintenanceTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
   constructor(options: ConnectorConnectionRunServiceOptions) {
@@ -87,7 +87,7 @@ export class ConnectorConnectionRunService {
     )
     this.selectionTtlMs = positiveDuration(options.selectionTtlMs, "account selection TTL")
     this.now = options.now
-    this.events = options.events
+    this.write = options.write
   }
 
   async startSelection(
@@ -354,14 +354,18 @@ export class ConnectorConnectionRunService {
   ): Promise<ConnectorConnectionRunRecord> {
     let selected: Awaited<ReturnType<ConnectorConnectionStorage["putConnectionFromRun"]>>
     try {
-      selected = await this.connectionStorage.putConnectionFromRun({
-        id: `ccn_${randomUUID()}`,
-        projectId: this.projectId,
-        connectorId: run.connectorId,
-        runId: run.id,
-        account,
-        replace,
-      })
+      selected = await this.write(
+        (connections) =>
+          connections.putConnectionFromRun({
+            id: `ccn_${randomUUID()}`,
+            projectId: this.projectId,
+            connectorId: run.connectorId,
+            runId: run.id,
+            account,
+            replace,
+          }),
+        (put) => connectedEvents([put.connection], put.replaced ? "replaced" : "connected")
+      )
     } catch (error) {
       if (isConnectorStorageError(error, "run_invalid")) {
         const latest = await this.readRun(run.connectorId, run.id)
@@ -388,7 +392,6 @@ export class ConnectorConnectionRunService {
       }
       throw storageBoundaryError(error, "Connector account selection could not be persisted.")
     }
-    await this.events.connected([selected.connection], selected.replaced ? "replaced" : "connected")
     const cleanupCompleted = selected.revocationPendingAuthorizationId
       ? await this.continuePendingRevocation(
           run.connectorId,
@@ -449,6 +452,7 @@ export class ConnectorConnectionRunService {
         definition: this.resolveDefinition(connectorId),
         authorizationId,
         principal,
+        reason: "suspended",
       })
     } catch (error) {
       // Syncs and actions already skip a suspended member's connections.
@@ -809,16 +813,6 @@ export class ConnectorConnectionRunService {
       this.maintenanceTimers.set(runId, timer)
     }
   }
-}
-
-function requireConnectorConnectionStorage(
-  storage: Pick<Storage, "connectorConnections">
-): ConnectorConnectionStorage {
-  if (storage.connectorConnections) return storage.connectorConnections
-  throw createConnectorCodedError(
-    "internal.unexpected",
-    "Connector connection storage is unavailable."
-  )
 }
 
 function providerCallbackError(error: string): ReturnType<typeof createConnectorCodedError> {

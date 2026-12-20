@@ -27,7 +27,7 @@ import {
   assertCredentialMutationOperationActive,
   ConnectorCredentialMutationCoordinator,
 } from "./credential-mutations"
-import type { ConnectorConnectionEvents } from "./events"
+import type { ConnectorDisconnectedReason, WriteConnectorConnections } from "./events"
 import type {
   CompleteConnectorReauthorizationInput,
   CompleteNewConnectorAuthorizationInput,
@@ -52,13 +52,15 @@ export interface ConnectorAuthorizationLifecycleOptions {
   readonly providerOperationTimeoutMs: number
   readonly refreshSkewMs: number
   readonly now: () => Date
-  readonly events: ConnectorConnectionEvents
+  readonly write: WriteConnectorConnections
 }
 
 export interface RevokeConnectorAuthorizationInput {
   readonly definition: OAuthConnectorDefinition
   readonly authorizationId: string
   readonly principal: AuthorizablePrincipal
+  /** What the connections that end with it are said to have ended for. */
+  readonly reason: ConnectorDisconnectedReason
 }
 
 export interface ConnectorAuthorizationRevocation {
@@ -81,11 +83,9 @@ export class DefaultConnectorAuthorizationLifecycle implements ConnectorAuthoriz
   private readonly mutations: ConnectorCredentialMutationCoordinator
   private readonly credentials: ConnectorCredentialCodec
   private readonly tokens: ConnectorTokenAccess
-  private readonly events: ConnectorConnectionEvents
 
   constructor(options: ConnectorAuthorizationLifecycleOptions) {
     this.projectId = options.projectId
-    this.events = options.events
     this.storage = options.storage
     this.resolveDefinition = options.resolveDefinition
     this.accountSelectionTtlMs = positiveDuration(
@@ -99,6 +99,7 @@ export class DefaultConnectorAuthorizationLifecycle implements ConnectorAuthoriz
     this.mutations = new ConnectorCredentialMutationCoordinator({
       projectId: options.projectId,
       storage: options.storage,
+      write: options.write,
       leaseDurationMs: options.credentialMutationLeaseMs,
       operationTimeoutMs: options.providerOperationTimeoutMs,
       hostSignal: options.hostSignal,
@@ -247,25 +248,9 @@ export class DefaultConnectorAuthorizationLifecycle implements ConnectorAuthoriz
     input: CompleteConnectorReauthorizationInput
   ): Promise<ConnectorAuthorizationRecord> {
     this.assertRegistered(input.definition)
-    const authorization = await this.mutations.runLocallySerialized(input.authorizationId, () =>
+    return this.mutations.runLocallySerialized(input.authorizationId, () =>
       this.completeReauthorizationMutation(input)
     )
-    // The reauthorization has committed; failing to announce it must not report it as failed.
-    const connections = await this.storage
-      .listConnectionsByAuthorization({
-        projectId: this.projectId,
-        connectorId: input.definition.id,
-        authorizationId: authorization.id,
-      })
-      .catch((error: unknown) => {
-        console.warn("[Sixb] Reconnected connections could not be read to announce them.", error)
-        return []
-      })
-    await this.events.connected(
-      connections.filter((connection) => connection.status === "connected"),
-      "reconnected"
-    )
-    return authorization
   }
 
   async revokeAuthorization(
@@ -278,7 +263,7 @@ export class DefaultConnectorAuthorizationLifecycle implements ConnectorAuthoriz
         input.authorizationId
       )
       assertConnectorAuthorizationActor(authorization, input.principal)
-      return this.revokeAuthorizationRecord(input.definition, authorization)
+      return this.revokeAuthorizationRecord(input.definition, authorization, input.reason)
     })
   }
 
@@ -296,7 +281,7 @@ export class DefaultConnectorAuthorizationLifecycle implements ConnectorAuthoriz
           "Connector cleanup requires an authorization already pending revocation."
         )
       }
-      return this.revokeAuthorizationRecord(definition, authorization)
+      return this.revokeAuthorizationRecord(definition, authorization, "revoked")
     })
   }
 
@@ -341,7 +326,8 @@ export class DefaultConnectorAuthorizationLifecycle implements ConnectorAuthoriz
 
   private async revokeAuthorizationRecord(
     definition: OAuthConnectorDefinition,
-    initial: ConnectorAuthorizationRecord
+    initial: ConnectorAuthorizationRecord,
+    reason: ConnectorDisconnectedReason
   ): Promise<ConnectorAuthorizationRevocation> {
     if (initial.status === "revoked") return { disconnected: [] }
 
@@ -355,7 +341,8 @@ export class DefaultConnectorAuthorizationLifecycle implements ConnectorAuthoriz
     const claimOutcome = await this.mutations.claimCredentialMutation(
       definition.id,
       authorization,
-      "revocation"
+      "revocation",
+      { disconnectedReason: reason }
     )
     if (claimOutcome.type === "superseded") return { disconnected: [] }
     const { claim } = claimOutcome
@@ -445,7 +432,12 @@ export class DefaultConnectorAuthorizationLifecycle implements ConnectorAuthoriz
     primaryError: unknown
   ): Promise<void> {
     try {
-      await this.revokeAuthorization({ definition, authorizationId, principal })
+      await this.revokeAuthorization({
+        definition,
+        authorizationId,
+        principal,
+        reason: "revoked",
+      })
     } catch (cleanupError) {
       if (isSixbError(cleanupError) && cleanupError.code === "connector.revocation_pending") return
       throw createConnectorCodedError(
@@ -493,7 +485,7 @@ export class DefaultConnectorAuthorizationLifecycle implements ConnectorAuthoriz
       input.definition.id,
       authorization,
       "reauthorization",
-      input.expectedConnectionIds
+      { expectedConnectionIds: input.expectedConnectionIds }
     )
     if (claimOutcome.type === "superseded") {
       throw createConnectorCodedError(

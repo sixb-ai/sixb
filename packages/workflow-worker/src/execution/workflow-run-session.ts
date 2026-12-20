@@ -1,5 +1,11 @@
-import { type ValueType, type WorkflowDefinition, WorkflowValidationError } from "@sixb/core"
+import {
+  type EventDraft,
+  type ValueType,
+  type WorkflowDefinition,
+  WorkflowValidationError,
+} from "@sixb/core"
 import { captureSixbFailure, createSixbError } from "@sixb/core/internal/errors"
+import { appendEventsIn } from "@sixb/core/internal/events"
 import { resolveLoggingService } from "@sixb/core/internal/logging"
 import { waitsOnNode } from "@sixb/core/internal/storage"
 import type {
@@ -14,6 +20,8 @@ import {
   validateWorkflowInput,
   validateWorkflowOutput,
   validateWorkflowStepOutput,
+  workflowNodeFinishedEvent,
+  workflowRunResumedEvent,
 } from "@sixb/core/internal/workflows"
 import type {
   SixbFailure,
@@ -25,7 +33,7 @@ import type {
 import { WORKFLOW_RUN_FAILURE_CODES } from "@sixb/core/storage"
 import { currentRunOutput } from "../nodes/end-node-executor"
 import { statusForFailure, throwIfAborted } from "../normalize"
-import { noopWorkflowRunObserver, WorkflowRunRecorder } from "../recorder"
+import { WorkflowRunRecorder } from "../recorder"
 import type {
   RunWorkflowJobInput,
   RunWorkflowResumeJobInput,
@@ -106,11 +114,9 @@ export class WorkflowRunSession {
       recorded: { input: workflowInputSnapshot, steps: {} },
     }
     const recorder = new WorkflowRunRecorder({
-      projectId: runtime.projectId,
+      runtime,
       workflow,
       runId: job.id,
-      workflowRuns: runtime.workflowRuns,
-      observer: input.observer ?? noopWorkflowRunObserver,
       alreadyStarted: true,
       execution: job.execution,
     })
@@ -214,11 +220,9 @@ export class WorkflowRunSession {
     }
 
     const recorder = new WorkflowRunRecorder({
-      projectId: runtime.projectId,
+      runtime,
       workflow,
       runId: run.id,
-      workflowRuns: runtime.workflowRuns,
-      observer: input.observer ?? noopWorkflowRunObserver,
       initialCompletedNodes: recovery.completed,
       initialRunningNode: recovery.running,
       initialRestartNode: recovery.restart,
@@ -417,11 +421,9 @@ export class WorkflowRunSession {
       valueTypesById,
     })
     const recorder = new WorkflowRunRecorder({
-      projectId: runtime.projectId,
+      runtime,
       workflow,
       runId: job.id,
-      workflowRuns: runtime.workflowRuns,
-      observer: input.observer ?? noopWorkflowRunObserver,
       initialCompletedNodes: nodeRuns.nodes.filter(
         (completed) => completed.nodeIndex <= nodeRun.nodeIndex && isSettled(completed)
       ),
@@ -435,9 +437,8 @@ export class WorkflowRunSession {
       state,
       recorder,
     })
-    const resumed = await resumeWorkflowRun(input, nodeRun)
+    const resumed = await resumeWorkflowRun(input, nodeRun, workflow.nodes.length)
     if (!resumed) return settledResumeResult(context)
-    await recorder.announceResumed(resumed.run, resumed.resumedAt)
     session.markSideEffectBoundaryPassed()
     const outputRecord: Record<string, unknown> = { ...output }
     state.current = outputRecord
@@ -493,15 +494,18 @@ export class WorkflowRunSession {
     )
 
     // The node moves with the run: a running run never has its sleep or its step left waiting.
-    const resumed = await resumeWorkflowRun(input, nodeRun, sleeps ? "finish" : "reopen")
+    const resumed = await resumeWorkflowRun(
+      input,
+      nodeRun,
+      workflow.nodes.length,
+      sleeps ? "finish" : "reopen"
+    )
     if (!resumed?.node) return settledResumeResult(context)
 
     const recorder = new WorkflowRunRecorder({
-      projectId: runtime.projectId,
+      runtime,
       workflow,
       runId: job.id,
-      workflowRuns: runtime.workflowRuns,
-      observer: input.observer ?? noopWorkflowRunObserver,
       initialCompletedNodes: completedBefore,
       ...(sleeps ? {} : { initialRunningNode: resumed.node }),
       alreadyStarted: true,
@@ -517,8 +521,7 @@ export class WorkflowRunSession {
     session.markSideEffectBoundaryPassed()
     session.resumeFromIndex = sleeps ? nodeRun.nodeIndex + 1 : nodeRun.nodeIndex
 
-    await recorder.announceResumed(resumed.run, resumed.resumedAt)
-    if (sleeps) await recorder.recordFinishedNode(resumed.node)
+    if (sleeps) recorder.recordFinishedNode(resumed.node)
 
     return session
   }
@@ -555,10 +558,6 @@ export class WorkflowRunSession {
   }
 
   private resumeFromIndex = 0
-
-  async announceStarted(run: WorkflowRunRecord): Promise<void> {
-    await this.dependencies.recorder.announceStarted(run)
-  }
 
   async runAllNodes(): Promise<WorkflowRunRecord | null> {
     return this.runNodesFrom(this.resumeFromIndex)
@@ -810,11 +809,11 @@ type NodeOnResume = "finish" | "reopen"
 async function resumeWorkflowRun(
   input: RunWorkflowResumeJobInput,
   nodeRun: WorkflowNodeRunRecord,
+  totalNodes: number,
   onResume?: NodeOnResume
 ): Promise<{
   readonly run: WorkflowRunRecord
   readonly node?: WorkflowNodeRunRecord
-  readonly resumedAt: Date
 } | null> {
   const { runtime, job } = input
   const resumedAt = new Date()
@@ -833,23 +832,29 @@ async function resumeWorkflowRun(
     })
     if (resumed.outcome === "held") throw new WorkflowRunHeldElsewhereError(job.id)
     if (resumed.outcome !== "resumed") return null
-    if (onResume === undefined) return { run: resumed.run, resumedAt }
 
-    const node =
-      onResume === "reopen"
-        ? await runs.nodes.resume({
-            projectId: runtime.projectId,
-            id: nodeRun.id,
-            executionToken: job.execution.token,
-          })
-        : await runs.nodes.finish({
-            projectId: runtime.projectId,
-            id: nodeRun.id,
-            status: "succeeded",
-            executionToken: job.execution.token,
-          })
+    const held = {
+      projectId: runtime.projectId,
+      id: nodeRun.id,
+      executionToken: job.execution.token,
+    }
+    const events: EventDraft[] = [workflowRunResumedEvent(resumed.run, resumedAt)]
 
-    return { run: resumed.run, node, resumedAt }
+    let node: WorkflowNodeRunRecord | undefined
+    if (onResume === "reopen") {
+      node = await runs.nodes.resume(held)
+    } else if (onResume === "finish") {
+      node = await runs.nodes.finish({ ...held, status: "succeeded" })
+      events.push(workflowNodeFinishedEvent(node, totalNodes))
+    }
+
+    await appendEventsIn(tx, {
+      projectId: runtime.projectId,
+      correlationId: runtime.sixb.execution.correlationId,
+      events,
+    })
+
+    return { run: resumed.run, ...(node ? { node } : {}) }
   })
 }
 

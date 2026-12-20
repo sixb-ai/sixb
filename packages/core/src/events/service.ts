@@ -32,11 +32,6 @@ export interface DomainEventServiceOptions {
   readonly errorReporter?: ErrorReporter
 }
 
-export interface EventsEmitOptions {
-  /** Framework component that initiated the emission, such as `SixbPipelineWorker`. */
-  readonly source: string
-}
-
 export interface EventsReadInput {
   readonly afterCursor?: string
   readonly limit?: number
@@ -79,7 +74,7 @@ export interface DomainEventLog {
    * Contract: this never rejects. The caller's unit of work is done, so a delivery failure must not
    * turn a successful run into a failed one — the implementation escalates the loss instead.
    */
-  emit(input: EventsAppendInput, options: EventsEmitOptions): Promise<void>
+  emit(input: EventsAppendInput): Promise<void>
   read(input?: EventsReadInput): Promise<readonly StoredDomainEvent[]>
   latestCursor(): Promise<string | undefined>
   subscribe(
@@ -130,7 +125,7 @@ export class DomainEventService implements DomainEventLog, ObjectEventHistory {
    *
    * Work that changes storage appends in its own transaction instead, with `appendEventsIn`.
    */
-  async emit(input: EventsAppendInput, _options: EventsEmitOptions): Promise<void> {
+  async emit(input: EventsAppendInput): Promise<void> {
     try {
       await this.append(input)
     } catch (error) {

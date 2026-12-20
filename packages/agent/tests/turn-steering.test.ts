@@ -47,7 +47,6 @@ function createHost(model: WorkerTestModel) {
     broker: new InMemoryBroker(),
     events: NOOP_STREAM_SINK,
     security: { groups: [], roles: [] } as unknown as SecurityDefinitionCatalog,
-    domainEvents: { emit: async () => {} },
     sdk: {
       id: projectId,
       withScope: () => {
