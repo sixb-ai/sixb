@@ -67,10 +67,22 @@ another root of the same source:
 - **The place of a cardinality-one link.** In one commit when the version drops the root that holds
   it: the chunk takes that deletion with it (`displace`). Otherwise the entry waits.
 
-Such an entry leaves its chunk, which commits without it, and is kept in memory (`set-aside.ts`).
-Once the version is read, the entries left are tied into groups and applied holder first; entries
-that form a circle go in one commit. An entry still blocked when nothing else can move is a conflict
-of the data, and the run fails naming both objects.
+Such an entry leaves its chunk, which commits without it, and is set aside (`set-aside.ts`). Once the
+version is read, the entries left are tied into groups and applied holder first. The run applies
+earlier those whose holders it is already past, each time what waits doubles. An entry still blocked
+when nothing else can move is a conflict of the data, and the run fails naming both objects.
+
+Entries that take from each other in a circle go in one commit, which holds the locks of all of them
+and loads them all. So a circle of more than `projectionCircleRows` objects, or heavier than
+`projectionCircleBytes`, is refused: the error names the property, how many objects there are, and
+how to make the change in two versions. A chain has no such limit, however long: each of its commits
+frees what the next one takes.
+
+A version can set nearly all its rows aside: one that shifts a rank by one, read from the wrong end,
+frees nothing before its last row. Past `projectionSetAsideBytes` the entries go to a file
+(`spill-file.ts`), and memory keeps who waits for whom. The file is the process's alone, in the
+system's temporary directory. Its name is removed as soon as it is open, so it ends with the process
+at the latest.
 
 A chunk splits in two when its objects carry more links than one commit should hold
 (`projectionChunkLinks`).
@@ -83,8 +95,8 @@ of entries that waited, and those of a type that links to itself, whose chunks w
 other's objects. A commit that meets an edit of the same object waits for it, or makes it wait, for
 the length of one chunk (`../README.md`, "Concurrent commits").
 
-Memory holds the hash of every root of the source during a read of a whole version, and the entries
-that wait.
+Memory holds the hash of every root of the source during a read of a whole version, and the key of
+each entry that waits.
 
 ## What a chunk refuses, and removed rows
 

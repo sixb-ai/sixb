@@ -21,9 +21,6 @@ import type { PreparedProjectionReplacement } from "./replace"
 import { SetAsideEntries } from "./set-aside"
 import type { SourceEntry, SourceReading } from "./source-entries"
 
-/** What the entries set aside may weigh before the run tries them again, without waiting to end. */
-const SET_ASIDE_BYTES = 32 * 1024 * 1024
-
 /**
  * One attempt to bring a source to a dataset version.
  *
@@ -35,7 +32,7 @@ const SET_ASIDE_BYTES = 32 * 1024 * 1024
  */
 export class ProjectionSourceRun {
   private readonly reading: SourceReading
-  private readonly setAside = new SetAsideEntries()
+  private readonly setAside: SetAsideEntries
   private readonly queue: ChunkQueue
   private readonly applying: SourceApplication
   private readonly assertsLinks: boolean
@@ -66,6 +63,11 @@ export class ProjectionSourceRun {
     this.assertsLinks = command.projectionKind === "link"
 
     const { batching } = context
+    this.setAside = new SetAsideEntries({
+      bytes: batching.projectionSetAsideBytes,
+      circleRows: batching.projectionCircleRows,
+      circleBytes: batching.projectionCircleBytes,
+    })
     const inFlight = linksToOwnType(command) ? 1 : batching.projectionChunksInFlight
     this.queue = new ChunkQueue(
       {
@@ -86,18 +88,21 @@ export class ProjectionSourceRun {
     } catch (error) {
       await this.queue.abandon()
       throw error
+    } finally {
+      await this.setAside.close()
     }
   }
 
   /** Applies everything the version holds, so that only deletions are left. */
   private async applyAsserted(): Promise<void> {
-    let retryAt = SET_ASIDE_BYTES
+    const { projectionSetAsideBytes } = this.context.batching
+    let retryAt = projectionSetAsideBytes
     for await (const entry of this.reading.asserted()) {
       await this.queue.add(entry)
       if (this.setAside.bytes < retryAt) continue
 
       await this.applySetAside()
-      retryAt = Math.max(SET_ASIDE_BYTES, this.setAside.bytes * 2)
+      retryAt = Math.max(projectionSetAsideBytes, this.setAside.bytes * 2)
     }
 
     const { withdrawCreatesBefore: editedBefore, resolved } = this.command
@@ -142,30 +147,37 @@ export class ProjectionSourceRun {
   /** Applies every entry set aside, or fails with what blocks one for good. */
   private async settleSetAside(): Promise<void> {
     while (this.setAside.count > 0) {
-      const applied = await this.applySetAside()
-      if (applied === 0 && this.setAside.count > 0) throw this.setAside.conflict()!
+      const tried = await this.applySetAside()
+      if (tried <= this.setAside.count) throw await this.setAside.conflict()
     }
   }
 
-  /** Tries the entries set aside once more, one chunk after another; returns how many applied. */
+  /**
+   * Applies the entries set aside whose turn came, one chunk after another: all of them once
+   * everything is read. Returns how many it tried, since an edit may still block one.
+   */
   private async applySetAside(): Promise<number> {
     await this.queue.drain()
 
     let tried = 0
     this.ordered = true
-    for (const group of this.setAside.takeGroups((key) => this.reading.takeDeletion(key))) {
+    const groups = this.setAside.takeGroups(
+      (rootKey) => this.reading.takeDeletion(rootKey),
+      (rootKey) => this.reading.isRead(rootKey)
+    )
+    for await (const group of groups) {
       tried += group.length
       await this.queue.add(...group)
     }
     await this.queue.drain()
     this.ordered = false
-    return tried - this.setAside.count
+    return tried
   }
 
   /** One chunk before the last, which sets its blocked entries aside. */
   private async applyEntries(entries: readonly SourceEntry[]): Promise<void> {
     const { blocked } = await this.commit(entries, this.opened ? "continues" : "opens")
-    this.setAside.add(blocked)
+    await this.setAside.add(blocked)
   }
 
   private async commit(

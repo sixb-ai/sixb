@@ -12,19 +12,18 @@ import { sourceEntityFromKey } from "../../storage/ontology/provider"
  * What only one root may hold at a time: a unique value, or the place of a cardinality-one link.
  * A chunk may hold both the root that gives one up and the root that takes it, or only one of them.
  */
-export interface Claim {
-  readonly key: string
-  /** Set for a unique value, whose holder storage looks up by it. */
-  readonly value?: UniqueValueRef
-  /** The error that names both roots, once no chunk of the run can free what is claimed. */
-  readonly conflict: (holderRootKey: string) => Error
-}
+export type Claim =
+  | {
+      readonly key: string
+      readonly value: UniqueValueRef
+      readonly claimant: OntologyObjectRef
+    }
+  | { readonly key: string; readonly value?: undefined; readonly link: OntologyLinkRef }
 
-/** What an entry left out of its chunk claims, and another root held when the chunk began. */
+/** An entry left out of its chunk, with what it claims and who held it when the chunk began. */
 export interface BlockedEntry<TEntry> {
   readonly entry: TEntry
-  readonly claim: Claim
-  readonly holderRootKey: string
+  readonly waits: readonly { readonly claim: Claim; readonly holderRootKey: string }[]
 }
 
 /** One root of a chunk, with what it takes and what it gives up. */
@@ -35,19 +34,7 @@ export interface ClaimingRoot<TEntry> {
 }
 
 export function uniqueValueClaim(value: UniqueValueRef, claimant: OntologyObjectRef): Claim {
-  return {
-    key: uniqueValueClaimKey(value),
-    value,
-    conflict: (holderRootKey) => {
-      const holder = sourceEntityFromKey(holderRootKey)
-      return new UniqueValueViolationError(
-        value.objectTypeId,
-        value.propertyId,
-        holder.kind === "object" ? holder.ref.primaryId : holderRootKey,
-        claimant.primaryId
-      )
-    },
-  }
+  return { key: uniqueValueClaimKey(value), value, claimant }
 }
 
 export function uniqueValueClaimKey(value: UniqueValueRef): string {
@@ -55,14 +42,31 @@ export function uniqueValueClaimKey(value: UniqueValueRef): string {
 }
 
 export function linkPlaceClaim(ref: OntologyLinkRef): Claim {
-  return {
-    key: linkPlaceClaimKey(ref),
-    conflict: (holderRootKey) => {
-      const holder = sourceEntityFromKey(holderRootKey)
-      const targets = holder.kind === "link" ? [holder.ref.target, ref.target] : [ref.target]
-      return linkPlaceConflict(ref, targets)
-    },
+  return { key: linkPlaceClaimKey(ref), link: ref }
+}
+
+/** The error that names both roots, once no chunk of the run can free what is claimed. */
+export function claimConflict(claim: Claim, holderRootKey: string): Error {
+  const holder = sourceEntityFromKey(holderRootKey)
+  if (claim.value) {
+    return new UniqueValueViolationError(
+      claim.value.objectTypeId,
+      claim.value.propertyId,
+      holder.kind === "object" ? holder.ref.primaryId : holderRootKey,
+      claim.claimant.primaryId
+    )
   }
+
+  const { link } = claim
+  const targets = holder.kind === "link" ? [holder.ref.target, link.target] : [link.target]
+  return linkPlaceConflict(link, targets)
+}
+
+/** What a claim takes, for an error: a property, or a link. */
+export function claimedName(claim: Claim): string {
+  return claim.value
+    ? `unique property '${claim.value.objectTypeId}.${claim.value.propertyId}'`
+    : `link '${claim.link.source.objectTypeId}.${claim.link.linkId}'`
 }
 
 export function linkPlaceConflict(
@@ -128,11 +132,11 @@ export function settleClaims<TRoot extends ClaimingRoot<unknown>>(
         if ((other !== undefined && !givenUp) || first !== undefined) free = false
 
         const holderRootKey = givenUp ? (first ?? other) : (other ?? first)
-        return holderRootKey === undefined ? [] : [{ entry, claim, holderRootKey }]
+        return holderRootKey === undefined ? [] : [{ claim, holderRootKey }]
       })
 
       if (!free) {
-        blocked.push(...waits)
+        blocked.push({ entry, waits })
         continue
       }
       for (const { key } of claims) taken.set(key, entry.rootKey)

@@ -60,7 +60,10 @@ export function withdrawnObject(ref: OntologyObjectRef): WithdrawnObject {
   return { kind: "withdraw", root, rootKey, bytes: rootKey.length }
 }
 
-function deletedRoot(root: ProjectionEntityRef, rootKey: string): DeletedRoot {
+export function deletedRoot(
+  rootKey: string,
+  root: ProjectionEntityRef = sourceEntityFromKey(rootKey)
+): DeletedRoot {
   return { kind: "delete", root, rootKey, bytes: rootKey.length }
 }
 
@@ -175,7 +178,7 @@ export class SourceReading {
     if (this.changesOnly) {
       for (const [rootKey, root] of this.deletions) {
         this.deletions.delete(rootKey)
-        yield deletedRoot(root, rootKey)
+        yield deletedRoot(rootKey, root)
       }
       return
     }
@@ -190,6 +193,11 @@ export class SourceReading {
         if (deleted) yield deleted
       }
     }
+  }
+
+  /** Whether the run is past the root: it read it, or the version does not hold it. */
+  isRead(rootKey: string): boolean {
+    return this.complete || this.live.seen(rootKey)
   }
 
   /** Whether the dataset version holds the root, as far as it is read. */
@@ -214,12 +222,12 @@ export class SourceReading {
     if (this.changesOnly) {
       const root = this.deletions.get(rootKey)
       this.deletions.delete(rootKey)
-      return root ? deletedRoot(root, rootKey) : null
+      return root ? deletedRoot(rootKey, root) : null
     }
     if (!this.live.isUnseen(rootKey)) return null
 
     this.live.displace(rootKey)
-    return deletedRoot(sourceEntityFromKey(rootKey), rootKey)
+    return deletedRoot(rootKey)
   }
 
   private readDeletion(raw: ProjectionSourceDeletion): void {
