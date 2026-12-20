@@ -86,9 +86,12 @@ the length of one chunk (`../README.md`, "Concurrent commits").
 Memory holds the hash of every root of the source during a read of a whole version, and the entries
 that wait.
 
-## Required properties and removed rows
+## What a chunk refuses, and removed rows
 
 - An object missing a required property fails its run, named, before its chunk writes.
+- A projection the code renamed or dropped leaves its source, which still asserts what it did. An
+  object, a link or the place of a single link another source holds is refused, naming it: two live
+  sources of one entity would fail every later edit of it.
 - An object an edit created exists through its `create` override, whatever the source holds. With
   `.whenMissing("remove")`, a run hands that existence to the source once the dataset was read after
   the edit (`sourceReadAt`): the `create` of an object the version misses becomes a `patch`, and the

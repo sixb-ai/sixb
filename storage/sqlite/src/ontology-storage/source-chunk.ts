@@ -13,6 +13,7 @@ import type {
   LiveSourceRoot,
   ReadSourceRootsInput,
   SourceRootWrite,
+  SourceScopeLink,
   StoredSourceRoot,
   WriteSourceChunkInput,
 } from "@sixb/core/storage"
@@ -83,17 +84,18 @@ export function readStoredRoots(
 export function listScopeLinks(
   db: Database,
   input: ListSourceScopeLinksInput
-): readonly OntologyLinkRef[] {
+): readonly SourceScopeLink[] {
   // The scopes drive the lookup: CROSS JOIN keeps SQLite from starting with every root.
   const rows = db
     .query(
-      `SELECT rows.* FROM json_each(?) AS requested
+      `SELECT rows.*, sources.source_id FROM json_each(?) AS requested
        CROSS JOIN ontology_source_rows AS rows ON rows.entity_kind = 'link'
          AND rows.source_type_id = json_extract(requested.value, '$.sourceTypeId')
          AND rows.source_primary_id = json_extract(requested.value, '$.sourceId')
          AND rows.link_id = json_extract(requested.value, '$.linkId')
        CROSS JOIN ontology_source_roots AS roots ON roots.id = rows.root_id
-         AND roots.version_id = ?`
+       CROSS JOIN ontology_sources AS sources ON sources.version_id = roots.version_id
+         AND sources.project_id = ?`
     )
     .all(
       canonicalJson(
@@ -103,9 +105,9 @@ export function listScopeLinks(
           linkId,
         }))
       ),
-      findSource(db, input)?.version_id ?? null
-    ) as SourceLinkRow[]
-  return rows.map(sourceLinkRef)
+      input.projectId
+    ) as (SourceLinkRow & { readonly source_id: string })[]
+  return rows.map((row) => ({ source: { projectionId: row.source_id }, ref: sourceLinkRef(row) }))
 }
 
 export function createdObjectIds(db: Database, input: ListCreatedObjectsInput): readonly string[] {

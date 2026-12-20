@@ -4,6 +4,7 @@ import type {
   EffectiveObjectChange,
   ObjectOverride,
   OntologyLinkRef,
+  ProjectionEntityRef,
   ProjectionSourceRef,
 } from "../../materialization/model"
 import {
@@ -100,7 +101,9 @@ export function planObjectRoot(
   state: MaterializationObjectState
 ): RootPlan {
   const source = entry.kind === "withdraw" ? state.source : assertedObject(entry)
-  assertOwnSource(input.source, state, entry)
+  if (entry.kind === "assert" && state.source) {
+    assertOwnSource(input.source, state.source.source, entry.root)
+  }
 
   const withdrawn = source ? null : withdrawnCreate(input, state)
   const override = withdrawn ? withdrawn.value : (state.override?.value ?? null)
@@ -220,18 +223,24 @@ function assertedObject(entry: SourceEntry): SourceObjectAssertion | null {
   return assertion?.kind === "object" ? { assertion } : null
 }
 
-/** Two projections never own one object, so a source of another id is one the code left behind. */
-function assertOwnSource(
+/**
+ * Refuses to assert what another source does: an object, a link, or the place of a cardinality-one
+ * link. Two projections never own the same, so the other source is one the code left behind.
+ */
+export function assertOwnSource(
   source: ProjectionSourceRef,
-  state: MaterializationObjectState,
-  entry: SourceEntry
+  owner: ProjectionSourceRef,
+  { kind, ref }: ProjectionEntityRef
 ): void {
-  const owner = state.source?.source.projectionId
-  if (entry.kind !== "assert" || owner === undefined || owner === source.projectionId) return
+  if (owner.projectionId === source.projectionId) return
 
+  const subject =
+    kind === "object"
+      ? `Object '${ref.objectTypeId}' '${ref.primaryId}'`
+      : `Link '${ref.linkId}' of '${ref.source.objectTypeId}' '${ref.source.primaryId}'`
   throw new MaterializationConflictError(
     "source-materialization",
-    `Object '${state.ref.objectTypeId}' '${state.ref.primaryId}' is already asserted by projection '${owner}'.`
+    `${subject} is already asserted by projection '${owner.projectionId}'.`
   )
 }
 

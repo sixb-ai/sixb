@@ -13,6 +13,7 @@ import type {
   ReadSourceRootsInput,
   SourceApplication,
   SourceRootWrite,
+  SourceScopeLink,
   StoredSourceRoot,
   WriteSourceChunkInput,
 } from "@sixb/core/storage"
@@ -157,7 +158,7 @@ export async function readStoredRoots(
 export async function listScopeLinks(
   sql: SQLClient,
   input: ListSourceScopeLinksInput
-): Promise<readonly OntologyLinkRef[]> {
+): Promise<readonly SourceScopeLink[]> {
   if (input.scopes.length === 0) return []
 
   const scopes = input.scopes.map(({ source, linkId }) => ({
@@ -165,17 +166,16 @@ export async function listScopeLinks(
     source_primary_id: source.primaryId,
     link_id: linkId,
   }))
-  const rows = await sql<SourceLinkRow[]>`
+  const rows = await sql<(SourceLinkRow & { readonly source_id: string })[]>`
     SELECT held.* FROM jsonb_to_recordset(${jsonParameter(sql, scopes)})
       AS requested(source_type_id TEXT, source_primary_id TEXT, link_id TEXT)
     CROSS JOIN LATERAL (
-      SELECT rows.source_type_id, rows.source_primary_id, rows.link_id, rows.target_type_id,
-        rows.target_primary_id
+      SELECT versions.source_id, rows.source_type_id, rows.source_primary_id, rows.link_id,
+        rows.target_type_id, rows.target_primary_id
       FROM ontology_source_rows AS rows
       JOIN ontology_source_roots AS roots ON roots.id = rows.root_id
         AND roots.project_id = ${input.projectId} AND roots.retired_at IS NULL AND NOT roots.deleted
       JOIN ontology_sources AS versions ON versions.version_id = roots.version_id
-        AND versions.source_id = ${input.source.projectionId}
         AND versions.status IN ${sql.unsafe(PUBLISHED)}
       WHERE rows.entity_kind = 'link'
         AND rows.source_type_id = requested.source_type_id
@@ -184,7 +184,7 @@ export async function listScopeLinks(
       OFFSET 0
     ) AS held
   `
-  return rows.map(sourceLinkRef)
+  return rows.map((row) => ({ source: { projectionId: row.source_id }, ref: sourceLinkRef(row) }))
 }
 
 export function createdObjectRows(sql: SQLClient, input: ListCreatedObjectsInput) {

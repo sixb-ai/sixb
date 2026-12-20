@@ -137,18 +137,38 @@ interface Definitions {
   readonly projections: ProjectionRegistry
 }
 
+/** The projections under other ids: what the code left behind still holds what these assert. */
+const renamedPeopleProjection = defineProjection("chunk_contract_renamed_people", Person)
+  .fromDataset(people)
+  .properties({ id: "id", name: "name" })
+  .withLinks({ desk: { link: Person.l.desk, sourceField: "team", target: Team } })
+const renamedDesksProjection = defineProjection("chunk_contract_renamed_desks", Person.l.desk)
+  .fromDataset(desks)
+  .sourceField("person")
+  .targetField("team")
+const renamedVisitsProjection = defineProjection("chunk_contract_renamed_visits", Person.l.visits)
+  .fromDataset(desks)
+  .sourceField("person")
+  .targetField("team")
+
 const definitions = define(Person, peopleProjection)
 const unrelatedPeople = define(Person, unrelatedPeopleProjection)
+const renamedPeople = define(Person, renamedPeopleProjection, [])
+const renamedLinks = define(Person, peopleProjection, [
+  renamedDesksProjection,
+  renamedVisitsProjection,
+])
 
 function define(
   person: typeof Person | typeof PersonWithCity,
-  peopleDefinition: ProjectionDefinition
+  peopleDefinition: ProjectionDefinition,
+  linkDefinitions: readonly ProjectionDefinition[] = [desksProjection, visitsProjection]
 ): Definitions {
   const ontology = new OntologyRegistry({ sources: [Team, person] })
   return {
     ontology,
     projections: new ProjectionRegistry({
-      projections: [peopleDefinition, teamsProjection, desksProjection, visitsProjection],
+      projections: [peopleDefinition, teamsProjection, ...linkDefinitions],
       ontology,
       datasetsById: datasets,
     }),
@@ -638,6 +658,61 @@ export function runProjectionChunksContractSuite<TStorage extends Storage>(
         expect(String(refused)).toContain("has cardinality one, but object 'p0' links to")
         expect(String(refused)).toContain("'t0'")
         expect(String(refused)).toContain("'t1'")
+      })
+    })
+
+    // Removal proof: never call `assertOwnSource`. Both sources then assert the same, and every later
+    // edit of it fails. The place of a single link, and a link of many, are each checked apart.
+    test("refuse what a source the code left behind still asserts", async () => {
+      await withProject({ rows: 1 }, async (project) => {
+        await project.run(teamsProjection.id, 1, [team("t0"), team("t1")])
+        await project.run(peopleProjection.id, 1, persons(1))
+        await project.run(desksProjection.id, 1, [
+          linkEntry(linkTo("p0", "desk", "t0")),
+          linkEntry(linkTo("p1", "desk", "t0")),
+        ])
+        await project.run(visitsProjection.id, 1, [linkEntry(linkTo("p0", "visits", "t0"))])
+
+        const refusals = [
+          {
+            projectionId: renamedPeopleProjection.id,
+            definitions: renamedPeople,
+            entry: entry(Person.id, "p0", { name: "renamed" }),
+            owner: peopleProjection.id,
+          },
+          {
+            projectionId: renamedPeopleProjection.id,
+            definitions: renamedPeople,
+            entry: entry(Person.id, "p1", { name: "renamed" }, [linkTo("p1", "desk", "t1")]),
+            owner: desksProjection.id,
+          },
+          {
+            projectionId: renamedDesksProjection.id,
+            definitions: renamedLinks,
+            entry: linkEntry(linkTo("p0", "desk", "t1")),
+            owner: desksProjection.id,
+          },
+          {
+            projectionId: renamedVisitsProjection.id,
+            definitions: renamedLinks,
+            entry: linkEntry(linkTo("p0", "visits", "t0")),
+            owner: visitsProjection.id,
+          },
+        ]
+        for (const [index, { projectionId, definitions, entry, owner }] of refusals.entries()) {
+          const refused = await project
+            .run(projectionId, index + 1, [entry], { definitions })
+            .catch((error: unknown) => error)
+          expect(refused).toMatchObject({
+            kind: "source-materialization",
+            message: expect.stringContaining(`is already asserted by projection '${owner}'`),
+          })
+        }
+
+        const ref = { objectTypeId: Person.id, primaryId: "p0" }
+        await project.edit({ id: "delete", kind: "object.delete", ref })
+        await project.edit({ id: "restore", kind: "object.restore", ref })
+        expect(await project.links()).toEqual(["p0 desk t0", "p0 visits t0"])
       })
     })
 

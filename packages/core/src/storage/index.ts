@@ -864,6 +864,7 @@ export type {
   SourceApplication,
   SourceChunkStep,
   SourceRootWrite,
+  SourceScopeLink,
   SourceVersion,
   StagedObjectValues,
   StagedUniqueKeys,

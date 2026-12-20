@@ -1,4 +1,4 @@
-import type { OntologyLinkRef, OntologyObjectRef } from "@sixb/core/internal/materialization"
+import type { OntologyObjectRef } from "@sixb/core/internal/materialization"
 import {
   activeSourceVersions,
   assertSourceProject as assertProjectAndSource,
@@ -15,6 +15,7 @@ import type {
   PurgeRetiredSourceRootsInput,
   ReadLiveSourceRootsInput,
   ReadSourceRootsInput,
+  SourceScopeLink,
   StoredSourceRoot,
   WriteSourceChunkInput,
 } from "@sixb/core/storage"
@@ -86,8 +87,8 @@ export class PgOntologySourceStorage implements OntologySourceStorage {
     return this.runRootOperation((sql) => readStoredRoots(sql, input))
   }
 
-  async listScopeLinks(input: ListSourceScopeLinksInput): Promise<readonly OntologyLinkRef[]> {
-    assertProjectAndSource(input)
+  async listScopeLinks(input: ListSourceScopeLinksInput): Promise<readonly SourceScopeLink[]> {
+    assertNonblank(input.projectId, "Source scope links project id")
     return this.runRootOperation((sql) => listScopeLinks(sql, input))
   }
 
