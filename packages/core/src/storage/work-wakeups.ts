@@ -1,6 +1,10 @@
+import type { EventLogStorage } from "./events"
 import type { Storage } from "./types"
 
-/** Work a worker claims from its table: one topic per kind of claim. */
+/**
+ * Work that waits in storage: one topic per kind of claim a worker makes, and the event log, for
+ * whoever reads it as it grows.
+ */
 export type WorkTopic =
   | "sync"
   | "pipeline"
@@ -8,6 +12,7 @@ export type WorkTopic =
   | "workflow"
   | "agent.turn"
   | "agent.node"
+  | "events"
   | `job:${string}`
 
 export interface WatchWorkInput {
@@ -94,14 +99,14 @@ export class InProcessWakeups implements WorkWakeups {
 /** The stores whose writes make work ready. */
 type WorkStores = Required<
   Pick<Storage, "syncRuns" | "pipelineRuns" | "projectionRuns" | "workflowRuns" | "agents" | "jobs">
->
+> & { readonly events: Pick<EventLogStorage, "append"> }
 
 /**
  * Makes the writes of `stores` that may leave work ready announce it. The PostgreSQL provider says
  * the same of its tables in `148-work-wakeups.sql`; the shared contract suite holds the two to it.
  */
 export function announceReadyWork(stores: WorkStores, wakeups: InProcessWakeups): void {
-  const { syncRuns, pipelineRuns, projectionRuns, workflowRuns, agents, jobs } = stores
+  const { syncRuns, pipelineRuns, projectionRuns, workflowRuns, agents, jobs, events } = stores
 
   // Runs of one sync, of one pipeline, and of one object or link projection, go one at a time: an end
   // lets the next one start.
@@ -136,6 +141,8 @@ export function announceReadyWork(stores: WorkStores, wakeups: InProcessWakeups)
     ["put", "retry", "handBack", "complete"],
     ({ kind }) => `job:${kind}` as const
   )
+
+  announceAfter(wakeups, events, ["append"], () => "events")
 }
 
 /** Overrides each of `store`'s `methods` by the same write, then the announcement of its topic. */

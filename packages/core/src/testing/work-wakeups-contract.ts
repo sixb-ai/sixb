@@ -11,6 +11,7 @@ export type WorkWakeupsContractStorage = Pick<
   Storage,
   | "agents"
   | "auth"
+  | "events"
   | "executions"
   | "jobs"
   | "pipelineRuns"
@@ -46,6 +47,7 @@ const TOPICS = [
   "workflow",
   "agent.turn",
   "agent.node",
+  "events",
   `job:${JOB}`,
   `job:${MARKER}`,
 ] as const satisfies readonly WorkTopic[]
@@ -118,7 +120,10 @@ export function runWorkWakeupsContractSuite<TStorage extends WorkWakeupsContract
       return [...new Set(heard)].filter((topic) => topic !== `job:${MARKER}`)
     }
 
-    const queueSync = (id: string, on: WorkWakeupsContractStorage = stores) =>
+    const queueSync = (
+      id: string,
+      on: Pick<WorkWakeupsContractStorage, "executions" | "syncRuns"> = stores
+    ) =>
       queueTestSyncRun(on, { id, projectId, syncId: "orders", datasetId: "orders", mode: "merge" })
 
     const queuePipeline = (id: string) =>
@@ -273,6 +278,20 @@ export function runWorkWakeupsContractSuite<TStorage extends WorkWakeupsContract
 
       const second = await claim()
       expect(await topicsOf(() => stores.jobs.handBack(second))).toEqual([`job:${JOB}`])
+    })
+
+    test("events wake those who read the log, appended alone or in a transaction", async () => {
+      const events = [{ type: "order.created", key: "Order:1", event: {} }]
+      await untilSettled()
+
+      // Waited for by name: a storage may announce events a moment after the write returned.
+      heard = []
+      await stores.events.append({ projectId, events })
+      await untilHeard(() => heard.includes("events"))
+
+      heard = []
+      await stores.transaction((tx) => tx.events.append({ projectId, events }))
+      await untilHeard(() => heard.includes("events"))
     })
 
     // A job asked for again while it runs waits as that once it is complete.

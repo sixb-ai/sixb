@@ -12,7 +12,7 @@ import type {
   UniquePropertyRef,
   UniqueValueEntry,
 } from "../ontology/unique-values"
-import type { Storage } from "../types"
+import type { Storage, StorageTransaction } from "../types"
 
 /** Objects read, and values inserted, per round of a property's backfill. */
 const BACKFILL_PAGE_ROWS = 1_000
@@ -251,7 +251,7 @@ async function namingProperty(property: UniquePropertyRef, run: () => Promise<vo
  * rename's dry run, which is always built again.
  */
 async function backfillProperty(
-  tx: Storage,
+  tx: StorageTransaction,
   projectId: string,
   property: DeclaredUniqueProperty,
   options: { readonly announce: boolean; readonly rebuild: boolean; readonly storedKey?: string }

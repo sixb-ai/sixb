@@ -11,6 +11,7 @@ import {
   admitRun,
   hasAutomaticRunProvenance,
   type RunAdmissionPrimitive,
+  type RunStores,
 } from "../workers/run-admission"
 import { findSyncConnections } from "./connections"
 import { SyncValidationError } from "./errors"
@@ -57,7 +58,7 @@ interface DispatchSyncRunInput extends SyncRunRequestOptions {
   readonly connectionId?: string
   readonly storage: Storage
   readonly createExecution: (executionId: string, runId: string) => Promise<CreateExecutionInput>
-  readonly validateExistingRun?: (run: SyncRunRecord, storage: Storage) => Promise<void>
+  readonly validateExistingRun?: (run: SyncRunRecord, storage: RunStores) => Promise<void>
   readonly validateExistingJoin?: (join: RunJoinRecord) => void
   /** A trigger, not a caller (see `AdmitRunInput`). */
   readonly automatic?: boolean
@@ -237,7 +238,9 @@ async function listSyncConnectionIds(
   return (await connections.list(sync.connector)).map((connection) => connection.id)
 }
 
-function requireSyncRunStorage(storage: Storage): NonNullable<Storage["syncRuns"]> {
+function requireSyncRunStorage(
+  storage: Pick<Storage, "syncRuns">
+): NonNullable<Storage["syncRuns"]> {
   if (!storage.syncRuns) throw new SyncValidationError("[Sixb] Sync run storage is not configured.")
   return storage.syncRuns
 }
@@ -250,7 +253,7 @@ function assertAutomaticDispatchInput(input: AutomaticSyncRunDispatchInput): voi
 }
 
 async function assertAutomaticExecutionIdentity(
-  storage: Storage,
+  storage: Pick<Storage, "executions">,
   projectId: string,
   input: AutomaticSyncRunDispatchInput,
   run: SyncRunRecord

@@ -10,7 +10,7 @@ import type {
   CreateConnectorConnectionRunInput,
 } from "../storage/connector-connections"
 import type { CreateExecutionInput } from "../storage/executions"
-import type { Storage } from "../storage/types"
+import type { Storage, StorageTransaction } from "../storage/types"
 
 export type ConnectorConnectionStorageContractStorage = Storage & {
   readonly connectorConnections: ConnectorConnectionStorage
@@ -1080,7 +1080,7 @@ function requestExecution(id: string): CreateExecutionInput {
   }
 }
 
-function requireTransactionConnections(storage: Storage): ConnectorConnectionStorage {
+function requireTransactionConnections(storage: StorageTransaction): ConnectorConnectionStorage {
   if (storage.connectorConnections) return storage.connectorConnections
   throw new Error("Connector connection storage is missing from the transaction facade.")
 }

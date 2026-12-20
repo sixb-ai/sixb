@@ -11,6 +11,7 @@ import { assertParamUsersActive } from "../shared/params/user-refs"
 import type {
   CreateExecutionInput,
   Storage,
+  StorageTransaction,
   WorkflowRunJoinRecord,
   WorkflowRunRecord,
   WorkflowRunSimulation,
@@ -210,7 +211,7 @@ export class WorkflowRunDispatcher implements WorkflowRunDispatchPort {
       }))
     )
 
-    const queueAll = async (tx: Storage) => {
+    const queueAll = async (tx: StorageTransaction) => {
       if (!tx.workflowRuns?.queueMany) {
         throw new WorkflowValidationError("[Sixb] Workflow run storage cannot queue a batch.")
       }

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, jest, test } from "bun:test"
 import {
   InMemoryBroker,
   InMemoryStorage,
-  type Storage,
+  type StorageTransaction,
   type StorageTransactionOptions,
 } from "../src"
 import { DomainEventService, OntologyOutboxDispatcher, type StoredDomainEvent } from "../src/events"
@@ -553,7 +553,7 @@ class TransactionTrackingStorage extends InMemoryStorage {
   transactionCount = 0
 
   override async transaction<T>(
-    run: (tx: Storage) => Promise<T> | T,
+    run: (tx: StorageTransaction) => Promise<T> | T,
     options?: StorageTransactionOptions
   ): Promise<T> {
     this.transactionCount += 1

@@ -112,7 +112,7 @@ async function createExecution(
   })
 }
 
-function requireAiUsage(storage: Storage): AiUsageStorage {
+function requireAiUsage(storage: Pick<Storage, "aiUsage">): AiUsageStorage {
   if (!storage.aiUsage) throw new Error("Expected AI usage storage")
   return storage.aiUsage
 }

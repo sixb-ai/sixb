@@ -4,8 +4,8 @@ import {
   type MigrationCapableStorage,
   type MigrationReport,
   type MigrationStatus,
-  type Storage,
   type StorageMigrator,
+  type StorageTransaction,
   type StorageTransactionOptions,
 } from "../src"
 import { StorageReadiness } from "../src/runtime/storage-readiness"
@@ -153,7 +153,7 @@ class ReadinessStorage extends InMemoryStorage implements MigrationCapableStorag
   }
 
   override async transaction<T>(
-    run: (tx: Storage) => Promise<T> | T,
+    run: (tx: StorageTransaction) => Promise<T> | T,
     options?: StorageTransactionOptions
   ): Promise<T> {
     this.transactionCalls += 1

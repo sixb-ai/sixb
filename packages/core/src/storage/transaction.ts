@@ -1,10 +1,10 @@
 import { StorageTransactionError } from "./errors"
 import { createObjectOperationScope } from "./operation-scope"
-import type { Storage } from "./types"
+import type { StorageTransaction } from "./types"
 
 type ObjectLike = Record<PropertyKey, unknown>
 
-export function createTransactionStorageProxy<T extends Storage>(
+export function createTransactionStorageProxy<T extends StorageTransaction>(
   target: T,
   isActive: () => boolean
 ): T {

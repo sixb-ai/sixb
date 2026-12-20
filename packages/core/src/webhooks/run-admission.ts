@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto"
 import { createPrimitiveExecutionRecord } from "../execution/durable"
-import type { ExecutionRecord, Storage, WebhookRunExecution, WebhookRunRecord } from "../storage"
+import type {
+  ExecutionRecord,
+  Storage,
+  StorageTransaction,
+  WebhookRunExecution,
+  WebhookRunRecord,
+} from "../storage"
 import {
   canRetryWebhookRun,
   ExecutionStorageError,
@@ -60,7 +66,7 @@ export async function admitWebhookRun(input: AdmitWebhookRunInput): Promise<Admi
 }
 
 async function admitWebhookRunTransaction(
-  storage: Storage,
+  storage: StorageTransaction,
   input: AdmitWebhookRunInput
 ): Promise<AdmitWebhookRunResult> {
   const runs = requireWebhookRunStorage(storage)
@@ -140,7 +146,7 @@ function assertSameDelivery(existing: WebhookRunRecord, input: AdmitWebhookRunIn
 }
 
 async function requireWebhookExecution(
-  storage: Storage,
+  storage: StorageTransaction,
   run: WebhookRunRecord
 ): Promise<ExecutionRecord> {
   const execution = await storage.executions.getById({
@@ -156,7 +162,9 @@ async function requireWebhookExecution(
   return execution
 }
 
-function requireWebhookRunStorage(storage: Storage): NonNullable<Storage["webhookRuns"]> {
+function requireWebhookRunStorage(
+  storage: StorageTransaction
+): NonNullable<Storage["webhookRuns"]> {
   if (!storage.webhookRuns) {
     throw new WebhookRunError("[Sixb] Webhook run storage is not configured.")
   }

@@ -418,7 +418,7 @@ async function assertParentActive(
   )
 }
 
-function requireArtifacts(storage: Storage) {
+function requireArtifacts(storage: Pick<Storage, "artifacts">) {
   if (!storage.artifacts) {
     throw new ArtifactRequestError(
       "storage_unavailable",
@@ -428,7 +428,7 @@ function requireArtifacts(storage: Storage) {
   return storage.artifacts
 }
 
-function requireAgents(storage: Storage): AgentStorage {
+function requireAgents(storage: Pick<Storage, "agents">): AgentStorage {
   if (!storage.agents) throw new Error("[Sixb] Agent runs need storage that holds them.")
   return storage.agents
 }

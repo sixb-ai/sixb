@@ -1,6 +1,6 @@
 import { captureSixbFailure } from "../errors/internal"
 import type { SixbFailure } from "../errors/types"
-import type { RunExecution, Storage } from "../storage"
+import type { RunExecution, Storage, StorageTransaction } from "../storage"
 import { AGENT_RUN_FAILURE_CODES } from "../storage/agents/types"
 import type {
   WorkflowNodeRunRecord,
@@ -100,7 +100,7 @@ class MovedOn extends Error {
 }
 
 /** What the run waited on ends with it: an agent step still going. */
-async function endWaitOf(tx: Storage, nodeRun: WorkflowNodeRunRecord, error: unknown) {
+async function endWaitOf(tx: StorageTransaction, nodeRun: WorkflowNodeRunRecord, error: unknown) {
   const { projectId } = nodeRun
   if (nodeRun.nodeType !== "agent" || !tx.workflowRuns) return
 

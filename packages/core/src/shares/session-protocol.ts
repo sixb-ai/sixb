@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto"
 import { formatSessionCookieValue, parseSessionCookieValue } from "../auth/sessions"
 import type { SixbHostView } from "../runtime"
-import type { ShareGrantRecord, ShareSessionRecord, Storage } from "../storage"
+import type { ShareGrantRecord, ShareSessionRecord, Storage, StorageTransaction } from "../storage"
 import { ShareSessionStorageError } from "../storage"
 import { type ShareAccessPlan, snapshotShareAccessPlan } from "./access-plan"
 import { compileShareAccessPlan } from "./compiler"
@@ -136,7 +136,7 @@ export class SharedSessionProtocol {
     const now = this.currentTime()
     const tokenHash = sha256(credential.sessionSecret)
 
-    const check = async (tx: Storage) => {
+    const check = async (tx: StorageTransaction) => {
       const sessions = requireSessions(tx)
       const current = await sessions.getById({
         projectId: this.host.projectId,
@@ -184,7 +184,7 @@ export class SharedSessionProtocol {
   ): Promise<SharedSessionContext | null> {
     const now = this.currentTime()
 
-    const check = async (tx: Storage) => {
+    const check = async (tx: StorageTransaction) => {
       const session = await requireSessions(tx).getById({
         projectId: this.host.projectId,
         id: context.sessionId,
@@ -290,7 +290,7 @@ function effectiveAccess(host: SixbHostView, grant: ShareGrantRecord): ShareAcce
 }
 
 async function activeGrant(
-  storage: Storage,
+  storage: Pick<Storage, "auth" | "shareGrants">,
   projectId: string,
   grantId: string,
   now: Date
@@ -310,7 +310,9 @@ function lastsWith(session: ShareSessionRecord, grant: ShareGrantRecord): boolea
   )
 }
 
-function requireSessions(storage: Storage): NonNullable<Storage["shareSessions"]> {
+function requireSessions(
+  storage: Pick<Storage, "shareSessions">
+): NonNullable<Storage["shareSessions"]> {
   if (!storage.shareSessions) {
     throw new Error("[Sixb] Shared session storage is not configured.")
   }

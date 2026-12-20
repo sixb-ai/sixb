@@ -9,6 +9,7 @@ import type { AuthStorage } from "./auth"
 import type { HostedBranchStorage } from "./branches"
 import type { ConnectorConnectionStorage } from "./connector-connections"
 import type { DatasetIngestStorage } from "./dataset-ingest"
+import type { EventLogStorage, EventLogTransaction } from "./events"
 import type { ExecutionStorage } from "./executions"
 import type { FileDownloadGrantStorage } from "./file-download-grants"
 import type { FileUploadSessionStore } from "./file-upload-sessions"
@@ -424,6 +425,8 @@ export interface Storage {
   hostedBranches?: HostedBranchStorage
   maintenanceHeartbeats?: MaintenanceHeartbeatStorage
   lakeRetentionRuns?: LakeRetentionRunStorage
+  /** What happened in the project, written with the change that caused it. */
+  readonly events: EventLogStorage
   /** Work that belongs to no run, claimed and leased as runs are. */
   jobs: JobStorage
   /** Wakes idle workers when there is work to claim. Without it, they look every second. */
@@ -442,7 +445,7 @@ export interface Storage {
    * throws, writes performed through any of those capabilities must roll back together.
    */
   transaction<T>(
-    run: (tx: Storage) => Promise<T> | T,
+    run: (tx: StorageTransaction) => Promise<T> | T,
     options?: StorageTransactionOptions
   ): Promise<T>
 
@@ -454,4 +457,9 @@ export interface Storage {
    * broker first, or the final publication loses the rows it was reading.
    */
   close?(): void | Promise<void>
+}
+
+/** A storage inside one of its transactions. It writes the event log, and cannot read it. */
+export interface StorageTransaction extends Omit<Storage, "events"> {
+  readonly events: EventLogTransaction
 }

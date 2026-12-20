@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { InMemoryStorage, type Storage } from "../src"
+import { InMemoryStorage, type Storage, type StorageTransaction } from "../src"
 import { claimTestWorkflowRun, createTestWorkflowExecution } from "../src/testing"
 import { cancelWorkflowChildren } from "../src/workflows/cancel"
 
@@ -61,7 +61,7 @@ test("a cascade goes on past a child it could not end, until none it has not tri
     workflowRuns: runs,
     executions: storage.executions,
     transaction: <T>(
-      write: (tx: Storage) => Promise<T>,
+      write: (tx: StorageTransaction) => Promise<T>,
       options?: Parameters<Storage["transaction"]>[1]
     ) =>
       storage.transaction((tx) => {

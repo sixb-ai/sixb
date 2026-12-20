@@ -17,6 +17,8 @@ import {
 } from "../connector-connections"
 import { type DatasetIngestStorage, InMemoryDatasetIngestStorage } from "../dataset-ingest"
 import { StorageTransactionError } from "../errors"
+import { type EventLogStorage, InMemoryEventLogStorage } from "../events"
+import { inMemoryEventLogTransaction } from "../events/in-memory"
 import { InMemoryExecutionStorage } from "../executions/in-memory"
 import type { ExecutionStorage } from "../executions/types"
 import {
@@ -41,6 +43,7 @@ import { ProviderMaterializationTransactionLifecycle } from "../ontology/provide
 import {
   createAgentOperationScope,
   createAuthOperationScope,
+  createEventLogOperationScope,
   createJoinableRunOperationScope,
   createObjectOperationScope,
   createOntologyOperationScope,
@@ -56,7 +59,7 @@ import { InMemorySyncRunStorage, type SyncRunStorage } from "../sync-runs"
 import type { TimeseriesStorage } from "../timeseries"
 import { InMemoryTimeseriesStorage } from "../timeseries/store"
 import { createTransactionStorageProxy, throwNestedStorageTransaction } from "../transaction"
-import type { Storage, StorageTransactionOptions } from "../types"
+import type { Storage, StorageTransaction, StorageTransactionOptions } from "../types"
 import { InMemoryWebhookRunStorage, type WebhookRunStorage } from "../webhook-runs"
 import { announceReadyWork, InProcessWakeups, type WorkWakeups } from "../work-wakeups"
 import { InMemoryWorkflowRunStorage, type WorkflowRunStorage } from "../workflow-runs"
@@ -160,6 +163,7 @@ export class InMemoryStorage implements Storage {
   private readonly branchStorage = new InMemoryHostedBranchStorage()
   private readonly maintenanceHeartbeatStorage = new InMemoryMaintenanceHeartbeatStorage()
   private readonly lakeRetentionRunStorage = new InMemoryLakeRetentionRunStorage()
+  private readonly eventLog = new InMemoryEventLogStorage()
   private readonly jobStorage = new InMemoryJobStorage()
   private readonly connectorConnectionStorage: InMemoryConnectorConnectionStorage
   private readonly activityStorage = new InMemoryActivityStorage()
@@ -184,6 +188,7 @@ export class InMemoryStorage implements Storage {
   readonly hostedBranches: HostedBranchStorage
   readonly maintenanceHeartbeats: MaintenanceHeartbeatStorage
   readonly lakeRetentionRuns: LakeRetentionRunStorage
+  readonly events: EventLogStorage
   readonly jobs: JobStorage
   private readonly ownWakeups = new InProcessWakeups()
   readonly wakeups: WorkWakeups = this.ownWakeups
@@ -214,6 +219,7 @@ export class InMemoryStorage implements Storage {
         projectionRuns: this.projectionRunStorage,
         workflowRuns: this.workflowRunStorage,
         agents: this.agentStorage,
+        events: this.eventLog,
         jobs: this.jobStorage,
       },
       this.ownWakeups
@@ -249,6 +255,7 @@ export class InMemoryStorage implements Storage {
       scope
     )
     this.lakeRetentionRuns = createOperationScopedFacade(this.lakeRetentionRunStorage, scope)
+    this.events = createEventLogOperationScope(this.eventLog, scope)
     this.jobs = createOperationScopedFacade(this.jobStorage, scope)
     this.connectorConnections = createOperationScopedFacade(this.connectorConnectionStorage, scope)
     this.activity = createOperationScopedFacade(this.activityStorage, scope)
@@ -367,7 +374,7 @@ export class InMemoryStorage implements Storage {
    * transactions one at a time, which is at least as strong as `serializable`.
    */
   async transaction<T>(
-    run: (tx: Storage) => Promise<T> | T,
+    run: (tx: StorageTransaction) => Promise<T> | T,
     _options: StorageTransactionOptions = {}
   ): Promise<T> {
     const inheritedTransactionToken = this.transactionScope.getStore()
@@ -456,7 +463,7 @@ export class InMemoryStorage implements Storage {
     }
   }
 
-  private createTransactionStorage(): Storage {
+  private createTransactionStorage(): StorageTransaction {
     return {
       objects: this.objectStorage,
       timeseries: this.timeseriesStorage,
@@ -482,6 +489,7 @@ export class InMemoryStorage implements Storage {
       hostedBranches: this.branchStorage,
       maintenanceHeartbeats: this.maintenanceHeartbeatStorage,
       lakeRetentionRuns: this.lakeRetentionRunStorage,
+      events: inMemoryEventLogTransaction(this.eventLog),
       jobs: this.jobStorage,
       connectorConnections: this.connectorConnectionStorage,
       activity: this.activityStorage,
@@ -518,6 +526,7 @@ export class InMemoryStorage implements Storage {
       hostedBranches: this.branchStorage.snapshot(),
       maintenanceHeartbeats: this.maintenanceHeartbeatStorage.snapshot(),
       lakeRetentionRuns: this.lakeRetentionRunStorage.snapshot(),
+      events: this.eventLog.snapshot(),
       jobs: this.jobStorage.snapshot(),
       connectorConnections: this.connectorConnectionStorage.snapshot(),
       activity: this.activityStorage.snapshot(),
@@ -549,6 +558,7 @@ export class InMemoryStorage implements Storage {
     this.branchStorage.restore(snapshot.hostedBranches)
     this.maintenanceHeartbeatStorage.restore(snapshot.maintenanceHeartbeats)
     this.lakeRetentionRunStorage.restore(snapshot.lakeRetentionRuns)
+    this.eventLog.restore(snapshot.events)
     this.jobStorage.restore(snapshot.jobs)
     this.connectorConnectionStorage.restore(snapshot.connectorConnections)
     this.activityStorage.restore(snapshot.activity)
@@ -580,6 +590,7 @@ export interface InMemoryStorageSnapshot {
   readonly hostedBranches: ReturnType<InMemoryHostedBranchStorage["snapshot"]>
   readonly maintenanceHeartbeats: ReturnType<InMemoryMaintenanceHeartbeatStorage["snapshot"]>
   readonly lakeRetentionRuns: ReturnType<InMemoryLakeRetentionRunStorage["snapshot"]>
+  readonly events: ReturnType<InMemoryEventLogStorage["snapshot"]>
   readonly jobs: ReturnType<InMemoryJobStorage["snapshot"]>
   readonly connectorConnections: ReturnType<InMemoryConnectorConnectionStorage["snapshot"]>
   readonly activity: ReturnType<InMemoryActivityStorage["snapshot"]>

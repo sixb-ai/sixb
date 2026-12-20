@@ -1,7 +1,7 @@
 import type { OntologyObjectRef, ProjectionCommitResult } from "../../materialization/model"
 import { objectRefKey } from "../../materialization/refs"
 import type { IncidentLinkPosition } from "../../storage/ontology"
-import type { MaterializerContext, MaterializerStorage } from "../context"
+import type { MaterializerContext, MaterializerTransaction } from "../context"
 import { linkWork, planLink } from "../effective/links"
 import { loadState } from "../effective/load-state"
 import { incidentLinkLocks } from "../execution/commit-locks"
@@ -53,7 +53,7 @@ export async function applyLinks(
 
 async function applyInTransaction(
   context: MaterializerContext,
-  storage: MaterializerStorage,
+  storage: MaterializerTransaction,
   commit: SourceCommit,
   walk: LinkWalk,
   alone: boolean

@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import type { AgentStorage } from "./agents"
 import type { AuthStorage } from "./auth"
+import type { EventLogStorage } from "./events"
 import type { ObjectStorage } from "./objects"
 import { createGuardedObjectReadStorage, requireObjectReadScopeFactory } from "./objects/guard"
 import type { OntologyStorage } from "./ontology"
@@ -355,6 +356,15 @@ export function createJoinableRunOperationScope<T extends { readonly joins: RunJ
 ): T {
   const joins: RunJoinStorage = createOperationScopedFacade(target.joins, scope)
   return createOperationScopedFacade<T>(target, scope, { joins } as Partial<T>)
+}
+
+export function createEventLogOperationScope<T extends EventLogStorage>(
+  target: T,
+  scope: StorageOperationScope
+): T {
+  return createOperationScopedFacade<EventLogStorage>(target, scope, {
+    readers: createOperationScopedFacade(target.readers, scope),
+  }) as T
 }
 
 function isAsyncFunction(value: unknown): value is (...args: unknown[]) => Promise<unknown> {

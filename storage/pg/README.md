@@ -266,13 +266,50 @@ code made it.
 - **A run that falls asleep notifies only when it wakes soon.** It frees nothing, and an idle worker
   looks again within 5 s, so only a `wake_at` due within 10 s notifies. Otherwise every run that
   sleeps would wake every worker into a look that finds nothing.
-- **Ontology commits notify nobody by themselves.** PostgreSQL takes one lock for the whole server
-  from a transaction's notification to the end of its commit, so transactions that notify commit one
-  after the other. The outbox has no trigger for that reason. A transaction that queues a run or a job
-  does notify; keep it short.
+- **Notifying is the end of a transaction.** PostgreSQL takes one lock for the whole server when a
+  transaction that notified commits, and holds it to the end of that commit, so those commits follow
+  one another: one commit per flush of the disk. Queueing a run can pay that; every commit that logs
+  events could not. So no trigger announces events: the process that committed them does, after
+  (`announceEvents`), at most every few milliseconds, in a statement that does not wait for the disk.
+  If the process dies in between, readers find the events at their next look.
 
 A table whose rows workers claim needs its triggers here, its topic in `WorkTopic`, its writes in
 `announceReadyWork`, and when its held or delayed rows are ready in `READY_AT`.
+
+### Event log
+
+`storage.events` holds what happened in each project, in one order every reader sees, and each event
+is written in the transaction that caused it. Transactions run at once and end in any order, so an
+event's place cannot be given when it is written: a reader past a larger place would never see a
+smaller one that commits later.
+
+- **Batches.** An append writes its events as a batch, with their rank in it. The batch's last event
+  carries the batch's size, which fires `event_log_committed`, a deferred constraint trigger.
+- **A commit draws a ticket.** The trigger adds the batch's row to `event_log_placements` with a
+  number drawn from a sequence, one per transaction. It runs inside COMMIT, under no lock, so commits
+  never wait for each other. If B wrote an object after A committed, or waited for a lock of A's, A
+  drew the smaller one. Draw it nowhere else: a transaction that logged, then waited for another one,
+  would come before it. The sequence must keep no cache.
+- **Readers give the positions.** `read`, `end`, `append`, `trim` and `readers.lag` first call
+  `place_event_batches`: under the project's advisory lock, it numbers what committed since the last
+  call, in the order of tickets. Whoever sees a commit sees those it followed, so they are numbered
+  before it. A commit seen late is numbered late, past every position already read. With nothing to
+  number, it reads one index and takes no lock.
+- **In small transactions.** The procedure commits every ten thousand batches, so a backlog is never
+  one long transaction, and a reader that dies leaves the rest to the next. Each transaction takes
+  the lock in one statement and numbers in the next, which then sees what the last holder wrote.
+- **A key is a batch of its own.** An event with an idempotency key may already be there. Alone in
+  its batch, it leaves nothing behind when it is skipped.
+- **Cursors** are `e1.<position>.<rank>`. They name nothing of the server, so a dump restored
+  elsewhere keeps reading.
+- **A read is one statement**, so what it calls the end is what its events were read against. It
+  walks placements until they hold a page, then reads those batches alone.
+- **Trims** delete whole batches, oldest first, and record the last one in `event_log_trims`: a
+  cursor before it has expired. `event_log_readers` keeps how far each named reader got.
+- **Numbered rows stay in the index on rows to number until a vacuum.** A transaction left open for
+  hours in this database, such as a dump, keeps them there, and every read walks past them: about
+  8 ms per read for each 100,000 commits since it opened. After an hour at 100 commits a second,
+  that is 30 ms a read. Commits are not slowed.
 
 ## Concurrent commits
 

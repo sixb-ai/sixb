@@ -8,6 +8,7 @@ import type {
   MigrationCapableStorage,
   Storage,
   StorageMigrator,
+  StorageTransaction,
   StorageTransactionOptions,
 } from "@sixb/core"
 import { ProviderMaterializationTransactionLifecycle } from "@sixb/core/internal/ontology-storage-provider"
@@ -20,6 +21,7 @@ import {
 import {
   createAgentOperationScope,
   createAuthOperationScope,
+  createEventLogOperationScope,
   createJoinableRunOperationScope,
   createObjectOperationScope,
   createOntologyOperationScope,
@@ -48,6 +50,7 @@ import { SqliteAuthStorage } from "./auth-storage"
 import { SqliteStorageBranches } from "./branches"
 import { SqliteConnectorConnectionStorage } from "./connector-connection-storage"
 import { SqliteDatasetIngestStorage } from "./dataset-ingest-storage"
+import { SqliteEventLogStorage } from "./event-log-storage"
 import { SqliteExecutionStorage } from "./execution-storage"
 import { SqliteFileDownloadGrantStorage } from "./file-download-grant-storage"
 import { SqliteFileUploadSessionStorage } from "./file-upload-session-storage"
@@ -119,6 +122,7 @@ export class SqliteStorage implements MigrationCapableStorage {
   readonly fileDownloadGrants: SqliteFileDownloadGrantStorage
   readonly maintenanceHeartbeats: SqliteMaintenanceHeartbeatStorage
   readonly lakeRetentionRuns: SqliteLakeRetentionRunStorage
+  readonly events: SqliteEventLogStorage
   readonly jobs: SqliteJobStorage
   readonly activity: SqliteActivityStorage
   private readonly ownWakeups = new InProcessWakeups()
@@ -217,6 +221,7 @@ export class SqliteStorage implements MigrationCapableStorage {
     this.fileDownloadGrants = createOperationScopedFacade(stores.fileDownloadGrants, scope)
     this.maintenanceHeartbeats = createOperationScopedFacade(stores.maintenanceHeartbeats, scope)
     this.lakeRetentionRuns = createOperationScopedFacade(stores.lakeRetentionRuns, scope)
+    this.events = createEventLogOperationScope(stores.events, scope)
     this.jobs = createOperationScopedFacade(stores.jobs, scope)
     this.activity = createOperationScopedFacade(stores.activity, scope)
     this.migrators = options.path ? createSqliteStorageMigrators(options.path) : []
@@ -262,7 +267,7 @@ export class SqliteStorage implements MigrationCapableStorage {
    * snapshot connection; Postgres is where `isolation: "serializable"` maps to a real isolation level.
    */
   async transaction<T>(
-    run: (tx: Storage) => Promise<T> | T,
+    run: (tx: StorageTransaction) => Promise<T> | T,
     _options: StorageTransactionOptions = {}
   ): Promise<T> {
     if (this.transactionScope.getStore()) {
@@ -338,7 +343,7 @@ export class SqliteStorage implements MigrationCapableStorage {
 
   private createTransactionStorage(
     transactionContext: SqliteOntologyTransactionContext
-  ): Storage & { readonly ontology: SqliteOntologyStorage } {
+  ): StorageTransaction & { readonly ontology: SqliteOntologyStorage } {
     const stores = createSqliteStores(
       {
         db: this.connection.db,
@@ -353,6 +358,11 @@ export class SqliteStorage implements MigrationCapableStorage {
 
     return {
       ...stores,
+      events: {
+        append: async (input) => {
+          await stores.events.append(input)
+        },
+      },
       ping: async () => {
         this.connection.db.query("SELECT 1").get()
       },
@@ -435,6 +445,7 @@ function createSqliteStores(
     fileDownloadGrants: new SqliteFileDownloadGrantStorage(connection),
     maintenanceHeartbeats: new SqliteMaintenanceHeartbeatStorage(connection),
     lakeRetentionRuns: new SqliteLakeRetentionRunStorage(connection),
+    events: new SqliteEventLogStorage(connection),
     jobs: new SqliteJobStorage(connection),
     activity: new SqliteActivityStorage(connection),
   }
@@ -465,6 +476,7 @@ interface SqliteStoreSet {
   readonly fileDownloadGrants: SqliteFileDownloadGrantStorage
   readonly maintenanceHeartbeats: SqliteMaintenanceHeartbeatStorage
   readonly lakeRetentionRuns: SqliteLakeRetentionRunStorage
+  readonly events: SqliteEventLogStorage
   readonly jobs: SqliteJobStorage
   readonly activity: SqliteActivityStorage
 }

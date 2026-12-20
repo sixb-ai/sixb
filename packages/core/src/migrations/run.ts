@@ -483,7 +483,7 @@ function batchCommit(
 
 /** The run's execution, the kernel operation `ontology.migrate`, which every batch commit cites. */
 async function createRunExecution(
-  storage: Storage,
+  storage: Pick<Storage, "executions">,
   projectId: string,
   runId: string
 ): Promise<string> {
@@ -517,7 +517,7 @@ function migrationHash(migration: MigrationDefinition): string {
   return sha256Canonical({ id: migration.id, objectTypeId: migration.objectTypeId, steps })
 }
 
-function migrationStorage(storage: Storage): OntologyMigrationStorage {
+function migrationStorage(storage: Pick<Storage, "ontology">): OntologyMigrationStorage {
   if (storage.ontology.migrations) return storage.ontology.migrations
 
   throw new Error(

@@ -5,7 +5,7 @@ import type {
 } from "../../materialization/model"
 import { linkRefKey } from "../../materialization/refs"
 import type { MaterializationSession } from "../../storage/ontology"
-import type { MaterializerContext, MaterializerStorage } from "../context"
+import type { MaterializerContext, MaterializerTransaction } from "../context"
 import { linkWork } from "../effective/links"
 import { applyStagedWork, stageWorkBounded } from "../execution/work-executor"
 import type { TimedCommitIdentity } from "../shared/identity"
@@ -23,7 +23,7 @@ import type { EditWorkingState } from "./working-state"
  */
 export async function applyEditPlan(
   context: MaterializerContext,
-  storage: MaterializerStorage,
+  storage: MaterializerTransaction,
   session: MaterializationSession,
   input: {
     readonly operations: readonly OntologyEditOperation[]

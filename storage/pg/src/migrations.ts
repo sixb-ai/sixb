@@ -547,6 +547,7 @@ export const postgresStorageMigrations = defineStorageMigrations<PostgresMigrati
     pgSql("151-drop-replacement-plans", dropReplacementPlansSql),
     pgSql("152-telemetry-writers", telemetryWritersSql),
     pgSql("153-link-source-row-indexes", linkSourceRowIndexesSql),
+    pgSql("154-event-log", eventLogSql),
   ],
 })
 
@@ -748,3 +749,4 @@ import telemetryWritersSql from "./migrations/152-telemetry-writers.sql" with { 
 import linkSourceRowIndexesSql from "./migrations/153-link-source-row-indexes.sql" with {
   type: "text",
 }
+import eventLogSql from "./migrations/154-event-log.sql" with { type: "text" }

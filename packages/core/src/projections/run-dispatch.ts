@@ -281,7 +281,7 @@ async function persistProjectionRun(input: {
 }
 
 async function assertExistingRun(
-  storage: Storage,
+  storage: Pick<Storage, "executions">,
   run: ProjectionRunRecord,
   identity: ProjectionRunRecord["identity"]
 ): Promise<void> {
@@ -298,7 +298,7 @@ async function assertExistingRun(
 }
 
 async function resolveProducerExecution(
-  storage: Storage,
+  storage: Pick<Storage, "executions" | "syncRuns" | "pipelineRuns">,
   projectId: string,
   producer: DatasetProducer | undefined
 ): Promise<ExecutionRecord | null> {
@@ -357,7 +357,9 @@ function assertProducerId(producer: DatasetProducer, runOwnerId: string): void {
   )
 }
 
-function requireProjectionRunStorage(storage: Storage): NonNullable<Storage["projectionRuns"]> {
+function requireProjectionRunStorage(
+  storage: Pick<Storage, "projectionRuns">
+): NonNullable<Storage["projectionRuns"]> {
   if (storage.projectionRuns) return storage.projectionRuns
   throw new ProjectionValidationError("[Sixb] Projection run storage is not configured.")
 }

@@ -1,5 +1,5 @@
 import { expect } from "bun:test"
-import type { Storage } from "@sixb/core"
+import type { Storage, StorageTransaction } from "@sixb/core"
 import type { LanguageModelRequest } from "@sixb/core/models"
 import type { AgentStorage } from "@sixb/core/storage"
 import { messagesInput } from "../../../models/protocols/src/messages"
@@ -17,7 +17,7 @@ export function withJsonbKeyOrder<TStorage extends Storage>(storage: TStorage): 
     })
   const agents = (target: AgentStorage): AgentStorage =>
     overriding(target, { messages: messages(target.messages) })
-  const view = <T extends Storage>(target: T): T => {
+  const view = <T extends StorageTransaction | Storage>(target: T): T => {
     const members: Partial<Storage> = {
       ...(target.agents ? { agents: agents(target.agents) } : {}),
       transaction: (run, options) => target.transaction((tx) => run(view(tx)), options),

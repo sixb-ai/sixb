@@ -47,7 +47,7 @@ import {
 import type { AiLimitPolicyStatus } from "../storage/ai-limits/types"
 import type { PublishedArtifactVersion } from "../storage/artifacts/types"
 import type { ExecutionRecord } from "../storage/executions"
-import type { Storage } from "../storage/types"
+import type { StorageTransaction } from "../storage/types"
 import {
   type AgentTurnReadiness,
   announceAgentApprovals,
@@ -620,7 +620,7 @@ interface AgentThreadRewind {
  * checked, as the thread may have moved on since, and writes nothing when a check fails.
  */
 async function rewindAgentThread(
-  tx: Storage,
+  tx: StorageTransaction,
   agents: AgentStorage,
   input: {
     readonly projectId: string

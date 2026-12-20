@@ -174,6 +174,7 @@ export function branchSnapshot(
     hostedBranches: empty.hostedBranches,
     maintenanceHeartbeats: empty.maintenanceHeartbeats,
     lakeRetentionRuns: empty.lakeRetentionRuns,
+    events: empty.events,
     jobs: empty.jobs,
     connectorConnections: empty.connectorConnections,
     activity: empty.activity,

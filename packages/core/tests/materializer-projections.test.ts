@@ -11,7 +11,7 @@ import {
 import { createTestingScope } from "../src/execution/scopes"
 import { createEventId, createOntologyMaterializer, ProjectionRegistry } from "../src/materializer"
 import {
-  type Storage,
+  type StorageTransaction,
   StorageTransactionError,
   type StorageTransactionOptions,
 } from "../src/storage"
@@ -332,7 +332,7 @@ describe("ontology materializer projection replacement", () => {
       transactions = 0
 
       override async transaction<T>(
-        run: (tx: Storage) => Promise<T> | T,
+        run: (tx: StorageTransaction) => Promise<T> | T,
         options?: StorageTransactionOptions
       ): Promise<T> {
         this.transactions += 1
@@ -360,7 +360,7 @@ describe("ontology materializer projection replacement", () => {
       beforeNextTransaction?: () => Promise<void>
 
       override async transaction<T>(
-        run: (tx: Storage) => Promise<T> | T,
+        run: (tx: StorageTransaction) => Promise<T> | T,
         options?: StorageTransactionOptions
       ): Promise<T> {
         const before = this.beforeNextTransaction

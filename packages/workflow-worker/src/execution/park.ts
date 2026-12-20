@@ -1,4 +1,4 @@
-import type { Storage } from "@sixb/core"
+import type { StorageTransaction } from "@sixb/core"
 import { createSixbError } from "@sixb/core/internal/errors"
 import type {
   ParkedWorkflowRun,
@@ -19,7 +19,7 @@ export interface WorkflowParkInput {
    * wake that ends the run's wait meanwhile waits for this commit. Its `wakeAt` makes the run due,
    * for a wait already over when it is counted.
    */
-  readonly alongside?: (tx: Storage) => Promise<WorkflowParkAlongside>
+  readonly alongside?: (tx: StorageTransaction) => Promise<WorkflowParkAlongside>
 }
 
 export interface WorkflowParkAlongside {

@@ -5,14 +5,14 @@ import {
 import type { OntologyEditCommit } from "../../materialization/model"
 import { objectRefKey } from "../../materialization/refs"
 import { normalizeVector, vectorConfiguration, vectorSources } from "../../objects/vectors/profile"
-import type { Storage } from "../../storage"
+import type { StorageTransaction } from "../../storage"
 import { objectBatchKey } from "../../storage/objects/keys"
 import type { MaterializationSession, OntologyVectorStorage } from "../../storage/ontology"
 import type { MaterializerContext } from "../context"
 
 export async function commitVectorWrites(
   context: MaterializerContext,
-  storage: Storage,
+  storage: StorageTransaction,
   input: OntologyEditCommit,
   commitId: string,
   session: MaterializationSession

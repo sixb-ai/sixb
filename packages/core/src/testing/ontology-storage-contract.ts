@@ -818,7 +818,7 @@ export function runOntologyStorageContractSuite<TStorage extends OntologyStorage
         const untouched = claimed.find((row) => row.envelope.id !== reclaimed!.envelope.id)!
 
         let conflict: unknown
-        const settle = async (tx: OntologyContractStorage) => {
+        const settle = async (tx: Pick<Storage, "ontology">) => {
           try {
             await tx.ontology.outbox.markPublished({
               projectId: "contract-project",
