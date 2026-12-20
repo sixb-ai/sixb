@@ -82,6 +82,8 @@ In development, `bun sixb dev` starts these services together. Use the separate 
 
 ## Migrations
 
+Two versions of your project don't run side by side when the new one brings storage migrations: stop every process of the old one first. [`sixb deploy`](servers.md) does this for you.
+
 API, worker, and orchestrator processes apply storage migrations at startup. If your release step already ran them, pass `--no-migrate` or set `SIXB_SKIP_MIGRATION=1` on those processes.
 
 PostgreSQL serializes concurrent migrations. With SQLite, run migrations separately before starting multiple processes against the same file.
