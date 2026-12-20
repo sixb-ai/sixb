@@ -1,7 +1,8 @@
 import type { SourceEntry } from "./source-entries"
 
 export interface ChunkLimits {
-  readonly rows: number
+  /** Entries a chunk takes, asked again as each one starts filling. */
+  readonly rows: () => number
   readonly bytes: number
   /** Chunks that may be applying at once, asked again before each one. */
   readonly inFlight: () => number
@@ -16,19 +17,22 @@ export interface ChunkLimits {
 export class ChunkQueue {
   private entries: SourceEntry[] = []
   private bytes = 0
+  /** What the chunk filling may take: it holds while the chunk fills. */
+  private rows: number
   private readonly applying = new Set<Promise<void>>()
   private failure: { readonly error: unknown } | null = null
 
   constructor(
     private readonly limits: ChunkLimits,
     private readonly apply: (entries: readonly SourceEntry[]) => Promise<void>
-  ) {}
+  ) {
+    this.rows = limits.rows()
+  }
 
   async add(...together: readonly SourceEntry[]): Promise<void> {
     const bytes = together.reduce((sum, entry) => sum + entry.bytes, 0)
     const fits =
-      this.entries.length + together.length <= this.limits.rows &&
-      this.bytes + bytes <= this.limits.bytes
+      this.entries.length + together.length <= this.rows && this.bytes + bytes <= this.limits.bytes
     if (!fits && this.entries.length > 0) await this.submit()
 
     for (const entry of together) this.entries.push(entry)
@@ -37,7 +41,7 @@ export class ChunkQueue {
 
   /** Whether this many more entries join the chunk that is filling. */
   hasRoomFor(rows: number): boolean {
-    return this.entries.length + rows <= this.limits.rows
+    return this.entries.length + rows <= this.rows
   }
 
   /** Waits for the chunks that are applying. */
@@ -83,6 +87,7 @@ export class ChunkQueue {
     const { entries } = this
     this.entries = []
     this.bytes = 0
+    this.rows = this.limits.rows()
     return entries
   }
 }
