@@ -16,6 +16,9 @@ Sixb packages are versioned independently. Each release entry names the packages
 - Opening an object stays fast on PostgreSQL while others run slow searches or wait to edit the same
   objects: such work never takes a process's last connection.
 - On PostgreSQL, edits and Actions on different objects no longer make each other fail or wait.
+- A projection applies its dataset version in small commits. App edits and Actions go on between
+  them, and a run that stops resumes without writing again what it had applied.
+- `sixb serve` runs several projections and workflows at once on PostgreSQL.
 
 ### Upgrade notes
 
@@ -28,15 +31,25 @@ Sixb packages are versioned independently. Each release entry names the packages
   leaves, so a deployment's three services take 26, and 46 during a deploy. Set
   `SIXB_DB_CONNECTIONS` to give a process more; options that don't fit it stop the process at
   startup. See [Database connections](docs/deployment/overview.md#database-connections).
+- A process that runs workers opens up to 3 PostgreSQL connections outside its pool: 2 to renew its
+  runs and 1 to hear of queued work. Count them where the server's connections are few.
+- PostgreSQL 14 is the oldest version supported.
 - Remove `maxStreamingReads` from your `DuckLakeStorage` options: it is gone.
   `maxConcurrentOperations` limits reads and writes together.
 - DuckDB takes less memory by default: 60% of what the process may use, which is a container's
   limit, or a third of the machine. Set `SIXB_HOST_PROCESSES` when another number of Sixb processes
   share the machine, as `sixb deploy` does, or set `memory_limit` yourself.
+- Give projection workers local disk: rows that wait for others go to the system's temporary
+  directory. Plan for as much as your largest dataset, or point `TMPDIR` to a directory that has it.
 - A pipeline run whose input dataset has no version yet ends `cancelled`, with the code
   `pipeline.inputs_not_ready`, instead of `failed`.
 - To keep one pipeline or sync at a time, pass `--concurrency` or set
   `SIXB_PIPELINE_WORKER_CONCURRENCY` and `SIXB_SYNC_WORKER_CONCURRENCY`.
+- While a projection runs, some objects show the new version and others the previous one, and a run
+  that fails keeps what it applied. A workflow that needs the whole version waits for the run to end
+  `succeeded`.
+- A projection refuses a version where more than 20,000 objects exchange unique values in one
+  circle. The error says how to make the change in two versions.
 
 ## 2026-12-19 — Sixb 0.2.17
 
