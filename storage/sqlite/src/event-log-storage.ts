@@ -1,10 +1,8 @@
 import type { Database } from "bun:sqlite"
 import {
-  assertEventCursorHeld,
+  EVENT_CURSORS,
   type EventLogRow,
   eventLogRow,
-  formatEventCursor,
-  parseEventCursor,
   parseEventLogRow,
 } from "@sixb/core/internal/storage"
 import type {
@@ -81,7 +79,7 @@ export class SqliteEventLogStorage implements EventLogStorage {
   }
 
   async end(input: { readonly projectId: string }): Promise<EventCursor> {
-    return formatEventCursor(this.bounds(input.projectId).end)
+    return EVENT_CURSORS.format(this.bounds(input.projectId).end)
   }
 
   async trim(input: TrimEventsInput): Promise<number> {
@@ -118,7 +116,7 @@ export class SqliteEventLogStorage implements EventLogStorage {
     const { trimmed, end } = this.bounds(input.projectId)
     const after = input.after === undefined ? trimmed : parsePosition(input.after)
     if (input.after !== undefined) {
-      assertEventCursorHeld(input.after, [after], { trimmed: [trimmed], end: [end] })
+      EVENT_CURSORS.assertHeld(input.after, [after], { trimmed: [trimmed], end: [end] })
     }
 
     const types = input.types ?? []
@@ -137,7 +135,7 @@ export class SqliteEventLogStorage implements EventLogStorage {
       return { events, cursor: events.at(-1)!.cursor, hasMore: true }
     }
     // Nothing else matches up to the end, so the next page starts there.
-    return { events, cursor: formatEventCursor(end), hasMore: false }
+    return { events, cursor: EVENT_CURSORS.format(end), hasMore: false }
   }
 
   private bounds(projectId: string): { readonly trimmed: number; readonly end: number } {
@@ -158,7 +156,7 @@ class SqliteEventReaderStorage implements EventReaderStorage {
 
   async position(input: EventReaderInput): Promise<EventCursor | null> {
     const position = this.stored(input)
-    return position === null ? null : formatEventCursor(position)
+    return position === null ? null : EVENT_CURSORS.format(position)
   }
 
   async advance(input: EventReaderInput & { readonly cursor: EventCursor }): Promise<void> {
@@ -205,9 +203,9 @@ class SqliteEventReaderStorage implements EventReaderStorage {
 }
 
 function parsePosition(cursor: EventCursor): number {
-  return parseEventCursor(cursor, 1)[0]!
+  return EVENT_CURSORS.parse(cursor, 1)[0]!
 }
 
 function toLoggedEvent(row: StoredEventRow): LoggedEvent {
-  return parseEventLogRow(row, formatEventCursor(row.position))
+  return parseEventLogRow(row, EVENT_CURSORS.format(row.position))
 }

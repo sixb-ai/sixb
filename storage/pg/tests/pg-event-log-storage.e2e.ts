@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
-import { type EventCursor, EventCursorExpiredError, type EventLogEntry } from "@sixb/core/storage"
+import { type EventCursor, type EventLogEntry, StorageCursorExpiredError } from "@sixb/core/storage"
 import { runEventLogStorageContractSuite } from "@sixb/core/testing"
 import type { PostgresStorage } from "../src"
 import { createPgClient, type SQL, type SQLClient } from "../src/pg-client"
@@ -353,7 +353,7 @@ describe("PostgresStorage event log, with several transactions at once", () => {
 
     expect((await follow()).types).toEqual(["3"])
     expect(await follow(start).catch((error: unknown) => error)).toBeInstanceOf(
-      EventCursorExpiredError
+      StorageCursorExpiredError
     )
   })
 

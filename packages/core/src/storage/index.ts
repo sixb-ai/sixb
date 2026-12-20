@@ -13,6 +13,15 @@ export type { ReadonlyJsonObject, ReadonlyJsonValue } from "../json"
 export { stableJsonStringify } from "../json"
 export type { DatasetRow } from "../lake-storage/types"
 export type {
+  LogContext,
+  LogFields,
+  LogLevel,
+  LogRecord,
+  LogRunRef,
+  SixbRunKind,
+  StoredLogLine,
+} from "../logging/types"
+export type {
   PinnedDatasetVersion,
   ProjectionEntityRef,
   ProjectionExecution,
@@ -570,6 +579,7 @@ export {
   ConnectorConnectionStorageError,
   InMemoryConnectorConnectionStorage,
 } from "./connector-connections"
+export { StorageCursorExpiredError } from "./cursor"
 export type {
   AcquireDatasetIngestLeaseResult,
   AppendDatasetIngestDeliveryInput,
@@ -609,7 +619,7 @@ export type {
   ReadEventsInput,
   TrimEventsInput,
 } from "./events"
-export { EventCursorExpiredError, InMemoryEventLogStorage } from "./events"
+export { InMemoryEventLogStorage } from "./events"
 export type {
   AuthorizablePrincipal,
   AuthorizationRef,
@@ -994,6 +1004,17 @@ export type {
   RunJoinRecord,
   RunJoinStorage,
 } from "./run-joins"
+export type {
+  AppendLogsInput,
+  LogCursor,
+  LogFilter,
+  LogPage,
+  LogStorage,
+  ReadLogsInput,
+  TailLogsInput,
+  TrimLogsInput,
+} from "./run-logs"
+export { InMemoryLogStorage } from "./run-logs"
 export type {
   CreateShareGrantInput,
   GetShareGrantByIdInput,

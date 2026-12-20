@@ -19,7 +19,6 @@ import {
   prop,
   SixbHost,
 } from "@sixb/core"
-import { LOGS_STREAM } from "@sixb/core/internal/logging"
 import type { BeginDatasetWriteInput, LakeWriteSession } from "@sixb/core/lake-storage"
 import { PipelineWorker } from "../src"
 
@@ -294,16 +293,13 @@ describe("PipelineWorker", () => {
       versionId: datasetPayload.versionId,
     })
 
-    const { records } = await sixb.broker.read({
+    const { lines } = await sixb.storage.logs.read({
       projectId: sixb.id,
-      streamId: LOGS_STREAM.id,
-      names: ["pipeline.info"],
+      run: { kind: "pipeline", id: "run-queued" },
+      limit: 10,
     })
-    const line = records.find(
-      (record) => (record.payload as { message?: string }).message === "Cleaning customers"
-    )
-    expect(line?.key).toBe("pipeline:run-queued")
-    expect(line?.payload).toMatchObject({
+    const line = lines.find(({ message }) => message === "Cleaning customers")
+    expect(line).toMatchObject({
       level: "info",
       fields: { phase: "clean" },
       context: { stepId: "clean-customers", run: { kind: "pipeline", id: "run-queued" } },

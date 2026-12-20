@@ -3,6 +3,7 @@ import { moveOutboxToEventLog } from "../events/outbox-upgrade"
 import { ORCHESTRATOR_READER } from "../events/reader"
 import type { RuleProperties } from "../events/rule-properties"
 import { DEFAULT_EVENTS_MAX_BYTES, DEFAULT_EVENTS_RETENTION_MS } from "../events/service"
+import type { LoggingService } from "../logging/service"
 import type { VectorIndexingDispatcher } from "../objects/vectors/indexing-dispatch"
 import {
   type FileUploadSession,
@@ -39,6 +40,8 @@ interface OntologyMaintenanceDependencies {
   readonly storage: Storage
   /** What the events an earlier version left in its outbox keep when they move to the log. */
   readonly ruleProperties?: RuleProperties
+  /** Forgets what runs logged, past the project's retention. */
+  readonly logs?: Pick<LoggingService, "trim">
   readonly vectorIndexing?: VectorIndexingDispatcher
   /** Aborts the provider side of abandoned staged uploads. */
   readonly blobStorage?: BlobStorage
@@ -56,6 +59,7 @@ export class OntologyMaintenance {
   private readonly projectId: string
   private readonly storage: Storage
   private readonly ruleProperties: RuleProperties | undefined
+  private readonly logs: Pick<LoggingService, "trim"> | undefined
   private readonly vectorIndexing: VectorIndexingDispatcher | undefined
   private readonly blobStorage: BlobStorage | undefined
   readonly intervalMs: number
@@ -71,6 +75,7 @@ export class OntologyMaintenance {
     this.projectId = dependencies.projectId
     this.storage = dependencies.storage
     this.ruleProperties = dependencies.ruleProperties
+    this.logs = dependencies.logs
     this.vectorIndexing = dependencies.vectorIndexing
     this.blobStorage = dependencies.blobStorage
     this.intervalMs = positiveInteger(options.intervalMs ?? DEFAULT_INTERVAL_MS, "intervalMs")
@@ -172,6 +177,7 @@ export class OntologyMaintenance {
         }),
       failures
     )
+    await captureFailure(async () => this.logs?.trim(), failures)
     await captureFailure(() => this.purgeRetiredSources(started, signal), failures)
     const uploads = this.storage.fileUploadSessions
     if (uploads) {

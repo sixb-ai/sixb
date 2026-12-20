@@ -311,6 +311,13 @@ smaller one that commits later.
   8 ms per read for each 100,000 commits since it opened. After an hour at 100 commits a second,
   that is 30 ms a read. Commits are not slowed.
 
+### Run logs
+
+`storage.logs` holds what runs logged, outside any transaction of theirs. An append is one statement:
+it takes the project's log lock, then inserts its lines, so a position is given only once every smaller
+one is committed. A trim weighs lines by the primary key alone, then deletes them in batches, and
+`log_trims` keeps the last one gone.
+
 ## Concurrent commits
 
 Every ontology commit (an edit, a telemetry append, a chunk of a projection) runs at READ COMMITTED

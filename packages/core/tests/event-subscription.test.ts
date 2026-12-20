@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, jest, mock, test } from "bun:test"
 import { DomainEventService, type EventDraft, type StoredDomainEvent } from "../src/events"
-import { EventCursorExpiredError, InMemoryStorage, type ReadEventsInput } from "../src/storage"
+import { InMemoryStorage, type ReadEventsInput, StorageCursorExpiredError } from "../src/storage"
 
 const PROJECT = "project"
 
@@ -37,7 +37,7 @@ describe("event subscriptions", () => {
     const failure = await events
       .subscribe({ afterCursor: "1767225600000-0" }, received.handler)
       .catch((error: unknown) => error)
-    expect(failure).toBeInstanceOf(EventCursorExpiredError)
+    expect(failure).toBeInstanceOf(StorageCursorExpiredError)
   })
 
   // Removal proof: make `next` of events/feed.ts read the log itself where it waits for a look.
@@ -56,7 +56,7 @@ describe("event subscriptions", () => {
     expect(read).toHaveBeenCalledTimes(1)
   })
 
-  // Removal proof: drop `await` before `waitForSubscriber` in events/subscription.ts.
+  // Removal proof: drop `await` before `waitForSubscriber` in storage/subscription.ts.
   test("a handler gets its next batch when it is done with the last, and holds up no other", async () => {
     const { events, publish } = project()
     const gate = Promise.withResolvers<void>()
@@ -186,7 +186,7 @@ describe("event subscriptions", () => {
     expect(slow.runs()).toEqual(Array.from({ length: 1_200 }, (_, index) => `run-${index}`))
   })
 
-  // Removal proof: rethrow EventCursorExpiredError as any other failure in events/subscription.ts.
+  // Removal proof: rethrow StorageCursorExpiredError as any other failure in storage/subscription.ts.
   test("one the log's retention passed is told, and goes on with the oldest event kept", async () => {
     const { storage, events, publish } = project()
     const gate = Promise.withResolvers<void>()

@@ -167,6 +167,11 @@ export {
   runLakeStorageContractSuite,
 } from "./lake-storage-contract"
 export {
+  type LogStorageContractStorage,
+  type LogStorageContractSuiteOptions,
+  runLogStorageContractSuite,
+} from "./log-storage-contract"
+export {
   logOntologyEvents,
   readLoggedEvents,
   readOntologyEvents,

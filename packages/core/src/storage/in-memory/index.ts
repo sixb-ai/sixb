@@ -53,6 +53,7 @@ import {
 } from "../operation-scope"
 import { InMemoryPipelineRunStorage, type PipelineRunStorage } from "../pipeline-runs"
 import { InMemoryProjectionRunStorage } from "../projection-runs"
+import { InMemoryLogStorage, type LogStorage } from "../run-logs"
 import { InMemoryShareGrantStorage, type ShareGrantStorage } from "../share-grants"
 import { InMemoryShareSessionStorage, type ShareSessionStorage } from "../share-sessions"
 import { InMemorySyncRunStorage, type SyncRunStorage } from "../sync-runs"
@@ -189,6 +190,7 @@ export class InMemoryStorage implements Storage {
   readonly maintenanceHeartbeats: MaintenanceHeartbeatStorage
   readonly lakeRetentionRuns: LakeRetentionRunStorage
   readonly events: EventLogStorage
+  readonly logs: LogStorage
   readonly jobs: JobStorage
   private readonly ownWakeups = new InProcessWakeups()
   readonly wakeups: WorkWakeups = this.ownWakeups
@@ -231,6 +233,7 @@ export class InMemoryStorage implements Storage {
     )
     this.objects = createObjectOperationScope(this.objectStorage, scope)
     this.timeseries = createOperationScopedFacade(this.timeseriesStorage, scope)
+    this.logs = createOperationScopedFacade(new InMemoryLogStorage(), scope)
     this.auth = createAuthOperationScope(this.authStorage, scope)
     this.executions = createOperationScopedFacade(this.executionStorage, scope)
     this.agents = createAgentOperationScope(this.agentStorage, scope)

@@ -20,6 +20,7 @@ import type { ObjectStorage } from "./objects/types"
 import type { OntologyStorage } from "./ontology"
 import type { PipelineRunStorage } from "./pipeline-runs"
 import type { ProjectionRunStorage } from "./projection-runs"
+import type { LogStorage } from "./run-logs"
 import type { ShareGrantStorage } from "./share-grants"
 import type { ShareSessionStorage } from "./share-sessions"
 import type { SyncRunStorage } from "./sync-runs"
@@ -427,6 +428,8 @@ export interface Storage {
   lakeRetentionRuns?: LakeRetentionRunStorage
   /** What happened in the project, written with the change that caused it. */
   readonly events: EventLogStorage
+  /** What the project's runs logged. */
+  readonly logs: LogStorage
   /** Work that belongs to no run, claimed and leased as runs are. */
   jobs: JobStorage
   /** Wakes idle workers when there is work to claim. Without it, they look every second. */
@@ -458,7 +461,10 @@ export interface Storage {
   close?(): void | Promise<void>
 }
 
-/** A storage inside one of its transactions. It writes the event log, and cannot read it. */
-export interface StorageTransaction extends Omit<Storage, "events"> {
+/**
+ * A storage inside one of its transactions. It writes the event log, and cannot read it. Log lines
+ * are written beside transactions, never in one.
+ */
+export interface StorageTransaction extends Omit<Storage, "events" | "logs"> {
   readonly events: EventLogTransaction
 }

@@ -258,6 +258,7 @@ const shippedMigrationIds = [
   "142-projection-chunk-commits",
   "143-event-log",
   "144-event-log-upgrade",
+  "145-run-logs",
 ]
 
 afterEach(async () => {

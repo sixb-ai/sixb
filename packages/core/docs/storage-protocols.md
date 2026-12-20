@@ -42,6 +42,14 @@ numbers them when somebody reads, in the order of their commits: see
 [its README](../../../storage/pg/README.md#event-log). Cursors are opaque outside
 `src/storage/events/cursor.ts`.
 
+### Run logs
+
+`LogStorage` (`src/storage/run-logs/types.ts`) keeps what runs logged, in the order it was appended, with
+the same cursor rules; `runLogStorageContractSuite` proves it. Lines belong to no transaction, so a
+transaction has no `logs`: what a run logged before it failed is what explains the failure. Nothing
+is notified either, since a project may log far more than it changes: `sixb.logs.subscribe` looks for
+new lines every second while somebody follows them.
+
 Cleanup removes the source roots earlier releases retired, children first. Live roots and
 `ontology_commits` are never removed by age.
 
@@ -61,6 +69,7 @@ The orchestrator purges expired rows every 60 seconds.
 | Table                                           | Purged                                                         | Default |
 | ----------------------------------------------- | -------------------------------------------------------------- | ------- |
 | the event log                                   | events past its age, and the oldest past 256 MiB               | 2 days  |
+| the run logs                                    | lines past `observability.logs.retention`                      | 30 days |
 | `ontology_source_roots`, `ontology_source_rows` | retired roots an earlier release left, with their rows         | next pass |
 | `ontology_sources`                              | an earlier release's version, once it holds no root            | next pass |
 | `ontology_commits`                              | **nothing** — it grows with every commit                       | —       |

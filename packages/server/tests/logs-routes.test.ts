@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import {
   type AuthorizationContext,
   can,
@@ -14,7 +14,6 @@ import {
   SixbHost,
   type SixbHostOptions,
 } from "@sixb/core"
-import type { BrokerRecord } from "@sixb/core/broker"
 import { createSessionCredential } from "@sixb/core/internal/auth"
 import { emptyGrantIndex } from "@sixb/core/internal/authorization"
 import { bindRequestExecution } from "@sixb/core/internal/request-execution"
@@ -177,49 +176,71 @@ describe("/ws/logs", () => {
     })
   })
 
-  test("replays from a cursor and multiplexes clients over one broker subscription", async () => {
-    const broker = new CountingBroker()
-    await withServer(
-      async ({ baseUrl, sixb }) => {
-        await seed(sixb, { kind: "workflow", id: "w1" }, "before cursor", "info")
-        const cursor = (await readLogs(baseUrl)).lines.at(-1)
-        if (!cursor) throw new Error("expected a cursor")
-        await seed(sixb, { kind: "workflow", id: "w1" }, "after cursor", "info")
+  test("replays from a cursor and multiplexes clients over one subscription", async () => {
+    await withServer(async ({ baseUrl, sixb }) => {
+      const subscribe = spyOn(sixb.logging, "subscribe")
+      await seed(sixb, { kind: "workflow", id: "w1" }, "before cursor", "info")
+      const cursor = (await readLogs(baseUrl)).lines.at(-1)
+      if (!cursor) throw new Error("expected a cursor")
+      await seed(sixb, { kind: "workflow", id: "w1" }, "after cursor", "info")
 
-        const first = new WebSocket(wsUrl(baseUrl))
-        const firstConnected = nextWsMessage(first)
-        const second = new WebSocket(wsUrl(baseUrl))
-        const secondConnected = nextWsMessage(second)
-        try {
-          await Promise.all([firstConnected, secondConnected])
-          const firstFrames = nextWsMessages(first, 2)
-          first.send(
-            JSON.stringify({
-              type: "subscribe",
-              run: { kind: "workflow", id: "w1" },
-              afterCursor: cursor.cursor,
-            })
-          )
-          const [subscribed, replay] = await firstFrames
-          expect(subscribed).toMatchObject({ type: "subscribed" })
-          expect(replay).toMatchObject({
-            type: "logs",
-            logs: [{ message: "after cursor" }],
+      const first = new WebSocket(wsUrl(baseUrl))
+      const firstConnected = nextWsMessage(first)
+      const second = new WebSocket(wsUrl(baseUrl))
+      const secondConnected = nextWsMessage(second)
+      try {
+        await Promise.all([firstConnected, secondConnected])
+        const firstFrames = nextWsMessages(first, 2)
+        first.send(
+          JSON.stringify({
+            type: "subscribe",
+            run: { kind: "workflow", id: "w1" },
+            afterCursor: cursor.cursor,
           })
+        )
+        const [subscribed, replay] = await firstFrames
+        expect(subscribed).toMatchObject({ type: "subscribed" })
+        expect(replay).toMatchObject({
+          type: "logs",
+          logs: [{ message: "after cursor" }],
+        })
 
-          // Install listeners before sending: Bun can deliver local websocket
-          // frames before a listener added after send() observes them.
-          const secondSubscribed = nextWsMessage(second)
-          second.send(JSON.stringify({ type: "subscribe" }))
-          expect(await secondSubscribed).toMatchObject({ type: "subscribed" })
-          expect(broker.subscriptionCount).toBe(1)
-        } finally {
-          first.close()
-          second.close()
-        }
-      },
-      { broker }
-    )
+        // Install listeners before sending: Bun can deliver local websocket
+        // frames before a listener added after send() observes them.
+        const secondSubscribed = nextWsMessage(second)
+        second.send(JSON.stringify({ type: "subscribe" }))
+        expect(await secondSubscribed).toMatchObject({ type: "subscribed" })
+        expect(subscribe).toHaveBeenCalledTimes(1)
+      } finally {
+        first.close()
+        second.close()
+      }
+    })
+  })
+})
+
+// Reproduce: drop `StorageCursorExpiredError` from the hub's `subscribe`; the socket gets an error
+// frame, and a reader that reconnects with the same cursor never sees another line.
+test("a cursor these logs did not give is answered with one to go on from", async () => {
+  await withServer(async ({ baseUrl, sixb }) => {
+    await seed(sixb, { kind: "sync", id: "s1" }, "kept", "info")
+    const page = await fetch(`${baseUrl}/api/logs?afterCursor=1765970000000-0`)
+    expect(page.status).toBe(400)
+
+    const ws = new WebSocket(wsUrl(baseUrl))
+    try {
+      await nextWsMessage(ws)
+      const answers = nextWsMessages(ws, 2)
+      ws.send(JSON.stringify({ type: "subscribe", afterCursor: "1765970000000-0" }))
+      const [, reset] = await answers
+      expect(reset).toEqual({
+        type: "reset",
+        reason: "cursor_expired",
+        cursor: (await readLogs(baseUrl)).cursor!,
+      })
+    } finally {
+      ws.close()
+    }
   })
 })
 
@@ -261,10 +282,9 @@ function createSixbInstance(options: SixbHostOptions): SixbHost {
 }
 
 async function withServer(
-  run: (context: { baseUrl: string; sixb: SixbHost; server: SixbServer }) => Promise<void>,
-  options: { readonly broker?: InMemoryBroker } = {}
+  run: (context: { baseUrl: string; sixb: SixbHost; server: SixbServer }) => Promise<void>
 ): Promise<void> {
-  const sixb = createTestSixb(options.broker)
+  const sixb = createTestSixb()
   const server = new SixbServer({
     host: sixb,
     hostname: "127.0.0.1",
@@ -282,11 +302,7 @@ async function withServer(
 }
 
 function createTestSixb(
-  broker: InMemoryBroker = new InMemoryBroker(),
-  options: {
-    readonly storage?: InMemoryStorage
-    readonly auth?: boolean
-  } = {}
+  options: { readonly storage?: InMemoryStorage; readonly auth?: boolean } = {}
 ): SixbHost {
   const logsViewers = defineGroup("logs-viewers")
   const logsObserver = defineRole("logs.observer", {
@@ -296,7 +312,7 @@ function createTestSixb(
   return createSixbInstance({
     id: "logs-test-project",
     ontology: [],
-    broker,
+    broker: new InMemoryBroker(),
     storage: options.storage ?? new InMemoryStorage(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
@@ -320,7 +336,7 @@ async function withAuthenticatedServer(
   }) => Promise<void>
 ): Promise<void> {
   const storage = new InMemoryStorage()
-  const sixb = createTestSixb(new InMemoryBroker(), { storage, auth: true })
+  const sixb = createTestSixb({ storage, auth: true })
   const allowedHeaders = await seedLogSession(storage, "allowed", ["logs-viewers"])
   const deniedHeaders = await seedLogSession(storage, "denied", [])
   const server = new SixbServer({
@@ -368,18 +384,6 @@ async function seedLogSession(
     expiresAt: new Date("2099-07-11T00:00:00.000Z"),
   })
   return { cookie: `sixb_session_app=${credential.cookieValue}` }
-}
-
-class CountingBroker extends InMemoryBroker {
-  subscriptionCount = 0
-
-  override async subscribe(
-    params: Parameters<InMemoryBroker["subscribe"]>[0],
-    handler: (records: readonly BrokerRecord[]) => void
-  ): Promise<() => void> {
-    this.subscriptionCount += 1
-    return super.subscribe(params, handler)
-  }
 }
 
 function authzWithoutLogs(): AuthorizationContext {

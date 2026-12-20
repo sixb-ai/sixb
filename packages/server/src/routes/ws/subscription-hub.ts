@@ -1,5 +1,4 @@
-import { BrokerCursorExpiredError } from "@sixb/core/broker"
-import { EventCursorExpiredError } from "@sixb/core/storage"
+import { StorageCursorExpiredError } from "@sixb/core/storage"
 
 const MAX_CLIENT_RECORDS = 1_000
 const MAX_CLIENT_BYTES = 1_048_576
@@ -17,7 +16,7 @@ interface HubRecord {
   readonly cursor: string
 }
 
-/** One retained stream, the event log or one of the broker's, as the hub consumes and frames it. */
+/** One retained stream, the event log or what runs logged, as the hub consumes and frames it. */
 export interface HubSource<T extends HubRecord> {
   /**
    * Delivers records appended after the call. `trimmed` is called when the stream's retention
@@ -280,7 +279,7 @@ export class SubscriptionHub<T extends HubRecord> {
       state.replayedPendingCursors.clear()
       state.pendingBytes = 0
 
-      if (error instanceof EventCursorExpiredError || error instanceof BrokerCursorExpiredError) {
+      if (error instanceof StorageCursorExpiredError) {
         state.expiredAfterReplay = undefined
         try {
           this.send(state, await this.source.expired())

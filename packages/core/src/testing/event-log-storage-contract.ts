@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test"
 import {
-  EventCursorExpiredError,
   type EventLogEntry,
   type EventLogPage,
   type ReadEventsInput,
   type Storage,
+  StorageCursorExpiredError,
 } from "../storage"
 
 export type EventLogStorageContractStorage = Pick<Storage, "events" | "transaction">
@@ -279,10 +279,10 @@ export function runEventLogStorageContractSuite<TStorage extends EventLogStorage
           await storage.events.trim({ projectId, ...NO_LIMIT, maxAgeMs: MINUTE })
 
           expect(await failure(read(storage, { after: empty }))).toBeInstanceOf(
-            EventCursorExpiredError
+            StorageCursorExpiredError
           )
           expect(await failure(read(storage, { after: first!.cursor }))).toBeInstanceOf(
-            EventCursorExpiredError
+            StorageCursorExpiredError
           )
           expect(typesOf(await read(storage, { after: second!.cursor }))).toEqual(["3"])
         }))
@@ -310,7 +310,9 @@ export function runEventLogStorageContractSuite<TStorage extends EventLogStorage
           })
 
           for (const after of [further, "1700000000000-0", "42", "", `${end}.7`, "e1.x"]) {
-            expect(await failure(read(storage, { after }))).toBeInstanceOf(EventCursorExpiredError)
+            expect(await failure(read(storage, { after }))).toBeInstanceOf(
+              StorageCursorExpiredError
+            )
           }
         }))
     })

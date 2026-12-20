@@ -160,7 +160,7 @@ export interface SixbHostOptions<in out TParams extends ParamsConfig = ParamsCon
   lakeMaintenance?: LakeMaintenanceOptions
   blobStorage: BlobStorage
   sandboxes?: SandboxFactory<TParams>
-  /** Optional process-level output provider. Omit for broker-only logging. */
+  /** Optional process-level output provider. What runs log is kept in storage with or without it. */
   logger?: LoggerProvider
   /** Broker capture controls, independent from the output provider. */
   observability?: ObservabilityOptions
@@ -276,7 +276,7 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
     this.events = this.eventService
     this.logging = new LoggingService({
       projectId: this.projectId,
-      broker: this.broker,
+      storage: options.storage,
       logger: options.logger,
       observability: options.observability?.logs,
     })
@@ -394,6 +394,7 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
       projectId: this.projectId,
       storage: this.storage,
       ruleProperties: rules,
+      logs: this.logging,
       vectorIndexing: this.vectorIndexing,
       blobStorage: this.blobStorage,
       options: options.ontologyMaintenance,

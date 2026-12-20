@@ -1,7 +1,8 @@
-import type { Broker, BrokerRecord, BrokerRetention, BrokerStreamDefinition } from "../broker"
 import { getInvalidJsonValueReason, type JsonValue } from "../json"
+import type { LogFilter, LogPage, LogStorage, Storage } from "../storage"
+import { startStorageSubscription } from "../storage/subscription"
 import { noopLoggerProvider } from "./console-logger"
-import { type LogPublisher, RunLogSession } from "./run-logger"
+import { LogFollower } from "./follower"
 import {
   DEFAULT_LOG_BATCH_MAX_BYTES,
   DEFAULT_LOG_BATCH_MAX_DELAY_MS,
@@ -10,19 +11,10 @@ import {
   DEFAULT_LOGS_RETENTION,
   DEFAULT_MAX_LINES_PER_EXECUTION,
   DEFAULT_MAX_LOG_RECORD_BYTES,
-  LOGS_STREAM,
-} from "./stream"
-import {
-  isLogRecord,
-  LOG_LEVELS,
-  type LoggerProvider,
-  type LogLevel,
-  type LogRecord,
-  type LogRunRef,
-  SIXB_RUN_KINDS,
-  type SixbRunKind,
-  type StoredLogLine,
-} from "./types"
+} from "./limits"
+import { RunLogSession } from "./run-logger"
+import type { LoggerProvider, LogLevel, LogRunRef, SixbRunKind, StoredLogLine } from "./types"
+import { LogWriter } from "./writer"
 
 export interface LogsPage {
   readonly lines: readonly StoredLogLine[]
@@ -52,15 +44,24 @@ export interface LogsSubscribeInput {
   readonly kinds?: readonly SixbRunKind[]
   readonly levels?: readonly LogLevel[]
   readonly run?: LogRunRef
+  /** Lines were trimmed before they were delivered. Delivery continues with the oldest left. */
+  readonly onTrimmed?: () => void
+}
+
+/** How much of what runs log is kept: the oldest lines past any of these limits go first. */
+export interface LogsRetention {
+  readonly maxAgeMs?: number
+  readonly maxRecords?: number
+  readonly maxBytes?: number
 }
 
 export interface LogsObservabilityOptions {
-  /** Forward handler logs to the broker. Defaults to `true`. */
+  /** Keep what handlers log, for the Console and the API. Defaults to `true`. */
   readonly enabled?: boolean
-  /** Minimum level captured by the broker. Defaults to `"info"`. */
+  /** Minimum level kept. Defaults to `"info"`. */
   readonly level?: LogLevel
   /** Retention overrides merged with the bounded defaults. */
-  readonly retention?: BrokerRetention
+  readonly retention?: LogsRetention
   /** Captured lines per worker execution. Defaults to 10,000. */
   readonly maxLinesPerExecution?: number
   readonly redact?: {
@@ -77,39 +78,42 @@ export interface ObservabilityOptions {
 
 export interface LoggingServiceOptions {
   readonly projectId: string
-  /** Broker backing the `__logs` stream. Absent means output-only logging. */
-  readonly broker?: Broker
-  /** Optional process-level output provider. Omit for broker-only logging. */
+  /** Where lines are kept. Absent means output-only logging. */
+  readonly storage?: Pick<Storage, "logs">
+  /** Optional process-level output provider. */
   readonly logger?: LoggerProvider
   readonly observability?: LogsObservabilityOptions
-  /** Internal/testing stream override. */
-  readonly stream?: BrokerStreamDefinition
 }
 
-/** Project-scoped logger factory and broker capture service. */
+/** The lines a read without a limit returns at most. */
+const DEFAULT_PAGE_LINES = 1_000
+
+/** The lines one look of a subscription reads. */
+const SUBSCRIPTION_PAGE_LINES = 500
+
+/** What a project's runs log: a logger for each, and the reading of what was kept. */
 export class LoggingService {
   private readonly projectId: string
-  private readonly broker?: Broker
+  private readonly logs?: LogStorage
+  private readonly writer?: LogWriter
   private readonly provider: LoggerProvider
-  private readonly captureEnabled: boolean
   private readonly captureLevel: LogLevel
   private readonly maxLinesPerExecution: number
+  private readonly retention: Required<LogsRetention>
   private readonly redactPaths: readonly string[]
   private readonly redactCensor: JsonValue
-  private readonly stream: BrokerStreamDefinition
-  private ensureStreamPromise?: Promise<void>
+  private readonly followers = new Set<LogFollower>()
 
   constructor(options: LoggingServiceOptions) {
     const config = options.observability ?? {}
     this.projectId = options.projectId
-    this.broker = options.broker
     this.provider = options.logger ?? noopLoggerProvider
-    this.captureEnabled = config.enabled ?? true
     this.captureLevel = logLevel(config.level ?? "info", "observability.logs.level")
     this.maxLinesPerExecution = nonNegativeInteger(
       config.maxLinesPerExecution ?? DEFAULT_MAX_LINES_PER_EXECUTION,
       "observability.logs.maxLinesPerExecution"
     )
+    this.retention = resolveRetention(config.retention)
     this.redactPaths = normalizeRedactPaths(config.redact?.paths ?? [])
     this.redactCensor = config.redact?.censor ?? "[REDACTED]"
     const censorReason = getInvalidJsonValueReason(
@@ -120,23 +124,27 @@ export class LoggingService {
       throw new TypeError(censorReason)
     }
 
-    this.stream =
-      options.stream ??
-      ({
-        ...LOGS_STREAM,
-        retention: mergeLogsRetention(config.retention),
-      } satisfies BrokerStreamDefinition)
+    const logs = options.storage?.logs
+    if (!logs) return
+
+    this.logs = logs
+    if (config.enabled ?? true) {
+      this.writer = new LogWriter(async (lines) => {
+        await logs.append({ projectId: this.projectId, lines })
+        for (const follower of this.followers) follower.wake()
+      })
+    }
   }
 
   /** Start the single logger session owned by one worker execution. */
   startExecution(run: LogRunRef): RunLogSession {
-    const publish = this.publisher()
+    const writer = this.writer
     return new RunLogSession({
       run,
       provider: this.provider,
-      capture: publish
+      capture: writer
         ? {
-            publish,
+            publish: (lines) => writer.write(lines),
             level: this.captureLevel,
             maxLinesPerExecution: this.maxLinesPerExecution,
             maxRecordBytes: DEFAULT_MAX_LOG_RECORD_BYTES,
@@ -152,73 +160,80 @@ export class LoggingService {
   }
 
   async read(input: LogsReadInput = {}): Promise<LogsPage> {
-    if (!this.broker || (input.limit !== undefined && input.limit <= 0)) {
-      return { lines: [], cursor: input.afterCursor, hasMore: false }
-    }
-    await this.ensureStream()
-    const page = await this.broker.read({
+    const { limit = DEFAULT_PAGE_LINES, afterCursor } = input
+    if (!this.logs || limit <= 0) return { lines: [], cursor: afterCursor, hasMore: false }
+
+    return this.logs.read({
       projectId: this.projectId,
-      streamId: this.stream.id,
-      afterCursor: input.afterCursor,
-      limit: input.limit,
-      names: logRecordNames(input.kinds, input.levels, input.run),
-      keys: input.run ? [`${input.run.kind}:${input.run.id}`] : undefined,
+      ...logFilter(input),
+      ...(afterCursor === undefined ? {} : { after: afterCursor }),
+      limit,
     })
-    return {
-      lines: page.records.map(hydrateLogRecord),
-      cursor: page.cursor,
-      hasMore: page.hasMore,
-    }
   }
 
   async tail(input: LogsTailInput = {}): Promise<LogsPage> {
-    if (!this.broker || (input.limit !== undefined && input.limit <= 0)) {
-      return { lines: [], cursor: input.beforeCursor, hasMore: false }
-    }
-    await this.ensureStream()
-    const page = await this.broker.tail({
+    const { limit = DEFAULT_PAGE_LINES, beforeCursor } = input
+    if (!this.logs || limit <= 0) return { lines: [], cursor: beforeCursor, hasMore: false }
+
+    return this.logs.tail({
       projectId: this.projectId,
-      streamId: this.stream.id,
-      beforeCursor: input.beforeCursor,
-      limit: input.limit,
-      names: logRecordNames(input.kinds, input.levels, input.run),
-      keys: input.run ? [`${input.run.kind}:${input.run.id}`] : undefined,
+      ...logFilter(input),
+      ...(beforeCursor === undefined ? {} : { before: beforeCursor }),
+      limit,
     })
-    return {
-      lines: page.records.map(hydrateLogRecord),
-      cursor: page.cursor,
-      hasMore: page.hasMore,
+  }
+
+  /** Where the logs end: what a reader that starts now goes on from. */
+  async latestCursor(): Promise<string | undefined> {
+    return this.logs?.end({ projectId: this.projectId })
+  }
+
+  /** Resolves once it is in place: every line logged from then on is delivered, in order. */
+  async subscribe(
+    input: LogsSubscribeInput,
+    handler: (lines: readonly StoredLogLine[]) => unknown
+  ): Promise<() => void> {
+    const { logs, projectId } = this
+    if (!logs) return () => undefined
+
+    const filter = logFilter(input)
+    const read = (after: string | undefined) =>
+      logs.read({
+        projectId,
+        ...filter,
+        ...(after === undefined ? {} : { after }),
+        limit: SUBSCRIPTION_PAGE_LINES,
+      })
+
+    const fromEnd = input.afterCursor === undefined && input.from !== "earliest"
+    const first: LogPage = fromEnd
+      ? { lines: [], cursor: await logs.end({ projectId }), hasMore: false }
+      : await read(input.afterCursor)
+
+    const follower = new LogFollower(read)
+    this.followers.add(follower)
+    const stop = startStorageSubscription({
+      follower,
+      first,
+      deliver: ({ lines }) => (lines.length > 0 ? handler(lines) : undefined),
+      onTrimmed: () => input.onTrimmed?.(),
+    })
+
+    return () => {
+      this.followers.delete(follower)
+      stop()
     }
   }
 
-  async subscribe(
-    input: LogsSubscribeInput,
-    handler: (lines: readonly StoredLogLine[]) => void
-  ): Promise<() => void> {
-    const broker = this.broker
-    if (!broker) {
-      return () => undefined
-    }
-    await this.ensureStream()
-    return broker.subscribe(
-      {
-        projectId: this.projectId,
-        streamId: this.stream.id,
-        from: input.from,
-        afterCursor: input.afterCursor,
-        names: logRecordNames(input.kinds, input.levels, input.run),
-        keys: input.run ? [`${input.run.kind}:${input.run.id}`] : undefined,
-      },
-      (records) => {
-        const lines = records.map(hydrateLogRecord)
-        if (lines.length === 0) return
-        try {
-          return handler(lines)
-        } catch {
-          // Subscriber failures never break broker delivery.
-        }
-      }
-    )
+  /** Forgets what is past the project's retention. The project's maintenance calls it. */
+  async trim(): Promise<void> {
+    const { maxAgeMs, maxRecords, maxBytes } = this.retention
+    await this.logs?.trim({
+      projectId: this.projectId,
+      maxAgeMs,
+      maxLines: maxRecords,
+      maxBytes,
+    })
   }
 
   /** Flush the process provider. Execution sessions never call this globally. */
@@ -233,41 +248,6 @@ export class LoggingService {
       return
     }
     await this.provider.flush?.()
-  }
-
-  private publisher(): LogPublisher | undefined {
-    const broker = this.broker
-    if (!broker || !this.captureEnabled) {
-      return undefined
-    }
-    return async (records) => {
-      await this.ensureStream()
-      await broker.append({
-        projectId: this.projectId,
-        streamId: this.stream.id,
-        records: records.map((record) => ({
-          name: `${record.context.run.kind}.${record.level}`,
-          key: `${record.context.run.kind}:${record.context.run.id}`,
-          payload: record as unknown as JsonValue,
-        })),
-      })
-    }
-  }
-
-  private ensureStream(): Promise<void> {
-    const broker = this.broker
-    if (!broker) {
-      return Promise.resolve()
-    }
-    if (!this.ensureStreamPromise) {
-      this.ensureStreamPromise = broker
-        .ensureStream({ projectId: this.projectId, stream: this.stream })
-        .catch((error) => {
-          this.ensureStreamPromise = undefined
-          throw error
-        })
-    }
-    return this.ensureStreamPromise
   }
 }
 
@@ -287,7 +267,7 @@ function normalizeRedactPaths(paths: readonly string[]): readonly string[] {
   return [...normalized]
 }
 
-function mergeLogsRetention(retention: BrokerRetention | undefined): BrokerRetention {
+function resolveRetention(retention: LogsRetention | undefined): Required<LogsRetention> {
   return {
     maxAgeMs: nonNegativeInteger(
       retention?.maxAgeMs ?? DEFAULT_LOGS_RETENTION.maxAgeMs,
@@ -318,24 +298,11 @@ function nonNegativeInteger(value: number, path: string): number {
   return value
 }
 
-function logRecordNames(
-  kinds: readonly SixbRunKind[] | undefined,
-  levels: readonly LogLevel[] | undefined,
-  run: LogRunRef | undefined
-): readonly string[] | undefined {
-  const selectedKinds = run ? [run.kind] : kinds
-  if ((!selectedKinds || selectedKinds.length === 0) && (!levels || levels.length === 0)) {
-    return undefined
+/** An empty list of kinds or levels asks for all of them. */
+function logFilter({ kinds, levels, run }: LogFilter): LogFilter {
+  return {
+    ...(kinds && kinds.length > 0 ? { kinds } : {}),
+    ...(levels && levels.length > 0 ? { levels } : {}),
+    ...(run ? { run } : {}),
   }
-  const resolvedKinds = selectedKinds && selectedKinds.length > 0 ? selectedKinds : SIXB_RUN_KINDS
-  const resolvedLevels = levels && levels.length > 0 ? levels : LOG_LEVELS
-  return resolvedKinds.flatMap((kind) => resolvedLevels.map((level) => `${kind}.${level}`))
-}
-
-function hydrateLogRecord(record: BrokerRecord): StoredLogLine {
-  const payload = record.payload
-  if (!isLogRecord(payload)) {
-    throw new Error(`[Sixb] Broker record at cursor '${record.cursor}' is not a log line.`)
-  }
-  return { ...(payload as LogRecord), cursor: record.cursor }
 }

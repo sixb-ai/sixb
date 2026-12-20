@@ -5,21 +5,21 @@ export {
   noopLoggerProvider,
 } from "./console-logger"
 export {
+  DEFAULT_LOGS_MAX_BYTES,
+  DEFAULT_LOGS_RETENTION,
+} from "./limits"
+export {
   LoggingService,
   type LoggingServiceOptions,
   type LogsObservabilityOptions,
   type LogsPage,
   type LogsReadInput,
+  type LogsRetention,
   type LogsSubscribeInput,
   type LogsTailInput,
   type ObservabilityOptions,
   resolveLoggingService,
 } from "./service"
-export {
-  DEFAULT_LOGS_MAX_BYTES,
-  DEFAULT_LOGS_RETENTION,
-  LOGS_STREAM,
-} from "./stream"
 export {
   isLevelEnabled,
   isLogLevel,

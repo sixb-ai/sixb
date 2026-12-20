@@ -2,6 +2,7 @@ import { type ErrorReporter, SixbErrorReporter } from "../error-reporting/report
 import { reportEventDeliveryFailure } from "../error-reporting/reports"
 import { objectPartitionKey } from "../materialization/event-envelopes"
 import type { EventCursor, EventLogPage, EventLogStorage, WorkWakeups } from "../storage"
+import { startStorageSubscription } from "../storage/subscription"
 import { EVENT_DEFINITIONS, EVENT_TYPES } from "./definitions"
 import { EventsError } from "./errors"
 import { EventFeed, type EventFeedPage, SUBSCRIPTION_PAGE_EVENTS } from "./feed"
@@ -13,7 +14,6 @@ import {
   type EventsReadAsInput,
   readPageAs,
 } from "./reader"
-import { startEventSubscription } from "./subscription"
 import type {
   DomainEvent,
   StoredDomainEvent,
@@ -209,7 +209,7 @@ export class DomainEventService implements DomainEventLog, ObjectEventHistory {
 
     try {
       const first = await this.firstPage(input, types)
-      return startEventSubscription({
+      return startStorageSubscription({
         follower,
         first,
         deliver: ({ events }) => (events.length > 0 ? handler(events) : undefined),
@@ -237,7 +237,7 @@ export class DomainEventService implements DomainEventLog, ObjectEventHistory {
 
     const place = new EventReaderPlace((reached) => readers.advance({ ...reader, cursor: reached }))
     let handling: Promise<void> | undefined
-    const unsubscribe = startEventSubscription({
+    const unsubscribe = startStorageSubscription({
       follower: this.feed.follow(input.types),
       first: { events: [], cursor, hasMore: false },
       deliver: (page) => {

@@ -18,7 +18,6 @@ import {
 } from "@sixb/core"
 import { flushSixbErrors } from "@sixb/core/internal/error-reporting"
 import { createSixbError } from "@sixb/core/internal/errors"
-import { LOGS_STREAM } from "@sixb/core/internal/logging"
 import type { HeldRun } from "@sixb/core/internal/workers"
 import { hashWorkflowShape, workflowShape } from "@sixb/core/internal/workflows"
 import { type DecisionModel, decisionOutput, type LanguageModel, question } from "@sixb/core/models"
@@ -423,7 +422,7 @@ describe("WorkflowWorker", () => {
     })
   })
 
-  test("streams a run-scoped log line to the broker", async () => {
+  test("keeps what a run logs", async () => {
     const loggedStep = defineWorkflowStep("log-step")
       .input({ transaction: ref(Transaction) })
       .output({ invoice: ref(Invoice) })
@@ -448,24 +447,16 @@ describe("WorkflowWorker", () => {
       (value) => value?.status === "succeeded"
     )
 
-    const { records } = await sixb.broker.read({
+    const { lines } = await sixb.storage.logs.read({
       projectId: sixb.id,
-      streamId: LOGS_STREAM.id,
-      names: ["workflow.info"],
+      run: { kind: "workflow", id: "wfrun_log" },
+      limit: 10,
     })
-    const line = records.find(
-      (record) => (record.payload as { message?: string }).message === "Reviewing transaction"
-    )
-    expect(line?.key).toBe("workflow:wfrun_log")
-    const payload = line?.payload as {
-      level: string
-      fields?: { txn?: string }
-      context?: { run?: { kind?: string; id?: string }; stepId?: string }
-    }
-    expect(payload.level).toBe("info")
-    expect(payload.fields?.txn).toBe("txn_1")
-    expect(payload.context?.stepId).toBe("log-step")
-    expect(payload.context?.run).toEqual({ kind: "workflow", id: "wfrun_log" })
+    const line = lines.find(({ message }) => message === "Reviewing transaction")
+    expect(line?.level).toBe("info")
+    expect(line?.fields?.txn).toBe("txn_1")
+    expect(line?.context.stepId).toBe("log-step")
+    expect(line?.context.run).toEqual({ kind: "workflow", id: "wfrun_log" })
   })
 
   test("processes queued workflow jobs and emits workflow lifecycle events", async () => {

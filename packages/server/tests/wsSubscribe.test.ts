@@ -248,7 +248,7 @@ describe("/ws/events subscriptions", () => {
     )
   })
 
-  // Reproduce: drop EventCursorExpiredError from `catchUp` in subscription-hub.ts. The cursor is
+  // Reproduce: drop StorageCursorExpiredError from `catchUp` in subscription-hub.ts. The cursor is
   // one a broker gave, as a tab open across the upgrade still holds.
   test("reports an expired cursor once, then keeps streaming live events", async () => {
     await withWsServer(async ({ baseUrl, sixb }) => {
