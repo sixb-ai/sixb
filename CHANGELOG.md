@@ -11,13 +11,21 @@ Sixb packages are versioned independently. Each release entry names the packages
 - One run of a pipeline runs at a time: a source that changes while a run computes is read by the next
   run, instead of by one beside it that could fail and leave the output stale. Different pipelines
   still run side by side.
+- `sixb serve` runs up to 4 pipelines and 4 syncs at once when the lake has a PostgreSQL catalog.
 
 ### Upgrade notes
 
 - A process that runs workers opens up to 3 PostgreSQL connections outside its pool: 2 to renew its
   runs and 1 to hear of queued work. Count them where the server's connections are few.
+- Remove `maxStreamingReads` from your `DuckLakeStorage` options: it is gone.
+  `maxConcurrentOperations` limits reads and writes together.
+- DuckDB takes less memory by default: 60% of what the process may use, which is a container's
+  limit, or a third of the machine. Set `SIXB_HOST_PROCESSES` when another number of Sixb processes
+  share the machine, as `sixb deploy` does, or set `memory_limit` yourself.
 - A pipeline run whose input dataset has no version yet ends `cancelled`, with the code
   `pipeline.inputs_not_ready`, instead of `failed`.
+- To keep one pipeline or sync at a time, pass `--concurrency` or set
+  `SIXB_PIPELINE_WORKER_CONCURRENCY` and `SIXB_SYNC_WORKER_CONCURRENCY`.
 
 ## 2026-12-19 — Sixb 0.2.17
 
