@@ -13,7 +13,6 @@ export {
 export type {
   BaseCommitResult,
   EditCommitResult,
-  EffectiveChangeCounts,
   EffectiveLinkChange,
   EffectiveLinkSnapshot,
   EffectiveObjectChange,
@@ -99,7 +98,6 @@ export {
   createEventId,
   createLinkScopeFingerprint,
   createProjectionIdempotencyKey,
-  createProjectionMaterializationId,
   createProjectionTelemetryIdempotencyKey,
   createRequestHash,
   createRuntimeIdempotencyKey,

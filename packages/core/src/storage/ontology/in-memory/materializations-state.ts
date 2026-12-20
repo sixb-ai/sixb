@@ -13,19 +13,13 @@ import type {
   StoredTelemetryPoint,
 } from "../materializations"
 import type {
-  StageSourceAssertion,
-  StoredSourceAssertion,
-  StoredSourceLinkAssertion,
-  StoredSourceObjectAssertion,
-} from "../sources"
-import type {
   InMemoryOntologyState,
-  InMemorySourceMaterialization,
+  InMemorySource,
   InMemoryStoredLinkOverride,
   InMemoryStoredLinkSlotOverride,
   InMemoryStoredObjectOverride,
 } from "./shared-state"
-import { projectEntityKey, sourceMaterializationKey } from "./shared-state"
+import { projectEntityKey } from "./shared-state"
 
 export function publicObjectOverride(
   value: InMemoryStoredObjectOverride | undefined
@@ -114,45 +108,10 @@ export function storedPoint(point: TimeseriesPoint): StoredTelemetryPoint {
   }
 }
 
-export function findActiveSourceMaterialization(
+export function findSource(
   state: InMemoryOntologyState,
   projectId: string,
-  sourceId: string
-): InMemorySourceMaterialization | undefined {
-  const id = state.activeSourceHeads.get(projectEntityKey(projectId, sourceId))
-  return id
-    ? state.sourceMaterializations.get(sourceMaterializationKey(projectId, sourceId, id))
-    : undefined
-}
-
-export function storedSource(
-  sourceId: string,
-  materializationId: string,
-  row: StageSourceAssertion
-): StoredSourceAssertion {
-  return {
-    source: { projectionId: sourceId },
-    materializationId,
-    root: structuredClone(row.root),
-    assertion: structuredClone(row.assertion),
-    stagingOrdinal: row.stagingOrdinal,
-  } as StoredSourceAssertion
-}
-
-export function storedSourceObject(
-  sourceId: string,
-  materializationId: string | undefined,
-  row: StageSourceAssertion | undefined
-): StoredSourceObjectAssertion | null {
-  if (!materializationId || !row || row.assertion.kind !== "object") return null
-  return storedSource(sourceId, materializationId, row) as StoredSourceObjectAssertion
-}
-
-export function storedSourceLink(
-  sourceId: string,
-  materializationId: string | undefined,
-  row: StageSourceAssertion | undefined
-): StoredSourceLinkAssertion | null {
-  if (!materializationId || !row || row.assertion.kind !== "link") return null
-  return storedSource(sourceId, materializationId, row) as StoredSourceLinkAssertion
+  projectionId: string
+): InMemorySource | undefined {
+  return state.sources.get(projectEntityKey(projectId, projectionId))
 }

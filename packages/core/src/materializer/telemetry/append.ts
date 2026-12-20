@@ -510,7 +510,7 @@ async function finalizeTelemetryMaterialization(
 ): Promise<TelemetryCommitResult> {
   const applied = await storage.ontology.materializations.finalize({
     session,
-    finalization: { sourceActivations: [], result },
+    result,
   })
   if (command.kind === "projection") {
     if (!projectionRuns) {

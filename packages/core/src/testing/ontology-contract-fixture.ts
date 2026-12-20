@@ -72,7 +72,7 @@ export async function commitEmptyEdit(
     await tx.ontology.materializations.apply({ session })
     await tx.ontology.materializations.finalize({
       session,
-      finalization: { sourceActivations: [], result: contractEditResult(id, 0, committedAt) },
+      result: contractEditResult(id, 0, committedAt),
     })
   })
 }
@@ -139,7 +139,7 @@ export async function commitExactObject(
     if (!options.omitFinalize) {
       await materializations.finalize({
         session,
-        finalization: { sourceActivations: [], result: contractEditResult(id, 1) },
+        result: contractEditResult(id, 1),
       })
     }
     if (options.throwAfterFinalize) throw new Error("contract rollback")

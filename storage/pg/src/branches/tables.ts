@@ -37,20 +37,13 @@ export const PG_BRANCH_COPIED_TABLES: readonly PgBranchCopiedTable[] = [
   { name: "object_unique_properties" },
   { name: "object_artifact_refs" },
 
-  // Commits order what the projections read: a replacement plan compares its watermark with the
-  // commits since, and a targeted refresh reads what they touched. Their transaction ids stay
-  // meaningful, since the branch lives in the same cluster.
+  // What a run that resumes looks its own commits up in.
   { name: "ontology_commits", replace: { execution_id: "copyExecution" } },
-  { name: "ontology_commit_touches" },
-  { name: "ontology_commit_touch_horizons" },
 
   // Projection state, so the branch's projections continue from production's.
   { name: "ontology_sources" },
   { name: "ontology_source_roots" },
   { name: "ontology_source_rows" },
-  { name: "ontology_replacement_plans" },
-  { name: "ontology_replacement_plan_identities" },
-  { name: "ontology_replacement_plan_work" },
 
   // The shape each type's objects fit: the branch's code is checked against it, as a deploy is.
   { name: "ontology_type_shapes" },
@@ -86,6 +79,9 @@ export const PG_BRANCH_COPIED_TABLES: readonly PgBranchCopiedTable[] = [
 export const PG_BRANCH_EMPTY_TABLES: readonly string[] = [
   // The branch's migrations write their own history.
   "sixb_migrations",
+
+  // Written only by a release from before migration 151 while it stops; nothing reads it.
+  "ontology_commit_touches",
 
   // Sessions, credentials, invitations and sign-in attempts.
   "auth_sessions",

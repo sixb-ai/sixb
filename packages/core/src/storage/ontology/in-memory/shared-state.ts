@@ -3,6 +3,7 @@ import type {
   LinkSlotOverride,
   OntologyMaterializationOrigin,
   ProjectionEntityRef,
+  ProjectionSourceAssertion,
 } from "../../../materialization/model"
 import type { ExecutionRecord } from "../../executions/types"
 import type { OntologyCommitOriginSelector, OntologyCommitRecord } from "../commits"
@@ -16,31 +17,24 @@ import type { OntologyMigrationRunRecord, StagedObjectValues } from "../migratio
 import type { OntologyMaterializationEventDraft, OntologyOutboxRecord } from "../outbox"
 import type {
   OntologySourceRecord,
-  StageSourceAssertion,
   StoredSourceAssertion,
   StoredSourceLinkAssertion,
 } from "../sources"
 import type { StoredTypeShape } from "../type-shapes"
 import type { VectorIndexingWork } from "../vector-indexing"
 import type { StoredObjectVector } from "../vectors"
-import type { InMemoryCommitTouches, InMemoryReplacementPlan } from "./replacement-plans"
 
 export interface InMemorySourceRoot {
   readonly root: ProjectionEntityRef
-  readonly stagingOrdinal: number
-  readonly deleted: boolean
-  readonly entityKeys: Set<string>
-  /** Null once a migration rewrites the root's rows. */
+  /** What the root asserts, by entity key. */
+  readonly assertions: Map<string, ProjectionSourceAssertion>
+  /** Null once a migration rewrites what the root asserts. */
   assertionsHash: string | null
-  active: boolean
-  retiredAt: string | null
 }
 
-export interface InMemorySourceMaterialization extends OntologySourceRecord {
+export interface InMemorySource extends OntologySourceRecord {
+  /** Keyed by root key. */
   readonly roots: Map<string, InMemorySourceRoot>
-  readonly rowsByEntity: Map<string, StageSourceAssertion>
-  readonly rootOrdinals: Map<string, number>
-  readonly ordinalRoots: Map<number, string>
 }
 
 export interface InMemoryStoredObjectOverride extends StoredObjectOverride {
@@ -65,18 +59,15 @@ export interface InMemoryOntologyState {
   readonly commitsById: Map<string, OntologyCommitRecord>
   readonly commitIdByIdempotency: Map<string, string>
   readonly commitIdByOrigin: Map<string, string>
-  readonly sourceMaterializations: Map<string, InMemorySourceMaterialization>
-  readonly activeSourceHeads: Map<string, string>
-  readonly activeSourceRoots: Map<string, Map<string, string>>
+  /** Keyed by `[projectId, projectionId]`. */
+  readonly sources: Map<string, InMemorySource>
+  /** Every source's assertions by entity, then by projection: what its roots hold, indexed. */
   readonly activeSourceRows: Map<string, Map<string, StoredSourceAssertion>>
   readonly activeSourceLinkScopes: Map<string, Map<string, StoredSourceLinkAssertion>>
   readonly objectOverrides: Map<string, InMemoryStoredObjectOverride>
   readonly linkOverrides: Map<string, InMemoryStoredLinkOverride>
   readonly linkSlotOverrides: Map<string, InMemoryStoredLinkSlotOverride>
   readonly outbox: Map<string, InMemoryOutboxRow>
-  readonly replacementPlans: Map<string, InMemoryReplacementPlan>
-  /** What each commit touched among the inputs plans read, keyed by its `commitsById` ordinal. */
-  readonly commitTouches: Map<number, InMemoryCommitTouches>
   readonly typeShapes: Map<string, StoredTypeShape & { readonly projectId: string }>
   /** Keyed by `[projectId, runId]`. */
   readonly migrationRuns: Map<string, OntologyMigrationRunRecord>
@@ -116,17 +107,13 @@ export function createInMemoryOntologyState(): InMemoryOntologyState {
     commitsById: new Map(),
     commitIdByIdempotency: new Map(),
     commitIdByOrigin: new Map(),
-    sourceMaterializations: new Map(),
-    activeSourceHeads: new Map(),
-    activeSourceRoots: new Map(),
+    sources: new Map(),
     activeSourceRows: new Map(),
     activeSourceLinkScopes: new Map(),
     objectOverrides: new Map(),
     linkOverrides: new Map(),
     linkSlotOverrides: new Map(),
     outbox: new Map(),
-    replacementPlans: new Map(),
-    commitTouches: new Map(),
     typeShapes: new Map(),
     migrationRuns: new Map(),
     settledMigrations: new Map(),
@@ -138,24 +125,7 @@ export function projectEntityKey(projectId: string, entityKey: string): string {
   return JSON.stringify([projectId, entityKey])
 }
 
-export function sourceMaterializationKey(
-  projectId: string,
-  sourceId: string,
-  materializationId: string
-): string {
-  return JSON.stringify([projectId, sourceId, materializationId])
-}
-
-export function sourceMaterializationRecord(
-  materialization: InMemorySourceMaterialization
-): OntologySourceRecord {
-  const {
-    rowsByEntity: _rows,
-    rootOrdinals: _roots,
-    ordinalRoots: _ordinals,
-    roots: _sourceRoots,
-    ...record
-  } = materialization
+export function sourceRecord({ roots: _roots, ...record }: InMemorySource): OntologySourceRecord {
   return structuredClone(record)
 }
 

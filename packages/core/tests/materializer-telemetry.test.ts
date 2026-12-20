@@ -785,14 +785,8 @@ describe("ontology materializer telemetry", () => {
       storage.ontology.materializations,
       "finalize",
       (finalize) => (input) => {
-        if (input.finalization.result.kind !== "telemetry") return finalize(input)
-        return finalize({
-          ...input,
-          finalization: {
-            ...input.finalization,
-            result: { ...input.finalization.result, pointsCreated: -1 },
-          },
-        })
+        if (input.result.kind !== "telemetry") return finalize(input)
+        return finalize({ ...input, result: { ...input.result, pointsCreated: -1 } })
       }
     )
 

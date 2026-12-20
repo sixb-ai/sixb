@@ -24,7 +24,6 @@ async function runGeneratedSequence(seed: number): Promise<void> {
   const { materializer, storage } = createMaterializerFixture({
     dependencies: {
       batching: {
-        sourceStageRows: 2,
         statePageRows: 2,
         planChunkRows: 2,
         planChunkBytes: 256,

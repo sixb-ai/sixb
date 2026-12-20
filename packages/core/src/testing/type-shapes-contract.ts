@@ -559,7 +559,7 @@ function createMaterializer(storage: Storage, at: string) {
     projections,
     storage,
     dependencies: {
-      batching: { sourceStageRows: 1, statePageRows: 1, planChunkRows: 1 },
+      batching: { statePageRows: 1, planChunkRows: 1 },
       clock: () => new Date(at),
     },
   })

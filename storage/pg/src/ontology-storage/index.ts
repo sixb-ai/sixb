@@ -5,7 +5,6 @@ import type { PgOntologyTransactionContext } from "./materialization-session"
 import { PgOntologyMaterializationStorage } from "./materializations"
 import { PgOntologyMigrationStorage } from "./migrations"
 import { PgOntologyOutboxStorage } from "./outbox"
-import { PgOntologyReplacementPlanStorage } from "./replacement-plans"
 import type { PgRootOperation } from "./shared"
 import { PgOntologySourceStorage } from "./sources"
 import { PgOntologyTypeShapeStorage } from "./type-shapes"
@@ -17,7 +16,6 @@ export class PgOntologyStorage implements OntologyStorage {
   readonly commits: PgOntologyCommitStorage
   readonly sources: PgOntologySourceStorage
   readonly materializations: PgOntologyMaterializationStorage
-  readonly replacementPlans: PgOntologyReplacementPlanStorage
   readonly outbox: PgOntologyOutboxStorage
   readonly vectorIndexing: PgVectorIndexingStorage
   readonly vectors: PgOntologyVectorStorage
@@ -38,7 +36,6 @@ export class PgOntologyStorage implements OntologyStorage {
       input.sql,
       input.transactionContext
     )
-    this.replacementPlans = new PgOntologyReplacementPlanStorage(input.sql)
     this.outbox = new PgOntologyOutboxStorage(input.runRootOperation)
     this.uniqueValues = new PgOntologyUniqueValueStorage(input.runRootOperation)
     this.typeShapes = new PgOntologyTypeShapeStorage(input.runRootOperation)

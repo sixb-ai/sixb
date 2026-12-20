@@ -45,17 +45,14 @@ export async function seedVectorBatch(storage: Storage, projectId = "batch-proje
     await tx.ontology.materializations.apply({ session })
     await tx.ontology.materializations.finalize({
       session,
-      finalization: {
-        sourceActivations: [],
-        result: {
-          kind: "edit",
-          commitId: "batch-commit",
-          created: true,
-          committedAt: now,
-          eventCount: 0,
-          outcomes: [],
-          changes: { objects: [], links: [] },
-        },
+      result: {
+        kind: "edit",
+        commitId: "batch-commit",
+        created: true,
+        committedAt: now,
+        eventCount: 0,
+        outcomes: [],
+        changes: { objects: [], links: [] },
       },
     })
   })

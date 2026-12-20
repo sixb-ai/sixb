@@ -55,20 +55,19 @@ test("SQLite storage removes a link's source rows in batches that each start aft
   const db = freshSqliteDatabase()
   try {
     db.run(`INSERT INTO ontology_sources (
-      project_id, source_id, materialization_id, projection_run_id, projection_kind, protocol,
-      status, execution_token, dataset_id, dataset_version_id, dataset_version_created_at,
-      projection_revision, ownership_hash, ontology_revision, root_count, assertion_count,
-      created_at, ready_at, updated_at
-    ) VALUES ('p', 'jobs', 'm', 'r', 'object', 'replacement', 'ready', 't', 'd', 'v', '${AT}',
-      'rev', 'own', 'ont', 5, 12, '${AT}', '${AT}', '${AT}')`)
+      project_id, source_id, projection_run_id, projection_kind, dataset_id, dataset_version_id,
+      dataset_version_created_at, projection_revision, ownership_hash, ontology_revision,
+      created_at, last_commit_id, updated_at
+    ) VALUES ('p', 'jobs', 'r', 'object', 'd', 'v', '${AT}', 'rev', 'own', 'ont', '${AT}', 'c',
+      '${AT}')`)
 
     // Every job has a kept `depot` row before its `lead`; `s-2`'s three leads span two batches.
     const leads: Record<string, readonly string[]> = { "s-2": ["t-1", "t-2", "t-3"] }
     for (const [index, id] of ["s-1", "s-2", "s-3", "s-4", "s-5"].entries()) {
       db.run(
-        `INSERT INTO ontology_source_roots (id, version_id, project_id, root_key, staging_ordinal)
-         VALUES (?, 1, 'p', ?, ?)`,
-        [index + 1, JSON.stringify(["object", "Job", id]), index]
+        `INSERT INTO ontology_source_roots (id, version_id, project_id, root_key)
+         VALUES (?, 1, 'p', ?)`,
+        [index + 1, JSON.stringify(["object", "Job", id])]
       )
       for (const [linkId, target] of [
         ["depot", "t-1"],

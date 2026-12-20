@@ -20,7 +20,6 @@ function source(
 ): StoredSourceObjectAssertion {
   return {
     source: { projectionId: "devices" },
-    materializationId: "materialization-1",
     root: { kind: "object", ref },
     assertion: {
       kind: "object",
@@ -28,7 +27,6 @@ function source(
       properties,
       ...(sourceUpdatedAt === undefined ? {} : { sourceUpdatedAt }),
     },
-    stagingOrdinal: 0,
   }
 }
 

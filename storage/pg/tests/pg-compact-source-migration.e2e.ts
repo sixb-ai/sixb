@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test"
 import { legacySourceFixture } from "../../tests/legacy-source-fixture"
 import { postgresStorageMigrations } from "../src/migrations"
-import { PgMaterializationStateReader } from "../src/ontology-storage/materialization-state"
 import { createPgClient } from "../src/pg-client"
 import { createTestStorage, disposeTestStorage } from "./helpers"
 
@@ -50,20 +49,6 @@ test("compacting source storage keeps every root, row and live root", async () =
     const [rows] = await sql`SELECT count(*)::int AS count FROM ontology_source_rows`
     expect(rows?.count).toBe(10)
 
-    const [state] = await new PgMaterializationStateReader(sql, "p").objectStates([
-      { objectTypeId: "Device", primaryId: "a" },
-    ])
-    expect(state?.source).toEqual({
-      source: { projectionId: "source" },
-      materializationId: "active",
-      root: { kind: "object", ref: { objectTypeId: "Device", primaryId: "a" } },
-      assertion: {
-        kind: "object",
-        ref: { objectTypeId: "Device", primaryId: "a" },
-        properties: { id: "a", name: "active" },
-      },
-      stagingOrdinal: 0,
-    })
     const payloads = await sql`SELECT DISTINCT payload FROM ontology_source_rows
       WHERE entity_kind = 'link'`
     expect([...payloads]).toEqual([{ payload: null }])

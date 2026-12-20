@@ -164,9 +164,8 @@ for (const mode of ["baseline", "prepared"] as const) {
       })
       const elapsed = performance.now() - started
       const active = await ontologyMutations.getProjectionSource!({ projectionId: "users" })
-      if (!active?.materializationId || !active.lastCommitId)
-        throw new Error("Projection source is not active")
-      base = { materializationId: active.materializationId, lastCommitId: active.lastCommitId }
+      if (!active) throw new Error("Projection source is not active")
+      base = { lastCommitId: active.lastCommitId }
       const sixb = createTestSixb(host)
       const facet = await sixb
         .objects(User)

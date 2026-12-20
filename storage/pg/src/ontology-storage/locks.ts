@@ -245,6 +245,16 @@ interface LockRun {
   readonly primaryIds: string[]
 }
 
+/** Waits for the commits in progress on these types, and keeps others out until the transaction ends. */
+export async function lockTypesAlone(
+  sql: SQLClient,
+  projectId: string,
+  objectTypeIds: readonly string[]
+): Promise<void> {
+  const keys = typeKeys(projectId, { objects: objectTypeIds, links: objectTypeIds })
+  await lockAdvisoryKeyModes(sql, new Map(keys.map((key) => [key, "exclusive"])))
+}
+
 /** The objects in lock order, cut where the type or the mode changes. */
 function lockRuns(objects: readonly WantedObject[]): LockRun[] {
   const ordered = [...objects].sort(

@@ -133,17 +133,6 @@ async function finishProjectionRunTransaction(
       ? await replacementDecision(storage, projectionRuns, run, command)
       : terminalDecision(command.input)
 
-  if (decision.protocol === "replacement" && decision.status !== "succeeded") {
-    // The candidate belongs to the run: once the run ends, nothing may adopt or activate it.
-    await storage.ontology.sources.abandon({
-      kind: "run",
-      projectId: command.projectId,
-      source: command.input.source,
-      execution: command.input.execution,
-      abandonedAt: command.finishedAt.toISOString(),
-    })
-  }
-
   return projectionRuns.finish({
     id: command.input.execution.projectionRunId,
     projectId: command.projectId,

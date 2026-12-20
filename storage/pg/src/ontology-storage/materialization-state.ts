@@ -3,7 +3,6 @@ import type {
   EffectiveObjectSnapshot,
   OntologyLinkRef,
   OntologyObjectRef,
-  ProjectionEntityRef,
   TelemetrySeriesRef,
 } from "@sixb/core/internal/materialization"
 import {
@@ -26,8 +25,6 @@ import type {
   MaterializationLinkScopeState,
   MaterializationLinkState,
   MaterializationObjectState,
-  SourceReplacementLinkState,
-  SourceReplacementObjectState,
   StoredLinkOverride,
   StoredLinkSlotOverride,
   StoredObjectOverride,
@@ -44,15 +41,10 @@ import {
   objectRefFromColumns,
   type PgOntologySourceAssertionRow,
   type PgStoredOverrideRow,
-  sourceAssertion,
+  storedSourceAssertion,
   toIsoString,
 } from "./shared"
-import {
-  activeSourceRows,
-  liveSourceRowsJoin,
-  replacementAssertionRows,
-  sourceAssertionColumns,
-} from "./source-roots"
+import { activeSourceRows, liveSourceRowsJoin, sourceAssertionColumns } from "./source-roots"
 
 interface EffectiveObjectRow {
   readonly object_type_id: string
@@ -123,18 +115,6 @@ interface LinkSlotOverrideRow {
   readonly value: unknown
   readonly last_commit_id: string
   readonly updated_at: Date | string
-}
-
-/** A link a replacement plan decides, and whether its plan needs a diff. */
-export interface ReplacementLinkIdentity {
-  readonly ref: OntologyLinkRef
-  readonly sortKey: string
-  readonly diffRequired: boolean
-}
-
-interface ReplacementSources {
-  readonly owned: ReadonlySet<string>
-  readonly byMaterialization: ReadonlyMap<string, ReadonlyMap<string, StoredSourceAssertion>>
 }
 
 export class PgMaterializationStateReader {
@@ -578,61 +558,6 @@ export class PgMaterializationStateReader {
     }
   }
 
-  async replacementObjectStates(
-    sourceId: string,
-    candidateMaterializationId: string,
-    refs: readonly OntologyObjectRef[]
-  ): Promise<readonly SourceReplacementObjectState[]> {
-    const base = await this.objectStates(refs)
-    const candidates = await this.replacementSources(
-      sourceId,
-      [candidateMaterializationId],
-      refs.map((ref) => ({ kind: "object" as const, ref }))
-    )
-    return base.map((state) => ({
-      ref: state.ref,
-      candidateSource: sourceObject(
-        candidates.byMaterialization
-          .get(candidateMaterializationId)
-          ?.get(projectionEntityKey({ kind: "object", ref: state.ref }))
-      ),
-      override: state.override,
-      effective: state.effective,
-      latestTelemetry: state.latestTelemetry,
-    }))
-  }
-
-  async replacementLinkStates(
-    sourceId: string,
-    candidateMaterializationId: string,
-    materializationIds: readonly string[],
-    identities: readonly ReplacementLinkIdentity[],
-    incremental = false
-  ): Promise<readonly SourceReplacementLinkState[]> {
-    const refs = identities.map((identity) => identity.ref)
-    const base = await this.linkStates(refs)
-    const replacements = await this.replacementSources(
-      sourceId,
-      materializationIds,
-      refs.map((ref) => ({ kind: "link" as const, ref })),
-      incremental
-    )
-    const candidate = replacements.byMaterialization.get(candidateMaterializationId)
-    return base.map((state, index) => {
-      const key = projectionEntityKey({ kind: "link", ref: state.ref })
-      return {
-        ref: state.ref,
-        candidateSource: replacements.owned.has(key)
-          ? sourceLink(candidate?.get(key))
-          : state.source,
-        override: state.override,
-        slotOverride: state.slotOverride,
-        effective: state.effective,
-        diffRequired: identities[index]!.diffRequired,
-      }
-    })
-  }
-
   async effectiveObjectRevisions(
     refs: readonly OntologyObjectRef[]
   ): Promise<
@@ -698,36 +623,6 @@ export class PgMaterializationStateReader {
       rows.map((row) => [linkRefKey(linkRefFromColumns(row)), row.last_commit_id] as const)
     )
   }
-
-  private async replacementSources(
-    sourceId: string,
-    materializationIds: readonly string[],
-    refs: readonly ProjectionEntityRef[],
-    incremental = false
-  ): Promise<ReplacementSources> {
-    if (materializationIds.length === 0 || refs.length === 0) {
-      return { owned: new Set(), byMaterialization: new Map() }
-    }
-    const rows = await replacementAssertionRows(this.sql, {
-      projectId: this.projectId,
-      sourceId,
-      materializationId: materializationIds[0]!,
-      incremental,
-      includePrevious: materializationIds.length > 1,
-      refs,
-    })
-    const owned = new Set<string>()
-    const byMaterialization = new Map<string, Map<string, StoredSourceAssertion>>()
-    for (const row of rows) {
-      const source = storedSource(row)
-      const key = projectionEntityKey(source.assertion)
-      owned.add(key)
-      const materialization = byMaterialization.get(row.materialization_id) ?? new Map()
-      materialization.set(key, source)
-      byMaterialization.set(row.materialization_id, materialization)
-    }
-    return { owned, byMaterialization }
-  }
 }
 
 function activeSourceMap(
@@ -735,7 +630,7 @@ function activeSourceMap(
 ): ReadonlyMap<string, StoredSourceAssertion> {
   const result = new Map<string, StoredSourceAssertion>()
   for (const row of rows) {
-    const source = storedSource(row)
+    const source = storedSourceAssertion(row)
     const key = projectionEntityKey(source.assertion)
     if (result.has(key)) {
       throw new MaterializationConflictError(
@@ -753,7 +648,7 @@ function activeScopeSourceMap(
 ): ReadonlyMap<string, StoredSourceLinkAssertion> {
   const result = new Map<string, StoredSourceLinkAssertion>()
   for (const row of rows) {
-    const source = sourceLink(storedSource(row))
+    const source = sourceLink(storedSourceAssertion(row))
     if (!source) continue
     const ref = source.assertion.ref
     const key = linkScopeSortKey(ref.source, ref.linkId)
@@ -825,14 +720,6 @@ function linkScopeLabel(scope: {
   readonly linkId: string
 }): string {
   return JSON.stringify([scope.source.objectTypeId, scope.source.primaryId, scope.linkId])
-}
-
-function storedSource(row: PgOntologySourceAssertionRow): StoredSourceAssertion {
-  return {
-    source: { projectionId: row.source_id },
-    materializationId: row.materialization_id,
-    ...sourceAssertion(row),
-  } as StoredSourceAssertion
 }
 
 function effectiveObjectSnapshot(row: EffectiveObjectRow): EffectiveObjectSnapshot {

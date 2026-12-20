@@ -11,7 +11,6 @@ import type {
   ListCreatedObjectsInput,
   ListSourceScopeLinksInput,
   LiveSourceRoot,
-  OntologySourceRecord,
   ReadSourceRootsInput,
   SourceRootWrite,
   StoredSourceRoot,
@@ -23,65 +22,53 @@ import {
   type SqliteOntologySourceRow,
   sourceRecord,
 } from "./shared"
-import { PUBLISHED } from "./source-roots"
 
 interface SourceOwner {
   readonly projectId: string
   readonly source: ProjectionSourceRef
 }
 
-interface LiveRootRow {
+interface SourceRootRow {
   readonly id: number
-  readonly version_id: number
   readonly root_key: string
   readonly assertions_hash: string | null
 }
 
-export interface LiveRootCursor {
-  readonly versionId: number
-  readonly rootKey: string
+export function findSource(db: Database, owner: SourceOwner): SqliteOntologySourceRow | null {
+  return db
+    .query(`SELECT * FROM ontology_sources WHERE project_id = ? AND source_id = ?`)
+    .get(owner.projectId, owner.source.projectionId) as SqliteOntologySourceRow | null
 }
 
-/** A page of a source's live roots, walking each version's keys once. */
-export function liveRootPage(
+/** A page of a source's roots, by key. */
+export function rootPage(
   db: Database,
   input: SourceOwner & { readonly pageRows: number },
-  after: LiveRootCursor
-): { readonly roots: readonly LiveSourceRoot[]; readonly next: LiveRootCursor | null } {
+  after: string
+): readonly LiveSourceRoot[] {
   const rows = db
     .query(
-      `SELECT roots.version_id, roots.root_key, roots.assertions_hash
-       FROM ontology_sources AS versions
-       CROSS JOIN ontology_source_roots AS roots ON roots.version_id = versions.version_id
-       WHERE versions.project_id = ? AND versions.source_id = ? AND versions.status IN ${PUBLISHED}
-         AND (roots.version_id, roots.root_key) > (?, ?)
-         AND roots.retired_at IS NULL AND roots.deleted = 0
-       ORDER BY roots.version_id, roots.root_key
+      `SELECT id, root_key, assertions_hash FROM ontology_source_roots
+       WHERE version_id = ? AND root_key > ?
+       ORDER BY root_key
        LIMIT ?`
     )
-    .all(
-      input.projectId,
-      input.source.projectionId,
-      after.versionId,
-      after.rootKey,
-      input.pageRows
-    ) as LiveRootRow[]
-  const last = rows.length === input.pageRows ? rows.at(-1) : undefined
-  return {
-    roots: rows.map((row) => ({ rootKey: row.root_key, assertionsHash: row.assertions_hash })),
-    next: last ? { versionId: last.version_id, rootKey: last.root_key } : null,
-  }
+    .all(findSource(db, input)?.version_id ?? null, after, input.pageRows) as SourceRootRow[]
+  return rows.map((row) => ({ rootKey: row.root_key, assertionsHash: row.assertions_hash }))
 }
 
 export function readStoredRoots(
   db: Database,
   input: ReadSourceRootsInput
 ): readonly StoredSourceRoot[] {
+  const versionId = findSource(db, input)?.version_id
+  if (versionId === undefined) return []
+
   const links = db.query(
     `SELECT * FROM ontology_source_rows WHERE root_id = ? AND entity_kind = 'link'`
   )
   return [...new Set(input.roots.map(projectionEntityKey))].flatMap((rootKey) => {
-    const root = findLiveRoot(db, input, rootKey)
+    const root = findRoot(db, versionId, rootKey)
     if (!root) return []
     return [
       {
@@ -97,7 +84,7 @@ export function listScopeLinks(
   db: Database,
   input: ListSourceScopeLinksInput
 ): readonly OntologyLinkRef[] {
-  // The scopes drive the lookup: CROSS JOIN keeps SQLite from starting with every live root.
+  // The scopes drive the lookup: CROSS JOIN keeps SQLite from starting with every root.
   const rows = db
     .query(
       `SELECT rows.* FROM json_each(?) AS requested
@@ -106,9 +93,7 @@ export function listScopeLinks(
          AND rows.source_primary_id = json_extract(requested.value, '$.sourceId')
          AND rows.link_id = json_extract(requested.value, '$.linkId')
        CROSS JOIN ontology_source_roots AS roots ON roots.id = rows.root_id
-         AND roots.project_id = ? AND roots.retired_at IS NULL AND roots.deleted = 0
-       CROSS JOIN ontology_sources AS versions ON versions.version_id = roots.version_id
-         AND versions.source_id = ? AND versions.status IN ${PUBLISHED}`
+         AND roots.version_id = ?`
     )
     .all(
       canonicalJson(
@@ -118,8 +103,7 @@ export function listScopeLinks(
           linkId,
         }))
       ),
-      input.projectId,
-      input.source.projectionId
+      findSource(db, input)?.version_id ?? null
     ) as SourceLinkRow[]
   return rows.map(sourceLinkRef)
 }
@@ -132,13 +116,10 @@ export function createdObjectIds(db: Database, input: ListCreatedObjectsInput): 
          AND json_extract(overrides.value, '$.kind') = 'create'
          AND overrides.updated_at < ? AND overrides.primary_id > ?
          AND NOT EXISTS (
-           SELECT 1 FROM ontology_source_roots AS live
-           JOIN ontology_sources AS versions ON versions.version_id = live.version_id
-           WHERE live.project_id = overrides.project_id
-             AND live.root_key
+           SELECT 1 FROM ontology_source_roots AS roots
+           WHERE roots.project_id = overrides.project_id
+             AND roots.root_key
                = json_array('object', overrides.object_type_id, overrides.primary_id)
-             AND live.retired_at IS NULL AND live.deleted = 0
-             AND versions.status IN ${PUBLISHED}
          )
        ORDER BY overrides.primary_id
        LIMIT ?`
@@ -153,51 +134,31 @@ export function createdObjectIds(db: Database, input: ListCreatedObjectsInput): 
   return rows.map((row) => row.primary_id)
 }
 
-/**
- * Writes a chunk. A root the source holds is changed where it is, whichever version holds it; a
- * new one joins the active version. A removed root leaves nothing behind.
- */
+/** Writes a chunk. A removed root leaves nothing behind. */
 export function writeSourceChunk(db: Database, input: WriteSourceChunkInput): void {
   assertSourceChunk(input)
   if (input.step.kind === "continues") {
-    assertSourceApplying(activeSource(db, input), input)
+    const source = findSource(db, input)
+    assertSourceApplying(source && sourceRecord(source), input)
   } else {
     moveSource(db, input)
   }
 
-  for (const root of input.deletes) {
-    const live = findLiveRoot(db, input, projectionEntityKey(root))
-    if (live) deleteRoot(db, live.id)
+  const { version_id: versionId } = findSource(db, input)!
+  for (const ref of input.deletes) {
+    const root = findRoot(db, versionId, projectionEntityKey(ref))
+    if (root) deleteRoot(db, root.id)
   }
-
-  const versionId = activeSourceRow(db, input)!.version_id
-  for (const write of input.writes) writeRoot(db, input, versionId, write)
+  for (const write of input.writes) writeRoot(db, input.projectId, versionId, write)
 }
 
-function findLiveRoot(db: Database, owner: SourceOwner, rootKey: string): LiveRootRow | null {
+function findRoot(db: Database, versionId: number, rootKey: string): SourceRootRow | null {
   return db
     .query(
-      `SELECT roots.* FROM ontology_source_roots AS roots
-       CROSS JOIN ontology_sources AS versions ON versions.version_id = roots.version_id
-       WHERE roots.project_id = ? AND roots.root_key = ?
-         AND roots.retired_at IS NULL AND roots.deleted = 0
-         AND versions.source_id = ? AND versions.status IN ${PUBLISHED}`
+      `SELECT id, root_key, assertions_hash FROM ontology_source_roots
+       WHERE version_id = ? AND root_key = ?`
     )
-    .get(owner.projectId, rootKey, owner.source.projectionId) as LiveRootRow | null
-}
-
-function activeSourceRow(db: Database, owner: SourceOwner): SqliteOntologySourceRow | null {
-  return db
-    .query(
-      `SELECT * FROM ontology_sources
-       WHERE project_id = ? AND source_id = ? AND status = 'active'`
-    )
-    .get(owner.projectId, owner.source.projectionId) as SqliteOntologySourceRow | null
-}
-
-function activeSource(db: Database, owner: SourceOwner): OntologySourceRecord | null {
-  const row = activeSourceRow(db, owner)
-  return row && sourceRecord(row)
+    .get(versionId, rootKey) as SourceRootRow | null
 }
 
 /**
@@ -221,12 +182,11 @@ function moveSource(db: Database, input: WriteSourceChunkInput): void {
          assertion_revision = excluded.assertion_revision,`
   db.query(
     `INSERT INTO ontology_sources (
-       project_id, source_id, materialization_id, projection_run_id, projection_kind, protocol,
-       status, dataset_id, dataset_version_id, dataset_version_created_at, projection_revision,
-       ownership_hash, ontology_revision, assertion_revision, applying, root_count,
-       assertion_count, created_at, ready_at, activated_at, last_commit_id, updated_at
-     ) VALUES (?, ?, ?, ?, ?, 'replacement', 'active', ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?)
-     ON CONFLICT (project_id, source_id) WHERE status = 'active' DO UPDATE SET
+       project_id, source_id, projection_run_id, projection_kind, dataset_id, dataset_version_id,
+       dataset_version_created_at, projection_revision, ownership_hash, ontology_revision,
+       assertion_revision, applying, created_at, last_commit_id, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (project_id, source_id) DO UPDATE SET
        ${identity}
        applying = excluded.applying,
        last_commit_id = excluded.last_commit_id,
@@ -234,7 +194,6 @@ function moveSource(db: Database, input: WriteSourceChunkInput): void {
   ).run(
     input.projectId,
     input.source.projectionId,
-    input.commitId,
     input.projectionRunId,
     input.projectionKind,
     datasetVersion.datasetId,
@@ -246,8 +205,6 @@ function moveSource(db: Database, input: WriteSourceChunkInput): void {
     input.assertionRevision,
     applying ? canonicalJson(applying) : null,
     committedAt,
-    committedAt,
-    committedAt,
     input.commitId,
     committedAt
   )
@@ -255,18 +212,20 @@ function moveSource(db: Database, input: WriteSourceChunkInput): void {
 
 function writeRoot(
   db: Database,
-  owner: SourceOwner,
+  projectId: string,
   versionId: number,
   write: SourceRootWrite
 ): void {
-  const rootKey = projectionEntityKey(write.root)
-  const live = findLiveRoot(db, owner, rootKey)
-  const rootId = live ? live.id : addRoot(db, owner, versionId, rootKey)
-
-  db.query(`UPDATE ontology_source_roots SET assertions_hash = ? WHERE id = ?`).run(
-    write.assertionsHash,
-    rootId
-  )
+  const { id: rootId } = db
+    .query(
+      `INSERT INTO ontology_source_roots (version_id, project_id, root_key, assertions_hash)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT (version_id, root_key) DO UPDATE SET assertions_hash = excluded.assertions_hash
+       RETURNING id`
+    )
+    .get(versionId, projectId, projectionEntityKey(write.root), write.assertionsHash) as {
+    readonly id: number
+  }
   db.query(`DELETE FROM ontology_source_rows WHERE root_id = ?`).run(rootId)
 
   const insert = db.query(
@@ -291,21 +250,6 @@ function writeRoot(
       payload === null ? null : canonicalJson(payload)
     )
   }
-}
-
-/**
- * Earlier releases retired a root in place, so its key may still be taken by one that is no
- * longer live.
- */
-function addRoot(db: Database, owner: SourceOwner, versionId: number, rootKey: string): number {
-  const root = db
-    .query(
-      `INSERT INTO ontology_source_roots (version_id, project_id, root_key) VALUES (?, ?, ?)
-       ON CONFLICT (version_id, root_key) DO UPDATE SET deleted = 0, retired_at = NULL
-       RETURNING id`
-    )
-    .get(versionId, owner.projectId, rootKey) as { readonly id: number }
-  return root.id
 }
 
 function deleteRoot(db: Database, rootId: number): void {

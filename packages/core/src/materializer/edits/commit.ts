@@ -438,7 +438,7 @@ async function finalizeEditMaterialization(
 ): Promise<EditCommitResult> {
   const applied = await storage.ontology.materializations.finalize({
     session,
-    finalization: { sourceActivations: [], result },
+    result,
   })
   return applied.commit.result as EditCommitResult
 }

@@ -65,8 +65,8 @@ the check planned, between the unique preparation's dry run and its real run
    (`plan-values.ts`, below); a failure discards the staging and throws.
 2. **Point of no return**, in one transaction that takes the shapes' lock: the shapes the check
    read are still stored; the kernel execution `ontology.migrate`, which every batch commit cites;
-   then `startRun` records the run `applying` with its lanes, marks the planned types' shapes
-   `migrating` and drops the project's replacement plans (caches that may hold the keys).
+   then `startRun` records the run `applying` with its lanes and marks the planned types' shapes
+   `migrating`.
 3. **Lanes** until every one is done, then `finishRun`: shapes become `toShape`, `current`, the run
    `applied`, its migrations settled; pg then runs `ANALYZE` on what the run rewrote.
 
@@ -110,9 +110,6 @@ lanes beside them; each batch is one `applyBatch`, in one transaction, set-based
   of removed links go by source id after the cursor, every row of the last id a batch reaches with
   it: the link-source index also holds the links the type keeps, which a batch starting from the
   type's first entry would walk again each time.
-- **No touches.** Only replacement plans read commit touches, and `startRun` drops them all; writes
-  are paused, roles refuse a `migrating` shape and `sixb dev` starts its workers after migrating, so
-  no plan opens before `finishRun`.
 - One statement per store: `compileMigrationSteps` folds a type's steps into the keys rows are
   rewritten for (removed ids and renamed `from`s), the renames, and the removed links. The
   removed and `to` ids are disjoint (a `from` is undeclared, a `to` declared), so dropping every

@@ -3,12 +3,10 @@ import { getInMemoryObjectMaterializerAdapter } from "../../objects/in-memory"
 import type { InMemoryTimeseriesStorage } from "../../timeseries/store"
 import type { OntologyStorage } from ".."
 import type { ProviderMaterializationTransactionLifecycle } from "../provider"
-import type { AssertSourceMaterializationExecution } from "../sources"
 import { InMemoryOntologyCommitStorage } from "./commits"
 import { InMemoryOntologyMaterializationStorage } from "./materializations"
 import { InMemoryOntologyMigrationStorage } from "./migrations"
 import { InMemoryOntologyOutboxStorage } from "./outbox"
-import { InMemoryOntologyReplacementPlanStorage } from "./replacement-plans"
 import {
   cloneOntologyState,
   createInMemoryOntologyState,
@@ -32,7 +30,6 @@ interface InMemoryOntologyStorageOptions {
   readonly runRootOperation: <T>(run: () => Promise<T> | T) => Promise<T>
   readonly getTransactionToken: () => object | null
   readonly getMaterializationLifecycle: () => ProviderMaterializationTransactionLifecycle | null
-  readonly assertSourceMaterializationExecution: AssertSourceMaterializationExecution
   readonly readExecution: InMemoryExecutionReader
 }
 
@@ -46,7 +43,6 @@ export class InMemoryOntologyStorage implements OntologyStorage {
   readonly commits: InMemoryOntologyCommitStorage
   readonly sources: InMemoryOntologySourceStorage
   readonly materializations: InMemoryOntologyMaterializationStorage
-  readonly replacementPlans: InMemoryOntologyReplacementPlanStorage
   readonly outbox: InMemoryOntologyOutboxStorage
   readonly uniqueValues: InMemoryOntologyUniqueValueStorage
   readonly typeShapes: InMemoryOntologyTypeShapeStorage
@@ -77,11 +73,7 @@ export class InMemoryOntologyStorage implements OntologyStorage {
       this.state.vectors.get(vectorObjectKey(projectId, ref))?.get(profile)
     )
     this.commits = new InMemoryOntologyCommitStorage(this.state, options.runRootOperation)
-    this.sources = new InMemoryOntologySourceStorage(
-      this.state,
-      options.runRootOperation,
-      options.assertSourceMaterializationExecution
-    )
+    this.sources = new InMemoryOntologySourceStorage(this.state, options.runRootOperation)
     this.outbox = new InMemoryOntologyOutboxStorage(
       this.state,
       options.runRootOperation,
@@ -114,14 +106,6 @@ export class InMemoryOntologyStorage implements OntologyStorage {
       options.getTransactionToken,
       options.getMaterializationLifecycle,
       options.readExecution,
-      hooks
-    )
-    this.replacementPlans = new InMemoryOntologyReplacementPlanStorage(
-      this.state,
-      objects,
-      reader,
-      options.runRootOperation,
-      options.assertSourceMaterializationExecution,
       hooks
     )
     registerInMemoryOntologyStorageTestingAdapter(this, this.testingAdapter)

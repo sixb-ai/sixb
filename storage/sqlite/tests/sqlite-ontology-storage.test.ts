@@ -47,17 +47,14 @@ test("SQLite work staging rolls back a partial batch after a later record confli
       await materializations.apply({ session })
       await materializations.finalize({
         session,
-        finalization: {
-          sourceActivations: [],
-          result: {
-            kind: "edit",
-            commitId: header.commit.id,
-            created: true,
-            eventCount: 0,
-            committedAt: header.commit.committedAt,
-            outcomes: [],
-            changes: { objects: [], links: [] },
-          },
+        result: {
+          kind: "edit",
+          commitId: header.commit.id,
+          created: true,
+          eventCount: 0,
+          committedAt: header.commit.committedAt,
+          outcomes: [],
+          changes: { objects: [], links: [] },
         },
       })
     })

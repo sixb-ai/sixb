@@ -39,11 +39,9 @@ normalize + validate intent
   -> advance a run resume checkpoint when required
 ```
 
-Staged work is an execution plan, never queried as Ontology state. Edits and telemetry stage it on
-their session; a projection replacement stages it on the candidate's durable plan (below). Either
-way the Materializer plans and storage applies: it validates cardinality, writes every item in
-phase order and sequences the events, so planned rows are not read back to be sent again. Vector
-profiles see the changed objects first, while those still hold their previous values.
+Staged work is an execution plan, never queried as Ontology state: the Materializer plans, and
+storage writes every item in phase order and sequences the events. Vector profiles see the changed
+objects first, while those still hold their previous values.
 
 ## Concurrent commits
 
@@ -65,11 +63,11 @@ and what it throws is final. A stale expectation is never retried: it is the cal
 
 ```text
 run storage       -> execution ownership, lifecycle, progress, and resume checkpoints
-ontology storage  -> sources, replacement plans, effective state, telemetry, commits, and outbox
+ontology storage  -> sources, effective state, telemetry, commits, and outbox
 Materializer      -> semantic planning and cross-store transaction orchestration
 ```
 
-Every ontology commit references its immutable execution through `executionId`. Storage providers enforce that reference. `origin` remains the semantic idempotency and run-correlation key: it says which runtime request, Action, projection replacement, or telemetry batch the commit represents; the execution says under which durable authority it ran. Neither field duplicates the other.
+Every ontology commit references its immutable execution through `executionId`. Storage providers enforce that reference. `origin` remains the semantic idempotency and run-correlation key: it says which runtime request, Action, projection chunk, or telemetry batch the commit represents; the execution says under which durable authority it ran. Neither field duplicates the other.
 
 An event carries `correlationId` and `commitId`, not who asked for it or what wrote it: those live once, on the commit's immutable execution, and the commit's lineage reads them there (`eventAttribution`). Authority stays on the execution's `authorizationRef`; only a primitive's id is read from it. Before writing, the Materializer requires an Action or projection origin to name the exact primitive run of its execution (`assertTrustedPrimitiveMutationExecution`).
 
@@ -77,103 +75,28 @@ An object or link event names what changed (`changes`: each property `created`, 
 
 Storage keeps an event once, as its draft: its type and payload. When the outbox claims a row, it rebuilds the event from the draft and its commit (`materializationEvent`), reading the correlation id from the commit's execution. An event therefore cannot disagree with its commit, and a large publication writes that context once instead of once per event.
 
-Run records do not duplicate ontology commit ids or semantic commit history. Replacement projections need no resume checkpoint; projection telemetry stores only its next batch/row checkpoint on the run.
+Run records do not duplicate ontology commit ids or semantic commit history. A projection of objects or links needs no resume checkpoint; projection telemetry stores only its next batch/row checkpoint on the run.
 
-Logical origins are unique in the ontology ledger: one commit per Action run, one per replacement
-run, and one per telemetry run/batch ordinal. Exact origin lookup is used for correctness; commit
+Logical origins are unique in the ontology ledger: one commit per Action run, one per batch ordinal
+of a telemetry run or of a projection run, and one, without an ordinal, that ends a projection run. Exact origin lookup is used for correctness; commit
 listing is reserved for history and observability.
 
-## Projection replacement
+## Projection sources
 
-```text
-dataset entries
-  -> staging source candidate
-  -> ready source candidate
-  -> plan the candidate, outside any transaction, page by page
-  -> commit transaction: refresh the plan, apply it, activate the candidate, finalize the commit
-```
-
-Source ingress is sealed before commit time is assigned. Activation and ontology commit
-finalization are atomic; the projection run stores no separate commit pointer.
-
-The plan is built outside the commit transaction, which refreshes it, then applies it. The plan is
-durable and belongs to the candidate:
-
-```text
-open      -> the candidate's identities: its entities and those of the roots it replaces
-plan      -> each page reads its state in one snapshot, records the revision of what it read,
-             and stages the resulting work; links are planned after objects, then extended to
-             the links of newly planned objects whose existence flips and to the members of
-             newly changed scopes
-refresh   -> in the commit transaction: a planned identity whose inputs a commit touched since
-             is planned again, with the links that commit brought into the plan; a few are
-             planned right there, more are given back to a round outside the transaction
-apply     -> only a plan that refresh found fresh; the commit reports its planned counts
-```
-
-An identity's revision covers everything its plan read: an object's effective row, override and
-latest telemetry; a link's effective row, edge and slot overrides, live source, and the existence
-of both endpoints (the whole revision of an endpoint the plan decides, whose planned existence
-follows it).
-
-Every commit records the entities whose plan inputs it changed, its touches: the objects whose row,
-override or telemetry it wrote, the links whose row or edge override it wrote or whose live source
-assertion its activation moved, and the scopes whose slot override it wrote. When no commit of the
-project landed since the plan last proved fresh, refresh checks nothing; otherwise it reads again
-only the revisions of identities those commits touched (a link also through its scope and both
-endpoints), so its cost follows the commits, not the plan. A plan older than the touches storage
-still keeps (PostgreSQL purge can race a plan's opening) is checked whole.
-
-A refresh that finds no more stale identities than `transactionReplanRows` (one state page) plans
-them inside the commit transaction, which holds the types it reads alone, and commits. More are given
-back to another round outside it. A commit that keeps finding many stale identities gives the
-delivery back after three rounds; the next delivery resumes the same plan, as does any redelivery
-of the run, unless the active source the plan replaces moved meanwhile: the plan then starts over.
-Storage keeps a plan while its candidate is ready and maintenance deletes it afterwards, before the
-candidate itself, along with the touches no ready plan still needs.
-
-An object an edit created exists through its `create` override, whatever the source holds. A
-projection with `.whenMissing("remove")` hands that existence to its source once the source was
-read after the edit: given the read time (`sourceReadAt`, which the worker resolves from the
-dataset version's lineage), the plan rewrites the `create` of an object written before it, and
-missing from the candidate, as a `patch`, in the same commit. The object then goes like any object
-its source withdraws, and its edited values stay dormant until the row comes back. `open` adds the
-created objects no live root asserts; those a live root asserts are planned with their root. That
-holds for a delta too: an object no live root asserts is missing from the whole version unless the
-delta adds it, and one a live root asserts is decided only when the delta replaces that root.
-
-The commit time is fixed when the plan opens: every planned row carries it as `updatedAt`, every
-planned event as `occurredAt`. A resumed plan keeps it, so a publication that commits later than
-it opened, after retries, stamps its writes with that earlier time, even over an edit committed in
-between. Commit order is the order of the ontology ledger and the outbox, never these timestamps.
-
-A candidate belongs to its run, not to the delivery that staged it:
-
-```text
-delivery fails transiently -> candidate stays with the run
-next delivery              -> adopts it: ready is published as is, staging resumes at its last root
-run ends without success   -> finishRun abandons it in the same transaction
-maintenance                -> deletes abandoned candidates whole, without retention
-```
-
-An adopted candidate staged against another delta base is abandoned and replaced, since its roots
-describe a different change. Staging resumes by reading the entries again from the start, which is
-sound because they are deterministic for the pinned dataset version and definition.
+A run brings its source to a dataset version in small commits, side by side with edits, and resumes
+by comparing what it reads with what the source holds: [`projections/README.md`](projections/README.md).
 
 Projection runs finish only through `projections.finishRun(...)`, including a failure found before
-materialization began. For a replacement run, its transaction locks the run, which waits for a
-commit still landing, then reads that commit, which decides: a run whose commit landed ends
-`succeeded`, whatever the caller asked, and one without a commit cannot succeed. The commit is
-checked against the identity stored on the run, not the deployed definition, so a run pinned to a
-definition a deploy has since replaced can still end. Any other end releases the run's candidate
-before the fenced run transition. Only a telemetry success must match the deployed definition.
+materialization began. Its transaction locks the run, which waits for a commit still landing, then
+reads the commit that ends the run, which decides. That commit is checked against the identity stored
+on the run, not the deployed definition, so a run pinned to a definition a deploy has since replaced
+can still end. Only a telemetry success must match the deployed definition.
 
-A replacement run ends `superseded`, without materializing, when a run of the same projection
-pinned to a later dataset version is queued, running, or succeeded, and the run has nothing worth
-finishing: it has read nothing new yet, or its last two attempts read nothing new (`maySupersede`
-in the projection worker). The worker checks this on every claim; `finishRun` checks it again under
-its transaction, since a newer run that failed in between replaces nothing, and releases the
-candidate like any other end without success.
+A run ends `superseded` when a run of the same projection pinned to a later dataset version is
+queued, running, or succeeded, and this one has nothing worth finishing: it has read nothing new and
+committed nothing yet, or its last two attempts did neither (`maySupersede` in the projection worker).
+The worker checks this on every claim; `finishRun` checks it again under its transaction, since a
+newer run that failed in between replaces nothing.
 
 ## Managed edits and Actions
 
@@ -201,7 +124,7 @@ The artifacts objects hold are indexed the same way, so the objects that hold an
 found from it: one row per artifact and top-level property, wherever the artifact sits in the
 value. An object change drops the rows its properties give up and adds those they take, so a
 delete drops every row and an object a projection brings back takes its rows again. No row ever
-conflicts, and the index is no plan input.
+conflicts.
 
 An object only takes an artifact that exists (`edits/artifact-refs.ts`): the commit looks every
 artifact its operations name up before its transaction, and the edit pass refuses one an object did
@@ -240,11 +163,10 @@ finish still commit atomically.
 - `effective/`: pure resolution, validation, diff, and event construction.
 - `execution/`: storage-neutral plan execution, replay, retry, and run correlation.
 - `shared/`: normalization, identity, batching, and chunking primitives.
-- `storage/ontology/`: durable ontology commit, source, replacement plan, materialization, and
-  outbox contracts.
+- `storage/ontology/`: durable ontology commit, source, materialization, and outbox contracts.
 
 Keep use-case entrypoints explicit. Share mechanics only after they have identical semantics; do
-not hide projection candidate lifecycle, edit continuation, or telemetry batching behind a generic
+not hide projection chunks, edit continuation, or telemetry batching behind a generic
 workflow engine.
 
 ## Vector profiles

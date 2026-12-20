@@ -1,5 +1,3 @@
-import { randomUUID } from "node:crypto"
-
 export type { OntologyMaterializationEventKind } from "../../materialization/identity"
 export {
   createCommitId,
@@ -129,11 +127,6 @@ export function createTimedCommitIdentity(input: {
     }),
     input.now
   )
-}
-
-/** Fresh per replacement invocation; callers retain it unchanged across staging/retry. */
-export function createProjectionMaterializationId(): string {
-  return randomUUID()
 }
 
 export function createLinkScopeFingerprint(links: readonly EffectiveLinkSnapshot[]): string {

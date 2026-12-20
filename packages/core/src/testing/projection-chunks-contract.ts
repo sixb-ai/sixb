@@ -240,12 +240,13 @@ export function runProjectionChunksContractSuite<TStorage extends Storage>(
     })
 
     test("hold no more bytes than their limit, but at least one root", async () => {
-      await withProject({ rows: 100, bytes: 400 }, async (project) => {
+      await withProject({ rows: 100, bytes: 600 }, async (project) => {
         const commits = await project.run(peopleProjection.id, 1, [
           person({ id: "p0", name: "x".repeat(1_000) }),
           person({ id: "p1" }),
           person({ id: "p2" }),
-          person({ id: "p3", name: "x".repeat(1_000) }),
+          // Three bytes a character: counted as characters, it would join p1 and p2.
+          person({ id: "p3", name: "€".repeat(150) }),
         ])
         expect(commits.map(({ eventCount }) => eventCount)).toEqual([1, 2, 1])
       })
@@ -879,14 +880,7 @@ function openProject(storage: Storage, options: ProjectOptions) {
               yield value
             }
           })(),
-          ...(active
-            ? {
-                base: {
-                  materializationId: active.materializationId,
-                  lastCommitId: active.lastCommitId!,
-                },
-              }
-            : {}),
+          ...(active ? { base: { lastCommitId: active.lastCommitId } } : {}),
           ...(run.sourceReadAt ? { sourceReadAt: run.sourceReadAt } : {}),
           onCommit: (commit) => {
             commits.push(commit)

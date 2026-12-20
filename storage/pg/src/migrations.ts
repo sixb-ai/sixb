@@ -525,6 +525,7 @@ export const postgresStorageMigrations = defineStorageMigrations<PostgresMigrati
     pgSql("148-work-wakeups", workWakeupsSql),
     pgSql("149-source-applications", sourceApplicationsSql),
     pgSql("150-projection-chunk-commits", projectionChunkCommitsSql),
+    pgSql("151-drop-replacement-plans", dropReplacementPlansSql),
   ],
 })
 
@@ -717,5 +718,8 @@ import runClaimKeysSql from "./migrations/147-run-claim-keys.sql" with { type: "
 import workWakeupsSql from "./migrations/148-work-wakeups.sql" with { type: "text" }
 import sourceApplicationsSql from "./migrations/149-source-applications.sql" with { type: "text" }
 import projectionChunkCommitsSql from "./migrations/150-projection-chunk-commits.sql" with {
+  type: "text",
+}
+import dropReplacementPlansSql from "./migrations/151-drop-replacement-plans.sql" with {
   type: "text",
 }

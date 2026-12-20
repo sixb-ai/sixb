@@ -256,8 +256,6 @@ export class InMemoryStorage implements Storage {
       runRootOperation: async (run) => run(),
       getTransactionToken: () => this.getActiveTransactionToken(),
       getMaterializationLifecycle: () => this.getActiveMaterializationLifecycle(),
-      assertSourceMaterializationExecution: (input) =>
-        this.projectionRunStorage.assertSourceMaterializationExecutionUnlocked(input),
       readExecution: (projectId, executionId) =>
         this.executionStorage.getById({ projectId, id: executionId }),
     })

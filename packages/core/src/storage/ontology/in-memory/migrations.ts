@@ -4,7 +4,6 @@ import type {
   OntologyObjectRef,
   ProjectionSourceAssertion,
 } from "../../../materialization/model"
-import { projectionEntityKey } from "../../../materialization/refs"
 import {
   getInMemoryObjectMaterializerAdapter,
   type InMemoryObjectStorage,
@@ -33,7 +32,6 @@ import {
   type SettledMigration,
   type StartOntologyMigrationRunInput,
 } from "../migrations"
-import type { StageSourceAssertion } from "../sources"
 import {
   applyStagedObjects,
   applyStagedUnique,
@@ -41,12 +39,10 @@ import {
   InMemoryOntologyMigrationValueStorage,
   stagedRows,
 } from "./migration-values"
-import { emptyCommitTouches } from "./replacement-plans"
 import {
   commitKey,
   commitOriginKey,
   type InMemoryOntologyState,
-  type InMemorySourceMaterialization,
   idempotencyKey,
   ontologyCommitOriginSelector,
 } from "./shared-state"
@@ -152,9 +148,6 @@ export class InMemoryOntologyMigrationStorage implements OntologyMigrationStorag
         })
       }
 
-      for (const [key, plan] of this.state.replacementPlans) {
-        if (plan.projectId === projectId) this.state.replacementPlans.delete(key)
-      }
       discardStaged(this.state, projectId, (runId) => runId === run.id)
       return structuredClone(run)
     })
@@ -505,7 +498,7 @@ export class InMemoryOntologyMigrationStorage implements OntologyMigrationStorag
     return { uniqueValues, artifactRefs, sources }
   }
 
-  /** Every version's rows of a removed link whose source is of the type, active ones included. */
+  /** What sources assert of a removed link whose source is of the type. */
   private deleteSourceLinks(
     projectId: string,
     objectTypeId: string,
@@ -519,15 +512,16 @@ export class InMemoryOntologyMigrationStorage implements OntologyMigrationStorag
       linkIds.includes(assertion.ref.linkId)
     let deleted = 0
 
-    for (const materialization of this.state.sourceMaterializations.values()) {
-      if (materialization.projectId !== projectId) continue
+    for (const source of this.state.sources.values()) {
+      if (source.projectId !== projectId) continue
 
-      for (const [entityKey, row] of materialization.rowsByEntity) {
-        if (!removed(row.assertion)) continue
-        materialization.rowsByEntity.delete(entityKey)
-        for (const root of materialization.roots.values()) root.entityKeys.delete(entityKey)
-        forgetAssertionsHash(materialization, row)
-        deleted += 1
+      for (const root of source.roots.values()) {
+        for (const [entityKey, assertion] of root.assertions) {
+          if (!removed(assertion)) continue
+          root.assertions.delete(entityKey)
+          root.assertionsHash = null
+          deleted += 1
+        }
       }
     }
 
@@ -545,7 +539,7 @@ export class InMemoryOntologyMigrationStorage implements OntologyMigrationStorag
     return deleted
   }
 
-  /** Every version's rows, the active index's included: assertions are shared, so replaced. */
+  /** What sources assert, their index included: assertions are shared, so replaced. */
   private applySources(
     run: OntologyMigrationRunRecord,
     objectTypeId: string
@@ -569,15 +563,19 @@ export class InMemoryOntologyMigrationStorage implements OntologyMigrationStorag
     }
 
     let sources = 0
-    for (const materialization of this.state.sourceMaterializations.values()) {
-      if (materialization.projectId !== run.projectId) continue
+    for (const source of this.state.sources.values()) {
+      if (source.projectId !== run.projectId) continue
 
-      for (const [entityKey, row] of materialization.rowsByEntity) {
-        const assertion = rewrite(row.assertion)
-        if (!assertion) continue
-        materialization.rowsByEntity.set(entityKey, { ...row, assertion })
-        forgetAssertionsHash(materialization, row)
-        sources += 1
+      for (const root of source.roots.values()) {
+        for (const [entityKey, asserted] of root.assertions) {
+          const assertion = rewrite(asserted)
+          if (!assertion) continue
+          root.assertions.set(entityKey, assertion)
+          // It no longer holds what its hash says, so the next read of the whole version writes it
+          // again: a definition that maps the removed key back hashes as the old one did.
+          root.assertionsHash = null
+          sources += 1
+        }
       }
     }
 
@@ -592,18 +590,6 @@ export class InMemoryOntologyMigrationStorage implements OntologyMigrationStorag
 
     return { sources }
   }
-}
-
-/**
- * A rewritten root no longer holds what its hash says, so the next read of the whole version
- * stages it again: a definition that maps the removed key back makes assertions that hash as the
- * old ones did.
- */
-function forgetAssertionsHash(
-  materialization: InMemorySourceMaterialization,
-  row: StageSourceAssertion
-): void {
-  materialization.roots.get(projectionEntityKey(row.root))!.assertionsHash = null
 }
 
 /** The override with the compiled keys dropped and renamed, or itself when it holds none. */
@@ -654,7 +640,6 @@ function compare(left: string, right: string): number {
 function recordCommit(state: InMemoryOntologyState, record: OntologyCommitRecord): void {
   const { projectId, id } = record
   state.commitsById.set(commitKey(projectId, id), structuredClone(record))
-  state.commitTouches.set(state.commitsById.size, emptyCommitTouches(projectId))
   state.commitIdByIdempotency.set(idempotencyKey(projectId, record.idempotencyKey), id)
 
   const origin = ontologyCommitOriginSelector(record.origin)

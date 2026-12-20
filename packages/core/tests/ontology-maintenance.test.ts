@@ -228,11 +228,11 @@ describe("OntologyMaintenance", () => {
   // no beat and stays `unknown` whatever the first one does.
   test("tells another process when passes fail, and when they stop", async () => {
     const storage = new InMemoryStorage()
-    const cleanupTerminal = storage.ontology.sources.cleanupTerminal
+    const purgePublished = storage.ontology.outbox.purgePublished
     let failing = false
-    storage.ontology.sources.cleanupTerminal = async (input) => {
+    storage.ontology.outbox.purgePublished = async (input) => {
       if (failing) throw new Error("connection to postgres://admin:hunter2@db failed")
-      return cleanupTerminal.call(storage.ontology.sources, input)
+      return purgePublished.call(storage.ontology.outbox, input)
     }
     let nowMs = Date.parse("2026-01-02T03:04:05.000Z")
     const now = () => new Date(nowMs)
@@ -283,6 +283,24 @@ describe("OntologyMaintenance", () => {
       status: "degraded",
       maintenance: { stale: true },
     })
+  })
+
+  // Reproduce: return after the first batch in `purgeRetiredSources`; the rest waits for a pass.
+  test("deletes what an earlier release left of sources until a batch comes back short", async () => {
+    const storage = new InMemoryStorage()
+    const limits: number[] = []
+    storage.ontology.sources.purgeRetired = async ({ limit }) => {
+      limits.push(limit)
+      return limits.length < 3 ? limit : limit - 1
+    }
+    const maintenance = new OntologyMaintenance({
+      projectId: "project",
+      storage,
+      dispatcher: new CountingDispatcher(storage),
+    })
+
+    await maintenance.runNow()
+    expect(limits).toHaveLength(3)
   })
 
   test("purges published rows only once they are older than the retention", async () => {
@@ -399,14 +417,6 @@ async function seedObject(
     expectedLinks: [],
     expectedLinkScopes: [],
   })
-}
-
-function _sourceVersions(storage: InMemoryStorage) {
-  return [
-    ...getInMemoryOntologyStorageTestingAdapter(storage.ontology)
-      .snapshot()
-      .sourceMaterializations.values(),
-  ]
 }
 
 function outboxRows(storage: InMemoryStorage) {

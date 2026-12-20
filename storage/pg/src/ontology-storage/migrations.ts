@@ -28,6 +28,7 @@ import { pgWritesAtOnce } from "../admission"
 import { objectPartitionName } from "../objects/partitions"
 import type { SQL, SQLClient } from "../pg-client"
 import { insertPgRuntimeCommit } from "./commits"
+import { lockTypesAlone } from "./locks"
 import { dropMigratedQueryStructures } from "./migration-query-structures"
 import {
   applyStagedObjects,
@@ -154,6 +155,14 @@ export class PgOntologyMigrationStorage implements OntologyMigrationStorage {
     const { projectId, plan } = input
 
     return this.runRootOperation(async (sql) => {
+      // The last commit of a worker the deploy stopped may still be landing: the lanes are cut
+      // after it, so that they hold what it wrote.
+      await lockTypesAlone(
+        sql,
+        projectId,
+        plan.types.map((type) => type.objectTypeId)
+      )
+
       const [open] = await sql<{ readonly id: string }[]>`
         SELECT id FROM ontology_migration_runs
         WHERE project_id = ${projectId} AND status = 'applying'
@@ -205,19 +214,6 @@ export class PgOntologyMigrationStorage implements OntologyMigrationStorage {
 
       await dropMigratedQueryStructures(sql, plan)
 
-      // Plans are caches, and one built before the run may hold a key it removes. Their rows go
-      // first: a commit applying one holds it, so the run waits for that commit.
-      const versions = await sql<{ readonly version_id: string }[]>`
-        DELETE FROM ontology_replacement_plans WHERE project_id = ${projectId}
-        RETURNING version_id
-      `
-      const ids = versions.map((version) => version.version_id)
-      if (ids.length > 0) {
-        await sql`DELETE FROM ontology_replacement_plan_work WHERE work_id = ANY(${ids}::bigint[])`
-        await sql`
-          DELETE FROM ontology_replacement_plan_identities WHERE version_id = ANY(${ids}::bigint[])
-        `
-      }
       await discardStaged(sql, { projectId, runId: run.id, others: true })
 
       return run
@@ -435,8 +431,7 @@ function laneThrough(lane: OntologyMigrationLane): string | undefined {
  * One batch of the lane's range: up to `batchRows` objects and edits after the cursor, ending at
  * the lower of the two last keys, or at the range's end on its last batch. Objects, edits and the
  * vectors whose source held a key go in one statement, after the vectors of moved profiles, then
- * the links of removed links; the commit follows only when an object or an edit changed. No
- * touch: `startRun` dropped every plan that would read one.
+ * the links of removed links; the commit follows only when an object or an edit changed.
  */
 async function applyObjects(
   sql: SQLClient,
@@ -1006,7 +1001,7 @@ async function finishUniqueProperties(
 /**
  * The next source rows, of every version, of a removed link whose source is of the type: those of
  * the next `batchRows` source ids after the cursor, in the order of the link-source index
- * `(source_type_id, source_primary_id, link_id)`, and their versions' assertion counts with them.
+ * `(source_type_id, source_primary_id, link_id)`.
  * The batch is a range of that index: a batch that only took the first rows left would walk past
  * every entry the batches before it deleted.
  */
@@ -1058,10 +1053,10 @@ async function deleteSourceLinks(
 
 /**
  * Up to `batchRows` source roots of the lane's root-key range in one version, by root key, every
- * version in turn (active, candidates and retired, deletions included), found through
+ * version in turn (retired roots and deletions included), found through
  * `(version_id, root_key)`. Their rows lose the keys from their values and from
- * `absentSourcePropertyIds`, renamed ones under their new id, and the list goes once empty, as a
- * staged row never holds an empty one.
+ * `absentSourcePropertyIds`, renamed ones under their new id, and the list goes once empty, as no
+ * row holds an empty one.
  */
 async function applySources(
   sql: SQLClient,

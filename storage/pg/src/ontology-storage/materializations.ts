@@ -1,5 +1,4 @@
 import {
-  assertPinnedDatasetWatermark,
   linkRefKey,
   linkRefSortKey,
   linkScopeSortKey,
@@ -17,10 +16,8 @@ import {
   assertMaterializationFinalizationCorrelation,
   assertMaterializationHeader,
   assertPageRows,
-  assertSourceActivationCorrelation,
   beginMaterializationApply,
   beginMaterializationVectorChanges,
-  cardinalityViolation,
   invalidCorrelation,
   prepareMaterializationStateRead,
   sameNonnegativeCounts as sameCounts,
@@ -32,7 +29,6 @@ import type {
   ApplyMaterializationResult,
   FinalizeMaterializationInput,
   LockMaterializationInput,
-  MaterializationCardinalityOccupantWorkRecord,
   MaterializationPlanHeader,
   MaterializationSession,
   MaterializationState,
@@ -42,14 +38,12 @@ import type {
   OntologyCommitRecord,
   OntologyMaterializationStorage,
   ReadMaterializationStateInput,
-  SourceActivationWrite,
   StageMaterializationWorkInput,
   StreamMaterializationStateInput,
   StreamMaterializationVectorChangesInput,
 } from "@sixb/core/storage"
 import { objectPartitionName } from "../objects/partitions"
 import type { SQLClient } from "../pg-client"
-import { isUniqueViolation } from "../storage-errors"
 import { runPgRepeatableReadTransaction } from "../transactions"
 import { PgCommitLocks } from "./locks"
 import {
@@ -57,19 +51,9 @@ import {
   PgMaterializationSessions,
   type PgOntologyTransactionContext,
 } from "./materialization-session"
-import { linkSortExpression, PgMaterializationStateReader } from "./materialization-state"
+import { PgMaterializationStateReader } from "./materialization-state"
 import { PgMaterializationWriter } from "./materialization-writer"
-import { boundReplacementPlan, PG_PLAN_WORK_TABLE } from "./replacement-plans"
-import {
-  assertProjectionExecution,
-  commitRecord,
-  jsonParameter,
-  originColumns,
-  type PgOntologyCommitRow,
-  type PgOntologySourceRow,
-  toIsoString,
-} from "./shared"
-import { activateSourceRoots } from "./source-roots"
+import { commitRecord, jsonParameter, originColumns, type PgOntologyCommitRow } from "./shared"
 import { pgUniqueHolders } from "./unique-values"
 
 export class PgOntologyMaterializationStorage implements OntologyMaterializationStorage {
@@ -106,10 +90,7 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
 
   async begin(input: MaterializationPlanHeader): Promise<MaterializationSession> {
     assertMaterializationHeader(input)
-    const session = this.sessions.create(
-      input,
-      input.plan ? await boundReplacementPlan(this.sql, input) : null
-    )
+    const session = this.sessions.create(input)
     try {
       await this.locks.lockHeader(input)
       await this.assertCommitAbsent(input)
@@ -283,20 +264,15 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
   async apply(input: ApplyMaterializationInput): Promise<AppliedMaterialization> {
     const session = this.sessions.require(input.session)
     beginMaterializationApply(session)
-    await this.assertStagedCardinality(session)
 
     const { commit } = session.header
-    const target = {
-      work: session.stagedWork,
+    const applied = await this.writer.applyStaged({
+      work: session.work,
       projectId: commit.projectId,
       commitId: commit.id,
       committedAt: commit.committedAt,
-    }
-    const applied = await this.writer.applyStaged(target)
-    // Below this no type can reach the statistics threshold, so a plan's table stays unread.
-    if (applied.objectWrites >= STATISTICS_MINIMUM_CHANGES) {
-      session.changedObjects = await this.writer.stagedObjectWritesByType(target)
-    }
+    })
+    session.changedObjects = session.work.objectWritesByType()
     session.changedLinks = applied.linkWrites
     session.changedUniqueValues = applied.uniqueValueWrites
     session.appliedEventCount = applied.eventCount
@@ -306,9 +282,6 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
   async finalize(input: FinalizeMaterializationInput): Promise<ApplyMaterializationResult> {
     const session = this.sessions.require(input.session)
     await this.assertFinalization(session, input)
-    for (const activation of input.finalization.sourceActivations) {
-      await this.activateSource(session, activation)
-    }
     // The next sparse projection must see the distribution of a newly published bulk load.
     // With empty/stale statistics, a link lookup can scan every edge sharing its target.
     await refreshObjectStatistics(this.sql, session.changedObjects)
@@ -375,8 +348,8 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
     projectId: string
   ): Promise<void> {
     if (expectedSources.length === 0) return
-    const rows = await this.sql<PgOntologySourceRow[]>`
-      SELECT * FROM ontology_sources
+    const rows = await this.sql<{ readonly source_id: string; readonly last_commit_id: string }[]>`
+      SELECT source_id, last_commit_id FROM ontology_sources
       WHERE project_id = ${projectId}
         AND source_id = ANY(
           ${expectedSources.map((expected) => expected.source.projectionId)}::text[]
@@ -384,24 +357,13 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
         AND status = 'active'
       FOR UPDATE
     `
-    const active = new Map(rows.map((row) => [row.source_id, row] as const))
-    for (const expected of expectedSources) {
-      this.assertSourceRow(expected, active.get(expected.source.projectionId) ?? null)
-    }
-  }
+    const lastCommits = new Map(rows.map((row) => [row.source_id, row.last_commit_id] as const))
+    for (const { source, lastCommitId } of expectedSources) {
+      if ((lastCommits.get(source.projectionId) ?? null) === lastCommitId) continue
 
-  private assertSourceRow(
-    expected: MaterializationPlanHeader["expected"]["sources"][number],
-    active: PgOntologySourceRow | null
-  ): void {
-    if (
-      (expected.activeMaterializationId !== undefined &&
-        (active?.materialization_id ?? null) !== expected.activeMaterializationId) ||
-      (active?.last_commit_id ?? null) !== expected.lastCommitId
-    ) {
       throw new MaterializationConflictError(
         "source-materialization",
-        `Source '${expected.source.projectionId}' changed.`
+        `Source '${source.projectionId}' changed.`
       )
     }
   }
@@ -411,9 +373,8 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
     input: FinalizeMaterializationInput
   ): Promise<void> {
     const { commit } = session.header
-    const { result } = input.finalization
+    const { result } = input
     assertMaterializationFinalizationCorrelation(session, input)
-    if (await this.sessions.hasCardinalityWork(session)) await this.assertFinalCardinality(session)
     const eventCount = session.appliedEventCount
     const [outbox] = await this.sql<
       {
@@ -448,156 +409,10 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
         invalidCorrelation("Telemetry result counts do not correlate with finalized work.")
       }
     }
-    if (commit.intent.kind === "projection") {
-      if (result.kind !== "projection" || !result.counts) return
-      await this.sessions.assertClassificationCoverage(session)
-      const counts = await this.sessions.projectionCounts(session)
-      if (!counts || !sameCounts(result.counts, counts)) {
-        invalidCorrelation("Projection result counts do not correlate with finalized work.")
-      }
-    }
   }
 
-  /** Rejects a cardinality-one scope that two staged occupants claim, effective view first. */
-  private async assertStagedCardinality(session: PgMaterializationSessionState): Promise<void> {
-    if (session.work) {
-      session.work.assertCardinality()
-      return
-    }
-
-    const workId = session.plan!.versionId
-    // Cardinality records are unique per view, scope and link: two occupied in one scope is the
-    // violation, and only its scope needs reading back.
-    const [violation] = await this.sql<
-      { readonly major_order: number; readonly sort_one: string }[]
-    >`
-      SELECT major_order, sort_one
-      FROM ${this.sql(PG_PLAN_WORK_TABLE)}
-      WHERE work_id = ${workId} AND lane = 'cardinality'
-        AND cardinality_occupied
-      GROUP BY major_order, sort_one
-      HAVING COUNT(*) > 1
-      ORDER BY major_order, sort_one
-      LIMIT 1
-    `
-    if (!violation) return
-    const [scope] = await this.sql<{ readonly source_type_id: string; readonly link_id: string }[]>`
-      SELECT payload->'ref'->'source'->>'objectTypeId' AS source_type_id,
-        payload->'ref'->>'linkId' AS link_id
-      FROM ${this.sql(PG_PLAN_WORK_TABLE)}
-      WHERE work_id = ${workId} AND lane = 'cardinality'
-        AND major_order = ${violation.major_order} AND sort_one = ${violation.sort_one}
-      LIMIT 1
-    `
-    throw cardinalityViolation(
-      violation.major_order === 0 ? "effective" : "candidate",
-      scope?.source_type_id ?? "",
-      scope?.link_id ?? ""
-    )
-  }
-
-  private async assertFinalCardinality(session: PgMaterializationSessionState): Promise<void> {
-    const mismatch = session.work
-      ? await this.sessionCardinalityMismatch(session, session.work.cardinality)
-      : await this.planCardinalityMismatch(session)
-    if (mismatch) {
-      invalidCorrelation(
-        "Materialization cardinality work does not match the final effective link scope."
-      )
-    }
-  }
-
-  /** Whether a session's effective cardinality records differ from the links it wrote. */
-  private async sessionCardinalityMismatch(
-    session: PgMaterializationSessionState,
-    records: readonly MaterializationCardinalityOccupantWorkRecord[]
-  ): Promise<boolean> {
-    const work = records
-      .filter((record) => record.view === "effective")
-      .map((record) => ({
-        scope_sort_key: record.scopeSortKey,
-        link_sort_key: record.linkSortKey,
-        occupied: record.occupied,
-        source_type_id: record.ref.source.objectTypeId,
-        source_id: record.ref.source.primaryId,
-        link_id: record.ref.linkId,
-      }))
-    const [mismatch] = await this.sql<{ readonly mismatch: number }[]>`
-      WITH work AS (
-        SELECT * FROM jsonb_to_recordset(${jsonParameter(this.sql, work)}::jsonb) AS work(
-          scope_sort_key TEXT, link_sort_key TEXT, occupied BOOLEAN,
-          source_type_id TEXT, source_id TEXT, link_id TEXT
-        )
-      ), scopes AS (
-        SELECT DISTINCT scope_sort_key, source_type_id, source_id, link_id FROM work
-      ), expected AS (
-        SELECT scope_sort_key, link_sort_key FROM work WHERE occupied
-      ), actual AS (
-        SELECT scopes.scope_sort_key,
-          ${this.sql.unsafe(linkSortExpression("links"))} AS link_sort_key
-        FROM scopes
-        JOIN links USING (source_type_id, source_id, link_id)
-        WHERE links.project_id = ${session.header.commit.projectId}
-      ), differences AS (
-        (SELECT * FROM expected EXCEPT SELECT * FROM actual)
-        UNION ALL
-        (SELECT * FROM actual EXCEPT SELECT * FROM expected)
-      )
-      SELECT 1 AS mismatch FROM differences LIMIT 1
-    `
-    return mismatch !== undefined
-  }
-
-  private async planCardinalityMismatch(session: PgMaterializationSessionState): Promise<boolean> {
-    // A mixed work table can hide a few occupied scopes among millions of other records.
-    // Even ANALYZE can miss that population. Isolate it before planning the final join so
-    // the planner sees a relation of scopes, without JSON/session selectivity guesses.
-    // Session IDs are provider-generated UUIDs. Use unprepared statements for this private
-    // identifier so each session does not leave a new statement in the connection cache.
-    const table = `ontology_cardinality_${session.id.replaceAll("-", "")}`
-    await this.sql.unsafe(
-      `CREATE TEMP TABLE ${table} ON COMMIT DROP AS
-        SELECT sort_one AS scope_sort_key, sort_two AS link_sort_key,
-          cardinality_occupied AS occupied,
-          payload->'ref'->'source'->>'objectTypeId' AS source_type_id,
-          payload->'ref'->'source'->>'primaryId' AS source_id,
-          payload->'ref'->>'linkId' AS link_id
-        FROM ${PG_PLAN_WORK_TABLE}
-        WHERE work_id = $1 AND lane = 'cardinality' AND major_order = 0`,
-      [session.plan!.versionId]
-    )
-    await this.sql.unsafe(`ANALYZE ${table}`)
-    // Apply already rejected a scope with two staged occupants; this checks what it wrote.
-    const [mismatch] = await this.sql.unsafe<{ readonly mismatch: number }[]>(
-      `WITH work AS (
-        SELECT * FROM ${table}
-      ), scopes AS (
-        SELECT DISTINCT scope_sort_key, source_type_id, source_id, link_id FROM work
-      ), expected AS (
-        SELECT scope_sort_key, link_sort_key FROM work WHERE occupied
-      ), actual AS (
-        SELECT scopes.scope_sort_key,
-          ${linkSortExpression("links")} AS link_sort_key
-        FROM scopes
-        JOIN links USING (source_type_id, source_id, link_id)
-        WHERE links.project_id = $1
-      ), differences AS (
-        (SELECT * FROM expected EXCEPT SELECT * FROM actual)
-        UNION ALL
-        (SELECT * FROM actual EXCEPT SELECT * FROM expected)
-      )
-      SELECT 1 AS mismatch FROM differences LIMIT 1`,
-      [session.header.commit.projectId]
-    )
-    await this.sql.unsafe(`DROP TABLE ${table}`)
-    return mismatch !== undefined
-  }
-
-  /** A telemetry commit stages its own work: plans are a projection's. */
   private telemetrySummary(session: PgMaterializationSessionState, pointCount: number) {
     const { work } = session
-    if (!work) invalidCorrelation("A telemetry commit stages its own work.")
-
     const points = work.items("point-upsert")
     const pointsCreated = points.filter(
       (point) => point.value.expected.lastCommitId === null
@@ -611,115 +426,6 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
         pointsUnchanged: pointCount - pointsCreated - pointsUpdated,
         latestObjectsChanged: work.items("object-upsert").length,
       },
-    }
-  }
-
-  private async activateSource(
-    session: PgMaterializationSessionState,
-    activation: SourceActivationWrite
-  ): Promise<void> {
-    const { commit } = session.header
-    assertSourceActivationCorrelation(session, activation)
-    const candidate = await this.getSource(
-      commit.projectId,
-      activation.source.projectionId,
-      activation.materializationId,
-      true
-    )
-    if (!candidate || candidate.status !== "ready" || candidate.execution_token === null) {
-      throw new MaterializationConflictError(
-        "source-materialization",
-        "Source activation candidate is missing or is not ready."
-      )
-    }
-    await assertProjectionExecution(this.sql, {
-      projectId: commit.projectId,
-      sourceId: activation.source.projectionId,
-      projectionRunId: activation.execution.projectionRunId,
-      executionToken: activation.execution.executionToken,
-    })
-    if (
-      candidate.projection_run_id !== activation.execution.projectionRunId ||
-      candidate.execution_token !== activation.execution.executionToken ||
-      candidate.projection_kind !== activation.projectionKind ||
-      candidate.protocol !== activation.protocol ||
-      candidate.dataset_id !== activation.datasetVersion.datasetId ||
-      candidate.dataset_version_id !== activation.datasetVersion.versionId ||
-      toIsoString(candidate.dataset_version_created_at) !== activation.datasetVersion.createdAt ||
-      candidate.projection_revision !== activation.projectionRevision ||
-      candidate.ownership_hash !== activation.ownershipHash ||
-      candidate.ontology_revision !== activation.ontologyRevision ||
-      candidate.ready_at === null ||
-      activation.updatedAt < toIsoString(candidate.ready_at)
-    ) {
-      invalidCorrelation("Source activation does not match its ready candidate identity.")
-    }
-    const previous = await this.getActiveSource(
-      commit.projectId,
-      activation.source.projectionId,
-      true
-    )
-    this.assertSourceRow(activation.expected, previous)
-    await activateSourceRoots(this.sql, commit.projectId, candidate, activation)
-    if (previous) {
-      assertPinnedDatasetWatermark(
-        {
-          datasetId: previous.dataset_id,
-          versionId: previous.dataset_version_id,
-          createdAt: toIsoString(previous.dataset_version_created_at),
-        },
-        activation.datasetVersion,
-        "Source activation"
-      )
-      if (activation.updatedAt < toIsoString(previous.updated_at)) {
-        invalidCorrelation("Source activation cannot precede the active materialization update.")
-      }
-      const superseded = await this.sql<{ readonly materialization_id: string }[]>`
-        UPDATE ontology_sources
-        SET status = 'superseded', execution_token = NULL,
-          terminal_at = ${activation.updatedAt}, updated_at = ${activation.updatedAt}
-        WHERE project_id = ${commit.projectId}
-          AND source_id = ${activation.source.projectionId}
-          AND materialization_id = ${previous.materialization_id}
-          AND status = 'active'
-          AND last_commit_id IS NOT DISTINCT FROM ${activation.expected.lastCommitId}
-        RETURNING materialization_id
-      `
-      if (superseded.length !== 1) {
-        throw new MaterializationConflictError(
-          "projection-fence",
-          `Source '${activation.source.projectionId}' changed.`
-        )
-      }
-    }
-    let activated: readonly { readonly materialization_id: string }[]
-    try {
-      activated = await this.sql<{ readonly materialization_id: string }[]>`
-        UPDATE ontology_sources
-        SET status = 'active', execution_token = NULL,
-          activated_at = ${activation.updatedAt}, last_commit_id = ${activation.lastCommitId},
-          updated_at = ${activation.updatedAt}
-        WHERE project_id = ${commit.projectId}
-          AND source_id = ${activation.source.projectionId}
-          AND materialization_id = ${activation.materializationId}
-          AND status = 'ready'
-          AND execution_token = ${activation.execution.executionToken}
-        RETURNING materialization_id
-      `
-    } catch (error) {
-      if (isUniqueViolation(error)) {
-        throw new MaterializationConflictError(
-          "projection-fence",
-          `Source '${activation.source.projectionId}' changed.`
-        )
-      }
-      throw error
-    }
-    if (activated.length !== 1) {
-      throw new MaterializationConflictError(
-        "source-materialization",
-        "Source activation candidate changed."
-      )
     }
   }
 
@@ -742,7 +448,7 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
         ${jsonParameter(this.sql, commit.origin)}, ${commit.ontologyRevision},
         ${commit.projectionRevision ?? null}, ${commit.ownershipHash ?? null},
         ${jsonParameter(this.sql, commit.intent)},
-        ${jsonParameter(this.sql, input.finalization.result)}, ${commit.committedAt}
+        ${jsonParameter(this.sql, input.result)}, ${commit.committedAt}
       )
       ON CONFLICT DO NOTHING
       RETURNING *
@@ -755,37 +461,6 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
       )
     }
     return commitRecord(rows[0])
-  }
-
-  private async getActiveSource(
-    projectId: string,
-    sourceId: string,
-    lock = false
-  ): Promise<PgOntologySourceRow | null> {
-    const lockFragment = lock ? this.sql`FOR UPDATE` : this.sql``
-    const [row] = await this.sql<PgOntologySourceRow[]>`
-      SELECT * FROM ontology_sources
-      WHERE project_id = ${projectId} AND source_id = ${sourceId} AND status = 'active'
-      ${lockFragment}
-    `
-    return row ?? null
-  }
-
-  private async getSource(
-    projectId: string,
-    sourceId: string,
-    materializationId: string,
-    lock = false
-  ): Promise<PgOntologySourceRow | null> {
-    const lockFragment = lock ? this.sql`FOR UPDATE` : this.sql``
-    const [row] = await this.sql<PgOntologySourceRow[]>`
-      SELECT * FROM ontology_sources
-      WHERE project_id = ${projectId}
-        AND source_id = ${sourceId}
-        AND materialization_id = ${materializationId}
-      ${lockFragment}
-    `
-    return row ?? null
   }
 }
 

@@ -296,13 +296,7 @@ export interface OntologyMigrationStorage {
   /**
    * The point of no return, in the caller's transaction: records the run `applying` with its
    * lanes, marks each planned type's stored shape `migrating` (writing `fromShape` where none is
-   * stored yet), and drops the project's replacement plans, which may hold the old keys, and what
-   * other runs staged, which never started. Refuses while a run is open.
-   *
-   * Batches write no commit touches. Only replacement plans read them, and none can be open: this
-   * drops them all, writes are paused (the deploy stops the live release, roles refuse a
-   * `migrating` shape, `sixb dev` starts its workers after migrating), so no projection run opens
-   * one before `finishRun`.
+   * stored yet), and drops what other runs staged, which never started. Refuses while a run is open.
    */
   startRun(input: StartOntologyMigrationRunInput): Promise<OntologyMigrationRunRecord>
 

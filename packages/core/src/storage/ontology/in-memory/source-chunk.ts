@@ -1,230 +1,124 @@
+import type { OntologyLinkRef } from "../../../materialization/model"
 import { linkScopeSortKey, projectionEntityKey } from "../../../materialization/refs"
-import { assertSourceApplying, assertSourceChunk, sourceConflict } from "../provider"
+import { assertSourceApplying, assertSourceChunk } from "../provider"
 import type {
-  GetActiveOntologySourceInput,
+  OntologySourceRecord,
   SourceRootWrite,
-  StageSourceAssertion,
   StoredSourceAssertion,
   StoredSourceLinkAssertion,
   WriteSourceChunkInput,
 } from "../sources"
-import { findActiveSourceMaterialization } from "./materializations-state"
-import {
-  type InMemoryOntologyState,
-  type InMemorySourceMaterialization,
-  type InMemorySourceRoot,
-  projectEntityKey,
-  sourceMaterializationKey,
-} from "./shared-state"
+import { findSource } from "./materializations-state"
+import { type InMemoryOntologyState, type InMemorySource, projectEntityKey } from "./shared-state"
 
 /** Writes the roots of one projection chunk, and moves the source's record as its step says. */
 export function writeSourceChunk(state: InMemoryOntologyState, input: WriteSourceChunkInput): void {
   assertSourceChunk(input)
-  const active = findActiveSourceMaterialization(state, input.projectId, input.source.projectionId)
-  if (input.step.kind === "continues") assertSourceApplying(active, input)
+  const current = findSource(state, input.projectId, input.source.projectionId)
+  if (input.step.kind === "continues") assertSourceApplying(current, input)
 
-  const source = input.step.kind === "continues" ? active! : moveSource(state, input, active)
-  for (const root of input.deletes) dropRoot(state, input, projectionEntityKey(root))
+  const source = input.step.kind === "continues" ? current! : moveSource(state, input, current)
+  for (const root of input.deletes) dropRoot(state, source, projectionEntityKey(root))
   for (const write of input.writes) {
-    dropRoot(state, input, projectionEntityKey(write.root))
+    dropRoot(state, source, projectionEntityKey(write.root))
     addRoot(state, source, write)
   }
-}
-
-export function requireLiveSourceRoot(
-  state: InMemoryOntologyState,
-  input: GetActiveOntologySourceInput,
-  rootKey: string
-): InMemorySourceRoot {
-  const root = holdingVersion(state, input, rootKey)?.roots.get(rootKey)
-  if (!root) throw sourceConflict(`Source root ${rootKey} is not live.`)
-  return root
-}
-
-export function liveSourceRootRows(
-  state: InMemoryOntologyState,
-  input: GetActiveOntologySourceInput,
-  rootKey: string
-): StageSourceAssertion[] {
-  const version = holdingVersion(state, input, rootKey)
-  const root = version?.roots.get(rootKey)
-  return [...(root?.entityKeys ?? [])].map((entityKey) => version!.rowsByEntity.get(entityKey)!)
 }
 
 function moveSource(
   state: InMemoryOntologyState,
   input: WriteSourceChunkInput,
-  active: InMemorySourceMaterialization | undefined
-): InMemorySourceMaterialization {
+  current: InMemorySource | undefined
+): InMemorySource {
   const { step } = input
   const applying = step.kind === "opens" ? structuredClone(step.applying) : null
   // Until a run closes it, a source that was whole keeps saying what it was.
-  const keepsIdentity = active !== undefined && applying !== null && !applying.first
-  const identity = keepsIdentity
-    ? active
-    : {
-        projectionRunId: input.projectionRunId,
-        projectionKind: input.projectionKind,
-        datasetVersion: structuredClone(input.datasetVersion),
-        projectionRevision: input.projectionRevision,
-        ownershipHash: input.ownershipHash,
-        ontologyRevision: input.ontologyRevision,
-        assertionRevision: input.assertionRevision,
-      }
+  const keepsIdentity = current !== undefined && applying !== null && !applying.first
 
-  const materializationId = active?.materializationId ?? input.commitId
-  const moved: InMemorySourceMaterialization = {
-    ...(active ?? emptySource(input, materializationId)),
-    projectionRunId: identity.projectionRunId,
-    projectionKind: identity.projectionKind,
-    datasetVersion: identity.datasetVersion,
-    projectionRevision: identity.projectionRevision,
-    ownershipHash: identity.ownershipHash,
-    ontologyRevision: identity.ontologyRevision,
-    assertionRevision: identity.assertionRevision,
+  const moved: InMemorySource = {
+    ...(keepsIdentity ? current : sourceIdentity(input)),
     applying,
+    createdAt: current?.createdAt ?? input.committedAt,
     lastCommitId: input.commitId,
     updatedAt: input.committedAt,
+    roots: current?.roots ?? new Map(),
   }
-  state.sourceMaterializations.set(
-    sourceMaterializationKey(input.projectId, input.source.projectionId, materializationId),
-    moved
-  )
-  state.activeSourceHeads.set(sourceKey(input), materializationId)
+  state.sources.set(projectEntityKey(input.projectId, input.source.projectionId), moved)
   return moved
 }
 
-function emptySource(
-  input: WriteSourceChunkInput,
-  materializationId: string
-): InMemorySourceMaterialization {
+function sourceIdentity(
+  input: WriteSourceChunkInput
+): Omit<OntologySourceRecord, "applying" | "createdAt" | "lastCommitId" | "updatedAt"> {
   return {
     projectId: input.projectId,
     source: structuredClone(input.source),
-    materializationId,
     projectionRunId: input.projectionRunId,
     projectionKind: input.projectionKind,
-    protocol: "replacement",
-    status: "active",
-    executionToken: null,
     datasetVersion: structuredClone(input.datasetVersion),
     projectionRevision: input.projectionRevision,
     ownershipHash: input.ownershipHash,
     ontologyRevision: input.ontologyRevision,
     assertionRevision: input.assertionRevision,
-    applying: null,
-    wholeVersion: false,
-    rootCount: 0,
-    assertionCount: 0,
-    createdAt: input.committedAt,
-    readyAt: input.committedAt,
-    activatedAt: input.committedAt,
-    terminalAt: null,
-    lastCommitId: input.commitId,
-    updatedAt: input.committedAt,
-    roots: new Map(),
-    rowsByEntity: new Map(),
-    rootOrdinals: new Map(),
-    ordinalRoots: new Map(),
   }
 }
 
 /** Removes a live root and everything it asserts; one the source does not hold is no conflict. */
-function dropRoot(
-  state: InMemoryOntologyState,
-  input: GetActiveOntologySourceInput,
-  rootKey: string
-): void {
-  const version = holdingVersion(state, input, rootKey)
-  if (!version) return
+function dropRoot(state: InMemoryOntologyState, source: InMemorySource, rootKey: string): void {
+  const root = source.roots.get(rootKey)
+  if (!root) return
 
-  for (const { assertion } of liveSourceRootRows(state, input, rootKey)) {
-    const entityKey = projectionEntityKey(assertion)
-    version.rowsByEntity.delete(entityKey)
-    removeFrom(
-      state.activeSourceRows,
-      projectEntityKey(input.projectId, entityKey),
-      input.source.projectionId
-    )
+  const { projectId } = source
+  const { projectionId } = source.source
+  for (const [entityKey, assertion] of root.assertions) {
+    removeFrom(state.activeSourceRows, projectEntityKey(projectId, entityKey), projectionId)
     if (assertion.kind === "link") {
       removeFrom(
         state.activeSourceLinkScopes,
-        linkScopeStateKey(input.projectId, assertion.ref),
-        JSON.stringify([input.source.projectionId, entityKey])
+        linkScopeStateKey(projectId, assertion.ref),
+        JSON.stringify([projectionId, entityKey])
       )
     }
   }
-  version.roots.delete(rootKey)
-  state.activeSourceRoots.get(sourceKey(input))!.delete(rootKey)
+  source.roots.delete(rootKey)
 }
 
 function addRoot(
   state: InMemoryOntologyState,
-  source: InMemorySourceMaterialization,
+  source: InMemorySource,
   write: SourceRootWrite
 ): void {
-  const rootKey = projectionEntityKey(write.root)
-  const entityKeys = new Set<string>()
-  for (const assertion of structuredClone(write.assertions)) {
-    const entityKey = projectionEntityKey(assertion)
-    const row = { root: structuredClone(write.root), assertion, stagingOrdinal: 0 }
-    const stored = {
-      source: source.source,
-      materializationId: source.materializationId,
-      ...row,
-    } as StoredSourceAssertion
+  const { projectId } = source
+  const { projectionId } = source.source
+  const root = structuredClone(write.root)
+  const assertions = new Map(
+    structuredClone(write.assertions).map((assertion) => [
+      projectionEntityKey(assertion),
+      assertion,
+    ])
+  )
 
-    entityKeys.add(entityKey)
-    source.rowsByEntity.set(entityKey, row)
-    addTo(
-      state.activeSourceRows,
-      projectEntityKey(source.projectId, entityKey),
-      source.source.projectionId,
-      stored
-    )
+  for (const [entityKey, assertion] of assertions) {
+    const stored = { source: source.source, root, assertion } as StoredSourceAssertion
+    addTo(state.activeSourceRows, projectEntityKey(projectId, entityKey), projectionId, stored)
     if (assertion.kind === "link") {
       addTo(
         state.activeSourceLinkScopes,
-        linkScopeStateKey(source.projectId, assertion.ref),
-        JSON.stringify([source.source.projectionId, entityKey]),
+        linkScopeStateKey(projectId, assertion.ref),
+        JSON.stringify([projectionId, entityKey]),
         stored as StoredSourceLinkAssertion
       )
     }
   }
 
-  source.roots.set(rootKey, {
-    root: structuredClone(write.root),
-    stagingOrdinal: 0,
-    deleted: false,
-    entityKeys,
+  source.roots.set(projectionEntityKey(root), {
+    root,
+    assertions,
     assertionsHash: write.assertionsHash,
-    active: true,
-    retiredAt: null,
   })
-  addTo(state.activeSourceRoots, sourceKey(source), rootKey, source.materializationId)
 }
 
-/** The version whose row holds a live root: the active one, or one before it. */
-function holdingVersion(
-  state: InMemoryOntologyState,
-  input: GetActiveOntologySourceInput,
-  rootKey: string
-): InMemorySourceMaterialization | undefined {
-  const materializationId = state.activeSourceRoots.get(sourceKey(input))?.get(rootKey)
-  if (materializationId === undefined) return undefined
-  return state.sourceMaterializations.get(
-    sourceMaterializationKey(input.projectId, input.source.projectionId, materializationId)
-  )
-}
-
-function sourceKey(input: GetActiveOntologySourceInput): string {
-  return projectEntityKey(input.projectId, input.source.projectionId)
-}
-
-function linkScopeStateKey(
-  projectId: string,
-  ref: StoredSourceLinkAssertion["assertion"]["ref"]
-): string {
+function linkScopeStateKey(projectId: string, ref: OntologyLinkRef): string {
   return projectEntityKey(projectId, linkScopeSortKey(ref.source, ref.linkId))
 }
 

@@ -31,20 +31,12 @@ import type {
   MaterializationSession,
   MaterializationWorkRecord,
   ReadMaterializationStateInput,
-  SourceActivationWrite,
   StageMaterializationWorkInput,
   StoredLinkSlotOverride,
 } from "./materializations"
 import { assertNonblank, assertTimestamp } from "./provider-validation"
 import { assertWorkRecord, materializationPlanKindRank, workUniquenessKey } from "./provider-work"
-import type {
-  ActiveOntologySource,
-  AssertSourceMaterializationExecutionInput,
-  BeginSourceMaterializationInput,
-  OntologySourceRecord,
-  StageSourceAssertion,
-  WriteSourceChunkInput,
-} from "./sources"
+import type { ActiveOntologySource, OntologySourceRecord, WriteSourceChunkInput } from "./sources"
 
 /**
  * Provider-neutral validation and ordering used by ontology storage implementations.
@@ -53,8 +45,6 @@ import type {
  * from `@sixb/core/storage` instead.
  */
 
-export { projectionEntityKeyRange } from "../../materialization/refs"
-export { materializationApplyPhase } from "./materializations"
 export { assertMaterializationHeader } from "./provider-header-validation"
 export {
   assertNonblank,
@@ -65,16 +55,11 @@ export {
 } from "./provider-validation"
 export {
   assertPageRows,
-  assertReplacementPlanCommit,
   assertWorkRecord,
-  type CardinalityValidator,
   type ClaimedOutboxDraft,
-  cardinalityViolation,
   claimedOutboxRows,
-  compareCardinalityWork,
   compareEventWork,
   comparePlanWork,
-  createCardinalityValidator,
   type ExactEffectiveWrites,
   type ExactOverrideWrites,
   type ExactTimeseriesWrites,
@@ -83,11 +68,8 @@ export {
   materializationChunkRows,
   materializationOutboxWrite,
   materializationPlanChunk,
-  materializationPlanKindRank,
   type OntologyOutboxWrite,
   type OutboxEventContext,
-  type PreparedReplacementIdentity,
-  prepareReplacementIdentities,
   uniquePropertyNotPrepared,
   uniqueValueViolation,
   workUniquenessKey,
@@ -294,12 +276,6 @@ export function prepareMaterializationWork(
   state: Pick<ProviderMaterializationSessionState, "header" | "workSealed">,
   input: StageMaterializationWorkInput
 ): readonly PreparedMaterializationWork[] {
-  if (state.header.plan) {
-    throw new MaterializationConflictError(
-      "effective-state",
-      "A plan-bound materialization session applies its plan and stages no work."
-    )
-  }
   if (state.workSealed) {
     throw new MaterializationConflictError(
       "effective-state",
@@ -314,12 +290,6 @@ export function prepareMaterializationWork(
     if (keys.has(record.recordKey) || uniqueKeys.has(uniqueKey)) {
       throw duplicateMaterializationWork(record.recordKey)
     }
-    if (record.kind === "incident-object" || record.kind === "object-existence") {
-      throw new MaterializationConflictError(
-        "effective-state",
-        "Replacement work is staged on a replacement plan, not on a session."
-      )
-    }
     keys.add(record.recordKey)
     uniqueKeys.add(uniqueKey)
     return { record, uniqueKey, columns: materializationWorkColumns(record) }
@@ -331,7 +301,7 @@ export function assertMaterializationFinalizationCorrelation(
   input: FinalizeMaterializationInput
 ): void {
   const { commit } = state.header
-  const { result, sourceActivations } = input.finalization
+  const { result } = input
   if (!state.applied) {
     invalidMaterializationCorrelation("A materialization plan must apply before it finalizes.")
   }
@@ -352,55 +322,6 @@ export function assertMaterializationFinalizationCorrelation(
     if (result.kind !== "edit" || result.outcomes.length !== commit.intent.operationCount) {
       invalidMaterializationCorrelation("Edit result does not correlate with its operation count.")
     }
-    if (sourceActivations.length !== 0) {
-      invalidMaterializationCorrelation(
-        "Edit materialization cannot activate a source materialization."
-      )
-    }
-  } else if (commit.intent.kind === "projection") {
-    if (result.kind !== "projection" || sourceActivations.length > 1) {
-      invalidMaterializationCorrelation("Projection result activates at most one source.")
-    }
-  } else if (result.kind !== "telemetry" || sourceActivations.length !== 0) {
-    invalidMaterializationCorrelation("Telemetry result does not correlate with its point intent.")
-  }
-}
-
-export function assertSourceActivationCorrelation(
-  state: Pick<ProviderMaterializationSessionState, "header">,
-  activation: SourceActivationWrite
-): void {
-  const { commit } = state.header
-  if (
-    commit.intent.kind !== "projection" ||
-    commit.origin.kind !== "projection" ||
-    activation.source.projectionId !== commit.intent.source.projectionId ||
-    activation.source.projectionId !== commit.origin.projectionId ||
-    activation.execution.projectionRunId !== commit.origin.projectionRunId ||
-    activation.protocol !== "replacement" ||
-    stableJsonStringify(activation.datasetVersion) !==
-      stableJsonStringify(commit.intent.datasetVersion) ||
-    activation.projectionRevision !== commit.projectionRevision ||
-    activation.ownershipHash !== commit.ownershipHash ||
-    activation.ontologyRevision !== commit.ontologyRevision ||
-    activation.lastCommitId !== commit.id ||
-    activation.updatedAt !== commit.committedAt ||
-    !state.header.expected.sources.some(
-      (expected) => stableJsonStringify(expected) === stableJsonStringify(activation.expected)
-    )
-  ) {
-    invalidMaterializationCorrelation(
-      "Source activation does not correlate with its projection commit."
-    )
-  }
-  if (
-    !state.header.plan ||
-    state.header.plan.source.projectionId !== activation.source.projectionId ||
-    state.header.plan.materializationId !== activation.materializationId
-  ) {
-    invalidMaterializationCorrelation(
-      "Source activation does not match the replacement plan the session applies."
-    )
   }
 }
 
@@ -520,7 +441,7 @@ function expectationConflict(message: string): MaterializationConflictError {
 }
 
 export function materializationWorkColumns(record: MaterializationWorkRecord): {
-  readonly lane: "none" | "apply" | "cardinality" | "event"
+  readonly lane: "none" | "apply" | "event"
   readonly majorOrder: number
   readonly minorOrder: number
   readonly sortOne: string
@@ -533,15 +454,6 @@ export function materializationWorkColumns(record: MaterializationWorkRecord): {
       minorOrder: materializationPlanKindRank(record.item.kind),
       sortOne: record.sortKey,
       sortTwo: "",
-    }
-  }
-  if (record.kind === "cardinality") {
-    return {
-      lane: "cardinality",
-      majorOrder: record.view === "effective" ? 0 : 1,
-      minorOrder: 0,
-      sortOne: record.scopeSortKey,
-      sortTwo: record.linkSortKey,
     }
   }
   if (record.kind === "event") {
@@ -633,208 +545,6 @@ export function linkRefFromColumns(row: {
   }
 }
 
-export function sourceEntityKey(row: StageSourceAssertion): string {
-  return projectionEntityKey(row.assertion)
-}
-
-export interface SourceStageRow {
-  readonly row: StageSourceAssertion
-  readonly rootKey: string
-  readonly entityKey: string
-}
-
-export interface ReconciledSourceStageRows {
-  readonly pending: readonly SourceStageRow[]
-  readonly unchanged: number
-}
-
-export function sourceStageRows(
-  projectionKind: OntologySourceRecord["projectionKind"],
-  rows: readonly StageSourceAssertion[]
-): readonly SourceStageRow[] {
-  return rows.map((row) => {
-    assertSourceStagedRow(projectionKind, row)
-    return sourceStageRow(row)
-  })
-}
-
-export function sourceStageRow(staged: StageSourceAssertion): SourceStageRow {
-  // The hash belongs to the root, which `sourceStageRoots` holds; a row restaged on resume is
-  // compared with the stored one, which does not carry it.
-  const { assertionsHash: _, ...row } = staged
-  return {
-    row,
-    rootKey: projectionEntityKey(row.root),
-    entityKey: sourceEntityKey(row),
-  }
-}
-
-export interface SourceStageRoot {
-  readonly root: StageSourceAssertion["root"]
-  readonly rootKey: string
-  readonly stagingOrdinal: number
-  readonly deleted: boolean
-  readonly assertionsHash: string | null
-}
-
-/** Shared root identity rules, including deletions that deliberately have no assertion rows. */
-export function sourceStageRoots(
-  projectionKind: OntologySourceRecord["projectionKind"],
-  input: {
-    readonly rows: readonly StageSourceAssertion[]
-    readonly deletions?: readonly {
-      readonly root: StageSourceAssertion["root"]
-      readonly stagingOrdinal: number
-    }[]
-  }
-): readonly SourceStageRoot[] {
-  for (const row of input.rows) assertSourceStagedRow(projectionKind, row)
-  const roots = new Map<string, SourceStageRoot>()
-  const ordinals = new Map<number, string>()
-  for (const [items, deleted] of [
-    [input.rows, false],
-    [input.deletions ?? [], true],
-  ] as const) {
-    for (const row of items) {
-      assertSourceEntity(row.root, "Source root")
-      if (
-        row.root.kind !== projectionKind ||
-        !Number.isSafeInteger(row.stagingOrdinal) ||
-        row.stagingOrdinal < 0
-      ) {
-        throw new MaterializationValidationError("Source root kind or staging ordinal is invalid.")
-      }
-      const key = projectionEntityKey(row.root)
-      const previous = roots.get(key)
-      const otherRoot = ordinals.get(row.stagingOrdinal)
-      const assertionsHash = "assertionsHash" in row ? (row.assertionsHash ?? null) : null
-      if (
-        (previous &&
-          (previous.deleted !== deleted ||
-            previous.stagingOrdinal !== row.stagingOrdinal ||
-            previous.assertionsHash !== assertionsHash)) ||
-        (otherRoot !== undefined && otherRoot !== key)
-      ) {
-        throw new MaterializationValidationError(
-          `Source materialization repeats root or stream ordinal ${row.stagingOrdinal} with different content.`
-        )
-      }
-      roots.set(key, {
-        root: row.root,
-        rootKey: key,
-        stagingOrdinal: row.stagingOrdinal,
-        deleted,
-        assertionsHash,
-      })
-      ordinals.set(row.stagingOrdinal, key)
-    }
-  }
-  return [...roots.values()]
-}
-
-export function reconcileSourceStageRows(
-  rows: readonly SourceStageRow[],
-  existingRows: readonly SourceStageRow[]
-): ReconciledSourceStageRows {
-  const rootOrdinals = new Map(
-    existingRows.map(({ rootKey, row }) => [rootKey, row.stagingOrdinal] as const)
-  )
-  const ordinalRoots = new Map(
-    existingRows.map(({ rootKey, row }) => [row.stagingOrdinal, rootKey] as const)
-  )
-  const assertions = new Map(existingRows.map((row) => [row.entityKey, row.row] as const))
-  const pending = new Map<string, SourceStageRow>()
-  let unchanged = 0
-
-  for (const staged of rows) {
-    const { entityKey, rootKey, row } = staged
-    const rootOrdinal = rootOrdinals.get(rootKey)
-    if (rootOrdinal !== undefined && rootOrdinal !== row.stagingOrdinal) {
-      throw new MaterializationValidationError(
-        `Source materialization repeats root ${rootKey} at a different stream ordinal.`
-      )
-    }
-    const ordinalRoot = ordinalRoots.get(row.stagingOrdinal)
-    if (ordinalRoot !== undefined && ordinalRoot !== rootKey) {
-      throw new MaterializationValidationError(
-        `Source materialization repeats stream ordinal ${row.stagingOrdinal} for another root.`
-      )
-    }
-
-    const existing = assertions.get(entityKey) ?? pending.get(entityKey)?.row
-    if (existing) {
-      if (canonicalJson(existing) === canonicalJson(row)) {
-        unchanged += 1
-        continue
-      }
-      throw new MaterializationValidationError(
-        `Source materialization repeats asserted entity ${entityKey}.`
-      )
-    }
-
-    rootOrdinals.set(rootKey, row.stagingOrdinal)
-    ordinalRoots.set(row.stagingOrdinal, rootKey)
-    pending.set(entityKey, { ...staged, row: structuredClone(row) })
-  }
-
-  return { pending: [...pending.values()], unchanged }
-}
-
-export function sourceMaterializationIdentity(
-  input: BeginSourceMaterializationInput
-): NonNullable<AssertSourceMaterializationExecutionInput["identity"]> {
-  return {
-    projectionKind: input.projectionKind,
-    protocol: input.protocol,
-    datasetVersion: input.datasetVersion,
-    projectionRevision: input.projectionRevision,
-    ownershipHash: input.ownershipHash,
-    ontologyRevision: input.ontologyRevision,
-  }
-}
-
-export function assertSourceBeginInput(input: BeginSourceMaterializationInput): void {
-  assertSourceWriteIdentity(input)
-  if (input.projectionKind !== "object" && input.projectionKind !== "link") {
-    throw new MaterializationValidationError("Source projection kind must be 'object' or 'link'.")
-  }
-  if (input.protocol !== "replacement") {
-    throw new MaterializationValidationError(
-      "Source materialization protocol must be 'replacement'."
-    )
-  }
-  assertNonblank(input.projectionRevision, "Source projection revision")
-  assertNonblank(input.ownershipHash, "Source ownership hash")
-  assertNonblank(input.ontologyRevision, "Source ontology revision")
-  assertNonblank(input.assertionRevision, "Source assertion revision")
-  assertNonblank(input.datasetVersion.datasetId, "Source dataset id")
-  assertNonblank(input.datasetVersion.versionId, "Source dataset version id")
-  assertTimestamp(input.datasetVersion.createdAt, "Source dataset version createdAt", true)
-  assertTimestamp(input.createdAt, "Source createdAt", true)
-  if (input.base) {
-    assertNonblank(input.base.materializationId, "Source base materialization id")
-    assertNonblank(input.base.lastCommitId, "Source base commit id")
-    if (input.base.materializationId === input.materializationId) {
-      throw new MaterializationValidationError("A source candidate cannot be its own base.")
-    }
-  } else if (input.wholeVersion) {
-    throw new MaterializationValidationError(
-      "A source candidate read from the whole version needs a base to compare with."
-    )
-  }
-}
-
-export function assertSourceWriteIdentity(input: {
-  readonly projectId: string
-  readonly source: { readonly projectionId: string }
-  readonly materializationId: string
-  readonly execution: { readonly projectionRunId: string; readonly executionToken: string }
-}): void {
-  assertSourceProject(input)
-  assertNonblank(input.materializationId, "Source materialization id")
-  assertSourceExecutionIdentity(input.execution.projectionRunId, input.execution.executionToken)
-}
-
 export function assertSourceProject(input: {
   readonly projectId: string
   readonly source: { readonly projectionId: string }
@@ -843,62 +553,7 @@ export function assertSourceProject(input: {
   assertNonblank(input.source.projectionId, "Source projection id")
 }
 
-export function assertSourceExecutionIdentity(runId: string, token: string): void {
-  assertNonblank(runId, "Source projection run id")
-  assertNonblank(token, "Source execution token")
-}
-
-export function assertSourceCandidateOwner(
-  manifest: OntologySourceRecord,
-  execution: { readonly projectionRunId: string; readonly executionToken: string }
-): void {
-  if (
-    manifest.projectionRunId !== execution.projectionRunId ||
-    manifest.executionToken !== execution.executionToken
-  ) {
-    throw sourceConflict(
-      `Source materialization '${manifest.materializationId}' is owned by another execution.`
-    )
-  }
-}
-
-export function assertSourceStagedRow(
-  projectionKind: OntologySourceRecord["projectionKind"],
-  row: StageSourceAssertion
-): void {
-  if (!Number.isSafeInteger(row.stagingOrdinal) || row.stagingOrdinal < 0) {
-    throw new MaterializationValidationError(
-      "Source staging ordinal must be a nonnegative safe integer."
-    )
-  }
-  assertSourceEntity(row.root, "Source root")
-  assertSourceEntity(row.assertion, "Source assertion")
-  if (projectionKind === "object" && row.root.kind !== "object") {
-    throw new MaterializationValidationError(
-      "Object projection source rows require an object root."
-    )
-  }
-  if (projectionKind === "link" && (row.root.kind !== "link" || row.assertion.kind !== "link")) {
-    throw new MaterializationValidationError(
-      "Link projection source rows require a link root and link assertion."
-    )
-  }
-}
-
-function assertSourceEntity(entity: StageSourceAssertion["root"], label: string): void {
-  if (entity.kind === "object") {
-    assertNonblank(entity.ref.objectTypeId, `${label} object type id`)
-    assertNonblank(entity.ref.primaryId, `${label} primary id`)
-    return
-  }
-  assertNonblank(entity.ref.source.objectTypeId, `${label} source object type id`)
-  assertNonblank(entity.ref.source.primaryId, `${label} source primary id`)
-  assertNonblank(entity.ref.linkId, `${label} link id`)
-  assertNonblank(entity.ref.target.objectTypeId, `${label} target object type id`)
-  assertNonblank(entity.ref.target.primaryId, `${label} target primary id`)
-}
-
-export function sourceEntityColumns(entity: StageSourceAssertion["root"]): {
+export function sourceEntityColumns(entity: ProjectionEntityRef): {
   readonly objectTypeId: string | null
   readonly primaryId: string | null
   readonly sourceTypeId: string | null
@@ -994,31 +649,7 @@ export function sourceAssertionFromColumns(
   } as ProjectionSourceAssertion
 }
 
-export function isExactStagingManifest(
-  row: OntologySourceRecord,
-  input: BeginSourceMaterializationInput
-): boolean {
-  return (
-    row.status === "staging" &&
-    row.executionToken === input.execution.executionToken &&
-    row.projectionRunId === input.execution.projectionRunId &&
-    row.projectionKind === input.projectionKind &&
-    row.protocol === input.protocol &&
-    row.createdAt === input.createdAt &&
-    row.datasetVersion.datasetId === input.datasetVersion.datasetId &&
-    row.datasetVersion.versionId === input.datasetVersion.versionId &&
-    row.datasetVersion.createdAt === input.datasetVersion.createdAt &&
-    row.projectionRevision === input.projectionRevision &&
-    row.ownershipHash === input.ownershipHash &&
-    row.base?.materializationId === input.base?.materializationId &&
-    row.base?.lastCommitId === input.base?.lastCommitId &&
-    row.ontologyRevision === input.ontologyRevision &&
-    row.assertionRevision === input.assertionRevision &&
-    row.wholeVersion === (input.wholeVersion ?? false)
-  )
-}
-
-export function sourceConflict(message: string): MaterializationConflictError {
+function sourceConflict(message: string): MaterializationConflictError {
   return new MaterializationConflictError("source-materialization", message)
 }
 

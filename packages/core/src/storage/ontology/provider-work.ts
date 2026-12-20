@@ -1,5 +1,4 @@
 import {
-  MaterializationConflictError,
   MaterializationValidationError,
   UniquePropertyNotPreparedError,
   UniqueValueViolationError,
@@ -7,19 +6,8 @@ import {
 import { materializationEvent } from "../../materialization/event-envelopes"
 import type { OntologyMaterializationEventCommit } from "../../materialization/events"
 import { createEventId, materializationEventKindOrdinal } from "../../materialization/identity"
-import type {
-  EffectiveChangeCounts,
-  OntologyLinkRef,
-  OntologyObjectRef,
-} from "../../materialization/model"
-import {
-  linkRefKey,
-  linkRefSortKey,
-  linkScopeSortKey,
-  objectRefKey,
-  projectionEntityKey,
-  telemetryPointKey,
-} from "../../materialization/refs"
+import type { OntologyLinkRef, OntologyObjectRef } from "../../materialization/model"
+import { linkRefKey, objectRefKey, telemetryPointKey } from "../../materialization/refs"
 import type { OntologyCommitWrite } from "./commits"
 import {
   type ExactArtifactHolderWrite,
@@ -36,7 +24,6 @@ import {
   type ExactTimeseriesPointWrite,
   type ExactUniqueValueClaim,
   type ExactUniqueValueWrite,
-  type MaterializationCardinalityOccupantWorkRecord,
   type MaterializationEventWorkRecord,
   type MaterializationPlanHeader,
   type MaterializationPlanWorkItem,
@@ -46,9 +33,7 @@ import {
   type UniqueValueRef,
 } from "./materializations"
 import type { ClaimedOntologyOutboxRow, OntologyMaterializationEventDraft } from "./outbox"
-import { assertMaterializationHeader } from "./provider-header-validation"
 import { assertTimestamp, invalidCorrelation } from "./provider-validation"
-import type { PlannedReplacementIdentity, StageReplacementPlanInput } from "./replacement-plans"
 
 export { invalidCorrelation } from "./provider-validation"
 
@@ -278,184 +263,6 @@ export function claimedOutboxRows(
   })
 }
 
-/** One planned replacement identity, checked and summarized for a provider to store. */
-export interface PreparedReplacementIdentity {
-  readonly kind: "object" | "link"
-  /** `objectRefKey` or `linkRefKey`, as classification records and provider tables key it. */
-  readonly key: string
-  readonly entityKey: string
-  readonly records: readonly MaterializationWorkRecord[]
-  readonly classified: boolean
-  /** The effective change its work makes, null when it makes none. */
-  readonly change: "created" | "updated" | "deleted" | null
-}
-
-/**
- * Validates the commit a replacement plan carries: once the plan is open, the very commit it was
- * opened with, time included.
- */
-export function assertReplacementPlanCommit(
-  commit: OntologyCommitWrite,
-  opened?: { readonly commitId: string; readonly committedAt: string }
-): void {
-  assertMaterializationHeader({ commit, expected: NO_EXPECTATIONS })
-  if (opened && (commit.id !== opened.commitId || commit.committedAt !== opened.committedAt)) {
-    throw new MaterializationValidationError(
-      "Replacement plan work must carry the commit its plan was opened with."
-    )
-  }
-}
-
-const NO_EXPECTATIONS = { sources: [], objects: [], links: [], linkScopes: [], points: [] }
-
-/**
- * The identities of one `stage` call, checked against the commit the plan was opened with. Each is
- * planned once: one listed twice is rejected.
- */
-export function prepareReplacementIdentities(
-  input: Pick<StageReplacementPlanInput, "commit" | "planned">,
-  opened: { readonly commitId: string; readonly committedAt: string }
-): PreparedReplacementIdentity[] {
-  assertReplacementPlanCommit(input.commit, opened)
-  const header = { commit: input.commit, expected: NO_EXPECTATIONS }
-  const keys = new Set<string>()
-  return input.planned.map((planned) => {
-    const prepared = prepareReplacementIdentity(planned, header)
-    if (keys.has(prepared.entityKey)) {
-      throw new MaterializationValidationError(
-        `Replacement identity ${prepared.entityKey} is staged twice.`
-      )
-    }
-    keys.add(prepared.entityKey)
-    return prepared
-  })
-}
-
-function prepareReplacementIdentity(
-  planned: PlannedReplacementIdentity,
-  header: MaterializationPlanHeader
-): PreparedReplacementIdentity {
-  const { identity } = planned
-  const identityKind = identity.kind
-  const key = identity.kind === "object" ? objectRefKey(identity.ref) : linkRefKey(identity.ref)
-  const keys = new Set<string>()
-  let classified = false
-  let change: PreparedReplacementIdentity["change"] = null
-  for (const record of planned.records) {
-    assertWorkRecord(record, header)
-    if (keys.has(record.recordKey)) {
-      throw new MaterializationConflictError(
-        "effective-state",
-        `Duplicate materialization work key '${record.recordKey}'.`
-      )
-    }
-    keys.add(record.recordKey)
-    if (record.kind === "classification") {
-      // Coverage is checked on the identity, so its classification must be its own.
-      if (record.entityKind !== identityKind || record.identityKey !== key) {
-        throw new MaterializationValidationError("A replacement identity can only classify itself.")
-      }
-      classified = true
-    }
-    if (record.kind !== "plan") continue
-    const { item } = record
-    if (item.kind === "object-upsert" || item.kind === "link-upsert") {
-      change = item.value.expected.exists ? "updated" : "created"
-    } else if (item.kind === "object-delete" || item.kind === "link-delete") {
-      change = "deleted"
-    }
-  }
-  return {
-    kind: identityKind,
-    key,
-    entityKey: projectionEntityKey(identity),
-    records: planned.records,
-    classified,
-    change,
-  }
-}
-
-/** The change counts a replacement commit reports, derived from its planned work. */
-export function projectionChangeCounts(
-  records: Iterable<MaterializationWorkRecord>
-): EffectiveChangeCounts {
-  let objects = 0
-  let links = 0
-  const counts = {
-    objectsCreated: 0,
-    objectsUpdated: 0,
-    objectsDeleted: 0,
-    linksCreated: 0,
-    linksUpdated: 0,
-    linksDeleted: 0,
-  }
-  for (const record of records) {
-    if (record.kind === "classification") {
-      if (record.entityKind === "object") objects += 1
-      if (record.entityKind === "link") links += 1
-      continue
-    }
-    if (record.kind !== "plan") continue
-    const { item } = record
-    if (item.kind === "object-upsert") {
-      if (item.value.expected.exists) counts.objectsUpdated += 1
-      else counts.objectsCreated += 1
-    } else if (item.kind === "object-delete") counts.objectsDeleted += 1
-    else if (item.kind === "link-upsert") {
-      if (item.value.expected.exists) counts.linksUpdated += 1
-      else counts.linksCreated += 1
-    } else if (item.kind === "link-delete") counts.linksDeleted += 1
-  }
-  return {
-    ...counts,
-    objectsUnchanged:
-      objects - counts.objectsCreated - counts.objectsUpdated - counts.objectsDeleted,
-    linksUnchanged: links - counts.linksCreated - counts.linksUpdated - counts.linksDeleted,
-  }
-}
-
-export interface CardinalityValidator {
-  /** Accepts staged cardinality records in canonical order (`compareCardinalityWork`). */
-  accept(record: MaterializationCardinalityOccupantWorkRecord): void
-}
-
-/**
- * Rejects a cardinality-one scope with two occupants. The candidate view is the projection source
- * alone; the effective view is the resolved scope after this commit.
- */
-export function createCardinalityValidator(): CardinalityValidator {
-  let view: MaterializationCardinalityOccupantWorkRecord["view"] | null = null
-  let scope: string | null = null
-  let occupant: string | null = null
-  return {
-    accept(record) {
-      if (record.view !== view || record.scopeSortKey !== scope) {
-        view = record.view
-        scope = record.scopeSortKey
-        occupant = null
-      }
-      if (!record.occupied) return
-      if (occupant !== null && occupant !== record.linkSortKey) {
-        throw cardinalityViolation(record.view, record.ref.source.objectTypeId, record.ref.linkId)
-      }
-      occupant = record.linkSortKey
-    },
-  }
-}
-
-/** The user-facing error for a cardinality-one scope with two occupants. */
-export function cardinalityViolation(
-  view: MaterializationCardinalityOccupantWorkRecord["view"],
-  sourceTypeId: string,
-  linkId: string
-): MaterializationValidationError {
-  return new MaterializationValidationError(
-    view === "candidate"
-      ? `Projection source scope '${sourceTypeId}.${linkId}' has cardinality one.`
-      : `Link scope '${sourceTypeId}.${linkId}' has cardinality one.`
-  )
-}
-
 /**
  * The error for a unique value `claimant` takes while `holder` keeps it. Two claimants of one value
  * in the same commit report each other.
@@ -505,17 +312,6 @@ export function assertWorkRecord(
     }
     return
   }
-  if (record.kind === "cardinality") {
-    if (
-      record.scopeSortKey !== linkScopeSortKey(record.ref.source, record.ref.linkId) ||
-      record.linkSortKey !== linkRefSortKey(record.ref)
-    ) {
-      throw new MaterializationValidationError(
-        "Materialization cardinality work has an invalid identity or order."
-      )
-    }
-    return
-  }
   if (record.kind === "classification" && record.identityKey.trim().length === 0) {
     throw new MaterializationValidationError("Materialization classification identity is invalid.")
   }
@@ -525,12 +321,6 @@ export function workUniquenessKey(record: MaterializationWorkRecord): string {
   switch (record.kind) {
     case "classification":
       return `classification:${record.entityKind}:${record.identityKey}`
-    case "object-existence":
-      return `object-existence:${objectRefKey(record.ref)}`
-    case "incident-object":
-      return `incident-object:${objectRefKey(record.ref)}`
-    case "cardinality":
-      return `cardinality:${record.view}:${record.scopeSortKey}:${record.linkSortKey}`
     case "plan":
       return `plan:${record.item.kind}:${record.sortKey}`
     case "event":
@@ -584,22 +374,6 @@ export function materializationPlanKindRank(kind: MaterializationPlanWorkItem["k
     case "artifact-holder-insert":
       return 14
   }
-}
-
-export function compareCardinalityWork(
-  left: MaterializationCardinalityOccupantWorkRecord,
-  right: MaterializationCardinalityOccupantWorkRecord
-): number {
-  return (
-    cardinalityViewOrder(left.view) - cardinalityViewOrder(right.view) ||
-    left.scopeSortKey.localeCompare(right.scopeSortKey) ||
-    left.linkSortKey.localeCompare(right.linkSortKey) ||
-    left.recordKey.localeCompare(right.recordKey)
-  )
-}
-
-function cardinalityViewOrder(view: MaterializationCardinalityOccupantWorkRecord["view"]): number {
-  return view === "effective" ? 0 : 1
 }
 
 export function compareEventWork(

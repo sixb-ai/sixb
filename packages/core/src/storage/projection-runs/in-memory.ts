@@ -1,5 +1,4 @@
 import type { ExecutionStorage } from "../executions"
-import type { AssertSourceMaterializationExecutionInput } from "../ontology/sources"
 import {
   type ClaimableRun,
   type ClaimNextRunInput,
@@ -23,7 +22,6 @@ import {
   assertProjectionMissingTarget,
   assertProjectionRunAttempt,
   assertProjectionRunDurableExecution,
-  assertProjectionRunIdentityMatches,
   assertProjectionRunListWindow,
   assertProjectionRunNonEmpty,
   assertProjectionRunQueueInput,
@@ -42,7 +40,6 @@ import {
   replacementProjectionOf,
   requireTelemetryProjectionRun,
   type StoredProjectionRunRecord,
-  staleProjectionRunExecution,
 } from "./provider"
 import {
   type AdvanceProjectionTelemetryCheckpointInput,
@@ -243,32 +240,6 @@ export class InMemoryProjectionRunStorage implements ProjectionRunStorage {
     input: LockProjectionRunForMaterializationInput
   ): Promise<ProjectionRunRecord> {
     return this.runRootOperation(() => publicProjectionRunRecord(this.requireExecution(input)))
-  }
-
-  /** @internal The caller must already hold InMemoryStorage's root operation lock. */
-  assertSourceMaterializationExecutionUnlocked(
-    input: AssertSourceMaterializationExecutionInput
-  ): void {
-    assertProjectionRunNonEmpty(input.source.projectionId, "projectionId")
-    assertProjectionRunNonEmpty(input.execution.executionToken, "executionToken")
-    const record = this.requireRunning(input.projectId, input.execution.projectionRunId)
-    if (
-      record.identity.projectionId !== input.source.projectionId ||
-      record.identity.protocol !== "replacement"
-    ) {
-      throw new ProjectionRunError(
-        `[Sixb] Projection run '${record.id}' does not own replacement source '${input.source.projectionId}'.`
-      )
-    }
-    if (record.executionToken !== input.execution.executionToken) {
-      throw staleProjectionRunExecution(record.id)
-    }
-    if (input.identity) {
-      assertProjectionRunIdentityMatches(record, {
-        projectionId: input.source.projectionId,
-        ...input.identity,
-      })
-    }
   }
 
   async update(input: UpdateProjectionRunInput): Promise<ProjectionRunRecord> {

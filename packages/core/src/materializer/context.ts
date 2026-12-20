@@ -5,14 +5,12 @@ import type { ProjectionRegistry } from "../projections/registry"
 import { computeOntologyRevision } from "../projections/revision"
 import type { Storage } from "../storage"
 import { type MaterializationBatching, resolveMaterializationBatching } from "./shared/batching"
-import { createProjectionMaterializationId } from "./shared/identity"
 
 export type MaterializerStorage = Storage
 
 export interface OntologyMaterializerDependencies {
   readonly batching?: Partial<MaterializationBatching>
   readonly clock?: () => Date
-  readonly materializationId?: () => string
   readonly maxSerializationRetries?: number
   readonly onSerializationRetry?: (attempt: number, error: unknown) => void
   /** @internal Bounded-memory instrumentation for core semantic buffers. */
@@ -27,7 +25,6 @@ export interface MaterializerContext {
   readonly storage: MaterializerStorage
   readonly batching: MaterializationBatching
   readonly clock: () => Date
-  readonly materializationId: () => string
   readonly maxSerializationRetries: number
   readonly onSerializationRetry?: (attempt: number, error: unknown) => void
   readonly observeCoreBuffer?: (boundary: string, rows: number) => void
@@ -77,7 +74,6 @@ export function createMaterializerContext(input: {
     storage: input.storage,
     batching: resolveMaterializationBatching(dependencies.batching),
     clock: dependencies.clock ?? (() => new Date()),
-    materializationId: dependencies.materializationId ?? createProjectionMaterializationId,
     maxSerializationRetries,
     ...(dependencies.onSerializationRetry !== undefined
       ? { onSerializationRetry: dependencies.onSerializationRetry }

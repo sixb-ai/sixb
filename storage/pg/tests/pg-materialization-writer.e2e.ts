@@ -341,17 +341,14 @@ describe("PostgreSQL set-based plan writes", () => {
       })
       await tx.ontology.materializations.finalize({
         session,
-        finalization: {
-          sourceActivations: [],
-          result: {
-            kind: "edit",
-            commitId: id,
-            created: true,
-            eventCount: 2,
-            committedAt,
-            outcomes: [],
-            changes: { objects: [], links: [] },
-          },
+        result: {
+          kind: "edit",
+          commitId: id,
+          created: true,
+          eventCount: 2,
+          committedAt,
+          outcomes: [],
+          changes: { objects: [], links: [] },
         },
       })
     })
