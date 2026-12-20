@@ -135,6 +135,41 @@ test("a run changes a root where it is, and brings back one whose deletion was r
   ])
 })
 
+// A worker of the previous release that was not stopped goes on staging candidates after the
+// migration. Red proofs: leave `staging` or `ready` out of `unreadRoots`, or out of the versions.
+test("the candidates an old worker left after the migration go too", async () => {
+  for (const [status, count, readyAt] of [
+    ["staging", null, null],
+    ["ready", 1, "2026-01-02Z"],
+  ] as const) {
+    await sql`
+      WITH version AS (
+        INSERT INTO ontology_sources (project_id, source_id, materialization_id, projection_run_id,
+          projection_kind, protocol, status, execution_token, dataset_id, dataset_version_id,
+          dataset_version_created_at, projection_revision, ownership_hash, ontology_revision,
+          root_count, assertion_count, created_at, ready_at, updated_at)
+        SELECT 'p', 'devices', ${`m-${status}`}, ${`run-${status}`}, 'object', 'replacement',
+          ${status}, ${status}, 'dataset', ${status}, '2026-01-02Z', 'r', 'h', 'o',
+          ${count}::bigint, ${count}::bigint,
+          '2026-01-02Z', ${readyAt}::timestamptz, '2026-01-02Z'
+        RETURNING version_id
+      ), root AS (
+        INSERT INTO ontology_source_roots (
+          version_id, project_id, root_key, staging_ordinal, deleted
+        ) SELECT version_id, 'p', '["object","Device","late"]', 0, FALSE FROM version
+        RETURNING id
+      )
+      INSERT INTO ontology_source_rows (root_id, entity_kind, object_type_id, primary_id, payload)
+      SELECT id, 'object', 'Device', 'late', '{"properties":{}}' FROM root`
+  }
+
+  while ((await storage.ontology.sources.purgeRetired({ projectId: "p", limit: 100 })) > 0) {}
+
+  const versions = await sql`SELECT dataset_version_id AS version FROM ontology_sources ORDER BY 1`
+  expect(versions.map((row) => row.version)).toEqual(["v2", "v3"])
+  expect(await liveDevices()).toEqual(["changed", "kept"])
+})
+
 // Red proofs: drop a branch of `unreadRoots` and what it finds stays; drop the `NOT EXISTS` on the
 // versions and the purge fails on `v2`, which still holds `kept`.
 test("what nothing reads goes a batch at a time, and leaves what the source holds", async () => {
