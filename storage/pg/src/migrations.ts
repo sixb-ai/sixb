@@ -124,6 +124,7 @@ import commitTouchesSql from "./migrations/056-commit-touches.sql" with { type: 
 import audioTranscriptionSql from "./migrations/057-audio-transcription.sql" with { type: "text" }
 import rerankingModelKindSql from "./migrations/058-reranking-model-kind.sql" with { type: "text" }
 import type { ReservedSQL, SQL, SQLClient } from "./pg-client"
+import { isLockConflict } from "./storage-errors"
 import { runPgTransactionOn, undoOnFailure, withReservedPgConnection } from "./transactions"
 
 export interface PostgresMigrationContext {
@@ -181,6 +182,8 @@ export function createPostgresMigrator(params: {
           migrations: params.migrations,
           state: session.state,
         })
+      }).catch((error: unknown) => {
+        throw isLockConflict(error) ? databaseInUse(error) : error
       })
     },
   }
@@ -324,6 +327,16 @@ async function readPostgresHistory(
     [adapterId]
   )
   return rows.map(rowToMigrationRecord)
+}
+
+/** Migrations run alone: a lock one of them can't have is a process that should have stopped. */
+function databaseInUse(cause: unknown): Error {
+  return new Error(
+    `[SixbPg] Another process is using the database: ${cause instanceof Error ? cause.message : cause}. ` +
+      "Stop every process of the previous version, on every machine, then run `sixb db migrate` " +
+      "again. It goes on after the last migration applied.",
+    { cause }
+  )
 }
 
 /** The oldest PostgreSQL the migrations and queries are written for. */
