@@ -97,7 +97,7 @@ limit. Tested with pgvector 0.8.1.
 | Option | Default | Why you would set it |
 | --- | --- | --- |
 | `maxConcurrentAggregates` | `1` | Root count/facet calculations admitted at once; keep below `max` to leave connections for pages. Increase for larger database CPUs after measuring. |
-| `max` | `10` | Pool size. Size it per role, not per project — an API replica and a worker each get their own pool. |
+| `max` | `10` | Pool size. Size it per role, not per project — an API replica and a worker each get their own pool. Lease renewals connect outside it, on up to 2 more. |
 | `statementTimeoutMillis` | unset | A single stalled query can otherwise pin its connection until the process restarts. Keep it generous or unset for workers that run long bulk writes. |
 | `idleInTransactionSessionTimeoutMillis` | unset | Aborts transactions left open and idle, releasing the connection. |
 | `idleTimeoutMillis` | `60000` | Returns idle connections to the server. Longer keeps quiet apps warm, but holds slots: the pools of every role and replica must fit `max_connections`. |

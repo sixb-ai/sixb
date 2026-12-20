@@ -69,7 +69,9 @@ import { lockAdvisoryKeys, type PgStoreClient, runPgTransaction } from "./transa
 export class PgProjectionRunStorage implements ProjectionRunStorage {
   constructor(
     private readonly sql: PgStoreClient,
-    private readonly executions: ExecutionStorage
+    private readonly executions: ExecutionStorage,
+    /** Where renewals run: a connection of their own, so they never wait behind work. */
+    private readonly leases: PgStoreClient = sql
   ) {}
 
   async queue(input: QueueProjectionRunInput): Promise<ProjectionRunRecord> {
@@ -142,7 +144,7 @@ export class PgProjectionRunStorage implements ProjectionRunStorage {
   }
 
   renew(input: RenewRunInput): Promise<boolean> {
-    return renewPgRun(this.sql, PROJECTION_RUNS, input)
+    return renewPgRun(this.leases, PROJECTION_RUNS, input)
   }
 
   handBack(input: HandBackRunInput): Promise<boolean> {

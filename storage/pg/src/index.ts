@@ -78,6 +78,12 @@ import { asStorageTransactionConflict } from "./storage-errors"
 import { registerPostgresStorageTestingAdapter } from "./testing"
 import { type PgStoreClient, runPgTransaction } from "./transactions"
 
+/**
+ * Connections lease renewals get, outside the pool: one-statement writes on a run's row, so two
+ * let one wait on a row lock without holding up every other renewal. Opened on first use.
+ */
+const LEASE_CONNECTIONS = 2
+
 export interface PostgresStorageOptions {
   /**
    * Full connection string (e.g. DATABASE_URL). Takes precedence over individual fields.
@@ -100,7 +106,10 @@ export interface PostgresStorageOptions {
   /** Database password. */
   password?: string
 
-  /** Maximum number of connections in the pool. Defaults to 10. */
+  /**
+   * Maximum number of connections in the pool. Defaults to 10. Lease renewals connect outside it,
+   * on up to 2 more.
+   */
   max?: number
   /** Concurrent root count/facet calculations per instance; defaults to 1. */
   maxConcurrentAggregates?: number
@@ -199,6 +208,11 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
   readonly migrators: readonly StorageMigrator[]
 
   private readonly sql: SQL
+  /**
+   * Renewals only. On the pool, a renewal would queue behind every transaction waiting for a
+   * connection, and a pool full of long commits would let a lease run out under its own run.
+   */
+  private readonly leaseSql: SQL
   private readonly options: PostgresStorageOptions
   private readonly schemaName: string
   private readonly shutdownTimeoutSeconds: number
@@ -247,9 +261,8 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
     )
     resolveTimeoutMillis(options.connectTimeoutMillis, "connectTimeoutMillis")
 
-    this.sql = createPgClient({
+    const client = {
       ...this.connectionOptions(),
-      max: this.poolSize,
       schemaName: this.schemaName,
       ...(options.idleTimeoutMillis !== undefined
         ? { idleTimeoutMillis: options.idleTimeoutMillis }
@@ -281,7 +294,9 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
               : {}),
           }),
       ...(options.prepare !== undefined ? { prepare: options.prepare } : {}),
-    })
+    }
+    this.sql = createPgClient({ ...client, max: this.poolSize })
+    this.leaseSql = createPgClient({ ...client, max: LEASE_CONNECTIONS })
 
     this.#productionBranches = branch
       ? undefined
@@ -314,6 +329,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
       runOntologyOperation: (run) => runPgTransaction(this.sql, run),
       transactionContext: null,
       poolSize: this.poolSize,
+      leases: this.leaseSql,
     })
     const scope = createStorageOperationScope(
       async (run) => {
@@ -474,7 +490,10 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
    */
   async close(): Promise<void> {
     await this.#productionBranches?.close()
-    await this.sql.end({ timeout: this.shutdownTimeoutSeconds })
+    await Promise.all([
+      this.sql.end({ timeout: this.shutdownTimeoutSeconds }),
+      this.leaseSql.end({ timeout: this.shutdownTimeoutSeconds }),
+    ])
   }
 
   /**
@@ -512,10 +531,13 @@ function createPostgresStores(
     readonly runOntologyOperation: <T>(run: (sql: SQLClient) => Promise<T>) => Promise<T>
     readonly transactionContext: PgOntologyTransactionContext | null
     readonly poolSize: number
+    /** Where lease renewals run, when not on `sql`. */
+    readonly leases?: PgStoreClient
     readonly sortIndexes: PgSortIndexCatalog
     readonly maxConcurrentAggregates?: number
   }
 ): PostgresStoreSet {
+  const leases = options.leases ?? sql
   const auth = new PgAuthStorage({ sql })
   const shareGrants = new PgShareGrantStorage(sql)
   const shareSessions = new PgShareSessionStorage(sql)
@@ -530,18 +552,18 @@ function createPostgresStores(
     }),
     auth,
     executions,
-    agents: new PgAgentStorage({ sql, executions }),
+    agents: new PgAgentStorage({ sql, executions, leases }),
     artifacts: new PgArtifactStorage(sql),
     aiUsage: new PgAiUsageStorage(sql),
     aiCosts: new PgAiCostStorage(sql),
     aiLimits: new PgAiLimitStorage(sql),
     actionRuns: new PgActionRunStorage(sql, executions),
-    pipelineRuns: new PgPipelineRunStorage(sql, executions),
-    workflowRuns: new PgWorkflowRunStorage(sql, executions),
-    syncRuns: new PgSyncRunStorage(sql, executions),
-    projectionRuns: new PgProjectionRunStorage(sql, executions),
+    pipelineRuns: new PgPipelineRunStorage(sql, executions, leases),
+    workflowRuns: new PgWorkflowRunStorage(sql, executions, leases),
+    syncRuns: new PgSyncRunStorage(sql, executions, leases),
+    projectionRuns: new PgProjectionRunStorage(sql, executions, leases),
     timeseries: new PgTimeseriesStorage(sql),
-    webhookRuns: new PgWebhookRunStorage(sql, executions),
+    webhookRuns: new PgWebhookRunStorage(sql, executions, leases),
     connectorConnections: new PgConnectorConnectionStorage(sql),
     shareGrants,
     shareSessions,
@@ -552,7 +574,7 @@ function createPostgresStores(
     activity: new PgActivityStorage(sql),
     maintenanceHeartbeats: new PgMaintenanceHeartbeatStorage(sql),
     lakeRetentionRuns: new PgLakeRetentionRunStorage(sql),
-    jobs: new PgJobStorage(sql),
+    jobs: new PgJobStorage(sql, leases),
   }
 }
 

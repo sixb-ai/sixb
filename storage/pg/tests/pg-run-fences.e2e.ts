@@ -3,7 +3,7 @@ import type { ProjectionRunClaim } from "@sixb/core/storage"
 import { startTestProjectionRun } from "@sixb/core/testing"
 import type { PostgresStorage } from "../src"
 import { createPgClient, type SQL } from "../src/pg-client"
-import { createTestStorage, disposeTestStorage, waitForLockWait } from "./helpers"
+import { createTestStorage, disposeTestStorage, TEST_POOL_SIZE, waitForLockWait } from "./helpers"
 
 // A projection commit fences its run row FOR KEY SHARE, and migration 147 makes the row's
 // execution token a key (README.md, "Run fences"). Removal proofs:
@@ -11,6 +11,9 @@ import { createTestStorage, disposeTestStorage, waitForLockWait } from "./helper
 //   fenced commit, and the first test fails;
 // - drop `idx_projection_runs_execution_key`: a token update is then a no-key update, which a
 //   key-share lock lets through, and the second test fails.
+//
+// Renewals have connections of their own, outside the pool (README.md, `max`). Removal proof: renew
+// on `this.sql` in `PgProjectionRunStorage.renew`, and the third test fails at its bound.
 
 const PROJECT = "run-fences"
 
@@ -40,10 +43,11 @@ test("the run's lease renewal goes on while a fenced commit holds the run", asyn
     .then((result) => (renewed = result))
   // Returns once the renewal is done, or once it waits on a lock.
   await waitForLockWait(connectionString, renewal)
-
-  expect(renewed).toBe(true)
+  const renewedBesideTheCommit = renewed
   fence.release()
   await fence.committed
+
+  expect(renewedBesideTheCommit).toBe(true)
 })
 
 test("a takeover waits for a fenced commit, and a claim passes the run by", async () => {
@@ -69,6 +73,28 @@ test("a takeover waits for a fenced commit, and a claim passes the run by", asyn
   await fence.committed
   await takeover
   expect(taken).toBe(true)
+})
+
+test("a renewal does not wait for a connection while work holds the whole pool", async () => {
+  const claim = await startRun()
+  // Every pool connection in a transaction, and one more transaction waiting for a connection.
+  const work = await holdPool(TEST_POOL_SIZE + 1)
+
+  const renewal = storage.projectionRuns.renew({
+    projectId: PROJECT,
+    id: claim.run.id,
+    executionToken: token(claim),
+  })
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const bound = new Promise<string>((resolve) => {
+    timer = setTimeout(() => resolve("still waiting after 3 s"), 3_000)
+  })
+  const outcome = await Promise.race([renewal, bound])
+  clearTimeout(timer)
+  work.release()
+  await work.committed
+
+  expect(outcome).toBe(true)
 })
 
 async function startRun(): Promise<ProjectionRunClaim> {
@@ -115,4 +141,26 @@ async function holdFence(claim: ProjectionRunClaim) {
 
 function token(claim: ProjectionRunClaim): string {
   return claim.execution.executionToken
+}
+
+/** `count` transactions that hold their connection until released: past the pool, they wait. */
+async function holdPool(count: number) {
+  let release = () => {}
+  const released = new Promise<void>((resolve) => (release = resolve))
+  let started = 0
+  let poolHeld = () => {}
+  const holding = new Promise<void>((resolve) => (poolHeld = resolve))
+
+  const committed = Promise.all(
+    Array.from({ length: count }, () =>
+      storage.transaction(async (tx) => {
+        await tx.ping()
+        started += 1
+        if (started === TEST_POOL_SIZE) poolHeld()
+        await released
+      })
+    )
+  )
+  await Promise.race([holding, committed])
+  return { release, committed }
 }
