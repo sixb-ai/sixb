@@ -64,9 +64,9 @@ worker's: another claim took it, or its lease ended, or it was handed back. The 
 hands nothing back.
 
 `ClaimWorker` is what the three share: the slots and the claim loop. Each says only what it claims
-and how it holds it. A worker with nothing to take looks again a second later, or as soon as a run
-it held ends, since that may leave the next run of the same sync or object or link projection ready. Runs of
-one pipeline have no such rule: they run side by side, each step committing against the version it
+and how it holds it. A worker with nothing to take looks again when work may be ready (see "Waiting
+for work"), or as soon as a run it held ends, since that may leave the next run of the same sync or
+object or link projection ready. Runs of one pipeline have no such rule: they run side by side, each step committing against the version it
 read. A telemetry projection's runs do too, each appending its own version's readings.
 
 A claim is bounded at 60 s: a database client can leave a query pending for good after its server
@@ -76,6 +76,27 @@ that let go of a claim (`handBack`, `retry`, `complete`) are bounded by a lease'
 minute of the one before, declare the worker unhealthy, which stops `sixb serve`. The slots belong to the worker, not to its loop: the
 runs it holds go on under their leases while the loop restarts, so a 30-minute agent turn never keeps
 the free slots idle once the database is back. `stop` and `drain` wait for them.
+
+### Waiting for work
+
+A worker that found nothing waits for the first of these:
+
+| | Covers |
+| --- | --- |
+| A wake-up (`storage.wakeups`) | Work made ready by a write: a run, node, turn or job queued, handed back, due or admitted, and a run whose end lets the next of its sync, projection or key start |
+| When the next work is ready (`nextReadyMs`) | Work made ready by time, which no write announces: a lost worker's lease that ends, a retry's delay, a sleep |
+| A look every 5 s | A wake-up that was lost |
+
+After a wake-up, the next look comes a second later at most: another worker's claim may have held
+what the first one passed over. A worker looks every second instead when `nextReadyMs` answers 0 or
+less, for work that may be ready already, and when its storage has no wake-ups.
+
+`announceReadyWork` announces the writes of the SQLite and in-memory stores, inside their own
+process, and once a transaction commits. They hear nothing of another process, so they always answer
+0: a worker starts its own process's work at once, and looks every second for the rest. PostgreSQL's
+triggers announce to every process; see "Work wake-ups" in the `@sixb/pg` README.
+`runWorkWakeupsContractSuite` holds the three to the same announcements. A claim or a renewal
+announces nothing, or idle workers would wake each other for good.
 
 ### What each primitive supplies
 
@@ -119,7 +140,7 @@ What stays specific, and why:
   never claimed again: the orchestrator's `agent-liveness` pass ends a lost one, children and held
   approvals with it, once its lease lapsed. Turns and workflow agent nodes share the worker's slots, and its
   claims alternate between the two tables. A queued turn's activity on the broker wakes an idle
-  worker, so a conversation does not wait for the poll.
+  worker too, so a conversation starts at once where the storage hears no other process.
 - **Webhooks** have no worker, so the API process renews a lease of its own while the handler runs:
   60 s, every 15 s, the numbers of a dataset flush. It survives three lost renewals, so a database
   blip does not run a live handler twice, and it ends well before most providers retry. A retry
@@ -171,8 +192,7 @@ on PostgreSQL). Datasets stay multi-writer, which is why this is a rule about
 syncs and not about the dataset: guarding every sync from its start would fail it for any ingest that
 landed while it read.
 
-The worker whose run ended claims again at once, and any other worker finds the next run on its next
-look. A sibling whose lease lapsed holds nothing back: the next claim resumes it first, being older.
+The worker whose run ended claims again at once, and the end wakes the other workers. A sibling whose lease lapsed holds nothing back: the next claim resumes it first, being older.
 Only a sibling with an execution counts: an older version's run never promised this rule, so it holds
 nothing back, as on that version.
 
@@ -194,7 +214,7 @@ decided the same way, in the claim:
   serializes claims of one key with requests joining it.
 - **Only a head with room is a candidate.** `claimNext` reads, for each key, the oldest queued run,
   and only while its key has room under the worker's limit. A full key's runs never take the place of
-  a run that could start, and a run that ends frees its key for the next claim: nothing has to wake
+  a run that could start, and a run that ends frees its key for the next claim: no write has to touch
   the next run.
 - **Joined at request.** With `join`, the request's transaction calls `oldestQueued`, which takes the
   same lock first: a request that finds nothing queues the run the next request joins, and no claim

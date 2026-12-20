@@ -16,7 +16,7 @@ import {
   putJobAgain,
 } from "@sixb/core/internal/workers"
 import type { LakeRetentionReport } from "@sixb/core/lake-storage"
-import type { JobStorage } from "@sixb/core/storage"
+import type { Storage } from "@sixb/core/storage"
 
 const FAILURE_CODES = ["internal.unexpected", "runtime.cancelled"] as const
 
@@ -37,7 +37,7 @@ const BUSY_RETRY_MS = 1_000
 
 export interface LakeWorkerHost {
   readonly id: string
-  readonly storage: { readonly jobs: JobStorage }
+  readonly storage: Pick<Storage, "jobs" | "wakeups">
 }
 
 export interface LakeWorkerOptions {
@@ -59,6 +59,7 @@ export class LakeWorker extends JobWorker {
     super({
       projectId: host.id,
       jobs: host.storage.jobs,
+      wakeups: host.storage.wakeups,
       kinds: jobHandlers({
         "lake.retention": { run: (job, signal) => this.runRetention(job, signal) },
         "dataset.ingest.flush": { run: (job, signal) => this.flush(job, signal) },

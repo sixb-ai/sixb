@@ -77,6 +77,7 @@ import { PgShareSessionStorage } from "./share-session-storage"
 import { asStorageTransactionConflict } from "./storage-errors"
 import { registerPostgresStorageTestingAdapter } from "./testing"
 import { type PgStoreClient, runPgTransaction } from "./transactions"
+import { PgWorkWakeups } from "./work-wakeups"
 
 /**
  * Connections lease renewals get, outside the pool: one-statement writes on a run's row, so two
@@ -108,7 +109,7 @@ export interface PostgresStorageOptions {
 
   /**
    * Maximum number of connections in the pool. Defaults to 10. Lease renewals connect outside it,
-   * on up to 2 more.
+   * on up to 2 more, and workers listen for queued work on one more.
    */
   max?: number
   /** Concurrent root count/facet calculations per instance; defaults to 1. */
@@ -205,6 +206,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
   readonly maintenanceHeartbeats: PgMaintenanceHeartbeatStorage
   readonly lakeRetentionRuns: PgLakeRetentionRunStorage
   readonly jobs: PgJobStorage
+  readonly wakeups: PgWorkWakeups
   readonly migrators: readonly StorageMigrator[]
 
   private readonly sql: SQL
@@ -297,6 +299,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
     }
     this.sql = createPgClient({ ...client, max: this.poolSize })
     this.leaseSql = createPgClient({ ...client, max: LEASE_CONNECTIONS })
+    this.wakeups = new PgWorkWakeups(this.sql, this.schemaName)
 
     this.#productionBranches = branch
       ? undefined
@@ -490,6 +493,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
    */
   async close(): Promise<void> {
     await this.#productionBranches?.close()
+    this.wakeups.close()
     await Promise.all([
       this.sql.end({ timeout: this.shutdownTimeoutSeconds }),
       this.leaseSql.end({ timeout: this.shutdownTimeoutSeconds }),

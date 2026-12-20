@@ -27,7 +27,9 @@ import { failVideoStills, renderVideoStills } from "./video-stills"
 const DEFAULT_CONCURRENCY = 2
 
 export interface RenderWorkerHost extends RenderHost, RenderDownloadHost {
-  readonly storage: RenderHost["storage"] & RenderDownloadHost["storage"] & Pick<Storage, "jobs">
+  readonly storage: RenderHost["storage"] &
+    RenderDownloadHost["storage"] &
+    Pick<Storage, "jobs" | "wakeups">
   readonly blobStorage: RenderHost["blobStorage"] & RenderDownloadHost["blobStorage"]
 }
 
@@ -54,6 +56,7 @@ export class RenderWorker extends JobWorker {
     super({
       projectId: host.id,
       jobs: host.storage.jobs,
+      wakeups: host.storage.wakeups,
       kinds: jobHandlers({
         "artifact.pdf": renderKind((job) => ({
           run: (signal) => printDocumentPdf({ host, job, signal }),

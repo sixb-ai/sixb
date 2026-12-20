@@ -120,6 +120,7 @@ export {
   createTransactionStorageProxy,
   throwNestedStorageTransaction,
 } from "./transaction"
+export { announceReadyWork, InProcessWakeups } from "./work-wakeups"
 export { withEarlierError } from "./workflow-runs/attempts"
 export { WORKFLOW_NODE_EARLIER_ERRORS_LIMIT, WORKFLOW_WAIT_REASONS } from "./workflow-runs/types"
 export {

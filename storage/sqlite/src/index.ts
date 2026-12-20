@@ -12,7 +12,9 @@ import type {
 } from "@sixb/core"
 import { ProviderMaterializationTransactionLifecycle } from "@sixb/core/internal/ontology-storage-provider"
 import {
+  announceReadyWork,
   createTransactionStorageProxy,
+  InProcessWakeups,
   throwNestedStorageTransaction,
 } from "@sixb/core/internal/storage"
 import {
@@ -33,6 +35,7 @@ import {
   type ShareGrantStorage,
   type ShareSessionStorage,
   StorageTransactionError,
+  type WorkWakeups,
 } from "@sixb/core/storage"
 import { SqliteActionRunStorage } from "./action-run-storage"
 import { SqliteActivityStorage } from "./activity-storage"
@@ -118,6 +121,8 @@ export class SqliteStorage implements MigrationCapableStorage {
   readonly lakeRetentionRuns: SqliteLakeRetentionRunStorage
   readonly jobs: SqliteJobStorage
   readonly activity: SqliteActivityStorage
+  private readonly ownWakeups = new InProcessWakeups()
+  readonly wakeups: WorkWakeups = this.ownWakeups
   readonly migrators: readonly StorageMigrator[]
 
   private readonly basePath: string | undefined
@@ -165,6 +170,8 @@ export class SqliteStorage implements MigrationCapableStorage {
       runOntologyOperation: async (run) => run(),
       transactionContext: null,
     })
+    announceReadyWork(stores, this.ownWakeups)
+
     const assertRootOperationAvailable = () => this.assertRootOperationAvailable()
     const scope = createStorageOperationScope(
       (run) => this.runRootStorageOperation(run),
@@ -262,7 +269,7 @@ export class SqliteStorage implements MigrationCapableStorage {
       throwNestedStorageTransaction()
     }
 
-    return this.withTransactionLock(async () => {
+    const transact = async () => {
       let active = true
       const scope = { active: true }
       const transactionContext: SqliteOntologyTransactionContext = {
@@ -291,7 +298,9 @@ export class SqliteStorage implements MigrationCapableStorage {
       } finally {
         active = false
       }
-    })
+    }
+
+    return this.withTransactionLock(() => this.ownWakeups.afterCommit(transact))
   }
 
   close(): void {
@@ -330,17 +339,20 @@ export class SqliteStorage implements MigrationCapableStorage {
   private createTransactionStorage(
     transactionContext: SqliteOntologyTransactionContext
   ): Storage & { readonly ontology: SqliteOntologyStorage } {
+    const stores = createSqliteStores(
+      {
+        db: this.connection.db,
+        ownsConnection: false,
+      },
+      {
+        runOntologyOperation: async (run) => run(),
+        transactionContext,
+      }
+    )
+    announceReadyWork(stores, this.ownWakeups)
+
     return {
-      ...createSqliteStores(
-        {
-          db: this.connection.db,
-          ownsConnection: false,
-        },
-        {
-          runOntologyOperation: async (run) => run(),
-          transactionContext,
-        }
-      ),
+      ...stores,
       ping: async () => {
         this.connection.db.query("SELECT 1").get()
       },

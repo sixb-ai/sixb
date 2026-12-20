@@ -27,7 +27,8 @@ For agent execution, `sixb` must provide `storage.agents`, `storage.aiUsage`, `s
 
 - User requests atomically persist the user message and a `queued` run. The queued row is the
   request: a worker claims it from the table, the oldest first, and nothing else is published for
-  it. A worker with nothing to do looks again every second, at once when a turn's queued activity
+  it. A worker with nothing to do looks again when its storage says work may be ready (see "Waiting
+  for work" in core's [workers README](../core/src/workers/README.md)), when a turn's queued activity
   reaches it on the `agents.activity` stream, and when work it held ends.
 - Turns and workflow agent nodes share the worker's slots (8 by default), and its claims alternate
   between the two tables, so neither starves the other.
