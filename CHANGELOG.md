@@ -2,6 +2,20 @@
 
 Sixb packages are versioned independently. Each release entry names the packages that shipped.
 
+## Unreleased
+
+### Highlights
+
+- PostgreSQL tells idle workers of queued work, so a run starts at once instead of at the next look,
+  and a run whose worker died is taken over as soon as its lease ends.
+
+### Upgrade notes
+
+- A process that runs workers opens up to 3 PostgreSQL connections outside its pool: 2 to renew its
+  runs and 1 to hear of queued work. Count them where the server's connections are few.
+- A pipeline run whose input dataset has no version yet ends `cancelled`, with the code
+  `pipeline.inputs_not_ready`, instead of `failed`.
+
 ## 2026-12-19 — Sixb 0.2.17
 
 0.2.17 fixes signing in to a built app once its service worker is installed.
