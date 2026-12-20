@@ -56,6 +56,7 @@ export type { PgObjectTextCountIndex } from "./objects/text-count-index"
 
 import { PgOntologyStorage, type PgOntologyTransactionContext } from "./ontology-storage"
 import type { PgRootOperation } from "./ontology-storage/shared"
+import { PgStatisticsRefresh, PgTableChanges } from "./ontology-storage/statistics"
 import { PgActionRunStorage } from "./pg-action-run-storage"
 import { PgActivityStorage } from "./pg-activity-storage"
 import { PgAiCostStorage } from "./pg-ai-cost-storage"
@@ -212,6 +213,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
   readonly lakeRetentionRuns: PgLakeRetentionRunStorage
   readonly jobs: PgJobStorage
   readonly wakeups: PgWorkWakeups
+  private readonly statistics: PgStatisticsRefresh
   readonly migrators: readonly StorageMigrator[]
 
   private readonly sql: SQL
@@ -317,6 +319,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
     })
     this.leaseSql = createPgClient({ ...client, max: 1 })
     this.wakeups = new PgWorkWakeups(this.sql, this.schemaName)
+    this.statistics = new PgStatisticsRefresh(this.sql)
 
     this.#productionBranches = branch
       ? undefined
@@ -436,14 +439,19 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
       throwNestedStorageTransaction()
     }
 
+    // The last attempt's: one that rolled back changed nothing.
+    let changes: PgTableChanges | undefined
     try {
-      return await runPgTransaction(
+      const result = await runPgTransaction(
         this.sql,
         async (client) => {
           let active = true
+          changes = new PgTableChanges()
           const transactionContext: PgOntologyTransactionContext = {
             id: {},
             materializations: new ProviderMaterializationTransactionLifecycle(),
+            changes,
+            statisticsRefreshing: this.statistics.refreshing,
             active: true,
           }
           const txStorage = this.createTransactionStorage(client, transactionContext)
@@ -466,6 +474,8 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
           work: options.short ? "short" : "write",
         }
       )
+      if (changes) this.statistics.committed(changes)
+      return result
     } catch (error) {
       throw asStorageTransactionConflict(error)
     }
@@ -517,6 +527,8 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
    * queries to finish before destroying connections.
    */
   async close(): Promise<void> {
+    // Not waited for: closing the pool gives a refresh in progress as long as any other query.
+    void this.statistics.stop()
     await this.#productionBranches?.close()
     this.wakeups.close()
     await Promise.all([
@@ -530,6 +542,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
    * WARNING: This permanently deletes all data.
    */
   async dropSchema(): Promise<void> {
+    await this.statistics.stop()
     await dropSchema(this.sql, this.schemaName)
   }
 

@@ -329,6 +329,30 @@ object the other deletes. Stop every process of such a release before starting t
 **No session locks.** Every lock ends with the transaction, by commit or rollback, so a statement
 that fails while it waits for one leaves nothing on the connection that goes back to the pool.
 
+## Statistics
+
+PostgreSQL plans a statement from its tables' statistics, and may cache the plan of a prepared
+statement for the connection. A table that grows fast outruns both: autovacuum analyzes it a minute
+later at best, and a plan cached while it was empty costs a sequential scan at nothing, so it reads
+the whole table for each key.
+
+- **Lookups start from their keys.** The reads a chunk makes for its roots and links probe an index
+  from each requested key, in a `LATERAL` with `OFFSET 0` the planner cannot flatten: no join order
+  can start from every row of the project, whatever the statistics say.
+- **ANALYZE as tables grow** (`src/ontology-storage/statistics.ts`). Each commit counts the rows it
+  changed in each type's partition, `objects` as a whole, `links`, `object_unique_values` and the
+  source tables. Once a table's changes since its last refresh reach the rows it then held, and at
+  least 1 000, the storage analyzes it after the commit, in the background, on one connection of the
+  pool, one table at a time. Doubling keeps that to a few ANALYZE a table over a whole load, and
+  never holds a commit's locks. ANALYZE also drops the plans cached on the table, in every session.
+  - It leaves a table autovacuum is working on, or analyzed since the last look.
+  - It takes a third of the default sample, gives up a lock after 500 ms, before waiting would
+    cancel autovacuum, and stops after 30 s; it then leaves the table to autovacuum for ten minutes.
+- **Custom plans until then.** The first commit of a projection's run, and any commit that starts
+  while a refresh runs, sets `plan_cache_mode = force_custom_plan`.
+
+A process counts its own commits only, so autovacuum still owns routine maintenance.
+
 ## Branches
 
 `storage.branches` implements core's `Branches` contract: a branch is production's data at one
@@ -430,9 +454,8 @@ bun sixb deploy               # Migrates and prepares, then starts the services.
 ```
 
 A deployment from before this layout cannot start against the migrated database, so going back means
-restoring the backup. Autovacuum never analyzes a partitioned table itself, only its partitions, and
-a large publication analyzes `objects` as before; if yours are all small, run `ANALYZE objects` now
-and then so queries that read across types keep good statistics.
+restoring the backup. Autovacuum never analyzes a partitioned table itself, only its partitions:
+the storage analyzes `objects` as it grows (see "Statistics").
 
 Custom runtimes can opt into the same lifecycle with:
 
@@ -519,9 +542,8 @@ repeated identical searches.
 
 Count/facet calculations run `maxConcurrentAggregates` at a time, one by default, including totals
 requested with a page ([Work that may last](#work-that-may-last)). Index maintenance still adds
-write work; benchmark mixed reads and writes for your workload. Small projection deltas
-rely on autovacuum for routine statistics maintenance; a first bulk publication or a substantial
-replacement refreshes statistics synchronously.
+write work; benchmark mixed reads and writes for your workload. Statistics follow bulk loads in the
+background (see "Statistics").
 
 The generic whole-document JSON GIN index is removed by migration 055: framework predicates use
 property expressions, not whole-document containment. Applications running custom containment SQL

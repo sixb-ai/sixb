@@ -31,7 +31,10 @@ export class PgOntologyStorage implements OntologyStorage {
     readonly poolSize: number
   }) {
     this.commits = new PgOntologyCommitStorage(input.runRootOperation)
-    this.sources = new PgOntologySourceStorage(input.runRootOperation)
+    this.sources = new PgOntologySourceStorage(
+      input.runRootOperation,
+      input.transactionContext?.changes
+    )
     this.materializations = new PgOntologyMaterializationStorage(
       input.sql,
       input.transactionContext

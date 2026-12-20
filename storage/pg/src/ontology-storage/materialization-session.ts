@@ -16,17 +16,19 @@ import type {
 import type { SQLClient } from "../pg-client"
 import { PgSessionWork, vectorChangeRef } from "./session-work"
 import { jsonParameter } from "./shared"
+import type { PgTableChanges } from "./statistics"
 
 export interface PgOntologyTransactionContext {
   readonly id: object
   readonly materializations: ProviderMaterializationTransactionLifecycle
+  /** Rows the transaction changed, whose statistics the storage keeps current once it commits. */
+  readonly changes: PgTableChanges
+  /** Whether the storage was refreshing statistics as the transaction started. */
+  readonly statisticsRefreshing: boolean
   active: boolean
 }
 
 export class PgMaterializationSessionState extends ProviderMaterializationSessionState {
-  changedObjects: ReadonlyMap<string, number> = new Map()
-  changedLinks = 0
-  changedUniqueValues = 0
   readonly work = new PgSessionWork()
 }
 
