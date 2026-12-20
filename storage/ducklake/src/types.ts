@@ -75,7 +75,7 @@ export interface DuckDbRuntimeOptions {
    * How many bytes the copies of the catalog DuckLake caches, one per schema version it reads, may
    * grow by before the provider detaches the catalog, which frees them; the next operation attaches
    * it again. `false` keeps them until DuckDB's `memory_limit` is reached. They stay while a
-   * streaming read is open. A catalog in a DuckDB file detaches after every operation and ignores
+   * branch is being copied. A catalog in a DuckDB file detaches after every operation and ignores
    * this. Default: 67108864 (64 MiB).
    */
   readonly maxCatalogCacheBytes?: number | false
@@ -177,8 +177,6 @@ export interface DuckLakeStorageOptions {
    * DuckDB's `memory_limit`, and one per two of `postgresPool.maxConnections` when it is set.
    */
   readonly maxConcurrentOperations?: number
-  /** Maximum native streaming readers per provider; extra reads use pages. Default: 4. */
-  readonly maxStreamingReads?: number
   readonly secrets?: readonly DuckDbSecretOptions[]
   /**
    * SQL run once when DuckDB starts, after DuckLake and the catalog's extensions load and before

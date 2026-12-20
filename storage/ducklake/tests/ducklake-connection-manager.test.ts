@@ -9,18 +9,6 @@ import type {
 import { DuckLakeConnectionManager } from "../src/internal/ducklake-connection-manager"
 
 describe("DuckLakeConnectionManager", () => {
-  test("closes the engine even when a reader reports a cleanup failure", async () => {
-    // Red check: remove closeRuntime's finally block; runtime.closed then remains false.
-    const runtime = new RecordingRuntime()
-    runtime.stopReaders = async () => {
-      throw new Error("reader cleanup failed")
-    }
-    const connections = new TestConnectionManager(() => runtime)
-    await connections.runtime()
-    await expect(connections.close()).rejects.toThrow("reader cleanup failed")
-    expect(runtime.closed).toBe(true)
-  })
-
   test("starts the shared runtime unattached and attaches only once", async () => {
     const runtime = new RecordingRuntime()
     const connections = new TestConnectionManager(() => runtime)
@@ -311,7 +299,7 @@ describe("DuckLakeConnectionManager", () => {
     })
 
     test("waits for a connection that still reads the catalog", async () => {
-      // Red check: drop the pinnedReaders guards of detachCatalogAfterLease and
+      // Red check: drop the dedicatedConnections guards of detachCatalogAfterLease and
       // resetRuntimeUnlocked; the DETACH is recorded while the dedicated connection is open.
       const runtime = new RecordingRuntime()
       const connections = new TestConnectionManager(() => runtime, serverOptions(100))
@@ -484,11 +472,8 @@ class TestConnectionManager extends DuckLakeConnectionManager {
 }
 
 class RecordingRuntime implements DuckDbRuntime {
-  openReader(): Promise<never> {
+  queryRows(): Promise<never> {
     throw new Error("Not used in this test")
-  }
-  stopReaders(): Promise<void> {
-    return Promise.resolve()
   }
   releaseMemory(): Promise<void> {
     return Promise.resolve()
@@ -619,11 +604,8 @@ class RecordingExclusiveRuntime implements DuckDbExclusiveRuntime {
 }
 
 class PausedRefreshRuntime implements DuckDbRuntime {
-  openReader(): Promise<never> {
+  queryRows(): Promise<never> {
     throw new Error("Not used in this test")
-  }
-  stopReaders(): Promise<void> {
-    return Promise.resolve()
   }
   releaseMemory(): Promise<void> {
     return Promise.resolve()

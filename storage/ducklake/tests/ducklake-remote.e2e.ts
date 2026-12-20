@@ -14,37 +14,30 @@ import { duckLakeMetadataTableName } from "../src/internal/sql"
 import { collectRows, type QuackServer, startQuackServer } from "./test-utils"
 
 describe("DuckLakeStorage remote catalogs", () => {
-  for (const [budget, readers] of [
-    [4, 4],
-    [8, 4],
-    [32, 16],
-  ] as const) {
-    test(`keeps writes available with four threads and ${readers} readers (pool ${budget})`, async () => {
-      const options: DuckLakeStorageOptions = {
-        catalog: { ...postgresCatalog(), applicationName: `sixb_reader_${randomId()}` },
-        duckdb: { config: { threads: "4", memory_limit: "512MB" } },
-        maxStreamingReads: readers,
-        postgresPool: { maxConnections: budget, waitTimeoutMillis: 1_000 },
-      }
-      // Red check: reduce the connection reserve from four to three. The pool=4 fixture retains
-      // a metadata transaction; an immediate append can time out depending on driver cleanup.
-      const child = Bun.spawn(
-        [
-          process.execPath,
-          join(import.meta.dir, "fixtures/reader-postgres-budget.ts"),
-          JSON.stringify(options),
-          String(readers),
-        ],
-        { stdout: "pipe", stderr: "pipe", timeout: 15_000 }
-      )
-      const [code, output, error] = await Promise.all([
-        child.exited,
-        new Response(child.stdout).text(),
-        new Response(child.stderr).text(),
-      ])
-      expect({ code, output, error }).toEqual({ code: 0, output: "", error: "" })
-    }, 20_000)
-  }
+  test("keeps writes available with more paused reads than the pool has connections", async () => {
+    const options: DuckLakeStorageOptions = {
+      catalog: { ...postgresCatalog(), applicationName: `sixb_reader_${randomId()}` },
+      duckdb: { config: { threads: "4", memory_limit: "512MB" } },
+      postgresPool: { maxConnections: 4, waitTimeoutMillis: 1_000 },
+    }
+    // Red check: start a page's query with stream() in queryRows; each paused read then keeps a
+    // transaction open.
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        join(import.meta.dir, "fixtures/reader-postgres-budget.ts"),
+        JSON.stringify(options),
+        "8",
+      ],
+      { stdout: "pipe", stderr: "pipe", timeout: 15_000 }
+    )
+    const [code, output, error] = await Promise.all([
+      child.exited,
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ])
+    expect({ code, output, error }).toEqual({ code: 0, output: "", error: "" })
+  }, 20_000)
 
   // Regression proof: remove the DuckLake snapshot-CAS error classification; one child fails COMMIT.
   for (const scenario of ["different keys", "same key", "existing key", "deletion"] as const)
@@ -1656,15 +1649,15 @@ describe("DuckLakeStorage remote catalogs", () => {
       await bulk.writeRows(Array.from({ length: 20_003 }, (_, i) => ({ orderId: `bulk_${i}` })))
       await bulk.commit()
       const controller = new AbortController()
-      // More inputs than both the default streaming cap and the role's connection limit.
+      // More inputs than the role's connection limit.
       const readers = Array.from({ length: 6 }, () =>
         storage
           .readRows({ datasetId: projectionDataset.id, signal: controller.signal })
           [Symbol.asyncIterator]()
       )
       try {
-        // Red check: admit every native reader regardless of the PostgreSQL pool budget.
-        // Paused streams then exhaust the four-connection role and opening further readers times out.
+        // Red check: start a page's query with stream() in queryRows. Paused reads then exhaust the
+        // four-connection role, and opening further ones times out.
         await runBudgetStep("open concurrent readers", () =>
           Promise.all(readers.map((r) => r.next()))
         )

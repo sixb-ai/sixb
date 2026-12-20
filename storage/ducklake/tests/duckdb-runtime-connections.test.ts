@@ -131,8 +131,8 @@ describe("DuckDB runtime connections", () => {
         expected,
       ])
 
-      const reader = await runtime.openReader(state)
-      expect(await Array.fromAsync(reader.rows())).toEqual([expected])
+      const rows = await runtime.queryRows(state)
+      expect(await Array.fromAsync(rows.batches())).toEqual([[expected]])
     } finally {
       await runtime.close()
     }

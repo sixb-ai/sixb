@@ -101,34 +101,6 @@ describe("DuckDB runtime memory", () => {
     }
   })
 
-  test("waits for open readers to close", async () => {
-    // Red check: drop the readers.size condition in scheduleIdleRelease, or cancelIdleRelease()
-    // from enqueue (the timer the first query armed fires while the reader is open).
-    jest.useFakeTimers()
-    const runtime = await createDuckDbRuntime({
-      config: { temp_directory: "" },
-      releaseMemoryAfterIdleMs: IDLE_MS,
-    })
-    const release = spyOn(runtime, "releaseMemory")
-    try {
-      await runtime.query("SELECT 1")
-      await settle()
-      jest.advanceTimersByTime(IDLE_MS / 2)
-      const reader = await runtime.openReader("SELECT range AS n FROM range(100000)")
-      await settle()
-      jest.advanceTimersByTime(IDLE_MS * 5)
-      expect(release).toHaveBeenCalledTimes(0)
-
-      await reader.close()
-      await settle()
-      jest.advanceTimersByTime(IDLE_MS)
-      expect(release).toHaveBeenCalledTimes(1)
-      await release.mock.results[0]?.value
-    } finally {
-      await runtime.close()
-    }
-  })
-
   test("never releases when turned off, or after close", async () => {
     // Red check: remove cancelIdleRelease() from finish(); the closed runtime's timer still fires.
     jest.useFakeTimers()

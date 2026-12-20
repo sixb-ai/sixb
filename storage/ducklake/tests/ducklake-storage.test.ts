@@ -5,19 +5,6 @@ import { DuckLakeStorage } from "../src"
 import { createDuckDbRuntime } from "../src/internal/duckdb-runtime"
 
 describe("DuckLakeStorage", () => {
-  test("rejects invalid streaming limits before opening the engine", () => {
-    // Red check: remove the maxStreamingReads validation in the connection manager.
-    for (const maxStreamingReads of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
-      expect(
-        () =>
-          new DuckLakeStorage({
-            catalog: { type: "duckdb", path: ":memory:" },
-            maxStreamingReads,
-          })
-      ).toThrow("maxStreamingReads must be a positive integer")
-    }
-  })
-
   test("rejects schemaless dataset definitions", async () => {
     const storage = new DuckLakeStorage({
       catalog: {
@@ -149,53 +136,25 @@ describe("DuckLakeStorage", () => {
     }
   })
 
-  test("runtime withExclusive can write during an independent read", async () => {
+  test("a query's rows need nothing of the runtime while they are read", async () => {
+    // Red check: start the query with stream() in queryRows; the table then cannot be dropped
+    // under it, or the rows end with their connection.
     const runtime = await createDuckDbRuntime()
-    const enteredExclusive = createDeferred<void>()
+    await runtime.run("CREATE TABLE numbers AS SELECT range::INTEGER AS id FROM range(5000)")
 
-    try {
-      await runtime.run("CREATE TABLE stream_rows AS SELECT i::INTEGER AS id FROM range(3) AS t(i)")
-
-      const reader = await runtime.openReader("SELECT id FROM stream_rows ORDER BY id")
-      const iterator = reader.rows()[Symbol.asyncIterator]()
-      expect(await iterator.next()).toEqual({ done: false, value: { id: 0 } })
-
-      const exclusive = runtime.withExclusive(async (exclusiveRuntime) => {
-        enteredExclusive.resolve()
-        await exclusiveRuntime.run("INSERT INTO stream_rows VALUES (99)")
-      })
-
-      await withTimeout(enteredExclusive.promise, "exclusive block did not start during the read")
-      expect(await iterator.next()).toEqual({ done: false, value: { id: 1 } })
-      expect(await iterator.next()).toEqual({ done: false, value: { id: 2 } })
-      expect(await iterator.next()).toEqual({ done: true, value: undefined })
-
-      await withTimeout(enteredExclusive.promise, "exclusive block did not start after stream")
-      await exclusive
-      await expect(runtime.query("SELECT count(*) AS row_count FROM stream_rows")).resolves.toEqual(
-        [{ row_count: 4n }]
-      )
-    } finally {
-      await runtime.close()
+    const rows = await runtime.queryRows("SELECT id FROM numbers ORDER BY id")
+    const batches = rows.batches()[Symbol.asyncIterator]()
+    const ids = [(await batches.next()).value]
+    await runtime.run("DROP TABLE numbers")
+    await runtime.close()
+    for (let batch = await batches.next(); !batch.done; batch = await batches.next()) {
+      ids.push(batch.value)
     }
+    rows.close()
+
+    expect(ids.flat().map((row) => row?.id)).toEqual(Array.from({ length: 5000 }, (_, id) => id))
   })
 })
-
-async function withTimeout<T>(promise: Promise<T>, message: string): Promise<T> {
-  let timeout: Timer | undefined
-  try {
-    return await Promise.race([
-      promise,
-      new Promise<never>((_, reject) => {
-        timeout = setTimeout(() => reject(new Error(message)), 1_000)
-      }),
-    ])
-  } finally {
-    if (timeout !== undefined) {
-      clearTimeout(timeout)
-    }
-  }
-}
 
 function createDeferred<T>(): {
   readonly promise: Promise<T>

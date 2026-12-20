@@ -2,26 +2,32 @@ import type { DatasetColumnDefinition, DatasetRow } from "@sixb/core"
 import type { DatasetVersion, ReadDatasetRowsInput } from "@sixb/core/lake-storage"
 import { LakeStorageError } from "@sixb/core/lake-storage"
 import type { DuckLakeStorageOptions } from "../types"
-import type { DuckDbReader } from "./duckdb-reader"
-import { getBigIntLike } from "./duckdb-row"
+import { getBigIntLike, getString } from "./duckdb-row"
+import type { DuckDbRows } from "./duckdb-rows"
 import type { DuckDbQueryRuntime } from "./duckdb-runtime"
 import type { DuckLakeConnectionManager } from "./ducklake-connection-manager"
 import { type DatasetTableRef, resolveDatasetTableRef } from "./ducklake-dataset-table-ref"
 import type { DuckLakeSnapshotReader } from "./ducklake-snapshot-reader"
+import { BLOCK_ROW_IDS, type RowPage, RowPages, RowWidth } from "./row-pages"
 import { normalizeReadValue } from "./schema"
 import { qualifiedTableName, quoteIdentifier } from "./sql"
 import { parseVersionId } from "./versions"
 
-// Bounded fallback for catalogs whose metadata transactions cannot stay open during a read.
-const READ_PAGE_ROWS = 5_000
-const PHYSICAL_ROW_ID_ALIAS = "__sixb_physical_row_id"
+interface RowRead {
+  readonly columns: readonly DatasetColumnDefinition[]
+  readonly columnsSql: string
+  readonly relation: string
+  readonly pages: RowPages
+}
 
 /**
- * Reads dataset rows from DuckLake snapshots.
+ * Reads dataset rows from DuckLake snapshots, in row id order, which no later compaction changes.
  *
- * This module owns the last mile of reads: resolve the requested Sixb version
- * to a DuckLake snapshot id, render a DuckLake time-travel query, and normalize
- * DuckDB values back into Sixb row shape.
+ * A read is a series of pages. Each is a query of its own over a range of row ids, which opens only
+ * the files and row groups that hold them. Between two pages the read has no transaction open and
+ * no catalog connection: a consumer can take its time, or write to the lake. DuckDB fetches a page
+ * while the consumer works through the one before, so a read holds two at most, whatever the size
+ * of the dataset.
  */
 export class DuckLakeRowReader {
   constructor(
@@ -32,92 +38,125 @@ export class DuckLakeRowReader {
 
   async *readRows(input: ReadDatasetRowsInput): AsyncIterable<DatasetRow> {
     const read = await this.connections.acquireRead(input.signal)
-    let reader: DuckDbReader | null = null
-    try {
-      const prepared = await this.connections.withAttachedRuntime(async (runtime) => {
-        read.signal.throwIfAborted()
-        const tableRef = await resolveDatasetTableRef(this.options, runtime, input.datasetId)
-        if (!tableRef) {
-          throw new LakeStorageError(`[SixbDuckLake] Unknown dataset '${input.datasetId}'.`)
-        }
-        // Resolve latest once, before yielding any rows. Every query names the same snapshot.
-        const version = await this.resolveVersion(runtime, tableRef, input.versionId)
-        const columns = this.resolveReadColumns(tableRef.datasetId, version.schema, input.columns)
-        const names = new Set(version.schema.columns.map((column) => column.name.toLowerCase()))
-        const physicalOrder = !names.has("rowid") && !names.has(PHYSICAL_ROW_ID_ALIAS)
-        const relation = `${qualifiedTableName(this.options, tableRef.tableName)} AT (VERSION => ${parseVersionId(version.versionId)})`
-        const columnsSql = columns.map((column) => quoteIdentifier(column.name)).join(", ")
-        const offset = Math.max(0, Math.trunc(input.offset ?? 0))
-        const limit = input.limit === undefined ? undefined : Math.max(0, Math.trunc(input.limit))
-        const sql = `SELECT ${columnsSql} FROM ${relation}${physicalOrder ? " ORDER BY rowid" : ""}${limit === undefined ? "" : ` LIMIT ${limit}`}${offset > 0 ? ` OFFSET ${offset}` : ""}`
-        const cursor =
-          limit === undefined || limit > READ_PAGE_ROWS
-            ? await this.connections.openReader(runtime, sql, read.signal, read.release)
-            : null
-        const query = { columnsSql, relation, physicalOrder }
-        const firstPage =
-          cursor || limit === 0
-            ? []
-            : await runtime.query(
-                pageSql(query, Math.min(limit ?? READ_PAGE_ROWS, READ_PAGE_ROWS), offset, null)
-              )
-        return { columns, ...query, offset, limit, cursor, firstPage }
-      })
-      reader = prepared.cursor
-      // A paused paged reader owns no native query. Cancellation can release its read lease without
-      // waiting for the consumer to call next()/return(); native readers release after cleanup.
-      if (!reader) read.signal.addEventListener("abort", read.release, { once: true })
-      read.signal.throwIfAborted()
-      if (reader) {
-        yield* this.normalizeRows(reader.rows(), prepared.columns, read.signal)
-        return
-      }
+    // A paused consumer runs no query: a cancelled read lets file deletion go on without it.
+    read.signal.addEventListener("abort", read.release, { once: true })
 
-      // Each bounded query releases both the runtime queue and attachment lease before yielding.
-      // SQLite metadata locks and PostgreSQL pool slots are released before consumer operations.
-      let offset = prepared.offset
-      let remaining = prepared.limit
-      let cursor: bigint | null = null
-      let page: readonly Record<string, unknown>[] | undefined = prepared.firstPage
-      while (remaining !== 0) {
-        read.signal.throwIfAborted()
-        const pageSize = Math.min(remaining ?? READ_PAGE_ROWS, READ_PAGE_ROWS)
-        const rows: readonly Record<string, unknown>[] =
-          page ??
-          (await this.connections.withAttachedRuntime((runtime) =>
-            runtime.query(pageSql(prepared, pageSize, offset, cursor))
-          ))
-        page = undefined
-        read.signal.throwIfAborted()
-        yield* this.normalizeRows(rows, prepared.columns, read.signal)
-        if (remaining !== undefined) remaining -= rows.length
-        if (rows.length < pageSize) return
-        if (prepared.physicalOrder)
-          cursor = getBigIntLike(rows[rows.length - 1]!, PHYSICAL_ROW_ID_ALIAS)
-        offset += rows.length
+    const width = new RowWidth()
+    let ahead: Promise<DuckDbRows | null> | undefined
+
+    try {
+      const { rows, first } = await this.begin(input, read.signal)
+      let page = first
+
+      while (page !== null) {
+        try {
+          read.signal.throwIfAborted()
+
+          for await (const batch of page.batches()) {
+            for (const raw of batch) {
+              read.signal.throwIfAborted()
+              const row = normalizeRow(raw, rows.columns)
+              width.measure(row)
+              yield row
+            }
+
+            ahead ??= this.fetchAhead(rows, width.pageRows())
+          }
+        } finally {
+          page.close()
+        }
+
+        page = (await ahead) ?? null
+        ahead = undefined
       }
     } finally {
       read.signal.removeEventListener("abort", read.release)
-      try {
-        await reader?.close()
-      } finally {
-        read.release()
-      }
+      // The consumer left early: file deletion waits for the query it left behind.
+      const unread = await ahead?.catch(() => null)
+      unread?.close()
+      read.release()
     }
   }
 
-  private async *normalizeRows(
-    rows: Iterable<Record<string, unknown>> | AsyncIterable<Record<string, unknown>>,
-    selectedColumns: readonly DatasetColumnDefinition[],
+  /** Resolves the version once, so every page names the same snapshot, and reads the first page. */
+  private begin(
+    input: ReadDatasetRowsInput,
     signal: AbortSignal
-  ): AsyncIterable<DatasetRow> {
-    for await (const row of rows) {
+  ): Promise<{ readonly rows: RowRead; readonly first: DuckDbRows | null }> {
+    return this.connections.withAttachedRuntime(async (runtime) => {
       signal.throwIfAborted()
-      const output: Record<string, unknown> = {}
-      for (const column of selectedColumns) {
-        output[column.name] = normalizeReadValue(row[column.name], column)
+      const tableRef = await resolveDatasetTableRef(this.options, runtime, input.datasetId)
+      if (!tableRef) {
+        throw new LakeStorageError(`[SixbDuckLake] Unknown dataset '${input.datasetId}'.`)
       }
-      yield output
+
+      const version = await this.resolveVersion(runtime, tableRef, input.versionId)
+      const columns = this.resolveReadColumns(tableRef.datasetId, version.schema, input.columns)
+      const source = await this.rowSource(runtime, tableRef, version)
+
+      const rows: RowRead = {
+        columns,
+        columnsSql: columns.map(({ name }) => source.columnSql(name)).join(", "),
+        relation: source.relation,
+        pages: new RowPages(await countBlocks(runtime, source.relation), {
+          offset: Math.max(0, Math.trunc(input.offset ?? 0)),
+          limit: input.limit === undefined ? undefined : Math.max(0, Math.trunc(input.limit)),
+        }),
+      }
+
+      // A block is enough to learn how wide the rows are, which sizes the pages after it.
+      const page = rows.pages.next(BLOCK_ROW_IDS)
+      return { rows, first: page && (await runtime.queryRows(pageSql(rows, page))) }
+    })
+  }
+
+  private fetchAhead(rows: RowRead, maxRows: number): Promise<DuckDbRows | null> {
+    const page = rows.pages.next(maxRows)
+    if (page === null) {
+      return Promise.resolve(null)
+    }
+
+    const fetched = this.connections.withAttachedRuntime((runtime) =>
+      runtime.queryRows(pageSql(rows, page))
+    )
+    // The reader sees a failure once it is done with the page before.
+    fetched.catch(() => {})
+    return fetched
+  }
+
+  /**
+   * The version's table as `source`, whose `rowid` is DuckLake's row id. A dataset's own `rowid`
+   * column would hide it: that column is read under another name.
+   */
+  private async rowSource(
+    runtime: DuckDbQueryRuntime,
+    tableRef: DatasetTableRef,
+    version: DatasetVersion
+  ): Promise<{ readonly relation: string; readonly columnSql: (name: string) => string }> {
+    const table = qualifiedTableName(this.options, tableRef.tableName)
+    const at = `AT (VERSION => ${parseVersionId(version.versionId)})`
+    const isRowId = (name: string) => name.toLowerCase() === "rowid"
+
+    if (!version.schema.columns.some(({ name }) => isRowId(name))) {
+      return {
+        relation: `${table} AS source ${at}`,
+        columnSql: (name) => `source.${quoteIdentifier(name)}`,
+      }
+    }
+
+    // An alias names the table's columns by position, which the schema's order may not be.
+    const described = await runtime.query(`DESCRIBE SELECT * FROM ${table} ${at}`)
+    const names = described.map((row) => getString(row, "column_name"))
+    let renamed = "rowid_column"
+    while (names.some((name) => name.toLowerCase() === renamed)) renamed += "_"
+
+    const aliases = names.map((name) => quoteIdentifier(isRowId(name) ? renamed : name)).join(", ")
+    return {
+      relation: `${table} AS source(${aliases}) ${at}`,
+      columnSql: (name) =>
+        isRowId(name)
+          ? `source.${quoteIdentifier(renamed)} AS ${quoteIdentifier(name)}`
+          : `source.${quoteIdentifier(name)}`,
     }
   }
 
@@ -174,15 +213,37 @@ export class DuckLakeRowReader {
   }
 }
 
-function pageSql(
-  read: { readonly columnsSql: string; readonly relation: string; readonly physicalOrder: boolean },
-  limit: number,
-  offset: number,
-  cursor: bigint | null
-): string {
-  return read.physicalOrder
-    ? `SELECT rowid AS ${quoteIdentifier(PHYSICAL_ROW_ID_ALIAS)}, ${read.columnsSql}
-        FROM ${read.relation} ${cursor === null ? "" : `WHERE rowid > ${cursor}`}
-        ORDER BY rowid LIMIT ${limit} ${cursor === null && offset > 0 ? `OFFSET ${offset}` : ""}`
-    : `SELECT ${read.columnsSql} FROM ${read.relation} LIMIT ${limit} OFFSET ${offset}`
+/** How many rows the version has in each block of row ids. It reads no column of the dataset. */
+async function countBlocks(runtime: DuckDbQueryRuntime, relation: string) {
+  const blocks = await runtime.query(
+    `SELECT source.rowid // ${BLOCK_ROW_IDS} AS block, count(*) AS row_count
+      FROM ${relation} GROUP BY block ORDER BY block`
+  )
+
+  return blocks.map((block) => ({
+    index: getBigIntLike(block, "block"),
+    rows: Number(getBigIntLike(block, "row_count")),
+  }))
+}
+
+function pageSql(rows: RowRead, page: RowPage): string {
+  return [
+    `SELECT ${rows.columnsSql} FROM ${rows.relation}`,
+    `WHERE source.rowid >= ${page.from} AND source.rowid < ${page.to}`,
+    "ORDER BY source.rowid",
+    page.take === undefined ? "" : `LIMIT ${page.take}`,
+    page.skip === 0 ? "" : `OFFSET ${page.skip}`,
+  ].join(" ")
+}
+
+function normalizeRow(
+  row: Readonly<Record<string, unknown>>,
+  columns: readonly DatasetColumnDefinition[]
+): DatasetRow {
+  const output: Record<string, unknown> = {}
+  for (const column of columns) {
+    output[column.name] = normalizeReadValue(row[column.name], column)
+  }
+
+  return output
 }

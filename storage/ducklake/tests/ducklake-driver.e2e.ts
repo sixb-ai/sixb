@@ -5,26 +5,6 @@ import { join } from "node:path"
 import { createDuckDbRuntime } from "../src/internal/duckdb-runtime"
 
 describe("DuckLake driver e2e", () => {
-  test("interrupts native execution without interrupting the main connection", async () => {
-    const fixture = new URL("./fixtures/reader-cancellation.ts", import.meta.url)
-    const child = Bun.spawn([process.execPath, fixture.pathname], {
-      stdout: "pipe",
-      stderr: "pipe",
-    })
-    const deadline = setTimeout(() => child.kill("SIGKILL"), 4_000)
-    try {
-      const [code, output, error] = await Promise.all([
-        child.exited,
-        new Response(child.stdout).text(),
-        new Response(child.stderr).text(),
-      ])
-      expect({ code, output, error }).toEqual({ code: 0, output: "", error: "" })
-    } finally {
-      clearTimeout(deadline)
-      if (child.exitCode === null) child.kill("SIGKILL")
-    }
-  })
-
   test("isolates spill files between runtimes and only cleans its own directory", async () => {
     const root = await mkdtemp(join(tmpdir(), "sixb-spill-e2e-"))
     await writeFile(join(root, "keep.txt"), "caller-owned")
@@ -63,7 +43,7 @@ describe("DuckLake driver e2e", () => {
     }
   })
 
-  test("preserves exact decimals across eager, exclusive, and streaming reads", async () => {
+  test("preserves exact decimals across eager and exclusive queries, and rows read in batches", async () => {
     const runtime = await createDuckDbRuntime()
     const sql = `
       SELECT
@@ -80,11 +60,9 @@ describe("DuckLake driver e2e", () => {
       expect(await runtime.query(sql)).toEqual([expected])
       expect(await runtime.withExclusive((exclusive) => exclusive.query(sql))).toEqual([expected])
 
-      const streamed = []
-      for await (const row of (await runtime.openReader(sql)).rows()) {
-        streamed.push(row)
-      }
-      expect(streamed).toEqual([expected])
+      const rows = await runtime.queryRows(sql)
+      expect(await Array.fromAsync(rows.batches())).toEqual([[expected]])
+      rows.close()
     } finally {
       await runtime.close()
     }
