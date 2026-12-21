@@ -336,7 +336,6 @@ const ONTOLOGY_LOCK_RANKS = {
   "commit-idempotency": 0,
   "commit-origin": 0,
   source: 0,
-  "source-candidate": 0,
   "source-materialization": 0,
   "unique-property": 0,
   "type-objects": 1,
