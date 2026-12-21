@@ -8,8 +8,10 @@ import type { DatasetVersion, DatasetWriteCommitResult } from "@sixb/core/lake-s
 import { SQL } from "bun"
 import { type DuckDbSecretOptions, DuckLakeStorage, type DuckLakeStorageOptions } from "../src"
 import type { DuckDbRuntime } from "../src/internal/duckdb-runtime"
+import type { DuckLakeConnectionManager } from "../src/internal/ducklake-connection-manager"
 import type { DuckLakeSnapshotReader } from "../src/internal/ducklake-snapshot-reader"
 import { encodeDatasetTableName } from "../src/internal/names"
+import { limitRowGroupSize } from "../src/internal/row-group-size"
 import { duckLakeMetadataTableName } from "../src/internal/sql"
 import { collectRows, type QuackServer, startQuackServer } from "./test-utils"
 
@@ -263,6 +265,74 @@ describe("DuckLakeStorage remote catalogs", () => {
     } finally {
       await storage.close()
       await adminSql.unsafe(`DROP DATABASE IF EXISTS ${quotePgIdent(database)} WITH (FORCE)`)
+      await adminSql.close()
+      await rm(rootDir, { recursive: true, force: true })
+    }
+  })
+
+  test("sets the lake's row group size when other processes set it at the same moment", async () => {
+    // Reproduce: in limitRowGroupSize, rethrow every error from set_option. Both processes then
+    // fail with "could not serialize access due to concurrent update".
+    const catalog = postgresCatalog()
+    const metadata = `${quotePgIdent(catalog.metadataSchema ?? "main")}.ducklake_metadata`
+    const rootDir = await mkdtemp(join(tmpdir(), "sixb-ducklake-pg-option-"))
+    const lakes = [0, 1].map(
+      () => new DuckLakeStorage({ catalog, dataPath: join(rootDir, "data") })
+    )
+    const adminSql = createAdminSql()
+    const holder = createAdminSql()
+
+    // Each process finds the option missing, then waits before it sets it.
+    const found = [0, 1].map(() => Promise.withResolvers<void>())
+    const setting = Promise.withResolvers<void>()
+    const limit = (lake: DuckLakeStorage, index: number) =>
+      connectionsOf(lake).withAttachedConnection((runtime) => {
+        const run = runtime.run.bind(runtime)
+        spyOn(runtime, "run").mockImplementation(async (sql, values) => {
+          if (sql.includes("set_option")) {
+            found[index]?.resolve()
+            await setting.promise
+          }
+          return run(sql, values)
+        })
+
+        return limitRowGroupSize(runtime, {})
+      })
+
+    try {
+      await Promise.all(lakes.map((lake) => connectionsOf(lake).attachedRuntime()))
+      const limited = lakes.map((lake, index) =>
+        limit(lake, index).then(
+          () => null,
+          (e) => e
+        )
+      )
+      await Promise.all(found.map(({ promise }) => promise))
+
+      // A third process sets it meanwhile, and is changing it when the two do: both then update
+      // the row it holds, and PostgreSQL refuses both once it commits.
+      await holder.unsafe(`INSERT INTO ${metadata} (key, value, scope, scope_id)
+        VALUES ('parquet_row_group_size_bytes', '32000000', NULL, NULL)`)
+      await holder.begin(async (transaction) => {
+        await transaction.unsafe(
+          `UPDATE ${metadata} SET value = '32000000' WHERE key = 'parquet_row_group_size_bytes'`
+        )
+        setting.resolve()
+        await waitForLockWaits(adminSql, 2)
+      })
+
+      expect(await Promise.all(limited)).toEqual([null, null])
+      expect(
+        await adminSql.unsafe(
+          `SELECT DISTINCT value FROM ${metadata} WHERE key = 'parquet_row_group_size_bytes'`
+        )
+      ).toEqual([{ value: "32000000" }])
+    } finally {
+      await holder.close()
+      await Promise.all(lakes.map((lake) => lake.close()))
+      await adminSql.unsafe(
+        `DROP SCHEMA IF EXISTS ${quotePgIdent(catalog.metadataSchema ?? "main")} CASCADE`
+      )
       await adminSql.close()
       await rm(rootDir, { recursive: true, force: true })
     }
@@ -2026,6 +2096,22 @@ function s3Secret(): DuckDbSecretOptions {
 
 function s3Bucket(): string {
   return process.env.SIXB_DUCKLAKE_S3_BUCKET ?? "sixb-ducklake"
+}
+
+function connectionsOf(storage: DuckLakeStorage) {
+  return (storage as unknown as { connections: DuckLakeConnectionManager }).connections
+}
+
+/** Waits until `count` catalog connections wait on a row lock. */
+async function waitForLockWaits(adminSql: SQL, count: number): Promise<void> {
+  for (;;) {
+    const [row] = await adminSql`SELECT count(*)::int AS waiting FROM pg_stat_activity
+      WHERE wait_event_type = 'Lock' AND datname = current_database()`
+    if ((row?.waiting ?? 0) >= count) {
+      return
+    }
+    await sleep(10)
+  }
 }
 
 function randomId(): string {

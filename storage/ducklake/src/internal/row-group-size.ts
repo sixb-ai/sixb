@@ -1,5 +1,6 @@
 import type { DuckLakeStorageOptions } from "../types"
 import type { DuckDbQueryRuntime } from "./duckdb-runtime"
+import { lostToConcurrentWrite } from "./ducklake-version-transaction"
 import { duckLakeAlias, quoteIdentifier, quoteSqlString } from "./sql"
 
 const OPTION = "parquet_row_group_size_bytes"
@@ -10,24 +11,41 @@ const OPTION = "parquet_row_group_size_bytes"
  */
 const ROW_GROUP_SIZE = "32MB"
 
+/** Tries at setting the option, while other processes set it too. */
+const ATTEMPTS = 3
+
 /**
  * Has every file the lake writes from now on, compacted ones included, end its row groups at
  * `ROW_GROUP_SIZE`. It is an option of the lake, kept in its catalog, and one set already stays.
+ *
+ * Every process does this on its first commit, so several can find the option missing at once and
+ * all set it. DuckLake inserts the option, or updates it once it is there, and PostgreSQL refuses
+ * the later of two updates. The one refused looks again, and finds the option set or sets it again.
  */
 export async function limitRowGroupSize(
   runtime: DuckDbQueryRuntime,
   options: Pick<DuckLakeStorageOptions, "alias">
 ): Promise<void> {
   const alias = duckLakeAlias(options)
-  const set = await runtime.query(
-    `SELECT value FROM ducklake_options(${quoteSqlString(alias)})
-      WHERE option_name = ${quoteSqlString(OPTION)} AND scope = 'GLOBAL'`
-  )
-  if (set.length > 0) {
-    return
-  }
 
-  await runtime.run(
-    `CALL ${quoteIdentifier(alias)}.set_option(${quoteSqlString(OPTION)}, ${quoteSqlString(ROW_GROUP_SIZE)})`
-  )
+  for (let attempt = 1; ; attempt++) {
+    const set = await runtime.query(
+      `SELECT value FROM ducklake_options(${quoteSqlString(alias)})
+        WHERE option_name = ${quoteSqlString(OPTION)} AND scope = 'GLOBAL'`
+    )
+    if (set.length > 0) {
+      return
+    }
+
+    try {
+      await runtime.run(
+        `CALL ${quoteIdentifier(alias)}.set_option(${quoteSqlString(OPTION)}, ${quoteSqlString(ROW_GROUP_SIZE)})`
+      )
+      return
+    } catch (error) {
+      if (attempt === ATTEMPTS || !lostToConcurrentWrite(error)) {
+        throw error
+      }
+    }
+  }
 }
