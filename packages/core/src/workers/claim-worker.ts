@@ -7,7 +7,7 @@ import { Worker } from "./worker"
 const IDLE_MS = 1_000
 /**
  * The longest it waits when its storage tells it of queued work: a wake-up can be lost. PostgreSQL
- * announces only the sleeps due sooner than twice this (`148-work-wakeups.sql`): keep it below 5 s.
+ * announces only the sleeps due within twice this (`148-work-wakeups.sql`): keep it at 5 s or less.
  */
 const WATCHED_IDLE_MS = 5_000
 const MAX_CONSECUTIVE_CLAIM_FAILURES = 5
