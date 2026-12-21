@@ -114,10 +114,11 @@ most 150 bytes a root. Once the slots have moved, the outgrown file is emptied, 
 the last one when it ends, however it ends: the disk gets the space back then, whenever Bun collects
 the mappings.
 
-The file's space is written out before it is mapped, so a full disk fails the run naming the
-directory, instead of killing the process at a write through the mapping. The system's temporary
-directory should be on a disk: as a `tmpfs`, it is memory again. Memory also holds the key of each
-entry that waits.
+A file's space is written out before it is mapped. On a filesystem that overwrites in place, such as
+ext4 or XFS, a full disk then fails the run naming the directory, instead of killing the process at
+a write through the mapping; a copy-on-write or compressing one, such as btrfs or ZFS, can still
+fail there. The system's temporary directory should be on a disk: as a `tmpfs`, it is memory again.
+Memory also holds the key of each entry that waits.
 
 ## What a chunk refuses, and removed rows
 
