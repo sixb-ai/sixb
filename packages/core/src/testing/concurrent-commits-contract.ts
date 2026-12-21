@@ -281,7 +281,7 @@ export function runConcurrentCommitsContractSuite<TStorage extends Storage>(
       })
     })
 
-    // In the three tests below each commit rests on an absence the other ends: run one after the
+    // In the four tests below each commit rests on an absence the other ends: run one after the
     // other, the second is refused. Nothing else ties them, so nothing else would stop it.
 
     // Removal proof, for PostgreSQL: in `lockCommit`, drop the keys of the values expected free.
@@ -309,6 +309,24 @@ export function runConcurrentCommitsContractSuite<TStorage extends Storage>(
           storage,
           (first) => first.edit([create("a", {})], { objects: [missing("b")] }),
           (second) => second.edit([create("b", {})], { objects: [missing("a")] })
+        )
+
+        expect(race).toMatchObject({ first: "committed", secondRuns: 1 })
+        expect(String(race.second)).toContain("Expected object")
+        expect(await device(storage, "b")).toBeNull()
+      })
+    })
+
+    // Two get-or-create commits: each expects both objects missing and creates one of them.
+    // Removal proof, for PostgreSQL: in `wantedObjects`, let an object a commit both creates and
+    // expects missing rely on its absence; both commit.
+    test("refuses the second of two commits that each create one of two objects expected missing", async () => {
+      await withDevices([], async (storage) => {
+        const bothMissing = { objects: [missing("a"), missing("b")] }
+        const race = await overlap(
+          storage,
+          (first) => first.edit([create("a", {})], bothMissing),
+          (second) => second.edit([create("b", {})], bothMissing)
         )
 
         expect(race).toMatchObject({ first: "committed", secondRuns: 1 })

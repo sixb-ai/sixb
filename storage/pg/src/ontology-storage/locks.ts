@@ -273,19 +273,34 @@ function wantedObjects(
     readonly expectedMissing?: readonly OntologyObjectRef[]
   } = {}
 ): WantedObject[] {
-  const absences = new Map<string, Absence>([
-    ...(absent.creates ?? []).map((ref) => [objectRefKey(ref), "creates"] as const),
-    ...(absent.expectedMissing ?? []).map((ref) => [objectRefKey(ref), "relies"] as const),
-  ])
+  const creates = new Set((absent.creates ?? []).map(objectRefKey))
+  const expectedMissing = new Set((absent.expectedMissing ?? []).map(objectRefKey))
+
   const wanted = new Map<string, WantedObject>()
   for (const mode of MODES) {
     for (const ref of objects[mode] ?? []) {
       const key = objectRefKey(ref)
-      const absence = absences.get(key)
+      const absence = absenceOf(key, creates, expectedMissing)
       if (!wanted.has(key)) wanted.set(key, { ref, mode, ...(absence ? { absence } : {}) })
     }
   }
   return [...wanted.values()]
+}
+
+/**
+ * Creating wins over relying. A get-or-create commit expects missing the object it creates: relying
+ * on that absence would hold it shared only, and two such commits, each expecting `a` and `b` missing
+ * and creating one of them, would both commit. As its creator, each holds one absence lock
+ * exclusively, which the other's shared locks wait for.
+ */
+function absenceOf(
+  key: string,
+  creates: ReadonlySet<string>,
+  expectedMissing: ReadonlySet<string>
+): Absence | undefined {
+  if (creates.has(key)) return "creates"
+  if (expectedMissing.has(key)) return "relies"
+  return undefined
 }
 
 /** The objects whose state a commit's expectations rest on; a link belongs to its source. */
