@@ -21,6 +21,11 @@ export interface ConnectionBudget {
   readonly pool: number
   /** Lake operations at once on a PostgreSQL catalog. */
   readonly lakeOperations: number
+  /**
+   * Whether the process runs on a branch (`SIXB_BRANCH`). Production's storage and lake there only
+   * open the branch, and hold no part of the budget: the branch's take it.
+   */
+  readonly onBranch: boolean
 }
 
 /** The storage's connections outside its pool: one listens for queued work, one renews leases. */
@@ -58,6 +63,13 @@ const ROLE_CONNECTIONS: Readonly<Record<ProcessRole, number>> = {
  */
 const DEFAULT_CONNECTIONS = 20
 
+/**
+ * A process on a branch, whatever its role: a hosted branch's `sixb dev`, or `sixb dev --branch` on
+ * a developer's computer. Both reach production's database, where the branch is a schema, so each
+ * running branch counts beside production's own processes.
+ */
+const BRANCH_CONNECTIONS = 6
+
 /** What `pg_stat_activity` shows a role's connections as. */
 const APPLICATION_NAMES: Readonly<Record<ProcessRole, string>> = {
   web: "sixb web",
@@ -69,25 +81,49 @@ const APPLICATION_NAMES: Readonly<Record<ProcessRole, string>> = {
 type Env = Readonly<Record<string, string | undefined>>
 
 /**
- * This process's connection budget: `SIXB_DB_CONNECTIONS`, else its role's, else the default.
- * Providers read it as they are constructed, so a budget that cannot divide stops the process as
- * it starts.
+ * This process's connection budget: `SIXB_DB_CONNECTIONS`, else a branch's, else its role's, else
+ * the default. Providers read it as they are constructed, so a budget that cannot divide stops the
+ * process as it starts.
  */
 export function readConnectionBudget(env: Env = process.env): ConnectionBudget {
+  // The variable branch mode reads (`branch-mode/mode.ts`), which whatever starts a branch sets.
+  const onBranch = Boolean(env.SIXB_BRANCH)
+
   const stated = statedConnections(env)
   if (stated !== undefined) {
-    return { ...splitConnections(stated), stated: true, source: `SIXB_DB_CONNECTIONS=${stated}` }
+    return {
+      ...splitConnections(stated),
+      stated: true,
+      source: `SIXB_DB_CONNECTIONS=${stated}`,
+      onBranch,
+    }
+  }
+
+  // Not stated: a project's own max still wins on a branch, as it does in production.
+  if (onBranch) {
+    return {
+      ...splitConnections(BRANCH_CONNECTIONS),
+      stated: false,
+      source: "a branch's default",
+      onBranch,
+    }
   }
 
   const role = readProcessRole(env)
   if (role === undefined) {
-    return { ...splitConnections(DEFAULT_CONNECTIONS), stated: false, source: "the default" }
+    return {
+      ...splitConnections(DEFAULT_CONNECTIONS),
+      stated: false,
+      source: "the default",
+      onBranch,
+    }
   }
 
   return {
     ...splitConnections(ROLE_CONNECTIONS[role]),
     stated: false,
     source: `the ${role} role's default`,
+    onBranch,
   }
 }
 

@@ -724,6 +724,17 @@ export class DuckLakeConnectionManager {
     )
   }
 
+  /**
+   * Closes the runtime, and with it every catalog connection, once the operations in progress
+   * end. The next operation opens it again: for a lake that did what it was opened for.
+   */
+  async releaseConnections(): Promise<void> {
+    await this.withAttachmentLock(async () => {
+      if (this.dedicatedConnections > 0) return
+      await this.discardRuntimeUnlocked()
+    })
+  }
+
   // Close and forget the current runtime so the next `runtime()` builds a fresh
   // connection with default session state. Unlike `resetRuntimeUnlocked()`,
   // which DETACH/ATTACHes the same connection, this drops the connection
