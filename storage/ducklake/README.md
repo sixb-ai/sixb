@@ -262,20 +262,27 @@ partition.
 ### Read and Write Concurrency
 
 `readRows` returns a version in row id order, which compaction keeps, a page at a time
-(`src/internal/row-pages.ts`). A first query counts the rows of each block of 2,048 row ids; it reads
-no column. Each page is then a query over a range of row ids that holds enough rows, and opens only
-the files and row groups with rows in it. Deleted and rewritten rows leave gaps, which the counts
-step over, and an offset starts at its row without reading what comes before.
+(`src/internal/row-pages.ts`). A first query counts the rows of each block of 2,048 row ids, and
+which file holds them where; it reads no column. Each page is then a query over a range of row ids
+that holds enough rows, and opens only the files and row groups with rows in it. Deleted and
+rewritten rows leave gaps, which the counts step over, and an offset starts at its row without
+reading what comes before.
 
 DuckDB fetches a page while the consumer works through the one before, so a read holds two at most
-whatever the dataset's size, and turns them into JavaScript objects a batch at a time. The first
-page holds 64 rows, which tell how wide they are in UTF-8 bytes. The next ones hold up to 122,880
-rows, or an eighth of the memory DuckDB has for each read and at most 128 MiB of wider rows: a read
-takes about eight times its page, in DuckDB and as JavaScript objects the garbage collector frees
-later. That memory is `memory_limit` divided by `maxConcurrentOperations`, or by the reads open
-when the page is planned if there are more, such as pipelines reading two inputs beside a
-projection. A page ends inside a block when the block holds more than that; a block with gaps then
-has its row ids read, once.
+whatever the dataset's size, and turns them into JavaScript objects a batch at a time. A page holds
+up to 122,880 rows, or an eighth of the memory DuckDB has for each read and at most 128 MiB of wider
+rows: a read takes about eight times its page, in DuckDB and as JavaScript objects the garbage
+collector frees later. That memory is `memory_limit` divided by `maxConcurrentOperations`, or by
+the reads open when the page is planned if there are more, such as pipelines reading two inputs
+beside a projection. A page ends inside a block when the block holds more than that; a block with
+gaps then has its row ids read, once.
+
+What rows take comes from the footers of their Parquet files, read once per process
+(`src/internal/row-bytes.ts`): what each row group's columns take uncompressed. A page takes whole
+row groups, since a few rows can take most of one, and splits only one larger than itself. A value
+a dictionary repeats counts once there; a row group that ended at 32 MB holds that much whatever
+its footer says, and the read measures the UTF-8 bytes of the rows it returns, which no page then
+counts below. Rows DuckLake keeps in its catalog have no footer: a first page of 64 measures them.
 
 DuckDB decodes a Parquet row group whole, again for each page that has rows in it. Row groups
 therefore end at 32 MB, or at 122,880 narrow rows (`src/internal/row-group-size.ts`). The first commit

@@ -547,6 +547,40 @@ describe("DuckLakeStorage remote catalogs", () => {
     }
   })
 
+  test("sizes a read's pages from the footers of files on S3", async () => {
+    // Red check: in RowBytes.rowsWithin, leave out the footers' widths; the read then measures 64
+    // rows first, in a page of their own.
+    const dataset = defineDataset(`raw.pg.s3.pages.${randomId()}`, {
+      schema: [col("orderId", "string")],
+    })
+    const storage = new DuckLakeStorage({
+      catalog: postgresCatalog(),
+      dataPath: `s3://${s3Bucket()}/lake/${randomId()}`,
+      secrets: [s3Secret()],
+    })
+    const rows = Array.from({ length: 3_000 }, (_, i) => ({ orderId: `ord_${i}` }))
+
+    try {
+      await storage.createDataset(dataset)
+      const write = await storage.beginWrite({ dataset, mode: "snapshot" })
+      await write.writeRows(rows)
+      await write.commit()
+
+      const runtime = await (
+        storage as unknown as { connections: { attachedRuntime(): Promise<DuckDbRuntime> } }
+      ).connections.attachedRuntime()
+      const queryRows = spyOn(runtime, "queryRows")
+      try {
+        expect(await collectRows(storage.readRows({ datasetId: dataset.id }))).toEqual(rows)
+        expect(queryRows).toHaveBeenCalledTimes(1)
+      } finally {
+        queryRows.mockRestore()
+      }
+    } finally {
+      await storage.close()
+    }
+  })
+
   test("releasing idle memory drops the files DuckDB cached from S3", async () => {
     // Red check: remove the enable_external_file_cache toggle from releaseMemory(); the cached
     // ranges stay.
