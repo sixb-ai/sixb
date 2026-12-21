@@ -118,7 +118,7 @@ Add up the processes, and count the old ones while a deploy replaces them: [`six
 
 A running branch connects to production's database, where its data is: count each one beside production's processes, and the `branches` worker that runs them, a worker of 12.
 
-DigitalOcean's managed PostgreSQL with 2 GB of memory allows 47 connections: production's three services fit, deploys included, with no room for branches during a deploy. Outside deploys, it fits production, the `branches` worker and 1 running branch (42). For branches, use a larger database: with 4 GB (97 connections), production, its deploys, the `branches` worker and 4 running branches take 78. `SIXB_BRANCHES_WORKER_CONCURRENCY` caps the branches that run at once.
+DigitalOcean's managed PostgreSQL with 2 GB of memory allows 47 connections: production's three services, deploys included (42), and no branches. The `branches` worker alone takes 12, and 24 during a deploy. With 4 GB (97 connections), production and the `branches` worker take 66 during a deploy, its copies up to 8 more, and 3 running branches fit beside them (92). `SIXB_BRANCHES_WORKER_CONCURRENCY` caps the branches the worker runs at once, 4 by default; a `sixb dev --branch` counts beside them.
 
 On a larger database, give a process more with `SIXB_DB_CONNECTIONS`: workers that run many projections, for example.
 
