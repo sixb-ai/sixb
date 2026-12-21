@@ -3,7 +3,11 @@ import { isSixbError } from "@sixb/core/internal/errors"
 import { limitLastingWork } from "../src/admission"
 import type { SQL } from "../src/pg-client"
 import type { PgStoreClient } from "../src/transactions"
-import { runPgRepeatableReadTransaction, runPgTransaction } from "../src/transactions"
+import {
+  ontologyLockKey,
+  runPgRepeatableReadTransaction,
+  runPgTransaction,
+} from "../src/transactions"
 
 interface FakePool {
   readonly sql: PgStoreClient
@@ -286,3 +290,18 @@ function expectStorageUnavailable(error: unknown, cause: Error): void {
   expect((error as Error).message).toStartWith("[SixbPg] PostgreSQL is unavailable")
   expect((error as Error).cause).toBe(cause)
 }
+
+describe("ontologyLockKey", () => {
+  // Its rank decides where the lock falls in a statement, and an unranked kind would go before the
+  // types. Reproduce: type `kind` as `string`; the directive below is then unused and the
+  // typecheck fails.
+  test("names only a kind that has a rank", () => {
+    // @ts-expect-error `absent-links` has no rank in `ONTOLOGY_LOCK_RANKS`.
+    const unranked = ontologyLockKey("absent-links", "project")
+
+    expect(unranked).toBe('ontology:absent-links:["project"]')
+    expect(ontologyLockKey("absent-objects", "project", "Device", "3")).toBe(
+      'ontology:absent-objects:["project","Device","3"]'
+    )
+  })
+})

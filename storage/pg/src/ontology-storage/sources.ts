@@ -39,7 +39,7 @@ import type {
   StageSourceRowsResult,
 } from "@sixb/core/storage"
 import type { SQLClient } from "../pg-client"
-import { lockAdvisoryKeys } from "../transactions"
+import { lockAdvisoryKeys, ontologyLockKey } from "../transactions"
 import {
   assertNonblank,
   assertNonnegativeInteger,
@@ -47,7 +47,6 @@ import {
   assertProjectionExecution,
   assertTimestamp,
   jsonParameter,
-  ontologyLockKey,
   type PgOntologySourceAssertionRow,
   type PgOntologySourceRow,
   type PgRootOperation,

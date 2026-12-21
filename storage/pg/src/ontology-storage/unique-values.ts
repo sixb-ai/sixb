@@ -13,9 +13,9 @@ import {
 } from "@sixb/core/storage"
 import type postgres from "postgres"
 import type { SQLClient } from "../pg-client"
-import { lockAdvisoryKeyModes, lockAdvisoryKeys } from "../transactions"
+import { lockAdvisoryKeyModes, lockAdvisoryKeys, ontologyLockKey } from "../transactions"
 import { uniqueValueKey } from "./locks"
-import { jsonParameter, ontologyLockKey, type PgRootOperation } from "./shared"
+import { jsonParameter, type PgRootOperation } from "./shared"
 
 type Query = postgres.PendingQuery<postgres.Row[]>
 
