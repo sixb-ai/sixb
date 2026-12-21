@@ -79,10 +79,10 @@ how to make the change in two versions. A chain has no such limit, however long:
 frees what the next one takes.
 
 A version can set nearly all its rows aside: one that shifts a rank by one, read from the wrong end,
-frees nothing before its last row. Past `projectionSetAsideBytes` the entries go to a file
+frees nothing before its last row. Past `projectionSpillBytes` the entries go to a file
 (`spill-file.ts`), and memory keeps who waits for whom. The file is the process's alone, in the
-system's temporary directory. Its name is removed as soon as it is open, so it ends with the process
-at the latest.
+system's temporary directory (`temporary-files.ts`). Its name is removed as soon as it is open, so
+it ends with the process at the latest.
 
 A chunk splits in two when its objects carry more links than one commit should hold
 (`projectionChunkLinks`).
@@ -103,8 +103,15 @@ in time grow back, twice as large each time. Below that, what every commit costs
 would slow the run more than it shortens the wait, so on a database too busy for 2 s an edit waits
 as long as 250 rows take.
 
-Memory holds the hash of every root of the source during a read of a whole version, and the key of
-each entry that waits.
+A read of a whole version compares it with every root the source holds (`live-roots.ts`): 25 bytes
+a slot, a quarter to a half of the slots in use. Past `projectionSpillBytes` (32 MiB, some 500,000
+roots) the table lives in a temporary file mapped in memory, which the system pages out to the disk
+when memory runs short: ten million roots take 840 MB of disk, not of memory. The file's space is
+written out before it is mapped, so a full disk fails the run naming the directory, instead of
+killing the process at a write through the mapping. Bun unmaps a file once it collects the table's
+arrays: the run drops them when it ends, and a growing table drops the file it outgrew. The system's
+temporary directory should be on a disk: as a `tmpfs`, it is memory again. Memory also holds the key
+of each entry that waits.
 
 ## What a chunk refuses, and removed rows
 

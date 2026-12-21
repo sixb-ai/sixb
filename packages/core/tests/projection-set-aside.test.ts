@@ -25,7 +25,7 @@ async function project() {
       batching: {
         projectionChunkRows: 1,
         projectionChunksInFlight: 1,
-        projectionSetAsideBytes: 1,
+        projectionSpillBytes: 1,
       },
     },
   })

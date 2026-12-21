@@ -204,8 +204,11 @@ interface ProjectOptions {
   readonly bytes?: number
   readonly links?: number
   readonly inFlight?: number
-  /** What the entries set aside may weigh in memory: past 1 byte, each waits in a file. */
-  readonly setAsideBytes?: number
+  /**
+   * What a run may hold in memory of the entries it sets aside, and of the roots it compares a whole
+   * version with: at 1 byte, both are in files.
+   */
+  readonly spillBytes?: number
   readonly circleRows?: number
   readonly circleBytes?: number
   readonly clock?: () => Date
@@ -445,9 +448,9 @@ export function runProjectionChunksContractSuite<TStorage extends Storage>(
     // Removal proof: apply entries in the order they come, without `SetAsideEntries`: p0 then
     // fails on the address p9 gives up nine chunks later. It is no circle, so however long it is,
     // the limit of one does not count. The entries wait in memory, then in a file.
-    for (const setAsideBytes of [undefined, 1]) {
-      test(`hand values from one object to the next across chunks${setAsideBytes ? ", from a file" : ""}`, async () => {
-        await withProject({ rows: 1, circleRows: 1, setAsideBytes }, async (project) => {
+    for (const spillBytes of [undefined, 1]) {
+      test(`hand values from one object to the next across chunks${spillBytes ? ", from a file" : ""}`, async () => {
+        await withProject({ rows: 1, circleRows: 1, spillBytes }, async (project) => {
           const count = 10
           const mail = (index: number) => `${index}@example.com`
           const version = (shift: number) =>
@@ -470,7 +473,7 @@ export function runProjectionChunksContractSuite<TStorage extends Storage>(
     }
 
     test("swap values in a circle longer than a chunk, in one commit", async () => {
-      await withProject({ rows: 2, circleRows: 5, setAsideBytes: 1 }, async (project) => {
+      await withProject({ rows: 2, circleRows: 5, spillBytes: 1 }, async (project) => {
         const ring = (shift: number) =>
           [0, 1, 2, 3, 4].map((index) =>
             person({ id: `p${index}`, email: `${(index + shift) % 5}@example.com` })
@@ -818,11 +821,11 @@ export function runProjectionChunksContractSuite<TStorage extends Storage>(
   describe(`${name} projection chunks of any size`, () => {
     // Each seed draws six versions of people, addresses, teams and managers, read whole or as
     // changes, some of them stopped midway and tried again. Even seeds draw no managers, and the
-    // last two keep what waits in a file.
+    // last two keep what waits, and the live roots, in files.
     for (const seed of [1, 2, 3, 4]) {
       test(`end as the last version says, seed ${seed}`, async () => {
-        const setAsideBytes = seed > 2 ? 1 : undefined
-        await withProject({ rows: 1 + (seed % 3), inFlight: 3, setAsideBytes }, async (project) => {
+        const spillBytes = seed > 2 ? 1 : undefined
+        await withProject({ rows: 1 + (seed % 3), inFlight: 3, spillBytes }, async (project) => {
           const random = seededRandom(seed)
           const managers = seed % 2 === 1
           const definition = managers ? definitions : unrelatedPeople
@@ -884,9 +887,7 @@ function openProject(storage: Storage, options: ProjectOptions) {
           ...(options.bytes === undefined ? {} : { projectionChunkBytes: options.bytes }),
           ...(options.links === undefined ? {} : { projectionChunkLinks: options.links }),
           projectionChunksInFlight: options.inFlight ?? 2,
-          ...(options.setAsideBytes === undefined
-            ? {}
-            : { projectionSetAsideBytes: options.setAsideBytes }),
+          ...(options.spillBytes === undefined ? {} : { projectionSpillBytes: options.spillBytes }),
           ...(options.circleRows === undefined ? {} : { projectionCircleRows: options.circleRows }),
           ...(options.circleBytes === undefined
             ? {}

@@ -1,13 +1,8 @@
-import { randomUUID } from "node:crypto"
 import { type FileHandle, open, unlink } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { TEMPORARY_FILE_MODE, temporaryFilePath, temporarySpaceError } from "./temporary-files"
 
-/**
- * What a run keeps out of memory while it waits, in a file of the system's temporary directory. It
- * holds the project's data: only this process's user may open it, and its name goes as soon as it
- * is open, so nothing is left of it once the process ends, however it ends.
- */
+/** What a run keeps out of memory while it waits, in a temporary file (`temporary-files.ts`). */
 export class SpillFile {
   private readonly directory = tmpdir()
   private opening: Promise<{ readonly handle: FileHandle; readonly path: string | null }> | null =
@@ -25,13 +20,7 @@ export class SpillFile {
       const { handle } = await this.opening
       await writeWhole(handle, bytes, at)
     } catch (error) {
-      throw new Error(
-        "[Sixb] A projection run could not write the rows that wait for others to " +
-          `'${this.directory}', where it needs ${Math.ceil(this.size / 2 ** 20)} MiB or more. ` +
-          "Free that space, or set TMPDIR to a directory that has it. " +
-          `(${error instanceof Error ? error.message : String(error)})`,
-        { cause: error }
-      )
+      throw temporarySpaceError("the rows that wait for others", this.directory, this.size, error)
     }
     return at
   }
@@ -62,8 +51,8 @@ export class SpillFile {
 
 /** Its path is null once it has no name any more: Windows may keep the name of an open file. */
 async function openUnnamed(directory: string) {
-  const path = join(directory, `sixb-projection-${randomUUID()}`)
-  const handle = await open(path, "wx+", 0o600)
+  const path = temporaryFilePath(directory)
+  const handle = await open(path, "wx+", TEMPORARY_FILE_MODE)
   const kept = await unlink(path).then(
     () => null,
     () => path
