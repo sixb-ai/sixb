@@ -282,7 +282,7 @@ What rows take comes from the footers of their Parquet files, read once per proc
 row groups, since a few rows can take most of one, and splits only one larger than itself. A column
 written with a dictionary holds each distinct value once, and its footer does not say how often
 each is used: a dictionary of one value counts it on every row, one of short values spreads evenly
-over its rows, a few hundred bytes too many. One of several long values may hold one on nearly
+over its rows, its headers' 40 bytes too many. One of several long values may hold one on nearly
 every row, and its width is the read's to measure, as are those of rows DuckLake keeps in its
 catalog: with nothing else to go by, a first page of 64 measures them. No page counts its rows
 below the UTF-8 bytes the read measured so far.
