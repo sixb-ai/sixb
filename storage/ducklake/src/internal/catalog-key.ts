@@ -50,16 +50,39 @@ export function isCatalogConnectionLost(error: unknown): boolean {
 }
 
 /**
- * Another process is creating a new Quack catalog at the same moment: both found it empty and this
- * one lost creating its tables, or this one found it half made. The statement did not run, and
- * attaching again once the other process is done recovers.
+ * A Quack catalog that another process has not finished creating. DuckLake creates a catalog with
+ * one script: its tables, its first snapshot, then the row of its `main` schema. Statements of a
+ * Quack catalog's script commit one by one, so a storage attaching meanwhile collides with them
+ * ("Failed to initialize DuckLake: Catalog write-write conflict on create"), or finds the catalog
+ * half built.
  */
-export function isCatalogBeingCreated(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    ((error.message.includes("Failed to initialize DuckLake") &&
-      error.message.includes("already exists")) ||
-      /Table with name "?ducklake_\w+"? does not exist/.test(error.message) ||
-      error.message.includes("Schema with name main does not exist"))
-  )
+export class CatalogBeingCreated extends Error {
+  override readonly name = "CatalogBeingCreated"
+
+  constructor() {
+    super("[SixbDuckLake] Another process is still creating the Quack catalog.")
+  }
+}
+
+/**
+ * What attaching to a catalog that another process is creating fails with. The same messages say
+ * something else of a catalog that was whole, so the caller asks only until it saw it whole.
+ */
+const CATALOG_CREATION_RACE = [
+  /Failed to initialize DuckLake/,
+  /No snapshot found in DuckLake/,
+  /Schema with name main does not exist/,
+  /Table with name "?ducklake_\w+"? does not exist/,
+]
+
+export function isCatalogCreationRace(error: unknown): boolean {
+  if (error instanceof CatalogBeingCreated) {
+    return true
+  }
+  if (!(error instanceof Error)) {
+    return false
+  }
+
+  const { message } = error
+  return CATALOG_CREATION_RACE.some((race) => race.test(message))
 }

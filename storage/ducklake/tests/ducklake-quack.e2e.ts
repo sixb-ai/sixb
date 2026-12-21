@@ -1,13 +1,19 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { DuckDBInstance } from "@duckdb/node-api"
 import { col, defineDataset } from "@sixb/core"
 import type { DatasetWriteCommitResult } from "@sixb/core/lake-storage"
 import { DuckLakeStorage, type DuckLakeStorageOptions } from "../src"
 import type { DuckDbRuntime } from "../src/internal/duckdb-runtime"
 import { duckLakeMetadataTableName } from "../src/internal/sql"
-import { collectRows, type QuackServer, startQuackServer } from "./test-utils"
+import {
+  collectRows,
+  type QuackCatalogOptions,
+  type QuackServer,
+  startQuackServer,
+} from "./test-utils"
 
 // What a Quack catalog adds to the shared contract suite: several storages, each its own DuckDB
 // and connection, on one server, and a server that restarts under them.
@@ -38,12 +44,8 @@ describe("DuckLakeStorage on a Quack catalog", () => {
   // Regression proof: in DuckLakeConnectionManager.rerunWhenConnectionLost, rethrow instead of
   // running the work again. In about seven rounds of ten, some of the eight fail with "The catalog
   // was migrated by another connection from version 1.0 to 1.1, reattach to pick up the new
-  // version", so the test fails in nearly every run.
-  //
-  // On a busy machine a storage also trips over another's half-made catalog ("Failed to initialize
-  // DuckLake: Table with name "ducklake_metadata" already exists", "Table with name
-  // ducklake_partition_info does not exist"). Without `isCatalogBeingCreated` in that rerun, about
-  // one CI run in twenty failed with one of those; locally, run eight copies of this test at once.
+  // version", so the test fails in nearly every run. On a busy machine, some also trip over
+  // another's half-made catalog, which the next tests force.
   test("storages that create a new catalog at once all succeed", async () => {
     for (let round = 0; round < 3; round++) {
       const catalogDir = join(rootDir, `round-${round}`)
@@ -73,6 +75,77 @@ describe("DuckLakeStorage on a Quack catalog", () => {
       }
     }
   }, 60_000)
+
+  // Regression proof: in DuckLakeConnectionManager.rerunWhenConnectionLost, rethrow the errors
+  // lostCatalogCreation recognizes. The storage then fails with "Failed to initialize DuckLake:
+  // Catalog write-write conflict on create", "Table with name ducklake_schema does not exist" or
+  // "Another process is still creating the Quack catalog". Or take the catalog for whole once any
+  // work succeeded, instead of in checkCatalogWhole: the last one then fails with "Schema with
+  // name main does not exist", since the storage reads the catalog's datasets first.
+  for (const race of [
+    {
+      name: "collides with its first table",
+      begin: async (other: QuackClient) => {
+        await other.run("BEGIN")
+        await other.run(CREATE_METADATA_TABLE)
+      },
+      end: (other: QuackClient) => other.run("ROLLBACK"),
+    },
+    {
+      name: "finds its first table alone",
+      begin: (other: QuackClient) => other.run(CREATE_METADATA_TABLE),
+      end: (other: QuackClient) => other.run("DROP TABLE other.main.ducklake_metadata"),
+    },
+    {
+      name: "finds it without its main schema",
+      begin: async (other: QuackClient) => {
+        await other.createCatalog()
+        await other.run("CREATE TEMP TABLE main_schema AS SELECT * FROM other.main.ducklake_schema")
+        await other.run("DELETE FROM other.main.ducklake_schema")
+      },
+      end: (other: QuackClient) =>
+        other.run("INSERT INTO other.main.ducklake_schema SELECT * FROM main_schema"),
+    },
+  ]) {
+    test(`a storage that attaches while another process creates the catalog ${race.name}, then waits for it`, async () => {
+      const other = await quackClient(server.catalog, join(rootDir, "data"))
+      const storage = open()
+      try {
+        await race.begin(other)
+        // The other process is done by the time the storage attaches again.
+        const reattached = beforeReattach(storage, () => race.end(other))
+
+        await storage.createDataset(defineDataset("raw.created", { schema: [col("n", "int64")] }))
+
+        expect(reattached).toHaveBeenCalledTimes(1)
+        expect(await open().listDatasets()).toHaveLength(1)
+      } finally {
+        other.close()
+      }
+    }, 30_000)
+  }
+
+  // Regression proof: in DuckLakeConnectionManager.lostCatalogCreation, drop the
+  // `catalogSeenWhole` condition, or the call to checkCatalogWhole. The storage then attaches
+  // again six times before it fails.
+  test("a catalog that was whole is never taken for one another process is creating", async () => {
+    const storage = open()
+    await storage.createDataset(defineDataset("raw.whole", { schema: [col("n", "int64")] }))
+    const other = await quackClient(server.catalog, join(rootDir, "data"))
+    try {
+      await other.run("DROP TABLE other.main.ducklake_snapshot")
+      const reattached = beforeReattach(storage, async () => {})
+
+      const error = await storage
+        .createDataset(defineDataset("raw.after", { schema: [col("n", "int64")] }))
+        .catch((caught: unknown) => caught)
+
+      expect(String(error)).toMatch(/ducklake_snapshot does not exist/)
+      expect(reattached).not.toHaveBeenCalled()
+    } finally {
+      other.close()
+    }
+  }, 30_000)
 
   // Regression proof: as above. Without the rerun, the first read and the commit after the
   // restart each fail with "Invalid connection id".
@@ -175,6 +248,50 @@ describe("DuckLakeStorage on a Quack catalog", () => {
     expect(await second.listVersions(dataset.id)).toHaveLength(1)
   }, 60_000)
 })
+
+const CREATE_METADATA_TABLE =
+  "CREATE TABLE other.main.ducklake_metadata (key VARCHAR, value VARCHAR, scope VARCHAR, scope_id BIGINT)"
+
+type QuackClient = Awaited<ReturnType<typeof quackClient>>
+
+/** A client of the server, as another process creating the catalog has: the catalog is `other`. */
+async function quackClient(catalog: QuackCatalogOptions, dataPath: string) {
+  const instance = await DuckDBInstance.create(":memory:")
+  const connection = await instance.connect()
+  const uri = `quack:${catalog.host}:${catalog.port}`
+  await connection.run("LOAD quack")
+  await connection.run(`CREATE SECRET (TYPE quack, TOKEN '${catalog.token}', SCOPE '${uri}')`)
+  await connection.run(`ATTACH '${uri}' AS other`)
+
+  return {
+    run: async (sql: string) => {
+      await connection.run(sql)
+    },
+    /** Creates the whole catalog, as DuckLake does at a first attachment. */
+    createCatalog: async () => {
+      await connection.run("LOAD ducklake")
+      await connection.run(`ATTACH 'ducklake:${uri}' AS made (DATA_PATH '${dataPath}')`)
+      await connection.run("DETACH made")
+    },
+    close: () => {
+      connection.closeSync()
+      instance.closeSync()
+    },
+  }
+}
+
+/** Runs `between` each time work lost its attachment, before the storage attaches again. */
+function beforeReattach(storage: DuckLakeStorage, between: () => Promise<void>) {
+  const connections = (
+    storage as unknown as { connections: { resetRuntimeUnlocked(): Promise<void> } }
+  ).connections
+  const reset = connections.resetRuntimeUnlocked.bind(connections)
+
+  return spyOn(connections, "resetRuntimeUnlocked").mockImplementation(async () => {
+    await between()
+    await reset()
+  })
+}
 
 /** Why each settled promise that failed did: a failure names its error, not only "rejected". */
 function rejections(results: readonly PromiseSettledResult<unknown>[]): string[] {

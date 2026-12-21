@@ -817,7 +817,8 @@ CALL quack_serve('quack:localhost:9494', token = 'a long random token');
   Copying the file itself is not safe while the server writes it.
 - **Restarts**: processes attach again on their next call. A commit that was waiting reruns on the
   rows it staged; a call already running when the server stopped fails.
-- A new lake gets DuckLake's 1.1 format. Several processes can create it at once.
+- A new lake gets DuckLake's 1.1 format. Several processes can create it at once: one that attaches
+  while another is still creating it attaches again, for about half a second at most.
 
 ## Branches
 
