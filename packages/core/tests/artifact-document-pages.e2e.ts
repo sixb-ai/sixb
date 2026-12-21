@@ -218,9 +218,9 @@ afterAll(async () => {
 })
 
 /** Opens `html` as its pages, the links it asks the app to open collected in `window.links`. */
-async function open(name: string, html: string, hash = "sixb-pages"): Promise<Page> {
+async function open(name: string, html: string, hash = "sixb-pages", width = 1000): Promise<Page> {
   documents.set(name, html)
-  const page = await browser.newPage({ viewport: { width: 1000, height: 1200 } })
+  const page = await browser.newPage({ viewport: { width, height: 1200 } })
   await page.addInitScript(() => {
     const links: string[] = []
     Object.assign(window, { links })
@@ -306,6 +306,35 @@ describe.skipIf(!playwright)(`a designed document's pages in ${engine}`, () => {
         )
         expect(first).toBe(true)
       }
+      await page.close()
+    }
+  })
+
+  test("sets its pages on one stage, whatever background the document gives itself", async () => {
+    // Reproduce by dropping the stage's background from `html.sixb-pages`: the document's white
+    // shows on both sides of the pages. Or by styling the pages' holder as `.sixb-pages` alone,
+    // which the root has too: the stage shrinks to the paper, and the pages are scaled twice.
+    const html = `<!doctype html><html><head><style>html, body { background: #fff; } html { max-width: 700px; padding: 10px; }</style></head><body>${paragraph("Only")}</body></html>`
+    for (const width of [1600, 780]) {
+      const page = await open(`stage-${width}.html`, html, "sixb-pages", width)
+      const stage = await page.evaluate(() => {
+        const paper = document.querySelector(".sixb-paper")?.getBoundingClientRect()
+        const probe = document.body.appendChild(document.createElement("i"))
+        probe.style.background = "var(--sixb-stage)"
+        return {
+          color: getComputedStyle(probe).backgroundColor,
+          root: getComputedStyle(document.documentElement).backgroundColor,
+          body: getComputedStyle(document.body).backgroundColor,
+          bodyWidth: document.body.getBoundingClientRect().width,
+          paper: [Math.round(paper?.left ?? 0), Math.round(paper?.width ?? 0)],
+        }
+      })
+      expect(stage.color).not.toBe("rgb(255, 255, 255)")
+      expect(stage.root).toBe(stage.color)
+      expect(stage.body).toBe(stage.color)
+      expect(stage.bodyWidth).toBe(width)
+      // At full size with room for it, else scaled once to fit between the stage's 16px sides.
+      expect(stage.paper).toEqual(width === 1600 ? [392, 816] : [16, 748])
       await page.close()
     }
   })

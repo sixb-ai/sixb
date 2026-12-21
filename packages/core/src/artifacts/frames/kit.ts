@@ -583,11 +583,11 @@ export const FRAME_PAGE_CSS = kit(`  html { color-scheme: light; }
  * document's own CSS, unlayered, overrides any of that.
  *
  * As pages, the runtime moves the body's content into a flow laid out in columns of the paper's
- * content box, and shows each column on a sheet of its own. The body becomes the stage those
- * sheets sit on, so the rules that make it one are important: a document that styles its body as
- * its sheet would otherwise draw the stage as one. So are those that size the sheets, their content
- * boxes and the flow, which are elements a document's own `article` or `div` rules would reach.
- * Its body's inherited styles, its font and its color, still reach every page.
+ * content box, and shows each column on a sheet of its own. The root and the body become the stage
+ * those sheets sit on, so the rules that make them one are important: a document that styles either
+ * as its sheet would otherwise draw the stage as one. So are those that size the sheets, their
+ * content boxes and the flow, which are elements a document's own `article` or `div` rules would
+ * reach. Its body's inherited styles, its font and its color, still reach every page.
  */
 export const FRAME_DOCUMENT_CSS = kit(`  :root {
     --sixb-stage: ${LIGHT["--muted"]};
@@ -625,26 +625,29 @@ export const FRAME_DOCUMENT_CSS = kit(`  :root {
     .sixb-page-break { height: 0; margin: 32px 0; box-shadow: inset 0 1px 0 var(--sixb-stage-border); }
   }
 
-  html.sixb-pages, html.sixb-pages body { min-height: 0 !important; }
-  html.sixb-pages body {
+  html.sixb-pages, html.sixb-pages body {
+    display: block !important;
     width: auto !important;
     max-width: none !important;
+    min-height: 0 !important;
     margin: 0 !important;
-    padding: 24px 16px !important;
+    padding: 0 !important;
     background: var(--sixb-stage) !important;
     box-shadow: none !important;
     border: 0 !important;
   }
+  html.sixb-pages body { padding: 24px 16px !important; }
   /* Until the content is cut into pages, it shows as nothing: never as one long column. */
   html.sixb-pages:not([data-sixb-pages]) body { visibility: hidden !important; }
-  .sixb-pages, .sixb-paper, .sixb-paper-content, .sixb-flow {
+  /* The pages' holder is named from the body: the root has its class too. */
+  body > .sixb-pages, .sixb-paper, .sixb-paper-content, .sixb-flow {
     box-sizing: content-box !important;
     max-width: none !important;
     margin: 0 !important;
     padding: 0 !important;
     border: 0 !important;
   }
-  .sixb-pages {
+  body > .sixb-pages {
     display: flex !important;
     flex-direction: column !important;
     align-items: center !important;
