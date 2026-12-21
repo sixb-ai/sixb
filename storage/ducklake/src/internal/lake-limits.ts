@@ -116,7 +116,7 @@ function defaultOperations(
 }
 
 /** The limit DuckDB runs with: the project's, else the default. */
-function memoryLimitMb(config: DuckDbConfig = {}): number {
+export function memoryLimitMb(config: DuckDbConfig = {}): number {
   return parseMemoryLimitMb(config.memory_limit) ?? defaultMemoryLimitMb()
 }
 
