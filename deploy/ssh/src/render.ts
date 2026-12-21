@@ -144,6 +144,10 @@ function renderServerCommand(
  * The slot service's template: `sixb-<name>@blue` and `sixb-<name>@green` each run their slot's
  * launcher. Lingering starts the live slot's at boot. Stopping one signals only the supervisor,
  * which lets its HTTP services and workers drain before systemd's stop timeout.
+ *
+ * Workers keep what grows with a dataset in temporary files (`TMPDIR`). `/tmp` is a `tmpfs` on
+ * Debian 13, where those files would take the memory they exist to spare: `/var/tmp` is on disk.
+ * A project's own `TMPDIR` still wins, since a service's environment comes after the unit's.
  */
 export function renderSlotUnit(release: DeployRelease, layout: DeploymentLayout): string {
   const killTimeoutMs = Math.max(
@@ -158,6 +162,7 @@ export function renderSlotUnit(release: DeployRelease, layout: DeploymentLayout)
     "Type=simple",
     `WorkingDirectory=${systemdValue(layout.root)}`,
     "Environment=PATH=/usr/local/bin:/usr/bin:/bin",
+    "Environment=TMPDIR=/var/tmp",
     `ExecStart=${systemdValue(layout.deployDir)}/%i`,
     "Restart=always",
     "RestartSec=2",
