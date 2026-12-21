@@ -263,6 +263,8 @@ export const fr: Translation<AgentMessages> = {
     editMessage: "Modifier le message",
     copyMessage: "Copier le message",
     copiedMessage: "Copié",
+    showMore: "Afficher plus",
+    showLess: "Afficher moins",
     editInfo: "Modifier ce message reprend la conversation à partir d’ici.",
     cancelEdit: "Annuler",
     saveEdit: "Enregistrer",

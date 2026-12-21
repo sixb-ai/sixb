@@ -19,6 +19,7 @@ import {
   AlertTriangle,
   ArrowRight,
   Check,
+  ChevronDown,
   ChevronRight,
   Clock3,
   Cloud,
@@ -37,7 +38,9 @@ import {
   type KeyboardEvent,
   memo,
   type ReactNode,
+  useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -135,6 +138,114 @@ const USER_ACTION_BUTTON_CLASS_NAME = cn(
 )
 
 const EDIT_MAX_HEIGHT_PX = 240
+/** Maximum height of a collapsed user message bubble (~6 lines at 15px relaxed). */
+const USER_MESSAGE_COLLAPSED_HEIGHT_PX = 168
+/** Only collapse when the message exceeds the cap by ~2.5+ lines, avoiding hiding 1–2 lines. */
+const USER_MESSAGE_COLLAPSE_HYSTERESIS_PX = 64
+
+function CollapsibleUserBubble({
+  text,
+  children,
+}: {
+  readonly text: string
+  readonly children: ReactNode
+}) {
+  const labels = useAgentMessages().transcript
+  const bodyId = useId()
+  const bubbleRef = useRef<HTMLDivElement>(null)
+  const textRef = useRef<HTMLDivElement>(null)
+  const [collapsible, setCollapsible] = useState(false)
+  const [expanded, setExpanded] = useState(false)
+
+  const measure = useCallback(() => {
+    const el = textRef.current
+    if (!el) return
+    const exceeds =
+      el.scrollHeight > USER_MESSAGE_COLLAPSED_HEIGHT_PX + USER_MESSAGE_COLLAPSE_HYSTERESIS_PX
+    setCollapsible(exceeds)
+    if (!exceeds) setExpanded(false)
+  }, [])
+
+  // Measure before paint whenever the text changes so long messages never flash full-height.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: text changes alter wrapped scrollHeight
+  useLayoutEffect(measure, [text, measure])
+
+  useEffect(() => {
+    const el = textRef.current
+    if (!el || typeof ResizeObserver === "undefined") return
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [measure])
+
+  const collapsed = collapsible && !expanded
+
+  const handleToggle = () => {
+    if (expanded) {
+      const bubble = bubbleRef.current
+      const viewport = bubble?.closest<HTMLElement>("[data-slot='message-scroller-viewport']")
+      const viewportTop = viewport?.getBoundingClientRect().top ?? 0
+      const scrolledAbove = bubble ? bubble.getBoundingClientRect().top < viewportTop : false
+      setExpanded(false)
+      if (scrolledAbove) {
+        requestAnimationFrame(() => {
+          bubbleRef.current?.scrollIntoView?.({ block: "nearest" })
+        })
+      }
+      return
+    }
+    setExpanded(true)
+  }
+
+  return (
+    <Bubble ref={bubbleRef} variant="secondary" align="end">
+      <BubbleContent className="relative overflow-clip rounded-2xl px-3.5 py-2 text-[15px] whitespace-pre-wrap">
+        <div
+          id={bodyId}
+          data-user-message-body=""
+          data-collapsed={collapsed ? "" : undefined}
+          className={cn(collapsed && "sixb-user-message-collapsed")}
+          style={collapsed ? { maxHeight: USER_MESSAGE_COLLAPSED_HEIGHT_PX } : undefined}
+        >
+          <div ref={textRef} data-user-message-text="" className="min-w-0">
+            {children}
+          </div>
+        </div>
+        {collapsible ? (
+          <div
+            className={cn(
+              "pointer-events-none z-10 flex justify-end",
+              collapsed ? "absolute inset-x-0 bottom-2 px-3.5" : "sticky bottom-5 mt-2"
+            )}
+          >
+            <button
+              type="button"
+              data-user-message-toggle=""
+              aria-expanded={expanded}
+              aria-controls={bodyId}
+              onClick={handleToggle}
+              className={cn(
+                "sixb-user-message-toggle pointer-events-auto relative inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-medium text-foreground outline-none transition-colors",
+                "focus-visible:ring-2 focus-visible:ring-ring/50",
+                "[@media(hover:none)]:after:absolute [@media(hover:none)]:after:-inset-2"
+              )}
+            >
+              <ChevronDown
+                className={cn(
+                  "size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none",
+                  expanded && "rotate-180"
+                )}
+                strokeWidth={2}
+                aria-hidden="true"
+              />
+              <span>{expanded ? labels.showLess : labels.showMore}</span>
+            </button>
+          </div>
+        ) : null}
+      </BubbleContent>
+    </Bubble>
+  )
+}
 
 function UserMessage({
   message,
@@ -254,19 +365,17 @@ function UserMessage({
         </div>
       ) : null}
       {text ? (
-        <Bubble variant="secondary" align="end">
-          <BubbleContent className="rounded-2xl px-3.5 py-2 text-[15px] whitespace-pre-wrap">
-            {inlineSegments(text, mentions).map((segment) =>
-              segment.mention ? (
-                <span key={segment.mention.start} className={INLINE_MENTION_CLASS_NAME}>
-                  {segment.text}
-                </span>
-              ) : (
-                segment.text
-              )
-            )}
-          </BubbleContent>
-        </Bubble>
+        <CollapsibleUserBubble text={text}>
+          {inlineSegments(text, mentions).map((segment) =>
+            segment.mention ? (
+              <span key={segment.mention.start} className={INLINE_MENTION_CLASS_NAME}>
+                {segment.text}
+              </span>
+            ) : (
+              segment.text
+            )
+          )}
+        </CollapsibleUserBubble>
       ) : null}
       {showHoverBar ? (
         <TooltipProvider delayDuration={300}>

@@ -277,6 +277,8 @@ export const en = {
     editMessage: "Edit message",
     copyMessage: "Copy message",
     copiedMessage: "Copied",
+    showMore: "Show more",
+    showLess: "Show less",
     editInfo: "Editing this message restarts the conversation from here.",
     cancelEdit: "Cancel",
     saveEdit: "Save",
