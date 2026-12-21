@@ -52,9 +52,10 @@ Sixb packages are versioned independently. Each release entry names the packages
   `pipeline.inputs_not_ready`, instead of `failed`.
 - To keep one pipeline or sync at a time, pass `--concurrency` or set
   `SIXB_PIPELINE_WORKER_CONCURRENCY` and `SIXB_SYNC_WORKER_CONCURRENCY`.
-- On PostgreSQL, a process runs up to 8 workflows and 4 projections at once instead of 1: its pool
-  (`max`, 10 by default) less 2, and half of that for projections, at most 2 per core. To keep one
-  at a time, set `SIXB_WORKFLOW_WORKER_CONCURRENCY=1` and `SIXB_PROJECTION_WORKER_CONCURRENCY=1`.
+- On PostgreSQL, a process runs several workflows and projections at once instead of 1: its pool
+  less 2 for workflows, and half of that for projections, at most 2 per core. `serve worker-group`
+  runs 4 and 2, and more with `SIXB_DB_CONNECTIONS`. To keep one at a time, set
+  `SIXB_WORKFLOW_WORKER_CONCURRENCY=1` and `SIXB_PROJECTION_WORKER_CONCURRENCY=1`.
 - While a projection runs, some objects show the new version and others the previous one, and a run
   that fails keeps what it applied. A workflow that needs the whole version waits for the run to end
   `succeeded`.

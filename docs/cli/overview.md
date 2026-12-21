@@ -153,9 +153,9 @@ Agent workers default to 8 concurrent jobs, lake workers to 4, render workers to
 
 | Workers | Default with `sixb serve` |
 | --- | --- |
-| Pipelines, syncs | Up to 4 of each with a [dataset storage](https://github.com/sixb-ai/sixb/tree/main/storage/ducklake#runtime-and-connections) that runs several operations at once, as a lake with a PostgreSQL catalog does, depending on the cores and [memory](../deployment/overview.md#memory) of the process |
-| Workflows | 8 with PostgreSQL: its connection pool (`max`, 10 by default) less 2 |
-| Projections | 4 with PostgreSQL: half of the workflows, at most 2 per core |
+| Pipelines, syncs | One per operation the [dataset storage](https://github.com/sixb-ai/sixb/tree/main/storage/ducklake#runtime-and-connections) runs at once: 2 for a lake with a PostgreSQL catalog in `serve worker-group`, up to 4 with more [connections](../deployment/overview.md#database-connections) and [memory](../deployment/overview.md#memory) |
+| Workflows | With PostgreSQL, its connection pool less 2: 4 in `serve worker-group`, whose pool is 6 of its [12 connections](../deployment/overview.md#database-connections) |
+| Projections | With PostgreSQL, half of the workflows, at most 2 per core: 2 in `serve worker-group` |
 
 The same per-type options work with `sixb dev`.
 
