@@ -35,6 +35,8 @@ export interface PgBranchesHost<TStorage> {
   readonly schemaName: string
   /** Production's pool. */
   readonly sql: SQL
+  /** Its size, which sizes a copy's lanes (`copyLanesFor`). */
+  readonly poolSize: number
   /** A pool of production's login on production's database, apart from production's own. */
   connect(input: {
     readonly max: number
@@ -62,8 +64,22 @@ export const PG_BRANCH_TIMEOUTS = {
   transactionMillis: 30 * 60_000,
 } as const
 
-/** Parallel lanes of a copy, each one connection as production's login and one as the role. */
-const COPY_LANES = 4
+/** Copies a process runs at once: core's `MAX_COPIES_PER_PROJECT`. */
+const COPIES_AT_ONCE = 2
+
+/** Past a few, more lanes stop paying: they share production's CPU. */
+const MAX_COPY_LANES = 4
+
+/**
+ * Parallel lanes of a copy, each one connection as production's login and one as the branch's
+ * role, outside the pool and its process's connection budget. Sized from the pool, so that the
+ * copies a process runs at once open no more than the pool holds, one lane at least: 1 on a worker,
+ * 4 from a pool of 16.
+ */
+export function copyLanesFor(poolSize: number): number {
+  const lanes = Math.floor(poolSize / (COPIES_AT_ONCE * 2))
+  return Math.max(1, Math.min(MAX_COPY_LANES, lanes))
+}
 
 /** How long dropping a branch waits for a lock, before it ends the sessions holding it. */
 const DROP_LOCK_TIMEOUT = "2s"
@@ -218,9 +234,10 @@ export class PgStorageBranches<TStorage extends { close(): Promise<void> }>
 
   async #copy(schema: string, role: string): Promise<void> {
     const facts = await this.#facts()
-    const asLogin = this.#host.connect({ max: COPY_LANES, schemaName: this.#host.schemaName })
+    const lanes = copyLanesFor(this.#host.poolSize)
+    const asLogin = this.#host.connect({ max: lanes, schemaName: this.#host.schemaName })
     const asBranch = this.#host.connect({
-      max: COPY_LANES,
+      max: lanes,
       schemaName: schema,
       branch: { schema, role, transactionTimeout: facts.version >= 170000 },
     })
@@ -232,7 +249,7 @@ export class PgStorageBranches<TStorage extends { close(): Promise<void> }>
         executionId: `exec_branch_${randomUUID()}`,
         asLogin,
         asBranch,
-        lanes: COPY_LANES,
+        lanes,
         executionsOn: (sql) => this.#host.executionsOn(sql),
       })
     } finally {

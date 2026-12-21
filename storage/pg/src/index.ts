@@ -325,6 +325,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
       : new PgStorageBranches<PostgresStorage>({
           schemaName: this.schemaName,
           sql: this.sql,
+          poolSize: this.poolSize,
           connect: (input) =>
             createPgClient({
               ...this.connectionOptions(),

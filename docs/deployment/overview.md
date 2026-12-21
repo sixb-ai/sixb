@@ -131,7 +131,7 @@ services: {
 - **How they divide**: 1 connection hears of queued work, 1 renews leases, 2 for each lake operation at once on a PostgreSQL catalog, and the pool gets the rest. `30` gives a pool of 20 and 4 lake operations.
 - **Provider options**: `PostgresStorage({ max })` and `DuckLakeStorage({ maxConcurrentOperations })` win over a service's number. With `SIXB_DB_CONNECTIONS`, a process whose options need more stops at startup and says how many to set.
 - **A catalog elsewhere**: the lake's share is counted even when its catalog lives on another database. Leave `SIXB_DB_CONNECTIONS` out and set `max` to give the pool those connections.
-- **Branches**: the `branches` worker opens up to 8 more while it copies a branch's data.
+- **Branch copies**: while it copies a branch's data, the `branches` worker opens up to 4 more for each copy, two copies at a time: 8 at most. Give it a larger budget to copy faster: with `SIXB_DB_CONNECTIONS=30`, a copy runs on 4 lanes and opens up to 10 more.
 - **PgBouncer**: use session mode. In transaction mode, `LISTEN` hears nothing, so workers look for queued work every second instead of starting it at once.
 
 Each connection's `application_name` says which service opened it, such as `sixb workers`, and `sixb workers lake` for the lake's catalog, so `pg_stat_activity` shows where they go.
