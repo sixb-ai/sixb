@@ -310,6 +310,8 @@ existing. Whoever holds an object as deleted therefore holds back every change t
 **Absences are held by type.** A commit that relies on an object being absent holds back every
 commit that may create an object of that type until it ends, and two creators in different
 processes wait for each other one time in 16. Commits relying on absences never wait for each other.
+A commit that creates an object it also expects missing, as a get-or-create does, holds it as its
+creator: relying on it, two of them that each create what the other expects missing would both commit.
 
 **Losing anyway.** Commits that lock the same objects in crossing orders deadlock, and PostgreSQL ends
 one. An insert or a revision check can find that another commit got there first. Core runs such a
