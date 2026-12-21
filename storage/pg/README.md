@@ -279,7 +279,10 @@ what it rests on before it reads it, so what it read stays as read until it comm
 `src/ontology-storage/locks.ts`; core says what a commit touches (`commit-locks.ts` in its
 materializer) and runs again one that was overtaken.
 
-**What is locked, in this order.** Advisory locks go first, in one statement and one sorted order:
+**What is locked, in this order.** Advisory locks go first, in one statement, in the order of the
+first four rows below and by name within a row (`compareLockKeys` in `src/transactions.ts`). Types
+come before absences: the last attempt of a commit, which waits for its types, holds no absence
+another commit of those types could come to ask for.
 
 | Lock | Held by | For |
 | --- | --- | --- |

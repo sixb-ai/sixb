@@ -317,11 +317,41 @@ export function authLockKey(kind: string, ...parts: readonly string[]): string {
 export type AdvisoryLockMode = "shared" | "exclusive"
 
 /**
- * Takes these keys' advisory locks until the transaction ends, in one order whoever asks, so two
- * transactions never wait for each other's. A branch's session holds them apart
- * from production's: its first half is XORed with a hash of the session's lock scope, which only a
- * branch's sessions set (`PG_LOCK_SCOPE_SETTING`). Production's keys are what they always were, so
- * processes of different versions still take the same ones.
+ * The order of an ontology commit's advisory locks, by kind (`ontologyLockKey`), as the README's
+ * "Concurrent commits" lists them; any other key ranks with the first. Keys of one rank go by name.
+ *
+ * 1. the commit's identity and the source it replaces
+ * 2. its types' objects and links
+ * 3. their absent objects
+ * 4. the unique values it expects free
+ *
+ * Types come before absences. The last attempt of a commit holds its types exclusively, so it waits
+ * for every commit of those types. Holding an absence lock meanwhile, it would deadlock with one of
+ * them that comes to an absent object and asks for that lock, and the attempt PostgreSQL ends might
+ * be the last.
+ */
+const ONTOLOGY_LOCK_RANKS: ReadonlyMap<string, number> = new Map([
+  ["type-objects", 1],
+  ["type-links", 1],
+  ["absent-objects", 2],
+  ["unique-values", 3],
+])
+
+function compareLockKeys(left: string, right: string): number {
+  return lockRank(left) - lockRank(right) || (left < right ? -1 : left > right ? 1 : 0)
+}
+
+function lockRank(key: string): number {
+  const kind = /^ontology:([^:]+):/.exec(key)?.[1]
+  return kind === undefined ? 0 : (ONTOLOGY_LOCK_RANKS.get(kind) ?? 0)
+}
+
+/**
+ * Takes these keys' advisory locks until the transaction ends, in one order whoever asks
+ * (`compareLockKeys`), so two transactions never wait for each other's. A branch's session holds
+ * them apart from production's: its first half is XORed with a hash of the session's lock scope,
+ * which only a branch's sessions set (`PG_LOCK_SCOPE_SETTING`). Production's keys are what they
+ * always were, so processes of different versions still take the same ones.
  */
 export async function lockAdvisoryKeys(sql: SQLClient, keys: readonly string[]): Promise<void> {
   await lockAdvisoryKeyModes(sql, new Map(keys.map((key) => [key, "exclusive"])))
@@ -332,7 +362,7 @@ export async function lockAdvisoryKeyModes(
   sql: SQLClient,
   modes: ReadonlyMap<string, AdvisoryLockMode>
 ): Promise<void> {
-  const keys = [...modes.keys()].sort()
+  const keys = [...modes.keys()].sort(compareLockKeys)
   const locks = keys.map(advisoryLockParts)
   if (locks.length === 0) return
 
