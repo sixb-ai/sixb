@@ -1,11 +1,13 @@
 import { LakeStorageError } from "@sixb/core/lake-storage"
 import type { DuckLakeStorageOptions } from "../types"
 import {
-  isCatalogBeingCreated,
+  CatalogBeingCreated,
   isCatalogConnectionLost,
+  isCatalogCreationRace,
   isServerCatalog,
   localCatalogCoordinationKey,
 } from "./catalog-key"
+import { getBigIntLike } from "./duckdb-row"
 import {
   createDuckDbRuntime,
   type DuckDbExclusiveRuntime,
@@ -20,6 +22,7 @@ import { resolveMaxConcurrentOperations } from "./lake-limits"
 import {
   buildAttachStatements,
   buildDetachStatements,
+  buildDuckLakeMetadataQuery,
   duckLakeAlias,
   quoteIdentifier,
   withoutCatalogSecrets,
@@ -79,6 +82,8 @@ export class DuckLakeConnectionManager {
   private refreshRequested = false
   /** A Quack catalog's server lost this runtime's connections; the next lease attaches again. */
   private reattachRequested = false
+  /** A Quack catalog was whole at an attachment: no other process is still creating it. */
+  private catalogSeenWhole = false
   /** DuckDB's object cache as this attachment was made: nothing attaching anew would free. */
   private catalogCacheFloor = 0
   /**
@@ -309,15 +314,20 @@ export class DuckLakeConnectionManager {
   }
 
   /**
-   * Runs `work` again, attached anew, when a Quack catalog's server lost its connection (after a
-   * restart, or when another process upgraded the catalog meanwhile), or while another process is
-   * still creating the catalog. The server ran none of the statement that failed, and every unit of
-   * work here reads, or writes in one transaction that rolled back, so a rerun stores nothing
-   * twice. Staged rows outlive the reattach.
+   * Runs `work` again, attached again, when a Quack catalog's attachment could not do it:
+   *
+   * - the server lost its connection, after a restart, or when another process upgraded the catalog
+   *   meanwhile;
+   * - another process was still creating the catalog. Only until an attachment saw it whole (see
+   *   `checkCatalogWhole`).
    *
    * A lost connection needs one rerun. Creating a catalog is many statements, and the processes
    * that found it empty at once keep tripping over each other's until one finishes, so each rerun
-   * waits longer than the last (`CATALOG_RERUN_DELAYS_MS`) before the error is left to the caller.
+   * waits longer than the last before the error is left to the caller.
+   *
+   * The server ran none of the statement that failed, and every unit of work here reads, or writes
+   * in one transaction that rolled back, so a rerun stores nothing twice. Staged rows outlive the
+   * reattach.
    */
   private async rerunWhenConnectionLost<T>(work: () => Promise<T>): Promise<T> {
     for (let rerun = 0; ; rerun++) {
@@ -325,16 +335,21 @@ export class DuckLakeConnectionManager {
         return await work()
       } catch (error) {
         const delayMs = CATALOG_RERUN_DELAYS_MS[rerun]
-        const quackCatalogUnsettled =
-          this.options.catalog.type === "quack" && isCatalogBeingCreated(error)
-        if (delayMs === undefined || !(isCatalogConnectionLost(error) || quackCatalogUnsettled)) {
-          throw error
-        }
+        const recovers = isCatalogConnectionLost(error) || this.lostCatalogCreation(error)
+        if (delayMs === undefined || !recovers) throw error
 
         this.reattachRequested = true
-        if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs))
+        await waitMs(delayMs)
       }
     }
+  }
+
+  private lostCatalogCreation(error: unknown): boolean {
+    return (
+      this.options.catalog.type === "quack" &&
+      !this.catalogSeenWhole &&
+      isCatalogCreationRace(error)
+    )
   }
 
   /**
@@ -592,7 +607,32 @@ export class DuckLakeConnectionManager {
 
   private async attachRuntime(runtime: DuckDbRuntime): Promise<void> {
     await runtime.runStatements(buildAttachStatements(this.options))
+    await this.checkCatalogWhole(runtime)
     await this.measureCatalogCacheFloor(runtime)
+  }
+
+  /**
+   * DuckLake attaches to a Quack catalog as soon as it has its first table, which another process
+   * may still be creating. The row of its `main` schema comes last: until an attachment reads it,
+   * the catalog's errors may be those of its creation.
+   */
+  private async checkCatalogWhole(runtime: DuckDbRuntime): Promise<void> {
+    if (this.options.catalog.type !== "quack" || this.catalogSeenWhole) {
+      return
+    }
+
+    const [row] = await runtime.query(
+      buildDuckLakeMetadataQuery(
+        this.options,
+        (table) =>
+          `SELECT count(*) AS schemas FROM ${table("ducklake_schema")} WHERE schema_name = 'main'`
+      )
+    )
+    if (row === undefined || getBigIntLike(row, "schemas") === 0n) {
+      throw new CatalogBeingCreated()
+    }
+
+    this.catalogSeenWhole = true
   }
 
   private async refreshAttachedRuntime(runtime: DuckDbRuntime): Promise<void> {
@@ -873,4 +913,8 @@ function incrementLocalCatalogGeneration(options: DuckLakeStorageOptions): numbe
   const nextGeneration = (localCatalogGenerations.get(key) ?? 0) + 1
   localCatalogGenerations.set(key, nextGeneration)
   return nextGeneration
+}
+
+function waitMs(ms: number): Promise<void> {
+  return ms === 0 ? Promise.resolve() : new Promise((resolve) => setTimeout(resolve, ms))
 }
