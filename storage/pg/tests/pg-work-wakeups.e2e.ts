@@ -72,7 +72,8 @@ describe("PgWorkWakeups", () => {
       workflowId: "classify",
       input: {},
     })
-    await claimTestWorkflowRun(storage.workflowRuns, { projectId, id })
+    const { execution } = await claimTestWorkflowRun(storage.workflowRuns, { projectId, id })
+    return execution.token
   }
 
   /** Puts a running run to sleep. */
@@ -152,6 +153,40 @@ describe("PgWorkWakeups", () => {
     await woken
 
     expect(await nextReadyMs()).toBeLessThanOrEqual(2_000)
+  })
+
+  // Its children all ended before it parked: it is due at once, on a time it already had.
+  // Reproduce: leave the change of status out of the `workflow_runs_ready` trigger's `wake_at` clause.
+  test("a run woken while it ran wakes the workers when it falls asleep", async () => {
+    const executionToken = await startRun("parent")
+    const nodeRunId = "parent:children"
+    await storage.workflowRuns.nodes.start({
+      id: nodeRunId,
+      projectId,
+      workflowRunId: "parent",
+      workflowId: "classify",
+      nodeIndex: 0,
+      nodeType: "forEach",
+      nodeId: "each",
+      nodeKey: "each",
+      input: {},
+      executionToken,
+    })
+    await storage.workflowRuns.wake({ projectId, id: "parent", nodeRunId })
+    const { nextReadyMs, nextWake } = await watch(["workflow"])
+
+    const woken = nextWake()
+    await storage.workflowRuns.park({
+      projectId,
+      id: "parent",
+      nodeRunId,
+      executionToken,
+      reason: "children",
+      wakeAt: new Date(Date.now() + 15 * 60_000),
+    })
+    await woken
+
+    expect(await nextReadyMs()).toBeLessThanOrEqual(0)
   })
 
   // Reproduce: leave `onHearing` out of `receive`; what was queued while nobody heard waits.
