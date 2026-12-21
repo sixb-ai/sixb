@@ -264,7 +264,11 @@ describe("DuckLake reader lifecycle", () => {
 
   describe("wide rows", () => {
     const documents = defineDataset("reader.documents", {
-      schema: [col("id", "int64"), col("body", "string", { nullable: true })],
+      schema: [
+        col("id", "int64"),
+        col("category", "string", { nullable: true }),
+        col("body", "string", { nullable: true }),
+      ],
     })
     /** A block of these is 320 MiB, past the 256 MB DuckDB has. */
     const body = "lorem ipsum ".repeat((160 * 1024) / 12)
@@ -328,6 +332,40 @@ describe("DuckLake reader lifecycle", () => {
       })
     })
 
+    test("sizes the first page from the files, whatever another column holds", async () => {
+      // Red check: in decodedBytes, take a dictionary of several values over 4 KB to be unknown,
+      // as it once was; its row group then is too, the first page measures the narrow rows, and
+      // the next holds a block of wide ones.
+      await withLake({}, async (lake, options) => {
+        const bodyOf = (id: number) => (id < 1_000 ? null : `${id} ${body}`)
+        // Twenty product lines of 250 B: a dictionary of 5 KB.
+        const categoryOf = (id: number) => `product line ${id % 20} `.padEnd(250, ".")
+        const rows = 1_000 + BLOCK_ROW_IDS + 1
+        await writeDocuments(options, [{ from: 0, to: rows, bodyOf, categoryOf }])
+
+        for (const bytes of await readAll(lake, bodyOf, rows)) {
+          expect(bytes).toBeLessThanOrEqual(pageBytes)
+        }
+      })
+    })
+
+    test("sizes the first page from the longest value a dictionary of short ones holds", async () => {
+      // Red check: in RowBytes.rowsWithin, count what row groups likely take on the first page
+      // too. A 3,000 B note on 19 rows in 20, beside 50 short codes, then counts 73 B a row, and
+      // the first page holds both row groups, 70 MB.
+      await withLake({}, async (lake, options) => {
+        const note = "standard disclaimer ".repeat(150)
+        const bodyOf = (id: number) =>
+          id % 20 === 0 ? `n${String((id / 20) % 50).padStart(7, "0")}` : note
+        const rows = 2 * 12_288
+        await writeDocuments(options, [{ from: 0, to: rows, bodyOf }])
+
+        for (const bytes of await readAll(lake, bodyOf, rows)) {
+          expect(bytes).toBeLessThanOrEqual(pageBytes)
+        }
+      })
+    })
+
     test("sizes pages from compacted files, a row group at a time", async () => {
       // Red check: in RowBytes.runsOf, give every row of a file the width of its rows on average;
       // the narrow rows then lend their width to the wide ones after them.
@@ -368,9 +406,9 @@ describe("DuckLake reader lifecycle", () => {
     })
 
     test("counts a value repeated on the rows of many small files once for each row", async () => {
-      // Red check: in decodedBytes, return a dictionary chunk's uncompressed size, or spread every
-      // dictionary evenly over its rows. Each file stores its template once, beside ten short
-      // values, and the first page takes the rows of every file: "Out of Memory Error".
+      // Red check: in decodedBytes, return a dictionary chunk's uncompressed size. Each file stores
+      // its template once, beside ten short values, and the first page takes the rows of every
+      // file: "Out of Memory Error".
       await withLake({}, async (lake, options) => {
         // One sync run after another, each carrying one account's 100 KB template on nearly every
         // row, and a short note of its own on the first ten.
@@ -405,6 +443,7 @@ describe("DuckLake reader lifecycle", () => {
         readonly from: number
         readonly to: number
         readonly bodyOf: (id: number) => string | null
+        readonly categoryOf?: (id: number) => string
       }[],
       { compact = false } = {}
     ) {
@@ -414,14 +453,16 @@ describe("DuckLake reader lifecycle", () => {
       })
       try {
         await writer.createDataset(documents)
-        for (const [index, { from, to, bodyOf }] of commits.entries()) {
+        for (const [index, { from, to, bodyOf, categoryOf }] of commits.entries()) {
           const write = await writer.beginWrite({
             dataset: documents,
             mode: index === 0 ? "snapshot" : "append",
           })
           await write.writeRows(
             (async function* () {
-              for (let id = from; id < to; id++) yield { id, body: bodyOf(id) }
+              for (let id = from; id < to; id++) {
+                yield { id, category: categoryOf?.(id) ?? null, body: bodyOf(id) }
+              }
             })()
           )
           await write.commit()

@@ -339,30 +339,32 @@ describe("row bytes", () => {
     expect(await within(bytes, 0, 8 * MiB, query)).toBe(63)
   })
 
-  test("measure the rows first when a dictionary's values may be long", async () => {
-    // Red check: in decodedBytes, spread every dictionary evenly over its rows; the ten short
-    // values beside the long one then lend it their width, and a page takes all 250 rows, 25 MB.
-    const skewed = file(["body"], [[250, [102_541]]], { body: { distinct: 11 } })
+  test("size the first page from a dictionary's longest value, and later ones from its use", async () => {
+    // Red check: in rowsWithin, count what row groups likely take on the first page too; a 3,000 B
+    // value on 19 rows in 20, beside 50 short codes, then counts 73 B a row, and the first page
+    // takes 12,288 rows, 35 MB once decoded.
+    const skewed = file(["note"], [[12_288, [13_008]]], { note: { distinct: 51, stored: 397 } })
     // Four values on 873 rows, as compaction wrote them: 89 MB once decoded.
     const four = file(["body"], [[873, [409_660]]], { body: { distinct: 4 } })
-    // Ten short values: their dictionary, under 4 KB, is spread evenly.
-    const status = file(["status"], [[122_880, [62_086]]], { status: { distinct: 10 } })
-    const { query } = footers(skewed, four, status)
+    const { query } = footers(skewed, four)
     const rowsOf = (written: typeof skewed, rows: number) =>
       new RowBytes(
         [{ block: 0n, file: written.name, rows, firstFileRow: 0, lastFileRow: rows - 1 }],
-        new Set(["body", "status"])
+        new Set(["note", "body"])
       )
 
-    expect(await within(rowsOf(skewed, 250), 0, 8 * MiB, query)).toBe(FIRST_PAGE_ROWS)
-    expect(await within(rowsOf(skewed, 250), 0, 8 * MiB, query, 102_400)).toBe(63)
-    expect(await within(rowsOf(four, 873), 0, 8 * MiB, query)).toBe(FIRST_PAGE_ROWS)
-    expect(await within(rowsOf(status, 122_880), 0, 16 * MiB, query)).toBe(MAX_PAGE_ROWS)
+    // Every row at the longest value the dictionary can hold.
+    expect(await within(rowsOf(skewed, 12_288), 0, 32 * MiB, query)).toBe(6_144)
+    expect(await within(rowsOf(four, 873), 0, 8 * MiB, query)).toBe(21)
+    // Once rows were measured, the values used evenly, and no less than the rows measured.
+    expect(await within(rowsOf(skewed, 12_288), 0, 32 * MiB, query, 10)).toBe(12_288)
+    expect(await within(rowsOf(skewed, 12_288), 0, 32 * MiB, query, 3_000)).toBe(6_144)
   })
 
   test("take a dictionary to hold no less than it stores", async () => {
     // Red check: in decodedBytes, leave out what the dictionary stores. Its indices, which run
-    // lengths shorten, then seem to take the whole chunk, and a page all of its rows, 12 GB.
+    // lengths shorten, then seem to take the whole chunk, and the first page all of its rows. Its
+    // longest value may take 4,690 B: the page takes a ninth of them.
     const runs = file(["body"], [[122_880, [163_684]]], {
       body: { distinct: 1_231, stored: 9_610 },
     })
@@ -372,7 +374,7 @@ describe("row bytes", () => {
       new Set(["body"])
     )
 
-    expect(await within(bytes, 0, 64 * MiB, query)).toBe(FIRST_PAGE_ROWS)
+    expect(await within(bytes, 0, 64 * MiB, query)).toBe(13_654)
   })
 
   test("leave a dictionary's indices and nulls out of its values", async () => {
@@ -392,7 +394,7 @@ describe("row bytes", () => {
 
   test("leave the headers of a dictionary's indices out of its values", async () => {
     // Red check: in decodedBytes, leave out the byte before each 256 indices. Each of these twelve
-    // columns of five short values then takes 118 bytes a row, not 22, and a page of 64 MiB takes
+    // columns of five short values then likely takes 118 bytes a row, not 22, and a page of 64 MiB
     // a third of a row group, which DuckDB decodes whole for each page.
     const columns = Array.from({ length: 12 }, (_, index) => `status_${index}`)
     const statuses = file(
@@ -406,7 +408,8 @@ describe("row bytes", () => {
       new Set(columns)
     )
 
-    expect(await within(bytes, 0, 64 * MiB, query)).toBe(MAX_PAGE_ROWS)
+    // A page after rows were measured: the values used evenly.
+    expect(await within(bytes, 0, 64 * MiB, query, 1)).toBe(MAX_PAGE_ROWS)
   })
 
   test("measure the rows first when a dictionary has no distinct count", async () => {
