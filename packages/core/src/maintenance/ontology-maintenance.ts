@@ -143,19 +143,23 @@ export class OntologyMaintenance {
     return operationalStatus({ heartbeats, lag, now: this.now() })
   }
 
+  /**
+   * Moves what an earlier version left in its outbox into the event log. The event log runs it
+   * before anything takes a place in it, and every pass runs it again: see `outbox-upgrade.ts`.
+   */
+  moveOutboxToEventLog(signal?: AbortSignal): Promise<void> {
+    return moveOutboxToEventLog({
+      projectId: this.projectId,
+      storage: this.storage,
+      ruleProperties: this.ruleProperties,
+      signal,
+    })
+  }
+
   async runPass(signal: AbortSignal): Promise<void> {
     const failures: unknown[] = []
 
-    await captureFailure(
-      () =>
-        moveOutboxToEventLog({
-          projectId: this.projectId,
-          storage: this.storage,
-          ruleProperties: this.ruleProperties,
-          signal,
-        }),
-      failures
-    )
+    await captureFailure(() => this.moveOutboxToEventLog(signal), failures)
     const vectorIndexing = this.vectorIndexing
     if (vectorIndexing) await captureFailure(() => vectorIndexing.drain(), failures)
     await this.cleanupExpiredRows(this.now(), failures, signal)

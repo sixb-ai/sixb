@@ -22,12 +22,16 @@ export interface OutboxUpgradeInput {
  * have stopped before it was done. The migration that adds the log's upgrade left only those it may
  * not have read. One it did read starts nothing again: a run is named after its event.
  *
- * Every pass looks again, for a process of the earlier version that was not stopped and still
- * commits into its outbox.
+ * Every process runs it before anything takes a place in its event log: a subscriber that started
+ * first would receive the old events after newer ones, once the orchestrator moved them. Processes
+ * that start together move the same events, and the ids keep one of each. Every maintenance pass
+ * looks again, for a process of the earlier version that was not stopped and still commits into its
+ * outbox.
  *
- * It runs for one release. To delete in the next one: this file and its call in
- * `maintenance/ontology-maintenance.ts`, `testing/outbox-upgrade-contract.ts` and the suites that run
- * it, `legacy.ts`, `storage/ontology/outbox.ts` with `storedOutboxEvent`, the `outbox.ts` of both SQL
+ * It runs for one release. To delete in the next one: this file, `moveOutboxToEventLog` in
+ * `maintenance/ontology-maintenance.ts`, the `outboxUpgrade` option of `events/service.ts` and its
+ * wiring in `runtime/host.ts`, `testing/outbox-upgrade-contract.ts` and the suites that run it,
+ * `legacy.ts`, `storage/ontology/outbox.ts` with `storedOutboxEvent`, the `outbox.ts` of both SQL
  * providers, the `ontology_outbox` tables, and their name in the lists of what a branch copies.
  */
 export async function moveOutboxToEventLog(input: OutboxUpgradeInput): Promise<void> {

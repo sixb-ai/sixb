@@ -1,5 +1,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test"
+import { InMemoryBlobStorage } from "../blob-storage"
 import { moveOutboxToEventLog } from "../events/outbox-upgrade"
+import type { EventDraft } from "../events/types"
+import { InMemoryLakeStorage } from "../lake-storage"
+import { SixbHost } from "../runtime/host"
 import type { Storage } from "../storage"
 import { readLoggedEvents } from "./logged-events"
 
@@ -88,6 +92,59 @@ export function runOutboxUpgradeContractSuite(options: OutboxUpgradeContractOpti
       expect(await loggedIds()).toEqual(["cut"])
     })
 
+    // Removal proof: drop `idempotencyKey` from `moveOutboxToEventLog`; the processes log the
+    // events they read together twice.
+    test("logs each event once, in order, when processes that start together move at once", async () => {
+      const ids = Array.from({ length: 1_001 }, (_, index) => `racing-${index}`)
+      await options.insert(
+        storage,
+        ids.map((id, index) => ({ id, commitOrdinal: 6_000 + index, event: created(id) }))
+      )
+
+      const move = () => moveOutboxToEventLog({ projectId: PROJECT, storage })
+      await Promise.all([move(), move(), move()])
+
+      expect(await loggedIds()).toEqual(ids)
+    })
+
+    // A process restarts while an event of the earlier version waits in the outbox, then another
+    // writes, then the orchestrator's pass moves what waited.
+    //
+    // Removal proof: drop `outboxUpgrade` where `runtime/host.ts` creates the event service; the
+    // subscriber receives the old event, after the newer one.
+    test("a subscriber never receives an event that waited in the outbox", async () => {
+      await options.insert(storage, [{ id: "old", commitOrdinal: 7_000, event: created("old") }])
+      const host = new SixbHost({
+        id: PROJECT,
+        ontology: [],
+        storage,
+        lakeStorage: new InMemoryLakeStorage(),
+        blobStorage: new InMemoryBlobStorage(),
+      })
+
+      const received: string[] = []
+      const last = Promise.withResolvers<void>()
+      const unsubscribe = await host.events.subscribe({ from: "latest" }, (events) => {
+        for (const event of events) {
+          const name = event.type === "schedule.triggered" ? event.payload.scheduleId : event.id
+          received.push(name)
+          if (name === "last") last.resolve()
+        }
+      })
+
+      try {
+        await host.events.append({ events: [triggered("newer")] })
+        await moveOutboxToEventLog({ projectId: PROJECT, storage })
+        await host.events.append({ events: [triggered("last")] })
+        await last.promise
+      } finally {
+        unsubscribe()
+        await host.closeBroker()
+      }
+
+      expect(received).toEqual(["newer", "last"])
+    })
+
     // Removal proof: move the stored event as it is, without `withRuleValuesOnly`; it keeps the
     // whole object.
     test("moves an event stored with its whole object at the size of one written now", async () => {
@@ -129,6 +186,19 @@ export function runOutboxUpgradeContractSuite(options: OutboxUpgradeContractOpti
       })
     })
   })
+}
+
+function triggered(scheduleId: string): EventDraft {
+  const at = "2026-09-20T00:00:00.000Z"
+  return {
+    type: "schedule.triggered",
+    payload: {
+      scheduleId,
+      occurrenceAt: at,
+      triggeredAt: at,
+      occurrenceKey: `${scheduleId}:${at}`,
+    },
+  }
 }
 
 function created(primaryId: string): StoredOutboxRow["event"] {
