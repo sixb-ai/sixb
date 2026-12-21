@@ -218,6 +218,24 @@ function catalogMovedError(error: unknown, datasetId: string): CatalogMovedError
   return undefined
 }
 
+/**
+ * Whether a write to the catalog lost to another that changed the same rows first. PostgreSQL
+ * refuses the later transaction ("could not serialize access due to concurrent update"), a Quack
+ * catalog, a DuckDB database, fails it as a "Conflict on tuple deletion" or a "Transaction
+ * conflict". Either way it changed nothing.
+ */
+export function lostToConcurrentWrite(error: unknown): boolean {
+  if (!(error instanceof Error)) {
+    return false
+  }
+
+  return (
+    error.message.includes("could not serialize access due to concurrent") ||
+    error.message.includes("Conflict on tuple deletion") ||
+    error.message.includes("Transaction conflict")
+  )
+}
+
 /** How a refused commit reads: committed here, or on a Quack catalog's server. */
 const DUCKLAKE_COMMIT_FAILURES = [
   "TransactionContext Error: Failed to commit: Failed to commit DuckLake transaction.",

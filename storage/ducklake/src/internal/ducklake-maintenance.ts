@@ -15,6 +15,7 @@ import { type ExpiryPlan, ExpiryWalk } from "./ducklake-expiry-walk"
 import { DuckLakeReadsBusy } from "./ducklake-read-gate"
 import type { DuckLakeSnapshotReader } from "./ducklake-snapshot-reader"
 import { describeDatasetStorage } from "./ducklake-storage-stats"
+import { lostToConcurrentWrite } from "./ducklake-version-transaction"
 import {
   buildDuckLakeMetadataQuery,
   duckLakeAlias,
@@ -402,15 +403,10 @@ async function yieldingToConcurrentPass<T>(
 }
 
 function lostToConcurrentPass(error: unknown): boolean {
-  if (!(error instanceof Error)) {
-    return false
-  }
-
   return (
-    error.message.includes("could not serialize access due to concurrent") ||
-    error.message.includes("Conflict on tuple deletion") ||
-    error.message.includes("Transaction conflict") ||
-    (error.message.includes("Could not remove file") &&
+    lostToConcurrentWrite(error) ||
+    (error instanceof Error &&
+      error.message.includes("Could not remove file") &&
       error.message.includes("No such file or directory"))
   )
 }
