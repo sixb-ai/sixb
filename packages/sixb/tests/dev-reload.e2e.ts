@@ -401,8 +401,11 @@ test.concurrent("source reconciliation recovers missing native events and closes
     `
 import { expect, mock, test } from "bun:test"
 import { EventEmitter } from "node:events"
+import * as fs from "node:fs"
 import { writeFile } from "node:fs/promises"
-mock.module("node:fs", () => ({ watch: () => Object.assign(new EventEmitter(), { close() {} }) }))
+// Only \`watch\` changes: what dev-watch imports reads and writes files with the rest of the module.
+const realFs = { ...fs }
+mock.module("node:fs", () => ({ ...realFs, watch: () => Object.assign(new EventEmitter(), { close() {} }) }))
 test("reports the backend edit through the fallback scan", async () => {
   const { watchDevSource } = await import(${JSON.stringify(resolve(import.meta.dir, "../src/lib/dev-watch.ts"))})
   const changes: string[] = []
