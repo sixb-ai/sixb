@@ -35,7 +35,7 @@ import type { ProjectionDefinition } from "../projections/types"
 import type { ProjectionExecution, ProjectionRunClaim, ProjectionRunStorage } from "../storage"
 import { migrateStorage } from "../storage/migrations"
 import type { OntologyCommitRecord } from "../storage/ontology"
-import { overtakeWhen } from "./paused-storage"
+import { overtakeWhen, pauseBefore } from "./paused-storage"
 import {
   endTestProjectionRun,
   reclaimTestProjectionRun,
@@ -45,6 +45,11 @@ import {
 export interface ProjectionChunksContractProvider<TStorage extends Storage> {
   readonly createStorage: () => TStorage | Promise<TStorage>
   readonly cleanup?: (storage: TStorage) => void | Promise<void>
+  /**
+   * Write transactions run side by side instead of one after another. Resolves once `competing`
+   * waits on a lock another transaction holds, or once it settles without waiting.
+   */
+  readonly waitForLockWait?: (storage: TStorage, competing: Promise<unknown>) => Promise<void>
 }
 
 const PROJECT = "projection-chunks-contract"
@@ -239,12 +244,12 @@ export function runProjectionChunksContractSuite<TStorage extends Storage>(
 ): void {
   async function withProject(
     options: ProjectOptions,
-    run: (project: ReturnType<typeof openProject>) => Promise<void>
+    run: (project: ReturnType<typeof openProject>, storage: TStorage) => Promise<void>
   ): Promise<void> {
     const storage = await provider.createStorage()
     try {
       await migrateStorage(storage, { projectId: PROJECT, ontology: definitions.ontology })
-      await run(openProject(storage, options))
+      await run(openProject(storage, options), storage)
     } finally {
       await provider.cleanup?.(storage)
     }
@@ -394,6 +399,45 @@ export function runProjectionChunksContractSuite<TStorage extends Storage>(
         await project.run(peopleProjection.id, 2, [removed(Person.id, "p1")], { changes: true })
         await project.run(peopleProjection.id, 3, persons(2))
         expect(await project.objects(Person.id)).toEqual(["p0", "p1"])
+      })
+    })
+
+    // An Action that commits while a chunk waits for one of its objects (an edit stands in for it:
+    // both commit through `edits.commit`). Where commits run side by side, the chunk waits on the
+    // row the Action holds, then reads it as the Action left it. Whole-version commits under
+    // SERIALIZABLE lost this race to a stream of Actions, run after run; one Action is enough to
+    // lose it once, which a stream only repeats. Removal proof, their path: commit chunks and edits with `isolation: "serializable"`
+    // (`projections/apply-chunk.ts`, `edits/commit.ts`). On PostgreSQL the chunk's snapshot then
+    // predates the Action, its lock fails with 40001, and it runs again.
+    test("commit a chunk on its first attempt when an Action commits beside it", async () => {
+      await withProject({ rows: 2, inFlight: 1 }, async (project, storage) => {
+        await project.run(peopleProjection.id, 1, persons(3))
+
+        const action = await project.holdEdit({
+          id: "rename",
+          kind: "object.patch",
+          ref: { objectTypeId: Person.id, primaryId: "p1" },
+          set: { name: "renamed" },
+          unset: [],
+          reset: [],
+        })
+        const running = project.run(
+          peopleProjection.id,
+          2,
+          ["p0", "p1", "p2"].map((id) => person({ id, email: `${id}@example.com` }))
+        )
+        await provider.waitForLockWait?.(storage, running)
+        action.release()
+        await action.committed
+        await running
+
+        expect(project.serializationRetries).toBe(0)
+        expect(await project.names()).toEqual(["p0", "renamed", "p2"])
+        expect(await project.emails()).toEqual([
+          "p0@example.com",
+          "p1@example.com",
+          "p2@example.com",
+        ])
       })
     })
 
@@ -868,6 +912,7 @@ function openProject(storage: Storage, options: ProjectOptions) {
   const stopped = new Map<string, Attempt>()
   let ticks = 0
   let edits = 0
+  let serializationRetries = 0
   let overtakes = false
   const contended = overtakeWhen(storage, () => {
     const due = overtakes
@@ -875,13 +920,16 @@ function openProject(storage: Storage, options: ProjectOptions) {
     return due
   })
 
-  const materializer = ({ ontology, projections }: Definitions) =>
+  const materializer = ({ ontology, projections }: Definitions, through: Storage = contended) =>
     createOntologyMaterializer({
       projectId: PROJECT,
       ontology,
       projections,
-      storage: contended,
+      storage: through,
       dependencies: {
+        onSerializationRetry: () => {
+          serializationRetries += 1
+        },
         batching: {
           projectionChunkRows: options.rows ?? 1,
           ...(options.bytes === undefined ? {} : { projectionChunkBytes: options.bytes }),
@@ -958,6 +1006,27 @@ function openProject(storage: Storage, options: ProjectOptions) {
         primitive: { kind: "projection", id: projectionId, runId: id },
       })
     )
+  }
+
+  async function edit(through: Storage, operations: readonly OntologyEditOperation[]) {
+    edits += 1
+    await materializer(definitions, through)
+      .withScope(
+        createTestingScope({
+          projectId: PROJECT,
+          executionId: "projection-chunks-contract-edits",
+          requestId: "projection-chunks-contract-request",
+          correlationId: "projection-chunks-contract-correlation",
+        })
+      )
+      .edits.commit({
+        mode: "atomic",
+        source: { kind: "runtime", requestId: `edit-${edits}` },
+        operations,
+        expectedObjects: [],
+        expectedLinks: [],
+        expectedLinkScopes: [],
+      })
   }
 
   async function objects(objectTypeId: string) {
@@ -1055,24 +1124,21 @@ function openProject(storage: Storage, options: ProjectOptions) {
     },
 
     async edit(...operations: readonly OntologyEditOperation[]): Promise<void> {
-      edits += 1
-      await materializer(definitions)
-        .withScope(
-          createTestingScope({
-            projectId: PROJECT,
-            executionId: "projection-chunks-contract-edits",
-            requestId: "projection-chunks-contract-request",
-            correlationId: "projection-chunks-contract-correlation",
-          })
-        )
-        .edits.commit({
-          mode: "atomic",
-          source: { kind: "runtime", requestId: `edit-${edits}` },
-          operations,
-          expectedObjects: [],
-          expectedLinks: [],
-          expectedLinkScopes: [],
-        })
+      await edit(contended, operations)
+    },
+
+    /** An edit that wrote everything and keeps its transaction open until `release`. */
+    async holdEdit(...operations: readonly OntologyEditOperation[]) {
+      const paused = pauseBefore(contended, "finalize")
+      const committed = edit(paused.storage, operations)
+      // An edit that fails never gets there: its error then shows, instead of a timeout.
+      await Promise.race([paused.reached, committed])
+      return { committed, release: paused.release }
+    },
+
+    /** How many commits, of runs and edits, ran their transaction again. */
+    get serializationRetries(): number {
+      return serializationRetries
     },
 
     object: (objectTypeId: string, primaryId: string) =>
