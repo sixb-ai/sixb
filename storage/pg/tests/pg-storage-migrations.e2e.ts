@@ -2656,6 +2656,45 @@ describe("Postgres storage migrations", () => {
     })
   })
 
+  test("rebuilds the link indexes without holding every query behind a long one", async () => {
+    // Removal proof: run 153's statements outside its `DO` block. Its lock then waits for the long
+    // query, every read of the table queues behind it, and the read below reaches its timeout.
+    const index = indexOf("153-link-source-row-indexes")
+    await withDatabase({ migrateThrough: index }, async (fixture) => {
+      const { connectionString, schemaName, context } = fixture
+      const long = createPgClient({ connectionString, schemaName, max: 1 })
+      const reader = createPgClient({ connectionString, schemaName, max: 1 })
+      try {
+        const { promise: begun, resolve: begin } = Promise.withResolvers<void>()
+        const { promise: released, resolve: release } = Promise.withResolvers<void>()
+        const longQuery = long.begin(async (tx) => {
+          await tx`SELECT count(*) FROM ontology_source_rows`
+          begin()
+          await released
+        })
+        await begun
+
+        const migrating = steps[index]!.up(context)
+        while (!(await waitsForTheTable(reader))) await Bun.sleep(20)
+
+        const read = await reader
+          .begin(async (tx) => {
+            await tx`SET LOCAL statement_timeout = '10s'`
+            return [...(await tx`SELECT count(*)::int AS count FROM ontology_source_rows`)]
+          })
+          .catch((error: unknown) => error)
+        release()
+        await longQuery
+        await migrating
+
+        expect(read).toEqual([{ count: 0 }])
+      } finally {
+        await long.end()
+        await reader.end()
+      }
+    })
+  }, 30_000)
+
   test("dirty migration history blocks storage migrations", async () => {
     // A started row above the applied ones: a dirty history has to block a schema that is
     // otherwise current, which is the case an operator actually meets after a migration was
@@ -2796,6 +2835,17 @@ async function withDatabase(
     await sql.end()
     await disposeTestStorage(storage)
   }
+}
+
+/** Whether a lock on `ontology_source_rows` was asked for and not granted yet. */
+async function waitsForTheTable(sql: SQL): Promise<boolean> {
+  const [row] = await sql<{ waits: boolean }[]>`
+    SELECT EXISTS (
+      SELECT 1 FROM pg_locks
+      WHERE relation = 'ontology_source_rows'::regclass AND NOT granted
+    ) AS waits
+  `
+  return row?.waits === true
 }
 
 function indexOf(id: string): number {
