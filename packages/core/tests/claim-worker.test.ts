@@ -1,3 +1,4 @@
+import { heapStats } from "bun:jsc"
 import { afterEach, describe, expect, jest, test } from "bun:test"
 import type { WorkWatch } from "../src/storage"
 import { ClaimWorker } from "../src/workers/claim-worker"
@@ -16,6 +17,12 @@ async function advance(ms: number): Promise<void> {
     jest.advanceTimersByTime(100)
     await flush()
   }
+}
+
+/** How many `AbortSignal`s the heap holds after a full collection. */
+function liveAbortSignals(): number {
+  Bun.gc(true)
+  return heapStats().objectTypeCounts.AbortSignal ?? 0
 }
 
 /** Resolves once `signal` aborts: a claim held until the worker stops. */
@@ -169,6 +176,24 @@ describe("ClaimWorker", () => {
 
     await advance(3_000)
     expect(worker.looks).toBe(3)
+    await worker.stop()
+  })
+
+  // Reproduce: race `asked` against `untilAborted(woken)` in `watchedIdleMs`; each look leaves a
+  // listener on its signal, which keeps the signal alive: a thousand more.
+  test("an idle worker that is never woken holds no more signals with each look", async () => {
+    jest.useFakeTimers()
+    const worker = new WatchingClaimWorker()
+    worker.nextReadyMs = async () => 100
+    await worker.start()
+    await worker.settle()
+
+    const before = liveAbortSignals()
+    await advance(100_000)
+    expect(worker.looks).toBe(1_000)
+    const after = liveAbortSignals()
+
+    expect(after - before).toBeLessThan(100)
     await worker.stop()
   })
 
