@@ -1,6 +1,7 @@
 /**
- * The roles `sixb serve` starts a process in. It sets `SIXB_ROLE` before it loads the project, so
- * the providers the project constructs size themselves for it.
+ * The roles `sixb serve` starts a process in, the one list of them (`ProductionRole` in `sixb`).
+ * It sets `SIXB_ROLE` before it loads the project, so the providers the project constructs size
+ * themselves for it.
  */
 export type ProcessRole = "web" | "orchestrator" | "worker" | "worker-group"
 
@@ -199,7 +200,10 @@ function readProcessRole(env: Env): ProcessRole | undefined {
   if (isProcessRole(role)) return role
 
   const roles = Object.keys(ROLE_CONNECTIONS).join(", ")
-  throw new Error(`[Sixb] SIXB_ROLE is '${role}': \`sixb serve\` sets it to ${roles}.`)
+  throw new Error(
+    `[Sixb] SIXB_ROLE is '${role}', which is no role of \`sixb serve\` (${roles}). Unset it: ` +
+      "`sixb serve` sets it for the process it starts."
+  )
 }
 
 function isProcessRole(role: string): role is ProcessRole {
