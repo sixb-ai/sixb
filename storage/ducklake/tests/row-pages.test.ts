@@ -145,8 +145,8 @@ describe("row width", () => {
     expect(await rowsOf(10, 16 * MiB)).toBe(122_880)
     expect(await rowsOf(10_000)).toBeGreaterThan(13_000)
     expect(await rowsOf(10_000)).toBeLessThan(13_500)
-    expect(await rowsOf(1024 * 1024)).toBe(127)
-    expect(await rowsOf(1024 * 1024, 32 * MiB)).toBe(31)
+    expect(await rowsOf(1024 * 1024)).toBe(128)
+    expect(await rowsOf(1024 * 1024, 32 * MiB)).toBe(32)
     expect(await rowsOf(2 * MiB, MiB)).toBe(1)
   })
 
@@ -159,8 +159,8 @@ describe("row width", () => {
       return pageRows(width, 128 * MiB)
     }
 
-    expect(await rowsOf("x")).toBe(127)
-    expect(await rowsOf("日")).toBe(42)
+    expect(await rowsOf("x")).toBe(128)
+    expect(await rowsOf("日")).toBe(43)
   })
 
   test("measure every row of the first page", async () => {
@@ -178,11 +178,20 @@ describe("row bytes", () => {
   const MiB = 1024 * 1024
   let files = 0
 
-  /** A file of row groups, each `[rows, bytes of each column]`, under a name no other test has. */
+  /**
+   * A file of row groups, each `[rows, bytes of each column]`, under a name no other test has. Its
+   * dictionary columns have their distinct values and nulls, or no distinct count (`null`), and
+   * what their dictionary page takes on disk.
+   */
   function file(
     columns: readonly string[],
     rowGroups: readonly (readonly [rows: number, bytes: readonly number[]])[],
-    options: { readonly dictionary?: readonly string[] } = {}
+    dictionary: Readonly<
+      Record<
+        string,
+        { readonly distinct: number | null; readonly nulls?: number; readonly stored?: number }
+      >
+    > = {}
   ) {
     const name = `s3://lake/row-bytes-${files++}.parquet`
     const rows = rowGroups.flatMap(([rowCount, bytes], rowGroup) =>
@@ -192,7 +201,12 @@ describe("row bytes", () => {
         row_group_num_rows: BigInt(rowCount),
         path_in_schema: column,
         total_uncompressed_size: BigInt(bytes[index]!),
-        dictionary: options.dictionary?.includes(column) === true,
+        dictionary: dictionary[column] !== undefined,
+        dictionary_bytes: BigInt(dictionary[column]?.stored ?? 0),
+        num_values: BigInt(rowCount),
+        stats_null_count: BigInt(dictionary[column]?.nulls ?? 0),
+        stats_distinct_count:
+          dictionary[column]?.distinct == null ? null : BigInt(dictionary[column].distinct),
       }))
     )
 
@@ -242,8 +256,9 @@ describe("row bytes", () => {
 
     // The next row group is larger than what is left: it starts the next page.
     expect(await within(bytes, 0, 32 * MiB, query)).toBe(1_000)
-    // One larger than a page: its rows on average.
-    expect(await within(bytes, 1_000, 32 * MiB, query)).toBe(199)
+    // One larger than a page: in equal parts, by its rows on average.
+    expect(await within(bytes, 1_000, 32 * MiB, query)).toBe(100)
+    expect(await within(bytes, 1_100, 32 * MiB, query)).toBe(100)
     expect(await within(bytes, 1_199, 32 * MiB, query)).toBe(1)
     expect(await within(bytes, 1_200, 64 * MiB, query)).toBe(200)
   })
@@ -306,36 +321,85 @@ describe("row bytes", () => {
     ]
 
     expect(await within(new RowBytes(segments, new Set(["id"])), 0, MiB, query)).toBe(1_000)
-    expect(await within(new RowBytes(segments, new Set(["body"])), 0, MiB, query)).toBe(33)
+    expect(await within(new RowBytes(segments, new Set(["body"])), 0, MiB, query)).toBe(34)
     // A column renamed since: the file has its old name.
     expect(await within(new RowBytes(segments, new Set(["text"])), 0, MiB, query)).toBe(33)
   })
 
-  test("count a row group that ended at its bytes as holding them, repeated values included", async () => {
-    // Red check: in RowBytes.width, leave out a row group's bytes when it ended at them; the row
-    // groups below then hold a page of 1,000 rows, 160 MB once decoded.
-    const repeated = file(
-      ["id", "body"],
-      [
-        [196, [1_568, 164_000]],
-        [196, [1_568, 164_000]],
-        [196, [1_568, 164_000]],
-        [196, [1_568, 164_000]],
-        [196, [1_568, 164_000]],
-        [20, [160, 164_000]],
-      ],
-      { dictionary: ["body"] }
-    )
-    const { query } = footers(repeated)
+  test("count a value a dictionary holds once for every row it is on", async () => {
+    // Red check: in decodedBytes, return a dictionary chunk's uncompressed size; the first page
+    // below then takes 250 rows of 100 KB, 25 MB once decoded.
+    const one = file(["body"], [[250, [102_438]]], { body: { distinct: 1 } })
+    const { query } = footers(one)
     const bytes = new RowBytes(
-      [{ block: 0n, file: repeated.name, rows: 1_000, firstFileRow: 0, lastFileRow: 999 }],
-      new Set(["id", "body"])
+      [{ block: 0n, file: one.name, rows: 250, firstFileRow: 0, lastFileRow: 249 }],
+      new Set(["body"])
     )
 
-    expect(await within(bytes, 0, 32 * MiB, query)).toBeLessThanOrEqual(210)
-    // The file's last row group may have ended with the file: what the read measured counts.
-    expect(await within(bytes, 980, 32 * MiB, query)).toBe(20)
-    expect(await within(bytes, 980, MiB, query, 160_000)).toBe(6)
+    expect(await within(bytes, 0, 8 * MiB, query)).toBe(63)
+  })
+
+  test("measure the rows first when a dictionary's values may be long", async () => {
+    // Red check: in decodedBytes, spread every dictionary evenly over its rows; the ten short
+    // values beside the long one then lend it their width, and a page takes all 250 rows, 25 MB.
+    const skewed = file(["body"], [[250, [102_541]]], { body: { distinct: 11 } })
+    // Four values on 873 rows, as compaction wrote them: 89 MB once decoded.
+    const four = file(["body"], [[873, [409_660]]], { body: { distinct: 4 } })
+    // Ten short values: their dictionary, under 4 KB, is spread evenly.
+    const status = file(["status"], [[122_880, [62_086]]], { status: { distinct: 10 } })
+    const { query } = footers(skewed, four, status)
+    const rowsOf = (written: typeof skewed, rows: number) =>
+      new RowBytes(
+        [{ block: 0n, file: written.name, rows, firstFileRow: 0, lastFileRow: rows - 1 }],
+        new Set(["body", "status"])
+      )
+
+    expect(await within(rowsOf(skewed, 250), 0, 8 * MiB, query)).toBe(FIRST_PAGE_ROWS)
+    expect(await within(rowsOf(skewed, 250), 0, 8 * MiB, query, 102_400)).toBe(63)
+    expect(await within(rowsOf(four, 873), 0, 8 * MiB, query)).toBe(FIRST_PAGE_ROWS)
+    expect(await within(rowsOf(status, 122_880), 0, 16 * MiB, query)).toBe(MAX_PAGE_ROWS)
+  })
+
+  test("take a dictionary to hold no less than it stores", async () => {
+    // Red check: in decodedBytes, leave out what the dictionary stores. Its indices, which run
+    // lengths shorten, then seem to take the whole chunk, and a page all of its rows, 12 GB.
+    const runs = file(["body"], [[122_880, [163_684]]], {
+      body: { distinct: 1_231, stored: 9_610 },
+    })
+    const { query } = footers(runs)
+    const bytes = new RowBytes(
+      [{ block: 0n, file: runs.name, rows: 122_880, firstFileRow: 0, lastFileRow: 122_879 }],
+      new Set(["body"])
+    )
+
+    expect(await within(bytes, 0, 64 * MiB, query)).toBe(FIRST_PAGE_ROWS)
+  })
+
+  test("leave a dictionary's indices and nulls out of its values", async () => {
+    // Red check: in decodedBytes, keep the bit of each null in the dictionary; this column of two
+    // short values then takes 5.5 KB a row, and a page of 64 MiB 12,208 rows.
+    const status = file(["status"], [[122_880, [26_732]]], {
+      status: { distinct: 2, nulls: 40_960 },
+    })
+    const { query } = footers(status)
+    const bytes = new RowBytes(
+      [{ block: 0n, file: status.name, rows: 122_880, firstFileRow: 0, lastFileRow: 122_879 }],
+      new Set(["status"])
+    )
+
+    expect(await within(bytes, 0, 64 * MiB, query)).toBe(MAX_PAGE_ROWS)
+  })
+
+  test("measure the rows first when a dictionary has no distinct count", async () => {
+    const unknown = file(["body"], [[250, [102_438]]], { body: { distinct: null } })
+    const { query } = footers(unknown)
+    const bytes = new RowBytes(
+      [{ block: 0n, file: unknown.name, rows: 250, firstFileRow: 0, lastFileRow: 249 }],
+      new Set(["body"])
+    )
+
+    expect(await within(bytes, 0, 8 * MiB, query)).toBe(FIRST_PAGE_ROWS)
+    expect(await within(bytes, 0, 8 * MiB, query, 102_400)).toBe(63)
   })
 
   test("never size a page below the width the read measured", async () => {
@@ -347,6 +411,6 @@ describe("row bytes", () => {
     )
 
     expect(await within(bytes, 0, MiB, query)).toBe(1_000)
-    expect(await within(bytes, 0, MiB, query, 10_000)).toBe(104)
+    expect(await within(bytes, 0, MiB, query, 10_000)).toBe(100)
   })
 })

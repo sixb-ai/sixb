@@ -1,5 +1,4 @@
-import { type DuckDbRow, getBigIntLike, getString } from "./duckdb-row"
-import { ROW_GROUP_BYTES, ROW_GROUP_ROWS } from "./row-group-size"
+import { type DuckDbRow, getBigIntLike, getOptionalBigIntLike, getString } from "./duckdb-row"
 import { quoteSqlString } from "./sql"
 
 /** Footers kept: about 2 KB each for a file of a few row groups. */
@@ -22,13 +21,9 @@ export type FooterQuery = (sql: string) => Promise<readonly DuckDbRow[]>
 /** A row group as its file's footer describes it. */
 interface RowGroup {
   readonly rows: number
-  /** Its file ends with it: it may have ended there, not at its bytes. */
-  readonly last: boolean
-  /** Top-level column names, and what each column takes uncompressed. */
+  /** Top-level column names, and what each column takes decoded: NaN when its footer cannot say. */
   readonly columns: readonly string[]
   readonly bytes: Float64Array
-  /** Columns written with a dictionary, whose uncompressed size counts a repeated value once. */
-  readonly dictionary: Uint8Array
 }
 
 /**
@@ -53,15 +48,9 @@ interface Run {
  * here fit in a page". It comes from the footers of the files that hold them, and is never less
  * than the width the read measured so far (see `RowWidth`).
  *
- * A footer tells what a row group's columns take uncompressed, not how its rows share it: a page
- * takes whole row groups, each at what it all takes, since a few of its rows can take most of it.
- * Only a row group larger than a page is split, by its rows on average.
- *
- * That size counts a value a dictionary repeats only once. But the lake ends a row group once its
- * decoded rows reach `ROW_GROUP_BYTES` (see `row-group-size.ts`): one with a dictionary that ended
- * before `ROW_GROUP_ROWS`, and before its file did, is taken to hold that much. A file's last row
- * group, at most `ROW_GROUP_BYTES` too, can still undercount a repeated value, which the measured
- * width then catches.
+ * A footer tells what a row group's columns take (see `decodedBytes`), not how its rows share it:
+ * a page takes whole row groups, each at what it all takes, since a few of its rows can take most
+ * of it. Only a row group larger than a page is split, in equal parts by its rows on average.
  */
 export class RowBytes {
   /** Where each segment starts among the version's rows. */
@@ -103,7 +92,10 @@ export class RowBytes {
       const take = Math.min(run.rows, options.maxRows - rows)
       const groupBytes = run.groupRows * width
       if (groupBytes > left) {
-        if (rows === 0) rows = Math.min(take, Math.floor(left / width))
+        // It starts the next page, unless it is larger than a page: then it is read in equal
+        // parts, by its rows on average.
+        if (rows === 0)
+          rows = Math.min(take, Math.ceil(run.groupRows / Math.ceil(groupBytes / bytes)))
         break
       }
 
@@ -223,28 +215,18 @@ export class RowBytes {
     return runs
   }
 
-  /** What a row of the row group takes, of the columns read. */
-  private width(rowGroup: RowGroup): number {
+  /** What a row of the row group takes, of the columns read, or `undefined` if its footer cannot say. */
+  private width(rowGroup: RowGroup): number | undefined {
     // A column renamed since the file was written has its old name there: count every column.
     const byName = [...this.columns].every((name) => rowGroup.columns.includes(name))
 
     let bytes = 0
-    let all = 0
-    let readsDictionary = false
     for (let column = 0; column < rowGroup.columns.length; column++) {
-      all += rowGroup.bytes[column]!
       if (byName && !this.columns.has(rowGroup.columns[column]!)) continue
-
       bytes += rowGroup.bytes[column]!
-      readsDictionary ||= rowGroup.dictionary[column] === 1
     }
 
-    const endedAtItsBytes = !rowGroup.last && rowGroup.rows < ROW_GROUP_ROWS
-    if (endedAtItsBytes && readsDictionary) {
-      bytes += Math.max(0, ROW_GROUP_BYTES - all)
-    }
-
-    return bytes / rowGroup.rows
+    return Number.isNaN(bytes) ? undefined : bytes / rowGroup.rows
   }
 }
 
@@ -257,7 +239,11 @@ function footerSql(files: readonly string[]): string {
       row_group_num_rows,
       path_in_schema,
       total_uncompressed_size,
-      dictionary_page_offset IS NOT NULL AS dictionary
+      dictionary_page_offset IS NOT NULL AS dictionary,
+      coalesce(data_page_offset - dictionary_page_offset, 0) AS dictionary_bytes,
+      num_values,
+      stats_null_count,
+      stats_distinct_count
     FROM parquet_metadata([${files.map(quoteSqlString).join(", ")}])
     WHERE NOT starts_with(path_in_schema, '_ducklake_internal')
     ORDER BY file_name, row_group_id, column_id
@@ -279,20 +265,61 @@ function rowGroupsOf(rows: readonly DuckDbRow[]): Map<string, readonly RowGroup[
 
   const files = new Map<string, readonly RowGroup[]>()
   for (const [file, byRowGroup] of chunks) {
-    const groups = [...byRowGroup.values()]
     files.set(
       file,
-      groups.map((columns, index) => ({
+      [...byRowGroup.values()].map((columns) => ({
         rows: Number(getBigIntLike(columns[0]!, "row_group_num_rows")),
-        last: index === groups.length - 1,
         columns: columns.map((column) => getString(column, "path_in_schema").split(", ")[0]!),
-        bytes: Float64Array.from(columns, (column) =>
-          Number(getBigIntLike(column, "total_uncompressed_size"))
-        ),
-        dictionary: Uint8Array.from(columns, (column) => (column.dictionary === true ? 1 : 0)),
+        bytes: Float64Array.from(columns, decodedBytes),
       }))
     )
   }
 
   return files
+}
+
+/**
+ * A dictionary under this size holds short values: however unevenly its rows use them, none takes
+ * a page's worth. Spread evenly over its rows, it counts its headers, a few hundred bytes, too many.
+ */
+const SHORT_DICTIONARY_BYTES = 4_096
+
+/**
+ * What a column chunk takes decoded, or NaN when its footer cannot say.
+ *
+ * Uncompressed, a chunk written with a dictionary holds each of its distinct values once, then an
+ * index for each value and a bit for each null: what is left beyond those is the dictionary, which
+ * takes no less than it does on disk. The footer does not say how often each value is used, which
+ * matters only for long ones: one on nearly every row, beside a few short ones, takes nearly the
+ * whole dictionary a row. A dictionary of one value, on every row, or of short values is spread
+ * evenly over its rows; one of several long values, or without its distinct count, is unknown.
+ */
+function decodedBytes(chunk: DuckDbRow): number {
+  const uncompressed = Number(getBigIntLike(chunk, "total_uncompressed_size"))
+  if (chunk.dictionary !== true) {
+    return uncompressed
+  }
+
+  const distinctCount = getOptionalBigIntLike(chunk, "stats_distinct_count")
+  if (distinctCount === undefined) {
+    return Number.NaN
+  }
+
+  const distinct = Number(distinctCount)
+  if (distinct === 0) {
+    return uncompressed
+  }
+
+  const nulls = Number(getOptionalBigIntLike(chunk, "stats_null_count") ?? 0n)
+  const values = Number(getBigIntLike(chunk, "num_values")) - nulls
+  const indices = Math.ceil((values * Math.ceil(Math.log2(distinct))) / 8)
+  const nullBits = nulls > 0 ? Math.ceil((values + nulls) / 8) : 0
+  const stored = Number(getBigIntLike(chunk, "dictionary_bytes"))
+  const dictionary = Math.max(stored, uncompressed - indices - nullBits)
+
+  if (distinct > 1 && dictionary >= SHORT_DICTIONARY_BYTES) {
+    return Number.NaN
+  }
+
+  return Math.max(uncompressed, (values * dictionary) / distinct)
 }

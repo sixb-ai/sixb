@@ -1,5 +1,4 @@
 import { LakeStorageError } from "@sixb/core/lake-storage"
-import { ROW_GROUP_ROWS } from "./row-group-size"
 
 /**
  * Row ids a block covers: the unit a read counts rows by. A DuckDB vector, so that a page of whole
@@ -14,7 +13,7 @@ export const BLOCK_ROW_IDS = 2_048
 export const FIRST_PAGE_ROWS = 64
 
 /** A row group of narrow rows as DuckDB writes it: a larger page decodes no less for each row. */
-export const MAX_PAGE_ROWS = ROW_GROUP_ROWS
+export const MAX_PAGE_ROWS = 122_880
 
 /** What a page of wide rows holds at most: several row groups (see `row-group-size.ts`). */
 const MAX_PAGE_BYTES = 128 * 1024 * 1024

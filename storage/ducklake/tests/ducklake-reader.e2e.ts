@@ -271,7 +271,7 @@ describe("DuckLake reader lifecycle", () => {
     /** An eighth of 256 MiB for each page, the one operation a DuckDB file catalog runs. */
     const pageBytes = (256 * 1024 * 1024) / 8
 
-    /** Reads every row in order, and returns how many of the wide ones each page held. */
+    /** Reads every row in order, and returns what the bodies of each page take. */
     async function readAll(
       lake: DuckLakeStorage,
       bodyOf: (id: number) => string | null,
@@ -290,9 +290,9 @@ describe("DuckLake reader lifecycle", () => {
         // The rows have every row id from 0.
         return queryRows.mock.calls.map(([sql]) => {
           const { from, to } = pageRange(sql)
-          let wide = 0
-          for (let id = from; id < Math.min(to, rows); id++) if (bodyOf(id) !== null) wide++
-          return wide
+          let bytes = 0
+          for (let id = from; id < Math.min(to, rows); id++) bytes += bodyOf(id)?.length ?? 0
+          return bytes
         })
       } finally {
         queryRows.mockRestore()
@@ -309,7 +309,7 @@ describe("DuckLake reader lifecycle", () => {
 
         const pages = await readAll(lake, bodyOf, rows)
         expect(pages.length).toBeGreaterThan(5)
-        for (const wide of pages) expect(wide * body.length).toBeLessThanOrEqual(pageBytes)
+        for (const bytes of pages) expect(bytes).toBeLessThanOrEqual(pageBytes)
       })
     })
 
@@ -322,8 +322,8 @@ describe("DuckLake reader lifecycle", () => {
         const rows = 1_000 + BLOCK_ROW_IDS + 1
         await writeDocuments(options, [{ from: 0, to: rows, bodyOf }])
 
-        for (const wide of await readAll(lake, bodyOf, rows)) {
-          expect(wide * body.length).toBeLessThanOrEqual(pageBytes)
+        for (const bytes of await readAll(lake, bodyOf, rows)) {
+          expect(bytes).toBeLessThanOrEqual(pageBytes)
         }
       })
     })
@@ -347,15 +347,15 @@ describe("DuckLake reader lifecycle", () => {
           { dataFiles: 1 },
         ])
 
-        for (const wide of await readAll(lake, bodyOf, rows)) {
-          expect(wide * body.length).toBeLessThanOrEqual(pageBytes)
+        for (const bytes of await readAll(lake, bodyOf, rows)) {
+          expect(bytes).toBeLessThanOrEqual(pageBytes)
         }
       })
     })
 
     test("counts a value repeated on every row once for each row", async () => {
-      // Red check: in RowBytes.width, leave out a row group's bytes when it ended at them. The
-      // file stores the value once, and the first page takes every row: "Out of Memory Error".
+      // Red check: in decodedBytes, return a dictionary chunk's uncompressed size. The file stores
+      // the value once, and the first page takes every row: "Out of Memory Error".
       await withLake({}, async (lake, options) => {
         const bodyOf = () => body
         const rows = BLOCK_ROW_IDS + 1
@@ -363,7 +363,35 @@ describe("DuckLake reader lifecycle", () => {
 
         const pages = await readAll(lake, bodyOf, rows)
         expect(pages.length).toBeGreaterThan(5)
-        for (const wide of pages) expect(wide * body.length).toBeLessThanOrEqual(pageBytes)
+        for (const bytes of pages) expect(bytes).toBeLessThanOrEqual(pageBytes)
+      })
+    })
+
+    test("counts a value repeated on the rows of many small files once for each row", async () => {
+      // Red check: in decodedBytes, return a dictionary chunk's uncompressed size, or spread every
+      // dictionary evenly over its rows. Each file stores its template once, beside ten short
+      // values, and the first page takes the rows of every file: "Out of Memory Error".
+      await withLake({}, async (lake, options) => {
+        // One sync run after another, each carrying one account's 100 KB template on nearly every
+        // row, and a short note of its own on the first ten.
+        const runs = 12
+        const runRows = 250
+        const templateOf = (run: number) =>
+          `<html>${run} ${"<p>boilerplate</p>".repeat((100 * 1024) / 18)}</html>`
+        const bodyOf = (id: number) =>
+          id % runRows < 10 ? `note ${id}` : templateOf(Math.floor(id / runRows))
+        await writeDocuments(
+          options,
+          Array.from({ length: runs }, (_, run) => ({
+            from: run * runRows,
+            to: (run + 1) * runRows,
+            bodyOf,
+          }))
+        )
+
+        for (const bytes of await readAll(lake, bodyOf, runs * runRows)) {
+          expect(bytes).toBeLessThanOrEqual(pageBytes)
+        }
       })
     })
 
@@ -417,14 +445,17 @@ describe("DuckLake reader lifecycle", () => {
       const notes = defineDataset("reader.notes", {
         schema: [col("id", "int64"), col("body", "string")],
       })
-      // A page of these is shorter than a block: its size comes from memory alone.
-      const body = "x".repeat(20_000)
+      // A page of these is shorter than a block: its size comes from memory alone. Each row has a
+      // body of its own, which Parquet stores as it is.
+      const bodyOf = (id: number) => `${String(id).padStart(4, "0")} ${"x".repeat(20_000)}`
       const rows = 4_200
+      /** An eighth of 256 MiB for each page, the one operation a DuckDB file catalog runs. */
+      const pageBytes = (256 * 1024 * 1024) / 8
       await lake.createDataset(notes)
       const write = await lake.beginWrite({ dataset: notes, mode: "snapshot" })
       await write.writeRows(
         (async function* () {
-          for (let id = 0; id < rows; id++) yield { id, body }
+          for (let id = 0; id < rows; id++) yield { id, body: bodyOf(id) }
         })()
       )
       await write.commit()
@@ -438,16 +469,19 @@ describe("DuckLake reader lifecycle", () => {
       }
 
       try {
+        // Whole row groups, those that fit in a page.
         const alone = await firstPage()
-        expect(alone).toBeGreaterThan(1_000)
         expect(alone).toBeLessThan(BLOCK_ROW_IDS)
+        expect(alone * bodyOf(0).length).toBeGreaterThan(pageBytes / 2)
+        expect(alone * bodyOf(0).length).toBeLessThanOrEqual(pageBytes)
 
         // A read that holds its first page, as a pipeline holds one input while it reads another.
         const other = lake.readRows({ datasetId: notes.id })[Symbol.asyncIterator]()
         try {
           await other.next()
           const beside = await firstPage()
-          expect(Math.abs(beside - alone / 2)).toBeLessThanOrEqual(1)
+          expect(beside * bodyOf(0).length).toBeLessThanOrEqual(pageBytes / 2)
+          expect(beside * bodyOf(0).length).toBeGreaterThan(pageBytes / 4)
         } finally {
           await other.return?.()
         }
