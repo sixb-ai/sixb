@@ -55,6 +55,11 @@ A web server, an orchestrator or a branch gets 1, workers 2, a process outside `
 explicit value wins over a role's budget; against `SIXB_DB_CONNECTIONS` it must fit, or the
 constructor throws and names the budget that would.
 
+A budget gives the lake 4 operations at most, from `SIXB_DB_CONNECTIONS=18` on: with it set, a
+`maxConcurrentOperations` above 4 is refused. To run more, leave `SIXB_DB_CONNECTIONS` unset and size
+the storage's pool with its own `max`; the process then holds that pool, the 2 connections beside
+it, and 2 for each operation.
+
 In a process on a branch, production's lake only opens the branch: finding it attaches production's
 catalog, and `branches.open` closes production's runtime after, so only the branch's lake holds
 catalog connections.
