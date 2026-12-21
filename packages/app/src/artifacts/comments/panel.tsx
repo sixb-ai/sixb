@@ -13,7 +13,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@sixb/ui/components"
-import { useLocale } from "@sixb/ui/lib/i18n"
 import { cn } from "@sixb/ui/lib/utils"
 import {
   Check,
@@ -32,6 +31,7 @@ import { GuestBadge } from "../guest-badge"
 import { useArtifactMessages } from "../messages"
 import { PersonAvatar } from "../person-avatar"
 import { IconButton, SidePanel } from "../side-panel"
+import { useWhen } from "../use-when"
 import {
   type ArtifactComment,
   CommentActionError,
@@ -521,20 +521,6 @@ function Message({
       </p>
     </div>
   )
-}
-
-/** A moment, as the reader reads it: the time alone today, the date with it before. */
-function useWhen(): (iso: string) => string {
-  const locale = useLocale()
-  return (iso) => {
-    const date = new Date(iso)
-    const today = date.toDateString() === new Date().toDateString()
-    return date.toLocaleString(locale, {
-      ...(today ? {} : { month: "short", day: "numeric" }),
-      hour: "numeric",
-      minute: "2-digit",
-    })
-  }
 }
 
 function Empty({ title, hint }: { readonly title: string; readonly hint?: ReactNode }) {

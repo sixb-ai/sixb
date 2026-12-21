@@ -7,7 +7,7 @@ import { isUpdate, publishedArtifact, publishTitle } from "./interpret"
 
 /**
  * A publish in the work trace: what it published, with any warnings, or why it was refused. The
- * answer's cards show the result; this row keeps each attempt. A write to an open version names
+ * answer's rows show the result; this row keeps each attempt. A write to an open version names
  * no version: the version is the current one, which changes until someone creates it. A call from
  * before open versions published a version for good, which it names.
  */

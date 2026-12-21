@@ -261,7 +261,7 @@ describe("the viewer", () => {
         <Viewer
           target={input.target ?? { type: "artifact", artifactId: ARTIFACT_ID }}
           onTargetChange={() => {}}
-          chrome={{ onClose: () => {}, fullPageHref: artifactHref(ARTIFACT_ID) }}
+          chrome={{ fullPageHref: artifactHref(ARTIFACT_ID) }}
         />
       </Wrap>
     )

@@ -33,27 +33,17 @@ const PILL =
  */
 export function ArtifactHolders({ artifactId }: { readonly artifactId: string }) {
   const messages = useArtifactMessages().viewer
-  const { data } = useQuery({
-    ...listArtifactHoldersOptions({ path: { artifactId } }),
-    staleTime: HOLDERS_STALE_MS,
-    retry: false,
-  })
-  const label = useHolderLabel()
-  const guest = useSharedGuest() !== null
-
-  const holders = data?.holders ?? []
+  const { holders, hasMore, label, opens } = useArtifactHolders(artifactId)
   const [first] = holders
   if (!first) return null
 
-  const others = holders.length - 1 + (data?.hasMore ? 1 : 0)
+  const others = holders.length - 1 + (hasMore ? 1 : 0)
   const named =
     others === 0
       ? `${messages.belongsTo} ${label(first)}`
-      : messages.belongsToMany(holders.length, data?.hasMore ?? false)
+      : messages.belongsToMany(holders.length, hasMore)
 
-  // A shared link's guest reads the objects their link shares, not the app's pages about them:
-  // the pill says what holds the artifact, and goes nowhere.
-  if (guest) {
+  if (!opens) {
     return (
       <span title={named} aria-label={named} className={cn(PILL, "hover:border-border/80")}>
         <ObjectIcon />
@@ -150,6 +140,23 @@ function HolderMenu({
       </DropdownMenuContent>
     </DropdownMenu>
   )
+}
+
+/** The objects an artifact belongs to that the reader can see, and how each reads. */
+export function useArtifactHolders(artifactId: string) {
+  const { data } = useQuery({
+    ...listArtifactHoldersOptions({ path: { artifactId } }),
+    staleTime: HOLDERS_STALE_MS,
+    retry: false,
+  })
+  return {
+    holders: data?.holders ?? [],
+    hasMore: data?.hasMore ?? false,
+    label: useHolderLabel(),
+    // A shared link's guest reads the objects their link shares, not the app's pages about them:
+    // a holder says what holds the artifact, and goes nowhere.
+    opens: useSharedGuest() === null,
+  }
 }
 
 /**

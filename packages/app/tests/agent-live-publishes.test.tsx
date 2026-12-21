@@ -44,7 +44,17 @@ const published: NormalizedPart = {
 function Conversation({ live }: { readonly live: LiveRunState }) {
   useLivePublishes(live)
   const panel = useArtifactPanel()
-  return <output data-testid="open">{panel?.openKey ?? "none"}</output>
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => panel?.open({ type: "artifact", artifactId: "art_reading0002" })}
+      >
+        Read another
+      </button>
+      <output data-testid="open">{panel?.openKey ?? "none"}</output>
+    </>
+  )
 }
 
 /** A conversation whose run publishes its first artifact once it is on screen. */
@@ -85,6 +95,26 @@ describe("a run's first publish", () => {
     // with no room beside it opens the panel as one, as a phone does. Reproduce by dropping the
     // presentation check from useLivePublishes: the artifact opens.
     expect(await publishInto(true, "run_docked")).toBe("none")
+  })
+
+  test("leaves the reader on what they are reading, and waits in a tab of its own", async () => {
+    // Reproduce by dropping `!reading` from useLivePublishes: the review takes the other's place.
+    const cache = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
+    const ui = (parts: readonly NormalizedPart[]) => (
+      <QueryClientProvider client={cache}>
+        <MemoryRouter>
+          <ArtifactPanelRoot scopeKey="thread">
+            <Conversation live={{ ...createLiveRunState("run_reading"), active: true, parts }} />
+          </ArtifactPanelRoot>
+        </MemoryRouter>
+      </QueryClientProvider>
+    )
+    const view = render(ui([]))
+    await act(async () => view.getByText("Read another").click())
+    await act(async () => view.rerender(ui([published])))
+    expect(view.getByTestId("open").textContent).toBe("artifact:art_reading0002")
+    expect(view.getAllByRole("tab").length).toBe(2)
+    expect(view.getAllByRole("tab")[1]?.textContent).toEndWith(", Updated")
   })
 
   test("leaves it to its card on a phone that opens the conversation mid-run", async () => {

@@ -16,9 +16,10 @@ import type { NormalizedPart, NormalizedTool } from "../src/agent/parts"
 import { turnArtifacts, unpublishedTitles } from "../src/agent/publish-artifact/interpret"
 import { PublishArtifactToolView } from "../src/agent/publish-artifact/publish-artifact-tool-view"
 import { builtInToolView } from "../src/agent/tool-views/built-in"
-import { versionChanges, versionSummary } from "../src/artifacts/card-details"
-import { documentOpening, previewColumns } from "../src/artifacts/card-preview"
-import { en as artifactsEn } from "../src/artifacts/messages"
+import { documentOpening, previewColumns } from "../src/artifacts/card-content"
+import { versionChanges, versionGlance, versionSummary } from "../src/artifacts/card-details"
+import { ArtifactCardFace } from "../src/artifacts/card-preview"
+import { en as artifactsEn, fr as artifactsFr } from "../src/artifacts/messages"
 import { fileSheetModel } from "../src/artifacts/renderers/sheet/model"
 import { artifactVersion, failFileText, seedVersion, textFiles } from "./helpers/artifacts"
 
@@ -75,7 +76,7 @@ describe("what a turn published", () => {
     { kind: "text", text: "Both are ready." },
   ]
 
-  test("is one card per artifact, at the last version the turn published", () => {
+  test("is one row per artifact, at the last version the turn published", () => {
     expect(turnArtifacts(parts).map((artifact) => [artifact.artifactId, artifact.version])).toEqual(
       [
         ["art_review0001", 2],
@@ -87,10 +88,10 @@ describe("what a turn published", () => {
     expect(html).toContain('aria-label="Published in this response"')
     expect(html.match(/aria-label="Open /g)).toHaveLength(2)
     expect(html).toContain('aria-label="Open Q3 review"')
-    // The turn created both, so both are cards; a card says what it is, not which version.
+    // The turn created both, so each row says what it is, not which version.
     expect(turnArtifacts(parts).map((artifact) => artifact.created)).toEqual([true, true])
     expect(html).not.toContain("Q3 review draft")
-    // The cards close the answer, after its text.
+    // The rows close the answer, after its text.
     expect(html.indexOf("Both are ready.")).toBeLessThan(html.indexOf("Published in this response"))
   })
 
@@ -188,9 +189,9 @@ describe("what a turn wrote to the current version", () => {
   })
 })
 
-describe("an artifact's cards across turns", () => {
-  test("only the card of the version that is open reads as open", () => {
-    // Reproduce by letting useIsOpen match on the artifact alone: both cards read as open.
+describe("an artifact's rows across turns", () => {
+  test("only the row of the version that is open reads as open", () => {
+    // Reproduce by letting useIsOpen match on the artifact alone: both rows read as open.
     const html = render(
       <MemoryRouter>
         <ArtifactPanelRoot
@@ -209,7 +210,7 @@ describe("an artifact's cards across turns", () => {
 })
 
 describe("what a turn could not publish", () => {
-  test("is said where the card would be, once the turn is over", () => {
+  test("is said where the row would be, once the turn is over", () => {
     // Reproduce by dropping the NotPublished blocks from AssistantBody: only the work, collapsed,
     // would show the refusals, and the answer may still claim the deliverable is ready.
     const parts: NormalizedPart[] = [
@@ -239,63 +240,142 @@ describe("what a turn could not publish", () => {
   })
 })
 
-describe("an artifact card's preview", () => {
-  /**
-   * A card for version 1 of an artifact whose files the cache already holds: the texts, read, and
-   * the `failed` paths, which could not be.
-   */
-  function card(
-    kind: "document" | "sheet" | "file",
-    texts: Record<string, string>,
-    options: {
-      readonly files?: GetArtifactVersionResponse["files"]
-      readonly failed?: readonly string[]
-    } = {}
-  ): string {
-    const artifactId = "art_preview001"
-    const queryClient = new QueryClient({
-      // A failed read stays failed, as it is once the card's own attempt has failed.
-      defaultOptions: {
-        queries: { enabled: false, staleTime: Number.POSITIVE_INFINITY, retryOnMount: false },
+interface CachedArtifact {
+  readonly files?: GetArtifactVersionResponse["files"]
+  readonly failed?: readonly string[]
+  readonly outline?: GetArtifactVersionResponse["outline"]
+}
+
+/**
+ * An artifact whose version 1 the cache already holds, as its large `card` or as the `row` of the
+ * response that published it. The texts are read, and the `failed` paths could not be.
+ */
+function cached(
+  shape: "card" | "row",
+  kind: "document" | "sheet" | "file",
+  texts: Record<string, string>,
+  options: CachedArtifact = {}
+): string {
+  const artifactId = "art_preview001"
+  const queryClient = new QueryClient({
+    // A failed read stays failed, as it is once the card's own attempt has failed.
+    defaultOptions: {
+      queries: { enabled: false, staleTime: Number.POSITIVE_INFINITY, retryOnMount: false },
+    },
+  })
+  const files = options.files ?? textFiles(texts)
+  const version = artifactVersion({
+    artifactId,
+    title: "Q3 numbers",
+    entry:
+      kind === "sheet"
+        ? "workbook.json"
+        : kind === "document"
+          ? "document.md"
+          : (files[0]?.path ?? ""),
+    files,
+    outline:
+      options.outline ??
+      (kind === "sheet"
+        ? { kind, sheets: [{ name: "Summary", rows: 2, columns: [] }], charts: [] }
+        : kind === "document"
+          ? { kind, headings: [] }
+          : { kind, mediaType: files[0]?.file.mediaType ?? "" }),
+  })
+  seedVersion(queryClient, version, texts)
+  for (const path of options.failed ?? []) failFileText(queryClient, version, path)
+  const parts: NormalizedPart[] = [
+    {
+      kind: "tool",
+      tool: {
+        toolName: "publish_artifact",
+        state: "output-available",
+        input: { title: "Q3 numbers" },
+        output: { artifactId, version: 1, kind, title: "Q3 numbers", warnings: [] },
       },
-    })
-    const files = options.files ?? textFiles(texts)
-    const version = artifactVersion({
-      artifactId,
-      title: "Q3 numbers",
-      entry:
-        kind === "sheet"
-          ? "workbook.json"
-          : kind === "document"
-            ? "document.md"
-            : (files[0]?.path ?? ""),
-      files,
-      outline:
-        kind === "sheet"
-          ? { kind, sheets: [{ name: "Summary", rows: 2, columns: [] }], charts: [] }
-          : kind === "document"
-            ? { kind, headings: [] }
-            : { kind, mediaType: files[0]?.file.mediaType ?? "" },
-    })
-    seedVersion(queryClient, version, texts)
-    for (const path of options.failed ?? []) failFileText(queryClient, version, path)
-    const parts: NormalizedPart[] = [
-      {
-        kind: "tool",
-        tool: {
-          toolName: "publish_artifact",
-          state: "output-available",
-          input: { title: "Q3 numbers" },
-          output: { artifactId, version: 1, kind, title: "Q3 numbers", warnings: [] },
-        },
-      },
-    ]
-    return renderToStaticMarkup(
-      <QueryClientProvider client={queryClient}>
+    },
+  ]
+  return renderToStaticMarkup(
+    <QueryClientProvider client={queryClient}>
+      {shape === "card" ? (
+        <ArtifactCardFace kind={kind} title="Q3 numbers" version={version} loading={false} />
+      ) : (
         <AssistantBody parts={parts} />
-      </QueryClientProvider>
+      )}
+    </QueryClientProvider>
+  )
+}
+
+describe("an artifact's row", () => {
+  const row = cached.bind(null, "row")
+
+  test("draws a document from its outline, without fetching the document", () => {
+    // Reproduce by titling the thumbnail from the document's text: a document that did not load
+    // shows its artifact's title.
+    const html = row(
+      "document",
+      { "document.md": "" },
+      {
+        failed: ["document.md"],
+        outline: {
+          kind: "document",
+          headings: [
+            { depth: 1, text: "Northwind renewal", slug: "northwind-renewal" },
+            { depth: 2, text: "Risks", slug: "risks" },
+          ],
+        },
+      }
     )
-  }
+    expect(html).toContain(">Northwind renewal<")
+    expect(html).toContain(">Q3 numbers<")
+    expect(html).toContain(">Document<")
+  })
+
+  test("draws a sheet's chart, and says how many there are", () => {
+    const html = row(
+      "sheet",
+      {
+        "workbook.json": JSON.stringify({
+          sheets: [{ name: "Spend", columns: {} }],
+          charts: [{ name: "spend", type: "pie", sheet: "Spend", x: "Part", y: "Cost" }],
+        }),
+        "sheets/Spend.csv": "Part,Cost\nMotors,30\nFilters,10\n",
+      },
+      {
+        outline: {
+          kind: "sheet",
+          sheets: [{ name: "Spend", rows: 2, columns: [] }],
+          charts: ["spend"],
+        },
+      }
+    )
+    expect(html.match(/<circle /g)).toHaveLength(2)
+    // A donut's legend needs room to be read. Reproduce by leaving `legend` on in WorkbookFace.
+    expect(html).not.toContain("Motors")
+    expect(html).toContain(">Sheet · 1 chart<")
+  })
+
+  test("stops loading when a file is too large to read or did not load, and shows its format", () => {
+    // Reproduce by showing the pulsing lines whenever the text is missing: the row pulses for good.
+    const html = row(
+      "file",
+      {},
+      { files: textFiles({ "notes.txt": "Call the depot." }), failed: ["notes.txt"] }
+    )
+    expect(html).not.toContain("animate-pulse")
+    expect(html).toContain(">txt<")
+    expect(html).toContain(">TXT<")
+  })
+
+  test("links to the artifact's page where there is no panel to open it in", () => {
+    expect(row("document", { "document.md": "# Q3" })).toMatch(
+      /<a href="[^"]*art_preview001[^"]*"[^>]*aria-label="Open Q3 numbers"/
+    )
+  })
+})
+
+describe("an artifact card's preview", () => {
+  const card = cached.bind(null, "card")
 
   test("shows a sheet's first rows, formatted for a glance", () => {
     const html = card("sheet", {
@@ -427,7 +507,7 @@ describe("an artifact a turn revised", () => {
       ],
     })
 
-  test("is a line, since its card is already in the conversation", () => {
+  test("is a row that says which version it is", () => {
     const parts = [
       publish("art_review0001", 1, "Q3 review"),
       publish("art_review0001", 3, "Q3 review"),
@@ -500,6 +580,21 @@ describe("an artifact a turn revised", () => {
     ).toEqual(["Added 2 sections", "Removed Risks"])
     // Edits inside a section leave the structure as it was.
     expect(versionChanges(sections(["Summary"]), sections(["Summary"]), artifactsEn)).toEqual([])
+  })
+
+  test("says one thing about an artifact in its row", () => {
+    expect(versionGlance(sheets(["Overview", "Cases"], ["a"]), artifactsEn)).toBe("Sheet · 1 chart")
+    expect(versionGlance(sheets(["Overview", "Cases"]), artifactsEn)).toBe("Sheet · 2 sheets")
+    expect(versionGlance(sheets(["Overview"]), artifactsEn)).toBe("Sheet · 4 rows")
+    expect(versionGlance(sheets(["Overview"]), artifactsFr)).toBe("Feuille · 4 lignes")
+    expect(versionGlance(sections(["Summary", "Risks"]), artifactsEn)).toBe("Document")
+    expect(versionGlance(version({ kind: "slides", slides: [{}, {}] }), artifactsEn)).toBe(
+      "Slides · 2 slides"
+    )
+    expect(versionGlance(version({ kind: "canvas", items: [] }), artifactsEn)).toBe("Canvas")
+    expect(
+      versionGlance(version({ kind: "file", mediaType: "" }, [], "notes.md"), artifactsEn)
+    ).toBe("MD")
   })
 
   test("describes what an artifact holds by its kind", () => {

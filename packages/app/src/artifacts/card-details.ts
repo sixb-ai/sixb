@@ -17,15 +17,7 @@ export function versionSummary(
   const details: string[] = []
   switch (outline.kind) {
     case "sheet": {
-      const [only] = outline.sheets
-      // A live sheet's rows are each reader's: it has no count of its own.
-      details.push(
-        outline.sheets.length === 1 && only
-          ? only.query
-            ? messages.card.live
-            : messages.card.rows(only.rows)
-          : messages.card.sheets(outline.sheets.length)
-      )
+      details.push(sheetAmount(outline.sheets, messages))
       if (outline.charts.length > 0) details.push(messages.card.charts(outline.charts.length))
       break
     }
@@ -38,7 +30,7 @@ export function versionSummary(
       details.push(messages.card.slides(outline.slides.length))
       break
     case "canvas": {
-      const boards = outline.items.filter((item) => item.type === "board").length
+      const boards = boardCount(outline.items)
       if (boards > 0) details.push(messages.card.boards(boards))
       break
     }
@@ -59,6 +51,52 @@ export function versionSummary(
     }
   }
   return [messages.kinds[outline.kind], ...details].join(" · ")
+}
+
+/**
+ * The one thing a row says about a version, short enough to read past: its format, or its kind and
+ * how much of it there is. {@link versionSummary} says it in full.
+ */
+export function versionGlance(version: ArtifactVersion, messages: ArtifactMessages): string {
+  const { outline } = version
+  const { card } = messages
+  const kind = messages.kinds[outline.kind]
+  switch (outline.kind) {
+    case "sheet": {
+      const charts = outline.charts.length
+      const amount = charts > 0 ? card.charts(charts) : sheetAmount(outline.sheets, messages)
+      return `${kind} · ${amount}`
+    }
+    case "slides":
+      return `${kind} · ${card.slides(outline.slides.length)}`
+    case "canvas": {
+      const boards = boardCount(outline.items)
+      return boards > 0 ? `${kind} · ${card.boards(boards)}` : kind
+    }
+    case "video":
+      return `${kind} · ${formatClock(outline.durationMs / 1000)}`
+    case "file":
+      return fileExtension(version.entry)?.toUpperCase() ?? kind
+    default:
+      return kind
+  }
+}
+
+type Outline<Kind extends ArtifactVersion["outline"]["kind"]> = Extract<
+  ArtifactVersion["outline"],
+  { readonly kind: Kind }
+>
+
+/** One sheet by its rows, and more by how many there are. */
+function sheetAmount(sheets: Outline<"sheet">["sheets"], { card }: ArtifactMessages): string {
+  const [only] = sheets
+  if (sheets.length !== 1 || !only) return card.sheets(sheets.length)
+  // A live sheet's rows are each reader's: it has no count of its own.
+  return only.query ? card.live : card.rows(only.rows)
+}
+
+function boardCount(items: Outline<"canvas">["items"]): number {
+  return items.filter((item) => item.type === "board").length
 }
 
 /** A file name's extension, lowercased, when it has one short enough to name a format. */

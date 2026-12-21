@@ -14,9 +14,12 @@ const HEIGHT = 64
 export function MiniChart({
   chart,
   model,
+  legend = true,
 }: {
   readonly chart: WorkbookChart
   readonly model: SheetModel
+  /** Whether a donut names its largest slices beside it, where there is room to read them. */
+  readonly legend?: boolean
 }) {
   const messages = useArtifactMessages().sheet
   const locked = useMemo(() => chartLockedColumns(chart, model), [chart, model])
@@ -37,7 +40,11 @@ export function MiniChart({
   if (chart.type === "pie") {
     const [first] = series
     return first ? (
-      <MiniPie labels={data.rows.map((row) => String(row.x ?? ""))} values={first.values} />
+      <MiniPie
+        labels={data.rows.map((row) => String(row.x ?? ""))}
+        values={first.values}
+        legend={legend}
+      />
     ) : null
   }
   return (
@@ -241,13 +248,15 @@ function Lines({
   )
 }
 
-/** A donut of the slices, beside the largest of them with their shares. */
+/** A donut of the slices, and its `legend`: the largest of them with their shares. */
 function MiniPie({
   labels,
   values,
+  legend,
 }: {
   readonly labels: readonly string[]
   readonly values: readonly (number | null)[]
+  readonly legend: boolean
 }) {
   const locale = useLocale()
   const slices = values
@@ -263,30 +272,34 @@ function MiniPie({
   const radius = 24
   const circumference = 2 * Math.PI * radius
   let offset = 0
+  const donut = (
+    <svg viewBox="0 0 64 64" className="h-full max-h-16 shrink-0" aria-hidden="true">
+      <g transform="rotate(-90 32 32)">
+        {slices.map((slice) => {
+          const length = (slice.value / total) * circumference
+          const circle = (
+            <circle
+              key={slice.label}
+              cx={32}
+              cy={32}
+              r={radius}
+              fill="none"
+              stroke={slice.color}
+              strokeWidth={11}
+              strokeDasharray={`${Math.max(0, length - 1.2)} ${circumference}`}
+              strokeDashoffset={-offset}
+            />
+          )
+          offset += length
+          return circle
+        })}
+      </g>
+    </svg>
+  )
+  if (!legend) return donut
   return (
     <span className="flex h-full items-center gap-4">
-      <svg viewBox="0 0 64 64" className="h-full max-h-16 shrink-0" aria-hidden="true">
-        <g transform="rotate(-90 32 32)">
-          {slices.map((slice) => {
-            const length = (slice.value / total) * circumference
-            const circle = (
-              <circle
-                key={slice.label}
-                cx={32}
-                cy={32}
-                r={radius}
-                fill="none"
-                stroke={slice.color}
-                strokeWidth={11}
-                strokeDasharray={`${Math.max(0, length - 1.2)} ${circumference}`}
-                strokeDashoffset={-offset}
-              />
-            )
-            offset += length
-            return circle
-          })}
-        </g>
-      </svg>
+      {donut}
       <span className="flex min-w-0 flex-1 flex-col gap-0.5 text-[11px] leading-4">
         {[...slices]
           .sort((a, b) => b.value - a.value)

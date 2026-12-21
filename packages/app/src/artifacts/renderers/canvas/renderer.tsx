@@ -13,6 +13,7 @@ import { useArtifactThemeAttributes } from "../../theme"
 import { ViewerLoading, ViewerNotice } from "../notice"
 import { canvasFiles } from "./draft"
 import type { CanvasEditor } from "./edit-mode"
+import { boardPreviewUrl, useBoardPreviews } from "./previews"
 
 const CanvasBoard = lazy(() => import("./canvas"))
 
@@ -52,6 +53,28 @@ export function useBoardMode(version: ArtifactVersion): "light" | "dark" {
   const app = useAppMode()
 
   return theme.className === "dark" || theme.className === "light" ? theme.className : app
+}
+
+/** What a canvas is drawn small from: its `canvas.json`, and its boards' small pictures. */
+export function useCanvasPreview(version: ArtifactVersion): {
+  /** Undefined until it is read, and null when it cannot be read. */
+  readonly canvas: Canvas | null | undefined
+  readonly pictures: ReadonlyMap<string, string>
+} {
+  const canvas = useCanvas(version)
+  const previews = useBoardPreviews(version)
+  const mode = useBoardMode(version)
+
+  const pictures = useMemo(
+    () =>
+      new Map(
+        Object.entries(previews).flatMap(([board, status]) =>
+          status === "ready" ? [[board, boardPreviewUrl(version, board, mode, "small")]] : []
+        )
+      ),
+    [previews, version, mode]
+  )
+  return { canvas, pictures }
 }
 
 /**

@@ -1,7 +1,7 @@
 import { Spinner } from "@sixb/ui/components"
 import { Fragment, memo, type ReactNode, useEffect, useMemo, useRef } from "react"
 import { childFileSource, messageFileSource } from "../../artifacts/file-source"
-import { FileAttachmentCard } from "../components/file-attachment-card"
+import { FileAttachments } from "../components/file-attachments"
 import { AssistantBody } from "../components/message-parts"
 import { useAgentMessages } from "../i18n"
 import type { LiveRunState } from "../live-run"
@@ -86,22 +86,18 @@ export function ChildWork({
           <p className="mb-2 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
             {labels.given}
           </p>
-          <div className="flex flex-wrap gap-2">
-            {view.handedFiles.map((file, index) => (
-              <FileAttachmentCard
-                key={file.path}
-                fileRef={file.fileRef}
-                className="w-[15rem] max-w-full"
-                source={childFileSource({
-                  threadId: view.threadId,
-                  runId: first.id,
-                  path: `/handedFiles/${index}/fileRef`,
-                  fileRef: file.fileRef,
-                  observed,
-                })}
-              />
-            ))}
-          </div>
+          <FileAttachments
+            files={view.handedFiles.map(({ fileRef }, index) => ({
+              fileRef,
+              source: childFileSource({
+                threadId: view.threadId,
+                runId: first.id,
+                path: `/handedFiles/${index}/fileRef`,
+                fileRef,
+                observed,
+              }),
+            }))}
+          />
         </div>
       ) : null}
 

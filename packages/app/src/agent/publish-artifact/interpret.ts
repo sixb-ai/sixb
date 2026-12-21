@@ -13,17 +13,19 @@ export function isPublishTool(toolName: string): boolean {
   return PUBLISH_TOOLS.has(toolName)
 }
 
+/** The artifact a publish call writes, when it changes one that was there before. */
+export function updatedArtifactId(
+  tool: Pick<NormalizedTool, "toolName" | "input">
+): string | undefined {
+  if (!isPublishTool(tool.toolName) || !isRecord(tool.input)) return undefined
+  const id = typeof tool.input.id === "string" ? tool.input.id.trim() : ""
+  return id.startsWith("art_") ? id : undefined
+}
+
 /** Whether a publish call changed an artifact that was there before, rather than created one. */
 export function isUpdate(tool: Pick<NormalizedTool, "toolName" | "input">): boolean {
   if (tool.toolName !== "publish_artifact") return isPublishTool(tool.toolName)
-  const input = tool.input
-  return (
-    typeof input === "object" &&
-    input !== null &&
-    "id" in input &&
-    typeof input.id === "string" &&
-    input.id.trim().startsWith("art_")
-  )
+  return updatedArtifactId(tool) !== undefined
 }
 
 /** What one publish call published, read from its result. */

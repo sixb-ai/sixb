@@ -119,10 +119,8 @@ export const fr: Translation<AgentMessages> = {
     pdf: "PDF",
     markdown: "Markdown",
     text: "Texte",
-    document: "Document",
     file: "Fichier",
     preview: (name) => `Aperçu de ${name}`,
-    closePreview: (name) => `Fermer l’aperçu de ${name}`,
     open: (name) => `Ouvrir ${name}`,
     unknownSize: "Taille inconnue",
     bytes: "o",
@@ -977,6 +975,10 @@ export const fr: Translation<AgentMessages> = {
     open: (title) => `Ouvrir ${title}`,
     cards: "Publié dans cette réponse",
     close: "Fermer",
+    tabs: "Artefacts ouverts",
+    closeTab: (title) => `Fermer ${title}`,
+    add: "En ouvrir un autre",
+    inConversation: "Dans cette conversation",
   },
   memory: {
     saved: (project) =>

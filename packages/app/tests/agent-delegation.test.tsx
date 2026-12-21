@@ -829,7 +829,7 @@ describe("a sub-agent in the Agent's reply", () => {
     expect(panel.querySelectorAll("[data-child-row]")).toHaveLength(2)
   })
 
-  // Removal proof: drop the `[data-agent-slot-frame]` check from the panel's open; focus is lost.
+  // Removal proof: drop the `[data-artifact-panel]` check from the panel's open; focus is lost.
   test("hands focus back to the line after moving within its panel", async () => {
     const { view } = show([spawn("terms"), spawn("history")], {
       children: [child("terms"), child("history")],

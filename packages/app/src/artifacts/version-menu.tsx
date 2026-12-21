@@ -1,6 +1,5 @@
 import {
   freezeArtifactVersion,
-  type GetArtifactResponse,
   type ListArtifactRestorePointsResponse,
   restoreArtifact,
 } from "@sixb/client"
@@ -27,20 +26,20 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@sixb/ui/components"
-import { useLocale } from "@sixb/ui/lib/i18n"
-import { cn } from "@sixb/ui/lib/utils"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { ChevronDown, History, LoaderCircle, Milestone } from "lucide-react"
 import { useEffect, useState } from "react"
 import { useCurrentUser } from "../session"
 import { versionChanges } from "./card-details"
+import { MenuAction } from "./header-parts"
+import { HeaderStatus } from "./header-status"
 import { useArtifactMessages } from "./messages"
 import { type ArtifactAuthor, useArtifactPeople } from "./people"
 import { PersonAvatar } from "./person-avatar"
 import { movedTo } from "./publish-edit"
-import { type ArtifactVersion, artifactChanged } from "./queries"
+import { type ArtifactDetail, type ArtifactVersion, artifactChanged } from "./queries"
+import { useWhen } from "./use-when"
 
-type ArtifactDetail = GetArtifactResponse
 type VersionEntry = ArtifactDetail["versions"][number]
 type RestorePoint = ListArtifactRestorePointsResponse["restorePoints"][number]
 
@@ -64,44 +63,9 @@ export function VersionMenu({
   readonly onRestored: () => void
 }) {
   const messages = useArtifactMessages()
-  const queries = useQueryClient()
-  const { artifact, access } = detail
-  const latest = detail.versions.find((entry) => entry.version === artifact.latestVersion)
-  const canChange = access === "owner" || access === "update"
+  const { artifact } = detail
   const [open, setOpen] = useState(false)
-  const [restoring, setRestoring] = useState<RestorePoint | null>(null)
-  const [status, setStatus] = useState<{ readonly text: string; readonly failed: boolean } | null>(
-    null
-  )
-
-  // A confirmation says its piece and goes; a failure stays until the next try.
-  useEffect(() => {
-    if (!status || status.failed) return
-    const timer = window.setTimeout(() => setStatus(null), 4_000)
-    return () => window.clearTimeout(timer)
-  }, [status])
-
-  const points = useQuery({
-    ...listArtifactRestorePointsOptions({ path: { artifactId: artifact.id } }),
-    enabled: open && canChange,
-    retry: false,
-  })
-
-  const create = async () => {
-    try {
-      const { data } = await freezeArtifactVersion({
-        path: { artifactId: artifact.id },
-        body: { baseRevision: artifact.revision },
-        throwOnError: true,
-      })
-      setStatus({ text: messages.versions.createdStatus(data.version.version), failed: false })
-    } catch (error) {
-      // What changed since is read again: the menu then shows what there is to create.
-      if (!movedTo(error)) console.warn("[SixbApp] Could not create a version:", error)
-      setStatus({ text: messages.versions.createFailed, failed: true })
-    }
-    artifactChanged(queries, artifact.id)
-  }
+  const actions = useVersionActions(detail, open)
 
   const label = version.frozen
     ? messages.viewer.version(version.version)
@@ -129,89 +93,166 @@ export function VersionMenu({
           <DropdownMenuLabel className="px-2 pt-1 pb-1.5 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
             {messages.viewer.versions}
           </DropdownMenuLabel>
-
-          <DropdownMenuRadioGroup
-            value={String(version.version)}
-            onValueChange={(value) => onVersionChange(Number(value))}
-          >
-            {detail.versions.map((entry) => (
-              <DropdownMenuRadioItem
-                key={entry.version}
-                value={String(entry.version)}
-                className="rounded-md py-1.5"
-              >
-                <VersionLine entry={entry} />
-                {entry.frozen && entry.version === artifact.latestVersion ? (
-                  <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">
-                    {messages.versions.latest}
-                  </span>
-                ) : null}
-              </DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
-
-          {canChange ? (
-            <>
-              <DropdownMenuSeparator className="my-1" />
-
-              <DropdownMenuItem
-                className="items-start gap-3 rounded-md px-2 py-1.5"
-                disabled={!latest || latest.frozen}
-                onSelect={() => void create()}
-              >
-                <Milestone className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                <span className="flex min-w-0 flex-col gap-0.5">
-                  <span className="text-[13px] font-medium text-foreground">
-                    {messages.versions.create}
-                  </span>
-                  <span className="text-xs leading-snug text-muted-foreground">
-                    {latest?.frozen
-                      ? messages.versions.unchanged(latest.version)
-                      : messages.versions.createDetail(artifact.latestVersion)}
-                  </span>
-                </span>
-              </DropdownMenuItem>
-
-              {/* In the menu itself, not a submenu: one opening beside it leaves a phone's screen. */}
-              <DropdownMenuSeparator className="my-1" />
-              <DropdownMenuLabel className="flex items-center gap-1.5 px-2 pt-1 pb-1.5 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
-                <History className="size-3.5" aria-hidden="true" />
-                {messages.versions.restore}
-              </DropdownMenuLabel>
-              <DropdownMenuGroup aria-label={messages.versions.restore}>
-                <RestorePoints
-                  points={points.data?.restorePoints}
-                  loading={points.isLoading}
-                  onSelect={setRestoring}
-                />
-              </DropdownMenuGroup>
-            </>
-          ) : null}
+          <VersionEntries
+            detail={detail}
+            version={version}
+            actions={actions}
+            onVersionChange={onVersionChange}
+          />
         </DropdownMenuContent>
       </DropdownMenu>
 
       {/* Beside the pill on a wide header; on a narrow one, a line under it, over the artifact. */}
-      {status ? (
-        <span
-          role="status"
-          className={cn(
-            "absolute inset-x-0 top-full z-10 border-b border-border/60 bg-background px-4 py-2 text-[13px] animate-in fade-in-0 duration-200",
-            "@md:static @md:z-auto @md:shrink-0 @md:border-0 @md:bg-transparent @md:p-0 @md:text-xs",
-            status.failed ? "text-destructive" : "text-muted-foreground"
-          )}
-        >
-          {status.text}
-        </span>
-      ) : null}
+      <VersionStatus
+        actions={actions}
+        className="@md:static @md:z-auto @md:shrink-0 @md:border-0 @md:bg-transparent @md:p-0 @md:text-xs"
+      />
 
       <RestoreDialog
         detail={detail}
         current={version.version === artifact.latestVersion ? version : null}
-        point={restoring}
-        onClose={() => setRestoring(null)}
+        point={actions.restoring}
+        onClose={() => actions.setRestoring(null)}
         onRestored={onRestored}
       />
     </>
+  )
+}
+
+export type VersionActions = ReturnType<typeof useVersionActions>
+
+/**
+ * What a menu of versions does besides showing one: create a version, and restore a restore point,
+ * which are read while the menu is `open`.
+ */
+export function useVersionActions(detail: ArtifactDetail, open: boolean) {
+  const messages = useArtifactMessages().versions
+  const queries = useQueryClient()
+  const { artifact, access } = detail
+  const canChange = access === "owner" || access === "update"
+  const [restoring, setRestoring] = useState<RestorePoint | null>(null)
+  const [status, setStatus] = useState<{ readonly text: string; readonly failed: boolean } | null>(
+    null
+  )
+
+  // A confirmation says its piece and goes; a failure stays until the next try.
+  useEffect(() => {
+    if (!status || status.failed) return
+    const timer = window.setTimeout(() => setStatus(null), 4_000)
+    return () => window.clearTimeout(timer)
+  }, [status])
+
+  const points = useQuery({
+    ...listArtifactRestorePointsOptions({ path: { artifactId: artifact.id } }),
+    enabled: open && canChange,
+    retry: false,
+  })
+
+  const create = async () => {
+    try {
+      const { data } = await freezeArtifactVersion({
+        path: { artifactId: artifact.id },
+        body: { baseRevision: artifact.revision },
+        throwOnError: true,
+      })
+      setStatus({ text: messages.createdStatus(data.version.version), failed: false })
+    } catch (error) {
+      // What changed since is read again: the menu then shows what there is to create.
+      if (!movedTo(error)) console.warn("[SixbApp] Could not create a version:", error)
+      setStatus({ text: messages.createFailed, failed: true })
+    }
+    artifactChanged(queries, artifact.id)
+  }
+
+  return { canChange, points, create, status, restoring, setRestoring }
+}
+
+/** Every version, then *Create version* and the restore points for whoever may change it. */
+export function VersionEntries({
+  detail,
+  version,
+  actions,
+  onVersionChange,
+}: {
+  readonly detail: ArtifactDetail
+  readonly version: ArtifactVersion
+  readonly actions: VersionActions
+  readonly onVersionChange: (version: number) => void
+}) {
+  const messages = useArtifactMessages()
+  const { artifact } = detail
+  const latest = detail.versions.find((entry) => entry.version === artifact.latestVersion)
+
+  return (
+    <>
+      <DropdownMenuRadioGroup
+        value={String(version.version)}
+        onValueChange={(value) => onVersionChange(Number(value))}
+      >
+        {detail.versions.map((entry) => (
+          <DropdownMenuRadioItem
+            key={entry.version}
+            value={String(entry.version)}
+            className="rounded-md py-1.5"
+          >
+            <VersionLine entry={entry} />
+            {entry.frozen && entry.version === artifact.latestVersion ? (
+              <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">
+                {messages.versions.latest}
+              </span>
+            ) : null}
+          </DropdownMenuRadioItem>
+        ))}
+      </DropdownMenuRadioGroup>
+
+      {actions.canChange ? (
+        <>
+          <DropdownMenuSeparator className="my-1" />
+
+          <MenuAction
+            icon={Milestone}
+            title={messages.versions.create}
+            detail={
+              latest?.frozen
+                ? messages.versions.unchanged(latest.version)
+                : messages.versions.createDetail(artifact.latestVersion)
+            }
+            disabled={!latest || latest.frozen}
+            onSelect={() => void actions.create()}
+          />
+
+          {/* In the menu itself, not a submenu: one opening beside it leaves a phone's screen. */}
+          <DropdownMenuSeparator className="my-1" />
+          <DropdownMenuLabel className="flex items-center gap-1.5 px-2 pt-1 pb-1.5 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+            <History className="size-3.5" aria-hidden="true" />
+            {messages.versions.restore}
+          </DropdownMenuLabel>
+          <DropdownMenuGroup aria-label={messages.versions.restore}>
+            <RestorePoints
+              points={actions.points.data?.restorePoints}
+              loading={actions.points.isLoading}
+              onSelect={actions.setRestoring}
+            />
+          </DropdownMenuGroup>
+        </>
+      ) : null}
+    </>
+  )
+}
+
+/** What creating a version came to, as a line under the header. */
+export function VersionStatus({
+  actions: { status },
+  className,
+}: {
+  readonly actions: VersionActions
+  readonly className?: string
+}) {
+  if (!status) return null
+  return (
+    <HeaderStatus failed={status.failed} className={className}>
+      {status.text}
+    </HeaderStatus>
   )
 }
 
@@ -283,7 +324,7 @@ function RestorePoints({
  * and what restoring changes in its structure, against the latest version when it is the one
  * shown. It closes once restored; a change made meanwhile is refused, and said so.
  */
-function RestoreDialog({
+export function RestoreDialog({
   detail,
   current,
   point,
@@ -420,19 +461,5 @@ function useWho(): (
 
     const name = nameOf(author)
     return name ? { text: name, avatar: name } : null
-  }
-}
-
-/** A moment, as the reader reads it: the time alone today, the date with it before. */
-function useWhen(): (iso: string) => string {
-  const locale = useLocale()
-  return (iso) => {
-    const date = new Date(iso)
-    const today = date.toDateString() === new Date().toDateString()
-    return date.toLocaleString(locale, {
-      ...(today ? {} : { month: "short", day: "numeric" }),
-      hour: "numeric",
-      minute: "2-digit",
-    })
   }
 }

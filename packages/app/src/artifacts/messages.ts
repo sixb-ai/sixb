@@ -46,6 +46,8 @@ export const en = {
     openInNewTab: (name: string) => `Open ${name} in a new tab`,
     close: "Close",
     back: "Back",
+    /** Leaves an earlier version for the one that is current. */
+    backToCurrent: "Back to current",
     loading: "Loading…",
     notFound: "This artifact is not available",
     notFoundDescription: "It may have been deleted.",
@@ -1113,6 +1115,7 @@ export const fr: Translation<ArtifactMessages> = {
     openInNewTab: (name) => `Ouvrir ${name} dans un nouvel onglet`,
     close: "Fermer",
     back: "Retour",
+    backToCurrent: "Revenir à l’actuelle",
     loading: "Chargement…",
     notFound: "Cet artefact n’est pas disponible",
     notFoundDescription: "Il a peut-être été supprimé.",

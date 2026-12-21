@@ -1,5 +1,6 @@
 import {
   type GetArtifactQueryResponse,
+  type GetArtifactResponse,
   type GetArtifactVersionResponse,
   getArtifactQuery,
   isSixbApiError,
@@ -27,6 +28,8 @@ import {
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react"
 import { artifactFileSource, type FileSource } from "./file-source"
 import { type FileLoadError, fileLoadError, MAX_TEXT_PREVIEW_BYTES } from "./file-view"
+
+export type ArtifactDetail = GetArtifactResponse
 
 export type ArtifactVersion = GetArtifactVersionResponse
 

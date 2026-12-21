@@ -192,7 +192,7 @@ describe("a canvas held live in the viewer", () => {
   })
 
   test("waits to be edited until its document holds it, never offering a draft meanwhile", async () => {
-    // Reproduce by offering the draft's Edit until the live document syncs in ArtifactHeader:
+    // Reproduce by offering the draft's Edit until the live document syncs in ArtifactPageHeader:
     // an edit begun then is dropped as the canvas starts drawing from the document, and goes on
     // live under the draft's Save.
     const server = new FakeServer(ARTIFACT_ID, CANVAS)
@@ -300,7 +300,7 @@ describe("a video held live in the viewer", () => {
   }
 
   test("folds its Edit into More on a phone's header, and keeps it beside More on a wider one", async () => {
-    // Reproduce by rendering a video's EditButton bare in ArtifactHeader, as a canvas's: on a
+    // Reproduce by rendering a video's EditButton bare in ArtifactPageHeader, as a canvas's: on a
     // phone it keeps its place beside More, and the title keeps about eleven characters.
     const server = new FakeServer(ARTIFACT_ID, CANVAS)
     const ui = render(
@@ -413,7 +413,7 @@ describe("a video held live in the viewer", () => {
     ui.unmount()
   })
 
-  // Reproduce by leaving `withoutTitle` out of ViewerBar: the page shows the title twice.
+  // Reproduce by leaving `withoutTitle` out of PageHeaderBar: the page shows the title twice.
   test("embedded without its title, keeps editing's controls in its header", async () => {
     const server = new FakeServer(ARTIFACT_ID, CANVAS)
     const ui = embedded(new LiveHub(server.open), { defaultEditing: true, withoutTitle: true })

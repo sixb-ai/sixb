@@ -19,9 +19,9 @@ import { type ReactNode, useLayoutEffect } from "react"
 import { MemoryRouter } from "react-router-dom"
 import { ThreadArtifactsMenu } from "../src/agent/components/thread-artifacts-menu"
 import { artifactFileSource } from "../src/artifacts/file-source"
+import type { ViewerChrome, ViewerTab } from "../src/artifacts/header-parts"
 import { ArtifactPeopleContext } from "../src/artifacts/people"
 import { ArtifactEmbed } from "../src/artifacts/references/references"
-import type { ViewerChrome } from "../src/artifacts/viewer"
 import { Viewer } from "../src/artifacts/viewer"
 import { keepSharedSession } from "../src/shared-session"
 import { installDom } from "./helpers/dom"
@@ -260,6 +260,15 @@ function viewer(queries: QueryClient, chrome: ViewerChrome = {}) {
   )
 }
 
+/** The viewer as one of the panel's tabs, its actions at the end of a row of their own. */
+function inTab(tab: Partial<ViewerTab> = {}): ViewerChrome {
+  const actions = document.createElement("div")
+  document.body.append(actions)
+  return {
+    tab: { actions, narrow: false, onDraft: () => {}, onDeleted: () => {}, ...tab },
+  }
+}
+
 /** Opens a Radix menu the way a pointer does. */
 async function openMenu(trigger: HTMLElement) {
   await act(async () => {
@@ -281,49 +290,62 @@ function typeInto(input: HTMLElement, value: string) {
 describe("an artifact shared in a conversation", () => {
   test("is edited by its owner and participants, and only read by an observer", () => {
     // Reproduce by letting any access publish in useArtifactEdit: the observer gets Edit too.
-    for (const [access, editable] of [
-      ["owner", true],
-      ["update", true],
-      ["read", false],
-    ] as const) {
-      const ui = viewer(sharedArtifact("sheet", access))
-      expect(ui.queryByRole("button", { name: "Edit" }) !== null).toBe(editable)
-      ui.unmount()
+    for (const chrome of [{}, inTab()]) {
+      for (const [access, editable] of [
+        ["owner", true],
+        ["update", true],
+        ["read", false],
+      ] as const) {
+        const ui = viewer(sharedArtifact("sheet", access), chrome)
+        expect(ui.queryByRole("button", { name: "Edit" }) !== null).toBe(editable)
+        ui.unmount()
+      }
     }
   })
 
-  test("is deleted by its owner only, after asking, and the viewer then closes", async () => {
+  test("is deleted by its owner only", async () => {
     // Reproduce by offering Delete for any access in ArtifactMenu: a participant's sheet gets a
-    // More menu.
+    // More menu. In a tab, do the same in MoreMenu: theirs has Delete in it.
     for (const access of ["update", "read"] as const) {
-      const ui = viewer(sharedArtifact("sheet", access))
-      expect(ui.queryByRole("button", { name: "More" })).toBeNull()
-      ui.unmount()
+      const page = viewer(sharedArtifact("sheet", access))
+      expect(page.queryByRole("button", { name: "More" })).toBeNull()
+      page.unmount()
+
+      const tab = viewer(sharedArtifact("sheet", access), inTab())
+      await openMenu(tab.getByRole("button", { name: "More" }))
+      expect(await tab.findByRole("menuitem", { name: /^Versions/ })).toBeDefined()
+      expect(tab.queryByRole("menuitem", { name: /^Delete/ })).toBeNull()
+      tab.unmount()
     }
-
-    const requests = stubApi((url, method) =>
-      method === "DELETE" && url.pathname === `/api/artifacts/${ARTIFACT_ID}`
-        ? Response.json({ deleted: true })
-        : undefined
-    )
-    const closed = mock(() => {})
-    const ui = viewer(sharedArtifact("sheet", "owner"), { onClose: closed })
-
-    await openMenu(ui.getByRole("button", { name: "More" }))
-    await act(async () => {
-      fireEvent.click(await ui.findByRole("menuitem", { name: /^Delete/ }))
-    })
-
-    const dialog = await ui.findByRole("alertdialog")
-    expect(within(dialog).getByText("Delete “Regions”?")).toBeDefined()
-    expect(requests).toEqual([])
-
-    await act(async () => {
-      fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }))
-    })
-    await waitFor(() => expect(closed).toHaveBeenCalledTimes(1))
-    expect(requests).toEqual([`DELETE /api/artifacts/${ARTIFACT_ID}`])
   })
+
+  for (const place of ["page", "tab"] as const) {
+    test(`is deleted after asking, and its ${place} is left`, async () => {
+      const requests = stubApi((url, method) =>
+        method === "DELETE" && url.pathname === `/api/artifacts/${ARTIFACT_ID}`
+          ? Response.json({ deleted: true })
+          : undefined
+      )
+      const left = mock(() => {})
+      const chrome = place === "page" ? { onBack: left } : inTab({ onDeleted: left })
+      const ui = viewer(sharedArtifact("sheet", "owner"), chrome)
+
+      await openMenu(ui.getByRole("button", { name: "More" }))
+      await act(async () => {
+        fireEvent.click(await ui.findByRole("menuitem", { name: /^Delete/ }))
+      })
+
+      const dialog = await ui.findByRole("alertdialog")
+      expect(within(dialog).getByText("Delete “Regions”?")).toBeDefined()
+      expect(requests).toEqual([])
+
+      await act(async () => {
+        fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }))
+      })
+      await waitFor(() => expect(left).toHaveBeenCalledTimes(1))
+      expect(requests).toEqual([`DELETE /api/artifacts/${ARTIFACT_ID}`])
+    })
+  }
 
   test("names who wrote the current version and who created each other: the reader as you, the conversation's people by name", async () => {
     // Reproduce by naming each version's last writer: version 2 reads Bob, who wrote it, not
@@ -780,12 +802,12 @@ describe("an artifact shared from its page", () => {
     }
 
     // Someone observing the conversation it is in passes nothing on: it isn't shared with them.
-    // Reproduce by dropping `pageLink !== undefined` from `shareable` in ArtifactHeader.
+    // Reproduce by dropping `pageLink !== undefined` from `shareable` in `useShareable`.
     const watched = owned()
     const key = getArtifactQueryKey({ path: { artifactId: ARTIFACT_ID } })
     const detail = watched.getQueryData<GetArtifactResponse>(key) as GetArtifactResponse
     watched.setQueryData(key, { ...detail, access: "read" })
-    const watcher = viewer(watched, { withoutPageLink: true })
+    const watcher = viewer(watched, inTab({ withoutPageLink: true }))
     expect(watcher.queryByRole("button", { name: "Share" })).toBeNull()
   })
 
@@ -1106,6 +1128,13 @@ describe("an artifact shared from its page", () => {
       const ui = viewer(queries)
       expect(ui.queryByRole("button", { name: "Current · Versions" }) !== null).toBe(versions)
       ui.unmount()
+
+      // In a tab, reproduce by dropping `versioned` from MoreMenu.
+      const tab = viewer(queries, inTab())
+      await openMenu(tab.getByRole("button", { name: "More" }))
+      expect(await tab.findByRole("menuitem", { name: /Full page|Download/ })).toBeDefined()
+      expect(tab.queryByRole("menuitem", { name: /^Versions/ }) !== null).toBe(versions)
+      tab.unmount()
     }
   })
 })

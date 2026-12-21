@@ -129,16 +129,17 @@ Each change sends `artifact.updated` to whoever reads the artifact, over the
 ## The Agent publishes
 
 In a conversation, the Agent publishes what you ask it to make, such as a report, a brief, a table
-of data, or a file in a format you name, as an artifact. Each new artifact gets a card under the
-reply. The first one a reply publishes opens beside the conversation as soon as it is published,
-while the Agent is still working; on a phone, where it would open over the conversation, it waits
-on its card instead.
+of data, or a file in a format you name, as an artifact. Under the reply, each one is a row with a
+small picture of it. The first one a reply publishes opens beside the conversation as soon as it is
+published, while the Agent is still working. If you are reading another artifact there, it waits in
+a tab of its own, marked with a dot. On a phone, where it would open over the conversation, it waits
+in its row instead.
 
-Ask for a change and the Agent updates the same artifact: its current version, until you create
-one. The reply shows it as a line with what changed, such as a sheet or section added, and the
-version menu keeps the versions you created. **Restore** in the version menu puts back what the
-artifact held before one of the Agent's turns, or before a restore, once you confirm. The
-conversation's header lists every artifact it published.
+Ask for a change and the Agent updates the same artifact: its current version, until you create one.
+Its row under the reply says what changed, such as a sheet or section added, and the version menu
+keeps the versions you created. **Restore** in the version menu puts back what the artifact held
+before one of the Agent's turns, or before a restore, once you confirm. The conversation's header
+lists every artifact it published.
 
 A cancelled reply keeps what it already published. Retrying a reply that failed takes back what it
 changed, along with what it said: an artifact only the reply changed goes back to its restore
@@ -1065,8 +1066,14 @@ Whoever reads the object reads the artifact, and whoever may also edit the objec
 
 Every artifact has a page at `/artifacts/{artifactId}` that fills the window, over your app's
 navigation. Add `?v=2` for a version and `?part=revenue` to open at a document's section, a
-sheet (`?part=Regions`), or a chart (`?part=chart=sla`). In an agent conversation, artifacts open
-beside the chat.
+sheet (`?part=Regions`), or a chart (`?part=chart=sla`).
+
+In an agent conversation, artifacts open beside the chat, each in its own tab, and so do the files
+and artifacts they link to. **+** opens another of the conversation's artifacts. Switch tabs without
+losing your place, or changes you have not saved; closing a tab with unsaved changes asks first.
+Closing the panel keeps its tabs, when it has several, for the next time you open something, and
+reloading the page brings them back as they were. On a phone, the artifact's title opens the list of
+tabs.
 
 `/artifacts` lists every artifact you can open, most recently updated first, each with a preview
 of its latest version: a sheet's first chart, a document's title and lede, a deck's first slide,

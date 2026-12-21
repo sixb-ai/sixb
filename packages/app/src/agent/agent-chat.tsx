@@ -231,6 +231,7 @@ export function AgentChat({
             split={splitArtifacts}
             overlayHost={artifactHost}
             scopeKey={threadId ?? "draft"}
+            {...(threadId ? { threadId } : {})}
             routeTarget={artifactTarget}
             onRouteTargetChange={onArtifactTargetChange}
             {...(readOnly ? {} : { onAgentDraft: conversation.insertDraft })}

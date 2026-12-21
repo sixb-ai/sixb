@@ -6,6 +6,7 @@ import type { LiveArtifact } from "../../live/session"
 import { useArtifactMessages } from "../../messages"
 import type { ArtifactVersion } from "../../queries"
 import type { ArtifactThemeAttributes } from "../../theme"
+import { useShownKeydown } from "../../view-context"
 import { type BoardEditor, BoardStage, type CommentPick, type StageMode } from "./board-editor"
 import type { DraftPlace, PinPlace } from "./comment-pins"
 import { ZoomBar } from "./controls"
@@ -158,39 +159,33 @@ export function BoardFocus({
   )
   const pick = useCallback((place: CommentPick) => onPick?.(id, place), [onPick, id])
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      // ⌘ +, − and 0 zoom the board, not the app around it.
-      if (event.metaKey || event.ctrlKey) {
-        const to = zoomKey(event)
-        if (to) {
-          event.preventDefault()
-          zoomStep(to)
-        }
-        return
+  useShownKeydown((event) => {
+    // ⌘ +, − and 0 zoom the board, not the app around it.
+    if (event.metaKey || event.ctrlKey) {
+      const to = zoomKey(event)
+      if (to) {
+        event.preventDefault()
+        zoomStep(to)
       }
-      if (event.altKey) return
-      // Keys typed into a field are the field's, and a menu's are its own; arrows on the page's
-      // handles and their suggestions resize it.
-      const target = event.target instanceof Element ? event.target : null
-      if (
-        target?.closest(
-          "input, textarea, select, [contenteditable], [data-board-tools], [role=menu]"
-        )
-      ) {
-        return
-      }
-      if (event.key !== "Escape" && target?.closest("[data-page-resizer]")) return
-      if (event.key === "Escape") {
-        if (!onEscape?.()) onClose()
-      } else if (event.key === "ArrowLeft" && previous) onOpen(previous.id)
-      else if (event.key === "ArrowRight" && next) onOpen(next.id)
-      else return
-      event.preventDefault()
+      return
     }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
-  }, [previous, next, onOpen, onClose, onEscape, zoomStep])
+    if (event.altKey) return
+    // Keys typed into a field are the field's, and a menu's are its own; arrows on the page's
+    // handles and their suggestions resize it.
+    const target = event.target instanceof Element ? event.target : null
+    if (
+      target?.closest("input, textarea, select, [contenteditable], [data-board-tools], [role=menu]")
+    ) {
+      return
+    }
+    if (event.key !== "Escape" && target?.closest("[data-page-resizer]")) return
+    if (event.key === "Escape") {
+      if (!onEscape?.()) onClose()
+    } else if (event.key === "ArrowLeft" && previous) onOpen(previous.id)
+    else if (event.key === "ArrowRight" && next) onOpen(next.id)
+    else return
+    event.preventDefault()
+  })
 
   if (!board) return null
   const title = board.title ?? board.id

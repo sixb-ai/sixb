@@ -872,7 +872,7 @@ describe("comments through a shared link", () => {
     ui.unmount()
   })
 
-  // Guard proof: drop `guest` from the copy link's condition in ArtifactHeader; Owen is then
+  // Guard proof: drop `guest` from the copy link's condition in ArtifactPageHeader; Owen is then
   // offered a link that opens nothing for anyone else.
   test("give a guest nothing to edit, and no link to pass on", async () => {
     serveGuest([])

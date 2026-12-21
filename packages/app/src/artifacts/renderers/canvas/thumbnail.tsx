@@ -14,12 +14,15 @@ export function CanvasThumbnail({
   canvas,
   pictures = NO_PICTURES,
   theme = NO_THEME,
+  weight = 1,
 }: {
   readonly canvas: Canvas
   /** Each board's small picture, by board id, for those that have one. */
   readonly pictures?: ReadonlyMap<string, string>
   /** The artifact's own theme, for its boards and embeds alone. */
   readonly theme?: ArtifactThemeAttributes
+  /** How much heavier its lines are than on a card, for one drawn smaller than that. */
+  readonly weight?: number
 }) {
   const extent = canvasExtent(canvas)
   // A margin around everything, a twentieth of the larger side.
@@ -36,7 +39,7 @@ export function CanvasThumbnail({
       return box ? [[item.id, box]] : []
     })
   )
-  const stroke = Math.max(view.width, view.height) / 400
+  const stroke = (Math.max(view.width, view.height) / 400) * weight
   const boards = canvas.items.filter((item) => item.type === "board").length
   const pictured = boards <= MAX_PICTURED_BOARDS ? pictures : NO_PICTURES
 

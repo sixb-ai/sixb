@@ -9,6 +9,8 @@ import {
 import { getAuthSessionQueryKey } from "@sixb/client/hooks"
 import type { FrameCall } from "@sixb/core/artifacts"
 import { type QueryClient, queryOptions, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useState } from "react"
+import type { ArtifactDetail } from "./queries"
 
 /** A `sixb.state` call: a page's values, which the app keeps for the artifact. */
 type StateCall = Exclude<FrameCall, { readonly method: "query.run" }>
@@ -99,6 +101,29 @@ export function usePageStateCount(artifactId: string): number {
     enabled: false,
   })
   return data?.size ?? 0
+}
+
+/** The reader's own data in a page, and dropping it: whoever only reads the page keeps none. */
+export function usePageReset({ artifact, access }: ArtifactDetail) {
+  const queries = useQueryClient()
+  const count = usePageStateCount(artifact.id)
+  const [state, setState] = useState<"idle" | "working" | "failed">("idle")
+
+  return {
+    state,
+    count,
+    available: artifact.kind === "page" && access !== "read" && (count > 0 || state === "working"),
+    run: async () => {
+      setState("working")
+      try {
+        await resetPageState(queries, artifact.id)
+        setState("idle")
+      } catch (error) {
+        console.warn("[SixbApp] Could not reset the page's data:", error)
+        setState("failed")
+      }
+    },
+  }
 }
 
 async function runCall(

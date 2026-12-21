@@ -1,5 +1,5 @@
 import type { AgentContextInput } from "@sixb/core/agents/context"
-import { createContext, useContext } from "react"
+import { createContext, useContext, useEffect, useRef } from "react"
 
 /** What the reader may do with the artifact the viewer shows, and where it is. */
 export interface ArtifactViewContext {
@@ -17,6 +17,30 @@ export const ArtifactViewProvider = Context.Provider
 /** The artifact the viewer shows, for a renderer that acts on it; null outside the viewer. */
 export function useArtifactView(): ArtifactViewContext | null {
   return useContext(Context)
+}
+
+/**
+ * Whether the artifact is on show: false in a tab the reader left, which stays drawn so coming back
+ * finds it as it was. What listens to the whole page, or plays, rests meanwhile.
+ */
+export const ArtifactShownContext = createContext(true)
+
+export function useArtifactShown(): boolean {
+  return useContext(ArtifactShownContext)
+}
+
+/** Hears the keys pressed anywhere on the page while the artifact is on show; none with null. */
+export function useShownKeydown(handler: ((event: KeyboardEvent) => void) | null): void {
+  const latest = useRef(handler)
+  latest.current = handler
+  const listens = useArtifactShown() && handler !== null
+
+  useEffect(() => {
+    if (!listens) return
+    const onKey = (event: KeyboardEvent) => latest.current?.(event)
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [listens])
 }
 
 /**
