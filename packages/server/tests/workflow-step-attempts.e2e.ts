@@ -295,11 +295,17 @@ describe("a thousand runs on PostgreSQL", () => {
     const followUpAt = new Date(wakeAt).toISOString()
     const runIds = Array.from({ length: 1_000 }, (_, index) => `follow-up-${index}`)
 
-    for (const runId of runIds) {
-      await request(host, followUp.id, runId, {
-        thread: { objectTypeId: "EmailThread", primaryId: runId },
-        followUpAt,
-      })
+    // Ten at a time: one after the other, the requests take as long as the machine's load makes a
+    // thousand chains of round trips, and this test is about the sleeps.
+    for (let start = 0; start < runIds.length; start += 10) {
+      await Promise.all(
+        runIds.slice(start, start + 10).map((runId) =>
+          request(host, followUp.id, runId, {
+            thread: { objectTypeId: "EmailThread", primaryId: runId },
+            followUpAt,
+          })
+        )
+      )
     }
 
     // All asleep at once, none of them holding a worker, before their time comes.
