@@ -262,15 +262,15 @@ execution the copy records; a service account forgets the session it was created
 
 1. As the role: this package's migrations on the new schema, the partitions of `objects`
    production has, then the copied tables lose their secondary indexes and foreign keys.
-2. As production's login, on 4 lanes: lane 0 opens a `REPEATABLE READ` transaction, exports its
-   snapshot (`pg_export_snapshot`) and lists the tables and partitions to copy inside it; the other
-   lanes adopt the snapshot. Each lane runs one `INSERT … SELECT` per unit, largest first, and
+2. As production's login, on its lanes (`copyLanesFor`: 1 on a worker, up to 4 from a pool of
+   16): lane 0 opens a `REPEATABLE READ` transaction, exports its snapshot (`pg_export_snapshot`)
+   and lists the tables and partitions to copy inside it; the other lanes adopt the snapshot. Each lane runs one `INSERT … SELECT` per unit, largest first, and
    commits as soon as none is left. A partition production adds during the copy is seen on one
    side of the snapshot or the other, and its rows go through the branch's `objects`.
 3. Identity sequences continue from production's; indexes are built again, then foreign keys,
    which check every copied row; then `ANALYZE`.
 
-A copy holds 8 connections: 4 as the login, 4 as the role. The schema's comment says `loading`
+A copy holds 2 connections a lane: one as the login, one as the role. The schema's comment says `loading`
 until the copy finished: `list` leaves it out, `open` refuses it, and the next `create` drops it
 and starts again. A copy that fails drops the schema and the role. A session advisory lock keeps
 two processes from creating the same branch at once.

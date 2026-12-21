@@ -12,6 +12,8 @@ Sixb packages are versioned independently. Each release entry names the packages
   run, instead of by one beside it that could fail and leave the output stale. Different pipelines
   still run side by side.
 - `sixb serve` runs up to 4 pipelines and 4 syncs at once when the lake has a PostgreSQL catalog.
+- `sixb serve` runs several pipelines and syncs at once when the lake has a PostgreSQL catalog: 2 of
+  each in `serve worker-group`, up to 4 with `SIXB_DB_CONNECTIONS`.
 
 ### Upgrade notes
 
