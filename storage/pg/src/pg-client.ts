@@ -60,6 +60,8 @@ export interface CreatePgClientOptions {
   readonly statementTimeoutMillis?: number
   /** Per-connection `idle_in_transaction_session_timeout` (ms). Unset = no timeout. */
   readonly idleInTransactionSessionTimeoutMillis?: number
+  /** Per-connection `lock_timeout` (ms): how long a statement waits for a lock. Unset = no limit. */
+  readonly lockTimeoutMillis?: number
   /** Seconds to wait when establishing a connection. Default 10. */
   readonly connectTimeoutMillis?: number
   /**
@@ -114,6 +116,9 @@ export function createPgClient(options: CreatePgClientOptions): SQL {
   }
   if (options.idleInTransactionSessionTimeoutMillis !== undefined) {
     connection.idle_in_transaction_session_timeout = options.idleInTransactionSessionTimeoutMillis
+  }
+  if (options.lockTimeoutMillis !== undefined) {
+    connection.lock_timeout = options.lockTimeoutMillis
   }
   if (options.branch) {
     // Startup parameters are the session's defaults: `RESET ROLE` and `RESET ALL` come back to them.

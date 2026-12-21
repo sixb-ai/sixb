@@ -12,8 +12,10 @@ import { createTestStorage, disposeTestStorage, TEST_POOL_SIZE, waitForLockWait 
 // - drop `idx_projection_runs_execution_key`: a token update is then a no-key update, which a
 //   key-share lock lets through, and the second test fails.
 //
-// Renewals have connections of their own, outside the pool (README.md, `max`). Removal proof: renew
-// on `this.sql` in `PgProjectionRunStorage.renew`, and the third test fails at its bound.
+// Renewals have a connection of their own, outside the pool (README.md, `max`). Removal proof: renew
+// on `this.sql` in `PgProjectionRunStorage.renew`, and the third test fails at its bound. They share
+// it, each waiting at most a second for its row's lock: drop `lockTimeoutMillis` from the lease
+// client in `index.ts`, and the fourth test fails at its bound.
 
 const PROJECT = "run-fences"
 
@@ -97,12 +99,38 @@ test("a renewal does not wait for a connection while work holds the whole pool",
   expect(outcome).toBe(true)
 })
 
-async function startRun(): Promise<ProjectionRunClaim> {
+test("a renewal that waits on its run's row gives up, and the renewals after it go on", async () => {
+  const locked = await startRun("locked-run")
+  const free = await startRun("free-run")
+  const lock = await holdRow(locked)
+
+  const waiting = storage.projectionRuns
+    .renew({ projectId: PROJECT, id: locked.run.id, executionToken: token(locked) })
+    .catch((error: unknown) => error)
+  await waitForLockWait(connectionString, waiting)
+  const next = storage.projectionRuns.renew({
+    projectId: PROJECT,
+    id: free.run.id,
+    executionToken: token(free),
+  })
+
+  const outcomes = await within(3_000, Promise.all([waiting, next]))
+  lock.release()
+  await lock.committed
+
+  expect(outcomes).not.toBe("still waiting")
+  const [gaveUp, renewed] = outcomes as [unknown, boolean]
+  expect(gaveUp).toMatchObject({ code: "55P03" })
+  expect(renewed).toBe(true)
+})
+
+async function startRun(id = "fenced-run"): Promise<ProjectionRunClaim> {
   return startTestProjectionRun(storage, {
     projectId: PROJECT,
-    id: "fenced-run",
+    id,
     identity: {
-      projectionId: "devices",
+      // One run of a projection at a time: each run here is of a projection of its own.
+      projectionId: `devices-${id}`,
       projectionKind: "object",
       protocol: "replacement",
       datasetVersion: {
@@ -137,6 +165,38 @@ async function holdFence(claim: ProjectionRunClaim) {
   })
   await Promise.race([holding, committed])
   return { release, committed }
+}
+
+/** Another session's transaction that updates the run's row, and holds its lock until released. */
+async function holdRow(claim: ProjectionRunClaim) {
+  let release = () => {}
+  const released = new Promise<void>((resolve) => (release = resolve))
+  let locked = () => {}
+  const holding = new Promise<void>((resolve) => (locked = resolve))
+
+  const committed = sql.begin(async (tx) => {
+    await tx`
+      UPDATE projection_runs SET available_at = available_at
+      WHERE project_id = ${PROJECT} AND id = ${claim.run.id}
+    `
+    locked()
+    await released
+  })
+  await Promise.race([holding, committed])
+  return { release, committed }
+}
+
+/** `promise`'s value, or "still waiting" once `ms` have passed. */
+async function within<T>(ms: number, promise: Promise<T>): Promise<T | "still waiting"> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const bound = new Promise<"still waiting">((resolve) => {
+    timer = setTimeout(() => resolve("still waiting"), ms)
+  })
+  try {
+    return await Promise.race([promise, bound])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 function token(claim: ProjectionRunClaim): string {
