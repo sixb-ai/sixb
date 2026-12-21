@@ -291,10 +291,15 @@ function PanelTab({
         aria-controls={`${id}-content`}
         tabIndex={shown ? 0 : -1}
         title={face.title || undefined}
-        onClick={onSelect}
+        onClick={(event) => {
+          // Clicked, not chosen by key: the keyboard is for what is in the tab.
+          if (event.detail > 0 && !shown) letGoOfFocus()
+          onSelect()
+        }}
         onMouseDown={(event) => {
-          // A middle press would start the browser's own scrolling.
-          if (event.button === 1) event.preventDefault()
+          // A middle press would start the browser's own scrolling, and a press on the tab already on
+          // show would take the keyboard from what is in it.
+          if (event.button === 1 || shown) event.preventDefault()
         }}
         onAuxClick={(event) => {
           if (event.button === 1) onClose()
@@ -365,6 +370,11 @@ function PanelTab({
   )
 }
 
+/** Leaves focus nowhere, for the content of the tab about to show to take. */
+function letGoOfFocus() {
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+}
+
 /** Opens another of the conversation's artifacts; those open already are checked. */
 export function OpenAnotherMenu({
   threadId,
@@ -390,7 +400,7 @@ export function OpenAnotherMenu({
       >
         <Plus aria-hidden="true" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" sideOffset={6} className="w-72">
+      <DropdownMenuContent align="start" sideOffset={6} collisionPadding={8} className="w-72">
         <DropdownMenuLabel>{messages.inConversation}</DropdownMenuLabel>
         <ThreadArtifactItems
           artifacts={artifacts}

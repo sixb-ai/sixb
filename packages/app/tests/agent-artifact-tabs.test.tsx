@@ -372,6 +372,34 @@ describe("the artifact panel", () => {
     view.unmount()
   })
 
+  test("gives the keyboard back to what is in a tab clicked back to, or left on show by a close", async () => {
+    // Removal proof: drop the effect in `PanelTabContent` that restores focus; it then stays on
+    // the page, and a Delete meant for a cell reaches nothing, or the row of tabs when the click's
+    // `letGoOfFocus` goes too. Have `drop` always focus the next tab and the close's half fails.
+    const view = renderPanel()
+    await press(view.getByText("Regions card"))
+    const grid = view.getByRole("grid")
+    act(() => grid.focus())
+    await press(view.getByText("Report card"))
+
+    // A press focuses the tab before its click, as a browser does.
+    const regions = row(view).getByRole("tab", { name: "Regions" })
+    act(() => regions.focus())
+    await act(async () => void fireEvent.click(regions, { detail: 1 }))
+    expect(document.activeElement === grid).toBe(true)
+
+    await press(row(view).getByRole("tab", { name: "Q3 report" }))
+    const close = view.getByRole("button", { name: "Close Q3 report" })
+    act(() => close.focus())
+    await act(async () => {
+      fireEvent.pointerDown(close)
+      fireEvent.click(close, { detail: 1 })
+    })
+    expect(tabNames(view)).toEqual(["Regions*"])
+    expect(document.activeElement === grid).toBe(true)
+    view.unmount()
+  })
+
   test("switches from its title on a phone, where there is no row of tabs", async () => {
     browser.happyDOM.setViewport({ width: 390, height: 844 })
     const view = renderPanel()
