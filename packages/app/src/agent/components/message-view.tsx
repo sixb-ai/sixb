@@ -199,7 +199,7 @@ function CollapsibleUserBubble({
 
   return (
     <Bubble ref={bubbleRef} variant="secondary" align="end">
-      <BubbleContent className="relative overflow-clip rounded-2xl px-3.5 py-2 text-[15px] whitespace-pre-wrap">
+      <BubbleContent className="relative overflow-clip rounded-2xl px-3.5 py-2 text-[15px]">
         <div
           id={bodyId}
           data-user-message-body=""
@@ -207,7 +207,7 @@ function CollapsibleUserBubble({
           className={cn(collapsed && "sixb-user-message-collapsed")}
           style={collapsed ? { maxHeight: USER_MESSAGE_COLLAPSED_HEIGHT_PX } : undefined}
         >
-          <div ref={textRef} data-user-message-text="" className="min-w-0">
+          <div ref={textRef} data-user-message-text="" className="min-w-0 whitespace-pre-wrap">
             {children}
           </div>
         </div>
