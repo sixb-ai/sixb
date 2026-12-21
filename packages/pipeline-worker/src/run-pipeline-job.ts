@@ -62,6 +62,15 @@ export async function runPipelineJob(input: RunPipelineJobInput): Promise<Pipeli
     )
   }
 
+  throwIfAborted(signal)
+
+  // Keyed by the start, so whichever claim goes first says so once, before anything else is done.
+  await appendEventsIn(runtime.storage, {
+    projectId: runtime.id,
+    correlationId: input.correlationId,
+    events: [pipelineRunStartedEvent(durableRun)],
+  })
+
   const logSession = resolveLoggingService(runtime.id, runtime.logging).startExecution({
     kind: "pipeline",
     id: job.id,
@@ -70,16 +79,7 @@ export async function runPipelineJob(input: RunPipelineJobInput): Promise<Pipeli
   let output: DatasetVersionRef | undefined
   let finished = false
 
-  throwIfAborted(signal)
-
   try {
-    // Keyed by the start, so whichever claim goes first says so once, before anything else is done.
-    await appendEventsIn(runtime.storage, {
-      projectId: runtime.id,
-      correlationId: input.correlationId,
-      events: [pipelineRunStartedEvent(durableRun)],
-    })
-
     const pipeline = requirePipeline(runtime.pipelines.getById(job.pipelineId), job)
     const recordedSteps = await readRecordedSteps(input)
 

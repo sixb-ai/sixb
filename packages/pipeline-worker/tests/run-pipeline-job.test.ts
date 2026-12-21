@@ -237,6 +237,45 @@ describe("runPipelineJob", () => {
     expect(await history(type)).toEqual(undisturbed)
   })
 
+  // Removal proof: append `pipeline.run.started` inside the `try` of `runPipelineJob`; the run
+  // ends `failed`.
+  test("leaves the run to the next claim when storage fails to log its start", async () => {
+    const storage = new InMemoryStorage()
+    const lakeStorage = new InMemoryLakeStorage()
+    await seedDatasetVersion(lakeStorage, rawCustomersDataset, [{ id: "cust_1", name: "Ada" }])
+    const pipeline = definePipeline("customers").then(
+      definePipelineStep("clean-customers")
+        .inputs({ rawCustomers: rawCustomersDataset })
+        .output(customersDataset)
+        .run(async ({ output }) => {
+          await output.writeRows([{ id: "cust_1", name: "Ada" }])
+        })
+    )
+    const runtime = createRuntime({
+      pipelines: [pipeline],
+      datasets: [rawCustomersDataset, customersDataset],
+      lakeStorage,
+      storage,
+    })
+
+    // A transaction logs through here too, on its own storage.
+    const hiccup = new Error("storage unavailable")
+    const { events } = storage
+    const append: typeof events.append = Object.getPrototypeOf(events).append
+    events.append = async function (this: typeof events, input) {
+      if (input.events.some((event) => event.type === "pipeline.run.started")) throw hiccup
+      return append.call(this, input)
+    }
+
+    const job = { id: "run_start_not_logged", pipelineId: pipeline.id }
+    const error = await runPipelineJob({ runtime, job }).catch((caught: unknown) => caught)
+
+    expect(error).toBe(hiccup)
+    const run = await storage.pipelineRuns.getById({ projectId: runtime.id, id: job.id })
+    expect(run).toMatchObject({ status: "running" })
+    expect(run?.error).toBeUndefined()
+  })
+
   test("fails clearly when the pipeline is missing", async () => {
     const runtime = createRuntime({})
 
