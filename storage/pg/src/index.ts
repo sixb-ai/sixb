@@ -9,6 +9,7 @@ import type {
   StorageMigrator,
   StorageTransactionOptions,
 } from "@sixb/core"
+import { readConnectionBudget } from "@sixb/core/internal/machine"
 import { ProviderMaterializationTransactionLifecycle } from "@sixb/core/internal/ontology-storage-provider"
 import {
   createTransactionStorageProxy,
@@ -44,6 +45,7 @@ import { PgObjectStorage, PgSortIndexCatalog } from "./objects"
 import { preparePgObjectQueries } from "./objects/prepare-queries"
 import { ensurePgObjectQueryIndexes, type PgObjectQueryIndex } from "./objects/query-indexes"
 import { PgHostedBranchStorage } from "./pg-branch-storage"
+import { resolvePoolSize } from "./pool-size"
 
 export type { PgObjectQueryIndex, PgObjectQueryIndexScope } from "./objects/query-indexes"
 
@@ -113,7 +115,8 @@ export interface PostgresStorageOptions {
   password?: string
 
   /**
-   * Maximum number of connections in the pool. Defaults to 10. Lease renewals connect outside it,
+   * Maximum number of connections in the pool. Defaults to what the process's connection budget
+   * leaves it (README, "Connections"): 10 outside `sixb serve`. Lease renewals connect outside it,
    * on one more, and workers listen for queued work on another.
    */
   max?: number
@@ -256,7 +259,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
       1,
       Math.round((options.shutdownTimeoutMillis ?? 5000) / 1000)
     )
-    this.poolSize = options.max ?? 10
+    this.poolSize = resolvePoolSize(options.max, readConnectionBudget())
 
     const statementTimeoutMillis = resolveTimeoutMillis(
       options.statementTimeoutMillis,

@@ -1,0 +1,151 @@
+/**
+ * The roles `sixb serve` starts a process in. It sets `SIXB_ROLE` before it loads the project, so
+ * the providers the project constructs size themselves for it.
+ */
+export type ProcessRole = "web" | "orchestrator" | "worker" | "worker-group"
+
+/**
+ * The connections a process may open to its storage's database, and how they divide between its
+ * providers. The storage takes one to listen for queued work, one to renew leases, and its pool;
+ * the lake takes two per operation on a PostgreSQL catalog. Each provider stays within its part,
+ * so the process stays within the whole, whatever it does.
+ */
+export interface ConnectionBudget {
+  /** Every connection. */
+  readonly connections: number
+  /** Whether `SIXB_DB_CONNECTIONS` set it: a provider option that does not fit it is refused. */
+  readonly stated: boolean
+  /** Where `connections` comes from, as messages name it. */
+  readonly source: string
+  /** The storage pool's part. */
+  readonly pool: number
+  /** Lake operations at once on a PostgreSQL catalog. */
+  readonly lakeOperations: number
+}
+
+/** The storage's connections outside its pool: one listens for queued work, one renews leases. */
+export const STORAGE_CONNECTIONS_OUTSIDE_POOL = 2
+
+/** What a lake operation holds on a PostgreSQL catalog: its transaction, and a read beside it. */
+export const CATALOG_CONNECTIONS_PER_LAKE_OPERATION = 2
+
+/** Past a few, more lake operations at once stop paying: they share DuckDB's threads. */
+const MAX_LAKE_OPERATIONS = 4
+
+/**
+ * The fewest connections that divide: a pool of 2, a transaction and a query beside it, the 2
+ * outside the pool, and 2 for one lake operation.
+ */
+const MIN_CONNECTIONS = 6
+
+/**
+ * A role's connections, unless `SIXB_DB_CONNECTIONS` says otherwise. A deployed project runs a web
+ * server, an orchestrator and a worker group: 22 connections together, and 38 while a deploy starts
+ * the next web server and workers beside the ones that drain, which a managed PostgreSQL of 2 GB
+ * (47 connections) holds.
+ */
+const ROLE_CONNECTIONS: Readonly<Record<ProcessRole, number>> = {
+  web: 6,
+  orchestrator: 6,
+  worker: 10,
+  "worker-group": 10,
+}
+
+/**
+ * A process no role names: `sixb dev`, which runs every role in one, a script, a test. A pool of
+ * 10 and 4 lake operations.
+ */
+const DEFAULT_CONNECTIONS = 20
+
+type Env = Readonly<Record<string, string | undefined>>
+
+/**
+ * This process's connection budget: `SIXB_DB_CONNECTIONS`, else its role's, else the default.
+ * Providers read it as they are constructed, so a budget that cannot divide stops the process as
+ * it starts.
+ */
+export function readConnectionBudget(env: Env = process.env): ConnectionBudget {
+  const stated = statedConnections(env)
+  if (stated !== undefined) {
+    return { ...splitConnections(stated), stated: true, source: `SIXB_DB_CONNECTIONS=${stated}` }
+  }
+
+  const role = readProcessRole(env)
+  if (role === undefined) {
+    return { ...splitConnections(DEFAULT_CONNECTIONS), stated: false, source: "the default" }
+  }
+
+  return {
+    ...splitConnections(ROLE_CONNECTIONS[role]),
+    stated: false,
+    source: `the ${role} role's default`,
+  }
+}
+
+/**
+ * How `connections` divide. The lake gets one operation for every four connections past the two
+ * outside the pool, from one to four, and the pool the rest: the lake's catalog never holds more
+ * than the pool.
+ */
+export function splitConnections(
+  connections: number
+): Pick<ConnectionBudget, "connections" | "pool" | "lakeOperations"> {
+  const shared = connections - STORAGE_CONNECTIONS_OUTSIDE_POOL
+  const byConnections = Math.floor(shared / (2 * CATALOG_CONNECTIONS_PER_LAKE_OPERATION))
+  const lakeOperations = Math.max(1, Math.min(MAX_LAKE_OPERATIONS, byConnections))
+
+  return {
+    connections,
+    pool: shared - lakeOperations * CATALOG_CONNECTIONS_PER_LAKE_OPERATION,
+    lakeOperations,
+  }
+}
+
+/**
+ * The fewest connections that give the pool `pool` connections and the lake `lakeOperations`
+ * operations. Undefined when no budget gives the lake that many.
+ */
+export function connectionsFor(needs: {
+  readonly pool?: number
+  readonly lakeOperations?: number
+}): number | undefined {
+  const { pool = 0, lakeOperations = 1 } = needs
+  if (lakeOperations > MAX_LAKE_OPERATIONS) return undefined
+
+  for (let connections = MIN_CONNECTIONS; ; connections++) {
+    const split = splitConnections(connections)
+    if (split.pool >= pool && split.lakeOperations >= lakeOperations) return connections
+  }
+}
+
+function statedConnections(env: Env): number | undefined {
+  const stated = env.SIXB_DB_CONNECTIONS?.trim()
+  if (!stated) return undefined
+
+  const connections = Number(stated)
+  if (!Number.isSafeInteger(connections) || connections < 1) {
+    throw new Error(`[Sixb] SIXB_DB_CONNECTIONS must be a positive integer, got '${stated}'.`)
+  }
+  if (connections < MIN_CONNECTIONS) {
+    throw new Error(
+      `[Sixb] SIXB_DB_CONNECTIONS=${connections} is too few: a process needs at least ` +
+        `${MIN_CONNECTIONS}, a pool of 2, 1 connection to listen for queued work, 1 to renew ` +
+        "leases and 2 for a lake operation."
+    )
+  }
+
+  return connections
+}
+
+function readProcessRole(env: Env): ProcessRole | undefined {
+  const role = env.SIXB_ROLE?.trim()
+  if (!role) return undefined
+  if (isProcessRole(role)) return role
+
+  const roles = Object.keys(ROLE_CONNECTIONS).join(", ")
+  throw new Error(`[Sixb] SIXB_ROLE is '${role}': \`sixb serve\` sets it to ${roles}.`)
+}
+
+function isProcessRole(role: string): role is ProcessRole {
+  return Object.hasOwn(ROLE_CONNECTIONS, role)
+}

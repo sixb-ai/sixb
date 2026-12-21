@@ -1,4 +1,10 @@
-import { readMachine } from "@sixb/core/internal/machine"
+import {
+  CATALOG_CONNECTIONS_PER_LAKE_OPERATION,
+  type ConnectionBudget,
+  connectionsFor,
+  readConnectionBudget,
+  readMachine,
+} from "@sixb/core/internal/machine"
 import { LakeStorageError } from "@sixb/core/lake-storage"
 import type { DuckLakeStorageOptions } from "../types"
 
@@ -22,12 +28,6 @@ const MEMORY_PER_THREAD_MB = 256
  * time, and they share DuckDB's threads.
  */
 const MAX_DEFAULT_OPERATIONS = 4
-
-/**
- * What an operation holds on a PostgreSQL catalog: its transaction's connection, and one for a read
- * beside it. DuckDB opens them past the pool's limit rather than wait.
- */
-const CATALOG_CONNECTIONS_PER_OPERATION = 2
 
 type DuckDbConfig = Readonly<Record<string, string>>
 
@@ -54,12 +54,16 @@ export function defaultDuckDbLimits(config: DuckDbConfig = {}): {
  * for each other's locks until one fails ("database is locked"), a DuckDB file detaches after each
  * operation, and a Quack server interrupts the query it runs when another connection sends the
  * next.
+ *
+ * On a PostgreSQL catalog, each operation holds up to two connections, which the process's
+ * connection budget counts: by default, no more operations than it gives the lake.
  */
 export function resolveMaxConcurrentOperations(
   options: Pick<
     DuckLakeStorageOptions,
     "catalog" | "duckdb" | "maxConcurrentOperations" | "postgresPool"
-  >
+  >,
+  budget: () => ConnectionBudget = readConnectionBudget
 ): number {
   const configured = options.maxConcurrentOperations
   if (configured !== undefined && !(Number.isSafeInteger(configured) && configured >= 1)) {
@@ -70,7 +74,34 @@ export function resolveMaxConcurrentOperations(
     return 1
   }
 
-  return configured ?? defaultOperations(options)
+  // Read only here: a process whose lake has no PostgreSQL catalog has no part of it to take.
+  const connections = budget()
+  if (configured === undefined) {
+    return Math.min(defaultOperations(options), connections.lakeOperations)
+  }
+
+  if (connections.stated && configured > connections.lakeOperations) {
+    throw new LakeStorageError(budgetRefusal(configured, connections))
+  }
+
+  return configured
+}
+
+function budgetRefusal(operations: number, budget: ConnectionBudget): string {
+  const catalogConnections = (count: number) => count * CATALOG_CONNECTIONS_PER_LAKE_OPERATION
+  const needed = connectionsFor({ lakeOperations: operations })
+  const remedy =
+    needed === undefined
+      ? "A budget gives the lake 4 operations at most: to run more, leave SIXB_DB_CONNECTIONS " +
+        "unset and size the storage's pool with its own max."
+      : `Raise SIXB_DB_CONNECTIONS to ${needed}, or leave maxConcurrentOperations out.`
+
+  return (
+    `[SixbDuckLake] maxConcurrentOperations: ${operations} does not fit ${budget.source}, ` +
+    `which gives the lake ${budget.lakeOperations} operation(s) ` +
+    `(${catalogConnections(budget.lakeOperations)} catalog connections) beside the storage's: ` +
+    `${operations} hold up to ${catalogConnections(operations)}. ${remedy}`
+  )
 }
 
 function defaultOperations(
@@ -79,7 +110,7 @@ function defaultOperations(
   const byMemory = Math.floor(memoryLimitMb(options.duckdb?.config) / MEMORY_PER_OPERATION_MB)
 
   const catalogConnections = options.postgresPool?.maxConnections ?? Number.POSITIVE_INFINITY
-  const byCatalog = Math.floor(catalogConnections / CATALOG_CONNECTIONS_PER_OPERATION)
+  const byCatalog = Math.floor(catalogConnections / CATALOG_CONNECTIONS_PER_LAKE_OPERATION)
 
   return Math.max(1, Math.min(readMachine().cpus, MAX_DEFAULT_OPERATIONS, byMemory, byCatalog))
 }

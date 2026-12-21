@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { availableParallelism } from "node:os"
+import { readConnectionBudget } from "@sixb/core/internal/machine"
 import type { DuckLakeCatalogOptions } from "../src"
 import { defaultDuckDbLimits, resolveMaxConcurrentOperations } from "../src/internal/lake-limits"
 
@@ -60,6 +61,44 @@ describe("lake operations at once", () => {
     expect(operations(3)).toBe(1)
     expect(operations(4)).toBe(byCores(2))
     expect(operations(100)).toBe(byCores(4))
+  })
+
+  test("take no more of a PostgreSQL catalog's connections than the process's budget gives", () => {
+    // Red check: drop the budget from resolveMaxConcurrentOperations' default; a web server then
+    // runs 4 operations, whose 8 catalog connections are more than its whole budget of 6.
+    const operations = (env: Record<string, string>, maxConcurrentOperations?: number) =>
+      resolveMaxConcurrentOperations(
+        {
+          catalog: postgres,
+          duckdb: { config: { memory_limit: "64GB" } },
+          ...(maxConcurrentOperations === undefined ? {} : { maxConcurrentOperations }),
+        },
+        () => readConnectionBudget(env)
+      )
+
+    expect(operations({ SIXB_ROLE: "web" })).toBe(1)
+    expect(operations({ SIXB_ROLE: "worker-group" })).toBe(byCores(2))
+    expect(operations({ SIXB_DB_CONNECTIONS: "30" })).toBe(byCores(4))
+
+    // The project's own number wins over a role's, but not over the operator's.
+    expect(operations({ SIXB_ROLE: "web" }, 3)).toBe(3)
+    expect(operations({ SIXB_DB_CONNECTIONS: "14" }, 3)).toBe(3)
+    expect(() => operations({ SIXB_DB_CONNECTIONS: "10" }, 3)).toThrow(
+      "maxConcurrentOperations: 3 does not fit SIXB_DB_CONNECTIONS=10, which gives the lake 2 operation(s) (4 catalog connections) beside the storage's: 3 hold up to 6. Raise SIXB_DB_CONNECTIONS to 14"
+    )
+    expect(() => operations({ SIXB_DB_CONNECTIONS: "40" }, 5)).toThrow(
+      "A budget gives the lake 4 operations at most"
+    )
+  })
+
+  test("leave the budget alone on a catalog that is not PostgreSQL", () => {
+    const unread = () => {
+      throw new Error("The budget was read.")
+    }
+
+    expect(
+      resolveMaxConcurrentOperations({ catalog: { type: "sqlite", path: "lake.sqlite" } }, unread)
+    ).toBe(1)
   })
 
   test("rejects a limit that is not a positive integer", () => {
