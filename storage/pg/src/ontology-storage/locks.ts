@@ -12,8 +12,13 @@ import {
   type UniqueValueRef,
 } from "@sixb/core/storage"
 import type { SQLClient } from "../pg-client"
-import { type AdvisoryLockMode, lockAdvisoryKeyModes, pipelined } from "../transactions"
-import { ontologyLockKey, originColumns } from "./shared"
+import {
+  type AdvisoryLockMode,
+  lockAdvisoryKeyModes,
+  ontologyLockKey,
+  pipelined,
+} from "../transactions"
+import { originColumns } from "./shared"
 
 // What an ontology commit holds until its transaction ends (README.md, "Concurrent commits").
 // Each statement of a READ COMMITTED transaction sees what committed before it, so an object

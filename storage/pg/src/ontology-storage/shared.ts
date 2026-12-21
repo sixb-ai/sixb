@@ -311,10 +311,6 @@ export async function assertProjectionExecution(
   }
 }
 
-export function ontologyLockKey(kind: string, ...parts: readonly string[]): string {
-  return `ontology:${kind}:${JSON.stringify(parts)}`
-}
-
 export function jsonTupleExpression(parts: readonly string[]): string {
   return `concat('[', ${parts.join(", ',', ")}, ']')`
 }

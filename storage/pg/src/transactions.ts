@@ -317,33 +317,50 @@ export function authLockKey(kind: string, ...parts: readonly string[]): string {
 export type AdvisoryLockMode = "shared" | "exclusive"
 
 /**
- * The order of an ontology commit's advisory locks, by kind (`ontologyLockKey`), as the README's
- * "Concurrent commits" lists them; any other key ranks with the first. Keys of one rank go by name.
+ * Every kind of ontology lock, and its rank in the order a statement takes them. Keys of one rank go
+ * by name; a key that is not an ontology lock ranks 0. A new kind does not compile until it has a
+ * rank here. The README's "Concurrent commits" lists them in this order.
  *
- * 1. the commit's identity and the source it replaces
- * 2. its types' objects and links
- * 3. their absent objects
- * 4. the unique values it expects free
+ * 0. a commit's identity, the source it replaces, a source's materialization, a unique property
+ * 1. its types' objects and links
+ * 2. their absent objects
+ * 3. the unique values it expects free or gives an object
  *
  * Types come before absences. The last attempt of a commit holds its types exclusively, so it waits
  * for every commit of those types. Holding an absence lock meanwhile, it would deadlock with one of
  * them that comes to an absent object and asks for that lock, and the attempt PostgreSQL ends might
  * be the last.
  */
-const ONTOLOGY_LOCK_RANKS: ReadonlyMap<string, number> = new Map([
-  ["type-objects", 1],
-  ["type-links", 1],
-  ["absent-objects", 2],
-  ["unique-values", 3],
-])
+const ONTOLOGY_LOCK_RANKS = {
+  "commit-id": 0,
+  "commit-idempotency": 0,
+  "commit-origin": 0,
+  source: 0,
+  "source-candidate": 0,
+  "source-materialization": 0,
+  "unique-property": 0,
+  "type-objects": 1,
+  "type-links": 1,
+  "absent-objects": 2,
+  "unique-values": 3,
+} as const satisfies Record<string, number>
+
+export type OntologyLockKind = keyof typeof ONTOLOGY_LOCK_RANKS
+
+export function ontologyLockKey(kind: OntologyLockKind, ...parts: readonly string[]): string {
+  return `ontology:${kind}:${JSON.stringify(parts)}`
+}
 
 function compareLockKeys(left: string, right: string): number {
   return lockRank(left) - lockRank(right) || (left < right ? -1 : left > right ? 1 : 0)
 }
 
+const RANK_OF_KIND: ReadonlyMap<string, number> = new Map(Object.entries(ONTOLOGY_LOCK_RANKS))
+
+/** The rank of the kind `ontologyLockKey` wrote into `key`. */
 function lockRank(key: string): number {
   const kind = /^ontology:([^:]+):/.exec(key)?.[1]
-  return kind === undefined ? 0 : (ONTOLOGY_LOCK_RANKS.get(kind) ?? 0)
+  return (kind === undefined ? undefined : RANK_OF_KIND.get(kind)) ?? 0
 }
 
 /**
