@@ -288,11 +288,11 @@ without its distinct count: with nothing else to go by, a first page of 64 measu
 
 No estimate covers every case: narrow rows measured, then a long value on most rows of a dictionary
 used unevenly, make a later page larger than its share. A page DuckDB has no memory for is taken
-again at half its rows, down to one row as long as its row group fits: DuckDB decodes it whole, and
-a row group larger than DuckDB's memory fails the read with an error that names the dataset and the
-row. None of the page's rows has reached the consumer then: DuckDB materializes a page before the
-read hands out a row. A read recovers; a write running beside it on the same memory may not, which
-is why the estimate still matters.
+again at half its rows, and the rest of its rows at the size that fit. None of them has reached the
+consumer: DuckDB materializes a page before the read hands out a row. This goes down to one row, as
+long as its row group fits: DuckDB decodes it whole, and a row group larger than DuckDB's memory
+fails the read with an error that names the dataset and the row. A read recovers otherwise; a write
+running beside it on the same memory may not, which is why the estimate still matters.
 
 DuckDB decodes a Parquet row group whole, again for each page that has rows in it. Row groups
 therefore end at 32 MB, or at 122,880 narrow rows (`src/internal/row-group-size.ts`). The first commit
@@ -835,7 +835,7 @@ CALL quack_serve('quack:localhost:9494', token = 'a long random token');
 - **Restarts**: processes attach again on their next call. A commit that was waiting reruns on the
   rows it staged; a call already running when the server stopped fails.
 - A new lake gets DuckLake's 1.1 format. Several processes can create it at once: one that attaches
-  while another is still creating it attaches again, for about half a second at most.
+  while another is still creating it attaches again, for about 3.5 seconds at most.
 
 ## Branches
 

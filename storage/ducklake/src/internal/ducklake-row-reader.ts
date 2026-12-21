@@ -36,6 +36,8 @@ interface RowRead {
   readonly relation: string
   readonly pages: RowPages
   readonly bytes: RowBytes
+  /** Where a page DuckDB had no memory for ends, and how many rows a page takes up to there. */
+  fitted?: { readonly until: number; readonly rows: number }
 }
 
 /**
@@ -175,15 +177,18 @@ export class DuckLakeRowReader {
 
   /**
    * Takes the next page, of at most `maxRows` rows, and reads it. A page DuckDB has no memory for
-   * is taken again at half its rows, down to one, as long as its row group fits. None of its rows
-   * reached the consumer: DuckDB materializes a page before the read hands out its first row.
+   * is taken again at half its rows, down to one as long as its row group fits, and the rest of its
+   * rows at the size that fit. None of them reached the consumer: DuckDB materializes a page before
+   * the read hands out its first row.
    */
   private async readPage(
     rows: RowRead,
     maxRows: number,
     lease: <T>(work: (runtime: DuckDbRuntime) => Promise<T>) => Promise<T>
   ): Promise<DuckDbRows | null> {
-    for (let pageRows = maxRows; ; ) {
+    const { fitted } = rows
+    const within = fitted !== undefined && rows.pages.nextRow < fitted.until
+    for (let pageRows = within ? Math.min(maxRows, fitted.rows) : maxRows; ; ) {
       const rowsBefore = rows.pages.nextRow
       const rewind = rows.pages.mark()
       const page = await rows.pages.next(pageRows, (range) =>
@@ -212,6 +217,10 @@ export class DuckLakeRowReader {
 
         rewind()
         pageRows = Math.ceil(taken / 2)
+        rows.fitted = {
+          until: Math.max(rows.fitted?.until ?? 0, rowsBefore + taken),
+          rows: pageRows,
+        }
       }
     }
   }

@@ -440,6 +440,39 @@ describe("DuckLake reader lifecycle", () => {
       })
     })
 
+    test("reads the rest of a page DuckDB had no memory for at the size that fit", async () => {
+      // Red check: in readPage, start every page at the rows it was planned with; DuckDB then
+      // fails 18 times instead of 6, twice for each 1,024 rows read instead of each 4,096.
+      const planned = spyOn(RowBytes.prototype, "rowsWithin").mockResolvedValue(2 * BLOCK_ROW_IDS)
+      try {
+        await withLake({}, async (lake) => {
+          await seed(lake)
+          const runtime = await connectionsFor(lake).attachedRuntime()
+          const query = runtime.queryRows.bind(runtime)
+          let failed = 0
+          const queryRows = spyOn(runtime, "queryRows").mockImplementation(async (sql) => {
+            if (rowsOf(sql) <= BLOCK_ROW_IDS / 2) return query(sql)
+            failed++
+            throw outOfMemory
+          })
+
+          try {
+            const rows = await collectRows(lake.readRows({ datasetId: dataset.id }))
+
+            expect(rows.map(({ id }) => id)).toEqual(
+              Array.from({ length: rowCount }, (_, id) => String(id))
+            )
+            // Pages of 4,096 rows, each read as four of 1,024 after failing at 4,096 and 2,048.
+            expect(failed).toBe(2 * Math.ceil(rowCount / (2 * BLOCK_ROW_IDS)))
+          } finally {
+            queryRows.mockRestore()
+          }
+        })
+      } finally {
+        planned.mockRestore()
+      }
+    })
+
     test("sizes pages from compacted files, a row group at a time", async () => {
       // Red check: in RowBytes.runsOf, give every row of a file the width of its rows on average;
       // the narrow rows then lend their width to the wide ones after them.
