@@ -130,33 +130,71 @@ describe.each(["duckdb", "sqlite"] as const)("DuckLakeStorage %s keyed merges", 
     ])
   })
 
-  test("inserts a large merge one bounded range at a time, in the order keys were staged", async () => {
-    const staged = 40_000
-    const merge = await storage.beginMerge({ dataset: invoices })
-    await merge.writeChanges(
-      (function* () {
-        for (let index = 0; index < staged; index++) {
-          yield change.upsert({ id: `inv_${index}`, status: "open", note: null })
-        }
-        // A key staged again keeps its first place and its last value.
-        yield change.upsert({ id: "inv_5", status: "paid", note: "again" })
-      })()
-    )
-    const runtime = await internals(storage).connections.runtime()
-    const { result, statements } = await captureExclusiveSql(runtime, () => merge.commit())
-    expect(result.outcome).toBe("created")
+  // Red check: drop the insert's ORDER BY, or order it by the staged sequence instead of the first
+  // one; a key staged twice then goes in last. Or compare rows with `<>` instead of IS DISTINCT
+  // FROM in datasetRowDifferenceSql; the notes set from or to null then stay as they were.
+  for (const repeated of [false, true]) {
+    test(`inserts every changed row, in the order keys were first staged${repeated ? ", a key staged twice" : ""}`, async () => {
+      const lines = defineDataset("raw.erp.merge_lines", {
+        schema: [
+          col("invoiceId", "string"),
+          col("lineId", "string"),
+          col("note", "string", { nullable: true }),
+        ],
+        primaryKey: ["invoiceId", "lineId"],
+      })
+      const line = (invoiceId: string, lineId: string, note: string | null) => ({
+        invoiceId,
+        lineId,
+        note,
+      })
+      const seeded = Array.from({ length: 8 }, (_, index) =>
+        line("a", String(index), index % 2 === 0 ? null : "kept")
+      )
+      const added = (from: number) =>
+        Array.from({ length: 500 }, (_, index) => line("b", String(from + index), null))
 
-    // Red check: insert every final change in one statement; it sorts all of them at once.
-    const inserts = statements.filter((sql) => /INSERT INTO[\s\S]*ORDER BY/.test(sql))
-    expect(inserts).toHaveLength(2)
-    expect(statements.filter((sql) => sql.includes("row_number() OVER"))).toHaveLength(1)
+      await storage.createDataset(lines)
+      const empty = await storage.beginMerge({ dataset: lines })
+      await empty.writeChanges([])
+      expect(await empty.commit()).toEqual({ outcome: "unchanged", version: null })
 
-    const rows = await collectRows(storage.readRows({ datasetId: invoices.id }))
-    expect(rows.map((row) => row.id)).toEqual(
-      Array.from({ length: staged }, (_, index) => `inv_${index}`)
-    )
-    expect(rows[5]).toEqual({ id: "inv_5", status: "paid", note: "again" })
-  })
+      const seed = await storage.beginMerge({ dataset: lines })
+      await seed.writeChanges(seeded.map((row) => change.upsert(row)))
+      await seed.commit()
+
+      // Past a staging batch of 1,000 changes.
+      const merge = await storage.beginMerge({ dataset: lines })
+      await merge.writeChanges([
+        change.upsert(line("a", "5", "first")),
+        ...added(0).map((row) => change.upsert(row)),
+        change.upsert(line("a", "1", null)),
+        change.upsert(line("a", "2", "set")),
+        change.upsert(line("a", "3", "kept")),
+        change.delete({ invoiceId: "a", lineId: "4" }),
+        // Keys whose columns joined would be the same.
+        change.upsert(line("a", "10", "new")),
+        change.upsert(line("a1", "0", "new")),
+        ...added(500).map((row) => change.upsert(row)),
+        ...(repeated ? [change.upsert(line("a", "5", "last"))] : []),
+      ])
+      const result = await merge.commit()
+
+      // Rows left as they were keep their place; the others go in after them, by first staging.
+      const expected = [
+        ...[0, 3, 6, 7].map((index) => seeded[index]),
+        line("a", "5", repeated ? "last" : "first"),
+        ...added(0),
+        line("a", "1", null),
+        line("a", "2", "set"),
+        line("a", "10", "new"),
+        line("a1", "0", "new"),
+        ...added(500),
+      ]
+      expect(result).toMatchObject({ outcome: "created", version: { rowCount: expected.length } })
+      expect(await collectRows(storage.readRows({ datasetId: lines.id }))).toEqual(expected)
+    })
+  }
 
   // Regression proof: read dataset tables through duckdb_tables() in
   // ducklake-current-dataset-definitions.ts, or read the definition in its own lease in

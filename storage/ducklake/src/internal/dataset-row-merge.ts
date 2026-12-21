@@ -36,13 +36,6 @@ interface MergeEffectCounts {
   readonly deletes: number
 }
 
-/**
- * Staged changes one insert of a merge sorts at most, so a large merge never sorts all it inserts
- * at once. DuckLake writes a file per insert: a merge of a million changes writes about thirty,
- * and compaction merges those that come out small.
- */
-const MERGE_INSERT_BATCH_SEQUENCES = 32_768
-
 export async function applyDatasetMergeFromRelation(
   input: ApplyDatasetMergeFromRelationInput
 ): Promise<ApplyDatasetRowsResult> {
@@ -98,27 +91,22 @@ export async function applyDatasetMergeFromRelation(
         .join(", ")
       const firstSequence = `source.${quoteIdentifier(firstSequenceName(input.sequenceColumnName))}`
 
-      // Rows go in in the order their keys were first staged, which their row ids keep. Past one
-      // batch, each statement sorts one range of staged sequences, not the whole merge.
-      const ranges =
-        sourceRowCount <= MERGE_INSERT_BATCH_SEQUENCES
-          ? [""]
-          : await sequenceRanges(input.runtime, finalChanges, firstSequence)
-      for (const range of ranges) {
-        await input.runtime.run(`
-        INSERT INTO ${targetTable} (${columnsSql})
-        SELECT ${selectedColumnsSql}
-        FROM ${finalChanges} AS source
-        WHERE ${kindColumn} = ${quoteSqlString("upsert")}
-          ${range}
-          AND NOT EXISTS (
-            SELECT 1
-            FROM ${targetTable} AS target
-            WHERE ${keyMatchSql}
-          )
-        ORDER BY ${firstSequence}
-      `)
-      }
+      // Rows go in in the order their keys were first staged, which their row ids keep. One
+      // statement, whose sort spills to disk past memory_limit. Inserting in batches did not lower
+      // a merge's peak memory, which the joins against the target set, and ran the anti-join once
+      // per batch.
+      await input.runtime.run(`
+      INSERT INTO ${targetTable} (${columnsSql})
+      SELECT ${selectedColumnsSql}
+      FROM ${finalChanges} AS source
+      WHERE ${kindColumn} = ${quoteSqlString("upsert")}
+        AND NOT EXISTS (
+          SELECT 1
+          FROM ${targetTable} AS target
+          WHERE ${keyMatchSql}
+        )
+      ORDER BY ${firstSequence}
+    `)
 
       return {
         dataChangeExpected: true,
@@ -349,27 +337,6 @@ async function countMergeEffects(
     updates: row === undefined ? 0 : Number(getBigIntLike(row, "update_count")),
     deletes: row === undefined ? 0 : Number(getBigIntLike(row, "delete_count")),
   }
-}
-
-/** Filters splitting the final changes' first sequences into ranges of a batch each. */
-async function sequenceRanges(
-  runtime: DuckDbQueryRuntime,
-  finalChanges: string,
-  firstSequence: string
-): Promise<string[]> {
-  const [row] = await runtime.query(
-    `SELECT min(${firstSequence}) AS low, max(${firstSequence}) AS high FROM ${finalChanges} AS source`
-  )
-  if (row?.low === null || row?.low === undefined) return []
-
-  const low = getBigIntLike(row, "low")
-  const high = getBigIntLike(row, "high")
-  const step = BigInt(MERGE_INSERT_BATCH_SEQUENCES)
-  const ranges: string[] = []
-  for (let from = low; from <= high; from += step) {
-    ranges.push(`AND ${firstSequence} >= ${from} AND ${firstSequence} < ${from + step}`)
-  }
-  return ranges
 }
 
 async function countRows(runtime: DuckDbQueryRuntime, relationSql: string): Promise<number> {
