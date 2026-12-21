@@ -160,6 +160,7 @@ export function ObservedConversation({
         <ArtifactPeopleContext.Provider value={artifactPeople}>
           <ArtifactPanelRoot
             scopeKey={thread.id}
+            threadId={thread.id}
             // An artifact's page is its owner's: an observer reads it here only.
             pageLinks={false}
             routeTarget={artifactTarget}

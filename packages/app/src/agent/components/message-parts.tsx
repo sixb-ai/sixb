@@ -62,7 +62,7 @@ import { coerceWebSearchOutput, collectWebSources } from "../utils/web-search"
 import { waitsForChildren } from "../waits"
 import { ACTIVITY_STATUS_ROW_CLASS_NAME, ActivityStatusText } from "./activity-status"
 import { ApprovalCards } from "./approval-card"
-import { FileAttachmentCard } from "./file-attachment-card"
+import { FileAttachments } from "./file-attachments"
 import { WebSources } from "./web-sources"
 
 /** Calls a sub-agent's row stands for, in the conversation and in its thread. */
@@ -100,7 +100,15 @@ export function AssistantBody({
   const blocks: React.ReactNode[] = []
   let textBuffer: string[] = []
   let workBuffer: NormalizedPart[] = []
+  let fileBuffer: NormalizedFile[] = []
   let key = 0
+
+  // Files that follow one another share a card.
+  const flushFiles = () => {
+    if (fileBuffer.length === 0) return
+    blocks.push(<FileAttachments key={`block-${key++}`} files={fileBuffer} />)
+    fileBuffer = []
+  }
 
   const flushText = () => {
     if (textBuffer.length === 0) return
@@ -146,6 +154,7 @@ export function AssistantBody({
   }
 
   parts.forEach((part) => {
+    if (part.kind !== "file") flushFiles()
     if (part.kind === "text") {
       textBuffer.push(part.text)
       // Only real narration ends a work run. Whitespace-only text parts (the model emits one per
@@ -157,7 +166,7 @@ export function AssistantBody({
     if (part.kind === "file") {
       flushText()
       flushWork(false)
-      blocks.push(<FileBlock key={`block-${key++}`} part={part} />)
+      fileBuffer.push(part)
       return
     }
     // In a sub-agent's panel, its question to the Agent is part of the conversation, not the work.
@@ -171,6 +180,7 @@ export function AssistantBody({
     flushText()
     workBuffer.push(part)
   })
+  flushFiles()
   flushText()
   // The final work run is the only one that can still be receiving steps.
   flushWork(live)
@@ -227,14 +237,6 @@ const TextBlock = memo(function TextBlock({ text, nested }: { text: string; nest
       {text}
     </ReferencingMarkdown>
   )
-})
-
-const FileBlock = memo(function FileBlock({
-  part,
-}: {
-  part: Extract<NormalizedPart, { kind: "file" }>
-}) {
-  return <FileAttachmentCard fileRef={part.fileRef} source={part.source} />
 })
 
 /**
@@ -696,7 +698,7 @@ export function SavedOutputLink({
       type="button"
       className={className}
       aria-pressed={selected}
-      onClick={() => (selected ? panel.close() : panel.open(target))}
+      onClick={() => panel.open(target)}
     >
       {content}
     </button>
@@ -768,17 +770,7 @@ export function BuiltInToolRow({
           {hasOutput ? (
             <JsonViewer label={messages.output} value={toolResultValue(tool.output)} />
           ) : null}
-          {files.length > 0 ? (
-            <div className="flex flex-wrap gap-2">
-              {files.map((file, index) => (
-                <FileAttachmentCard
-                  key={`${file.fileRef.blobId}:${index}`}
-                  fileRef={file.fileRef}
-                  source={file.source}
-                />
-              ))}
-            </div>
-          ) : null}
+          <FileAttachments files={files} />
           {isError && !delegation ? (
             <JsonViewer label={messages.details} value={tool.errorText || messages.toolFailed} />
           ) : null}

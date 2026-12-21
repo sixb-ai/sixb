@@ -300,7 +300,7 @@ describe("an observed conversation", () => {
     const { view, queryClient } = renderThread({ messages: [question, published] })
 
     fireEvent.click(await view.findByRole("button", { name: "Open Late invoices" }))
-    expect(await view.findByRole("heading", { name: "Late invoices" })).toBeDefined()
+    expect(await view.findByRole("tab", { name: "Late invoices" })).toBeDefined()
     expect(view.queryByRole("link", { name: "Open full page" })).toBeNull()
     expect(view.queryByRole("button", { name: "Copy link" })).toBeNull()
     expect(view.queryByRole("textbox")).toBeNull()

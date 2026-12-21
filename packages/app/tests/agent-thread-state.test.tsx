@@ -12,9 +12,15 @@ import { act, fireEvent, render, waitFor } from "@testing-library/react"
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom"
 import { ArtifactPanelRoot, useArtifactPanel } from "../src/agent/artifact-panel"
 import { Composer } from "../src/agent/components/composer"
+import { forgetStoredPanels } from "../src/agent/panel-storage"
 import { AgentChatPage } from "../src/agent/react-router"
 import { ThreadStateContext, threadStateStoreFor } from "../src/agent/thread-state"
-import { type FileSource, messageFileSource } from "../src/artifacts/file-source"
+import {
+  childFileSource,
+  type FileSource,
+  messageFileSource,
+  modelCallFileSource,
+} from "../src/artifacts/file-source"
 import { artifactVersion, seedVersion, textFiles } from "./helpers/artifacts"
 import { installDom } from "./helpers/dom"
 
@@ -42,7 +48,11 @@ installDom([
 
 const originalConfig = client.getConfig()
 client.setConfig({ baseUrl: "https://api.sixb.test" })
-afterEach(() => client.setConfig({ fetch: originalConfig.fetch }))
+afterEach(() => {
+  client.setConfig({ fetch: originalConfig.fetch })
+  // Each test is a browser tab of its own, which keeps its panels there.
+  sessionStorage.clear()
+})
 afterAll(() => client.setConfig({ baseUrl: originalConfig.baseUrl }))
 
 const REPORT = "art_rep0rt0001"
@@ -289,9 +299,9 @@ describe("a message that comes back", () => {
 })
 
 describe("per-thread open artifact state", () => {
-  test("reopens each thread's open artifact or file across scopes and clears on close", () => {
-    // Removal proof: reset `localTarget` to `null` unconditionally in ArtifactPanelRoot when
-    // `scopeKey` changes; returning to `thr_a` shows `"none"`.
+  test("reopens each thread's tabs across scopes, and stays hidden once hidden", () => {
+    // Removal proof: return NO_TABS from `restoreTabs`; returning to `thr_a`
+    // shows `"none"`.
     const file: FileSource = messageFileSource({
       threadId: "thr_b",
       messageId: "msg_1",
@@ -310,7 +320,6 @@ describe("per-thread open artifact state", () => {
       const panel = useArtifactPanel()
       const openReport = () => panel?.open({ type: "artifact", artifactId: REPORT })
       const openFile = () => panel?.open({ type: "file", source: file })
-      const closePanel = () => panel?.close()
       return (
         <>
           <button type="button" onClick={openReport}>
@@ -318,9 +327,6 @@ describe("per-thread open artifact state", () => {
           </button>
           <button type="button" onClick={openFile}>
             Open file
-          </button>
-          <button type="button" onClick={closePanel}>
-            Close panel
           </button>
           <output data-testid="open-key">{panel?.openKey ?? "none"}</output>
         </>
@@ -357,21 +363,31 @@ describe("per-thread open artifact state", () => {
     view.rerender(ui("thr_b"))
     expect(view.getByTestId("open-key").textContent).toBe(`file:${file.id}`)
 
-    // Closing in thread B clears its remembered target.
-    fireEvent.click(view.getByText("Close panel"))
+    // Hidden in thread B, it stays hidden there, its tabs kept.
+    fireEvent.click(view.getByText("Open report"))
+    fireEvent.click(view.getByRole("button", { name: "Close" }))
     expect(view.getByTestId("open-key").textContent).toBe("none")
     view.rerender(ui("thr_a"))
     view.rerender(ui("thr_b"))
     expect(view.getByTestId("open-key").textContent).toBe("none")
-    expect(store.readPanelTarget("thr_a")).toEqual({ type: "artifact", artifactId: REPORT })
-    expect(store.readPanelTarget("thr_b")).toBeNull()
+    expect(store.readPanel("thr_a")).toEqual({
+      tabs: [{ type: "artifact", artifactId: REPORT }],
+      shown: `artifact:${REPORT}`,
+    })
+    expect(store.readPanel("thr_b")).toEqual({
+      tabs: [
+        { type: "file", source: file },
+        { type: "artifact", artifactId: REPORT },
+      ],
+      shown: null,
+    })
     view.unmount()
     cache.clear()
   })
 
   test("a sub-agent opened over an artifact leaves the panel closed when its thread comes back", () => {
-    // Removal proof: write only non-slot targets in `show` (`if (next.type !== "slot") …`);
-    // returning to `thr_a` reopens the report the sub-agent replaced.
+    // Removal proof: remember the last tab that is no slot as shown in `keptTabs`; returning to
+    // `thr_a` shows the report the reader had left for the sub-agent.
     function Probe() {
       const panel = useArtifactPanel()
       const openReport = () => panel?.open({ type: "artifact", artifactId: REPORT })
@@ -413,17 +429,76 @@ describe("per-thread open artifact state", () => {
     view.rerender(ui("thr_a"))
 
     expect(view.getByTestId("open-key").textContent).toBe("none")
-    expect(store.readPanelTarget("thr_a")).toBeNull()
+    // The report keeps its tab; the sub-agent's is not remembered.
+    expect(store.readPanel("thr_a")).toEqual({
+      tabs: [{ type: "artifact", artifactId: REPORT }],
+      shown: null,
+    })
     view.unmount()
     cache.clear()
   })
 
+  test("reopens the tabs after a reload, files included, until the reader signs out", () => {
+    // Removal proof: build the store without `keepsPanels` in `threadStateStoreFor`; after the
+    // reload there is nothing to read.
+    const fileRef = {
+      blobId: "blob_f",
+      digest: "b".repeat(64),
+      sizeBytes: 10,
+      fileName: "diagram.png",
+      mediaType: "image/png",
+    }
+    const files = [
+      // A saved output's tab is named for its call, not for the file it was stored under. Removal
+      // proof: drop `name` from `restoredTab`; the tab comes back as "diagram.png".
+      {
+        ...messageFileSource({ threadId: "thr_a", messageId: "msg_1", path: "/parts/0", fileRef }),
+        name: "Search output.png",
+      },
+      childFileSource({ threadId: "thr_c", runId: "run_1", path: "/files/0/fileRef", fileRef }),
+      modelCallFileSource({ callId: "call_1", index: 0, fileRef, fileName: "drawn.png" }),
+    ]
+    const panel = {
+      tabs: [
+        { type: "artifact", artifactId: REPORT, version: 2, part: "risks" },
+        ...files.map((source) => ({ type: "file", source }) as const),
+      ],
+      shown: `file:${files[0]?.id}`,
+    } as const
+    threadStateStoreFor({}).writePanel("thr_a", panel)
+    threadStateStoreFor({}).writePanel("thr_b", { ...panel, shown: null })
+
+    // Reloaded, the page has a new store. A file's reader is a function, made again with it.
+    const reloaded = threadStateStoreFor({})
+    const asData = (value: unknown) => JSON.parse(JSON.stringify(value))
+    expect(asData(reloaded.readPanel("thr_a"))).toEqual(asData(panel))
+    expect(reloaded.readPanel("thr_b")?.shown).toBeNull()
+    for (const tab of reloaded.readPanel("thr_a")?.tabs.slice(1) ?? []) {
+      expect(tab.type === "file" && typeof tab.source.load).toBe("function")
+    }
+
+    forgetStoredPanels()
+    expect(threadStateStoreFor({}).readPanel("thr_a")).toBeNull()
+  })
+
+  test("starts with nothing open when what was kept cannot be read", () => {
+    // Removal proof: read it outside the `try` in `readStoredPanels`; making the store throws.
+    for (const kept of ["{", "{}", '[["thr_a",{}]]', '[["thr_a",{"tabs":[{"type":"file"}]}]]']) {
+      sessionStorage.setItem("sixb.agent.panels", kept)
+      expect(threadStateStoreFor({}).readPanel("thr_a")).toBeNull()
+    }
+  })
+
   test("restores a thread's open artifact and draft across route navigation", async () => {
-    // Removal proof: drop `readPanelTarget` / `readDraft` on mount; leaving `/threads/thr_a` for
+    // Removal proof: drop `readPanel` / `readDraft` on mount; leaving `/threads/thr_a` for
     // `/threads` and coming back loses both the open artifact and the unsent draft.
     const cache = seedThreadAndArtifacts()
     const store = threadStateStoreFor(cache)
-    store.writePanelTarget("thr_a", { type: "artifact", artifactId: REPORT })
+    const report = `artifact:${REPORT}`
+    store.writePanel("thr_a", {
+      tabs: [{ type: "artifact", artifactId: REPORT }],
+      shown: report,
+    })
     store.writeDraft("thr_a", {
       text: "Continue analyzing Q4",
       attachments: [],

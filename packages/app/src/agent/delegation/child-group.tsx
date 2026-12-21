@@ -2,7 +2,8 @@ import { cn } from "@sixb/ui/lib/utils"
 import { ChevronRight } from "lucide-react"
 import { Fragment, useEffect, useId, useState } from "react"
 import { createPortal } from "react-dom"
-import { panelTargetKey, type SlotTarget, useArtifactPanel } from "../artifact-panel"
+import { useArtifactPanel } from "../artifact-panel"
+import { panelTargetKey, type SlotTarget } from "../artifact-tabs-state"
 import { useAgentMessages } from "../i18n"
 import { ChildAttention, ChildDetail, ChildRow } from "./child-card"
 import { AgentAvatar, WorkedFor } from "./child-parts"
@@ -42,6 +43,7 @@ export function ChildGroup({
   const listTitle = labels.panel(models.length)
   const panelOpen =
     panel !== null && panel.openKey === panelTargetKey({ type: "slot", id: slotId, title: "" })
+  const slotHost = panel?.slotHosts.get(slotId)
   const shownId = single ? single.child.id : chosen
   const shown = models.find((model) => model.child.id === shownId)
 
@@ -59,16 +61,15 @@ export function ChildGroup({
     if (panel) panel.open(target(childId))
     else setInlineOpen(true)
   }
-  const toggle = () => {
-    if (!panel) return setInlineOpen((open) => !open)
-    if (panelOpen) panel.close()
-    else show(single ? single.child.id : null)
+  const press = () => {
+    if (panel) show(single ? single.child.id : null)
+    else setInlineOpen((open) => !open)
   }
 
-  // A list the panel shows keeps its count as children join it.
+  // A list in the panel keeps its count as children join it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the title follows the count
   useEffect(() => {
-    if (panelOpen && !shown && panel) panel.open(target(null))
+    if (!shown) panel?.retarget(target(null))
   }, [models.length])
 
   const clauses = lineClauses(models, messages)
@@ -121,7 +122,7 @@ export function ChildGroup({
         aria-expanded={open}
         aria-controls={panel ? undefined : inlineId}
         aria-label={labels.open(sentence || listTitle)}
-        onClick={toggle}
+        onClick={press}
         className={cn(
           "group/line -ml-1 flex w-fit max-w-full min-w-0 items-center gap-2.5 rounded-lg px-1 py-1 text-left text-[13px] leading-normal outline-none transition-colors",
           "hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/40",
@@ -211,7 +212,7 @@ export function ChildGroup({
         />
       ))}
 
-      {panelOpen && panel?.slotHost ? createPortal(view, panel.slotHost) : null}
+      {slotHost ? createPortal(view, slotHost) : null}
       {!panel && inlineOpen ? (
         <div id={inlineId} className="rounded-2xl bg-muted/40 px-4 py-3">
           {shown && !single ? (

@@ -1,37 +1,39 @@
-import { type CsvTable, parseCsv, type WorkbookChart } from "@sixb/core/artifacts"
+import type { WorkbookChart } from "@sixb/core/artifacts"
 import { useLocale } from "@sixb/ui/lib/i18n"
 import { cn } from "@sixb/ui/lib/utils"
-import { Clapperboard, Play } from "lucide-react"
+import { Clapperboard } from "lucide-react"
 import { type ReactNode, useMemo, useState } from "react"
-import { fileExtension, versionSummary } from "./card-details"
+import {
+  deckTitle,
+  documentOpening,
+  excerpt,
+  fileFormat,
+  previewColumns,
+  useFileTable,
+  usePreviewTheme,
+  useWorkbookLead,
+} from "./card-content"
+import { versionSummary } from "./card-details"
 import { useVideoRecordingPoster } from "./derived-media"
 import { formatFileSize } from "./file-size"
 import { type FileSource, videoPosterUrl } from "./file-source"
 import { fileView } from "./file-view"
 import { ArtifactKindIcon, type ArtifactKindName } from "./kind-icon"
 import { useArtifactMessages } from "./messages"
-import { type ArtifactVersion, useArtifactTheme, useFileText, versionFileSource } from "./queries"
-import { boardPreviewUrl, useBoardPreviews } from "./renderers/canvas/previews"
-import { useBoardMode, useCanvas } from "./renderers/canvas/renderer"
+import { type ArtifactVersion, useFileText, versionFileSource } from "./queries"
+import { useCanvasPreview } from "./renderers/canvas/renderer"
 import { CanvasThumbnail } from "./renderers/canvas/thumbnail"
 import { DesignedDocumentScreen, isDesignedDocument } from "./renderers/designed-document"
-import { VideoPoster } from "./renderers/media"
+import { PlayMark, VideoPoster } from "./renderers/media"
 import { PageScreen } from "./renderers/page"
 import { chartData, chartReadsLocked } from "./renderers/sheet/chart-data"
 import { CHART_ICONS } from "./renderers/sheet/chart-icon"
 import { previewFormatter } from "./renderers/sheet/format"
 import { MiniChart } from "./renderers/sheet/mini-chart"
-import { fileSheetModel, type SheetModel } from "./renderers/sheet/model"
-import { useSheetModel, useWorkbook } from "./renderers/sheet/workbook"
+import type { SheetModel } from "./renderers/sheet/model"
 import { VideoScenesBar } from "./renderers/video/renderer"
-import { type ArtifactThemeAttributes, artifactThemeAttributes } from "./theme"
+import type { ArtifactThemeAttributes } from "./theme"
 
-/**
- * How much of a text a preview reads: a table's first rows, a document's opening, or a text's
- * first lines. The file itself is fetched whole, so a chart, which draws every row, reads it all.
- */
-const EXCERPT_CHARACTERS = 2_000
-const PREVIEW_COLUMNS = 3
 const TAB_LIMIT = 4
 
 /**
@@ -103,7 +105,7 @@ export function ArtifactLabel({
   readonly detail: string
   readonly after?: ReactNode
   readonly icon: ReactNode
-  /** The gallery's size, a step up from a conversation's. */
+  /** The size of the gallery's cards and a conversation's rows, a step up from a card's own. */
   readonly large?: boolean
   readonly className?: string
 }) {
@@ -142,11 +144,8 @@ function VersionPreview({
   readonly version: ArtifactVersion
   readonly kind: ArtifactKindName
 }) {
-  // The artifact's own theme, so a dark or branded document previews the way it opens. A file
-  // artifact named `theme.json` is that file, not a theme. A canvas's is its boards': what they lie
-  // on previews in the app's, as it opens.
-  const ownTheme = useArtifactTheme(version)
-  const theme = artifactThemeAttributes(kind === "file" ? null : ownTheme)
+  const theme = usePreviewTheme(version, kind)
+  // A canvas's theme is its boards': what they lie on previews in the app's, as it opens.
   const whole: ArtifactThemeAttributes = kind === "canvas" ? {} : theme
   const source = versionFileSource(version, version.entry)
   return (
@@ -179,13 +178,31 @@ function VersionPreview({
   )
 }
 
-/**
- * A video as its poster, under a play mark, its scenes along its length. Until it is snapshotted,
- * or in a project that snapshots nothing, the poster derived of its first recording; its dark
- * screen without one.
- */
+/** A video as its poster, under a play mark, its scenes along its length. */
 function VideoPreview({ version }: { readonly version: ArtifactVersion }) {
   const { outline } = version
+  return (
+    <>
+      <VideoPicture version={version} />
+      {outline.kind === "video" ? (
+        <VideoScenesBar outline={outline} className="absolute inset-x-3.5 bottom-3.5" />
+      ) : null}
+    </>
+  )
+}
+
+/**
+ * A video's poster, filling what it is put in: until it is snapshotted, or in a project that
+ * snapshots nothing, the one derived of its first recording; its dark screen without one.
+ */
+export function VideoPicture({
+  version,
+  small = false,
+}: {
+  readonly version: ArtifactVersion
+  /** At a thumbnail's size. */
+  readonly small?: boolean
+}) {
   const [snapshotted, setSnapshotted] = useState(true)
   const recording = useVideoRecordingPoster(version, !snapshotted)
   const poster = snapshotted ? videoPosterUrl(version) : recording
@@ -193,7 +210,10 @@ function VideoPreview({ version }: { readonly version: ArtifactVersion }) {
   const ready = poster !== undefined && loaded === poster
   return (
     <span className="flex h-full flex-col items-center justify-center bg-neutral-950">
-      <Clapperboard className="size-6 stroke-[1.5] text-white/45" aria-hidden="true" />
+      <Clapperboard
+        className={cn("stroke-[1.5] text-white/45", small ? "size-3.5" : "size-6")}
+        aria-hidden="true"
+      />
       {poster === undefined ? null : (
         <img
           key={poster}
@@ -211,13 +231,8 @@ function VideoPreview({ version }: { readonly version: ArtifactVersion }) {
       )}
       {ready ? (
         <span className="absolute inset-0 grid place-items-center bg-gradient-to-t from-black/45 via-transparent to-transparent">
-          <span className="grid size-9 place-items-center rounded-full bg-black/45 text-white ring-1 ring-white/25 backdrop-blur-md">
-            <Play className="ml-0.5 size-4 fill-current" aria-hidden="true" />
-          </span>
+          <PlayMark small={small} />
         </span>
-      ) : null}
-      {outline.kind === "video" ? (
-        <VideoScenesBar outline={outline} className="absolute inset-x-3.5 bottom-3.5" />
       ) : null}
     </span>
   )
@@ -231,20 +246,7 @@ function CanvasPreview({
   readonly version: ArtifactVersion
   readonly theme: ArtifactThemeAttributes
 }) {
-  const canvas = useCanvas(version)
-  const previews = useBoardPreviews(version)
-  const mode = useBoardMode(version)
-
-  const pictures = useMemo(
-    () =>
-      new Map(
-        Object.entries(previews).flatMap(([board, status]) =>
-          status === "ready" ? [[board, boardPreviewUrl(version, board, mode, "small")]] : []
-        )
-      ),
-    [previews, version, mode]
-  )
-
+  const { canvas, pictures } = useCanvasPreview(version)
   if (canvas === undefined) return <Skeleton pulse />
   return canvas ? (
     <CanvasThumbnail canvas={canvas} pictures={pictures} theme={theme} />
@@ -323,11 +325,10 @@ function DeckPreview({ version }: { readonly version: ArtifactVersion }) {
 export function SlideFace({ version }: { readonly version: ArtifactVersion }) {
   const messages = useArtifactMessages().slides
   const slides = version.outline.kind === "slides" ? version.outline.slides : []
-  const title = slides.find((slide) => slide.title)?.title ?? version.title
   return (
     <span className="@container absolute inset-0 flex flex-col justify-center px-[9%]">
       <span className="line-clamp-3 text-[7.3cqw] leading-[1.15] font-semibold tracking-[-0.015em] text-foreground">
-        {title}
+        {deckTitle(version)}
       </span>
       <span className="mt-[3.4cqw] h-[1.7cqw] w-1/3 rounded-full bg-foreground/15" />
       <span className="absolute right-[6%] bottom-[7%] text-[4.5cqw] text-muted-foreground tabular-nums">
@@ -343,25 +344,19 @@ export function SlideFace({ version }: { readonly version: ArtifactVersion }) {
  */
 function WorkbookPreview({ version }: { readonly version: ArtifactVersion }) {
   const locale = useLocale()
-  const { workbook, loading: reading } = useWorkbook(version)
-  const chart = workbook?.charts[0]
-  const sheets = workbook?.sheets
-  const sheet = sheets?.find((entry) => entry.name === chart?.sheet) ?? sheets?.[0]
-  // The whole sheet, as the viewer reads it: a chart draws every row, and its latest value is the
-  // last row's.
-  const { model, loading } = useSheetModel(version, sheet)
+  const { workbook, chart, model, loading } = useWorkbookLead(version)
   const latest = useMemo(
     () => (chart && model ? latestValue(chart, model, locale) : undefined),
     [chart, model, locale]
   )
-  if (!workbook || !model) return <Skeleton pulse={reading || loading} />
+  if (!workbook || !model) return <Skeleton pulse={loading} />
 
   const tabs = [
     ...workbook.sheets.map((entry) => ({
       key: `sheet:${entry.name}`,
       label: entry.name,
       chart: undefined,
-      active: !chart && entry.name === sheet?.name,
+      active: !chart && entry === workbook.sheets[0],
     })),
     ...workbook.charts.map((entry) => ({
       key: `chart:${entry.name}`,
@@ -499,18 +494,6 @@ function TablePreview({
 }
 
 /**
- * The columns a preview shows, in the sheet's order: the first, which usually names each row,
- * then numbers, which read at a glance where text would be cut off, then whatever is left.
- */
-export function previewColumns(model: SheetModel): number[] {
-  const rest = model.columns.map((_, index) => index).slice(1)
-  const numeric = rest.filter((index) => model.columns[index]?.numeric)
-  const others = rest.filter((index) => !model.columns[index]?.numeric)
-  const chosen = [...(model.columns.length > 0 ? [0] : []), ...numeric, ...others]
-  return chosen.slice(0, PREVIEW_COLUMNS).sort((a, b) => a - b)
-}
-
-/**
  * A file as its type allows: the image, a video's first frame, a table's first rows, a text's
  * start, or its format.
  */
@@ -536,11 +519,7 @@ function FileTablePreview({
   readonly source: FileSource
   readonly kind: "csv" | "tsv"
 }) {
-  const { text, loading } = useFileText(source)
-  const model = useMemo(() => {
-    const table = text === undefined ? null : tableStart(text, kind)
-    return table ? fileSheetModel(source.name, table) : null
-  }, [text, kind, source.name])
+  const { model, loading } = useFileTable(source, kind)
   if (model) return <TablePreview model={model} rows={4} />
   // A file too large to preview, or one that did not load, shows as its format.
   return loading ? <Skeleton pulse /> : <FormatPreview source={source} />
@@ -623,90 +602,4 @@ function Skeleton({ pulse = false }: { readonly pulse?: boolean }) {
       <span className="h-2 w-3/4 rounded-full bg-muted" />
     </span>
   )
-}
-
-/**
- * A Markdown text's opening as its document page sets it: the first `#` heading is the title,
- * and the paragraph straight after it is the lede, in plain words.
- */
-export function documentOpening(markdown: string): {
-  readonly title?: string
-  readonly lede?: string
-} {
-  const lines = excerpt(markdown).split("\n")
-  const titleIndex = lines.findIndex((line) => /^#\s+\S/.test(line))
-  if (titleIndex === -1) return {}
-  const title = plainText(lines[titleIndex]?.replace(/^#\s+/, "").replace(/\s+#+\s*$/, "") ?? "")
-  let start = titleIndex + 1
-  while (start < lines.length && !lines[start]?.trim()) start += 1
-  const paragraph: string[] = []
-  for (let index = start; index < lines.length; index += 1) {
-    const line = lines[index] ?? ""
-    // The lede is a paragraph: a heading, list, quote, table, fence, image, or HTML block ends it
-    // before it starts. A list marker needs its space, so `**Bold**` still opens a paragraph.
-    if (!line.trim()) break
-    if (paragraph.length === 0 && /^\s*(#|>|\||```|~~~|[*+-]\s|\d+[.)]\s|!\[|<)/.test(line)) break
-    // A hard line break, as two trailing spaces or a backslash, reads as a space.
-    paragraph.push(line.trim().replace(/\\$/, ""))
-  }
-  const lede = plainText(paragraph.join(" "))
-  return { ...(title ? { title } : {}), ...(lede ? { lede } : {}) }
-}
-
-/** Markdown inline syntax reduced to its words. */
-function plainText(markdown: string): string {
-  return markdown
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/\[\^[^\]]+\]/g, "")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/(\*\*|__|\*|_|~~|`)(?=\S)([\s\S]*?\S)\1/g, "$2")
-    .replace(/\\([\\`*_{}[\]()#+\-.!|~])/g, "$1")
-    .replace(/\s+/g, " ")
-    .trim()
-}
-
-/**
- * The first rows of a table, read from the start of its text. The start can end inside a quoted
- * field and read as no table, though the file itself is fine.
- */
-function tableStart(text: string, kind: "csv" | "tsv"): CsvTable | null {
-  return parseTable(excerpt(text), kind)
-}
-
-function parseTable(text: string, kind: "csv" | "tsv"): CsvTable | null {
-  try {
-    const table = parseCsv(text, { delimiter: kind === "tsv" ? "\t" : "," })
-    return table.header.length > 0 ? table : null
-  } catch {
-    return null
-  }
-}
-
-/** The start of a text, cut at a line break so no half-read construct ends it. */
-function excerpt(text: string): string {
-  if (text.length <= EXCERPT_CHARACTERS) return text
-  const cut = text.lastIndexOf("\n", EXCERPT_CHARACTERS)
-  return text.slice(0, cut > 0 ? cut : EXCERPT_CHARACTERS)
-}
-
-// Format labels in the colors their families are known by, so a PDF reads as a PDF at a glance.
-const FORMAT_COLORS: readonly [RegExp, string][] = [
-  [/^pdf$/, "bg-[#e5484d]"],
-  [/^(docx?|rtf|odt|pages)$/, "bg-[#3e63dd]"],
-  [/^(xlsx?|ods|numbers|csv|tsv)$/, "bg-[#30a46c]"],
-  [/^(pptx?|odp|key)$/, "bg-[#f76b15]"],
-  [/^(html?|xml|json|ya?ml)$/, "bg-[#8e4ec6]"],
-  [/^(zip|tar|gz|tgz|7z|rar)$/, "bg-[#6f6e77]"],
-  [/^(mp4|m4v|mov|webm|ogv|mkv)$/, "bg-[#d6409f]"],
-  [/^(mp3|m4a|aac|wav|ogg|oga|opus|flac|weba)$/, "bg-[#12a594]"],
-]
-
-function fileFormat(
-  name: string
-): { readonly text: string; readonly className: string } | undefined {
-  const extension = fileExtension(name)
-  if (!extension) return undefined
-  const color =
-    FORMAT_COLORS.find(([pattern]) => pattern.test(extension))?.[1] ?? "bg-foreground/50"
-  return { text: extension, className: color }
 }

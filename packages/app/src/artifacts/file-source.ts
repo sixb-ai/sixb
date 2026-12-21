@@ -36,11 +36,58 @@ export interface FileSource {
   /** Identity of its bytes in the query cache. */
   readonly queryKey: readonly unknown[]
   readonly load: (signal: AbortSignal) => Promise<Blob>
+  /** Where a conversation's file is, as data that can be kept: {@link fileSourceAt} reads it. */
+  readonly place?: FilePlace
   /** The artifact version's file it is: a video or a sound of one has a poster and a proxy. */
   readonly artifactFile?: {
     readonly artifactId: string
     readonly version: number
     readonly path: string
+  }
+}
+
+/** Where a file of a conversation is, without the address or the access it is read with. */
+export type FilePlace =
+  | ({ readonly in: "message" } & MessageFilePlace)
+  | ({ readonly in: "child" } & ChildFilePlace)
+  | ({ readonly in: "model-call" } & ModelCallFilePlace)
+
+interface MessageFilePlace {
+  readonly threadId: string
+  readonly messageId: string
+  /** JSON pointer to the file reference in the message, such as `/parts/2/fileRef`. */
+  readonly path: string
+  readonly fileRef: ViewerFileRef
+  /** Read through the observer's routes: the conversation is someone else's. */
+  readonly observed?: boolean
+}
+
+interface ChildFilePlace {
+  /** The sub-agent's thread. */
+  readonly threadId: string
+  /** The run of it the file is of. */
+  readonly runId: string
+  readonly path: string
+  readonly fileRef: ViewerFileRef
+  /** Read through the observer's routes: the conversation is someone else's. */
+  readonly observed?: boolean
+}
+
+interface ModelCallFilePlace {
+  readonly callId: string
+  readonly index: number
+  readonly fileRef: ViewerFileRef
+}
+
+/** The file at a place, read as this session may read it. */
+export function fileSourceAt(place: FilePlace): FileSource {
+  switch (place.in) {
+    case "message":
+      return messageFileSource(place)
+    case "child":
+      return childFileSource(place)
+    case "model-call":
+      return modelCallFileSource(place)
   }
 }
 
@@ -78,34 +125,29 @@ export function artifactFileSource(input: {
   }
 }
 
-export function messageFileSource(input: {
-  readonly threadId: string
-  readonly messageId: string
-  /** JSON pointer to the file reference in the message, such as `/parts/2/fileRef`. */
-  readonly path: string
-  readonly fileRef: ViewerFileRef
-  /** Read through the observer's routes: the conversation is someone else's. */
-  readonly observed?: boolean
-  readonly baseUrl?: string
-}): FileSource {
-  const threads = input.observed ? "observed-agent-threads" : "agent-threads"
-  const routePath = `/api/${threads}/${encodeURIComponent(input.threadId)}/messages/${encodeURIComponent(
-    input.messageId
+export function messageFileSource(
+  input: MessageFilePlace & { readonly baseUrl?: string }
+): FileSource {
+  const { threadId, messageId, path, fileRef, observed } = input
+  const threads = observed ? "observed-agent-threads" : "agent-threads"
+  const routePath = `/api/${threads}/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(
+    messageId
   )}/files/content`
-  const read = input.observed ? getObservedAgentMessageFileContent : getAgentMessageFileContent
+  const read = observed ? getObservedAgentMessageFileContent : getAgentMessageFileContent
   const url = (disposition: "inline" | "attachment") =>
-    contentUrl(routePath, { path: input.path, disposition }, input.baseUrl)
+    contentUrl(routePath, { path, disposition }, input.baseUrl)
   return {
-    id: `message:${input.messageId}${input.path}`,
-    fileRef: input.fileRef,
-    name: input.fileRef.fileName?.trim() ?? "",
+    id: `message:${messageId}${path}`,
+    fileRef,
+    name: fileRef.fileName?.trim() ?? "",
     inlineUrl: url("inline"),
     downloadUrl: url("attachment"),
-    queryKey: ["message-file", input.threadId, input.messageId, input.path, input.fileRef.digest],
+    place: { in: "message", threadId, messageId, path, fileRef, ...(observed ? { observed } : {}) },
+    queryKey: ["message-file", threadId, messageId, path, fileRef.digest],
     load: async (signal) => {
       const response = await read({
-        path: { threadId: input.threadId, messageId: input.messageId },
-        query: { path: input.path, disposition: "inline" },
+        path: { threadId, messageId },
+        query: { path, disposition: "inline" },
         parseAs: "blob",
         throwOnError: true,
         signal,
@@ -119,40 +161,32 @@ export function messageFileSource(input: {
  * A file of one run of a sub-agent: one it was handed (`/handedFiles/0/fileRef`) or one the run
  * returned (`/files/1/fileRef`). What a tool showed it is a file of its thread's messages.
  */
-export function childFileSource(input: {
-  /** The sub-agent's thread. */
-  readonly threadId: string
-  /** The run of it the file is of. */
-  readonly runId: string
-  readonly path: string
-  readonly fileRef: ViewerFileRef
-  /** Read through the observer's routes: the conversation is someone else's. */
-  readonly observed?: boolean
-  readonly baseUrl?: string
-}): FileSource {
-  const thread = encodeURIComponent(input.threadId)
-  const routePath = input.observed
+export function childFileSource(input: ChildFilePlace & { readonly baseUrl?: string }): FileSource {
+  const { threadId, runId, path, fileRef, observed } = input
+  const thread = encodeURIComponent(threadId)
+  const routePath = observed
     ? `/api/observed-agent-threads/${thread}/child-files/content`
     : `/api/agent-threads/${thread}/child-files/content`
   const url = (disposition: "inline" | "attachment") =>
-    contentUrl(routePath, { run: input.runId, path: input.path, disposition }, input.baseUrl)
+    contentUrl(routePath, { run: runId, path, disposition }, input.baseUrl)
   return {
-    id: `child:${input.runId}${input.path}`,
-    fileRef: input.fileRef,
-    name: input.fileRef.fileName?.trim() ?? "",
+    id: `child:${runId}${path}`,
+    fileRef,
+    name: fileRef.fileName?.trim() ?? "",
     inlineUrl: url("inline"),
     downloadUrl: url("attachment"),
-    queryKey: ["child-file", input.threadId, input.runId, input.path, input.fileRef.digest],
+    place: { in: "child", threadId, runId, path, fileRef, ...(observed ? { observed } : {}) },
+    queryKey: ["child-file", threadId, runId, path, fileRef.digest],
     load: async (signal) => {
-      const query = { run: input.runId, path: input.path, disposition: "inline" as const }
+      const query = { run: runId, path, disposition: "inline" as const }
       const options = {
-        path: { threadId: input.threadId },
+        path: { threadId },
         query,
         parseAs: "blob" as const,
         throwOnError: true as const,
         signal,
       }
-      const response = input.observed
+      const response = observed
         ? await getObservedAgentChildFileContent(options)
         : await getAgentChildFileContent(options)
       return response.data as Blob
@@ -161,28 +195,29 @@ export function childFileSource(input: {
 }
 
 /** A file a model call produced, such as an image the agent made, by its place in the call. */
-export function modelCallFileSource(input: {
-  readonly callId: string
-  readonly index: number
-  readonly fileRef: ViewerFileRef
-  /** The name the file was saved under, for a file the call stored without one. */
-  readonly fileName?: string
-  readonly baseUrl?: string
-}): FileSource {
-  const routePath = `/api/ai/model-calls/${encodeURIComponent(input.callId)}/files/content`
-  const path = `/files/${input.index}`
+export function modelCallFileSource(
+  input: ModelCallFilePlace & {
+    /** The name the file was saved under, for a file the call stored without one. */
+    readonly fileName?: string
+    readonly baseUrl?: string
+  }
+): FileSource {
+  const { callId, index, fileRef, fileName } = input
+  const routePath = `/api/ai/model-calls/${encodeURIComponent(callId)}/files/content`
+  const path = `/files/${index}`
   const url = (disposition: "inline" | "attachment") =>
     contentUrl(routePath, { path, disposition }, input.baseUrl)
   return {
-    id: `model-call:${input.callId}${path}`,
-    fileRef: input.fileRef,
-    name: input.fileRef.fileName?.trim() || input.fileName?.trim() || "",
+    id: `model-call:${callId}${path}`,
+    fileRef,
+    name: fileRef.fileName?.trim() || fileName?.trim() || "",
     inlineUrl: url("inline"),
     downloadUrl: url("attachment"),
-    queryKey: ["model-call-file", input.callId, input.index, input.fileRef.digest],
+    place: { in: "model-call", callId, index, fileRef },
+    queryKey: ["model-call-file", callId, index, fileRef.digest],
     load: async (signal) => {
       const response = await getAiModelCallFileContent({
-        path: { callId: input.callId },
+        path: { callId },
         query: { path, disposition: "inline" },
         parseAs: "blob",
         throwOnError: true,

@@ -1,6 +1,7 @@
 import type { AgentContextEntryInput } from "@sixb/core/agents/context"
 import { createContext, useContext, useRef } from "react"
-import type { ViewerTarget } from "../artifacts/target"
+import type { KeptTabs } from "./artifact-tabs-state"
+import { readStoredPanels, writeStoredPanels } from "./panel-storage"
 import type { AgentFileRef } from "./types"
 
 const MAX_STORED_THREADS = 50
@@ -13,11 +14,18 @@ export interface ThreadComposerDraft {
 
 interface ThreadStateEntry {
   draft?: ThreadComposerDraft
-  panelTarget?: ViewerTarget
+  panel?: KeptTabs
 }
 
+/** What each conversation's reader left in it: a message they had not sent, and their panel. */
 export class ThreadStateStore {
   private readonly entries = new Map<string, ThreadStateEntry>()
+
+  /** With `keepsPanels`, the panels also outlast a reload of the page. */
+  constructor(private readonly keepsPanels = false) {
+    if (!keepsPanels) return
+    for (const [threadId, panel] of readStoredPanels()) this.entries.set(threadId, { panel })
+  }
 
   readDraft(draftKey: string): ThreadComposerDraft | null {
     if (!draftKey) return null
@@ -30,15 +38,15 @@ export class ThreadStateStore {
     const existing = this.entries.get(draftKey)
     if (isEmptyDraft(draft)) {
       if (!existing) return
-      if (existing.panelTarget) {
-        this.touch(draftKey, { panelTarget: existing.panelTarget })
+      if (existing.panel) {
+        this.touch(draftKey, { panel: existing.panel })
       } else {
         this.entries.delete(draftKey)
       }
       return
     }
     this.touch(draftKey, {
-      ...(existing?.panelTarget ? { panelTarget: existing.panelTarget } : {}),
+      ...(existing?.panel ? { panel: existing.panel } : {}),
       draft,
     })
   }
@@ -47,27 +55,23 @@ export class ThreadStateStore {
     this.writeDraft(draftKey, { text: "", attachments: [], explicitContext: [] })
   }
 
-  readPanelTarget(scopeKey: string): ViewerTarget | null {
+  readPanel(scopeKey: string): KeptTabs | null {
     if (!scopeKey || scopeKey === "draft") return null
-    return this.entries.get(scopeKey)?.panelTarget ?? null
+    return this.entries.get(scopeKey)?.panel ?? null
   }
 
-  writePanelTarget(scopeKey: string, target: ViewerTarget | null): void {
+  writePanel(scopeKey: string, panel: KeptTabs): void {
     if (!scopeKey || scopeKey === "draft") return
-    const existing = this.entries.get(scopeKey)
-    if (target === null) {
-      if (!existing) return
-      if (existing.draft) {
-        this.touch(scopeKey, { draft: existing.draft })
-      } else {
-        this.entries.delete(scopeKey)
-      }
-      return
-    }
-    this.touch(scopeKey, {
-      ...(existing?.draft ? { draft: existing.draft } : {}),
-      panelTarget: target,
-    })
+    const draft = this.entries.get(scopeKey)?.draft
+    if (panel.tabs.length > 0) this.touch(scopeKey, { ...(draft ? { draft } : {}), panel })
+    else if (draft) this.touch(scopeKey, { draft })
+    else this.entries.delete(scopeKey)
+
+    if (this.keepsPanels) writeStoredPanels(this.panels())
+  }
+
+  private *panels(): Generator<readonly [string, KeptTabs]> {
+    for (const [threadId, { panel }] of this.entries) if (panel) yield [threadId, panel]
   }
 
   private touch(key: string, entry: ThreadStateEntry): void {
@@ -87,7 +91,7 @@ const storesByOwner = new WeakMap<object, ThreadStateStore>()
 export function threadStateStoreFor(owner: object): ThreadStateStore {
   let store = storesByOwner.get(owner)
   if (!store) {
-    store = new ThreadStateStore()
+    store = new ThreadStateStore(true)
     storesByOwner.set(owner, store)
   }
   return store

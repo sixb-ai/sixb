@@ -15,6 +15,7 @@ import { useRef } from "react"
 import { formatFileSize } from "../../file-size"
 import { videoExportUrl } from "../../file-source"
 import { FileTypeIcon } from "../../file-type-icon"
+import { HEADER_MENU_ACTION } from "../../header-parts"
 import { useArtifactMessages } from "../../messages"
 import { formatClock } from "../../playback"
 import type { ArtifactVersion } from "../../queries"
@@ -25,10 +26,6 @@ import type { VideoExport, VideoExportView } from "./export-state"
 // parts done beside it, and says when it could not, with a retry when one can help; a version not
 // exported yet offers the one before it, out of date. A phone's header folds it into More, the
 // same entries in it, so the title keeps its room.
-
-/** As the header's other actions: square, quiet, the same icon size. */
-const ACTION =
-  "inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-muted data-[state=open]:text-foreground [&_svg]:size-[17px] [&_svg]:stroke-[1.75]"
 
 export function VideoExportMenu({
   version,
@@ -56,7 +53,7 @@ export function VideoExportMenu({
             download={messages.mp4(version.title)}
             aria-label={`${messages.downloadMp4}, ${detail}`}
             data-video-export="ready"
-            className={ACTION}
+            className={HEADER_MENU_ACTION}
           >
             <ArrowDownToLine aria-hidden="true" />
           </a>
@@ -88,7 +85,7 @@ export function VideoExportMenu({
             aria-label={label}
             data-video-export={view.state}
             className={cn(
-              ACTION,
+              HEADER_MENU_ACTION,
               view.state === "failed" && "text-destructive hover:text-destructive",
               // Wide enough for how far it is, which the reader reads at a glance.
               view.state === "rendering" && "w-auto gap-1.5 px-2"

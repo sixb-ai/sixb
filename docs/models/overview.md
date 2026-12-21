@@ -568,7 +568,7 @@ export function Assistant() {
   const pageContext = useRegisteredAgentContext()
 
   return (
-    <ArtifactPanelRoot scopeKey={threadId ?? "new"}>
+    <ArtifactPanelRoot scopeKey={threadId ?? "new"} threadId={threadId ?? undefined}>
       <div className="flex h-full flex-col">
         <Transcript
           {...conversation.transcriptProps}
@@ -592,9 +592,10 @@ export function Assistant() {
 }
 ```
 
-`ArtifactPanelRoot` opens the files and artifacts a reply shows. Without it, they cannot be opened.
-Pass `compact` when the chat is narrow so they open in a dialog. `SandboxRecovery` appears when a
-thread's sandbox stops responding; the composer stays disabled until the person starts over.
+`ArtifactPanelRoot` opens the files and artifacts a reply shows, a tab each. Without it, they cannot
+be opened. Pass `threadId` so its **+** lists the conversation's other artifacts, and `compact` when
+the chat is narrow so they open in a dialog. `SandboxRecovery` appears when a thread's sandbox stops
+responding; the composer stays disabled until the person starts over.
 `QuestionComposer` takes the composer's place while the agent asks the person a question; their
 answer is their next message. Escape brings the composer back, its draft still there. Pass its
 `onAnswer` to `Transcript` so the reply leaves the question to it; without it, the reply shows the

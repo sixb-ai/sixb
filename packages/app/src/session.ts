@@ -2,6 +2,7 @@ import { type GetAuthSessionResponse, signOut } from "@sixb/client"
 import { getAuthSessionOptions } from "@sixb/client/hooks"
 import { useQuery } from "@tanstack/react-query"
 import { useCallback } from "react"
+import { forgetStoredPanels } from "./agent/panel-storage"
 import { forgetRecentContext } from "./agent/utils/recent-context"
 
 /** The signed-in person: their id, email, display name, avatar and groups. */
@@ -37,8 +38,10 @@ export function useSessionAccess(): SessionAccess | null {
 export function useSignOut(): () => Promise<void> {
   return useCallback(async () => {
     await signOut({ throwOnError: true })
-    // The objects they picked with `@` are kept in this browser: the next person does not see them.
+    // The objects they picked with `@`, and what they had open beside their conversations, are kept
+    // in this browser: the next person does not see them.
     forgetRecentContext()
+    forgetStoredPanels()
     window.location.reload()
   }, [])
 }

@@ -345,9 +345,9 @@ function referencingCache(): QueryClient {
   return cache
 }
 
-test("following a reference in the panel keeps a way back to where the reader was", async () => {
-  // Reproduce by dropping onOpenReference from the panel's Viewer: the link opens the sheet in
-  // place, and there is no Back button.
+test("following a reference in the panel opens it in a tab beside the one the reader was on", async () => {
+  // Reproduce by dropping onOpenReference from the panel's Viewer: the link then goes to the sheet's
+  // page, and no tab opens.
   const report = REPORT
   const cache = referencingCache()
   function Opener() {
@@ -369,13 +369,18 @@ test("following a reference in the panel keeps a way back to where the reader wa
   )
   fireEvent.click(ui.getByText("Open report"))
   await waitFor(() => expect(ui.getByText("the regional sheet")).toBeTruthy())
-  expect(ui.queryByRole("button", { name: "Back" })).toBeNull()
-
   fireEvent.click(ui.getByText("the regional sheet"))
-  await waitFor(() => expect(ui.getByRole("heading", { name: "Q3 numbers" })).toBeTruthy())
-  fireEvent.click(ui.getByRole("button", { name: "Back" }))
-  await waitFor(() => expect(ui.getByText("the regional sheet")).toBeTruthy())
-  expect(ui.queryByRole("button", { name: "Back" })).toBeNull()
+  const names = () =>
+    ui
+      .getAllByRole("tab")
+      .filter((tab) => tab.id.includes("artifact:"))
+      .map((tab) => tab.textContent)
+  await waitFor(() => expect(names()).toEqual(["Q3 report", "Q3 numbers"]))
+  expect(ui.getByRole("tab", { name: "Q3 numbers" }).getAttribute("aria-selected")).toBe("true")
+
+  fireEvent.click(ui.getByRole("tab", { name: "Q3 report" }))
+  expect(ui.getByRole("tab", { name: "Q3 report" }).getAttribute("aria-selected")).toBe("true")
+  expect(ui.getByText("the regional sheet")).toBeTruthy()
 })
 
 test("following a reference on an artifact's page opens the other artifact's page", async () => {

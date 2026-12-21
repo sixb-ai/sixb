@@ -8,7 +8,7 @@ import { childFileSource } from "../../artifacts/file-source"
 import { latestWorkLabel } from "../activity-label"
 import { heldCallOf } from "../approvals"
 import { ApprovalCard } from "../components/approval-card"
-import { FileAttachmentCard } from "../components/file-attachment-card"
+import { FileAttachments } from "../components/file-attachments"
 import { useAgentMessages } from "../i18n"
 import { AgentAvatar, ModelChip, NEEDS_READER_TEXT, statusLabel, WorkedFor } from "./child-parts"
 import { ChildWork } from "./child-work"
@@ -176,22 +176,12 @@ export function ChildDetail({
       {files.length > 0 && view ? (
         <div>
           <p className="mb-2 text-xs text-muted-foreground">{labels.made}</p>
-          <div className="flex flex-wrap gap-2">
-            {files.map(({ runId: fileRunId, path, fileRef }) => (
-              <FileAttachmentCard
-                key={`${fileRunId}${path}`}
-                fileRef={fileRef}
-                className="w-[17rem] max-w-full"
-                source={childFileSource({
-                  threadId: view.threadId,
-                  runId: fileRunId,
-                  path,
-                  fileRef,
-                  observed,
-                })}
-              />
-            ))}
-          </div>
+          <FileAttachments
+            files={files.map(({ runId, path, fileRef }) => ({
+              fileRef,
+              source: childFileSource({ threadId: view.threadId, runId, path, fileRef, observed }),
+            }))}
+          />
         </div>
       ) : null}
     </section>

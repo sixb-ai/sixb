@@ -12,7 +12,7 @@ import {
   XCircle,
 } from "lucide-react"
 import { type ReactElement, useEffect, useState } from "react"
-import { FileAttachmentCard } from "./components/file-attachment-card"
+import { FileAttachments } from "./components/file-attachments"
 import { AssistantBody } from "./components/message-parts"
 import { type NormalizedPart, normalizeDurableParts } from "./parts"
 import type { AgentMessagePart } from "./types"
@@ -142,12 +142,12 @@ function DebugStepCard({
         {tools.map((part, toolIndex) => (
           <DebugToolCall key={`${part.tool.toolName}-${toolIndex}`} tool={part.tool} />
         ))}
-        {files.map((part, fileIndex) => (
-          <div key={`${part.fileRef.blobId}-${fileIndex}`} className="space-y-1.5">
-            <DebugLabel icon={<FileText />} label="File" />
-            <FileAttachmentCard fileRef={part.fileRef} source={part.source} />
+        {files.length > 0 ? (
+          <div className="space-y-1.5">
+            <DebugLabel icon={<FileText />} label={files.length === 1 ? "File" : "Files"} />
+            <FileAttachments files={files} />
           </div>
-        ))}
+        ) : null}
       </div>
     </section>
   )

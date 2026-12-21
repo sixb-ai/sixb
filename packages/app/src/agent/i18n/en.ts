@@ -123,10 +123,8 @@ export const en = {
     pdf: "PDF",
     markdown: "Markdown",
     text: "Text",
-    document: "Document",
     file: "File",
     preview: (name: string) => `Preview ${name}`,
-    closePreview: (name: string) => `Close preview of ${name}`,
     open: (name: string) => `Open ${name}`,
     unknownSize: "Unknown size",
     bytes: "B",
@@ -943,9 +941,14 @@ export const en = {
     /** A revised artifact whose structure stayed as it was: what changed is within it. */
     changed: "Updated",
     open: (title: string) => `Open ${title}`,
-    /** Labels the cards of what one response published. */
+    /** Names the list of what one response published. */
     cards: "Published in this response",
     close: "Close",
+    /** The panel's row of open artifacts, files and sub-agents, and its actions. */
+    tabs: "Open artifacts",
+    closeTab: (title: string) => `Close ${title}`,
+    add: "Open another",
+    inConversation: "In this conversation",
   },
   memory: {
     /** Closes a turn once per save, before what the save says the agent remembered. */

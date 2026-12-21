@@ -3,9 +3,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogTitle,
-  ResizableHandle,
-  ResizablePanel,
-  ResizablePanelGroup,
+  TooltipProvider,
 } from "@sixb/ui/components"
 import { useIsMobile } from "@sixb/ui/hooks"
 import { cn } from "@sixb/ui/lib/utils"
@@ -25,62 +23,54 @@ import {
   useState,
 } from "react"
 import { createPortal } from "react-dom"
+import { HeaderButton, type ViewerChrome } from "../artifacts/header-parts"
 import { ArtifactReferencesProvider } from "../artifacts/references/references"
-import {
-  type ArtifactTarget,
-  artifactTargetHref,
-  type ViewerTarget,
-  viewerTargetKey,
-} from "../artifacts/target"
-import { type AgentDraft, AgentDraftContext } from "../artifacts/view-context"
+import { type ArtifactTarget, artifactTargetHref } from "../artifacts/target"
+import { type AgentDraft, AgentDraftContext, ArtifactShownContext } from "../artifacts/view-context"
 import { Viewer } from "../artifacts/viewer"
 import {
-  type ArtifactPanelPresentation,
-  artifactPanelPresentation,
-  readArtifactPanelWidth,
-  writeArtifactPanelWidth,
-} from "./artifact-panel-state"
+  OpenAnotherMenu,
+  type PanelRowTabs,
+  PanelTabStrip,
+  PanelTabSwitcher,
+} from "./artifact-panel-row"
+import { type ArtifactPanelPresentation, artifactPanelPresentation } from "./artifact-panel-state"
+import {
+  announceTab,
+  closeTab,
+  drawnTabs,
+  hideTabs,
+  type PanelTarget,
+  panelTargetKey,
+  retargetTab,
+  type SlotTarget,
+  showTab,
+  tabOf,
+} from "./artifact-tabs-state"
+import { ArtifactWorkspace } from "./artifact-workspace"
 import { useAgentMessages } from "./i18n"
-import { useThreadStateStore } from "./thread-state"
-
-/**
- * A place in the panel a part of the conversation fills itself, such as a sub-agent's thread: the
- * panel draws its title and close, and the part renders into `slotHost` while it is the one open.
- */
-export interface SlotTarget {
-  readonly type: "slot"
-  readonly id: string
-  readonly title: string
-  /** A step back within the slot, such as from one sub-agent to all of them: an arrow before the title. */
-  readonly back?: { readonly label: string; readonly onBack: () => void }
-}
-
-export type PanelTarget = ViewerTarget | SlotTarget
-
-/** Identity for "is this target the open one". */
-export function panelTargetKey(target: PanelTarget): string {
-  return target.type === "slot" ? `slot:${target.id}` : viewerTargetKey(target)
-}
+import { usePanelTabs } from "./use-panel-tabs"
 
 export interface ArtifactPanelValue {
-  /** What is open, or null when nothing is. */
+  /** What is on show, or null while the panel is hidden or empty. */
   readonly openTarget: PanelTarget | null
-  /** The open target's identity, or null when nothing is open. */
+  /** Its identity, or null when nothing is on show. */
   readonly openKey: string | null
+  /** Shows a target in its own tab, a new one beside the reader's when it has none. */
   readonly open: (target: PanelTarget) => void
-  readonly close: () => void
+  /** Gives a tab another target of the same thing, without showing it. */
+  readonly retarget: (target: PanelTarget) => void
+  /**
+   * Says the Agent wrote a target the reader is not looking at: it waits in a tab, marked, where
+   * the panel has a row of them.
+   */
+  readonly announce: (target: PanelTarget) => void
+  /** Says which artifacts the Agent is writing now, by id. */
+  readonly setWriting: (artifactIds: ReadonlySet<string>) => void
   /** Where the panel opens: beside the conversation, over the app, or as a dialog. */
   readonly presentation: ArtifactPanelPresentation
-  /** The element an open slot renders into, once the panel has drawn it. */
-  readonly slotHost: HTMLElement | null
-}
-
-interface PanelHandle {
-  collapse(): void
-  expand(): void
-  getSize(): { readonly asPercentage: number; readonly inPixels: number }
-  isCollapsed(): boolean
-  resize(size: number | string): void
+  /** The element each slot renders into, by the slot's id, while the panel draws it. */
+  readonly slotHosts: ReadonlyMap<string, HTMLElement>
 }
 
 const ArtifactPanelContext = createContext<ArtifactPanelValue | null>(null)
@@ -98,8 +88,10 @@ export interface ArtifactPanelRootProps {
   readonly split?: boolean
   /** Where the dock's canvas goes, beside it over the app. */
   readonly overlayHost?: HTMLElement | null
-  /** The conversation; a different one starts with nothing open. */
+  /** The conversation: each has its own tabs, and comes back to them. */
   readonly scopeKey: string
+  /** The conversation's thread, whose other artifacts the panel's `+` opens. */
+  readonly threadId?: string
   readonly routeTarget?: ArtifactTarget | null
   readonly onRouteTargetChange?: (
     target: ArtifactTarget | null,
@@ -109,15 +101,20 @@ export interface ArtifactPanelRootProps {
   readonly pageLinks?: boolean
   /**
    * Puts words in the conversation's input, as an artifact asks the Agent something: the panel
-   * closes when it covers the conversation, so the reader sees them there. None for an observer.
+   * hides when it covers the conversation, so the reader sees them there. None for an observer.
    */
   readonly onAgentDraft?: (draft: AgentDraft) => void
 }
 
+/** Confirms dropping what a tab's reader has not saved, then goes on. */
+type AskToDrop = (then: () => void) => void
+
+const NONE: ReadonlySet<string> = new Set()
+
 /**
- * Shows one artifact or file beside the conversation. With `onRouteTargetChange`, an open artifact
- * lives in the page's URL so reloads and shared links land on it; a file stays local, since a
- * message file has no address of its own.
+ * Shows artifacts and files beside the conversation, a tab each. With `onRouteTargetChange`, the
+ * artifact on show lives in the page's URL so reloads and shared links land on it; a file stays
+ * local, since a message file has no address of its own, and so do the other tabs.
  */
 export function ArtifactPanelRoot({
   children,
@@ -125,6 +122,7 @@ export function ArtifactPanelRoot({
   split = false,
   overlayHost,
   scopeKey,
+  threadId,
   routeTarget = null,
   onRouteTargetChange,
   pageLinks = true,
@@ -132,112 +130,145 @@ export function ArtifactPanelRoot({
 }: ArtifactPanelRootProps) {
   const messages = useAgentMessages().artifacts
   const idPrefix = useId()
-  const store = useThreadStateStore()
-  const storeRef = useRef(store)
-  storeRef.current = store
+  const isMobile = useIsMobile()
   const presentation = artifactPanelPresentation({
     compact,
-    isMobile: useIsMobile(),
+    isMobile,
     hasCanvas: Boolean(overlayHost),
     split,
   })
-  // Restore side-by-side panels and dock canvases automatically; never auto-pop a blocking modal.
-  const canAutoRestore = presentation !== "dialog"
-  const [localTarget, setLocalTarget] = useState<PanelTarget | null>(() =>
-    routeTarget || !canAutoRestore ? null : store.readPanelTarget(scopeKey)
-  )
-  const target: PanelTarget | null = routeTarget ?? localTarget
-  // What the reader followed a reference from, so the panel can take them back.
-  const [trail, setTrail] = useState<readonly PanelTarget[]>([])
-  const [slotHost, setSlotHost] = useState<HTMLElement | null>(null)
+  const presentationRef = useRef(presentation)
+  presentationRef.current = presentation
+
+  const { state, target, current, update, go } = usePanelTabs({
+    scopeKey,
+    routeTarget,
+    onRouteTargetChange,
+    // Restore side-by-side panels and dock canvases automatically; never auto-pop a blocking modal.
+    restoresShown: presentation !== "dialog",
+  })
+  const [writing, putWriting] = useState<ReadonlySet<string>>(NONE)
+  const [slotHosts, setSlotHosts] = useState<ReadonlyMap<string, HTMLElement>>(() => new Map())
+  const draftsRef = useRef(new Map<string, AskToDrop>())
+  const [drafts, setDrafts] = useState<ReadonlySet<string>>(NONE)
   const [revealCount, reveal] = useReducer((count: number) => count + 1, 0)
   const openerRef = useRef<HTMLElement | null>(null)
-  const scopeRef = useRef(scopeKey)
-  const prevRouteKeyRef = useRef<string | null>(routeTarget ? viewerTargetKey(routeTarget) : null)
-  const localTargetRef = useRef(localTarget)
-  localTargetRef.current = localTarget
 
-  const routeRef = useRef({ routeTarget, onRouteTargetChange })
-  routeRef.current = { routeTarget, onRouteTargetChange }
-
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another conversation starts these over.
   useLayoutEffect(() => {
-    const scopeChanged = scopeRef.current !== scopeKey
-    const nextRouteKey = routeTarget ? viewerTargetKey(routeTarget) : null
-    const prevRouteKey = prevRouteKeyRef.current
-    scopeRef.current = scopeKey
-    prevRouteKeyRef.current = nextRouteKey
+    openerRef.current = null
+    putWriting(NONE)
+  }, [scopeKey])
 
-    if (scopeChanged) {
-      setTrail([])
-      openerRef.current = null
-      if (routeTarget) {
-        setLocalTarget(null)
-        storeRef.current.writePanelTarget(scopeKey, routeTarget)
-      } else if (canAutoRestore) {
-        const restored = storeRef.current.readPanelTarget(scopeKey)
-        setLocalTarget(restored)
-        if (restored?.type === "artifact" && routeRef.current.onRouteTargetChange) {
-          routeRef.current.onRouteTargetChange(restored, { replace: true })
-        }
-      } else {
-        setLocalTarget(null)
-      }
-      return
-    }
+  const select = useCallback((next: PanelTarget) => go(showTab(current(), next)), [go, current])
 
-    if (routeTarget) {
-      setLocalTarget(null)
-      storeRef.current.writePanelTarget(scopeKey, routeTarget)
-    } else if (prevRouteKey !== null && localTargetRef.current === null) {
-      storeRef.current.writePanelTarget(scopeKey, null)
-    }
-  }, [scopeKey, routeTarget, canAutoRestore])
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: sync restored artifact once on mount
-  useEffect(() => {
-    const changeRoute = routeRef.current.onRouteTargetChange
-    if (!routeTarget && localTarget?.type === "artifact" && changeRoute) {
-      changeRoute(localTarget, { replace: true })
-    }
-  }, [])
-
-  const show = useCallback((next: PanelTarget) => {
-    // A slot does not come back with its conversation, and neither does what it replaced.
-    storeRef.current.writePanelTarget(scopeRef.current, next.type === "slot" ? null : next)
-    const { routeTarget: currentRoute, onRouteTargetChange: changeRoute } = routeRef.current
-    if (changeRoute && next.type === "artifact") {
-      localTargetRef.current = null
-      setLocalTarget(null)
-      changeRoute(next)
-    } else {
-      localTargetRef.current = next
-      setLocalTarget(next)
-      if (changeRoute && currentRoute) changeRoute(null)
-    }
-  }, [])
   const open = useCallback(
     (next: PanelTarget) => {
       const active = typeof document === "undefined" ? null : document.activeElement
-      // A move within the open slot keeps where focus returns: what was clicked there goes next.
-      if (!(active instanceof HTMLElement && active.closest("[data-agent-slot-frame]"))) {
+      // A move within the panel keeps where focus returns: what was clicked there goes next.
+      if (!(active instanceof HTMLElement && active.closest("[data-artifact-panel]"))) {
         openerRef.current = active instanceof HTMLElement ? active : null
       }
-      setTrail([])
-      show(next)
+      // Asked for as a whole, an artifact comes back at the part the reader left it on.
+      const held = tabOf(current(), panelTargetKey(next))
+      const part = held?.type === "artifact" ? held.part : undefined
+      select(next.type === "artifact" && !next.part && part ? { ...next, part } : next)
       reveal()
     },
-    [show]
+    [select, current]
   )
-  const close = useCallback(() => {
-    storeRef.current.writePanelTarget(scopeRef.current, null)
-    const { routeTarget: currentRoute, onRouteTargetChange: changeRoute } = routeRef.current
-    localTargetRef.current = null
-    setLocalTarget(null)
-    setTrail([])
-    if (changeRoute && currentRoute) changeRoute(null)
+
+  const returnFocus = useCallback(() => {
     const opener = openerRef.current
     openerRef.current = null
     if (opener?.isConnected) queueMicrotask(() => opener.focus())
+  }, [])
+
+  /** Hides the panel, its tabs kept. */
+  const hide = useCallback(() => {
+    // A dialog draws nothing while it is closed, so a draft in it would be gone.
+    const [draft] = presentationRef.current === "dialog" ? draftsRef.current : []
+    if (draft) {
+      const [key, ask] = draft
+      const held = tabOf(current(), key)
+      if (held) select(held)
+      ask(() => {
+        draftsRef.current.delete(key)
+        hide()
+      })
+      return
+    }
+    go(hideTabs(current()))
+    returnFocus()
+  }, [go, current, select, returnFocus])
+
+  /** Closes a tab for good, whatever it holds. */
+  const drop = useCallback(
+    (key: string) => {
+      draftsRef.current.delete(key)
+      const wasShown = current().shown === key
+      const next = closeTab(current(), key)
+      go(next)
+      if (!wasShown) return
+      if (next.shown === null) returnFocus()
+      else document.getElementById(tabElementId(idPrefix, next.shown))?.focus()
+    },
+    [go, current, returnFocus, idPrefix]
+  )
+
+  /** Closes a tab, asking first about a draft in it, over the draft itself. */
+  const close = useCallback(
+    (key: string) => {
+      const ask = draftsRef.current.get(key)
+      if (!ask) return drop(key)
+      const held = tabOf(current(), key)
+      if (held) select(held)
+      ask(() => drop(key))
+    },
+    [drop, current, select]
+  )
+
+  /** The panel's own close: the last tab goes with it, several stay for the reader's return. */
+  const dismiss = useCallback(() => {
+    const { tabs, shown } = current()
+    if (tabs.length === 1 && shown !== null) close(shown)
+    else hide()
+  }, [close, current, hide])
+
+  /** A tab went to another version or part, whether or not the reader is still on it. */
+  const retarget = useCallback(
+    (next: PanelTarget) => {
+      if (current().shown === panelTargetKey(next)) select(next)
+      else update(retargetTab(current(), next))
+    },
+    [select, update, current]
+  )
+
+  const announce = useCallback(
+    (next: PanelTarget) =>
+      update(announceTab(current(), next, presentationRef.current !== "dialog")),
+    [update, current]
+  )
+
+  const setWriting = useCallback(
+    (next: ReadonlySet<string>) =>
+      putWriting((held) => (held.size === 0 && next.size === 0 ? held : next)),
+    []
+  )
+
+  const onDraft = useCallback((key: string, ask: AskToDrop | null) => {
+    if (ask) draftsRef.current.set(key, ask)
+    else draftsRef.current.delete(key)
+    setDrafts(new Set(draftsRef.current.keys()))
+  }, [])
+
+  const onSlotHost = useCallback((id: string, element: HTMLElement | null) => {
+    setSlotHosts((current) => {
+      const next = new Map(current)
+      if (element) next.set(id, element)
+      else next.delete(id)
+      return next
+    })
   }, [])
 
   const value = useMemo<ArtifactPanelValue>(
@@ -245,39 +276,35 @@ export function ArtifactPanelRoot({
       openTarget: target,
       openKey: target ? panelTargetKey(target) : null,
       open,
-      close,
+      retarget,
+      announce,
+      setWriting,
       presentation,
-      slotHost: target?.type === "slot" ? slotHost : null,
+      slotHosts,
     }),
-    [target, open, close, presentation, slotHost]
+    [target, open, retarget, announce, setWriting, presentation, slotHosts]
   )
-  const viewer =
-    target?.type === "slot" ? (
-      <SlotFrame title={target.title} back={target.back} onClose={close} hostRef={setSlotHost} />
-    ) : target ? (
-      <Viewer
-        target={target}
-        onTargetChange={show}
-        onOpenReference={(next) => {
-          setTrail((current) => [...current, target])
-          show(next)
-        }}
-        chrome={{
+
+  const frame =
+    state.tabs.length > 0 ? (
+      <PanelFrame
+        tabs={{
+          state,
+          drafts,
+          writing,
+          idOf: (key) => tabElementId(idPrefix, key),
+          onSelect: select,
           onClose: close,
-          ...(trail.length > 0
-            ? {
-                onBack: () => {
-                  const previous = trail.at(-1)
-                  setTrail((current) => current.slice(0, -1))
-                  if (previous) show(previous)
-                },
-              }
-            : {}),
-          ...(target.type === "artifact" && pageLinks
-            ? { fullPageHref: artifactTargetHref(target) }
-            : {}),
-          ...(pageLinks ? {} : { withoutPageLink: true }),
         }}
+        phone={isMobile}
+        threadId={threadId}
+        pageLinks={pageLinks}
+        onOpen={open}
+        onDismiss={dismiss}
+        onRetarget={retarget}
+        onDrop={drop}
+        onDraft={onDraft}
+        onSlotHost={onSlotHost}
       />
     ) : null
 
@@ -286,10 +313,10 @@ export function ArtifactPanelRoot({
       onAgentDraft
         ? (draft: AgentDraft) => {
             onAgentDraft(draft)
-            if (presentation !== "panel") close()
+            if (presentation !== "panel") hide()
           }
         : null,
-    [onAgentDraft, presentation, close]
+    [onAgentDraft, presentation, hide]
   )
 
   return (
@@ -301,7 +328,7 @@ export function ArtifactPanelRoot({
           revealKey={
             presentation === "panel" && target ? `${panelTargetKey(target)}:${revealCount}` : null
           }
-          viewer={presentation === "panel" ? viewer : null}
+          viewer={presentation === "panel" ? frame : null}
         >
           {/* An artifact a reply shows or links to opens here, beside the conversation. */}
           <ArtifactReferencesProvider open={open}>{children}</ArtifactReferencesProvider>
@@ -309,7 +336,7 @@ export function ArtifactPanelRoot({
         <Dialog
           open={presentation === "dialog" && target !== null}
           onOpenChange={(nextOpen) => {
-            if (!nextOpen) close()
+            if (!nextOpen) dismiss()
           }}
         >
           <DialogContent
@@ -319,22 +346,30 @@ export function ArtifactPanelRoot({
           >
             <DialogTitle className="sr-only">{messages.dialogTitle}</DialogTitle>
             <DialogDescription className="sr-only">{messages.dialogDescription}</DialogDescription>
-            {presentation === "dialog" ? viewer : null}
+            {presentation === "dialog" ? frame : null}
           </DialogContent>
         </Dialog>
-        {presentation === "canvas" && overlayHost && viewer
+        {presentation === "canvas" && overlayHost && frame
           ? createPortal(
+              // Hidden, it stays drawn, as the panel does: showing it again finds it as it was.
               <section
                 role="dialog"
                 aria-modal="false"
                 aria-label={messages.dialogTitle}
                 aria-describedby={`${idPrefix}-canvas-description`}
-                className="pointer-events-auto flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-right-2 motion-safe:duration-200"
+                aria-hidden={!target}
+                inert={!target}
+                className={cn(
+                  "flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl",
+                  target
+                    ? "pointer-events-auto motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-right-2 motion-safe:duration-200"
+                    : "invisible"
+                )}
               >
                 <p id={`${idPrefix}-canvas-description`} className="sr-only">
                   {messages.canvasDescription}
                 </p>
-                {viewer}
+                {frame}
               </section>,
               overlayHost
             )
@@ -344,47 +379,229 @@ export function ArtifactPanelRoot({
   )
 }
 
-/** The panel's frame for a slot: its title and close, and the element the slot renders into. */
-function SlotFrame({
-  title,
-  back,
-  onClose,
-  hostRef,
+function tabElementId(idPrefix: string, key: string): string {
+  return `${idPrefix}-tab-${key}`
+}
+
+/** Under this width, the row folds Share into More and lets its tabs narrow further. */
+const NARROW_ROW = 500
+
+/**
+ * The panel: one row, with the tabs on its left and what the reader does with the one on show on
+ * its right, over the content of the tabs drawn. Those the reader left stay drawn under it.
+ */
+function PanelFrame({
+  tabs,
+  phone,
+  threadId,
+  pageLinks,
+  onOpen,
+  onDismiss,
+  onRetarget,
+  onDrop,
+  onDraft,
+  onSlotHost,
 }: {
-  readonly title: string
-  readonly back?: SlotTarget["back"]
-  readonly onClose: () => void
-  readonly hostRef: (element: HTMLElement | null) => void
+  readonly tabs: PanelRowTabs
+  readonly phone: boolean
+  readonly threadId: string | undefined
+  readonly pageLinks: boolean
+  readonly onOpen: (target: PanelTarget) => void
+  readonly onDismiss: () => void
+  readonly onRetarget: (target: PanelTarget) => void
+  readonly onDrop: (key: string) => void
+  readonly onDraft: (key: string, ask: AskToDrop | null) => void
+  readonly onSlotHost: (id: string, element: HTMLElement | null) => void
 }) {
   const messages = useAgentMessages().artifacts
+  const row = useRef<HTMLElement>(null)
+  const [actions, setActions] = useState<HTMLElement | null>(null)
+  const [narrow, setNarrow] = useState(false)
+
+  useLayoutEffect(() => {
+    const element = row.current
+    if (!element || typeof ResizeObserver === "undefined") return
+    const observer = new ResizeObserver(() => {
+      // A hidden panel has no width of its own to go by.
+      if (element.offsetWidth > 0) setNarrow(element.offsetWidth <= NARROW_ROW)
+    })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+
   return (
-    <div data-agent-slot-frame="" className="flex h-full min-h-0 flex-col">
-      <div className={cn("flex h-12 shrink-0 items-center gap-1 pr-2", back ? "pl-2" : "pl-5")}>
-        {back ? (
-          <button
-            type="button"
-            onClick={back.onBack}
-            aria-label={back.label}
-            title={back.label}
-            className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
-          >
-            <ChevronLeft className="size-4" aria-hidden="true" />
-          </button>
-        ) : null}
-        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">{title}</h2>
+    <TooltipProvider delayDuration={400}>
+      <div
+        data-artifact-panel=""
+        className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background"
+      >
+        <header
+          ref={row}
+          className={cn(
+            "@container relative z-10 flex shrink-0 items-center gap-0.5 border-b border-border/60 px-2",
+            // A phone's sheet has its grabber over the row.
+            phone ? "h-14 pt-2" : "h-12"
+          )}
+        >
+          {phone ? (
+            <PanelTabSwitcher tabs={tabs} threadId={threadId} onOpen={onOpen} />
+          ) : (
+            <>
+              <PanelTabStrip tabs={tabs} narrow={narrow} />
+              {threadId ? (
+                <OpenAnotherMenu
+                  threadId={threadId}
+                  state={tabs.state}
+                  withGallery={pageLinks}
+                  onOpen={onOpen}
+                />
+              ) : null}
+            </>
+          )}
+          <div ref={setActions} className="ml-auto flex shrink-0 items-center gap-0.5 pl-1" />
+          <HeaderButton label={messages.close} onClick={onDismiss}>
+            <X />
+          </HeaderButton>
+        </header>
+        <div className="relative isolate min-h-0 flex-1">
+          {drawnTabs(tabs.state, tabs.drafts).map((target) => {
+            const key = panelTargetKey(target)
+            return (
+              <PanelTabContent
+                key={key}
+                id={tabs.idOf(key)}
+                target={target}
+                shown={tabs.state.shown === key}
+                actions={actions}
+                // A phone's row holds one title, which leaves Share its room.
+                narrow={narrow && !phone}
+                pageLinks={pageLinks}
+                onOpen={onOpen}
+                onRetarget={onRetarget}
+                onDrop={onDrop}
+                onDraft={onDraft}
+                onSlotHost={onSlotHost}
+              />
+            )
+          })}
+        </div>
+      </div>
+    </TooltipProvider>
+  )
+}
+
+/**
+ * What is in a tab. Left, it stays drawn at its size, out of sight and out of reach, so its place,
+ * its selection and its draft are there on the way back.
+ */
+const PanelTabContent = memo(function PanelTabContent({
+  id,
+  target,
+  shown,
+  actions,
+  narrow,
+  pageLinks,
+  onOpen,
+  onRetarget,
+  onDrop,
+  onDraft,
+  onSlotHost,
+}: {
+  readonly id: string
+  readonly target: PanelTarget
+  readonly shown: boolean
+  readonly actions: HTMLElement | null
+  readonly narrow: boolean
+  readonly pageLinks: boolean
+  readonly onOpen: (target: PanelTarget) => void
+  readonly onRetarget: (target: PanelTarget) => void
+  readonly onDrop: (key: string) => void
+  readonly onDraft: (key: string, ask: AskToDrop | null) => void
+  readonly onSlotHost: (id: string, element: HTMLElement | null) => void
+}) {
+  const key = panelTargetKey(target)
+  const element = useRef<HTMLDivElement>(null)
+  const draft = useCallback((ask: AskToDrop | null) => onDraft(key, ask), [onDraft, key])
+  const fullPageHref = target.type === "artifact" && pageLinks ? artifactTargetHref(target) : null
+  const chrome = useMemo<ViewerChrome>(
+    () => ({
+      tab: {
+        actions: shown ? actions : null,
+        narrow,
+        onDraft: draft,
+        onDeleted: () => onDrop(key),
+        withoutPageLink: !pageLinks,
+      },
+      ...(fullPageHref ? { fullPageHref } : {}),
+    }),
+    [shown, actions, narrow, draft, onDrop, key, fullPageHref, pageLinks]
+  )
+
+  // What plays stops once the reader leaves it.
+  useEffect(() => {
+    if (shown) return
+    for (const media of element.current?.querySelectorAll("video, audio") ?? []) {
+      if (media instanceof HTMLMediaElement) media.pause()
+    }
+  }, [shown])
+
+  return (
+    <div
+      ref={element}
+      role="tabpanel"
+      id={`${id}-content`}
+      aria-labelledby={id}
+      aria-hidden={!shown}
+      inert={!shown}
+      className={cn("absolute inset-0 bg-background", shown ? "z-[1]" : "invisible")}
+    >
+      <ArtifactShownContext.Provider value={shown}>
+        {target.type === "slot" ? (
+          <SlotContent target={target} onSlotHost={onSlotHost} />
+        ) : (
+          <Viewer
+            target={target}
+            onTargetChange={onRetarget}
+            onOpenReference={onOpen}
+            chrome={chrome}
+          />
+        )}
+      </ArtifactShownContext.Provider>
+    </div>
+  )
+})
+
+/** A slot's step back, when it has one, over the element the slot renders into. */
+function SlotContent({
+  target: { id, back },
+  onSlotHost,
+}: {
+  readonly target: SlotTarget
+  readonly onSlotHost: (id: string, element: HTMLElement | null) => void
+}) {
+  const host = useCallback(
+    (element: HTMLElement | null) => onSlotHost(id, element),
+    [onSlotHost, id]
+  )
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      {back ? (
         <button
           type="button"
-          onClick={onClose}
-          aria-label={messages.close}
-          className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
+          onClick={back.onBack}
+          className="mt-2 ml-3 flex h-8 w-fit shrink-0 items-center gap-1 rounded-lg pr-2.5 pl-1.5 text-[13px] text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <X className="size-4" aria-hidden="true" />
+          <ChevronLeft className="size-4" aria-hidden="true" />
+          {back.label}
         </button>
-      </div>
+      ) : null}
       <div
-        ref={hostRef}
+        ref={host}
         data-agent-slot=""
-        className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-5 pb-6"
+        className={cn(
+          "scrollbar-thin min-h-0 flex-1 overflow-y-auto px-5 pb-6",
+          back ? "pt-1" : "pt-3"
+        )}
       />
     </div>
   )
@@ -397,84 +614,4 @@ function SlotFrame({
 export function leaveEscapeToDeck(event: KeyboardEvent): void {
   const target = event.target instanceof Element ? event.target : null
   if (target?.closest('[data-deck-mode]:not([data-deck-mode="slide"])')) event.preventDefault()
-}
-
-// Keep the conversation wrapper stable while the panel opens, closes, or changes target.
-const ConversationPane = memo(function ConversationPane({ children }: { children: ReactNode }) {
-  return <div className="h-full min-h-0 min-w-0">{children}</div>
-})
-
-function ArtifactWorkspace({
-  idPrefix,
-  revealKey,
-  viewer,
-  children,
-}: {
-  readonly idPrefix: string
-  /** Changes whenever the panel should show itself: a new target, or the same one asked again. */
-  readonly revealKey: string | null
-  readonly viewer: ReactNode
-  readonly children: ReactNode
-}) {
-  const open = revealKey !== null
-  const panelRef = useRef<PanelHandle | null>(null)
-  const sizedRef = useRef(false)
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each new reveal key reruns this.
-  useEffect(() => {
-    const panel = panelRef.current
-    if (!panel) return
-    if (!open) {
-      panel.collapse()
-      sizedRef.current = false
-      return
-    }
-    if (!sizedRef.current) {
-      sizedRef.current = true
-      panel.resize(readArtifactPanelWidth() ?? "50%")
-      return
-    }
-    // Asking for a target again brings back a panel the reader collapsed by dragging the handle.
-    if (panel.isCollapsed()) panel.expand()
-  }, [open, revealKey])
-
-  const rememberWidth = useCallback(() => {
-    const size = panelRef.current?.getSize()
-    if (open && size && size.inPixels > 0) writeArtifactPanelWidth(size.inPixels)
-  }, [open])
-
-  return (
-    <ResizablePanelGroup
-      id={`${idPrefix}-workspace`}
-      orientation="horizontal"
-      onLayoutChanged={rememberWidth}
-      className="min-h-0"
-    >
-      <ResizablePanel id={`${idPrefix}-conversation`} defaultSize="100%" minSize="30%">
-        <ConversationPane>{children}</ConversationPane>
-      </ResizablePanel>
-      <ResizableHandle
-        className={cn(
-          "bg-transparent transition-opacity before:pointer-events-none before:absolute before:inset-y-0 before:left-1/2 before:w-px before:-translate-x-1/2 before:bg-border/70 before:transition-[width,background-color] before:duration-150 hover:before:w-0.5 hover:before:bg-foreground/25 focus-visible:before:w-0.5 focus-visible:before:bg-ring active:before:w-[3px] active:before:bg-foreground/35",
-          !open && "pointer-events-none invisible opacity-0"
-        )}
-      />
-      <ResizablePanel
-        id={`${idPrefix}-artifact`}
-        defaultSize="0%"
-        minSize="20rem"
-        maxSize="70%"
-        groupResizeBehavior="preserve-pixel-size"
-        collapsedSize="0%"
-        collapsible
-        panelRef={(panel) => {
-          panelRef.current = panel
-        }}
-      >
-        <div className="flex h-full min-h-0 min-w-0 flex-col bg-background">
-          {open ? viewer : null}
-        </div>
-      </ResizablePanel>
-    </ResizablePanelGroup>
-  )
 }

@@ -46,7 +46,6 @@ import {
   useRef,
   useState,
 } from "react"
-import type { FileSource } from "../../artifacts/file-source"
 import type { AgentConversationMessage } from "../conversation"
 import { formatMessageTimeAgo, formatMessageTimestamp } from "../format"
 import type { AgentMessageEditDraft } from "../hooks/use-agent-conversation"
@@ -71,7 +70,7 @@ import {
   ContextChips,
   INLINE_MENTION_CLASS_NAME,
 } from "./context-chips"
-import { FileAttachmentCard } from "./file-attachment-card"
+import { FileAttachments } from "./file-attachments"
 
 /**
  * Render a single message of the conversation. `continued`: the previous user message has the same
@@ -357,13 +356,7 @@ function UserMessage({
         entries={entriesBesideText(message.context, mentions)}
         className={pending ? "justify-end" : "max-w-[min(90%,40rem)] justify-end"}
       />
-      {files.length > 0 ? (
-        <div className="flex max-w-[min(80%,32rem)] flex-col items-end gap-1.5">
-          {files.map((file, index) => (
-            <UserFileAttachment key={index} fileRef={file.fileRef} source={file.source} />
-          ))}
-        </div>
-      ) : null}
+      <FileAttachments files={files} className="max-w-[min(85%,20rem)]" />
       {text ? (
         <CollapsibleUserBubble text={text}>
           {inlineSegments(text, mentions).map((segment) =>
@@ -1018,16 +1011,6 @@ export function ReconnectingMarker() {
       <MarkerContent className="shimmer">{messages.reconnecting}</MarkerContent>
     </Marker>
   )
-}
-
-export function UserFileAttachment({
-  fileRef,
-  source,
-}: {
-  fileRef: AgentFileRef
-  source?: FileSource
-}) {
-  return <FileAttachmentCard fileRef={fileRef} source={source} />
 }
 
 export function RunErrorMarker({

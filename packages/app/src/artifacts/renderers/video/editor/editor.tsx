@@ -79,6 +79,7 @@ import { liveVideoOf } from "../../../live/video"
 import { useArtifactMessages } from "../../../messages"
 import { formatClock } from "../../../playback"
 import type { ArtifactVersion } from "../../../queries"
+import { useShownKeydown } from "../../../view-context"
 import { appleKeyboard, commandKey, typesItself } from "../keys"
 import { useSize } from "../player"
 import { useMediaImport } from "./import"
@@ -718,15 +719,9 @@ export default function VideoEditor({
         return
     }
   }
-  const keyRef = useRef(onKey)
-  keyRef.current = onKey
-  useEffect(() => {
-    const listen = (event: KeyboardEvent) => {
-      if (!event.defaultPrevented) keyRef.current(event)
-    }
-    window.addEventListener("keydown", listen)
-    return () => window.removeEventListener("keydown", listen)
-  }, [])
+  useShownKeydown((event) => {
+    if (!event.defaultPrevented) onKey(event)
+  })
 
   // ── Layout ─────────────────────────────────────────────────────────
 

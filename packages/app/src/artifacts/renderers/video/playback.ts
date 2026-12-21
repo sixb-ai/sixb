@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useArtifactShown } from "../../view-context"
 import {
   controlMessage,
   type HyperframesControl,
@@ -158,6 +159,12 @@ export function usePlayback({
     post({ action: "pause" })
     setState((state) => ({ ...state, playing: false }))
   }, [post])
+
+  // Left for another tab, it stops.
+  const onShow = useArtifactShown()
+  useEffect(() => {
+    if (!onShow && latest.current.playing) pause()
+  }, [onShow, pause])
 
   const toggle = useCallback(() => {
     if (latest.current.playing) pause()

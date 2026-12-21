@@ -34,8 +34,10 @@ export function installDom(
   })
   afterEach(() => cleanup())
   afterAll(async () => {
-    // Work a last render scheduled can still reach for the DOM; let it run first.
+    // Work a last render scheduled can still reach for the DOM; let it run first. A dialog that
+    // unmounts hands focus back in a timeout of its own, which only a later timeout runs after.
     await Bun.sleep(0)
+    await new Promise((resolve) => setTimeout(resolve, 0))
     for (const [key, descriptor] of previous) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor)
       else Reflect.deleteProperty(globalThis, key)

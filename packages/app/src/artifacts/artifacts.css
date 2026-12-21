@@ -187,6 +187,23 @@
 }
 
 /*
+ * A page small enough to stand in a row's thumbnail: the card's own white, lifted off the card in
+ * dark mode, where a shadow does not show. Mixed on the page, so an artifact's theme colors it.
+ */
+:root,
+.light {
+  --sixb-paper-lift: 0%;
+}
+
+.dark {
+  --sixb-paper-lift: 10%;
+}
+
+.sixb-paper {
+  background-color: color-mix(in oklab, var(--card), var(--foreground) var(--sixb-paper-lift));
+}
+
+/*
  * A canvas artifact's board (renderers/canvas): plain `--canvas`, no grid. React Flow paints its
  * own background over it in dark mode unless told not to. Its notes and arrows take their colors
  * from the app; its boards and embeds from the artifact's theme.

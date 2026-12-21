@@ -3,24 +3,20 @@ import {
   getArtifactRestorePointOptions,
   listArtifactRestorePointsOptions,
 } from "@sixb/client/hooks"
-import { cn } from "@sixb/ui/lib/utils"
 import { useQuery } from "@tanstack/react-query"
-import { ChevronRight } from "lucide-react"
-import type { ReactNode } from "react"
-import { versionChanges } from "../artifacts/card-details"
-import { ArtifactCardFace, ArtifactLabel } from "../artifacts/card-preview"
-import { ArtifactKindIcon } from "../artifacts/kind-icon"
+import { versionChanges, versionGlance } from "../artifacts/card-details"
+import { ArtifactThumbnail } from "../artifacts/card-thumbnail"
 import { useArtifactMessages } from "../artifacts/messages"
 import { useArtifactVersion } from "../artifacts/queries"
 import { artifactHref } from "../pages/routes"
 import { useArtifactPanel } from "./artifact-panel"
+import { ThumbnailRow, ThumbnailRows } from "./components/thumbnail-rows"
 import { useAgentMessages } from "./i18n"
 import type { PublishedArtifact, TurnArtifact } from "./publish-artifact/interpret"
 
 /**
- * What one response published, on the answer's reading path: a card for each artifact it created,
- * side by side, and a line for each one it revised, since its card is already in the conversation.
- * `runId` is the response's run, whose restore points say what it changed.
+ * What one response published, on the answer's reading path: one list, a row for each artifact it
+ * created or revised. `runId` is the response's run, whose restore points say what it changed.
  */
 export function ArtifactCards({
   artifacts,
@@ -31,52 +27,28 @@ export function ArtifactCards({
 }) {
   const messages = useAgentMessages().artifacts
   if (artifacts.length === 0) return null
-  const created = artifacts.filter((artifact) => artifact.created)
-  const revised = artifacts.filter((artifact) => !artifact.created)
   return (
-    <div role="group" aria-label={messages.cards} className="flex flex-col gap-2.5">
-      {created.length > 0 ? (
-        <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,13.5rem),1fr))] gap-3">
-          {created.map((artifact) => (
-            <li key={artifact.artifactId} className="min-w-0">
-              <ArtifactCard artifact={artifact} />
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {revised.length > 0 ? (
-        <ul className="flex flex-col gap-2">
-          {revised.map((artifact) => (
-            <li key={artifact.artifactId} className="min-w-0">
-              <ArtifactRevision artifact={artifact} runId={runId} />
-            </li>
-          ))}
-        </ul>
-      ) : null}
-    </div>
+    <ThumbnailRows label={messages.cards}>
+      {artifacts.map((artifact) =>
+        artifact.created ? (
+          <CreatedArtifact key={artifact.artifactId} artifact={artifact} />
+        ) : (
+          <RevisedArtifact key={artifact.artifactId} artifact={artifact} runId={runId} />
+        )
+      )}
+    </ThumbnailRows>
   )
 }
 
-/** A new artifact: a preview of it above its title, its kind, and what it holds. */
-function ArtifactCard({ artifact }: { readonly artifact: PublishedArtifact }) {
-  const selected = useIsOpen(artifact)
+/** A new artifact, and how much of it there is. */
+function CreatedArtifact({ artifact }: { readonly artifact: PublishedArtifact }) {
+  const messages = useArtifactMessages()
   const version = useVersion(artifact.artifactId, artifact.version)
   return (
-    <OpenArtifact
+    <ArtifactRow
       artifact={artifact}
-      selected={selected}
-      className={cn(
-        "flex w-full flex-col overflow-hidden rounded-2xl",
-        !selected && "hover:shadow-[0_4px_14px_rgb(0_0_0/0.07)]"
-      )}
-    >
-      <ArtifactCardFace
-        kind={artifact.kind}
-        title={artifact.title}
-        version={version.data}
-        loading={version.isLoading}
-      />
-    </OpenArtifact>
+      detail={version.data ? versionGlance(version.data, messages) : messages.kinds[artifact.kind]}
+    />
   )
 }
 
@@ -85,7 +57,7 @@ function ArtifactCard({ artifact }: { readonly artifact: PublishedArtifact }) {
  * its restore point keeps it, against its structure after. A response from before restore points
  * published a version, compared with the one before it.
  */
-function ArtifactRevision({
+function RevisedArtifact({
   artifact,
   runId,
 }: {
@@ -94,97 +66,51 @@ function ArtifactRevision({
 }) {
   const artifactMessages = useArtifactMessages()
   const messages = useAgentMessages().artifacts
-  const selected = useIsOpen(artifact)
   const change = useTurnChange(artifact, runId)
   const changes =
     change.before && change.after
-      ? versionChanges(change.before, change.after, artifactMessages)
+      ? versionChanges(change.before, change.after, artifactMessages).slice(0, 2)
       : []
+  const parts =
+    artifact.open === undefined
+      ? [artifactMessages.viewer.versionLabel(artifact.version), ...changes]
+      : changes
   return (
-    <OpenArtifact
+    <ArtifactRow
       artifact={artifact}
-      selected={selected}
-      className="flex w-full max-w-md items-center gap-3 rounded-xl py-2 pr-3 pl-2"
-    >
-      <ArtifactLabel
-        title={artifact.title}
-        detail={
-          artifact.open === undefined
-            ? [artifactMessages.viewer.versionLabel(artifact.version), ...changes.slice(0, 2)].join(
-                " · "
-              )
-            : changes.length > 0
-              ? changes.slice(0, 2).join(" · ")
-              : messages.changed
-        }
-        icon={
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-            <ArtifactKindIcon kind={artifact.kind} className="size-4" />
-          </span>
-        }
-        className="flex-1 gap-3"
-      />
-      <ChevronRight
-        className="size-4 shrink-0 text-muted-foreground transition-transform duration-200 group-hover:translate-x-0.5"
-        aria-hidden="true"
-      />
-    </OpenArtifact>
+      detail={parts.length > 0 ? parts.join(" · ") : messages.changed}
+    />
   )
 }
 
 /**
- * The control around a card or line: it opens the artifact beside the conversation, or closes it
- * when it is the one open. Outside a conversation it links to the artifact's page.
+ * An artifact's row, which opens it beside the conversation, or goes back to it when it is open
+ * already. Outside a conversation it links to the artifact's page.
  */
-function OpenArtifact({
+function ArtifactRow({
   artifact,
-  selected,
-  className,
-  children,
+  detail,
 }: {
   readonly artifact: PublishedArtifact
-  readonly selected: boolean
-  readonly className: string
-  readonly children: ReactNode
+  readonly detail: string
 }) {
   const panel = useArtifactPanel()
   const messages = useAgentMessages().artifacts
-  const classes = cn(
-    "group border bg-card text-left outline-none transition-[border-color,box-shadow] duration-200 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
-    selected
-      ? "border-foreground shadow-[0_0_0_0.5px_var(--foreground)]"
-      : "border-border/80 shadow-[0_1px_2px_rgb(0_0_0/0.04)] hover:border-foreground/20",
-    className
-  )
-  if (!panel) {
-    return (
-      <a
-        href={artifactHref(artifact.artifactId, { version: artifact.version })}
-        className={classes}
-        aria-label={messages.open(artifact.title)}
-      >
-        {children}
-      </a>
-    )
-  }
+  const selected = useIsOpen(artifact)
+  const { artifactId, version, kind, title } = artifact
+  const { data, isLoading } = useVersion(artifactId, version)
   return (
-    <button
-      type="button"
-      className={classes}
-      onClick={() =>
-        selected
-          ? panel.close()
-          : panel.open({
-              type: "artifact",
-              artifactId: artifact.artifactId,
-              version: artifact.version,
-            })
+    <ThumbnailRow
+      thumbnail={<ArtifactThumbnail kind={kind} version={data} loading={isLoading} />}
+      title={title}
+      detail={detail}
+      label={messages.open(title)}
+      action={
+        panel
+          ? { onOpen: () => panel.open({ type: "artifact", artifactId, version }), selected }
+          : { href: artifactHref(artifactId, { version }) }
       }
-      aria-label={messages.open(artifact.title)}
-      aria-pressed={selected}
-    >
-      {children}
-    </button>
+    />
   )
 }
 
@@ -240,7 +166,7 @@ function useRestorePoint(artifactId: string, revision: number | undefined) {
 }
 
 /**
- * Whether the panel shows this card's version: a card for an earlier version of the same artifact
+ * Whether the panel shows this row's version: a row for an earlier version of the same artifact
  * is not the one open. The panel shows the latest version when it names none, and the viewer has
  * already read which that is.
  */

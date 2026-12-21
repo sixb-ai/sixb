@@ -120,9 +120,11 @@ export function VideoPoster(props: PosterProps) {
 interface PosterProps {
   readonly source: FileSource
   readonly fallback: ReactNode
+  /** At a thumbnail's size. */
+  readonly small?: boolean
 }
 
-function Poster({ source, fallback }: PosterProps) {
+function Poster({ source, fallback, small = false }: PosterProps) {
   const box = useRef<HTMLSpanElement | null>(null)
   const [near, setNear] = useState(() => typeof IntersectionObserver === "undefined")
   const [state, setState] = useState<"loading" | "ready" | "fallback">("loading")
@@ -164,11 +166,26 @@ function Poster({ source, fallback }: PosterProps) {
       )}
       {state === "ready" ? (
         <span className="absolute inset-0 grid place-items-center">
-          <span className="grid size-9 place-items-center rounded-full bg-black/45 text-white ring-1 ring-white/25 backdrop-blur-md">
-            <Play className="ml-0.5 size-4 fill-current" />
-          </span>
+          <PlayMark small={small} />
         </span>
       ) : null}
+    </span>
+  )
+}
+
+/** What tells a video's poster from a picture. */
+export function PlayMark({ small = false }: { readonly small?: boolean }) {
+  return (
+    <span
+      className={cn(
+        "grid place-items-center rounded-full bg-black/45 text-white ring-1 ring-white/25 backdrop-blur-md",
+        small ? "size-4" : "size-9"
+      )}
+    >
+      <Play
+        className={cn("fill-current", small ? "ml-px size-2" : "ml-0.5 size-4")}
+        aria-hidden="true"
+      />
     </span>
   )
 }
