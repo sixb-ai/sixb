@@ -279,10 +279,13 @@ gaps then has its row ids read, once.
 
 What rows take comes from the footers of their Parquet files, read once per process
 (`src/internal/row-bytes.ts`): what each row group's columns take uncompressed. A page takes whole
-row groups, since a few rows can take most of one, and splits only one larger than itself. A value
-a dictionary repeats counts once there; a row group that ended at 32 MB holds that much whatever
-its footer says, and the read measures the UTF-8 bytes of the rows it returns, which no page then
-counts below. Rows DuckLake keeps in its catalog have no footer: a first page of 64 measures them.
+row groups, since a few rows can take most of one, and splits only one larger than itself. A column
+written with a dictionary holds each distinct value once, and its footer does not say how often
+each is used: a dictionary of one value counts it on every row, one of short values spreads evenly
+over its rows, a few hundred bytes too many. One of several long values may hold one on nearly
+every row, and its width is the read's to measure, as are those of rows DuckLake keeps in its
+catalog: with nothing else to go by, a first page of 64 measures them. No page counts its rows
+below the UTF-8 bytes the read measured so far.
 
 DuckDB decodes a Parquet row group whole, again for each page that has rows in it. Row groups
 therefore end at 32 MB, or at 122,880 narrow rows (`src/internal/row-group-size.ts`). The first commit

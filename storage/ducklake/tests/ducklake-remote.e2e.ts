@@ -549,16 +549,20 @@ describe("DuckLakeStorage remote catalogs", () => {
 
   test("sizes a read's pages from the footers of files on S3", async () => {
     // Red check: in RowBytes.rowsWithin, leave out the footers' widths; the read then measures 64
-    // rows first, in a page of their own.
+    // rows first, in a page of their own. A file without the distinct count of its dictionary
+    // column, `status`, does the same.
     const dataset = defineDataset(`raw.pg.s3.pages.${randomId()}`, {
-      schema: [col("orderId", "string")],
+      schema: [col("orderId", "string"), col("status", "string")],
     })
     const storage = new DuckLakeStorage({
       catalog: postgresCatalog(),
       dataPath: `s3://${s3Bucket()}/lake/${randomId()}`,
       secrets: [s3Secret()],
     })
-    const rows = Array.from({ length: 3_000 }, (_, i) => ({ orderId: `ord_${i}` }))
+    const rows = Array.from({ length: 3_000 }, (_, i) => ({
+      orderId: `ord_${i}`,
+      status: i % 3 === 0 ? "paid" : "open",
+    }))
 
     try {
       await storage.createDataset(dataset)
