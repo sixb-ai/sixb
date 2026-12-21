@@ -91,10 +91,9 @@ export async function applyDatasetMergeFromRelation(
         .join(", ")
       const firstSequence = `source.${quoteIdentifier(firstSequenceName(input.sequenceColumnName))}`
 
-      // Rows go in in the order their keys were first staged, which their row ids keep. One
-      // statement, whose sort spills to disk past memory_limit. Inserting in batches did not lower
-      // a merge's peak memory, which the joins against the target set, and ran the anti-join once
-      // per batch.
+      // One statement, whose sort DuckDB spills to disk past memory_limit. Rows go in in the order
+      // their keys were first staged, or where a sequenced dataset's accepted change was staged,
+      // and their row ids keep that order.
       await input.runtime.run(`
       INSERT INTO ${targetTable} (${columnsSql})
       SELECT ${selectedColumnsSql}

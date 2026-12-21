@@ -398,10 +398,8 @@ change. An initial no-op returns `{ outcome: "unchanged", version: null }`; a la
 existing latest version.
 
 A commit deletes the rows its changes replace or remove, then inserts the new and changed rows in
-one statement, in the order their keys were first staged, which their row ids keep. DuckDB's sort
-spills to disk past `memory_limit`. Inserting in batches did not lower a merge's peak memory, which
-the joins against the target set (about 1.4 GB for 1,000 changes into 20 million rows), and it ran
-the anti-join against the target once per batch: 3 million changes took 12 times as long.
+one statement, whose sort DuckDB spills to disk past `memory_limit`. Rows go in in the order their
+keys were first staged, or for a `sequenceBy` dataset where the accepted change was staged.
 
 Datasets declaring `sequenceBy` instead compare source revisions: older changes are ignored,
 identical ties are unchanged, and conflicting ties abort the merge. Deletes require
