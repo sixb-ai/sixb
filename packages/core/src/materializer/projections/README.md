@@ -108,12 +108,16 @@ as long as 250 rows take. Two commits are not sized: a run's first, since nothin
 A read of a whole version compares it with every root the source holds (`live-roots.ts`): 25 bytes
 a slot, a quarter to a half of the slots in use. Past `projectionSpillBytes` (32 MiB, some 500,000
 roots) the table lives in a temporary file mapped in memory, which the system pages out to the disk
-when memory runs short: ten million roots take 840 MB of disk, not of memory. The file's space is
-written out before it is mapped, so a full disk fails the run naming the directory, instead of
-killing the process at a write through the mapping. Bun unmaps a file once it collects the table's
-arrays: the run drops them when it ends, and a growing table drops the file it outgrew. The system's
-temporary directory should be on a disk: as a `tmpfs`, it is memory again. Memory also holds the key
-of each entry that waits.
+when memory runs short: ten million roots take 840 MB of disk, not of memory. While it grows, the
+table is in two files, the one it outgrew and one twice as large: 1.26 GB for ten million roots, at
+most 150 bytes a root. Once the slots have moved, the outgrown file is emptied, and the run empties
+the last one when it ends, however it ends: the disk gets the space back then, whenever Bun collects
+the mappings.
+
+The file's space is written out before it is mapped, so a full disk fails the run naming the
+directory, instead of killing the process at a write through the mapping. The system's temporary
+directory should be on a disk: as a `tmpfs`, it is memory again. Memory also holds the key of each
+entry that waits.
 
 ## What a chunk refuses, and removed rows
 

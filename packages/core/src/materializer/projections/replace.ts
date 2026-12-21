@@ -100,13 +100,17 @@ export async function replaceProjection(
     changesOnly: command.base !== undefined,
     sourceExists: active !== null,
   })
-  const run = new ProjectionSourceRun(context, command, {
-    reading,
-    active,
-    nextOrdinal: nextBatchOrdinal(earlier.commits[0]),
-    fence: (storage) => assertProjectionExecution(storage, context.projectId, command),
-  })
-  return run.apply()
+  try {
+    const run = new ProjectionSourceRun(context, command, {
+      reading,
+      active,
+      nextOrdinal: nextBatchOrdinal(earlier.commits[0]),
+      fence: (storage) => assertProjectionExecution(storage, context.projectId, command),
+    })
+    return await run.apply()
+  } finally {
+    reading.close()
+  }
 }
 
 function nextBatchOrdinal(last: OntologyCommitRecord | undefined): number {

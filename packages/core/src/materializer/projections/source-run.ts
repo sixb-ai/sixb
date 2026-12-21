@@ -92,7 +92,6 @@ export class ProjectionSourceRun {
       await this.queue.abandon()
       throw error
     } finally {
-      this.reading.close()
       await this.setAside.close()
     }
   }

@@ -135,7 +135,7 @@ export class SourceReading {
     return reading
   }
 
-  /** Releases what the reading holds of the source: its live roots may fill a file. */
+  /** Gives back what the reading holds of the source: its live roots may fill a file. */
   close(): void {
     this.live.close()
   }
