@@ -95,6 +95,44 @@ A process sizes its dataset engine, and how many pipelines and syncs it runs at 
 
 When another number of Sixb processes share that memory, set `SIXB_HOST_PROCESSES` to it on each one: `1` for workers alone on their server, for example. [`sixb deploy`](servers.md) sets it for you.
 
+## Database connections
+
+Each process opens at most a fixed number of PostgreSQL connections, set by its service:
+
+| Service | Connections |
+| --- | --- |
+| `serve web` | 6 |
+| `serve orchestrator` | 6 |
+| `serve worker-group`, `serve worker` | 10 |
+| Anything else (`sixb dev`, scripts) | 20 |
+
+Add up the processes, and count the old ones while a deploy replaces them: [`sixb deploy`](servers.md) starts the new web server and workers beside the old ones, which finish what they run for up to 5 minutes. The orchestrator is never doubled.
+
+| Services | Connections | During a deploy |
+| --- | --- | --- |
+| orchestrator, workers | 16 | 26 |
+| web, orchestrator | 12 | 18 |
+| web, orchestrator, workers | 22 | 38 |
+| web, orchestrator, 2 worker instances | 32 | 58 |
+
+DigitalOcean's managed PostgreSQL with 2 GB of memory allows 47 connections: the usual three services fit, deploys included.
+
+On a larger database, give a process more with `SIXB_DB_CONNECTIONS`: workers that run many projections, for example.
+
+```ts
+services: {
+  workers: { env: { SIXB_DB_CONNECTIONS: "30" } },
+},
+```
+
+- **How they divide**: 1 connection hears of queued work, 1 renews leases, 2 for each lake operation at once on a PostgreSQL catalog, and the pool gets the rest. `30` gives a pool of 20 and 4 lake operations.
+- **Provider options**: `PostgresStorage({ max })` and `DuckLakeStorage({ maxConcurrentOperations })` win over a service's number. With `SIXB_DB_CONNECTIONS`, a process whose options need more stops at startup and says how many to set.
+- **A catalog elsewhere**: the lake's share is counted even when its catalog lives on another database. Leave `SIXB_DB_CONNECTIONS` out and set `max` to give the pool those connections.
+- **Branches**: the `branches` worker opens up to 8 more while it copies a branch's data.
+- **PgBouncer**: use session mode. In transaction mode, `LISTEN` hears nothing, so workers look for queued work every second instead of starting it at once.
+
+Each connection's `application_name` says which service opened it, such as `sixb workers`, and `sixb workers lake` for the lake's catalog, so `pg_stat_activity` shows where they go.
+
 ## Scaling and health
 
 API and browser services can run multiple replicas. Workers can also scale through replicas or [concurrency settings](../cli/overview.md#worker-options).

@@ -49,6 +49,12 @@ one DuckLakeStorage instance
 is less than 256 MiB of `memory_limit` or two catalog connections (`postgresPool.maxConnections`) for
 each. Pipeline and sync workers size how many runs they start at once from it.
 
+On a PostgreSQL catalog it is also at most what the process's connection budget gives the lake:
+2 connections for each operation, beside the storage's (`@sixb/pg` README, "Connection budget").
+A web server or an orchestrator gets 1, workers 2, a process outside `sixb serve` 4. An explicit
+value wins over a role's budget; against `SIXB_DB_CONNECTIONS` it must fit, or the constructor
+throws and names the budget that would.
+
 For PostgreSQL catalogs, `postgresPool.maxConnections` is a per-instance budget.
 If four production processes each create a `DuckLakeStorage` with
 `maxConnections: 4`, the deployment can use about sixteen PostgreSQL catalog
