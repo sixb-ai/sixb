@@ -132,7 +132,10 @@ production's database. Production's storage there only opens the branch (`create
 no part of the budget: a pool of 1, whose connection closes a second after its last query. The
 branch's storage takes the budget.
 
-What the budget leaves out: the connections a branch copy opens (`COPY_LANES` per side).
+What the budget leaves out: a branch copy's lanes, each a connection as production's login and one
+as the branch's role. `copyLanesFor` sizes them from the pool, so that the two copies a process
+runs at once open no more than it holds: 1 lane on a worker, 4 from a pool of 16. The lake's copy
+holds up to 2 catalog connections beside them.
 
 ### Behind a connection pooler
 
