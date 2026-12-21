@@ -165,7 +165,11 @@ type Page = {
   evaluate<T, A = undefined>(fn: (arg: A) => T | Promise<T>, arg?: A): Promise<T>
   waitForFunction<A>(fn: (arg: A) => boolean, arg?: A, options?: object): Promise<unknown>
   addInitScript(fn: () => void): Promise<void>
-  mouse: { click(x: number, y: number): Promise<void> }
+  mouse: {
+    click(x: number, y: number): Promise<void>
+    move(x: number, y: number): Promise<void>
+    wheel(x: number, y: number): Promise<void>
+  }
   keyboard: { press(key: string): Promise<void> }
   close(): Promise<void>
 }
@@ -337,6 +341,26 @@ describe.skipIf(!playwright)(`a designed document's pages in ${engine}`, () => {
       expect(stage.paper).toEqual(width === 1600 ? [392, 816] : [16, 748])
       await page.close()
     }
+  })
+
+  test("keeps a document's own div and overflow rules off its pages' stage", async () => {
+    // Reproduce by dropping `background: none` from the pages' holder, which is as wide as the
+    // stage: the document's color fills it. Or by dropping `overflow: visible` from the root and
+    // the body: the pages past the first cannot be scrolled to.
+    const html = `<!doctype html><html><head><style>html, body { height: 100%; overflow: hidden; } div { background: #fafad2; }</style></head><body>${paragraphs(40, "Rules")}</body></html>`
+    const page = await open("own-rules.html", html)
+    const painted = await page.evaluate(() =>
+      [".sixb-paper-content", "body > .sixb-pages"].map((selector) => {
+        const element = document.querySelector(selector)
+        return element && getComputedStyle(element).backgroundColor
+      })
+    )
+    expect(painted).toEqual(["rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 0)"])
+
+    await page.mouse.move(500, 600)
+    await page.mouse.wheel(0, 400)
+    await page.waitForFunction(() => window.scrollY > 0, undefined, { timeout: 5_000 })
+    await page.close()
   })
 
   test("follows a web link and a link within the document on a later page", async () => {

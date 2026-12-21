@@ -632,6 +632,7 @@ export const FRAME_DOCUMENT_CSS = kit(`  :root {
     min-height: 0 !important;
     margin: 0 !important;
     padding: 0 !important;
+    overflow: visible !important;
     background: var(--sixb-stage) !important;
     box-shadow: none !important;
     border: 0 !important;
@@ -646,6 +647,10 @@ export const FRAME_DOCUMENT_CSS = kit(`  :root {
     margin: 0 !important;
     padding: 0 !important;
     border: 0 !important;
+  }
+  body > .sixb-pages, .sixb-paper-content, .sixb-flow {
+    background: none !important;
+    box-shadow: none !important;
   }
   body > .sixb-pages {
     display: flex !important;
