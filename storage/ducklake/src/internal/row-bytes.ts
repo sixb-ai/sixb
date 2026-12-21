@@ -56,7 +56,7 @@ interface Run {
  *
  * The first page counts what row groups take at most. Later pages count what they likely take, and
  * never less than the width the read measured (see `RowWidth`): rows used unevenly after the rows
- * measured can still exceed it.
+ * measured can still exceed it, which the reader recovers from (see `DuckLakeRowReader`).
  */
 export class RowBytes {
   /** Where each segment starts among the version's rows. */

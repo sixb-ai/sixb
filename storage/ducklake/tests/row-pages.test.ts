@@ -89,6 +89,25 @@ describe("row pages", () => {
     expect(listed).toEqual([{ from: 2_048n, to: 4_096n }])
   })
 
+  test("take a page again from where they were marked, with fewer rows", async () => {
+    // Red check: leave \`remaining\` out of what mark restores; the rows of the page taken back
+    // then still count against the limit, and the last page takes 302 rows, not 1,100.
+    const { rowIdsIn } = everyOtherRowId()
+    const pages = new RowPages(blocks([0, 1_024], [1, 1_024], [2, 1_024]), {
+      offset: 1_250,
+      limit: 1_500,
+    })
+
+    const rewind = pages.mark()
+    expect(await pages.next(1_000, rowIdsIn)).toEqual({ from: 2_500n, to: 4_096n })
+    rewind()
+    expect(pages.nextRow).toBe(1_250)
+
+    expect(await pages.next(400, rowIdsIn)).toEqual({ from: 2_500n, to: 3_300n })
+    expect(await pages.next(5_000, rowIdsIn)).toEqual({ from: 3_300n, to: 6_144n, take: 1_100 })
+    expect(await pages.next(5_000, rowIdsIn)).toBeNull()
+  })
+
   test("are none past the last row, or for a limit of 0", async () => {
     const rows = blocks([0, 1_000], [1, 1_000])
 

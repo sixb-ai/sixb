@@ -305,7 +305,8 @@ describe("DuckLake reader lifecycle", () => {
 
     test("reads rows wider than DuckDB's memory holds a block of, a page at a time", async () => {
       // Red check: in RowPages.next, never end a page inside a block, as pages did before; the
-      // first page is then a whole block of these, and DuckDB fails with "Out of Memory Error".
+      // first page is then a whole block of these, 320 MiB, each time it is taken again, and DuckDB
+      // fails with "Out of Memory Error".
       await withLake({}, async (lake, options) => {
         const bodyOf = (id: number) => `${id} ${body}`
         const rows = BLOCK_ROW_IDS + 1
@@ -319,7 +320,7 @@ describe("DuckLake reader lifecycle", () => {
 
     test("sizes the first page from the files, before any row is read", async () => {
       // Red check: in RowBytes.rowsWithin, leave out the footers' widths. The first page measures
-      // narrow rows, and the next holds a block of wide ones: "Out of Memory Error".
+      // narrow rows, and the next holds a block of wide ones, 320 MiB.
       await withLake({}, async (lake, options) => {
         // A column added after 1,000 rows, then filled.
         const bodyOf = (id: number) => (id < 1_000 ? null : `${id} ${body}`)
@@ -366,6 +367,26 @@ describe("DuckLake reader lifecycle", () => {
       })
     })
 
+    test("reads again, at half its rows, a page DuckDB has no memory for", async () => {
+      // Red check: in DuckLakeRowReader.readPage, throw every error; the read then fails with
+      // "Out of Memory Error". A footer cannot tell this page's size: narrow rows were measured,
+      // then a 20 KB value fills 19 rows in 20, which counts as its dictionary spread over them.
+      await withLake({}, async (lake, options) => {
+        const long = "x".repeat(20_000)
+        const codeOf = (id: number) => `n${String(id % 50).padStart(7, "0")}`
+        const bodyOf = (id: number) => (id < 50_000 || id % 20 === 0 ? codeOf(id) : long)
+        const rows = 50_000 + 16_000
+        await writeDocuments(options, [
+          { from: 0, to: 50_000, bodyOf },
+          { from: 50_000, to: rows, bodyOf },
+        ])
+
+        // A page far past its share, then its rows again in halves, each once.
+        const pages = await readAll(lake, bodyOf, rows)
+        expect(Math.max(...pages)).toBeGreaterThan(4 * pageBytes)
+      })
+    })
+
     test("sizes pages from compacted files, a row group at a time", async () => {
       // Red check: in RowBytes.runsOf, give every row of a file the width of its rows on average;
       // the narrow rows then lend their width to the wide ones after them.
@@ -393,7 +414,7 @@ describe("DuckLake reader lifecycle", () => {
 
     test("counts a value repeated on every row once for each row", async () => {
       // Red check: in decodedBytes, return a dictionary chunk's uncompressed size. The file stores
-      // the value once, and the first page takes every row: "Out of Memory Error".
+      // the value once, and the first page takes every row, 320 MiB.
       await withLake({}, async (lake, options) => {
         const bodyOf = () => body
         const rows = BLOCK_ROW_IDS + 1
@@ -408,7 +429,7 @@ describe("DuckLake reader lifecycle", () => {
     test("counts a value repeated on the rows of many small files once for each row", async () => {
       // Red check: in decodedBytes, return a dictionary chunk's uncompressed size. Each file stores
       // its template once, beside ten short values, and the first page takes the rows of every
-      // file: "Out of Memory Error".
+      // file, 280 MiB.
       await withLake({}, async (lake, options) => {
         // One sync run after another, each carrying one account's 100 KB template on nearly every
         // row, and a short note of its own on the first ten.
