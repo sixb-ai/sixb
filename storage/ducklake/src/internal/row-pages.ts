@@ -158,7 +158,11 @@ export function pageBytes(memoryLimitBytes: number, operations: number): number 
   return Math.min(MAX_PAGE_BYTES, Math.floor(perOperation / READ_BYTES_PER_PAGE_BYTE))
 }
 
-/** The average width of a read's rows, from some of those it returned, which sizes its next page. */
+/**
+ * The average width of a read's rows, from some of those it returned, which sizes its next page. A
+ * row counts the UTF-8 bytes of its JSON: DuckDB holds strings in UTF-8, where a character of an
+ * East Asian script takes three bytes.
+ */
 export class RowWidth {
   private seen = 0
   private measured = 0
@@ -171,7 +175,7 @@ export class RowWidth {
     if (seen >= FIRST_PAGE_ROWS && seen % MEASURED_ROW_INTERVAL !== 0) return
 
     this.measured++
-    this.bytes += JSON.stringify(row).length
+    this.bytes += Buffer.byteLength(JSON.stringify(row))
   }
 
   pageRows(): number {

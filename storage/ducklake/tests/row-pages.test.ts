@@ -124,6 +124,19 @@ describe("row width", () => {
     expect(rowsOf(2 * MiB, MiB)).toBe(1)
   })
 
+  test("count a row's width in UTF-8 bytes", () => {
+    // Red check: count JSON.stringify(row).length, which counts each of these characters once and
+    // gives the second read pages three times too large.
+    const rowsOf = (character: string) => {
+      const width = new RowWidth(128 * MiB)
+      for (let row = 0; row < 64; row++) width.measure({ text: character.repeat(MiB) })
+      return width.pageRows()
+    }
+
+    expect(rowsOf("x")).toBe(127)
+    expect(rowsOf("日")).toBe(42)
+  })
+
   test("measure every row of the first page", () => {
     // Red check: measure one row in 256 from the first; the wide rows after the first are then
     // never seen, and the next page holds 122,880 of them.
