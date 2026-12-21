@@ -81,7 +81,8 @@ afterEach(async () => {
 })
 
 // Red proofs: read the active version's roots alone in `liveRootPage` and `kept` is lost; leave the
-// candidate `ready` in migration 151 and the purge below never takes it.
+// candidate `ready` in migration 151 and the purge below never takes it; empty
+// `ontology_commit_touches` in 151 instead of dropping it, and the old process's write succeeds.
 test("an upgraded source holds what its versions held, its run in progress abandoned", async () => {
   expect(await storage.ontology.sources.getActive({ projectId: "p", source })).toMatchObject({
     datasetVersion: { versionId: "v3" },
@@ -93,10 +94,12 @@ test("an upgraded source holds what its versions held, its run in progress aband
   const left = await sql`SELECT status FROM ontology_sources WHERE dataset_version_id = 'v4'`
   expect([...left]).toEqual([{ status: "abandoned" }])
 
-  // What a process of the previous release does in each of its commits, until it is replaced.
-  expect([...(await sql`SELECT * FROM ontology_commit_touches`)]).toEqual([])
-  await sql`INSERT INTO ontology_commit_touches (project_id, entity_kind, identity_key)
-    VALUES ('p', 'object', '["Device","kept"]')`
+  // What a process of the previous release does in each of its commits: it fails now.
+  const oldCommit = await sql`
+    INSERT INTO ontology_commit_touches (project_id, entity_kind, identity_key)
+    VALUES ('p', 'object', '["Device","kept"]')
+  `.catch((error: unknown) => error)
+  expect(String(oldCommit)).toContain('relation "ontology_commit_touches" does not exist')
 })
 
 // Red proof: take `ON CONFLICT` out of the insert of `writeRoots`: the deletion the previous

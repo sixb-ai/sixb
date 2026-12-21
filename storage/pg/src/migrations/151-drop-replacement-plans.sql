@@ -29,13 +29,11 @@ BEGIN
     terminal_at = GREATEST(now(), updated_at), updated_at = GREATEST(now(), updated_at)
   WHERE status IN ('staging', 'ready');
 
+  -- Every commit of the previous release writes to `ontology_commit_touches`: one of its processes
+  -- that was not stopped fails from now on, instead of writing beside this release unseen.
   DROP TABLE ontology_replacement_plan_work, ontology_replacement_plan_identities,
-    ontology_replacement_plans, ontology_commit_touch_horizons;
+    ontology_replacement_plans, ontology_commit_touches, ontology_commit_touch_horizons;
   ALTER TABLE ontology_commits DROP COLUMN xact_id;
-
-  -- Kept empty, not dropped: every commit of the previous release writes here, and one of its
-  -- processes that was not stopped would fail the edits it receives.
-  TRUNCATE ontology_commit_touches;
 
   -- They found the versions their cleanup had emptied through it.
   DROP INDEX idx_ontology_sources_drained;

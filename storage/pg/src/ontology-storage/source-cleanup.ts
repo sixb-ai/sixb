@@ -12,8 +12,7 @@ import type { SQLClient } from "../pg-client"
  * - this file, `purgeRetired` and `PurgeRetiredSourceRootsInput` in core's `storage/ontology/sources.ts`,
  *   and `purgeRetiredSources` in `maintenance/ontology-maintenance.ts`;
  * - `ontology_source_roots.retired_at` and `deleted`, with every filter on them, and `staging_ordinal`;
- * - the columns of `ontology_sources` that nothing reads (`PgOntologySourceRow` lists those in use);
- * - the table `ontology_commit_touches`, and its line in `branches/tables.ts`.
+ * - the columns of `ontology_sources` that nothing reads (`PgOntologySourceRow` lists those in use).
  *
  * `superseded` versions are no leftover: the live roots they hold are still the source's
  * (`source-roots.ts`).
