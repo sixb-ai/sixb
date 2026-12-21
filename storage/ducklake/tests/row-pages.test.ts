@@ -390,6 +390,25 @@ describe("row bytes", () => {
     expect(await within(bytes, 0, 64 * MiB, query)).toBe(MAX_PAGE_ROWS)
   })
 
+  test("leave the headers of a dictionary's indices out of its values", async () => {
+    // Red check: in decodedBytes, leave out the byte before each 256 indices. Each of these twelve
+    // columns of five short values then takes 118 bytes a row, not 22, and a page of 64 MiB takes
+    // a third of a row group, which DuckDB decodes whole for each page.
+    const columns = Array.from({ length: 12 }, (_, index) => `status_${index}`)
+    const statuses = file(
+      columns,
+      [[122_880, columns.map(() => 46_670)]],
+      Object.fromEntries(columns.map((column) => [column, { distinct: 5, stored: 77 }]))
+    )
+    const { query } = footers(statuses)
+    const bytes = new RowBytes(
+      [{ block: 0n, file: statuses.name, rows: 122_880, firstFileRow: 0, lastFileRow: 122_879 }],
+      new Set(columns)
+    )
+
+    expect(await within(bytes, 0, 64 * MiB, query)).toBe(MAX_PAGE_ROWS)
+  })
+
   test("measure the rows first when a dictionary has no distinct count", async () => {
     const unknown = file(["body"], [[250, [102_438]]], { body: { distinct: null } })
     const { query } = footers(unknown)

@@ -280,7 +280,7 @@ function rowGroupsOf(rows: readonly DuckDbRow[]): Map<string, readonly RowGroup[
 
 /**
  * A dictionary under this size holds short values: however unevenly its rows use them, none takes
- * a page's worth. Spread evenly over its rows, it counts its headers, a few hundred bytes, too many.
+ * a page's worth. Spread evenly over its rows, it counts its pages' headers, some 40 bytes, too many.
  */
 const SHORT_DICTIONARY_BYTES = 4_096
 
@@ -288,8 +288,8 @@ const SHORT_DICTIONARY_BYTES = 4_096
  * What a column chunk takes decoded, or NaN when its footer cannot say.
  *
  * Uncompressed, a chunk written with a dictionary holds each of its distinct values once, then an
- * index for each value and a bit for each null: what is left beyond those is the dictionary, which
- * takes no less than it does on disk. The footer does not say how often each value is used, which
+ * index for each value, which DuckDB packs by 256 behind a byte, and a bit for each null: what is
+ * left beyond those is the dictionary, which takes no less than it does on disk. The footer does not say how often each value is used, which
  * matters only for long ones: one on nearly every row, beside a few short ones, takes nearly the
  * whole dictionary a row. A dictionary of one value, on every row, or of short values is spread
  * evenly over its rows; one of several long values, or without its distinct count, is unknown.
@@ -312,7 +312,7 @@ function decodedBytes(chunk: DuckDbRow): number {
 
   const nulls = Number(getOptionalBigIntLike(chunk, "stats_null_count") ?? 0n)
   const values = Number(getBigIntLike(chunk, "num_values")) - nulls
-  const indices = Math.ceil((values * Math.ceil(Math.log2(distinct))) / 8)
+  const indices = Math.ceil((values * Math.ceil(Math.log2(distinct))) / 8) + Math.ceil(values / 256)
   const nullBits = nulls > 0 ? Math.ceil((values + nulls) / 8) : 0
   const stored = Number(getBigIntLike(chunk, "dictionary_bytes"))
   const dictionary = Math.max(stored, uncompressed - indices - nullBits)
