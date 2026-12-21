@@ -17,7 +17,7 @@ import {
   BackgroundCommands,
   stopLeftRunning,
 } from "./background-commands"
-import { ChildRunner } from "./run-child"
+import { ChildRunner, holdChildLeases } from "./run-child"
 import { runConversationTurn } from "./run-conversation-turn"
 import { runApiCredential, runnerTokenFor, runTokenFor } from "./run-credential"
 import type { OpenRunSandbox } from "./run-environment"
@@ -182,16 +182,7 @@ export class ComputerRunner {
               family,
               ...from,
               leaseExpiresAt: lease,
-              holdLease: async (childSession) => {
-                held.add(childSession)
-                try {
-                  await childSession.renewLease(lease())
-                } catch (error) {
-                  held.delete(childSession)
-                  throw error
-                }
-                return () => held.delete(childSession)
-              },
+              holdLease: holdChildLeases(held, lease, logRenewalFailure),
             }),
           stopChildren: (runId) => children.stopChildrenOf(runId),
           onDetachedTeardown: (teardown) => this.track(teardown),
@@ -288,8 +279,7 @@ export class ComputerRunner {
             if (session === turn) lost.abort(error)
             return
           }
-          // A blip: the next renewal tries again, well before the lease runs out.
-          console.error(`[SixbAgent] Could not renew run '${session.run.id}'.`, error)
+          logRenewalFailure(session, error)
         })
       }
     }
@@ -585,4 +575,9 @@ function computerSettings(projectId: string, apiUrl: string): AgentRunSettings {
     locale,
     timeZone,
   }
+}
+
+/** A blip: the next renewal tries again, well before the lease runs out. */
+function logRenewalFailure(session: AgentRunSession, error: unknown): void {
+  console.error(`[SixbAgent] Could not renew run '${session.run.id}'.`, error)
 }

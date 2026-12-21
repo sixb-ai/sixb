@@ -88,6 +88,33 @@ export interface ChildParent {
   readonly workspace?: NonNullable<RunSandbox["lend"]>
 }
 
+/**
+ * A parent's `holdLease`: the child joins `held`, the sessions whose leases the parent renews with
+ * its own, after a first renewal now. That renewal refuses the child only when it is no longer this
+ * runner's. Any other failure, such as a row lock the renewal gave up on, keeps it: the child was
+ * claimed with a lease of its own, and the parent's next renewal tries again, well before it ends.
+ */
+export function holdChildLeases<TSession extends Pick<AgentRunSession, "renewLease">>(
+  held: Set<TSession>,
+  leaseExpiresAt: () => string,
+  onRenewalFailure: (session: TSession, error: unknown) => void
+): (session: TSession) => Promise<() => void> {
+  return async (session) => {
+    held.add(session)
+    try {
+      await session.renewLease(leaseExpiresAt())
+    } catch (error) {
+      if (error instanceof AgentExecutionLostError) {
+        held.delete(session)
+        throw error
+      }
+      onRenewalFailure(session, error)
+    }
+
+    return () => held.delete(session)
+  }
+}
+
 interface RunningChild {
   readonly parentRunId: string
   /** Aborted when the parent's turn ends while the child still runs. */

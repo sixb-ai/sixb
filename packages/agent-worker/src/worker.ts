@@ -2,6 +2,7 @@ import {
   type AgentRunFailure,
   type AgentRunSettings,
   type ChildRunner,
+  holdChildLeases,
   runConversationTurn,
 } from "@sixb/agent"
 import {
@@ -269,16 +270,9 @@ export class AgentWorker extends ClaimWorker<AgentWork> {
             ...turn,
             leaseExpiresAt: leaseFromNow,
             // The turn's lease renews the child's too, from now until its release.
-            holdLease: async (childSession) => {
-              children.add(childSession)
-              try {
-                await childSession.renewLease(leaseFromNow())
-              } catch (error) {
-                children.delete(childSession)
-                throw error
-              }
-              return () => children.delete(childSession)
-            },
+            holdLease: holdChildLeases(children, leaseFromNow, (childSession, error) =>
+              logRenewalFailure(childSession)(error)
+            ),
           }),
         stopChildren: (runId) => this.requireChildren().stopChildrenOf(runId),
         onDetachedTeardown: (teardown) => this.trackTeardown(teardown),
