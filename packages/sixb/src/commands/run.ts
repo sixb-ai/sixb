@@ -4,6 +4,7 @@ import { createInterface } from "node:readline/promises"
 import { pathToFileURL } from "node:url"
 import { checkStorageSchema } from "@sixb/core"
 import { listProjectModules } from "@sixb/core/internal/bootstrap"
+import { moveOutboxBeforeStart } from "@sixb/core/internal/events"
 import { bindScript } from "@sixb/core/internal/runtime"
 import { loadDeployConfig } from "../lib/deploy-config"
 import { headCommit } from "../lib/deploy-source"
@@ -93,6 +94,9 @@ async function runHere(
     if (!schema.ok) {
       throw new SixbCliError(`[SixbRun] ${host.id}'s storage is not usable: ${schema.reason}`)
     }
+
+    // Before the script writes anything.
+    await moveOutboxBeforeStart(host)
 
     const module = (await import(pathToFileURL(script.file).href)) as { readonly default?: unknown }
     if (typeof module.default !== "function") {

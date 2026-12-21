@@ -273,8 +273,12 @@ export class DomainEventService implements DomainEventLog, ObjectEventHistory {
     }
   }
 
-  /** Runs the outbox upgrade once in this process; one that failed runs again on the next call. */
-  private upgradeOutbox(): Promise<void> {
+  /**
+   * Runs the outbox upgrade once in this process; one that failed runs again on the next call.
+   * Every read waits for it. A process that writes awaits it at its start, through
+   * `moveOutboxBeforeStart`.
+   */
+  upgradeOutbox(): Promise<void> {
     if (!this.outboxUpgrade) return Promise.resolve()
 
     this.outboxUpgraded ??= this.outboxUpgrade().catch((error: unknown) => {

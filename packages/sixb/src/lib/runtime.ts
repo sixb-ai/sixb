@@ -2,6 +2,7 @@ import { AgentWorker, agentJobHandlers } from "@sixb/agent-worker"
 import { migrateStorage } from "@sixb/core"
 import { ACTION_RUN_DRAIN_TIMEOUT_MS, drainActionRuns } from "@sixb/core/internal/actions"
 import { flushSixbErrors } from "@sixb/core/internal/error-reporting"
+import { moveOutboxBeforeStart } from "@sixb/core/internal/events"
 import { PipelineRunDispatcher } from "@sixb/core/internal/pipelines"
 import {
   getProjectionDispatchDescriptors,
@@ -304,6 +305,8 @@ export async function startSixbRuntime(
   try {
     // Own providers from the first startup phase, including preflight failures.
     await migrateRuntimeStorage(sixb)
+    // Before a worker or the API writes anything.
+    await moveOutboxBeforeStart(sixb)
     await checkRuntimeLakeDefinitions(sixb)
     await checkRuntimePipelineMarkings(sixb)
 
