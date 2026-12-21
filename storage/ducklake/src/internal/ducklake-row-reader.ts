@@ -29,6 +29,7 @@ import { parseVersionId } from "./versions"
 const VIRTUAL_COLUMNS = new Set(["rowid", "filename", "file_row_number"])
 
 interface RowRead {
+  readonly datasetId: string
   readonly signal: AbortSignal
   readonly columns: readonly DatasetColumnDefinition[]
   readonly columnsSql: string
@@ -119,6 +120,7 @@ export class DuckLakeRowReader {
 
       const segments = await countSegments(runtime, source.relation)
       const rows: RowRead = {
+        datasetId: tableRef.datasetId,
         signal,
         columns,
         columnsSql: columns.map(({ name }) => source.columnSql(name)).join(", "),
@@ -173,8 +175,8 @@ export class DuckLakeRowReader {
 
   /**
    * Takes the next page, of at most `maxRows` rows, and reads it. A page DuckDB has no memory for
-   * is taken again at half its rows, down to one. None of its rows reached the consumer: DuckDB
-   * materializes a page before the read hands out its first row.
+   * is taken again at half its rows, down to one, as long as its row group fits. None of its rows
+   * reached the consumer: DuckDB materializes a page before the read hands out its first row.
    */
   private async readPage(
     rows: RowRead,
@@ -199,7 +201,14 @@ export class DuckLakeRowReader {
 
         // What it took, which its rows asked for bound: each page taken again is smaller.
         const taken = Math.min(pageRows, rows.pages.nextRow - rowsBefore)
-        if (taken === 1) throw error
+        if (taken === 1) {
+          throw new LakeStorageError(
+            `[SixbDuckLake] Dataset '${rows.datasetId}': row id ${page.from} does not fit in ` +
+              "DuckDB's memory, even read alone, since DuckDB decodes its whole row group. Raise " +
+              "DuckDB's memory_limit, or run fewer operations beside the read.",
+            { cause: error }
+          )
+        }
 
         rewind()
         pageRows = Math.ceil(taken / 2)
