@@ -101,7 +101,7 @@ describe("row pages", () => {
 describe("row width", () => {
   const MiB = 1024 * 1024
 
-  test("give a page its part of the memory of an operation, up to 128 MiB", () => {
+  test("give a page its part of the memory of the reads open at once, up to 128 MiB", () => {
     expect(pageBytes(8_192 * MiB, 4)).toBe(128 * MiB)
     expect(pageBytes(1_024 * MiB, 4)).toBe(32 * MiB)
     expect(pageBytes(512 * MiB, 1)).toBe(64 * MiB)
@@ -110,9 +110,9 @@ describe("row width", () => {
   test("take fewer rows the wider they are, and the less memory pages have", () => {
     // Red check: return MAX_PAGE_ROWS from pageRows; a page of 1 MiB rows then holds 120 GiB.
     const rowsOf = (characters: number, bytes = 128 * MiB) => {
-      const width = new RowWidth(bytes)
+      const width = new RowWidth()
       for (let row = 0; row < 1_000; row++) width.measure({ text: "x".repeat(characters) })
-      return width.pageRows()
+      return width.pageRows(bytes)
     }
 
     expect(rowsOf(10)).toBe(122_880)
@@ -128,9 +128,9 @@ describe("row width", () => {
     // Red check: count JSON.stringify(row).length, which counts each of these characters once and
     // gives the second read pages three times too large.
     const rowsOf = (character: string) => {
-      const width = new RowWidth(128 * MiB)
+      const width = new RowWidth()
       for (let row = 0; row < 64; row++) width.measure({ text: character.repeat(MiB) })
-      return width.pageRows()
+      return width.pageRows(128 * MiB)
     }
 
     expect(rowsOf("x")).toBe(127)
@@ -140,10 +140,10 @@ describe("row width", () => {
   test("measure every row of the first page", () => {
     // Red check: measure one row in 256 from the first; the wide rows after the first are then
     // never seen, and the next page holds 122,880 of them.
-    const width = new RowWidth(128 * MiB)
+    const width = new RowWidth()
     width.measure({ text: "" })
     for (let row = 1; row < 64; row++) width.measure({ text: "x".repeat(1024 * 1024) })
 
-    expect(width.pageRows()).toBeLessThan(140)
+    expect(width.pageRows(128 * MiB)).toBeLessThan(140)
   })
 })

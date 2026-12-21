@@ -116,6 +116,11 @@ export class DuckLakeConnectionManager {
     this.maxConcurrentOperations = resolveMaxConcurrentOperations(options)
   }
 
+  /** Reads open now: row reads, and dedicated connections, which hold a read too. */
+  get openReads(): number {
+    return this.reads.open
+  }
+
   async acquireRead(signal?: AbortSignal): Promise<{
     readonly signal: AbortSignal
     readonly release: () => void

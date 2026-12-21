@@ -36,20 +36,18 @@ interface RowRead {
  * the files and row groups that hold them. Between two pages the read has no transaction open and
  * no catalog connection: a consumer can take its time, or write to the lake. DuckDB fetches a page
  * while the consumer works through the one before, so a read holds two at most, whatever the size
- * of the dataset. Pages are sized to fit, together, in DuckDB's memory for one operation.
+ * of the dataset. Pages are sized to fit, together, in DuckDB's memory for one operation, or for
+ * one read when more reads are open than operations run.
  */
 export class DuckLakeRowReader {
-  private readonly pageBytes: number
+  private readonly memoryLimitBytes: number
 
   constructor(
     private readonly options: DuckLakeStorageOptions,
     private readonly connections: DuckLakeConnectionManager,
     private readonly snapshots: DuckLakeSnapshotReader
   ) {
-    this.pageBytes = pageBytes(
-      memoryLimitMb(options.duckdb?.config) * 1024 * 1024,
-      connections.maxConcurrentOperations
-    )
+    this.memoryLimitBytes = memoryLimitMb(options.duckdb?.config) * 1024 * 1024
   }
 
   async *readRows(input: ReadDatasetRowsInput): AsyncIterable<DatasetRow> {
@@ -57,7 +55,7 @@ export class DuckLakeRowReader {
     // A paused consumer runs no query: a cancelled read lets file deletion go on without it.
     read.signal.addEventListener("abort", read.release, { once: true })
 
-    const width = new RowWidth(this.pageBytes)
+    const width = new RowWidth()
     let ahead: Promise<DuckDbRows | null> | undefined
 
     try {
@@ -76,7 +74,7 @@ export class DuckLakeRowReader {
               yield row
             }
 
-            ahead ??= this.fetchAhead(rows, width.pageRows())
+            ahead ??= this.fetchAhead(rows, width.pageRows(this.pageBytes()))
           }
         } finally {
           page.close()
@@ -126,6 +124,16 @@ export class DuckLakeRowReader {
       )
       return { rows, first: page && (await runtime.queryRows(pageSql(rows, page))) }
     })
+  }
+
+  /**
+   * What the next page may hold. Reads hold their pages outside the operations' turns, and can
+   * outnumber them: pipelines reading two inputs, a projection beside them. Memory is then shared
+   * by the reads open when the page is planned, and a read's pages shrink as others start.
+   */
+  private pageBytes(): number {
+    const reads = Math.max(this.connections.maxConcurrentOperations, this.connections.openReads)
+    return pageBytes(this.memoryLimitBytes, reads)
   }
 
   private fetchAhead(rows: RowRead, maxRows: number): Promise<DuckDbRows | null> {
