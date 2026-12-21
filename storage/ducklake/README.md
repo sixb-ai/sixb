@@ -269,7 +269,7 @@ step over, and an offset starts at its row without reading what comes before.
 
 DuckDB fetches a page while the consumer works through the one before, so a read holds two at most
 whatever the dataset's size, and turns them into JavaScript objects a batch at a time. The first
-page holds 64 rows, which tell how wide they are. The next ones hold up to 122,880 rows, or an
+page holds 64 rows, which tell how wide they are in UTF-8 bytes. The next ones hold up to 122,880 rows, or an
 eighth of the memory DuckDB has for each operation (`memory_limit` / `maxConcurrentOperations`)
 and at most 128 MiB of wider rows: a read takes about eight times its page, in DuckDB and as
 JavaScript objects the garbage collector frees later. A page ends inside a block when the block
