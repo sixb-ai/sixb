@@ -9,7 +9,7 @@ import type {
   StorageMigrator,
   StorageTransactionOptions,
 } from "@sixb/core"
-import { readConnectionBudget } from "@sixb/core/internal/machine"
+import { readApplicationName, readConnectionBudget } from "@sixb/core/internal/machine"
 import { ProviderMaterializationTransactionLifecycle } from "@sixb/core/internal/ontology-storage-provider"
 import {
   createTransactionStorageProxy,
@@ -384,11 +384,16 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
     )
   }
 
-  /** How this storage reaches its database: every pool it opens, a branch's included, shares it. */
+  /**
+   * How this storage reaches its database: every pool it opens, a branch's included, shares it.
+   * Its connections carry the process's role, as `sixb workers`; a branch's carry the branch's.
+   */
   private connectionOptions() {
     const { connectionString, host, port, database, user, password, connectTimeoutMillis, ssl } =
       this.options
+    const applicationName = readApplicationName()
     return {
+      ...(applicationName !== undefined ? { applicationName } : {}),
       ...(connectionString !== undefined ? { connectionString } : {}),
       ...(host !== undefined ? { host } : {}),
       ...(port !== undefined ? { port } : {}),

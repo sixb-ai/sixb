@@ -1,4 +1,5 @@
 import type { DatasetDefinition, DatasetRow, LakeStorageWithSql, MergeChange } from "@sixb/core"
+import { readApplicationName } from "@sixb/core/internal/machine"
 import type {
   BeginDatasetMergeInput,
   BeginDatasetWriteInput,
@@ -24,7 +25,7 @@ import { DuckLakeSnapshotReader } from "./internal/ducklake-snapshot-reader"
 import { DuckLakeSqlExecutor } from "./internal/ducklake-sql-executor"
 import { DuckLakeWriteCoordinator } from "./internal/ducklake-write-coordinator"
 import { assertDuckDbHoldsChanges } from "./internal/value-limits"
-import type { DuckLakeStorageOptions } from "./types"
+import type { DuckLakeCatalogOptions, DuckLakeStorageOptions } from "./types"
 
 /**
  * DuckLake-backed implementation of Sixb's LakeStorage API.
@@ -59,6 +60,7 @@ export class DuckLakeStorage implements LakeStorageWithSql<"duckdb"> {
   constructor(options: DuckLakeStorageOptions) {
     const normalizedOptions: DuckLakeStorageOptions = {
       ...options,
+      catalog: withApplicationName(options.catalog),
       alias: options.alias ?? "sixb_lake",
       createIfNotExists: options.createIfNotExists ?? true,
       readOnly: options.readOnly ?? false,
@@ -193,4 +195,18 @@ export class DuckLakeStorage implements LakeStorageWithSql<"duckdb"> {
     await this.compaction.close()
     await this.connections.close()
   }
+}
+
+/**
+ * A PostgreSQL catalog's connections carry the process's role, as `sixb workers lake`, so
+ * `pg_stat_activity` tells them from the storage's. The project's own name wins.
+ */
+function withApplicationName(catalog: DuckLakeCatalogOptions): DuckLakeCatalogOptions {
+  if (catalog.type !== "postgres" || catalog.applicationName !== undefined) return catalog
+
+  const parameters = Object.keys(catalog.parameters ?? {})
+  if (parameters.some((name) => name.toLowerCase() === "application_name")) return catalog
+
+  const name = readApplicationName()
+  return name === undefined ? catalog : { ...catalog, applicationName: `${name} lake` }
 }

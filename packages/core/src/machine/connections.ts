@@ -57,6 +57,14 @@ const ROLE_CONNECTIONS: Readonly<Record<ProcessRole, number>> = {
  */
 const DEFAULT_CONNECTIONS = 20
 
+/** What `pg_stat_activity` shows a role's connections as. */
+const APPLICATION_NAMES: Readonly<Record<ProcessRole, string>> = {
+  web: "sixb web",
+  orchestrator: "sixb orchestrator",
+  worker: "sixb worker",
+  "worker-group": "sixb workers",
+}
+
 type Env = Readonly<Record<string, string | undefined>>
 
 /**
@@ -80,6 +88,17 @@ export function readConnectionBudget(env: Env = process.env): ConnectionBudget {
     stated: false,
     source: `the ${role} role's default`,
   }
+}
+
+/**
+ * The name this process's connections carry, `sixb workers`, or `sixb` outside a role. Undefined
+ * when `PGAPPNAME` names them: PostgreSQL's clients read it themselves.
+ */
+export function readApplicationName(env: Env = process.env): string | undefined {
+  if (env.PGAPPNAME) return undefined
+
+  const role = readProcessRole(env)
+  return role === undefined ? "sixb" : APPLICATION_NAMES[role]
 }
 
 /**

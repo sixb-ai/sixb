@@ -5,6 +5,7 @@ export {
   CATALOG_CONNECTIONS_PER_LAKE_OPERATION,
   type ConnectionBudget,
   connectionsFor,
+  readApplicationName,
   readConnectionBudget,
   STORAGE_CONNECTIONS_OUTSIDE_POOL,
 } from "./connections"

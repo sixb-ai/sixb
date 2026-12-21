@@ -50,6 +50,8 @@ export interface CreatePgClientOptions {
   readonly database?: string
   readonly user?: string
   readonly password?: string
+  /** What `pg_stat_activity` shows the connections as. A connection string's own wins. */
+  readonly applicationName?: string
   /** Maximum pooled connections. */
   readonly max: number
   /** Schema pinned via `search_path` on every connection. */
@@ -119,6 +121,9 @@ export function createPgClient(options: CreatePgClientOptions): SQL {
   }
   if (options.lockTimeoutMillis !== undefined) {
     connection.lock_timeout = options.lockTimeoutMillis
+  }
+  if (options.applicationName !== undefined) {
+    connection.application_name = options.applicationName
   }
   if (options.branch) {
     // Startup parameters are the session's defaults: `RESET ROLE` and `RESET ALL` come back to them.
