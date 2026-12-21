@@ -7,6 +7,7 @@ import { bindAgentRunRequestExecution } from "@sixb/core/internal/agent-executio
 import { ARTIFACT_FRAME_ROUTE_PREFIX } from "@sixb/core/internal/artifacts/frames"
 import { CSRF_HEADER_NAME, setRequestClientAddress } from "@sixb/core/internal/auth"
 import { assertPreviewSiteApart, branchRuntimeOf } from "@sixb/core/internal/branches"
+import { moveOutboxBeforeStart } from "@sixb/core/internal/events"
 import { isSixbServerPath } from "@sixb/core/internal/http"
 import { bindRequestExecution } from "@sixb/core/internal/request-execution"
 import { findDatasetIngestRuntime, setApiPublicOrigin } from "@sixb/core/internal/runtime"
@@ -291,6 +292,10 @@ export class SixbServer {
       definitions: this.hostRuntime.definitions,
       lakeStorage: this.hostRuntime.lakeStorage,
     })
+
+    // Before a request, the ingest flush or the maintenance writes anything: an embedded host has
+    // no role command to do it.
+    await moveOutboxBeforeStart(this.hostRuntime)
 
     // Objects keep the markings of the versions they were projected from. The first read that
     // needs them waits for them; reading them now spares that read the wait.

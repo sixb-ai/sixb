@@ -7,6 +7,7 @@ import {
   migrateStorage,
   type Storage,
 } from "@sixb/core"
+import { moveOutboxBeforeStart } from "@sixb/core/internal/events"
 import {
   checkTypeShapes,
   recordTypeShapes,
@@ -62,8 +63,21 @@ export interface RoleStorageMigration {
  * advisory lock, and every adapter refuses a history it does not recognize, so late replicas
  * no-op instead of racing. SQLite is the exception, and its error is translated rather than
  * passed through raw.
+ *
+ * Then, before the role writes anything, it moves what the previous version left in its outbox
+ * into the event log (`moveOutboxBeforeStart`).
  */
 export async function migrateStorageForRole(
+  sixb: LoadedSixbHost,
+  options: RoleStorageMigrationOptions
+): Promise<RoleStorageMigration> {
+  const migration = await migrateSchemaForRole(sixb, options)
+
+  await moveOutboxBeforeStart(sixb)
+  return migration
+}
+
+async function migrateSchemaForRole(
   sixb: LoadedSixbHost,
   options: RoleStorageMigrationOptions
 ): Promise<RoleStorageMigration> {

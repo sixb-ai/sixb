@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test"
 import { InMemoryBlobStorage } from "../blob-storage"
-import { moveOutboxToEventLog } from "../events/outbox-upgrade"
-import type { EventDraft } from "../events/types"
+import { moveOutboxBeforeStart, moveOutboxToEventLog } from "../events/outbox-upgrade"
+import type { EventDraft, StoredDomainEvent } from "../events/types"
 import { InMemoryLakeStorage } from "../lake-storage"
 import { SixbHost } from "../runtime/host"
 import type { Storage } from "../storage"
@@ -114,21 +114,14 @@ export function runOutboxUpgradeContractSuite(options: OutboxUpgradeContractOpti
     // subscriber receives the old event, after the newer one.
     test("a subscriber never receives an event that waited in the outbox", async () => {
       await options.insert(storage, [{ id: "old", commitOrdinal: 7_000, event: created("old") }])
-      const host = new SixbHost({
-        id: PROJECT,
-        ontology: [],
-        storage,
-        lakeStorage: new InMemoryLakeStorage(),
-        blobStorage: new InMemoryBlobStorage(),
-      })
+      const host = createHost(storage)
 
       const received: string[] = []
       const last = Promise.withResolvers<void>()
       const unsubscribe = await host.events.subscribe({ from: "latest" }, (events) => {
         for (const event of events) {
-          const name = event.type === "schedule.triggered" ? event.payload.scheduleId : event.id
-          received.push(name)
-          if (name === "last") last.resolve()
+          received.push(nameOf(event))
+          if (nameOf(event) === "last") last.resolve()
         }
       })
 
@@ -143,6 +136,29 @@ export function runOutboxUpgradeContractSuite(options: OutboxUpgradeContractOpti
       }
 
       expect(received).toEqual(["newer", "last"])
+    })
+
+    // A worker resumes a run, or the web server runs an Action, before anything in its process
+    // reads the log. The orchestrator, which reads from where the earlier version stopped, then
+    // reads both.
+    //
+    // Removal proof: return before the move in `moveOutboxBeforeStart`; the first read moves the
+    // old event, after the newer one.
+    test("keeps an old event before what a process writes once it started", async () => {
+      await options.insert(storage, [
+        { id: "waiting", commitOrdinal: 8_000, event: created("waiting") },
+      ])
+      const host = createHost(storage)
+
+      try {
+        await moveOutboxBeforeStart(host)
+        await host.events.append({ events: [triggered("written-first")] })
+
+        const read = await host.events.read({ afterCursor: start })
+        expect(read.map(nameOf)).toEqual(["waiting", "written-first"])
+      } finally {
+        await host.closeBroker()
+      }
     })
 
     // Removal proof: move the stored event as it is, without `withRuleValuesOnly`; it keeps the
@@ -186,6 +202,21 @@ export function runOutboxUpgradeContractSuite(options: OutboxUpgradeContractOpti
       })
     })
   })
+}
+
+/** A host of its own, as a process that starts has: nothing in it has moved the outbox yet. */
+function createHost(storage: Storage): SixbHost {
+  return new SixbHost({
+    id: PROJECT,
+    ontology: [],
+    storage,
+    lakeStorage: new InMemoryLakeStorage(),
+    blobStorage: new InMemoryBlobStorage(),
+  })
+}
+
+function nameOf(event: StoredDomainEvent): string {
+  return event.type === "schedule.triggered" ? event.payload.scheduleId : event.id
 }
 
 function triggered(scheduleId: string): EventDraft {
