@@ -52,10 +52,13 @@ export interface MappedTemporaryFile {
  * A file of `bytes`, all zeros, mapped in memory and shared with it: the system writes its pages
  * out to the disk and drops them when memory runs short, instead of the process holding them.
  *
- * Its space is written out before it is mapped. A write through a mapping that finds the disk full
- * kills the process (SIGBUS); a write to the file fails, and the error names the directory. The
- * file loses its name as soon as it is created, and is mapped through its descriptor: a crash at
- * any point leaves nothing behind.
+ * Its space is written out before it is mapped. On a filesystem that overwrites in place, such as
+ * ext4 or XFS, a write through the mapping then needs no more space, so a full disk fails here,
+ * naming the directory, instead of killing the process (SIGBUS) at a write through the mapping. A
+ * copy-on-write or compressing filesystem, such as btrfs or ZFS, can still find the disk full there.
+ *
+ * The file loses its name as soon as it is created, and is mapped through its descriptor: a crash
+ * at any point leaves nothing behind.
  */
 export function mapTemporaryFile(bytes: number, holding: string): MappedTemporaryFile {
   const fd = reserveTemporaryFile(bytes, holding)
