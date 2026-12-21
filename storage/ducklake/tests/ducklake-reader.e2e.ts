@@ -387,6 +387,32 @@ describe("DuckLake reader lifecycle", () => {
       })
     })
 
+    test("stops taking a page again once its read is cancelled", async () => {
+      // Red check: in DuckLakeRowReader.readPage, take the page again without checking the read's
+      // signal; the read then ends on "Out of Memory Error", after a page query for each half.
+      await withLake({}, async (lake) => {
+        await seed(lake)
+        const controller = new AbortController()
+        const queryRows = spyOn(
+          await connectionsFor(lake).attachedRuntime(),
+          "queryRows"
+        ).mockImplementation(async () => {
+          controller.abort(new Error("cancel the read"))
+          throw outOfMemory
+        })
+
+        try {
+          const read = lake.readRows({ datasetId: dataset.id, signal: controller.signal })
+          const error = await collectRows(read).catch((error: unknown) => error)
+
+          expect(error).toMatchObject({ message: "cancel the read" })
+          expect(queryRows).toHaveBeenCalledTimes(1)
+        } finally {
+          queryRows.mockRestore()
+        }
+      })
+    })
+
     test("sizes pages from compacted files, a row group at a time", async () => {
       // Red check: in RowBytes.runsOf, give every row of a file the width of its rows on average;
       // the narrow rows then lend their width to the wide ones after them.
@@ -688,6 +714,8 @@ function pageRange(sql: string): { readonly from: number; readonly to: number } 
   const [, from, to] = /rowid >= (\d+) AND source\.rowid < (\d+)/.exec(sql) ?? []
   return { from: Number(from), to: Number(to) }
 }
+
+const outOfMemory = new Error("Out of Memory Error: the page does not fit")
 
 /** Replaces the seeded version and ages it: only a pass with files to delete waits for reads. */
 async function scheduleDueFiles(lake: DuckLakeStorage, options: DuckLakeStorageOptions) {
