@@ -28,6 +28,11 @@ export class DuckLakeReadGate {
   private drainAllowedAt = 0
   private readonly waiters = new Set<() => void>()
 
+  /** Reads open now, those waiting for maintenance left out. */
+  get open(): number {
+    return this.active
+  }
+
   async acquire(signal: AbortSignal): Promise<() => void> {
     while (true) {
       signal.throwIfAborted()

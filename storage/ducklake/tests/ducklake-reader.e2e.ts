@@ -317,6 +317,53 @@ describe("DuckLake reader lifecycle", () => {
     })
   })
 
+  test("shares DuckDB's memory between the reads open when a page is planned", async () => {
+    // Red check: in DuckLakeRowReader.pageBytes, divide by maxConcurrentOperations alone; the read
+    // beside another then takes pages as large as a read alone.
+    await withLake({}, async (lake) => {
+      const notes = defineDataset("reader.notes", {
+        schema: [col("id", "int64"), col("body", "string")],
+      })
+      // A page of these is shorter than a block: its size comes from memory alone.
+      const body = "x".repeat(20_000)
+      const rows = 4_200
+      await lake.createDataset(notes)
+      const write = await lake.beginWrite({ dataset: notes, mode: "snapshot" })
+      await write.writeRows(
+        (async function* () {
+          for (let id = 0; id < rows; id++) yield { id, body }
+        })()
+      )
+      await write.commit()
+
+      const queryRows = spyOn(await connectionsFor(lake).attachedRuntime(), "queryRows")
+      const secondPage = async () => {
+        queryRows.mockClear()
+        expect((await collectRows(lake.readRows({ datasetId: notes.id }))).length).toBe(rows)
+        const { from, to } = pageRange(String(queryRows.mock.calls[1]?.[0]))
+        return to - from
+      }
+
+      try {
+        const alone = await secondPage()
+        expect(alone).toBeGreaterThan(1_000)
+        expect(alone).toBeLessThan(BLOCK_ROW_IDS - FIRST_PAGE_ROWS)
+
+        // A read that holds its first page, as a pipeline holds one input while it reads another.
+        const other = lake.readRows({ datasetId: notes.id })[Symbol.asyncIterator]()
+        try {
+          await other.next()
+          const beside = await secondPage()
+          expect(Math.abs(beside - alone / 2)).toBeLessThanOrEqual(1)
+        } finally {
+          await other.return?.()
+        }
+      } finally {
+        queryRows.mockRestore()
+      }
+    })
+  })
+
   test("reads narrow rows in large pages", async () => {
     // Red check: return FIRST_PAGE_ROWS from RowWidth.pageRows; the read then takes a page every
     // 64 rows.

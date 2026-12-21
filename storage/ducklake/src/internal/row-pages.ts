@@ -150,12 +150,12 @@ function start(block: RowBlock): bigint {
 }
 
 /**
- * What a page may hold: its part of the memory DuckDB has for each operation running at once, and
- * no more than `MAX_PAGE_BYTES`, which is already several row groups.
+ * What a page may hold: its part of DuckDB's memory, shared by the reads that hold pages at once,
+ * and no more than `MAX_PAGE_BYTES`, which is already several row groups.
  */
-export function pageBytes(memoryLimitBytes: number, operations: number): number {
-  const perOperation = memoryLimitBytes / operations
-  return Math.min(MAX_PAGE_BYTES, Math.floor(perOperation / READ_BYTES_PER_PAGE_BYTE))
+export function pageBytes(memoryLimitBytes: number, reads: number): number {
+  const perRead = memoryLimitBytes / reads
+  return Math.min(MAX_PAGE_BYTES, Math.floor(perRead / READ_BYTES_PER_PAGE_BYTE))
 }
 
 /**
@@ -168,8 +168,6 @@ export class RowWidth {
   private measured = 0
   private bytes = 0
 
-  constructor(private readonly pageBytes: number) {}
-
   measure(row: Readonly<Record<string, unknown>>): void {
     const seen = this.seen++
     if (seen >= FIRST_PAGE_ROWS && seen % MEASURED_ROW_INTERVAL !== 0) return
@@ -178,8 +176,9 @@ export class RowWidth {
     this.bytes += Buffer.byteLength(JSON.stringify(row))
   }
 
-  pageRows(): number {
-    const rows = Math.floor((this.pageBytes * this.measured) / this.bytes)
+  /** Rows of this width a page of `pageBytes` holds. */
+  pageRows(pageBytes: number): number {
+    const rows = Math.floor((pageBytes * this.measured) / this.bytes)
     return this.measured === 0 ? FIRST_PAGE_ROWS : Math.max(1, Math.min(MAX_PAGE_ROWS, rows))
   }
 }
