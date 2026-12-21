@@ -201,23 +201,20 @@ export function runWorkflowRunStorageContractSuite<
       })
     })
 
-    test("a thousand wakes of one run move its time once, so one asks for its resume", async () => {
+    // The children of a `forEach` that end together each wake their parent.
+    // Reproduce: let a wake at the time the run already has count as earlier, in `planWake`.
+    test("a hundred wakes of one run at once move its time once, so one asks for its resume", async () => {
       await withStorage(async (storage) => {
         const runs = requireRuns(storage)
         await parkedRun(storage, "run")
 
-        let earlier = 0
-        for (let index = 0; index < 1_000; index++) {
-          const woken = await runs.wake({
-            projectId,
-            id: "run",
-            nodeRunId: "run:node:0",
-            wakeAt: at("12:05"),
-          })
-          if (woken?.earlier) earlier += 1
-        }
+        const woken = await Promise.all(
+          Array.from({ length: 100 }, () =>
+            runs.wake({ projectId, id: "run", nodeRunId: "run:node:0", wakeAt: at("12:05") })
+          )
+        )
 
-        expect(earlier).toBe(1)
+        expect(woken.filter((wake) => wake?.earlier)).toHaveLength(1)
         expect(await dueIds(runs, at("12:05"))).toEqual(["run"])
       })
     })
