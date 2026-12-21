@@ -282,6 +282,22 @@ export function frameRuntime(data?: () => DocumentData): void {
     root.style.setProperty("--sixb-zoom", String(width > room ? Math.max(0.2, room / width) : 1))
   }
 
+  /**
+   * Gives every sheet the background the document gives its body, as its one sheet has: its text's
+   * color was chosen for it. The body's own is the stage while it is cut into pages, so it is read
+   * with that rule lifted, which no frame is drawn in between. A body with none leaves them white.
+   */
+  const paintPaper = () => {
+    if (!document.body) return
+    root.setAttribute("data-sixb-unstaged", "")
+    const { background, backgroundColor, backgroundImage } = getComputedStyle(document.body)
+    root.removeAttribute("data-sixb-unstaged")
+
+    const bare = backgroundImage === "none" && backgroundColor === "rgba(0, 0, 0, 0)"
+    if (bare) root.style.removeProperty("--sixb-paper-background")
+    else root.style.setProperty("--sixb-paper-background", background)
+  }
+
   /** The body as it was before it was last cut into pages, which cutting again starts from. */
   let uncut: Node | null = null
   /** How many cuts were asked for: only the latest is made. */
@@ -660,6 +676,7 @@ export function frameRuntime(data?: () => DocumentData): void {
       sheet.setAttribute("aria-label", `Page ${index + 1} of ${sheets.length}`)
     }
     fitPages()
+    paintPaper()
     root.setAttribute("data-sixb-pages", String(sheets.length))
     // An image still loading when the pages were cut changes what fits on its page once it has,
     // while it is still on one. So does a font the pages asked for only as they were laid out.
@@ -1359,6 +1376,8 @@ export function frameRuntime(data?: () => DocumentData): void {
         }
         style.textContent = `@layer sixb-theme { :root { ${declarations.join(" ")} color-scheme: ${params.dark === true ? "dark" : "light"}; } }`
         root.classList.toggle("dark", params.dark === true)
+        // A body's background may be one of the tokens that just changed.
+        if (paged) paintPaper()
         // What draws on a canvas, as a chart library does, reads its colors once: it redraws on
         // this, which comes after the page has loaded.
         window.dispatchEvent(

@@ -587,7 +587,8 @@ export const FRAME_PAGE_CSS = kit(`  html { color-scheme: light; }
  * those sheets sit on, so the rules that make them one are important: a document that styles either
  * as its sheet would otherwise draw the stage as one. So are those that size the sheets, their
  * content boxes and the flow, which are elements a document's own `article` or `div` rules would
- * reach. Its body's inherited styles, its font and its color, still reach every page.
+ * reach. Its body's inherited styles, its font and its color, still reach every page, and the
+ * runtime gives each sheet the body's own background, `--sixb-paper-background`.
  */
 export const FRAME_DOCUMENT_CSS = kit(`  :root {
     --sixb-stage: ${LIGHT["--muted"]};
@@ -633,9 +634,13 @@ export const FRAME_DOCUMENT_CSS = kit(`  :root {
     margin: 0 !important;
     padding: 0 !important;
     overflow: visible !important;
-    background: var(--sixb-stage) !important;
     box-shadow: none !important;
     border: 0 !important;
+    transition: none !important;
+  }
+  /* The runtime sets data-sixb-unstaged only as it reads the background the body has of its own. */
+  html.sixb-pages, html.sixb-pages:not([data-sixb-unstaged]) body {
+    background: var(--sixb-stage) !important;
   }
   html.sixb-pages body { padding: 24px 16px !important; }
   /* Until the content is cut into pages, it shows as nothing: never as one long column. */
@@ -647,6 +652,7 @@ export const FRAME_DOCUMENT_CSS = kit(`  :root {
     margin: 0 !important;
     padding: 0 !important;
     border: 0 !important;
+    transition: none !important;
   }
   body > .sixb-pages, .sixb-paper-content, .sixb-flow {
     background: none !important;
@@ -666,7 +672,7 @@ export const FRAME_DOCUMENT_CSS = kit(`  :root {
     width: var(--sixb-paper-width) !important;
     height: var(--sixb-paper-height) !important;
     overflow: clip !important;
-    background: #fff;
+    background: var(--sixb-paper-background, #fff);
     box-shadow: 0 0 0 1px var(--sixb-stage-border), 0 1px 3px rgb(0 0 0 / 0.06);
   }
   .sixb-paper-content {

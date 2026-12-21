@@ -363,6 +363,56 @@ describe.skipIf(!playwright)(`a designed document's pages in ${engine}`, () => {
     await page.close()
   })
 
+  test("gives every page the background the document gives its body", async () => {
+    // Reproduce by dropping paintPaper(): every page is white, under text chosen for a dark one.
+    // The last case fails when only its call as the theme changes is dropped, and the animated one
+    // when the stage's rules leave the body its transition: the pages are read halfway to it.
+    const painted = async (name: string, css: string) => {
+      const html = `<!doctype html><html><head><style>${css}</style></head><body>${paragraphs(20, name)}</body></html>`
+      const page = await open(`paper-${name}.html`, html)
+      const read = () =>
+        page.evaluate(() => {
+          const stage = getComputedStyle(document.body).backgroundColor
+          const sheets = Array.from(document.querySelectorAll(".sixb-paper"), (sheet) => {
+            const { backgroundColor, backgroundImage } = getComputedStyle(sheet)
+            return backgroundImage === "none" ? backgroundColor : backgroundImage.split("(")[0]
+          })
+          return { stage, count: sheets.length, papers: Array.from(new Set(sheets)) }
+        })
+      return { page, read }
+    }
+
+    const dark = "rgb(11, 16, 32)"
+    for (const [name, css, paper] of [
+      ["none", "", "rgb(255, 255, 255)"],
+      ["transparent", "body { background: transparent; }", "rgb(255, 255, 255)"],
+      ["dark", "body { background: #0b1020; color: #e8ecff; }", dark],
+      ["root", "html { background: #0b1020; }", "rgb(255, 255, 255)"],
+      ["gradient", "body { background: linear-gradient(#000, #036); }", "linear-gradient"],
+      ["animated", "* { transition: all 1s; } body { background: #0b1020; }", dark],
+    ] as const) {
+      const { page, read } = await painted(name, css)
+      const shown = await read()
+      expect(shown.count).toBeGreaterThan(1)
+      expect([name, shown.stage, shown.papers]).toEqual([name, "rgb(244, 244, 244)", [paper]])
+      await page.close()
+    }
+
+    const { page, read } = await painted("token", "body { background: var(--card); }")
+    expect((await read()).papers).toEqual(["rgb(255, 255, 255)"])
+    await page.evaluate(() => {
+      const params = { dark: true, tokens: { "--card": "#0b1020" } }
+      window.postMessage({ protocol: "sixb-frame/1", id: 1, method: "theme", params }, "*")
+    })
+    await page.waitForFunction(
+      (dark) =>
+        getComputedStyle(document.querySelector(".sixb-paper") as Element).backgroundColor === dark,
+      dark,
+      { timeout: 5_000 }
+    )
+    await page.close()
+  })
+
   test("follows a web link and a link within the document on a later page", async () => {
     // Reproduce by marking every sheet past the first inert: the click lands on the sheet, and no
     // link is followed.
