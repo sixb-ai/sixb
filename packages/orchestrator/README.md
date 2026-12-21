@@ -98,10 +98,11 @@ Both call the same `ProjectionRunDispatcher`, which derives the same determinist
 owns the pinned dataset version and Projection identity, and a projection worker claims it from its
 table.
 
-The event is a separate write after the lake commit, so it is lost when the process stops between
-the two, or when the log's retention overtakes the reader. The `projections` pass repairs those
-losses. Its cost follows what changed, not the length of the
-lake's history:
+The event is written with what records the commit: a sync's or a pipeline step's finished run, or,
+for ingested changes, before the flush lets its batch go. A process that stops after the lake commit
+leaves that run or batch to the next claim, which finds the version and writes the event then. It
+is lost only when the log's retention overtakes the reader, and the `projections` pass repairs
+that. Its cost follows what changed, not the length of the lake's history:
 
 - On start it looks up the latest data-bearing version of every projected dataset. That covers
   commits made while no orchestrator ran and projections the deployment added or revised.
@@ -119,10 +120,9 @@ how long a lost event waits for repair.
 
 ## Lost dataset triggers
 
-`dataset.version.committed` is written after the commit, so a pipeline on
-`events.dataset(x).updated()` can miss it the same ways a projection can. Pipelines admit no run per
-version, so the `triggers` pass asks a different question: does
-the dataset hold a change the pipeline's last run did not read? `pipeline_step_runs.inputs` holds
+A pipeline on `events.dataset(x).updated()` can miss `dataset.version.committed` the same way a
+projection can. Pipelines admit no run per version, so the `triggers` pass asks a different
+question: does the dataset hold a change the pipeline's last run did not read? `pipeline_step_runs.inputs` holds
 what a run read, so the answer needs no record of its own.
 
 | Last run | Then |

@@ -153,7 +153,8 @@ What stays specific, and why:
 A commit and the record of it are not one transaction. A run writes its rows into a session no reader
 sees, so before the commit there is nothing to undo, and after it the version exists whatever happens
 to the run. Whoever takes over asks the lake: `findProducedVersion` looks up the version by
-`producer.runId` (and `stepId`), the way an ingest flush finds its batch.
+`producer.runId` (and `stepId`), the way an ingest flush finds its batch. It records the version with
+its `dataset.version.committed`, in one transaction, so a version found again is announced then.
 
 The version must still be there. Retention keeps every version back to the earliest commit a live
 run or a flush in flight may have left unrecorded (`LakeRetention.keepVersionsForMs`), or a resumed run
@@ -308,10 +309,6 @@ step that is not done yet is never lost: it waits for as long as it takes.
   processes paused for longer than a lease, each at its last moment.
 - An old worker running for longer than `ORPHANED_RUN_AFTER_MS` after its version was replaced has its
   run cancelled under it.
-- A lake commit and its event are not one transaction either. A run's own events are written with its
-  row, but `dataset.version.committed` follows the commit it tells of: a process that dies between
-  the two leaves the version unannounced. The orchestrator's `projections` and `triggers` passes
-  find what such a version should have started.
 - A commit that fails its reply while still landing, and becomes visible only after the lookup, reads
   as not landed. The lake answers `COMMIT` once it is durable, so this takes a lake that replies
   before its own commit is readable.
