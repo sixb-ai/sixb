@@ -1,16 +1,28 @@
+import { LakeStorageError } from "@sixb/core/lake-storage"
+
 /**
- * Row ids a block covers: the steps a page grows by. A DuckDB vector, so that a page reads whole
- * vectors, and small enough that a page of very wide rows stays small.
+ * Row ids a block covers: the unit a read counts rows by. A DuckDB vector, so that a page of whole
+ * blocks reads whole vectors.
  */
 export const BLOCK_ROW_IDS = 2_048
+
+/** Rows of a read's first page, which tell how wide its rows are before a larger page is read. */
+export const FIRST_PAGE_ROWS = 64
 
 /** A row group of narrow rows as DuckDB writes it: a larger page decodes no less for each row. */
 const MAX_PAGE_ROWS = 122_880
 
-/** What a page of wide rows may hold: several row groups (see `row-group-size.ts`). */
+/** What a page of wide rows holds at most: several row groups (see `row-group-size.ts`). */
 const MAX_PAGE_BYTES = 128 * 1024 * 1024
 
-/** One row in so many is measured. */
+/**
+ * Memory a read takes for each byte of its pages, measured with rows of 100 KB: the page read
+ * ahead, which DuckDB sorts and keeps, and the page before, which DuckDB keeps while the read turns
+ * it into JavaScript objects, which the garbage collector frees some time later.
+ */
+const READ_BYTES_PER_PAGE_BYTE = 8
+
+/** Past the first page, one row in so many is measured. */
 const MEASURED_ROW_INTERVAL = 256
 
 /** How many rows a version has among `BLOCK_ROW_IDS` row ids that follow each other. */
@@ -20,54 +32,74 @@ export interface RowBlock {
   readonly rows: number
 }
 
-/** A range of row ids, and the part of its rows the read wants. */
-export interface RowPage {
+/** Row ids from `from`, up to the one before `to`. */
+export interface RowIdRange {
   readonly from: bigint
-  /** The row id after the last. */
   readonly to: bigint
-  /** Rows of the range before the first one wanted. */
-  readonly skip: number
-  /** Rows wanted, when the range has more. */
+}
+
+/** A range of row ids, and how many of its rows the read wants when it wants fewer. */
+export interface RowPage extends RowIdRange {
   readonly take?: number
 }
+
+/** Lists the row ids a version has in a range, in order. */
+export type RowIdLister = (range: RowIdRange) => Promise<readonly bigint[]>
 
 /**
  * Splits a version into pages, each a range of row ids. Counting the rows of each block first is
  * what lets a page be a range: deleted and rewritten rows leave gaps in the row ids, and a range
- * chosen without them could hold no row, or too many. It also puts an offset on its page without
- * reading what is before it.
+ * chosen without them could hold no row, or too many.
+ *
+ * A page holds whole blocks while they fit. When a block holds more rows than a page may, or the
+ * offset falls inside it, a page starts or ends inside the block, at the row id of the row it
+ * needs. A full block has every row id it covers; the row ids of another are read once.
  */
 export class RowPages {
   private position = 0
-  private skip: number
+  /** Rows of the block at `position` before the next page. */
+  private passed: number
   private remaining: number
+  /** The row ids of the block at `position`, once a page needed them. */
+  private rowIds: readonly bigint[] | undefined
 
   constructor(
     /** In row id order, those without a row left out. */
     private readonly blocks: readonly RowBlock[],
     selection: { readonly offset: number; readonly limit: number | undefined }
   ) {
-    this.skip = selection.offset
-    this.remaining = selection.limit ?? Number.POSITIVE_INFINITY
-  }
-
-  /** The next page, of at most `maxRows` rows but always at least a block, or `null` at the end. */
-  next(maxRows: number): RowPage | null {
-    while ((this.blocks[this.position]?.rows ?? Number.POSITIVE_INFINITY) <= this.skip) {
-      this.skip -= this.blocks[this.position]!.rows
+    let skip = selection.offset
+    while ((this.blocks[this.position]?.rows ?? Number.POSITIVE_INFINITY) <= skip) {
+      skip -= this.blocks[this.position]!.rows
       this.position++
     }
 
+    this.passed = skip
+    this.remaining = selection.limit ?? Number.POSITIVE_INFINITY
+  }
+
+  get ended(): boolean {
+    return this.blocks[this.position] === undefined || this.remaining <= 0
+  }
+
+  /** The next page, of at most `maxRows` rows, or `null` at the end. */
+  async next(maxRows: number, rowIdsIn: RowIdLister): Promise<RowPage | null> {
     const first = this.blocks[this.position]
     if (first === undefined || this.remaining <= 0) {
       return null
     }
 
-    const skip = this.skip
+    const from = await this.rowStart(first, this.passed, rowIdsIn)
+    let rows = first.rows - this.passed
+
+    if (rows > maxRows) {
+      const to = await this.rowStart(first, this.passed + maxRows, rowIdsIn)
+      this.passed += maxRows
+      return this.page(from, to, maxRows)
+    }
+
     let last = first
-    let rows = first.rows - skip
-    this.skip = 0
-    this.position++
+    this.nextBlock()
 
     for (
       let block = this.blocks[this.position];
@@ -76,19 +108,54 @@ export class RowPages {
     ) {
       last = block
       rows += block.rows
-      this.position++
+      this.nextBlock()
     }
 
+    return this.page(from, start(last) + BigInt(BLOCK_ROW_IDS), rows)
+  }
+
+  private page(from: bigint, to: bigint, rows: number): RowPage {
     const take = rows > this.remaining ? this.remaining : undefined
     this.remaining -= rows
 
-    return {
-      from: first.index * BigInt(BLOCK_ROW_IDS),
-      to: (last.index + 1n) * BigInt(BLOCK_ROW_IDS),
-      skip,
-      ...(take === undefined ? {} : { take }),
-    }
+    return { from, to, ...(take === undefined ? {} : { take }) }
   }
+
+  private nextBlock(): void {
+    this.position++
+    this.passed = 0
+    this.rowIds = undefined
+  }
+
+  /** Where the block's row at `index` starts: after the row before it, and at its row id or before. */
+  private async rowStart(block: RowBlock, index: number, rowIdsIn: RowIdLister): Promise<bigint> {
+    if (index === 0 || block.rows === BLOCK_ROW_IDS) {
+      return start(block) + BigInt(index)
+    }
+
+    this.rowIds ??= await rowIdsIn({ from: start(block), to: start(block) + BigInt(BLOCK_ROW_IDS) })
+    const rowId = this.rowIds[index]
+    if (rowId === undefined || this.rowIds.length !== block.rows) {
+      throw new LakeStorageError(
+        `[SixbDuckLake] A block of row ids counted ${block.rows} rows, then listed ${this.rowIds.length}.`
+      )
+    }
+
+    return rowId
+  }
+}
+
+function start(block: RowBlock): bigint {
+  return block.index * BigInt(BLOCK_ROW_IDS)
+}
+
+/**
+ * What a page may hold: its part of the memory DuckDB has for each operation running at once, and
+ * no more than `MAX_PAGE_BYTES`, which is already several row groups.
+ */
+export function pageBytes(memoryLimitBytes: number, operations: number): number {
+  const perOperation = memoryLimitBytes / operations
+  return Math.min(MAX_PAGE_BYTES, Math.floor(perOperation / READ_BYTES_PER_PAGE_BYTE))
 }
 
 /** The average width of a read's rows, from some of those it returned, which sizes its next page. */
@@ -97,14 +164,18 @@ export class RowWidth {
   private measured = 0
   private bytes = 0
 
+  constructor(private readonly pageBytes: number) {}
+
   measure(row: Readonly<Record<string, unknown>>): void {
-    if (this.seen++ % MEASURED_ROW_INTERVAL !== 0) return
+    const seen = this.seen++
+    if (seen >= FIRST_PAGE_ROWS && seen % MEASURED_ROW_INTERVAL !== 0) return
 
     this.measured++
     this.bytes += JSON.stringify(row).length
   }
 
   pageRows(): number {
-    return Math.min(MAX_PAGE_ROWS, Math.floor((MAX_PAGE_BYTES * this.measured) / this.bytes))
+    const rows = Math.floor((this.pageBytes * this.measured) / this.bytes)
+    return this.measured === 0 ? FIRST_PAGE_ROWS : Math.max(1, Math.min(MAX_PAGE_ROWS, rows))
   }
 }

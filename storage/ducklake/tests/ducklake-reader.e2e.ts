@@ -8,7 +8,7 @@ import { DuckLakeStorage, type DuckLakeStorageOptions } from "../src"
 import type { DuckDbRows } from "../src/internal/duckdb-rows"
 import type { DuckLakeConnectionManager } from "../src/internal/ducklake-connection-manager"
 import { encodeDatasetTableName } from "../src/internal/names"
-import { BLOCK_ROW_IDS, RowWidth } from "../src/internal/row-pages"
+import { BLOCK_ROW_IDS, FIRST_PAGE_ROWS, RowWidth } from "../src/internal/row-pages"
 import { duckLakeMetadataTableName, qualifiedTableName } from "../src/internal/sql"
 import { collectRows } from "./test-utils"
 
@@ -173,9 +173,11 @@ describe("DuckLake reader lifecycle", () => {
     })
   })
 
-  test("reads in row id order through merges and deletes, from any offset", async () => {
+  test("reads in row id order through merges, deletes and compaction, from any offset", async () => {
     // Red check: drop the ORDER BY of pageSql; the updated rows, which keep their row ids in a file
-    // of their own, then come after the others of their page.
+    // of their own, then come after the others of their page. Or return `start(block) +
+    // BigInt(index)` for every block in RowPages.rowStart; pages that end inside a block with gaps
+    // then skip rows or read them twice.
     await withLake({}, async (lake) => {
       const keyed = defineDataset("reader.keyed", {
         schema: [col("id", "string"), col("value", "int64")],
@@ -209,23 +211,124 @@ describe("DuckLake reader lifecycle", () => {
       const expected = (await runtime.query(`SELECT id FROM ${table} ORDER BY rowid`)).map(
         (row) => row.id
       )
-      const read = async (selection: { readonly offset?: number; readonly limit?: number }) =>
-        (await collectRows(lake.readRows({ datasetId: keyed.id, ...selection }))).map(
-          (row) => row.id
-        )
-
       expect(expected.length).toBeGreaterThan(3_000)
-      expect(await read({})).toEqual(expected)
-      for (const [offset, limit] of [
-        [0, 10],
-        [1_600, 200],
-        [2_990, undefined],
-        [expected.length - 1, 5],
-        [expected.length, undefined],
-      ] as const) {
-        expect(await read({ offset, limit })).toEqual(
-          expected.slice(offset, limit === undefined ? undefined : offset + limit)
+
+      const expectReads = async () => {
+        const read = async (selection: { readonly offset?: number; readonly limit?: number }) =>
+          (await collectRows(lake.readRows({ datasetId: keyed.id, ...selection }))).map(
+            (row) => row.id
+          )
+
+        // Pages of whole blocks, and pages that start and end inside blocks with gaps.
+        for (const pageRows of [undefined, 700]) {
+          const pages =
+            pageRows === undefined
+              ? undefined
+              : spyOn(RowWidth.prototype, "pageRows").mockReturnValue(pageRows)
+          try {
+            expect(await read({})).toEqual(expected)
+            for (const [offset, limit] of [
+              [0, 10],
+              [1_600, 200],
+              [2_990, undefined],
+              [expected.length - 1, 5],
+              [expected.length, undefined],
+            ] as const) {
+              expect(await read({ offset, limit })).toEqual(
+                expected.slice(offset, limit === undefined ? undefined : offset + limit)
+              )
+            }
+          } finally {
+            pages?.mockRestore()
+          }
+        }
+      }
+
+      await expectReads()
+
+      // Compaction rewrites every file into one, without deletes: the rows keep their row ids.
+      await connectionsFor(lake).withAttachedRuntime((runtime) =>
+        runtime.runStatements([
+          "CALL ducklake_flush_inlined_data('sixb_lake')",
+          "CALL ducklake_rewrite_data_files('sixb_lake', delete_threshold => 0)",
+          "CALL ducklake_merge_adjacent_files('sixb_lake')",
+        ])
+      )
+      expect(await lake.maintenance.describeStorage([keyed.id])).toMatchObject([
+        { dataFiles: 1, deleteFiles: 0, inlinedRows: 0 },
+      ])
+      await expectReads()
+    })
+  })
+
+  test("reads rows wider than DuckDB's memory holds a block of, a page at a time", async () => {
+    // Red check: in RowPages.next, never end a page inside a block, as pages did before; the first
+    // page is then a whole block of these, and DuckDB fails with "Out of Memory Error".
+    await withLake({}, async (lake, options) => {
+      const documents = defineDataset("reader.documents", {
+        schema: [col("id", "int64"), col("body", "string")],
+      })
+      // A block of these is 320 MiB, past the 256 MB DuckDB has; one more row starts a second.
+      const body = "lorem ipsum ".repeat((160 * 1024) / 12)
+      const rows = BLOCK_ROW_IDS + 1
+
+      // Staging rows takes memory too: another provider, with more, writes them.
+      const writer = new DuckLakeStorage({
+        ...options,
+        duckdb: { config: { threads: "2", memory_limit: "1GB" } },
+      })
+      try {
+        await writer.createDataset(documents)
+        const write = await writer.beginWrite({ dataset: documents, mode: "snapshot" })
+        await write.writeRows(
+          (async function* () {
+            for (let id = 0; id < rows; id++) yield { id, body: `${id} ${body}` }
+          })()
         )
+        await write.commit()
+      } finally {
+        await writer.close()
+      }
+
+      const queryRows = spyOn(await connectionsFor(lake).attachedRuntime(), "queryRows")
+      try {
+        let read = 0
+        for await (const row of lake.readRows({ datasetId: documents.id })) {
+          expect(row.id).toBe(String(read))
+          expect(row.body).toBe(`${read} ${body}`)
+          read++
+        }
+        expect(read).toBe(rows)
+
+        // An eighth of 256 MB for each page, the one operation a DuckDB file catalog runs. The
+        // rows have every row id from 0.
+        const [first, ...others] = queryRows.mock.calls.map(([sql]) => {
+          const { from, to } = pageRange(sql)
+          return Math.min(to, rows) - from
+        })
+        expect(first).toBe(FIRST_PAGE_ROWS)
+        expect(others.length).toBeGreaterThan(5)
+        for (const pageRows of others) {
+          expect(pageRows * body.length).toBeLessThanOrEqual(256_000_000 / 8)
+        }
+      } finally {
+        queryRows.mockRestore()
+      }
+    })
+  })
+
+  test("reads narrow rows in large pages", async () => {
+    // Red check: return FIRST_PAGE_ROWS from RowWidth.pageRows; the read then takes a page every
+    // 64 rows.
+    await withLake({}, async (lake) => {
+      await seed(lake)
+      const queryRows = spyOn(await connectionsFor(lake).attachedRuntime(), "queryRows")
+      try {
+        expect((await collectRows(lake.readRows({ datasetId: dataset.id }))).length).toBe(rowCount)
+        // The first page measures the rows; the next holds all the others.
+        expect(queryRows).toHaveBeenCalledTimes(2)
+      } finally {
+        queryRows.mockRestore()
       }
     })
   })
@@ -263,7 +366,7 @@ describe("DuckLake reader lifecycle", () => {
       await seed(lake)
       const rows = lake.readRows({ datasetId: dataset.id })[Symbol.asyncIterator]()
       // Into the second page, which has another batch to give while the third is fetched.
-      for (let read = 0; read <= BLOCK_ROW_IDS; read++) await rows.next()
+      for (let read = 0; read <= FIRST_PAGE_ROWS; read++) await rows.next()
 
       const runtime = await connectionsFor(lake).attachedRuntime()
       const queried = Promise.withResolvers<void>()
@@ -332,6 +435,12 @@ describe("DuckLake reader lifecycle", () => {
     })
   })
 })
+
+/** The row ids a page's query reads. */
+function pageRange(sql: string): { readonly from: number; readonly to: number } {
+  const [, from, to] = /rowid >= (\d+) AND source\.rowid < (\d+)/.exec(sql) ?? []
+  return { from: Number(from), to: Number(to) }
+}
 
 /** Replaces the seeded version and ages it: only a pass with files to delete waits for reads. */
 async function scheduleDueFiles(lake: DuckLakeStorage, options: DuckLakeStorageOptions) {

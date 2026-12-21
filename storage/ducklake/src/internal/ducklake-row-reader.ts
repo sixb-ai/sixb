@@ -8,7 +8,16 @@ import type { DuckDbQueryRuntime } from "./duckdb-runtime"
 import type { DuckLakeConnectionManager } from "./ducklake-connection-manager"
 import { type DatasetTableRef, resolveDatasetTableRef } from "./ducklake-dataset-table-ref"
 import type { DuckLakeSnapshotReader } from "./ducklake-snapshot-reader"
-import { BLOCK_ROW_IDS, type RowPage, RowPages, RowWidth } from "./row-pages"
+import { memoryLimitMb } from "./lake-limits"
+import {
+  BLOCK_ROW_IDS,
+  FIRST_PAGE_ROWS,
+  pageBytes,
+  type RowIdRange,
+  type RowPage,
+  RowPages,
+  RowWidth,
+} from "./row-pages"
 import { normalizeReadValue } from "./schema"
 import { qualifiedTableName, quoteIdentifier } from "./sql"
 import { parseVersionId } from "./versions"
@@ -27,21 +36,28 @@ interface RowRead {
  * the files and row groups that hold them. Between two pages the read has no transaction open and
  * no catalog connection: a consumer can take its time, or write to the lake. DuckDB fetches a page
  * while the consumer works through the one before, so a read holds two at most, whatever the size
- * of the dataset.
+ * of the dataset. Pages are sized to fit, together, in DuckDB's memory for one operation.
  */
 export class DuckLakeRowReader {
+  private readonly pageBytes: number
+
   constructor(
     private readonly options: DuckLakeStorageOptions,
     private readonly connections: DuckLakeConnectionManager,
     private readonly snapshots: DuckLakeSnapshotReader
-  ) {}
+  ) {
+    this.pageBytes = pageBytes(
+      memoryLimitMb(options.duckdb?.config) * 1024 * 1024,
+      connections.maxConcurrentOperations
+    )
+  }
 
   async *readRows(input: ReadDatasetRowsInput): AsyncIterable<DatasetRow> {
     const read = await this.connections.acquireRead(input.signal)
     // A paused consumer runs no query: a cancelled read lets file deletion go on without it.
     read.signal.addEventListener("abort", read.release, { once: true })
 
-    const width = new RowWidth()
+    const width = new RowWidth(this.pageBytes)
     let ahead: Promise<DuckDbRows | null> | undefined
 
     try {
@@ -104,21 +120,29 @@ export class DuckLakeRowReader {
         }),
       }
 
-      // A block is enough to learn how wide the rows are, which sizes the pages after it.
-      const page = rows.pages.next(BLOCK_ROW_IDS)
+      // A few rows tell how wide they are, which sizes the pages after them.
+      const page = await rows.pages.next(FIRST_PAGE_ROWS, (range) =>
+        listRowIds(runtime, rows.relation, range)
+      )
       return { rows, first: page && (await runtime.queryRows(pageSql(rows, page))) }
     })
   }
 
   private fetchAhead(rows: RowRead, maxRows: number): Promise<DuckDbRows | null> {
-    const page = rows.pages.next(maxRows)
-    if (page === null) {
+    if (rows.pages.ended) {
       return Promise.resolve(null)
     }
 
-    const fetched = this.connections.withAttachedRuntime((runtime) =>
-      runtime.queryRows(pageSql(rows, page))
-    )
+    // A lease runs its work again when it loses its connection: taking the page is left out of it.
+    const fetched = (async () => {
+      const page = await rows.pages.next(maxRows, (range) =>
+        this.connections.withAttachedRuntime((runtime) => listRowIds(runtime, rows.relation, range))
+      )
+      return (
+        page &&
+        this.connections.withAttachedRuntime((runtime) => runtime.queryRows(pageSql(rows, page)))
+      )
+    })()
     // The reader sees a failure once it is done with the page before.
     fetched.catch(() => {})
     return fetched
@@ -226,13 +250,26 @@ async function countBlocks(runtime: DuckDbQueryRuntime, relation: string) {
   }))
 }
 
+/** The version's row ids in a range, in order. Like `countBlocks`, it reads no column. */
+async function listRowIds(
+  runtime: DuckDbQueryRuntime,
+  relation: string,
+  range: RowIdRange
+): Promise<readonly bigint[]> {
+  const rows = await runtime.query(
+    `SELECT source.rowid AS row_id FROM ${relation}
+      WHERE source.rowid >= ${range.from} AND source.rowid < ${range.to} ORDER BY source.rowid`
+  )
+
+  return rows.map((row) => getBigIntLike(row, "row_id"))
+}
+
 function pageSql(rows: RowRead, page: RowPage): string {
   return [
     `SELECT ${rows.columnsSql} FROM ${rows.relation}`,
     `WHERE source.rowid >= ${page.from} AND source.rowid < ${page.to}`,
     "ORDER BY source.rowid",
     page.take === undefined ? "" : `LIMIT ${page.take}`,
-    page.skip === 0 ? "" : `OFFSET ${page.skip}`,
   ].join(" ")
 }
 
