@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test"
-import { connectionsFor, readConnectionBudget, splitConnections } from "../src/machine/connections"
+import {
+  connectionsFor,
+  readApplicationName,
+  readConnectionBudget,
+  splitConnections,
+} from "../src/machine/connections"
 
 describe("a process's database connections", () => {
   test("divide between the lake's catalog and a pool at least as large", () => {
@@ -71,5 +76,12 @@ describe("a process's database connections", () => {
       expect(splitConnections(connections).pool).toBeGreaterThanOrEqual(pool)
       expect(splitConnections(connections - 1).pool).toBeLessThan(pool)
     }
+  })
+
+  test("carry the role's name, so pg_stat_activity tells the processes apart", () => {
+    expect(readApplicationName({})).toBe("sixb")
+    expect(readApplicationName({ SIXB_ROLE: "web" })).toBe("sixb web")
+    expect(readApplicationName({ SIXB_ROLE: "worker-group" })).toBe("sixb workers")
+    expect(readApplicationName({ SIXB_ROLE: "web", PGAPPNAME: "shop" })).toBeUndefined()
   })
 })

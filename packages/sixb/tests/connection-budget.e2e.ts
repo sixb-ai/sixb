@@ -13,7 +13,8 @@ import { $, SQL } from "bun"
 // test's. Its own PostgreSQL, on a port Docker picks, so it runs beside the packages' suites.
 //
 // Reproduce: size the pool `max ?? 10` in `PostgresStorage` again, or drop the budget from
-// `resolveMaxConcurrentOperations` in DuckLake, and the process opens more than 10.
+// `resolveMaxConcurrentOperations` in DuckLake, and the process opens more than 10. Drop
+// `readApplicationName` from either provider, and its connections go by the driver's name.
 
 const PROCESS = join(import.meta.dir, "fixtures/connection-budget/process.ts")
 const WORKER_GROUP_CONNECTIONS = 10
@@ -39,7 +40,7 @@ afterAll(async () => {
   await $`docker rm -f ${container}`.quiet().nothrow()
 })
 
-test("a worker group's connections never pass its budget", async () => {
+test("a worker group's connections never pass its budget, and carry its name", async () => {
   await admin.unsafe("CREATE ROLE budget_process LOGIN PASSWORD 'budget'")
   await admin.unsafe("CREATE DATABASE budget OWNER budget_process")
   const dataDir = await mkdtemp(join(tmpdir(), "sixb-connection-budget-"))
@@ -60,11 +61,14 @@ test("a worker group's connections never pass its budget", async () => {
     const stderr = new Response(proc.stderr).text()
 
     let peak = 0
+    const names = new Set<string>()
     let exited = false
     void proc.exited.then(() => (exited = true))
     await untilReady(proc.stdout)
     while (!exited) {
-      peak = Math.max(peak, await openConnections())
+      const open = await openConnections()
+      peak = Math.max(peak, open.length)
+      for (const name of open) names.add(name)
       await Bun.sleep(5)
     }
     clearTimeout(killTimer)
@@ -73,16 +77,18 @@ test("a worker group's connections never pass its budget", async () => {
     expect(peak).toBeLessThanOrEqual(WORKER_GROUP_CONNECTIONS)
     // The load reached the budget: a process that opened fewer would pass the check above anyway.
     expect(peak).toBeGreaterThanOrEqual(WORKER_GROUP_CONNECTIONS - 1)
+    expect([...names].sort()).toEqual(["sixb workers", "sixb workers lake"])
   } finally {
     await rm(dataDir, { recursive: true, force: true })
   }
 }, 120_000)
 
-async function openConnections(): Promise<number> {
-  const [row] = await admin<{ open: number }[]>`
-    SELECT count(*)::int AS open FROM pg_stat_activity WHERE usename = 'budget_process'
+/** The name of each connection the process has open. */
+async function openConnections(): Promise<string[]> {
+  const rows = await admin<{ application_name: string }[]>`
+    SELECT application_name FROM pg_stat_activity WHERE usename = 'budget_process'
   `
-  return row?.open ?? 0
+  return rows.map((row) => row.application_name)
 }
 
 async function untilReady(stdout: ReadableStream<Uint8Array>): Promise<void> {

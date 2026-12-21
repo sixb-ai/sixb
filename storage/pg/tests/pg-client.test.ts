@@ -41,3 +41,31 @@ describe("createPgClient idle connections", () => {
     expect(createPgClient({ ...options, idleTimeoutMillis: 5_000 }).options.idle_timeout).toBe(5)
   })
 })
+
+describe("createPgClient application name", () => {
+  const options = { connectionString: "postgres://u:p@127.0.0.1:1/db", schemaName: "s", max: 1 }
+  const nameOf = (sql: ReturnType<typeof createPgClient>) => sql.options.connection.application_name
+
+  test("names the connections, unless the connection string or a branch does", () => {
+    expect(nameOf(createPgClient({ ...options, applicationName: "sixb web" }))).toBe("sixb web")
+    expect(
+      nameOf(
+        createPgClient({
+          ...options,
+          connectionString: `${options.connectionString}?application_name=shop`,
+          applicationName: "sixb web",
+        })
+      )
+    ).toBe("shop")
+    // Dropping a branch ends the sessions its role's name finds.
+    expect(
+      nameOf(
+        createPgClient({
+          ...options,
+          applicationName: "sixb web",
+          branch: { role: "sixb_branch_role", lockScope: "sixb_branch" },
+        })
+      )
+    ).toBe("sixb_branch_role")
+  })
+})
