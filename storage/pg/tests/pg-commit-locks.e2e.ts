@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
 import { defineObjectType, link, OntologyRegistry, prop, type Storage } from "@sixb/core"
+import type { MaterializationPlanHeader } from "@sixb/core/storage"
 import { createMaterializerTestFixture, pauseBefore } from "@sixb/core/testing"
 import { PostgresStorage } from "../src"
+import { PgCommitLocks } from "../src/ontology-storage/locks"
 import { claimPgUniqueValues } from "../src/ontology-storage/unique-values"
 import { createPgClient, type SQL, type SQLClient } from "../src/pg-client"
 import { createTestStorage, disposeTestStorage, type TestStorage, waitForLockWait } from "./helpers"
@@ -277,6 +279,49 @@ test("never loses a unique value its holder gives up while it is claimed", async
   expect(lost).toMatchObject({ code: "serialization_failure" })
 })
 
+// The last attempt of a commit takes its types exclusively, and waits for them while an ordinary
+// commit of those types holds them shared. That one then comes to an object that does not exist.
+// Removal proof: in `lockAdvisoryKeyModes`, sort the keys by name alone; the last attempt takes its
+// absence lock before its types, the ordinary commit waits for that lock, and PostgreSQL ends the
+// last attempt to break the deadlock (40P01).
+test("lets a commit come to an absent object while a creator's last attempt waits for its types", async () => {
+  await writer(storage, "seed").commit([create("a")])
+  const types = { objects: [Device.id], links: [Device.id] }
+  const ordinary = await openTransaction()
+  const last = await openTransaction()
+
+  try {
+    await ordinary.locks.lockCommit({
+      header: commitHeader("ordinary"),
+      types,
+      alone: false,
+      objects: { writes: [deviceRef("a")] },
+    })
+
+    const lastLocked = last.locks
+      .lockCommit({
+        header: commitHeader("last"),
+        types,
+        alone: true,
+        objects: { creates: [deviceRef("new")] },
+      })
+      .then(
+        () => "locked",
+        (error: unknown) => error
+      )
+    await waitForLockWait(test_.connectionString, lastLocked)
+
+    // A link's target, say, found once the commit reads.
+    await ordinary.locks.lockObjects(PROJECT, { exists: [deviceRef("ghost")] })
+    await ordinary.end()
+
+    expect(await lastLocked).toBe("locked")
+  } finally {
+    await ordinary.end()
+    await last.end()
+  }
+})
+
 /** How many advisory locks any session of this test's database holds. */
 async function advisoryLocks(): Promise<number> {
   const [held] = await sql<{ count: number }[]>`
@@ -337,6 +382,41 @@ async function hold(lock: (tx: SQLClient) => PromiseLike<unknown>) {
       await connection`COMMIT`
       connection.release()
     },
+  }
+}
+
+/** A READ COMMITTED transaction left open until `end`, and the locks of the commit it runs. */
+async function openTransaction() {
+  const connection = await sql.reserve()
+  await connection`BEGIN ISOLATION LEVEL READ COMMITTED`
+  let open = true
+
+  return {
+    locks: new PgCommitLocks(connection),
+    async end() {
+      if (!open) return
+      open = false
+      await connection`ROLLBACK`
+      connection.release()
+    },
+  }
+}
+
+/** A commit's identity, as core hands it to the locks; it expects nothing. */
+function commitHeader(id: string): MaterializationPlanHeader {
+  return {
+    commit: {
+      projectId: PROJECT,
+      id,
+      idempotencyKey: id,
+      requestHash: id,
+      executionId: "commit-locks-execution",
+      origin: { kind: "runtime", requestId: id },
+      ontologyRevision: "commit-locks-revision",
+      committedAt: "2026-01-01T00:00:00.000Z",
+      intent: { kind: "edit", mode: "atomic", operationCount: 1 },
+    },
+    expected: { sources: [], objects: [], links: [], linkScopes: [], points: [] },
   }
 }
 
