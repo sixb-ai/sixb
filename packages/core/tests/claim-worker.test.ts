@@ -188,7 +188,10 @@ describe("ClaimWorker", () => {
     await worker.start()
     await worker.settle()
 
+    // The worker's own signals: none would mean the heap no longer counts them under this name.
     const before = liveAbortSignals()
+    expect(before).toBeGreaterThan(0)
+
     await advance(100_000)
     expect(worker.looks).toBe(1_000)
     const after = liveAbortSignals()
