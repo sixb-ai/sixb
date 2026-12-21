@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { change, col, defineDataset } from "@sixb/core"
-import type { LakeMergeSession } from "@sixb/core/lake-storage"
+import { type LakeMergeSession, LakeStorageError } from "@sixb/core/lake-storage"
 import { DuckLakeStorage, type DuckLakeStorageOptions } from "../src"
 import type { DuckDbRows } from "../src/internal/duckdb-rows"
 import type { DuckLakeConnectionManager } from "../src/internal/ducklake-connection-manager"
@@ -413,6 +413,33 @@ describe("DuckLake reader lifecycle", () => {
       })
     })
 
+    test("names the row whose row group DuckDB has no memory for, even read alone", async () => {
+      // Red check: in readPage, throw DuckDB's error when a page of one row fails, as before; the
+      // read then ends on "Out of Memory Error", which names neither the dataset nor the row.
+      await withLake({}, async (lake) => {
+        await seed(lake)
+        const queryRows = spyOn(
+          await connectionsFor(lake).attachedRuntime(),
+          "queryRows"
+        ).mockRejectedValue(outOfMemory)
+
+        try {
+          const read = lake.readRows({ datasetId: dataset.id })
+          const error = await collectRows(read).catch((error: unknown) => error)
+
+          expect(error).toBeInstanceOf(LakeStorageError)
+          expect(error).toMatchObject({
+            message: expect.stringContaining(`Dataset '${dataset.id}': row id 0 does not fit`),
+            cause: outOfMemory,
+          })
+          // Each page taken again had half the rows of the one before, down to one.
+          expect(queryRows.mock.calls.map(([sql]) => rowsOf(sql)).at(-1)).toBe(1)
+        } finally {
+          queryRows.mockRestore()
+        }
+      })
+    })
+
     test("sizes pages from compacted files, a row group at a time", async () => {
       // Red check: in RowBytes.runsOf, give every row of a file the width of its rows on average;
       // the narrow rows then lend their width to the wide ones after them.
@@ -713,6 +740,13 @@ describe("DuckLake reader lifecycle", () => {
 function pageRange(sql: string): { readonly from: number; readonly to: number } {
   const [, from, to] = /rowid >= (\d+) AND source\.rowid < (\d+)/.exec(sql) ?? []
   return { from: Number(from), to: Number(to) }
+}
+
+/** How many of the seeded rows, whose row ids start at 0, a page query asks for. */
+function rowsOf(sql: string): number {
+  const { from, to } = pageRange(sql)
+  const [, take] = / LIMIT (\d+)/.exec(sql) ?? []
+  return Math.min(rowCount, to, from + Number(take ?? Number.POSITIVE_INFINITY)) - from
 }
 
 const outOfMemory = new Error("Out of Memory Error: the page does not fit")
