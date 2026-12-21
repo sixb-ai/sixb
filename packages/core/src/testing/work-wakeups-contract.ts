@@ -357,6 +357,48 @@ export function runWorkWakeupsContractSuite<TStorage extends WorkWakeupsContract
       ).toEqual(["workflow"])
     })
 
+    /** Queues and claims `id`, and starts the node it will fall asleep on. */
+    const startNode = async (id: string) => {
+      await queueWorkflow(id)
+      const { execution } = await claimWorkflow(id)
+      await stores.workflowRuns.nodes.start({
+        id: `${id}:sleep`,
+        projectId,
+        workflowRunId: id,
+        workflowId: "classify",
+        nodeIndex: 0,
+        nodeType: "sleep",
+        nodeId: "later",
+        nodeKey: "later",
+        input: {},
+        executionToken: execution.token,
+      })
+      return { nodeRunId: `${id}:sleep`, executionToken: execution.token }
+    }
+
+    // A sleeping run keeps its place under its key, and the worker it leaves looks again on its own.
+    // Reproduce: announce `park`, or notify every change of status but to `running` in the
+    // `workflow_runs_ready` trigger.
+    test("a run that falls asleep for later wakes nobody", async () => {
+      const sleeping = await startNode("sleeping")
+      const waiting = await startNode("waiting")
+
+      const asleep = await topicsOf(() =>
+        stores.workflowRuns.park({
+          projectId,
+          id: "sleeping",
+          ...sleeping,
+          reason: "sleep",
+          wakeAt: new Date(Date.now() + 3_600_000),
+        })
+      )
+      const untilWoken = await topicsOf(() =>
+        stores.workflowRuns.park({ projectId, id: "waiting", ...waiting, reason: "agent" })
+      )
+
+      expect([asleep, untilWoken]).toEqual([[], []])
+    })
+
     // Reproduce: announce `claimNext` or `renew` too. An idle worker would then wake itself, and
     // every other worker of its kind, at each look.
     test("a look, a claim and a renewal wake nobody", async () => {

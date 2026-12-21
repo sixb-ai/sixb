@@ -55,10 +55,16 @@ CREATE TRIGGER projection_runs_ready AFTER UPDATE ON projection_runs FOR EACH RO
   EXECUTE FUNCTION notify_work_ready('projection');
 
 -- A waiting workflow run is due at `wake_at`, and a queued child may start once admitted.
+--
+-- A run that starts waiting frees nothing: it keeps its place under its key, and its children
+-- theirs. Its `wake_at` notifies only when due within 10 s of its transaction's start: an idle
+-- worker looks again within 5 s (`WATCHED_IDLE_MS`) and finds a later one then, through
+-- `nextReadyMs`. Otherwise each run that falls asleep would wake every worker into a look that
+-- finds nothing.
 CREATE TRIGGER workflow_runs_ready AFTER UPDATE ON workflow_runs FOR EACH ROW
   WHEN (NEW.execution_lease_expires_at < OLD.execution_lease_expires_at
-    OR (NEW.status <> OLD.status AND NEW.status <> 'running')
-    OR (NEW.wake_at IS NOT NULL AND NEW.wake_at IS DISTINCT FROM OLD.wake_at)
+    OR (NEW.status <> OLD.status AND NEW.status NOT IN ('running', 'waiting'))
+    OR (NEW.wake_at IS DISTINCT FROM OLD.wake_at AND NEW.wake_at < now() + interval '10 seconds')
     OR (NEW.admitted_at IS NOT NULL AND NEW.admitted_at IS DISTINCT FROM OLD.admitted_at))
   EXECUTE FUNCTION notify_work_ready('workflow');
 
