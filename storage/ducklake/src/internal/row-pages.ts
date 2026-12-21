@@ -1,4 +1,5 @@
 import { LakeStorageError } from "@sixb/core/lake-storage"
+import { ROW_GROUP_ROWS } from "./row-group-size"
 
 /**
  * Row ids a block covers: the unit a read counts rows by. A DuckDB vector, so that a page of whole
@@ -6,11 +7,14 @@ import { LakeStorageError } from "@sixb/core/lake-storage"
  */
 export const BLOCK_ROW_IDS = 2_048
 
-/** Rows of a read's first page, which tell how wide its rows are before a larger page is read. */
+/**
+ * Rows of a read's first page when nothing tells how wide they are, such as rows DuckLake inlined
+ * in its catalog: they tell it before a larger page is read.
+ */
 export const FIRST_PAGE_ROWS = 64
 
 /** A row group of narrow rows as DuckDB writes it: a larger page decodes no less for each row. */
-const MAX_PAGE_ROWS = 122_880
+export const MAX_PAGE_ROWS = ROW_GROUP_ROWS
 
 /** What a page of wide rows holds at most: several row groups (see `row-group-size.ts`). */
 const MAX_PAGE_BYTES = 128 * 1024 * 1024
@@ -60,6 +64,8 @@ export class RowPages {
   /** Rows of the block at `position` before the next page. */
   private passed: number
   private remaining: number
+  /** The version's rows before the next page. */
+  private rowsBefore: number
   /** The row ids of the block at `position`, once a page needed them. */
   private rowIds: readonly bigint[] | undefined
 
@@ -76,10 +82,16 @@ export class RowPages {
 
     this.passed = skip
     this.remaining = selection.limit ?? Number.POSITIVE_INFINITY
+    this.rowsBefore = selection.offset
   }
 
   get ended(): boolean {
     return this.blocks[this.position] === undefined || this.remaining <= 0
+  }
+
+  /** Where the next page starts among the version's rows, in row id order. */
+  get nextRow(): number {
+    return this.rowsBefore
   }
 
   /** The next page, of at most `maxRows` rows, or `null` at the end. */
@@ -117,6 +129,7 @@ export class RowPages {
   private page(from: bigint, to: bigint, rows: number): RowPage {
     const take = rows > this.remaining ? this.remaining : undefined
     this.remaining -= rows
+    this.rowsBefore += rows
 
     return { from, to, ...(take === undefined ? {} : { take }) }
   }
@@ -159,9 +172,9 @@ export function pageBytes(memoryLimitBytes: number, reads: number): number {
 }
 
 /**
- * The average width of a read's rows, from some of those it returned, which sizes its next page. A
- * row counts the UTF-8 bytes of its JSON: DuckDB holds strings in UTF-8, where a character of an
- * East Asian script takes three bytes.
+ * The average width of a read's rows, from some of those it returned: its pages take no less (see
+ * `RowBytes`). A row counts the UTF-8 bytes of its JSON: DuckDB holds strings in UTF-8, where a
+ * character of an East Asian script takes three bytes.
  */
 export class RowWidth {
   private seen = 0
@@ -176,9 +189,8 @@ export class RowWidth {
     this.bytes += Buffer.byteLength(JSON.stringify(row))
   }
 
-  /** Rows of this width a page of `pageBytes` holds. */
-  pageRows(pageBytes: number): number {
-    const rows = Math.floor((pageBytes * this.measured) / this.bytes)
-    return this.measured === 0 ? FIRST_PAGE_ROWS : Math.max(1, Math.min(MAX_PAGE_ROWS, rows))
+  /** Bytes a row takes on average, or 0 before any row was measured. */
+  get bytesPerRow(): number {
+    return this.measured === 0 ? 0 : this.bytes / this.measured
   }
 }

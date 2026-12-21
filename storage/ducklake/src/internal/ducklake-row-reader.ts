@@ -9,10 +9,13 @@ import type { DuckLakeConnectionManager } from "./ducklake-connection-manager"
 import { type DatasetTableRef, resolveDatasetTableRef } from "./ducklake-dataset-table-ref"
 import type { DuckLakeSnapshotReader } from "./ducklake-snapshot-reader"
 import { memoryLimitMb } from "./lake-limits"
+import { type FooterQuery, RowBytes, type RowSegment } from "./row-bytes"
 import {
   BLOCK_ROW_IDS,
   FIRST_PAGE_ROWS,
+  MAX_PAGE_ROWS,
   pageBytes,
+  type RowBlock,
   type RowIdRange,
   type RowPage,
   RowPages,
@@ -22,11 +25,15 @@ import { normalizeReadValue } from "./schema"
 import { qualifiedTableName, quoteIdentifier } from "./sql"
 import { parseVersionId } from "./versions"
 
+/** Columns DuckDB adds to a DuckLake table, which a dataset's column of the same name hides. */
+const VIRTUAL_COLUMNS = new Set(["rowid", "filename", "file_row_number"])
+
 interface RowRead {
   readonly columns: readonly DatasetColumnDefinition[]
   readonly columnsSql: string
   readonly relation: string
   readonly pages: RowPages
+  readonly bytes: RowBytes
 }
 
 /**
@@ -74,7 +81,7 @@ export class DuckLakeRowReader {
               yield row
             }
 
-            ahead ??= this.fetchAhead(rows, width.pageRows(this.pageBytes()))
+            ahead ??= this.fetchAhead(rows, width.bytesPerRow)
           }
         } finally {
           page.close()
@@ -108,18 +115,20 @@ export class DuckLakeRowReader {
       const columns = this.resolveReadColumns(tableRef.datasetId, version.schema, input.columns)
       const source = await this.rowSource(runtime, tableRef, version)
 
+      const segments = await countSegments(runtime, source.relation)
       const rows: RowRead = {
         columns,
         columnsSql: columns.map(({ name }) => source.columnSql(name)).join(", "),
         relation: source.relation,
-        pages: new RowPages(await countBlocks(runtime, source.relation), {
+        pages: new RowPages(blocksOf(segments), {
           offset: Math.max(0, Math.trunc(input.offset ?? 0)),
           limit: input.limit === undefined ? undefined : Math.max(0, Math.trunc(input.limit)),
         }),
+        bytes: new RowBytes(segments, new Set(columns.map(({ name }) => name))),
       }
 
-      // A few rows tell how wide they are, which sizes the pages after them.
-      const page = await rows.pages.next(FIRST_PAGE_ROWS, (range) =>
+      const maxRows = await this.pageRows(rows, 0, (sql) => runtime.query(sql))
+      const page = await rows.pages.next(maxRows, (range) =>
         listRowIds(runtime, rows.relation, range)
       )
       return { rows, first: page && (await runtime.queryRows(pageSql(rows, page))) }
@@ -136,13 +145,25 @@ export class DuckLakeRowReader {
     return pageBytes(this.memoryLimitBytes, reads)
   }
 
-  private fetchAhead(rows: RowRead, maxRows: number): Promise<DuckDbRows | null> {
+  /** Rows of the next page: what its rows take, by their files' footers and the width measured. */
+  private pageRows(rows: RowRead, measured: number, query: FooterQuery): Promise<number> {
+    return rows.bytes.rowsWithin(rows.pages.nextRow, this.pageBytes(), measured, {
+      maxRows: MAX_PAGE_ROWS,
+      probeRows: FIRST_PAGE_ROWS,
+      query,
+    })
+  }
+
+  private fetchAhead(rows: RowRead, measured: number): Promise<DuckDbRows | null> {
     if (rows.pages.ended) {
       return Promise.resolve(null)
     }
 
     // A lease runs its work again when it loses its connection: taking the page is left out of it.
     const fetched = (async () => {
+      const maxRows = await this.pageRows(rows, measured, (sql) =>
+        this.connections.withAttachedRuntime((runtime) => runtime.query(sql))
+      )
       const page = await rows.pages.next(maxRows, (range) =>
         this.connections.withAttachedRuntime((runtime) => listRowIds(runtime, rows.relation, range))
       )
@@ -157,8 +178,9 @@ export class DuckLakeRowReader {
   }
 
   /**
-   * The version's table as `source`, whose `rowid` is DuckLake's row id. A dataset's own `rowid`
-   * column would hide it: that column is read under another name.
+   * The version's table as `source`, whose `rowid` is DuckLake's row id, and whose `filename` and
+   * `file_row_number` say where a row is. A dataset's own column of one of these names would hide
+   * it: that column is read under another name.
    */
   private async rowSource(
     runtime: DuckDbQueryRuntime,
@@ -167,9 +189,9 @@ export class DuckLakeRowReader {
   ): Promise<{ readonly relation: string; readonly columnSql: (name: string) => string }> {
     const table = qualifiedTableName(this.options, tableRef.tableName)
     const at = `AT (VERSION => ${parseVersionId(version.versionId)})`
-    const isRowId = (name: string) => name.toLowerCase() === "rowid"
+    const isVirtual = (name: string) => VIRTUAL_COLUMNS.has(name.toLowerCase())
 
-    if (!version.schema.columns.some(({ name }) => isRowId(name))) {
+    if (!version.schema.columns.some(({ name }) => isVirtual(name))) {
       return {
         relation: `${table} AS source ${at}`,
         columnSql: (name) => `source.${quoteIdentifier(name)}`,
@@ -179,16 +201,24 @@ export class DuckLakeRowReader {
     // An alias names the table's columns by position, which the schema's order may not be.
     const described = await runtime.query(`DESCRIBE SELECT * FROM ${table} ${at}`)
     const names = described.map((row) => getString(row, "column_name"))
-    let renamed = "rowid_column"
-    while (names.some((name) => name.toLowerCase() === renamed)) renamed += "_"
+    const taken = new Set(names.map((name) => name.toLowerCase()))
+    const renamed = new Map<string, string>()
+    for (const name of names.filter(isVirtual)) {
+      let alias = `${name.toLowerCase()}_column`
+      while (taken.has(alias)) alias += "_"
+      taken.add(alias)
+      renamed.set(name, alias)
+    }
 
-    const aliases = names.map((name) => quoteIdentifier(isRowId(name) ? renamed : name)).join(", ")
+    const aliases = names.map((name) => quoteIdentifier(renamed.get(name) ?? name)).join(", ")
     return {
       relation: `${table} AS source(${aliases}) ${at}`,
-      columnSql: (name) =>
-        isRowId(name)
-          ? `source.${quoteIdentifier(renamed)} AS ${quoteIdentifier(name)}`
-          : `source.${quoteIdentifier(name)}`,
+      columnSql: (name) => {
+        const alias = renamed.get(name)
+        return alias === undefined
+          ? `source.${quoteIdentifier(name)}`
+          : `source.${quoteIdentifier(alias)} AS ${quoteIdentifier(name)}`
+      },
     }
   }
 
@@ -245,20 +275,51 @@ export class DuckLakeRowReader {
   }
 }
 
-/** How many rows the version has in each block of row ids. It reads no column of the dataset. */
-async function countBlocks(runtime: DuckDbQueryRuntime, relation: string) {
-  const blocks = await runtime.query(
-    `SELECT source.rowid // ${BLOCK_ROW_IDS} AS block, count(*) AS row_count
-      FROM ${relation} GROUP BY block ORDER BY block`
+/**
+ * The version's rows by block of row ids and by the file that holds them, in row id order. It reads
+ * no column of the dataset: only DuckLake's row ids, and DuckDB's file names and positions.
+ */
+async function countSegments(
+  runtime: DuckDbQueryRuntime,
+  relation: string
+): Promise<readonly RowSegment[]> {
+  const segments = await runtime.query(
+    `SELECT
+        source.rowid // ${BLOCK_ROW_IDS} AS block,
+        source.filename AS file,
+        count(*) AS row_count,
+        min(source.rowid) AS first_row_id,
+        min(source.file_row_number) AS first_file_row,
+        max(source.file_row_number) AS last_file_row
+      FROM ${relation}
+      GROUP BY block, file
+      ORDER BY block, first_row_id`
   )
 
-  return blocks.map((block) => ({
-    index: getBigIntLike(block, "block"),
-    rows: Number(getBigIntLike(block, "row_count")),
+  return segments.map((segment) => ({
+    block: getBigIntLike(segment, "block"),
+    file: getString(segment, "file"),
+    rows: Number(getBigIntLike(segment, "row_count")),
+    firstFileRow: Number(getBigIntLike(segment, "first_file_row")),
+    lastFileRow: Number(getBigIntLike(segment, "last_file_row")),
   }))
 }
 
-/** The version's row ids in a range, in order. Like `countBlocks`, it reads no column. */
+function blocksOf(segments: readonly RowSegment[]): RowBlock[] {
+  const blocks: RowBlock[] = []
+  for (const segment of segments) {
+    const last = blocks.at(-1)
+    if (last?.index === segment.block) {
+      blocks[blocks.length - 1] = { index: last.index, rows: last.rows + segment.rows }
+    } else {
+      blocks.push({ index: segment.block, rows: segment.rows })
+    }
+  }
+
+  return blocks
+}
+
+/** The version's row ids in a range, in order. Like `countSegments`, it reads no column. */
 async function listRowIds(
   runtime: DuckDbQueryRuntime,
   relation: string,

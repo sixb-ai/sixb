@@ -8,7 +8,8 @@ import { DuckLakeStorage, type DuckLakeStorageOptions } from "../src"
 import type { DuckDbRows } from "../src/internal/duckdb-rows"
 import type { DuckLakeConnectionManager } from "../src/internal/ducklake-connection-manager"
 import { encodeDatasetTableName } from "../src/internal/names"
-import { BLOCK_ROW_IDS, FIRST_PAGE_ROWS, RowWidth } from "../src/internal/row-pages"
+import { RowBytes } from "../src/internal/row-bytes"
+import { BLOCK_ROW_IDS, FIRST_PAGE_ROWS } from "../src/internal/row-pages"
 import { duckLakeMetadataTableName, qualifiedTableName } from "../src/internal/sql"
 import { collectRows } from "./test-utils"
 
@@ -224,7 +225,7 @@ describe("DuckLake reader lifecycle", () => {
           const pages =
             pageRows === undefined
               ? undefined
-              : spyOn(RowWidth.prototype, "pageRows").mockReturnValue(pageRows)
+              : spyOn(RowBytes.prototype, "rowsWithin").mockResolvedValue(pageRows)
           try {
             expect(await read({})).toEqual(expected)
             for (const [offset, limit] of [
@@ -261,60 +262,152 @@ describe("DuckLake reader lifecycle", () => {
     })
   })
 
-  test("reads rows wider than DuckDB's memory holds a block of, a page at a time", async () => {
-    // Red check: in RowPages.next, never end a page inside a block, as pages did before; the first
-    // page is then a whole block of these, and DuckDB fails with "Out of Memory Error".
-    await withLake({}, async (lake, options) => {
-      const documents = defineDataset("reader.documents", {
-        schema: [col("id", "int64"), col("body", "string")],
-      })
-      // A block of these is 320 MiB, past the 256 MB DuckDB has; one more row starts a second.
-      const body = "lorem ipsum ".repeat((160 * 1024) / 12)
-      const rows = BLOCK_ROW_IDS + 1
+  describe("wide rows", () => {
+    const documents = defineDataset("reader.documents", {
+      schema: [col("id", "int64"), col("body", "string", { nullable: true })],
+    })
+    /** A block of these is 320 MiB, past the 256 MB DuckDB has. */
+    const body = "lorem ipsum ".repeat((160 * 1024) / 12)
+    /** An eighth of 256 MiB for each page, the one operation a DuckDB file catalog runs. */
+    const pageBytes = (256 * 1024 * 1024) / 8
 
-      // Staging rows takes memory too: another provider, with more, writes them.
+    /** Reads every row in order, and returns how many of the wide ones each page held. */
+    async function readAll(
+      lake: DuckLakeStorage,
+      bodyOf: (id: number) => string | null,
+      rows: number
+    ): Promise<number[]> {
+      const queryRows = spyOn(await connectionsFor(lake).attachedRuntime(), "queryRows")
+      try {
+        let read = 0
+        for await (const row of lake.readRows({ datasetId: documents.id })) {
+          expect(row.id).toBe(String(read))
+          expect(row.body === bodyOf(read)).toBe(true)
+          read++
+        }
+        expect(read).toBe(rows)
+
+        // The rows have every row id from 0.
+        return queryRows.mock.calls.map(([sql]) => {
+          const { from, to } = pageRange(sql)
+          let wide = 0
+          for (let id = from; id < Math.min(to, rows); id++) if (bodyOf(id) !== null) wide++
+          return wide
+        })
+      } finally {
+        queryRows.mockRestore()
+      }
+    }
+
+    test("reads rows wider than DuckDB's memory holds a block of, a page at a time", async () => {
+      // Red check: in RowPages.next, never end a page inside a block, as pages did before; the
+      // first page is then a whole block of these, and DuckDB fails with "Out of Memory Error".
+      await withLake({}, async (lake, options) => {
+        const bodyOf = (id: number) => `${id} ${body}`
+        const rows = BLOCK_ROW_IDS + 1
+        await writeDocuments(options, [{ from: 0, to: rows, bodyOf }])
+
+        const pages = await readAll(lake, bodyOf, rows)
+        expect(pages.length).toBeGreaterThan(5)
+        for (const wide of pages) expect(wide * body.length).toBeLessThanOrEqual(pageBytes)
+      })
+    })
+
+    test("sizes the first page from the files, before any row is read", async () => {
+      // Red check: in RowBytes.rowsWithin, leave out the footers' widths. The first page measures
+      // narrow rows, and the next holds a block of wide ones: "Out of Memory Error".
+      await withLake({}, async (lake, options) => {
+        // A column added after 1,000 rows, then filled.
+        const bodyOf = (id: number) => (id < 1_000 ? null : `${id} ${body}`)
+        const rows = 1_000 + BLOCK_ROW_IDS + 1
+        await writeDocuments(options, [{ from: 0, to: rows, bodyOf }])
+
+        for (const wide of await readAll(lake, bodyOf, rows)) {
+          expect(wide * body.length).toBeLessThanOrEqual(pageBytes)
+        }
+      })
+    })
+
+    test("sizes pages from compacted files, a row group at a time", async () => {
+      // Red check: in RowBytes.runsOf, give every row of a file the width of its rows on average;
+      // the narrow rows then lend their width to the wide ones after them.
+      await withLake({}, async (lake, options) => {
+        const bodyOf = (id: number) => (id < 3_000 ? null : `${id} ${body}`)
+        const rows = 3_000 + 1_000
+        await writeDocuments(
+          options,
+          [
+            { from: 0, to: 3_000, bodyOf },
+            { from: 3_000, to: rows, bodyOf },
+          ],
+          { compact: true }
+        )
+        // One file, whose first row group holds the narrow rows and the first wide ones.
+        expect(await lake.maintenance.describeStorage([documents.id])).toMatchObject([
+          { dataFiles: 1 },
+        ])
+
+        for (const wide of await readAll(lake, bodyOf, rows)) {
+          expect(wide * body.length).toBeLessThanOrEqual(pageBytes)
+        }
+      })
+    })
+
+    test("counts a value repeated on every row once for each row", async () => {
+      // Red check: in RowBytes.width, leave out a row group's bytes when it ended at them. The
+      // file stores the value once, and the first page takes every row: "Out of Memory Error".
+      await withLake({}, async (lake, options) => {
+        const bodyOf = () => body
+        const rows = BLOCK_ROW_IDS + 1
+        await writeDocuments(options, [{ from: 0, to: rows, bodyOf }])
+
+        const pages = await readAll(lake, bodyOf, rows)
+        expect(pages.length).toBeGreaterThan(5)
+        for (const wide of pages) expect(wide * body.length).toBeLessThanOrEqual(pageBytes)
+      })
+    })
+
+    /**
+     * Commits each range of rows on its own, then merges their files when asked, through another
+     * provider: staging and merging rows takes memory too.
+     */
+    async function writeDocuments(
+      options: DuckLakeStorageOptions,
+      commits: readonly {
+        readonly from: number
+        readonly to: number
+        readonly bodyOf: (id: number) => string | null
+      }[],
+      { compact = false } = {}
+    ) {
       const writer = new DuckLakeStorage({
         ...options,
         duckdb: { config: { threads: "2", memory_limit: "1GB" } },
       })
       try {
         await writer.createDataset(documents)
-        const write = await writer.beginWrite({ dataset: documents, mode: "snapshot" })
-        await write.writeRows(
-          (async function* () {
-            for (let id = 0; id < rows; id++) yield { id, body: `${id} ${body}` }
-          })()
-        )
-        await write.commit()
+        for (const [index, { from, to, bodyOf }] of commits.entries()) {
+          const write = await writer.beginWrite({
+            dataset: documents,
+            mode: index === 0 ? "snapshot" : "append",
+          })
+          await write.writeRows(
+            (async function* () {
+              for (let id = from; id < to; id++) yield { id, body: bodyOf(id) }
+            })()
+          )
+          await write.commit()
+        }
+
+        if (compact) {
+          await connectionsFor(writer).withAttachedRuntime((runtime) =>
+            runtime.runStatements(["CALL ducklake_merge_adjacent_files('sixb_lake')"])
+          )
+        }
       } finally {
         await writer.close()
       }
-
-      const queryRows = spyOn(await connectionsFor(lake).attachedRuntime(), "queryRows")
-      try {
-        let read = 0
-        for await (const row of lake.readRows({ datasetId: documents.id })) {
-          expect(row.id).toBe(String(read))
-          expect(row.body).toBe(`${read} ${body}`)
-          read++
-        }
-        expect(read).toBe(rows)
-
-        // An eighth of 256 MB for each page, the one operation a DuckDB file catalog runs. The
-        // rows have every row id from 0.
-        const [first, ...others] = queryRows.mock.calls.map(([sql]) => {
-          const { from, to } = pageRange(sql)
-          return Math.min(to, rows) - from
-        })
-        expect(first).toBe(FIRST_PAGE_ROWS)
-        expect(others.length).toBeGreaterThan(5)
-        for (const pageRows of others) {
-          expect(pageRows * body.length).toBeLessThanOrEqual(256_000_000 / 8)
-        }
-      } finally {
-        queryRows.mockRestore()
-      }
-    })
+    }
   })
 
   test("shares DuckDB's memory between the reads open when a page is planned", async () => {
@@ -337,23 +430,23 @@ describe("DuckLake reader lifecycle", () => {
       await write.commit()
 
       const queryRows = spyOn(await connectionsFor(lake).attachedRuntime(), "queryRows")
-      const secondPage = async () => {
+      const firstPage = async () => {
         queryRows.mockClear()
         expect((await collectRows(lake.readRows({ datasetId: notes.id }))).length).toBe(rows)
-        const { from, to } = pageRange(String(queryRows.mock.calls[1]?.[0]))
+        const { from, to } = pageRange(String(queryRows.mock.calls[0]?.[0]))
         return to - from
       }
 
       try {
-        const alone = await secondPage()
+        const alone = await firstPage()
         expect(alone).toBeGreaterThan(1_000)
-        expect(alone).toBeLessThan(BLOCK_ROW_IDS - FIRST_PAGE_ROWS)
+        expect(alone).toBeLessThan(BLOCK_ROW_IDS)
 
         // A read that holds its first page, as a pipeline holds one input while it reads another.
         const other = lake.readRows({ datasetId: notes.id })[Symbol.asyncIterator]()
         try {
           await other.next()
-          const beside = await secondPage()
+          const beside = await firstPage()
           expect(Math.abs(beside - alone / 2)).toBeLessThanOrEqual(1)
         } finally {
           await other.return?.()
@@ -365,33 +458,42 @@ describe("DuckLake reader lifecycle", () => {
   })
 
   test("reads narrow rows in large pages", async () => {
-    // Red check: return FIRST_PAGE_ROWS from RowWidth.pageRows; the read then takes a page every
-    // 64 rows.
+    // Red check: in RowBytes.rowsWithin, leave out the footers' widths; the read then measures 64
+    // rows first, in a page of their own.
     await withLake({}, async (lake) => {
       await seed(lake)
       const queryRows = spyOn(await connectionsFor(lake).attachedRuntime(), "queryRows")
       try {
         expect((await collectRows(lake.readRows({ datasetId: dataset.id }))).length).toBe(rowCount)
-        // The first page measures the rows; the next holds all the others.
-        expect(queryRows).toHaveBeenCalledTimes(2)
+        // Their files' footers tell how wide the rows are: one page holds them all.
+        expect(queryRows).toHaveBeenCalledTimes(1)
       } finally {
         queryRows.mockRestore()
       }
     })
   })
 
-  test("reads a dataset that has a rowid column of its own in the same order", async () => {
+  test("reads a dataset that has columns named like DuckDB's own, in the same order", async () => {
     // Red check: use the first relation of rowSource for every dataset; the read then compares the
-    // dataset's column with row ids.
+    // dataset's column with row ids. Or leave file_row_number out of VIRTUAL_COLUMNS: the read
+    // then takes the dataset's text for a position in a file.
     await withLake({}, async (lake) => {
       const named = defineDataset("reader.named", {
-        schema: [col("id", "string"), col("RowId", "string"), col("rowid_column", "int64")],
+        schema: [
+          col("id", "string"),
+          col("RowId", "string"),
+          col("rowid_column", "int64"),
+          col("filename", "string"),
+          col("File_Row_Number", "string"),
+        ],
       })
       await lake.createDataset(named)
       const rows = Array.from({ length: rowCount }, (_, id) => ({
         id: String(id),
         RowId: `own ${rowCount - id}`,
         rowid_column: String(id),
+        filename: `file ${id % 3}`,
+        File_Row_Number: `row ${id}`,
       }))
       const write = await lake.beginWrite({ dataset: named, mode: "snapshot" })
       await write.writeRows(rows)
@@ -408,7 +510,9 @@ describe("DuckLake reader lifecycle", () => {
 
   test("holds back file deletion for the page it left behind", async () => {
     // Red check: release the read before awaiting `ahead` in readRows; it ends before its query.
-    const pageRows = spyOn(RowWidth.prototype, "pageRows").mockReturnValue(2 * BLOCK_ROW_IDS)
+    const pageRows = spyOn(RowBytes.prototype, "rowsWithin")
+      .mockResolvedValueOnce(FIRST_PAGE_ROWS)
+      .mockResolvedValue(2 * BLOCK_ROW_IDS)
     await withLake({}, async (lake) => {
       await seed(lake)
       const rows = lake.readRows({ datasetId: dataset.id })[Symbol.asyncIterator]()
