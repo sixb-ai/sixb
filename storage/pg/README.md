@@ -97,7 +97,7 @@ limit. Tested with pgvector 0.8.1.
 | Option | Default | Why you would set it |
 | --- | --- | --- |
 | `maxConcurrentAggregates` | `1` | Root count/facet calculations admitted at once; keep below `max` to leave connections for pages. Increase for larger database CPUs after measuring. |
-| `max` | `10` | Pool size. Size it per role, not per project — an API replica and a worker each get their own pool. A process that runs workers connects outside it too: 1 more for lease renewals, and 1 that listens for queued work. |
+| `max` | from the budget | Pool size: what the [connection budget](#connection-budget) leaves, 10 outside `sixb serve`. Each process gets its own pool. It connects outside it too: 1 more for lease renewals, and 1 that listens for queued work. |
 | `statementTimeoutMillis` | unset | A single stalled query can otherwise pin its connection until the process restarts. Keep it generous or unset for workers that run long bulk writes. |
 | `idleInTransactionSessionTimeoutMillis` | unset | Aborts transactions left open and idle, releasing the connection. |
 | `idleTimeoutMillis` | `60000` | Returns idle connections to the server. Longer keeps quiet apps warm, but holds slots: the pools of every role and replica must fit `max_connections`. |
@@ -105,6 +105,31 @@ limit. Tested with pgvector 0.8.1.
 | `shutdownTimeoutMillis` | `5000` | `close()` stops accepting queries and waits this long for in-flight work, so a restart drains instead of severing live writes. |
 
 Call `close()` on shutdown.
+
+### Connection budget
+
+A process stays within a number of connections to its database, its budget, which the storage and
+the lake divide between them: `readConnectionBudget` in `@sixb/core/internal/machine`. The budget is
+`SIXB_DB_CONNECTIONS`, else the role `sixb serve` sets in `SIXB_ROLE` before it loads the project
+(web and orchestrator 6, workers 10), else 20.
+
+```txt
+budget = 1 listener + 1 lease connection + 2 x lake operations + pool
+           (storage, outside the pool)        (lake catalog)
+```
+
+The lake gets one operation for every 4 connections past the 2, from 1 to 4, so its catalog never
+holds more than the pool: 6 gives a pool of 2, 10 a pool of 4, 20 a pool of 10. Each provider reads
+the budget as it is constructed and keeps to its own part, so neither needs the other, and a
+process with no lake leaves the lake's part unused.
+
+An explicit `max` wins over a role's budget. Against `SIXB_DB_CONNECTIONS` it must fit the pool's
+part, or the constructor throws and names the budget that would: a number the operator stated is
+one the database was sized for.
+
+What the budget leaves out: the connections a branch copy opens (`COPY_LANES` per side), and a
+branch process's second storage, which holds its own budget and is idle unless the branch reads
+production.
 
 ### Behind a connection pooler
 
