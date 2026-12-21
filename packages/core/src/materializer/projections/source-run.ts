@@ -67,7 +67,7 @@ export class ProjectionSourceRun {
     const { batching } = context
     this.chunkRows = batching.projectionChunkRows
     this.setAside = new SetAsideEntries({
-      bytes: batching.projectionSetAsideBytes,
+      bytes: batching.projectionSpillBytes,
       circleRows: batching.projectionCircleRows,
       circleBytes: batching.projectionCircleBytes,
     })
@@ -92,20 +92,21 @@ export class ProjectionSourceRun {
       await this.queue.abandon()
       throw error
     } finally {
+      this.reading.close()
       await this.setAside.close()
     }
   }
 
   /** Applies everything the version holds, so that only deletions are left. */
   private async applyAsserted(): Promise<void> {
-    const { projectionSetAsideBytes } = this.context.batching
-    let retryAt = projectionSetAsideBytes
+    const { projectionSpillBytes } = this.context.batching
+    let retryAt = projectionSpillBytes
     for await (const entry of this.reading.asserted()) {
       await this.queue.add(entry)
       if (this.setAside.bytes < retryAt) continue
 
       await this.applySetAside()
-      retryAt = Math.max(projectionSetAsideBytes, this.setAside.bytes * 2)
+      retryAt = Math.max(projectionSpillBytes, this.setAside.bytes * 2)
     }
 
     const { withdrawCreatesBefore: editedBefore, resolved } = this.command

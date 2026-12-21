@@ -101,7 +101,7 @@ function weighAssertions(assertions: readonly ProjectionSourceAssertion[]): {
  * deleted and asserted is asserted, whichever came first.
  */
 export class SourceReading {
-  private readonly live = new LiveRoots()
+  private readonly live: LiveRoots
   /** The roots the dataset's changes delete, until an assertion or a chunk takes them back. */
   private readonly deletions = new Map<string, ProjectionEntityRef>()
   private complete = false
@@ -111,8 +111,11 @@ export class SourceReading {
     private readonly input: SourceReadingInput,
     /** Whether the entries are the dataset's changes since the version the source holds. */
     private readonly changesOnly: boolean
-  ) {}
+  ) {
+    this.live = new LiveRoots(context.batching.projectionSpillBytes)
+  }
 
+  /** A reading to close once the run ends, however it ends. */
   static async open(
     context: MaterializerContext,
     input: SourceReadingInput,
@@ -121,10 +124,20 @@ export class SourceReading {
     const reading = new SourceReading(context, input, options.changesOnly)
     if (options.changesOnly || !options.sourceExists) return reading
 
-    for await (const page of reading.liveRootPages()) {
-      for (const root of page) reading.live.add(root.rootKey, root.assertionsHash)
+    try {
+      for await (const page of reading.liveRootPages()) {
+        for (const root of page) reading.live.add(root.rootKey, root.assertionsHash)
+      }
+    } catch (error) {
+      reading.close()
+      throw error
     }
     return reading
+  }
+
+  /** Releases what the reading holds of the source: its live roots may fill a file. */
+  close(): void {
+    this.live.close()
   }
 
   /** The roots to assert, as they are read. */
