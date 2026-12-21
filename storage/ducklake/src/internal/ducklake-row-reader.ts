@@ -29,6 +29,7 @@ import { parseVersionId } from "./versions"
 const VIRTUAL_COLUMNS = new Set(["rowid", "filename", "file_row_number"])
 
 interface RowRead {
+  readonly signal: AbortSignal
   readonly columns: readonly DatasetColumnDefinition[]
   readonly columnsSql: string
   readonly relation: string
@@ -118,6 +119,7 @@ export class DuckLakeRowReader {
 
       const segments = await countSegments(runtime, source.relation)
       const rows: RowRead = {
+        signal,
         columns,
         columnsSql: columns.map(({ name }) => source.columnSql(name)).join(", "),
         relation: source.relation,
@@ -192,9 +194,12 @@ export class DuckLakeRowReader {
       try {
         return await lease((runtime) => runtime.queryRows(pageSql(rows, page)))
       } catch (error) {
+        if (!isOutOfMemory(error)) throw error
+        rows.signal.throwIfAborted()
+
         // What it took, which its rows asked for bound: each page taken again is smaller.
         const taken = Math.min(pageRows, rows.pages.nextRow - rowsBefore)
-        if (taken === 1 || !isOutOfMemory(error)) throw error
+        if (taken === 1) throw error
 
         rewind()
         pageRows = Math.ceil(taken / 2)
