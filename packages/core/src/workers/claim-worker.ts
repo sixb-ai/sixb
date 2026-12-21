@@ -5,7 +5,10 @@ import { Worker } from "./worker"
 
 /** How long a worker with free slots waits before it looks again, when it found nothing ready. */
 const IDLE_MS = 1_000
-/** The longest it waits when its storage tells it of queued work: a wake-up can be lost. */
+/**
+ * The longest it waits when its storage tells it of queued work: a wake-up can be lost. PostgreSQL
+ * announces only the sleeps due sooner than twice this (`148-work-wakeups.sql`): keep it below 5 s.
+ */
 const WATCHED_IDLE_MS = 5_000
 const MAX_CONSECUTIVE_CLAIM_FAILURES = 5
 /**

@@ -110,10 +110,11 @@ export function announceReadyWork(stores: WorkStores, wakeups: InProcessWakeups)
   announceAfter(wakeups, projectionRuns, ["queue", "handBack", "finish"], () => "projection")
 
   // An end frees room under the run's key and among its siblings, and a wake makes its parent due.
+  // A run that falls asleep frees nothing, and the worker it leaves looks again on its own.
   announceAfter(
     wakeups,
     workflowRuns,
-    ["queue", "handBack", "finish", "cancel", "cancelLost", "retry", "park", "wake"],
+    ["queue", "handBack", "finish", "cancel", "cancelLost", "retry", "wake"],
     () => "workflow"
   )
   announceAfter(wakeups, workflowRuns.children, ["queue", "cancelQueued"], () => "workflow")

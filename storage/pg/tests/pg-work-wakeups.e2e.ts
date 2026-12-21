@@ -59,7 +59,7 @@ describe("PgWorkWakeups", () => {
     return { nextReadyMs: () => started.nextReadyMs(), nextWake: () => woken.promise }
   }
 
-  const sleepFor = async (id: string, wakeAt: string) => {
+  const startRun = async (id: string) => {
     const executionId = await createTestWorkflowExecution(storage.executions, {
       projectId,
       workflowId: "classify",
@@ -73,13 +73,21 @@ describe("PgWorkWakeups", () => {
       input: {},
     })
     await claimTestWorkflowRun(storage.workflowRuns, { projectId, id })
-    await sql.unsafe(
+  }
+
+  /** Puts a running run to sleep. */
+  const fallAsleep = (id: string, wakeAt: string) =>
+    sql.unsafe(
       `UPDATE workflow_runs
        SET status = 'waiting', execution_token = NULL, execution_lease_expires_at = NULL,
            wake_at = now() + interval '${wakeAt}'
        WHERE id = $1`,
       [id]
     )
+
+  const sleepFor = async (id: string, wakeAt: string) => {
+    await startRun(id)
+    await fallAsleep(id, wakeAt)
   }
 
   // Reproduce: leave `execution_lease_expires_at` out of `heldRuns`; nothing says when the run of a
@@ -130,6 +138,20 @@ describe("PgWorkWakeups", () => {
 
     await sleepFor("due", "0 seconds")
     expect(await nextReadyMs()).toBeLessThanOrEqual(0)
+  })
+
+  // A sleep due before an idle worker's next look, 5 s at most, cannot wait for it.
+  // Reproduce: drop `wake_at` from the `workflow_runs_ready` trigger's condition.
+  test("a run that falls asleep for less than a worker's look wakes the workers", async () => {
+    // Watched once the run is queued: only its sleep can wake the watch.
+    await startRun("soon")
+    const { nextReadyMs, nextWake } = await watch(["workflow"])
+
+    const woken = nextWake()
+    await fallAsleep("soon", "2 seconds")
+    await woken
+
+    expect(await nextReadyMs()).toBeLessThanOrEqual(2_000)
   })
 
   // Reproduce: leave `onHearing` out of `receive`; what was queued while nobody heard waits.

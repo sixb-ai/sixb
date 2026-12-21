@@ -180,6 +180,9 @@ code made it.
   Until then workers look every second; after 10 s it says so, and keeps trying.
 - **Time notifies nobody.** A lease that ends or a delay that passes writes nothing, so an idle
   worker asks when the next one is due (`nextReadyMs`), on the database's clock, and looks then.
+- **A run that falls asleep notifies only when it wakes soon.** It frees nothing, and an idle worker
+  looks again within 5 s, so only a `wake_at` due within 10 s notifies. Otherwise every run that
+  sleeps would wake every worker into a look that finds nothing.
 - **Ontology commits notify nobody by themselves.** PostgreSQL takes one lock for the whole server
   from a transaction's notification to the end of its commit, so transactions that notify commit one
   after the other. The outbox has no trigger for that reason. A transaction that queues a run or a job
