@@ -1,9 +1,9 @@
 -- A projection run applies a dataset version in several commits. Until the last one, its source
 -- says which run is applying it, and which versions it holds part of.
 --
--- Roots no longer follow each other in the order their run staged them, so nothing numbers them:
--- `staging_ordinal` stays, so that a worker of the previous release that was not stopped still
--- writes rows this schema takes.
+-- Roots no longer follow each other in the order their run staged them, so nothing numbers them.
+-- `staging_ordinal` stays for now: the next release's migration drops it with the rest of what
+-- earlier releases left (`ontology-storage/source-cleanup.ts`).
 --
 -- Nothing here reads or rewrites a row, whatever the tables hold. Each lock gives way to a long
 -- query, since every other query would wait behind it, and the migration fails cleanly if that
