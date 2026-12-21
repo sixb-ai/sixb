@@ -1777,6 +1777,8 @@ export function runArtifactStorageContractSuite<TStorage extends ArtifactStorage
 
     // Regression proof: let a provider take a reply to a reply; the thread then nests, which the
     // panel cannot show.
+    // A thousand comments, one transaction each under the artifact's lock: about a second on
+    // PostgreSQL, and several on a loaded machine, past the default 5 s.
     test("refuses a reply to no comment or to a reply, and a comment past the limit", async () => {
       await withStorage(async (artifacts) => {
         await artifacts.create(createInput())
@@ -1820,7 +1822,7 @@ export function runArtifactStorageContractSuite<TStorage extends ArtifactStorage
         }
         expect(await code(comment("cmt_over"))).toBe("artifact_comments_full")
       })
-    })
+    }, 30_000)
 
     // Regression proofs: drop the guests' count from a provider's createComment; the guest past
     // the cap is then stored. Drop `author_grant_id` from what it writes or reads; the guest comes
