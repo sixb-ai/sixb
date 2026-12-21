@@ -44,7 +44,9 @@ const datasets = Array.from({ length: DATASETS }, (_, index) =>
 )
 for (const dataset of datasets) await lake.createDataset(dataset)
 
-const runs = await Promise.all(Array.from({ length: RUNS }, (_, index) => startRun(`run-${index}`)))
+// One at a time: each start claims the run it queued, and a claim takes the oldest ready run.
+const runs: ProjectionRunClaim[] = []
+for (let index = 0; index < RUNS; index++) runs.push(await startRun(`run-${index}`))
 
 const watch = storage.wakeups.watch({
   projectId: PROJECT,
