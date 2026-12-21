@@ -39,16 +39,17 @@ const MAX_LAKE_OPERATIONS = 4
 const MIN_CONNECTIONS = 6
 
 /**
- * A role's connections, unless `SIXB_DB_CONNECTIONS` says otherwise. A deployed project runs a web
- * server, an orchestrator and a worker group: 22 connections together, and 38 while a deploy starts
- * the next web server and workers beside the ones that drain, which a managed PostgreSQL of 2 GB
- * (47 connections) holds.
+ * A role's connections, unless `SIXB_DB_CONNECTIONS` says otherwise. Workers get a pool of 6, which
+ * runs a few projections and workflows at once beside 2 lake operations. A deployed project runs a
+ * web server, an orchestrator and a worker group: 24 connections together, and 42 while a deploy
+ * starts the next web server and workers beside the ones that drain, which a managed PostgreSQL of
+ * 2 GB (47 connections) holds, with a few to spare for an operator's session.
  */
 const ROLE_CONNECTIONS: Readonly<Record<ProcessRole, number>> = {
   web: 6,
   orchestrator: 6,
-  worker: 10,
-  "worker-group": 10,
+  worker: 12,
+  "worker-group": 12,
 }
 
 /**

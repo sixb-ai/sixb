@@ -38,9 +38,9 @@ describe("a process's database connections", () => {
     expect(budget({})).toEqual({ connections: 20, stated: false, source: "the default" })
     expect(budget({ SIXB_ROLE: "web" }).connections).toBe(6)
     expect(budget({ SIXB_ROLE: "orchestrator" }).connections).toBe(6)
-    expect(budget({ SIXB_ROLE: "worker" }).connections).toBe(10)
+    expect(budget({ SIXB_ROLE: "worker" }).connections).toBe(12)
     expect(budget({ SIXB_ROLE: "worker-group" })).toEqual({
-      connections: 10,
+      connections: 12,
       stated: false,
       source: "the worker-group role's default",
     })

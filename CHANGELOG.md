@@ -16,8 +16,8 @@ Sixb packages are versioned independently. Each release entry names the packages
 ### Upgrade notes
 
 - Each process keeps its PostgreSQL connections within a budget: 6 for `serve web` and
-  `serve orchestrator`, 10 for workers, 20 elsewhere. The storage's pool and the lake's operations
-  default to what it leaves, so a deployment's three services take 22, and 38 during a deploy. Set
+  `serve orchestrator`, 12 for workers, 20 elsewhere. The storage's pool and the lake's operations
+  default to what it leaves, so a deployment's three services take 24, and 42 during a deploy. Set
   `SIXB_DB_CONNECTIONS` to give a process more; options that don't fit it stop the process at
   startup. See [Database connections](docs/deployment/overview.md#database-connections).
 - Remove `maxStreamingReads` from your `DuckLakeStorage` options: it is gone.

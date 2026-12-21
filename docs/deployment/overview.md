@@ -103,17 +103,17 @@ Each process opens at most a fixed number of PostgreSQL connections, set by its 
 | --- | --- |
 | `serve web` | 6 |
 | `serve orchestrator` | 6 |
-| `serve worker-group`, `serve worker` | 10 |
+| `serve worker-group`, `serve worker` | 12 |
 | Anything else (`sixb dev`, scripts) | 20 |
 
 Add up the processes, and count the old ones while a deploy replaces them: [`sixb deploy`](servers.md) starts the new web server and workers beside the old ones, which finish what they run for up to 5 minutes. The orchestrator is never doubled.
 
 | Services | Connections | During a deploy |
 | --- | --- | --- |
-| orchestrator, workers | 16 | 26 |
+| orchestrator, workers | 18 | 30 |
 | web, orchestrator | 12 | 18 |
-| web, orchestrator, workers | 22 | 38 |
-| web, orchestrator, 2 worker instances | 32 | 58 |
+| web, orchestrator, workers | 24 | 42 |
+| web, orchestrator, 2 worker instances | 36 | 66 |
 
 DigitalOcean's managed PostgreSQL with 2 GB of memory allows 47 connections: the usual three services fit, deploys included.
 

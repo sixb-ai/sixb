@@ -7,17 +7,17 @@ import { $, SQL } from "bun"
 
 // A process stays within its database connection budget, whatever it does at once: the pool, the
 // listener for queued work, lease renewals and the lake's catalog together. The process runs as a
-// worker group, as `sixb serve worker-group` starts it, so its budget is the role's: 10.
+// worker group, as `sixb serve worker-group` starts it, so its budget is the role's: 12.
 //
 // Its connections log in as a role of their own, which `pg_stat_activity` counts apart from this
 // test's. Its own PostgreSQL, on a port Docker picks, so it runs beside the packages' suites.
 //
 // Reproduce: size the pool `max ?? 10` in `PostgresStorage` again, or drop the budget from
-// `resolveMaxConcurrentOperations` in DuckLake, and the process opens more than 10. Drop
+// `resolveMaxConcurrentOperations` in DuckLake, and the process opens more than 12. Drop
 // `readApplicationName` from either provider, and its connections go by the driver's name.
 
 const PROCESS = join(import.meta.dir, "fixtures/connection-budget/process.ts")
-const WORKER_GROUP_CONNECTIONS = 10
+const WORKER_GROUP_CONNECTIONS = 12
 
 const CONTAINER_BUDGET_MS = 90_000
 const PROCESS_BUDGET_MS = 60_000
@@ -64,7 +64,7 @@ test("a worker group's connections never pass its budget, and carry its name", a
     const names = new Set<string>()
     let exited = false
     void proc.exited.then(() => (exited = true))
-    await untilReady(proc.stdout)
+    await untilReady(proc.stdout, stderr)
     while (!exited) {
       const open = await openConnections()
       peak = Math.max(peak, open.length)
@@ -91,14 +91,17 @@ async function openConnections(): Promise<string[]> {
   return rows.map((row) => row.application_name)
 }
 
-async function untilReady(stdout: ReadableStream<Uint8Array>): Promise<void> {
+async function untilReady(
+  stdout: ReadableStream<Uint8Array>,
+  stderr: Promise<string>
+): Promise<void> {
   const decoder = new TextDecoder()
   let printed = ""
   for await (const chunk of stdout) {
     printed += decoder.decode(chunk)
     if (printed.includes("ready")) return
   }
-  throw new Error(`[Test] The process ended before its load started: ${printed}`)
+  throw new Error(`[Test] The process ended before its load started: ${printed}${await stderr}`)
 }
 
 async function untilPostgresAnswers(): Promise<void> {
