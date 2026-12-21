@@ -93,6 +93,18 @@ export class RowPages {
     return this.rowsBefore
   }
 
+  /** Marks where the next page starts: what it returns takes the pages back there. */
+  mark(): () => void {
+    const { position, passed, remaining, rowsBefore, rowIds } = this
+    return () => {
+      this.position = position
+      this.passed = passed
+      this.remaining = remaining
+      this.rowsBefore = rowsBefore
+      this.rowIds = rowIds
+    }
+  }
+
   /** The next page, of at most `maxRows` rows, or `null` at the end. */
   async next(maxRows: number, rowIdsIn: RowIdLister): Promise<RowPage | null> {
     const first = this.blocks[this.position]

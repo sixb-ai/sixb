@@ -286,6 +286,12 @@ pages count the values used evenly, a few bytes too many for short ones, and no 
 bytes the read measured so far. Rows DuckLake keeps in its catalog have no footer, nor a dictionary
 without its distinct count: with nothing else to go by, a first page of 64 measures them.
 
+No estimate covers every case: narrow rows measured, then a long value on most rows of a dictionary
+used unevenly, make a later page larger than its share. A page DuckDB has no memory for is taken
+again at half its rows, down to one, and none of its rows has reached the consumer then: DuckDB
+materializes a page before the read hands out a row. The read recovers; a write running beside it
+on the same memory may not, which is why the estimate still matters.
+
 DuckDB decodes a Parquet row group whole, again for each page that has rows in it. Row groups
 therefore end at 32 MB, or at 122,880 narrow rows (`src/internal/row-group-size.ts`). The first commit
 of a process sets this as DuckLake's `parquet_row_group_size_bytes` option for the whole lake, unless

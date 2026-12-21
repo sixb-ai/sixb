@@ -4,7 +4,7 @@ import { LakeStorageError } from "@sixb/core/lake-storage"
 import type { DuckLakeStorageOptions } from "../types"
 import { getBigIntLike, getString } from "./duckdb-row"
 import type { DuckDbRows } from "./duckdb-rows"
-import type { DuckDbQueryRuntime } from "./duckdb-runtime"
+import type { DuckDbQueryRuntime, DuckDbRuntime } from "./duckdb-runtime"
 import type { DuckLakeConnectionManager } from "./ducklake-connection-manager"
 import { type DatasetTableRef, resolveDatasetTableRef } from "./ducklake-dataset-table-ref"
 import type { DuckLakeSnapshotReader } from "./ducklake-snapshot-reader"
@@ -44,7 +44,8 @@ interface RowRead {
  * no catalog connection: a consumer can take its time, or write to the lake. DuckDB fetches a page
  * while the consumer works through the one before, so a read holds two at most, whatever the size
  * of the dataset. Pages are sized to fit, together, in DuckDB's memory for one operation, or for
- * one read when more reads are open than operations run.
+ * one read when more reads are open than operations run. A page larger than its estimate is read
+ * again in halves (see `readPage`).
  */
 export class DuckLakeRowReader {
   private readonly memoryLimitBytes: number
@@ -128,10 +129,7 @@ export class DuckLakeRowReader {
       }
 
       const maxRows = await this.pageRows(rows, 0, (sql) => runtime.query(sql))
-      const page = await rows.pages.next(maxRows, (range) =>
-        listRowIds(runtime, rows.relation, range)
-      )
-      return { rows, first: page && (await runtime.queryRows(pageSql(rows, page))) }
+      return { rows, first: await this.readPage(rows, maxRows, (work) => work(runtime)) }
     })
   }
 
@@ -164,17 +162,44 @@ export class DuckLakeRowReader {
       const maxRows = await this.pageRows(rows, measured, (sql) =>
         this.connections.withAttachedRuntime((runtime) => runtime.query(sql))
       )
-      const page = await rows.pages.next(maxRows, (range) =>
-        this.connections.withAttachedRuntime((runtime) => listRowIds(runtime, rows.relation, range))
-      )
-      return (
-        page &&
-        this.connections.withAttachedRuntime((runtime) => runtime.queryRows(pageSql(rows, page)))
-      )
+      return this.readPage(rows, maxRows, (work) => this.connections.withAttachedRuntime(work))
     })()
     // The reader sees a failure once it is done with the page before.
     fetched.catch(() => {})
     return fetched
+  }
+
+  /**
+   * Takes the next page, of at most `maxRows` rows, and reads it. A page DuckDB has no memory for
+   * is taken again at half its rows, down to one. None of its rows reached the consumer: DuckDB
+   * materializes a page before the read hands out its first row.
+   */
+  private async readPage(
+    rows: RowRead,
+    maxRows: number,
+    lease: <T>(work: (runtime: DuckDbRuntime) => Promise<T>) => Promise<T>
+  ): Promise<DuckDbRows | null> {
+    for (let pageRows = maxRows; ; ) {
+      const rowsBefore = rows.pages.nextRow
+      const rewind = rows.pages.mark()
+      const page = await rows.pages.next(pageRows, (range) =>
+        lease((runtime) => listRowIds(runtime, rows.relation, range))
+      )
+      if (page === null) {
+        return null
+      }
+
+      try {
+        return await lease((runtime) => runtime.queryRows(pageSql(rows, page)))
+      } catch (error) {
+        // What it took, which its rows asked for bound: each page taken again is smaller.
+        const taken = Math.min(pageRows, rows.pages.nextRow - rowsBefore)
+        if (taken === 1 || !isOutOfMemory(error)) throw error
+
+        rewind()
+        pageRows = Math.ceil(taken / 2)
+      }
+    }
   }
 
   /**
@@ -352,4 +377,8 @@ function normalizeRow(
   }
 
   return output
+}
+
+function isOutOfMemory(error: unknown): boolean {
+  return error instanceof Error && error.message.startsWith("Out of Memory Error")
 }
