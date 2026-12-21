@@ -112,6 +112,8 @@ describe("deployment files", () => {
     const unit = renderSlotUnit(release, layout)
 
     expect(unit).toContain("Description=Sixb deployment northline, %i slot")
+    // `/tmp` is memory on Debian 13: what a projection keeps out of memory goes to disk.
+    expect(unit).toContain("Environment=TMPDIR=/var/tmp")
     expect(unit).toContain("ExecStart=/home/deploy/northline/deploy/%i")
     expect(unit).toContain("KillMode=mixed")
     expect(unit).toContain("TimeoutStopSec=315")
