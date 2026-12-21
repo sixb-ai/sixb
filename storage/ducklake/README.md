@@ -59,10 +59,8 @@ In a process on a branch, production's lake only opens the branch: finding it at
 catalog, and `branches.open` closes production's runtime after, so only the branch's lake holds
 catalog connections.
 
-For PostgreSQL catalogs, `postgresPool.maxConnections` is a per-instance budget.
-If four production processes each create a `DuckLakeStorage` with
-`maxConnections: 4`, the deployment can use about sixteen PostgreSQL catalog
-connections for DuckLake metadata.
+`postgresPool` tunes the PostgreSQL extension's pool for the catalog. What the process holds there
+is 2 connections for each operation in progress, as above.
 
 ```ts
 const lakeStorage = new DuckLakeStorage({
@@ -697,43 +695,9 @@ const lakeStorage = new DuckLakeStorage({
 | `duckdb.config.threads` | Local DuckDB worker threads inside this process. |
 | `postgresPool` | DuckDB PostgreSQL extension connections for DuckLake metadata. |
 
-This pool is separate from any normal Sixb `PostgresStorage` pool. Count both
-when sizing a small database.
-
-### Connection Sizing
-
-Start with the smallest budget that supports your workload, then raise it after
-observing real latency and PostgreSQL connection use.
-
-| Deployment | `duckdb.config.threads` | `postgresPool.maxConnections` | Notes |
-| --- | ---: | ---: | --- |
-| Small managed PostgreSQL, about 20 connections | `"1"` | `4` | Run only the services that need the lake provider. |
-| Normal production service | `"2"` to `"4"` | `8` to `16` | Good default range for API and worker processes. |
-| Larger read-heavy deployment | `"4"` or more | `16` or more | Scale only with PostgreSQL headroom and monitoring. |
-
-Each operation in progress uses up to two catalog connections, so by default a pool of `4` runs two
-operations at once and a pool of `8` four. A higher `maxConcurrentOperations` opens connections past
-the pool's limit.
-
-The budget multiplies by process count:
-
-```txt
-estimated DuckLake catalog connections =
-  number of processes with DuckLakeStorage * postgresPool.maxConnections
-```
-
-If the PostgreSQL role has a `CONNECTION LIMIT`, size it for the whole
-deployment:
-
-```txt
-role connection limit >=
-  DuckLake catalog connections
-  + normal application PostgreSQL pool connections
-  + migration, admin, and monitoring headroom
-```
-
-Leave headroom for the normal Sixb PostgreSQL storage provider, migrations,
-admin sessions, monitoring, and PostgreSQL reserved connections.
+The process's connection budget counts this pool with the storage's: see
+[Runtime and Connections](#runtime-and-connections), and for a deployment's total, the deployment
+guide's "Database connections".
 
 ### Pool Options
 

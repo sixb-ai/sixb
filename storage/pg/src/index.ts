@@ -119,7 +119,7 @@ export interface PostgresStorageOptions {
 
   /**
    * Maximum number of connections in the pool. Defaults to what the process's connection budget
-   * leaves it (README, "Connections"): 10 outside `sixb serve`. Lease renewals connect outside it,
+   * leaves it (README, "Connection budget"): 10 outside `sixb serve`. Lease renewals connect outside it,
    * on one more, and workers listen for queued work on another.
    */
   max?: number
