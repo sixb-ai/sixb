@@ -17,30 +17,43 @@ const hash = (value: string) => createHash("sha256").update(value).digest("hex")
 const SLOT_BYTES = 25
 const DEFAULT_SPILL_BYTES = DEFAULT_MATERIALIZATION_BATCHING.projectionSpillBytes
 
-/** Counts the files tables map, and says how many the process still holds. */
+/**
+ * The files tables map, watched through descriptors of the test's own: what each still holds on
+ * disk, and whether the table still has it open.
+ */
 function watchMappedFiles() {
-  const mmap = Bun.mmap
-  const files: WeakRef<ArrayBuffer>[] = []
-  const spy = spyOn(Bun, "mmap").mockImplementation((path, options) => {
-    const file = mmap(path, options)
-    files.push(new WeakRef(file.buffer))
-    return file
+  const open = fs.openSync
+  const files: { readonly fd: number; readonly watch: number; readonly inode: number }[] = []
+  spyOn(fs, "openSync").mockImplementation((...args: Parameters<typeof fs.openSync>) => {
+    const fd = open(...args)
+    if (String(args[0]).includes("sixb-projection-")) {
+      const watch = open(`/dev/fd/${fd}`, "r")
+      files.push({ fd, watch, inode: fs.fstatSync(watch).ino })
+    }
+    return fd
   })
+  watching.push(files)
 
   return {
     get count() {
       return files.length
     },
-    /** Bun unmaps a file once it collects its buffer. */
-    async held() {
-      // The spy keeps what it returned.
-      spy.mockClear()
-      for (let round = 0; round < 3; round++) {
-        Bun.gc(true)
-        await Bun.sleep(0)
-      }
-      return files.filter((file) => file.deref() !== undefined).length
-    },
+    sizes: () => files.map(({ watch }) => fs.fstatSync(watch).size),
+    open: () => files.filter(({ fd, inode }) => isOpenAt(fd, inode)).length,
+  }
+}
+
+const watching: { readonly watch: number }[][] = []
+afterEach(() => {
+  for (const { watch } of watching.splice(0).flat()) fs.closeSync(watch)
+})
+
+/** Whether the descriptor still names the file: once closed, its number may name another. */
+function isOpenAt(fd: number, inode: number): boolean {
+  try {
+    return fs.fstatSync(fd).ino === inode
+  } catch {
+    return false
   }
 }
 
@@ -128,18 +141,21 @@ describe("live roots of a whole-version read", () => {
   })
 
   // Removal proof: drop the `unlinkSync` of `reserveTemporaryFile`, and the directory lists the
-  // files; keep the slots in `close`, and the process still holds them.
-  test("maps files without a name, and lets them go once closed", async () => {
+  // files; drop the `release` of `grow` or of `close`, and a file keeps its slots.
+  test("maps files without a name, and gives each back once it is done with it", async () => {
     const mapped = watchMappedFiles()
     const live = new LiveRoots(1)
     for (let index = 0; index < 100; index++) live.add(key(index), hash(`v1-${index}`))
 
-    // 64 slots, then 128 and 256 as it grows.
-    expect(mapped.count).toBe(3)
+    // 64 slots, then 128 and 256 as it grows: only the last one holds anything.
+    expect(mapped.sizes()).toEqual([0, 0, 256 * SLOT_BYTES])
+    expect(mapped.open()).toBe(1)
     expect(await readdir(directory.path)).toEqual([])
+    expect(live.see(key(1), hash("v1-1"))).toBe("unchanged")
 
     live.close()
-    expect(await mapped.held()).toBe(0)
+    expect(mapped.sizes()).toEqual([0, 0, 0])
+    expect(mapped.open()).toBe(0)
     expect(live.unseenCount).toBe(0)
     expect(live.see(key(1), hash("v1-1"))).toBe("new")
   })
@@ -149,6 +165,7 @@ describe("live roots of a whole-version read", () => {
   // process.
   test("writes out a file's space before mapping it, so a full disk fails in words", () => {
     const mapped = watchMappedFiles()
+    const mmap = spyOn(Bun, "mmap")
     spyOn(fs, "writeSync").mockImplementation(() => {
       throw new Error("ENOSPC: no space left on device, write")
     })
@@ -158,7 +175,8 @@ describe("live roots of a whole-version read", () => {
         `'${directory.path}', where it needs 1 MiB or more. Free that space, or set TMPDIR to a ` +
         "directory that has it. (ENOSPC: no space left on device, write)"
     )
-    expect(mapped.count).toBe(0)
+    expect(mmap).not.toHaveBeenCalled()
+    expect(mapped.open()).toBe(0)
   })
 })
 
@@ -203,13 +221,14 @@ describe("a whole-version read whose live roots go to a file", () => {
 
       const mapped = watchMappedFiles()
       await materializer.projections.replace(replacement("v2", "2026-01-02T00:00:00Z", v2))
-      runs.push({ files: mapped.count, devices: await devices() })
+      runs.push({ files: mapped.count, open: mapped.open(), devices: await devices() })
       mock.restore()
     }
 
     const [heap, file] = runs
     expect(heap!.files).toBe(0)
     expect(file!.files).toBe(1)
+    expect(file!.open).toBe(0)
     expect(file!.devices).toEqual(heap!.devices)
     expect(heap!.devices).toHaveLength(150)
     expect(heap!.devices).toContain("d0=v2")
@@ -218,8 +237,7 @@ describe("a whole-version read whose live roots go to a file", () => {
     expect(heap!.devices).toContain("d159=v2")
   })
 
-  // Nothing holds a run once it failed, so its file goes with it; `close`, which drops it earlier,
-  // is proven above.
+  // Removal proof: drop the `finally` of `replaceProjection` that closes the reading.
   test("leaves nothing behind when the run fails", async () => {
     const { materializer } = await project(1)
     await materializer.projections.replace(replacement("v1", "2026-01-01T00:00:00Z", v1))
@@ -233,7 +251,8 @@ describe("a whole-version read whose live roots go to a file", () => {
     expect(failed).toBeInstanceOf(MaterializationValidationError)
     expect(String(failed)).toContain("repeats root")
     expect(mapped.count).toBeGreaterThan(0)
+    expect(mapped.sizes().every((size) => size === 0)).toBe(true)
+    expect(mapped.open()).toBe(0)
     expect(await readdir(directory.path)).toEqual([])
-    expect(await mapped.held()).toBe(0)
   })
 })

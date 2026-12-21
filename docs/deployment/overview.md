@@ -97,7 +97,7 @@ A process sizes its dataset engine, and how many pipelines and syncs it runs at 
 
 When another number of Sixb processes share that memory, set `SIXB_HOST_PROCESSES` to it on each one: `1` for workers alone on their server, for example. [`sixb deploy`](servers.md) sets it for you.
 
-Workers also use the temporary directory of their system, for the rows of a dataset that have to wait for others while its objects are updated, and for the index of a large dataset's rows while a new version is compared with it (up to 100 bytes a row). Give it as much room as your largest dataset, on a disk rather than a `tmpfs`, or set `TMPDIR` to a directory that has it. [`sixb deploy`](servers.md) sets it to `/var/tmp`, since `/tmp` is a `tmpfs` on Debian 13.
+Workers also use the temporary directory of their system, for the rows of a dataset that have to wait for others while its objects are updated, and for the index of a large dataset's rows while a new version is compared with it (up to 150 bytes a row, for each projection that runs). Give it as much room as your largest dataset, on a disk rather than a `tmpfs`, or set `TMPDIR` to a directory that has it. [`sixb deploy`](servers.md) sets it to `/var/tmp`, since `/tmp` is a `tmpfs` on Debian 13.
 
 ## Database connections
 

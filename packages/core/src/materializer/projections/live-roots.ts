@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto"
-import { CAN_MAP_TEMPORARY_FILES, mapTemporaryFile } from "./temporary-files"
+import {
+  CAN_MAP_TEMPORARY_FILES,
+  type MappedTemporaryFile,
+  mapTemporaryFile,
+} from "./temporary-files"
 
 /** Per slot: the first 128 bits of the root key's SHA-256, then the first 64 of its hash. */
 const WORDS = 6
@@ -29,11 +33,14 @@ export type LiveRootMatch = "new" | "unchanged" | "changed" | "repeated"
  *
  * A table past `spillBytes` lives in a temporary file mapped in memory (`temporary-files.ts`): ten
  * million roots take 840 MB of slots, which the system pages out to the disk when memory runs
- * short. Smaller ones stay on the heap.
+ * short. Smaller ones stay on the heap. A table that grows gives its old file back once it moved
+ * the slots, and `close` gives back the last one.
  */
 export class LiveRoots {
   private words: Uint32Array
   private flags: Uint8Array
+  /** The file the slots are in, past `spillBytes`. */
+  private file: MappedTemporaryFile | null
   private size = 0
   private unseen = 0
 
@@ -41,6 +48,7 @@ export class LiveRoots {
     const slots = this.allocate(INITIAL_SLOTS)
     this.words = slots.words
     this.flags = slots.flags
+    this.file = slots.file
   }
 
   add(rootKey: string, assertionsHash: string | null): void {
@@ -90,13 +98,13 @@ export class LiveRoots {
     this.unseen -= 1
   }
 
-  /** Drops the slots, and their file with them: the table holds nothing from then on. */
+  /** Drops the slots and gives their file back: the table holds nothing from then on. */
   close(): void {
-    const slots = heapSlots(INITIAL_SLOTS)
-    this.words = slots.words
-    this.flags = slots.flags
+    const { file } = this
+    this.use(heapSlots(INITIAL_SLOTS))
     this.size = 0
     this.unseen = 0
+    file?.release()
   }
 
   /** The slot of a digest, taken now if none holds it yet. */
@@ -131,10 +139,8 @@ export class LiveRoots {
   }
 
   private grow(): void {
-    const { words, flags } = this
-    const slots = this.allocate(flags.length * 2)
-    this.words = slots.words
-    this.flags = slots.flags
+    const { words, flags, file } = this
+    this.use(this.allocate(flags.length * 2))
     for (let slot = 0; slot < flags.length; slot++) {
       if (flags[slot] === EMPTY) continue
       const entry = words.subarray(slot * WORDS, (slot + 1) * WORDS)
@@ -142,6 +148,14 @@ export class LiveRoots {
       this.words.set(entry, target * WORDS)
       this.flags[target] = flags[slot]!
     }
+    // Nothing reads the old slots any more.
+    file?.release()
+  }
+
+  private use(slots: Slots): void {
+    this.words = slots.words
+    this.flags = slots.flags
+    this.file = slots.file
   }
 
   /** Empty slots: on the heap while they fit in `spillBytes`, in a mapped file past that. */
@@ -149,10 +163,11 @@ export class LiveRoots {
     const bytes = count * SLOT_BYTES
     if (bytes <= this.spillBytes || !CAN_MAP_TEMPORARY_FILES) return heapSlots(count)
 
-    const { buffer } = mapTemporaryFile(bytes, "the roots it compares the version with")
+    const file = mapTemporaryFile(bytes, "the roots it compares the version with")
     return {
-      words: new Uint32Array(buffer, 0, count * WORDS),
-      flags: new Uint8Array(buffer, count * WORDS * 4, count),
+      words: new Uint32Array(file.buffer, 0, count * WORDS),
+      flags: new Uint8Array(file.buffer, count * WORDS * 4, count),
+      file,
     }
   }
 }
@@ -160,10 +175,11 @@ export class LiveRoots {
 interface Slots {
   readonly words: Uint32Array
   readonly flags: Uint8Array
+  readonly file: MappedTemporaryFile | null
 }
 
 function heapSlots(count: number): Slots {
-  return { words: new Uint32Array(count * WORDS), flags: new Uint8Array(count) }
+  return { words: new Uint32Array(count * WORDS), flags: new Uint8Array(count), file: null }
 }
 
 function keyDigest(rootKey: string): Uint32Array {

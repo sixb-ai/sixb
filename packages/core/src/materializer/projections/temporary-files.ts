@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { closeSync, openSync, unlinkSync, writeSync } from "node:fs"
+import { closeSync, ftruncateSync, openSync, unlinkSync, writeSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -37,6 +37,17 @@ export function temporarySpaceError(
  */
 export const CAN_MAP_TEMPORARY_FILES = process.platform !== "win32"
 
+/** A temporary file mapped in memory. */
+export interface MappedTemporaryFile {
+  readonly buffer: ArrayBuffer
+  /**
+   * Gives the file's space back now, where Bun would unmap it only once it collects the buffer.
+   * Every view of the buffer must be dropped first: the file is emptied, and a view touched after
+   * that kills the process (SIGBUS).
+   */
+  release(): void
+}
+
 /**
  * A file of `bytes`, all zeros, mapped in memory and shared with it: the system writes its pages
  * out to the disk and drops them when memory runs short, instead of the process holding them.
@@ -45,15 +56,26 @@ export const CAN_MAP_TEMPORARY_FILES = process.platform !== "win32"
  * kills the process (SIGBUS); a write to the file fails, and the error names the directory. The
  * file loses its name as soon as it is created, and is mapped through its descriptor: a crash at
  * any point leaves nothing behind.
- *
- * Bun unmaps the file once it collects the array: dropping every view of it is how to release it.
  */
-export function mapTemporaryFile(bytes: number, holding: string): Uint8Array<ArrayBuffer> {
+export function mapTemporaryFile(bytes: number, holding: string): MappedTemporaryFile {
   const fd = reserveTemporaryFile(bytes, holding)
+  let buffer: ArrayBuffer
   try {
-    return Bun.mmap(`/dev/fd/${fd}`, { shared: true })
-  } finally {
+    buffer = Bun.mmap(`/dev/fd/${fd}`, { shared: true }).buffer
+  } catch (error) {
     closeSync(fd)
+    throw error
+  }
+
+  let open = true
+  return {
+    buffer,
+    release() {
+      if (!open) return
+      open = false
+      ftruncateSync(fd, 0)
+      closeSync(fd)
+    },
   }
 }
 

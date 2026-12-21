@@ -44,9 +44,10 @@ Sixb packages are versioned independently. Each release entry names the packages
   limit, or a third of the machine. Set `SIXB_HOST_PROCESSES` when another number of Sixb processes
   share the machine, as `sixb deploy` does, or set `memory_limit` yourself.
 - Give projection workers local disk: rows that wait for others, and the roots a run compares a
-  version of more than 500,000 rows with (100 bytes a row at most), go to the system's temporary
-  directory. Plan for as much as your largest dataset, or point `TMPDIR` to a directory that has it.
-  `sixb deploy` points it to `/var/tmp`, since `/tmp` is memory on Debian 13.
+  version of more than 500,000 rows with (150 bytes a row at most, for each projection that runs),
+  go to the system's temporary directory. Plan for as much as your largest dataset, or point
+  `TMPDIR` to a directory that has it. `sixb deploy` points it to `/var/tmp`, since `/tmp` is memory
+  on Debian 13.
 - A pipeline run whose input dataset has no version yet ends `cancelled`, with the code
   `pipeline.inputs_not_ready`, instead of `failed`.
 - To keep one pipeline or sync at a time, pass `--concurrency` or set
