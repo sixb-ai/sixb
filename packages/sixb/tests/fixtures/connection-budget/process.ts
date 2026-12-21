@@ -6,6 +6,11 @@
  *
  * bun process.ts, with SIXB_ROLE as `sixb serve` sets it, BUDGET_DATABASE_URL and BUDGET_DATA_DIR.
  * It prints `ready` once the load runs, and exits once it has run for LOAD_MS.
+ *
+ * On a branch, as a branch's runtime: BUDGET_STEP=branch first creates the branch, from a process
+ * of production's. Then, with SIXB_BRANCH, the process opens production's providers on it as
+ * `createSixb` does, prints `opened`, and waits for a line on its input before the load, which
+ * runs on the branch.
  */
 import { col, defineDataset, migrateStorage } from "@sixb/core"
 import type { ProjectionRunClaim } from "@sixb/core/storage"
@@ -19,12 +24,13 @@ const PROJECT = "connection-budget"
 const TRANSACTIONS = 12
 const RUNS = 8
 const DATASETS = 6
+const BRANCH = "feature/budget"
 
 const databaseUrl = requireEnv("BUDGET_DATABASE_URL")
 const url = new URL(databaseUrl)
 
-const storage = new PostgresStorage({ connectionString: databaseUrl, schemaName: "sixb" })
-const lake = new DuckLakeStorage({
+const production = new PostgresStorage({ connectionString: databaseUrl, schemaName: "sixb" })
+const productionLake = new DuckLakeStorage({
   catalog: {
     type: "postgres",
     host: url.hostname,
@@ -37,12 +43,25 @@ const lake = new DuckLakeStorage({
   dataPath: requireEnv("BUDGET_DATA_DIR"),
 })
 
-await migrateStorage(storage)
-
 const datasets = Array.from({ length: DATASETS }, (_, index) =>
   defineDataset(`budget.rows${index}`, { schema: [col("id", "string")] })
 )
-for (const dataset of datasets) await lake.createDataset(dataset)
+
+if (!process.env.SIXB_BRANCH) {
+  await migrateStorage(production)
+  for (const dataset of datasets) await productionLake.createDataset(dataset)
+}
+
+if (process.env.BUDGET_STEP === "branch") {
+  await production.branches?.create(BRANCH)
+  await productionLake.branches?.create(BRANCH)
+  await Promise.all([productionLake.close(), production.close()])
+  process.exit(0)
+}
+
+const { storage, lake } = process.env.SIXB_BRANCH
+  ? await openOnTheBranch()
+  : { storage: production, lake: productionLake }
 
 // One at a time: each start claims the run it queued, and a claim takes the oldest ready run.
 const runs: ProjectionRunClaim[] = []
@@ -67,6 +86,24 @@ await Promise.all([
 
 watch.stop()
 await Promise.all([lake.close(), storage.close()])
+if (process.env.SIXB_BRANCH) await Promise.all([productionLake.close(), production.close()])
+
+/** As `createSixb` opens a branch's providers, then waits for the test to start the load. */
+async function openOnTheBranch(): Promise<{ storage: PostgresStorage; lake: DuckLakeStorage }> {
+  const opened = {
+    storage: await requireBranches(production.branches).open(BRANCH),
+    lake: await requireBranches(productionLake.branches).open(BRANCH),
+  }
+  console.log("opened")
+
+  for await (const _ of console) break
+  return opened
+}
+
+function requireBranches<T>(branches: { open(name: string): Promise<T> } | undefined) {
+  if (!branches) throw new Error("[Test] Production's providers hold branches.")
+  return branches
+}
 
 async function repeat(work: () => Promise<void>): Promise<void> {
   while (going()) await work()

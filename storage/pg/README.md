@@ -127,9 +127,12 @@ An explicit `max` wins over a role's budget. Against `SIXB_DB_CONNECTIONS` it mu
 part, or the constructor throws and names the budget that would: a number the operator stated is
 one the database was sized for.
 
-What the budget leaves out: the connections a branch copy opens (`COPY_LANES` per side), and a
-branch process's second storage, which holds its own budget and is idle unless the branch reads
-production.
+A process on a branch (`SIXB_BRANCH`) gets a branch's budget, 6, whatever its role: it runs on
+production's database. Production's storage there only opens the branch (`createSixb`), so it takes
+no part of the budget: a pool of 1, whose connection closes a second after its last query. The
+branch's storage takes the budget.
+
+What the budget leaves out: the connections a branch copy opens (`COPY_LANES` per side).
 
 ### Behind a connection pooler
 

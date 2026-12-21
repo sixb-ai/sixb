@@ -92,6 +92,9 @@ import { PgWorkWakeups } from "./work-wakeups"
  */
 const LEASE_LOCK_TIMEOUT_MS = 1_000
 
+/** How long production's storage keeps its connection, in a process it only opens a branch for. */
+const OPENS_THE_BRANCH_IDLE_MS = 1_000
+
 export interface PostgresStorageOptions {
   /**
    * Full connection string (e.g. DATABASE_URL). Takes precedence over individual fields.
@@ -259,7 +262,11 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
       1,
       Math.round((options.shutdownTimeoutMillis ?? 5000) / 1000)
     )
-    this.poolSize = resolvePoolSize(options.max, readConnectionBudget())
+    const budget = readConnectionBudget()
+    // In a process on a branch, production's storage only opens the branch (`createSixb`), and the
+    // branch's storage takes the budget: one connection, let go a second after its last query.
+    const opensTheBranchOnly = budget.onBranch && branch === undefined
+    this.poolSize = opensTheBranchOnly ? 1 : resolvePoolSize(options.max, budget)
 
     const statementTimeoutMillis = resolveTimeoutMillis(
       options.statementTimeoutMillis,
@@ -305,7 +312,11 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
           }),
       ...(options.prepare !== undefined ? { prepare: options.prepare } : {}),
     }
-    this.sql = createPgClient({ ...client, max: this.poolSize })
+    this.sql = createPgClient({
+      ...client,
+      max: this.poolSize,
+      ...(opensTheBranchOnly ? { idleTimeoutMillis: OPENS_THE_BRANCH_IDLE_MS } : {}),
+    })
     this.leaseSql = createPgClient({ ...client, max: 1, lockTimeoutMillis: LEASE_LOCK_TIMEOUT_MS })
     this.wakeups = new PgWorkWakeups(this.sql, this.schemaName)
 

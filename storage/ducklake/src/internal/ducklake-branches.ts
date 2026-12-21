@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto"
 import { link, readdir, rm } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
+import { readConnectionBudget } from "@sixb/core/internal/machine"
 import type { Branches } from "@sixb/core/lake-storage"
 import { assertBranchName as assertCoreBranchName, LakeStorageError } from "@sixb/core/lake-storage"
 import type { DuckLakeCatalogOptions, DuckLakeStorageOptions } from "../types"
@@ -133,6 +134,11 @@ export class DuckLakeBranches<TLake> implements Branches<TLake> {
     assertBranchName(name)
 
     const found = await this.catalogs.find(name)
+
+    // In a process on a branch, main's lake only opens it (`createSixb`), and finding the branch
+    // attached main's catalog: let its connections go, as the branch's lake takes the budget.
+    if (readConnectionBudget().onBranch) await this.connections.releaseConnections()
+
     if (found === null) {
       throw new LakeStorageError(
         `[SixbDuckLake] This lake has no branch '${name}'. Create it first: lakeStorage.branches.create(${JSON.stringify(name)}).`
