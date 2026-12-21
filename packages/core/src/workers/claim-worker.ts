@@ -154,7 +154,7 @@ export abstract class ClaimWorker<T> extends Worker {
     let readyMs: number | null
     try {
       const asked = withinClaimTimeout(watch.nextReadyMs(), this.constructor.name)
-      const answered = await Promise.race([asked, untilAborted(woken)])
+      const answered = await unlessAborted(asked, woken)
       // Woken: there is nothing left to wait for.
       if (answered === undefined) {
         asked.catch(() => undefined)
@@ -218,6 +218,27 @@ function untilAborted(signal: AbortSignal): Promise<void> {
   if (signal.aborted) return Promise.resolve()
 
   return new Promise((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }))
+}
+
+/**
+ * `promise`'s value, or `undefined` once `signal` aborts first. The listener goes either way: an
+ * idle worker races one per look, and each one left behind would keep its signal alive until the
+ * next wake-up, which may be days away.
+ */
+async function unlessAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T | undefined> {
+  if (signal.aborted) return undefined
+
+  let onAbort: () => void = () => {}
+  const aborted = new Promise<undefined>((resolve) => {
+    onAbort = () => resolve(undefined)
+  })
+  signal.addEventListener("abort", onAbort, { once: true })
+
+  try {
+    return await Promise.race([promise, aborted])
+  } finally {
+    signal.removeEventListener("abort", onAbort)
+  }
 }
 
 /**
