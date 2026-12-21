@@ -80,10 +80,15 @@ import { type PgStoreClient, runPgTransaction } from "./transactions"
 import { PgWorkWakeups } from "./work-wakeups"
 
 /**
- * Connections lease renewals get, outside the pool: one-statement writes on a run's row, so two
- * let one wait on a row lock without holding up every other renewal. Opened on first use.
+ * Lease renewals run one after the other on a connection of their own, outside the pool, opened on
+ * first use. Each is a one-statement write on its run's row, and waits at most this long for that
+ * row's lock, so one that waits never holds up the others for longer.
+ *
+ * A renewal that gave up is tried again at the next one. A run's lease lasts 60 s and is renewed
+ * every 20 s, and its worker lets it go 10 s before it ends (`RUN_LEASE_MS`, `keepLease`): the try
+ * after a renewal that gave up still lands with those 10 s to spare, less the seconds both waited.
  */
-const LEASE_CONNECTIONS = 2
+const LEASE_LOCK_TIMEOUT_MS = 1_000
 
 export interface PostgresStorageOptions {
   /**
@@ -109,7 +114,7 @@ export interface PostgresStorageOptions {
 
   /**
    * Maximum number of connections in the pool. Defaults to 10. Lease renewals connect outside it,
-   * on up to 2 more, and workers listen for queued work on one more.
+   * on one more, and workers listen for queued work on another.
    */
   max?: number
   /** Concurrent root count/facet calculations per instance; defaults to 1. */
@@ -298,7 +303,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
       ...(options.prepare !== undefined ? { prepare: options.prepare } : {}),
     }
     this.sql = createPgClient({ ...client, max: this.poolSize })
-    this.leaseSql = createPgClient({ ...client, max: LEASE_CONNECTIONS })
+    this.leaseSql = createPgClient({ ...client, max: 1, lockTimeoutMillis: LEASE_LOCK_TIMEOUT_MS })
     this.wakeups = new PgWorkWakeups(this.sql, this.schemaName)
 
     this.#productionBranches = branch

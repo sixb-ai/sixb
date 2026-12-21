@@ -97,7 +97,7 @@ limit. Tested with pgvector 0.8.1.
 | Option | Default | Why you would set it |
 | --- | --- | --- |
 | `maxConcurrentAggregates` | `1` | Root count/facet calculations admitted at once; keep below `max` to leave connections for pages. Increase for larger database CPUs after measuring. |
-| `max` | `10` | Pool size. Size it per role, not per project — an API replica and a worker each get their own pool. A process that runs workers connects outside it too: up to 2 more for lease renewals, and 1 that listens for queued work. |
+| `max` | `10` | Pool size. Size it per role, not per project — an API replica and a worker each get their own pool. A process that runs workers connects outside it too: 1 more for lease renewals, and 1 that listens for queued work. |
 | `statementTimeoutMillis` | unset | A single stalled query can otherwise pin its connection until the process restarts. Keep it generous or unset for workers that run long bulk writes. |
 | `idleInTransactionSessionTimeoutMillis` | unset | Aborts transactions left open and idle, releasing the connection. |
 | `idleTimeoutMillis` | `60000` | Returns idle connections to the server. Longer keeps quiet apps warm, but holds slots: the pools of every role and replica must fit `max_connections`. |
@@ -164,6 +164,11 @@ A transaction that also updates the run, as a telemetry batch advancing its chec
 ending it, asks for `updatesRun` and locks `FOR UPDATE`: at SERIALIZABLE, its update would fail after
 a renewal committed beside it. Both are short. Sync, pipeline and workflow runs lock their rows only in short transactions
 that read and write the run itself, with no commit under them, and keep `FOR UPDATE`.
+
+Renewals run one after the other on one connection of their own, outside the pool, and each waits
+at most a second for its run's row (`lock_timeout`): one that waits never holds up the others for
+longer. It is tried again at the next renewal, 20 s later, which still lands 10 s before the worker
+would let the lease go.
 
 ### Work wake-ups
 
