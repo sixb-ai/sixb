@@ -33,6 +33,8 @@ Sixb packages are versioned independently. Each release entry names the packages
   leaves, so a deployment's three services take 26, and 46 during a deploy. Set
   `SIXB_DB_CONNECTIONS` to give a process more; options that don't fit it stop the process at
   startup. See [Database connections](docs/deployment/overview.md#database-connections).
+  not start on a migrated database, and a process of it left running fails every edit. To go back
+  to it, restore your backup.
 - A process that runs workers opens up to 3 PostgreSQL connections outside its pool: 2 to renew its
   runs and 1 to hear of queued work. Count them where the server's connections are few.
 - PostgreSQL 14 is the oldest version supported.

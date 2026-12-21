@@ -1864,7 +1864,6 @@ describe("Postgres storage migrations", () => {
   test("fresh schema installs the exact ontology table set, provenance columns, and no retired column", async () => {
     await withDatabase({}, async ({ sql }) => {
       expect((await readTableNames(sql)).filter((name) => name.startsWith("ontology_"))).toEqual([
-        "ontology_commit_touches",
         "ontology_commits",
         "ontology_link_overrides",
         "ontology_migration_run_lanes",
