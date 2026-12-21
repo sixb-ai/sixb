@@ -3,15 +3,21 @@ import { join } from "node:path"
 import { getApiPublicOrigin } from "@sixb/core/internal/runtime"
 import { loadProductionSixb } from "../src/lib/production"
 import type { ProductionRole } from "../src/lib/production-roles"
+import { constructedInRoles } from "./fixtures/production-role/sixb.config"
 
 const ENTRY = join(import.meta.dir, "fixtures", "production-role", "sixb.config.ts")
 const ROLES: readonly ProductionRole[] = ["web", "orchestrator", "worker", "worker-group"]
 
-const previousOrigin = process.env.SIXB_PUBLIC_ORIGIN
+const previous = {
+  SIXB_PUBLIC_ORIGIN: process.env.SIXB_PUBLIC_ORIGIN,
+  SIXB_ROLE: process.env.SIXB_ROLE,
+}
 
 afterEach(() => {
-  if (previousOrigin === undefined) delete process.env.SIXB_PUBLIC_ORIGIN
-  else process.env.SIXB_PUBLIC_ORIGIN = previousOrigin
+  for (const [name, value] of Object.entries(previous)) {
+    if (value === undefined) delete process.env[name]
+    else process.env[name] = value
+  }
 })
 
 describe("loadProductionSixb", () => {
@@ -25,6 +31,16 @@ describe("loadProductionSixb", () => {
       const { sixb } = await loadProductionSixb({ entry: ENTRY, role })
 
       expect(getApiPublicOrigin(sixb), role).toBe("https://shop.example.com")
+    }
+  })
+
+  // Reproduce: drop the `SIXB_ROLE` line from `loadProductionSixb`. Every role's providers then
+  // size their database connections as a script's, 20 where a web server's budget is 6.
+  test("says the role before the project constructs its providers", async () => {
+    for (const role of ROLES) {
+      await loadProductionSixb({ entry: ENTRY, role })
+
+      expect(constructedInRoles.at(-1)).toBe(role)
     }
   })
 

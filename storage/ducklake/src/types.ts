@@ -174,7 +174,8 @@ export interface DuckLakeStorageOptions {
    * How many lake operations run side by side on a PostgreSQL catalog, each on its own DuckDB
    * connection: writes, SQL transforms, metadata reads and pages of rows. Further ones wait their
    * turn. Every other catalog runs one at a time. Default: the cores, at most 4, one per 256 MiB of
-   * DuckDB's `memory_limit`, and one per two of `postgresPool.maxConnections` when it is set.
+   * DuckDB's `memory_limit`, one per two of `postgresPool.maxConnections` when it is set, and no
+   * more than the process's connection budget gives the lake (README, "Connections").
    */
   readonly maxConcurrentOperations?: number
   readonly secrets?: readonly DuckDbSecretOptions[]

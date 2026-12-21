@@ -1,6 +1,14 @@
 import { readFileSync } from "node:fs"
 import { availableParallelism, totalmem } from "node:os"
 
+export {
+  CATALOG_CONNECTIONS_PER_LAKE_OPERATION,
+  type ConnectionBudget,
+  connectionsFor,
+  readConnectionBudget,
+  STORAGE_CONNECTIONS_OUTSIDE_POOL,
+} from "./connections"
+
 /** What this process may use of the machine it runs on. */
 export interface Machine {
   /** Cores: the host's, or its cgroup's CPU quota when lower, rounded up. */

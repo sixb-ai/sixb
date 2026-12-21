@@ -42,6 +42,9 @@ export async function loadProductionSixb(
   options: ProductionRuntimeOptions
 ): Promise<{ entry: string; sixb: LoadedSixbHost; projectRoot: string; buildOutdir: string }> {
   const entry = await resolveRuntimeEntry(options)
+  // Before the project's code runs: the providers it constructs size their database connections
+  // for the role (`readConnectionBudget` in core).
+  process.env.SIXB_ROLE = options.role
   const sixb = await loadSixbFromEntry(entry)
   assertShareableProviders(sixb, options.role)
   recordApiPublicOrigin(sixb, options.publicOrigin)
