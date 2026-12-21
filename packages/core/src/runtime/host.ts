@@ -277,6 +277,7 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
       projectId: this.projectId,
       storage: options.storage,
       errorReporter,
+      outboxUpgrade: () => this.ontologyMaintenance.moveOutboxToEventLog(),
     })
     this.events = this.eventService
     this.logging = new LoggingService({

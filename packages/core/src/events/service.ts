@@ -38,6 +38,12 @@ export interface DomainEventServiceOptions {
   readonly storage: { readonly events: EventLogStorage; readonly wakeups?: WorkWakeups }
   /** Internal failure reporter. Defaults to the console when this runtime is used standalone. */
   readonly errorReporter?: ErrorReporter
+  /**
+   * Moves the events an earlier version left in its outbox into the log (`outbox-upgrade.ts`).
+   * Whatever takes a place in the log waits for it once per process: a subscriber placed before
+   * would receive those old events after newer ones.
+   */
+  readonly outboxUpgrade?: () => Promise<void>
 }
 
 export interface EventsReadInput {
@@ -109,11 +115,14 @@ export class DomainEventService implements DomainEventLog, ObjectEventHistory {
   private readonly log: EventLogStorage
   private readonly errorReporter: ErrorReporter
   private readonly feed: EventFeed
+  private readonly outboxUpgrade: (() => Promise<void>) | undefined
+  private outboxUpgraded: Promise<void> | undefined
 
   constructor(options: DomainEventServiceOptions) {
     this.projectId = options.projectId
     this.log = options.storage.events
     this.errorReporter = options.errorReporter ?? new SixbErrorReporter()
+    this.outboxUpgrade = options.outboxUpgrade
 
     const { wakeups } = options.storage
     this.feed = new EventFeed({
@@ -163,6 +172,8 @@ export class DomainEventService implements DomainEventLog, ObjectEventHistory {
     const types = resolveTypeFilter(input)
     if (limit <= 0 || types.length === 0) return []
 
+    await this.upgradeOutbox()
+
     const events: StoredDomainEvent[] = []
     for (let after = input.afterCursor; ; ) {
       const page = await this.page({
@@ -196,7 +207,8 @@ export class DomainEventService implements DomainEventLog, ObjectEventHistory {
     return event
   }
 
-  latestCursor(): Promise<string> {
+  async latestCursor(): Promise<string> {
+    await this.upgradeOutbox()
     return this.log.end({ projectId: this.projectId })
   }
 
@@ -205,6 +217,8 @@ export class DomainEventService implements DomainEventLog, ObjectEventHistory {
     input: EventsSubscribeInput,
     handler: (events: readonly StoredDomainEvent[]) => unknown
   ): Promise<() => void> {
+    await this.upgradeOutbox()
+
     const types = resolveTypeFilter(input)
     const follower = this.feed.follow(types)
 
@@ -228,6 +242,8 @@ export class DomainEventService implements DomainEventLog, ObjectEventHistory {
    * kept before this resolves.
    */
   async readAs(input: EventsReadAsInput, handler: EventBatchHandler): Promise<EventReader> {
+    await this.upgradeOutbox()
+
     const reader = { projectId: this.projectId, reader: input.reader }
     const { readers } = this.log
     let cursor = await readers.position(reader)
@@ -255,6 +271,17 @@ export class DomainEventService implements DomainEventLog, ObjectEventHistory {
         await place.close()
       },
     }
+  }
+
+  /** Runs the outbox upgrade once in this process; one that failed runs again on the next call. */
+  private upgradeOutbox(): Promise<void> {
+    if (!this.outboxUpgrade) return Promise.resolve()
+
+    this.outboxUpgraded ??= this.outboxUpgrade().catch((error: unknown) => {
+      this.outboxUpgraded = undefined
+      throw error
+    })
+    return this.outboxUpgraded
   }
 
   /** Where a subscription starts. A cursor that has expired fails here, before it is in place. */
