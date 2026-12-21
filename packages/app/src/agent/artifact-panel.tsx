@@ -12,6 +12,7 @@ import {
   createContext,
   memo,
   type ReactNode,
+  type RefObject,
   useCallback,
   useContext,
   useEffect,
@@ -153,6 +154,8 @@ export function ArtifactPanelRoot({
   const [drafts, setDrafts] = useState<ReadonlySet<string>>(NONE)
   const [revealCount, reveal] = useReducer((count: number) => count + 1, 0)
   const openerRef = useRef<HTMLElement | null>(null)
+  /** Whether the reader last used the panel by key, which then goes on from the row of tabs. */
+  const byKeyRef = useRef(false)
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: another conversation starts these over.
   useLayoutEffect(() => {
@@ -211,7 +214,9 @@ export function ArtifactPanelRoot({
       go(next)
       if (!wasShown) return
       if (next.shown === null) returnFocus()
-      else document.getElementById(tabElementId(idPrefix, next.shown))?.focus()
+      else if (byKeyRef.current) {
+        document.getElementById(tabElementId(idPrefix, next.shown))?.focus()
+      }
     },
     [go, current, returnFocus, idPrefix]
   )
@@ -305,6 +310,7 @@ export function ArtifactPanelRoot({
         onDrop={drop}
         onDraft={onDraft}
         onSlotHost={onSlotHost}
+        byKeyRef={byKeyRef}
       />
     ) : null
 
@@ -401,6 +407,7 @@ function PanelFrame({
   onDrop,
   onDraft,
   onSlotHost,
+  byKeyRef,
 }: {
   readonly tabs: PanelRowTabs
   readonly phone: boolean
@@ -412,6 +419,7 @@ function PanelFrame({
   readonly onDrop: (key: string) => void
   readonly onDraft: (key: string, ask: AskToDrop | null) => void
   readonly onSlotHost: (id: string, element: HTMLElement | null) => void
+  readonly byKeyRef: RefObject<boolean>
 }) {
   const messages = useAgentMessages().artifacts
   const row = useRef<HTMLElement>(null)
@@ -433,6 +441,12 @@ function PanelFrame({
     <TooltipProvider delayDuration={400}>
       <div
         data-artifact-panel=""
+        onPointerDownCapture={() => {
+          byKeyRef.current = false
+        }}
+        onKeyDownCapture={() => {
+          byKeyRef.current = true
+        }}
         className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background"
       >
         <header
@@ -521,6 +535,7 @@ const PanelTabContent = memo(function PanelTabContent({
 }) {
   const key = panelTargetKey(target)
   const element = useRef<HTMLDivElement>(null)
+  const focusedRef = useRef<HTMLElement | null>(null)
   const draft = useCallback((ask: AskToDrop | null) => onDraft(key, ask), [onDraft, key])
   const fullPageHref = target.type === "artifact" && pageLinks ? artifactTargetHref(target) : null
   const chrome = useMemo<ViewerChrome>(
@@ -537,6 +552,14 @@ const PanelTabContent = memo(function PanelTabContent({
     [shown, actions, narrow, draft, onDrop, key, fullPageHref, pageLinks]
   )
 
+  // Back in a tab, the keyboard goes on where it was: in the cell, or the words, last worked on.
+  // Focus held elsewhere stays there, and a touch would raise the on-screen keyboard.
+  useLayoutEffect(() => {
+    if (!shown || document.activeElement !== document.body) return
+    if (typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches) return
+    focusedRef.current?.focus({ preventScroll: true })
+  }, [shown])
+
   // What plays stops once the reader leaves it.
   useEffect(() => {
     if (shown) return
@@ -549,6 +572,10 @@ const PanelTabContent = memo(function PanelTabContent({
     <div
       ref={element}
       role="tabpanel"
+      onFocusCapture={({ target: focused }) => {
+        // A menu or a dialog the content opens is drawn elsewhere, and gone by then.
+        if (element.current?.contains(focused)) focusedRef.current = focused
+      }}
       id={`${id}-content`}
       aria-labelledby={id}
       aria-hidden={!shown}
