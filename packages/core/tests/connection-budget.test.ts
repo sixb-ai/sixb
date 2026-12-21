@@ -85,7 +85,9 @@ describe("a process's database connections", () => {
     expect(() => readConnectionBudget({ SIXB_DB_CONNECTIONS: "5" })).toThrow(
       "SIXB_DB_CONNECTIONS=5 is too few: a process needs at least 6"
     )
-    expect(() => readConnectionBudget({ SIXB_ROLE: "toString" })).toThrow("SIXB_ROLE is 'toString'")
+    expect(() => readConnectionBudget({ SIXB_ROLE: "toString" })).toThrow(
+      "[Sixb] SIXB_ROLE is 'toString', which is no role of `sixb serve` (web, orchestrator, worker, worker-group). Unset it: `sixb serve` sets it for the process it starts."
+    )
   })
 
   test("name the fewest connections that give the pool or the lake what an option asks", () => {
