@@ -8,6 +8,9 @@ Sixb packages are versioned independently. Each release entry names the packages
 
 - PostgreSQL tells idle workers of queued work, so a run starts at once instead of at the next look,
   and a run whose worker died is taken over as soon as its lease ends.
+- One run of a pipeline runs at a time: a source that changes while a run computes is read by the next
+  run, instead of by one beside it that could fail and leave the output stale. Different pipelines
+  still run side by side.
 
 ### Upgrade notes
 

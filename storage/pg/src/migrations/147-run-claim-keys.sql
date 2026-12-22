@@ -7,3 +7,7 @@
 -- other columns (`FOR NO KEY UPDATE`), goes on beside it. See README.md, "Run fences".
 CREATE UNIQUE INDEX idx_projection_runs_execution_key
   ON projection_runs (project_id, id, execution_token);
+
+-- A pipeline claim skips a pipeline whose run is running; each candidate looks that run up.
+CREATE INDEX idx_pipeline_runs_project_pipeline_running ON pipeline_runs (project_id, pipeline_id)
+  WHERE status = 'running';

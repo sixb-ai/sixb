@@ -972,8 +972,10 @@ for (const baseline of ["missing", "existing", "same-as-newer"] as const) {
         await output.writeRows(rows)
       })
     const pipeline = definePipeline("copy").then(step)
+    // Runs of one pipeline never overlap, but another pipeline may write the same output.
+    const other = definePipeline("copy-too").then(step)
     const runtime = createRuntime({
-      pipelines: [pipeline],
+      pipelines: [pipeline, other],
       datasets: [source, target],
       lakeStorage,
     })
@@ -981,7 +983,7 @@ for (const baseline of ["missing", "existing", "same-as-newer"] as const) {
     await ready
     try {
       await seedDatasetVersion(lakeStorage, source, [{ id: "42", name: "Samuel" }])
-      await runPipelineJob({ runtime, job: { id: "fast", pipelineId: pipeline.id } })
+      await runPipelineJob({ runtime, job: { id: "fast", pipelineId: other.id } })
     } finally {
       release()
     }

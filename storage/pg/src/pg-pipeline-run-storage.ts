@@ -39,6 +39,7 @@ import {
   lockPgRun,
   mayFinishPgRun,
   type PgRunExecutionColumns,
+  type PgRunGroup,
   type PgRunTable,
   pgRunExecutionFields,
   renewPgRun,
@@ -48,9 +49,17 @@ import { appendRunListFilters, hasEmptyStatuses, queryRunList } from "./run-list
 import { isUniqueViolation } from "./storage-errors"
 import { type PgStoreClient, runPgTransaction } from "./transactions"
 
+/** One run of a Pipeline runs at a time (see `PipelineRunStorage.claimNext`). */
+const ONE_RUN_PER_PIPELINE: PgRunGroup<PipelineRunRecord> = {
+  column: "pipeline_id",
+  of: (run) => run.pipelineId,
+  lockKey: (projectId, pipelineId) => `pipeline-runs:${JSON.stringify([projectId, pipelineId])}`,
+}
+
 const PIPELINE_RUNS: PgRunTable<PipelineRunDatabaseRow, PipelineRunRecord> = {
   name: "pipeline_runs",
   returning: "*",
+  group: ONE_RUN_PER_PIPELINE,
   toRun: rowToPipelineRunRecord,
   notFound: (projectId, id) =>
     new PipelineRunError(`[SixbPg] Pipeline run '${id}' not found for project '${projectId}'.`),

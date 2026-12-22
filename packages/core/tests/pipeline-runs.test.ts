@@ -181,6 +181,11 @@ describe("InMemoryPipelineRunStorage", () => {
       pipelineId: "customers",
       startedAt: new Date("2026-05-08T11:00:00.000Z"),
     })
+    await storage.pipelineRuns.finish({
+      id: "run-customers-a",
+      projectId: "my-app",
+      status: "succeeded",
+    })
     await startPipelineRun(storage, {
       id: "run-customers-z",
       projectId: "my-app",
