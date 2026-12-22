@@ -96,7 +96,7 @@ test("links to an object, and renames it, while another commit links to it", asy
 })
 
 // Orders are linked to a customer the upsert finds there: their links do not change. Removal proof:
-// in `appearingObjects`, keep the objects that exist.
+// in `followedObjects`, take every upserted object for one that appears.
 test("upserts an existing object beside an edit of one linked to it", async () => {
   await writer(storage, "seed").commit([create("order"), create("customer")])
   await writer(storage, "link").commit([linkTo("order", "customer")])
@@ -150,11 +150,13 @@ test("never deadlocks two commits that read each other's object", async () => {
   })
 })
 
-// The delete holds `c` and comes to want `a`, whose link it removes; the other holds `a` and wants
-// `c`. Removal proof: take 40P01 out of `RETRYABLE_TRANSACTION_CONFLICT_CODES`.
+// The first makes `d` again, whose link comes from `a`: it holds `c` and comes to want `a`. The other
+// deletes `a` and comes to want `c`. Removal proof: take 40P01 out of
+// `RETRYABLE_TRANSACTION_CONFLICT_CODES`.
 test("runs again a commit PostgreSQL ended to break a deadlock", async () => {
   await writer(storage, "seed").commit(["a", "b", "c", "d"].map((id) => create(id)))
   await writer(storage, "link").commit([linkTo("a", "d")])
+  await writer(storage, "delete").commit([remove("d")])
 
   await withShortWaits("deadlock_timeout", async (impatient) => {
     let retries = 0
@@ -162,24 +164,73 @@ test("runs again a commit PostgreSQL ended to break a deadlock", async () => {
       retries += 1
     }
     const locked = pauseBefore(impatient, "begin")
-    const deleting = writer(locked.storage, "deleting", { onSerializationRetry }).commit([
-      remove("d"),
+    const creating = writer(locked.storage, "creating", { onSerializationRetry }).commit([
+      create("d"),
       linkTo("c", "b"),
     ])
     await locked.reached
 
-    const renaming = writer(impatient, "renaming", { onSerializationRetry }).commit([
-      rename("a", "x"),
+    const deleting = writer(impatient, "deleting", { onSerializationRetry }).commit([
+      remove("a"),
       rename("c", "y"),
     ])
-    await waitForLockWait(test_.connectionString, renaming)
+    await waitForLockWait(test_.connectionString, deleting)
     locked.release()
 
+    await expect(creating).resolves.toMatchObject({ created: true })
     await expect(deleting).resolves.toMatchObject({ created: true })
-    await expect(renaming).resolves.toMatchObject({ created: true })
     expect(retries).toBe(1)
-    expect(await names()).toEqual({ a: "x", b: null, c: "y" })
+    expect(await names()).toEqual({ b: null, c: "y", d: null })
+    expect(await sql`SELECT 1 FROM links WHERE source_id = 'c'`).toHaveLength(1)
+    expect(await sql`SELECT 1 FROM links`).toHaveLength(1)
   })
+})
+
+// The delete leaves the source of the link unlocked, so the link itself has to hold it back: the
+// commit would go on, for what it reads next, from an expectation that no longer holds. Removal
+// proof: drop `FOR KEY SHARE` from `effectiveLinkLastCommits`, or from `readEffectiveLinkScopes`.
+test.each([
+  "link",
+  "scope",
+] as const)("holds the %s a commit expects from the delete of its target", async (expects) => {
+  await writer(storage, "seed").commit([create("a"), create("b")])
+  await writer(storage, "link").commit([linkTo("a", "b")])
+  const ref = { source: deviceRef("a"), linkId: "peers", target: deviceRef("b") }
+  const scope = { source: ref.source, linkId: ref.linkId }
+  const { links, linkScopes } = await storage.ontology.materializations.readState({
+    projectId: PROJECT,
+    objects: [],
+    links: [ref],
+    linkScopes: [scope],
+  })
+  const { lastCommitId } = links[0]!.effective!
+  const { fingerprint } = linkScopes[0]!
+
+  const paused = pauseBefore(storage, "finalize")
+  const expecting = writer(paused.storage, "expecting").materializer.edits.commit({
+    mode: "atomic",
+    source: { kind: "runtime", requestId: "expecting" },
+    operations: [rename("a", "expecting")],
+    expectedObjects: [],
+    expectedLinks: expects === "link" ? [{ ref, exists: true, lastCommitId }] : [],
+    expectedLinkScopes: expects === "scope" ? [{ ...scope, fingerprint }] : [],
+  })
+  await paused.reached
+
+  let deleted = false
+  const deleting = writer(storage, "deleting")
+    .commit([remove("b")])
+    .then(() => {
+      deleted = true
+    })
+  await waitForLockWait(test_.connectionString, deleting)
+  expect(deleted).toBe(false)
+
+  paused.release()
+  await expect(expecting).resolves.toMatchObject({ created: true })
+  await deleting
+  expect(await names()).toEqual({ a: "expecting" })
+  expect(await sql`SELECT 1 FROM links`).toHaveLength(0)
 })
 
 // The first commit finds no `a` to lock, then another creates it: unlocked, `a` could go while the

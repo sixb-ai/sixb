@@ -20,26 +20,23 @@ Sixb packages are versioned independently. Each release entry names the packages
   them, and a run that stops resumes without writing again what it had applied. An edit of an
   object a commit is writing waits for that commit: up to 1,000 rows, down to 250 once commits take
   over 2 seconds, or up to 20,000 objects that exchange unique values in a circle.
-- Deleting or restoring an object with hundreds of thousands of links takes no more memory than one
-  with a few thousand, and the objects it was linked to can be edited meanwhile. It still commits
-  whole.
+- Deleting, creating or restoring an object with hundreds of thousands of links no longer takes
+  gigabytes of memory, and still commits whole. The objects a deleted one was linked to can be edited
+  meanwhile.
 - `sixb serve` runs several projections and workflows at once on PostgreSQL.
 
 ### Upgrade notes
 
 - **Stop every process of the previous version, run `sixb db migrate`, then start this one.** The
   two versions do not run side by side. `sixb deploy` does this for you. The previous version does
-  not start on a migrated database: to go back to it, restore your backup.
+  not start on a migrated database, and a process of it left running fails every edit. To go back
+  to it, restore your backup.
 - Each process keeps its PostgreSQL connections within a budget: 8 for `serve web`, 6 for
   `serve orchestrator`, 12 for workers, 6 for a running branch, which reaches production's
   database, and 20 elsewhere. The storage's pool and the lake's operations default to what it
   leaves, so a deployment's three services take 26, and 46 during a deploy. Set
   `SIXB_DB_CONNECTIONS` to give a process more; options that don't fit it stop the process at
   startup. See [Database connections](docs/deployment/overview.md#database-connections).
-  not start on a migrated database, and a process of it left running fails every edit. To go back
-  to it, restore your backup.
-- A process that runs workers opens up to 3 PostgreSQL connections outside its pool: 2 to renew its
-  runs and 1 to hear of queued work. Count them where the server's connections are few.
 - PostgreSQL 14 is the oldest version supported.
 - Remove `maxStreamingReads` from your `DuckLakeStorage` options: it is gone.
   `maxConcurrentOperations` limits reads and writes together.

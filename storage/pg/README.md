@@ -293,10 +293,13 @@ absence another commit of those types could come to ask for.
 | a type's absent objects, 16 of them | who creates one of its objects one, exclusively; who relies on an absence all, shared; who may create one both: all, one of them exclusively | an object with no row to lock |
 | a unique property's values, 1 of 16 by value | who expects it free exclusively, who gives it to an object shared, as it writes | a value with no holder to lock |
 | the row in `objects` | `KEY SHARE` the target of a link, `SHARE` an expected object, `NO KEY UPDATE` a written one, `UPDATE` a deleted one | everything else, by type then primary id |
+| the row in `links` | `KEY SHARE` a link a commit expects | the delete of its target, which locks no source |
 | a unique property | commits that change its values shared, its preparation exclusively | taken just before the values are written |
 
-**A link belongs to its source.** Every write of a link locks its source as written and its target as
-existing. Whoever holds an object as deleted therefore holds back every change to its links.
+**A link belongs to its source.** An edit of a link locks its source as written and its target as
+existing. Whoever holds an object as deleted therefore holds back every edit of its links, and takes
+them away without a lock on their other ends. So a commit that expects a link holds its row too: with
+its source alone, the link could go with its target before the commit ends.
 
 | Commit | Reads before it locks | Locks | Then |
 | --- | --- | --- | --- |
@@ -305,7 +308,7 @@ existing. Whoever holds an object as deleted therefore holds back every change t
 | object restore | its execution | the same, its type's absence locks as one that may create it | an object that did not exist: reads its links, then holds the existence of their other ends |
 | object delete | its execution | the same, its row as deleted | reads its links, and leaves their other ends unlocked: its own row keeps the links still |
 | link write | its execution | identity; both types' links; source written, target existing | reads the link or its slot under the source's lock |
-| with expectations | its execution | the same, expected objects and links' sources as read; objects expected missing and values expected free, by their absence | a stale expectation is a read conflict |
+| with expectations | its execution | the same, expected objects and links' sources as read, then the expected links; objects expected missing and values expected free, by their absence | a stale expectation is a read conflict |
 | unique value | its execution | the same; as it writes, the property and the value, both shared | the primary key of `object_unique_values` gives it to one object |
 | telemetry append | its execution and run | identity; its types' objects; each object as written | newest reading decided under the object's lock |
 | chunk of a projection | its execution and run | identity; its types' objects and links; its roots' objects, as an upsert or a delete locks them, and its links as a link write does | reads their state and the source's roots, writes against the revisions it read |
@@ -353,8 +356,8 @@ statement for the connection. A table that grows fast outruns both: autovacuum a
 later at best, and a plan cached while it was empty costs a sequential scan at nothing, so it reads
 the whole table for each key.
 
-- **Lookups start from their keys.** The reads a chunk makes for its roots and links probe an index
-  from each requested key, in a `LATERAL` with `OFFSET 0` the planner cannot flatten: no join order
+- **Lookups start from their keys.** The reads a commit makes for the roots of a source and for links
+  probe an index from each requested key, in a `LATERAL` with `OFFSET 0` the planner cannot flatten: no join order
   can start from every row of the project, whatever the statistics say. The two indexes of link
   rows, by source and by target, each name their own end in their predicate, so a lookup by one end
   cannot read the other's index and filter every link row.

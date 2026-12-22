@@ -198,9 +198,6 @@ export function runConcurrentCommitsContractSuite<TStorage extends Storage>(
       })
     })
 
-    // The creator deletes nothing and the link's commit creates nothing: only the object's absence
-    // ties them. Removal proof, for PostgreSQL: in `acquire`, drop the absence locks of `missing`,
-    // and the link is refused although its target was there first.
     // Removal proof: in `planFollowingLinks`, ask for the links as `links` instead of
     // `incidentLinks`, which locks their sources. The edit then waits for the whole delete.
     test("edits an object while another one it is linked to is being deleted", async () => {
@@ -219,6 +216,9 @@ export function runConcurrentCommitsContractSuite<TStorage extends Storage>(
       })
     })
 
+    // The creator deletes nothing and the link's commit creates nothing: only the object's absence
+    // ties them. Removal proof, for PostgreSQL: in `acquire`, drop the absence locks of `missing`,
+    // and the link is refused although its target was there first.
     test("lets a link see its target being created", async () => {
       await withDevices(["a"], async (storage) => {
         const race = await overlap(

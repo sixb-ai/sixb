@@ -482,7 +482,7 @@ describe("ontology materializer edits", () => {
       dependencies: {
         batching: { statePageRows: 7, planChunkRows: 31 },
         observeCoreBuffer(boundary, rows) {
-          if (boundary === "edits.incident-links") {
+          if (boundary === "edits.following-links") {
             maxRetainedIncidentLinks = Math.max(maxRetainedIncidentLinks, rows)
           }
         },
