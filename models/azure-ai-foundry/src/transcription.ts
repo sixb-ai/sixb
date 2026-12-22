@@ -1,5 +1,6 @@
 import {
   defineModelRateCard,
+  estimateModelReservation,
   type ModelCostEstimate,
   ModelProviderError,
   type ModelRateCard,
@@ -60,6 +61,24 @@ const MEDIA_TYPES = Object.freeze(Object.keys(EXTENSIONS))
 
 /** A transcript of 25 MiB of audio is far smaller; Whisper's segments add a few times the text. */
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+
+/**
+ * The fewest bytes a second of speech takes, which bounds how long a file can run: WAV at 8 kHz,
+ * 8-bit mono, and a compressed format at 8 kbit/s, below what recorders write. Azure bills the
+ * duration it decodes, so a file sparser than this costs more than was reserved.
+ */
+const MIN_WAV_BYTES_PER_SECOND = 8_000
+const MIN_COMPRESSED_BYTES_PER_SECOND = 1_000
+
+/**
+ * What gpt-4o-transcribe and its mini take: 10 input tokens a second of audio, exactly, and up to
+ * 6 output tokens in fast English speech, with room for denser languages. The maxima are the
+ * context window and output limit OpenAI publishes.
+ */
+const TOKENS = {
+  input: { perSecond: 10, max: 16_000 },
+  output: { perSecond: 20, max: 2_000 },
+}
 
 /** AbortSignal.timeout's largest delay. */
 const MAX_TIMEOUT_MS = 2 ** 31 - 1
@@ -199,7 +218,10 @@ function transcriptionBinding(
         chunking: /-diarize$/i.test(found.modelName),
         ...(rateCard ? { rateCard } : {}),
         ...(settings.costEstimator || rateCard
-          ? { costEstimator: settings.costEstimator ?? transcriptionEstimator(rateCard!) }
+          ? {
+              costEstimator:
+                settings.costEstimator ?? transcriptionEstimator(rateCard!, found.modelName),
+            }
           : {}),
       })
     },
@@ -308,9 +330,25 @@ function publishedRateCard(deployment: AzureAIFoundryDeployment): ModelRateCard 
   return card ? defineModelRateCard(card) : undefined
 }
 
-function transcriptionEstimator(rateCard: ModelRateCard): TranscriptionCostEstimator {
+function transcriptionEstimator(
+  rateCard: ModelRateCard,
+  modelName: string
+): TranscriptionCostEstimator {
+  // Diarization splits long audio into chunks, each with a context of its own: no token bound.
+  const billsTokens = /^gpt-4o(-mini)?-transcribe$/i.test(modelName)
   return {
-    // Neither tokens nor duration can be read from the file before Azure decodes it.
+    estimateReservation: ({ sizeBytes, mediaType }) => {
+      const inputAudioMs = longestAudioMs(sizeBytes, mediaType)
+      const tokens = ({ perSecond, max }: { perSecond: number; max: number }) =>
+        Math.min(max, Math.ceil((inputAudioMs * perSecond) / 1_000))
+      return estimateModelReservation({
+        inputAudioMs,
+        ...(billsTokens
+          ? { inputTokens: tokens(TOKENS.input), outputTokens: tokens(TOKENS.output) }
+          : {}),
+        rateCard,
+      })
+    },
     estimate: ({ usage }): ModelCostEstimate => {
       // Text input tokens bill at another rate; they come only from a prompt, which is never sent.
       const details = object(usage.raw?.input_token_details)
@@ -319,4 +357,11 @@ function transcriptionEstimator(rateCard: ModelRateCard): TranscriptionCostEstim
       return rateModelCall({ usage, rateCard })
     },
   }
+}
+
+/** The longest a file of this size could run, its true duration unknown until Azure decodes it. */
+function longestAudioMs(sizeBytes: number, mediaType: string): number {
+  const bytesPerSecond =
+    EXTENSIONS[mediaType] === "wav" ? MIN_WAV_BYTES_PER_SECOND : MIN_COMPRESSED_BYTES_PER_SECOND
+  return Math.ceil((sizeBytes * 1_000) / bytesPerSecond)
 }

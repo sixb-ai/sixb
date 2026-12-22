@@ -21,6 +21,7 @@ import {
   type FoundryDeployments,
   type ResolvedDeployment,
 } from "./discovery"
+import { gptImageOutputTokens } from "./image-tokens"
 import { assertDeploymentKind } from "./kinds"
 import type { AzureAIFoundryModelMetadata } from "./provider"
 import { azurePublisher } from "./publisher"
@@ -43,6 +44,9 @@ export interface AzureAIFoundryImageModel extends ImageModel {
 
 /** Ten large PNGs in base64; a reply over it fails, keeping its request ID. */
 const MAX_RESPONSE_BYTES = 512 * 1024 * 1024
+
+/** What Azure adds to a prompt's own tokens: 4 in its replies so far. */
+const PROMPT_OVERHEAD_TOKENS = 10
 
 /** AbortSignal.timeout's largest delay. */
 const MAX_TIMEOUT_MS = 2 ** 31 - 1
@@ -262,7 +266,11 @@ function imageBinding(
           ? {
               costEstimator:
                 settings.costEstimator ??
-                imageEstimator(rateCard!, settings.rateCard ? true : published!.textOutput),
+                imageEstimator(
+                  rateCard!,
+                  settings.rateCard ? true : published!.textOutput,
+                  resolved.deployment.modelName
+                ),
             }
           : {}),
       })
@@ -435,13 +443,28 @@ function publishedPrice(deployment: AzureAIFoundryDeployment): PublishedImagePri
   return price && { card: defineModelRateCard(price.card), textOutput: price.textOutput }
 }
 
-function imageEstimator(rateCard: ModelRateCard, textOutput: boolean): ImageCostEstimator {
+function imageEstimator(
+  rateCard: ModelRateCard,
+  textOutput: boolean,
+  modelName: string
+): ImageCostEstimator {
   return {
-    // A per-image price bounds a call; token-priced output has no bound before the call.
-    estimateReservation: (input) =>
-      rateCard.images === undefined
-        ? undefined
-        : estimateModelReservation({ outputImages: input.n, rateCard }),
+    estimateReservation: ({ n, promptTokens, inputImages, dimensions }) => {
+      if (rateCard.input === undefined)
+        return estimateModelReservation({ outputImages: n, dimensions, rateCard })
+      // An edit is left unpriced once it ends, which would stop every call under the limit.
+      if (inputImages > 0) return undefined
+      const perImage = gptImageOutputTokens(modelName, dimensions)
+      if (perImage === undefined) return undefined
+      return estimateModelReservation({
+        // Azure bills the prompt for each image, a few tokens longer than its text.
+        inputTokens: n * (promptTokens + PROMPT_OVERHEAD_TOKENS),
+        outputTokens: n * perImage,
+        outputImages: n,
+        dimensions,
+        rateCard,
+      })
+    },
     estimate: ({ usage, dimensions }) => {
       const details = object(usage.raw?.input_tokens_details)
       // Image input tokens, from reference images, bill at a rate the card cannot hold; text

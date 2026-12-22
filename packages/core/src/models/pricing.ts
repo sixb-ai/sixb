@@ -117,6 +117,8 @@ export function estimateModelReservation(input: {
   readonly outputTokens?: number
   readonly outputImages?: number
   readonly inputCharacters?: number
+  /** The longest the audio sent could run, for a caller that can bound it. */
+  readonly inputAudioMs?: number
   readonly outputVideoMs?: number
   readonly dimensions?: ModelPricingDimensions
   readonly rateCard?: ModelRateCard
@@ -127,6 +129,7 @@ export function estimateModelReservation(input: {
     input.outputTokens,
     input.outputImages,
     input.inputCharacters,
+    input.inputAudioMs,
     input.outputVideoMs,
   ]
   if (!counts.every((n) => n === undefined || (Number.isSafeInteger(n) && n >= 0))) {
@@ -169,8 +172,11 @@ export function estimateModelReservation(input: {
     const perSecond = reservationPrice(card.videoOutputSeconds, input.dimensions)
     total += charge(input.outputVideoMs, perSecond * 1_000n)
   }
-  // Nothing measures an audio file's duration before it is sent.
-  if (card.audioInputSeconds !== undefined) return undefined
+  if (card.audioInputSeconds !== undefined) {
+    if (input.inputAudioMs === undefined) return undefined
+    const perSecond = reservationPrice(card.audioInputSeconds, input.dimensions)
+    total += charge(input.inputAudioMs, perSecond * 1_000n)
+  }
   if (card.characters !== undefined) {
     if (input.inputCharacters === undefined) return undefined
     total += charge(input.inputCharacters, reservationPrice(card.characters, input.dimensions))
