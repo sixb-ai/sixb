@@ -183,8 +183,8 @@ and their events appear commit by commit, and app edits and Actions go on betwee
 
 - **While a run is in progress**, some objects show the new version and others still the previous
   one. A workflow that needs the whole version waits for the run to end `succeeded`.
-- **An object with thousands of links** has them commit after it, up to 5,000 at a time. When its row
-  goes, they go before it.
+- **Links past 5,000 in one commit**, such as those of a country with every invoice, commit right
+  after their objects. When an object goes, they go before it.
 - **A run that fails keeps what it applied.** Its next attempt, or the run of the next version,
   finishes the work without writing the applied objects again.
 - **A run that ended `failed` starts over when the project starts**, once. So after you roll back a

@@ -867,6 +867,37 @@ export function runProjectionChunksContractSuite<TStorage extends Storage>(
       })
     })
 
+    // Removal proof: in `applyEntries` of `source-run.ts`, leave `outcome.pending` to the end of the
+    // run, which this version never reaches. In `applyLinks`, roll back whenever no link changes: the
+    // last page holds a link to a team that is missing, and its person stays pending.
+    test("give every object they applied its links when the version fails", async () => {
+      await withProject({ ...options, rows: 2 }, async (project) => {
+        const teams = ["t0", "t1", "t2"]
+        await project.run(teamsProjection.id, 1, teams.map(team))
+        await project.run(
+          visitsProjection.id,
+          1,
+          VISITORS.flatMap((id) =>
+            [...teams, "t8", "t9"].map((to) => linkEntry(linkTo(id, "visits", to)))
+          )
+        )
+
+        const refused = project.run(
+          peopleProjection.id,
+          1,
+          VISITORS.map((id) => person({ id, email: id === "p1" ? "p1@x.com" : "same@x.com" }))
+        )
+        await expect(refused).rejects.toThrow(UniqueValueViolationError)
+
+        const applied = await project.objects(Person.id)
+        expect(applied).toHaveLength(2)
+        expect(await project.links()).toEqual(
+          applied.flatMap((id) => teams.map((to) => `${id} visits ${to}`))
+        )
+        expect(await project.linksPending(peopleProjection.id)).toEqual([])
+      })
+    })
+
     // Removal proof: in `applyLinks`, leave `linksPending` empty, and nothing remembers the links a
     // run stopped at. In `close` of `source-run.ts`, close without `showLinksPending`: same.
     const outcomes = [
@@ -1401,6 +1432,15 @@ function openProject(storage: Storage, options: ProjectOptions) {
         1,
         teams.flatMap((id) => VISITORS.map((visitor) => linkEntry(linkTo(visitor, "visits", id))))
       )
+    },
+
+    async linksPending(projectionId: string): Promise<string[]> {
+      const refs = await storage.ontology.sources.listLinksPending({
+        projectId: PROJECT,
+        source: { projectionId },
+        limit: 100,
+      })
+      return refs.map(({ primaryId }) => primaryId)
     },
 
     async teamsAndLinks() {

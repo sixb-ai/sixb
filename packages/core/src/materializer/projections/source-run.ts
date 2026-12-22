@@ -43,7 +43,7 @@ const MOST_NAMED_VERSIONS = 20
  * 2. What the version no longer holds goes last, once the whole version is read.
  * 3. Entries blocked by a value another root of the run still holds are set aside, then applied in
  *    the order that frees each value before it is taken.
- * 4. An object that appears or goes with more links than one commit should hold has them shown
+ * 4. The links that do not fit in the commit of an object that appears or goes are shown right
  *    after it, or hidden before it, in commits of their own.
  * 5. The last commit closes the source: it now holds the version.
  */
@@ -159,7 +159,8 @@ export class ProjectionSourceRun {
       if (result) return result
     }
 
-    // They cannot end the run together: they apply like any others, and an empty commit closes.
+    // They cannot end the run, or not together: they apply like any others, and an empty commit
+    // closes.
     await this.applyEntries(last)
     await this.settleSetAside()
     await this.showLinksPending()
@@ -197,17 +198,22 @@ export class ProjectionSourceRun {
     return tried
   }
 
-  /** One chunk before the last, which sets its blocked entries aside. */
+  /**
+   * One chunk before the last, with the links around its objects, which sets its blocked entries
+   * aside. The links do not wait for the rest of the version: it may take long, or fail.
+   */
   private async applyEntries(entries: readonly SourceEntry[]): Promise<void> {
-    while (true) {
-      const { blocked, leaving } = await this.commit(entries, this.step)
-      if (leaving.length === 0) return this.setAside.add(blocked)
-
-      await this.commitLinks("hides", leaving)
+    let outcome = await this.commit(entries, this.step)
+    while (outcome.leaving.length > 0) {
+      await this.commitLinks("hides", outcome.leaving)
+      outcome = await this.commit(entries, this.step)
     }
+
+    await this.setAside.add(outcome.blocked)
+    await this.commitLinks("shows", outcome.pending)
   }
 
-  /** Shows the links of every object that has some pending, whichever run left it so. */
+  /** Shows the links of the objects a run that stopped left pending, this one or another. */
   private async showLinksPending(): Promise<void> {
     const limit = this.context.batching.statePageRows
     let after: OntologyObjectRef | undefined

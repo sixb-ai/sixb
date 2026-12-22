@@ -2,8 +2,9 @@
 
 A projection run brings its source, what the projection asserts, to one dataset version. It does so
 in commits of about a thousand rows, and each commit is complete: objects, links, unique values and
-events change together. Only the links of an object that has thousands of them come after it, or go
-before it. Other readers and writers see the version come in commit by commit.
+events change together. Where the objects of a commit have more links than it should hold, those
+left come right after them, or go before them. Other readers and writers see the version come in
+commit by commit.
 
 ```text
 entries of the dataset version
@@ -12,7 +13,6 @@ entries of the dataset version
   -> chunk: lock, read what its roots decide, plan, write, commit         (a few chunks side by side)
   -> roots the version no longer holds
   -> entries that waited for a value or a place another root held
-  -> links that did not fit in the commit of their object
   -> closing commit: the source holds the version
 ```
 
@@ -94,22 +94,22 @@ it ends with the process at the latest.
 ## Objects with many links
 
 An object that appears brings every link around it, whoever asserts it, and one that goes takes them
-all: a country can hold every invoice of the project. A commit changes `projectionChunkLinks` of them
-at most (5,000), so an object with more has them in commits of their own (`apply-links.ts`), one page
-after another:
+all: a country can hold every invoice of the project. A commit changes `projectionChunkLinks` of
+them at most (5,000), so an object with more, or the last ones of a chunk whose objects have more
+together, have them in commits of their own (`apply-links.ts`), one page after another:
 
 - **It appears first.** Its chunk commits the object, with the links that fit. Those left are shown
-  once everything else has applied.
+  right after, before the chunk counts as done: the rest of the version may take long, or fail.
 - **It goes last.** The chunk that would take it rolls back, commits hide its links as if it were
   gone, and the chunk applies again, with what others linked to it in the meantime. An object that
   goes only needs the links that exist: the others already lack an end.
 
 Until the links of an object are done, the source keeps its name (`linksPending`). Every run shows
-what is pending before it closes, whichever run left it, and decides from the object as it is by
-then: a run that stopped while it hid links may be followed by one whose version keeps the object. A
-hash could not tell, since the object already is what the source says, and an object an edit created
-has no root at all. A whole source has none pending: the closing commit clears them, and a chunk that
-would leave some cannot close.
+what one that stopped left pending before it closes, whichever run that was, and decides from the
+object as it is by then: a run that stopped while it hid links may be followed by one whose version
+keeps the object. A hash could not tell, since the object already is what the source says, and an
+object an edit created has no root at all. A whole source has none pending: the closing commit
+clears them, and a chunk that would leave some cannot close.
 
 Whoever touches one of these links meanwhile leaves it right, since a link is decided from its ends,
 its assertions and its edits, never from how far a run went. A page locks what an edit of its links

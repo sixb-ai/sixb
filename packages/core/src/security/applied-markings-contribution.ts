@@ -9,7 +9,7 @@ import { registeredSteps } from "./marking-propagation"
 import { type ProjectionKeyTarget, projectionSurplus } from "./projection-markings"
 
 /** A version a source names, and so one the lake can be asked for. */
-export type AppliedVersion = Extract<ActiveOntologySource, SourceVersion>
+type AppliedVersion = Extract<ActiveOntologySource, SourceVersion>
 
 export type SourceProjection = ObjectProjectionDefinition | LinkProjectionDefinition
 

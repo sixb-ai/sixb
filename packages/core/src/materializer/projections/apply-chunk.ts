@@ -62,11 +62,13 @@ export interface ChunkOutcome {
    * applies once those links went (`applyLinks`).
    */
   readonly leaving: readonly OntologyObjectRef[]
+  /** The objects the chunk brought whose links did not all fit in its commit: they come next. */
+  readonly pending: readonly OntologyObjectRef[]
   /** How many links went or appeared with their objects. */
   readonly links: number
 }
 
-const NOTHING: ChunkOutcome = { result: null, blocked: [], leaving: [], links: 0 }
+const NOTHING: ChunkOutcome = { result: null, blocked: [], leaving: [], pending: [], links: 0 }
 
 /**
  * Applies some roots of a dataset version in one commit: what the source asserts of them, the
@@ -75,7 +77,7 @@ const NOTHING: ChunkOutcome = { result: null, blocked: [], leaving: [], links: 0
  * is left.
  *
  * An object that appears brings the links around it, whoever asserts them, as far as one commit
- * should hold. The others have their links pending, which later commits show.
+ * should hold. The others have their links pending, which the next commits show.
  *
  * A chunk that closes its run leaves nothing out: when an entry is blocked, or a link has to wait,
  * it rolls back and the run applies the rest first.
@@ -173,12 +175,12 @@ async function applyInTransaction(
     throw new RolledBackCommit<ChunkOutcome>({ ...NOTHING, blocked })
   }
 
-  const linksPending = { added: incident.pending, settled: leaving }
+  const { pending } = incident
   const result = await finishSourceCommit(context, storage, session, chunk, {
-    write: { writes, deletes, linksPending },
+    write: { writes, deletes, linksPending: { added: pending, settled: leaving } },
     work,
   })
-  return { ...NOTHING, result, blocked, links: incident.links.length }
+  return { ...NOTHING, result, blocked, pending, links: incident.links.length }
 }
 
 /**
