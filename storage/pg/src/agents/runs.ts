@@ -35,6 +35,7 @@ import {
   type StartAgentRunInput,
   type SubagentRunRecord,
 } from "@sixb/core/storage"
+import { renewPgLease } from "../lease-renewal"
 import type { SQLClient, SqlParameter } from "../pg-client"
 import { appendRunListFilters, hasEmptyStatuses, queryRunList } from "../run-list-query"
 import { isUniqueViolation } from "../storage-errors"
@@ -333,7 +334,7 @@ export class PgAgentRunStore implements AgentRunStore {
   async confirmExecutionOwnership(
     input: ConfirmAgentRunExecutionOwnershipInput
   ): Promise<AgentRunRecord> {
-    return runPgTransaction(this.leases, async (tx) => {
+    return renewPgLease(this.leases, async (tx) => {
       const run = await this.lockRunning(tx, input.projectId, input.id)
       if (run.execution_token !== input.executionToken) {
         throw new AgentStorageError(

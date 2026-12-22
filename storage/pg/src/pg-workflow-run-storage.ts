@@ -98,6 +98,7 @@ import {
   WorkflowRunError,
 } from "@sixb/core/storage"
 import { queryLatestRunsByOwnerId } from "./latest-run-query"
+import { renewPgLease } from "./lease-renewal"
 import type { SQLClient, SqlParameter } from "./pg-client"
 import {
   handBackPgRun,
@@ -1548,7 +1549,9 @@ export class PgWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunStorag
   }
 
   async renew(input: RenewWorkflowAgentNodeRunInput): Promise<boolean> {
-    const rows = await this.leases`
+    const rows = await renewPgLease(
+      this.leases,
+      (sql) => sql`
       UPDATE workflow_agent_node_runs
       SET execution_lease_expires_at = now() + ${RUN_LEASE_MS} * interval '1 millisecond'
       WHERE project_id = ${input.projectId} AND node_run_id = ${input.nodeRunId}
@@ -1556,6 +1559,7 @@ export class PgWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunStorag
         AND execution_lease_expires_at > clock_timestamp()
       RETURNING node_run_id
     `
+    )
     return rows.length > 0
   }
 

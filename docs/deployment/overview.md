@@ -134,9 +134,29 @@ services: {
 - **A catalog elsewhere**: the lake's share is counted even when its catalog lives on another database. Leave `SIXB_DB_CONNECTIONS` out and set `max` to give the pool those connections.
 - **Branch copies**: while it copies a branch's data, the `branches` worker opens up to 4 more for each copy, two copies at a time: 8 at most. Give it a larger budget to copy faster: with `SIXB_DB_CONNECTIONS=30`, a copy runs on 4 lanes and opens up to 10 more.
 - **Slow work**: transactions, searches, lists and counts leave one connection of each pool free, so opening an object and `/ready` stay fast beside them.
-- **PgBouncer**: use session mode. In transaction mode, `LISTEN` hears nothing, so workers look for queued work every second instead of starting it at once.
 
 Each connection's `application_name` says which service opened it, such as `sixb workers`, and `sixb workers lake` for the lake's catalog, so `pg_stat_activity` shows where they go.
+
+### Behind PgBouncer
+
+Use session mode, with a `default_pool_size` that holds the connections above. In transaction mode, `LISTEN` hears nothing, so workers look for queued work every second instead of starting it at once.
+
+PgBouncer refuses a connection that starts with settings it was not told to ignore:
+
+```ini
+ignore_startup_parameters = search_path, enable_incremental_sort, jit
+```
+
+Ignored, they no longer reach PostgreSQL, so give them to the database user. Without its `search_path`, the storage's schema, migrations succeed and everything else fails with `relation "objects" does not exist`. The two others keep searches fast.
+
+```sql
+ALTER ROLE app IN DATABASE app SET search_path = sixb;
+ALTER ROLE app IN DATABASE app SET enable_incremental_sort = off;
+ALTER ROLE app IN DATABASE app SET jit = off;
+```
+
+- **Timeouts**: `statementTimeoutMillis` and `idleInTransactionSessionTimeoutMillis` add `statement_timeout` and `idle_in_transaction_session_timeout` to both lists.
+- **Branches**: connect the processes that create or run them to PostgreSQL directly. Never ignore `role`: a branch would act as production's user, on production's tables.
 
 ## Scaling and health
 

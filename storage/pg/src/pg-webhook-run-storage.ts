@@ -13,6 +13,7 @@ import type {
   WebhookRunStorage,
 } from "@sixb/core/storage"
 import { canRetryWebhookRun, WEBHOOK_RUN_FAILURE_CODES, WebhookRunError } from "@sixb/core/storage"
+import { renewPgLease } from "./lease-renewal"
 import type { SqlParameter } from "./pg-client"
 import { appendRunListFilters, hasEmptyStatuses, queryRunList } from "./run-list-query"
 import { isUniqueViolation } from "./storage-errors"
@@ -96,12 +97,15 @@ export class PgWebhookRunStorage implements WebhookRunStorage {
   }
 
   async renewLease(input: RenewWebhookRunInput): Promise<boolean> {
-    const updated = await this.leases<WebhookRunDatabaseRow[]>`
+    const updated = await renewPgLease(
+      this.leases,
+      (sql) => sql<WebhookRunDatabaseRow[]>`
       UPDATE webhook_runs SET execution_lease_expires_at = ${input.leaseExpiresAt}
       WHERE project_id = ${input.projectId} AND id = ${input.id} AND status = ${"running"}
         AND execution_token = ${input.executionToken}
       RETURNING *
     `
+    )
     return updated.length > 0
   }
 

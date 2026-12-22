@@ -62,8 +62,6 @@ export interface CreatePgClientOptions {
   readonly statementTimeoutMillis?: number
   /** Per-connection `idle_in_transaction_session_timeout` (ms). Unset = no timeout. */
   readonly idleInTransactionSessionTimeoutMillis?: number
-  /** Per-connection `lock_timeout` (ms): how long a statement waits for a lock. Unset = no limit. */
-  readonly lockTimeoutMillis?: number
   /** Seconds to wait when establishing a connection. Default 10. */
   readonly connectTimeoutMillis?: number
   /**
@@ -101,7 +99,8 @@ const DEFAULT_CONNECT_TIMEOUT_SECONDS = 10
 
 /** Build a configured porsager `postgres` pool. */
 export function createPgClient(options: CreatePgClientOptions): SQL {
-  // GUCs applied to every connection at startup.
+  // GUCs applied to every connection at startup. A pooler refuses those it was not told to ignore,
+  // so each has its place in `docs/deployment/overview.md` ("Behind PgBouncer").
   const connection: Record<string, string | number | boolean> = {
     search_path: options.schemaName,
     // PostgreSQL costs an incremental sort as if its presorted key had many values. Over a sort
@@ -118,9 +117,6 @@ export function createPgClient(options: CreatePgClientOptions): SQL {
   }
   if (options.idleInTransactionSessionTimeoutMillis !== undefined) {
     connection.idle_in_transaction_session_timeout = options.idleInTransactionSessionTimeoutMillis
-  }
-  if (options.lockTimeoutMillis !== undefined) {
-    connection.lock_timeout = options.lockTimeoutMillis
   }
   if (options.applicationName !== undefined) {
     connection.application_name = options.applicationName
