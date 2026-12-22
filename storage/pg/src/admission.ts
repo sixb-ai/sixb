@@ -4,7 +4,7 @@ import type { SQL } from "./pg-client"
 /**
  * What may keep an operation on a pool connection.
  *
- * - `short`: nothing: a read of objects by id, a claim, a one-statement write.
+ * - `short`: nothing: a read of objects by id, a claim, a run's admission, a one-statement write.
  * - `write`: the locks others hold: a transaction that writes.
  * - `scan`: the rows it reads: a search, a list, a history.
  * - `aggregate`: the same, for a count, a facet or a summary, which cost the database more CPU.
