@@ -45,12 +45,22 @@ const LINK_ROWS: Readonly<Record<IncidentLinkKind, readonly LinkRows[]>> = {
   ],
 }
 
-const QUERIES: Readonly<Record<IncidentLinkKind, Readonly<Record<Side, string>>>> = {
+const QUERIES: Readonly<Record<IncidentLinkKind, LinkQueries>> = {
   effective: linkQueries(LINK_ROWS.effective),
   asserted: linkQueries(LINK_ROWS.asserted),
 }
 
-/** A page of the links around some objects: each end is a range of one index a table. */
+interface LinkQueries {
+  /** The places of the ends that have a link, in order. */
+  readonly linked: string
+  /** The first links of one end, after a given one. */
+  readonly page: Readonly<Record<Side, string>>
+}
+
+/**
+ * A page of the links around some objects: each end is a range of one index a table. Most objects
+ * that appear have none, so one statement says first which ends have any.
+ */
 export function listSqliteIncidentLinks(
   db: Database,
   projectId: string,
@@ -60,10 +70,11 @@ export function listSqliteIncidentLinks(
   const most = input.limit + 1
   const found: FoundIncidentLink[] = []
 
-  for (const [index, { ref, side, after }] of ends.entries()) {
+  for (const index of linkedEnds(db, projectId, input.kind, ends)) {
     if (found.length === most) break
 
-    const links = db.query(QUERIES[input.kind][side]).all({
+    const { ref, side, after } = ends[index]!
+    const links = db.query(QUERIES[input.kind].page[side]).all({
       ":project": projectId,
       ":type": ref.objectTypeId,
       ":id": ref.primaryId,
@@ -77,8 +88,41 @@ export function listSqliteIncidentLinks(
   return incidentLinkPage(input, ends, found)
 }
 
-function linkQueries(rows: readonly LinkRows[]): Readonly<Record<Side, string>> {
-  return { source: linksOfEnd(rows, "source"), target: linksOfEnd(rows, "target") }
+function linkedEnds(
+  db: Database,
+  projectId: string,
+  kind: IncidentLinkKind,
+  ends: readonly IncidentLinkEnd[]
+): readonly number[] {
+  const requested = ends.map(({ ref, side }) => [side, ref.objectTypeId, ref.primaryId])
+  const rows = db
+    .query(QUERIES[kind].linked)
+    .all({ ":project": projectId, ":ends": JSON.stringify(requested) }) as {
+    readonly place: number
+  }[]
+  return rows.map(({ place }) => place)
+}
+
+function linkQueries(rows: readonly LinkRows[]): LinkQueries {
+  const sides = ["source", "target"] as const
+  const anyOf = (side: Side) =>
+    rows.map(
+      ({ table, ids, where }) => `EXISTS (
+        SELECT 1 FROM ${table} AS held
+        WHERE ${where} AND held.${side}_type_id = ends.value ->> 1
+          AND held.${ids[side]} = ends.value ->> 2
+      )`
+    )
+
+  return {
+    linked: `
+      SELECT ends.key AS place FROM json_each(:ends) AS ends
+      WHERE ${sides
+        .map((side) => `(ends.value ->> 0 = '${side}' AND (${anyOf(side).join(" OR ")}))`)
+        .join(" OR ")}
+      ORDER BY ends.key`,
+    page: { source: linksOfEnd(rows, "source"), target: linksOfEnd(rows, "target") },
+  }
 }
 
 function linksOfEnd(rows: readonly LinkRows[], side: Side): string {
