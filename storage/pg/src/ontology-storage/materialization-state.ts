@@ -212,6 +212,10 @@ export class PgMaterializationStateReader {
     return state!
   }
 
+  /**
+   * The state of some links. Each is looked up on its own (`OFFSET 0`): joined, a plan made on
+   * statistics older than the links walks all those of an object for each one.
+   */
   async linkStates(refs: readonly OntologyLinkRef[]): Promise<readonly MaterializationLinkState[]> {
     if (refs.length === 0) return []
     const requested = refs.map((ref) => ({
@@ -232,9 +236,16 @@ export class PgMaterializationStateReader {
             target_type_id TEXT, target_id TEXT
           )
         )
-        SELECT links.* FROM links
-        JOIN requested USING (source_type_id, source_id, link_id, target_type_id, target_id)
-        WHERE links.project_id = ${this.projectId}
+        SELECT held.* FROM requested CROSS JOIN LATERAL (
+          SELECT links.* FROM links
+          WHERE links.project_id = ${this.projectId}
+            AND links.source_type_id = requested.source_type_id
+            AND links.source_id = requested.source_id
+            AND links.link_id = requested.link_id
+            AND links.target_type_id = requested.target_type_id
+            AND links.target_id = requested.target_id
+          OFFSET 0
+        ) AS held
       `,
       activeSourceRows(
         this.sql,
@@ -248,12 +259,17 @@ export class PgMaterializationStateReader {
             target_type_id TEXT, target_primary_id TEXT
           )
         )
-        SELECT overrides.* FROM ontology_link_overrides AS overrides
-        JOIN requested USING (
-          source_type_id, source_primary_id, link_id, target_type_id, target_primary_id
-        )
-        WHERE overrides.project_id = ${this.projectId}
-          AND overrides.identity_kind = 'edge'
+        SELECT held.* FROM requested CROSS JOIN LATERAL (
+          SELECT overrides.* FROM ontology_link_overrides AS overrides
+          WHERE overrides.project_id = ${this.projectId}
+            AND overrides.identity_kind = 'edge'
+            AND overrides.source_type_id = requested.source_type_id
+            AND overrides.source_primary_id = requested.source_primary_id
+            AND overrides.link_id = requested.link_id
+            AND overrides.target_type_id = requested.target_type_id
+            AND overrides.target_primary_id = requested.target_primary_id
+          OFFSET 0
+        ) AS held
       `,
       this.sql<LinkSlotOverrideRow[]>`
         WITH requested AS (
@@ -261,10 +277,15 @@ export class PgMaterializationStateReader {
             source_type_id TEXT, source_primary_id TEXT, link_id TEXT
           )
         )
-        SELECT overrides.* FROM ontology_link_overrides AS overrides
-        JOIN requested USING (source_type_id, source_primary_id, link_id)
-        WHERE overrides.project_id = ${this.projectId}
-          AND overrides.identity_kind = 'slot'
+        SELECT held.* FROM requested CROSS JOIN LATERAL (
+          SELECT overrides.* FROM ontology_link_overrides AS overrides
+          WHERE overrides.project_id = ${this.projectId}
+            AND overrides.identity_kind = 'slot'
+            AND overrides.source_type_id = requested.source_type_id
+            AND overrides.source_primary_id = requested.source_primary_id
+            AND overrides.link_id = requested.link_id
+          OFFSET 0
+        ) AS held
       `,
     ])
     const effective = new Map(
@@ -327,11 +348,12 @@ export class PgMaterializationStateReader {
     })
   }
 
+  /** The members a commit expects of some scopes, held as `effectiveLinkLastCommits` holds links. */
   async linkScopeRevisions(
     scopes: readonly { readonly source: OntologyObjectRef; readonly linkId: string }[]
   ): Promise<readonly MaterializationLinkScopeRevision[]> {
     if (scopes.length === 0) return []
-    return (await this.readEffectiveLinkScopes(scopes)).revisions
+    return (await this.readEffectiveLinkScopes(scopes, { held: true })).revisions
   }
 
   async linkSlotStates(
@@ -399,7 +421,8 @@ export class PgMaterializationStateReader {
   }
 
   private async readEffectiveLinkScopes(
-    scopes: readonly { readonly source: OntologyObjectRef; readonly linkId: string }[]
+    scopes: readonly { readonly source: OntologyObjectRef; readonly linkId: string }[],
+    { held = false }: { readonly held?: boolean } = {}
   ): Promise<{
     readonly revisions: readonly MaterializationLinkScopeRevision[]
     readonly effective: ReadonlyMap<string, EffectiveLinkSnapshot | null>
@@ -433,6 +456,7 @@ export class PgMaterializationStateReader {
           FROM links
           JOIN requested USING (source_type_id, source_id, link_id)
           WHERE links.project_id = ${this.projectId}
+          ${held ? this.sql`FOR KEY SHARE OF links` : this.sql``}
         )
         SELECT * FROM selected
         WHERE (${scopeCursor}::text IS NULL OR (scope_sort_key, link_sort_key) >
@@ -503,6 +527,11 @@ export class PgMaterializationStateReader {
     )
   }
 
+  /**
+   * The revisions of links a commit expects, held until it ends. Their sources are locked, which
+   * keeps out every edit of them but one: a link goes with its target, whose delete leaves the
+   * source unlocked.
+   */
   async effectiveLinkLastCommits(
     refs: readonly OntologyLinkRef[]
   ): Promise<ReadonlyMap<string, string | null>> {
@@ -525,6 +554,7 @@ export class PgMaterializationStateReader {
       SELECT links.* FROM links
       JOIN requested USING (source_type_id, source_id, link_id, target_type_id, target_id)
       WHERE links.project_id = ${this.projectId}
+      FOR KEY SHARE OF links
     `
     return new Map(
       rows.map((row) => [linkRefKey(linkRefFromColumns(row)), row.last_commit_id] as const)
