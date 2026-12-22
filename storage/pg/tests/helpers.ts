@@ -8,6 +8,8 @@ export interface TestStorageOptions {
   readonly migrate?: boolean
   /** Start with only the first `migrateThrough` migrations applied, history included. */
   readonly migrateThrough?: number
+  /** The connections its pool opens at most, `TEST_POOL_SIZE` by default. */
+  readonly max?: number
 }
 
 export interface TestStorage {
@@ -31,7 +33,7 @@ const databases = new WeakMap<PostgresStorage, string>()
 const templates = new Map<number, Promise<string>>()
 let admin: SQL | undefined
 
-/** The connections a test storage's pool opens at most. */
+/** The connections a test storage's pool opens at most, unless it asks for others. */
 export const TEST_POOL_SIZE = 5
 
 export async function createTestStorage(options: TestStorageOptions = {}): Promise<TestStorage> {
@@ -53,7 +55,7 @@ export async function createTestStorage(options: TestStorageOptions = {}): Promi
   const storage = new PostgresStorage({
     connectionString,
     schemaName: SCHEMA_NAME,
-    max: TEST_POOL_SIZE,
+    max: options.max ?? TEST_POOL_SIZE,
     shutdownTimeoutMillis: 1000,
   })
   databases.set(storage, database)
