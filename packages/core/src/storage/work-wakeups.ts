@@ -103,10 +103,15 @@ type WorkStores = Required<
 export function announceReadyWork(stores: WorkStores, wakeups: InProcessWakeups): void {
   const { syncRuns, pipelineRuns, projectionRuns, workflowRuns, agents, jobs } = stores
 
-  // Runs of one sync, and of one object or link projection, go one at a time: an end lets the next
-  // one start.
+  // Runs of one sync, of one pipeline, and of one object or link projection, go one at a time: an end
+  // lets the next one start.
   announceAfter(wakeups, syncRuns, ["queue", "handBack", "finish", "cancelLost"], () => "sync")
-  announceAfter(wakeups, pipelineRuns, ["queue", "handBack"], () => "pipeline")
+  announceAfter(
+    wakeups,
+    pipelineRuns,
+    ["queue", "handBack", "finish", "cancelLost"],
+    () => "pipeline"
+  )
   announceAfter(wakeups, projectionRuns, ["queue", "handBack", "finish"], () => "projection")
 
   // An end frees room under the run's key and among its siblings, and a wake makes its parent due.

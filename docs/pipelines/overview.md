@@ -70,6 +70,8 @@ export const prepareCampaigns = definePipeline("prepare-campaigns")
   .then(cleanNames)
 ```
 
+One run of a pipeline runs at a time: a new run waits for the one in progress, and triggers that arrive meanwhile join it. The run that waited reads the newest version of its inputs when it starts, so the output ends up to date. Different pipelines run side by side.
+
 ## TypeScript steps
 
 Use `.run()` instead of `.sql()` when a transform needs your own code or a library.

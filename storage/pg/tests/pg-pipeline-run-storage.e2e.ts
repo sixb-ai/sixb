@@ -145,6 +145,11 @@ describe("PgPipelineRunStorage", () => {
       projectId: "my-app",
       pipelineId: "customers",
     })
+    await storage.pipelineRuns.finish({
+      id: "run-customers-a",
+      projectId: "my-app",
+      status: "succeeded",
+    })
     await startTestPipelineRun(storage, {
       id: "run-customers-z",
       projectId: "my-app",

@@ -54,6 +54,10 @@ or a step's next attempt came round.
 | `workflow`   | workflow run records (storage)                | orchestrator (scheduled), or API run-request                          |
 | `agent`      | agent runs and workflow agent nodes (storage) | a posted agent-thread message; the workflow worker, for an agent step |
 
+One run of a sync, of a pipeline, or of an object or link projection runs at a time, however many
+slots its workers have: the next one waits, queued, for the running one to end. Runs of different
+ones go side by side, and so do a workflow's, unless it sets a concurrency key.
+
 Actions have no queue and no worker.
 
 ### Run records

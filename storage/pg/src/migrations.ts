@@ -521,7 +521,7 @@ export const postgresStorageMigrations = defineStorageMigrations<PostgresMigrati
     pgSql("144-projection-runs-one-at-a-time", projectionRunsOneAtATimeSql),
     pgSql("145-source-assertion-revisions", sourceAssertionRevisionsSql),
     pgSql("146-source-root-hashes", sourceRootHashesSql),
-    pgSql("147-projection-run-fence-key", projectionRunFenceKeySql),
+    pgSql("147-run-claim-keys", runClaimKeysSql),
     pgSql("148-work-wakeups", workWakeupsSql),
   ],
 })
@@ -711,7 +711,5 @@ import sourceAssertionRevisionsSql from "./migrations/145-source-assertion-revis
   type: "text",
 }
 import sourceRootHashesSql from "./migrations/146-source-root-hashes.sql" with { type: "text" }
-import projectionRunFenceKeySql from "./migrations/147-projection-run-fence-key.sql" with {
-  type: "text",
-}
+import runClaimKeysSql from "./migrations/147-run-claim-keys.sql" with { type: "text" }
 import workWakeupsSql from "./migrations/148-work-wakeups.sql" with { type: "text" }

@@ -144,7 +144,7 @@ its execution token. A replacement's staging and commit lock it `FOR KEY SHARE`,
 under `FOR UPDATE`, the run's own lease renewal would wait for the whole commit, and a commit longer
 than the lease would lose the run it is committing for.
 
-Migration `147-projection-run-fence-key` adds a plain unique index on
+Migration `147-run-claim-keys` adds a plain unique index on
 `(project_id, id, execution_token)`, which makes the token a key column. PostgreSQL then sorts the
 writes to a run's row:
 

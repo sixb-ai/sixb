@@ -65,9 +65,9 @@ hands nothing back.
 
 `ClaimWorker` is what the three share: the slots and the claim loop. Each says only what it claims
 and how it holds it. A worker with nothing to take looks again when work may be ready (see "Waiting
-for work"), or as soon as a run it held ends, since that may leave the next run of the same sync or
-object or link projection ready. Runs of one pipeline have no such rule: they run side by side, each step committing against the version it
-read. A telemetry projection's runs do too, each appending its own version's readings.
+for work"), or as soon as a run it held ends, since that may leave the next run of the same sync,
+pipeline, or object or link projection ready. Only a telemetry projection's runs go side by side,
+each appending its own version's readings.
 
 A claim is bounded at 60 s: a database client can leave a query pending for good after its server
 restarts. What a claim takes after that is held by no one: its lease lapses as a lost worker's does,
@@ -83,7 +83,7 @@ A worker that found nothing waits for the first of these:
 
 | | Covers |
 | --- | --- |
-| A wake-up (`storage.wakeups`) | Work made ready by a write: a run, node, turn or job queued, handed back, due or admitted, and a run whose end lets the next of its sync, projection or key start |
+| A wake-up (`storage.wakeups`) | Work made ready by a write: a run, node, turn or job queued, handed back, due or admitted, and a run whose end lets the next of its sync, pipeline, projection or key start |
 | When the next work is ready (`nextReadyMs`) | Work made ready by time, which no write announces: a lost worker's lease that ends, a retry's delay, a sleep |
 | A look every 5 s | A wake-up that was lost |
 
@@ -169,7 +169,7 @@ the run failed, and if the lake cannot say, the run stays open for the next clai
   A sync that never prepared a commit has none to look for, however busy its dataset is.
 - A plain write then commits against the version it read just before that (`guardLatestVersion`), and
   an execution that slept past its fence is refused. A merge already commits against its base, or
-  rebases on source sequences. This guard, and not one run per sync, is what stops a stale process:
+  rebases on source sequences. This guard, and not one run at a time, is what stops a stale process:
   a rule about runs says nothing about a process that already passed it, or about a run an older
   version left. A resumed run looks for its commit once more after taking the guard, so a commit it
   misses lands after the guard. If another writer wins that race, nothing was written, and the run
@@ -178,7 +178,7 @@ the run failed, and if the lake cannot say, the run stays open for the next clai
   it was redoing records that commit instead of failing. Steps are found on record by step id, so a
   deploy that moves a step does not run it again; a step the deploy removed ends `cancelled`.
 
-### One run of a sync at a time
+### One run of a sync or a pipeline at a time
 
 A checkpoint is one cursor, and two runs reading from it read the same rows. So a queued sync run
 waits while another run of that sync is `running`, however that one is doing, and triggers that
@@ -190,6 +190,12 @@ another run held under a lease, and the check holds in the transaction that take
 on PostgreSQL). Datasets stay multi-writer, which is why this is a rule about
 syncs and not about the dataset: guarding every sync from its start would fail it for any ingest that
 landed while it read.
+
+A **pipeline** keeps the same rule, for its outputs: each step commits against the version of its
+output it found before it read its inputs. Of two runs at once, the second to commit would fail, and
+when it was the one that had read the newest inputs, the output would stay stale. A trigger that
+arrives while a run runs queues one more, which the next triggers join: it reads the newest inputs
+once its turn comes.
 
 The worker whose run ended claims again at once, and the end wakes the other workers. A sibling whose lease lapsed holds nothing back: the next claim resumes it first, being older.
 Only a sibling with an execution counts: an older version's run never promised this rule, so it holds

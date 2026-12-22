@@ -185,8 +185,9 @@ export interface PipelineRunStorage {
 
   queue(input: QueuePipelineRunInput): Promise<PipelineRunRecord>
   /**
-   * Takes the oldest run a worker can start or resume, or returns null when none is ready. Runs of
-   * one pipeline may run side by side: each step commits against the version it read.
+   * Takes the oldest run a worker can start or resume, or returns null when none is ready. One run
+   * of a Pipeline runs at a time: two at once would commit to one output, and the second to commit
+   * would fail, even when it alone read the newest inputs.
    */
   claimNext(input: ClaimNextRunInput): Promise<TakenRun<PipelineRunRecord> | null>
   /** Extends the lease by `RUN_LEASE_MS`. False once the token no longer holds a running run. */

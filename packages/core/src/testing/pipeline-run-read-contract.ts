@@ -39,7 +39,8 @@ export function runPipelineRunReadContractSuite<TStorage extends PipelineRunRead
     await storage.pipelineRuns.finish({ id, projectId, status })
   }
 
-  async function stepOf(storage: TStorage, runId: string, stepId: string): Promise<void> {
+  /** A run of `orders` that ended, with one step. */
+  async function runWithStep(storage: TStorage, runId: string, stepId: string): Promise<void> {
     await startTestPipelineRun(storage, { id: runId, projectId, pipelineId: "orders" })
     await storage.pipelineRuns.startStep({
       id: `${runId}:${stepId}`,
@@ -51,6 +52,7 @@ export function runPipelineRunReadContractSuite<TStorage extends PipelineRunRead
       mode: "snapshot",
       inputs: [{ datasetId: "orders.raw", versionId: `read-by-${runId}` }],
     })
+    await storage.pipelineRuns.finish({ id: runId, projectId, status: "succeeded" })
   }
 
   describe(`${label} pipeline run reads`, () => {
@@ -77,9 +79,9 @@ export function runPipelineRunReadContractSuite<TStorage extends PipelineRunRead
 
     test("steps can be read for several runs at once, and for none", () =>
       withStorage(async (storage) => {
-        await stepOf(storage, "run-1", "clean")
-        await stepOf(storage, "run-2", "clean")
-        await stepOf(storage, "run-3", "clean")
+        await runWithStep(storage, "run-1", "clean")
+        await runWithStep(storage, "run-2", "clean")
+        await runWithStep(storage, "run-3", "clean")
 
         const { steps } = await storage.pipelineRuns.listSteps({
           projectId,

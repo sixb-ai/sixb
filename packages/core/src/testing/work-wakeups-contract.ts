@@ -121,6 +121,9 @@ export function runWorkWakeupsContractSuite<TStorage extends WorkWakeupsContract
     const queueSync = (id: string, on: WorkWakeupsContractStorage = stores) =>
       queueTestSyncRun(on, { id, projectId, syncId: "orders", datasetId: "orders", mode: "merge" })
 
+    const queuePipeline = (id: string) =>
+      queueTestPipelineRun(stores, { id, projectId, pipelineId: "daily" })
+
     const queueProjection = (id: string) =>
       queueTestProjectionRun(stores, {
         id,
@@ -162,11 +165,7 @@ export function runWorkWakeupsContractSuite<TStorage extends WorkWakeupsContract
 
     test("a queued run wakes the workers of its kind, and no other", async () => {
       expect(await topicsOf(() => queueSync("sync-1"))).toEqual(["sync"])
-      expect(
-        await topicsOf(() =>
-          queueTestPipelineRun(stores, { id: "pipeline-1", projectId, pipelineId: "daily" })
-        )
-      ).toEqual(["pipeline"])
+      expect(await topicsOf(() => queuePipeline("pipeline-1"))).toEqual(["pipeline"])
       expect(await topicsOf(() => queueProjection("projection-1"))).toEqual(["projection"])
       expect(await topicsOf(() => queueWorkflow("workflow-1"))).toEqual(["workflow"])
     })
@@ -292,7 +291,7 @@ export function runWorkWakeupsContractSuite<TStorage extends WorkWakeupsContract
     })
 
     test("a run handed back wakes the workers of its kind", async () => {
-      await queueTestPipelineRun(stores, { id: "pipeline-1", projectId, pipelineId: "daily" })
+      await queuePipeline("pipeline-1")
       const { execution } = await claimTestRun(stores.pipelineRuns, { projectId, id: "pipeline-1" })
 
       const topics = await topicsOf(() =>
@@ -307,7 +306,7 @@ export function runWorkWakeupsContractSuite<TStorage extends WorkWakeupsContract
       expect(topics).toEqual(["pipeline"])
     })
 
-    // Runs of one sync, of one projection or of one concurrency key go one at a time.
+    // Runs of one sync, pipeline, projection or concurrency key go one at a time.
     test("a run that ends wakes the workers of the run it held back", async () => {
       await queueSync("sync-1")
       const sync = await claimTestRun(stores.syncRuns, { projectId, id: "sync-1" })
@@ -323,6 +322,20 @@ export function runWorkWakeupsContractSuite<TStorage extends WorkWakeupsContract
           })
         )
       ).toEqual(["sync"])
+
+      await queuePipeline("pipeline-1")
+      const pipeline = await claimTestRun(stores.pipelineRuns, { projectId, id: "pipeline-1" })
+      await queuePipeline("pipeline-2")
+      expect(
+        await topicsOf(() =>
+          stores.pipelineRuns.finish({
+            projectId,
+            id: "pipeline-1",
+            executionToken: pipeline.execution.token,
+            status: "succeeded",
+          })
+        )
+      ).toEqual(["pipeline"])
 
       await queueProjection("projection-1")
       const projection = await stores.projectionRuns.claimNext({ projectId })

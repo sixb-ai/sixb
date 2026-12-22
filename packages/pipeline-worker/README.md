@@ -33,6 +33,13 @@ Requires a lake storage provider — pipeline steps read dataset versions from i
 provider with `pipelineRuns` support. Both are checked at construction, so a missing provider fails at
 boot rather than on the first run.
 
+## One run at a time
+
+One run of a pipeline runs at a time: a queued run waits for the one running, whose end wakes it,
+and triggers that arrive meanwhile join it
+([why](../core/src/workers/README.md#one-run-of-a-sync-or-a-pipeline-at-a-time)). `concurrency` runs
+different pipelines side by side.
+
 ## Inputs not ready
 
 A run whose inputs include a dataset with no committed version, one no earlier step of the

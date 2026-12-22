@@ -37,11 +37,8 @@ CREATE TRIGGER agent_runs_ready AFTER UPDATE ON agent_runs FOR EACH ROW
   EXECUTE FUNCTION notify_work_ready('agent.turn');
 
 -- A lease that ends earlier than it said was handed back: the next claim may take the run, at once
--- or after `available_at`. A run that ends lets the next one of its sync, of its projection or of
--- its concurrency key start, so any change of status but to `running` counts.
-CREATE TRIGGER pipeline_runs_ready AFTER UPDATE ON pipeline_runs FOR EACH ROW
-  WHEN (NEW.execution_lease_expires_at < OLD.execution_lease_expires_at)
-  EXECUTE FUNCTION notify_work_ready('pipeline');
+-- or after `available_at`. A run that ends lets the next one of its sync, pipeline, projection or
+-- concurrency key start, so any change of status but to `running` counts.
 CREATE TRIGGER workflow_agent_node_runs_ready AFTER UPDATE ON workflow_agent_node_runs FOR EACH ROW
   WHEN (NEW.execution_lease_expires_at < OLD.execution_lease_expires_at)
   EXECUTE FUNCTION notify_work_ready('agent.node');
@@ -49,6 +46,10 @@ CREATE TRIGGER sync_runs_ready AFTER UPDATE ON sync_runs FOR EACH ROW
   WHEN (NEW.execution_lease_expires_at < OLD.execution_lease_expires_at
     OR (NEW.status <> OLD.status AND NEW.status <> 'running'))
   EXECUTE FUNCTION notify_work_ready('sync');
+CREATE TRIGGER pipeline_runs_ready AFTER UPDATE ON pipeline_runs FOR EACH ROW
+  WHEN (NEW.execution_lease_expires_at < OLD.execution_lease_expires_at
+    OR (NEW.status <> OLD.status AND NEW.status <> 'running'))
+  EXECUTE FUNCTION notify_work_ready('pipeline');
 CREATE TRIGGER projection_runs_ready AFTER UPDATE ON projection_runs FOR EACH ROW
   WHEN (NEW.execution_lease_expires_at < OLD.execution_lease_expires_at
     OR (NEW.status <> OLD.status AND NEW.status <> 'running'))

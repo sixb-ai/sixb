@@ -28,8 +28,11 @@ const counts = defineDataset("report.counts", {
   schema: [col("customers", "int64"), col("tickets", "int64")],
 })
 
+const ended = ({ status }: { readonly status: string }) =>
+  status !== "queued" && status !== "running"
+
 async function waitFor<T>(read: () => Promise<T>, ready: (value: T) => boolean): Promise<T> {
-  const deadline = Date.now() + 5_000
+  const deadline = Date.now() + 4_000
   while (Date.now() < deadline) {
     const value = await read()
     if (ready(value)) return value
@@ -90,8 +93,6 @@ test("a pipeline triggered before an input has a version waits for it, then runs
   const runtime = await startSixbRuntime(host, { cohostWorkers: true })
   const listRuns = () =>
     host.storage.pipelineRuns!.list({ projectId: host.id, pipelineId: pipeline.id })
-  const ended = ({ status }: { readonly status: string }) =>
-    status !== "queued" && status !== "running"
 
   try {
     await sixb.syncs.request({ syncId: importCustomers.id })
@@ -115,6 +116,91 @@ test("a pipeline triggered before an input has a version waits for it, then runs
     expect(rows).toEqual([{ customers: 1, tickets: 2 }])
     expect(failures).toEqual([])
   } finally {
+    await runtime.stop()
+  }
+})
+
+// Reproduce: drop `runningSibling` from the in-memory `claimNext`. The second run takes the free
+// slot, and of the two, the one that commits last fails: its output stays at the older price.
+test("a pipeline whose source changes while it runs ends on the newest rows, one run at a time", async () => {
+  const prices = defineDataset("raw.prices", { schema: [col("price", "int64")] })
+  const report = defineDataset("report.prices", { schema: [col("price", "int64")] })
+  let price = 1
+  const importPrices = defineSync("import-prices")
+    .from(source)
+    .read(() => [{ price }])
+    .intoDataset(prices)
+  const pricesUpdated = defineSchedule("prices-updated").on(events.dataset(prices).updated())
+
+  const firstRunMayEnd = Promise.withResolvers<void>()
+  const pipeline = definePipeline("report-prices")
+    .when(pricesUpdated)
+    .then(
+      definePipelineStep("copy")
+        .inputs({ prices })
+        .output(report)
+        .run(async ({ inputs, output }) => {
+          const rows = await Array.fromAsync(inputs.prices.readRows())
+          await firstRunMayEnd.promise
+          await output.writeRows(rows)
+        })
+    )
+
+  const failures: unknown[] = []
+  const storage = new InMemoryStorage()
+  const host = new SixbHost({
+    id: "pipeline-one-at-a-time",
+    ontology: [],
+    connectors: [source],
+    datasets: [prices, report],
+    syncs: [importPrices],
+    schedules: [pricesUpdated],
+    pipelines: [pipeline],
+    lakeStorage: new InMemoryLakeStorage(),
+    storage,
+    broker: new InMemoryBroker(),
+    blobStorage: new InMemoryBlobStorage(),
+    onError: (error) => {
+      failures.push(error)
+    },
+  })
+  const sixb = createTestSixb(host)
+  const runtime = await startSixbRuntime(host, {
+    cohostWorkers: true,
+    workerConcurrency: { pipeline: 2 },
+  })
+  const listRuns = async () => (await storage.pipelineRuns.list({ projectId: host.id })).runs
+  /** The run the last version's trigger joined, once the orchestrator has handled it. */
+  const joinedByLatestUpdate = async () => {
+    const updates = await sixb.events.read({ types: ["dataset.version.committed"] })
+    const runId = `pipeline:${pipeline.id}:schedule:${pricesUpdated.id}:event:${updates.at(-1)?.id}`
+    return storage.pipelineRuns.joins.get({ projectId: host.id, runId })
+  }
+  const importPrice = async (next: number) => {
+    price = next
+    await sixb.syncs.request({ syncId: importPrices.id })
+  }
+
+  try {
+    await importPrice(1)
+    await waitFor(listRuns, (runs) => runs.some(({ status }) => status === "running"))
+    await importPrice(2)
+    await waitFor(listRuns, (runs) => runs.length === 2)
+    // The run that waits covers the next change too.
+    await importPrice(3)
+    await waitFor(joinedByLatestUpdate, (joined) => joined !== null)
+    expect((await listRuns()).map(({ status }) => status).sort()).toEqual(["queued", "running"])
+
+    firstRunMayEnd.resolve()
+    const runs = await waitFor(listRuns, (all) => all.every(ended))
+
+    expect(runs.map(({ status }) => status)).toEqual(["succeeded", "succeeded"])
+    expect(await Array.fromAsync(host.lakeStorage.readRows({ datasetId: report.id }))).toEqual([
+      { price: 3 },
+    ])
+    expect(failures).toEqual([])
+  } finally {
+    firstRunMayEnd.resolve()
     await runtime.stop()
   }
 })

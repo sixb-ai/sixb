@@ -136,10 +136,11 @@ export class InMemoryPipelineRunStorage implements PipelineRunStorage {
     const now = new Date()
 
     for (const candidate of selectClaimCandidates(this.runs.values(), input.projectId, now)) {
-      const plan = planRunClaim(cloneRecord(candidate), {
-        execution: newRunExecution(now),
-        claimedAt: now,
-      })
+      const plan = planRunClaim(
+        cloneRecord(candidate),
+        { execution: newRunExecution(now), claimedAt: now },
+        this.runningSibling(candidate)
+      )
       if (plan.take) return this.take(candidate, plan)
     }
 
@@ -433,6 +434,17 @@ export class InMemoryPipelineRunStorage implements PipelineRunStorage {
     }
 
     return record
+  }
+
+  private runningSibling(run: PipelineRunRecord): PipelineRunRecord | undefined {
+    return [...this.runs.values()].find(
+      (other) =>
+        other.projectId === run.projectId &&
+        other.pipelineId === run.pipelineId &&
+        other.id !== run.id &&
+        other.status === "running" &&
+        other.execution !== undefined
+    )
   }
 
   private take(run: PipelineRunRecord, plan: TakeRunPlan): TakenRun<PipelineRunRecord> {

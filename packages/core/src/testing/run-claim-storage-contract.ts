@@ -98,8 +98,11 @@ interface QueueOptions {
 
 /** The operations every recoverable run has, whichever store holds it. */
 interface RunClaimContractPrimitive<TRun extends ClaimableRecord> {
-  /** `sync` keeps a run of a Sync from waiting on another: only Syncs run one at a time. */
-  queue(id: string, sync?: string, options?: QueueOptions): Promise<TRun>
+  /**
+   * `group` is the Sync or the Pipeline the run is of, whose runs go one at a time: a run queued
+   * under a group of its own waits for no other. The other primitives have no such rule.
+   */
+  queue(id: string, group?: string, options?: QueueOptions): Promise<TRun>
   listLost(input: Omit<ListLostRunsInput, "projectId">): Promise<readonly TRun[]>
   cancelLost(id: string, lost: LostRunBounds): Promise<TRun | null>
   getById(params: { projectId: string; id: string }): Promise<TRun | null>
@@ -120,11 +123,11 @@ function syncPrimitive(
   const runs = requireRuns(storage.syncRuns)
 
   return {
-    queue: (id, sync = "orders", options = {}) =>
+    queue: (id, syncId = "orders", options = {}) =>
       queueTestSyncRun(storage, {
         id,
         projectId,
-        syncId: sync,
+        syncId,
         datasetId: "orders",
         mode: "merge",
         ...options,
@@ -148,8 +151,8 @@ function pipelinePrimitive(
   const runs = requireRuns(storage.pipelineRuns)
 
   return {
-    queue: (id, _sync, options = {}) =>
-      queueTestPipelineRun(storage, { id, projectId, pipelineId: "customers", ...options }),
+    queue: (id, pipelineId = "customers", options = {}) =>
+      queueTestPipelineRun(storage, { id, projectId, pipelineId, ...options }),
     claimNext: (input) => runs.claimNext(input),
     renew: (input) => runs.renew(input),
     handBack: (input) => runs.handBack(input),
@@ -169,7 +172,7 @@ function workflowPrimitive(
   const runs = requireRuns(storage.workflowRuns)
 
   return {
-    async queue(id, _sync, options = {}) {
+    async queue(id, _group, options = {}) {
       const project = options.projectId ?? projectId
       const executionId = await createTestWorkflowExecution(storage.executions, {
         projectId: project,
@@ -219,7 +222,7 @@ function agentNodePrimitive(
   ): TakenRun<AgentNodeRun> | null => taken && { outcome: taken.outcome, run: asRun(taken.run) }
 
   return {
-    async queue(id, _sync, options = {}) {
+    async queue(id, _group, options = {}) {
       const project = options.projectId ?? projectId
       const workflowRunId = `${id}:workflow`
       const workflowExecutionId = await createTestWorkflowExecution(storage.executions, {
@@ -348,6 +351,8 @@ export function runRunClaimStorageContractSuite<TStorage extends RunClaimStorage
     describeTableClaims("Workflow", withStorage, workflowPrimitive)
     describeTableClaims("Workflow agent node", withStorage, agentNodePrimitive)
     describeWorkflowClaims(withStorage)
+    describeGroupClaims("Sync", withStorage, syncPrimitive, "sync_runs", options)
+    describeGroupClaims("Pipeline", withStorage, pipelinePrimitive, "pipeline_runs", options)
 
     test("Sync: a commit is prepared by the execution that holds the run, and survives it", async () => {
       await withStorage(async (storage) => {
@@ -409,38 +414,6 @@ export function runRunClaimStorageContractSuite<TStorage extends RunClaimStorage
         } finally {
           setSystemTime()
         }
-      })
-    })
-
-    test("Sync: one run of a Sync runs at a time", async () => {
-      await withStorage(async (storage) => {
-        const runs = requireRuns(storage.syncRuns)
-        const { queue } = syncPrimitive(storage)
-        await queue("first")
-        await queue("second")
-
-        const first = await claimTestRun(runs, { projectId, id: "first" })
-        expect(await runs.claimNext({ projectId })).toBeNull()
-        await expect(runs.getById({ projectId, id: "second" })).resolves.toMatchObject({
-          status: "queued",
-        })
-
-        // Handing a run back does not free the checkpoint: it is about to come back.
-        await runs.handBack({
-          projectId,
-          id: "first",
-          executionToken: first.execution.token,
-          spentAttempt: false,
-          retryAfterMs: 60_000,
-        })
-        expect(await runs.claimNext({ projectId })).toBeNull()
-
-        await runs.finish({ projectId, id: "first", status: "succeeded", rowsRead: 0 })
-
-        await expect(runs.claimNext({ projectId })).resolves.toMatchObject({
-          outcome: "started",
-          run: { id: "second" },
-        })
       })
     })
 
@@ -556,55 +529,6 @@ export function runRunClaimStorageContractSuite<TStorage extends RunClaimStorage
         expect(await latest(["conn_project", "conn_ada"])).toEqual(["ada"])
         expect(await latest([])).toEqual(["whole"])
         expect(await latest()).toEqual(["grace"])
-      })
-    })
-
-    // Reproduce: drop `group` from the store's sync table; the second claim takes the other run.
-    test("Sync: a claim takes no run of a Sync that has one running", async () => {
-      await withStorage(async (storage) => {
-        const runs = requireRuns(storage.syncRuns)
-        const { queue } = syncPrimitive(storage)
-        await queue("first")
-        await queue("second")
-
-        const claims = await Promise.all([
-          runs.claimNext({ projectId }),
-          runs.claimNext({ projectId }),
-        ])
-        const taken = claims.flatMap((claim) => (claim ? [claim.run] : []))
-        expect(taken).toHaveLength(1)
-        expect(await runs.claimNext({ projectId })).toBeNull()
-
-        const [running] = taken as [SyncRunRecord]
-        await runs.finish({
-          projectId,
-          id: running.id,
-          executionToken: running.execution?.token,
-          status: "succeeded",
-          rowsRead: 0,
-        })
-        const next = await runs.claimNext({ projectId })
-        expect(next?.outcome).toBe("started")
-        expect(next?.run.id).toBe(running.id === "first" ? "second" : "first")
-      })
-    })
-
-    // Reproduce: count leaseless runs in the candidates' sibling clause, or any running sibling in
-    // `planRunClaim`; "new" then waits a day.
-    test("Sync: a claim is not held back by a run of an older version", async () => {
-      await withStorage(async (storage) => {
-        const runs = requireRuns(storage.syncRuns)
-        const { queue } = syncPrimitive(storage)
-        await queue("old", "orders", { queuedAt: new Date(Date.now() - 60_000) })
-        await queue("new")
-
-        await claimTestRun(runs, { projectId, id: "old" })
-        await options.forgetExecution(storage, "sync_runs", "old")
-
-        await expect(runs.claimNext({ projectId })).resolves.toMatchObject({
-          outcome: "started",
-          run: { id: "new" },
-        })
       })
     })
 
@@ -1056,8 +980,8 @@ function failQueuedRun(
 
 /**
  * The claims of a worker that takes its runs from their table: the next ready run, under a lease
- * only its holder renews or hands back. Each run here is queued under a group of its own, so a
- * Sync's one-at-a-time rule never decides what these see.
+ * only its holder renews or hands back. Each run here is queued under a group of its own, so the
+ * one-at-a-time rule (`describeGroupClaims`) never decides what these see.
  */
 function describeTableClaims<
   TRun extends ClaimableRecord,
@@ -1191,6 +1115,135 @@ function describeTableClaims<
         runs.handBack({ projectId, id: "run", executionToken: firstToken, spentAttempt: false })
       ).resolves.toBe(false)
       await expect(runs.getById({ projectId, id: "run" })).resolves.toMatchObject({ attempt: 1 })
+    })
+  })
+}
+
+/**
+ * The rule of Syncs and Pipelines: one run of a group runs at a time, and a queued one waits,
+ * however long the running one's worker has been gone, until that run ends.
+ */
+function describeGroupClaims<
+  TRun extends ClaimableRecord,
+  TStorage extends RunClaimStorageContractStorage,
+>(
+  name: string,
+  withStorage: (body: (storage: TStorage) => Promise<void>) => Promise<void>,
+  primitiveOf: (
+    storage: RunClaimStorageContractStorage
+  ) => RunClaimContractPrimitive<TRun> & TableClaims<TRun>,
+  table: RunTable,
+  {
+    expireLease,
+    forgetExecution,
+  }: Pick<RunClaimStorageContractSuiteOptions<TStorage>, "expireLease" | "forgetExecution">
+): void {
+  const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000)
+
+  // Reproduce: drop `group` from the store's table (or the sibling from the in-memory `claimNext`);
+  // the claim after the first takes "second".
+  test(`${name}: one run of a ${name} runs at a time, beside those of the others`, async () => {
+    await withStorage(async (storage) => {
+      const runs = primitiveOf(storage)
+      await runs.queue("first", "daily", { queuedAt: minutesAgo(3) })
+      await runs.queue("second", "daily", { queuedAt: minutesAgo(2) })
+      await runs.queue("other", "hourly", { queuedAt: minutesAgo(1) })
+
+      const first = await runs.claimNext({ projectId })
+      expect(first).toMatchObject({ outcome: "started", run: { id: "first" } })
+      await expect(runs.claimNext({ projectId })).resolves.toMatchObject({ run: { id: "other" } })
+      expect(await runs.claimNext({ projectId })).toBeNull()
+
+      // Handing a run back does not free the group: it is about to come back.
+      await runs.handBack({
+        projectId,
+        id: "first",
+        executionToken: first?.run.execution?.token as string,
+        spentAttempt: false,
+        retryAfterMs: 60_000,
+      })
+      expect(await runs.claimNext({ projectId })).toBeNull()
+      await expect(runs.getById({ projectId, id: "second" })).resolves.toMatchObject({
+        status: "queued",
+      })
+
+      await runs.succeed("first")
+      await expect(runs.claimNext({ projectId })).resolves.toMatchObject({
+        outcome: "started",
+        run: { id: "second" },
+      })
+    })
+  })
+
+  // Reproduce: drop the advisory lock of the group from PostgreSQL's `claimNextPgRun`; each claim
+  // misses the run the other is taking, and both start.
+  test(`${name}: claims at once take one run of a ${name}`, async () => {
+    await withStorage(async (storage) => {
+      const runs = primitiveOf(storage)
+      const claimAtOnce = () => Promise.all([1, 2, 3, 4].map(() => runs.claimNext({ projectId })))
+      // On connections already open, the claims below meet.
+      await claimAtOnce()
+      for (const id of ["a", "b", "c", "d"]) await runs.queue(id)
+
+      const claims = await claimAtOnce()
+
+      expect(claims.filter((claim) => claim !== null)).toHaveLength(1)
+      expect(await runs.claimNext({ projectId })).toBeNull()
+    })
+  })
+
+  // Reproduce: count only siblings whose lease is live; "waiting", queued first, starts beside the
+  // run its lost worker left half done.
+  test(`${name}: a lost run holds back the next of its ${name} until it resumes and ends`, async () => {
+    await withStorage(async (storage) => {
+      const runs = primitiveOf(storage)
+      await runs.queue("lost")
+      await claimTestRun(runs, { projectId, id: "lost" })
+      await runs.queue("waiting", undefined, { queuedAt: minutesAgo(10) })
+      await expireLease(storage, table, "lost", minutesAgo(1))
+
+      const resumed = await runs.claimNext({ projectId })
+      expect(resumed).toMatchObject({ outcome: "resumed", run: { id: "lost" } })
+      expect(await runs.claimNext({ projectId })).toBeNull()
+
+      await runs.succeed("lost", resumed?.run.execution?.token)
+      await expect(runs.claimNext({ projectId })).resolves.toMatchObject({ run: { id: "waiting" } })
+    })
+  })
+
+  test(`${name}: a run lost for good holds back the next of its ${name} until the sweeper ends it`, async () => {
+    await withStorage(async (storage) => {
+      const runs = primitiveOf(storage)
+      await runs.queue("lost")
+      await claimTestRun(runs, { projectId, id: "lost" })
+      await runs.queue("waiting")
+      await expireLease(storage, table, "lost", new Date(Date.now() - STALE_RUN_AFTER_MS - 60_000))
+      expect(await runs.claimNext({ projectId })).toBeNull()
+
+      const stale = new Date(Date.now() - STALE_RUN_AFTER_MS)
+      await runs.cancelLost("lost", {
+        queuedBefore: stale,
+        lapsedBy: stale,
+        orphanedBefore: stale,
+      })
+      await expect(runs.claimNext({ projectId })).resolves.toMatchObject({ run: { id: "waiting" } })
+    })
+  })
+
+  // Reproduce: count leaseless runs in the candidates' sibling clause, or any running sibling in
+  // `planRunClaim`; "new" then waits a day.
+  test(`${name}: a claim is not held back by a run of an older version`, async () => {
+    await withStorage(async (storage) => {
+      const runs = primitiveOf(storage)
+      await runs.queue("old", undefined, { queuedAt: minutesAgo(1) })
+      await runs.queue("new")
+      await claimTestRun(runs, { projectId, id: "old" })
+      await forgetExecution(storage, table, "old")
+
+      await expect(runs.claimNext({ projectId })).resolves.toMatchObject({
+        outcome: "started",
+        run: { id: "new" },
+      })
     })
   })
 }
