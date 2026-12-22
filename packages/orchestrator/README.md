@@ -34,9 +34,10 @@ event log ───────┼─ workflow:welcome ────── up to 
                  └─ sync:orders ─────────── retrying since the last outage
 ```
 
-- **A lane reads the events that may start its target**, whatever their types, in the log's order. The
-  runs of one target therefore keep the order of their events, and a target that is slow, or that
-  keeps failing, holds back itself alone.
+- **A lane reads the events that may start its target**, whatever their types, in the log's order, and
+  dispatches them in that order. Only a dispatch that has to be retried, as during an outage, loses
+  its turn: later events pass it. A target that is slow, or that keeps failing, holds back itself
+  alone.
 - **Storage keeps the place of each lane**: after the last event of which nothing is left to do.
   They are written together, once a second at most.
 - **A restart goes on from there.** It reads again what the last process had not finished with, jobs
@@ -65,9 +66,13 @@ batch → one attempt per job, in order → next batch
               failure → job leaves the line → retry beside it → dropped and reported
 ```
 
-The unread backlog stays in the log instead of a chain of pending application promises. A job
-that fails costs those behind it, all of its own target, one attempt, or 30 seconds if the attempt
-hangs. What happens next depends on the failure:
+The unread backlog stays in the log instead of a chain of pending application promises. A target has
+one dispatch in hand at a time, retries included: whatever hangs in it, such as a wait for a lock,
+holds one database connection, and the other targets go on. A dispatch still running after 30
+seconds counts as failed, and the next one waits until it really ends.
+
+The line and the retries take turns, so a job that fails costs those behind it, all of its own
+target, one attempt at a time. What happens next depends on the failure:
 
 | Failure | Examples | Then |
 | --- | --- | --- |
@@ -77,7 +82,7 @@ hangs. What happens next depends on the failure:
 The runs of a workflow are the exception to one job at a time: where the storage can queue a batch
 (`dispatchMany`), they are admitted in one transaction, up to 100 at once. A run that fails its
 checks fails alone; a batch that fails as a whole is dispatched again one job at a time. Either way,
-runs sharing a concurrency key start in the order of their events: each is queued at a later
+runs sharing a concurrency key start in the order they were dispatched: each is queued at a later
 millisecond than the one before it.
 
 The dispatchers decide what counts as the first kind: a framework error that is not retryable, or
@@ -164,8 +169,9 @@ what a run read, so the answer needs no record of its own.
 
 An idle pass reads the shared feed and looks at no pipeline. The triggers of a dataset that moved
 cost one read of its latest version, one read of the latest runs and one of their steps, whatever
-the number of pipelines. Only a fresh change no run read costs one more: its dataset's versions. Every trigger starts unsettled, so a start pays one lookup per triggering
-dataset, and the cursor stays in memory.
+the number of pipelines. Only a fresh change no run read costs one more: its dataset's versions.
+Every trigger starts unsettled, so a start pays one lookup per triggering dataset, and the cursor
+stays in memory.
 
 Syncs and workflows have no such pass. A sync records no input and a workflow's input comes from
 the event itself, so neither keeps what the rule needs.
