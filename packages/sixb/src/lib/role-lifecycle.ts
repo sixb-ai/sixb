@@ -3,6 +3,9 @@ import { appendFileSync } from "node:fs"
 // Kept apart from `runtime.ts`, which imports every worker package: `app` serves static assets for
 // as long as it runs and must not hold that module graph to reuse these helpers.
 
+/** Any interval holds the process: a long one wakes it for nothing once an hour. */
+const HOLD_INTERVAL_MS = 60 * 60_000
+
 export type ShutdownSignal = "SIGINT" | "SIGTERM"
 
 export interface RunUntilSignalOptions {
@@ -26,10 +29,17 @@ export function resolveDrainTimeoutMs(fallbackMs: number): number {
   return parsed
 }
 
+/**
+ * Keeps the process alive until it is told to stop, then until `onShutdown` ends. What a role does
+ * waits on timers that hold nothing: on a storage with no socket, such as SQLite, an idle role would
+ * end by itself.
+ */
 export async function runUntilSignal(
   onShutdown: (signal: ShutdownSignal) => Promise<void>,
   options: RunUntilSignalOptions = {}
 ): Promise<void> {
+  const alive = setInterval(() => {}, HOLD_INTERVAL_MS)
+
   await new Promise<void>((resolvePromise) => {
     let shuttingDown = false
 
@@ -53,6 +63,7 @@ export async function runUntilSignal(
         .finally(() => {
           process.off("SIGINT", onSigint)
           process.off("SIGTERM", onSigterm)
+          clearInterval(alive)
           resolvePromise()
         })
     }

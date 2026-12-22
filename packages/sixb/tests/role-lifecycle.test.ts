@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test"
+import { join } from "node:path"
 import {
   resolveDrainTimeoutMs,
   runUntilSignal,
   type ShutdownSignal,
 } from "../src/lib/role-lifecycle"
+import { FAST_CLI_TIMEOUT_MS, runCliToCompletion } from "./shared/cli-process"
 
 const originalDrainTimeout = process.env.SIXB_DRAIN_TIMEOUT_MS
 
@@ -64,6 +66,26 @@ describe("role-lifecycle", () => {
     release.resolve()
     await running
     expect(process.listenerCount("SIGTERM")).toBe(listenersBefore)
+  })
+
+  // The role below has nothing else that keeps a process alive, like an orchestrator on SQLite: its
+  // timer is unref'd. Reproduce: drop the interval of `runUntilSignal`; the process ends at once,
+  // with code 0 and nothing printed.
+  test("keeps an idle role alive until its signal, then lets it end", async () => {
+    const lifecycle = join(import.meta.dir, "../src/lib/role-lifecycle.ts")
+    const role = `
+      import { runUntilSignal } from ${JSON.stringify(lifecycle)}
+      setTimeout(() => process.kill(process.pid, "SIGTERM"), 100).unref()
+      void runUntilSignal(async (signal) => console.log("stopped by " + signal))
+    `
+
+    const { exitCode, stdout } = await runCliToCompletion({
+      cmd: ["bun", "-e", role],
+      cwd: import.meta.dir,
+      timeoutMs: FAST_CLI_TIMEOUT_MS,
+    })
+
+    expect({ exitCode, stdout }).toEqual({ exitCode: 0, stdout: "stopped by SIGTERM\n" })
   })
 
   test("resolves SIXB_DRAIN_TIMEOUT_MS and rejects invalid values", () => {
