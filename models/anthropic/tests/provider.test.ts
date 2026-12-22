@@ -243,7 +243,7 @@ describe("Anthropic provider", () => {
         expect(result.status).toBe("completed")
         expect(bodies.at(-1)).toMatchObject({ max_tokens: 8_192 })
         // Thinking stays on; the adapter only asks for its summary.
-        expect(bodies.at(-1)?.thinking).toEqual({ type: "adaptive", display: "summarized" })
+        expect(bodies.at(-1)?.thinking).toMatchObject({ type: "adaptive", display: "summarized" })
       }
       expect(warn).toHaveBeenCalledTimes(3)
       await resolved.stream(request({ reasoning: "high" }))
@@ -535,10 +535,16 @@ describe("Anthropic provider", () => {
     ])
   })
 
+  /** Claude 5.5 and later: see messagesPreservedThinking. */
+  const dropsStale = {
+    type: "adaptive",
+    block_binding: { prefix_mismatch_behavior: "drop_block" },
+  } as const
+
   test.each([
-    ["claude-opus-5-5", undefined, { type: "adaptive", display: "summarized" }],
-    ["claude-sonnet-5-5", "high", { type: "adaptive", display: "summarized" }],
-    ["claude-haiku-5-5", "provider-default", { type: "adaptive", display: "summarized" }],
+    ["claude-opus-5-5", undefined, { ...dropsStale, display: "summarized" }],
+    ["claude-sonnet-5-5", "high", { ...dropsStale, display: "summarized" }],
+    ["claude-haiku-5-5", "provider-default", { ...dropsStale, display: "summarized" }],
     ["claude-opus-5", "none", { type: "disabled" }],
     ["claude-opus-4-8", undefined, undefined],
     ["claude-sonnet-4-6", "high", { type: "adaptive" }],
@@ -647,7 +653,7 @@ describe("Anthropic provider", () => {
       expect(bodies.map((body) => body.thinking)).toEqual([
         { type: "between_tools" },
         { type: "between_tools" },
-        { type: "adaptive", display: "summarized" },
+        { ...dropsStale, display: "summarized" },
       ])
       expect(warn).toHaveBeenCalledTimes(1)
     } finally {
@@ -813,6 +819,36 @@ describe("Anthropic provider", () => {
     )
     expect(bodies).toHaveLength(2)
   })
+  test("drops thinking a changed prompt made stale, beside the project's own betas", async () => {
+    // Regression proof: return `body` and `betas: []` from messagesPreservedThinking in
+    // prepareRequest; the project's betas are then sent alone and Claude 5.6 answers the turn
+    // with a 400. Set the header from `betas` without the project's: theirs are lost.
+    const sent: { headers: Headers; body: Record<string, unknown> }[] = []
+    const provider = createAnthropic({
+      apiKey: "test",
+      betas: ["one-beta"],
+      headers: { "Anthropic-Beta": "header-beta, one-beta" },
+      fetch: async (_url, init) => {
+        sent.push({
+          headers: new Headers(init?.headers),
+          body: JSON.parse(String(init?.body)),
+        })
+        return sseResponse([])
+      },
+    })
+    await provider("claude-sonnet-5-6").stream(request())
+    await provider("claude-opus-5").stream(request())
+
+    expect(sent.map(({ headers }) => headers.get("anthropic-beta"))).toEqual([
+      "header-beta,one-beta,thinking-binding-controls-2026-08-01",
+      "header-beta,one-beta",
+    ])
+    expect(sent.map(({ body }) => body.thinking)).toEqual([
+      { ...dropsStale, display: "summarized" },
+      { type: "adaptive", display: "summarized" },
+    ])
+  })
+
   test("maps Messages API requests and normalizes text, thinking, and usage", async () => {
     let capturedUrl = ""
     let capturedHeaders: Headers | undefined

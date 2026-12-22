@@ -28,9 +28,11 @@ import {
   UnsupportedModelFeatureError,
 } from "@sixb/core/models"
 import {
+  addMessagesBetas,
   isStrictToolLimitError,
   messagesEvents,
   messagesInput,
+  messagesPreservedThinking,
   messagesPromptCaching,
   messagesStrictTools,
   StrictToolRefusals,
@@ -485,7 +487,7 @@ class AnthropicLanguageModel implements LanguageModel {
     for (let attempt = 0; ; attempt += 1) {
       response = await (this.transport.fetch ?? fetch)(url, {
         method: "POST",
-        headers: anthropicHeaders(this.transport, "text/event-stream", true),
+        headers: anthropicHeaders(this.transport, "text/event-stream", prepared.betas),
         body: JSON.stringify(prepared.body),
         signal: request.signal,
       })
@@ -529,6 +531,8 @@ class AnthropicLanguageModel implements LanguageModel {
     options: { readonly unconstrained?: boolean } = {}
   ): Promise<{
     readonly body: JsonObject
+    /** Beta features the body needs. */
+    readonly betas: readonly string[]
     /** The key of the strict tools it sends, if any, for {@link strictToolRefusals}. */
     readonly strictTools?: string
   }> {
@@ -605,27 +609,28 @@ class AnthropicLanguageModel implements LanguageModel {
             },
           }),
     }
+    const body = messagesPromptCaching(
+      {
+        ...extra,
+        model: this.modelId,
+        messages: mapped.messages,
+        stream: true,
+        max_tokens: maxOutputTokens,
+        ...(mapped.system.length === 0 ? {} : { system: mapped.system }),
+        ...(tools.length === 0
+          ? {}
+          : {
+              tools,
+              tool_choice: { type: "auto" },
+            }),
+        ...(Object.keys(outputConfig).length === 0 ? {} : { output_config: outputConfig }),
+        ...(thinking === undefined ? {} : { thinking }),
+      },
+      request.caching,
+      request.tools.length
+    )
     return {
-      body: messagesPromptCaching(
-        {
-          ...extra,
-          model: this.modelId,
-          messages: mapped.messages,
-          stream: true,
-          max_tokens: maxOutputTokens,
-          ...(mapped.system.length === 0 ? {} : { system: mapped.system }),
-          ...(tools.length === 0
-            ? {}
-            : {
-                tools,
-                tool_choice: { type: "auto" },
-              }),
-          ...(Object.keys(outputConfig).length === 0 ? {} : { output_config: outputConfig }),
-          ...(thinking === undefined ? {} : { thinking }),
-        },
-        request.caching,
-        request.tools.length
-      ),
+      ...messagesPreservedThinking(body, this.modelId),
       ...(strictTools === undefined ? {} : { strictTools }),
     }
   }
@@ -817,24 +822,21 @@ async function waitForRetry(
   })
 }
 
+/** `requestBetas`: the beta features a JSON body needs; left out for a request without a body. */
 function anthropicHeaders(
   transport: AnthropicTransport,
   accept: string,
-  contentType = false
-): Record<string, string> {
-  const headers = resolve(transport.headers) ?? {}
+  requestBetas?: readonly string[]
+): Headers {
+  const headers = new Headers({ accept, ...resolve(transport.headers) })
   const apiKey = resolve(transport.apiKey)
   const workspaceId = resolve(transport.workspaceId)?.trim()
-  const betas = resolve(transport.betas)?.filter((value) => value.trim()) ?? []
-  return {
-    accept,
-    ...headers,
-    "anthropic-version": transport.apiVersion,
-    ...(contentType ? { "content-type": "application/json" } : {}),
-    ...(betas.length === 0 ? {} : { "anthropic-beta": betas.join(",") }),
-    ...(apiKey ? { "x-api-key": apiKey } : {}),
-    ...(workspaceId ? { "anthropic-workspace-id": workspaceId } : {}),
-  }
+  headers.set("anthropic-version", transport.apiVersion)
+  if (requestBetas) headers.set("content-type", "application/json")
+  addMessagesBetas(headers, [...(resolve(transport.betas) ?? []), ...(requestBetas ?? [])])
+  if (apiKey) headers.set("x-api-key", apiKey)
+  if (workspaceId) headers.set("anthropic-workspace-id", workspaceId)
+  return headers
 }
 
 function resolve<T>(source: ValueSource<T> | undefined): T | undefined {

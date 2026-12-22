@@ -1,4 +1,5 @@
 import { ModelProviderError } from "@sixb/core/models"
+import { addMessagesBetas } from "@sixb/model-protocols/messages"
 import { contextWindowRejection } from "@sixb/model-protocols/responses"
 import { RequestDiagnostics } from "./diagnostics"
 import { object, PREFIX, positiveInteger } from "./util"
@@ -140,7 +141,9 @@ export class FoundryTransport {
     signal: AbortSignal,
     providerId: string,
     modelId: string,
-    protocol: FoundryRoute = "responses"
+    protocol: FoundryRoute = "responses",
+    /** Beta features a Messages body needs. */
+    betas: readonly string[] = []
   ): Promise<Response> {
     const url = this.url(protocol, modelId)
     const diagnostics = new RequestDiagnostics()
@@ -159,7 +162,10 @@ export class FoundryTransport {
         "accept",
         ONE_SHOT.has(protocol) && protocol !== "speech" ? "application/json" : "text/event-stream"
       )
-      if (protocol === "messages") headers.set("anthropic-version", "2023-06-01")
+      if (protocol === "messages") {
+        headers.set("anthropic-version", "2023-06-01")
+        addMessagesBetas(headers, betas)
+      }
       signal.throwIfAborted()
       // Ambiguous network failures and accepted streams are never automatically replayed.
       const response = await abortable(async () => {

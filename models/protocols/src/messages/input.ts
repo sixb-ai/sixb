@@ -6,9 +6,9 @@ import {
   type ProviderData,
 } from "@sixb/core/models"
 import { canonicalJson, canonicalJsonStringify, object } from "../json"
+import { THINKING_BLOCK_TYPES } from "./preserved-thinking"
 
 const IMAGE_MEDIA_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp"]
-const THINKING_BLOCK_TYPES = ["thinking", "redacted_thinking"]
 const TOOL_USE_BLOCK_TYPES = ["tool_use", "server_tool_use"]
 
 /** Serialize portable messages and the calling provider's native signed/opaque blocks. */
