@@ -50,8 +50,13 @@ export interface SourceApplication {
    * the whole version.
    */
   readonly changesSuffice: boolean
-  /** The versions whose runs changed part of the source since it was whole, this run's included. */
+  /**
+   * The versions whose runs changed part of the source since it was whole, this run's last: at most
+   * the twenty latest.
+   */
   readonly versions: readonly SourceVersion[]
+  /** More versions than those did: the source may still hold values of each. */
+  readonly earlierVersions?: boolean
 }
 
 /** A dataset version, as one revision of the projection reads it. */
@@ -189,10 +194,14 @@ export interface LiveSourceRoot {
   readonly assertionsHash: string | null
 }
 
-/** One dataset version whose values a source holds, under the projection revision that read it. */
-export interface ActiveOntologySource extends SourceVersion {
-  readonly source: ProjectionSourceRef
-}
+/**
+ * One dataset version whose values a source holds, under the projection revision that read it. A
+ * null version stands for those the source no longer names: nothing says what they held.
+ */
+export type ActiveOntologySource = { readonly source: ProjectionSourceRef } & (
+  | SourceVersion
+  | { readonly datasetVersion: null }
+)
 
 export interface PurgeRetiredSourceRootsInput {
   readonly projectId: string
@@ -204,7 +213,7 @@ export interface OntologySourceStorage {
   getActive(input: GetActiveOntologySourceInput): Promise<OntologySourceRecord | null>
   /**
    * Every version the project's sources hold values of, in no particular order: one for a whole
-   * source, and those a run left or leaves part of beside it.
+   * source, and those a run left or leaves part of beside it, a null one for the earliest of many.
    */
   listActive(input: ListActiveOntologySourcesInput): Promise<readonly ActiveOntologySource[]>
   /** Every live root of the source with its hash, in pages, each root once. */

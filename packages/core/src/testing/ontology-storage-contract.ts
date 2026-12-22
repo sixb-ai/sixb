@@ -403,9 +403,12 @@ export function runOntologyStorageContractSuite<TStorage extends OntologyStorage
         const list = async (projectId = "contract-project") => {
           const active = await storage.ontology.sources.listActive({ projectId })
           return active
-            .map(({ source, datasetVersion, projectionRevision }) =>
-              [source.projectionId, datasetVersion.versionId, projectionRevision].join(" ")
+            .map(({ source, ...held }) =>
+              held.datasetVersion
+                ? [source.projectionId, held.datasetVersion.versionId, held.projectionRevision]
+                : [source.projectionId, "earlier versions"]
             )
+            .map((parts) => parts.join(" "))
             .sort()
         }
         expect(await list()).toEqual([])
@@ -429,6 +432,7 @@ export function runOntologyStorageContractSuite<TStorage extends OntologyStorage
             applying: {
               projectionRunId: "run-c",
               versions: [sourceVersion(newer)],
+              earlierVersions: true,
               first: false,
               changesSuffice: false,
             },
@@ -440,6 +444,7 @@ export function runOntologyStorageContractSuite<TStorage extends OntologyStorage
         expect(await list()).toEqual([
           "contract.devices 01 projection-contract-revision",
           "contract.devices 05 projection-contract-revision",
+          "contract.devices earlier versions",
           "contract.others 02 projection-contract-revision",
         ])
         expect(await list("other-project")).toEqual([])

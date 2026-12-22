@@ -107,6 +107,8 @@ Editing a step never declassifies data it already wrote. Each dataset version ke
 
 Objects keep the markings of the version their projection applied. Say `title` was computed from `amount`, and you fix the step and remove `financial` from `Invoice.title`: readers without `financial` keep receiving `title` redacted until the pipeline runs again and the projection applies the new version. Every server sees a newly applied version within seconds.
 
+A projection whose runs fail leaves its objects with values of several versions, and with the markings of each. After more than 20 failing versions in a row, they carry every marking until a run finishes.
+
 Telemetry points do not keep the markings of the version they were projected from: they are read under the markings the code declares.
 
 ### After upgrading

@@ -50,18 +50,22 @@ function fakeMaintenance(input: { passesWithMore?: number; passMs?: number } = {
 }
 
 /** Versions projections applied, which a test can change between two passes. */
-function appliedSources(versionIds: string[] = []) {
+function appliedSources(versionIds: (string | null)[] = []) {
   const sources = {
     versionIds,
     async listActive(): Promise<readonly ActiveOntologySource[]> {
-      return sources.versionIds.map((versionId) => ({
-        source: { projectionId: "rooms" },
-        projectionKind: "object",
-        datasetVersion: { datasetId: "raw.rooms", versionId, createdAt: NOW.toISOString() },
-        projectionRevision: "revision",
-        ontologyRevision: "ontology",
-        activatedAt: NOW.toISOString(),
-      }))
+      return sources.versionIds.map((versionId) => {
+        const source = { projectionId: "rooms" }
+        if (versionId === null) return { source, datasetVersion: null }
+        return {
+          source,
+          projectionKind: "object",
+          datasetVersion: { datasetId: "raw.rooms", versionId, createdAt: NOW.toISOString() },
+          projectionRevision: "revision",
+          ontologyRevision: "ontology",
+          activatedAt: NOW.toISOString(),
+        }
+      })
     },
   }
 
@@ -178,7 +182,8 @@ describe("lake retention passes", () => {
   // Reproduce: read `protect` once before the loop in maintenance/lake-retention.ts.
   test("run while a pass reports more, protecting what is applied at each pass", async () => {
     const { maintenance, passes } = fakeMaintenance({ passesWithMore: 2 })
-    const sources = appliedSources(["ducklake:1"])
+    // Null stands for versions the source no longer names: nothing asks the lake to keep them.
+    const sources = appliedSources(["ducklake:1", null])
     const retention = runtime({ maintenance, sources })
 
     const running = retention.apply({ keepVersionsForMs: HOUR, deleteFilesAfterMs: HOUR })

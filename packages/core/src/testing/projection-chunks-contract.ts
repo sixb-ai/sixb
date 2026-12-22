@@ -364,6 +364,24 @@ export function runProjectionChunksContractSuite<TStorage extends Storage>(
       })
     })
 
+    // Removal proof: in `applicationOf` of `source-run.ts`, keep every version, and the lake keeps
+    // them all; or leave `earlierVersions` out, and nothing says that some are missing.
+    test("name the latest versions of a projection that keeps failing, and that there were others", async () => {
+      await withProject({ rows: 1, inFlight: 1 }, async (project) => {
+        await project.run(peopleProjection.id, 1, persons(2))
+        for (let version = 2; version <= 23; version += 1) {
+          const read = ["p0", "p1"].map((id) => person({ id, name: `v${version}` }))
+          await project.run(peopleProjection.id, version, read, { stopsAfter: 1 })
+        }
+
+        const latest = Array.from({ length: 20 }, (_, index) => `v${index + 4}`)
+        expect(await project.heldVersions(peopleProjection.id)).toEqual(["v1", ...latest, null])
+
+        await project.run(peopleProjection.id, 24, persons(2))
+        expect(await project.heldVersions(peopleProjection.id)).toEqual(["v24"])
+      })
+    })
+
     // Removal proof: resume a retry at the position its earlier attempt reached. The lake lists a
     // version's changes in no order, so the second read below would skip p0 and apply p3 twice.
     test("apply a dataset's changes again in any order, whatever an earlier attempt applied", async () => {
@@ -1431,11 +1449,12 @@ function openProject(storage: Storage, options: ProjectOptions) {
       return (await objects(Person.id)).map(({ properties }) => properties.email)
     },
 
-    async heldVersions(projectionId: string): Promise<string[]> {
+    /** Null stands for the versions the source no longer names. */
+    async heldVersions(projectionId: string): Promise<(string | null)[]> {
       const held = await storage.ontology.sources.listActive({ projectId: PROJECT })
       return held
         .filter((entry) => entry.source.projectionId === projectionId)
-        .map(({ datasetVersion }) => datasetVersion.versionId)
+        .map(({ datasetVersion }) => datasetVersion?.versionId ?? null)
     },
 
     async runCommits(version: number) {

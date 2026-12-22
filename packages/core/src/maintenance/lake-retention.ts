@@ -201,16 +201,18 @@ export class LakeRetention {
 
   /**
    * Objects hold the rows of the version each projection applied, and their markings are read from
-   * it: the lake keeps those versions too. Read before every pass, since a projection may apply a
+   * it: the lake keeps those versions too. One a projection no longer names is let go: its objects
+   * are read as carrying every marking. Read before every pass, since a projection may apply a
    * version between two of them.
    */
   private async protect(): Promise<readonly DatasetVersionRef[]> {
     const applied = await this.input.sources.listActive({ projectId: this.input.projectId })
 
-    return applied.map(({ datasetVersion }) => ({
-      datasetId: datasetVersion.datasetId,
-      versionId: datasetVersion.versionId,
-    }))
+    return applied.flatMap(({ datasetVersion }) =>
+      datasetVersion
+        ? [{ datasetId: datasetVersion.datasetId, versionId: datasetVersion.versionId }]
+        : []
+    )
   }
 
   /**
