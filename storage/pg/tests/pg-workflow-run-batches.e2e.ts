@@ -12,7 +12,7 @@ import {
   WorkflowRunDispatcher,
 } from "@sixb/core/internal/workflows"
 import { WorkflowRunError } from "@sixb/core/storage"
-import { createPgClient } from "../src/pg-client"
+import { createPgClient, type SQL } from "../src/pg-client"
 import { createTestStorage, disposeTestStorage } from "./helpers"
 
 // Runs an orchestrator admits together, for events of one schedule: one transaction for the new
@@ -74,7 +74,7 @@ async function project() {
     return row
   }
 
-  return { storage, dependencies, dispatcher, count }
+  return { storage, dependencies, dispatcher, count, sql }
 }
 
 function request(
@@ -160,6 +160,49 @@ describe("WorkflowRunDispatcher.dispatchMany on PostgreSQL", () => {
     expect(await count()).toEqual({ runs: 1, executions: 1 })
   })
 
+  const BACKLOG = 10_000
+
+  // What the batches read, not how long they take. The first ones make the connections keep plans
+  // of almost empty tables. Reproduce: in `queueMany`, join `executions` to the batch; in
+  // `LAST_QUEUED_OF_KEYS`, read the `max(queued_at)` of each key's queued runs; or in
+  // `findRequested`, use a tagged template, which keeps its plan. Each reads the whole backlog.
+  test("a batch reads none of the project's backlog, even before the tables have statistics", async () => {
+    const { storage, dispatcher, sql } = await project()
+    const batch = (name: string) =>
+      dispatcher.dispatchMany(
+        Array.from({ length: 10 }, (_, index) =>
+          request(`${name}-${index}`, `${name}-${index}`, replyToThread.id)
+        )
+      )
+
+    await sql.unsafe(`
+      ALTER TABLE executions SET (autovacuum_enabled = false);
+      ALTER TABLE workflow_runs SET (autovacuum_enabled = false);
+    `)
+    for (let round = 0; round < 10; round += 1) await batch(`first-${round}`)
+    await sql.unsafe(`
+      INSERT INTO executions (project_id, id, executor_kind, executor_id, source_kind, source_id,
+        requester_group_ids, correlation_id, authority_kind, authority_primitive_kind,
+        authority_primitive_id, created_at)
+      SELECT '${PROJECT_ID}', 'execution-' || n, 'workflow', 'run-' || n, 'event', 'event-' || n,
+        '[]', 'event-' || n, 'trustedPrimitive', 'workflow', '${replyToThread.id}', now()
+      FROM generate_series(1, ${BACKLOG}) AS n;
+      INSERT INTO workflow_runs (project_id, id, execution_id, workflow_id, status, input,
+        queued_at, started_at, attempt, concurrency_key)
+      SELECT '${PROJECT_ID}', 'run-' || n, 'execution-' || n, '${replyToThread.id}', 'queued', '{}',
+        now(), now(), 0, 'thread-' || n
+      FROM generate_series(1, ${BACKLOG}) AS n;
+    `)
+    await sql`SELECT pg_stat_reset()`
+
+    const settled = await batch("last")
+    // A session tells what it read as it ends.
+    await storage.close()
+
+    expect(settled.every((result) => result.status === "fulfilled")).toBe(true)
+    expect(await rowsRead(sql)).toBeLessThan(BACKLOG)
+  })
+
   // Two batches in one millisecond, their event ids against their order. Reproduce: in `queueTimes`,
   // return `new Date()` for every run, or skip the read of what each key has queued.
   test("runs of one key start in the order they were requested, across batches too", async () => {
@@ -223,3 +266,26 @@ describe("WorkflowRunDispatcher.dispatchMany on PostgreSQL", () => {
     expect(new Set(runs.map((run) => run.queuedAt?.getTime())).size).toBe(40)
   })
 })
+
+/** The rows this database's ended sessions read of the runs and their executions, by any index. */
+async function rowsRead(sql: SQL): Promise<number> {
+  for (;;) {
+    const [open] = await sql<{ sessions: number }[]>`
+      SELECT count(*)::int AS sessions FROM pg_stat_activity
+      WHERE datname = current_database() AND pid <> pg_backend_pid()
+        AND backend_type = 'client backend'
+    `
+    if (open?.sessions === 0) break
+    await Bun.sleep(10)
+  }
+
+  const [read] = await sql<{ rows: number }[]>`
+    SELECT sum(seq_tup_read)::int + (
+      SELECT sum(idx_tup_read)::int FROM pg_stat_user_indexes
+      WHERE relname IN ('executions', 'workflow_runs')
+    ) AS rows
+    FROM pg_stat_user_tables
+    WHERE relname IN ('executions', 'workflow_runs')
+  `
+  return read?.rows ?? 0
+}

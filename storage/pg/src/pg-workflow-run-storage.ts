@@ -175,6 +175,9 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
   /**
    * One statement for the batch, the rows in the order they were given, each checked against its
    * execution as `queue` checks one: a run whose execution does not authorize it fails them all.
+   *
+   * Each execution is looked up on its own (`LATERAL … LIMIT 1`), by its key. Joined to the batch,
+   * before the first `ANALYZE` of `executions`, PostgreSQL reads all of the project's.
    */
   async queueMany(input: QueueWorkflowRunsInput): Promise<readonly WorkflowRunRecord[]> {
     if (input.runs.length === 0) return []
@@ -208,20 +211,23 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
               position INTEGER, id TEXT, execution_id TEXT, workflow_id TEXT, input JSONB,
               simulate JSONB, queued_at TIMESTAMPTZ, concurrency_key TEXT
             )
-            JOIN executions AS execution
-              ON execution.project_id = ${input.projectId}
-              AND execution.id = run.execution_id
-              AND execution.executor_kind = 'workflow'
-              AND execution.executor_id = run.id
-              AND execution.authority_kind = 'trustedPrimitive'
-              AND execution.authority_primitive_kind = 'workflow'
-              AND execution.authority_primitive_id = run.workflow_id
-              AND (
-                execution.source_kind = 'execution'
-                OR (execution.source_kind IN ('schedule', 'event')
-                  AND execution.requested_by_user_id IS NULL
-                  AND execution.requested_by_service_account_id IS NULL)
-              )
+            CROSS JOIN LATERAL (
+              SELECT 1 FROM executions AS execution
+              WHERE execution.project_id = ${input.projectId}
+                AND execution.id = run.execution_id
+                AND execution.executor_kind = 'workflow'
+                AND execution.executor_id = run.id
+                AND execution.authority_kind = 'trustedPrimitive'
+                AND execution.authority_primitive_kind = 'workflow'
+                AND execution.authority_primitive_id = run.workflow_id
+                AND (
+                  execution.source_kind = 'execution'
+                  OR (execution.source_kind IN ('schedule', 'event')
+                    AND execution.requested_by_user_id IS NULL
+                    AND execution.requested_by_service_account_id IS NULL)
+                )
+              LIMIT 1
+            ) AS authorizing
             ORDER BY run.position
             RETURNING *
           `
@@ -244,20 +250,26 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
     )
   }
 
-  /** One read of both tables for the batch. */
+  /**
+   * One read of both tables for the batch, which finds each id on its own. It is planned each time
+   * (`unsafe`): a plan kept from when the tables were almost empty reads every run of the project.
+   */
   async findRequested(params: {
     readonly projectId: string
     readonly ids: readonly string[]
   }): Promise<ReadonlySet<string>> {
     if (params.ids.length === 0) return new Set()
 
-    const rows = await this.sql<{ id: string }[]>`
-      SELECT id FROM workflow_runs
-      WHERE project_id = ${params.projectId} AND id = ANY(${[...params.ids]}::text[])
-      UNION
-      SELECT run_id FROM workflow_run_joins
-      WHERE project_id = ${params.projectId} AND run_id = ANY(${[...params.ids]}::text[])
-    `
+    const rows = await this.sql.unsafe<{ id: string }[]>(
+      `SELECT asked.id FROM unnest($2::text[]) AS asked (id)
+       CROSS JOIN LATERAL (
+         SELECT 1 FROM workflow_runs WHERE project_id = $1 AND id = asked.id
+         UNION ALL
+         SELECT 1 FROM workflow_run_joins WHERE project_id = $1 AND run_id = asked.id
+         LIMIT 1
+       ) AS answering`,
+      [params.projectId, [...params.ids]]
+    )
     return new Set(rows.map((row) => row.id))
   }
 
@@ -1981,6 +1993,38 @@ async function insertQueuedRun(
 }
 
 /**
+ * When the last queued run of each key was queued. For each key, it steps back in
+ * `idx_workflow_runs_project_concurrency_key` from where a run queued after all the others would
+ * be, and keeps the run it lands on if it is one of the key's.
+ *
+ * No other index is in that order, so PostgreSQL takes this one, whatever it knows of the table:
+ * asked for the last of a key's queued runs, it reads the project's whole queue for each key until
+ * the first `ANALYZE`. The project is in the comparison for the same reason: as a condition of its
+ * own, it makes the other indexes look as good. Planned each time (`unsafe`), or it would keep a
+ * plan made while the table was almost empty.
+ */
+const LAST_QUEUED_OF_KEYS = `
+  SELECT key.workflow_id, key.concurrency_key, nearest.queued_at AS last
+  FROM (
+    SELECT DISTINCT workflow_id, concurrency_key
+    FROM unnest($2::text[], $3::text[]) AS asked (workflow_id, concurrency_key)
+  ) AS key
+  CROSS JOIN LATERAL (
+    SELECT project_id, workflow_id, concurrency_key, status, queued_at
+    FROM workflow_runs
+    WHERE concurrency_key IS NOT NULL
+      AND status IN ('queued', 'running', 'waiting')
+      AND (project_id, workflow_id, concurrency_key, status, queued_at)
+        <= ($1, key.workflow_id, key.concurrency_key, 'queued', 'infinity')
+    ORDER BY project_id DESC, workflow_id DESC, concurrency_key DESC, status DESC, queued_at DESC
+    LIMIT 1
+  ) AS nearest
+  WHERE nearest.project_id = $1
+    AND nearest.workflow_id = key.workflow_id
+    AND nearest.concurrency_key = key.concurrency_key
+    AND nearest.status = 'queued'`
+
+/**
  * When each of these runs is queued, in the order given: at the time it names, or after every run
  * its key has queued. The keys stay locked until the transaction ends, so whoever queues a run of
  * one of them next reads these, and a key's runs line up as they commit.
@@ -2001,24 +2045,10 @@ async function queueTimes(
     await lockConcurrencyKeys(tx, keyed)
 
     // A statement of its own: it must see what the lock waited for.
-    const queued = await tx<{ workflow_id: string; concurrency_key: string; last: Date }[]>`
-      SELECT key.workflow_id, key.concurrency_key, queued.last
-      FROM (
-        SELECT DISTINCT workflow_id, concurrency_key
-        FROM unnest(
-          ${keyed.map((key) => key.workflowId)}::text[],
-          ${keyed.map((key) => key.concurrencyKey)}::text[]
-        ) AS asked (workflow_id, concurrency_key)
-      ) AS key
-      CROSS JOIN LATERAL (
-        SELECT max(run.queued_at) AS last FROM workflow_runs AS run
-        WHERE run.project_id = ${projectId}
-          AND run.workflow_id = key.workflow_id
-          AND run.concurrency_key = key.concurrency_key
-          AND run.status = 'queued'
-      ) AS queued
-      WHERE queued.last IS NOT NULL
-    `
+    const queued = await tx.unsafe<{ workflow_id: string; concurrency_key: string; last: Date }[]>(
+      LAST_QUEUED_OF_KEYS,
+      [projectId, keyed.map((key) => key.workflowId), keyed.map((key) => key.concurrencyKey)]
+    )
     for (const row of queued) {
       const key = { workflowId: row.workflow_id, concurrencyKey: row.concurrency_key }
       last.set(keyOf(key), new Date(row.last))
@@ -2417,7 +2447,7 @@ async function readParentStatus(
 
 /**
  * The executions a batch of children runs under, checked in one read: each is the trusted
- * execution of its own run, caused by another execution.
+ * execution of its own run, caused by another execution. Looked up one by one, as in `queueMany`.
  */
 async function assertChildExecutions(
   tx: PgStoreClient,
@@ -2432,15 +2462,18 @@ async function assertChildExecutions(
     SELECT count(*) AS valid
     FROM jsonb_to_recordset(${JSON.stringify(rows)}::text::jsonb)
       AS child (execution_id TEXT, run_id TEXT, workflow_id TEXT)
-    JOIN executions AS execution
-      ON execution.project_id = ${input.projectId}
-      AND execution.id = child.execution_id
-      AND execution.executor_kind = 'workflow'
-      AND execution.executor_id = child.run_id
-      AND execution.source_kind = 'execution'
-      AND execution.authority_kind = 'trustedPrimitive'
-      AND execution.authority_primitive_kind = 'workflow'
-      AND execution.authority_primitive_id = child.workflow_id
+    CROSS JOIN LATERAL (
+      SELECT 1 FROM executions AS execution
+      WHERE execution.project_id = ${input.projectId}
+        AND execution.id = child.execution_id
+        AND execution.executor_kind = 'workflow'
+        AND execution.executor_id = child.run_id
+        AND execution.source_kind = 'execution'
+        AND execution.authority_kind = 'trustedPrimitive'
+        AND execution.authority_primitive_kind = 'workflow'
+        AND execution.authority_primitive_id = child.workflow_id
+      LIMIT 1
+    ) AS authorizing
   `
   if (Number(row?.valid) === input.runs.length) return
 
