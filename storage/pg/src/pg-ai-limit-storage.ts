@@ -171,7 +171,6 @@ export class PgAiLimitStorage implements AiLimitStorage {
       )
       const exhaustedPolicies: AiLimitPolicyStatus[] = []
       const unavailablePolicies: AiLimitPolicyStatus[] = []
-      const unavailableReasons = new Set<"missingEstimate" | "incompleteAccounting">()
       for (const policy of enabledPolicies) {
         if (
           !subjectKeys.has(aiLimitSubjectKey(policy.subject)) ||
@@ -182,12 +181,8 @@ export class PgAiLimitStorage implements AiLimitStorage {
         const limit = normalizeAiLimitAmount(policy.limit)
         const estimate = estimates.get(aiLimitAmountKey(limit))
         const status = await this.statusForPolicy(tx, policy, request.period)
-        if (!estimate || status.accountingStatus === "unavailable") {
+        if (!estimate) {
           unavailablePolicies.push(status)
-          if (!estimate) unavailableReasons.add("missingEstimate")
-          if (status.accountingStatus === "unavailable") {
-            unavailableReasons.add("incompleteAccounting")
-          }
           continue
         }
         const consumed =
@@ -201,7 +196,7 @@ export class PgAiLimitStorage implements AiLimitStorage {
         return {
           status: "unavailable",
           unavailablePolicies,
-          reasons: [...unavailableReasons].sort(),
+          reasons: ["missingEstimate"],
         }
       }
       if (exhaustedPolicies.length > 0) {
@@ -398,8 +393,7 @@ export class PgAiLimitStorage implements AiLimitStorage {
         AND currency = ${limit.currency}
         AND period_start = ${period.start}
     `
-    // Re-read incomplete accounting under the project lock; retain in-flight estimates.
-    if (!row || row.accounting_status === "unavailable") {
+    if (!row) {
       const actual = resolveAiLimitActual(await this.accountingEntries(sql, policy, period), limit)
       const [inserted] = await sql<AiLimitPeriodStateRow[]>`
         INSERT INTO ai_usage_limit_periods (
@@ -410,11 +404,6 @@ export class PgAiLimitStorage implements AiLimitStorage {
           ${period.start}, ${period.end}, ${actual.amount.toString()}, 0, 0,
           ${actual.accountingStatus}, ${new Date()}
         )
-        ON CONFLICT (project_id, subject_type, subject_id, meter, currency, period_start)
-        DO UPDATE SET
-          actual_amount = excluded.actual_amount,
-          accounting_status = excluded.accounting_status,
-          updated_at = excluded.updated_at
         RETURNING actual_amount, reserved_amount, unknown_amount, accounting_status
       `
       row = inserted

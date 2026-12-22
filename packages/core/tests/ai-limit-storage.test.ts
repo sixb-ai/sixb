@@ -16,8 +16,8 @@ test("standalone in-memory limits fail closed without an immutable accounting so
     limit: { meter: "tokens.total", amount: 10 },
   })
 
-  await expect(
-    limits.reserveModelCall({
+  const refused = await limits
+    .reserveModelCall({
       projectId: "project",
       executionId: "execution",
       attempt: 1,
@@ -26,10 +26,8 @@ test("standalone in-memory limits fail closed without an immutable accounting so
       estimates: [{ meter: "tokens.total", amount: 1 }],
       reservedAt: new Date("2026-08-15T00:00:00.000Z"),
     })
-  ).resolves.toMatchObject({
-    status: "unavailable",
-    reasons: ["incompleteAccounting"],
-  })
+    .catch((error) => error)
+  expect(refused).toMatchObject({ code: "unavailable_actuals" })
 })
 
 test("initialized period counters avoid repeated immutable-ledger scans", async () => {

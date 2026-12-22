@@ -44,7 +44,7 @@ To send failures to a monitoring service, configure [onError](../logging/overvie
 | `agent.search_unavailable` | No | Earlier conversations cannot be searched: the project registers no embedding model, or its storage cannot search vectors. | Register a model in `models.embedding`, and install pgvector in PostgreSQL's `public` schema, or use a SQLite that loads sqlite-vec. |
 | `agent.step_limit_reached` | No | A sub-agent or a workflow agent step made as many model calls as its `maxSteps` allows before answering. | Narrow its task, or raise `maxSteps`. |
 | `ai.usage_limit_exceeded` | No | An applicable AI usage limit has no capacity for another model call. | Wait until `details.resetAt`, or raise or disable the applicable limit policy. |
-| `ai.usage_limit_unavailable` | Yes | Sixb could not evaluate an applicable AI usage limit safely. | Restore complete accounting or the limit storage provider, then retry. |
+| `ai.usage_limit_unavailable` | Yes | Sixb could not evaluate an applicable AI usage limit safely. | Use a model Sixb can [estimate before the call](../models/usage-and-limits.md#set-a-monthly-limit), or restore the limit storage provider, then retry. |
 | `branch.attached` | No | Another machine runs the branch (`sixb dev --branch`): `message` says whose. | Ask them to stop, or take it over, which ends theirs. |
 | `branch.attachment_ended` | No | This machine no longer runs the branch: its lease lapsed, someone took it over, or it was stopped, refreshed or deleted. `message` says which. | Attach again. |
 | `branch.refused` | No | A branch refused something that would reach outside it or act on production, such as a connector, a sync or a webhook. `message` says what, and what to do instead. | Test that part in production, once merged. |

@@ -1170,6 +1170,50 @@ describe("agent routes", () => {
     ).resolves.toMatchObject({ messages: [], total: 0 })
   })
 
+  // Removal proof: refuse a status whose accountingStatus is unavailable in assertAiLimitPreflight;
+  // the message gets a 429.
+  test("starts a run under a limit that includes a call of unknown usage", async () => {
+    const { app, storage, sixb } = createApp()
+    const thread = await storage.agents.threads.create({
+      id: "thread-limit-unknown",
+      projectId: sixb.id,
+      ownerPrincipal: { type: "system", id: "system" },
+    })
+    const executionId = await createTestAgentExecution(storage, {
+      projectId: sixb.id,
+      runId: "run-unknown-usage",
+      authority: "inherited",
+    })
+    await storage.aiUsage.recordModelCall({
+      id: "usage-unknown",
+      projectId: sixb.id,
+      executionId,
+      attempt: 1,
+      callId: "call-unknown",
+      requesterGroupIds: [],
+      providerId: "test",
+      requestedModelId: "model",
+      responseId: "response-unknown",
+      usage: {},
+      occurredAt: new Date(),
+    })
+    await storage.aiLimits.createPolicy({
+      id: "project_tokens",
+      projectId: sixb.id,
+      subject: { type: "project" },
+      limit: { meter: "tokens.total", amount: 1_000_000 },
+    })
+
+    const response = await app.fetch(
+      jsonRequest(`/api/agent-threads/${thread.id}/messages`, "POST", { text: "hello" })
+    )
+
+    expect(await storage.aiLimits.listPolicyStatuses({ projectId: sixb.id })).toMatchObject([
+      { accountingStatus: "unavailable" },
+    ])
+    expect(response.status).toBe(202)
+  })
+
   test("cancels a queued run before a worker starts it", async () => {
     const { app, storage, sixb } = createApp()
     const request = await createTestSixb(sixb).agent.runs.request({
