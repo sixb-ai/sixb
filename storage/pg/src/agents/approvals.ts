@@ -342,7 +342,7 @@ export class PgAgentApprovalStore implements AgentApprovalStore {
         const total = counted?.total ?? 0
         return { approvals: rows.map(rowToApproval), hasMore: offset + rows.length < total, total }
       },
-      { isolation: "repeatableRead" }
+      { isolation: "repeatableRead", work: input.threadId || input.runId ? "short" : "scan" }
     )
   }
 }

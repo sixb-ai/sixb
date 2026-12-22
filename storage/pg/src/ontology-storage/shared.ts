@@ -13,6 +13,7 @@ import type {
   StageSourceAssertion,
 } from "@sixb/core/storage"
 import { ONTOLOGY_OUTBOX_FAILURE_CODES } from "@sixb/core/storage"
+import type { PgWork } from "../admission"
 import type { SQLClient } from "../pg-client"
 
 export {
@@ -28,7 +29,8 @@ export {
   sourceEntityKey,
 } from "@sixb/core/internal/ontology-storage-provider"
 
-export type PgRootOperation = <T>(run: (sql: SQLClient) => Promise<T>) => Promise<T>
+/** Runs an operation in a transaction, as `work` when it is no write: a caller's, or its own. */
+export type PgRootOperation = <T>(run: (sql: SQLClient) => Promise<T>, work?: PgWork) => Promise<T>
 
 type PgJsonValue = Parameters<SQLClient["json"]>[0]
 

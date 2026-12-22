@@ -297,7 +297,7 @@ export class PgAiCostStorage implements AiCostStorage {
   }
 
   listModelCalls(input: ListAiModelCallAccountingInput): Promise<ListAiModelCallAccountingResult> {
-    return runPgRead(this.sql, "long", (sql) => this.modelCallsOn(sql, input))
+    return runPgRead(this.sql, "scan", (sql) => this.modelCallsOn(sql, input))
   }
 
   private async modelCallsOn(

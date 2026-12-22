@@ -22,7 +22,7 @@ export interface RunPgTransactionOptions {
    * stricter level, whose snapshot would hide what the writes before it committed.
    */
   readonly isolation?: "readCommitted" | "repeatableRead" | "serializable"
-  /** `long` unless it says otherwise: a transaction that writes may wait for row locks. */
+  /** `write` unless it says otherwise: a transaction that writes may wait for others' locks. */
   readonly work?: PgWork
 }
 
@@ -110,7 +110,7 @@ const RESERVE_TIMEOUT_MS = 30_000
 export async function withReservedPgConnection<T>(
   sql: SQL | ReservedSQL,
   run: (connection: ReservedSQL) => Promise<T>,
-  work: PgWork = "long"
+  work: PgWork = "write"
 ): Promise<T> {
   if (!("reserve" in sql)) return run(sql)
 
@@ -243,7 +243,7 @@ function assertJoinable(sql: PgStoreClient, required: RunPgTransactionOptions["i
 export async function runPgRepeatableReadTransaction<T>(
   sql: PgStoreClient,
   run: (tx: SQLClient) => Promise<T>,
-  work: PgWork = "long"
+  work: PgWork = "scan"
 ): Promise<T> {
   if (canStartPgTransaction(sql)) {
     return runPgTransaction(sql, run, { isolation: "repeatableRead", work })

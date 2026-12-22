@@ -78,7 +78,12 @@ import type {
 } from "@sixb/core/storage"
 import { readerConversations } from "./agents/readers"
 import type { SQLClient, SqlParameter } from "./pg-client"
-import { PG_LOCK_SCOPE_MASK_64, type PgStoreClient, runPgTransaction } from "./transactions"
+import {
+  PG_LOCK_SCOPE_MASK_64,
+  type PgStoreClient,
+  runPgRead,
+  runPgTransaction,
+} from "./transactions"
 
 interface PgRow {
   readonly [column: string]: unknown
@@ -481,19 +486,23 @@ export class PgArtifactStorage implements ArtifactStorage {
       params.push(input.kind)
     }
     const clause = where.join(" AND ")
-    const [counted] = await this.sql.unsafe<{ total: number }[]>(
-      `SELECT COUNT(*)::int AS total FROM artifacts a WHERE ${clause}`,
-      params
-    )
     const offset = input.offset ?? 0
-    const rows = await this.sql.unsafe<PgRow[]>(
-      `SELECT ${ARTIFACT_COLUMNS} FROM artifacts a WHERE ${clause}
-       ORDER BY a.updated_at DESC, a.id ASC
-       LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
-      [...params, input.limit ?? null, offset]
-    )
-    const total = counted?.total ?? 0
-    return { artifacts: rows.map(parseArtifactRow), hasMore: offset + rows.length < total, total }
+
+    return runPgRead(this.sql, "scan", async (sql) => {
+      const [counted] = await sql.unsafe<{ total: number }[]>(
+        `SELECT COUNT(*)::int AS total FROM artifacts a WHERE ${clause}`,
+        params
+      )
+      const rows = await sql.unsafe<PgRow[]>(
+        `SELECT ${ARTIFACT_COLUMNS} FROM artifacts a WHERE ${clause}
+         ORDER BY a.updated_at DESC, a.id ASC
+         LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+        [...params, input.limit ?? null, offset]
+      )
+      const total = counted?.total ?? 0
+
+      return { artifacts: rows.map(parseArtifactRow), hasMore: offset + rows.length < total, total }
+    })
   }
 
   async getVersion(input: GetArtifactVersionInput): Promise<ArtifactVersionRecord | null> {
@@ -622,8 +631,8 @@ export class PgArtifactStorage implements ArtifactStorage {
     // An address names the artifact when the id is followed by nothing, a version, a file, or a
     // part.
     const prefix = `artifact:${input.artifactId}`
-    const rows = await this.sql<PgRow[]>`
-      SELECT ${this.sql.unsafe(VERSION_COLUMNS)} FROM artifact_versions v
+    const read = (sql: SQLClient) => sql<PgRow[]>`
+      SELECT ${sql.unsafe(VERSION_COLUMNS)} FROM artifact_versions v
       WHERE project_id = ${input.projectId} AND (artifact_id, version) IN (
         SELECT id, latest_version FROM artifacts WHERE project_id = ${input.projectId}
       ) AND EXISTS (
@@ -633,6 +642,7 @@ export class PgArtifactStorage implements ArtifactStorage {
       )
       ORDER BY artifact_id
     `
+    const rows = await runPgRead(this.sql, "scan", read)
     return rows.map(parseArtifactVersionRow)
   }
 

@@ -43,7 +43,7 @@ import {
 import { getPgRequestedRun, lockPgJoinKey, lockPgRunId, PgRunJoinStorage } from "./run-joins-sql"
 import { appendRunListFilters, hasEmptyStatuses, queryRunList } from "./run-list-query"
 import { isUniqueViolation } from "./storage-errors"
-import { type PgStoreClient, runPgTransaction } from "./transactions"
+import { type PgStoreClient, runPgRead, runPgTransaction } from "./transactions"
 
 /** One run of a Sync runs at a time (see `SyncRunStorage.claimNext`). */
 const ONE_RUN_PER_SYNC: PgRunGroup<SyncRunRecord> = {
@@ -396,15 +396,17 @@ export class PgSyncRunStorage implements SyncRunStorage {
         ? "connection_id IS NOT NULL"
         : `connection_id IN (${placeholders(input.connectionIds)})`
 
-    const rows = await this.sql.unsafe<DatabaseRow[]>(
-      `
-        SELECT DISTINCT ON (sync_id, connection_id)
-          *, checkpoint IS NOT NULL AS checkpoint_present
-        FROM sync_runs
-        WHERE project_id = $1 AND ${syncFilter} AND ${connectionFilter}
-        ORDER BY sync_id, connection_id, COALESCE(started_at, queued_at) DESC, id DESC
-      `,
-      params
+    const rows = await runPgRead(this.sql, "scan", (sql) =>
+      sql.unsafe<DatabaseRow[]>(
+        `
+          SELECT DISTINCT ON (sync_id, connection_id)
+            *, checkpoint IS NOT NULL AS checkpoint_present
+          FROM sync_runs
+          WHERE project_id = $1 AND ${syncFilter} AND ${connectionFilter}
+          ORDER BY sync_id, connection_id, COALESCE(started_at, queued_at) DESC, id DESC
+        `,
+        params
+      )
     )
 
     return { runs: rows.map(rowToSyncRunRecord) }

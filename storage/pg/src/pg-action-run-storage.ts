@@ -262,7 +262,7 @@ export class PgActionRunStorage implements ActionRunStorage {
       queryParams.push(offset)
     }
 
-    const { rows, total } = await runPgRead(this.sql, "long", async (sql) => {
+    const { rows, total } = await runPgRead(this.sql, "scan", async (sql) => {
       const [counted] = await sql.unsafe<{ count: string | number }[]>(
         `SELECT COUNT(*)::bigint AS count FROM action_runs ${where}`,
         params

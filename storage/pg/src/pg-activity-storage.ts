@@ -134,7 +134,7 @@ export class PgActivityStorage implements ActivityStorage {
 
   async list(input: ListActivityVisitsInput): Promise<ActivityVisitsPage> {
     const before = input.before ?? NO_CURSOR
-    const rows = await this.sql<VisitRow[]>`
+    const read = (sql: SQLClient) => sql<VisitRow[]>`
       SELECT ${this.visitColumns()}
       FROM activity_visits v
       WHERE ${this.overlapping(input)}
@@ -145,6 +145,7 @@ export class PgActivityStorage implements ActivityStorage {
       ORDER BY v.last_seen_at DESC, v.id DESC
       LIMIT ${input.limit + 1}
     `
+    const rows = await runPgRead(this.sql, "scan", read)
 
     return {
       visits: rows.slice(0, input.limit).map(visitFromRow),

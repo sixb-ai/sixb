@@ -421,6 +421,7 @@ export class PgAgentThreadStore implements AgentThreadStore {
     const dir = input.order === "asc" ? "ASC" : "DESC"
     const { rows, total, hasMore } = await queryAgentList<AgentThreadRow>({
       sql: this.sql,
+      work: "scan",
       table: "agent_threads",
       whereClauses,
       params,

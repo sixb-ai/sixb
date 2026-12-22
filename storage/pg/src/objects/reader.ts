@@ -19,7 +19,7 @@ import type {
   QueryObjectsResult,
 } from "@sixb/core/storage"
 import { linkBatchKey, objectBatchKey } from "@sixb/core/storage"
-import type { PgWork } from "../admission"
+import type { PgScan, PgWork } from "../admission"
 import type { SQLClient, SqlParameter } from "../pg-client"
 import { type PgStoreClient, runPgRead } from "../transactions"
 import {
@@ -116,7 +116,7 @@ export class PgObjectReader {
   }
 
   async queryObjects(params: QueryObjectsInput): Promise<QueryObjectsResult> {
-    const work = pgQueryWork(params.query, "long")
+    const work = pgQueryWork(params.query, "scan")
     if (params.includeTotal === false) {
       return runPgRead(this.sql, work, async (sql) =>
         this.readPage(sql, await this.compilePage(sql, params))
@@ -240,7 +240,7 @@ export class PgObjectReader {
   }
 
   async existsObjects(params: ExistsObjectsInput): Promise<ExistsObjectsResult> {
-    return runPgRead(this.sql, pgQueryWork(params.query, "long"), async (sql) => {
+    return runPgRead(this.sql, pgQueryWork(params.query, "scan"), async (sql) => {
       const vectorSearch = await this.planVectorSearch(sql, params)
       const compiled = compilePgObjectExistsQuery(
         params.projectId,
@@ -748,7 +748,7 @@ export class PgObjectReader {
       source
     )
 
-    return runPgRead(this.sql, "long", async (sql) => {
+    return runPgRead(this.sql, "scan", async (sql) => {
       const [countResult] = await sql.unsafe<{ total: number }[]>(
         countStatement.sql,
         countStatement.args as SqlParameter[]
@@ -773,7 +773,7 @@ export class PgObjectReader {
  * The work a query is: short when it names its objects and follows no link from them, whose
  * filters then only see those objects, else `lasting`.
  */
-export function pgQueryWork(query: ObjectQuery, lasting: "long" | "aggregate"): PgWork {
+export function pgQueryWork(query: ObjectQuery, lasting: PgScan): PgWork {
   return namesItsObjects(query) ? "short" : lasting
 }
 

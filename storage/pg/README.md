@@ -119,10 +119,9 @@ budget = 1 listener + 1 lease connection + 2 x lake operations + pool
 ```
 
 The lake gets one operation for every 4 connections past the 2, from 1 to 4, so its catalog never
-holds more than the pool: 6 gives a pool of 2, 8 a pool of 4, 12 a pool
-of 6, 20 a pool of 10. Each provider reads
-the budget as it is constructed and keeps to its own part, so neither needs the other, and a
-process with no lake leaves the lake's part unused.
+holds more than the pool: 6 gives a pool of 2, 8 a pool of 4, 12 a pool of 6, 20 a pool of 10. Each
+provider reads the budget as it is constructed and keeps to its own part, so neither needs the
+other, and a process with no lake leaves the lake's part unused.
 
 An explicit `max` wins over a role's budget. Against `SIXB_DB_CONNECTIONS` it must fit the pool's
 part, or the constructor throws and names the budget that would: a number the operator stated is
@@ -147,22 +146,28 @@ last connection (`src/admission.ts`). Each operation says what it is:
 | Work | What it is | At once |
 | --- | --- | --- |
 | `short` | Reads of objects by id, claims, one-statement writes, `ping` | the whole pool |
-| `long` | Transactions that write, which wait for row locks; searches, lists and the run lists of the Console, whose filters may scan | `max - 1`, one at least |
-| `aggregate` | Counts, facets, and the usage and activity summaries | `maxConcurrentAggregates` of those |
+| `write` | Transactions that write: they wait for others' locks | `max - 2` |
+| `scan` | Searches, lists, the Console's run lists, histories: they read what their filters pass over | `max - 2` |
+| `aggregate` | Counts, facets, and the usage and activity summaries | `maxConcurrentAggregates` of the scans |
 
-Work that may last waits for its place in arrival order, then holds a connection of its own, so no
-short query is pipelined behind it. The wait counts in the 30 seconds an operation gives a
-connection, past which it fails with `storage.unavailable` and says what holds the places.
+Writes and scans share `max - 1` places, so neither takes them all: on a web server's pool of 4, an
+edit starts beside two slow searches, and a list beside two edits that wait for a row. Each number
+is one at least, so a pool of 2 runs one of either at a time.
 
-- **A transaction is `long` unless it says otherwise** (`runPgTransaction`'s `work`). A `short` one
-  waits for no lock that lasts: a claim skips locked rows, and waits at most for another of the
-  same key; a read by id through a share only needs one snapshot. Core asks for one with
-  `storage.transaction(run, { short: true })`, as each request of a shared page does to check its
-  session. A read that may scan goes through `runPgRead`.
+Work that may last waits for its place in arrival order among its kind, then holds a connection of
+its own, so no short query is pipelined behind it. The wait counts in the 30 seconds an operation
+gives a connection, past which it fails with `storage.unavailable` and says what holds the places.
+
+- **A transaction is a `write` unless it says otherwise** (`runPgTransaction`'s `work`), and a read
+  that may scan goes through `runPgRead`.
+- **A `short` transaction waits for no lock that lasts**: a claim skips locked rows, a read through
+  a share only needs one snapshot. Core asks for one with
+  `storage.transaction(run, { short: true })`.
 - **A query that names its objects is `short`**: its filters only see those objects (`pgQueryWork`).
 - **Nothing waits for a place while it holds one**, or two operations could wait for each other for
-  good. An operation takes its place once, around all it does, and what it calls receives its
-  connection, never the pool. What must outlast that, such as a branch copy, connects outside it.
+  good. An operation gives a place back before it takes another, as a page then its total do, and
+  what it calls meanwhile receives its connection, never the pool. What must outlast that, such as
+  a branch copy, connects outside it.
 - Lease renewals and a branch copy's lanes have pools of their own, which use all their connections.
 
 ### Behind a connection pooler
