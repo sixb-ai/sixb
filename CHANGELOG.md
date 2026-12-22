@@ -14,6 +14,8 @@ Sixb packages are versioned independently. Each release entry names the packages
 - `sixb serve` runs up to 4 pipelines and 4 syncs at once when the lake has a PostgreSQL catalog.
 - `sixb serve` runs several pipelines and syncs at once when the lake has a PostgreSQL catalog: 2 of
   each in `serve worker-group`, up to 4 with `SIXB_DB_CONNECTIONS`.
+- Opening an object stays fast on PostgreSQL while others run slow searches or wait to edit the same
+  objects: such work never takes a process's last connection.
 
 ### Upgrade notes
 

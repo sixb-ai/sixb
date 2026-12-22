@@ -68,15 +68,17 @@ test("common terms count through a covering index and equal the JSON predicate",
     compiled!.args as SqlParameter[]
   )
   expect(JSON.stringify(plan)).toContain("Index Only Scan")
-  const observed = spyOn(sql, "unsafe")
+  const connection = await sql.reserve()
+  const observed = spyOn(connection, "unsafe")
   try {
-    await new PgObjectReader(sql, DEFAULT_OBJECT_QUERY_SOURCE).countObjects({
+    await new PgObjectReader(connection, DEFAULT_OBJECT_QUERY_SOURCE).countObjects({
       projectId: "p",
       query: text,
     })
     expect(observed.mock.calls.some(([statement]) => statement.includes("sixb_qtext_"))).toBe(true)
   } finally {
     observed.mockRestore()
+    connection.release()
   }
   expect(await compare(text)).toBe(5000)
   const page = await storage.objects.queryObjects!({
@@ -258,9 +260,10 @@ test("facets share one exact total and preserve null, missing, overflow and buck
       expect(result.total).toBe(await normalCount(query))
       expect(result.facets[0]!.buckets.length).toBeLessThanOrEqual(2)
     }
-    const observed = spyOn(sql, "unsafe")
+    const connection = await sql.reserve()
+    const observed = spyOn(connection, "unsafe")
     try {
-      await new PgObjectReader(sql, DEFAULT_OBJECT_QUERY_SOURCE).facetObjects({
+      await new PgObjectReader(connection, DEFAULT_OBJECT_QUERY_SOURCE).facetObjects({
         projectId: "p",
         query: text,
         facets: [{ propertyId: "status", limit: 10 }],
@@ -270,6 +273,7 @@ test("facets share one exact total and preserve null, missing, overflow and buck
       ).toBe(true)
     } finally {
       observed.mockRestore()
+      connection.release()
     }
   } finally {
     await sql`DELETE FROM objects WHERE project_id='p' AND primary_id IN ${sql(extras.map((row) => row.id))}`

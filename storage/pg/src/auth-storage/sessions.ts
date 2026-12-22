@@ -234,7 +234,7 @@ export class PgAuthSessionStore implements AuthSessionStore {
     readonly id: string
     readonly lastSeenAt: Date
   }): Promise<SessionRecord> {
-    return runPgTransaction(this.sql, async (tx) => {
+    const touch = async (tx: PgStoreClient) => {
       await requireSessionById(tx, params)
 
       const [row] = await tx<PgAuthSessionRow[]>`
@@ -246,7 +246,10 @@ export class PgAuthSessionStore implements AuthSessionStore {
       `
 
       return rowToSessionRecord(row)
-    })
+    }
+
+    // Short: a request waits for it, and it only writes its own session's row.
+    return runPgTransaction(this.sql, touch, { work: "short" })
   }
 }
 

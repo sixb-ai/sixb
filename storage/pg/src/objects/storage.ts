@@ -24,12 +24,7 @@ import type {
   QueryObjectsResult,
 } from "@sixb/core/storage"
 import type { SQLClient, SqlParameter } from "../pg-client"
-import {
-  canStartPgTransaction,
-  type PgStoreClient,
-  runPgRepeatableReadTransaction,
-} from "../transactions"
-import { PgAggregateAdmission } from "./aggregate-admission"
+import { type PgStoreClient, runPgRepeatableReadTransaction } from "../transactions"
 import { createPgConditionalReader } from "./conditional-reader"
 import { DEFAULT_OBJECT_QUERY_SOURCE } from "./query-compiler"
 import { PgSortIndexCatalog } from "./query-indexes"
@@ -117,24 +112,14 @@ const PG_OBJECT_QUERY_CAPABILITIES: ObjectQueryCapabilities = {
 
 /** PostgreSQL object provider; interactive reads share one source-aware reader. */
 export class PgObjectStorage implements ObjectStorage {
-  private readonly aggregateAdmission?: PgAggregateAdmission
   private readonly reader: PgObjectReader
   private readonly visibilityStatistics = new PgVisibilityStatisticsCatalog()
 
   constructor(
     private readonly sql: PgStoreClient,
-    private readonly sortIndexes = new PgSortIndexCatalog(),
-    maxConcurrentAggregates = 1
+    private readonly sortIndexes = new PgSortIndexCatalog()
   ) {
-    this.aggregateAdmission = canStartPgTransaction(sql)
-      ? new PgAggregateAdmission(maxConcurrentAggregates)
-      : undefined
-    this.reader = new PgObjectReader(
-      sql,
-      DEFAULT_OBJECT_QUERY_SOURCE,
-      this.aggregateAdmission,
-      sortIndexes
-    )
+    this.reader = new PgObjectReader(sql, DEFAULT_OBJECT_QUERY_SOURCE, sortIndexes)
   }
 
   queryCapabilities(): ObjectQueryCapabilities {
@@ -154,7 +139,6 @@ export class PgObjectStorage implements ObjectStorage {
     scope: CompiledConditionalObjectReadScope
   }): ObjectReadStorage {
     return createPgConditionalReader(this.sql, params, {
-      aggregateAdmission: this.aggregateAdmission,
       sortIndexes: this.sortIndexes,
       visibilityStatistics: this.visibilityStatistics,
       queryCapabilities: () => this.queryCapabilities(),
@@ -164,20 +148,17 @@ export class PgObjectStorage implements ObjectStorage {
   async queryObjects(params: QueryObjectsInput): Promise<QueryObjectsResult> {
     if (hasVectorProfile(params.query))
       return runPgRepeatableReadTransaction(this.sql, (tx) =>
-        new PgObjectReader(
-          tx,
-          DEFAULT_OBJECT_QUERY_SOURCE,
-          undefined,
-          this.sortIndexes
-        ).queryObjects(params)
+        new PgObjectReader(tx, DEFAULT_OBJECT_QUERY_SOURCE, this.sortIndexes).queryObjects(params)
       )
     return this.reader.queryObjects(params)
   }
 
   async countObjects(params: CountObjectsInput): Promise<CountObjectsResult> {
     if (hasVectorProfile(params.query))
-      return runPgRepeatableReadTransaction(this.sql, (tx) =>
-        new PgObjectReader(tx, DEFAULT_OBJECT_QUERY_SOURCE).countObjects(params)
+      return runPgRepeatableReadTransaction(
+        this.sql,
+        (tx) => new PgObjectReader(tx, DEFAULT_OBJECT_QUERY_SOURCE).countObjects(params),
+        "aggregate"
       )
     return this.reader.countObjects(params)
   }
@@ -192,8 +173,10 @@ export class PgObjectStorage implements ObjectStorage {
 
   async facetObjects(params: FacetObjectsInput): Promise<FacetObjectsResult> {
     if (hasVectorProfile(params.query))
-      return runPgRepeatableReadTransaction(this.sql, (tx) =>
-        new PgObjectReader(tx, DEFAULT_OBJECT_QUERY_SOURCE).facetObjects(params)
+      return runPgRepeatableReadTransaction(
+        this.sql,
+        (tx) => new PgObjectReader(tx, DEFAULT_OBJECT_QUERY_SOURCE).facetObjects(params),
+        "aggregate"
       )
     return this.reader.facetObjects(params)
   }

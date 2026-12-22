@@ -96,7 +96,7 @@ limit. Tested with pgvector 0.8.1.
 
 | Option | Default | Why you would set it |
 | --- | --- | --- |
-| `maxConcurrentAggregates` | `1` | Root count/facet calculations admitted at once; keep below `max` to leave connections for pages. Increase for larger database CPUs after measuring. |
+| `maxConcurrentAggregates` | `1` | Counts, facets and summaries at once, out of the [work that may last](#work-that-may-last). Increase for larger database CPUs after measuring. |
 | `max` | from the budget | Pool size: what the [connection budget](#connection-budget) leaves, 10 outside `sixb serve`. Each process gets its own pool. It connects outside it too: 1 more for lease renewals, and 1 that listens for queued work. |
 | `statementTimeoutMillis` | unset | A single stalled query can otherwise pin its connection until the process restarts. Keep it generous or unset for workers that run long bulk writes. |
 | `idleInTransactionSessionTimeoutMillis` | unset | Aborts transactions left open and idle, releasing the connection. |
@@ -137,6 +137,32 @@ as the branch's role. `copyLanesFor` sizes them from the pool, so that the two c
 runs at once open no more than it holds: 1 lane on a worker, 4 from a pool of 16. The first lane's
 login connection also holds the lock that keeps the branch to one creation, so a copy takes nothing
 from the pool for as long as it lasts. The lake's copy holds up to 2 catalog connections beside them.
+
+### Work that may last
+
+A pool of a few connections answers short work whatever else runs, because the rest never takes the
+last connection (`src/admission.ts`). Each operation says what it is:
+
+| Work | What it is | At once |
+| --- | --- | --- |
+| `short` | Reads of objects by id, claims, one-statement writes, `ping` | the whole pool |
+| `long` | Transactions that write, which wait for row locks; searches, lists and the run lists of the Console, whose filters may scan | `max - 1`, one at least |
+| `aggregate` | Counts, facets, and the usage and activity summaries | `maxConcurrentAggregates` of those |
+
+Work that may last waits for its place in arrival order, then holds a connection of its own, so no
+short query is pipelined behind it. The wait counts in the 30 seconds an operation gives a
+connection, past which it fails with `storage.unavailable` and says what holds the places.
+
+- **A transaction is `long` unless it says otherwise** (`runPgTransaction`'s `work`). A `short` one
+  waits for no lock that lasts: a claim skips locked rows, and waits at most for another of the
+  same key; a read by id through a share only needs one snapshot. Core asks for one with
+  `storage.transaction(run, { short: true })`, as each request of a shared page does to check its
+  session. A read that may scan goes through `runPgRead`.
+- **A query that names its objects is `short`**: its filters only see those objects (`pgQueryWork`).
+- **Nothing waits for a place while it holds one**, or two operations could wait for each other for
+  good. An operation takes its place once, around all it does, and what it calls receives its
+  connection, never the pool. What must outlast that, such as a branch copy, connects outside it.
+- Lease renewals and a branch copy's lanes have pools of their own, which use all their connections.
 
 ### Behind a connection pooler
 
@@ -415,10 +441,8 @@ state tables, counter triggers or result caches participate in reads or writes. 
 indexes can reduce scan work, but broad exact counts still cost CPU on every request, including
 repeated identical searches.
 
-Root count/facet calculations queue before reserving a connection, including totals requested
-with a page. `maxConcurrentAggregates` defaults to one per storage instance; use a pool of at least
-two to leave capacity for independent page requests. Selected scopes and transaction-bound
-readers preserve their own exact execution paths. Index maintenance still adds write work;
+Count/facet calculations run `maxConcurrentAggregates` at a time, one by default, including totals
+requested with a page ([Work that may last](#work-that-may-last)). Index maintenance still adds write work;
 benchmark mixed reads and writes for your workload. Small projection deltas
 rely on autovacuum for routine statistics maintenance; a first bulk publication or a substantial
 replacement refreshes statistics synchronously.

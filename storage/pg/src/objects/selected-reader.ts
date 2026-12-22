@@ -32,11 +32,15 @@ export function createPgSelectedReader(
   return createPgScopedReader(
     {
       projectId,
-      read: (run) =>
-        runPgRepeatableReadTransaction(sql, async (tx) => {
-          await assertTraversalBudget(tx, source, limits.maxTraversalFacts)
-          return run(new PgObjectReader(tx, source))
-        }),
+      read: (run, work) =>
+        runPgRepeatableReadTransaction(
+          sql,
+          async (tx) => {
+            await assertTraversalBudget(tx, source, limits.maxTraversalFacts)
+            return run(new PgObjectReader(tx, source))
+          },
+          work
+        ),
       limits,
     },
     queryCapabilities

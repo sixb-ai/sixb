@@ -36,6 +36,7 @@ import {
   type QueryPreparationCapableStorage,
   StorageTransactionError,
 } from "@sixb/core/storage"
+import { limitLastingWork } from "./admission"
 import { PgAgentStorage } from "./agents"
 import { PgAuthStorage } from "./auth-storage"
 import { PG_BRANCH_TIMEOUTS, type PgBranchSession, PgStorageBranches } from "./branches"
@@ -123,7 +124,10 @@ export interface PostgresStorageOptions {
    * connect outside it, on one more, and workers listen for queued work on another.
    */
   max?: number
-  /** Concurrent root count/facet calculations per instance; defaults to 1. */
+  /**
+   * Counts, facets and summaries at once, out of the work that may last; defaults to 1. Whatever it
+   * is, one connection of the pool is left to reads by id and other short work.
+   */
   maxConcurrentAggregates?: number
   /** Idle connection timeout in milliseconds. Defaults to 60000. */
   idleTimeoutMillis?: number
@@ -317,6 +321,10 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
       max: this.poolSize,
       ...(opensTheBranchOnly ? { idleTimeoutMillis: OPENS_THE_BRANCH_IDLE_MS } : {}),
     })
+    limitLastingWork(this.sql, {
+      connections: this.poolSize,
+      aggregates: options.maxConcurrentAggregates,
+    })
     this.leaseSql = createPgClient({ ...client, max: 1, lockTimeoutMillis: LEASE_LOCK_TIMEOUT_MS })
     this.wakeups = new PgWorkWakeups(this.sql, this.schemaName)
 
@@ -348,7 +356,6 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
     this.migrators = createPostgresStorageMigrators(this.sql, this.schemaName)
     const stores = createPostgresStores(this.sql, {
       sortIndexes: this.sortIndexes,
-      maxConcurrentAggregates: options.maxConcurrentAggregates,
       runOntologyOperation: (run) => runPgTransaction(this.sql, run),
       transactionContext: null,
       poolSize: this.poolSize,
@@ -464,7 +471,10 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
             active = false
           }
         },
-        { isolation: options.isolation === "default" ? undefined : options.isolation }
+        {
+          isolation: options.isolation === "default" ? undefined : options.isolation,
+          work: options.short ? "short" : "long",
+        }
       )
     } catch (error) {
       throw asStorageTransactionConflict(error)
@@ -563,7 +573,6 @@ function createPostgresStores(
     /** Where lease renewals run, when not on `sql`. */
     readonly leases?: PgStoreClient
     readonly sortIndexes: PgSortIndexCatalog
-    readonly maxConcurrentAggregates?: number
   }
 ): PostgresStoreSet {
   const leases = options.leases ?? sql
@@ -572,7 +581,7 @@ function createPostgresStores(
   const shareSessions = new PgShareSessionStorage(sql)
   const executions = new PgExecutionStorage(sql, auth, shareSessions)
   return {
-    objects: new PgObjectStorage(sql, options.sortIndexes, options.maxConcurrentAggregates),
+    objects: new PgObjectStorage(sql, options.sortIndexes),
     ontology: new PgOntologyStorage({
       sql,
       runRootOperation: options.runOntologyOperation,

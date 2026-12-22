@@ -115,6 +115,23 @@ function groupedLookupLoops(plan: {
   return Math.min(...(plan.Plans ?? []).map(groupedLookupLoops))
 }
 
+/** The pool as a reader inside a transaction sees it, recording what the reader sends. */
+function recordStatements() {
+  const statements: { sql: string; args: readonly unknown[] }[] = []
+  const client = new Proxy(sql, {
+    get: (target, property, receiver) => {
+      if (property === "reserve") return undefined
+      if (property !== "unsafe") return Reflect.get(target, property, receiver)
+
+      return (text: string, args?: SqlParameter[]) => {
+        statements.push({ sql: text, args: args ?? [] })
+        return target.unsafe(text, args)
+      }
+    },
+  })
+  return { client, statements }
+}
+
 // Guard removal: restore query-compiler.ts from the PR #706 base. Both plan bounds fail
 // on PostgreSQL 17 (full nested sort / cursor filtering instead of bounded index ranges).
 test("first and deep pages read bounded index ranges", async () => {
@@ -143,18 +160,9 @@ test("first and deep pages read bounded index ranges", async () => {
 // Guard removal: create the conditional reader without `sortIndexes` (conditional-reader.ts). A
 // member's first page then reads every active user to sort them.
 test("a member's ordered page reads the same bounded index range", async () => {
-  const statements: { sql: string; args: readonly unknown[] }[] = []
-  const recorded = new Proxy(sql, {
-    get: (target, property, receiver) =>
-      property === "unsafe"
-        ? (text: string, args?: SqlParameter[]) => {
-            statements.push({ sql: text, args: args ?? [] })
-            return target.unsafe(text, args)
-          }
-        : Reflect.get(target, property, receiver),
-  })
+  const { client, statements } = recordStatements()
   const member = createPgConditionalReader(
-    recorded,
+    client,
     {
       projectId: "bench",
       scope: compileConditionalObjectReadScope({
@@ -228,19 +236,10 @@ test("a member who sees few objects reads them before ordering them", async () =
   }
 
   const page = async (userId: string) => {
-    const statements: { sql: string; args: readonly unknown[] }[] = []
-    const recorded = new Proxy(sql, {
-      get: (target, property, receiver) =>
-        property === "unsafe"
-          ? (text: string, args?: SqlParameter[]) => {
-              statements.push({ sql: text, args: args ?? [] })
-              return target.unsafe(text, args)
-            }
-          : Reflect.get(target, property, receiver),
-    })
+    const { client, statements } = recordStatements()
     const user = { type: "user", id: userId } as const
     const reader = createPgConditionalReader(
-      recorded,
+      client,
       {
         projectId: "bench",
         scope: compileConditionalObjectReadScope({

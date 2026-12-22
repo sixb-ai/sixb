@@ -98,7 +98,7 @@ import {
   WorkflowRunError,
 } from "@sixb/core/storage"
 import { queryLatestRunsByOwnerId } from "./latest-run-query"
-import type { SqlParameter } from "./pg-client"
+import type { SQLClient, SqlParameter } from "./pg-client"
 import {
   handBackPgRun,
   holdsPgRun,
@@ -439,7 +439,7 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
         })
         return { id, taken }
       },
-      { isolation: "readCommitted" }
+      { isolation: "readCommitted", work: "short" }
     )
   }
 
@@ -1510,7 +1510,7 @@ export class PgWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunStorag
   }
 
   async claimNext(input: ClaimNextRunInput): Promise<TakenRun<WorkflowAgentNodeRunRecord> | null> {
-    return runPgTransaction(this.sql, async (tx) => {
+    const claim = async (tx: SQLClient): Promise<TakenRun<WorkflowAgentNodeRunRecord> | null> => {
       const [ready] = await tx<
         (WorkflowAgentNodeRunDatabaseRow & { readonly claimed_at: Date | string })[]
       >`
@@ -1542,7 +1542,9 @@ export class PgWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunStorag
         outcome: ready.status === "queued" ? "started" : "resumed",
         run: rowToWorkflowAgentNodeRunRecord(taken),
       }
-    })
+    }
+
+    return runPgTransaction(this.sql, claim, { work: "short" })
   }
 
   async renew(input: RenewWorkflowAgentNodeRunInput): Promise<boolean> {
@@ -1919,7 +1921,9 @@ export class PgWorkflowNodeRunStorage implements WorkflowNodeRunStorage {
       params,
       nextIndex: index,
       order: input.order,
-      ...(input.workflowRunId ? { orderColumn: "node_index" as const } : {}),
+      ...(input.workflowRunId
+        ? { orderColumn: "node_index" as const, work: "short" as const }
+        : {}),
       limit: input.limit,
       offset: input.offset,
     })

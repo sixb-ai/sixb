@@ -136,7 +136,7 @@ export class SharedSessionProtocol {
     const now = this.currentTime()
     const tokenHash = sha256(credential.sessionSecret)
 
-    const result = await this.host.storage.transaction(async (tx) => {
+    const check = async (tx: Storage) => {
       const sessions = requireSessions(tx)
       const current = await sessions.getById({
         projectId: this.host.projectId,
@@ -168,7 +168,8 @@ export class SharedSessionProtocol {
         expiresAt: inactivityDeadline(now, current.absoluteExpiresAt, this.inactivityTtlMs),
       })
       return renewed ? { grant, session: renewed } : null
-    })
+    }
+    const result = await this.host.storage.transaction(check, { short: true })
 
     return result ? this.context(result.grant, result.session) : null
   }
@@ -183,7 +184,7 @@ export class SharedSessionProtocol {
   ): Promise<SharedSessionContext | null> {
     const now = this.currentTime()
 
-    const result = await this.host.storage.transaction(async (tx) => {
+    const check = async (tx: Storage) => {
       const session = await requireSessions(tx).getById({
         projectId: this.host.projectId,
         id: context.sessionId,
@@ -201,7 +202,8 @@ export class SharedSessionProtocol {
       const grant = await activeGrant(tx, this.host.projectId, context.grantId, now)
       if (!grant || !lastsWith(session, grant)) return null
       return { grant, session }
-    })
+    }
+    const result = await this.host.storage.transaction(check, { short: true })
 
     return result ? this.context(result.grant, result.session) : null
   }

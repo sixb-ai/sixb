@@ -497,6 +497,7 @@ export class PgPipelineRunStorage implements PipelineRunStorage {
     const { rows, total, hasMore } = await queryRunList<PipelineStepRunDatabaseRow>({
       sql: this.sql,
       tableName: "pipeline_step_runs",
+      ...(input.pipelineRunId || input.pipelineRunIds ? { work: "short" as const } : {}),
       whereClauses,
       params,
       nextIndex: index,

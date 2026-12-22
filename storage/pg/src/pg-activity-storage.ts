@@ -31,7 +31,7 @@ import type {
   StoredActivityVisitPage,
 } from "@sixb/core/storage"
 import type { SQLClient } from "./pg-client"
-import { lockAdvisoryKeys, type PgStoreClient, runPgTransaction } from "./transactions"
+import { lockAdvisoryKeys, type PgStoreClient, runPgRead, runPgTransaction } from "./transactions"
 
 // Sorts after every stored timestamp, so a first page starts from the newest row.
 const NO_CURSOR = { at: new Date("9999-12-31T23:59:59.999Z"), id: "" }
@@ -154,7 +154,7 @@ export class PgActivityStorage implements ActivityStorage {
 
   async users(input: ListActivityUsersInput): Promise<ActivityUsersPage> {
     const before: ActivityCursor = input.before ?? NO_CURSOR
-    const rows = await this.sql<UserRow[]>`
+    const read = (sql: SQLClient) => sql<UserRow[]>`
       SELECT
         v.user_id,
         MAX(v.last_seen_at) AS last_seen_at,
@@ -173,6 +173,7 @@ export class PgActivityStorage implements ActivityStorage {
       ORDER BY last_seen_at DESC, v.user_id DESC
       LIMIT ${input.limit + 1}
     `
+    const rows = await runPgRead(this.sql, "aggregate", read)
 
     return {
       users: rows.slice(0, input.limit).map((row) => ({
@@ -186,7 +187,7 @@ export class PgActivityStorage implements ActivityStorage {
   }
 
   async summarize(input: ActivityPeriodInput): Promise<ActivitySummary> {
-    const [row] = await this.sql<SummaryRow[]>`
+    const read = (sql: SQLClient) => sql<SummaryRow[]>`
       SELECT
         COUNT(DISTINCT v.user_id) AS users,
         COUNT(DISTINCT v.id) AS visits,
@@ -200,6 +201,7 @@ export class PgActivityStorage implements ActivityStorage {
         AND p.received_at < ${input.to}
       WHERE ${this.overlapping(input)}
     `
+    const [row] = await runPgRead(this.sql, "aggregate", read)
 
     return {
       users: Number(row?.users ?? 0),
@@ -210,12 +212,14 @@ export class PgActivityStorage implements ActivityStorage {
   }
 
   async calendar(input: ActivityCalendarInput): Promise<readonly ActivityDay[]> {
-    const visits = await this.sql<{ started_at: Date | string; last_seen_at: Date | string }[]>`
+    const readVisits = (sql: SQLClient) => sql<
+      { started_at: Date | string; last_seen_at: Date | string }[]
+    >`
       SELECT v.started_at, v.last_seen_at
       FROM activity_visits v
       WHERE ${this.overlapping(input)}
     `
-    const days = await this.sql<{ day: string; page_views: string }[]>`
+    const readDays = (sql: SQLClient) => sql<{ day: string; page_views: string }[]>`
       SELECT
         to_char(p.received_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day,
         COUNT(*) AS page_views
@@ -226,6 +230,11 @@ export class PgActivityStorage implements ActivityStorage {
         AND p.received_at < ${input.to}
       GROUP BY day
     `
+    const [visits, days] = await runPgRead(
+      this.sql,
+      "aggregate",
+      async (sql) => [await readVisits(sql), await readDays(sql)] as const
+    )
 
     return activityCalendarDays(
       input,

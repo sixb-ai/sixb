@@ -24,6 +24,7 @@ import type {
   PutJobInput,
   RetryJobInput,
 } from "@sixb/core/storage"
+import type { SQLClient } from "./pg-client"
 import { type PgStoreClient, runPgTransaction } from "./transactions"
 
 /** How many ready jobs one claim looks at before it gives up. */
@@ -75,7 +76,7 @@ export class PgJobStorage implements JobStorage {
   claimNext(input: ClaimNextJobInput): Promise<ClaimedJob | null> {
     if (input.kinds.length === 0) return Promise.resolve(null)
 
-    return runPgTransaction(this.sql, async (tx) => {
+    const claim = async (tx: SQLClient) => {
       for (let looked = 0; looked < CLAIM_CANDIDATES; looked += 1) {
         const [row] = await tx.unsafe<ClockedJobRow[]>(
           `SELECT *, now() AS now FROM jobs
@@ -94,7 +95,9 @@ export class PgJobStorage implements JobStorage {
         if (plan.take) return claimedJob(plan.job)
       }
       return null
-    })
+    }
+
+    return runPgTransaction(this.sql, claim, { work: "short" })
   }
 
   async renew(input: JobLeaseInput): Promise<boolean> {
