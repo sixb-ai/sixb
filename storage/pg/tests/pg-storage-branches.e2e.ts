@@ -494,6 +494,36 @@ describe("PostgresStorage branches", () => {
     TIMEOUT_MS
   )
 
+  // The branches worker copies two at once, on a pool that a connection budget may make this small.
+  // Reproduce: hold the create's lock on a connection of `this.#host.sql`; both creates then hold
+  // one, wait for another, and nothing moves until the test's timeout.
+  test(
+    "two branches created at once leave the smallest pool to the process's other work",
+    async () => {
+      const { storage } = await createTestStorage({ max: 2 })
+      try {
+        const names = ["feature/churn", "feature/invoices"]
+        let created = false
+        const creates = Promise.all(names.map((name) => storage.branches!.create(name))).then(
+          () => (created = true)
+        )
+
+        let transactions = 0
+        while (!created) {
+          await Promise.race([storage.transaction((tx) => tx.ping()), creates])
+          transactions += 1
+        }
+        await creates
+
+        expect(await storage.branches!.list()).toEqual(names)
+        expect(transactions).toBeGreaterThan(1)
+      } finally {
+        await dispose(storage)
+      }
+    },
+    TIMEOUT_MS
+  )
+
   test(
     "a copy whose tables take long apart finishes: a lane with nothing left commits instead of waiting idle",
     async () => {

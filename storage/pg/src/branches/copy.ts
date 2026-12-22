@@ -29,6 +29,8 @@ export interface PgBranchCopyInput {
   readonly executionId: string
   /** Production's login, on production's database, `lanes` connections. */
   readonly asLogin: SQL
+  /** One of `asLogin`'s, held by the caller: the first lane, and what runs before and after it. */
+  readonly login: ReservedSQL
   /** The branch's role, on its schema, `lanes` connections. */
   readonly asBranch: SQL
   readonly lanes: number
@@ -117,7 +119,7 @@ async function createBranchPartitions(
   input: PgBranchCopyInput,
   production: (table: string) => string
 ): Promise<void> {
-  for (const partition of await partitionsOf(input.asLogin, production("objects"))) {
+  for (const partition of await partitionsOf(input.login, production("objects"))) {
     const objectTypeId = partitionObjectType(partition.bound)
     if (objectTypeId === null) continue
 
@@ -242,7 +244,7 @@ async function copyRows(
   production: (table: string) => string,
   branch: (table: string) => string
 ): Promise<void> {
-  const lanes: ReservedSQL[] = []
+  const lanes = [input.login]
   const open = new Set<ReservedSQL>()
 
   const begin = async (lane: ReservedSQL, snapshotId?: string) => {
@@ -258,7 +260,7 @@ async function copyRows(
   }
 
   try {
-    for (let index = 0; index < Math.max(1, input.lanes); index += 1) {
+    while (lanes.length < input.lanes) {
       lanes.push(await input.asLogin.reserve())
     }
     const [first, ...others] = lanes as [ReservedSQL, ...ReservedSQL[]]
@@ -299,7 +301,7 @@ async function copyRows(
     if (failed) throw failed.reason
   } finally {
     for (const lane of open) await lane.unsafe("ROLLBACK").catch(() => undefined)
-    for (const lane of lanes) lane.release()
+    for (const lane of lanes.slice(1)) lane.release()
   }
 }
 
@@ -341,7 +343,7 @@ async function continueSequences(
   production: (table: string) => string,
   branch: (table: string) => string
 ): Promise<void> {
-  const columns = await input.asLogin<{ table: string; column: string }[]>`
+  const columns = await input.login<{ table: string; column: string }[]>`
     SELECT c.relname AS table, a.attname AS column
     FROM pg_attribute a
     JOIN pg_class c ON c.oid = a.attrelid
@@ -353,17 +355,16 @@ async function continueSequences(
   `
 
   for (const { table, column } of columns) {
-    const [sequences] = await input.asLogin<{ source: string | null; target: string }[]>`
+    const [sequences] = await input.login<{ source: string | null; target: string }[]>`
       SELECT pg_get_serial_sequence(${production(table)}, ${column}) AS source,
         pg_get_serial_sequence(${branch(table)}, ${column}) AS target
     `
     if (!sequences?.source) continue
 
     // The catalog's own name for production's sequence, quoted as needed.
-    await input.asLogin.unsafe(
-      `SELECT setval($1, last_value, is_called) FROM ${sequences.source}`,
-      [sequences.target]
-    )
+    await input.login.unsafe(`SELECT setval($1, last_value, is_called) FROM ${sequences.source}`, [
+      sequences.target,
+    ])
   }
 }
 
