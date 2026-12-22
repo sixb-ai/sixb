@@ -4,7 +4,6 @@ import {
 } from "../../materialization/errors"
 import type { OntologyLinkRef, OntologyObjectRef } from "../../materialization/model"
 import { linkScopeKey, projectionEntityKey } from "../../materialization/refs"
-import type { OntologyRegistry } from "../../ontology"
 import type { UniqueValueRef } from "../../storage/ontology"
 import { sourceEntityFromKey } from "../../storage/ontology/provider"
 
@@ -82,16 +81,6 @@ export function linkPlaceConflict(
 
 export function linkPlaceClaimKey(ref: Pick<OntologyLinkRef, "source" | "linkId">): string {
   return linkScopeKey(ref.source, ref.linkId)
-}
-
-export function isCardinalityOne(
-  ontology: OntologyRegistry,
-  ref: Pick<OntologyLinkRef, "source" | "linkId">
-): boolean {
-  const link = ontology
-    .resolveObjectType(ref.source.objectTypeId)
-    .links.find((candidate) => candidate.id === ref.linkId)
-  return link?.cardinality === "one"
 }
 
 export function objectRootKey(ref: OntologyObjectRef): string {

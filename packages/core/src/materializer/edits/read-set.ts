@@ -15,8 +15,8 @@ import type { MaterializationStateRequestChunk } from "../../storage/ontology"
 
 /**
  * Builds the state an ordered edit commit reads first. Links follow the existence of their ends, so
- * those of an object that appears or goes are read next, once it is known whether it exists
- * (`load-state.ts`).
+ * those of an object that appears or goes are read last, once the operations have decided whether it
+ * exists (`following-links.ts`).
  */
 export function buildEditReadSet(
   ontology: OntologyRegistry,

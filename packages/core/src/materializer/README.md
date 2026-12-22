@@ -40,7 +40,8 @@ normalize + validate intent
 ```
 
 Staged work is an execution plan, never queried as Ontology state: the Materializer plans, and
-storage writes every item in phase order and sequences the events. Vector profiles see the changed
+storage writes every item in phase order and sequences the events. A commit too large to hold in
+memory stages and applies by parts (`continues`), its events numbered on from one part to the next. Vector profiles see the changed
 objects first, while those still hold their previous values.
 
 ## Concurrent commits
@@ -108,13 +109,23 @@ ordered edit operations
   -> update object, link-edge, and link-slot overrides
   -> validate effective objects, endpoints, cardinality, and unique values
   -> diff final working state against commit-start state
-  -> plan and finalize one commit
+  -> plan and write what the operations name
+  -> plan and write the links that follow an object, one part after another
+  -> finalize one commit
 ```
 
 `EditWorkingState` is not durable. Its original snapshots remain pinned to the commit start, while
 its mutable overrides let operation N+1 observe operation N. In `continue` mode, a rejected
 operation rolls back only its working override; provider and infrastructure failures abort the
 whole transaction.
+
+An object an edit brings or takes away can have hundreds of thousands of links, whoever asserts them.
+They stay out of the working state (`edits/apply-plan.ts`): once the operations applied, the commit
+reads `editPartLinks` of them (5,000), writes them with their events, and forgets them before the
+next. A projection splits the same work over several commits; an edit cannot, since others see it
+whole or not at all, and a link never outlives its object. The links that go lock nothing but the
+object itself, so an edit of the objects at their other end does not wait. The commit's result lists
+the links of the first part and counts the others (`omittedLinks`).
 
 Unique property values are kept in a table of their own, maintained by every object change: its
 plan releases the values the object gives up in the first apply phase and claims those it takes in

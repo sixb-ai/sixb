@@ -20,6 +20,9 @@ Sixb packages are versioned independently. Each release entry names the packages
   them, and a run that stops resumes without writing again what it had applied. An edit of an
   object a commit is writing waits for that commit: up to 1,000 rows, down to 250 once commits take
   over 2 seconds, or up to 20,000 objects that exchange unique values in a circle.
+- Deleting or restoring an object with hundreds of thousands of links takes no more memory than one
+  with a few thousand, and the objects it was linked to can be edited meanwhile. It still commits
+  whole.
 - `sixb serve` runs several projections and workflows at once on PostgreSQL.
 
 ### Upgrade notes
@@ -64,6 +67,9 @@ Sixb packages are versioned independently. Each release entry names the packages
   objects can be read with every marking only, until a run finishes.
 - A projection refuses a version where more than 20,000 objects exchange unique values in one
   circle. The error says how to make the change in two versions.
+- An Action's effects get at most 5,000 of the links that came or went with an object in
+  `commit.changes.links`. `commit.changes.omittedLinks` counts the others, whose events are there as
+  before.
 
 ## 2026-12-19 — Sixb 0.2.17
 

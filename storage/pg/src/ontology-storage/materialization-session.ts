@@ -29,7 +29,8 @@ export interface PgOntologyTransactionContext {
 }
 
 export class PgMaterializationSessionState extends ProviderMaterializationSessionState {
-  readonly work = new PgSessionWork()
+  /** What it staged since it last applied. */
+  work = new PgSessionWork()
 }
 
 export class PgMaterializationSessions {

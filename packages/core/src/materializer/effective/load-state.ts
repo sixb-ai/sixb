@@ -1,4 +1,5 @@
 import type { OntologyLinkRef, OntologyObjectRef } from "../../materialization/model"
+import { objectRefKey } from "../../materialization/refs"
 import type {
   ExactUniqueValueWrite,
   IncidentLinkKind,
@@ -27,10 +28,13 @@ interface MutableStatePage {
  * `incidentLinks` on the state request for how to read them.
  */
 export async function* incidentLinkPages(
-  context: Pick<MaterializerContext, "batching">,
   storage: OntologyMaterializationStorage,
   session: MaterializationSession,
-  input: { readonly kind: IncidentLinkKind; readonly objects: readonly OntologyObjectRef[] }
+  input: {
+    readonly kind: IncidentLinkKind
+    readonly objects: readonly OntologyObjectRef[]
+    readonly limit: number
+  }
 ): AsyncIterable<readonly OntologyLinkRef[]> {
   let { objects } = input
   let after: OntologyLinkRef | null = null
@@ -41,7 +45,7 @@ export async function* incidentLinkPages(
       kind: input.kind,
       objects,
       after,
-      limit: context.batching.statePageRows,
+      limit: input.limit,
     })
     if (page.links.length > 0) yield page.links
     if (!page.next) return
@@ -82,6 +86,36 @@ export async function loadState(
     result.uniqueHolders.push(...(page.uniqueHolders ?? []))
   }
   return result
+}
+
+/**
+ * Whether the ends of links the commit did not read yet exist, by object key. A link that goes with
+ * one end goes whatever the other is, so neither is read, nor locked.
+ */
+export async function readFarEnds(
+  context: Pick<MaterializerContext, "batching">,
+  storage: OntologyMaterializationStorage,
+  session: MaterializationSession,
+  links: readonly MaterializationLinkState[],
+  known: ReadonlyMap<string, boolean>
+): Promise<ReadonlyMap<string, boolean>> {
+  const missing = new Map<string, OntologyObjectRef>()
+  for (const { ref } of links) {
+    const ends = [ref.source, ref.target].map((end) => [objectRefKey(end), end] as const)
+    if (ends.some(([key]) => known.get(key) === false)) continue
+    for (const [key, end] of ends) if (!known.has(key)) missing.set(key, end)
+  }
+  if (missing.size === 0) return new Map()
+
+  const objects = [...missing.values()]
+  const state = await loadState(context, storage, session, {
+    objects,
+    existenceOnly: objects,
+    links: [],
+    linkScopes: [],
+    points: [],
+  })
+  return new Map(state.objects.map(({ ref, effective }) => [objectRefKey(ref), effective !== null]))
 }
 
 /**

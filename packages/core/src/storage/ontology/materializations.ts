@@ -432,10 +432,16 @@ export interface MaterializationVectorChangePage {
 
 export interface ApplyMaterializationInput {
   readonly session: MaterializationSession
+  /**
+   * More work follows: the session drops what it applied and stages again, so a commit holds in
+   * memory only the part it is writing. The last part applies without it. A telemetry append applies
+   * whole, since its counts are checked against its work.
+   */
+  readonly continues?: boolean
 }
 
 export interface AppliedMaterialization {
-  /** Outbox events written, with commit ordinals contiguous from zero. */
+  /** Outbox events this call wrote. A commit numbers its own from zero, one part after another. */
   readonly eventCount: number
 }
 

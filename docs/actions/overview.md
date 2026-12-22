@@ -241,7 +241,8 @@ external change unrecorded. Pass `run.idempotencyKey` to the external API, as ab
 retried after a lost response applies once.
 
 For notifications or other work after saving, add `.effects()` after `.edits()`. Its handler gets
-`writeback` and `commit`, which describes the saved changes. Effects run after the request returns
+`writeback` and `commit`, which describes the saved changes: of the links that came or went with an
+object, `commit.changes.links` has the first 5,000 and `omittedLinks` counts the rest. Effects run after the request returns
 the run, which does not wait for them, and only for a run that committed edits. Their outcome is
 recorded later in `run.effects`, when the run's `phase` becomes `effects`; an effects error does not
 undo the edits or make the committed action fail. If the process stops, or their outcome cannot be

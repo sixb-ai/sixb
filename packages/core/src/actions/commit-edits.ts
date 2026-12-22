@@ -39,7 +39,13 @@ export interface ActionEditCommitResult {
   readonly outcomes: readonly OntologyOperationOutcome[]
   readonly changes: {
     readonly objects: readonly EffectiveObjectChange[]
+    /**
+     * The links the edits name, then those that came or went with an object they created, restored
+     * or deleted, up to 5,000 of these.
+     */
     readonly links: readonly EffectiveLinkChange[]
+    /** How many more came or went with an object. Each one still has its event. */
+    readonly omittedLinks?: number
   }
   readonly committedAt: Date
 }

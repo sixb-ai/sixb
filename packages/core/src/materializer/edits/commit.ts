@@ -29,7 +29,6 @@ import {
   type MaterializerExecution,
   prepareMaterializerExecution,
 } from "../execution/scope"
-import { applyStagedWork } from "../execution/work-executor"
 import type { MaterializerCommand } from "../materializer"
 import {
   createActionIdempotencyKey,
@@ -38,6 +37,7 @@ import {
   type TimedCommitIdentity,
 } from "../shared/identity"
 import { normalizeOntologyEditCommit } from "../shared/normalize"
+import { applyEditPlan } from "./apply-plan"
 import { loadReferencedArtifacts } from "./artifact-refs"
 import { compileEditExecutionUnits, type EditExecutionUnit } from "./execution-units"
 import { leftAbsent, loadEditWorkingState } from "./load-state"
@@ -47,7 +47,6 @@ import {
   type ReferencedValues,
   undoEditJournal,
 } from "./operations"
-import { stageEditPlan } from "./plan"
 import { assertValuesUnclaimed } from "./unique-values"
 import { loadReferencedUsers } from "./user-refs"
 import { authorizeVectorIndexingCommit } from "./vector-authority"
@@ -237,14 +236,10 @@ async function executeEditTransaction(
     session,
     leftAbsent(context.ontology, input.operations, workingState.objects)
   )
-  const changes = await stageEditPlan(
-    context,
-    storage.ontology.materializations,
-    session,
-    workingState,
-    command.identity
-  )
-  const eventCount = await applyStagedWork(context, storage, session, {
+  const { changes, eventCount } = await applyEditPlan(context, storage, session, {
+    operations: input.operations,
+    state: workingState,
+    identity: command.identity,
     readUniqueValues: input.mode === "continue" || expectedUnclaimed.length > 0,
   })
   await commitVectorWrites(context, storage, input, command.identity.commitId, session)

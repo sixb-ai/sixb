@@ -301,9 +301,9 @@ existing. Whoever holds an object as deleted therefore holds back every change t
 | Commit | Reads before it locks | Locks | Then |
 | --- | --- | --- | --- |
 | object patch, vector publish | its execution | identity; its types' objects; the rows | reads each object's state, writes against the revision it read |
-| object create, upsert | its execution | the same, an absence lock of its type, and the links of the types it can be linked with | an object that did not exist: reads the links that wait for it, then locks their other ends; one that appeared since starts it again; two creators meet at the primary key, or at the edits' row of an object an edit keeps absent |
-| object restore | its execution | the same, its type's absence locks as one that may create it | an object that did not exist: reads its links, then locks their other ends |
-| object delete | its execution | the same, its row as deleted | reads its links, then locks their other ends |
+| object create, upsert | its execution | the same, an absence lock of its type, and the links of the types it can be linked with | an object that did not exist: reads the links that wait for it, then holds the existence of their other ends; one that appeared since starts it again; two creators meet at the primary key, or at the edits' row of an object an edit keeps absent |
+| object restore | its execution | the same, its type's absence locks as one that may create it | an object that did not exist: reads its links, then holds the existence of their other ends |
+| object delete | its execution | the same, its row as deleted | reads its links, and leaves their other ends unlocked: its own row keeps the links still |
 | link write | its execution | identity; both types' links; source written, target existing | reads the link or its slot under the source's lock |
 | with expectations | its execution | the same, expected objects and links' sources as read; objects expected missing and values expected free, by their absence | a stale expectation is a read conflict |
 | unique value | its execution | the same; as it writes, the property and the value, both shared | the primary key of `object_unique_values` gives it to one object |

@@ -429,7 +429,10 @@ export interface EditCommitResult extends BaseCommitResult {
   readonly outcomes: readonly OntologyOperationOutcome[]
   readonly changes: {
     readonly objects: readonly EffectiveObjectChange[]
+    /** Those the operations name, then those that came or went with an object, up to 5,000. */
     readonly links: readonly EffectiveLinkChange[]
+    /** How many more came or went with an object. Each one has its event, like the others. */
+    readonly omittedLinks?: number
   }
 }
 

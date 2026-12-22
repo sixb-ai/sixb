@@ -318,6 +318,11 @@ export class SqliteMaterializationSessions {
     `)
   }
 
+  /** Empties a session that applied what it staged and stages more. */
+  clearWork(session: SqliteMaterializationSessionState): void {
+    this.deleteWork(session.id)
+  }
+
   private deleteWork(sessionId: string): void {
     this.db
       .query(`DELETE FROM ${SQLITE_MATERIALIZATION_WORK_TABLE} WHERE work_id = ?`)

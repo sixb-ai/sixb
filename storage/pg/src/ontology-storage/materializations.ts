@@ -18,6 +18,7 @@ import {
   assertPageRows,
   beginMaterializationApply,
   beginMaterializationVectorChanges,
+  endMaterializationApply,
   invalidCorrelation,
   prepareMaterializationStateRead,
   sameNonnegativeCounts as sameCounts,
@@ -56,6 +57,7 @@ import {
 } from "./materialization-session"
 import { PgMaterializationStateReader } from "./materialization-state"
 import { PgMaterializationWriter } from "./materialization-writer"
+import { PgSessionWork } from "./session-work"
 import { commitRecord, jsonParameter, originColumns, type PgOntologyCommitRow } from "./shared"
 import { pgUniqueHolders } from "./unique-values"
 
@@ -284,11 +286,12 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
 
   async apply(input: ApplyMaterializationInput): Promise<AppliedMaterialization> {
     const session = this.sessions.require(input.session)
-    beginMaterializationApply(session)
+    beginMaterializationApply(session, input)
 
     const { commit } = session.header
     const applied = await this.writer.applyStaged({
       work: session.work,
+      firstOrdinal: session.appliedEventCount,
       projectId: commit.projectId,
       commitId: commit.id,
       committedAt: commit.committedAt,
@@ -297,8 +300,8 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
     changes?.addObjects(session.work.objectWritesByType())
     changes?.add("links", applied.linkWrites)
     changes?.add("object_unique_values", applied.uniqueValueWrites)
-    session.appliedEventCount = applied.eventCount
-    return { eventCount: applied.eventCount }
+    if (input.continues) session.work = new PgSessionWork()
+    return endMaterializationApply(session, input, applied.eventCount)
   }
 
   async finalize(input: FinalizeMaterializationInput): Promise<ApplyMaterializationResult> {
