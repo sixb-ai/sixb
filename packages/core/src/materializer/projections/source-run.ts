@@ -168,11 +168,19 @@ export class ProjectionSourceRun {
     return closed.result!
   }
 
-  /** Applies every entry set aside, or fails with what blocks one for good. */
+  /**
+   * Applies every entry set aside, or fails with what blocks one for good. A pass that frees nothing
+   * is not enough to tell: meanwhile, an edit may have given what an entry waits for to an object
+   * the version drops, which the next pass takes.
+   */
   private async settleSetAside(): Promise<void> {
+    let stalled = false
     while (this.setAside.count > 0) {
       const tried = await this.applySetAside()
-      if (tried <= this.setAside.count) throw await this.setAside.conflict()
+
+      const stalls = tried <= this.setAside.count
+      if (stalls && stalled) throw await this.setAside.conflict()
+      stalled = stalls
     }
   }
 

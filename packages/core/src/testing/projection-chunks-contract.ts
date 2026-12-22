@@ -201,6 +201,8 @@ interface RunOptions {
   readonly resumes?: boolean
   /** The attempt stops after this many commits, as a worker that dies does. */
   readonly stopsAfter?: number
+  /** Runs once the version is read, before what waits is applied and what it dropped goes. */
+  readonly onRead?: () => Promise<unknown>
   readonly sourceReadAt?: string
   readonly definitions?: Definitions
 }
@@ -640,6 +642,36 @@ export function runProjectionChunksContractSuite<TStorage extends Storage>(
         })
       })
     }
+
+    // p0 waits for the address of p1, and takes a badge nobody holds until an edit gives it back to an
+    // object the version dropped. Reproduce: in `settleSetAside`, fail at the first pass that frees
+    // nothing.
+    test("take a value an edit gives back, meanwhile, to an object the version removes", async () => {
+      await withProject({ rows: 1 }, async (project) => {
+        await project.run(peopleProjection.id, 1, [
+          person({ id: "p0", email: "a@example.com" }),
+          person({ id: "p1", email: "b@example.com" }),
+          person({ id: "p2", email: "c@example.com", badge: "gold" }),
+        ])
+        const dropped = { objectTypeId: Person.id, primaryId: "p2" }
+        await project.edit({ id: "delete", kind: "object.delete", ref: dropped })
+
+        await project.run(
+          peopleProjection.id,
+          2,
+          [
+            person({ id: "p0", email: "b@example.com", badge: "gold" }),
+            person({ id: "p1", email: "d@example.com" }),
+            person({ id: "p3", email: "e@example.com" }),
+          ],
+          {
+            onRead: () => project.edit({ id: "restore", kind: "object.restore", ref: dropped }),
+          }
+        )
+
+        expect(await project.emails()).toEqual(["b@example.com", "d@example.com", "e@example.com"])
+      })
+    })
 
     test("fail when two objects of the version share a value, naming both", async () => {
       await withProject({ rows: 1, inFlight: 1 }, async (project) => {
@@ -1377,6 +1409,7 @@ function openProject(storage: Storage, options: ProjectOptions) {
             if (onFirstCommit && index === 2) await taken.promise
             yield value
           }
+          await run.onRead?.()
         })(),
         ...(active ? { base: { lastCommitId: active.lastCommitId } } : {}),
         ...(run.sourceReadAt ? { sourceReadAt: run.sourceReadAt } : {}),
