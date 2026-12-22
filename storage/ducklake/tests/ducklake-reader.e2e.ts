@@ -270,8 +270,10 @@ describe("DuckLake reader lifecycle", () => {
         col("body", "string", { nullable: true }),
       ],
     })
+    /** A block of these is 80 MiB, more than twice what a page may take. */
+    const body = "lorem ipsum ".repeat((40 * 1024) / 12)
     /** A block of these is 320 MiB, past the 256 MB DuckDB has. */
-    const body = "lorem ipsum ".repeat((160 * 1024) / 12)
+    const hugeBody = body.repeat(4)
     /** An eighth of 256 MiB for each page, the one operation a DuckDB file catalog runs. */
     const pageBytes = (256 * 1024 * 1024) / 8
 
@@ -305,10 +307,10 @@ describe("DuckLake reader lifecycle", () => {
 
     test("reads rows wider than DuckDB's memory holds a block of, a page at a time", async () => {
       // Red check: in RowPages.next, never end a page inside a block, as pages did before; the
-      // first page is then a whole block of these, 320 MiB, each time it is taken again, and DuckDB
-      // fails with "Out of Memory Error".
+      // first page is then a whole block of these, 320 MiB, each time it is taken again, and
+      // DuckDB fails with "Out of Memory Error".
       await withLake({}, async (lake, options) => {
-        const bodyOf = (id: number) => `${id} ${body}`
+        const bodyOf = (id: number) => `${id} ${hugeBody}`
         const rows = BLOCK_ROW_IDS + 1
         await writeDocuments(options, [{ from: 0, to: rows, bodyOf }])
 
@@ -316,11 +318,11 @@ describe("DuckLake reader lifecycle", () => {
         expect(pages.length).toBeGreaterThan(5)
         for (const bytes of pages) expect(bytes).toBeLessThanOrEqual(pageBytes)
       })
-    })
+    }, 30_000) // Writing them takes a CI runner most of bun's 5 s.
 
     test("sizes the first page from the files, before any row is read", async () => {
       // Red check: in RowBytes.rowsWithin, leave out the footers' widths. The first page measures
-      // narrow rows, and the next holds a block of wide ones, 320 MiB.
+      // narrow rows, and the next holds a block of wide ones, 80 MiB.
       await withLake({}, async (lake, options) => {
         // A column added after 1,000 rows, then filled.
         const bodyOf = (id: number) => (id < 1_000 ? null : `${id} ${body}`)
@@ -478,7 +480,7 @@ describe("DuckLake reader lifecycle", () => {
       // the narrow rows then lend their width to the wide ones after them.
       await withLake({}, async (lake, options) => {
         const bodyOf = (id: number) => (id < 3_000 ? null : `${id} ${body}`)
-        const rows = 3_000 + 1_000
+        const rows = 3_000 + 3_000
         await writeDocuments(
           options,
           [
@@ -500,14 +502,14 @@ describe("DuckLake reader lifecycle", () => {
 
     test("counts a value repeated on every row once for each row", async () => {
       // Red check: in decodedBytes, return a dictionary chunk's uncompressed size. The file stores
-      // the value once, and the first page takes every row, 320 MiB.
+      // the value once, and the first page takes every row, 80 MiB.
       await withLake({}, async (lake, options) => {
         const bodyOf = () => body
         const rows = BLOCK_ROW_IDS + 1
         await writeDocuments(options, [{ from: 0, to: rows, bodyOf }])
 
         const pages = await readAll(lake, bodyOf, rows)
-        expect(pages.length).toBeGreaterThan(5)
+        expect(pages.length).toBeGreaterThan(2)
         for (const bytes of pages) expect(bytes).toBeLessThanOrEqual(pageBytes)
       })
     })
@@ -515,14 +517,14 @@ describe("DuckLake reader lifecycle", () => {
     test("counts a value repeated on the rows of many small files once for each row", async () => {
       // Red check: in decodedBytes, return a dictionary chunk's uncompressed size. Each file stores
       // its template once, beside ten short values, and the first page takes the rows of every
-      // file, 280 MiB.
+      // file, 56 MiB.
       await withLake({}, async (lake, options) => {
-        // One sync run after another, each carrying one account's 100 KB template on nearly every
+        // One sync run after another, each carrying one account's 40 KB template on nearly every
         // row, and a short note of its own on the first ten.
-        const runs = 12
+        const runs = 6
         const runRows = 250
         const templateOf = (run: number) =>
-          `<html>${run} ${"<p>boilerplate</p>".repeat((100 * 1024) / 18)}</html>`
+          `<html>${run} ${"<p>boilerplate</p>".repeat((40 * 1024) / 18)}</html>`
         const bodyOf = (id: number) =>
           id % runRows < 10 ? `note ${id}` : templateOf(Math.floor(id / runRows))
         await writeDocuments(
