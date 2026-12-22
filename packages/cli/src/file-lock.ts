@@ -27,12 +27,12 @@ export async function withFileLock<T>(
   const owner = JSON.stringify({ host: hostname(), pid: process.pid, id: randomUUID() })
   const giveUpAt = performance.now() + waitMs
   while (!(await take(path, owner))) {
-    if (performance.now() >= giveUpAt) {
-      throw new Error("Other sixb commands kept this one waiting too long.")
-    }
     const abandoned = await abandonedOwner(path)
     if (abandoned === null) await sleep(RETRY_MS + Math.random() * RETRY_MS)
     else await breakLock(path, abandoned)
+    if (performance.now() >= giveUpAt) {
+      throw new Error("Other sixb commands kept this one waiting too long.")
+    }
   }
 
   try {

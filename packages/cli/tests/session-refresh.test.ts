@@ -82,20 +82,22 @@ describe("a sign-in shared by commands that run at once", () => {
     expect((await storedSession(options))?.refreshToken).toBe("refresh-2")
   })
 
-  // Reproduce: start the clock inside `exclusive` in renewSessionAccessToken (src/session.ts); each
-  // command then waits out a refresh of its own. Drop the signal, and this test times out.
+  // The second refresh starts a second before the others give up, and still gets its 20 seconds: an
+  // answer that comes too late has replaced the tokens, and two of those end the sign-in.
+  // Reproduce: drop TURN_TIMEOUT_MS in renewSessionAccessToken (src/session.ts); each command then
+  // waits out a refresh of its own. Drop the signal, and this test times out.
   test("commands give up together on an API that stopped answering", async () => {
     const api = await sessionApi()
     const { options } = await signedIn(api, { expiresInMs: 0 })
     let clock = 0
     const limits: number[] = []
     const now = spyOn(performance, "now").mockImplementation(() => clock)
-    // A limit is reached as soon as the refresh arrives, and the clock says so.
+    // A limit is reached as soon as the refresh arrives.
     const timeout = spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
       limits.push(ms)
       const limit = new AbortController()
       api.onRefresh(() => {
-        clock += ms
+        clock += 39_000
         limit.abort(new Error("The operation timed out."))
         return new Promise(() => {})
       })
@@ -116,7 +118,7 @@ describe("a sign-in shared by commands that run at once", () => {
   })
 
   // Commands that keep coming can go before one that waits, since turns are in no order.
-  // Reproduce: drop RENEWAL_TIMEOUT_MS from store.exclusive in renewSessionAccessToken
+  // Reproduce: drop TURN_TIMEOUT_MS from store.exclusive in renewSessionAccessToken
   // (src/session.ts); the command then waits for as long as the lock is held.
   test("a command whose turn doesn't come gives up", async () => {
     const api = await sessionApi()

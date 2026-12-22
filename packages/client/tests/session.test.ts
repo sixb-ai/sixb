@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test"
 import {
   createSixbClient,
   getAuthSession,
@@ -245,53 +245,33 @@ describe("native sessions", () => {
     expect(api.calls).toEqual(["POST /api/auth/refresh"])
   })
 
-  // Reproduce: start the clock inside `refresh` in refreshStoredSession; the second process then
-  // waits out a refresh of its own. Drop the timeout's signal, and this test times out.
-  test("processes waiting together give up together on an API that stopped answering", async () => {
+  // Reproduce: drop the timeout's signal in refreshSixbSession; the request then never ends. Drop
+  // TURN_TIMEOUT_MS, and a process could wait for its turn for as long as others keep coming.
+  test("limits the wait for a turn, and for an API that stopped answering", async () => {
     jest.useFakeTimers()
-    let clock = 0
-    const now = spyOn(performance, "now").mockImplementation(() => clock)
     const shared = memoryStore(tokens(1, -1_000))
-    let turn: Promise<unknown> = Promise.resolve()
-    const processStore = (): SixbSessionStore => ({
+    const waits: number[] = []
+    const store: SixbSessionStore = {
       ...shared.store,
       exclusive: (work, waitMs) => {
         waits.push(waitMs)
-        const mine = turn.then(work)
-        turn = mine.catch(() => {})
-        return mine
+        return work()
       },
-    })
-    let refreshes = 0
-    const waits: number[] = []
+    }
     const silent = ((_input: RequestInfo | URL, init?: RequestInit) =>
       new Promise((_resolve, reject) => {
-        refreshes += 1
         init?.signal?.addEventListener("abort", () => reject(init.signal?.reason))
       })) as typeof globalThis.fetch
 
-    try {
-      const failed = Promise.all(
-        [processStore(), processStore(), processStore()].map((store) =>
-          getSixbSessionAccessToken({ baseUrl, store, fetch: silent }).catch((error) => error)
-        )
-      )
-      for (const reached of [1, 2]) {
-        await untilTimerPending()
-        expect(refreshes).toBe(reached)
-        clock += 20_000
-        jest.advanceTimersByTime(20_000)
-      }
+    const failed = getSixbSessionAccessToken({ baseUrl, store, fetch: silent }).catch(
+      (error: unknown) => error
+    )
+    await untilTimerPending()
+    jest.advanceTimersByTime(20_000)
 
-      for (const error of await failed) {
-        expect(error).toMatchObject({ message: expect.stringContaining("took too long") })
-      }
-      expect(refreshes).toBe(2)
-      expect(waits).toEqual([40_000, 40_000, 40_000])
-      expect(shared.current()?.refreshToken).toBe("refresh-1")
-    } finally {
-      now.mockRestore()
-    }
+    expect(await failed).toMatchObject({ message: expect.stringContaining("took too long") })
+    expect(waits).toEqual([40_000])
+    expect(shared.current()?.refreshToken).toBe("refresh-1")
   })
 
   test("keeps tokens saved by a process that takes no turns when its own refresh is refused", async () => {

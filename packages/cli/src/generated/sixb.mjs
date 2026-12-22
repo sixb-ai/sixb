@@ -204,14 +204,14 @@ async function withFileLock(path, work, waitMs = Number.POSITIVE_INFINITY) {
   const owner = JSON.stringify({ host: hostname(), pid: process.pid, id: randomUUID() });
   const giveUpAt = performance.now() + waitMs;
   while (!await take(path, owner)) {
-    if (performance.now() >= giveUpAt) {
-      throw new Error("Other sixb commands kept this one waiting too long.");
-    }
     const abandoned = await abandonedOwner(path);
     if (abandoned === null)
       await sleep(RETRY_MS + Math.random() * RETRY_MS);
     else
       await breakLock(path, abandoned);
+    if (performance.now() >= giveUpAt) {
+      throw new Error("Other sixb commands kept this one waiting too long.");
+    }
   }
   try {
     return await work();
@@ -341,7 +341,7 @@ class SixbSessionEndedError extends Error {
 }
 var REFRESH_MARGIN_MS = 60000;
 var REFRESH_TIMEOUT_MS = 20000;
-var RENEWAL_TIMEOUT_MS = 40000;
+var TURN_TIMEOUT_MS = 40000;
 function normalizeApiUrl(value) {
   const trimmed = value.trim();
   if (trimmed.startsWith("unix:")) {
@@ -446,17 +446,13 @@ async function signOutSession(options) {
 }
 async function renewSessionAccessToken(options) {
   const { store } = options;
-  const giveUpAt = performance.now() + RENEWAL_TIMEOUT_MS;
   return store.exclusive(async () => {
     const current = await store.load();
     if (!current)
       throw sessionEnded();
     if (current.accessToken !== options.replacing)
       return current.accessToken;
-    const timeoutMs = Math.min(REFRESH_TIMEOUT_MS, giveUpAt - performance.now());
-    if (timeoutMs <= 0)
-      throw new Error("The API took too long to refresh the session.");
-    const response = await postJson(normalizeApiUrl(options.baseUrl), "/api/auth/refresh", { refreshToken: current.refreshToken }, AbortSignal.timeout(Math.ceil(timeoutMs)));
+    const response = await postJson(normalizeApiUrl(options.baseUrl), "/api/auth/refresh", { refreshToken: current.refreshToken }, AbortSignal.timeout(REFRESH_TIMEOUT_MS));
     if (response.status === 401) {
       const latest = await store.load();
       if (latest && latest.accessToken !== current.accessToken)
@@ -469,7 +465,7 @@ async function renewSessionAccessToken(options) {
     const next = parseSessionTokens(asRecord(await response.json()));
     await store.save(next);
     return next.accessToken;
-  }, RENEWAL_TIMEOUT_MS);
+  }, TURN_TIMEOUT_MS);
 }
 function sessionEnded() {
   return new SixbSessionEndedError("The session has ended. Sign in again.");

@@ -34,13 +34,16 @@ export interface SixbDeviceLogin {
 }
 
 const REFRESH_MARGIN_MS = 60_000
-/** How long the API has to answer a refresh, which other commands wait for. */
+/**
+ * How long the API has to answer a refresh, which other commands wait for. Each one gets all of it:
+ * the API may replace the tokens and answer too late, and it takes the old ones only once more.
+ */
 const REFRESH_TIMEOUT_MS = 20_000
 /**
- * How long a command waits for a new token in all, its turn included: when the API stops
- * answering, commands that wait together give up together rather than one after another.
+ * How long a command waits for its turn: when the API stops answering, commands that wait together
+ * give up together rather than one after another.
  */
-const RENEWAL_TIMEOUT_MS = 40_000
+const TURN_TIMEOUT_MS = 40_000
 
 export function normalizeApiUrl(value: string): string {
   const trimmed = value.trim()
@@ -175,19 +178,16 @@ export async function renewSessionAccessToken(options: {
   readonly replacing: string
 }): Promise<string> {
   const { store } = options
-  const giveUpAt = performance.now() + RENEWAL_TIMEOUT_MS
   return store.exclusive(async () => {
     const current = await store.load()
     if (!current) throw sessionEnded()
     if (current.accessToken !== options.replacing) return current.accessToken
 
-    const timeoutMs = Math.min(REFRESH_TIMEOUT_MS, giveUpAt - performance.now())
-    if (timeoutMs <= 0) throw new Error("The API took too long to refresh the session.")
     const response = await postJson(
       normalizeApiUrl(options.baseUrl),
       "/api/auth/refresh",
       { refreshToken: current.refreshToken },
-      AbortSignal.timeout(Math.ceil(timeoutMs))
+      AbortSignal.timeout(REFRESH_TIMEOUT_MS)
     )
     if (response.status === 401) {
       // A `sixb` from before refreshes were exclusive may have refreshed it meanwhile.
@@ -201,7 +201,7 @@ export async function renewSessionAccessToken(options: {
     const next = parseSessionTokens(asRecord(await response.json()))
     await store.save(next)
     return next.accessToken
-  }, RENEWAL_TIMEOUT_MS)
+  }, TURN_TIMEOUT_MS)
 }
 
 function sessionEnded(): SixbSessionEndedError {
