@@ -24,8 +24,8 @@ import { createTestBrowserPolicy } from "./helpers"
 // change, with and without join; a bulk load of 13,000 requests over 1,000 threads; a worker killed
 // while it holds a thread; a run parked on a sleep that still holds its thread.
 //
-// Every "never two at once" below is read from the runs' recorded start and end times, never from
-// when the test saw something. To see what each guard proves, remove it and run this file:
+// Every "never two at once" below is read from when PostgreSQL recorded each run's start and end,
+// never from when the test saw something. To see what each guard proves, remove it and run this file:
 // - the lock in `oldestQueued` (pg-workflow-run-storage.ts): "five changes with join" queues more
 //   than one run behind the first.
 // Two runs of one key claimed at once are the shared contract's case
@@ -51,12 +51,37 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 })
 
+/**
+ * When each run started and ended, both on the database's clock. A run's own times are not: a claim
+ * writes its start on that clock and the worker its end on its own, and the next run of a key starts
+ * within a few milliseconds, less than two clocks may differ by.
+ */
+const RUN_TIMES = `
+  CREATE TABLE run_times (id TEXT PRIMARY KEY, started TIMESTAMPTZ, ended TIMESTAMPTZ);
+
+  CREATE FUNCTION record_run_time() RETURNS trigger LANGUAGE plpgsql AS $$
+  BEGIN
+    IF NEW.status = 'running' THEN
+      INSERT INTO run_times (id, started) VALUES (NEW.id, clock_timestamp())
+      ON CONFLICT (id) DO NOTHING;
+    ELSIF NEW.finished_at IS NOT NULL THEN
+      UPDATE run_times SET ended = clock_timestamp() WHERE id = NEW.id;
+    END IF;
+    RETURN NULL;
+  END
+  $$;
+
+  CREATE TRIGGER run_time AFTER UPDATE OF status ON workflow_runs
+    FOR EACH ROW EXECUTE FUNCTION record_run_time();
+`
+
 /** One schema per test, migrated, dropped afterwards. */
 async function createSchema(): Promise<string> {
   const schemaName = `workflow_concurrency_${randomUUID().replaceAll("-", "_")}`
   const { storage } = createProjectHost({ connectionString, schemaName })
   await migrateStorage(storage)
   await storage.close()
+  await withSql(schemaName, (sql) => sql.unsafe(RUN_TIMES))
 
   cleanups.push(async () => {
     const sql = new SQL({ url: connectionString, max: 1 })
@@ -170,17 +195,17 @@ async function keyRecord(schemaName: string, workflowId: string): Promise<KeyRec
     >(
       `
       WITH ordered AS (
-        SELECT status,
-          started_at,
-          lag(finished_at) OVER (PARTITION BY concurrency_key ORDER BY started_at, id) AS previous_end,
-          lag(queued_at) OVER (PARTITION BY concurrency_key ORDER BY started_at, id) AS previous_queued,
-          queued_at
-        FROM workflow_runs
-        WHERE workflow_id = $1
+        SELECT run.status, times.started, run.queued_at,
+          lag(times.ended) OVER ahead AS previous_end,
+          lag(run.queued_at) OVER ahead AS previous_queued
+        FROM workflow_runs AS run
+        LEFT JOIN run_times AS times USING (id)
+        WHERE run.workflow_id = $1
+        WINDOW ahead AS (PARTITION BY run.concurrency_key ORDER BY times.started, id)
       )
       SELECT count(*) AS runs,
         count(*) FILTER (WHERE status <> 'succeeded') AS unfinished,
-        count(*) FILTER (WHERE previous_end IS NOT NULL AND started_at < previous_end) AS overlaps,
+        count(*) FILTER (WHERE previous_end IS NOT NULL AND started < previous_end) AS overlaps,
         count(*) FILTER (WHERE previous_queued IS NOT NULL AND queued_at < previous_queued)
           AS out_of_order
       FROM ordered
