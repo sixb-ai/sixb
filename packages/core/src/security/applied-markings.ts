@@ -10,6 +10,7 @@ import {
   producingPipelines,
   type SourceProjection,
   sentence,
+  unnamedVersionsContribution,
 } from "./applied-markings-contribution"
 import {
   type AppliedContribution,
@@ -31,7 +32,9 @@ import type { DatasetVersionMarkings } from "./dataset-version-markings"
  * lacking them, like a type they have no view grant for.
  *
  * A projection applies a version in several commits. Until the last one its objects hold values of
- * every version it started from, so each of those versions adds its own markings.
+ * every version it started from, so each of those versions adds its own markings. When its runs fail
+ * version after version, the source names the latest ones only, and the others count as carrying
+ * every marking.
  *
  * Lifecycle: the snapshot is read when a read needs it, with no background work.
  * - A read reads it with one storage query for the projections' active sources; only projections
@@ -149,6 +152,19 @@ export function createAppliedMarkings(options: AppliedMarkingsOptions): AppliedM
         // A source the code no longer declares is read under the code's markings.
         const projection = projections.get(source.source.projectionId)
         if (!projection) return
+        pipelineOf ??= producingPipelines(options.pipelines)
+        const context = {
+          ontology: options.ontology,
+          revisionOf: options.revisionOf,
+          everyMarking: versionMarkings.everyMarking(),
+          pipelineOf,
+        }
+
+        if (!source.datasetVersion) {
+          const contribution = unnamedVersionsContribution(projection, context)
+          next.set(JSON.stringify([projection.id]), { retry: false, contribution })
+          return
+        }
 
         const key = JSON.stringify([
           projection.id,
@@ -164,13 +180,7 @@ export function createAppliedMarkings(options: AppliedMarkingsOptions): AppliedM
         }
 
         const version = await readVersion(source.datasetVersion)
-        pipelineOf ??= producingPipelines(options.pipelines)
-        const contribution = appliedContribution(projection, source, version, {
-          ontology: options.ontology,
-          revisionOf: options.revisionOf,
-          everyMarking: versionMarkings.everyMarking(),
-          pipelineOf,
-        })
+        const contribution = appliedContribution(projection, source, version, context)
 
         next.set(key, { retry: version.kind !== "read", contribution })
       })

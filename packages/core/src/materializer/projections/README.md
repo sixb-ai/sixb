@@ -27,6 +27,11 @@ holds whole, and `applying` while a run is in the middle of a version.
 | `continues` | any in between | unchanged, so chunks commit side by side |
 | `closes` | the last, or the only one | the version and revisions of the run; `applying` is cleared |
 
+A projection can fail version after version, each run changing part of the source. `applying` names
+the twenty latest versions, which the lake keeps and whose markings protect the objects, and says
+that there were earlier ones (`earlierVersions`). The lake lets those go, and readers need every
+marking until a run finishes, since nothing says what the objects still hold of them.
+
 Commits that move the record expect the commit that moved it last (`lastCommitId`). In-between ones
 expect the source to be `applying` their run.
 

@@ -2,11 +2,14 @@ import type { DatasetVersion } from "../lake-storage/types"
 import type { OntologyDefinitionCatalog } from "../ontology/registry"
 import type { PipelineDefinition } from "../pipelines/types"
 import type { LinkProjectionDefinition, ObjectProjectionDefinition } from "../projections/types"
-import type { ActiveOntologySource } from "../storage/ontology"
+import type { ActiveOntologySource, SourceVersion } from "../storage/ontology"
 import { type AppliedContribution, NO_CONTRIBUTION } from "./applied-markings-snapshot"
 import type { VersionClassification } from "./dataset-version-markings"
 import { registeredSteps } from "./marking-propagation"
 import { type ProjectionKeyTarget, projectionSurplus } from "./projection-markings"
+
+/** A version a source names, and so one the lake can be asked for. */
+export type AppliedVersion = Extract<ActiveOntologySource, SourceVersion>
 
 export type SourceProjection = ObjectProjectionDefinition | LinkProjectionDefinition
 
@@ -42,7 +45,7 @@ export interface AppliedContributionContext {
  */
 export function appliedContribution(
   projection: SourceProjection,
-  source: ActiveOntologySource,
+  source: AppliedVersion,
   read: AppliedVersionRead,
   context: AppliedContributionContext
 ): AppliedContribution {
@@ -134,6 +137,24 @@ export function appliedContribution(
       message: `[Sixb] Projection '${projection.id}' applied ${subject}, in which ${details.join("; ")}.${because} ${capitalize(consequences.join(", and "))} until the projection applies a version the code allows. ${hint}`,
     },
   }
+}
+
+/**
+ * What the versions a source no longer names add: they are too many to read, and the lake may not
+ * have them any more, so they seal the projection's target with every marking.
+ */
+export function unnamedVersionsContribution(
+  projection: SourceProjection,
+  context: AppliedContributionContext
+): AppliedContribution {
+  const { datasetId } = projection
+  const every = [...context.everyMarking].sort()
+  const hint = rerunHint(datasetId, undefined, context)
+
+  return sealed(projection.id, projectionTarget(projection), every, hint, {
+    reason: `the many versions of '${datasetId}' it applied part of`,
+    detail: `applied part of more versions of '${datasetId}' than it names, since none of its runs finished.`,
+  })
 }
 
 /** Every marking the version carries in any column; every marking when it could not be read. */

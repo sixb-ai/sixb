@@ -60,6 +60,8 @@ Sixb packages are versioned independently. Each release entry names the packages
   that fails keeps what it applied. The links of an object that has thousands come after it, 5,000
   at a time, and go before it. A workflow that needs the whole version waits for the run to end
   `succeeded`.
+- When a projection's runs fail for more than 20 versions in a row, and the project has markings, its
+  objects can be read with every marking only, until a run finishes.
 - A projection refuses a version where more than 20,000 objects exchange unique values in one
   circle. The error says how to make the change in two versions.
 

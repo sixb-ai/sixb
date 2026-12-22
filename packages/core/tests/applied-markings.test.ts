@@ -282,7 +282,8 @@ describe("applied markings", () => {
 
   test("a lake failure seals the type and is read again on the next refresh", async () => {
     const app = await setup()
-    app.apply(await app.normalized())
+    const version = await app.normalized()
+    app.apply(version)
     app.failLake(new Error("lake offline"))
 
     expect(plain(await app.applied.current()).types).toEqual({
@@ -292,7 +293,7 @@ describe("applied markings", () => {
           markings: ["financial"],
           reason:
             "the version '" +
-            app.active[0]!.datasetVersion.versionId +
+            version.versionId +
             "' of 'invoices_normalized' it applied, which could not be read from the lake,",
         },
       ],
@@ -303,6 +304,33 @@ describe("applied markings", () => {
     )
 
     app.failLake()
+    expect(await app.refresh()).toBe(NO_APPLIED_MARKINGS)
+  })
+
+  // Reproduce: skip a source without a dataset version in createAppliedMarkings' read; the type
+  // stays readable, whatever the versions carried.
+  test("versions the source no longer names seal the type, and none is read", async () => {
+    const app = await setup()
+    app.apply(await app.normalized())
+    app.active.push({ source: { projectionId: "invoices" }, datasetVersion: null })
+
+    expect(plain(await app.applied.current()).types).toEqual({
+      Invoice: [
+        {
+          projectionId: "invoices",
+          markings: ["financial"],
+          reason: "the many versions of 'invoices_normalized' it applied part of",
+        },
+      ],
+    })
+    expect(app.calls.getVersion).toBe(1)
+    expect(warn.mock.calls).toEqual([
+      [
+        "[Sixb] Projection 'invoices' applied part of more versions of 'invoices_normalized' than it names, since none of its runs finished. 'Invoice' cannot be read without clearance for [financial] until the projection applies a version the code allows. Rerun pipeline 'finance' to replace it.",
+      ],
+    ])
+
+    app.active.pop()
     expect(await app.refresh()).toBe(NO_APPLIED_MARKINGS)
   })
 

@@ -31,6 +31,12 @@ import type { SourceEntry, SourceReading } from "./source-entries"
 const FEWEST_SHARE = 1 / 4
 
 /**
+ * The most versions a source names while no run finishes it. The lake keeps each of them, and reads
+ * take the markings of each, so a projection that fails version after version cannot name them all.
+ */
+const MOST_NAMED_VERSIONS = 20
+
+/**
  * One attempt to bring a source to a dataset version.
  *
  * 1. What the version asserts commits chunk by chunk as it is read.
@@ -381,6 +387,9 @@ function applicationOf(
       other.datasetVersion.datasetId !== datasetVersion.datasetId ||
       other.projectionRevision !== resolved.projectionRevision
   )
+  const versions = [...earlier, version]
+  const leavesOut =
+    versions.length > MOST_NAMED_VERSIONS || active?.applying?.earlierVersions === true
 
   return {
     projectionRunId: execution.projectionRunId,
@@ -392,7 +401,8 @@ function applicationOf(
         datasetId: datasetVersion.datasetId,
         resolved,
       }),
-    versions: [...earlier, version],
+    versions: versions.slice(-MOST_NAMED_VERSIONS),
+    ...(leavesOut ? { earlierVersions: true } : {}),
   }
 }
 

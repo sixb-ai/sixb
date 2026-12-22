@@ -667,13 +667,19 @@ export function activeSourceVersions(
   >
 ): ActiveOntologySource[] {
   const { datasetVersion, projectionRevision, applying } = source
+  const { projectionId } = source.source
   // A source no run has finished only holds what its runs applied.
   const whole = applying?.first ? [] : [{ datasetVersion, projectionRevision }]
-  return [...whole, ...(applying?.versions ?? [])].map((version) => ({
-    source: { projectionId: source.source.projectionId },
+  const named = [...whole, ...(applying?.versions ?? [])].map((version) => ({
+    source: { projectionId },
     datasetVersion: { ...version.datasetVersion },
     projectionRevision: version.projectionRevision,
   }))
+
+  const earlier = applying?.earlierVersions
+    ? [{ source: { projectionId }, datasetVersion: null }]
+    : []
+  return [...named, ...earlier]
 }
 
 /** A chunk after the one that opened its run found the source in other hands. */
