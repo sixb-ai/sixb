@@ -33,23 +33,45 @@ async function settled(): Promise<void> {
 }
 
 test("work that may last leaves one connection of the pool, and takes its places in turn", async () => {
-  // Red check: give it as many places as connections in PgAdmission; `d` starts beside the others.
+  // Red check: give `places` as many as there are connections in PgAdmission; `edit 2` then starts
+  // beside the others.
   const { ask, done, granted } = line(new PgAdmission({ connections: 4 }))
-  for (const name of ["a", "b", "c", "d", "e"]) void ask(name, "long")
+  void ask("edit 1", "write")
+  void ask("search 1", "scan")
+  void ask("search 2", "scan")
+  void ask("edit 2", "write")
+  void ask("edit 3", "write")
   await settled()
-  expect(granted).toEqual(["a", "b", "c"])
+  expect(granted).toEqual(["edit 1", "search 1", "search 2"])
 
-  await done("b")
-  expect(granted).toEqual(["a", "b", "c", "d"])
+  await done("search 1")
+  expect(granted).toEqual(["edit 1", "search 1", "search 2", "edit 2"])
 
-  await done("a")
-  expect(granted).toEqual(["a", "b", "c", "d", "e"])
+  await done("edit 1")
+  expect(granted).toEqual(["edit 1", "search 1", "search 2", "edit 2", "edit 3"])
+})
+
+test.each([
+  ["write", "scan"],
+  ["scan", "write"],
+  ["aggregate", "write"],
+] as const)("every place is never a %s: one is left to a %s", async (many, other) => {
+  // Red check: give `write` and `scan` the limit of `places` in PgAdmission; the last one then
+  // waits for one of those before it.
+  const { ask, granted } = line(new PgAdmission({ connections: 4, aggregates: 4 }))
+  for (const name of ["a", "b", "c", "d"]) void ask(name, many)
+  await settled()
+  expect(granted).toEqual(["a", "b"])
+
+  void ask("other", other)
+  await settled()
+  expect(granted).toEqual(["a", "b", "other"])
 })
 
 test("the smallest pools still have a place", async () => {
   for (const connections of [1, 2]) {
     const { ask, done, granted } = line(new PgAdmission({ connections }))
-    void ask("a", "long")
+    void ask("a", "write")
     void ask("b", "aggregate")
     await settled()
     expect(granted).toEqual(["a"])
@@ -60,18 +82,17 @@ test("the smallest pools still have a place", async () => {
 })
 
 test("an aggregate waits for the one before it, and holds nobody else up", async () => {
-  // Red check: admit only the first in line in PgAdmission's #leave; `edit` then waits for `count 2`.
+  // Red check: drop "aggregate" from what an aggregate counts in; `count 2` then starts at once.
   const { ask, done, granted } = line(new PgAdmission({ connections: 4 }))
   void ask("count 1", "aggregate")
-  void ask("search 1", "long")
-  void ask("search 2", "long")
   void ask("count 2", "aggregate")
-  void ask("edit", "long")
+  void ask("search", "scan")
+  void ask("edit", "write")
   await settled()
-  expect(granted).toEqual(["count 1", "search 1", "search 2"])
+  expect(granted).toEqual(["count 1", "search", "edit"])
 
-  await done("search 1")
-  expect(granted).toEqual(["count 1", "search 1", "search 2", "edit"])
+  await done("search")
+  expect(granted).toEqual(["count 1", "search", "edit"])
 
   await done("count 1")
   expect(granted.at(-1)).toBe("count 2")
@@ -80,18 +101,18 @@ test("an aggregate waits for the one before it, and holds nobody else up", async
 test("work that waited too long gives up, saying why, and takes no place afterwards", async () => {
   jest.useFakeTimers()
   const { ask, done, granted } = line(new PgAdmission({ connections: 2 }))
-  void ask("a", "long")
+  void ask("a", "write")
   await settled()
 
-  const refused = ask("b", "long").catch((error: unknown) => error)
+  const refused = ask("b", "write").catch((error: unknown) => error)
   jest.advanceTimersByTime(TIMEOUT_MS)
   const error = await refused
 
   expect(isSixbError(error) && error.code === "storage.unavailable").toBe(true)
   expect((error as Error).message).toContain("Gave up after waiting 30 s for a database connection")
-  expect((error as Error).message).toContain("at most 1 of its transactions, searches and counts")
+  expect((error as Error).message).toContain("at most 1 of its transactions at once")
 
   await done("a")
-  await ask("c", "long")
+  await ask("c", "write")
   expect(granted).toEqual(["a", "c"])
 })

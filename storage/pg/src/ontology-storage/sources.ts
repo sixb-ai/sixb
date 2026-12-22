@@ -246,7 +246,7 @@ export class PgOntologySourceStorage implements OntologySourceStorage {
           AND status = 'active'
       `
       return row ? sourceRecord(row) : null
-    })
+    }, "short")
   }
 
   async listLiveRoots(input: ListLiveSourceRootsInput): Promise<readonly LiveSourceRoot[]> {
@@ -270,7 +270,7 @@ export class PgOntologySourceStorage implements OntologySourceStorage {
         LIMIT ${input.limit}
       `
       return rows.map((row) => ({ rootKey: row.root_key, assertionsHash: row.assertions_hash }))
-    })
+    }, "scan")
   }
 
   async listActive(
@@ -296,7 +296,7 @@ export class PgOntologySourceStorage implements OntologySourceStorage {
         },
         projectionRevision: row.projection_revision,
       }))
-    })
+    }, "short")
   }
 
   async adopt(

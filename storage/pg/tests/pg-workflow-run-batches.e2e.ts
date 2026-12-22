@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, setSystemTime, test } from "bun:test"
+import { afterEach, describe, expect, setSystemTime, spyOn, test } from "bun:test"
 import {
   defineWorkflow,
   defineWorkflowStep,
@@ -127,6 +127,21 @@ describe("WorkflowRunDispatcher.dispatchMany on PostgreSQL", () => {
       false,
     ])
     expect(await count()).toEqual({ runs: 3, executions: 3 })
+  })
+
+  // Reproduce: call `storage.transaction` directly in `queueTogether`. A batch that waits for a lock
+  // then stops the orchestrator's other admissions (`pg-admission.e2e.ts`).
+  test("admits a batch, and a run alone, as short work", async () => {
+    const { storage, dispatcher } = await project()
+    const transaction = spyOn(storage, "transaction")
+
+    await dispatcher.dispatchMany([request("e1"), request("e2")])
+    await dispatcher.dispatch(request("e3"))
+
+    expect(transaction.mock.calls.map(([, options]) => options)).toEqual([
+      { short: true },
+      { short: true },
+    ])
   })
 
   // Reproduce: create the executions in a transaction of their own in `queueTogether`; the batch

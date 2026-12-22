@@ -9,7 +9,8 @@ import {
   initialDatasetIngestState,
 } from "@sixb/core/internal/dataset-ingest-storage-provider"
 import type { DatasetIngestDelivery } from "@sixb/core/storage"
-import { type PgStoreClient, runPgTransaction } from "./transactions"
+import type { SQLClient } from "./pg-client"
+import { type PgStoreClient, runPgRead, runPgTransaction } from "./transactions"
 
 export class PgDatasetIngestStorage extends DurableDatasetIngestStorage {
   constructor(sql: PgStoreClient) {
@@ -249,7 +250,7 @@ class PgDatasetIngestPersistence implements DatasetIngestPersistence {
     projectId: string,
     datasetIds: readonly string[] | undefined
   ): Promise<readonly DatasetIngestPendingCounts[]> {
-    const rows = await this.sql<
+    const read = (sql: SQLClient) => sql<
       {
         readonly dataset_id: string
         readonly deliveries: string
@@ -268,6 +269,7 @@ class PgDatasetIngestPersistence implements DatasetIngestPersistence {
         AND (${datasetIds === undefined} OR dataset_id = ANY(${[...(datasetIds ?? [])]}::text[]))
       GROUP BY dataset_id
     `
+    const rows = await runPgRead(this.sql, "aggregate", read)
     return rows.map((row) => ({
       datasetId: row.dataset_id,
       pendingDeliveries: Number(row.deliveries),

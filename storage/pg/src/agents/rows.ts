@@ -15,7 +15,9 @@ import {
   type SubagentRunResult,
   type SubagentRunSpec,
 } from "@sixb/core/storage"
-import type { SQLClient, SqlParameter } from "../pg-client"
+import type { PgWork } from "../admission"
+import type { SqlParameter } from "../pg-client"
+import { type PgStoreClient, runPgRead } from "../transactions"
 
 // ── row shapes (porsager returns timestamptz as Date, jsonb parsed, int as number — typed loosely
 //    to tolerate the string forms some drivers/poolers surface) ──────────────────────────────────
@@ -310,7 +312,8 @@ function parseJsonColumn<T>(value: unknown): T {
 // ── offset pagination (threads / messages order by their own column, not started_at) ─────────────
 
 export async function queryAgentList<TRow>(input: {
-  readonly sql: SQLClient
+  readonly sql: PgStoreClient
+  readonly work: PgWork
   readonly table: "agent_threads" | "agent_messages"
   readonly whereClauses: readonly string[]
   readonly params: readonly SqlParameter[]
@@ -321,11 +324,6 @@ export async function queryAgentList<TRow>(input: {
 }): Promise<{ readonly rows: readonly TRow[]; readonly total: number; readonly hasMore: boolean }> {
   const where = `WHERE ${input.whereClauses.join(" AND ")}`
   const offset = input.offset ?? 0
-
-  const [totalRow] = await input.sql.unsafe<{ count: string | number }[]>(
-    `SELECT COUNT(*)::bigint AS count FROM ${input.table} ${where}`,
-    [...input.params] as SqlParameter[]
-  )
 
   const queryParams = [...input.params] as SqlParameter[]
   let query = `SELECT * FROM ${input.table} ${where} ORDER BY ${input.orderBy}`
@@ -339,7 +337,14 @@ export async function queryAgentList<TRow>(input: {
     queryParams.push(offset)
   }
 
-  const rows = await input.sql.unsafe<TRow[]>(query, queryParams)
-  const total = Number(totalRow?.count ?? 0)
-  return { rows, total, hasMore: offset + rows.length < total }
+  return runPgRead(input.sql, input.work, async (sql) => {
+    const [totalRow] = await sql.unsafe<{ count: string | number }[]>(
+      `SELECT COUNT(*)::bigint AS count FROM ${input.table} ${where}`,
+      [...input.params] as SqlParameter[]
+    )
+    const rows = await sql.unsafe<TRow[]>(query, queryParams)
+    const total = Number(totalRow?.count ?? 0)
+
+    return { rows, total, hasMore: offset + rows.length < total }
+  })
 }

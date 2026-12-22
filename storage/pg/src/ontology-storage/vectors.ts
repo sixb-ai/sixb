@@ -45,7 +45,7 @@ export class PgOntologyVectorStorage implements OntologyVectorStorage {
         sourceFingerprint: row.source_fingerprint,
         lastCommitId: row.last_commit_id,
       }))
-    })
+    }, "short")
   }
 
   async listBatch(
@@ -72,7 +72,7 @@ export class PgOntologyVectorStorage implements OntologyVectorStorage {
         sourceFingerprint: row.source_fingerprint,
         lastCommitId: row.last_commit_id,
       }))
-    })
+    }, "short")
   }
 
   async removeBatch(input: Parameters<OntologyVectorStorage["removeBatch"]>[0]): Promise<void> {

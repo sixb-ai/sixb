@@ -205,7 +205,7 @@ export class PgOntologyOutboxStorage implements OntologyOutboxStorage {
         retryingCount: summary?.retrying_count ?? 0,
         maxAttempts: summary?.max_attempts ?? 0,
       }
-    })
+    }, "scan")
   }
 }
 

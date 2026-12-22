@@ -161,7 +161,7 @@ export class PgAgentMemoryStore implements AgentMemoryStore {
         )
         return { revisions, hasMore: offset + rows.length < total, total }
       },
-      { isolation: "repeatableRead" }
+      { isolation: "repeatableRead", work: "scan" }
     )
   }
 

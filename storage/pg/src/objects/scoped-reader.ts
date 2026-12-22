@@ -9,7 +9,7 @@ import {
   assertObjectReadFacetCount,
   assertObjectReadOutputWithinLimit,
 } from "@sixb/core/storage"
-import type { PgWork } from "../admission"
+import type { PgScan, PgWork } from "../admission"
 import { assertLinkQueryLimit, type PgObjectReader, pgQueryWork } from "./reader"
 
 /**
@@ -45,7 +45,7 @@ export function createPgScopedReader(
   }
   const readQuery = <T>(
     query: ObjectQuery,
-    lasting: "long" | "aggregate",
+    lasting: PgScan,
     run: (reader: PgObjectReader) => Promise<T>
   ): Promise<T> => read(run, pgQueryWork(query, lasting), query)
   const readMap = async <TKey, TValue>(
@@ -60,7 +60,7 @@ export function createPgScopedReader(
     queryCapabilities,
     queryObjects: async (input) => {
       assertProject(input.projectId)
-      return readQuery(input.query, "long", (reader) => reader.queryObjects(input))
+      return readQuery(input.query, "scan", (reader) => reader.queryObjects(input))
     },
     countObjects: async (input) => {
       assertProject(input.projectId)
@@ -68,7 +68,7 @@ export function createPgScopedReader(
     },
     existsObjects: async (input) => {
       assertProject(input.projectId)
-      return readQuery(input.query, "long", (reader) => reader.existsObjects(input))
+      return readQuery(input.query, "scan", (reader) => reader.existsObjects(input))
     },
     facetObjects: async (input) => {
       assertProject(input.projectId)
@@ -106,7 +106,7 @@ export function createPgScopedReader(
     },
     list: async (input) => {
       assertProject(input.projectId)
-      return read((reader) => reader.list(input), "long")
+      return read((reader) => reader.list(input), "scan")
     },
   } satisfies ObjectReadStorage)
 }

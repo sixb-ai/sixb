@@ -4,8 +4,8 @@ import type {
   TimeseriesPoint,
   TimeseriesStorage,
 } from "@sixb/core/storage"
-import type { SqlParameter } from "./pg-client"
-import type { PgStoreClient } from "./transactions"
+import type { SQLClient, SqlParameter } from "./pg-client"
+import { type PgStoreClient, runPgRead } from "./transactions"
 
 /**
  * PostgreSQL-based TimeseriesStorage implementation.
@@ -35,7 +35,7 @@ export class PgTimeseriesStorage implements TimeseriesStorage {
     const toFilter = params.to ? this.sql`AND at <= ${params.to}` : this.sql``
     const limitFilter = params.limit !== undefined ? this.sql`LIMIT ${params.limit}` : this.sql``
 
-    const rows = await this.sql<TimeseriesDatabaseRow[]>`
+    const read = (sql: SQLClient) => sql<TimeseriesDatabaseRow[]>`
       SELECT * FROM timeseries
       WHERE project_id = ${params.projectId}
         AND object_type_id = ${params.objectTypeId}
@@ -46,6 +46,7 @@ export class PgTimeseriesStorage implements TimeseriesStorage {
       ORDER BY at ${order === "asc" ? this.sql`ASC` : this.sql`DESC`}
       ${limitFilter}
     `
+    const rows = await runPgRead(this.sql, "scan", read)
 
     return rows.map((row) => rowToPoint(row))
   }
@@ -116,12 +117,14 @@ export class PgTimeseriesStorage implements TimeseriesStorage {
 
     query += ` ORDER BY series_index ASC, at ${order}`
 
-    const rows = await this.sql.unsafe<
-      (TimeseriesDatabaseRow & {
-        series_index: number | string
-        series_row_number: number | string
-      })[]
-    >(query, params as SqlParameter[])
+    const rows = await runPgRead(this.sql, "scan", (sql) =>
+      sql.unsafe<
+        (TimeseriesDatabaseRow & {
+          series_index: number | string
+          series_row_number: number | string
+        })[]
+      >(query, params as SqlParameter[])
+    )
     const results = input.series.map((series) => ({
       ...series,
       points: [] as TimeseriesPoint[],

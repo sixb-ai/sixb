@@ -33,7 +33,7 @@ export class PgOntologyCommitStorage implements OntologyCommitStorage {
         WHERE project_id = ${input.projectId} AND idempotency_key = ${input.idempotencyKey}
       `
       return row ? commitRecord(row) : null
-    })
+    }, "short")
   }
 
   async getById(input: GetOntologyCommitByIdInput): Promise<OntologyCommitRecord | null> {
@@ -45,7 +45,7 @@ export class PgOntologyCommitStorage implements OntologyCommitStorage {
         WHERE project_id = ${input.projectId} AND id = ${input.id}
       `
       return row ? commitRecord(row) : null
-    })
+    }, "short")
   }
 
   async getByOrigin(input: GetOntologyCommitByOriginInput): Promise<OntologyCommitRecord | null> {
@@ -73,7 +73,7 @@ export class PgOntologyCommitStorage implements OntologyCommitStorage {
                 AND origin_batch_ordinal = ${origin.batchOrdinal}
             `
       return row ? commitRecord(row) : null
-    })
+    }, "short")
   }
 
   async list(input: ListOntologyCommitsInput): Promise<ListOntologyCommitsResult> {
@@ -121,7 +121,7 @@ export class PgOntologyCommitStorage implements OntologyCommitStorage {
       const count = Number(total)
       const commits = rows.map(commitRecord)
       return { commits, total: count, hasMore: offset + commits.length < count }
-    })
+    }, "scan")
   }
 }
 

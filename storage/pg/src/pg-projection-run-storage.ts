@@ -395,7 +395,7 @@ export class PgProjectionRunStorage implements ProjectionRunStorage {
       queryParams.push(offset)
     }
 
-    const { rows, total } = await runPgRead(this.sql, "long", async (sql) => {
+    const { rows, total } = await runPgRead(this.sql, "scan", async (sql) => {
       const [counted] = await sql.unsafe<{ count: string | number }[]>(
         `SELECT COUNT(*)::bigint AS count FROM projection_runs ${where}`,
         params

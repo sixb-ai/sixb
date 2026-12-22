@@ -61,7 +61,7 @@ export function appendRunListFilters(
 
 export async function queryRunList<TRow>(input: {
   readonly sql: PgStoreClient
-  /** `long` by default: a filter may match few of many runs. `short` for one parent's rows. */
+  /** `scan` by default: a filter may match few of many runs. `short` for one parent's rows. */
   readonly work?: PgWork
   readonly tableName: PgRunListTable
   readonly whereClauses: readonly string[]
@@ -105,7 +105,7 @@ export async function queryRunList<TRow>(input: {
     queryParams.push(offset)
   }
 
-  return runPgRead(input.sql, input.work ?? "long", async (sql) => {
+  return runPgRead(input.sql, input.work ?? "scan", async (sql) => {
     const [totalRow] = await sql.unsafe<{ count: string | number }[]>(
       `SELECT COUNT(*)::bigint AS count FROM ${input.tableName} ${where}`,
       [...input.params] as SqlParameter[]

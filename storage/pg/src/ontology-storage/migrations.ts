@@ -24,6 +24,7 @@ import type {
   SettledMigration,
   StartOntologyMigrationRunInput,
 } from "@sixb/core/storage"
+import { pgWritesAtOnce } from "../admission"
 import { objectPartitionName } from "../objects/partitions"
 import type { SQL, SQLClient } from "../pg-client"
 import { insertPgRuntimeCommit } from "./commits"
@@ -86,11 +87,11 @@ const MIN_ROWS_PER_PAGE = 20
  * it ends.
  */
 function withCustomPlans(run: PgRootOperation): PgRootOperation {
-  return (operation) =>
+  return (operation, work) =>
     run(async (sql) => {
       await sql`SET LOCAL plan_cache_mode = force_custom_plan`
       return operation(sql)
-    })
+    }, work)
 }
 
 /**
@@ -104,8 +105,8 @@ function withCustomPlans(run: PgRootOperation): PgRootOperation {
  */
 export class PgOntologyMigrationStorage implements OntologyMigrationStorage {
   /**
-   * Lanes applied side by side, one connection each, leaving one of the pool to anything else, up
-   * to {@link MAX_PARALLELISM}.
+   * Lanes applied side by side, one connection each: what the pool runs of transactions at once
+   * (`PgAdmission`), so no lane waits for another, up to {@link MAX_PARALLELISM}.
    */
   readonly parallelism: number
   readonly values: PgOntologyMigrationValueStorage
@@ -113,7 +114,7 @@ export class PgOntologyMigrationStorage implements OntologyMigrationStorage {
 
   constructor(runRootOperation: PgRootOperation, poolSize: number) {
     this.runRootOperation = withCustomPlans(runRootOperation)
-    this.parallelism = Math.max(1, Math.min(MAX_PARALLELISM, poolSize - 1))
+    this.parallelism = Math.max(1, Math.min(MAX_PARALLELISM, pgWritesAtOnce(poolSize)))
     this.values = new PgOntologyMigrationValueStorage(this.runRootOperation)
   }
 

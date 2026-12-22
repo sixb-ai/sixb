@@ -274,6 +274,7 @@ export class PgAgentMessageStore implements AgentMessageStore {
     const dir = input.order === "desc" ? "DESC" : "ASC"
     const { rows, total, hasMore } = await queryAgentList<AgentMessageRow>({
       sql: this.sql,
+      work: "short",
       table: "agent_messages",
       whereClauses,
       params,

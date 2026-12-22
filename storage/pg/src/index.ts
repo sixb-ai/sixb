@@ -55,13 +55,14 @@ import { type PgObjectTextCountIndex, preparePgObjectTextCounts } from "./object
 export type { PgObjectTextCountIndex } from "./objects/text-count-index"
 
 import { PgOntologyStorage, type PgOntologyTransactionContext } from "./ontology-storage"
+import type { PgRootOperation } from "./ontology-storage/shared"
 import { PgActionRunStorage } from "./pg-action-run-storage"
 import { PgActivityStorage } from "./pg-activity-storage"
 import { PgAiCostStorage } from "./pg-ai-cost-storage"
 import { PgAiLimitStorage } from "./pg-ai-limit-storage"
 import { PgAiUsageStorage } from "./pg-ai-usage-storage"
 import { PgArtifactStorage } from "./pg-artifact-storage"
-import { createPgClient, type SQL, type SQLClient } from "./pg-client"
+import { createPgClient, type SQL } from "./pg-client"
 import { PgDatasetIngestStorage } from "./pg-dataset-ingest-storage"
 import { PgExecutionStorage } from "./pg-execution-storage"
 import { PgFileDownloadGrantStorage } from "./pg-file-download-grant-storage"
@@ -335,7 +336,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
           executionsOn: (sql) =>
             createPostgresStores(sql, {
               sortIndexes: new PgSortIndexCatalog(),
-              runOntologyOperation: (run) => runPgTransaction(sql, run),
+              runOntologyOperation: (run, work) => runPgTransaction(sql, run, { work }),
               transactionContext: null,
               poolSize: this.poolSize,
             }).executions,
@@ -345,7 +346,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
     this.migrators = createPostgresStorageMigrators(this.sql, this.schemaName)
     const stores = createPostgresStores(this.sql, {
       sortIndexes: this.sortIndexes,
-      runOntologyOperation: (run) => runPgTransaction(this.sql, run),
+      runOntologyOperation: (run, work) => runPgTransaction(this.sql, run, { work }),
       transactionContext: null,
       poolSize: this.poolSize,
       leases: this.leaseSql,
@@ -462,7 +463,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
         },
         {
           isolation: options.isolation === "default" ? undefined : options.isolation,
-          work: options.short ? "short" : "long",
+          work: options.short ? "short" : "write",
         }
       )
     } catch (error) {
@@ -556,7 +557,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
 function createPostgresStores(
   sql: PgStoreClient,
   options: {
-    readonly runOntologyOperation: <T>(run: (sql: SQLClient) => Promise<T>) => Promise<T>
+    readonly runOntologyOperation: PgRootOperation
     readonly transactionContext: PgOntologyTransactionContext | null
     readonly poolSize: number
     /** Where lease renewals run, when not on `sql`. */

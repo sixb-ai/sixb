@@ -11,13 +11,13 @@ import {
 } from "@sixb/core"
 import { compileSelectedObjectReadScope, type ObjectReadStorage } from "@sixb/core/storage"
 import { createTestSixb } from "@sixb/core/testing"
-import type { PostgresStorage } from "../src"
+import { PostgresStorage } from "../src"
 import { createPgClient, type SQL } from "../src/pg-client"
 import { createTestStorage, disposeTestStorage, waitForLockWait } from "./helpers"
 
 // A storage's pool keeps its last connection for short work (README.md, "Work that may last").
 // Removal proof: drop `limitLastingWork` from the constructor in `index.ts`. The waiting edits, or
-// lists, then hold both connections of the smallest pool, and every read here waits for them.
+// lists, then hold every connection, and all the rest here waits for them.
 
 const PROJECT = "admission"
 
@@ -28,18 +28,42 @@ const Order = defineObjectType({
   links: [link.self("next")],
 })
 
+const lists: ObjectQuery = {
+  kind: "traverse",
+  input: { kind: "start", objectTypeId: Order.id },
+  linkId: "next",
+  direction: "outgoing",
+}
+
 const free = { projectId: PROJECT, objectTypeId: Order.id, primaryId: "free" }
 
-let storage: PostgresStorage
 let connectionString: string
+let schemaName: string
+let created: PostgresStorage
 let other: SQL
+/** On the smallest pool, unless a test opens another. */
+let storage: PostgresStorage
 let host: SixbHost
+const opened: PostgresStorage[] = []
 
 beforeEach(async () => {
-  const created = await createTestStorage({ max: 2 })
-  storage = created.storage
-  connectionString = created.connectionString
-  other = createPgClient({ connectionString, schemaName: created.schemaName, max: 1 })
+  ;({ storage: created, connectionString, schemaName } = await createTestStorage())
+  other = createPgClient({ connectionString, schemaName, max: 1 })
+
+  await open(2)
+  await edit(free.primaryId, 1)
+})
+
+afterEach(async () => {
+  await Promise.all(opened.splice(0).map((storage) => storage.close()))
+  await other.end()
+  await disposeTestStorage(created)
+})
+
+/** Makes `storage` and `host` a process's whose pool has `max` connections. */
+async function open(max: number): Promise<void> {
+  storage = new PostgresStorage({ connectionString, schemaName, max, shutdownTimeoutMillis: 1_000 })
+  opened.push(storage)
 
   host = new SixbHost({
     id: PROJECT,
@@ -49,15 +73,9 @@ beforeEach(async () => {
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
   })
-  // Its background dispatch would take the pool's place in turn with what is tested here.
+  // Its background dispatch would take the pool's places in turn with what is tested here.
   await host.closeBroker()
-  await edit(free.primaryId, 1)
-})
-
-afterEach(async () => {
-  await other.end()
-  await disposeTestStorage(storage)
-})
+}
 
 test("edits that wait for a row hold up neither the reads of other objects nor claims", async () => {
   const ids = ["locked-1", "locked-2", "locked-3"]
@@ -86,27 +104,67 @@ test("edits that wait for a row hold up neither the reads of other objects nor c
 })
 
 test("lists that take long leave the reads of objects alone", async () => {
-  // The lists follow links, which this holds: they last as long as it does.
-  const lock = await hold((tx) => tx`LOCK TABLE links IN ACCESS EXCLUSIVE MODE`)
-  const query: ObjectQuery = {
-    kind: "traverse",
-    input: { kind: "start", objectTypeId: Order.id },
-    linkId: "next",
-    direction: "outgoing",
-  }
+  const { release } = await holdLists()
 
-  const lists = Promise.all([
-    storage.objects.queryObjects!({ projectId: PROJECT, query }),
-    storage.objects.queryObjects!({ projectId: PROJECT, query, includeTotal: false }),
-    storage.objects.countObjects!({ projectId: PROJECT, query }),
-  ])
-  await waitForLockWait(connectionString, lists)
   const read = await within(2_000, readFreeObject())
-  await lock.release()
-  await lists
+  await release()
 
   expect(read).toEqual(["free", "free"])
 })
+
+// Reproduce either: give `write` and `scan` the limit of `places` in `PgAdmission`.
+test("edits that wait for a row leave a place to lists, of a web server's pool", async () => {
+  await open(4)
+  const ids = ["locked-1", "locked-2", "locked-3"]
+  for (const id of ids) await edit(id, 1)
+  const lock = await hold(
+    (tx) => tx`SELECT 1 FROM objects WHERE primary_id = ANY(${ids}) FOR UPDATE`
+  )
+
+  const edits = Promise.all(ids.map((id) => edit(id, 2)))
+  await waitForLockWait(connectionString, edits, 2)
+  const list = await within(2_000, storage.objects.list({ projectId: PROJECT }))
+  // As `GET /api/status` asks.
+  const outbox = await within(2_000, storage.ontology.outbox.summarize({ projectId: PROJECT }))
+  await lock.release()
+  await edits
+
+  expect(list).toMatchObject({ total: 4 })
+  expect(outbox).toMatchObject({ retryingCount: 0 })
+})
+
+test("lists that take long leave a place to an edit, of a web server's pool", async () => {
+  await open(4)
+  const { release } = await holdLists()
+
+  const edited = await within(
+    2_000,
+    storage.transaction(async () => "edited")
+  )
+  await release()
+
+  expect(edited).toBe("edited")
+})
+
+/** Lists and a count that follow links, which this holds: they last until released. */
+async function holdLists() {
+  const lock = await hold((tx) => tx`LOCK TABLE links IN ACCESS EXCLUSIVE MODE`)
+  const list = { projectId: PROJECT, query: lists, includeTotal: false }
+  const reads = Promise.all([
+    storage.objects.queryObjects!(list),
+    storage.objects.queryObjects!(list),
+    storage.objects.queryObjects!(list),
+    storage.objects.countObjects!({ projectId: PROJECT, query: lists }),
+  ])
+  await waitForLockWait(connectionString, reads)
+
+  return {
+    release: async () => {
+      await lock.release()
+      await reads
+    },
+  }
+}
 
 /** The free object as `/ready` and an object page read: by its id, and in a query that names it. */
 async function readFreeObject(): Promise<readonly (string | undefined)[]> {

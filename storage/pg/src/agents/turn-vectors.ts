@@ -280,7 +280,7 @@ export class PgAgentTurnVectorStore implements AgentTurnVectorStore {
       )
     }
 
-    return runPgRead(this.sql, "long", (sql) => this.searchOn(sql, input))
+    return runPgRead(this.sql, "scan", (sql) => this.searchOn(sql, input))
   }
 
   private async searchOn(
@@ -418,7 +418,7 @@ export class PgAgentTurnVectorStore implements AgentTurnVectorStore {
     // Two index-backed reads find the candidates: threads behind their revision
     // (idx_agent_threads_turns_behind), and threads indexed with another configuration. A
     // deletion moves the revision too, so a stale index is behind by it.
-    const rows = await this.sql<{ id: string; message_revision: number | string }[]>`
+    const read = (sql: SQLClient) => sql<{ id: string; message_revision: number | string }[]>`
       WITH candidates AS (
         SELECT id AS thread_id FROM agent_threads
         WHERE project_id = ${input.projectId}
@@ -445,6 +445,7 @@ export class PgAgentTurnVectorStore implements AgentTurnVectorStore {
       ORDER BY COALESCE(thread.last_message_at, thread.created_at) DESC, thread.id ASC
       LIMIT ${input.limit}
     `
+    const rows = await runPgRead(this.sql, "scan", read)
     return rows.map((row) => ({ threadId: row.id, revision: Number(row.message_revision) }))
   }
 }
