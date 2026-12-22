@@ -6,7 +6,6 @@ import type {
   ProjectionSourceEntry,
   TelemetryPointWrite,
 } from "../../materialization/model"
-import { objectRefKey } from "../../materialization/refs"
 import type { OntologyRegistry } from "../../ontology"
 import type {
   LockMaterializationInput,
@@ -109,21 +108,13 @@ function editObjectLocks(
   const named = (...kinds: readonly OntologyEditOperation["kind"][]): OntologyObjectRef[] =>
     operations.flatMap(({ kind, ref }) => ("source" in ref || !kinds.includes(kind) ? [] : [ref]))
 
-  const creates = named("object.create", "object.upsert")
-  const deletes = named("object.delete")
-  const deleted = new Set(deletes.map(objectRefKey))
-
   return {
     exists: existenceOnly,
     writes: [...objects.filter((ref) => !onlyExist.has(ref)), ...alsoWritten],
-    creates,
-    // A restore brings back what a source still holds, and nothing otherwise. What the edit creates
-    // and deletes ends absent, and the links the edit gave it wait for whoever creates it next.
-    mayCreate: [
-      ...named("object.restore"),
-      ...creates.filter((ref) => deleted.has(objectRefKey(ref))),
-    ],
-    deletes,
+    creates: named("object.create", "object.upsert"),
+    // A restore brings back what a source still holds, and nothing otherwise.
+    mayCreate: named("object.restore"),
+    deletes: named("object.delete"),
   }
 }
 

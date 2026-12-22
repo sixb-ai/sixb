@@ -14,7 +14,7 @@ import type {
   StoredSourceRoot,
 } from "../../storage/ontology"
 import type { MaterializerContext, MaterializerStorage } from "../context"
-import { loadState } from "../effective/load-state"
+import { holdLeftAbsent, loadState } from "../effective/load-state"
 import type { SourceLinkAssertion } from "../effective/resolve"
 import { projectionLocks } from "../execution/commit-locks"
 import { together } from "../shared/together"
@@ -138,7 +138,12 @@ async function applyInTransaction(
   if (blocked.length > 0 && (closes || applied.length === 0)) {
     throw new RolledBackCommit<ChunkOutcome>({ ...NOTHING, blocked })
   }
-  await holdMissingTargets(context, storage, session, { applied, blocked, states })
+  await holdLeftAbsent(
+    context,
+    ontology.materializations,
+    session,
+    missingTargets({ applied, blocked, states })
+  )
 
   const { appearing, leaving } = existenceChanges(applied)
   const incident = await readIncidentLinks(context, storage, session, {
@@ -290,32 +295,19 @@ async function planRoots(
 }
 
 /**
- * A root left out may be the target of a link the chunk asserts, and not exist: the link then waits
- * for whoever creates it. The chunk reads it once more, as the end of a link, so that no commit
- * creates it before the link is there to be found.
+ * The roots left out that don't exist, and that a link the chunk asserts names as its target. The
+ * link waits for whoever creates it, who has to find it.
  */
-async function holdMissingTargets(
-  context: MaterializerContext,
-  storage: MaterializerStorage,
-  session: MaterializationSession,
-  { applied, blocked, states }: PlannedRoots
-): Promise<void> {
+function missingTargets({ applied, blocked, states }: PlannedRoots): OntologyObjectRef[] {
   const targets = new Set(
     applied
       .flatMap(({ entry }) => [...assertedLinks(entry).values()])
       .flatMap(({ assertion }) => (assertion.kind === "link" ? [assertion.ref.target] : []))
       .map(objectRefKey)
   )
-  const missing = blocked
+  return blocked
     .flatMap(({ entry: { root } }) => (root.kind === "object" ? [root.ref] : []))
     .filter((ref) => targets.has(objectRefKey(ref)) && !states.exists.get(objectRefKey(ref)))
-  if (missing.length === 0) return
-
-  await loadState(context, storage.ontology.materializations, session, {
-    ...NO_STATE,
-    objects: missing,
-    existenceOnly: missing,
-  })
 }
 
 /** What sources assert in the places the entries' cardinality-one links take. */

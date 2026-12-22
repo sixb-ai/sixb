@@ -18,6 +18,7 @@ import type {
   OntologyCommitWrite,
 } from "../../storage/ontology"
 import type { MaterializerContext, MaterializerStorage } from "../context"
+import { holdLeftAbsent } from "../effective/load-state"
 import { replayCommit, withSerializationRetry } from "../execution/commit-lifecycle"
 import { editLocks } from "../execution/commit-locks"
 import {
@@ -39,7 +40,7 @@ import {
 import { normalizeOntologyEditCommit } from "../shared/normalize"
 import { loadReferencedArtifacts } from "./artifact-refs"
 import { compileEditExecutionUnits, type EditExecutionUnit } from "./execution-units"
-import { loadEditWorkingState } from "./load-state"
+import { leftAbsent, loadEditWorkingState } from "./load-state"
 import {
   applyEditOperation,
   type EditUndoJournal,
@@ -230,6 +231,12 @@ async function executeEditTransaction(
     { checkUniqueValuesPerItem: input.mode === "continue" }
   )
   const outcomes = applyEditOperations(context, workingState, command)
+  await holdLeftAbsent(
+    context,
+    storage.ontology.materializations,
+    session,
+    leftAbsent(context.ontology, input.operations, workingState.objects)
+  )
   const changes = await stageEditPlan(
     context,
     storage.ontology.materializations,
