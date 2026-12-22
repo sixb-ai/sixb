@@ -160,9 +160,10 @@ gives a connection, past which it fails with `storage.unavailable` and says what
 
 - **A transaction is a `write` unless it says otherwise** (`runPgTransaction`'s `work`), and a read
   that may scan goes through `runPgRead`.
-- **A `short` transaction waits for no lock that lasts**: a claim skips locked rows, a read through
-  a share only needs one snapshot. Core asks for one with
-  `storage.transaction(run, { short: true })`.
+- **A `short` transaction waits 5 seconds at most for a lock**: PostgreSQL ends it
+  (`lock_timeout`), and it fails with `storage.unavailable`, having written nothing. A claim skips
+  locked rows, a read through a share only needs
+  one snapshot. Core asks for one with `storage.transaction(run, { short: true })`.
 - **A query that names its objects is `short`**: its filters only see those objects (`pgQueryWork`).
 - **Nothing waits for a place while it holds one**, or two operations could wait for each other for
   good. An operation gives a place back before it takes another, as a page then its total do, and
