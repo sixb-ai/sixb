@@ -46,6 +46,8 @@ import {
   type ProcessServiceManifest,
   responseDir,
   statePath,
+  withEveryService,
+  withWebOnly,
 } from "./manifest"
 import { isMissing, isPidRunning, type ProcessState, writeFileAtomically } from "./state"
 import type { SupervisorCommand } from "./supervisor"
@@ -91,8 +93,6 @@ const SUPERVISOR_START_MS = 15_000
 const LAST_EVENTS_MS = 2_000
 /** What a supervisor takes to answer past the kill timeouts of what it stops. */
 const STOP_MARGIN_MS = 20_000
-/** How long the previous release gets to answer, once started again after a failed deploy. */
-const RESTARTED_READY_ATTEMPTS = 15
 /** How long a service left draining by an earlier deploy gets before it is killed for this one. */
 const LEFTOVER_STOP_MS = 10_000
 
@@ -103,8 +103,11 @@ type Live =
   | { readonly kind: "slot"; readonly slot: DeploySlot; readonly manifest: ProcessManifest }
   | { readonly kind: "legacy"; readonly slot: DeploySlot; readonly manifest: ProcessManifest }
 
-/** The previous release, stopped for the migrations and started again: whether it still works. */
-type Restarted = "ready" | "degraded"
+/**
+ * The previous release, stopped for the migrations and started again: with every service, or with
+ * its web server alone when it doesn't fit the database anymore.
+ */
+type Restarted = "whole" | "webOnly"
 
 /**
  * Rolls a release out beside the live one, under the deploy lock the bootstrap holds. The live
@@ -228,6 +231,8 @@ export async function runRelease(
             const at = undo.indexOf(restart)
             if (at >= 0) undo.splice(at, 1)
             rolledForward = true
+            // Stopped for good: a reboot would start it on objects it no longer knows.
+            await host.systemctl("disable", liveUnit(layout, stopped))
             host.print(
               "An ontology migration ran: the deploy only goes forward. If it stopped, run " +
                 `\`sixb db migrate\` in ${next.project} to finish it.`
@@ -333,28 +338,40 @@ function afterRollback(input: {
   readonly restarted: Restarted | null
 }): string {
   const { live, serving, forwardOnly, restarted } = input
-  if (serving) return "\nThe previous release is still serving."
-  if (live && forwardOnly) {
+  if (serving) {
+    return `\nThe previous release is still serving.${webOnlyNotice(serving.manifest.heldBack)}`
+  }
+  if (!live) return ""
+
+  if (forwardOnly) {
     return (
       "\nThe previous release stays stopped: an ontology migration ran on its objects. Fix this " +
       "release and deploy again."
     )
   }
-  if (live && !restarted) {
+  if (!restarted) {
     return (
       "\nThe previous release, stopped for the migration, didn't start again: see why above. Fix " +
       "this release and deploy again."
     )
   }
-  if (live && restarted === "degraded") {
-    return (
-      "\nThe previous release, stopped for the migration, has started again, but it isn't ready: " +
-      "the database is newer than it knows, and part of its work fails. Fix this release and " +
-      "deploy again. Going back to the previous one takes a backup from before this deploy."
-    )
-  }
-  if (live) return "\nThe previous release, stopped for the migration, has started again."
-  return ""
+  const heldBack = restarted === "webOnly" ? withWebOnly(live.manifest).heldBack : []
+  return (
+    "\nThe previous release, stopped for the migration, has started again." +
+    webOnlyNotice(heldBack)
+  )
+}
+
+/** What a release that serves its web server alone leaves undone, and the way out. */
+function webOnlyNotice(heldBack: readonly ProcessServiceManifest[] = []): string {
+  if (heldBack.length === 0) return ""
+  return (
+    " It serves the app only: the database is newer than it knows, so " +
+    `${heldBack.map(({ name }) => name).join(", ")} stay stopped. Pages open, but saving ` +
+    "a change can fail, and queued work waits. Fix this release and deploy again: that starts " +
+    "everything. Going back to the previous one takes a backup from before the migration, then a " +
+    "deploy of its commit."
+  )
 }
 
 /** Reads the live release from the services that run, not from files a crash could leave. */
@@ -465,12 +482,18 @@ async function waitForReadiness(
   )?.http
   if (!api) return
   const url = `http://${api.host}:${api.port}${api.readinessPath}`
-  for (let attempt = 0; attempt < READY_ATTEMPTS; attempt++) {
-    if (await host.answers(url)) return
-    await host.sleep(1_000)
-  }
+  if (await becomesReady(url, host)) return
+
   await printLogTail(slot, `${release.name}-api-0.log`, host)
   throw new Error(`[SshTarget] The API did not answer ${url} within ${READY_ATTEMPTS} seconds.`)
+}
+
+async function becomesReady(url: string, host: ReleaseHost): Promise<boolean> {
+  for (let attempt = 0; attempt < READY_ATTEMPTS; attempt++) {
+    if (await host.answers(url)) return true
+    await host.sleep(1_000)
+  }
+  return false
 }
 
 /** Every process the slot runs is up, and none has exited since it started. */
@@ -485,9 +508,8 @@ async function assertHealthy(slot: SlotLayout, host: ReleaseHost, holdExclusive:
     throw new Error(`[SshTarget] The ${slot.slot} slot's supervisor did not start.`)
   }
   const manifest = await loadProcessManifest(slot.manifest)
-  const held = new Set(
-    holdExclusive ? manifest.services.filter(isExclusiveService).map((service) => service.name) : []
-  )
+  const exclusive = holdExclusive ? manifest.services.filter(isExclusiveService) : []
+  const held = new Set([...exclusive, ...(manifest.heldBack ?? [])].map(({ name }) => name))
   const down = state.instances.filter(
     (instance) =>
       !held.has(instance.service) && (instance.status !== "running" || instance.restarts > 0)
@@ -544,12 +566,25 @@ async function controlLive(
 }
 
 /**
- * For a storage migration: the live release's services stop before it runs, the orchestrator last.
- * A release that hears of events from its broker forgets its place there once it stops: what a
- * worker finished after its orchestrator would start nothing. The unit goes once nothing runs,
- * since stopping it signals every service at once.
+ * For a storage migration. Whatever starts this release from here on, `startLive`, systemd or a
+ * reboot, starts its web server alone: its workers would fail for good the queued work they can no
+ * longer do on the migrated database.
  */
 async function stopLive(layout: DeploymentLayout, live: Live, host: ReleaseHost): Promise<void> {
+  await writeLiveManifest(layout, live, withWebOnly(live.manifest))
+  await stopServices(layout, live, host)
+}
+
+/**
+ * Stops the live release's services, the orchestrator last. A release that hears of events from its
+ * broker forgets its place there once it stops: what a worker finished after its orchestrator would
+ * start nothing. The unit goes once nothing runs, since stopping it signals every service at once.
+ */
+async function stopServices(
+  layout: DeploymentLayout,
+  live: Live,
+  host: ReleaseHost
+): Promise<void> {
   for (const service of inStopOrder(live.manifest.services)) {
     if (service.name === ORCHESTRATOR) await host.sleep(LAST_EVENTS_MS)
 
@@ -579,16 +614,51 @@ function liveUnit(layout: DeploymentLayout, live: Live): string {
   return live.kind === "legacy" ? legacyLayout(layout).unit : slotLayout(layout, live.slot).unit
 }
 
+function writeLiveManifest(
+  layout: DeploymentLayout,
+  live: Live,
+  manifest: ProcessManifest
+): Promise<void> {
+  const path =
+    live.kind === "legacy" ? legacyLayout(layout).manifest : slotLayout(layout, live.slot).manifest
+  return writeFileAtomically(path, `${JSON.stringify(manifest, null, 2)}\n`)
+}
+
 /**
- * Undoes `stopLive` when the deploy fails after it, and checks a slot stays up as `Check services`
- * does: its roles refuse to start on stored objects they no longer fit, as after a deploy that
- * retyped a property both ways. On a migrated database it can stay up and still not be ready.
+ * Undoes `stopLive` when the deploy fails after it. The migrations may have run or not, so the web
+ * server starts alone, and says whether the release still fits the database; the rest starts only
+ * if it does. The supervisor is that release's own, and knows only the services it started with:
+ * it starts over to run them all.
  */
 async function startLive(
   layout: DeploymentLayout,
   live: Live,
   host: ReleaseHost
 ): Promise<Restarted> {
+  const web = { ...live, manifest: withWebOnly(live.manifest) }
+  const readyUrl = liveReadyUrl(web.manifest)
+  if (!readyUrl) {
+    throw new Error(
+      "[SshTarget] The previous release stays stopped: it has no web server to tell whether it " +
+        "still fits the database."
+    )
+  }
+  await startUnit(layout, web, host)
+  if (!(await becomesReady(readyUrl, host))) return "webOnly"
+
+  const whole = { ...live, manifest: withEveryService(live.manifest) }
+  await stopServices(layout, web, host)
+  await writeLiveManifest(layout, whole, whole.manifest)
+  await startUnit(layout, whole, host)
+  return "whole"
+}
+
+/**
+ * Starts the live release's unit, and checks a slot stays up as `Check services` does: its roles
+ * refuse to start on stored objects they no longer fit, as after a deploy that retyped a property
+ * both ways.
+ */
+async function startUnit(layout: DeploymentLayout, live: Live, host: ReleaseHost): Promise<void> {
   const unit = liveUnit(layout, live)
   if ((await host.systemctl("start", unit)) !== 0) {
     throw new Error(`[SshTarget] systemd did not start the previous release, ${unit}.`)
@@ -597,18 +667,13 @@ async function startLive(
     await host.sleep(QUIET_MS)
     await assertHealthy(slotLayout(layout, live.slot), host, false)
   }
+}
 
-  // `web` answers for the schema; before it there was `api`.
-  const web = live.manifest.services.find(({ name }) => name === "web" || name === "api")
+/** Where a live release says whether the database is the one it knows: `web`, and `api` before it. */
+function liveReadyUrl({ services }: ProcessManifest): string | null {
+  const web = services.find(({ name }) => name === "web" || name === "api")
   const port = web && optionOf(web, "--port")
-  if (!port) return "ready"
-
-  const url = `http://${optionOf(web, "--host") ?? "127.0.0.1"}:${port}/ready`
-  for (let attempt = 0; attempt < RESTARTED_READY_ATTEMPTS; attempt++) {
-    if (await host.answers(url)) return "ready"
-    await host.sleep(1_000)
-  }
-  return "degraded"
+  return port ? `http://${optionOf(web, "--host") ?? "127.0.0.1"}:${port}/ready` : null
 }
 
 /**

@@ -297,6 +297,13 @@ async function legacyInGreen(server: FakeServer): Promise<void> {
   server.routes = "example.com {\n\treverse_proxy 127.0.0.1:3011 {"
 }
 
+/** The processes a slot runs, by service. */
+async function runningIn(server: FakeServer, slot: DeploySlot): Promise<string[]> {
+  const layout = deploymentLayout({ home, user: "deploy", name: "northline" })
+  const state = await server.readState(slotLayout(layout, slot).runDir)
+  return state!.instances.filter(({ status }) => status === "running").map(({ service }) => service)
+}
+
 /** Releases a later deploy drained and the next one prunes. */
 async function oldReleases(...ids: string[]): Promise<void> {
   for (const id of ids) await mkdir(join(home, "northline", "releases", id), { recursive: true })
@@ -648,8 +655,9 @@ describe("a release with storage migrations", () => {
   })
 
   // Reproduce: drop the undo that starts blue again; a release that fails after migrating then
-  // leaves nothing serving.
-  test("starts blue again when the release fails after they ran", async () => {
+  // leaves nothing serving. Or have `startLive` return "whole" without asking `/ready`: blue's
+  // orchestrator then runs on a database newer than it.
+  test("starts blue's web server alone when the release fails after they ran", async () => {
     const server = new FakeServer()
     await liveInBlue(server)
     server.pendingMigrations = true
@@ -659,13 +667,117 @@ describe("a release with storage migrations", () => {
       (failure: unknown) => failure
     )
 
-    // Its web server runs, and says the database is newer than it. Reproduce: leave `/ready` out of
-    // `startLive`; the deploy then says that all is as before.
-    expect(String(error)).toContain("has started again, but it isn't ready")
-    expect(String(error)).toContain("Fix this release and deploy again.")
-    expect(server.calls.at(-2)).toBe("ready http://127.0.0.1:3001/ready")
     expect(server.active).toEqual(new Set(["sixb-northline@blue.service"]))
     expect(server.routedPort()).toBe("3001")
+    expect(server.calls.at(-1)).toBe("ready http://127.0.0.1:3001/ready")
+    expect(await runningIn(server, "blue")).toEqual(["web"])
+    expect(String(error)).toContain("has started again. It serves the app only")
+    expect(String(error)).toContain("orchestrator, watcher stay stopped")
+    expect(String(error)).toContain("Fix this release and deploy again")
+  })
+
+  // systemd starts a unit it was not told to stop: after a crash of the supervisor, or at boot,
+  // which may come while the migrations run. Reproduce: write the manifest in `startLive` only.
+  test("leaves nothing but blue's web server to a restart or a reboot", async () => {
+    const server = new FakeServer()
+    await liveInBlue(server)
+    server.pendingMigrations = true
+    server.ready = false
+    const run = server.run.bind(server)
+    let startedMeanwhile: string[] = []
+    server.run = async (command, options) => {
+      if (command.includes("--migrate")) {
+        await server.systemctl("start", "sixb-northline@blue.service")
+        startedMeanwhile = await runningIn(server, "blue")
+      }
+      return run(command, options)
+    }
+
+    await runRelease(plan(), server, { home, user: "deploy" }).catch(() => {})
+    await server.systemctl("start", "sixb-northline@blue.service")
+
+    expect(startedMeanwhile).toEqual(["web"])
+    expect(await runningIn(server, "blue")).toEqual(["web"])
+  })
+
+  // The command failed before it changed anything. Reproduce: return "webOnly" from `startLive`
+  // whatever `/ready` says.
+  test("starts all of blue again once its web server says the database still fits", async () => {
+    const server = new FakeServer()
+    await liveInBlue(server)
+    server.pendingMigrations = true
+    server.migrateFails = true
+
+    await runRelease(plan(), server, { home, user: "deploy" }).catch(() => {})
+
+    const migrate = server.calls.indexOf("bun sixb check --migrate --lake")
+    expect(server.calls.slice(migrate + 1)).toEqual([
+      "systemctl start sixb-northline@blue.service",
+      "ready http://127.0.0.1:3001/ready",
+      "blue stop web",
+      "systemctl stop sixb-northline@blue.service",
+      "systemctl start sixb-northline@blue.service",
+    ])
+    expect(await runningIn(server, "blue")).toEqual(["web", "orchestrator", "watcher", "watcher"])
+  })
+
+  test("starts everything with the fixed release, and nothing of blue beside it", async () => {
+    const server = new FakeServer()
+    await liveInBlue(server)
+    server.pendingMigrations = true
+    server.ready = false
+    await runRelease(plan(), server, { home, user: "deploy" }).catch(() => {})
+
+    server.pendingMigrations = false
+    server.ready = true
+    server.calls.length = 0
+    await mkdir(join(home, "northline", "releases", "r3", PROJECT), { recursive: true })
+    await runRelease(plan({ releaseId: "r3" }), server, { home, user: "deploy" })
+
+    expect(await runningIn(server, "green")).toEqual(["web", "orchestrator", "watcher", "watcher"])
+    expect(server.calls.filter((call) => call.startsWith("blue start"))).toEqual([])
+    expect(server.routedPort()).toBe("3011")
+  })
+
+  // The database is already migrated, so blue keeps serving beside this deploy, which moves the
+  // singletons back as it fails. Reproduce: leave `heldBack` in the manifest's `services`.
+  test("keeps the rest of blue stopped when the next release fails too, and says so", async () => {
+    const server = new FakeServer()
+    await liveInBlue(server)
+    server.pendingMigrations = true
+    server.ready = false
+    await runRelease(plan(), server, { home, user: "deploy" }).catch(() => {})
+
+    server.pendingMigrations = false
+    server.ready = true
+    server.crashes.add("orchestrator")
+    const error = await runRelease(plan(), server, { home, user: "deploy" }).catch(
+      (failure: unknown) => failure
+    )
+
+    expect(String(error)).toContain("still serving. It serves the app only")
+    expect(await runningIn(server, "blue")).toEqual(["web"])
+  })
+
+  // Nothing says whether it fits. Reproduce: drop the refusal from `startLive`.
+  test("keeps a release without a web server stopped", async () => {
+    const server = new FakeServer()
+    await liveInBlue(server, {
+      ...release,
+      services: release.services.filter(({ name }) => name !== "web"),
+    })
+    server.pendingMigrations = true
+    server.migrateFails = true
+
+    const error = await runRelease(plan(), server, { home, user: "deploy" }).catch(
+      (failure: unknown) => failure
+    )
+
+    expect(server.active).toEqual(new Set())
+    expect(server.printed.join("\n")).toContain(
+      "it has no web server to tell whether it still fits"
+    )
+    expect(String(error)).toContain("didn't start again: see why above")
   })
 
   // A deploy that retyped a property both ways (string to double) and failed after recording it:
@@ -704,6 +816,8 @@ describe("a release with storage migrations", () => {
     expect(String(error)).toContain("The previous release stays stopped: an ontology migration ran")
     expect(server.printed.join("\n")).toContain("the deploy only goes forward")
     expect(server.active).toEqual(new Set())
+    // Not at the next boot either.
+    expect(server.enabled).toEqual(new Set())
   })
 
   // The first upgrade with a storage migration and a removal: `--check` says 3, and only the

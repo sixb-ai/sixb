@@ -4,7 +4,7 @@ import { homedir, userInfo } from "node:os"
 import type { DeployRecord, DeployStatus } from "@sixb/core/deploy"
 import type { ReleasePlan } from "../plan"
 import { followLogFiles, type LogLine, readRecentLogLines, renderProcessLogLine } from "./logs"
-import { loadProcessManifest, type ProcessManifest, statePath } from "./manifest"
+import { loadProcessManifest, type ProcessManifest, statePath, withEveryService } from "./manifest"
 import { runRelease } from "./release"
 import { createReleaseHost } from "./release-host"
 import { runScript } from "./run"
@@ -63,7 +63,7 @@ async function main(): Promise<void> {
     case "status":
       return status(await loadProcessManifest(manifestPath))
     case "logs":
-      return logs(await loadProcessManifest(manifestPath), arg)
+      return logs(withEveryService(await loadProcessManifest(manifestPath)), arg)
     case "restart":
     case "start":
     case "stop":

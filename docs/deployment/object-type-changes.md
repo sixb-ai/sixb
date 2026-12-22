@@ -61,7 +61,8 @@ Once a migration run has started, the SSH target never restarts it: the old code
 what the run removed. The migrating command says so as the run starts, whatever happens to it next,
 so a later failure, or a kill, leaves the services stopped until you deploy a fix; `sixb db migrate`
 finishes a run that stopped. Before that point, a failed deploy restarts the old release and checks
-it stays up, and says so when its roles refuse the stored objects.
+it stays up, and says so when its roles refuse the stored objects, or when the database is already
+[newer than it knows](servers.md#deploy).
 
 ## Roles and `sixb dev`
 

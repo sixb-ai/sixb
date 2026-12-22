@@ -149,7 +149,15 @@ A deploy:
 
 Any failure before the routes move leaves the live release serving; a failure after it moves the routes and singletons back. Either way, the deploy says what failed. The server runs the deploy, so closing your laptop or losing the connection doesn't stop it: `sixb deploy status` shows the release once it ends. Two deploys of the same project never overlap; the second waits for the first.
 
-A release with storage migrations is the exception: the live release was built for the schema before them, so it stops while they run, and the new release starts cold once they're done. The cutover takes as long as the migrations and the new release's start, usually seconds. A failure after the services stopped starts the previous release again. If the database was already migrated, that release can be degraded, and the deploy says so: fix the new one and deploy again. A [narrowed object type](object-type-changes.md) stops the live release the same way, while the deploy checks the stored objects against it. Once an [ontology migration](../ontology/migrations.md) run has started, the deploy only goes forward: a later failure leaves the previous release stopped until you deploy a fix.
+A release with storage migrations is the exception: the live release was built for the schema before them, so it stops while they run, and the new release starts cold once they're done. The cutover takes as long as the migrations and the new release's start, usually seconds. A [narrowed object type](object-type-changes.md) stops the live release the same way, while the deploy checks the stored objects against it. Once an [ontology migration](../ontology/migrations.md) run has started, the deploy only goes forward: a later failure leaves the previous release stopped until you deploy a fix.
+
+A failure after the services stopped starts the previous release's web server again, then the rest if `/ready` says the release still fits the database. If the database was already migrated, only the web server runs:
+
+- People can open the app and read, but saving a change or running an action can fail.
+- Workers, the orchestrator and your processes stay stopped, through `sixb deploy restart` and a reboot too. The work they had queued waits, instead of failing on a database they don't know.
+- The deploy says so. Fix the new release and deploy again: that starts everything. To go back to the previous release, restore a backup from before the migration, then deploy its commit.
+
+Without a `web` service, nothing says whether the release still fits, so it stays stopped.
 
 ## Operate the deployment
 

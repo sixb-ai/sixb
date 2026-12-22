@@ -71,6 +71,17 @@ Sixb packages are versioned independently. Each release entry names the packages
   app answers, but part of its work fails, projections among it: fix the release and deploy again.
 - A process that runs workers opens up to 3 PostgreSQL connections outside its pool: 2 to renew its
   runs and 1 to hear of queued work. Count them where the server's connections are few.
+- The previous version does not start on a migrated database, and a process of it left running
+  fails every edit. To go back to it, restore your backup, then deploy it again. When `sixb deploy`
+  fails after the migration, it starts the previous release's web server alone, so that your app
+  answers: people can read, but saving a change fails, and queued work waits. Fix the release and
+  deploy again.
+- Each process keeps its PostgreSQL connections within a budget: 6 for `serve web` and
+  `serve orchestrator`, 12 for workers, 6 for a running branch, which reaches production's
+  database, and 20 elsewhere. The storage's pool and the lake's operations default to what it
+  leaves, so a deployment's three services take 24, and 42 during a deploy. Set
+  `SIXB_DB_CONNECTIONS` to give a process more; options that don't fit it stop the process at
+  startup. See [Database connections](docs/deployment/overview.md#database-connections).
 - PostgreSQL 14 is the oldest version supported.
 - Remove `maxStreamingReads` from your `DuckLakeStorage` options: it is gone.
   `maxConcurrentOperations` limits reads and writes together.

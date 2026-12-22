@@ -12,6 +12,7 @@ import {
   type ProcessServiceManifest,
   responseDir,
   statePath,
+  withEveryService,
 } from "./manifest"
 import {
   isMissing,
@@ -327,6 +328,12 @@ class Supervisor {
       (service) => !request.service || service.name === request.service
     )
     if (services.length === 0) {
+      if (this.manifest.heldBack?.some(({ name }) => name === request.service)) {
+        throw new Error(
+          `[SshTarget] '${request.service}' stays stopped: a failed deploy migrated the database ` +
+            "past what this release knows. Fix the new release and deploy it again."
+        )
+      }
       throw new Error(
         `[SshTarget] No service named '${request.service}'. ` +
           `Services: ${this.manifest.services.map((service) => service.name).join(", ")}.`
@@ -427,7 +434,7 @@ class Supervisor {
       supervisorPid: process.pid,
       updatedAt: new Date().toISOString(),
       ...(this.manifest.slot ? { slot: this.manifest.slot } : {}),
-      instances: desiredInstances(this.manifest).map((desired) =>
+      instances: desiredInstances(withEveryService(this.manifest)).map((desired) =>
         snapshotDesired(this.manifest, desired, this.managed, this.restartCounts)
       ),
     }
