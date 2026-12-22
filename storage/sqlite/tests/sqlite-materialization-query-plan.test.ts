@@ -97,7 +97,7 @@ describe("SQLite materialization query plans", () => {
     })
   })
 
-  // Regression proof: end migration 140 with `ANALYZE ontology_source_roots`. On a fresh install the
+  // Regression proof: end migration 141 with `ANALYZE ontology_source_roots`. On a fresh install the
   // statistics describe an empty table, and SQLite then reaches the roots through the project's key
   // index instead of each row's root id.
   test("link slot batches reach roots through each requested row", () => {
@@ -114,11 +114,12 @@ describe("SQLite materialization query plans", () => {
     })
   })
 
-  // Regression proof: end any index of migration 140 before the far end of the link. SQLite then reads
+  // Regression proof: end any index of migration 141 before the far end of the link. SQLite then reads
   // and sorts every link of the object for each page.
   for (const kind of ["effective", "asserted"] as const) {
     test(`pages of ${kind} links start in an index where the last one stopped`, () => {
       withRecordedReader(({ db, recorded }) => {
+        insertSelfLink(db)
         listSqliteIncidentLinks(recordingDatabase(db, recorded), projectId, {
           session: { providerToken: {} },
           kind,
@@ -126,11 +127,22 @@ describe("SQLite materialization query plans", () => {
           limit: 10,
         })
 
-        expect(recorded).toHaveLength(2)
+        const tables = kind === "effective" ? 1 : 3
+        const readsOf = (query: RecordedQuery) =>
+          queryPlan(db, query).filter((detail) => detail.includes("held"))
+
+        // Which ends have a link at all, then each one's.
+        const [linked, ...pages] = recorded
+        expect(pages).toHaveLength(2)
+        expect(readsOf(linked!)).toHaveLength(2 * tables)
+        for (const detail of readsOf(linked!)) {
+          expect(detail).toMatch(/SEARCH held .*(source|target)_type_id=\? AND \w+id=\?/)
+        }
+
         for (const [index, side] of ["source", "target"].entries()) {
           const far = side === "source" ? "target" : "source"
-          const reads = queryPlan(db, recorded[index]!).filter((detail) => detail.includes("held"))
-          expect(reads).toHaveLength(kind === "effective" ? 1 : 3)
+          const reads = readsOf(pages[index]!)
+          expect(reads).toHaveLength(tables)
           for (const detail of reads) {
             expect(detail).toMatch(
               new RegExp(`${side}_type_id=\\? AND .*\\(link_id,${far}_type_id,\\w+\\)>`)
@@ -182,6 +194,21 @@ function withRecordedReader(
   } finally {
     db.close()
   }
+}
+
+/** A link from the object to itself, which something asserts and which exists: both ends have one. */
+function insertSelfLink(db: Database): void {
+  const { objectTypeId, primaryId } = objectRef
+  const ends = [objectTypeId, primaryId, "self", objectTypeId, primaryId]
+  db.query(
+    `INSERT INTO links (project_id, source_type_id, source_id, link_id, target_type_id, target_id,
+       created_at, updated_at, last_commit_id) VALUES (?, ?, ?, ?, ?, ?, '', '', '')`
+  ).run(projectId, ...ends)
+  db.query(
+    `INSERT INTO ontology_link_overrides (project_id, identity_kind, identity_key, source_type_id,
+       source_primary_id, link_id, target_type_id, target_primary_id, value, last_commit_id,
+       updated_at) VALUES (?, 'edge', json_array(?, ?, ?, ?, ?), ?, ?, ?, ?, ?, ?, '', '')`
+  ).run(projectId, ...ends, ...ends, JSON.stringify({ kind: "upsert" }))
 }
 
 function recordingDatabase(db: Database, recorded: RecordedQuery[]): Database {
