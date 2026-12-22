@@ -70,7 +70,7 @@ export const prepareCampaigns = definePipeline("prepare-campaigns")
   .then(cleanNames)
 ```
 
-One run of a pipeline runs at a time: a new run waits for the one in progress, and triggers that arrive meanwhile join it. The run that waited reads the newest version of its inputs when it starts, so the output ends up to date. Different pipelines run side by side.
+One run of a pipeline runs at a time: a new run waits for the one in progress, and triggers that arrive meanwhile join it. The run that waited reads the newest version of its inputs when it starts, so the output ends up to date. A step that never returns therefore keeps the later runs waiting until its worker restarts: steps have no timeout of their own, so give one to the calls they make, such as `fetch(url, { signal: AbortSignal.timeout(60_000) })`. Different pipelines run side by side.
 
 ## TypeScript steps
 
