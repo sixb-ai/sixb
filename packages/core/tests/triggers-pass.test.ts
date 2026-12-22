@@ -501,8 +501,10 @@ describe("triggersPass", () => {
       expect(await queuedRuns(scene.storage)).toHaveLength(1)
     })
 
-    // `raw.customers` triggers nothing: no event runs the pipeline for it. Red check: return true
-    // instead of `settled` in `settleTrigger`; the pass forgets the pipeline before they arrive.
+    // `raw.customers` triggers nothing: no event runs the pipeline for it, so none is waited for.
+    // Red check: return true instead of `settled` in `settleTrigger`; the pass forgets the pipeline
+    // before they arrive. Or wait until the version is an interval old: one that comes every ten
+    // seconds never is.
     test("inputs not ready: the first version of the input it missed fires, once", async () => {
       const scene = createScene()
       const read = await scene.commit("order-1")
@@ -513,12 +515,7 @@ describe("triggersPass", () => {
       expect(await queuedRuns(scene.storage)).toEqual([])
 
       const first = await scene.commit("customer-1", customers)
-      // Left to its event first, as any version is.
-      await pass.run(signal, first.createdAt.getTime() + INTERVAL_MS - 1)
-      expect(await queuedRuns(scene.storage)).toEqual([])
-
-      await pass.run(signal, scene.later())
-      await pass.run(signal, scene.later())
+      await pass.run(signal)
 
       const queued = await queuedRuns(scene.storage)
       expect(queued).toHaveLength(1)
@@ -531,6 +528,24 @@ describe("triggersPass", () => {
         datasetId: customers.id,
         versionId: first.versionId,
       })
+
+      await scene.commit("customer-2", customers)
+      await pass.run(signal, scene.later())
+      expect(await queuedRuns(scene.storage)).toHaveLength(1)
+    })
+
+    test("inputs not ready: a missed input that is a trigger is left to its event first", async () => {
+      // Red check: return false from `awaitsArrivalEvent`; the first pass fires beside the event.
+      const scene = createScene()
+      await scene.run("waiting-for-customers", "notReady")
+      const pass = scene.createPass([TRIGGER, { ...TRIGGER, datasetId: customers.id }])
+
+      const first = await scene.commit("customer-1", customers)
+      await pass.run(signal, first.createdAt.getTime() + INTERVAL_MS - 1)
+      expect(await queuedRuns(scene.storage)).toEqual([])
+
+      await pass.run(signal, first.createdAt.getTime() + INTERVAL_MS)
+      expect(await queuedRuns(scene.storage)).toHaveLength(1)
     })
 
     test("none: a first run stays the user's or the next event's", async () => {
@@ -596,7 +611,7 @@ describe("triggersPass", () => {
   })
 
   test("leaves a fresh commit to its event, then fires when it stayed lost", async () => {
-    // Red check: drop the interval check in `settleTrigger`; the first pass fires beside the event.
+    // Red check: drop the `awaited` check in `settleTrigger`; the first pass fires beside the event.
     const scene = createScene()
     const first = await scene.commit("order-1")
     await scene.run("last", "succeeded", [first])
@@ -608,6 +623,78 @@ describe("triggersPass", () => {
 
     await pass.run(signal, second.createdAt.getTime() + INTERVAL_MS)
     expect(await queuedRuns(scene.storage)).toHaveLength(1)
+  })
+
+  // The newest version is under one interval old at every pass. Red check: let the newest version
+  // decide in `awaitsEvent` (`.at(0)`); nothing is queued, however long the events stay lost.
+  describe("a dataset that changes every ten seconds", () => {
+    /** Commits to `dataset` every ten seconds, with a pass every interval, until a run is queued. */
+    async function secondsUntilRecovered(
+      scene: ReturnType<typeof createScene>,
+      pass: ReturnType<ReturnType<typeof createScene>["createPass"]>,
+      dataset: typeof orders | typeof customers
+    ): Promise<number | null> {
+      const startedAt = clock
+
+      for (let elapsed = 10; elapsed <= 300; elapsed += 10) {
+        clock = startedAt + elapsed * 1_000
+        await scene.commit(`row-${elapsed}`, dataset)
+        if (elapsed % 30 !== 0) continue
+
+        await pass.run(signal)
+        if ((await queuedRuns(scene.storage)).length > 0) return elapsed
+      }
+
+      return null
+    }
+
+    test("fires when its events stay lost", async () => {
+      const scene = createScene()
+      const read = await scene.commit("order-1")
+      await scene.run("last", "succeeded", [read])
+
+      expect(await secondsUntilRecovered(scene, scene.createPass(), orders)).toBe(60)
+    })
+
+    test("fires when it is the input a run missed, and a trigger", async () => {
+      const scene = createScene()
+      await scene.run("waiting-for-customers", "notReady")
+      const pass = scene.createPass([{ ...TRIGGER, datasetId: customers.id }])
+
+      expect(await secondsUntilRecovered(scene, pass, customers)).toBe(60)
+    })
+  })
+
+  // Red check: return every version from `unreadVersions`; the first pass fires, for a change made
+  // long before the run.
+  for (const inputs of ["pinned", "unknown"] as const) {
+    test(`a change the last run covers, its inputs ${inputs}, makes no fresh commit overdue`, async () => {
+      const scene = createScene()
+      await scene.commit("order-1")
+      const read = await scene.commit("order-2")
+      clock += 10 * INTERVAL_MS
+      await scene.run("last", "succeeded", inputs === "pinned" ? [read] : [])
+      await scene.commit("order-3")
+      const pass = scene.createPass()
+
+      await pass.run(signal)
+      expect(await queuedRuns(scene.storage)).toEqual([])
+
+      await pass.run(signal, scene.later())
+      expect(await queuedRuns(scene.storage)).toHaveLength(1)
+    })
+  }
+
+  test("a fresh change only one step read is left to its event", async () => {
+    // Red check: take the newest version read in `unreadVersions` (`Math.min`); the pass fires.
+    const scene = createScene()
+    const older = await scene.commit("order-1")
+    const newest = await scene.commit("order-2")
+    await scene.run("mixed", "succeeded", [older, newest])
+
+    await scene.createPass().run(signal)
+
+    expect(await queuedRuns(scene.storage)).toEqual([])
   })
 
   test("keeps a trigger it could not dispatch, and says so", async () => {

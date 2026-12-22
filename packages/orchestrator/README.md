@@ -141,14 +141,17 @@ what a run read, so the answer needs no record of its own.
   does not hide it, so the check reads past such versions.
 - A run that has no step on the dataset, because it failed first or because the dataset is no input,
   covers the versions that existed when it started.
-- A commit younger than one interval is left to its event.
+- A change younger than one interval is left to its event, as long as every change the last run did
+  not read is that young: a dataset that changes every few seconds always has a fresh one.
+- A run that ended `pipeline.inputs_not_ready` runs again once each input it missed has a version: at
+  the next pass, unless one of them triggers the pipeline and its event may still be on its way.
 - A dispatch goes through `PipelineRunDispatcher`, so it joins a run that is still queued.
 - A run whose worker died stays active here, and the next claim takes that same run, so the two
   never start a second one. If the `runs` pass ends it instead, it is cancelled, which fires once.
 
 An idle pass reads the shared feed and looks at no pipeline. The triggers of a dataset that moved
 cost one read of its latest version, one read of the latest runs and one of their steps, whatever
-the number of pipelines. Every trigger starts unsettled, so a start pays one lookup per triggering
+the number of pipelines. Only a fresh change no run read costs one more: its dataset's versions. Every trigger starts unsettled, so a start pays one lookup per triggering
 dataset, and the cursor stays in memory.
 
 Syncs and workflows have no such pass. A sync records no input and a workflow's input comes from
