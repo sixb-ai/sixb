@@ -132,6 +132,8 @@ export async function readLogEntries(logPath: string): Promise<Array<Record<stri
 
 export interface StartRoleResult {
   readonly ready: boolean
+  /** Zero when the role shut down once told to, null when it had to be killed. */
+  readonly exitCode: number | null
   readonly logEntries: Array<Record<string, unknown>>
 }
 
@@ -141,9 +143,7 @@ export interface StartRoleResult {
  * returns the operations log.
  *
  * Readiness is detected through a file marker rather than the role's stdout, whose
- * wording is for people and changes with them. The marker is written synchronously before
- * the role idles, so it is observable even for roles that immediately exit when
- * the in-memory fixture providers leave nothing keeping the event loop alive.
+ * wording is for people and changes with them. A role that ends before it is ready has failed.
  */
 export async function startRoleUntilReadyThenStop(options: {
   readonly cmd: readonly string[]
@@ -179,13 +179,7 @@ export async function startRoleUntilReadyThenStop(options: {
       ready = true
       break
     }
-    if (proc.exitCode !== null && proc.exitCode !== undefined) {
-      // Process exited before signalling readiness. Re-check the log once (the
-      // marker is written synchronously, so a clean early exit still records it).
-      const finalEntries = await readLogEntries(options.logPath)
-      ready = finalEntries.some((entry) => entry.type === "role:ready")
-      break
-    }
+    if (proc.exitCode !== null) break
     await Bun.sleep(50)
   }
 
@@ -210,5 +204,5 @@ export async function startRoleUntilReadyThenStop(options: {
     await proc.exited.finally(() => clearTimeout(killTimer))
   }
 
-  return { ready, logEntries: await readLogEntries(options.logPath) }
+  return { ready, exitCode: proc.exitCode, logEntries: await readLogEntries(options.logPath) }
 }

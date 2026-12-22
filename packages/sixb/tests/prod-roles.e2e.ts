@@ -144,11 +144,10 @@ async function servedRuntimeConfig(port: number): Promise<unknown> {
 const backgroundRoles: Array<{
   name: string
   command: readonly string[]
-  expectProviderClose?: boolean
 }> = [
   { name: "orchestrator", command: ["orchestrator"] },
-  { name: "worker sync", command: ["worker", "sync"], expectProviderClose: true },
-  { name: "worker lake", command: ["worker", "lake"], expectProviderClose: true },
+  { name: "worker sync", command: ["worker", "sync"] },
+  { name: "worker lake", command: ["worker", "lake"] },
 ]
 
 describe("role startup connection budget", () => {
@@ -156,9 +155,9 @@ describe("role startup connection budget", () => {
     test(
       `sixb ${role.name} migrates storage at startup without touching lake storage`,
       async () => {
-        const { ready, logEntries } = await startRole(role.command)
+        const { ready, exitCode, logEntries } = await startRole(role.command)
 
-        expect(ready).toBe(true)
+        expect({ ready, exitCode }).toEqual({ ready: true, exitCode: 0 })
         // A role brings the schema up to date before it serves, so a forgotten `sixb db
         // migrate` cannot surface as a missing column on the first request.
         expect(logEntries).toContainEqual({ type: "storage:migrate" })
@@ -167,15 +166,16 @@ describe("role startup connection budget", () => {
         // the probe does. It lives in the `web` test below, where it bites.
         // Roles do not open the lake catalog at startup either.
         expect(logEntries.some((entry) => entry.type === "lake:assert")).toBe(false)
-        if (role.expectProviderClose) {
-          expect(logEntries).toContainEqual({ type: "broker:close" })
-          expect(logEntries).toContainEqual({ type: "lake-storage:close" })
-          expect(logEntries).toContainEqual({ type: "storage:close" })
 
-          // Order, not just presence. Storage closes last: whatever else stops may still write to it.
-          const closes = eventTypes(logEntries).filter((type) => type.endsWith(":close"))
-          expect(closes.indexOf("broker:close")).toBeLessThan(closes.indexOf("storage:close"))
-        }
+        // The role was still there to be told to stop: nothing in it holds a socket. Reproduce: drop
+        // the interval of `runUntilSignal`; the orchestrator ends by itself, and closes nothing.
+        expect(logEntries).toContainEqual({ type: "broker:close" })
+        expect(logEntries).toContainEqual({ type: "lake-storage:close" })
+        expect(logEntries).toContainEqual({ type: "storage:close" })
+
+        // Order, not just presence. Storage closes last: whatever else stops may still write to it.
+        const closes = eventTypes(logEntries).filter((type) => type.endsWith(":close"))
+        expect(closes.indexOf("broker:close")).toBeLessThan(closes.indexOf("storage:close"))
       },
       ROLE_TIMEOUT_MS
     )
