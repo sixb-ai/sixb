@@ -27,6 +27,9 @@ import type {
 
 const DEFAULT_INTERVAL_MS = 60_000
 const DEFAULT_CLEANUP_LIMIT = 1_000
+// A trim reads the size of every batch the log holds: about a second for 120,000 of them on a
+// database of one core. Meanwhile, a log may pass its limit by what a few minutes write.
+const TRIM_INTERVAL_MS = 10 * 60_000
 const DEFAULT_SHUTDOWN_TIMEOUT_MS = 30_000
 // A request that passed the expiry gate may still be finishing blob I/O, and the API clock may
 // run ahead of the database's; the sweep leaves sessions alone until this long past expiry.
@@ -72,6 +75,8 @@ export class OntologyMaintenance {
   private readonly owners = new Set<symbol>()
   private readonly loop: MaintenanceLoop
   private stopping: Promise<void> | null = null
+  /** When the logs are next trimmed: by the first pass, then every `TRIM_INTERVAL_MS`. */
+  private trimsAt = 0
 
   constructor(dependencies: OntologyMaintenanceDependencies) {
     assertNonblank(dependencies.projectId, "projectId")
@@ -171,11 +176,8 @@ export class OntologyMaintenance {
     if (failures.length > 0) throw new AggregateError(failures, "Maintenance pass failed.")
   }
 
-  private async cleanupExpiredRows(
-    started: Date,
-    failures: unknown[],
-    signal: AbortSignal
-  ): Promise<void> {
+  /** Forgets the events and what runs logged, past their retention. */
+  private async trimLogs(failures: unknown[]): Promise<void> {
     await captureFailure(
       () =>
         this.storage.events.trim({
@@ -187,6 +189,18 @@ export class OntologyMaintenance {
       failures
     )
     await captureFailure(async () => this.logs?.trim(), failures)
+  }
+
+  private async cleanupExpiredRows(
+    started: Date,
+    failures: unknown[],
+    signal: AbortSignal
+  ): Promise<void> {
+    if (started.getTime() >= this.trimsAt) {
+      const failed = failures.length
+      await this.trimLogs(failures)
+      if (failures.length === failed) this.trimsAt = started.getTime() + TRIM_INTERVAL_MS
+    }
     await captureFailure(() => this.purgeRetiredSources(started, signal), failures)
     const uploads = this.storage.fileUploadSessions
     if (uploads) {

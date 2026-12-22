@@ -154,11 +154,10 @@ describe("OntologyMaintenance", () => {
   // no beat and stays `unknown` whatever the first one does.
   test("tells another process when passes fail, and when they stop", async () => {
     const storage = new InMemoryStorage()
-    const trim = storage.events.trim
     let failing = false
-    storage.events.trim = async (input) => {
+    storage.ontology.sources.purgeRetired = async () => {
       if (failing) throw new Error("connection to postgres://admin:hunter2@db failed")
-      return trim.call(storage.events, input)
+      return 0
     }
     let nowMs = Date.parse("2026-01-02T03:04:05.000Z")
     const now = () => new Date(nowMs)
@@ -243,8 +242,8 @@ describe("OntologyMaintenance", () => {
     })
   })
 
-  // Reproduce: leave `events.trim` out of `cleanupExpiredRows`.
-  test("forgets the events past the log's retention", async () => {
+  // Reproduce: leave `events.trim` out of `trimLogs`, or trim at every pass.
+  test("forgets the events past the log's retention, looking every ten minutes", async () => {
     const storage = new InMemoryStorage()
     const { materializer } = createMaterializerFixture({ storage })
     await seedObject(materializer)
@@ -255,7 +254,11 @@ describe("OntologyMaintenance", () => {
     await maintenance.runNow()
     expect(await readLoggedEvents(storage, "project")).toHaveLength(1)
 
-    setSystemTime(Date.now() + 2_000)
+    setSystemTime(Date.now() + 60_000)
+    await maintenance.runNow()
+    expect(await readLoggedEvents(storage, "project")).toHaveLength(1)
+
+    setSystemTime(Date.now() + 9 * 60_000)
     await maintenance.runNow()
     expect(await readLoggedEvents(storage, "project")).toHaveLength(0)
   })

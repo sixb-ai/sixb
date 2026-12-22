@@ -184,7 +184,7 @@ own failure count. See `packages/core/docs/runtime-lifecycle.md`.
 
 | Pass | When | Does |
 | --- | --- | --- |
-| `ontology` | 60 s | Dispatches pending vector indexing, and purges expired events, superseded sources, abandoned uploads and expired grants |
+| `ontology` | 60 s | Dispatches pending vector indexing, and purges superseded sources, abandoned uploads and expired grants. Every 10 minutes, trims the event log and what runs logged |
 | `cron` | Each occurrence, to the second | Appends `schedule.triggered`, which the direct route consumes like any other event. An occurrence storage refuses fails the pass and is retried every 10 seconds |
 | `projections` | 30 s, with projection routes | See above |
 | `triggers` | 30 s, with dataset-triggered pipelines | See above |
