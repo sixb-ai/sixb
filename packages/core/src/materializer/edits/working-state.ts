@@ -191,21 +191,6 @@ export function resolveLinkSlot(
   })
 }
 
-export function distinctCardinalityOneScopes(
-  ontology: OntologyRegistry,
-  links: readonly MaterializationLinkState[],
-  existing: ReadonlyMap<string, WorkingLinkSlot>
-): { readonly source: OntologyObjectRef; readonly linkId: string }[] {
-  const scopes = new Map<string, { readonly source: OntologyObjectRef; readonly linkId: string }>()
-  for (const state of links) {
-    const key = linkScopeKey(state.ref.source, state.ref.linkId)
-    if (linkCardinality(ontology, state.ref) === "one" && !existing.has(key)) {
-      scopes.set(key, { source: state.ref.source, linkId: state.ref.linkId })
-    }
-  }
-  return [...scopes.values()]
-}
-
 export function validateWorkingCardinality(slots: ReadonlyMap<string, WorkingLinkSlot>): void {
   for (const { effectiveCount, ref } of slots.values()) {
     if (effectiveCount <= 1) continue

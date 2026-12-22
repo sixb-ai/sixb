@@ -1,12 +1,15 @@
 import { describe, expect, test } from "bun:test"
 import { MaterializationValidationError } from "../materialization/errors"
+import { createEventId } from "../materialization/identity"
 import type {
+  EditCommitResult,
   OntologyLinkRef,
   OntologyObjectRef,
   ProjectionExecution,
   ProjectionMaterializationIdentity,
 } from "../materialization/model"
 import { projectionEntityKey } from "../materialization/refs"
+import type { OntologyMaterializerDependencies } from "../materializer/materializer"
 import { defineObjectType, link, OntologyRegistry, prop } from "../ontology"
 import { migrateStorage } from "../storage/migrations"
 import type {
@@ -477,6 +480,102 @@ export function runOntologyStorageContractSuite<TStorage extends OntologyStorage
         for (const limit of [1, 2, 100]) {
           expect((await list("asserted", limit)).flat()).toEqual(asserted)
         }
+      })
+    })
+
+    // Removal proof: in the provider's `apply`, number each part's events from zero, or keep the work
+    // of the part before; in `applyEditPlan`, never clear `part`.
+    test("writes the links that follow an object by parts, in one commit", async () => {
+      await withStorage(async (storage) => {
+        const parts: number[] = []
+        const { commit } = await seedHub(storage, {
+          batching: { editPartLinks: 2 },
+          observeCoreBuffer: (boundary, rows) => {
+            if (boundary === "edits.following-links") parts.push(rows)
+          },
+        })
+        const both = ["hub", "other"].map(contractDevice)
+
+        // One link the edit names, one between the two objects, one from the hub to itself.
+        const deleted = await commit([
+          { id: "unlink", kind: "link.delete", ref: contractLink("hub", "many", "leaf-0") },
+          ...both.map((ref) => ({
+            id: `delete-${ref.primaryId}`,
+            kind: "object.delete" as const,
+            ref,
+          })),
+        ])
+        expect(deleted.eventCount).toBe(12)
+        expect(deleted.changes.links).toHaveLength(3)
+        expect(deleted.changes.omittedLinks).toBe(7)
+        expect(await commitEventTypes(storage, deleted)).toEqual([
+          ...Array(2).fill("object.deleted"),
+          ...Array(10).fill("link.deleted"),
+        ])
+        expect(await hubLinks(storage)).toEqual([])
+
+        const created = await commit(
+          both.map((ref) => ({
+            id: `create-${ref.primaryId}`,
+            kind: "object.create" as const,
+            ref,
+            properties: { id: ref.primaryId },
+          }))
+        )
+        expect(created.changes.omittedLinks).toBe(7)
+        expect(await commitEventTypes(storage, created)).toEqual([
+          ...Array(2).fill("object.created"),
+          ...Array(9).fill("link.created"),
+        ])
+        expect(await hubLinks(storage)).toEqual([
+          "hub many hub",
+          "hub many leaf-1",
+          "hub many leaf-2",
+          "hub many leaf-3",
+          "hub many other",
+          "leaf-0 one hub",
+          "leaf-1 one hub",
+          "leaf-2 one hub",
+          "leaf-3 one hub",
+        ])
+        expect(Math.max(...parts)).toBe(2)
+      })
+    })
+
+    test("takes a telemetry append whole, and no end before the last part", async () => {
+      await withStorage(async (storage) => {
+        const header = contractEditHeader("parts")
+        const unended = storage.transaction(async (tx) => {
+          await ensureContractExecution(tx, header)
+          const { materializations } = tx.ontology
+          const session = await materializations.begin(header)
+          await materializations.apply({ session, continues: true })
+          await materializations.finalize({
+            session,
+            result: contractEditResult(header.commit.id),
+          })
+        })
+        await expect(unended).rejects.toThrow("must apply before it finalizes")
+
+        const { commit } = header
+        const append = storage.transaction(async (tx) => {
+          await ensureContractExecution(tx, header)
+          const session = await tx.ontology.materializations.begin({
+            ...header,
+            commit: {
+              ...commit,
+              origin: { kind: "telemetry", source: { kind: "runtime", requestId: "parts" } },
+              intent: {
+                kind: "telemetry",
+                source: { kind: "runtime" },
+                pointCount: 0,
+                inputPointCount: 0,
+              },
+            },
+          })
+          await tx.ontology.materializations.apply({ session, continues: true })
+        })
+        await expect(append).rejects.toThrow("applies whole")
       })
     })
 
@@ -994,6 +1093,64 @@ const ContractDevice = defineObjectType({
   links: [link.self("many", { cardinality: "many" }), link.self("one", { cardinality: "one" })],
 })
 
+function contractLink(source: string, linkId: "many" | "one", target: string): OntologyLinkRef {
+  return { source: contractDevice(source), linkId, target: contractDevice(target) }
+}
+
+/** An object four others link to, that links to each of them, to one more and to itself. */
+async function seedHub(
+  storage: OntologyStorageContractStorage,
+  dependencies: OntologyMaterializerDependencies
+) {
+  const ontology = new OntologyRegistry({ sources: [ContractDevice] })
+  const projectId = "contract-project"
+  await migrateStorage(storage, { projectId, ontology })
+  const fixture = createMaterializerTestFixture({ projectId, ontology, storage, dependencies })
+
+  const leaves = [0, 1, 2, 3].map((index) => `leaf-${index}`)
+  await fixture.seed({
+    objects: ["hub", "other", ...leaves].map((id) => ({ ref: contractDevice(id), properties: {} })),
+    links: [
+      ...leaves.map((id) => contractLink(id, "one", "hub")),
+      ...["hub", "other", ...leaves].map((id) => contractLink("hub", "many", id)),
+    ].map((ref) => ({ ref })),
+  })
+  return fixture
+}
+
+/** The links around the hub, each as `source link target`. */
+async function hubLinks(storage: OntologyStorageContractStorage): Promise<string[]> {
+  const pages = await incidentLinkPages(storage, {
+    kind: "effective",
+    objects: ["hub", "other"].map(contractDevice),
+    limit: 100,
+  })
+  return [...new Set(pages.flat())].sort()
+}
+
+/** The events of a commit in the order it numbered them, checked to go on from zero. */
+async function commitEventTypes(
+  storage: OntologyStorageContractStorage,
+  { commitId, eventCount }: EditCommitResult
+): Promise<string[]> {
+  const claimed = await storage.ontology.outbox.claim({
+    projectId: "contract-project",
+    now: "2099-01-01T00:00:00.000Z",
+    limit: 1_000,
+    leaseId: commitId,
+    leaseExpiresAt: "2099-01-01T01:00:00.000Z",
+  })
+  const events = claimed.filter(({ envelope }) => envelope.commitId === commitId)
+  const types = new Map(events.map(({ envelope }) => [envelope.id, envelope.type]))
+  expect(types.size).toBe(eventCount)
+
+  return Array.from({ length: eventCount }, (_, ordinal) => {
+    const type = types.get(createEventId("contract-project", commitId, ordinal))
+    if (!type) throw new Error(`No event ${ordinal} in commit '${commitId}'.`)
+    return type
+  })
+}
+
 /** Links among `a`, `b` and `c`, and two from `a` to an object that is gone. */
 async function seedIncidentLinks(storage: OntologyStorageContractStorage): Promise<void> {
   const ontology = new OntologyRegistry({ sources: [ContractDevice] })
@@ -1001,22 +1158,17 @@ async function seedIncidentLinks(storage: OntologyStorageContractStorage): Promi
   await migrateStorage(storage, { projectId, ontology })
   const { commit, seed } = createMaterializerTestFixture({ projectId, ontology, storage })
 
-  const linkOf = (source: string, linkId: string, target: string): OntologyLinkRef => ({
-    source: contractDevice(source),
-    linkId,
-    target: contractDevice(target),
-  })
   await seed({
     objects: ["a", "b", "c", "gone"].map((id) => ({ ref: contractDevice(id), properties: {} })),
     links: [
-      linkOf("a", "many", "b"),
-      linkOf("a", "many", "c"),
-      linkOf("a", "many", "gone"),
-      linkOf("a", "one", "gone"),
-      linkOf("b", "many", "a"),
-      linkOf("b", "many", "b"),
-      linkOf("b", "many", "c"),
-      linkOf("c", "many", "b"),
+      contractLink("a", "many", "b"),
+      contractLink("a", "many", "c"),
+      contractLink("a", "many", "gone"),
+      contractLink("a", "one", "gone"),
+      contractLink("b", "many", "a"),
+      contractLink("b", "many", "b"),
+      contractLink("b", "many", "c"),
+      contractLink("c", "many", "b"),
     ].map((ref) => ({ ref })),
   })
   await commit([{ id: "delete", kind: "object.delete", ref: contractDevice("gone") }])

@@ -25,6 +25,8 @@ import {
 } from "../../materialization/refs"
 import type { OntologyCommitOriginSelector, OntologyCommitWrite } from "./commits"
 import type {
+  AppliedMaterialization,
+  ApplyMaterializationInput,
   FinalizeMaterializationInput,
   MaterializationLinkScopeRevision,
   MaterializationPlanHeader,
@@ -220,9 +222,10 @@ export function beginMaterializationVectorChanges(
   state.workSealed = true
 }
 
-/** Seals staging for the apply step: once per session. */
+/** Seals staging for the apply step, whose last part comes once per session. */
 export function beginMaterializationApply(
-  state: Pick<ProviderMaterializationSessionState, "workSealed" | "applied">
+  state: Pick<ProviderMaterializationSessionState, "header" | "workSealed" | "applied">,
+  input: Pick<ApplyMaterializationInput, "continues">
 ): void {
   if (state.applied) {
     throw new MaterializationConflictError(
@@ -230,8 +233,29 @@ export function beginMaterializationApply(
       "A materialization plan applies once per session."
     )
   }
+  if (input.continues && state.header.commit.intent.kind === "telemetry") {
+    throw new MaterializationValidationError("A telemetry append applies whole.")
+  }
   state.applied = true
   state.workSealed = true
+}
+
+/** Counts what an apply wrote. When more follows, staging opens again: the provider empties it. */
+export function endMaterializationApply(
+  state: Pick<
+    ProviderMaterializationSessionState,
+    "workSealed" | "vectorChangesStreamed" | "applied" | "appliedEventCount"
+  >,
+  input: Pick<ApplyMaterializationInput, "continues">,
+  eventCount: number
+): AppliedMaterialization {
+  state.appliedEventCount += eventCount
+  if (input.continues) {
+    state.applied = false
+    state.workSealed = false
+    state.vectorChangesStreamed = false
+  }
+  return { eventCount }
 }
 
 /**

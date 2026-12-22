@@ -31,7 +31,8 @@ export async function stageWorkBounded(
 
 /**
  * Hands the staged plan to storage, which applies it and writes its events. Vector profiles see
- * the object changes first, while the objects still hold their previous values.
+ * the object changes first, while the objects still hold their previous values. Returns how many
+ * events it wrote.
  */
 export async function applyStagedWork(
   context: Pick<MaterializerContext, "batching" | "projectId" | "ontology" | "clock">,
@@ -42,9 +43,11 @@ export async function applyStagedWork(
     readonly projection?: boolean
     /** The commit checked the unique values it takes before planning: see `wasOvertaken`. */
     readonly readUniqueValues?: boolean
+    /** More work follows, in the same commit. */
+    readonly continues?: boolean
   } = {}
 ): Promise<number> {
-  const { signal, projection = false, readUniqueValues = false } = options
+  const { signal, projection = false, readUniqueValues = false, continues = false } = options
   const ontologyStorage = transactionStorage.ontology
   const storage = ontologyStorage.materializations
   if (ontologyStorage.vectorIndexing || ontologyStorage.vectors) {
@@ -64,7 +67,7 @@ export async function applyStagedWork(
   throwIfAborted(signal)
 
   try {
-    const { eventCount } = await storage.apply({ session })
+    const { eventCount } = await storage.apply({ session, continues })
     return eventCount
   } catch (error) {
     throw wasOvertaken(error, { readUniqueValues }) ? new OvertakenWriteError(error) : error

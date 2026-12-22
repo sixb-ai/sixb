@@ -201,6 +201,24 @@ export function runConcurrentCommitsContractSuite<TStorage extends Storage>(
     // The creator deletes nothing and the link's commit creates nothing: only the object's absence
     // ties them. Removal proof, for PostgreSQL: in `acquire`, drop the absence locks of `missing`,
     // and the link is refused although its target was there first.
+    // Removal proof: in `planFollowingLinks`, ask for the links as `links` instead of
+    // `incidentLinks`, which locks their sources. The edit then waits for the whole delete.
+    test("edits an object while another one it is linked to is being deleted", async () => {
+      await withDevices(["a", "b"], async (storage) => {
+        await writer(storage, "link").edit([linkTo("a", "peers", "b"), linkTo("b", "parent", "a")])
+        const race = await overlap(
+          storage,
+          (first) => first.edit([remove("a")]),
+          (second) => second.edit([patch("b", { name: "renamed" })])
+        )
+
+        expect(race).toMatchObject({ first: "committed", second: "committed", secondRuns: 1 })
+        if (provider.waitForLockWait) expect(race.secondWaited).toBe(false)
+        expect(await device(storage, "a")).toBeNull()
+        expect(await device(storage, "b")).toMatchObject({ properties: { name: "renamed" } })
+      })
+    })
+
     test("lets a link see its target being created", async () => {
       await withDevices(["a"], async (storage) => {
         const race = await overlap(
@@ -735,10 +753,22 @@ export function runConcurrentCommitsContractSuite<TStorage extends Storage>(
         })
       )
     )
+    let secondWaited = true
+    void competing.then(() => {
+      secondWaited = false
+    })
     await provider.waitForLockWait?.(storage, competing)
+    const waited = secondWaited
     paused.release()
 
-    return { first: await holding, second: await competing, firstRuns, secondRuns }
+    return {
+      first: await holding,
+      second: await competing,
+      firstRuns,
+      secondRuns,
+      /** Whether `second` had to wait for `first` to end. */
+      secondWaited: waited,
+    }
   }
 }
 

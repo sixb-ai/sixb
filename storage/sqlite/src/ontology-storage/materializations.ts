@@ -19,6 +19,7 @@ import {
   assertPageRows,
   beginMaterializationApply,
   beginMaterializationVectorChanges,
+  endMaterializationApply,
   invalidCorrelation,
   materializationOutboxWrite,
   materializationPlanChunk,
@@ -233,9 +234,10 @@ export class SqliteOntologyMaterializationStorage implements OntologyMaterializa
 
   async apply(input: ApplyMaterializationInput): Promise<AppliedMaterialization> {
     const session = this.sessions.require(input.session)
-    beginMaterializationApply(session)
+    beginMaterializationApply(session, input)
     const { commit } = session.header
-    let eventCount = 0
+    const firstOrdinal = session.appliedEventCount
+    let ordinal = firstOrdinal
     this.db.run("SAVEPOINT sixb_ontology_apply")
     try {
       for (const records of this.sessions.lanePages(session, "apply", APPLY_PAGE_ROWS)) {
@@ -252,7 +254,7 @@ export class SqliteOntologyMaterializationStorage implements OntologyMaterializa
       }
       for (const records of this.sessions.lanePages(session, "event", APPLY_PAGE_ROWS)) {
         const outbox = records.map((record) =>
-          materializationOutboxWrite(commit, record.draft, eventCount++)
+          materializationOutboxWrite(commit, record.draft, ordinal++)
         )
         this.writer.apply(commit.projectId, commit.id, materializationPlanChunk([], outbox))
         await yieldSqliteEventLoop()
@@ -263,8 +265,8 @@ export class SqliteOntologyMaterializationStorage implements OntologyMaterializa
       this.db.run("RELEASE SAVEPOINT sixb_ontology_apply")
       throw error
     }
-    session.appliedEventCount = eventCount
-    return { eventCount }
+    if (input.continues) this.sessions.clearWork(session)
+    return endMaterializationApply(session, input, ordinal - firstOrdinal)
   }
 
   async finalize(input: FinalizeMaterializationInput): Promise<ApplyMaterializationResult> {

@@ -66,6 +66,7 @@ import {
   beginMaterializationApply,
   beginMaterializationVectorChanges,
   duplicateMaterializationWork,
+  endMaterializationApply,
   type ProviderMaterializationTransactionLifecycle,
   prepareMaterializationStateRead,
   prepareMaterializationWork,
@@ -201,14 +202,18 @@ export class InMemoryOntologyMaterializationStorage implements OntologyMateriali
   /** Deactivate a session, drop its transaction-local work, and stop tracking it as live. */
   private releaseSession(session: SessionState): void {
     session.active = false
-    session.work.clear()
-    session.workUniqueKeys.clear()
-    session.applyWork.length = 0
-    session.eventWork.length = 0
+    this.clearWork(session)
     session.outboxWrites.clear()
     session.linkSlotStates = null
     this.liveSessions.delete(session)
     session.lifecycle.complete(session.providerToken)
+  }
+
+  private clearWork(session: SessionState): void {
+    session.work.clear()
+    session.workUniqueKeys.clear()
+    session.applyWork.length = 0
+    session.eventWork.length = 0
   }
 
   private requireTransaction() {
@@ -383,7 +388,7 @@ export class InMemoryOntologyMaterializationStorage implements OntologyMateriali
 
   async apply(input: ApplyMaterializationInput): Promise<AppliedMaterialization> {
     const session = this.requireSession(input.session)
-    this.sealWork(session, beginMaterializationApply)
+    this.sealWork(session, (state) => beginMaterializationApply(state, input))
     for (let start = 0; start < session.applyWork.length; ) {
       const phase = session.applyWork[start]!.applyPhase
       let end = start
@@ -393,11 +398,15 @@ export class InMemoryOntologyMaterializationStorage implements OntologyMateriali
       start = end
     }
     const outbox = session.eventWork.map((record, ordinal) =>
-      materializationOutboxWrite(session.header.commit, record.draft, ordinal)
+      materializationOutboxWrite(
+        session.header.commit,
+        record.draft,
+        session.appliedEventCount + ordinal
+      )
     )
     this.writeChunk(session, materializationPlanChunk([], outbox))
-    session.appliedEventCount = outbox.length
-    return { eventCount: outbox.length }
+    if (input.continues) this.clearWork(session)
+    return endMaterializationApply(session, input, outbox.length)
   }
 
   private writeChunk(session: SessionState, chunk: MaterializationPlanChunk): void {

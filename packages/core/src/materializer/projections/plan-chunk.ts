@@ -1,22 +1,14 @@
 import { MaterializationConflictError } from "../../materialization/errors"
 import type {
-  EffectiveLinkChange,
   EffectiveObjectChange,
   ObjectOverride,
-  OntologyLinkRef,
   ProjectionEntityRef,
   ProjectionSourceRef,
 } from "../../materialization/model"
-import {
-  linkRefKey,
-  linkRefSortKey,
-  objectRefKey,
-  objectRefSortKey,
-} from "../../materialization/refs"
+import { linkRefKey, objectRefSortKey } from "../../materialization/refs"
 import { uniqueValueKey } from "../../ontology/unique-values"
 import type {
   ExactObjectOverrideWrite,
-  MaterializationLinkState,
   MaterializationObjectState,
   MaterializationPlanWorkItem,
   MaterializationWorkRecord,
@@ -24,24 +16,18 @@ import type {
   UniqueValueRef,
 } from "../../storage/ontology"
 import type { MaterializerContext } from "../context"
+import { buildObjectMaterializationEventDraft } from "../effective/build-events"
+import { diffEffectiveObject } from "../effective/diff"
+import { isCardinalityOne } from "../effective/links"
 import {
-  buildLinkMaterializationEventDraft,
-  buildObjectMaterializationEventDraft,
-} from "../effective/build-events"
-import { diffEffectiveLink, diffEffectiveObject } from "../effective/diff"
-import {
-  resolveEffectiveLink,
-  resolveEffectiveLinkSlotMember,
   resolveEffectiveObject,
   type SourceLinkAssertion,
   type SourceObjectAssertion,
   storedObjectEditedAt,
-  usableLinkSlotOverride,
 } from "../effective/resolve"
 import { validateEffectiveObject } from "../effective/validate"
 import {
   appendArtifactHolderWork,
-  appendEffectiveLinkWork,
   appendEffectiveObjectWork,
   appendUniqueValueWork,
   eventWork,
@@ -50,7 +36,6 @@ import {
 import {
   type Claim,
   type ClaimingRoot,
-  isCardinalityOne,
   linkPlaceClaim,
   linkPlaceClaimKey,
   uniqueValueClaim,
@@ -158,52 +143,6 @@ export function objectWork(context: PlanContext, plan: ObjectPlan): Materializat
   appendArtifactHolderWork(work, change, context.ontology)
   work.push(eventWork(buildObjectMaterializationEventDraft(change, context.ruleProperties)))
   return work
-}
-
-/** The change of one link, from what asserts it once the chunk applied and from its edits. */
-export function planLink(
-  context: PlanContext,
-  input: ChunkPlanInput,
-  state: MaterializationLinkState,
-  source: SourceLinkAssertion | null,
-  exists: (objectKey: string) => boolean
-): EffectiveLinkChange | null {
-  const endpointExists = (ref: OntologyLinkRef["source"]) => exists(objectRefKey(ref))
-  const resolved = isCardinalityOne(context.ontology, state.ref)
-    ? resolveEffectiveLinkSlotMember({
-        ref: state.ref,
-        source,
-        override: usableLinkSlotOverride(state.slotOverride),
-        endpointExists,
-      })
-    : resolveEffectiveLink({
-        ref: state.ref,
-        source,
-        override: state.override?.value ?? null,
-        sourceEndpointExists: endpointExists(state.ref.source),
-        targetEndpointExists: endpointExists(state.ref.target),
-      })
-
-  return diffEffectiveLink({
-    before: state.effective,
-    resolved,
-    commitId: input.commit.id,
-    committedAt: input.commit.committedAt,
-  })
-}
-
-export function linkWork(
-  context: PlanContext,
-  change: EffectiveLinkChange
-): MaterializationWorkRecord[] {
-  const sortKey = linkRefSortKey(change.ref)
-  const items: MaterializationPlanWorkItem[] = []
-  appendEffectiveLinkWork(items, change)
-
-  return [
-    ...items.map((item) => planWork(item, sortKey)),
-    eventWork(buildLinkMaterializationEventDraft(change, context.ruleProperties)),
-  ]
 }
 
 /** The links an entry asserts, by link key. */

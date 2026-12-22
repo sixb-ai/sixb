@@ -93,12 +93,14 @@ function assertFinalizedWork(session: SessionState, state: InMemoryOntologyState
     }
   }
 
+  // The session holds the work of its last apply: earlier ones wrote the events before it.
   const expectedEvents = [...session.eventWork].sort(compareEventWork)
-  if (session.outboxWrites.size !== expectedEvents.length) {
+  const first = session.appliedEventCount - expectedEvents.length
+  if (session.outboxWrites.size !== session.appliedEventCount) {
     invalidCorrelation("Materialization event work was not fully written to the outbox.")
   }
-  for (let ordinal = 0; ordinal < expectedEvents.length; ordinal += 1) {
-    const expected = expectedEvents[ordinal]
+  for (let ordinal = first; ordinal < session.appliedEventCount; ordinal += 1) {
+    const expected = expectedEvents[ordinal - first]
     const actual = session.outboxWrites.get(ordinal)
     if (!expected || !actual) {
       invalidCorrelation("Materialization event work was not fully written to the outbox.")

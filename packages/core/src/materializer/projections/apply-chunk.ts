@@ -14,13 +14,13 @@ import type {
   StoredSourceRoot,
 } from "../../storage/ontology"
 import type { MaterializerContext, MaterializerStorage } from "../context"
-import { holdLeftAbsent, loadState } from "../effective/load-state"
+import { isCardinalityOne, linkWork, planLink } from "../effective/links"
+import { holdLeftAbsent, loadState, readFarEnds } from "../effective/load-state"
 import type { SourceLinkAssertion } from "../effective/resolve"
 import { projectionLocks } from "../execution/commit-locks"
 import { together } from "../shared/together"
 import {
   type BlockedEntry,
-  isCardinalityOne,
   linkPlaceClaimKey,
   objectRootKey,
   settleClaims,
@@ -30,9 +30,7 @@ import {
   assertedLinks,
   assertedUniqueValues,
   assertOwnSource,
-  linkWork,
   objectWork,
-  planLink,
   planLinkRoot,
   planObjectRoot,
   type RootPlan,
@@ -450,7 +448,9 @@ async function planLinks(
     [...states.links, ...incident].map((state) => [linkRefKey(state.ref), state])
   )
   const incidentKeys = new Set(incident.map((state) => linkRefKey(state.ref)))
-  await readMissingExistence(context, storage, session, incident, states.exists)
+  const { materializations } = storage.ontology
+  const farEnds = await readFarEnds(context, materializations, session, incident, states.exists)
+  const exists = (key: string) => states.exists.get(key) ?? farEnds.get(key) ?? false
 
   return [...links].flatMap(([key, state]) => {
     if (!asserted.has(key) && !incidentKeys.has(key)) return []
@@ -463,43 +463,9 @@ async function planLinks(
     // What this source asserted of the link goes with its root; what another asserts stays.
     const own = state.source?.source.projectionId === chunk.source.projectionId
     const source = asserts ?? (asserted.has(key) && own ? null : state.source)
-    const change = planLink(
-      context,
-      chunk,
-      state,
-      source,
-      (objectKey) => states.exists.get(objectKey) ?? false
-    )
+    const change = planLink(context, chunk.commit, state, source, exists)
     return change ? linkWork(context, change) : []
   })
-}
-
-/**
- * Whether the far ends of the links exist, where the chunk did not read them yet. A link that goes
- * with one end goes whatever the other is.
- */
-async function readMissingExistence(
-  context: MaterializerContext,
-  storage: MaterializerStorage,
-  session: MaterializationSession,
-  links: readonly MaterializationLinkState[],
-  exists: Map<string, boolean>
-): Promise<void> {
-  const missing = distinctBy(
-    links
-      .map(({ ref }) => [ref.source, ref.target])
-      .filter((ends) => ends.every((end) => exists.get(objectRefKey(end)) !== false))
-      .flat(),
-    objectRefKey
-  ).filter((ref) => !exists.has(objectRefKey(ref)))
-  if (missing.length === 0) return
-
-  const state = await loadState(context, storage.ontology.materializations, session, {
-    ...NO_STATE,
-    objects: missing,
-    existenceOnly: missing,
-  })
-  for (const { ref, effective } of state.objects) exists.set(objectRefKey(ref), effective !== null)
 }
 
 /** The links an entry changes: those its root asserted, and those it asserts now. */

@@ -22,6 +22,8 @@ import { claimPgUniqueValues, lockUniqueValueChanges, releasePgUniqueValues } fr
 
 export interface PgStagedPlanTarget {
   readonly work: PgSessionWork
+  /** The ordinal of its first event: how many the commit already wrote. */
+  readonly firstOrdinal: number
   readonly projectId: string
   readonly commitId: string
   readonly committedAt: string
@@ -660,10 +662,10 @@ export class PgMaterializationWriter {
     return staged
   }
 
-  /** The staged event drafts, numbered from zero in canonical order. */
+  /** The staged event drafts, numbered in canonical order after those the commit already wrote. */
   private stagedEvents(target: PgStagedPlanTarget) {
     return this.sql`
-      SELECT draft, position - 1 AS ordinal
+      SELECT draft, position - 1 + ${target.firstOrdinal}::bigint AS ordinal
       FROM jsonb_array_elements(${jsonParameter(this.sql, target.work.events())}::jsonb)
         WITH ORDINALITY AS staged(draft, position)
     `

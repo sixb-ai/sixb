@@ -4,6 +4,11 @@ export interface MaterializationBatching {
   readonly statePageRows: number
   readonly planChunkRows: number
   readonly planChunkBytes: number
+  /**
+   * Links around the objects an edit brings or takes away that it holds in memory: it writes them
+   * by parts of this size, in its one commit.
+   */
+  readonly editPartLinks: number
   /** Roots one commit of a projection changes at most. */
   readonly projectionChunkRows: number
   /**
@@ -32,6 +37,7 @@ export const DEFAULT_MATERIALIZATION_BATCHING: MaterializationBatching = Object.
   statePageRows: 1_000,
   planChunkRows: 1_000,
   planChunkBytes: 4 * 1024 * 1024,
+  editPartLinks: 5_000,
   projectionChunkRows: 1_000,
   projectionChunkMillis: 2_000,
   projectionChunkBytes: 4 * 1024 * 1024,

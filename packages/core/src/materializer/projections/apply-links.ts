@@ -2,9 +2,9 @@ import type { OntologyObjectRef, ProjectionCommitResult } from "../../materializ
 import { objectRefKey } from "../../materialization/refs"
 import type { IncidentLinkPosition } from "../../storage/ontology"
 import type { MaterializerContext, MaterializerStorage } from "../context"
+import { linkWork, planLink } from "../effective/links"
 import { loadState } from "../effective/load-state"
 import { incidentLinkLocks } from "../execution/commit-locks"
-import { linkWork, planLink } from "./plan-chunk"
 import {
   finishSourceCommit,
   lockSourceCommit,
@@ -88,7 +88,7 @@ async function applyInTransaction(
     state.objects.flatMap(({ ref, effective }) => (effective ? [objectRefKey(ref)] : []))
   )
   const work = state.links.flatMap((link) => {
-    const change = planLink(context, commit, link, link.source, (key) => exists.has(key))
+    const change = planLink(context, commit.commit, link, link.source, (key) => exists.has(key))
     return change ? linkWork(context, change) : []
   })
 

@@ -7,11 +7,12 @@ import type {
 import { linkOwnershipKey } from "../../materialization/refs"
 import type { OntologyRegistry } from "../../ontology"
 import type { ProjectionRegistry } from "../../projections/registry"
+import { isCardinalityOne } from "../effective/links"
 import {
   validateLinkAuthorityProperties,
   validateObjectAuthorityProperties,
 } from "../effective/validate"
-import { isCardinalityOne, linkPlaceClaimKey, linkPlaceConflict } from "./claims"
+import { linkPlaceClaimKey, linkPlaceConflict } from "./claims"
 
 type ResolvedSourceProjection = ReturnType<ProjectionRegistry["resolveSource"]>
 type ProjectionAssertion = ProjectionSourceEntry["assertions"][number]
