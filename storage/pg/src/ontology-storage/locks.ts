@@ -130,12 +130,20 @@ export class PgCommitLocks {
     )
   }
 
-  /** Objects a commit comes to read later, such as the other ends of a deleted object's links. */
+  /**
+   * Objects a commit comes to read later, such as the other ends of a deleted object's links. One it
+   * was to create, and now only asks whether it exists, is one it leaves absent: from then on it
+   * relies on the absence.
+   */
   async lockObjects(
     projectId: string,
     objects: Pick<ObjectsByMode, "exists" | "write">
   ): Promise<void> {
-    await this.acquire(projectId, wantedObjects(objects), new Map())
+    const wanted = wantedObjects(objects)
+    const leftAbsent = wanted.filter(
+      ({ ref, mode }) => mode === "exists" && this.toCreate.has(objectRefKey(ref))
+    )
+    await this.acquire(projectId, wanted, new Map(relyingKeys(projectId, leftAbsent)))
   }
 
   /**

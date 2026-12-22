@@ -70,6 +70,7 @@ const Device = defineObjectType({
   links: [
     link.self("parent", { cardinality: "one" }),
     link.self("peers", { cardinality: "many" }),
+    link.self("backup", { cardinality: "one" }),
     link("sites", Site, { cardinality: "many" }),
   ],
 })
@@ -80,7 +81,12 @@ const ends = { schema: [col("source_id", "string"), col("target_id", "string")] 
 const parents = defineDataset("concurrent_contract_parents", ends)
 const peers = defineDataset("concurrent_contract_peers", ends)
 const devices = defineDataset("concurrent_contract_devices", {
-  schema: [col("id", "string"), col("name", "string")],
+  schema: [
+    col("id", "string"),
+    col("name", "string"),
+    col("serial", "string", { nullable: true }),
+    col("backup", "string", { nullable: true }),
+  ],
 })
 const projections = new ProjectionRegistry({
   projections: [
@@ -94,7 +100,8 @@ const projections = new ProjectionRegistry({
       .targetField("target_id"),
     defineProjection(devices.id, Device)
       .fromDataset(devices)
-      .properties({ id: "id", name: "name" }),
+      .properties({ id: "id", name: "name", serial: "serial" })
+      .withLinks({ backup: { link: Device.l.backup, sourceField: "backup", target: Device } }),
   ],
   ontology,
   datasetsById: new Map([parents, peers, devices].map((dataset) => [dataset.id, dataset] as const)),
@@ -590,9 +597,10 @@ export function runConcurrentCommitsContractSuite<TStorage extends Storage>(
       })
     }
 
-    // The first commit leaves `b` absent beside a link that waits for it, which the commit that
-    // creates `b` has to find. Removal proof, for PostgreSQL: in `editObjectLocks`, let `mayCreate`
-    // hold restores alone.
+    // In the two tests below a commit names an object it could create, and leaves it absent beside a
+    // link that waits for it. The commit that creates the object has to find that link.
+
+    // Removal proof, for PostgreSQL: in `editObjectLocks`, let `mayCreate` hold restores alone.
     test("keeps the link to an object an edit creates and deletes while another creates it", async () => {
       await withDevices(["a"], async (storage) => {
         const race = await overlap(
@@ -603,6 +611,28 @@ export function runConcurrentCommitsContractSuite<TStorage extends Storage>(
 
         expect(race).toMatchObject({ first: "committed", second: "committed" })
         expect(await links(storage, "a")).toEqual(["peers:b"])
+      })
+    })
+
+    // The projection leaves `b` out, whose serial another device holds, and links `a` to it. Removal
+    // proof, for PostgreSQL: drop `holdMissingTargets` from `applyInTransaction`.
+    test("keeps the link to an object a projection leaves out while an edit creates it", async () => {
+      await withDevices(["holder"], async (storage) => {
+        await writer(storage, "serial").edit([patch("holder", { serial: "s-1" })])
+
+        const race = await overlap(
+          storage,
+          (first) =>
+            first.project(devices, 1, [
+              asserted("a", "projected", { backup: "b" }),
+              asserted("b", "projected", { serial: "s-1" }),
+            ]),
+          (second) => second.edit([upsert("b", {})])
+        )
+
+        expect(String(race.first)).toContain("already has this 'serial'")
+        expect(race.second).toBe("committed")
+        expect(await links(storage, "a")).toEqual(["backup:b"])
       })
     })
 
@@ -825,11 +855,23 @@ function value(propertyId: string, valueKey: string): UniqueValueRef {
 }
 
 /** What the devices' source says of one. */
-function asserted(primaryId: string, name = "projected"): ProjectionSourceEntry {
+function asserted(
+  primaryId: string,
+  name = "projected",
+  { serial, backup }: { readonly serial?: string; readonly backup?: string } = {}
+): ProjectionSourceEntry {
   const ref = deviceRef(primaryId)
+  const properties = { name, ...(serial === undefined ? {} : { serial }) }
+  const backups = backup === undefined ? [] : [deviceRef(backup)]
   return {
     root: { kind: "object", ref },
-    assertions: [{ kind: "object", ref, properties: { name } }],
+    assertions: [
+      { kind: "object", ref, properties },
+      ...backups.map((target) => ({
+        kind: "link" as const,
+        ref: { source: ref, linkId: "backup", target },
+      })),
+    ],
   }
 }
 

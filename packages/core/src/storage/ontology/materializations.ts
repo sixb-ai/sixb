@@ -144,7 +144,10 @@ export type MaterializationState = Pick<
 
 export interface MaterializationStateRequestChunk {
   readonly objects: readonly OntologyObjectRef[]
-  /** Of `objects`, those read only to know whether they exist, as the target of a link. */
+  /**
+   * Of `objects`, those read only to know whether they exist, as the target of a link. One found
+   * absent stays so until the commit ends, even one the commit was to create and leaves out.
+   */
   readonly existenceOnly?: readonly OntologyObjectRef[]
   readonly links: readonly OntologyLinkRef[]
   readonly linkScopes: readonly {
