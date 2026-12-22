@@ -240,8 +240,9 @@ A transaction that also updates the run, as a telemetry batch advancing its chec
 ending it, asks for `updatesRun` and locks `FOR UPDATE` from the start. `FOR KEY SHARE` would let it
 in beside a commit of the run still landing. A finish would not see that commit, and end as `failed`
 a run that applied its version; and two transactions that share the row and then update it wait for
-each other, a deadlock. Both are short. Sync, pipeline and workflow runs lock their rows only in short transactions
-that read and write the run itself, with no commit under them, and keep `FOR UPDATE`.
+each other, a deadlock. Both are short. Sync, pipeline and workflow runs lock their rows only in
+short transactions that read and write the run itself, with no commit under them, and keep
+`FOR UPDATE`.
 
 Renewals run one after the other on one connection of their own, outside the pool, and each waits
 at most a second for its run's row (`lock_timeout`): one that waits never holds up the others for
@@ -461,18 +462,19 @@ execution the copy records; a service account forgets the session it was created
 
 1. As the role: this package's migrations on the new schema, the partitions of `objects`
    production has, then the copied tables lose their secondary indexes and foreign keys.
-2. As production's login, on its lanes (`copyLanesFor`: 1 on a worker, up to 4 from a pool of
-   16): lane 0 opens a `REPEATABLE READ` transaction, exports its snapshot (`pg_export_snapshot`)
-   and lists the tables and partitions to copy inside it; the other lanes adopt the snapshot. Each lane runs one `INSERT … SELECT` per unit, largest first, and
-   commits as soon as none is left. A partition production adds during the copy is seen on one
-   side of the snapshot or the other, and its rows go through the branch's `objects`.
+2. As production's login, on its lanes (`copyLanesFor`: 1 on a worker, up to 4 from a pool of 16):
+   lane 0 opens a `REPEATABLE READ` transaction, exports its snapshot (`pg_export_snapshot`) and
+   lists the tables and partitions to copy inside it; the other lanes adopt the snapshot. Each lane
+   runs one `INSERT … SELECT` per unit, largest first, and commits as soon as none is left. A
+   partition production adds during the copy is seen on one side of the snapshot or the other, and
+   its rows go through the branch's `objects`.
 3. Identity sequences continue from production's; indexes are built again, then foreign keys,
    which check every copied row; then `ANALYZE`.
 
-A copy holds 2 connections a lane: one as the login, one as the role. The schema's comment says `loading`
-until the copy finished: `list` leaves it out, `open` refuses it, and the next `create` drops it
-and starts again. A copy that fails drops the schema and the role. A session advisory lock keeps
-two processes from creating the same branch at once.
+A copy holds 2 connections a lane: one as the login, one as the role. The schema's comment says
+`loading` until the copy finished: `list` leaves it out, `open` refuses it, and the next `create`
+drops it and starts again. A copy that fails drops the schema and the role. A session advisory lock
+keeps two processes from creating the same branch at once.
 
 **Dropping** closes the storages `open` returned, ends the branch's sessions (their
 `application_name` is the role) when their locks hold the drop back, and drops the schema and the

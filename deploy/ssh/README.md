@@ -85,13 +85,13 @@ the host requirements (`src/check/`) and ships releases.
    **A previous release the database outgrew** runs its web server alone. Its workers would claim
    queued work and fail it for good. Its supervisor is that release's own, of any version, and runs
    the services its manifest lists; so before the migrations run, `stopLive` rewrites that manifest
-   with the web server alone and the rest under `heldBack`. systemd, a reboot and an older `ctl` then
-   find nothing else to run. When the deploy fails, `startLive` starts the
-   unit and asks the web server's `/ready`, which compares the migrations the database had with
-   those the release knows. If it fits, the manifest gets its services back and the unit starts over
-   with all of them. If not, it stays that way until a release deploys, or until `ctl restart` finds
-   that it fits, as when the database was only away: `/ready` gives the reason, and the deploy says
-   that the database is newer only when that is what it reads there.
+   with the web server alone and the rest under `heldBack`. systemd, a reboot and an older `ctl`
+   then find nothing else to run. When the deploy fails, `startLive` starts the unit and asks the
+   web server's `/ready`, which compares the migrations the database had with those the release
+   knows. If it fits, the manifest gets its services back and the unit starts over with all of them.
+   If not, it stays that way until a release deploys, or until `ctl restart` finds that it fits, as
+   when the database was only away: `/ready` gives the reason, and the deploy says that the database
+   is newer only when that is what it reads there.
 
 A server from before slots runs one unit, `sixb-<name>.service`. The first slot deploy adopts it as
 the live slot, on the ports its manifest records, and retires it once the new slot serves.

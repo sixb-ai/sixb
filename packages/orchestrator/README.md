@@ -145,8 +145,8 @@ how long a lost event waits for repair.
 
 A pipeline on `events.dataset(x).updated()` can miss `dataset.version.committed` the same way a
 projection can. Pipelines admit no run per version, so the `triggers` pass asks a different
-question: does the dataset hold a change the pipeline's last run did not read? `pipeline_step_runs.inputs` holds
-what a run read, so the answer needs no record of its own.
+question: does the dataset hold a change the pipeline's last run did not read?
+`pipeline_step_runs.inputs` holds what a run read, so the answer needs no record of its own.
 
 | Last run | Then |
 | --- | --- |
