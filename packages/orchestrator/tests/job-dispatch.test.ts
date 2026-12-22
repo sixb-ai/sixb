@@ -234,31 +234,78 @@ describe("JobDispatch", () => {
     expect(reported[0]?.context).toMatchObject({ attempts: 2, dropped: true })
   })
 
-  // Reproduce: remove the race with `timedOut` in `attempt`; the batch never ends.
-  test("a dispatch that hangs counts as a failure, and lets the line move", async () => {
-    let attempts = 0
+  // Reproduce: end the turn when `within` gives up, in `inTurn`; the next job starts, on a second
+  // connection, while the first still holds its own.
+  test("a dispatch that hangs counts as a failure, and the next one waits until it really ends", async () => {
+    const hung = Promise.withResolvers<void>()
     let sent = 0
-    const dispatch = createDispatch()
-
-    const batch = dispatch.all([
-      job("hung", () => {
-        attempts += 1
-        return new Promise(() => {})
-      }),
+    const batch = createDispatch().all([
+      job("hung", () => hung.promise),
       job("good", async () => {
         sent += 1
       }),
     ])
 
+    await flush()
     await advance(29_999)
-    expect(sent).toBe(0)
+    expect(console.error).not.toHaveBeenCalled()
 
     await advance(1)
+    expect(console.error).toHaveBeenCalledTimes(1)
+    expect(sent).toBe(0)
+
+    hung.resolve()
+    await flush()
     await batch
     expect(sent).toBe(1)
+  })
 
-    await advance(250)
-    expect(attempts).toBe(2)
+  /** Jobs that fail once they waited `ms`, as behind a lock, and how many of them ran at once. */
+  function waiting(count: number, ms: number) {
+    const seen = { attempts: 0, running: 0, most: 0 }
+    const jobs = Array.from({ length: count }, (_, index) =>
+      job(`waiting-${index}`, async () => {
+        seen.attempts += 1
+        seen.running += 1
+        seen.most = Math.max(seen.most, seen.running)
+        await new Promise((resolve) => setTimeout(resolve, ms))
+        seen.running -= 1
+        throw new Error("canceling statement due to lock timeout")
+      })
+    )
+    return { jobs, seen }
+  }
+
+  // Reproduce: dispatch outside `inTurn` in `attempt`; every retry waits on a connection of its own.
+  test("a target whose dispatches all hang has one in hand, retries included, and is reported", async () => {
+    const { jobs, seen } = waiting(20, 5_000)
+    void createDispatch().all(jobs)
+
+    for (let elapsed = 0; elapsed < 6 * 60_000; elapsed += 1_000) await advance(1_000)
+    await flushSixbErrors(reporter)
+
+    expect(seen.attempts).toBeGreaterThan(40)
+    expect(seen.most).toBe(1)
+    expect(reported[0]?.context).toMatchObject({ target: TARGET, dropped: false })
+  })
+
+  // Reproduce: let every retry ask for its turn among the dispatches, without `retries`; a job of the
+  // line waits behind all of those that are due.
+  test("jobs that keep failing cost a new one a single attempt, however many they are", async () => {
+    const { jobs } = waiting(20, 5_000)
+    const dispatch = createDispatch()
+    let sent = 0
+    const first = dispatch.all(jobs)
+    for (let elapsed = 0; elapsed < 5 * 60_000; elapsed += 1_000) await advance(1_000)
+    await first
+
+    void dispatch.all([
+      job("good", async () => {
+        sent += 1
+      }),
+    ])
+    await advance(5_000)
+    expect(sent).toBe(1)
   })
 
   // Reproduce: answer `finished` without the retries in `all`; the batch is done while one waits.

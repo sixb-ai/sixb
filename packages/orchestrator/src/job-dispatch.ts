@@ -13,10 +13,10 @@ import { RETRY_BACKOFF } from "./retry-backoff"
 /** A dispatch writes one run. Past this it hangs: count it as failed. */
 const ATTEMPT_TIMEOUT_MS = 30_000
 
-/** About five minutes of backoff: long enough that a retrying job is worth telling someone about. */
-const REPORT_AFTER_ATTEMPTS = 36
+/** How long a job keeps failing before someone is told. */
+const REPORT_AFTER_MS = 5 * 60_000
 
-/** The most jobs of a target that retry at once. Past it the line waits: its events stay in the log. */
+/** The most jobs of a target left to retry. Past it the line waits: its events stay in the log. */
 export const MAX_RETRYING_JOBS = 64
 
 /** The most jobs dispatched together. */
@@ -31,7 +31,7 @@ export interface DispatchJob {
 /** What a job that failed failed with, or null for one that was dispatched. */
 export type DispatchOutcome = { readonly error: unknown } | null
 
-export interface JobDispatchInput<TJob extends DispatchJob> {
+interface JobDispatchInput<TJob extends DispatchJob> {
   readonly projectId: string
   /** What the jobs start, such as `pipeline:daily-sales`. */
   readonly target: string
@@ -52,10 +52,17 @@ export interface JobDispatchInput<TJob extends DispatchJob> {
  * cannot succeed later, so it is reported and dropped at once. Anything else may be an outage, and
  * dropping it would lose the trigger: the job leaves the line and retries beside it for as long as
  * it takes, so it costs the jobs behind it one attempt.
+ *
+ * One dispatch runs at a time, retries included: a target where every dispatch hangs, as behind a
+ * lock nobody releases, holds one database connection, and the other targets go on.
  */
 export class JobDispatch<TJob extends DispatchJob = DispatchJob> {
   private readonly retrying = new Set<Promise<boolean>>()
   private retryEnded: () => void = () => {}
+
+  private readonly dispatches = new Turns()
+  /** Retries take turns before they take one of `dispatches`, so the line waits for one at most. */
+  private readonly retries = new Turns()
 
   constructor(private readonly input: JobDispatchInput<TJob>) {}
 
@@ -85,7 +92,7 @@ export class JobDispatch<TJob extends DispatchJob = DispatchJob> {
         return
       }
 
-      const failure = await attempt(job)
+      const failure = await this.attempt(job)
       if (failure) await this.failed(job, failure.error, left)
     }
   }
@@ -106,7 +113,7 @@ export class JobDispatch<TJob extends DispatchJob = DispatchJob> {
 
     let outcomes: readonly DispatchOutcome[]
     try {
-      outcomes = await within(dispatchMany(jobs), "A batch of dispatches")
+      outcomes = await this.inTurn(() => dispatchMany(jobs), "A batch of dispatches")
     } catch (error) {
       console.error(
         `[SixbOrchestrator] Dispatching ${jobs.length} jobs together failed (target=${this.input.target}); dispatching each alone:`,
@@ -147,6 +154,7 @@ export class JobDispatch<TJob extends DispatchJob = DispatchJob> {
     const { signal, target } = this.input
     if (signal.aborted) return false
     let error = firstError
+    let reportAt = Date.now() + REPORT_AFTER_MS
 
     console.error(
       `[SixbOrchestrator] Dispatch failed (target=${target}, eventId=${job.event.id}); retrying:`,
@@ -154,15 +162,17 @@ export class JobDispatch<TJob extends DispatchJob = DispatchJob> {
     )
 
     for (let attempts = 1; ; attempts++) {
-      if (attempts === REPORT_AFTER_ATTEMPTS) {
+      if (Date.now() >= reportAt) {
         this.report(job, error, { attempts, dropped: false })
+        reportAt = Number.POSITIVE_INFINITY
       }
 
       await waitUnlessAborted(backoffDelay(attempts - 1, RETRY_BACKOFF), signal)
-      if (signal.aborted) return false
-
-      const failure = await attempt(job)
+      const leave = await this.retries.enter()
+      const failure = await this.attempt(job)
+      leave()
       if (failure === null) return true
+      if (signal.aborted) return false
 
       error = failure.error
       if (isPermanentDispatchFailure(error)) {
@@ -170,6 +180,29 @@ export class JobDispatch<TJob extends DispatchJob = DispatchJob> {
         return true
       }
     }
+  }
+
+  private async attempt(job: TJob): Promise<DispatchOutcome> {
+    try {
+      await this.inTurn(() => job.dispatch(), "Dispatch")
+      return null
+    } catch (error) {
+      return { error }
+    }
+  }
+
+  private async inTurn<T>(dispatch: () => Promise<T>, what: string): Promise<T> {
+    const { signal } = this.input
+    const leave = await this.dispatches.enter()
+    if (signal.aborted) {
+      leave()
+      throw signal.reason
+    }
+
+    // One given up as hung still holds its connection: the next one waits until it really ends.
+    const work = dispatch()
+    void work.then(leave, leave)
+    return within(work, what)
   }
 
   private report(
@@ -206,12 +239,18 @@ function isPermanentDispatchFailure(error: unknown): boolean {
   )
 }
 
-async function attempt(job: DispatchJob): Promise<DispatchOutcome> {
-  try {
-    await within(job.dispatch(), "Dispatch")
-    return null
-  } catch (error) {
-    return { error }
+/** Gives turns, one at a time, in the order they are asked for. */
+class Turns {
+  private last: Promise<void> = Promise.resolve()
+
+  /** Resolves once the turns before it ended, with what ends this one. */
+  async enter(): Promise<() => void> {
+    const before = this.last
+    const turn = Promise.withResolvers<void>()
+    this.last = turn.promise
+
+    await before
+    return turn.resolve
   }
 }
 
