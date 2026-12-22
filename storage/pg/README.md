@@ -291,10 +291,10 @@ smaller one that commits later.
   drew the smaller one. Draw it nowhere else: a transaction that logged, then waited for another one,
   would come before it. The sequence must keep no cache.
 - **Readers give the positions.** `read`, `end`, `append`, `trim`, `readers.open` and `readers.lag`
-  first call `place_event_batches`: under the project's advisory lock, it numbers what committed since the last
-  call, in the order of tickets. Whoever sees a commit sees those it followed, so they are numbered
-  before it. A commit seen late is numbered late, past every position already read. With nothing to
-  number, it reads one index and takes no lock.
+  first call `place_event_batches`: under the project's advisory lock, it numbers what committed
+  since the last call, in the order of tickets. Whoever sees a commit sees those it followed, so they
+  are numbered before it. A commit seen late is numbered late, past every position already read. With
+  nothing to number, it reads one index and takes no lock.
 - **In small transactions.** The procedure commits every ten thousand batches, so a backlog is never
   one long transaction, and a reader that dies leaves the rest to the next. Each transaction takes
   the lock in one statement and numbers in the next, which then sees what the last holder wrote.

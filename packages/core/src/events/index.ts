@@ -20,7 +20,6 @@ export { EventsError } from "./errors"
 export { appendEventsIn, type EventsAppendInput, writeWithEvents } from "./log-entries"
 export { moveOutboxBeforeStart } from "./outbox-upgrade"
 export {
-  type EventBatchHandler,
   type EventBatchReceipt,
   type EventLane,
   type EventReader,

@@ -117,7 +117,7 @@ interface LaneBatch {
  * not finished holds the place before it, however far the reading went, so a restart reads again
  * whatever could have been lost, and some of what was done.
  */
-export class EventLanePlace {
+class EventLanePlace {
   private readonly batches: LaneBatch[] = []
 
   constructor(private readonly moved: (cursor: EventCursor) => void) {}
@@ -161,7 +161,7 @@ export class EventLanePlace {
   }
 }
 
-export interface StartEventLaneInput {
+interface StartEventLaneInput {
   readonly lane: EventLane
   /** Where it goes on from. */
   readonly cursor: EventCursor
