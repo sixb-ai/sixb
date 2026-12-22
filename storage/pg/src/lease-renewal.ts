@@ -1,5 +1,5 @@
 import type { SQLClient } from "./pg-client"
-import { canStartPgTransaction, type PgStoreClient, runPgTransaction } from "./transactions"
+import { type PgStoreClient, runPgTransaction } from "./transactions"
 
 /**
  * How long a renewal waits for its row's lock. Renewals run one after the other on a connection of
@@ -14,16 +14,11 @@ const LOCK_TIMEOUT = "1s"
 /**
  * Runs a lease renewal, the only way any of them reaches `leases`. The limit is the transaction's:
  * a pooler refuses a startup parameter it was not told to ignore, and hands a session's settings to
- * whoever uses its connection next. In a caller's transaction, the renewal keeps the caller's.
+ * whoever uses its connection next.
  */
 export function renewPgLease<T>(
   leases: PgStoreClient,
   renew: (sql: SQLClient) => Promise<T>
 ): Promise<T> {
-  if (!canStartPgTransaction(leases)) return renew(leases)
-
-  return runPgTransaction(leases, async (tx) => {
-    await tx.unsafe(`SET LOCAL lock_timeout = '${LOCK_TIMEOUT}'`)
-    return renew(tx)
-  })
+  return runPgTransaction(leases, renew, { lockTimeout: LOCK_TIMEOUT })
 }

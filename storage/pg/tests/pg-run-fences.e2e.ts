@@ -119,7 +119,7 @@ test("a renewal that waits on its run's row gives up, and the renewals after it 
 
   expect(outcomes).not.toBe("still waiting")
   const [gaveUp, renewed] = outcomes as [unknown, boolean]
-  expect(gaveUp).toMatchObject({ code: "55P03" })
+  expect(gaveUp).toMatchObject({ code: "storage.unavailable", cause: { code: "55P03" } })
   expect(renewed).toBe(true)
 })
 

@@ -121,10 +121,24 @@ export function asStorageTransactionConflict(error: unknown): unknown {
   )
 }
 
+/** Another session held a lock for longer than this one waits (`lock_timeout`, SQLSTATE 55P03). */
+export function isLockTimeout(error: unknown): boolean {
+  return pgErrorCode(error) === "55P03"
+}
+
 /** Another session held a lock this one gave up on, or PostgreSQL broke a lock cycle. */
 export function isLockConflict(error: unknown): boolean {
-  const code = pgErrorCode(error)
-  return code === "55P03" || code === "40P01"
+  return isLockTimeout(error) || pgErrorCode(error) === "40P01"
+}
+
+/** A lock timeout as its caller sees it: storage that did not answer in time, safe to retry. */
+export function lockHeld(lockTimeout: string, cause: unknown): Error {
+  return createSixbError(
+    "storage.unavailable",
+    `[SixbPg] Gave up after waiting ${lockTimeout} for a lock that another transaction holds ` +
+      "(pg_locks says which). Nothing was written.",
+    { cause }
+  )
 }
 
 /**

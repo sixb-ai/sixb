@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { admitPgWork, type PgWork } from "./admission"
 import { PG_LOCK_SCOPE_SETTING, type ReservedSQL, type SQL, type SQLClient } from "./pg-client"
-import { explainPgError, isConnectionLost } from "./storage-errors"
+import { explainPgError, isConnectionLost, isLockTimeout, lockHeld } from "./storage-errors"
 
 // Transactions are driven here on a reserved connection, with BEGIN, COMMIT and ROLLBACK sent by
 // hand rather than through porsager's `sql.begin`: the isolation level is part of `BEGIN`, a
@@ -22,9 +22,21 @@ export interface RunPgTransactionOptions {
    * stricter level, whose snapshot would hide what the writes before it committed.
    */
   readonly isolation?: "readCommitted" | "repeatableRead" | "serializable"
-  /** `write` unless it says otherwise: a transaction that writes may wait for others' locks. */
+  /**
+   * `write` unless it says otherwise. A `short` one must not wait for others' locks: PostgreSQL ends
+   * it after `SHORT_LOCK_TIMEOUT`.
+   */
   readonly work?: PgWork
+  /**
+   * How long a statement waits for a lock, `5s`, before the transaction fails as unavailable
+   * storage, which its caller may retry. No limit by default. Inside an outer transaction, that
+   * one's applies.
+   */
+  readonly lockTimeout?: string
 }
+
+/** Longer than any lock a claim or an admission meets when all is well, and than it should. */
+const SHORT_LOCK_TIMEOUT = "5s"
 
 type PgTransactionIsolation = "readCommitted" | "repeatableRead" | "serializable"
 
@@ -51,6 +63,8 @@ export async function runPgTransaction<T>(
   }
 
   const isolation = options.isolation ?? "readCommitted"
+  const lockTimeout =
+    options.lockTimeout ?? (options.work === "short" ? SHORT_LOCK_TIMEOUT : undefined)
   try {
     return await withReservedPgConnection(
       sql,
@@ -66,12 +80,14 @@ export async function runPgTransaction<T>(
               activePgTransactions.delete(tx)
             }
           },
-          isolation
+          isolation,
+          lockTimeout
         )
       },
       options.work
     )
   } catch (error) {
+    if (lockTimeout !== undefined && isLockTimeout(error)) throw lockHeld(lockTimeout, error)
     throw explainPgError(error)
   }
 }
@@ -183,9 +199,13 @@ async function reserveConnection(sql: SQL, deadline: number): Promise<ReservedSQ
 export async function runPgTransactionOn<T>(
   connection: ReservedSQL,
   run: () => Promise<T>,
-  isolation: PgTransactionIsolation = "readCommitted"
+  isolation: PgTransactionIsolation = "readCommitted",
+  lockTimeout?: string
 ): Promise<T> {
-  await connection.unsafe(BEGIN_STATEMENTS[isolation])
+  // One message, so the limit costs no round trip.
+  const limit = lockTimeout === undefined ? "" : `; SET LOCAL lock_timeout = '${lockTimeout}'`
+  await connection.unsafe(BEGIN_STATEMENTS[isolation] + limit)
+
   const result = await undoOnFailure(run, () => connection.unsafe("ROLLBACK"))
   const commit = await connection.unsafe("COMMIT")
   if (commit.command !== "COMMIT") {
