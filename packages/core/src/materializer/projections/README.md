@@ -128,11 +128,11 @@ That length is bounded by time where the database allows it. A chunk locks its o
 holds them until it commits, and on a busy database a thousand rows can take tens of seconds, past
 an Action's deadline. Once a commit takes longer than `projectionChunkMillis` (2 s), the next ones
 take fewer roots and links, in proportion, down to a quarter of a full one (250 roots); those that
-fill up in time grow back, twice as large each time. Below that, what every commit costs whatever its size
-would slow the run more than it shortens the wait, so on a database too busy for 2 s an edit waits
-as long as 250 rows take. Two commits are not sized: a run's first, since nothing is timed yet, takes
-`projectionChunkRows`, and a circle of entries that wait commits whole, up to `projectionCircleRows`
-(20,000) objects.
+fill up in time grow back, twice as large each time. Below that, what every commit costs whatever
+its size would slow the run more than it shortens the wait, so on a database too busy for 2 s an
+edit waits as long as 250 rows take. Two commits are not sized: a run's first, since nothing is
+timed yet, takes `projectionChunkRows`, and a circle of entries that wait commits whole, up to
+`projectionCircleRows` (20,000) objects.
 
 A read of a whole version compares it with every root the source holds (`live-roots.ts`): 25 bytes
 a slot, a quarter to a half of the slots in use. Past `projectionSpillBytes` (32 MiB, some 500,000

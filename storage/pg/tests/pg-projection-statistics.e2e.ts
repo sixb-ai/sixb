@@ -105,8 +105,7 @@ test("a bulk load leaves selective statistics for the next sparse projection", a
 }, 60_000)
 
 // The tables are empty when analyzed, or never were. Red proof: end an index of migration 153 before
-// the far end of the link, and each page reads and sorts them all; or drop the inner ORDER BY of
-// `listPgIncidentLinks`, and each object reads all of its links.
+// the far end of the link, and each page reads and sorts them all.
 for (const analyzed of [false, true]) {
   test(`reads a page of the links around an object ${analyzed ? "with stale" : "without"} statistics`, async () => {
     const { storage, schemaName, connectionString } = await createTestStorage()
