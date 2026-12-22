@@ -28,6 +28,8 @@ import type {
   ApplyMaterializationInput,
   ApplyMaterializationResult,
   FinalizeMaterializationInput,
+  IncidentLinkPage,
+  ListIncidentLinksInput,
   LockMaterializationInput,
   MaterializationPlanHeader,
   MaterializationSession,
@@ -45,6 +47,7 @@ import type {
 } from "@sixb/core/storage"
 import type { SQLClient } from "../pg-client"
 import { pipelined, runPgRepeatableReadTransaction } from "../transactions"
+import { listPgIncidentLinks } from "./incident-links"
 import { PgCommitLocks } from "./locks"
 import {
   type PgMaterializationSessionState,
@@ -174,19 +177,14 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
         for (const state of states) this.locks.assertStillAbsent(state.effective)
         yield { objects: states, links: [], linkScopes: [], points: [] }
       }
-      const links = uniqueSorted(request.links, linkRefKey, linkRefSortKey)
+      const links = uniqueSorted(
+        [...request.links, ...(request.incidentLinks ?? [])],
+        linkRefKey,
+        linkRefSortKey
+      )
       for (let offset = 0; offset < links.length; offset += input.pageRows) {
         const states = await reader.linkStates(links.slice(offset, offset + input.pageRows))
         yield { objects: [], links: states, linkScopes: [], points: [] }
-      }
-      for await (const refs of reader.incidentLinks(request.incidentObjects, input.pageRows)) {
-        this.sessions.require(input.session)
-        yield {
-          objects: [],
-          links: await reader.linkStates(refs),
-          linkScopes: [],
-          points: [],
-        }
       }
       const scopes = uniqueSorted(
         request.linkScopes,
@@ -227,6 +225,11 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
     }
   }
 
+  async listIncidentLinks(input: ListIncidentLinksInput): Promise<IncidentLinkPage> {
+    const session = this.sessions.require(input.session)
+    return listPgIncidentLinks(this.sql, session.header.commit.projectId, input)
+  }
+
   /** Holds what a request reads, as what an edit may do with it: a link belongs to its source. */
   private async lockRequested(
     projectId: string,
@@ -236,7 +239,6 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
     await this.locks.lockObjects(projectId, {
       write: [
         ...request.objects.filter((ref) => !existenceOnly.has(objectRefKey(ref))),
-        ...request.incidentObjects,
         ...request.links.map((ref) => ref.source),
         ...request.linkScopes.map((scope) => scope.source),
         ...request.points.map((point) => point.series.object),

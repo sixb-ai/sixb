@@ -1,6 +1,7 @@
-import type { ProjectionCommitResult } from "../../materialization/model"
+import type { OntologyObjectRef, ProjectionCommitResult } from "../../materialization/model"
 import { mayReadChanges } from "../../projections/revision"
 import type {
+  IncidentLinkPosition,
   OntologyCommitWrite,
   OntologySourceRecord,
   SourceApplication,
@@ -14,12 +15,20 @@ import {
   createCommitIdentity,
   createProjectionChunkIdempotencyKey,
 } from "../shared/identity"
-import { applyChunk, type ChunkOutcome, OversizedChunkError } from "./apply-chunk"
+import { applyChunk, type ChunkOutcome } from "./apply-chunk"
+import { applyLinks, type LinksOutcome, type LinkWalk } from "./apply-links"
 import { ChunkQueue } from "./chunk-queue"
 import { createdObjectsToWithdraw } from "./created-objects"
 import type { PreparedProjectionReplacement } from "./replace"
 import { SetAsideEntries } from "./set-aside"
+import type { SourceCommit } from "./source-commit"
 import type { SourceEntry, SourceReading } from "./source-entries"
+
+/**
+ * The least part of a full commit one takes. Below it, what every commit costs whatever its size
+ * would slow the run more than it shortens the wait.
+ */
+const FEWEST_SHARE = 1 / 4
 
 /**
  * One attempt to bring a source to a dataset version.
@@ -28,7 +37,9 @@ import type { SourceEntry, SourceReading } from "./source-entries"
  * 2. What the version no longer holds goes last, once the whole version is read.
  * 3. Entries blocked by a value another root of the run still holds are set aside, then applied in
  *    the order that frees each value before it is taken.
- * 4. The last commit closes the source: it now holds the version.
+ * 4. An object that appears or goes with more links than one commit should hold has them shown
+ *    after it, or hidden before it, in commits of their own.
+ * 5. The last commit closes the source: it now holds the version.
  */
 export class ProjectionSourceRun {
   private readonly reading: SourceReading
@@ -43,8 +54,8 @@ export class ProjectionSourceRun {
   private ordered = false
   /** The commit that wrote the source's record last. */
   private sourceCommitId: string | null
-  /** Roots the next chunk takes: fewer while commits take longer than they should. */
-  private chunkRows: number
+  /** The part of a full commit the next ones take: less while they last longer than they should. */
+  private share = 1
 
   constructor(
     private readonly context: MaterializerContext,
@@ -65,7 +76,6 @@ export class ProjectionSourceRun {
     this.assertsLinks = command.projectionKind === "link"
 
     const { batching } = context
-    this.chunkRows = batching.projectionChunkRows
     this.setAside = new SetAsideEntries({
       bytes: batching.projectionSpillBytes,
       circleRows: batching.projectionCircleRows,
@@ -74,7 +84,7 @@ export class ProjectionSourceRun {
     const inFlight = linksToOwnType(command) ? 1 : batching.projectionChunksInFlight
     this.queue = new ChunkQueue(
       {
-        rows: () => this.chunkRows,
+        rows: () => Math.ceil(this.share * batching.projectionChunkRows),
         bytes: batching.projectionChunkBytes,
         // The first commit marks the source before any other joins it.
         inFlight: () => (this.opened && !this.ordered ? inFlight : 1),
@@ -135,14 +145,18 @@ export class ProjectionSourceRun {
     await this.queue.settle()
     // An object the dataset lost lives on when an edit created it, and can be blocked too.
     await this.settleSetAside()
-    const last = this.queue.takeLast()
 
-    const { result } = await this.commit(last, "closes")
-    if (result) return result
+    const last = this.queue.takeLast()
+    const [pending] = await this.listLinksPending({ limit: 1 })
+    if (!pending) {
+      const { result } = await this.commit(last, "closes")
+      if (result) return result
+    }
 
     // They cannot end the run together: they apply like any others, and an empty commit closes.
     await this.applyEntries(last)
     await this.settleSetAside()
+    await this.showLinksPending()
     const closed = await this.commit([], "closes")
     return closed.result!
   }
@@ -179,69 +193,80 @@ export class ProjectionSourceRun {
 
   /** One chunk before the last, which sets its blocked entries aside. */
   private async applyEntries(entries: readonly SourceEntry[]): Promise<void> {
-    const { blocked } = await this.commit(entries, this.opened ? "continues" : "opens")
-    await this.setAside.add(blocked)
-  }
+    while (true) {
+      const { blocked, leaving } = await this.commit(entries, this.step)
+      if (leaving.length === 0) return this.setAside.add(blocked)
 
-  private async commit(
-    entries: readonly SourceEntry[],
-    kind: SourceChunkStep["kind"]
-  ): Promise<ChunkOutcome> {
-    throwIfAborted(this.command.signal)
-    try {
-      return await this.commitChunk(entries, kind)
-    } catch (error) {
-      if (!(error instanceof OversizedChunkError)) throw error
-      // The halves may leave entries blocked, so neither of them can close the run.
-      if (kind === "closes") return { result: null, blocked: [] }
-
-      const half = Math.ceil(entries.length / 2)
-      await this.applyEntries(entries.slice(0, half))
-      return this.commit(entries.slice(half), this.opened ? "continues" : "opens")
+      await this.commitLinks("hides", leaving)
     }
   }
 
-  private async commitChunk(
+  /** Shows the links of every object that has some pending, whichever run left it so. */
+  private async showLinksPending(): Promise<void> {
+    const limit = this.context.batching.statePageRows
+    let after: OntologyObjectRef | undefined
+
+    while (true) {
+      const objects = await this.listLinksPending({ limit, ...(after ? { after } : {}) })
+      await this.commitLinks("shows", objects)
+      if (objects.length < limit) return
+      after = objects[objects.length - 1]
+    }
+  }
+
+  private listLinksPending(page: { readonly after?: OntologyObjectRef; readonly limit: number }) {
+    const { projectId, storage } = this.context
+    return storage.ontology.sources.listLinksPending({
+      projectId,
+      source: this.command.source,
+      ...page,
+    })
+  }
+
+  /** Goes through the links around some objects, one commit after another. */
+  private async commitLinks(
+    kind: LinkWalk["kind"],
+    objects: readonly OntologyObjectRef[]
+  ): Promise<void> {
+    let from: IncidentLinkPosition | null = { object: 0, after: null }
+    while (from && from.object < objects.length) {
+      const outcome: LinksOutcome = await this.commitTimed(this.step, 0, (commit) =>
+        applyLinks(this.context, commit, { kind, objects, from: from! })
+      )
+      from = outcome.next
+    }
+  }
+
+  private commit(
     entries: readonly SourceEntry[],
     kind: SourceChunkStep["kind"]
   ): Promise<ChunkOutcome> {
-    const { command, context } = this
-    const commit = this.createCommit(kind)
-    const started = context.clock().getTime()
-    const outcome = await applyChunk(
-      context,
-      {
-        source: command.source,
-        commit,
-        ...(command.withdrawCreatesBefore
-          ? { withdrawCreatesBefore: command.withdrawCreatesBefore }
-          : {}),
-        sourceWrite: {
-          projectId: context.projectId,
-          source: command.source,
-          projectionRunId: command.execution.projectionRunId,
-          projectionKind: command.projectionKind,
-          datasetVersion: command.datasetVersion,
-          projectionRevision: command.resolved.projectionRevision,
-          ownershipHash: command.resolved.ownershipHash,
-          ontologyRevision: command.resolved.ontologyRevision,
-          assertionRevision: command.resolved.assertionRevision,
-          step: kind === "opens" ? { kind, applying: this.applying } : { kind },
-          commitId: commit.id,
-          committedAt: commit.committedAt,
-        },
-        expectedSourceCommitId: this.sourceCommitId,
-        fence: this.input.fence,
-        displace: (rootKey) => this.reading.displace(rootKey),
-        divisible: !this.ordered,
-        ...(command.signal ? { signal: command.signal } : {}),
-      },
-      entries
+    const displace = (rootKey: string) => this.reading.displace(rootKey)
+    return this.commitTimed(kind, entries.length, (commit) =>
+      applyChunk(this.context, { ...commit, displace }, entries)
     )
-    this.sizeChunks(entries.length, context.clock().getTime() - started)
+  }
+
+  /** What a commit that does not close the run does to the source's record. */
+  private get step(): SourceChunkStep["kind"] {
+    return this.opened ? "continues" : "opens"
+  }
+
+  private async commitTimed<TOutcome extends ChunkOutcome | LinksOutcome>(
+    kind: SourceChunkStep["kind"],
+    rows: number,
+    apply: (commit: SourceCommit) => Promise<TOutcome>
+  ): Promise<TOutcome> {
+    const { command, context } = this
+    throwIfAborted(command.signal)
+
+    const commit = this.createSourceCommit(kind)
+    const started = context.clock().getTime()
+    const outcome = await apply(commit)
+    this.sizeCommits({ rows, links: outcome.links }, context.clock().getTime() - started)
 
     if (outcome.result) {
-      if (kind !== "continues") this.sourceCommitId = commit.id
+      if (kind !== "continues") this.sourceCommitId = outcome.result.commitId
       this.opened = true
       command.onCommit?.(outcome.result)
     }
@@ -249,23 +274,55 @@ export class ProjectionSourceRun {
   }
 
   /**
-   * A chunk holds the objects it locks until it commits, and an edit of one waits that long. On a
-   * busy database a full chunk can take tens of seconds: past `projectionChunkMillis`, the next
-   * chunks take fewer roots, in proportion, down to a quarter. A chunk that filled up in time lets
-   * them grow back.
+   * A commit holds the objects it locks until it ends, and an edit of one waits that long. On a
+   * busy database a full one can take tens of seconds: past `projectionChunkMillis`, the next ones
+   * take fewer roots and links, in proportion, down to a quarter. One that was full and in time
+   * lets them grow back.
    */
-  private sizeChunks(rows: number, millis: number): void {
-    const { projectionChunkRows, projectionChunkMillis } = this.context.batching
-    if (rows === 0) return
+  private sizeCommits(
+    took: { readonly rows: number; readonly links: number },
+    millis: number
+  ): void {
+    const { projectionChunkRows, projectionChunkLinks, projectionChunkMillis } =
+      this.context.batching
+    const share = Math.max(took.rows / projectionChunkRows, took.links / projectionChunkLinks)
+    if (share === 0) return
 
-    // Below this, what every commit costs whatever its size would slow the run more than it
-    // shortens the wait.
-    const fewest = Math.ceil(projectionChunkRows / 4)
-    const fitting = Math.floor((rows * projectionChunkMillis) / Math.max(millis, 1))
+    const fitting = (share * projectionChunkMillis) / Math.max(millis, 1)
     if (millis > projectionChunkMillis) {
-      this.chunkRows = Math.max(fewest, Math.min(this.chunkRows, fitting))
-    } else if (rows >= this.chunkRows) {
-      this.chunkRows = Math.min(projectionChunkRows, this.chunkRows * 2, fitting)
+      this.share = Math.max(FEWEST_SHARE, Math.min(this.share, fitting))
+    } else if (share >= this.share) {
+      this.share = Math.min(1, this.share * 2, fitting)
+    }
+  }
+
+  private createSourceCommit(kind: SourceChunkStep["kind"]): SourceCommit {
+    const { command, context } = this
+    const { resolved, withdrawCreatesBefore, signal } = command
+    const commit = this.createCommit(kind)
+
+    return {
+      source: command.source,
+      commit,
+      ...(withdrawCreatesBefore ? { withdrawCreatesBefore } : {}),
+      sourceWrite: {
+        projectId: context.projectId,
+        source: command.source,
+        projectionRunId: command.execution.projectionRunId,
+        projectionKind: command.projectionKind,
+        datasetVersion: command.datasetVersion,
+        projectionRevision: resolved.projectionRevision,
+        ownershipHash: resolved.ownershipHash,
+        ontologyRevision: resolved.ontologyRevision,
+        assertionRevision: resolved.assertionRevision,
+        step: kind === "opens" ? { kind, applying: this.applying } : { kind },
+        commitId: commit.id,
+        committedAt: commit.committedAt,
+      },
+      expectedSourceCommitId: this.sourceCommitId,
+      mostLinks: Math.ceil(this.share * context.batching.projectionChunkLinks),
+      fence: this.input.fence,
+      ...(signal ? { signal } : {}),
     }
   }
 

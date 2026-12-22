@@ -9,6 +9,7 @@ import type {
   GetActiveOntologySourceInput,
   ListActiveOntologySourcesInput,
   ListCreatedObjectsInput,
+  ListLinksPendingInput,
   ListSourceScopeLinksInput,
   LiveSourceRoot,
   OntologySourceRecord,
@@ -30,6 +31,7 @@ import {
 import {
   createdObjectIds,
   findSource,
+  listLinksPending,
   listScopeLinks,
   readStoredRoots,
   rootPage,
@@ -84,6 +86,12 @@ export class SqliteOntologySourceStorage implements OntologySourceStorage {
   async listScopeLinks(input: ListSourceScopeLinksInput): Promise<readonly SourceScopeLink[]> {
     assertNonblank(input.projectId, "Source scope links project id")
     return this.runRootOperation(() => listScopeLinks(this.db, input))
+  }
+
+  async listLinksPending(input: ListLinksPendingInput): Promise<readonly OntologyObjectRef[]> {
+    assertProjectAndSource(input)
+    assertPositiveInteger(input.limit, "Links pending limit")
+    return this.runRootOperation(() => listLinksPending(this.db, input))
   }
 
   async listCreatedObjects(input: ListCreatedObjectsInput): Promise<readonly OntologyObjectRef[]> {

@@ -2,6 +2,7 @@ import { MaterializationValidationError } from "../../../materialization/errors"
 import type {
   LinkSlotOverride,
   OntologyMaterializationOrigin,
+  OntologyObjectRef,
   ProjectionEntityRef,
   ProjectionSourceAssertion,
 } from "../../../materialization/model"
@@ -35,6 +36,8 @@ export interface InMemorySourceRoot {
 export interface InMemorySource extends OntologySourceRecord {
   /** Keyed by root key. */
   readonly roots: Map<string, InMemorySourceRoot>
+  /** The objects whose links a run left to review, by object key. */
+  readonly linksPending: Map<string, OntologyObjectRef>
 }
 
 export interface InMemoryStoredObjectOverride extends StoredObjectOverride {
@@ -125,7 +128,11 @@ export function projectEntityKey(projectId: string, entityKey: string): string {
   return JSON.stringify([projectId, entityKey])
 }
 
-export function sourceRecord({ roots: _roots, ...record }: InMemorySource): OntologySourceRecord {
+export function sourceRecord({
+  roots: _roots,
+  linksPending: _linksPending,
+  ...record
+}: InMemorySource): OntologySourceRecord {
   return structuredClone(record)
 }
 

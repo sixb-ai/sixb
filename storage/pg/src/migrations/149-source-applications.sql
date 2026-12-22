@@ -22,6 +22,17 @@ BEGIN
   END LOOP;
 
   ALTER TABLE ontology_sources ADD COLUMN applying JSONB;
+
+  -- The objects whose links that run brings, or takes away, in commits of their own. Not a flag on
+  -- a root: an object that an edit created leaves too, and no root asserts it.
+  CREATE TABLE ontology_links_pending (
+    project_id TEXT NOT NULL,
+    source_id TEXT NOT NULL,
+    object_type_id TEXT NOT NULL,
+    primary_id TEXT NOT NULL,
+    PRIMARY KEY (project_id, source_id, object_type_id, primary_id)
+  );
+
   ALTER TABLE ontology_source_roots
     ALTER COLUMN staging_ordinal SET DEFAULT 0,
     DROP CONSTRAINT ontology_source_roots_ordinal;

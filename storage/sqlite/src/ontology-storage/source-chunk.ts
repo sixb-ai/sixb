@@ -1,5 +1,9 @@
 import type { Database } from "bun:sqlite"
-import type { OntologyLinkRef, ProjectionSourceRef } from "@sixb/core/internal/materialization"
+import type {
+  OntologyLinkRef,
+  OntologyObjectRef,
+  ProjectionSourceRef,
+} from "@sixb/core/internal/materialization"
 import { projectionEntityKey } from "@sixb/core/internal/materialization"
 import {
   assertSourceApplying,
@@ -9,6 +13,7 @@ import {
 } from "@sixb/core/internal/ontology-storage-provider"
 import type {
   ListCreatedObjectsInput,
+  ListLinksPendingInput,
   ListSourceScopeLinksInput,
   LiveSourceRoot,
   ReadSourceRootsInput,
@@ -20,6 +25,7 @@ import type {
 import {
   canonicalJson,
   linkRefFromColumns,
+  objectRefFromColumns,
   type SqliteOntologySourceRow,
   sourceRecord,
 } from "./shared"
@@ -152,6 +158,54 @@ export function writeSourceChunk(db: Database, input: WriteSourceChunkInput): vo
     if (root) deleteRoot(db, root.id)
   }
   for (const write of input.writes) writeRoot(db, input.projectId, versionId, write)
+  writeLinksPending(db, input)
+}
+
+/** A closing commit leaves none: the run has reviewed them all, whichever run left them. */
+function writeLinksPending(db: Database, input: WriteSourceChunkInput): void {
+  const { projectId, source, step, linksPending } = input
+  if (step.kind === "closes") {
+    db.query(`DELETE FROM ontology_links_pending WHERE project_id = ? AND source_id = ?`).run(
+      projectId,
+      source.projectionId
+    )
+    return
+  }
+
+  for (const { objectTypeId, primaryId } of linksPending?.added ?? []) {
+    db.query(
+      `INSERT INTO ontology_links_pending (project_id, source_id, object_type_id, primary_id)
+       VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`
+    ).run(projectId, source.projectionId, objectTypeId, primaryId)
+  }
+  for (const { objectTypeId, primaryId } of linksPending?.settled ?? []) {
+    db.query(
+      `DELETE FROM ontology_links_pending
+       WHERE project_id = ? AND source_id = ? AND object_type_id = ? AND primary_id = ?`
+    ).run(projectId, source.projectionId, objectTypeId, primaryId)
+  }
+}
+
+export function listLinksPending(
+  db: Database,
+  input: ListLinksPendingInput
+): readonly OntologyObjectRef[] {
+  const { objectTypeId = "", primaryId = "" } = input.after ?? {}
+  const rows = db
+    .query(
+      `SELECT object_type_id, primary_id FROM ontology_links_pending
+       WHERE project_id = ? AND source_id = ? AND (object_type_id, primary_id) > (?, ?)
+       ORDER BY object_type_id, primary_id
+       LIMIT ?`
+    )
+    .all(
+      input.projectId,
+      input.source.projectionId,
+      objectTypeId,
+      primaryId,
+      input.limit
+    ) as Parameters<typeof objectRefFromColumns>[0][]
+  return rows.map(objectRefFromColumns)
 }
 
 function findRoot(db: Database, versionId: number, rootKey: string): SourceRootRow | null {

@@ -2,7 +2,8 @@
 
 A projection run brings its source, what the projection asserts, to one dataset version. It does so
 in commits of about a thousand rows, and each commit is complete: objects, links, unique values and
-events change together. Other readers and writers see the version come in commit by commit.
+events change together. Only the links of an object that has thousands of them come after it, or go
+before it. Other readers and writers see the version come in commit by commit.
 
 ```text
 entries of the dataset version
@@ -11,6 +12,7 @@ entries of the dataset version
   -> chunk: lock, read what its roots decide, plan, write, commit         (a few chunks side by side)
   -> roots the version no longer holds
   -> entries that waited for a value or a place another root held
+  -> links that did not fit in the commit of their object
   -> closing commit: the source holds the version
 ```
 
@@ -84,8 +86,30 @@ frees nothing before its last row. Past `projectionSpillBytes` the entries go to
 system's temporary directory (`temporary-files.ts`). Its name is removed as soon as it is open, so
 it ends with the process at the latest.
 
-A chunk splits in two when its objects carry more links than one commit should hold
-(`projectionChunkLinks`).
+## Objects with many links
+
+An object that appears brings every link around it, whoever asserts it, and one that goes takes them
+all: a country can hold every invoice of the project. A commit changes `projectionChunkLinks` of them
+at most (5,000), so an object with more has them in commits of their own (`apply-links.ts`), one page
+after another:
+
+- **It appears first.** Its chunk commits the object, with the links that fit. Those left are shown
+  once everything else has applied.
+- **It goes last.** The chunk that would take it rolls back, commits hide its links as if it were
+  gone, and the chunk applies again, with what others linked to it in the meantime. An object that
+  goes only needs the links that exist: the others already lack an end.
+
+Until the links of an object are done, the source keeps its name (`linksPending`). Every run shows
+what is pending before it closes, whichever run left it, and decides from the object as it is by
+then: a run that stopped while it hid links may be followed by one whose version keeps the object. A
+hash could not tell, since the object already is what the source says, and an object an edit created
+has no root at all. A whole source has none pending: the closing commit clears them, and a chunk that
+would leave some cannot close.
+
+Whoever touches one of these links meanwhile leaves it right, since a link is decided from its ends,
+its assertions and its edits, never from how far a run went. A page locks what an edit of its links
+does: the source of each one, which owns it, and the existence of its target. So an edit of the
+country waits for no page, and an edit of an invoice for one at most.
 
 ## Bounds
 
@@ -97,9 +121,9 @@ the length of one chunk (`../README.md`, "Concurrent commits").
 
 That length is bounded by time where the database allows it. A chunk locks its objects first and
 holds them until it commits, and on a busy database a thousand rows can take tens of seconds, past
-an Action's deadline. Once a commit takes longer than `projectionChunkMillis` (2 s), the next chunks
-take fewer roots, in proportion, down to a quarter of `projectionChunkRows` (250); chunks that fill up
-in time grow back, twice as large each time. Below that, what every commit costs whatever its size
+an Action's deadline. Once a commit takes longer than `projectionChunkMillis` (2 s), the next ones
+take fewer roots and links, in proportion, down to a quarter of a full one (250 roots); those that
+fill up in time grow back, twice as large each time. Below that, what every commit costs whatever its size
 would slow the run more than it shortens the wait, so on a database too busy for 2 s an edit waits
 as long as 250 rows take. Two commits are not sized: a run's first, since nothing is timed yet, takes
 `projectionChunkRows`, and a circle of entries that wait commits whole, up to `projectionCircleRows`

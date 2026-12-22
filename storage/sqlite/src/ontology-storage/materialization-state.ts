@@ -42,12 +42,7 @@ import {
   type SqliteStoredOverrideRow,
   storedSourceAssertion,
 } from "./shared"
-import {
-  activeSourceRows,
-  PROJECT_SOURCE_ROWS_JOIN,
-  SOURCE_ASSERTION_COLUMNS,
-  SOURCE_ROWS_JOIN,
-} from "./source-roots"
+import { activeSourceRows, SOURCE_ASSERTION_COLUMNS, SOURCE_ROWS_JOIN } from "./source-roots"
 
 export const SQLITE_MATERIALIZATION_WORK_TABLE = "ontology_materialization_work"
 
@@ -498,65 +493,6 @@ export class SqliteMaterializationStateReader {
         finishScopeAccumulator(accumulators.get(linkScopeSortKey(source, linkId))!)
       ),
       effective,
-    }
-  }
-
-  *incidentLinks(
-    objects: readonly OntologyObjectRef[],
-    pageRows: number
-  ): Iterable<OntologyLinkRef[]> {
-    if (objects.length === 0) return
-    const values = objects.map(() => "(?, ?)").join(", ")
-    const args = objects.flatMap((ref) => [ref.objectTypeId, ref.primaryId])
-    let cursor: string | null = null
-    while (true) {
-      const rows = this.db
-        .query(
-          `
-            WITH requested(object_type_id, primary_id) AS (VALUES ${values}),
-            authority_links AS (
-              SELECT source_type_id, source_id, link_id, target_type_id, target_id
-              FROM links WHERE project_id = ?
-              UNION
-              SELECT source_type_id, source_primary_id, link_id, target_type_id, target_primary_id
-              FROM ontology_link_overrides
-              WHERE project_id = ?
-              UNION
-              SELECT rows.source_type_id, rows.source_primary_id, rows.link_id,
-                rows.target_type_id, rows.target_primary_id
-              FROM ontology_source_rows AS rows
-              ${PROJECT_SOURCE_ROWS_JOIN}
-              WHERE rows.entity_kind = 'link'
-            ), selected AS (
-              SELECT DISTINCT links.*,
-                ${linkSortExpression("links")} AS sort_key
-              FROM authority_links AS links
-              WHERE EXISTS (
-                SELECT 1 FROM requested
-                WHERE (requested.object_type_id = links.source_type_id
-                    AND requested.primary_id = links.source_id)
-                   OR (requested.object_type_id = links.target_type_id
-                    AND requested.primary_id = links.target_id)
-              )
-            )
-            SELECT * FROM selected
-            WHERE (? IS NULL OR sort_key > ?)
-            ORDER BY sort_key
-            LIMIT ?
-          `
-        )
-        .all(
-          ...args,
-          this.projectId,
-          this.projectId,
-          this.projectId,
-          cursor,
-          cursor,
-          pageRows
-        ) as (EffectiveLinkRow & { readonly sort_key: string })[]
-      if (rows.length === 0) break
-      yield rows.map(linkRefFromColumns)
-      cursor = rows[rows.length - 1]?.sort_key ?? null
     }
   }
 

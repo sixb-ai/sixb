@@ -1,5 +1,5 @@
 import type { OntologyLinkRef } from "../../../materialization/model"
-import { linkScopeSortKey, projectionEntityKey } from "../../../materialization/refs"
+import { linkScopeSortKey, objectRefKey, projectionEntityKey } from "../../../materialization/refs"
 import { assertSourceApplying, assertSourceChunk } from "../provider"
 import type {
   OntologySourceRecord,
@@ -23,6 +23,15 @@ export function writeSourceChunk(state: InMemoryOntologyState, input: WriteSourc
     dropRoot(state, source, projectionEntityKey(write.root))
     addRoot(state, source, write)
   }
+
+  for (const ref of input.linksPending?.added ?? []) {
+    source.linksPending.set(objectRefKey(ref), structuredClone(ref))
+  }
+  for (const ref of input.linksPending?.settled ?? []) {
+    source.linksPending.delete(objectRefKey(ref))
+  }
+  // The run has reviewed them all, whichever run left them.
+  if (input.step.kind === "closes") source.linksPending.clear()
 }
 
 function moveSource(
@@ -42,6 +51,7 @@ function moveSource(
     lastCommitId: input.commitId,
     updatedAt: input.committedAt,
     roots: current?.roots ?? new Map(),
+    linksPending: current?.linksPending ?? new Map(),
   }
   state.sources.set(projectEntityKey(input.projectId, input.source.projectionId), moved)
   return moved

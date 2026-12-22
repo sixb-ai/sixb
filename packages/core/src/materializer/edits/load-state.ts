@@ -1,13 +1,14 @@
 import type { OntologyObjectRef } from "../../materialization/model"
 import { linkRefKey, objectRefKey } from "../../materialization/refs"
 import type {
+  IncidentLinkKind,
   MaterializationLinkState,
   MaterializationSession,
   MaterializationStateRequestChunk,
   OntologyMaterializationStorage,
 } from "../../storage/ontology"
 import type { MaterializerContext } from "../context"
-import { loadState, oneStateRequest } from "../effective/load-state"
+import { incidentLinkPages, loadState, oneStateRequest } from "../effective/load-state"
 import { resolveEffectiveLinkSlotMember, usableLinkSlotOverride } from "../effective/resolve"
 import { buildEditReadSet, isKnownLinkRef, linkCardinality } from "./read-set"
 import { WorkingUniqueValues } from "./unique-values"
@@ -66,23 +67,23 @@ export async function loadEditWorkingState(
         ) {
           state.links.edges.set(key, workingLinkEdgeFromState(link))
         }
-        if (request.incidentObjects.length > 0) incidentLinks.set(key, link)
+        if (request.incidentLinks) incidentLinks.set(key, link)
       }
     }
   }
 
-  await read(readSet)
-
-  const appearing = appearingObjects(operations, state.objects)
-  if (appearing.length > 0) {
-    await read({
-      objects: [],
-      links: [],
-      linkScopes: [],
-      incidentObjects: appearing,
-      points: [],
-    })
+  async function readIncident(
+    kind: IncidentLinkKind,
+    objects: readonly OntologyObjectRef[]
+  ): Promise<void> {
+    for await (const links of incidentLinkPages(context, storage, session, { kind, objects })) {
+      await read({ objects: [], links: [], linkScopes: [], points: [], incidentLinks: links })
+    }
   }
+
+  await read(readSet)
+  await readIncident("effective", existingObjects(operations, state.objects))
+  await readIncident("asserted", appearingObjects(operations, state.objects))
 
   await mergeMissingLinkSlotEndpoints(context, storage, session, state)
 
@@ -102,6 +103,20 @@ export async function loadEditWorkingState(
 }
 
 /**
+ * The deleted objects that exist, whose links go with them. A link that something asserts and that
+ * does not exist lacks its other end, or an edit hides it: it stays so whatever becomes of this one.
+ */
+function existingObjects(
+  operations: Parameters<typeof buildEditReadSet>[1],
+  objects: LoadingEditWorkingState["objects"]
+): OntologyObjectRef[] {
+  const deleted = operations.flatMap((operation) =>
+    operation.kind === "object.delete" ? [operation.ref] : []
+  )
+  return distinctObjects(deleted).filter((ref) => objects.get(objectRefKey(ref))?.before)
+}
+
+/**
  * The objects created, upserted or restored that do not exist yet. An operation on one that exists
  * changes no link, so it neither reads its links nor holds the objects they belong to.
  */
@@ -109,12 +124,12 @@ function appearingObjects(
   operations: Parameters<typeof buildEditReadSet>[1],
   objects: LoadingEditWorkingState["objects"]
 ): OntologyObjectRef[] {
-  const appearing = new Map<string, OntologyObjectRef>()
-  for (const { ref } of operations.filter(isRevivingObjectOperation)) {
-    const key = objectRefKey(ref)
-    if (objects.get(key)?.before === null) appearing.set(key, ref)
-  }
-  return [...appearing.values()]
+  const revived = operations.filter(isRevivingObjectOperation).map(({ ref }) => ref)
+  return distinctObjects(revived).filter((ref) => objects.get(objectRefKey(ref))?.before === null)
+}
+
+function distinctObjects(refs: readonly OntologyObjectRef[]): OntologyObjectRef[] {
+  return [...new Map(refs.map((ref) => [objectRefKey(ref), ref])).values()]
 }
 
 function isRevivingObjectOperation(
@@ -182,7 +197,6 @@ async function mergeIncidentState(
       objects: [],
       links: [],
       linkScopes: missingScopes,
-      incidentObjects: [],
       points: [],
     })
   }
@@ -252,7 +266,6 @@ async function mergeMissingEndpoints(
     existenceOnly: [...missing].filter(([key]) => !sources.has(key)).map(([, ref]) => ref),
     links: [],
     linkScopes: [],
-    incidentObjects: [],
     points: [],
   })
 }

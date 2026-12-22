@@ -8,6 +8,7 @@ import type {
   GetActiveOntologySourceInput,
   ListActiveOntologySourcesInput,
   ListCreatedObjectsInput,
+  ListLinksPendingInput,
   ListSourceScopeLinksInput,
   LiveSourceRoot,
   OntologySourceRecord,
@@ -29,6 +30,7 @@ import {
 } from "./shared"
 import {
   createdObjectRows,
+  listLinksPending,
   listScopeLinks,
   liveRootPage,
   liveRootPages,
@@ -77,19 +79,25 @@ export class PgOntologySourceStorage implements OntologySourceStorage {
     assertPositiveInteger(input.pageRows, "Live source root page rows")
 
     yield* liveRootPages(
-      (after) => this.runRootOperation((sql) => liveRootPage(sql, input, after)),
+      (after) => this.runRootOperation((sql) => liveRootPage(sql, input, after), "scan"),
       input.pageRows
     )
   }
 
   async readRoots(input: ReadSourceRootsInput): Promise<readonly StoredSourceRoot[]> {
     assertProjectAndSource(input)
-    return this.runRootOperation((sql) => readStoredRoots(sql, input))
+    return this.runRootOperation((sql) => readStoredRoots(sql, input), "short")
   }
 
   async listScopeLinks(input: ListSourceScopeLinksInput): Promise<readonly SourceScopeLink[]> {
     assertNonblank(input.projectId, "Source scope links project id")
-    return this.runRootOperation((sql) => listScopeLinks(sql, input))
+    return this.runRootOperation((sql) => listScopeLinks(sql, input), "short")
+  }
+
+  async listLinksPending(input: ListLinksPendingInput): Promise<readonly OntologyObjectRef[]> {
+    assertProjectAndSource(input)
+    assertPositiveInteger(input.limit, "Links pending limit")
+    return this.runRootOperation((sql) => listLinksPending(sql, input), "short")
   }
 
   async listCreatedObjects(input: ListCreatedObjectsInput): Promise<readonly OntologyObjectRef[]> {
@@ -97,7 +105,7 @@ export class PgOntologySourceStorage implements OntologySourceStorage {
     assertTimestamp(input.editedBefore, "Created objects editedBefore", true)
     assertPositiveInteger(input.limit, "Created objects limit")
 
-    const rows = await this.runRootOperation((sql) => createdObjectRows(sql, input))
+    const rows = await this.runRootOperation((sql) => createdObjectRows(sql, input), "scan")
     return rows.map((row) => ({ objectTypeId: input.objectTypeId, primaryId: row.primary_id }))
   }
 

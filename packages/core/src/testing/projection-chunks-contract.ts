@@ -53,6 +53,7 @@ export interface ProjectionChunksContractProvider<TStorage extends Storage> {
 }
 
 const PROJECT = "projection-chunks-contract"
+const VISITORS = ["p0", "p1", "p2", "p3"]
 
 const Team = defineObjectType({
   id: "ChunkContractTeam",
@@ -818,26 +819,232 @@ export function runProjectionChunksContractSuite<TStorage extends Storage>(
         expect(await project.links()).toEqual(["p0 desk t0", "p0 visits t0"])
       })
     })
+  })
 
-    test("split where the objects they remove carry more links than a commit should hold", async () => {
-      await withProject({ rows: 2, links: 4, inFlight: 1 }, async (project) => {
-        const count = 3
-        await project.run(peopleProjection.id, 1, persons(count))
-        await project.run(teamsProjection.id, 1, [team("t0"), team("t1")])
-        await project.run(
-          visitsProjection.id,
-          1,
-          persons(count).flatMap((_, index) =>
-            ["t0", "t1"].map((id) => linkEntry(linkTo(`p${index}`, "visits", id)))
-          )
-        )
-        expect(await project.links()).toHaveLength(count * 2)
+  // Five links around each team, from two projections, and two in a commit.
+  describe(`${name} projection chunks of objects with more links than a commit holds`, () => {
+    const options = { rows: 10, links: 2 }
 
-        const commits = await project.run(teamsProjection.id, 2, [])
-        expect(commits.map(({ eventCount }) => eventCount)).toEqual([count + 1, count + 1, 0])
+    test("show their links after them, and hide them before they go", async () => {
+      await withProject(options, async (project) => {
+        await project.linkTeams()
+
+        const appears = await project.run(teamsProjection.id, 1, [team("h0")])
+        expect(appears.map(({ eventCount }) => eventCount)).toEqual([3, 2, 1, 0])
+        expect(await project.links()).toEqual(linksAround("h0"))
+
+        const goes = await project.run(teamsProjection.id, 2, [])
+        expect(goes.map(({ eventCount }) => eventCount)).toEqual([2, 2, 1, 1, 0])
+        expect(await project.links()).toEqual([])
+
+        const types = (await project.rawEvents()).map(({ type }) => type)
+        // Events of one commit have no order between an object's and its links'.
+        const ofTeam = types.slice(types.length - 12)
+        expect(ofTeam.slice(0, 3)).toContain("object.created")
+        expect(ofTeam.filter((type) => type !== "object.created")).toEqual([
+          ...Array(5).fill("link.created"),
+          ...Array(5).fill("link.deleted"),
+          "object.deleted",
+        ])
+      })
+    })
+
+    // Removal proof: in `applyLinks`, leave `linksPending` empty, and nothing remembers the links a
+    // run stopped at. In `close` of `source-run.ts`, close without `showLinksPending`: same.
+    const outcomes = [
+      { ends: "go on under the same version", held: true, resumes: true },
+      { ends: "end under a version that holds it", held: true, resumes: false },
+      { ends: "end under one that does not", held: false, resumes: false },
+    ]
+    for (const { ends, held, resumes } of outcomes) {
+      test(`show them from wherever a run stopped, and ${ends}`, async () => {
+        await withProject(options, async (project) => {
+          await project.linkTeams()
+          const teams: string[] = []
+
+          // One team for each commit the run can stop after.
+          for (const [stop, hub] of ["h0", "h1", "h2"].entries()) {
+            const version = stop * 2 + 1
+            const read = [...teams, hub].map(team)
+            await project.run(teamsProjection.id, version, read, { stopsAfter: stop + 1 })
+            expect(await project.object(Team.id, hub)).not.toBeNull()
+
+            if (held) teams.push(hub)
+            await project.run(
+              teamsProjection.id,
+              resumes ? version : version + 1,
+              teams.map(team),
+              {
+                resumes,
+              }
+            )
+            expect(await project.objects(Team.id)).toEqual(teams)
+            expect(await project.links()).toEqual(linksAround(...teams))
+          }
+
+          const { links } = replayEvents(await project.rawEvents())
+          expect(links).toEqual(linksAround(...teams))
+        })
+      })
+
+      test(`hide them from wherever a run stopped, and ${held && !resumes ? "bring them back" : ends}`, async () => {
+        await withProject(options, async (project) => {
+          await project.linkTeams()
+          const teams = ["h0", "h1", "h2", "h3"]
+          await project.run(teamsProjection.id, 1, teams.map(team))
+
+          for (const [stop, hub] of ["h0", "h1", "h2", "h3"].entries()) {
+            const version = stop * 2 + 2
+            const without = teams.filter((id) => id !== hub)
+            await project.run(teamsProjection.id, version, without.map(team), {
+              stopsAfter: stop + 1,
+            })
+
+            // The last version holds it, unless it is the one that dropped it.
+            const back = held && !resumes
+            if (!back) teams.splice(teams.indexOf(hub), 1)
+            await project.run(
+              teamsProjection.id,
+              resumes ? version : version + 1,
+              teams.map(team),
+              {
+                resumes,
+              }
+            )
+            expect(await project.objects(Team.id)).toEqual(teams)
+            expect(await project.links()).toEqual(linksAround(...teams))
+          }
+
+          const { links } = replayEvents(await project.rawEvents())
+          expect(links).toEqual(linksAround(...teams))
+        })
+      })
+    }
+
+    for (const appears of [true, false]) {
+      test(`end as one commit does when edits come between those that ${appears ? "show" : "hide"} them`, async () => {
+        const edited = async (project: Project, stopsAfter?: number) => {
+          await project.linkTeams()
+          const teams = ["h0", "h1", "h2", "h3", "h4"].map(team)
+          if (!appears) await project.run(teamsProjection.id, 1, teams)
+
+          const read = appears ? teams : []
+          const stops = stopsAfter === undefined ? {} : { stopsAfter }
+          if (stopsAfter !== undefined || appears) {
+            await project.run(teamsProjection.id, 2, read, stops)
+          }
+          await editTeams(project)
+          await project.run(teamsProjection.id, stopsAfter === undefined ? 3 : 2, read, {
+            resumes: stopsAfter !== undefined,
+          })
+          return project.teamsAndLinks()
+        }
+
+        let whole: Awaited<ReturnType<Project["teamsAndLinks"]>> | undefined
+        await withProject({ rows: 10 }, async (project) => {
+          whole = await edited(project)
+        })
+        await withProject(options, async (project) => {
+          expect(await edited(project, 2)).toEqual(whole!)
+        })
+      })
+    }
+
+    test("bring back the links of an object an edit created, once a version holds it", async () => {
+      await withProject(options, async (project) => {
+        await project.linkTeams()
+        await project.edit({
+          id: "create",
+          kind: "object.upsert",
+          ref: { objectTypeId: Team.id, primaryId: "h0" },
+          properties: { name: "h0" },
+        })
+        const sourceReadAt = "2027-01-01T00:00:00.000Z"
+
+        // No root of the source stands for it while its links go.
+        await project.run(teamsProjection.id, 1, [], { sourceReadAt, stopsAfter: 1 })
+        expect(await project.links()).toHaveLength(3)
+
+        await project.run(teamsProjection.id, 2, [team("h0")], { sourceReadAt })
+        expect(await project.links()).toEqual(linksAround("h0"))
+
+        await project.run(teamsProjection.id, 3, [], { sourceReadAt })
+        expect(await project.objects(Team.id)).toEqual([])
         expect(await project.links()).toEqual([])
       })
     })
+
+    test("take a value from one that goes, and exchange those of several that stay", async () => {
+      await withProject({ rows: 2, links: 1 }, async (project) => {
+        const reports = Array.from({ length: 4 }, (_, index) => `r${index}`)
+        const read = (rows: readonly PersonRow[]) => [
+          ...rows,
+          ...reports.map((id, index) => ({ id, manager: `p${index % 2}` })),
+        ]
+        await project.run(
+          peopleProjection.id,
+          1,
+          read([
+            { id: "p0", badge: "0" },
+            { id: "p1", badge: "1" },
+            { id: "p2", badge: "2" },
+          ]).map(person)
+        )
+
+        const next = read([
+          { id: "p1", badge: "2" },
+          { id: "p2", badge: "1" },
+          { id: "p3", badge: "0" },
+        ])
+        await project.run(peopleProjection.id, 2, next.map(person))
+        expect(await project.objects(Person.id)).toEqual(["p1", "p2", "p3", ...reports])
+        expect(await project.links()).toEqual(["r1 manager p1", "r3 manager p1"])
+      })
+    })
+
+    // They meet only where commits run side by side.
+    const { waitForLockWait } = provider
+    if (waitForLockWait) {
+      const ref = { objectTypeId: Team.id, primaryId: "h0" }
+
+      // Removal proof: name the objects in `writes` in `incidentLinkLocks`. The run then waits for the
+      // edit, which waits for the run.
+      test("show their links beside an edit of the object", async () => {
+        await withProject(options, async (project) => {
+          await project.linkTeams()
+          await project.run(teamsProjection.id, 1, [team("h0")], { stopsAfter: 1 })
+
+          const patch = { set: { name: "renamed" }, unset: [], reset: [] }
+          const edit = await project.holdEdit({ id: "e", kind: "object.patch", ref, ...patch })
+          await project.run(teamsProjection.id, 1, [team("h0")], { resumes: true })
+          edit.release()
+          await edit.committed
+
+          expect(await project.links()).toEqual(linksAround("h0"))
+          expect((await project.object(Team.id, "h0"))?.properties.name).toBe("renamed")
+        })
+      })
+
+      // Removal proof: read the page as `incidentLinks` in `applyLinks`, which locks no end of them.
+      // The link the edit deletes is not there yet, so nothing else makes the two meet.
+      test("leave out a link an edit deletes beside them", async () => {
+        await withProject(options, async (project, storage) => {
+          await project.linkTeams()
+          await project.run(teamsProjection.id, 1, [team("h0")], { stopsAfter: 1 })
+
+          const link = linkTo("p3", "visits", "h0")
+          const edit = await project.holdEdit({ id: "e", kind: "link.delete", ref: link })
+          const running = project.run(teamsProjection.id, 1, [team("h0")], { resumes: true })
+          await waitForLockWait(storage, running)
+          edit.release()
+          await Promise.all([edit.committed, running])
+
+          expect(await project.links()).toEqual(
+            linksAround("h0").filter((held) => held !== "p3 visits h0")
+          )
+        })
+      })
+    }
   })
 
   describe(`${name} projection chunks that remove what their dataset misses`, () => {
@@ -905,6 +1112,37 @@ export function runProjectionChunksContractSuite<TStorage extends Storage>(
       })
     }
   })
+}
+
+type Project = ReturnType<typeof openProject>
+
+/** What `linkTeams` links to each of these teams, once it exists. */
+function linksAround(...teams: readonly string[]): string[] {
+  return teams
+    .flatMap((id) => [
+      `p${id.slice(1)} team ${id}`,
+      ...VISITORS.map((visitor) => `${visitor} visits ${id}`),
+    ])
+    .sort()
+}
+
+/** An edit of each kind that meets the links of a team, each on a team of its own. */
+async function editTeams(project: Project): Promise<void> {
+  const ref = (primaryId: string) => ({ objectTypeId: Team.id, primaryId })
+  await project.edit(
+    {
+      id: "patch",
+      kind: "object.patch",
+      ref: ref("h0"),
+      set: { name: "renamed" },
+      unset: [],
+      reset: [],
+    },
+    { id: "unlink", kind: "link.delete", ref: linkTo("p3", "visits", "h1") },
+    { id: "delete", kind: "object.delete", ref: ref("h2") }
+  )
+  await project.edit({ id: "delete", kind: "object.delete", ref: ref("h3") })
+  await project.edit({ id: "restore", kind: "object.restore", ref: ref("h3") })
 }
 
 function openProject(storage: Storage, options: ProjectOptions) {
@@ -1049,73 +1287,110 @@ function openProject(storage: Storage, options: ProjectOptions) {
     return rows.map(({ envelope }) => envelope)
   }
 
+  /** Runs one version to its end, or to where it stops; returns its commits in order. */
+  async function runVersion(
+    projectionId: string,
+    version: number,
+    entries: readonly Entry[],
+    run: RunOptions = {},
+    onFirstCommit?: (execution: ProjectionExecution) => Promise<void>
+  ): Promise<readonly ProjectionCommitResult[]> {
+    const definition = run.definitions ?? definitions
+    const id = runId(projectionId, version)
+    const resolved = definition.projections.resolveSource(projectionId)
+    const datasetVersion = {
+      datasetId: resolved.datasetId,
+      versionId: `v${version}`,
+      createdAt: `2026-04-${String(version).padStart(2, "0")}T00:00:00.000Z`,
+    }
+
+    const { execution } = run.resumes
+      ? await reclaimTestProjectionRun(projectionRuns, {
+          projectId: PROJECT,
+          execution: stopped.get(projectionId)!.execution,
+        })
+      : await startRun(projectionId, { id, datasetVersion, resolved })
+    const bound = await projector(definition, projectionId, id)
+    const attempt = { bound, source: { projectionId }, datasetVersion, execution }
+
+    const active = run.changes ? await source(projectionId) : null
+    const commits: ProjectionCommitResult[] = []
+    const stop = new Error("The attempt stopped.")
+    const taken = Promise.withResolvers<void>()
+    try {
+      await bound.projections.replace({
+        source: { projectionId },
+        datasetVersion,
+        execution,
+        entries: (async function* () {
+          for (const [index, value] of entries.entries()) {
+            // Another execution takes the run over while this one reads on.
+            if (onFirstCommit && index === 2) await taken.promise
+            yield value
+          }
+        })(),
+        ...(active ? { base: { lastCommitId: active.lastCommitId } } : {}),
+        ...(run.sourceReadAt ? { sourceReadAt: run.sourceReadAt } : {}),
+        onCommit: (commit) => {
+          commits.push(commit)
+          if (commits.length === 1) onFirstCommit?.(execution).then(taken.resolve, taken.reject)
+          if (commits.length === run.stopsAfter) throw stop
+        },
+      })
+    } catch (error) {
+      if (error !== stop) {
+        if (!onFirstCommit) await endRun(attempt)
+        throw error
+      }
+      stopped.set(projectionId, attempt)
+      return commits
+    }
+
+    stopped.delete(projectionId)
+    await endRun(attempt)
+    return commits
+  }
+
+  /** The links of people that exist. */
+  async function links(): Promise<string[]> {
+    const rows = await storage.objects.listIncidentLinksBatch({
+      projectId: PROJECT,
+      items: (await objects(Person.id)).map(({ primaryId }) => ({
+        objectTypeId: Person.id,
+        objectId: primaryId,
+      })),
+    })
+    return rows.map(({ sourceId, linkId, targetId }) => `${sourceId} ${linkId} ${targetId}`).sort()
+  }
+
   return {
     projectionRuns,
     source,
     rawEvents,
+    links,
+    run: runVersion,
 
-    /** Runs one version to its end, or to where it stops; returns its commits in order. */
-    async run(
-      projectionId: string,
-      version: number,
-      entries: readonly Entry[],
-      run: RunOptions = {},
-      onFirstCommit?: (execution: ProjectionExecution) => Promise<void>
-    ): Promise<readonly ProjectionCommitResult[]> {
-      const definition = run.definitions ?? definitions
-      const id = runId(projectionId, version)
-      const resolved = definition.projections.resolveSource(projectionId)
-      const datasetVersion = {
-        datasetId: resolved.datasetId,
-        versionId: `v${version}`,
-        createdAt: `2026-04-${String(version).padStart(2, "0")}T00:00:00.000Z`,
+    /** Five people and their links to teams that no projection asserts yet: see `linksAround`. */
+    async linkTeams(): Promise<void> {
+      const teams = ["h0", "h1", "h2", "h3", "h4"]
+      await runVersion(
+        peopleProjection.id,
+        1,
+        teams.map((id, index) => person({ id: `p${index}`, team: id }))
+      )
+      await runVersion(
+        visitsProjection.id,
+        1,
+        teams.flatMap((id) => VISITORS.map((visitor) => linkEntry(linkTo(visitor, "visits", id))))
+      )
+    },
+
+    async teamsAndLinks() {
+      const teams = await objects(Team.id)
+      return {
+        teams: teams.map(({ primaryId, properties }) => ({ primaryId, properties })),
+        links: await links(),
       }
-
-      const { execution } = run.resumes
-        ? await reclaimTestProjectionRun(projectionRuns, {
-            projectId: PROJECT,
-            execution: stopped.get(projectionId)!.execution,
-          })
-        : await startRun(projectionId, { id, datasetVersion, resolved })
-      const bound = await projector(definition, projectionId, id)
-      const attempt = { bound, source: { projectionId }, datasetVersion, execution }
-
-      const active = run.changes ? await source(projectionId) : null
-      const commits: ProjectionCommitResult[] = []
-      const stop = new Error("The attempt stopped.")
-      const taken = Promise.withResolvers<void>()
-      try {
-        await bound.projections.replace({
-          source: { projectionId },
-          datasetVersion,
-          execution,
-          entries: (async function* () {
-            for (const [index, value] of entries.entries()) {
-              // Another execution takes the run over while this one reads on.
-              if (onFirstCommit && index === 2) await taken.promise
-              yield value
-            }
-          })(),
-          ...(active ? { base: { lastCommitId: active.lastCommitId } } : {}),
-          ...(run.sourceReadAt ? { sourceReadAt: run.sourceReadAt } : {}),
-          onCommit: (commit) => {
-            commits.push(commit)
-            if (commits.length === 1) onFirstCommit?.(execution).then(taken.resolve, taken.reject)
-            if (commits.length === run.stopsAfter) throw stop
-          },
-        })
-      } catch (error) {
-        if (error !== stop) {
-          if (!onFirstCommit) await endRun(attempt)
-          throw error
-        }
-        stopped.set(projectionId, attempt)
-        return commits
-      }
-
-      stopped.delete(projectionId)
-      await endRun(attempt)
-      return commits
     },
 
     /** Another commit overtakes the next one, which has to run again. */
@@ -1154,19 +1429,6 @@ function openProject(storage: Storage, options: ProjectOptions) {
 
     async emails() {
       return (await objects(Person.id)).map(({ properties }) => properties.email)
-    },
-
-    async links(): Promise<string[]> {
-      const rows = await storage.objects.listIncidentLinksBatch({
-        projectId: PROJECT,
-        items: (await objects(Person.id)).map(({ primaryId }) => ({
-          objectTypeId: Person.id,
-          objectId: primaryId,
-        })),
-      })
-      return rows
-        .map(({ sourceId, linkId, targetId }) => `${sourceId} ${linkId} ${targetId}`)
-        .sort()
     },
 
     async heldVersions(projectionId: string): Promise<string[]> {

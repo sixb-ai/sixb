@@ -66,7 +66,6 @@ export class WorkingUniqueValues {
       objects: [],
       links: [],
       linkScopes: [],
-      incidentObjects: [],
       points: [],
       uniqueValues: requested,
     }
@@ -163,7 +162,6 @@ export async function assertValuesUnclaimed(
     objects: [],
     links: [],
     linkScopes: [],
-    incidentObjects: [],
     points: [],
     uniqueValues: values,
   }

@@ -47,6 +47,12 @@ import type { ActiveOntologySource, OntologySourceRecord, WriteSourceChunkInput 
 
 export { assertMaterializationHeader } from "./provider-header-validation"
 export {
+  type FoundIncidentLink,
+  type IncidentLinkEnd,
+  incidentLinkEnds,
+  incidentLinkPage,
+} from "./provider-incident-links"
+export {
   assertNonblank,
   assertNonnegativeInteger,
   assertPositiveInteger,

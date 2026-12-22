@@ -1,4 +1,8 @@
-import type { OntologyLinkRef, ProjectionSourceRef } from "@sixb/core/internal/materialization"
+import type {
+  OntologyLinkRef,
+  OntologyObjectRef,
+  ProjectionSourceRef,
+} from "@sixb/core/internal/materialization"
 import { projectionEntityKey } from "@sixb/core/internal/materialization"
 import {
   assertSourceApplying,
@@ -8,6 +12,7 @@ import {
 } from "@sixb/core/internal/ontology-storage-provider"
 import type {
   ListCreatedObjectsInput,
+  ListLinksPendingInput,
   ListSourceScopeLinksInput,
   LiveSourceRoot,
   ReadSourceRootsInput,
@@ -19,7 +24,12 @@ import type {
 } from "@sixb/core/storage"
 import type { SQLClient } from "../pg-client"
 import { pipelined } from "../transactions"
-import { jsonParameter, jsonTupleExpression, linkRefFromColumns } from "./shared"
+import {
+  jsonParameter,
+  jsonTupleExpression,
+  linkRefFromColumns,
+  objectRefFromColumns,
+} from "./shared"
 import { PUBLISHED } from "./source-roots"
 
 interface SourceOwner {
@@ -229,6 +239,7 @@ export async function writeSourceChunk(
       ? deleteRoots(sql, input, input.deletes.map(projectionEntityKey))
       : {}),
     ...(input.writes.length > 0 ? writeRoots(sql, input) : {}),
+    ...writeLinksPending(sql, input),
   })
 }
 
@@ -401,6 +412,60 @@ function sourceRows({ root, assertions }: SourceRootWrite) {
       payload: sourceAssertionPayload(assertion),
     }
   })
+}
+
+/** A closing commit leaves none: the run has reviewed them all, whichever run left them. */
+function writeLinksPending(sql: SQLClient, input: WriteSourceChunkInput) {
+  const { projectId, source, step, linksPending } = input
+  const ofSource = sql`project_id = ${projectId} AND source_id = ${source.projectionId}`
+  if (step.kind === "closes") {
+    return { linksReviewed: sql`DELETE FROM ontology_links_pending WHERE ${ofSource}` }
+  }
+
+  const { added = [], settled = [] } = linksPending ?? {}
+  return {
+    ...(added.length > 0
+      ? {
+          linksAdded: sql`
+            INSERT INTO ontology_links_pending (project_id, source_id, object_type_id, primary_id)
+            SELECT ${projectId}, ${source.projectionId}, object_type_id, primary_id
+            FROM ${namedObjects(sql, added)}
+            ON CONFLICT DO NOTHING
+          `,
+        }
+      : {}),
+    ...(settled.length > 0
+      ? {
+          linksSettled: sql`
+            DELETE FROM ontology_links_pending AS pending USING ${namedObjects(sql, settled)}
+            WHERE ${ofSource} AND pending.object_type_id = named.object_type_id
+              AND pending.primary_id = named.primary_id
+          `,
+        }
+      : {}),
+  }
+}
+
+function namedObjects(sql: SQLClient, objects: readonly OntologyObjectRef[]) {
+  return sql`unnest(
+    ${objects.map(({ objectTypeId }) => objectTypeId)}::text[],
+    ${objects.map(({ primaryId }) => primaryId)}::text[]
+  ) AS named(object_type_id, primary_id)`
+}
+
+export async function listLinksPending(
+  sql: SQLClient,
+  input: ListLinksPendingInput
+): Promise<readonly OntologyObjectRef[]> {
+  const { objectTypeId = "", primaryId = "" } = input.after ?? {}
+  const rows = await sql<{ readonly object_type_id: string; readonly primary_id: string }[]>`
+    SELECT object_type_id, primary_id FROM ontology_links_pending
+    WHERE project_id = ${input.projectId} AND source_id = ${input.source.projectionId}
+      AND (object_type_id, primary_id) > (${objectTypeId}, ${primaryId})
+    ORDER BY object_type_id, primary_id
+    LIMIT ${input.limit}
+  `
+  return rows.map(objectRefFromColumns)
 }
 
 interface SourceLinkRow {

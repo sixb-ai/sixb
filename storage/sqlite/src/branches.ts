@@ -43,6 +43,7 @@ export const SQLITE_BRANCH_KEPT_TABLES = [
   "ontology_sources",
   "ontology_source_roots",
   "ontology_source_rows",
+  "ontology_links_pending",
   "ontology_type_shapes",
   "ontology_migration_runs",
   "ontology_migration_run_lanes",

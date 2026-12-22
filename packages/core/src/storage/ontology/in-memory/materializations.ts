@@ -5,7 +5,6 @@ import {
 import type {
   ExpectedLinkRevision,
   ExpectedObjectRevision,
-  OntologyLinkRef,
   OntologyObjectRef,
 } from "../../../materialization/model"
 import {
@@ -35,6 +34,8 @@ import type {
   ExpectedSourceRevision,
   ExpectedTimeseriesPointRevision,
   FinalizeMaterializationInput,
+  IncidentLinkPage,
+  ListIncidentLinksInput,
   LockMaterializationInput,
   MaterializationEventWorkRecord,
   MaterializationLinkScopeRevision,
@@ -115,7 +116,6 @@ export interface SessionState {
   vectorChangesStreamed: boolean
   applied: boolean
   appliedEventCount: number
-  incidentLinksByObject: Map<string, readonly OntologyLinkRef[]> | null
   linkSlotStates: Map<string, MaterializationLinkScopeState> | null
 }
 
@@ -183,7 +183,6 @@ export class InMemoryOntologyMaterializationStorage implements OntologyMateriali
       vectorChangesStreamed: false,
       applied: false,
       appliedEventCount: 0,
-      incidentLinksByObject: null,
       linkSlotStates: new Map(),
     }
     this.sessions.set(providerToken, session)
@@ -207,7 +206,6 @@ export class InMemoryOntologyMaterializationStorage implements OntologyMateriali
     session.applyWork.length = 0
     session.eventWork.length = 0
     session.outboxWrites.clear()
-    session.incidentLinksByObject = null
     session.linkSlotStates = null
     this.liveSessions.delete(session)
     session.lifecycle.complete(session.providerToken)
@@ -256,7 +254,7 @@ export class InMemoryOntologyMaterializationStorage implements OntologyMateriali
         yield { objects: [], links, linkScopes: [], points: [] }
       }
 
-      const incidentRefs = this.incidentLinkRefs(session, request.incidentObjects)
+      const incidentRefs = uniqueSorted(request.incidentLinks ?? [], linkRefKey, linkRefSortKey)
       for (let offset = 0; offset < incidentRefs.length; offset += input.pageRows) {
         this.requireSession(input.session)
         const refs = incidentRefs.slice(offset, offset + input.pageRows)
@@ -311,6 +309,11 @@ export class InMemoryOntologyMaterializationStorage implements OntologyMateriali
         if (points.length > 0) yield { objects: [], links: [], linkScopes: [], points }
       }
     }
+  }
+
+  async listIncidentLinks(input: ListIncidentLinksInput): Promise<IncidentLinkPage> {
+    const session = this.requireSession(input.session)
+    return this.reader.incidentLinks(session.header.commit.projectId, input)
   }
 
   async readState(input: ReadMaterializationStateInput): Promise<MaterializationState> {
@@ -751,22 +754,5 @@ export class InMemoryOntologyMaterializationStorage implements OntologyMateriali
     const computed = this.reader.linkSlotState(session.header.commit.projectId, source, linkId)
     session.linkSlotStates.set(key, computed)
     return structuredClone(computed)
-  }
-
-  private incidentLinkRefs(
-    session: SessionState,
-    objects: readonly OntologyObjectRef[]
-  ): readonly OntologyLinkRef[] {
-    if (objects.length === 0) return []
-    session.incidentLinksByObject ??= this.reader.incidentLinkIndex(session.header.commit.projectId)
-    const selected = new Map<string, OntologyLinkRef>()
-    for (const object of objects) {
-      for (const ref of session.incidentLinksByObject.get(objectRefKey(object)) ?? []) {
-        selected.set(linkRefSortKey(ref), ref)
-      }
-    }
-    return [...selected.entries()]
-      .sort(([left], [right]) => left.localeCompare(right))
-      .map(([, ref]) => ref)
   }
 }
