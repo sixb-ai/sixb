@@ -1,4 +1,4 @@
-import type { DomainEvent } from "@sixb/core"
+import type { DomainEvent, EventsSubscribeInput } from "@sixb/core"
 import { scopeKeysForEvent } from "@sixb/core/internal/event-scope"
 import type { StoredDomainEvent } from "@sixb/core/internal/events"
 import type { Elysia } from "elysia"
@@ -8,8 +8,6 @@ import type { SixbServer } from "../../server"
 import { decodeWsMessage, safeSend, wsRequestSixb, wsStateKey } from "../../utils/ws"
 import type { SharedSockets } from "./shared-sockets"
 import { SubscriptionHub } from "./subscription-hub"
-
-const DEFAULT_READ_LIMIT = 200
 
 interface EventSocketState {
   /** The first subscription replays from where the stream ended when the socket opened. */
@@ -62,9 +60,8 @@ export function parseSubscriptionMessage(payload: unknown):
 export function registerEventStreamRoutes(app: Elysia, server: SixbServer, shared: SharedSockets) {
   const events = server.getHost().events
   const states = new WeakMap<object, EventSocketState>()
-  const hub = new SubscriptionHub<StoredDomainEvent>({
-    subscribe: (deliver, trimmed) =>
-      events.subscribe({ from: "latest", onTrimmed: trimmed }, deliver),
+  const hub = new SubscriptionHub<StoredDomainEvent, Pick<EventsSubscribeInput, "types">>({
+    subscribe: (input, deliver) => events.subscribe(input, deliver),
     frames: (batch) => batch.map((event) => ({ type: "event", event })),
     expired: async () => ({
       type: "error",
@@ -145,50 +142,30 @@ export function registerEventStreamRoutes(app: Elysia, server: SixbServer, share
       }
 
       const filter = parsed.data
-      const topics = filter.topic ? [filter.topic] : undefined
-      const limit = filter.limit ?? DEFAULT_READ_LIMIT
       // Without a cursor, a later subscription on the same socket starts with live events.
-      const replayFrom =
-        filter.afterCursor === undefined ? state.replayFrom : { afterCursor: filter.afterCursor }
+      const afterCursor = filter.afterCursor ?? state.replayFrom?.afterCursor
       state.replayFrom = null
       try {
         await hub.subscribe(
           key,
           ws,
           {
+            filter: { types: filter.types },
+            afterCursor,
             matches: (event) =>
-              (!filter.topic || event.topic === filter.topic) &&
-              (!filter.types?.length || filter.types.includes(event.type)) &&
-              eventMatchesScope(event, filter),
+              (!filter.topic || event.topic === filter.topic) && eventMatchesScope(event, filter),
             // The execution facade owns per-event visibility: it withholds events the caller
             // cannot view and omits marked properties the caller is not cleared for, as markings
             // are when each batch is sent.
             view: (batch) => sixb.events.visible(batch),
-            replay: replayFrom
-              ? {
-                  afterCursor: replayFrom.afterCursor,
-                  read: async (afterCursor) => {
-                    const records = await events.read({
-                      afterCursor,
-                      limit,
-                      topics,
-                      types: filter.types,
-                    })
-                    return {
-                      records,
-                      cursor: records.at(-1)?.cursor,
-                      hasMore: records.length === limit,
-                    }
-                  },
-                }
-              : undefined,
+            batchRecords: filter.limit,
           },
           () =>
             safeSend(ws, {
               type: "subscribed",
               topic: filter.topic ?? null,
               types: filter.types ?? null,
-              afterCursor: replayFrom?.afterCursor ?? null,
+              afterCursor: afterCursor ?? null,
             })
         )
       } catch (error) {

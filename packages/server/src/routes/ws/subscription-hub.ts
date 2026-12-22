@@ -1,14 +1,23 @@
 import { StorageCursorExpiredError } from "@sixb/core/storage"
 
-const MAX_CLIENT_RECORDS = 1_000
-const MAX_CLIENT_BYTES = 1_048_576
+/** The records viewed and sent at a time. */
+const BATCH_RECORDS = 100
+
+/** The wait before a batch: what comes meanwhile goes in the next, and other sockets have their turn. */
+const BATCH_PAUSE_MS = 10
+
+/** What a socket may hold before the next batch waits for it to drain. */
 const MAX_SOCKET_BUFFERED_BYTES = 1_048_576
-const MAX_BATCH_RECORDS = 100
-const FLUSH_DELAY_MS = 10
+
+/** A socket that took nothing for this long is closed: its client left without saying so. */
+const STUCK_AFTER_MS = 30_000
+
+const DRAIN_CHECK_MS = 20
 
 interface HubSocket {
   send(message: string): unknown
   close(code?: number, reason?: string): unknown
+  /** The server's own socket, which says how much of what was sent it still holds. */
   readonly raw?: unknown
 }
 
@@ -16,413 +25,209 @@ interface HubRecord {
   readonly cursor: string
 }
 
-/** One retained stream, the event log or what runs logged, as the hub consumes and frames it. */
-export interface HubSource<T extends HubRecord> {
+/** A retained stream, the event log or what runs logged, as sockets receive it. */
+export interface HubSource<T extends HubRecord, TFilter> {
   /**
-   * Delivers records appended after the call. `trimmed` is called when the stream's retention
-   * passed the subscription before it delivered every record.
+   * Delivers the records after `afterCursor`, or those appended after the call. The next page waits
+   * for `deliver` to be done with the last. It fails when the stream no longer holds what follows the
+   * cursor. `onTrimmed` is called when retention passed the subscription before it delivered every
+   * record, between the pages before the gap and those after it.
    */
-  subscribe(deliver: (records: readonly T[]) => void, trimmed: () => void): Promise<() => void>
-  /** Socket frames for one flushed batch, in order. */
+  subscribe(
+    input: TFilter & { readonly afterCursor?: string; readonly onTrimmed: () => void },
+    deliver: (records: readonly T[]) => Promise<void>
+  ): Promise<() => void>
+  /** Socket frames for one batch, in order. */
   frames(records: readonly T[]): readonly unknown[]
   /**
-   * Frame for a client that missed records: its replay cursor left retention, or live delivery
-   * fell behind it. Live delivery continues after it.
+   * Frame for a client that missed records: its cursor left retention, or it fell behind it. Live
+   * delivery continues after it.
    */
   expired(): Promise<unknown>
 }
 
 /** One socket's view of the stream. */
-export interface HubSubscription<T extends HubRecord> {
-  matches(record: T): boolean
+export interface HubSubscription<T extends HubRecord, TFilter> {
+  /** What the source is asked for. */
+  readonly filter: TFilter
+  /** Starts after this record rather than with what comes next. */
+  readonly afterCursor?: string
+  /** Leaves out more than the source can. */
+  matches?(record: T): boolean
   /**
-   * The matching records of one outgoing batch as this socket may read them, in order: withheld
-   * records are left out, the others keep their cursor. It is applied as the batch is sent, so it
-   * reflects what the socket may read then, and may wait for what decides it. A batch it fails on
-   * is never sent unviewed: the stream closes there, so the client resumes from the last cursor it
-   * received. Omit to deliver matching records unchanged.
+   * The records of one outgoing batch as this socket may read them, in order: withheld records are
+   * left out, the others keep their cursor. It is applied as the batch is sent, so it reflects what
+   * the socket may read then, and may wait for what decides it. A batch it fails on is never sent
+   * unviewed: the stream closes there, so the client resumes from the last cursor it received. Omit
+   * to deliver matching records unchanged.
    */
   view?(records: readonly T[]): readonly T[] | Promise<readonly T[]>
-  /** Replays retained records after `afterCursor` (or from the oldest) before live ones. */
-  readonly replay?: {
-    readonly afterCursor: string | undefined
-    read(afterCursor: string | undefined): Promise<{
-      readonly records: readonly T[]
-      readonly cursor?: string
-      readonly hasMore: boolean
-    }>
-  }
-}
-
-interface ClientState<T extends HubRecord> {
-  readonly ws: HubSocket
-  readonly subscription: HubSubscription<T>
-  readonly queue: T[]
-  readonly queuedCursors: Set<string>
-  readonly pendingLive: T[]
-  readonly pendingCursors: Set<string>
-  readonly replayedPendingCursors: Set<string>
-  queuedBytes: number
-  pendingBytes: number
-  flushTimer: ReturnType<typeof setTimeout> | null
-  /** A batch is waiting for its view: the next one is sent after it, never before. */
-  sending: boolean
-  readonly queueProgressWaiters: Set<() => void>
-  catchingUp: boolean
-  /**
-   * Live delivery missed records: the frame that says so, sent after the records queued before the
-   * gap and before those after it. One frame stands for every gap before it.
-   */
-  expired: { after: number; readonly frame: Promise<unknown> } | undefined
-  /** The frame for a gap live delivery hit while this client replayed, sent when replay ends. */
-  expiredAfterReplay: Promise<unknown> | undefined
-  closed: boolean
+  /** The records viewed and sent at a time. */
+  readonly batchRecords?: number
 }
 
 /**
- * One subscription per server/project and stream, multiplexed to all connected clients
- * and released when the last one leaves. Each client has a bounded queue so a slow socket cannot
- * retain an unbounded portion of the process heap.
+ * The sockets that follow a stream. Each has its own subscription, and is sent the next batch once it
+ * took the last: a slow one goes at its own pace, reading again from storage what it is late for, so
+ * it holds back no other and keeps no more than a page in memory. Only one that takes nothing at all
+ * is closed.
  */
-export class SubscriptionHub<T extends HubRecord> {
-  private readonly clients = new Map<object, ClientState<T>>()
-  private readonly subscriptionGenerations = new WeakMap<object, number>()
-  private started: Promise<() => void> | null = null
+export class SubscriptionHub<T extends HubRecord, TFilter = object> {
+  private readonly streams = new Map<object, SocketStream<T, TFilter>>()
   private closed = false
 
-  constructor(private readonly source: HubSource<T>) {}
+  constructor(private readonly source: HubSource<T, TFilter>) {}
 
+  /** Replaces what the socket received before. `onSubscribed` is called before the first record. */
   async subscribe(
     key: object,
     ws: HubSocket,
-    subscription: HubSubscription<T>,
+    subscription: HubSubscription<T, TFilter>,
     onSubscribed: () => void
   ): Promise<void> {
     if (this.closed) throw new Error("Subscription hub is closed")
-    const generation = this.nextSubscriptionGeneration(key)
-    this.removeClient(key)
+    this.unsubscribe(key)
 
-    // The last client leaving while this waits releases the subscription it waited for.
-    let started: Promise<() => void>
-    do {
-      started = this.start()
-      try {
-        await started
-      } catch (error) {
-        if (this.closed || !this.isCurrentSubscription(key, generation)) return
-        throw error
-      }
-      if (this.closed || !this.isCurrentSubscription(key, generation)) return
-    } while (started !== this.started)
-
-    const state: ClientState<T> = {
-      ws,
-      subscription,
-      queue: [],
-      queuedCursors: new Set(),
-      pendingLive: [],
-      pendingCursors: new Set(),
-      replayedPendingCursors: new Set(),
-      queuedBytes: 0,
-      pendingBytes: 0,
-      flushTimer: null,
-      sending: false,
-      queueProgressWaiters: new Set(),
-      catchingUp: subscription.replay !== undefined,
-      expired: undefined,
-      expiredAfterReplay: undefined,
-      closed: false,
-    }
-    this.clients.set(key, state)
-    onSubscribed()
-
-    if (subscription.replay) {
-      void this.catchUp(key, state, subscription.replay)
-    }
+    const stream = new SocketStream(ws, this.source, subscription)
+    this.streams.set(key, stream)
+    await stream.start(onSubscribed)
   }
 
   unsubscribe(key: object): void {
-    this.nextSubscriptionGeneration(key)
-    this.removeClient(key)
-  }
-
-  private removeClient(key: object): void {
-    const state = this.clients.get(key)
-    if (!state) return
-    state.closed = true
-    if (state.flushTimer) clearTimeout(state.flushTimer)
-    this.notifyQueueProgress(state)
-    this.deleteClient(key)
-  }
-
-  private deleteClient(key: object): void {
-    this.clients.delete(key)
-    if (this.clients.size === 0) this.release()
-  }
-
-  private nextSubscriptionGeneration(key: object): number {
-    const generation = (this.subscriptionGenerations.get(key) ?? 0) + 1
-    this.subscriptionGenerations.set(key, generation)
-    return generation
-  }
-
-  private isCurrentSubscription(key: object, generation: number): boolean {
-    return this.subscriptionGenerations.get(key) === generation
+    this.streams.get(key)?.stop()
+    this.streams.delete(key)
   }
 
   async close(): Promise<void> {
     this.closed = true
-    for (const key of this.clients.keys()) this.unsubscribe(key)
-    this.release()
+    for (const key of this.streams.keys()) this.unsubscribe(key)
+  }
+}
+
+/** One subscription of one socket. */
+class SocketStream<T extends HubRecord, TFilter> {
+  private stopped = false
+  private unsubscribe: (() => void) | undefined
+  /** The last step taken to send something: the next one waits for it. */
+  private sending: Promise<void>
+  private started: () => void = () => {}
+
+  constructor(
+    private readonly ws: HubSocket,
+    private readonly source: HubSource<T, TFilter>,
+    private readonly subscription: HubSubscription<T, TFilter>
+  ) {
+    // Records may arrive before `start` said what comes first.
+    this.sending = new Promise((resolve) => {
+      this.started = resolve
+    })
   }
 
-  private start(): Promise<() => void> {
-    if (this.closed) return Promise.reject(new Error("Subscription hub is closed"))
-    if (!this.started) {
-      const started = this.source.subscribe(
-        (records) => this.deliverLive(records),
-        () => this.trimmed()
-      )
-      started.catch(() => {
-        if (this.started === started) this.started = null
-      })
-      this.started = started
+  /** Resolves once in place. A stream stopped meanwhile says nothing. */
+  async start(onSubscribed: () => void): Promise<void> {
+    try {
+      const expired = await this.subscribe()
+      if (this.stopped) return
+
+      onSubscribed()
+      if (expired) this.send(await this.source.expired())
+    } catch (error) {
+      if (!this.stopped) throw error
+    } finally {
+      this.started()
     }
-    return this.started
   }
 
-  private release(): void {
-    const started = this.started
-    this.started = null
-    started?.then(
-      (unsubscribe) => unsubscribe(),
-      () => undefined
+  stop(): void {
+    this.stopped = true
+    this.unsubscribe?.()
+  }
+
+  /** Whether the stream forgot what follows the cursor: it then goes on with what comes next. */
+  private async subscribe(): Promise<boolean> {
+    const { afterCursor } = this.subscription
+    try {
+      await this.subscribeFrom(afterCursor)
+      return false
+    } catch (error) {
+      if (afterCursor === undefined || !(error instanceof StorageCursorExpiredError)) throw error
+
+      await this.subscribeFrom(undefined)
+      return true
+    }
+  }
+
+  private async subscribeFrom(afterCursor: string | undefined): Promise<void> {
+    const unsubscribe = await this.source.subscribe(
+      {
+        ...this.subscription.filter,
+        ...(afterCursor === undefined ? {} : { afterCursor }),
+        onTrimmed: () => void this.next(async () => this.send(await this.source.expired())),
+      },
+      (records) => this.next(() => this.deliver(records))
     )
+
+    if (this.stopped) unsubscribe()
+    else this.unsubscribe = unsubscribe
   }
 
-  private deliverLive(records: readonly T[]): void {
-    for (const state of this.clients.values()) {
-      for (const record of records) {
-        if (!state.subscription.matches(record)) continue
-        if (state.catchingUp) this.enqueuePendingLive(state, record)
-        else this.enqueue(state, record)
+  /** Runs `step` once the steps before it are done. One that fails closes the stream. */
+  private next(step: () => Promise<void>): Promise<void> {
+    this.sending = this.sending.then(async () => {
+      if (this.stopped) return
+      try {
+        await step()
+      } catch (error) {
+        this.fail(1011, error instanceof Error ? error.message : String(error))
       }
+    })
+    return this.sending
+  }
+
+  private async deliver(records: readonly T[]): Promise<void> {
+    const { matches, batchRecords = BATCH_RECORDS } = this.subscription
+    const matching = matches ? records.filter((record) => matches(record)) : records
+
+    for (let from = 0; from < matching.length; from += batchRecords) {
+      await this.drained()
+      const batch = await this.viewed(matching.slice(from, from + batchRecords))
+      if (this.stopped) return
+
+      if (batch.length === 0) continue
+      for (const frame of this.source.frames(batch)) this.send(frame)
     }
   }
 
   /**
-   * Every client missed the records retention discarded before the hub delivered them. Each is told
-   * in order: after the records it was sent before the gap, before those after it.
+   * Resolves once the socket took enough of what it was sent for more, however long that takes. One
+   * that takes nothing any more is closed.
    */
-  private trimmed(): void {
-    const frame = this.source.expired()
-    // Each client's flush reports a failure, by closing its stream.
-    frame.catch(() => undefined)
+  private async drained(): Promise<void> {
+    await pause(BATCH_PAUSE_MS)
 
-    for (const state of this.clients.values()) {
-      if (state.closed) continue
-      if (state.catchingUp) {
-        state.expiredAfterReplay = frame
-        continue
-      }
-      state.expired = { after: state.queue.length, frame }
-      this.scheduleFlush(state)
-    }
-  }
+    let least = Number.POSITIVE_INFINITY
+    let movedAt = Date.now()
+    while (!this.stopped) {
+      const buffered = bufferedBytes(this.ws)
+      if (buffered <= MAX_SOCKET_BUFFERED_BYTES) return
 
-  private async catchUp(
-    key: object,
-    state: ClientState<T>,
-    replay: NonNullable<HubSubscription<T>["replay"]>
-  ): Promise<void> {
-    let afterCursor = replay.afterCursor
-    try {
-      let hasMore = true
-      while (hasMore) {
-        const page = await replay.read(afterCursor)
-        if (state.closed || this.clients.get(key) !== state) return
-
-        for (const record of page.records) {
-          if (state.pendingCursors.has(record.cursor)) {
-            state.replayedPendingCursors.add(record.cursor)
-          }
-          if (!state.subscription.matches(record)) continue
-          if (!(await this.enqueueReplay(state, record))) return
-        }
-        if (state.closed) return
-        afterCursor = page.cursor ?? afterCursor
-        hasMore = page.hasMore
-        if (hasMore && !page.cursor) {
-          throw new Error("A page said more follows, and not from where")
-        }
-      }
-
-      state.catchingUp = false
-      if (state.expiredAfterReplay) {
-        state.expired = { after: state.queue.length, frame: state.expiredAfterReplay }
-        state.expiredAfterReplay = undefined
-      }
-      const pendingLive = [...state.pendingLive]
-      const replayedPendingCursors = new Set(state.replayedPendingCursors)
-      state.pendingLive.length = 0
-      state.pendingCursors.clear()
-      state.replayedPendingCursors.clear()
-      state.pendingBytes = 0
-      for (const record of pendingLive) {
-        if (!replayedPendingCursors.has(record.cursor)) this.enqueue(state, record)
-      }
-    } catch (error) {
-      if (state.closed || this.clients.get(key) !== state) return
-      state.catchingUp = false
-      state.pendingLive.length = 0
-      state.pendingCursors.clear()
-      state.replayedPendingCursors.clear()
-      state.pendingBytes = 0
-
-      if (error instanceof StorageCursorExpiredError) {
-        state.expiredAfterReplay = undefined
-        try {
-          this.send(state, await this.source.expired())
-        } catch (resetError) {
-          this.fail(
-            state,
-            resetError instanceof Error ? resetError.message : String(resetError),
-            1011
-          )
-        }
+      if (buffered < least) {
+        least = buffered
+        movedAt = Date.now()
+      } else if (Date.now() - movedAt >= STUCK_AFTER_MS) {
+        this.fail(1013, "Stream client is too slow; reconnect from the last cursor.")
         return
       }
-
-      this.fail(state, error instanceof Error ? error.message : String(error), 1011)
+      await pause(DRAIN_CHECK_MS)
     }
   }
 
-  private enqueue(state: ClientState<T>, record: T): void {
-    if (state.closed || state.queuedCursors.has(record.cursor)) return
-    const bytes = encodedBytes(record)
-    if (!hasQueueCapacity(state, bytes)) {
-      this.fail(state, "Stream client is too slow; reconnect from the last cursor.", 1013)
-      return
-    }
+  private async viewed(records: readonly T[]): Promise<readonly T[]> {
+    const { view } = this.subscription
+    if (!view || this.stopped) return records
 
-    this.pushQueuedRecord(state, record, bytes)
-  }
-
-  private async enqueueReplay(state: ClientState<T>, record: T): Promise<boolean> {
-    if (state.closed) return false
-    if (state.queuedCursors.has(record.cursor)) return true
-    const bytes = encodedBytes(record)
-
-    while (!hasQueueCapacity(state, bytes)) {
-      // Replay is an internal producer and can pause while already-queued replay
-      // batches drain. Pending live records cannot drain until replay finishes,
-      // so a queue containing only pending live records has no forward progress.
-      if (state.queue.length === 0 || socketBufferedAmount(state.ws) > MAX_SOCKET_BUFFERED_BYTES) {
-        this.fail(state, "Stream client is too slow; reconnect from the last cursor.", 1013)
-        return false
-      }
-      this.scheduleFlush(state)
-      await this.waitForQueueProgress(state)
-      if (state.closed) return false
-    }
-
-    this.pushQueuedRecord(state, record, bytes)
-    return !state.closed
-  }
-
-  private pushQueuedRecord(state: ClientState<T>, record: T, bytes: number): void {
-    state.queue.push(record)
-    state.queuedCursors.add(record.cursor)
-    state.queuedBytes += bytes
-    this.scheduleFlush(state)
-  }
-
-  private enqueuePendingLive(state: ClientState<T>, record: T): void {
-    if (state.closed || state.pendingCursors.has(record.cursor)) return
-    const bytes = encodedBytes(record)
-    if (!hasQueueCapacity(state, bytes)) {
-      this.fail(state, "Stream client is too slow; reconnect from the last cursor.", 1013)
-      return
-    }
-    state.pendingLive.push(record)
-    state.pendingCursors.add(record.cursor)
-    state.pendingBytes += bytes
-  }
-
-  private scheduleFlush(state: ClientState<T>): void {
-    if (state.closed || state.flushTimer) return
-    state.flushTimer = setTimeout(() => {
-      state.flushTimer = null
-      this.flush(state)
-    }, FLUSH_DELAY_MS)
-  }
-
-  private flush(state: ClientState<T>): void {
-    if (state.closed || state.sending) return
-    if (state.expired?.after === 0) {
-      void this.sendExpired(state, state.expired)
-      return
-    }
-    if (state.queue.length === 0) return
-    if (socketBufferedAmount(state.ws) > MAX_SOCKET_BUFFERED_BYTES) {
-      this.scheduleFlush(state)
-      return
-    }
-
-    const records = state.queue.splice(
-      0,
-      Math.min(MAX_BATCH_RECORDS, state.expired?.after ?? Infinity)
-    )
-    if (state.expired) state.expired.after -= records.length
-    for (const record of records) {
-      state.queuedCursors.delete(record.cursor)
-      state.queuedBytes -= encodedBytes(record)
-    }
-    this.notifyQueueProgress(state)
-
-    const view = state.subscription.view
-    if (!view) {
-      this.sendFrames(state, records)
-      this.flushRest(state)
-      return
-    }
-
-    state.sending = true
-    void this.sendViewed(state, records, view).finally(() => {
-      state.sending = false
-      this.flushRest(state)
-    })
-  }
-
-  private flushRest(state: ClientState<T>): void {
-    if (state.queue.length > 0 || state.expired?.after === 0) this.scheduleFlush(state)
-  }
-
-  private async sendExpired(
-    state: ClientState<T>,
-    expired: NonNullable<ClientState<T>["expired"]>
-  ): Promise<void> {
-    state.sending = true
     try {
-      this.send(state, await expired.frame)
-    } catch (error) {
-      this.fail(state, error instanceof Error ? error.message : String(error), 1011)
-    } finally {
-      state.sending = false
-      // A gap that came while the frame was read has its own frame, after the records before it.
-      if (state.expired === expired) state.expired = undefined
-      this.flushRest(state)
-    }
-  }
-
-  private async sendViewed(
-    state: ClientState<T>,
-    records: readonly T[],
-    view: NonNullable<HubSubscription<T>["view"]>
-  ): Promise<void> {
-    let visible: readonly T[]
-    try {
-      visible = await view(records)
+      return await view(records)
     } catch (error) {
       // Fail closed, and close: a client resumes after the last cursor it received, so delivering
       // later batches would skip this one for good. Reconnecting reads it again.
@@ -430,71 +235,35 @@ export class SubscriptionHub<T extends HubRecord> {
       console.warn(
         `[SixbServer] Closed a stream subscription at cursor '${records[0]?.cursor}': ${records.length} record(s) could not be viewed: ${message}`
       )
-      this.fail(state, "Stream records could not be viewed; reconnect from the last cursor.", 1011)
-      return
+      this.fail(1011, "Stream records could not be viewed; reconnect from the last cursor.")
+      return []
     }
-
-    if (visible.length > 0) this.sendFrames(state, visible)
   }
 
-  private sendFrames(state: ClientState<T>, records: readonly T[]): void {
-    for (const frame of this.source.frames(records)) this.send(state, frame)
+  private send(payload: unknown): void {
+    if (this.stopped) return
+    this.ws.send(JSON.stringify(payload))
   }
 
-  private waitForQueueProgress(state: ClientState<T>): Promise<void> {
-    return new Promise((resolve) => state.queueProgressWaiters.add(resolve))
-  }
+  private fail(closeCode: number, message: string): void {
+    if (this.stopped) return
+    this.stop()
 
-  private notifyQueueProgress(state: ClientState<T>): void {
-    const waiters = [...state.queueProgressWaiters]
-    state.queueProgressWaiters.clear()
-    for (const resolve of waiters) resolve()
-  }
-
-  private send(state: ClientState<T>, payload: unknown): void {
-    if (state.closed) return
     try {
-      state.ws.send(JSON.stringify(payload))
-    } catch (error) {
-      this.fail(state, error instanceof Error ? error.message : String(error), 1011)
-    }
-  }
-
-  private fail(state: ClientState<T>, message: string, closeCode: number): void {
-    if (state.closed) return
-    try {
-      state.ws.send(JSON.stringify({ type: "error", message }))
-    } catch {
-      // The close below is still required when the error frame cannot be sent.
-    }
-    state.closed = true
-    if (state.flushTimer) clearTimeout(state.flushTimer)
-    this.notifyQueueProgress(state)
-    for (const [key, candidate] of this.clients) {
-      if (candidate === state) this.deleteClient(key)
-    }
-    try {
-      state.ws.close(closeCode, closeCode === 1013 ? "Stream backpressure" : "Stream failure")
+      this.ws.send(JSON.stringify({ type: "error", message }))
+      this.ws.close(closeCode, closeCode === 1013 ? "Stream backpressure" : "Stream failure")
     } catch {
       // Socket is already gone.
     }
   }
 }
 
-function hasQueueCapacity(state: ClientState<HubRecord>, bytes: number): boolean {
-  return (
-    state.queue.length + state.pendingLive.length < MAX_CLIENT_RECORDS &&
-    state.queuedBytes + state.pendingBytes + bytes <= MAX_CLIENT_BYTES
-  )
+function pause(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-function encodedBytes(value: unknown): number {
-  return new TextEncoder().encode(JSON.stringify(value)).byteLength
-}
-
-function socketBufferedAmount(ws: HubSocket): number {
-  const raw = ws.raw
-  if (!raw || typeof raw !== "object" || !("bufferedAmount" in raw)) return 0
-  const bufferedAmount = (raw as { bufferedAmount?: unknown }).bufferedAmount
-  return typeof bufferedAmount === "number" ? bufferedAmount : 0
+/** What was sent and the client did not take yet. */
+function bufferedBytes({ raw }: HubSocket): number {
+  const socket = raw as { getBufferedAmount?(): number } | undefined
+  return socket?.getBufferedAmount?.() ?? 0
 }

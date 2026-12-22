@@ -71,12 +71,12 @@ test("the event stream skips what a view condition hides, and keeps streaming", 
     await hub.subscribe(
       {},
       socket,
-      { matches: () => true, view: (batch) => reader.events.visible(batch) },
+      { filter: {}, view: (batch) => reader.events.visible(batch) },
       () => undefined
     )
 
-    deliver([closed])
-    deliver([open])
+    void deliver([closed])
+    void deliver([open])
     await advanceUntil(() => socket.events.length > 0 || socket.closeCode !== undefined)
 
     expect(socket.events).toEqual(["t-open"])
@@ -102,9 +102,9 @@ class TestEventSocket {
 
 /** A hub over a source whose events the test delivers itself, framed as the event stream does. */
 function createManualHub() {
-  let deliverTo: ((events: readonly StoredDomainEvent[]) => void) | undefined
+  let deliverTo: ((events: readonly StoredDomainEvent[]) => Promise<void>) | undefined
   const hub = new SubscriptionHub<StoredDomainEvent>({
-    subscribe: async (deliver) => {
+    subscribe: async (_input, deliver) => {
       deliverTo = deliver
       return () => {
         deliverTo = undefined
@@ -117,7 +117,7 @@ function createManualHub() {
   return {
     deliver: (events: readonly StoredDomainEvent[]) => {
       if (!deliverTo) throw new Error("[Test] The hub is not subscribed.")
-      deliverTo(events)
+      return deliverTo(events)
     },
     hub,
   }

@@ -1,357 +1,204 @@
 import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from "bun:test"
-import { InMemoryStorage } from "@sixb/core"
-import { LoggingService } from "@sixb/core/internal/logging"
-import type { LogRecord } from "@sixb/core/storage"
-import { createLogSubscriptionHub, logSubscription } from "../src/routes/ws/logs"
-import { SubscriptionHub } from "../src/routes/ws/subscription-hub"
+import { StorageCursorExpiredError } from "@sixb/core/storage"
+import { type HubSubscription, SubscriptionHub } from "../src/routes/ws/subscription-hub"
 
-const PROJECT_ID = "log-subscription-hub-test"
-const REPLAY_COUNT = 1_001
+const MEBIBYTE = 1_048_576
 
-class TestLogSocket {
-  readonly raw: { bufferedAmount: number }
-  readonly messages: Array<{ readonly type?: string; readonly logs?: readonly unknown[] }> = []
-  closeCode: number | undefined
-
-  constructor(bufferedAmount = 0) {
-    this.raw = { bufferedAmount }
-  }
-
-  send(message: string): void {
-    this.messages.push(JSON.parse(message) as { type?: string; logs?: readonly unknown[] })
-  }
-
-  close(code?: number): void {
-    this.closeCode = code
-  }
-
-  get deliveredLogCount(): number {
-    return this.messages.reduce((count, message) => count + (message.logs?.length ?? 0), 0)
-  }
-}
-
-class CountingLogging extends LoggingService {
-  active = 0
-
-  override async subscribe(
-    ...[input, handler]: Parameters<LoggingService["subscribe"]>
-  ): Promise<() => void> {
-    const unsubscribe = await super.subscribe(input, handler)
-    this.active += 1
-    let subscribed = true
-    return () => {
-      if (subscribed) this.active -= 1
-      subscribed = false
-      unsubscribe()
-    }
-  }
-}
-
-class DelayedLogging extends LoggingService {
-  private readonly subscribeStarted = new Deferred<void>()
-  private readonly subscribeRelease = new Deferred<void>()
-
-  waitForSubscribeStart(): Promise<void> {
-    return this.subscribeStarted.promise
-  }
-
-  releaseSubscribe(): void {
-    this.subscribeRelease.resolve()
-  }
-
-  override async subscribe(
-    ...[input, handler]: Parameters<LoggingService["subscribe"]>
-  ): Promise<() => void> {
-    this.subscribeStarted.resolve()
-    await this.subscribeRelease.promise
-    return super.subscribe(input, handler)
-  }
-}
+const everything: HubSubscription<TestRecord, object> = { filter: {} }
 
 describe("SubscriptionHub", () => {
-  // The hub batches sends on a flush timer; `advanceUntil` drives it.
+  // The hub pauses between batches; `advanceUntil` drives it.
   beforeEach(() => jest.useFakeTimers())
   afterEach(() => jest.useRealTimers())
 
-  test("replays more than the client queue capacity without treating catch-up as a slow client", async () => {
-    const { anchorCursor, hub, logging } = await createReplayHub()
-    const socket = new TestLogSocket()
+  // Reproduce: refuse a page past any number of records or bytes, in `deliver`.
+  test("sends a burst of any size to a socket that takes it", async () => {
+    const { hub, source } = createHub()
+    const socket = new TestSocket()
+    await hub.subscribe({}, socket, everything, () => undefined)
 
-    try {
-      await hub.subscribe(
-        {},
-        socket,
-        logSubscription(logging, { afterCursor: anchorCursor }),
-        () => undefined
-      )
-      await advanceUntil(
-        () => socket.closeCode !== undefined || socket.deliveredLogCount === REPLAY_COUNT
-      )
+    const burst = records(5_000, "x".repeat(2_000))
+    void source.deliver(burst)
+    await advanceUntil(() => socket.sent.length === burst.length)
 
-      expect(socket.closeCode).toBeUndefined()
-      expect(socket.deliveredLogCount).toBe(REPLAY_COUNT)
-    } finally {
-      await hub.close()
-    }
-  })
-
-  test("still closes a replay when the socket buffer is over the backpressure limit", async () => {
-    const { anchorCursor, hub, logging } = await createReplayHub()
-    const socket = new TestLogSocket(1_048_577)
-
-    try {
-      await hub.subscribe(
-        {},
-        socket,
-        logSubscription(logging, { afterCursor: anchorCursor }),
-        () => undefined
-      )
-      await advanceUntil(() => socket.closeCode !== undefined)
-
-      expect(socket.closeCode).toBe(1013)
-      expect(socket.deliveredLogCount).toBe(0)
-    } finally {
-      await hub.close()
-    }
-  })
-
-  test("does not install a client that unsubscribes while hub startup is pending", async () => {
-    const logging = new DelayedLogging({ projectId: PROJECT_ID, storage: new InMemoryStorage() })
-    const hub = createLogSubscriptionHub(logging)
-    const socket = new TestLogSocket()
-    const key = {}
-    let subscribed = false
-
-    const pendingSubscribe = hub.subscribe(key, socket, logSubscription(logging, {}), () => {
-      subscribed = true
-    })
-    await logging.waitForSubscribeStart()
-    hub.unsubscribe(key)
-    logging.releaseSubscribe()
-
-    try {
-      await pendingSubscribe
-      expect(subscribed).toBe(false)
-    } finally {
-      await hub.close()
-    }
-  })
-
-  test("only installs the latest subscription when two requests race during startup", async () => {
-    const logging = new DelayedLogging({ projectId: PROJECT_ID, storage: new InMemoryStorage() })
-    const hub = createLogSubscriptionHub(logging)
-    const socket = new TestLogSocket()
-    const key = {}
-    const subscribed: string[] = []
-
-    const first = hub.subscribe(key, socket, logSubscription(logging, { kinds: ["sync"] }), () => {
-      subscribed.push("first")
-    })
-    await logging.waitForSubscribeStart()
-    const second = hub.subscribe(
-      key,
-      socket,
-      logSubscription(logging, { kinds: ["workflow"] }),
-      () => {
-        subscribed.push("second")
-      }
-    )
-    logging.releaseSubscribe()
-
-    try {
-      await Promise.all([first, second])
-      expect(subscribed).toEqual(["second"])
-    } finally {
-      await hub.close()
-    }
-  })
-
-  test("does not install a pending client after the hub closes", async () => {
-    const logging = new DelayedLogging({ projectId: PROJECT_ID, storage: new InMemoryStorage() })
-    const hub = createLogSubscriptionHub(logging)
-    let subscribed = false
-
-    const pendingSubscribe = hub.subscribe(
-      {},
-      new TestLogSocket(),
-      logSubscription(logging, {}),
-      () => {
-        subscribed = true
-      }
-    )
-    await logging.waitForSubscribeStart()
+    expect(socket.sent).toEqual(burst.map(({ cursor }) => cursor))
+    expect(socket.closeCode).toBeUndefined()
     await hub.close()
-    logging.releaseSubscribe()
-    await pendingSubscribe
-
-    expect(subscribed).toBe(false)
   })
 
-  // Reproduce: drop the `release()` call from `deleteClient`, or the restart loop in `subscribe`,
-  // in subscription-hub.ts.
-  test("releases its subscription when the last client leaves and restarts it on demand", async () => {
-    const storage = new InMemoryStorage()
-    const logging = new CountingLogging({ projectId: PROJECT_ID, storage })
-    const hub = createLogSubscriptionHub(logging)
-    const first = {}
-    const second = {}
+  // Reproduce: drop the wait of `drained`; the server holds the whole burst for the socket. Read
+  // `raw.bufferedAmount`, which Bun's sockets do not have, and it never waits either.
+  test("waits for a socket that takes long, and closes it only once it takes nothing at all", async () => {
+    const { hub, source } = createHub()
+    const socket = new TestSocket()
+    await hub.subscribe({}, socket, everything, () => undefined)
 
-    try {
-      await hub.subscribe(first, new TestLogSocket(), logSubscription(logging, {}), () => undefined)
-      await hub.subscribe(
-        second,
-        new TestLogSocket(),
-        logSubscription(logging, {}),
-        () => undefined
-      )
-      expect(logging.active).toBe(1)
-
-      hub.unsubscribe(first)
-      expect(logging.active).toBe(1)
-      hub.unsubscribe(second)
-      await advanceUntil(() => logging.active === 0)
-
-      await hub.subscribe(first, new TestLogSocket(), logSubscription(logging, {}), () => undefined)
-      // The last client leaves while the next subscribe waits on the started subscription.
-      const socket = new TestLogSocket()
-      const pending = hub.subscribe(second, socket, logSubscription(logging, {}), () => undefined)
-      hub.unsubscribe(first)
-      await pending
-      await advanceUntil(() => logging.active === 1)
-      await storage.logs.append({ projectId: PROJECT_ID, lines: [logLine("after restart")] })
-      await advanceUntil(() => socket.deliveredLogCount === 1)
-    } finally {
-      await hub.close()
+    socket.buffered = 10 * MEBIBYTE
+    void source.deliver(records(150))
+    // It takes a little each 29 seconds: slow, for minutes, and still there.
+    for (let left = 9; left > 1; left--) {
+      await advance(29_000)
+      socket.buffered = left * MEBIBYTE
     }
-    await advanceUntil(() => logging.active === 0)
+    expect(socket.sent).toEqual([])
+    expect(socket.closeCode).toBeUndefined()
+
+    socket.buffered = 0
+    await advanceUntil(() => socket.sent.length === 100)
+    socket.buffered = 2 * MEBIBYTE
+    await advance(29_000)
+    expect(socket.closeCode).toBeUndefined()
+
+    await advance(2_000)
+    expect(socket.closeCode).toBe(1013)
+    expect(socket.sent).toHaveLength(100)
+    expect(source.subscribed).toBe(0)
   })
 
-  // Reproduce: ignore `trimmed` in the hub's `start`; neither socket learns it missed records.
-  test("tells every socket it missed records when retention passed the hub", async () => {
-    const { deliver, trim, hub } = await createManualHub()
-    const sockets = [new TestRecordSocket(), new TestRecordSocket()]
+  // Reproduce: subscribe to the source once for every socket; the free one waits for the stuck one.
+  test("a stuck socket holds back no other, and is handed nothing more until it moves", async () => {
+    const { hub, source } = createHub()
+    const [stuck, free] = [new TestSocket(), new TestSocket()]
+    stuck.buffered = 2 * MEBIBYTE
+    await hub.subscribe(stuck, stuck, everything, () => undefined)
+    await hub.subscribe(free, free, everything, () => undefined)
 
-    try {
-      for (const socket of sockets) {
-        await hub.subscribe({}, socket, { matches: () => true }, () => undefined)
-      }
-      trim()
-      await advanceUntil(() => sockets.every((socket) => socket.messages.length === 1))
-      deliver([{ cursor: "9", value: "after the gap" }])
-      await advanceUntil(() => sockets.every((socket) => socket.values.length === 1))
+    const taken = source.deliver(records(250))
+    const done: number[] = []
+    for (const [index, page] of taken.entries()) void page.then(() => done.push(index))
+    await advanceUntil(() => free.sent.length === 250)
 
-      for (const socket of sockets) {
-        expect(socket.messages).toEqual([{ type: "expired" }])
-        expect(socket.values).toEqual(["after the gap"])
-        expect(socket.closeCode).toBeUndefined()
-      }
-    } finally {
-      await hub.close()
+    expect(stuck.sent).toEqual([])
+    expect(done).toEqual([1])
+    await hub.close()
+  })
+
+  test("a socket that leaves while a record is on its way receives nothing more", async () => {
+    const { hub, source } = createHub()
+    const socket = new TestSocket()
+    await hub.subscribe(socket, socket, everything, () => undefined)
+
+    void source.deliver(records(1))
+    hub.unsubscribe(socket)
+    await advance(100)
+
+    expect(socket.sent).toEqual([])
+    expect(source.subscribed).toBe(0)
+  })
+
+  // Reproduce: keep the stream that `subscribe` replaces, or start one stopped meanwhile.
+  test("only the latest of two subscriptions that race starts, and none once the socket left", async () => {
+    const { hub, source } = createHub()
+    const subscribing = Promise.withResolvers<void>()
+    source.starting = subscribing.promise
+    const [socket, gone] = [new TestSocket(), new TestSocket()]
+    const started: string[] = []
+
+    const racing = [
+      hub.subscribe(socket, socket, everything, () => started.push("first")),
+      hub.subscribe(socket, socket, everything, () => started.push("second")),
+      hub.subscribe(gone, gone, everything, () => started.push("gone")),
+    ]
+    hub.unsubscribe(gone)
+    subscribing.resolve()
+    await Promise.all(racing)
+
+    expect(started).toEqual(["second"])
+    expect(source.subscribed).toBe(1)
+
+    await hub.close()
+    expect(source.subscribed).toBe(0)
+  })
+
+  // Reproduce: let records through before `started`, in `SocketStream`; the first one comes before
+  // the frame that says its cursor expired.
+  test("an expired cursor is told once, before what comes next", async () => {
+    const { hub, source } = createHub()
+    const socket = new TestSocket()
+    source.onSubscribe = (input) => {
+      if (input.afterCursor !== undefined) throw new StorageCursorExpiredError(input.afterCursor)
+      void source.deliver(records(1))
     }
+
+    const reading = Promise.withResolvers<void>()
+    source.expiredFrame = reading.promise
+
+    void hub.subscribe({}, socket, { ...everything, afterCursor: "gone" }, () =>
+      socket.sent.push("subscribed")
+    )
+    await advance(100)
+    expect(socket.sent).toEqual(["subscribed"])
+
+    reading.resolve()
+    await advanceUntil(() => socket.sent.length === 3)
+
+    expect(socket.sent).toEqual(["subscribed", "expired", "0"])
+    await hub.close()
   })
 
-  // Reproduce: send the frame of `trimmed` in subscription-hub.ts at once, past the client's
-  // queue; it arrives before the record the view still holds.
+  // Reproduce: send the frame of `onTrimmed` at once, past what is being sent; it arrives before the
+  // record the view still holds.
   test("tells a socket it missed records after what it was sent before the gap", async () => {
-    const { deliver, trim, hub } = await createManualHub()
-    const socket = new TestRecordSocket()
-    const firstView = new Deferred<void>()
-    let views = 0
-
-    try {
-      await hub.subscribe(
-        {},
-        socket,
-        {
-          matches: () => true,
-          view: async (records) => {
-            views += 1
-            if (views === 1) await firstView.promise
-            return records
-          },
-        },
-        () => undefined
-      )
-
-      deliver([{ cursor: "1", value: "before the gap" }])
-      await advanceUntil(() => views === 1)
-      trim()
-      deliver([{ cursor: "9", value: "after the gap" }])
-      await advanceFlushes(100)
-      expect(socket.sent).toEqual([])
-
-      firstView.resolve()
-      await advanceUntil(() => socket.sent.length === 3)
-      expect(socket.sent).toEqual(["before the gap", "expired", "after the gap"])
-    } finally {
-      await hub.close()
+    const { hub, source } = createHub()
+    const socket = new TestSocket()
+    const firstView = Promise.withResolvers<void>()
+    const view = async (batch: readonly TestRecord[]) => {
+      if (batch[0]?.cursor === "before") await firstView.promise
+      return batch
     }
+    await hub.subscribe({}, socket, { ...everything, view }, () => undefined)
+
+    void source.deliver([{ cursor: "before" }])
+    source.trim()
+    void source.deliver([{ cursor: "after" }])
+    await advance(1_000)
+    expect(socket.sent).toEqual([])
+
+    firstView.resolve()
+    await advanceUntil(() => socket.sent.length === 3)
+    expect(socket.sent).toEqual(["before", "expired", "after"])
+    await hub.close()
   })
 
-  // Reproduce: drop the `sending` check from `flush` in subscription-hub.ts; the second batch is
-  // sent while the first one still waits for its view.
-  test("sends batches in order while a view waits", async () => {
-    const { deliver, hub } = await createManualHub()
-    const socket = new TestRecordSocket()
-    const firstView = new Deferred<void>()
-    let views = 0
+  test("sends what a view leaves of each batch", async () => {
+    const { hub, source } = createHub()
+    const socket = new TestSocket()
+    const view = async (batch: readonly TestRecord[]) =>
+      batch.filter(({ cursor }) => cursor !== "1").map((record) => ({ ...record, note: "viewed" }))
+    await hub.subscribe(
+      {},
+      socket,
+      { ...everything, view, matches: ({ cursor }) => cursor !== "2" },
+      () => undefined
+    )
 
-    try {
-      await hub.subscribe(
-        {},
-        socket,
-        {
-          matches: () => true,
-          view: async (records) => {
-            views += 1
-            if (views === 1) await firstView.promise
-            return records.map((record) => ({ ...record, value: `viewed ${record.value}` }))
-          },
-        },
-        () => undefined
-      )
-
-      deliver([{ cursor: "1", value: "first" }])
-      await advanceUntil(() => views === 1)
-      deliver([{ cursor: "2", value: "second" }])
-      await advanceFlushes(100)
-      expect(socket.values).toEqual([])
-
-      firstView.resolve()
-      await advanceUntil(() => socket.values.length === 2)
-      expect(socket.values).toEqual(["viewed first", "viewed second"])
-    } finally {
-      await hub.close()
-    }
+    void source.deliver(records(4))
+    await advanceUntil(() => socket.sent.length === 2)
+    expect(socket.sent).toEqual(["0", "3"])
+    expect(socket.frames.at(-1)).toMatchObject({
+      records: [{ note: "viewed" }, { note: "viewed" }],
+    })
+    await hub.close()
   })
 
-  // Reproduce: send `records` instead of failing in the `catch` of `sendViewed` in
-  // subscription-hub.ts; the batch is sent unviewed. Return without failing; the socket stays
-  // open and delivers the next batch, past the withheld one.
+  // Reproduce: send `records` instead of failing in the `catch` of `viewed`; the batch is sent
+  // unviewed. Return without failing; the socket stays open and delivers the next batch, past the
+  // withheld one.
   test("closes the stream at a batch its view fails on, sending nothing of it or after it", async () => {
-    const { deliver, hub } = await createManualHub()
-    const socket = new TestRecordSocket()
-    // Keeps the hub subscribed once the failing client is gone.
-    const other = new TestRecordSocket()
+    const { hub, source } = createHub()
+    const [socket, other] = [new TestSocket(), new TestSocket()]
     const warn = spyOn(console, "warn").mockImplementation(() => undefined)
     let fail = true
+    const view = async (batch: readonly TestRecord[]) => {
+      if (fail) throw new Error("clearance unavailable")
+      return batch
+    }
 
     try {
-      await hub.subscribe(
-        {},
-        socket,
-        {
-          matches: () => true,
-          view: async (records) => {
-            if (fail) throw new Error("clearance unavailable")
-            return records
-          },
-        },
-        () => undefined
-      )
-      await hub.subscribe({}, other, { matches: () => true }, () => undefined)
+      await hub.subscribe({}, socket, { ...everything, view }, () => undefined)
+      await hub.subscribe({}, other, everything, () => undefined)
 
-      deliver([{ cursor: "1", value: "secret" }])
+      void source.deliver([{ cursor: "1" }])
       await advanceUntil(() => warn.mock.calls.length === 1)
       expect(String(warn.mock.calls[0]?.[0])).toBe(
         "[SixbServer] Closed a stream subscription at cursor '1': 1 record(s) could not be viewed: clearance unavailable"
@@ -359,10 +206,9 @@ describe("SubscriptionHub", () => {
       expect(socket.closeCode).toBe(1011)
 
       fail = false
-      deliver([{ cursor: "2", value: "later" }])
-      await advanceUntil(() => other.values.length === 2)
-      expect(socket.values).toEqual([])
-      expect(socket.messages).toEqual([
+      void source.deliver([{ cursor: "2" }])
+      await advanceUntil(() => other.sent.length === 2)
+      expect(socket.frames).toEqual([
         {
           type: "error",
           message: "Stream records could not be viewed; reconnect from the last cursor.",
@@ -377,26 +223,36 @@ describe("SubscriptionHub", () => {
 
 interface TestRecord {
   readonly cursor: string
-  readonly value: string
+  readonly note?: string
 }
 
-class TestRecordSocket {
-  readonly values: string[] = []
-  /** Frames other than records. */
-  readonly messages: unknown[] = []
-  /** Everything sent, in order: each record's value, and the type of every other frame. */
+function records(count: number, note?: string): readonly TestRecord[] {
+  return Array.from({ length: count }, (_, index) => ({
+    cursor: `${index}`,
+    ...(note === undefined ? {} : { note }),
+  }))
+}
+
+interface TestFrame {
+  readonly type: string
+  readonly message?: string
+  readonly records?: readonly TestRecord[]
+}
+
+class TestSocket {
+  /** What the client did not take yet. */
+  buffered = 0
+  readonly raw = { getBufferedAmount: () => this.buffered }
+  readonly frames: TestFrame[] = []
+  /** Everything sent, in order: each record's cursor, and the type of every other frame. */
   readonly sent: string[] = []
   closeCode: number | undefined
 
   send(message: string): void {
-    const frame = JSON.parse(message) as {
-      readonly type?: string
-      readonly records?: readonly TestRecord[]
-    }
-    if (!frame.records) this.messages.push(frame)
-    const values = (frame.records ?? []).map((record) => record.value)
-    this.values.push(...values)
-    this.sent.push(...(frame.records ? values : [String(frame.type)]))
+    const frame = JSON.parse(message) as TestFrame
+    this.frames.push(frame)
+    if (frame.type === "error") return
+    this.sent.push(...(frame.records?.map(({ cursor }) => cursor) ?? [frame.type]))
   }
 
   close(code?: number): void {
@@ -404,73 +260,63 @@ class TestRecordSocket {
   }
 }
 
-/** A hub over a source whose records the test delivers itself. */
-async function createManualHub(): Promise<{
-  readonly deliver: (records: readonly TestRecord[]) => void
-  /** The source's retention passed the hub's subscription. */
-  readonly trim: () => void
-  readonly hub: SubscriptionHub<TestRecord>
-}> {
-  let deliverTo: ((records: readonly TestRecord[]) => void) | undefined
-  let trimmedTo: (() => void) | undefined
+interface TestSubscriber {
+  readonly deliver: (records: readonly TestRecord[]) => Promise<void>
+  readonly onTrimmed: () => void
+}
+
+/** A source whose records the test delivers itself. */
+class TestSource {
+  private readonly subscribers = new Set<TestSubscriber>()
+  starting: Promise<void> = Promise.resolve()
+  expiredFrame: Promise<void> = Promise.resolve()
+  onSubscribe: (input: { readonly afterCursor?: string }) => void = () => {}
+
+  get subscribed(): number {
+    return this.subscribers.size
+  }
+
+  async subscribe(
+    input: { readonly afterCursor?: string; readonly onTrimmed: () => void },
+    deliver: TestSubscriber["deliver"]
+  ): Promise<() => void> {
+    await this.starting
+    const subscriber = { deliver, onTrimmed: input.onTrimmed }
+    this.subscribers.add(subscriber)
+    try {
+      this.onSubscribe(input)
+    } catch (error) {
+      this.subscribers.delete(subscriber)
+      throw error
+    }
+    return () => this.subscribers.delete(subscriber)
+  }
+
+  /** Hands a page to every subscriber: each promise resolves once that one is done with it. */
+  deliver(page: readonly TestRecord[]): readonly Promise<void>[] {
+    return [...this.subscribers].map(({ deliver }) => deliver(page))
+  }
+
+  trim(): void {
+    for (const { onTrimmed } of this.subscribers) onTrimmed()
+  }
+}
+
+function createHub(): { readonly hub: SubscriptionHub<TestRecord>; readonly source: TestSource } {
+  const source = new TestSource()
   const hub = new SubscriptionHub<TestRecord>({
-    subscribe: async (deliver, trimmed) => {
-      deliverTo = deliver
-      trimmedTo = trimmed
-      return () => {
-        deliverTo = undefined
-        trimmedTo = undefined
-      }
-    },
-    frames: (records) => [{ type: "records", records }],
-    expired: async () => ({ type: "expired" }),
+    subscribe: (input, deliver) => source.subscribe(input, deliver),
+    frames: (batch) => [{ type: "records", records: batch }],
+    expired: () => source.expiredFrame.then(() => ({ type: "expired" })),
   })
-
-  return {
-    deliver: (records) => {
-      if (!deliverTo) throw new Error("[Test] The hub is not subscribed.")
-      deliverTo(records)
-    },
-    trim: () => {
-      if (!trimmedTo) throw new Error("[Test] The hub is not subscribed.")
-      trimmedTo()
-    },
-    hub,
-  }
+  return { hub, source }
 }
 
-async function createReplayHub(): Promise<{
-  readonly anchorCursor: string
-  readonly hub: ReturnType<typeof createLogSubscriptionHub>
-  readonly logging: LoggingService
-}> {
-  const storage = new InMemoryStorage()
-  const logging = new LoggingService({ projectId: PROJECT_ID, storage })
-  const hub = createLogSubscriptionHub(logging)
-
-  await storage.logs.append({ projectId: PROJECT_ID, lines: [logLine("anchor")] })
-  const anchorCursor = await storage.logs.end({ projectId: PROJECT_ID })
-  await storage.logs.append({
-    projectId: PROJECT_ID,
-    lines: Array.from({ length: REPLAY_COUNT }, (_, index) => logLine(`replayed ${index + 1}`)),
-  })
-
-  return { anchorCursor, hub, logging }
-}
-
-function logLine(message: string): LogRecord {
-  return {
-    level: "info",
-    message,
-    at: "2026-07-11T00:00:00.000Z",
-    context: { run: { kind: "workflow", id: "wf-1" } },
-  }
-}
-
-/** Advances fake time one flush delay at a time, letting the hub run between steps. */
-async function advanceFlushes(count: number): Promise<void> {
-  for (let step = 0; step < count; step += 1) {
-    jest.advanceTimersByTime(10)
+/** Advances fake time in steps, letting the hub run between them. */
+async function advance(ms: number): Promise<void> {
+  const step = Math.max(10, ms / 100)
+  for (let elapsed = 0; elapsed < ms; elapsed += step) {
+    jest.advanceTimersByTime(step)
     await new Promise((resolve) => setImmediate(resolve))
   }
 }
@@ -478,17 +324,6 @@ async function advanceFlushes(count: number): Promise<void> {
 async function advanceUntil(condition: () => boolean): Promise<void> {
   for (let step = 0; !condition(); step += 1) {
     if (step === 1_000) throw new Error("[Test] Timed out waiting for the hub")
-    await advanceFlushes(1)
-  }
-}
-
-class Deferred<T> {
-  readonly promise: Promise<T>
-  resolve!: (value: T | PromiseLike<T>) => void
-
-  constructor() {
-    this.promise = new Promise((resolve) => {
-      this.resolve = resolve
-    })
+    await advance(10)
   }
 }

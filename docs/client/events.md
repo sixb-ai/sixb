@@ -111,7 +111,7 @@ client. Pass `onError` to hear when the stream fails, since queries then stop re
 | --- | --- |
 | `enabled` | Start or stop the subscription. |
 | `afterCursor` | Resume after a stored cursor. |
-| `limit` | Set the page size for replaying from `afterCursor`. |
+| `limit` | The most events the server prepares and sends at a time: 100 by default. |
 | `reconnect`, `reconnectDelayMs` | Control reconnects. |
 | `handshakeTimeoutMs` | Limit the time allowed to establish a subscription. |
 | `onError` | Receive subscription errors. |

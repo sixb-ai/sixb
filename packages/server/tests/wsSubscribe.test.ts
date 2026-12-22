@@ -176,7 +176,7 @@ describe("/ws/events subscriptions", () => {
             },
           ],
         })
-        // Nothing is pushed before the subscription. Run past the hub's flush delay: an event
+        // Nothing is pushed before the subscription. Run past the hub's pause: an event
         // pushed to the unsubscribed socket would now be sent, ahead of this message's reply.
         jest.advanceTimersByTime(50)
         jest.useRealTimers()
@@ -212,7 +212,7 @@ describe("/ws/events subscriptions", () => {
     })
   })
 
-  // Reproduce: subscribe the socket itself to `events` in routes/ws/events.ts, beside the hub.
+  // Reproduce: give each subscription of core's `events/service.ts` a feed of its own.
   test("reads the log once for every socket, and stops with the last one", async () => {
     const storage = new InMemoryStorage()
     const read = mock(storage.events.read)
@@ -248,7 +248,49 @@ describe("/ws/events subscriptions", () => {
     )
   })
 
-  // Reproduce: drop StorageCursorExpiredError from `catchUp` in subscription-hub.ts. The cursor is
+  // On real sockets, as only these say what a client did not take: `getBufferedAmount`. Reproduce:
+  // make `bufferedBytes` in subscription-hub.ts answer 0; past 16 MB, Bun drops what it is given for
+  // the client that stopped reading, which then misses events for good.
+  test("a client that stops reading holds back no other, and misses nothing once it reads again", async () => {
+    await withWsServer(async ({ baseUrl, sixb }) => {
+      const EVENTS = 5_000
+      const reading = await StalledClient.connect(baseUrl)
+      const stalled = await StalledClient.connect(baseUrl)
+
+      try {
+        await Promise.all([reading, stalled].map((client) => client.received(2)))
+        stalled.pause()
+
+        const filler = "x".repeat(4_000)
+        for (let from = 0; from < EVENTS; from += 1_000) {
+          await sixb.events.append({
+            events: Array.from({ length: 1_000 }, (_, index) => ({
+              type: "sync.run.finished" as const,
+              payload: {
+                syncId: `import-${filler}`,
+                runId: `${from + index}`,
+                status: "succeeded" as const,
+              },
+            })),
+          })
+        }
+        await reading.received(2 + EVENTS)
+        expect(stalled.runIds.length).toBeLessThan(EVENTS)
+
+        stalled.resume()
+        await stalled.received(2 + EVENTS)
+
+        const all = Array.from({ length: EVENTS }, (_, index) => `${index}`)
+        expect(reading.runIds).toEqual(all)
+        expect(stalled.runIds).toEqual(all)
+      } finally {
+        reading.close()
+        stalled.close()
+      }
+    })
+  }, 20_000)
+
+  // Reproduce: drop StorageCursorExpiredError from `subscribe` in subscription-hub.ts. The cursor is
   // one a broker gave, as a tab open across the upgrade still holds.
   test("reports an expired cursor once, then keeps streaming live events", async () => {
     await withWsServer(async ({ baseUrl, sixb }) => {
@@ -281,6 +323,98 @@ describe("/ws/events subscriptions", () => {
     })
   })
 })
+
+/** A socket to `/ws/events` the test can stop reading, which a `WebSocket` cannot. */
+class StalledClient {
+  readonly runIds: string[] = []
+  private frames = 0
+  private pending = Buffer.alloc(0)
+  private upgraded = false
+  private readonly waiting = new Set<() => void>()
+
+  private constructor(private readonly socket: { pause(): void; resume(): void; end(): void }) {}
+
+  static async connect(baseUrl: string): Promise<StalledClient> {
+    const { hostname, port } = new URL(baseUrl)
+    const opened = Promise.withResolvers<StalledClient>()
+    let client: StalledClient | undefined
+
+    await Bun.connect({
+      hostname,
+      port: Number(port),
+      socket: {
+        open(socket) {
+          client = new StalledClient(socket)
+          socket.write(
+            `GET /ws/events HTTP/1.1\r\nHost: ${hostname}:${port}\r\nUpgrade: websocket\r\n` +
+              "Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n" +
+              "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+          )
+          // A masked text frame, with a mask of zeros.
+          const message = Buffer.from(JSON.stringify({ type: "subscribe", topic: "syncs" }))
+          const header = Buffer.from([0x81, 0x80 | message.length, 0, 0, 0, 0])
+          socket.write(Buffer.concat([header, message]))
+          opened.resolve(client)
+        },
+        data: (_socket, data) => client?.read(data),
+        error: (_socket, error) => opened.reject(error),
+      },
+    })
+    return opened.promise
+  }
+
+  pause(): void {
+    this.socket.pause()
+  }
+
+  resume(): void {
+    this.socket.resume()
+  }
+
+  close(): void {
+    this.socket.end()
+  }
+
+  async received(frames: number): Promise<void> {
+    while (this.frames < frames) {
+      await new Promise<void>((resolve) => this.waiting.add(resolve))
+    }
+  }
+
+  private read(data: Buffer): void {
+    this.pending = Buffer.concat([this.pending, data])
+    if (!this.upgraded) {
+      const end = this.pending.indexOf("\r\n\r\n")
+      if (end < 0) return
+      this.upgraded = true
+      this.pending = this.pending.subarray(end + 4)
+    }
+
+    for (let frame = this.nextFrame(); frame !== null; frame = this.nextFrame()) {
+      this.frames += 1
+      const { event } = JSON.parse(frame) as { event?: { payload: { runId: string } } }
+      if (event) this.runIds.push(event.payload.runId)
+    }
+    const waiting = [...this.waiting]
+    this.waiting.clear()
+    for (const resolve of waiting) resolve()
+  }
+
+  /** The next whole frame, unmasked as a server sends them. */
+  private nextFrame(): string | null {
+    const { pending } = this
+    if (pending.length < 4) return null
+    const short = pending[1]! & 0x7f
+    if (short === 127) throw new Error("[Test] No event is this long.")
+
+    const start = short === 126 ? 4 : 2
+    const end = start + (short === 126 ? pending.readUInt16BE(2) : short)
+    if (pending.length < end) return null
+
+    this.pending = pending.subarray(end)
+    return pending.subarray(start, end).toString()
+  }
+}
 
 function createSixbInstance(options: SixbHostOptions): SixbHost {
   return new SixbHost(options)
