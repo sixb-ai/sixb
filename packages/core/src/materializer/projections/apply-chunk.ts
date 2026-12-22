@@ -138,6 +138,7 @@ async function applyInTransaction(
   if (blocked.length > 0 && (closes || applied.length === 0)) {
     throw new RolledBackCommit<ChunkOutcome>({ ...NOTHING, blocked })
   }
+  await holdMissingTargets(context, storage, session, { applied, blocked, states })
 
   const { appearing, leaving } = existenceChanges(applied)
   const incident = await readIncidentLinks(context, storage, session, {
@@ -286,6 +287,35 @@ async function planRoots(
     if (object) exists.set(objectRefKey(object.state.ref), object.exists)
   }
   return { applied, blocked, states: { links: state.links, exists } }
+}
+
+/**
+ * A root left out may be the target of a link the chunk asserts, and not exist: the link then waits
+ * for whoever creates it. The chunk reads it once more, as the end of a link, so that no commit
+ * creates it before the link is there to be found.
+ */
+async function holdMissingTargets(
+  context: MaterializerContext,
+  storage: MaterializerStorage,
+  session: MaterializationSession,
+  { applied, blocked, states }: PlannedRoots
+): Promise<void> {
+  const targets = new Set(
+    applied
+      .flatMap(({ entry }) => [...assertedLinks(entry).values()])
+      .flatMap(({ assertion }) => (assertion.kind === "link" ? [assertion.ref.target] : []))
+      .map(objectRefKey)
+  )
+  const missing = blocked
+    .flatMap(({ entry: { root } }) => (root.kind === "object" ? [root.ref] : []))
+    .filter((ref) => targets.has(objectRefKey(ref)) && !states.exists.get(objectRefKey(ref)))
+  if (missing.length === 0) return
+
+  await loadState(context, storage.ontology.materializations, session, {
+    ...NO_STATE,
+    objects: missing,
+    existenceOnly: missing,
+  })
 }
 
 /** What sources assert in the places the entries' cardinality-one links take. */

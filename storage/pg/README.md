@@ -328,6 +328,10 @@ existing. Whoever holds an object as deleted therefore holds back every change t
 A commit that creates an object it also expects missing, as a get-or-create does, holds it as its
 creator: relying on it, two of them that each create what the other expects missing would both commit.
 
+A chunk of a projection holds the objects it asserts as their creator, then may leave one out, whose
+unique value another object holds. If it links to that object, which does not exist, it relies on the
+absence from then on: it takes the rest of the type's absence locks and reads the object again.
+
 **Losing anyway.** Commits that lock the same objects in crossing orders deadlock, and PostgreSQL ends
 one. An insert or a revision check can find that another commit got there first. Core runs such a
 commit again. Its last attempt takes every type it names exclusively, objects and links both, so no
