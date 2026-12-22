@@ -31,6 +31,8 @@ import type {
   ApplyMaterializationInput,
   ApplyMaterializationResult,
   FinalizeMaterializationInput,
+  IncidentLinkPage,
+  ListIncidentLinksInput,
   LockMaterializationInput,
   MaterializationPlanHeader,
   MaterializationPlanWorkRecord,
@@ -46,6 +48,7 @@ import type {
   StreamMaterializationVectorChangesInput,
 } from "@sixb/core/storage"
 import { runDeferredReadTransaction, yieldSqliteEventLoop } from "../transactions"
+import { listSqliteIncidentLinks } from "./incident-links"
 import {
   type SqliteMaterializationSessionState,
   SqliteMaterializationSessions,
@@ -142,19 +145,14 @@ export class SqliteOntologyMaterializationStorage implements OntologyMaterializa
         const page = reader.objectStates(objects.slice(offset, offset + input.pageRows))
         yield { objects: page, links: [], linkScopes: [], points: [] }
       }
-      const links = uniqueSorted(request.links, linkRefKey, linkRefSortKey)
+      const links = uniqueSorted(
+        [...request.links, ...(request.incidentLinks ?? [])],
+        linkRefKey,
+        linkRefSortKey
+      )
       for (let offset = 0; offset < links.length; offset += input.pageRows) {
         const page = reader.linkStates(links.slice(offset, offset + input.pageRows))
         yield { objects: [], links: page, linkScopes: [], points: [] }
-      }
-      for (const refs of reader.incidentLinks(request.incidentObjects, input.pageRows)) {
-        this.sessions.require(input.session)
-        yield {
-          objects: [],
-          links: reader.linkStates(refs),
-          linkScopes: [],
-          points: [],
-        }
       }
       const scopes = uniqueSorted(
         request.linkScopes,
@@ -192,6 +190,11 @@ export class SqliteOntologyMaterializationStorage implements OntologyMaterializa
         }
       }
     }
+  }
+
+  async listIncidentLinks(input: ListIncidentLinksInput): Promise<IncidentLinkPage> {
+    const session = this.sessions.require(input.session)
+    return listSqliteIncidentLinks(this.db, session.header.commit.projectId, input)
   }
 
   async readState(input: ReadMaterializationStateInput): Promise<MaterializationState> {

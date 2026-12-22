@@ -1,3 +1,4 @@
+import { compareStrings } from "../../../json"
 import { MaterializationConflictError } from "../../../materialization/errors"
 import type { OntologyLinkRef, OntologyObjectRef } from "../../../materialization/model"
 import {
@@ -18,13 +19,23 @@ import {
   type InMemoryTimeseriesStorage,
 } from "../../timeseries/store"
 import type {
+  IncidentLinkPage,
+  ListIncidentLinksInput,
   MaterializationLinkScopeRevision,
   MaterializationLinkScopeState,
   MaterializationLinkState,
   MaterializationObjectState,
   StoredTelemetryPoint,
 } from "../materializations"
-import { appendScopeSnapshot, finishScopeAccumulator, startScopeAccumulator } from "../provider"
+import {
+  appendScopeSnapshot,
+  type FoundIncidentLink,
+  finishScopeAccumulator,
+  type IncidentLinkEnd,
+  incidentLinkEnds,
+  incidentLinkPage,
+  startScopeAccumulator,
+} from "../provider"
 import type {
   StoredSourceAssertion,
   StoredSourceLinkAssertion,
@@ -200,46 +211,66 @@ export class InMemoryMaterializationStateReader {
     return structuredClone(rows?.values().next().value ?? null)
   }
 
-  incidentLinkIndex(projectId: string): Map<string, readonly OntologyLinkRef[]> {
-    const mutable = new Map<string, Map<string, OntologyLinkRef>>()
+  /**
+   * The links around some objects. It reads every link of the project once a page: this storage
+   * copies all it holds for each transaction anyway.
+   */
+  incidentLinks(projectId: string, input: ListIncidentLinksInput): IncidentLinkPage {
+    const ends = incidentLinkEnds(input)
+    const places = new Map(
+      ends.map(({ ref, side }, end) => [incidentEndKey(ref, side), end] as const)
+    )
+    const found = ends.map(() => new Map<string, FoundIncidentLink>())
     const consider = (ref: OntologyLinkRef): void => {
-      const sortKey = linkRefSortKey(ref)
-      for (const endpoint of [ref.source, ref.target]) {
-        const key = objectRefKey(endpoint)
-        const links = mutable.get(key) ?? new Map<string, OntologyLinkRef>()
-        links.set(sortKey, structuredClone(ref))
-        mutable.set(key, links)
+      const { source, linkId, target } = ref
+      const toItself = objectRefKey(source) === objectRefKey(target)
+      for (const side of toItself ? (["source"] as const) : (["source", "target"] as const)) {
+        const far = side === "source" ? target : source
+        const end = places.get(incidentEndKey(ref[side], side))
+        if (end === undefined) continue
+
+        const link = { end, linkId, farTypeId: far.objectTypeId, farId: far.primaryId }
+        if (compareIncidentLinks(link, ends[end]!.after) > 0) found[end]!.set(linkRefKey(ref), link)
       }
     }
-    getInMemoryObjectMaterializerAdapter(this.objects).visitExactLinks(projectId, (row) =>
-      consider(linkRef(row))
-    )
-    for (const override of this.state.linkOverrides.values()) {
-      if (override.projectId === projectId) consider(override.ref)
+
+    if (input.kind === "effective") {
+      getInMemoryObjectMaterializerAdapter(this.objects).visitExactLinks(projectId, (row) =>
+        consider(linkRef(row))
+      )
+    } else {
+      this.visitAssertedLinks(projectId, consider)
     }
-    for (const override of this.state.linkSlotOverrides.values()) {
-      if (override.projectId !== projectId) continue
-      consider({
-        source: override.ref.source,
-        linkId: override.ref.linkId,
-        target: override.value.target,
-      })
+
+    const links = found.flatMap((end) => [...end.values()].sort(compareIncidentLinks))
+    return incidentLinkPage(input, ends, links.slice(0, input.limit + 1))
+  }
+
+  private visitAssertedLinks(projectId: string, visit: (ref: OntologyLinkRef) => void): void {
+    for (const override of this.state.linkOverrides.values()) {
+      if (override.projectId === projectId) visit(override.ref)
+    }
+    for (const { projectId: owner, ref, value } of this.state.linkSlotOverrides.values()) {
+      if (owner === projectId) visit({ ...ref, target: value.target })
     }
     for (const [scopeKey, rows] of this.state.activeSourceLinkScopes) {
       if (JSON.parse(scopeKey)[0] !== projectId) continue
-      for (const row of rows.values()) {
-        if (row.assertion.kind === "link") consider(row.assertion.ref)
-      }
+      for (const { assertion } of rows.values()) visit(assertion.ref)
     }
-    const index = new Map<string, readonly OntologyLinkRef[]>()
-    for (const [objectKey, refs] of mutable) {
-      index.set(
-        objectKey,
-        [...refs.entries()]
-          .sort(([left], [right]) => left.localeCompare(right))
-          .map(([, ref]) => ref)
-      )
-    }
-    return index
   }
+}
+
+function incidentEndKey(ref: OntologyObjectRef, side: IncidentLinkEnd["side"]): string {
+  return `${side} ${objectRefKey(ref)}`
+}
+
+function compareIncidentLinks(
+  left: Omit<FoundIncidentLink, "end">,
+  right: Omit<FoundIncidentLink, "end">
+): number {
+  return (
+    compareStrings(left.linkId, right.linkId) ||
+    compareStrings(left.farTypeId, right.farTypeId) ||
+    compareStrings(left.farId, right.farId)
+  )
 }

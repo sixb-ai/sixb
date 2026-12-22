@@ -168,6 +168,21 @@ export function projectionLocks(
   }
 }
 
+/**
+ * What a commit of the links around some objects locks before it reads which they are: their types.
+ * It locks each link's ends as it reads its state.
+ */
+export function incidentLinkLocks(
+  ontology: OntologyRegistry,
+  objects: readonly OntologyObjectRef[],
+  alone: boolean
+): Omit<LockMaterializationInput, "header"> {
+  const linked = objects.map((ref) => linkedTypes(ontology, ref.objectTypeId))
+  const types = { objects: [], links: [...new Set(linked.flatMap((ids) => [...ids]))] }
+
+  return { types: alone ? wholeTypes(types) : types, alone }
+}
+
 const linkedTypesByOntology = new WeakMap<OntologyRegistry, Map<string, ReadonlySet<string>>>()
 
 /** This type and every type it may share a link with, as its source or as its target. */

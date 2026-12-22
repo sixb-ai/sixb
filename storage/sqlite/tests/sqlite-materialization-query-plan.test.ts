@@ -2,6 +2,7 @@ import type { Database, SQLQueryBindings } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
 import type { OntologyLinkRef, OntologyObjectRef } from "@sixb/core/internal/materialization"
 import { freshSqliteDatabase } from "../src/migrations"
+import { listSqliteIncidentLinks } from "../src/ontology-storage/incident-links"
 import { SqliteMaterializationStateReader } from "../src/ontology-storage/materialization-state"
 
 interface RecordedQuery {
@@ -113,6 +114,33 @@ describe("SQLite materialization query plans", () => {
     })
   })
 
+  // Regression proof: end any index of migration 140 before the far end of the link. SQLite then reads
+  // and sorts every link of the object for each page.
+  for (const kind of ["effective", "asserted"] as const) {
+    test(`pages of ${kind} links start in an index where the last one stopped`, () => {
+      withRecordedReader(({ db, recorded }) => {
+        listSqliteIncidentLinks(recordingDatabase(db, recorded), projectId, {
+          session: { providerToken: {} },
+          kind,
+          objects: [objectRef],
+          limit: 10,
+        })
+
+        expect(recorded).toHaveLength(2)
+        for (const [index, side] of ["source", "target"].entries()) {
+          const far = side === "source" ? "target" : "source"
+          const reads = queryPlan(db, recorded[index]!).filter((detail) => detail.includes("held"))
+          expect(reads).toHaveLength(kind === "effective" ? 1 : 3)
+          for (const detail of reads) {
+            expect(detail).toMatch(
+              new RegExp(`${side}_type_id=\\? AND .*\\(link_id,${far}_type_id,\\w+\\)>`)
+            )
+          }
+        }
+      })
+    })
+  }
+
   test("point and link-scope revision batches use their complete lookup keys", () => {
     withRecordedReader(({ db, reader, recorded }) => {
       reader.exactPoints([
@@ -143,7 +171,7 @@ function withRecordedReader(
   run: (input: {
     readonly db: Database
     readonly reader: SqliteMaterializationStateReader
-    readonly recorded: readonly RecordedQuery[]
+    readonly recorded: RecordedQuery[]
   }) => void
 ): void {
   const db = freshSqliteDatabase()
@@ -209,17 +237,22 @@ function expectRequestedFirstLookup(
   searchPrefix: string,
   keyFragments: readonly string[]
 ): void {
-  const plan = db
-    .query<QueryPlanRow, SQLQueryBindings[]>(`EXPLAIN QUERY PLAN ${query.sql}`)
-    .all(...query.bindings)
-  const lookupIndex = plan.findIndex(({ detail }) => detail.startsWith(searchPrefix))
+  const plan = queryPlan(db, query)
+  const lookupIndex = plan.findIndex((detail) => detail.startsWith(searchPrefix))
   const requestedIndex = plan.findIndex(
-    ({ detail }) => detail === "SCAN requested" || detail.startsWith("SCAN json_each")
+    (detail) => detail === "SCAN requested" || detail.startsWith("SCAN json_each")
   )
 
   expect(requestedIndex).toBeGreaterThanOrEqual(0)
   expect(lookupIndex).toBeGreaterThan(requestedIndex)
   for (const fragment of keyFragments) {
-    expect(plan[lookupIndex]?.detail).toContain(fragment)
+    expect(plan[lookupIndex]).toContain(fragment)
   }
+}
+
+function queryPlan(db: Database, query: RecordedQuery): string[] {
+  return db
+    .query<QueryPlanRow, SQLQueryBindings[]>(`EXPLAIN QUERY PLAN ${query.sql}`)
+    .all(...query.bindings)
+    .map(({ detail }) => detail)
 }

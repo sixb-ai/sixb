@@ -57,7 +57,8 @@ Sixb packages are versioned independently. Each release entry names the packages
   runs 4 and 2, and more with `SIXB_DB_CONNECTIONS`. To keep one at a time, set
   `SIXB_WORKFLOW_WORKER_CONCURRENCY=1` and `SIXB_PROJECTION_WORKER_CONCURRENCY=1`.
 - While a projection runs, some objects show the new version and others the previous one, and a run
-  that fails keeps what it applied. A workflow that needs the whole version waits for the run to end
+  that fails keeps what it applied. The links of an object that has thousands come after it, 5,000
+  at a time, and go before it. A workflow that needs the whole version waits for the run to end
   `succeeded`.
 - A projection refuses a version where more than 20,000 objects exchange unique values in one
   circle. The error says how to make the change in two versions.

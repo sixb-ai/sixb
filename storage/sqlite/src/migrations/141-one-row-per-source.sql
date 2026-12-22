@@ -62,3 +62,38 @@ ALTER TABLE ontology_sources_in_place RENAME TO ontology_sources;
 ALTER TABLE ontology_source_roots_in_place RENAME TO ontology_source_roots;
 
 CREATE INDEX idx_ontology_source_roots_key ON ontology_source_roots (project_id, root_key);
+
+-- The objects whose links a run brings, or takes away, in commits of their own. Not a flag on a
+-- root: an object that an edit created leaves too, and no root asserts it.
+CREATE TABLE ontology_links_pending (
+  project_id TEXT NOT NULL,
+  source_id TEXT NOT NULL,
+  object_type_id TEXT NOT NULL,
+  primary_id TEXT NOT NULL,
+  PRIMARY KEY (project_id, source_id, object_type_id, primary_id)
+) WITHOUT ROWID;
+
+-- The links around one object are read a page at a time, in the order of these indexes: each goes on
+-- to the far end of the link. The primary key of `links` already does so by source.
+DROP INDEX idx_ontology_source_rows_link_source;
+CREATE INDEX idx_ontology_source_rows_link_source
+  ON ontology_source_rows (
+    source_type_id, source_primary_id, link_id, target_type_id, target_primary_id
+  )
+  WHERE entity_kind = 'link';
+DROP INDEX idx_ontology_source_rows_link_target;
+CREATE INDEX idx_ontology_source_rows_link_target
+  ON ontology_source_rows (
+    target_type_id, target_primary_id, link_id, source_type_id, source_primary_id
+  )
+  WHERE entity_kind = 'link';
+DROP INDEX idx_links_source;
+DROP INDEX idx_links_target;
+CREATE INDEX idx_links_target
+  ON links (project_id, target_type_id, target_id, link_id, source_type_id, source_id);
+DROP INDEX idx_ontology_link_overrides_target;
+CREATE INDEX idx_ontology_link_overrides_target
+  ON ontology_link_overrides (
+    project_id, identity_kind, target_type_id, target_primary_id, link_id, source_type_id,
+    source_primary_id
+  );

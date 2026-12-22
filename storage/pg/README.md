@@ -309,6 +309,7 @@ existing. Whoever holds an object as deleted therefore holds back every change t
 | unique value | its execution | the same; as it writes, the property and the value, both shared | the primary key of `object_unique_values` gives it to one object |
 | telemetry append | its execution and run | identity; its types' objects; each object as written | newest reading decided under the object's lock |
 | chunk of a projection | its execution and run | identity; its types' objects and links; its roots' objects, as an upsert or a delete locks them, and its links as a link write does | reads their state and the source's roots, writes against the revisions it read |
+| links of an object with many, from a projection | its execution and run, and which links the page holds | identity; the links of its types; then each link of the page as a link write does | reads each link under those locks, writes against the revision it read |
 | end of a projection run | its execution | the run's row | reads whether the run's commit landed |
 | object type migration | its plan, with the app's writes paused | to start, its types, exclusively, after the last commit still landing; then the objects of each batch | an edit that read before finds its revision moved |
 
@@ -343,6 +344,9 @@ the whole table for each key.
   can start from every row of the project, whatever the statistics say. The two indexes of link
   rows, by source and by target, each name their own end in their predicate, so a lookup by one end
   cannot read the other's index and filter every link row.
+- **The links around an object come in pages.** Each table that names links has an index by source
+  and one by target that go on to the other end, so a page starts where the last one stopped and
+  reads what it returns (`src/ontology-storage/incident-links.ts`).
 - **ANALYZE as tables grow** (`src/ontology-storage/statistics.ts`). Each commit counts the rows it
   changed in each type's partition, `objects` as a whole, `links`, `object_unique_values` and the
   source tables. Once a table's changes since its last refresh reach the rows it then held, and at

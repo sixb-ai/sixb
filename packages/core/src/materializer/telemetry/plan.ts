@@ -160,7 +160,6 @@ async function loadTelemetryObjects(
     objects: [...refs.values()],
     links: [],
     linkScopes: [],
-    incidentObjects: [],
     points: [],
   })
   return new Map(objectState.objects.map((object) => [objectRefKey(object.ref), object]))
@@ -194,7 +193,6 @@ async function loadExistingPoints(
       objects: [],
       links: [],
       linkScopes: [],
-      incidentObjects: [],
       points: points.map((point) => ({ series: point.series, at: point.at })),
     }),
     pageRows: context.batching.statePageRows,

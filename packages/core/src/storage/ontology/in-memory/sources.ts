@@ -12,6 +12,7 @@ import type {
   GetActiveOntologySourceInput,
   ListActiveOntologySourcesInput,
   ListCreatedObjectsInput,
+  ListLinksPendingInput,
   ListSourceScopeLinksInput,
   LiveSourceRoot,
   OntologySourceRecord,
@@ -99,6 +100,21 @@ export class InMemoryOntologySourceStorage implements OntologySourceStorage {
     })
   }
 
+  async listLinksPending(input: ListLinksPendingInput): Promise<readonly OntologyObjectRef[]> {
+    return this.runRootOperation(() => {
+      assertProjectAndSource(input)
+      assertPositiveInteger(input.limit, "Links pending limit")
+
+      const { after } = input
+      const pending = findSource(this.state, input.projectId, input.source.projectionId)
+      return [...(pending?.linksPending.values() ?? [])]
+        .sort(compareObjects)
+        .filter((ref) => !after || compareObjects(ref, after) > 0)
+        .slice(0, input.limit)
+        .map((ref) => structuredClone(ref))
+    })
+  }
+
   async listCreatedObjects(input: ListCreatedObjectsInput): Promise<readonly OntologyObjectRef[]> {
     return this.runRootOperation(() => {
       assertNonblank(input.projectId, "Created objects project id")
@@ -131,6 +147,13 @@ export class InMemoryOntologySourceStorage implements OntologySourceStorage {
   private liveRoots(input: GetActiveOntologySourceInput): ReadonlyMap<string, InMemorySourceRoot> {
     return findSource(this.state, input.projectId, input.source.projectionId)?.roots ?? new Map()
   }
+}
+
+function compareObjects(left: OntologyObjectRef, right: OntologyObjectRef): number {
+  return (
+    compareStrings(left.objectTypeId, right.objectTypeId) ||
+    compareStrings(left.primaryId, right.primaryId)
+  )
 }
 
 function storedRoot(rootKey: string, root: InMemorySourceRoot): StoredSourceRoot {

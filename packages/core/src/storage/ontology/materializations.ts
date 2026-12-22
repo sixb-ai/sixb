@@ -151,14 +151,47 @@ export interface MaterializationStateRequestChunk {
     readonly source: OntologyObjectRef
     readonly linkId: string
   }[]
-  /** Provider work request for every effective link touching these objects in either direction. */
-  readonly incidentObjects: readonly OntologyObjectRef[]
+  /**
+   * Links read as they are, their ends left unlocked: the commit locked an object at one end of
+   * each, which keeps them still.
+   */
+  readonly incidentLinks?: readonly OntologyLinkRef[]
   readonly points: readonly {
     readonly series: TelemetrySeriesRef
     readonly at: string
   }[]
   /** Unique values whose holders to read. */
   readonly uniqueValues?: readonly UniqueValueRef[]
+}
+
+/**
+ * Which links around an object: those that exist, or those a source or an edit asserts, whether or
+ * not both their ends exist.
+ */
+export type IncidentLinkKind = "effective" | "asserted"
+
+export interface ListIncidentLinksInput {
+  readonly session: MaterializationSession
+  readonly kind: IncidentLinkKind
+  readonly objects: readonly OntologyObjectRef[]
+  /** The link of the first object this page starts after. */
+  readonly after?: OntologyLinkRef | null
+  /** The most links a page holds. */
+  readonly limit: number
+}
+
+/** Links around some objects, one object after another. One between two of them can come twice. */
+export interface IncidentLinkPage {
+  readonly links: readonly OntologyLinkRef[]
+  /** Where the next page starts, or null once every link is read. */
+  readonly next: IncidentLinkPosition | null
+}
+
+/** Every object before this one has all its links read, and this one up to `after`. */
+export interface IncidentLinkPosition {
+  /** The object's place among those requested. */
+  readonly object: number
+  readonly after: OntologyLinkRef | null
 }
 
 /**
@@ -458,6 +491,11 @@ export interface OntologyMaterializationStorage {
   lock(input: LockMaterializationInput): Promise<void>
   begin(input: MaterializationPlanHeader): Promise<MaterializationSession>
   streamState(input: StreamMaterializationStateInput): AsyncIterable<MaterializationStatePage>
+  /**
+   * A page of the links around some objects. It costs what it returns, however many links they
+   * have, and locks nothing: `streamState` does, as it reads their state.
+   */
+  listIncidentLinks(input: ListIncidentLinksInput): Promise<IncidentLinkPage>
   /**
    * Reads the committed state of these objects, links and link slots in one consistent snapshot,
    * without a session: for callers that explain the current state instead of changing it, such as

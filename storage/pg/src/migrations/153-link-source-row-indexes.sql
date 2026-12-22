@@ -8,14 +8,18 @@
 -- Each predicate now names the column its own lookups compare, which the other lookups do not
 -- imply. A link row has both ends, so each index holds the same rows as before.
 --
--- The table waits while they build, for one read of it. Its lock gives way to a long query, as in
--- 149.
+-- Each also goes on to the far end of the link, as those on `links` do, and as the edits' index by
+-- target does from here on, which starts with their kind like the one by source: the links around
+-- one object are then read a page at a time, in the index's order, however many they are.
+--
+-- The tables wait while they build, for one read of each. Their lock gives way to a long query, as
+-- in 149.
 DO $$
 BEGIN
   PERFORM set_config('lock_timeout', '3s', true);
   FOR attempt IN 1..5 LOOP
     BEGIN
-      LOCK TABLE ontology_source_rows IN ACCESS EXCLUSIVE MODE;
+      LOCK TABLE ontology_source_rows, ontology_link_overrides IN ACCESS EXCLUSIVE MODE;
       EXIT;
     EXCEPTION WHEN lock_not_available THEN
       IF attempt = 5 THEN RAISE; END IF;
@@ -25,11 +29,22 @@ BEGIN
 
   DROP INDEX idx_ontology_source_rows_link_source;
   CREATE INDEX idx_ontology_source_rows_link_source
-    ON ontology_source_rows (source_type_id, source_primary_id, link_id)
+    ON ontology_source_rows (
+      source_type_id, source_primary_id, link_id, target_type_id, target_primary_id
+    )
     WHERE entity_kind = 'link' AND source_primary_id IS NOT NULL;
 
   DROP INDEX idx_ontology_source_rows_link_target;
   CREATE INDEX idx_ontology_source_rows_link_target
-    ON ontology_source_rows (target_type_id, target_primary_id)
+    ON ontology_source_rows (
+      target_type_id, target_primary_id, link_id, source_type_id, source_primary_id
+    )
     WHERE entity_kind = 'link' AND target_primary_id IS NOT NULL;
+
+  DROP INDEX idx_ontology_link_overrides_target;
+  CREATE INDEX idx_ontology_link_overrides_target
+    ON ontology_link_overrides (
+      project_id, identity_kind, target_type_id, target_primary_id, link_id, source_type_id,
+      source_primary_id
+    );
 END $$;

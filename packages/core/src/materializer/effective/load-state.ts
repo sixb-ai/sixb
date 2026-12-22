@@ -1,5 +1,8 @@
+import type { OntologyLinkRef, OntologyObjectRef } from "../../materialization/model"
 import type {
   ExactUniqueValueWrite,
+  IncidentLinkKind,
+  IncidentLinkPage,
   MaterializationLinkScopeState,
   MaterializationLinkState,
   MaterializationObjectState,
@@ -17,6 +20,35 @@ interface MutableStatePage {
   linkScopes: MaterializationLinkScopeState[]
   points: StoredTelemetryPoint[]
   uniqueHolders: ExactUniqueValueWrite[]
+}
+
+/**
+ * Pages of the links around some objects, for a commit that holds the objects: see
+ * `incidentLinks` on the state request for how to read them.
+ */
+export async function* incidentLinkPages(
+  context: Pick<MaterializerContext, "batching">,
+  storage: OntologyMaterializationStorage,
+  session: MaterializationSession,
+  input: { readonly kind: IncidentLinkKind; readonly objects: readonly OntologyObjectRef[] }
+): AsyncIterable<readonly OntologyLinkRef[]> {
+  let { objects } = input
+  let after: OntologyLinkRef | null = null
+
+  while (objects.length > 0) {
+    const page: IncidentLinkPage = await storage.listIncidentLinks({
+      session,
+      kind: input.kind,
+      objects,
+      after,
+      limit: context.batching.statePageRows,
+    })
+    if (page.links.length > 0) yield page.links
+    if (!page.next) return
+
+    objects = objects.slice(page.next.object)
+    after = page.next.after
+  }
 }
 
 export async function* oneStateRequest(

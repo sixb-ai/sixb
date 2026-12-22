@@ -44,6 +44,7 @@ export const PG_BRANCH_COPIED_TABLES: readonly PgBranchCopiedTable[] = [
   { name: "ontology_sources" },
   { name: "ontology_source_roots" },
   { name: "ontology_source_rows" },
+  { name: "ontology_links_pending" },
 
   // The shape each type's objects fit: the branch's code is checked against it, as a deploy is.
   { name: "ontology_type_shapes" },

@@ -78,15 +78,6 @@ interface TelemetryRow {
   readonly last_commit_id: string | null
 }
 
-interface LinkIdentityRow {
-  readonly source_type_id: string
-  readonly source_id: string
-  readonly link_id: string
-  readonly target_type_id: string
-  readonly target_id: string
-  readonly sort_key: string
-}
-
 interface LinkScopeRow extends EffectiveLinkRow {
   readonly scope_sort_key: string
   readonly link_sort_key: string
@@ -471,90 +462,6 @@ export class PgMaterializationStateReader {
         finishScopeAccumulator(accumulators.get(linkScopeSortKey(source, linkId))!)
       ),
       effective,
-    }
-  }
-
-  async *incidentLinks(
-    objects: readonly OntologyObjectRef[],
-    pageRows: number
-  ): AsyncIterable<OntologyLinkRef[]> {
-    if (objects.length === 0) return
-    const requested = objects.map((ref) => ({
-      object_type_id: ref.objectTypeId,
-      primary_id: ref.primaryId,
-    }))
-    let cursor: string | null = null
-    while (true) {
-      const rows: LinkIdentityRow[] = await this.sql`
-        WITH requested AS (
-          SELECT DISTINCT *
-          FROM jsonb_to_recordset(${jsonParameter(this.sql, requested)})
-            AS requested_values(object_type_id TEXT, primary_id TEXT)
-        ), authority_links AS (
-          SELECT links.source_type_id, links.source_id, links.link_id,
-            links.target_type_id, links.target_id
-          FROM links
-          JOIN requested
-            ON requested.object_type_id = links.source_type_id
-           AND requested.primary_id = links.source_id
-          WHERE links.project_id = ${this.projectId}
-          UNION
-          SELECT links.source_type_id, links.source_id, links.link_id,
-            links.target_type_id, links.target_id
-          FROM links
-          JOIN requested
-            ON requested.object_type_id = links.target_type_id
-           AND requested.primary_id = links.target_id
-          WHERE links.project_id = ${this.projectId}
-          UNION
-          SELECT overrides.source_type_id, overrides.source_primary_id AS source_id,
-            overrides.link_id, overrides.target_type_id,
-            overrides.target_primary_id AS target_id
-          FROM ontology_link_overrides AS overrides
-          JOIN requested
-            ON requested.object_type_id = overrides.source_type_id
-           AND requested.primary_id = overrides.source_primary_id
-          WHERE overrides.project_id = ${this.projectId}
-          UNION
-          SELECT overrides.source_type_id, overrides.source_primary_id AS source_id,
-            overrides.link_id, overrides.target_type_id,
-            overrides.target_primary_id AS target_id
-          FROM ontology_link_overrides AS overrides
-          JOIN requested
-            ON requested.object_type_id = overrides.target_type_id
-           AND requested.primary_id = overrides.target_primary_id
-          WHERE overrides.project_id = ${this.projectId}
-          UNION
-          SELECT rows.source_type_id, rows.source_primary_id AS source_id,
-            rows.link_id, rows.target_type_id, rows.target_primary_id AS target_id
-          FROM ontology_source_rows AS rows
-          ${liveSourceRowsJoin(this.sql, this.projectId)}
-          JOIN requested
-            ON requested.object_type_id = rows.source_type_id
-           AND requested.primary_id = rows.source_primary_id
-          WHERE rows.entity_kind = 'link'
-          UNION
-          SELECT rows.source_type_id, rows.source_primary_id AS source_id,
-            rows.link_id, rows.target_type_id, rows.target_primary_id AS target_id
-          FROM ontology_source_rows AS rows
-          ${liveSourceRowsJoin(this.sql, this.projectId)}
-          JOIN requested
-            ON requested.object_type_id = rows.target_type_id
-           AND requested.primary_id = rows.target_primary_id
-          WHERE rows.entity_kind = 'link'
-        ), selected AS (
-          SELECT DISTINCT links.*,
-            ${this.sql.unsafe(linkSortExpression("links"))} AS sort_key
-          FROM authority_links AS links
-        )
-        SELECT * FROM selected
-        WHERE (${cursor}::text IS NULL OR sort_key > ${cursor})
-        ORDER BY sort_key
-        LIMIT ${pageRows}
-      `
-      if (rows.length === 0) break
-      yield rows.map(linkRefFromColumns)
-      cursor = rows[rows.length - 1]?.sort_key ?? null
     }
   }
 

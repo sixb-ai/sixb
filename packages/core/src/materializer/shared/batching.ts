@@ -8,12 +8,12 @@ export interface MaterializationBatching {
   readonly projectionChunkRows: number
   /**
    * How long one commit of a projection should take: an edit of one of its objects waits for it.
-   * Past this, the next chunks take fewer roots.
+   * Past this, the next ones take fewer roots and links.
    */
   readonly projectionChunkMillis: number
   /** What they assert, at most: a chunk of wide objects holds fewer. One object is never split. */
   readonly projectionChunkBytes: number
-  /** Links around the objects one commit creates or deletes, past which it is split in two. */
+  /** Links around the objects it brings or takes away that one commit changes at most. */
   readonly projectionChunkLinks: number
   /** Commits of one projection run in progress at once. */
   readonly projectionChunksInFlight: number
@@ -35,7 +35,7 @@ export const DEFAULT_MATERIALIZATION_BATCHING: MaterializationBatching = Object.
   projectionChunkRows: 1_000,
   projectionChunkMillis: 2_000,
   projectionChunkBytes: 4 * 1024 * 1024,
-  projectionChunkLinks: 20_000,
+  projectionChunkLinks: 5_000,
   projectionChunksInFlight: 2,
   projectionSpillBytes: 32 * 1024 * 1024,
   projectionCircleRows: 20_000,

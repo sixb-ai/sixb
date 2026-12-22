@@ -158,8 +158,29 @@ export interface WriteSourceChunkInput {
   readonly writes: readonly SourceRootWrite[]
   /** One the source does not hold is no conflict. */
   readonly deletes: readonly ProjectionEntityRef[]
+  readonly linksPending?: SourceLinksPendingWrite
   readonly commitId: string
   readonly committedAt: string
+}
+
+/**
+ * An object has links pending while the commits of a run bring them, or take them away, a page at
+ * a time. The source keeps its name, so that any later run reviews them: the object itself already
+ * is what the source says. A commit that closes the source clears every one.
+ */
+export interface SourceLinksPendingWrite {
+  /** One already pending is no conflict. */
+  readonly added: readonly OntologyObjectRef[]
+  /** One that is not pending is no conflict. */
+  readonly settled: readonly OntologyObjectRef[]
+}
+
+export interface ListLinksPendingInput {
+  readonly projectId: string
+  readonly source: ProjectionSourceRef
+  /** The object the page starts after. */
+  readonly after?: OntologyObjectRef
+  readonly limit: number
 }
 
 export interface LiveSourceRoot {
@@ -192,6 +213,8 @@ export interface OntologySourceStorage {
   readRoots(input: ReadSourceRootsInput): Promise<readonly StoredSourceRoot[]>
   /** The links the project's sources assert in these link scopes, in no order. */
   listScopeLinks(input: ListSourceScopeLinksInput): Promise<readonly SourceScopeLink[]>
+  /** The objects whose links a run of this source left to review, in a fixed order. */
+  listLinksPending(input: ListLinksPendingInput): Promise<readonly OntologyObjectRef[]>
   /**
    * Objects of a type that an edit created and no source asserts, by primary id. A projection that
    * removes what its dataset misses withdraws them.

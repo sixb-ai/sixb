@@ -5,21 +5,18 @@ import type {
 } from "../../materialization/model"
 import { linkRefKey, objectRefKey, projectionEntityKey } from "../../materialization/refs"
 import type {
+  IncidentLinkKind,
   MaterializationLinkState,
   MaterializationSession,
   MaterializationStateRequestChunk,
   MaterializationWorkRecord,
   SourceScopeLink,
   StoredSourceRoot,
-  WriteSourceChunkInput,
 } from "../../storage/ontology"
 import type { MaterializerContext, MaterializerStorage } from "../context"
-import { loadState, oneStateRequest } from "../effective/load-state"
+import { loadState } from "../effective/load-state"
 import type { SourceLinkAssertion } from "../effective/resolve"
-import { withSerializationRetry } from "../execution/commit-lifecycle"
 import { projectionLocks } from "../execution/commit-locks"
-import { applyStagedWork, stageWorkBounded } from "../execution/work-executor"
-import { throwIfAborted } from "../shared/abort"
 import { together } from "../shared/together"
 import {
   type BlockedEntry,
@@ -33,7 +30,6 @@ import {
   assertedLinks,
   assertedUniqueValues,
   assertOwnSource,
-  type ChunkPlanInput,
   linkWork,
   objectWork,
   planLink,
@@ -41,45 +37,36 @@ import {
   planObjectRoot,
   type RootPlan,
 } from "./plan-chunk"
+import {
+  finishSourceCommit,
+  lockSourceCommit,
+  RolledBackCommit,
+  runSourceCommit,
+  type SourceCommit,
+} from "./source-commit"
 import type { DeletedRoot, SourceEntry } from "./source-entries"
 
-/** One commit of a run: what `applyChunk` needs beside the entries. */
-export interface ChunkCommit extends ChunkPlanInput {
-  readonly sourceWrite: Omit<WriteSourceChunkInput, "writes" | "deletes">
-  /** The commit that wrote the source last, which a chunk that writes its record replaces. */
-  readonly expectedSourceCommitId: string | null
-  readonly signal?: AbortSignal
-  /** Locks the run and checks this process still holds it. */
-  readonly fence: (storage: MaterializerStorage) => Promise<void>
+/** The commit of some entries. */
+export interface ChunkCommit extends SourceCommit {
   /** Takes the root that held a link's place, unless the dataset version may still hold it. */
   readonly displace: (rootKey: string) => DeletedRoot | null
-  /** Whether the run can apply the chunk in two halves: a circle of claims only applies whole. */
-  readonly divisible: boolean
 }
 
 export interface ChunkOutcome {
-  /** Null when the chunk had nothing left to change, so it made no commit. */
+  /** Null when the chunk made no commit: it had nothing left to change, or could not yet. */
   readonly result: ProjectionCommitResult | null
   /** Entries left out because another root holds what they claim. */
   readonly blocked: readonly BlockedEntry<SourceEntry>[]
+  /**
+   * The objects the chunk takes away, when they have more links than one commit should hold: it
+   * applies once those links went (`applyLinks`).
+   */
+  readonly leaving: readonly OntologyObjectRef[]
+  /** How many links went or appeared with their objects. */
+  readonly links: number
 }
 
-/**
- * A chunk that found more links around the objects it creates or deletes than one commit should
- * hold. Its run applies it again in two halves.
- */
-export class OversizedChunkError extends Error {
-  constructor() {
-    super("[Sixb] A projection chunk reaches too many links.")
-  }
-}
-
-/** Ends a chunk's transaction with nothing written, and says what the chunk found. */
-class RolledBackChunk extends Error {
-  constructor(readonly outcome: ChunkOutcome) {
-    super("[Sixb] A projection chunk changed nothing.")
-  }
-}
+const NOTHING: ChunkOutcome = { result: null, blocked: [], leaving: [], links: 0 }
 
 /**
  * Applies some roots of a dataset version in one commit: what the source asserts of them, the
@@ -87,8 +74,11 @@ class RolledBackChunk extends Error {
  * a root that already is what the version says changes nothing: a run that starts over applies what
  * is left.
  *
- * A chunk that closes its run leaves nothing out: when an entry is blocked, it rolls back and the
- * run applies the rest first.
+ * An object that appears brings the links around it, whoever asserts them, as far as one commit
+ * should hold. The others have their links pending, which later commits show.
+ *
+ * A chunk that closes its run leaves nothing out: when an entry is blocked, or a link has to wait,
+ * it rolls back and the run applies the rest first.
  */
 export async function applyChunk(
   context: MaterializerContext,
@@ -104,18 +94,9 @@ export async function applyChunk(
     return root
   }
 
-  try {
-    return await withSerializationRetry(context, ({ alone }) => {
-      throwIfAborted(chunk.signal)
-      return context.storage.transaction(
-        (storage) => applyInTransaction(context, storage, { ...chunk, displace }, entries, alone),
-        { isolation: "readCommitted" }
-      )
-    })
-  } catch (error) {
-    if (error instanceof RolledBackChunk) return error.outcome
-    throw error
-  }
+  return runSourceCommit(context, chunk, (storage, alone) =>
+    applyInTransaction(context, storage, { ...chunk, displace }, entries, alone)
+  )
 }
 
 async function applyInTransaction(
@@ -126,36 +107,19 @@ async function applyInTransaction(
   alone: boolean
 ): Promise<ChunkOutcome> {
   const { ontology } = storage
-  const { commit, sourceWrite } = chunk
-  const closes = sourceWrite.step.kind === "closes"
-  const header = {
-    commit,
-    expected: {
-      sources:
-        sourceWrite.step.kind === "continues"
-          ? []
-          : [{ source: sourceWrite.source, lastCommitId: chunk.expectedSourceCommitId }],
-      objects: [],
-      links: [],
-      linkScopes: [],
-      points: [],
-    },
-  }
-
-  await together([
-    chunk.fence(storage),
-    ontology.materializations.lock({
-      header,
-      ...projectionLocks(
-        context.ontology,
-        {
-          asserted: entries.filter((entry) => entry.kind === "assert"),
-          deleted: entries.filter((entry) => entry.kind !== "assert").map((entry) => entry.root),
-        },
-        alone
-      ),
-    }),
-  ])
+  const closes = chunk.sourceWrite.step.kind === "closes"
+  const header = await lockSourceCommit(
+    storage,
+    chunk,
+    projectionLocks(
+      context.ontology,
+      {
+        asserted: entries.filter((entry) => entry.kind === "assert"),
+        deleted: entries.filter((entry) => entry.kind !== "assert").map((entry) => entry.root),
+      },
+      alone
+    )
+  )
 
   const [session, stored, places] = await together([
     ontology.materializations.begin(header),
@@ -163,7 +127,7 @@ async function applyInTransaction(
     readPlaces(context, storage, entries),
   ])
   const changed = entries.filter((entry) => changesSource(entry, stored.get(entry.rootKey)))
-  if (changed.length === 0 && !closes) throw new RolledBackChunk({ result: null, blocked: [] })
+  if (changed.length === 0 && !closes) throw new RolledBackCommit(NOTHING)
   const placeHolders = ownPlaceHolders(context, chunk, changed, places)
 
   const { applied, blocked, states } = await planRoots(context, storage, session, chunk, {
@@ -172,51 +136,43 @@ async function applyInTransaction(
     placeHolders,
   })
   if (blocked.length > 0 && (closes || applied.length === 0)) {
-    throw new RolledBackChunk({ result: null, blocked })
+    throw new RolledBackCommit<ChunkOutcome>({ ...NOTHING, blocked })
   }
 
-  const links = await planLinks(context, storage, session, chunk, { applied, stored, states })
+  const { appearing, leaving } = existenceChanges(applied)
+  const incident = await readIncidentLinks(context, storage, session, {
+    appearing,
+    leaving,
+    most: chunk.mostLinks,
+  })
+  if (!incident) throw new RolledBackCommit<ChunkOutcome>({ ...NOTHING, leaving })
+  if (incident.pending.length > 0 && closes) throw new RolledBackCommit(NOTHING)
+
+  const links = await planLinks(context, storage, session, chunk, {
+    applied,
+    stored,
+    states,
+    incident: incident.links,
+  })
   const work = [
     ...applied.flatMap(({ object }) => (object ? objectWork(context, object) : [])),
     ...links,
   ]
   const written = applied.map(({ entry }) => entry)
-  const writes = written.filter(
-    (entry) =>
-      entry.kind === "assert" && stored.get(entry.rootKey)?.assertionsHash !== entry.assertionsHash
-  )
-  const deletes = written.filter((entry) => entry.kind === "delete")
+  const writes = written
+    .filter((entry) => entry.kind === "assert")
+    .filter((entry) => stored.get(entry.rootKey)?.assertionsHash !== entry.assertionsHash)
+  const deletes = written.filter((entry) => entry.kind === "delete").map((entry) => entry.root)
   if (work.length + writes.length + deletes.length === 0 && !closes) {
-    throw new RolledBackChunk({ result: null, blocked })
+    throw new RolledBackCommit<ChunkOutcome>({ ...NOTHING, blocked })
   }
 
-  await together([
-    ontology.sources.writeChunk({
-      ...sourceWrite,
-      writes: writes.filter((entry) => entry.kind === "assert"),
-      deletes: deletes.map((entry) => entry.root),
-    }),
-    stageWorkBounded(context, ontology.materializations, session, work),
-  ])
-  const eventCount = await applyStagedWork(context, storage, session, {
-    projection: true,
-    readUniqueValues: true,
-    ...(chunk.signal ? { signal: chunk.signal } : {}),
+  const linksPending = { added: incident.pending, settled: leaving }
+  const result = await finishSourceCommit(context, storage, session, chunk, {
+    write: { writes, deletes, linksPending },
+    work,
   })
-  throwIfAborted(chunk.signal)
-
-  const result: ProjectionCommitResult = {
-    kind: "projection",
-    commitId: commit.id,
-    created: true,
-    eventCount,
-    committedAt: commit.committedAt,
-  }
-  await ontology.materializations.finalize({
-    session,
-    result,
-  })
-  return { result, blocked }
+  return { ...NOTHING, result, blocked, links: incident.links.length }
 }
 
 /**
@@ -392,9 +348,60 @@ function displacedRoots(
   })
 }
 
+/** The objects the applied roots bring into existence, and those they take out of it. */
+function existenceChanges(applied: readonly RootPlan[]) {
+  const objects = applied.flatMap(({ object }) => (object ? [object] : []))
+  const refsOf = (exists: boolean) =>
+    objects
+      .filter((object) => object.exists === exists && (object.state.effective !== null) !== exists)
+      .map((object) => object.state.ref)
+
+  return { appearing: refsOf(true), leaving: refsOf(false) }
+}
+
 /**
- * The links that change with the applied roots: those a root asserted or asserts now, and every
- * link of an object that appears or disappears, whoever made it.
+ * The links that appear and go with their objects, whoever asserts them. Null when those that go
+ * are more than one commit should hold. Of the objects that appear, the last ones wait for theirs
+ * when they do not all fit.
+ */
+async function readIncidentLinks(
+  context: MaterializerContext,
+  storage: MaterializerStorage,
+  session: MaterializationSession,
+  {
+    appearing,
+    leaving,
+    most,
+  }: {
+    readonly appearing: readonly OntologyObjectRef[]
+    readonly leaving: readonly OntologyObjectRef[]
+    readonly most: number
+  }
+): Promise<{
+  readonly links: readonly MaterializationLinkState[]
+  readonly pending: readonly OntologyObjectRef[]
+} | null> {
+  const { materializations } = storage.ontology
+  const list = (kind: IncidentLinkKind, objects: readonly OntologyObjectRef[], limit: number) =>
+    objects.length === 0
+      ? { links: [], next: null }
+      : materializations.listIncidentLinks({ session, kind, objects, limit })
+
+  const gone = await list("effective", leaving, most)
+  if (gone.next) return null
+  const shown = await list("asserted", appearing, Math.max(1, most - gone.links.length))
+
+  const refs = [...gone.links, ...shown.links]
+  const { links } =
+    refs.length === 0
+      ? { links: [] }
+      : await loadState(context, materializations, session, { ...NO_STATE, incidentLinks: refs })
+  return { links, pending: shown.next ? appearing.slice(shown.next.object) : [] }
+}
+
+/**
+ * The links that change with the applied roots: those a root asserted or asserts now, and those
+ * around the objects that appear or go.
  */
 async function planLinks(
   context: MaterializerContext,
@@ -405,25 +412,16 @@ async function planLinks(
     readonly applied: readonly RootPlan[]
     readonly stored: ReadonlyMap<string, StoredSourceRoot>
     readonly states: ChunkStates
+    readonly incident: readonly MaterializationLinkState[]
   }
 ): Promise<MaterializationWorkRecord[]> {
-  const { applied, stored, states } = input
+  const { applied, stored, states, incident } = input
   const asserted = new Map<string, SourceLinkAssertion | null>()
   for (const { entry } of applied) {
     for (const ref of linksOf(entry, stored.get(entry.rootKey))) asserted.set(linkRefKey(ref), null)
     for (const [key, assertion] of assertedLinks(entry)) asserted.set(key, assertion)
   }
 
-  const flipped = applied.flatMap(({ object }) =>
-    object && object.exists !== (object.state.effective !== null) ? [object.state.ref] : []
-  )
-  const incident = await readIncidentLinks(context, storage, session, {
-    objects: flipped,
-    limit:
-      chunk.divisible && applied.length > 1
-        ? context.batching.projectionChunkLinks
-        : Number.POSITIVE_INFINITY,
-  })
   const links = new Map(
     [...states.links, ...incident].map((state) => [linkRefKey(state.ref), state])
   )
@@ -452,27 +450,10 @@ async function planLinks(
   })
 }
 
-async function readIncidentLinks(
-  context: MaterializerContext,
-  storage: MaterializerStorage,
-  session: MaterializationSession,
-  { objects, limit }: { readonly objects: readonly OntologyObjectRef[]; readonly limit: number }
-): Promise<MaterializationLinkState[]> {
-  if (objects.length === 0) return []
-
-  const links: MaterializationLinkState[] = []
-  for await (const page of storage.ontology.materializations.streamState({
-    session,
-    requests: oneStateRequest({ ...NO_STATE, incidentObjects: objects }),
-    pageRows: context.batching.statePageRows,
-  })) {
-    links.push(...page.links)
-    if (links.length > limit) throw new OversizedChunkError()
-  }
-  return links
-}
-
-/** Whether the far ends of the links exist, where the chunk did not read them yet. */
+/**
+ * Whether the far ends of the links exist, where the chunk did not read them yet. A link that goes
+ * with one end goes whatever the other is.
+ */
 async function readMissingExistence(
   context: MaterializerContext,
   storage: MaterializerStorage,
@@ -481,7 +462,10 @@ async function readMissingExistence(
   exists: Map<string, boolean>
 ): Promise<void> {
   const missing = distinctBy(
-    links.flatMap(({ ref }) => [ref.source, ref.target]),
+    links
+      .map(({ ref }) => [ref.source, ref.target])
+      .filter((ends) => ends.every((end) => exists.get(objectRefKey(end)) !== false))
+      .flat(),
     objectRefKey
   ).filter((ref) => !exists.has(objectRefKey(ref)))
   if (missing.length === 0) return
@@ -507,7 +491,6 @@ const NO_STATE: MaterializationStateRequestChunk = {
   objects: [],
   links: [],
   linkScopes: [],
-  incidentObjects: [],
   points: [],
 }
 

@@ -1,18 +1,28 @@
 import { describe, expect, test } from "bun:test"
 import { MaterializationValidationError } from "../materialization/errors"
 import type {
+  OntologyLinkRef,
+  OntologyObjectRef,
   ProjectionExecution,
   ProjectionMaterializationIdentity,
 } from "../materialization/model"
 import { projectionEntityKey } from "../materialization/refs"
+import { defineObjectType, link, OntologyRegistry, prop } from "../ontology"
+import { migrateStorage } from "../storage/migrations"
 import type {
+  IncidentLinkKind,
+  IncidentLinkPage,
+  IncidentLinkPosition,
+  ListIncidentLinksInput,
   ListOntologyCommitsInput,
   MaterializationPlanHeader,
   MaterializationSession,
   OntologyOutboxFailure,
   SourceChunkStep,
+  SourceLinksPendingWrite,
 } from "../storage/ontology"
 import type { ProjectionRunStorage } from "../storage/projection-runs"
+import { createMaterializerTestFixture } from "./materializer-fixture"
 import {
   commitEmptyEdit,
   commitExactObject,
@@ -436,6 +446,90 @@ export function runOntologyStorageContractSuite<TStorage extends OntologyStorage
       })
     })
 
+    test("pages the links around some objects, one end of an object after another", async () => {
+      await withStorage(async (storage) => {
+        await seedIncidentLinks(storage)
+        const list = (kind: IncidentLinkKind, limit: number, ids = ["b", "a"]) =>
+          incidentLinkPages(storage, { kind, limit, objects: ids.map(contractDevice) })
+
+        // `b` is linked to itself and to `a`: each end of it is in order, whatever wrote the link.
+        const effective = [
+          ["b many a", "b many b", "b many c"],
+          ["a many b", "c many b"],
+          ["a many b", "a many c"],
+          ["b many a"],
+        ].flat()
+        for (const limit of [1, 2, 3, 100]) {
+          const pages = await list("effective", limit)
+          expect(pages.flat()).toEqual(effective)
+          expect(Math.max(...pages.map((page) => page.length))).toBeLessThanOrEqual(limit)
+        }
+        expect(await list("effective", 100, ["nothing"])).toEqual([[]])
+        expect(await list("effective", 100, [])).toEqual([[]])
+
+        // The edits still want the links whose target went.
+        const asserted = [...effective.slice(0, 7), "a many gone", "a one gone", "b many a"]
+        for (const limit of [1, 2, 100]) {
+          expect((await list("asserted", limit)).flat()).toEqual(asserted)
+        }
+      })
+    })
+
+    test("keeps the objects a run left links pending of until a run closes the source", async () => {
+      await withStorage(async (storage) => {
+        const run = await startReplacement(storage, "run-pending", "01")
+        const pending = (page: { after?: OntologyObjectRef; limit: number } = { limit: 10 }) =>
+          storage.ontology.sources
+            .listLinksPending({
+              projectId: "contract-project",
+              source: { projectionId: run.identity.projectionId },
+              ...page,
+            })
+            .then((refs) => refs.map(({ primaryId }) => primaryId))
+        const opens = {
+          kind: "opens",
+          applying: {
+            projectionRunId: "run-pending",
+            versions: [sourceVersion(run)],
+            first: true,
+            changesSuffice: false,
+          },
+        } as const
+        const at = "2026-01-03T00:00:00.000Z"
+
+        await commitSourceChunk(storage, run, {
+          id: "pending-opens",
+          at,
+          step: opens,
+          head: null,
+          batchOrdinal: 0,
+          linksPending: { added: ["c", "a", "b"].map(contractDevice), settled: [] },
+        })
+        expect(await pending()).toEqual(["a", "b", "c"])
+        expect(await pending({ after: contractDevice("a"), limit: 1 })).toEqual(["b"])
+
+        await commitSourceChunk(storage, run, {
+          id: "pending-continues",
+          at,
+          step: { kind: "continues" },
+          batchOrdinal: 1,
+          linksPending: {
+            added: ["a", "d"].map(contractDevice),
+            settled: ["b", "x"].map(contractDevice),
+          },
+        })
+        expect(await pending()).toEqual(["a", "c", "d"])
+
+        await commitSourceChunk(storage, run, {
+          id: "pending-closes",
+          at,
+          step: { kind: "closes" },
+          head: "pending-opens",
+        })
+        expect(await pending()).toEqual([])
+      })
+    })
+
     test("rolls back exact rows, commits, and outbox writes through one transaction facade", async () => {
       await withStorage(async (storage) => {
         await expect(
@@ -773,6 +867,7 @@ interface SourceChunkCommit {
   readonly batchOrdinal?: number
   readonly writes?: readonly string[]
   readonly deletes?: readonly string[]
+  readonly linksPending?: SourceLinksPendingWrite
 }
 
 async function commitSourceChunk(
@@ -833,6 +928,7 @@ async function commitSourceChunk(
         assertions: [{ ...deviceRoot(primaryId), properties: { name: primaryId } }],
       })),
       deletes: (chunk.deletes ?? []).map(deviceRoot),
+      ...(chunk.linksPending ? { linksPending: chunk.linksPending } : {}),
       commitId: chunk.id,
       committedAt: chunk.at,
     })
@@ -878,8 +974,86 @@ function sourceVersion({ identity }: ReplacementRun) {
   }
 }
 
+function contractDevice(primaryId: string): OntologyObjectRef {
+  return { objectTypeId: ContractDevice.id, primaryId }
+}
+
 function deviceRoot(primaryId: string) {
-  return { kind: "object", ref: { objectTypeId: "ContractDevice", primaryId } } as const
+  return { kind: "object", ref: contractDevice(primaryId) } as const
+}
+
+const ContractDevice = defineObjectType({
+  id: "ContractDevice",
+  name: "Device",
+  properties: [prop("id", "string", { primary: true, required: true })],
+  links: [link.self("many", { cardinality: "many" }), link.self("one", { cardinality: "one" })],
+})
+
+/** Links among `a`, `b` and `c`, and two from `a` to an object that is gone. */
+async function seedIncidentLinks(storage: OntologyStorageContractStorage): Promise<void> {
+  const ontology = new OntologyRegistry({ sources: [ContractDevice] })
+  const projectId = "contract-project"
+  await migrateStorage(storage, { projectId, ontology })
+  const { commit, seed } = createMaterializerTestFixture({ projectId, ontology, storage })
+
+  const linkOf = (source: string, linkId: string, target: string): OntologyLinkRef => ({
+    source: contractDevice(source),
+    linkId,
+    target: contractDevice(target),
+  })
+  await seed({
+    objects: ["a", "b", "c", "gone"].map((id) => ({ ref: contractDevice(id), properties: {} })),
+    links: [
+      linkOf("a", "many", "b"),
+      linkOf("a", "many", "c"),
+      linkOf("a", "many", "gone"),
+      linkOf("a", "one", "gone"),
+      linkOf("b", "many", "a"),
+      linkOf("b", "many", "b"),
+      linkOf("b", "many", "c"),
+      linkOf("c", "many", "b"),
+    ].map((ref) => ({ ref })),
+  })
+  await commit([{ id: "delete", kind: "object.delete", ref: contractDevice("gone") }])
+}
+
+/** Every page of the links around some objects, each link as `source link target`. */
+async function incidentLinkPages(
+  storage: OntologyStorageContractStorage,
+  input: Omit<ListIncidentLinksInput, "session" | "after">
+): Promise<string[][]> {
+  const pages: string[][] = []
+  const rollBack = new Error("The links are read.")
+
+  await storage
+    .transaction(async (tx) => {
+      const header = contractEditHeader("incident-links")
+      await ensureContractExecution(tx, header)
+      const session = await tx.ontology.materializations.begin(header)
+
+      let from: IncidentLinkPosition | null = { object: 0, after: null }
+      while (from) {
+        const { object, after }: IncidentLinkPosition = from
+        const objects = input.objects.slice(object)
+        const page: IncidentLinkPage = await tx.ontology.materializations.listIncidentLinks({
+          ...input,
+          session,
+          objects,
+          after,
+        })
+        pages.push(
+          page.links.map(({ source, linkId, target }) =>
+            [source.primaryId, linkId, target.primaryId].join(" ")
+          )
+        )
+        from = page.next && { object: object + page.next.object, after: page.next.after }
+      }
+      throw rollBack
+    })
+    .catch((error: unknown) => {
+      if (error !== rollBack) throw error
+    })
+  return pages
 }
 
 function rootKey(primaryId: string): string {

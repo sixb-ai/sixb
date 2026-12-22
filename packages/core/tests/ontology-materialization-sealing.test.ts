@@ -130,7 +130,6 @@ describe("in-memory ontology materialization finalization", () => {
             ],
             links: [],
             linkScopes: [],
-            incidentObjects: [],
             points: [],
           }
         })()

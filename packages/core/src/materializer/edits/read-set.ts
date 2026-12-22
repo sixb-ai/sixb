@@ -15,7 +15,7 @@ import type { MaterializationStateRequestChunk } from "../../storage/ontology"
 
 /**
  * Builds the state an ordered edit commit reads first. Links follow the existence of their ends, so
- * those of an object being created or restored are read next, once it is known not to exist yet
+ * those of an object that appears or goes are read next, once it is known whether it exists
  * (`load-state.ts`).
  */
 export function buildEditReadSet(
@@ -25,7 +25,6 @@ export function buildEditReadSet(
   const objects = new Map<string, OntologyObjectRef>()
   const links = new Map<string, OntologyLinkRef>()
   const scopes = new Map<string, { readonly source: OntologyObjectRef; readonly linkId: string }>()
-  const incidentObjects = new Map<string, OntologyObjectRef>()
   // A link belongs to its source, which its edit writes; its target only has to exist.
   const written = new Set<string>()
 
@@ -34,9 +33,6 @@ export function buildEditReadSet(
       if (!ontology.getObjectTypeById(operation.ref.objectTypeId)) continue
       objects.set(objectRefKey(operation.ref), operation.ref)
       written.add(objectRefKey(operation.ref))
-      if (operation.kind === "object.delete") {
-        incidentObjects.set(objectRefKey(operation.ref), operation.ref)
-      }
       continue
     }
 
@@ -59,7 +55,6 @@ export function buildEditReadSet(
     linkScopes: [...scopes.values()].sort((left, right) =>
       linkScopeKey(left.source, left.linkId).localeCompare(linkScopeKey(right.source, right.linkId))
     ),
-    incidentObjects: [...incidentObjects.values()].sort(compareObjectRefs),
     points: [],
   }
 }
