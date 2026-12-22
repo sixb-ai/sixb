@@ -25,10 +25,16 @@ import type {
 export const DEFAULT_EVENTS_RETENTION_MS = 2 * 24 * 60 * 60 * 1000
 
 /**
- * However much one burst writes, the log holds about this many bytes of events at most: several
- * hundred thousand object events, so two days of ordinary writes stay well under it.
+ * However much one burst writes, the log holds about this many bytes of events that were read:
+ * several hundred thousand object events, so two days of ordinary writes stay well under it.
  */
 export const DEFAULT_EVENTS_MAX_BYTES = 256 * 1024 * 1024
+
+/**
+ * The bytes it holds when the orchestrator is behind: what it has not read would start nothing once
+ * forgotten. About twice this on disk.
+ */
+export const DEFAULT_EVENTS_MAX_UNREAD_BYTES = 8 * DEFAULT_EVENTS_MAX_BYTES
 
 /** The events a read looks for at a time. */
 const READ_PAGE_EVENTS = 500

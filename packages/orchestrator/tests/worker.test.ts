@@ -122,6 +122,7 @@ class TestEvents extends DomainEventService {
       projectId: this.project,
       maxAgeMs: 86_400_000,
       maxBytes: bytes,
+      maxUnreadBytes: bytes,
     })
   }
 }

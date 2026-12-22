@@ -93,10 +93,14 @@ export class SqliteEventLogStorage implements EventLogStorage {
                SELECT position, logged_at, sum(bytes) OVER (
                  ORDER BY position DESC ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
                ) AS newer_bytes
-               FROM event_log WHERE project_id = ?
-             ) WHERE logged_at < ? OR newer_bytes >= ?`
+               FROM event_log WHERE project_id = ?1
+             ) WHERE logged_at < ?2 OR newer_bytes >= iif(
+               position > (SELECT min(position) FROM event_log_readers WHERE project_id = ?1), ?4, ?3
+             )`
           )
-          .get(input.projectId, before, input.maxBytes) as { readonly position: number | null }
+          .get(input.projectId, before, input.maxBytes, input.maxUnreadBytes) as {
+          readonly position: number | null
+        }
         if (oldest.position === null) return 0
 
         this.db
@@ -153,7 +157,7 @@ class SqliteEventReaderStorage implements EventReaderStorage {
 
     return this.db
       .transaction(() => {
-        // The lane migration 143 left: everything logged since the upgrade is still to be read.
+        // The lane migration 144 left: everything logged since the upgrade is still to be read.
         const start = this.places(input).get("*") ?? readBounds(this.db, projectId).end
         for (const lane of lanes) add.run(projectId, reader, lane, start)
 

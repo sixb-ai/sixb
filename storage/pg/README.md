@@ -308,7 +308,8 @@ smaller one that commits later.
   them all, and locks them by name first: two orchestrators that move the same lanes wait for each
   other, and never deadlock.
 - **Trims** delete whole batches, oldest first, and record the last one in `event_log_trims`: a
-  cursor before it has expired.
+  cursor before it has expired. A batch counts as read, for the size limit, once every lane of every
+  reader is past its last event.
 - **Numbered rows stay in the index on rows to number until a vacuum.** A transaction left open for
   hours in this database, such as a dump, keeps them there, and every read walks past them: about
   8 ms per read for each 100,000 commits since it opened. After an hour at 100 commits a second,

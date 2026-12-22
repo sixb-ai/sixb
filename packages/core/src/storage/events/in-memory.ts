@@ -112,12 +112,15 @@ export class InMemoryEventLogStorage implements EventLogStorage {
   async trim(input: TrimEventsInput): Promise<number> {
     const log = this.log(input.projectId)
     const oldest = Date.now() - input.maxAgeMs
+    const lanes = [...log.readers.values()].flatMap((places) => [...places.values()])
+    const readUpTo = Math.min(log.end, ...lanes)
 
     // From the newest: the first event past a limit goes, and every older one with it.
     let removed = log.events.length
     for (let newerBytes = 0; removed > 0; removed -= 1) {
       const stored = log.events[removed - 1]!
-      if (stored.loggedAt.getTime() < oldest || newerBytes >= input.maxBytes) break
+      const maxBytes = stored.position <= readUpTo ? input.maxBytes : input.maxUnreadBytes
+      if (stored.loggedAt.getTime() < oldest || newerBytes >= maxBytes) break
       newerBytes += stored.bytes
     }
     if (removed === 0) return 0

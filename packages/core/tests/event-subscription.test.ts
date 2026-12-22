@@ -203,7 +203,12 @@ describe("event subscriptions", () => {
     await publish("read")
     await received.until(1)
     const [missed] = await publish("missed", "kept")
-    await storage.events.trim({ projectId: PROJECT, maxAgeMs: 60_000, maxBytes: 1 })
+    await storage.events.trim({
+      projectId: PROJECT,
+      maxAgeMs: 60_000,
+      maxBytes: 1,
+      maxUnreadBytes: 1,
+    })
     await publish("kept-too")
     gate.resolve()
     await received.until(3)
