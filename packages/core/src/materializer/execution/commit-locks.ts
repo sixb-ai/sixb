@@ -6,6 +6,7 @@ import type {
   ProjectionSourceEntry,
   TelemetryPointWrite,
 } from "../../materialization/model"
+import { objectRefKey } from "../../materialization/refs"
 import type { OntologyRegistry } from "../../ontology"
 import type {
   LockMaterializationInput,
@@ -105,16 +106,24 @@ function editObjectLocks(
 ): MaterializationObjectLocks {
   const { objects, existenceOnly = [] } = buildEditReadSet(ontology, operations)
   const onlyExist = new Set(existenceOnly)
-  const named = operations.flatMap(({ kind, ref }) => ("source" in ref ? [] : [{ kind, ref }]))
+  const named = (...kinds: readonly OntologyEditOperation["kind"][]): OntologyObjectRef[] =>
+    operations.flatMap(({ kind, ref }) => ("source" in ref || !kinds.includes(kind) ? [] : [ref]))
+
+  const creates = named("object.create", "object.upsert")
+  const deletes = named("object.delete")
+  const deleted = new Set(deletes.map(objectRefKey))
 
   return {
     exists: existenceOnly,
     writes: [...objects.filter((ref) => !onlyExist.has(ref)), ...alsoWritten],
-    // A restore may leave the object absent: it relies on the absence, and creates nothing.
-    creates: named
-      .filter(({ kind }) => kind === "object.create" || kind === "object.upsert")
-      .map(({ ref }) => ref),
-    deletes: named.filter(({ kind }) => kind === "object.delete").map(({ ref }) => ref),
+    creates,
+    // A restore brings back what a source still holds, and nothing otherwise. What the edit creates
+    // and deletes ends absent, and the links the edit gave it wait for whoever creates it next.
+    mayCreate: [
+      ...named("object.restore"),
+      ...creates.filter((ref) => deleted.has(objectRefKey(ref))),
+    ],
+    deletes,
   }
 }
 

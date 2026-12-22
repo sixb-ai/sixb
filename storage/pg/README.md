@@ -290,7 +290,7 @@ absence another commit of those types could come to ask for.
 | --- | --- | --- |
 | the commit's id, idempotency key and origin; the source whose record it moves | itself, exclusively | two attempts of one commit: the second waits, then replays |
 | a type's objects, a type's links | every commit shared; its last attempt, and the start of a type migration, exclusively | who must not be overtaken |
-| a type's absent objects, 16 of them | who may create one of its objects one, exclusively; who relies on an absence all, shared | an object with no row to lock |
+| a type's absent objects, 16 of them | who creates one of its objects one, exclusively; who relies on an absence all, shared; who may create one both: all, one of them exclusively | an object with no row to lock |
 | a unique property's values, 1 of 16 by value | who expects it free exclusively, who gives it to an object shared, as it writes | a value with no holder to lock |
 | the row in `objects` | `KEY SHARE` the target of a link, `SHARE` an expected object, `NO KEY UPDATE` a written one, `UPDATE` a deleted one | everything else, by type then primary id |
 | a unique property | commits that change its values shared, its preparation exclusively | taken just before the values are written |
@@ -302,7 +302,7 @@ existing. Whoever holds an object as deleted therefore holds back every change t
 | --- | --- | --- | --- |
 | object patch, vector publish | its execution | identity; its types' objects; the rows | reads each object's state, writes against the revision it read |
 | object create, upsert | its execution | the same, an absence lock of its type, and the links of the types it can be linked with | an object that did not exist: reads the links that wait for it, then locks their other ends; one that appeared since starts it again; two creators meet at the primary key, or at the edits' row of an object an edit keeps absent |
-| object restore | its execution | the same, its type's absence locks | an object that did not exist: reads its links, then locks their other ends |
+| object restore | its execution | the same, its type's absence locks as one that may create it | an object that did not exist: reads its links, then locks their other ends |
 | object delete | its execution | the same, its row as deleted | reads its links, then locks their other ends |
 | link write | its execution | identity; both types' links; source written, target existing | reads the link or its slot under the source's lock |
 | with expectations | its execution | the same, expected objects and links' sources as read; objects expected missing and values expected free, by their absence | a stale expectation is a read conflict |
@@ -313,9 +313,18 @@ existing. Whoever holds an object as deleted therefore holds back every change t
 | end of a projection run | its execution | the run's row | reads whether the run's commit landed |
 | object type migration | its plan, with the app's writes paused | to start, its types, exclusively, after the last commit still landing; then the objects of each batch | an edit that read before finds its revision moved |
 
-**Absences are held by type.** A commit that relies on an object being absent holds back every
-commit that may create an object of that type until it ends, and two creators in different
-processes wait for each other one time in 16. Commits relying on absences never wait for each other.
+**Absences are held by type.** A commit does one of three things with the absence of an object:
+
+- **It ends it**, as a create does. Two creators in different processes wait for each other one time
+  in 16, and meet at the primary key when they create the same object.
+- **It relies on it**: it found a link's target missing, or expects an object missing. It holds back
+  every commit that could create an object of that type until it ends. Commits that only rely on
+  absences never wait for each other.
+- **It relies on it and may end it**. A restore brings the object back if its source still holds it,
+  and nothing otherwise; an edit may create an object and delete it. It holds back both others and
+  its own kind, so the restores of a type run one after the other. Without that, two restores of
+  linked objects would each find the other end missing, and the link would be lost.
+
 A commit that creates an object it also expects missing, as a get-or-create does, holds it as its
 creator: relying on it, two of them that each create what the other expects missing would both commit.
 

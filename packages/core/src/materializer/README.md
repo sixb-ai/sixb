@@ -49,7 +49,9 @@ Commits that overlap end as if they had run one after the other, whatever the st
 in-memory storage run one write transaction at a time. PostgreSQL runs them side by side, and holds
 back those that meet: `materializations.lock` gives it, before anything is read, the types a commit
 touches, what it does to each object it names, and the unique values it expects free
-(`execution/commit-locks.ts`). What an author found missing is held like what it found. An object a
+(`execution/commit-locks.ts`). What an author found missing is held like what it found: a commit
+that `creates` an object waits for those that rely on its absence, and one that `mayCreate` it, such
+as a restore, is held as both, since what it finds decides whether the object comes back. An object a
 commit only comes to later, such as the other end of a link it deletes, is locked as `streamState`
 reads it; a link's target is read `existenceOnly`, so two objects can link to one at once.
 
