@@ -149,7 +149,7 @@ last connection (`src/admission.ts`). Each operation says what it is:
 | --- | --- | --- |
 | `short` | Reads of objects by id, claims, admissions of runs, one-statement writes, `ping` | the whole pool |
 | `write` | Transactions that write: they wait for others' locks | `max - 2` |
-| `scan` | Searches, lists, the Console's run lists, histories: they read what their filters pass over | `max - 2` |
+| `scan` | Searches, lists, the Console's run lists and logs, histories: they read what their filters pass over | `max - 2` |
 | `aggregate` | Counts, facets, and the usage and activity summaries | `maxConcurrentAggregates` of the scans |
 
 Writes and scans share `max - 1` places, so neither takes them all: on a web server's pool of 4, an

@@ -17,7 +17,7 @@ import type {
   TailLogsInput,
   TrimLogsInput,
 } from "@sixb/core/storage"
-import { type PgStoreClient, runPgTransaction } from "./transactions"
+import { type PgStoreClient, runPgRead, runPgTransaction } from "./transactions"
 
 /** The most lines one transaction of a trim deletes. */
 const TRIM_LINES = 10_000
@@ -69,19 +69,23 @@ export class PgLogStorage implements LogStorage {
 
   async read(input: ReadLogsInput): Promise<LogPage> {
     const after = input.after === undefined ? 0 : LOG_CURSORS.parse(input.after, 1)[0]!
-    const rows = await this.sql<PageRow[]>`
-      WITH bounds AS (${this.bounds(input.projectId)})
-      SELECT bounds.trimmed, bounds."end", matching.position, matching.line
-      FROM bounds
-      LEFT JOIN LATERAL (
-        SELECT position, line FROM log_lines
-        WHERE project_id = ${input.projectId} AND position > ${after}::bigint
-          ${this.matching(input)}
-        ORDER BY position
-        LIMIT ${input.limit + 1}
-      ) AS matching ON true
-      ORDER BY matching.position
-    `
+    const rows = await runPgRead(
+      this.sql,
+      "scan",
+      (sql) => sql<PageRow[]>`
+        WITH bounds AS (${this.bounds(input.projectId)})
+        SELECT bounds.trimmed, bounds."end", matching.position, matching.line
+        FROM bounds
+        LEFT JOIN LATERAL (
+          SELECT position, line FROM log_lines
+          WHERE project_id = ${input.projectId} AND position > ${after}::bigint
+            ${this.matching(input)}
+          ORDER BY position
+          LIMIT ${input.limit + 1}
+        ) AS matching ON true
+        ORDER BY matching.position
+      `
+    )
     const bounds = toBounds(rows[0])
     logPageStart(input.after, bounds.trimmed, bounds)
 
@@ -90,20 +94,24 @@ export class PgLogStorage implements LogStorage {
 
   async tail(input: TailLogsInput): Promise<LogPage> {
     const before = input.before === undefined ? null : LOG_CURSORS.parse(input.before, 1)[0]!
-    const rows = await this.sql<PageRow[]>`
-      WITH bounds AS (${this.bounds(input.projectId)})
-      SELECT bounds.trimmed, bounds."end", matching.position, matching.line
-      FROM bounds
-      LEFT JOIN LATERAL (
-        SELECT position, line FROM log_lines
-        WHERE project_id = ${input.projectId}
-          ${before === null ? this.sql`` : this.sql`AND position < ${before}::bigint`}
-          ${this.matching(input)}
-        ORDER BY position DESC
-        LIMIT ${input.limit + 1}
-      ) AS matching ON true
-      ORDER BY matching.position DESC
-    `
+    const rows = await runPgRead(
+      this.sql,
+      "scan",
+      (sql) => sql<PageRow[]>`
+        WITH bounds AS (${this.bounds(input.projectId)})
+        SELECT bounds.trimmed, bounds."end", matching.position, matching.line
+        FROM bounds
+        LEFT JOIN LATERAL (
+          SELECT position, line FROM log_lines
+          WHERE project_id = ${input.projectId}
+            ${before === null ? this.sql`` : this.sql`AND position < ${before}::bigint`}
+            ${this.matching(input)}
+          ORDER BY position DESC
+          LIMIT ${input.limit + 1}
+        ) AS matching ON true
+        ORDER BY matching.position DESC
+      `
+    )
     const bounds = toBounds(rows[0])
     logPageStart(input.before, bounds.end, bounds)
 
@@ -116,21 +124,25 @@ export class PgLogStorage implements LogStorage {
   }
 
   async trim(input: TrimLogsInput): Promise<number> {
-    const [oldest] = await this.sql<{ position: string | null }[]>`
-      SELECT max(position) AS position
-      FROM (
-        SELECT position, logged_at,
-          row_number() OVER (ORDER BY position DESC) AS line,
-          sum(bytes) OVER (
-            ORDER BY position DESC ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
-          ) AS newer_bytes
-        FROM log_lines
-        WHERE project_id = ${input.projectId}
-      ) AS kept
-      WHERE logged_at < clock_timestamp() - ${input.maxAgeMs}::float8 * interval '1 millisecond'
-        OR line > ${input.maxLines}
-        OR newer_bytes >= ${input.maxBytes}
-    `
+    const [oldest] = await runPgRead(
+      this.sql,
+      "scan",
+      (sql) => sql<{ position: string | null }[]>`
+        SELECT max(position) AS position
+        FROM (
+          SELECT position, logged_at,
+            row_number() OVER (ORDER BY position DESC) AS line,
+            sum(bytes) OVER (
+              ORDER BY position DESC ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+            ) AS newer_bytes
+          FROM log_lines
+          WHERE project_id = ${input.projectId}
+        ) AS kept
+        WHERE logged_at < clock_timestamp() - ${input.maxAgeMs}::float8 * interval '1 millisecond'
+          OR line > ${input.maxLines}
+          OR newer_bytes >= ${input.maxBytes}
+      `
+    )
     if (!oldest?.position) return 0
 
     for (let removed = 0; ; ) {
