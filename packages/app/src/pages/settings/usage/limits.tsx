@@ -310,6 +310,7 @@ function LimitRow({
       })
     : 0
   const unknown = consumption ? quantityIsPositive(consumption.unknown) : false
+  const hasUnknownCalls = unknown || status?.accountingStatus === "unavailable"
   const spent =
     consumption &&
     (quantityIsPositive(consumption.actual) || quantityIsPositive(consumption.reserved) || unknown)
@@ -319,16 +320,14 @@ function LimitRow({
       : `${percent.toLocaleString(locale, { maximumFractionDigits: 1 })}%`
   const barTone = status?.exhausted
     ? "bg-red-500"
-    : status?.accountingStatus === "unavailable" || unknown || percent >= 80
+    : hasUnknownCalls || percent >= 80
       ? "bg-amber-500"
       : "bg-[#007aff]"
   const state: { readonly tone: Tone; readonly label: string } = !policy.enabled
     ? { tone: "muted", label: messages.disabled }
     : status?.exhausted
       ? { tone: "error", label: messages.exhausted }
-      : status?.accountingStatus === "unavailable"
-        ? { tone: "warn", label: messages.accountingUnavailable }
-        : { tone: "ok", label: messages.active }
+      : { tone: "ok", label: messages.active }
 
   return (
     <div className="flex flex-col gap-3 px-5 py-4">
@@ -399,11 +398,9 @@ function LimitRow({
               )}
             </span>
           </div>
-          {status.accountingStatus === "unavailable" || unknown ? (
+          {hasUnknownCalls ? (
             <p className="rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
-              {status.accountingStatus === "unavailable"
-                ? messages.accountingUnavailableNote
-                : messages.unknownNote}
+              {messages.unknownNote[policy.limit.meter]}
             </p>
           ) : null}
           {status.orphaned ? (

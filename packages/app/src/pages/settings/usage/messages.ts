@@ -53,12 +53,14 @@ export const en = {
     needsObserve: "Seeing its usage takes the AI usage observe grant.",
     disabled: "Disabled",
     exhausted: "Exhausted",
-    accountingUnavailable: "Accounting unavailable",
     orphaned: "Group removed",
     active: "Active",
-    accountingUnavailableNote:
-      "This meter's accounting is incomplete. Calls are refused until every record can be measured.",
-    unknownNote: "A provider's outcome is unknown, so the capacity it reserved stays held.",
+    unknownNote: {
+      "tokens.total":
+        "Includes calls whose tokens are unknown. Each counts as its estimate, or as zero if it ran before this limit.",
+      "cost.catalogEstimated":
+        "Includes calls whose cost is unknown. Each counts as its estimate, or as zero if it ran before this limit.",
+    },
     orphanedNote:
       "This group is no longer defined. Restore it or delete this limit; past usage stays recorded either way.",
     actions: (label: string) => `Actions for ${label}`,
@@ -326,13 +328,14 @@ export const fr: Translation<AiUsageMessages> = {
     needsObserve: "Voir son usage demande l’autorisation d’observer l’usage de l’IA.",
     disabled: "Désactivée",
     exhausted: "Épuisée",
-    accountingUnavailable: "Comptabilité indisponible",
     orphaned: "Groupe supprimé",
     active: "Active",
-    accountingUnavailableNote:
-      "La comptabilité de cette mesure est incomplète. Les appels sont refusés jusqu’à ce que chaque enregistrement puisse être mesuré.",
-    unknownNote:
-      "Le résultat d’un fournisseur est inconnu, la capacité qu’il a réservée reste donc retenue.",
+    unknownNote: {
+      "tokens.total":
+        "Comprend des appels dont les jetons sont inconnus. Chacun compte pour son estimation, ou pour zéro s’il a précédé cette limite.",
+      "cost.catalogEstimated":
+        "Comprend des appels dont le coût est inconnu. Chacun compte pour son estimation, ou pour zéro s’il a précédé cette limite.",
+    },
     orphanedNote:
       "Ce groupe n’est plus défini. Restaurez-le ou supprimez cette limite ; l’usage passé reste enregistré dans les deux cas.",
     actions: (label: string) => `Actions pour ${label}`,
