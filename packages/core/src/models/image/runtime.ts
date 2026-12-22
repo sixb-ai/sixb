@@ -5,6 +5,7 @@ import type { ExecutionContext } from "../../execution"
 import type { SixbRuntimeContext } from "../../runtime/types"
 import type { ModelCatalog } from "../catalog"
 import type { ModelCallEndEvent } from "../events"
+import { accountFailedModelCall } from "../execution/failed-call"
 import type { AiModelCallRecorder } from "../execution/model-call-recorder"
 import type { ModelExecutionSession } from "../execution/session"
 import { prepareModelInputFile, readModelInputFile } from "../input-file"
@@ -114,14 +115,10 @@ export function createImageRuntime(
           signal,
         })
       } catch (error) {
-        await recordImages(
-          accounting,
-          model,
-          callId,
-          error instanceof ImageModelResponseError ? error.metadata : {},
-          undefined,
-          dimensions
-        )
+        const record = (metadata: ImageModelResponseMetadata) =>
+          recordImages(accounting, model, callId, metadata, undefined, dimensions)
+        if (error instanceof ImageModelResponseError) await record(error.metadata)
+        else await accountFailedModelCall(accounting, callId, error, record)
         throw error
       }
 

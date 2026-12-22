@@ -9,8 +9,8 @@ import {
   type EmbeddingModelResult,
   sameEmbeddingModel,
 } from "../embedding-model"
-import { ModelProviderError } from "../errors"
 import { estimateModelCall } from "../pricing"
+import { isRefusedModelCall } from "./failed-call"
 import type { AiModelCallRecorder } from "./model-call-recorder"
 import type { ModelExecutionSession } from "./session"
 
@@ -105,22 +105,12 @@ async function executeEmbedding(
   return result
 }
 
-/**
- * What a failed call is known to have used. A 4xx, such as a 429, refuses the request before any
- * work, so it used nothing. A 5xx may come after the work, as from a gateway whose upstream
- * answered too late, and any other failure may have been billed.
- */
+/** What a failed call is known to have used: a refused one used nothing. */
 function failedCallMetadata(error: unknown): EmbeddingModelResponseMetadata {
   if (error instanceof EmbeddingModelResponseError) return error.metadata
-  if (error instanceof ModelProviderError && isClientError(error.status)) {
-    return { usage: { inputTokens: 0 } }
-  }
+  if (isRefusedModelCall(error)) return { usage: { inputTokens: 0 } }
   // The provider may have accepted the request. Never retry inference or release its budget.
   return {}
-}
-
-function isClientError(status: number | undefined): boolean {
-  return status !== undefined && status >= 400 && status < 500
 }
 
 async function recordEmbedding(
