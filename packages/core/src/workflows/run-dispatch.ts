@@ -210,7 +210,7 @@ export class WorkflowRunDispatcher implements WorkflowRunDispatchPort {
       }))
     )
 
-    const records = await this.dependencies.storage.transaction(async (tx) => {
+    const queueAll = async (tx: Storage) => {
       if (!tx.workflowRuns?.queueMany) {
         throw new WorkflowValidationError("[Sixb] Workflow run storage cannot queue a batch.")
       }
@@ -228,7 +228,12 @@ export class WorkflowRunDispatcher implements WorkflowRunDispatchPort {
             : { concurrencyKey: request.concurrencyKey }),
         })),
       })
-    })
+    }
+    const records = await runAdmissionTransaction(
+      this.dependencies.storage,
+      { joinsQueuedRun: false },
+      queueAll
+    )
 
     return new Map(
       runs.map((run, position) => {

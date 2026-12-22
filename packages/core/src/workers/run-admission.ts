@@ -102,15 +102,19 @@ export interface AdmittedRun<TRun> {
  * READ COMMITTED, asked for explicitly: each read after a lock must see what the request before it
  * committed, which a snapshot taken at the first statement, on a server defaulting to REPEATABLE
  * READ, would hide.
+ *
+ * Either way it is short: the locks it waits for are held for another admission's few statements.
+ * One held for longer fails it as unavailable storage, for its caller to ask again, rather than
+ * holding up every other admission of the process.
  */
 export function runAdmissionTransaction<T>(
   storage: Storage,
   options: { readonly joinsQueuedRun: boolean },
   run: (tx: Storage) => Promise<T>
 ): Promise<T> {
-  if (!options.joinsQueuedRun) return storage.transaction(run)
+  if (!options.joinsQueuedRun) return storage.transaction(run, { short: true })
 
-  return storage.transaction(run, { isolation: "readCommitted" })
+  return storage.transaction(run, { isolation: "readCommitted", short: true })
 }
 
 /**

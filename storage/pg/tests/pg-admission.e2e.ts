@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
 import {
+  col,
+  defineDataset,
   defineObjectType,
+  definePipeline,
+  definePipelineStep,
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
@@ -9,6 +13,8 @@ import {
   prop,
   SixbHost,
 } from "@sixb/core"
+import { isSixbError } from "@sixb/core/internal/errors"
+import { PipelineRunDispatcher } from "@sixb/core/internal/pipelines"
 import { compileSelectedObjectReadScope, type ObjectReadStorage } from "@sixb/core/storage"
 import { createTestSixb } from "@sixb/core/testing"
 import { PostgresStorage } from "../src"
@@ -27,6 +33,13 @@ const Order = defineObjectType({
   properties: [prop("id", "string", { required: true, primary: true }), prop("total", "integer")],
   links: [link.self("next")],
 })
+
+const Threads = defineDataset("raw.threads", { schema: [col("id", "string")] })
+const copyThreads = definePipelineStep("copy")
+  .inputs({ threads: Threads })
+  .output(Threads)
+  .run(async () => {})
+const pipelines = ["held", "open"].map((id) => definePipeline(id).then(copyThreads))
 
 const lists: ObjectQuery = {
   kind: "traverse",
@@ -68,6 +81,8 @@ async function open(max: number): Promise<void> {
   host = new SixbHost({
     id: PROJECT,
     ontology: [Order],
+    datasets: [Threads],
+    pipelines,
     storage,
     broker: new InMemoryBroker(),
     lakeStorage: new InMemoryLakeStorage(),
@@ -145,6 +160,49 @@ test("lists that take long leave a place to an edit, of a web server's pool", as
 
   expect(edited).toBe("edited")
 })
+
+// An orchestrator's pool of 2. Reproduce: drop `short` from `runAdmissionTransaction`
+// (packages/core/src/workers/run-admission.ts), and the open pipeline waits for the held one; drop
+// `lock_timeout` from `runPgTransaction`, and the held one waits for as long as its lock.
+test("a run's admission held by a lock leaves the others alone, and gives up", async () => {
+  const dispatcher = new PipelineRunDispatcher({
+    id: PROJECT,
+    definitions: host.definitions,
+    storage,
+  })
+  const dispatch = (pipelineId: string) =>
+    dispatcher.dispatch({
+      pipelineId,
+      runId: pipelineId,
+      source: { type: "event", eventId: "evt" },
+      correlationId: "evt",
+    })
+
+  // What a request that may join a queued run of the pipeline holds until it commits.
+  const release = Promise.withResolvers<void>()
+  const held = Promise.withResolvers<void>()
+  const holder = created.transaction(async (tx) => {
+    await tx.pipelineRuns!.oldestQueued({
+      projectId: PROJECT,
+      pipelineId: "held",
+      queuedAfter: new Date(0),
+    })
+    held.resolve()
+    await release.promise
+  })
+  await held.promise
+
+  const blocked = dispatch("held").catch((error: unknown) => error)
+  await waitForLockWait(connectionString, blocked)
+  const admitted = await within(2_000, dispatch("open"))
+  const refused = await within(10_000, blocked)
+  release.resolve()
+  await holder
+
+  expect(admitted).toMatchObject({ runId: "open", created: true })
+  expect(isSixbError(refused) && refused.code === "storage.unavailable").toBe(true)
+  expect(refused).toMatchObject({ message: expect.stringContaining("after waiting 5s for a lock") })
+}, 20_000)
 
 /** Lists and a count that follow links, which this holds: they last until released. */
 async function holdLists() {
