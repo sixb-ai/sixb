@@ -454,8 +454,9 @@ export function runConcurrentCommitsContractSuite<TStorage extends Storage>(
     // from, or the other way round. Nothing of what they leave would be repaired later: a source
     // skips what it holds already.
 
-    // Removal proof, for PostgreSQL: count a restore among the `creates` of `editObjectLocks`. The
-    // restore then finds no object, reads the link next, and takes it from the object just created.
+    // Removal proof, for PostgreSQL: in `editObjectLocks`, name a restore in `creates` instead of
+    // `mayCreate`. The restore then finds no object, reads the link next, and takes it from the
+    // object just created.
     test("keeps the links of an object its source brings while an edit restores it", async () => {
       await withDevices(["a"], async (storage) => {
         await projectLink(storage, "peers", "a", "b")
@@ -532,6 +533,76 @@ export function runConcurrentCommitsContractSuite<TStorage extends Storage>(
 
         expect(race).toMatchObject({ first: "committed", second: "committed" })
         expect(await links(storage, "a")).toEqual([])
+      })
+    })
+
+    // In the tests below a restore ends an absence another commit rests on: a missing end of a link,
+    // or an object still deleted. Removal proof, for PostgreSQL: in `strongestAbsences`, count
+    // `mayCreate` as `relies`. The two then hold the absence together and commit without waiting.
+
+    test("links two objects restored side by side that a source already links", async () => {
+      await withDevices([], async (storage) => {
+        await deleteProjected(storage, ["a", "b"])
+        await projectLink(storage, "peers", "a", "b")
+
+        const race = await overlap(
+          storage,
+          (first) => first.edit([restore("a")]),
+          (second) => second.edit([restore("b")])
+        )
+
+        expect(race).toMatchObject({ first: "committed", second: "committed" })
+        expect(await links(storage, "a")).toEqual(["peers:b"])
+      })
+    })
+
+    test("links an object being restored to one a source links to it", async () => {
+      await withDevices(["a"], async (storage) => {
+        await deleteProjected(storage, ["b"])
+
+        const race = await overlap(
+          storage,
+          (first) => first.edit([restore("b")]),
+          (second) => second.project(peers, 1, [assertedLink("peers", "a", "b")])
+        )
+
+        expect(race).toMatchObject({ first: "committed", second: "committed" })
+        expect(await links(storage, "a")).toEqual(["peers:b"])
+      })
+    })
+
+    for (const starts of ["edit", "projection"] as const) {
+      test(`keeps no object its source drops while an edit restores it, the ${starts} first`, async () => {
+        await withDevices([], async (storage) => {
+          await deleteProjected(storage, ["b"])
+
+          const edit: Write = (commits) => commits.edit([restore("b")])
+          const projection: Write = (commits) => commits.project(devices, 2, [])
+          const race = await overlap(
+            storage,
+            starts === "edit" ? edit : projection,
+            starts === "edit" ? projection : edit
+          )
+
+          expect(race).toMatchObject({ first: "committed", second: "committed" })
+          expect(await device(storage, "b")).toBeNull()
+        })
+      })
+    }
+
+    // The first commit leaves `b` absent beside a link that waits for it, which the commit that
+    // creates `b` has to find. Removal proof, for PostgreSQL: in `editObjectLocks`, let `mayCreate`
+    // hold restores alone.
+    test("keeps the link to an object an edit creates and deletes while another creates it", async () => {
+      await withDevices(["a"], async (storage) => {
+        const race = await overlap(
+          storage,
+          (first) => first.edit([upsert("b", {}), linkTo("a", "peers", "b"), remove("b")]),
+          (second) => second.edit([upsert("b", {})])
+        )
+
+        expect(race).toMatchObject({ first: "committed", second: "committed" })
+        expect(await links(storage, "a")).toEqual(["peers:b"])
       })
     })
 
@@ -762,6 +833,27 @@ function asserted(primaryId: string, name = "projected"): ProjectionSourceEntry 
   }
 }
 
+/** What a source says of a link between two devices. */
+function assertedLink(
+  linkId: "parent" | "peers",
+  sourceId: string,
+  targetId: string
+): ProjectionSourceEntry {
+  const ref = { source: deviceRef(sourceId), linkId, target: deviceRef(targetId) }
+  return { root: { kind: "link", ref }, assertions: [{ kind: "link", ref }] }
+}
+
+/** Deletes devices their source still holds: a restore brings them back. */
+async function deleteProjected(storage: Storage, primaryIds: readonly string[]): Promise<void> {
+  await projectVersion(
+    storage,
+    devices,
+    1,
+    primaryIds.map((id) => asserted(id))
+  )
+  await writer(storage, "delete").edit(primaryIds.map((id) => remove(id)))
+}
+
 /** Leaves only the edit that deleted a device its source no longer holds. */
 async function hideProjected(storage: Storage, primaryId: string): Promise<void> {
   await projectVersion(storage, devices, 1, [asserted(primaryId)])
@@ -776,9 +868,8 @@ async function projectLink(
   sourceId: string,
   targetId: string
 ): Promise<void> {
-  const ref = { source: deviceRef(sourceId), linkId, target: deviceRef(targetId) }
   await projectVersion(storage, linkId === "parent" ? parents : peers, 1, [
-    { root: { kind: "link", ref }, assertions: [{ kind: "link", ref }] },
+    assertedLink(linkId, sourceId, targetId),
   ])
 }
 

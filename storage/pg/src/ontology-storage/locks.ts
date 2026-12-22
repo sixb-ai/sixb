@@ -55,21 +55,30 @@ const ABSENCE_LOCKS = 16
  */
 let nextCreatingLock = Math.floor(Math.random() * ABSENCE_LOCKS)
 
-/** What a commit does with an object that has no row. */
-type Absence = "creates" | "relies"
+/**
+ * What a commit does with an object that has no row, weakest first: it relies on the absence, ends
+ * it, or relies on it and may end it.
+ */
+const ABSENCES = ["relies", "creates", "mayCreate"] as const
+
+type Absence = (typeof ABSENCES)[number]
 
 interface WantedObject {
   readonly ref: OntologyObjectRef
   readonly mode: ObjectLockMode
   /**
-   * How the commit holds its absence from the start: it may create it, or expects it missing.
-   * Unset, it relies on the absence only once no row is found.
+   * How the commit holds its absence from the start: it expects it missing, creates it, or may
+   * create it. Unset, it relies on the absence only once no row is found.
    */
   readonly absence?: Absence
 }
 
 type ObjectsByMode = {
   readonly [Mode in ObjectLockMode]?: readonly OntologyObjectRef[] | undefined
+}
+
+type ObjectsByAbsence = {
+  readonly [Kind in Absence]?: readonly OntologyObjectRef[]
 }
 
 /** The locks of one transaction's commits: each taken once, and again only when it is too weak. */
@@ -89,7 +98,7 @@ export class PgCommitLocks {
   async lockCommit(input: LockMaterializationInput): Promise<void> {
     const { header, objects = {}, freeValues = [] } = input
     const projectId = header.commit.projectId
-    const { creates = [] } = objects
+    const { creates = [], mayCreate = [] } = objects
 
     await this.acquire(
       projectId,
@@ -97,10 +106,10 @@ export class PgCommitLocks {
         {
           exists: objects.exists,
           read: expectedObjects(header),
-          write: [...(objects.writes ?? []), ...creates],
+          write: [...(objects.writes ?? []), ...creates, ...mayCreate],
           delete: objects.deletes,
         },
-        { creates, expectedMissing: expectedMissingObjects(header) }
+        { relies: expectedMissingObjects(header), creates, mayCreate }
       ),
       new Map([
         ...identityKeys(header).map((key) => [key, "exclusive"] as const),
@@ -116,10 +125,7 @@ export class PgCommitLocks {
   async lockHeader(header: MaterializationPlanHeader): Promise<void> {
     await this.acquire(
       header.commit.projectId,
-      wantedObjects(
-        { read: expectedObjects(header) },
-        { expectedMissing: expectedMissingObjects(header) }
-      ),
+      wantedObjects({ read: expectedObjects(header) }, { relies: expectedMissingObjects(header) }),
       new Map(identityKeys(header).map((key) => [key, "exclusive"]))
     )
   }
@@ -168,11 +174,15 @@ export class PgCommitLocks {
 
   /**
    * Advisory keys first, all in one sorted statement, then the rows. An absent object has no row:
-   * its type's absence locks stand for it. A commit that may create one takes one of them
-   * exclusively, which leaves other creators the rest: two creators meet at the primary key, where
-   * the second finds its write overtaken. Any other commit relies on the absence: it holds them all
-   * shared, which keeps out every creator of the type but no other commit relying on an absence,
-   * then looks again for a row committed before it had it.
+   * its type's absence locks stand for it.
+   *
+   * - Who creates one takes one of them exclusively, which leaves other creators the rest: two
+   *   creators meet at the primary key, where the second finds its write overtaken.
+   * - Who relies on one being absent holds them all shared, which keeps out every creator of the
+   *   type but no other commit relying on an absence, then looks again for a row committed before
+   *   it had them.
+   * - Who may create one does both, so it also keeps out the commits that rely on an absence:
+   *   another of its kind, or one that writes a link to an object it finds missing.
    */
   private async acquire(
     projectId: string,
@@ -183,11 +193,14 @@ export class PgCommitLocks {
       const held = this.objects.get(objectRefKey(ref))
       return held === undefined || ROW_LOCKS[held].rank < ROW_LOCKS[mode].rank
     })
-    const relies = wanted.filter(({ absence }) => absence === "relies")
     const creates = wanted.filter(({ absence }) => absence === "creates")
+    const relies = wanted.filter(({ absence }) => absence === "relies")
+    const mayCreate = wanted.filter(({ absence }) => absence === "mayCreate")
+    // The creating lock is one of those relied on, and comes last: held both ways, it is taken once,
+    // exclusively.
     const absenceKeys = new Map([
-      ...relyingKeys(projectId, relies),
-      ...this.creatingKeys(projectId, creates),
+      ...relyingKeys(projectId, [...relies, ...mayCreate]),
+      ...this.creatingKeys(projectId, [...creates, ...mayCreate]),
     ])
 
     const { found } = await pipelined({
@@ -323,21 +336,14 @@ function compareText(left: string, right: string): number {
 }
 
 /** Each object once, in the strongest of the modes it is asked in. */
-function wantedObjects(
-  objects: ObjectsByMode,
-  absent: {
-    readonly creates?: readonly OntologyObjectRef[]
-    readonly expectedMissing?: readonly OntologyObjectRef[]
-  } = {}
-): WantedObject[] {
-  const creates = new Set((absent.creates ?? []).map(objectRefKey))
-  const expectedMissing = new Set((absent.expectedMissing ?? []).map(objectRefKey))
+function wantedObjects(objects: ObjectsByMode, absent: ObjectsByAbsence = {}): WantedObject[] {
+  const absences = strongestAbsences(absent)
 
   const wanted = new Map<string, WantedObject>()
   for (const mode of MODES) {
     for (const ref of objects[mode] ?? []) {
       const key = objectRefKey(ref)
-      const absence = absenceOf(key, creates, expectedMissing)
+      const absence = absences.get(key)
       if (!wanted.has(key)) wanted.set(key, { ref, mode, ...(absence ? { absence } : {}) })
     }
   }
@@ -345,19 +351,17 @@ function wantedObjects(
 }
 
 /**
- * Creating wins over relying. A get-or-create commit expects missing the object it creates: relying
- * on that absence would hold it shared only, and two such commits, each expecting `a` and `b` missing
- * and creating one of them, would both commit. As its creator, each holds one absence lock
- * exclusively, which the other's shared locks wait for.
+ * What a commit does with each absence, the strongest of what it asks. A get-or-create commit
+ * expects missing the object it creates: relying on that absence would hold it shared only, and two
+ * such commits, each expecting `a` and `b` missing and creating one of them, would both commit. As
+ * its creator, each holds one absence lock exclusively, which the other's shared locks wait for.
  */
-function absenceOf(
-  key: string,
-  creates: ReadonlySet<string>,
-  expectedMissing: ReadonlySet<string>
-): Absence | undefined {
-  if (creates.has(key)) return "creates"
-  if (expectedMissing.has(key)) return "relies"
-  return undefined
+function strongestAbsences(absent: ObjectsByAbsence): ReadonlyMap<string, Absence> {
+  const absences = new Map<string, Absence>()
+  for (const absence of ABSENCES) {
+    for (const ref of absent[absence] ?? []) absences.set(objectRefKey(ref), absence)
+  }
+  return absences
 }
 
 /** The objects whose state a commit's expectations rest on; a link belongs to its source. */

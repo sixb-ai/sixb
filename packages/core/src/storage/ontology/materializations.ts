@@ -447,7 +447,17 @@ export interface MaterializationTypeLocks {
   readonly links: readonly string[]
 }
 
-/** What a commit does to the objects it names; one named twice takes the stronger use. */
+/**
+ * What a commit does to the objects it names; one named twice takes the stronger use.
+ *
+ * An object named here may be absent. The commit then does one of three things with its absence:
+ *
+ * - ends it, for an object it `creates`;
+ * - relies on it, and may end it, for one it `mayCreate`;
+ * - relies on it, for any other: what it writes holds only while the object stays absent.
+ *
+ * None may end an absence while another commit relies on it.
+ */
 export interface MaterializationObjectLocks {
   /** Read only to know whether they exist, as the target of a link. */
   readonly exists?: readonly OntologyObjectRef[]
@@ -458,6 +468,11 @@ export interface MaterializationObjectLocks {
    * they meet as they write it, or an edit of it that keeps it absent.
    */
   readonly creates?: readonly OntologyObjectRef[]
+  /**
+   * Written, and brought into existence or left absent, as what the commit finds decides: an object
+   * it restores, or one it creates and deletes. It may also be named in `creates`.
+   */
+  readonly mayCreate?: readonly OntologyObjectRef[]
   readonly deletes?: readonly OntologyObjectRef[]
 }
 
