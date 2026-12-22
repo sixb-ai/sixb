@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { createHash } from "node:crypto"
+import { join } from "node:path"
 import { InMemoryAuthStorage } from "@sixb/core/storage"
-import { readConfig, resolveProfile, updateConfig } from "../src/profiles"
+import { login } from "../src/commands/auth"
+import { profileSessionStore, readConfig, resolveProfile, updateConfig } from "../src/profiles"
 import type { SixbSessionTokens } from "../src/session"
 import { isolatedConfig, runCli } from "./cli-process"
 
@@ -113,27 +115,68 @@ describe("a sign-in shared by commands that run at once", () => {
     expect((await storedSession(options))?.refreshToken).toBe("refresh-0")
   })
 
+  // Commands that keep coming can go before one that waits, since turns are in no order.
+  // Reproduce: drop RENEWAL_TIMEOUT_MS from store.exclusive in renewSessionAccessToken
+  // (src/session.ts); the command then waits for as long as the lock is held.
+  test("a command whose turn doesn't come gives up", async () => {
+    const api = await sessionApi()
+    const { options } = await signedIn(api, { expiresInMs: 0 })
+
+    const failed = await profileSessionStore("acme", options).exclusive(async () => {
+      let clock = 0
+      const now = spyOn(performance, "now").mockImplementation(() => (clock += 10_000))
+      cleanups.push(() => now.mockRestore())
+      return resolveProfile(options).catch((error: unknown) => error)
+    })
+
+    expect(failed).toMatchObject({ message: expect.stringContaining("waiting too long") })
+    expect(api.refreshes()).toBe(0)
+    expect((await storedSession(options))?.refreshToken).toBe("refresh-0")
+  })
+
   // Reproduce: save without `exclusive` in login (src/commands/auth.ts); the refresh then saves the
   // tokens of the sign-in that was replaced.
   test("a new sign-in outlasts a refresh of the one it replaces", async () => {
-    const api = await sessionApi()
-    const { env, options } = await signedIn(api, { expiresInMs: 0 })
-    let login: ReturnType<typeof runCli> | undefined
-    api.onRefresh(async () => {
-      login = runCli(["login", api.url, "--profile", "acme", "--token-stdin"], env, "new-token")
-      await api.newTokenChecked
-      // Only saving is left: a login that takes no turn is done by then, one that does waits for us.
-      await Promise.race([login, Bun.sleep(300)])
+    const asked = Promise.withResolvers<void>()
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => {
+        asked.resolve()
+        return Response.json({ id: "acme" })
+      },
     })
+    cleanups.push(() => server.stop(true))
+    const url = `http://127.0.0.1:${server.port}`
+    const { options } = await signedIn({ url }, { expiresInMs: 0 })
+    const { XDG_CONFIG_HOME } = process.env
+    process.env.XDG_CONFIG_HOME = options.env.XDG_CONFIG_HOME
+    const output = spyOn(process.stdout, "write").mockImplementation(() => true)
+    cleanups.push(
+      () => output.mockRestore(),
+      () => {
+        if (XDG_CONFIG_HOME === undefined) delete process.env.XDG_CONFIG_HOME
+        else process.env.XDG_CONFIG_HOME = XDG_CONFIG_HOME
+      }
+    )
 
-    await resolveProfile(options)
-
-    expect(await login).toMatchObject({ exitCode: 0 })
-    expect((await readConfig(options)).profiles.acme).toEqual({
-      apiUrl: api.url,
-      projectId: "acme",
-      token: "new-token",
+    const store = profileSessionStore("acme")
+    let signingIn: Promise<void> | undefined
+    await store.exclusive(async () => {
+      signingIn = login([url, "--profile", "acme", "--json"])
+      await asked.promise
+      // Another config is saved again and again: long enough for a login that takes no turn.
+      const elsewhere = { env: { XDG_CONFIG_HOME: join(options.env.XDG_CONFIG_HOME, "elsewhere") } }
+      for (let other = 0; other < 50; other++) await updateConfig((config) => config, elsewhere)
+      await store.save({
+        accessToken: "access-1",
+        refreshToken: "refresh-1",
+        accessExpiresAt: new Date(Date.now() + 15 * MINUTE).toISOString(),
+      })
     })
+    await signingIn
+
+    expect((await readConfig()).profiles.acme).toEqual({ apiUrl: url, projectId: "acme" })
   })
 
   // Reproduce: drop `signed_out` from answer (src/branches.ts).
@@ -171,7 +214,6 @@ async function sessionApi() {
   let generation = 0
   let beforeRequest: (() => unknown) | undefined
   let beforeRefresh: (() => unknown) | undefined
-  const newTokenChecked = Promise.withResolvers<void>()
   const now = () => new Date(Date.now() + offsetMs)
   const session = { projectId: "acme", id: "ses_cli" }
 
@@ -228,10 +270,6 @@ async function sessionApi() {
       beforeRequest = undefined
       await before?.()
       const token = request.headers.get("authorization")?.replace("Bearer ", "") ?? ""
-      if (token === "new-token") {
-        newTokenChecked.resolve()
-        return Response.json({ id: "acme" })
-      }
       const live = await storage.sessions.findValidByAccessTokenHash({
         ...session,
         tokenHash: hash(token),
@@ -245,7 +283,6 @@ async function sessionApi() {
   cleanups.push(() => server.stop(true))
 
   return {
-    newTokenChecked: newTokenChecked.promise,
     url: `http://127.0.0.1:${server.port}`,
     refresh,
     /** Runs `work` once, as the next request arrives; `onRefresh`, as the next refresh does. */

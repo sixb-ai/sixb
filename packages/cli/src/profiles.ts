@@ -290,6 +290,8 @@ export function profileSessionStore(
   profile: string,
   options: ProfileStoreOptions = {}
 ): SixbSessionStore {
+  // It names the lock's file, and may be a project ID as an API gave it.
+  assertProfileName(profile)
   const update = (change: (stored: SixbProfile) => SixbProfile) =>
     updateConfig(
       (config) => ({
@@ -303,10 +305,10 @@ export function profileSessionStore(
     save: async (session) => void (await update((stored) => ({ ...stored, session }))),
     clear: async () => void (await update(({ session: _ended, ...stored }) => stored)),
     // Its own lock, not the config's: a refresh waits on the network, and other profiles must not.
-    exclusive: async (work) => {
+    exclusive: async (work, waitMs) => {
       const directory = dirname(resolveConfigPath(options))
       await ensureConfigDirectory(directory)
-      return withFileLock(join(directory, `session-${profile}.lock`), work)
+      return withFileLock(join(directory, `session-${profile}.lock`), work, waitMs)
     },
   }
 }

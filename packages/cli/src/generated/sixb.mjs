@@ -200,9 +200,13 @@ import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 var RETRY_MS = 15;
 var ABANDONED_AFTER_MS = 30000;
-async function withFileLock(path, work) {
+async function withFileLock(path, work, waitMs = Number.POSITIVE_INFINITY) {
   const owner = JSON.stringify({ host: hostname(), pid: process.pid, id: randomUUID() });
+  const giveUpAt = performance.now() + waitMs;
   while (!await take(path, owner)) {
+    if (performance.now() >= giveUpAt) {
+      throw new Error("Other sixb commands kept this one waiting too long.");
+    }
     const abandoned = await abandonedOwner(path);
     if (abandoned === null)
       await sleep(RETRY_MS + Math.random() * RETRY_MS);
@@ -465,7 +469,7 @@ async function renewSessionAccessToken(options) {
     const next = parseSessionTokens(asRecord(await response.json()));
     await store.save(next);
     return next.accessToken;
-  });
+  }, RENEWAL_TIMEOUT_MS);
 }
 function sessionEnded() {
   return new SixbSessionEndedError("The session has ended. Sign in again.");
@@ -666,6 +670,7 @@ async function profileToken({ name, stored }, options) {
   };
 }
 function profileSessionStore(profile, options = {}) {
+  assertProfileName(profile);
   const update = (change) => updateConfig((config) => ({
     ...config,
     profiles: { ...config.profiles, [profile]: change(requireProfile(config, profile)) }
@@ -674,10 +679,10 @@ function profileSessionStore(profile, options = {}) {
     load: async () => requireProfile(await readConfig(options), profile).session ?? null,
     save: async (session) => void await update((stored) => ({ ...stored, session })),
     clear: async () => void await update(({ session: _ended, ...stored }) => stored),
-    exclusive: async (work) => {
+    exclusive: async (work, waitMs) => {
       const directory = dirname2(resolveConfigPath(options));
       await ensureConfigDirectory(directory);
-      return withFileLock(join2(directory, `session-${profile}.lock`), work);
+      return withFileLock(join2(directory, `session-${profile}.lock`), work, waitMs);
     }
   };
 }

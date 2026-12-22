@@ -255,13 +255,15 @@ describe("native sessions", () => {
     let turn: Promise<unknown> = Promise.resolve()
     const processStore = (): SixbSessionStore => ({
       ...shared.store,
-      exclusive: (work) => {
+      exclusive: (work, waitMs) => {
+        waits.push(waitMs)
         const mine = turn.then(work)
         turn = mine.catch(() => {})
         return mine
       },
     })
     let refreshes = 0
+    const waits: number[] = []
     const silent = ((_input: RequestInfo | URL, init?: RequestInit) =>
       new Promise((_resolve, reject) => {
         refreshes += 1
@@ -285,6 +287,7 @@ describe("native sessions", () => {
         expect(error).toMatchObject({ message: expect.stringContaining("took too long") })
       }
       expect(refreshes).toBe(2)
+      expect(waits).toEqual([40_000, 40_000, 40_000])
       expect(shared.current()?.refreshToken).toBe("refresh-1")
     } finally {
       now.mockRestore()

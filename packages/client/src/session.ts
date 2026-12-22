@@ -16,9 +16,10 @@ export interface SixbSessionStore {
   /**
    * Runs `work` while nothing else sharing this store does. Give it when several processes keep the
    * same session, such as a lock on its file: a refresh token works once, so they must refresh one
-   * at a time. Without it, only this process's own refreshes take turns.
+   * at a time. Reject when its turn has not come after `waitMs`. Without it, only this process's own
+   * refreshes take turns.
    */
-  exclusive?<T>(work: () => Promise<T>): Promise<T>
+  exclusive?<T>(work: () => Promise<T>, waitMs: number): Promise<T>
 }
 
 /** The session was signed out, revoked, or left unused past its idle timeout. Sign in again. */
@@ -272,7 +273,7 @@ async function refreshStoredSession(
   }
 
   try {
-    return await (store.exclusive ? store.exclusive(refresh) : refresh())
+    return await (store.exclusive ? store.exclusive(refresh, RENEWAL_TIMEOUT_MS) : refresh())
   } catch (error) {
     if (error instanceof SixbSessionEndedError) options.onSessionEnded?.()
     throw error

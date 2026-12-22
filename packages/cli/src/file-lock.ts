@@ -16,11 +16,20 @@ const ABANDONED_AFTER_MS = 30_000
  * Runs `work` while no other command holds the lock at `path`, in this process or another. A lock
  * is a file naming its owner, since Node and Bun share no kernel lock. One whose owner died, killed
  * before it could let go, is taken over at once; one from another machine or container sharing the
- * folder, once it is too old. Not reentrant: `work` must not take the same lock.
+ * folder, once it is too old. Not reentrant: `work` must not take the same lock. Waiters go in no
+ * order, so one that may not wait for long gives `waitMs`, and fails without running `work` after it.
  */
-export async function withFileLock<T>(path: string, work: () => Promise<T>): Promise<T> {
+export async function withFileLock<T>(
+  path: string,
+  work: () => Promise<T>,
+  waitMs = Number.POSITIVE_INFINITY
+): Promise<T> {
   const owner = JSON.stringify({ host: hostname(), pid: process.pid, id: randomUUID() })
+  const giveUpAt = performance.now() + waitMs
   while (!(await take(path, owner))) {
+    if (performance.now() >= giveUpAt) {
+      throw new Error("Other sixb commands kept this one waiting too long.")
+    }
     const abandoned = await abandonedOwner(path)
     if (abandoned === null) await sleep(RETRY_MS + Math.random() * RETRY_MS)
     else await breakLock(path, abandoned)

@@ -16,8 +16,11 @@ export interface SixbSessionStore {
   load(): Promise<SixbSessionTokens | null> | SixbSessionTokens | null
   save(tokens: SixbSessionTokens): Promise<void> | void
   clear(): Promise<void> | void
-  /** Runs `work` while nothing else sharing this session does, in this process or another. */
-  exclusive<T>(work: () => Promise<T>): Promise<T>
+  /**
+   * Runs `work` while nothing else sharing this session does, in this process or another. Fails
+   * when its turn has not come after `waitMs`.
+   */
+  exclusive<T>(work: () => Promise<T>, waitMs?: number): Promise<T>
 }
 
 export class SixbSessionEndedError extends Error {
@@ -198,7 +201,7 @@ export async function renewSessionAccessToken(options: {
     const next = parseSessionTokens(asRecord(await response.json()))
     await store.save(next)
     return next.accessToken
-  })
+  }, RENEWAL_TIMEOUT_MS)
 }
 
 function sessionEnded(): SixbSessionEndedError {
