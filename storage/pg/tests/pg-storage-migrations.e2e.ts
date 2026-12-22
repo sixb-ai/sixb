@@ -1866,6 +1866,7 @@ describe("Postgres storage migrations", () => {
       expect((await readTableNames(sql)).filter((name) => name.startsWith("ontology_"))).toEqual([
         "ontology_commits",
         "ontology_link_overrides",
+        "ontology_links_pending",
         "ontology_migration_run_lanes",
         "ontology_migration_runs",
         "ontology_migration_staged_values",

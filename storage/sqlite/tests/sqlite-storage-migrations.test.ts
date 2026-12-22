@@ -597,7 +597,7 @@ describe("SQLite storage migrations", () => {
     })
   })
 
-  // Red proofs, in migration 140: take the roots of the active version alone and `kept` is lost;
+  // Red proofs, in migration 141: take the roots of the active version alone and `kept` is lost;
   // drop a filter on `retired_at` or `deleted` and a root nothing asserts comes back; keep the rows
   // of the roots it drops and the foreign keys break.
   test("gathers each source's versions into one row, with what they still assert", () => {
@@ -3062,6 +3062,7 @@ describe("SQLite storage migrations", () => {
       expect(ontologyTables).toEqual([
         "ontology_commits",
         "ontology_link_overrides",
+        "ontology_links_pending",
         "ontology_migration_run_lanes",
         "ontology_migration_runs",
         "ontology_migration_staged_values",
