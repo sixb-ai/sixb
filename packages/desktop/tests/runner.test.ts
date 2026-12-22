@@ -283,14 +283,16 @@ describe("the runner's environment", () => {
 
     jest.useFakeTimers()
     const env = runnerEnvironment("/app/runner", { SHELL: shell, PATH: "/usr/bin" })
-    // Real turns of the loop, with no clock, for the shell to get that far and its output to arrive.
-    for (let turn = 0; turn < 20_000; turn += 1) {
-      const there = await stat(said).then(
+    // The shell gets that far in its own time, which the fake clock does not count, then a few turns of
+    // the loop let its output arrive.
+    const written = () =>
+      stat(said).then(
         () => true,
         () => false
       )
-      if (there && turn % 200 === 199) break
-    }
+    const limit = Bun.nanoseconds() + 4e9
+    while (!(await written()) && Bun.nanoseconds() < limit) {}
+    for (let turn = 0; turn < 200; turn += 1) await written()
     jest.advanceTimersByTime(3_000)
 
     expect((await env).PATH).toBe("/from/shell:/app/runner")
