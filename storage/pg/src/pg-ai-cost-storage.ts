@@ -32,8 +32,9 @@ import {
 import { pgAccountingFilterValues } from "./ai-accounting-filters"
 import { listAiModelCallGroups } from "./ai-cost-groups"
 import { requestedReasoningFromRow } from "./pg-ai-usage-storage"
+import type { SQLClient } from "./pg-client"
 import type { PgStoreClient } from "./transactions"
-import { runPgTransaction } from "./transactions"
+import { runPgRead, runPgTransaction } from "./transactions"
 
 /** PostgreSQL-backed immutable valuations stored in one append-only table. */
 export class PgAiCostStorage implements AiCostStorage {
@@ -42,7 +43,7 @@ export class PgAiCostStorage implements AiCostStorage {
   async listModelCallGroups(
     input: ListAiModelCallGroupsInput
   ): Promise<ListAiModelCallGroupsResult> {
-    return listAiModelCallGroups(this.sql, input)
+    return runPgRead(this.sql, "aggregate", (sql) => listAiModelCallGroups(sql, input))
   }
 
   async recordModelCallCost(input: AiModelCallCostRecord): Promise<void> {
@@ -98,13 +99,20 @@ export class PgAiCostStorage implements AiCostStorage {
     return aggregateSummaryRows(input.executionIds, rows)
   }
 
-  async queryProjectOverview(input: QueryAiAccountingOverviewInput): Promise<AiAccountingOverview> {
+  queryProjectOverview(input: QueryAiAccountingOverviewInput): Promise<AiAccountingOverview> {
+    return runPgRead(this.sql, "aggregate", (sql) => this.overviewOn(sql, input))
+  }
+
+  private async overviewOn(
+    sql: SQLClient,
+    input: QueryAiAccountingOverviewInput
+  ): Promise<AiAccountingOverview> {
     const query = normalizeAiAccountingQuery(input)
     const providerId = query.providerId ?? null
     const modelId = query.modelId ?? null
     const timeZone = query.timeZone
     const filter = pgAccountingFilterValues(query)
-    const rows = await this.sql<AggregateRow[]>`
+    const rows = await sql<AggregateRow[]>`
       WITH filtered AS (
         SELECT usage.provider_id,
           usage.requested_model_id,
@@ -288,7 +296,12 @@ export class PgAiCostStorage implements AiCostStorage {
     )
   }
 
-  async listModelCalls(
+  listModelCalls(input: ListAiModelCallAccountingInput): Promise<ListAiModelCallAccountingResult> {
+    return runPgRead(this.sql, "long", (sql) => this.modelCallsOn(sql, input))
+  }
+
+  private async modelCallsOn(
+    sql: SQLClient,
     input: ListAiModelCallAccountingInput
   ): Promise<ListAiModelCallAccountingResult> {
     const query = normalizeAiModelCallAccountingQuery(input)
@@ -297,7 +310,7 @@ export class PgAiCostStorage implements AiCostStorage {
     const executionId = query.executionId ?? null
     const valuationStatus = query.valuationStatus ?? null
     const filter = pgAccountingFilterValues(query)
-    const [count] = await this.sql<CountRow[]>`
+    const [count] = await sql<CountRow[]>`
       SELECT COUNT(*)::text AS total
       FROM ai_model_call_usage AS usage
       JOIN executions AS execution ON execution.project_id = usage.project_id AND execution.id = usage.execution_id
@@ -345,7 +358,7 @@ export class PgAiCostStorage implements AiCostStorage {
             AND execution.requested_by_service_account_id = ${filter.id})
         )
     `
-    const rows = await this.sql<JoinedRow[]>`
+    const rows = await sql<JoinedRow[]>`
       SELECT usage.*,
         CASE
           WHEN direct_agent.kind = 'conversation' THEN 'agent'

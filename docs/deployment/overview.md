@@ -133,6 +133,7 @@ services: {
 - **More than 4 lake operations**: `SIXB_DB_CONNECTIONS` gives the lake 4 at most, and refuses a `maxConcurrentOperations` above it. Leave it unset and set both options: the process then opens `max`, plus 2, plus 2 for each lake operation.
 - **A catalog elsewhere**: the lake's share is counted even when its catalog lives on another database. Leave `SIXB_DB_CONNECTIONS` out and set `max` to give the pool those connections.
 - **Branch copies**: while it copies a branch's data, the `branches` worker opens up to 4 more for each copy, two copies at a time: 8 at most. Give it a larger budget to copy faster: with `SIXB_DB_CONNECTIONS=30`, a copy runs on 4 lanes and opens up to 10 more.
+- **Slow work**: transactions, searches, lists and counts leave one connection of each pool free, so opening an object and `/ready` stay fast beside them.
 - **PgBouncer**: use session mode. In transaction mode, `LISTEN` hears nothing, so workers look for queued work every second instead of starting it at once.
 
 Each connection's `application_name` says which service opened it, such as `sixb workers`, and `sixb workers lake` for the lake's catalog, so `pg_stat_activity` shows where they go.

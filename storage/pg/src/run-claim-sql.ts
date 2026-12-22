@@ -16,6 +16,7 @@ import type {
   RunExecution,
   TakenRun,
 } from "@sixb/core/storage"
+import type { SQLClient } from "./pg-client"
 import { type PgStoreClient, runPgTransaction, tryLockAdvisoryKey } from "./transactions"
 
 /** The columns every recoverable run keeps, whichever table holds it. */
@@ -116,7 +117,7 @@ export function claimNextPgRun<TRow extends PgRunExecutionColumns, TRun extends 
   // A never-stale table's query has no age bound, so no `$3` either.
   const staleness = table.neverStale ? [] : [STALE_RUN_AFTER_MS]
 
-  return runPgTransaction(sql, async (tx) => {
+  const claim = async (tx: SQLClient) => {
     const passed: string[] = []
 
     while (passed.length < CLAIM_CANDIDATES) {
@@ -151,7 +152,9 @@ export function claimNextPgRun<TRow extends PgRunExecutionColumns, TRun extends 
     }
 
     return null
-  })
+  }
+
+  return runPgTransaction(sql, claim, { work: "short" })
 }
 
 /**

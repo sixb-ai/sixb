@@ -9,11 +9,16 @@ import {
   assertObjectReadFacetCount,
   assertObjectReadOutputWithinLimit,
 } from "@sixb/core/storage"
-import { assertLinkQueryLimit, type PgObjectReader } from "./reader"
+import type { PgWork } from "../admission"
+import { assertLinkQueryLimit, type PgObjectReader, pgQueryWork } from "./reader"
 
-/** Run one terminal on a reader over the scope's source; a query terminal passes its query. */
+/**
+ * Run one terminal on a reader over the scope's source, as the work it is; a query terminal passes
+ * its query.
+ */
 export type PgScopedRead = <T>(
   run: (reader: PgObjectReader) => Promise<T>,
+  work: PgWork,
   query?: ObjectQuery
 ) => Promise<T>
 
@@ -31,16 +36,22 @@ export function createPgScopedReader(
     assertObjectReaderProject(projectId, actualProjectId)
   const read = async <T>(
     run: (reader: PgObjectReader) => Promise<T>,
+    work: PgWork = "short",
     query?: ObjectQuery
   ): Promise<T> => {
-    const value = await params.read(run, query)
+    const value = await params.read(run, work, query)
     if (limits) assertObjectReadOutputWithinLimit(value, limits)
     return value
   }
+  const readQuery = <T>(
+    query: ObjectQuery,
+    lasting: "long" | "aggregate",
+    run: (reader: PgObjectReader) => Promise<T>
+  ): Promise<T> => read(run, pgQueryWork(query, lasting), query)
   const readMap = async <TKey, TValue>(
     run: (reader: PgObjectReader) => Promise<Map<TKey, TValue>>
   ): Promise<Map<TKey, TValue>> => {
-    const value = await params.read(run)
+    const value = await params.read(run, "short")
     if (limits) assertObjectReadOutputWithinLimit([...value.entries()], limits)
     return value
   }
@@ -49,20 +60,20 @@ export function createPgScopedReader(
     queryCapabilities,
     queryObjects: async (input) => {
       assertProject(input.projectId)
-      return read((reader) => reader.queryObjects(input), input.query)
+      return readQuery(input.query, "long", (reader) => reader.queryObjects(input))
     },
     countObjects: async (input) => {
       assertProject(input.projectId)
-      return read((reader) => reader.countObjects(input), input.query)
+      return readQuery(input.query, "aggregate", (reader) => reader.countObjects(input))
     },
     existsObjects: async (input) => {
       assertProject(input.projectId)
-      return read((reader) => reader.existsObjects(input), input.query)
+      return readQuery(input.query, "long", (reader) => reader.existsObjects(input))
     },
     facetObjects: async (input) => {
       assertProject(input.projectId)
       assertObjectReadFacetCount(input.facets.length)
-      return read((reader) => reader.facetObjects(input), input.query)
+      return readQuery(input.query, "aggregate", (reader) => reader.facetObjects(input))
     },
     getByPrimaryId: async (input) => {
       assertProject(input.projectId)
@@ -95,7 +106,7 @@ export function createPgScopedReader(
     },
     list: async (input) => {
       assertProject(input.projectId)
-      return read((reader) => reader.list(input))
+      return read((reader) => reader.list(input), "long")
     },
   } satisfies ObjectReadStorage)
 }

@@ -19,8 +19,9 @@ import type {
   QueryObjectsResult,
 } from "@sixb/core/storage"
 import { linkBatchKey, objectBatchKey } from "@sixb/core/storage"
+import type { PgWork } from "../admission"
 import type { SQLClient, SqlParameter } from "../pg-client"
-import type { PgAggregateAdmission } from "./aggregate-admission"
+import { type PgStoreClient, runPgRead } from "../transactions"
 import {
   type CompiledPgObjectQuery,
   compilePgObjectCountQuery,
@@ -54,12 +55,16 @@ import { hasPgVector, hasPgVectorIndex } from "./vector-indexes"
 /** Candidates an index search keeps as it walks toward the nearest: pgvector's default is 40. */
 const HNSW_EF_SEARCH = 100
 
-/** Execute object and link reads, using prepared access paths when the query shape allows it. */
+/**
+ * Execute object and link reads, using prepared access paths when the query shape allows it.
+ *
+ * On a pool, a query runs as work that may last, unless it names its objects (`pgQueryWork`), and
+ * reads by id run as short work.
+ */
 export class PgObjectReader {
   constructor(
-    private readonly sql: SQLClient,
+    private readonly sql: PgStoreClient,
     private readonly source: PgObjectQuerySource | PgSelectedObjectReadSource,
-    private readonly aggregateAdmission?: PgAggregateAdmission,
     /**
      * Ordered pages walk a prepared sort index when one fits. A selected source takes none: its
      * objects are the ones its paths reach, which no index over a type's rows orders.
@@ -77,6 +82,7 @@ export class PgObjectReader {
    * options last for the transaction each vector read runs in alone.
    */
   private async planVectorSearch(
+    sql: SQLClient,
     params: QueryObjectsInput | CountObjectsInput | ExistsObjectsInput | FacetObjectsInput
   ): Promise<PgVectorSearchMethod | undefined> {
     if (!hasVectorProfile(params.query)) return undefined
@@ -85,36 +91,52 @@ export class PgObjectReader {
     }).vectorSearch
     if (!search) return undefined
 
-    if (!(await hasPgVector(this.sql))) {
+    if (!(await hasPgVector(sql))) {
       throw new ObjectQueryExecutionError(
         "vector_extension_missing",
         "PostgreSQL vector search requires pgvector installed in schema public (CREATE EXTENSION vector WITH SCHEMA public)."
       )
     }
-    const [row] = await this.sql.unsafe<{ total: string | number }[]>(
+    const [row] = await sql.unsafe<{ total: string | number }[]>(
       search.count.sql,
       search.count.args as SqlParameter[]
     )
     if (Number(row?.total ?? 0) <= search.exactLimit) return "exact"
 
-    if (!(await hasPgVectorIndex(this.sql, search.index))) {
+    if (!(await hasPgVectorIndex(sql, search.index))) {
       throw new ObjectQueryExecutionError(
         "vector_index_missing",
         `A search of more than ${search.exactLimit} vectors at this dimension reads the profile's index, which is not built yet: \`sixb db migrate\` builds it, with pgvector 0.8.0 or later.`
       )
     }
-    await this.sql`
+    await sql`
       SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true),
         set_config('hnsw.ef_search', ${String(Math.max(HNSW_EF_SEARCH, search.k))}, true)`
     return "index"
   }
 
   async queryObjects(params: QueryObjectsInput): Promise<QueryObjectsResult> {
-    const vectorSearch = await this.planVectorSearch(params)
-    const sql = this.sql
-    const compiled = await this.compilePageQuery(params, vectorSearch)
-    const total = await this.readQueryTotal(params, compiled)
+    const work = pgQueryWork(params.query, "long")
+    if (params.includeTotal === false) {
+      return runPgRead(this.sql, work, async (sql) =>
+        this.readPage(sql, await this.compilePage(sql, params))
+      )
+    }
 
+    // The total takes its turn among the aggregates, and the page never waits for one it does not
+    // need: each is admitted on its own.
+    const compiled = await runPgRead(this.sql, work, (sql) => this.compilePage(sql, params))
+    const total = await runPgRead(this.sql, pgQueryWork(params.query, "aggregate"), (sql) =>
+      this.readQueryTotal(sql, params, compiled)
+    )
+    return runPgRead(this.sql, work, (sql) => this.readPage(sql, compiled, total))
+  }
+
+  private async readPage(
+    sql: SQLClient,
+    compiled: CompiledPgObjectQuery,
+    total?: number
+  ): Promise<QueryObjectsResult> {
     const rawRows = await sql.unsafe<ObjectQueryDatabaseRow[]>(
       compiled.sql,
       compiled.args as SqlParameter[]
@@ -136,11 +158,11 @@ export class PgObjectReader {
   }
 
   /** Use the ordered traversal path only when its bounded probe finds a broad fanout. */
-  private async compilePageQuery(
-    params: QueryObjectsInput,
-    vectorSearch: PgVectorSearchMethod | undefined
+  private async compilePage(
+    sql: SQLClient,
+    params: QueryObjectsInput
   ): Promise<CompiledPgObjectQuery> {
-    const sql = this.sql
+    const vectorSearch = await this.planVectorSearch(sql, params)
     const source = this.source
     let sortIndex = this.sortIndexes
       ? await findPgSortIndexRead(sql, this.sortIndexes, params.projectId, params.query)
@@ -177,101 +199,86 @@ export class PgObjectReader {
   }
 
   private async readQueryTotal(
+    sql: SQLClient,
     params: QueryObjectsInput,
     compiled: CompiledPgObjectQuery
-  ): Promise<number | undefined> {
-    if (params.includeTotal === false) return undefined
-
-    const computeTotal = async () => {
-      if (this.source === DEFAULT_OBJECT_QUERY_SOURCE) {
-        const indexed = await compilePgIndexedTextCount(
-          this.sql,
-          params.projectId,
-          totalCountInput(params.query)
-        )
-        if (indexed) {
-          const [row] = await this.sql.unsafe(indexed.sql, indexed.args as SqlParameter[])
-          return Number(row?.count ?? 0)
-        }
+  ): Promise<number> {
+    if (this.source === DEFAULT_OBJECT_QUERY_SOURCE) {
+      const indexed = await compilePgIndexedTextCount(
+        sql,
+        params.projectId,
+        totalCountInput(params.query)
+      )
+      if (indexed) {
+        const [row] = await sql.unsafe(indexed.sql, indexed.args as SqlParameter[])
+        return Number(row?.count ?? 0)
       }
-      return readTotal(this.sql, compiled)
     }
-
-    if (this.aggregateAdmission) return this.aggregateAdmission.run(computeTotal)
-    return computeTotal()
+    return readTotal(sql, compiled)
   }
 
   async countObjects(params: CountObjectsInput): Promise<CountObjectsResult> {
-    if (this.aggregateAdmission) {
-      return this.aggregateAdmission.run(() =>
-        new PgObjectReader(this.sql, this.source).countObjects(params)
+    return runPgRead(this.sql, pgQueryWork(params.query, "aggregate"), async (sql) => {
+      const vectorSearch = await this.planVectorSearch(sql, params)
+      const source = this.source
+      const indexed =
+        source === DEFAULT_OBJECT_QUERY_SOURCE
+          ? await compilePgIndexedTextCount(sql, params.projectId, stripOuterRowShape(params.query))
+          : undefined
+      const compiled =
+        indexed ??
+        compilePgObjectCountQuery(params.projectId, stripOuterRowShape(params.query), {
+          source,
+          vectorSearch,
+        })
+      const [row] = await sql.unsafe<{ count: string | number | bigint }[]>(
+        compiled.sql,
+        compiled.args as SqlParameter[]
       )
-    }
-
-    const vectorSearch = await this.planVectorSearch(params)
-    const sql = this.sql
-    const source = this.source
-    const indexed =
-      source === DEFAULT_OBJECT_QUERY_SOURCE
-        ? await compilePgIndexedTextCount(sql, params.projectId, stripOuterRowShape(params.query))
-        : undefined
-    const compiled =
-      indexed ??
-      compilePgObjectCountQuery(params.projectId, stripOuterRowShape(params.query), {
-        source,
-        vectorSearch,
-      })
-    const [row] = await sql.unsafe<{ count: string | number | bigint }[]>(
-      compiled.sql,
-      compiled.args as SqlParameter[]
-    )
-    return { count: Number(row?.count ?? 0) }
+      return { count: Number(row?.count ?? 0) }
+    })
   }
 
   async existsObjects(params: ExistsObjectsInput): Promise<ExistsObjectsResult> {
-    const vectorSearch = await this.planVectorSearch(params)
-    const sql = this.sql
-    const source = this.source
-    const compiled = compilePgObjectExistsQuery(
-      params.projectId,
-      stripOuterRowShape(params.query),
-      { source, vectorSearch }
-    )
-    const [row] = await sql.unsafe<unknown[]>(compiled.sql, compiled.args as SqlParameter[])
-    return { exists: row !== undefined }
+    return runPgRead(this.sql, pgQueryWork(params.query, "long"), async (sql) => {
+      const vectorSearch = await this.planVectorSearch(sql, params)
+      const compiled = compilePgObjectExistsQuery(
+        params.projectId,
+        stripOuterRowShape(params.query),
+        { source: this.source, vectorSearch }
+      )
+      const [row] = await sql.unsafe<unknown[]>(compiled.sql, compiled.args as SqlParameter[])
+      return { exists: row !== undefined }
+    })
   }
 
   async facetObjects(params: FacetObjectsInput): Promise<FacetObjectsResult> {
-    if (this.aggregateAdmission) {
-      return this.aggregateAdmission.run(() =>
-        new PgObjectReader(this.sql, this.source).facetObjects(params)
+    const rows = await runPgRead(this.sql, pgQueryWork(params.query, "aggregate"), async (sql) => {
+      const vectorSearch = await this.planVectorSearch(sql, params)
+      const source = this.source
+      const indexed =
+        source === DEFAULT_OBJECT_QUERY_SOURCE
+          ? await compilePgIndexedTextFacets(
+              sql,
+              params.projectId,
+              stripOuterRowShape(params.query),
+              params.facets
+            )
+          : undefined
+      const compiled =
+        indexed ??
+        compilePgObjectFacetsQuery(
+          params.projectId,
+          stripOuterRowShape(params.query),
+          params.facets,
+          { source, vectorSearch }
+        )
+      return sql.unsafe<(FacetDatabaseRow & { facet_index: number })[]>(
+        compiled.sql,
+        compiled.args as SqlParameter[]
       )
-    }
+    })
 
-    const vectorSearch = await this.planVectorSearch(params)
-    const sql = this.sql
-    const source = this.source
-    const indexed =
-      source === DEFAULT_OBJECT_QUERY_SOURCE
-        ? await compilePgIndexedTextFacets(
-            sql,
-            params.projectId,
-            stripOuterRowShape(params.query),
-            params.facets
-          )
-        : undefined
-    const compiled =
-      indexed ??
-      compilePgObjectFacetsQuery(
-        params.projectId,
-        stripOuterRowShape(params.query),
-        params.facets,
-        { source, vectorSearch }
-      )
-    const rows = await sql.unsafe<(FacetDatabaseRow & { facet_index: number })[]>(
-      compiled.sql,
-      compiled.args as SqlParameter[]
-    )
     const facets = params.facets.map((facet) => ({
       propertyId: facet.propertyId,
       buckets: [] as { value: unknown; count: number }[],
@@ -677,7 +684,6 @@ export class PgObjectReader {
   async list(
     params: Parameters<ObjectReadStorage["list"]>[0]
   ): Promise<{ objects: readonly ObjectRow[]; hasMore: boolean; total: number }> {
-    const sql = this.sql
     const source = this.source
     const queryOffset = params.offset ?? 0
     const limit = params.limit ?? 50
@@ -730,14 +736,6 @@ export class PgObjectReader {
       args,
       source
     )
-    const [countResult] = await sql.unsafe<{ total: number }[]>(
-      countStatement.sql,
-      countStatement.args as SqlParameter[]
-    )
-    const total = countResult?.total ?? 0
-
-    if (limit === 0) return { objects: [], hasMore: queryOffset < total, total }
-
     const fetchLimit = limit + 1
     const rowsStatement = compilePgObjectStatement(
       `
@@ -749,15 +747,47 @@ export class PgObjectReader {
       [...args, fetchLimit, queryOffset],
       source
     )
-    const rows = await sql.unsafe<ObjectDatabaseRow[]>(
-      rowsStatement.sql,
-      rowsStatement.args as SqlParameter[]
-    )
 
-    const hasMore = rows.length > limit
-    const objects = rows.slice(0, limit).map((row) => rowToObject(row))
+    return runPgRead(this.sql, "long", async (sql) => {
+      const [countResult] = await sql.unsafe<{ total: number }[]>(
+        countStatement.sql,
+        countStatement.args as SqlParameter[]
+      )
+      const total = countResult?.total ?? 0
+      if (limit === 0) return { objects: [], hasMore: queryOffset < total, total }
 
-    return { objects, hasMore, total }
+      const rows = await sql.unsafe<ObjectDatabaseRow[]>(
+        rowsStatement.sql,
+        rowsStatement.args as SqlParameter[]
+      )
+      return {
+        objects: rows.slice(0, limit).map((row) => rowToObject(row)),
+        hasMore: rows.length > limit,
+        total,
+      }
+    })
+  }
+}
+
+/**
+ * The work a query is: short when it names its objects and follows no link from them, whose
+ * filters then only see those objects, else `lasting`.
+ */
+export function pgQueryWork(query: ObjectQuery, lasting: "long" | "aggregate"): PgWork {
+  return namesItsObjects(query) ? "short" : lasting
+}
+
+function namesItsObjects(query: ObjectQuery): boolean {
+  switch (query.kind) {
+    case "refs":
+      return true
+    case "start":
+    case "traverse":
+      return false
+    case "set":
+      return query.inputs.every(namesItsObjects)
+    default:
+      return namesItsObjects(query.input)
   }
 }
 

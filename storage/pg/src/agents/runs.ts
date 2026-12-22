@@ -548,6 +548,7 @@ export class PgAgentRunStore implements AgentRunStore {
     const { rows, total, hasMore } = await queryRunList<AgentRunRow>({
       sql: this.sql,
       tableName: "agent_runs",
+      ...(input.threadId || input.parentRunId ? { work: "short" as const } : {}),
       whereClauses,
       params,
       nextIndex: index,

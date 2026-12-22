@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, jest, test } from "bun:test"
 import { isSixbError } from "@sixb/core/internal/errors"
+import { limitLastingWork } from "../src/admission"
+import type { SQL } from "../src/pg-client"
 import type { PgStoreClient } from "../src/transactions"
 import { runPgRepeatableReadTransaction, runPgTransaction } from "../src/transactions"
 
@@ -44,6 +46,11 @@ function fakePool(
 
 function pgError(code: string, fields: Record<string, string> = {}): Error {
   return Object.assign(new Error(`sqlstate ${code}`), { code, ...fields })
+}
+
+/** Lets the promises that settled run what waits on them, without real time. */
+async function flush(): Promise<void> {
+  for (let tick = 0; tick < 10; tick += 1) await Promise.resolve()
 }
 
 afterEach(() => {
@@ -125,10 +132,9 @@ describe("runPgTransaction", () => {
     void runPgTransaction(sql, async () => "ok").catch((caught: unknown) => {
       settled = caught
     })
+    await flush()
     jest.advanceTimersByTime(30_000)
-    await Promise.resolve()
-    await Promise.resolve()
-    await Promise.resolve()
+    await flush()
 
     expect(isSixbError(settled) && settled.code === "storage.unavailable").toBe(true)
     expect(((settled as Error).cause as { code?: string }).code).toBe("CONNECT_TIMEOUT")
@@ -137,9 +143,28 @@ describe("runPgTransaction", () => {
         released = true
       },
     })
-    await Promise.resolve()
-    await Promise.resolve()
+    await flush()
     expect(released).toBe(true)
+  })
+
+  // Reproduce: drop the `finally` of `withReservedPgConnection`; the transaction after each failure
+  // never starts.
+  test.each([
+    ["whose callback failed", fakePool(), pgError("23505")],
+    ["whose connection was lost", fakePool(), pgError("CONNECTION_CLOSED")],
+    ["that got no connection", fakePool({ connectError: pgError("ECONNREFUSED") }), undefined],
+  ])("gives back the place of a transaction %s", async (_, pool, failure) => {
+    limitLastingWork(pool.sql as SQL, { connections: 2 })
+    const fail = async () => {
+      throw failure
+    }
+
+    const outcomes = await Promise.allSettled([
+      runPgTransaction(pool.sql, fail),
+      runPgTransaction(pool.sql, fail),
+    ])
+
+    expect(outcomes.map((outcome) => outcome.status)).toEqual(["rejected", "rejected"])
   })
 
   test("fails when PostgreSQL answers COMMIT with a rollback", async () => {

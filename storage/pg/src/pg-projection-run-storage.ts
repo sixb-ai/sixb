@@ -64,7 +64,7 @@ import {
   type PgRunTable,
   renewPgRun,
 } from "./run-claim-sql"
-import { lockAdvisoryKeys, type PgStoreClient, runPgTransaction } from "./transactions"
+import { lockAdvisoryKeys, type PgStoreClient, runPgRead, runPgTransaction } from "./transactions"
 
 export class PgProjectionRunStorage implements ProjectionRunStorage {
   constructor(
@@ -381,11 +381,6 @@ export class PgProjectionRunStorage implements ProjectionRunStorage {
     assertProjectionRunListWindow(input.limit, "limit")
     assertProjectionRunListWindow(offset, "offset")
 
-    const [totalRow] = await this.sql.unsafe<{ count: string | number }[]>(
-      `SELECT COUNT(*)::bigint AS count FROM projection_runs ${where}`,
-      params
-    )
-
     const queryParams = [...params]
     let query = `
       SELECT * FROM projection_runs
@@ -400,8 +395,15 @@ export class PgProjectionRunStorage implements ProjectionRunStorage {
       queryParams.push(offset)
     }
 
-    const rows = await this.sql.unsafe<DatabaseRow[]>(query, queryParams)
-    const total = Number(totalRow?.count ?? 0)
+    const { rows, total } = await runPgRead(this.sql, "long", async (sql) => {
+      const [counted] = await sql.unsafe<{ count: string | number }[]>(
+        `SELECT COUNT(*)::bigint AS count FROM projection_runs ${where}`,
+        params
+      )
+      const rows = await sql.unsafe<DatabaseRow[]>(query, queryParams)
+
+      return { rows, total: Number(counted?.count ?? 0) }
+    })
     const runs = rows.map(rowToProjectionRunRecord)
     return { runs, hasMore: offset + runs.length < total, total }
   }

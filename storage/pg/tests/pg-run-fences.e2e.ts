@@ -3,6 +3,7 @@ import type { ProjectionRunClaim } from "@sixb/core/storage"
 import { startTestProjectionRun } from "@sixb/core/testing"
 import type { PostgresStorage } from "../src"
 import { createPgClient, type SQL } from "../src/pg-client"
+import { getPostgresStorageTestingAdapter } from "../src/testing"
 import { createTestStorage, disposeTestStorage, TEST_POOL_SIZE, waitForLockWait } from "./helpers"
 
 // A projection commit fences its run row FOR KEY SHARE, and migration 147 makes the row's
@@ -79,8 +80,7 @@ test("a takeover waits for a fenced commit, and a claim passes the run by", asyn
 
 test("a renewal does not wait for a connection while work holds the whole pool", async () => {
   const claim = await startRun()
-  // Every pool connection in a transaction, and one more transaction waiting for a connection.
-  const work = await holdPool(TEST_POOL_SIZE + 1)
+  const release = await holdPool()
 
   const renewal = storage.projectionRuns.renew({
     projectId: PROJECT,
@@ -93,8 +93,7 @@ test("a renewal does not wait for a connection while work holds the whole pool",
   })
   const outcome = await Promise.race([renewal, bound])
   clearTimeout(timer)
-  work.release()
-  await work.committed
+  release()
 
   expect(outcome).toBe(true)
 })
@@ -203,24 +202,14 @@ function token(claim: ProjectionRunClaim): string {
   return claim.execution.executionToken
 }
 
-/** `count` transactions that hold their connection until released: past the pool, they wait. */
-async function holdPool(count: number) {
-  let release = () => {}
-  const released = new Promise<void>((resolve) => (release = resolve))
-  let started = 0
-  let poolHeld = () => {}
-  const holding = new Promise<void>((resolve) => (poolHeld = resolve))
-
-  const committed = Promise.all(
-    Array.from({ length: count }, () =>
-      storage.transaction(async (tx) => {
-        await tx.ping()
-        started += 1
-        if (started === TEST_POOL_SIZE) poolHeld()
-        await released
-      })
-    )
+/** Takes every connection of the storage's pool, until the returned call gives them back. */
+async function holdPool(): Promise<() => void> {
+  const pool = getPostgresStorageTestingAdapter(storage).sql
+  const connections = await Promise.all(
+    Array.from({ length: TEST_POOL_SIZE }, () => pool.reserve())
   )
-  await Promise.race([holding, committed])
-  return { release, committed }
+
+  return () => {
+    for (const connection of connections) connection.release()
+  }
 }

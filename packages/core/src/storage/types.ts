@@ -376,6 +376,12 @@ export interface StorageTransactionOptions {
    * that run one write transaction at a time ignore it.
    */
   readonly isolation?: "default" | "readCommitted" | "serializable"
+  /**
+   * The transaction reads and writes a few rows by id, which nothing holds for long. A provider that
+   * makes transactions take turns lets it through, so a request that starts with it is not held up
+   * by the edits of others.
+   */
+  readonly short?: boolean
 }
 
 export interface Storage {

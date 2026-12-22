@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import { createHash } from "node:crypto"
 import {
   can,
@@ -78,6 +78,23 @@ async function seedGrant(
 }
 
 describe("SharedSessionProtocol", () => {
+  test("checks a request's session as short work, which others' edits do not hold up", async () => {
+    // Red check: drop `short` from either check; its transaction then waits its turn on PostgreSQL.
+    const host = hostWith([BroadShare])
+    await seedGrant(host)
+    const protocol = new SharedSessionProtocol({ host, now: () => start })
+    const { context, cookieValue } = (await protocol.exchange(linkSecret))!
+
+    const transaction = spyOn(host.storage, "transaction")
+    await protocol.resolve(context.grantId, cookieValue, { activity: "foreground" })
+    await protocol.current(context)
+
+    expect(transaction.mock.calls.map(([, options]) => options)).toEqual([
+      { short: true },
+      { short: true },
+    ])
+  })
+
   test("exchanges each valid link secret for a new hashed short-lived credential", async () => {
     const host = hostWith([BroadShare])
     await seedGrant(host)

@@ -22,7 +22,7 @@ import type {
 } from "@sixb/core/storage"
 import { ActionRunError } from "@sixb/core/storage"
 import type { SqlParameter } from "./pg-client"
-import { type PgStoreClient, runPgTransaction } from "./transactions"
+import { type PgStoreClient, runPgRead, runPgTransaction } from "./transactions"
 
 export class PgActionRunStorage implements ActionRunStorage {
   constructor(
@@ -247,11 +247,6 @@ export class PgActionRunStorage implements ActionRunStorage {
     const order = input.order === "asc" ? "ASC" : "DESC"
     const offset = input.offset ?? 0
 
-    const [totalRow] = await this.sql.unsafe<{ count: string | number }[]>(
-      `SELECT COUNT(*)::bigint AS count FROM action_runs ${where}`,
-      params
-    )
-
     const queryParams = [...params]
     let query = `
       SELECT * FROM action_runs
@@ -267,8 +262,15 @@ export class PgActionRunStorage implements ActionRunStorage {
       queryParams.push(offset)
     }
 
-    const rows = await this.sql.unsafe<DatabaseRow[]>(query, queryParams)
-    const total = Number(totalRow?.count ?? 0)
+    const { rows, total } = await runPgRead(this.sql, "long", async (sql) => {
+      const [counted] = await sql.unsafe<{ count: string | number }[]>(
+        `SELECT COUNT(*)::bigint AS count FROM action_runs ${where}`,
+        params
+      )
+      const rows = await sql.unsafe<DatabaseRow[]>(query, queryParams)
+
+      return { rows, total: Number(counted?.count ?? 0) }
+    })
     const runs = rows.map((row) => rowToActionRunRecord(row))
 
     return {

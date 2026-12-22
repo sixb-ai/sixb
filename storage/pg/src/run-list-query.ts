@@ -1,4 +1,6 @@
-import type { SQLClient, SqlParameter } from "./pg-client"
+import type { PgWork } from "./admission"
+import type { SqlParameter } from "./pg-client"
+import { type PgStoreClient, runPgRead } from "./transactions"
 
 type PgRunListTable =
   | "agent_runs"
@@ -58,7 +60,9 @@ export function appendRunListFilters(
 }
 
 export async function queryRunList<TRow>(input: {
-  readonly sql: SQLClient
+  readonly sql: PgStoreClient
+  /** `long` by default: a filter may match few of many runs. `short` for one parent's rows. */
+  readonly work?: PgWork
   readonly tableName: PgRunListTable
   readonly whereClauses: readonly string[]
   readonly params: readonly unknown[]
@@ -74,11 +78,6 @@ export async function queryRunList<TRow>(input: {
   const where = `WHERE ${input.whereClauses.join(" AND ")}`
   const order = input.order === "asc" ? "ASC" : "DESC"
   const offset = input.offset ?? 0
-
-  const [totalRow] = await input.sql.unsafe<{ count: string | number }[]>(
-    `SELECT COUNT(*)::bigint AS count FROM ${input.tableName} ${where}`,
-    [...input.params] as SqlParameter[]
-  )
 
   const queryParams = [...input.params] as SqlParameter[]
   const orderColumn =
@@ -106,12 +105,14 @@ export async function queryRunList<TRow>(input: {
     queryParams.push(offset)
   }
 
-  const rows = await input.sql.unsafe<TRow[]>(query, queryParams)
-  const total = Number(totalRow?.count ?? 0)
+  return runPgRead(input.sql, input.work ?? "long", async (sql) => {
+    const [totalRow] = await sql.unsafe<{ count: string | number }[]>(
+      `SELECT COUNT(*)::bigint AS count FROM ${input.tableName} ${where}`,
+      [...input.params] as SqlParameter[]
+    )
+    const rows = await sql.unsafe<TRow[]>(query, queryParams)
+    const total = Number(totalRow?.count ?? 0)
 
-  return {
-    rows,
-    total,
-    hasMore: offset + rows.length < total,
-  }
+    return { rows, total, hasMore: offset + rows.length < total }
+  })
 }

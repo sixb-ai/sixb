@@ -19,7 +19,8 @@ import {
   type SearchAgentTurnVectorsResult,
   type WriteAgentTurnVectorsInput,
 } from "@sixb/core/storage"
-import { type PgStoreClient, runPgTransaction } from "../transactions"
+import type { SQLClient } from "../pg-client"
+import { type PgStoreClient, runPgRead, runPgTransaction } from "../transactions"
 
 interface AgentTurnVectorRow {
   project_id: string
@@ -279,8 +280,14 @@ export class PgAgentTurnVectorStore implements AgentTurnVectorStore {
       )
     }
 
+    return runPgRead(this.sql, "long", (sql) => this.searchOn(sql, input))
+  }
+
+  private async searchOn(
+    sql: SQLClient,
+    input: SearchAgentTurnVectorsInput
+  ): Promise<SearchAgentTurnVectorsResult> {
     const { projectId, principal } = input
-    const sql = this.sql
 
     // The principal's conversations, read from two indexes: those they own
     // (idx_agent_threads_project_owner_activity) and those they were added to

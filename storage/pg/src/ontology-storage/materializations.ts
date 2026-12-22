@@ -225,15 +225,17 @@ export class PgOntologyMaterializationStorage implements OntologyMaterialization
   async readState(input: ReadMaterializationStateInput): Promise<MaterializationState> {
     const request = prepareMaterializationStateRead(input)
 
-    // One snapshot for every statement, so the read never straddles a commit.
-    return runPgRepeatableReadTransaction(this.sql, async (tx) => {
+    const read = async (tx: SQLClient): Promise<MaterializationState> => {
       const reader = new PgMaterializationStateReader(tx, request.projectId)
       return {
         objects: await reader.objectStates(request.objects),
         links: await reader.linkStates(request.links),
         linkScopes: await reader.linkSlotStates(request.linkScopes),
       }
-    })
+    }
+
+    // One snapshot for every statement, so the read never straddles a commit. Short: it reads by id.
+    return runPgRepeatableReadTransaction(this.sql, read, "short")
   }
 
   async stageWork(input: StageMaterializationWorkInput): Promise<void> {

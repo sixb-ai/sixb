@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import { admitPgWork, type PgWork } from "./admission"
 import { PG_LOCK_SCOPE_SETTING, type ReservedSQL, type SQL, type SQLClient } from "./pg-client"
 import { explainPgError, isConnectionLost } from "./storage-errors"
 
@@ -21,6 +22,8 @@ export interface RunPgTransactionOptions {
    * stricter level, whose snapshot would hide what the writes before it committed.
    */
   readonly isolation?: "readCommitted" | "repeatableRead" | "serializable"
+  /** `long` unless it says otherwise: a transaction that writes may wait for row locks. */
+  readonly work?: PgWork
 }
 
 type PgTransactionIsolation = "readCommitted" | "repeatableRead" | "serializable"
@@ -49,37 +52,85 @@ export async function runPgTransaction<T>(
 
   const isolation = options.isolation ?? "readCommitted"
   try {
-    return await withReservedPgConnection(sql, (tx) => {
-      pgTransactionClients.add(tx)
-      return runPgTransactionOn(
-        tx,
-        async () => {
-          activePgTransactions.set(tx, isolation)
-          try {
-            return await run(tx)
-          } finally {
-            activePgTransactions.delete(tx)
-          }
-        },
-        isolation
-      )
-    })
+    return await withReservedPgConnection(
+      sql,
+      (tx) => {
+        pgTransactionClients.add(tx)
+        return runPgTransactionOn(
+          tx,
+          async () => {
+            activePgTransactions.set(tx, isolation)
+            try {
+              return await run(tx)
+            } finally {
+              activePgTransactions.delete(tx)
+            }
+          },
+          isolation
+        )
+      },
+      options.work
+    )
   } catch (error) {
     throw explainPgError(error)
   }
 }
 
 /**
+ * Run a read. One that may last holds a connection of its own, so it takes its turn with the other
+ * work that may (`PgAdmission`), and no short query is ever pipelined behind it. A short one goes to
+ * the pool, and any read of a transaction to the transaction's connection.
+ */
+export async function runPgRead<T>(
+  sql: PgStoreClient,
+  work: PgWork,
+  read: (client: SQLClient) => Promise<T>
+): Promise<T> {
+  if (work === "short" || !canStartPgTransaction(sql)) return read(sql)
+
+  try {
+    return await withReservedPgConnection(sql, read, work)
+  } catch (error) {
+    throw explainPgError(error)
+  }
+}
+
+/**
+ * How long to wait for a pool connection, the wait for a place included (`PgAdmission`).
+ * postgres.js 3.4.9 can leave a `reserve()` pending for good when the server restarts under it, one
+ * more each restart, and whatever waits on it then never ends: a worker never drains. Waiting this
+ * long for a connection is an outage either way.
+ */
+const RESERVE_TIMEOUT_MS = 30_000
+
+/**
  * Hold one pool connection for `run`, or reuse a caller-owned reserved connection.
- * Hand an owned connection back to the pool only while it is still usable.
- * A connection whose session is gone stays out of the pool, which replaces it on its own.
+ * Whatever `run` does, its place goes to the next work in line.
  */
 export async function withReservedPgConnection<T>(
   sql: SQL | ReservedSQL,
-  run: (connection: ReservedSQL) => Promise<T>
+  run: (connection: ReservedSQL) => Promise<T>,
+  work: PgWork = "long"
 ): Promise<T> {
   if (!("reserve" in sql)) return run(sql)
-  const connection = await reserveConnection(sql)
+
+  const deadline = Date.now() + RESERVE_TIMEOUT_MS
+  const leave = await admitPgWork(sql, work, RESERVE_TIMEOUT_MS)
+  try {
+    return await runOnConnection(await reserveConnection(sql, deadline), run)
+  } finally {
+    leave()
+  }
+}
+
+/**
+ * Hand an owned connection back to the pool only while it is still usable.
+ * A connection whose session is gone stays out of the pool, which replaces it on its own.
+ */
+async function runOnConnection<T>(
+  connection: ReservedSQL,
+  run: (connection: ReservedSQL) => Promise<T>
+): Promise<T> {
   let usable = true
   try {
     return await run(connection)
@@ -94,17 +145,10 @@ export async function withReservedPgConnection<T>(
 }
 
 /**
- * How long to wait for a pool connection. postgres.js 3.4.9 can leave a `reserve()` pending for
- * good when the server restarts under it, one more each restart, and whatever waits on it then
- * never ends: a worker never drains. Waiting this long for a connection is an outage either way.
+ * A pool connection, or `CONNECT_TIMEOUT` past `deadline`, which reads as unavailable storage. One
+ * handed out after that goes straight back to the pool.
  */
-const RESERVE_TIMEOUT_MS = 30_000
-
-/**
- * A pool connection, or `CONNECT_TIMEOUT` past `RESERVE_TIMEOUT_MS`, which reads as unavailable
- * storage. One handed out after that goes straight back to the pool.
- */
-async function reserveConnection(sql: SQL): Promise<ReservedSQL> {
+async function reserveConnection(sql: SQL, deadline: number): Promise<ReservedSQL> {
   const reserving = sql.reserve()
   let timer: ReturnType<typeof setTimeout> | undefined
   const timedOut = new Promise<never>((_, reject) => {
@@ -113,7 +157,7 @@ async function reserveConnection(sql: SQL): Promise<ReservedSQL> {
         `[SixbPg] No database connection came free within ${RESERVE_TIMEOUT_MS / 1000} s.`
       )
       reject(Object.assign(error, { code: "CONNECT_TIMEOUT" }))
-    }, RESERVE_TIMEOUT_MS)
+    }, deadline - Date.now())
   })
 
   try {
@@ -198,10 +242,11 @@ function assertJoinable(sql: PgStoreClient, required: RunPgTransactionOptions["i
  */
 export async function runPgRepeatableReadTransaction<T>(
   sql: PgStoreClient,
-  run: (tx: SQLClient) => Promise<T>
+  run: (tx: SQLClient) => Promise<T>,
+  work: PgWork = "long"
 ): Promise<T> {
   if (canStartPgTransaction(sql)) {
-    return runPgTransaction(sql, run, { isolation: "repeatableRead" })
+    return runPgTransaction(sql, run, { isolation: "repeatableRead", work })
   }
 
   const isolation = activePgTransactions.get(sql)
