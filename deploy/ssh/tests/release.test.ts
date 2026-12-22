@@ -23,6 +23,7 @@ import {
 import { parseEvent, type ReleasePlan } from "../src/plan"
 import { releaseForSlot, renderProcessManifest } from "../src/render"
 import { isExclusiveService, loadProcessManifest } from "../src/server/manifest"
+import type { Readiness } from "../src/server/readiness"
 import { carryAssets, type ReleaseHost, runRelease } from "../src/server/release"
 import type { ProcessState } from "../src/server/state"
 import { release } from "./fixtures/release"
@@ -70,6 +71,8 @@ class FakeServer implements ReleaseHost {
   readonly drains = new Set<string>()
   routes: string | null = null
   ready = true
+  /** What `/ready` says when `ready` is false. */
+  unready: Readiness = { status: "outdated" }
   caddyAccepts = true
   /** Whether `sixb db migrate --check` finds migrations pending. */
   pendingMigrations = false
@@ -153,9 +156,9 @@ class FakeServer implements ReleaseHost {
     return true
   }
 
-  async answers(url: string) {
+  async readiness(url: string) {
     this.calls.push(`ready ${url}`)
-    return this.ready
+    return this.ready ? ({ status: "ready" } as const) : this.unready
   }
 
   async supervise(
@@ -676,6 +679,51 @@ describe("a release with storage migrations", () => {
     expect(String(error)).toContain("Fix this release and deploy again")
   })
 
+  // PostgreSQL went away as the migration began, and stayed away. Reproduce: leave the status out of
+  // `webOnlyNotice`; the deploy then sends people to a backup for a database nothing changed.
+  for (const [what, reason, said] of [
+    ["the database is away", "Storage is unreachable.", "its web server says: Storage is unreach"],
+    ["the web server is silent", null, "its web server did not answer"],
+  ] as const) {
+    test(`says no more than it knows when ${what}`, async () => {
+      const server = new FakeServer()
+      await liveInBlue(server)
+      server.pendingMigrations = true
+      server.migrateFails = true
+      server.ready = false
+      server.unready = { status: "unready", reason }
+
+      const error = await runRelease(plan(), server, { home, user: "deploy" }).catch(
+        (failure: unknown) => failure
+      )
+
+      expect(await runningIn(server, "blue")).toEqual(["web"])
+      expect(String(error)).toContain(`orchestrator, watcher stay stopped, because ${said}`)
+      expect(String(error)).toContain("Check that the database answers, then deploy again")
+      expect(String(error)).not.toMatch(/newer|backup/)
+    })
+  }
+
+  // The database is back, and still what blue knows: the next deploy fails too, and finds that out.
+  // Reproduce: pass `live.manifest` as it is to `webOnlyNotice`.
+  test("starts all of blue again once the database is back, even if the deploy fails", async () => {
+    const server = new FakeServer()
+    await liveInBlue(server)
+    server.pendingMigrations = true
+    server.migrateFails = true
+    server.ready = false
+    server.unready = { status: "unready", reason: "Storage is unreachable." }
+    await runRelease(plan(), server, { home, user: "deploy" }).catch(() => {})
+
+    server.ready = true
+    const error = await runRelease(plan(), server, { home, user: "deploy" }).catch(
+      (failure: unknown) => failure
+    )
+
+    expect(await runningIn(server, "blue")).toEqual(["web", "orchestrator", "watcher", "watcher"])
+    expect(String(error)).toEndWith("stopped for the migration, has started again.")
+  })
+
   // systemd starts a unit it was not told to stop: after a crash of the supervisor, or at boot,
   // which may come while the migrations run. Reproduce: write the manifest in `startLive` only.
   test("leaves nothing but blue's web server to a restart or a reboot", async () => {
@@ -749,13 +797,14 @@ describe("a release with storage migrations", () => {
     await runRelease(plan(), server, { home, user: "deploy" }).catch(() => {})
 
     server.pendingMigrations = false
-    server.ready = true
+    server.readiness = async (url) =>
+      url.includes(":3001") ? { status: "outdated" } : { status: "ready" }
     server.crashes.add("orchestrator")
     const error = await runRelease(plan(), server, { home, user: "deploy" }).catch(
       (failure: unknown) => failure
     )
 
-    expect(String(error)).toContain("still serving. It serves the app only")
+    expect(String(error)).toContain("still serving. It serves the app only: the database is newer")
     expect(await runningIn(server, "blue")).toEqual(["web"])
   })
 

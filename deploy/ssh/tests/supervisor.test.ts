@@ -455,30 +455,45 @@ describe("supervisor", () => {
     expect(started.processes.every((process) => process.status === "running")).toBe(true)
   })
 
-  // A failed deploy left the release its web server alone. Reproduce: have `handleRequest` look
-  // through `withEveryService(this.manifest)`; `restart` then runs the workers on a database they
-  // don't know.
-  test("starts nothing a failed deploy held back, and says why", async () => {
+  // A failed deploy left the release its web server alone. Reproduce: drop the `/ready` check from
+  // `startHeldBack`; `restart` then runs the workers on a database they don't know.
+  test("starts what a failed deploy left stopped only once `/ready` says it fits", async () => {
+    let reason: string | null = "SixbPostgresStorage: ahead — newer than this Sixb version."
+    const api = Bun.serve({
+      port: 0,
+      fetch: () => Response.json({ reason }, { status: reason === null ? 200 : 503 }),
+    })
+    cleanups.push(() => api.stop(true))
+    const web = runs("web", "http")
     const { manifest, manifestPath } = await startSlot({
-      services: [runs("web", "http")],
-      heldBack: [runs("workers", "workers")],
+      services: [{ ...web, args: [...web.args, "--port", String(api.port)] }],
+      heldBack: [runs("workers", "workers"), runs("orchestrator", "singleton")],
     })
     await until(
       () => status(manifestPath),
       (report) => report.processes.some((process) => process.status === "running")
     )
+    const processes = async () =>
+      (await status(manifestPath)).processes.map(({ service, status }) => `${service} ${status}`)
 
-    await sendSupervisorCommand(manifest, "restart")
     const refused = await sendSupervisorCommand(manifest, "start", { service: "workers" }).catch(
       (error: unknown) => error
     )
+    expect(String(refused)).toContain("'workers' stays stopped since a failed deploy")
+    expect(await sendSupervisorCommand(manifest, "restart")).toContain(
+      "workers, orchestrator stay stopped, because the database is newer than it knows"
+    )
+    expect(await processes()).toEqual(["web running", "workers stopped", "orchestrator stopped"])
 
-    expect(String(refused)).toContain("'workers' stays stopped: a failed deploy migrated")
-    const report = await status(manifestPath)
-    expect(report.processes.map((process) => `${process.service} ${process.status}`)).toEqual([
-      "web running",
-      "workers stopped",
-    ])
+    reason = null
+    expect(await sendSupervisorCommand(manifest, "restart")).toContain(
+      "started workers, orchestrator"
+    )
+    expect(await processes()).toEqual(["web running", "workers running", "orchestrator running"])
+    // What systemd and a reboot start from then on.
+    const kept = await loadProcessManifest(manifestPath)
+    expect(kept.services.map(({ name }) => name)).toEqual(["web", "workers", "orchestrator"])
+    expect(kept.heldBack).toBeUndefined()
   })
 })
 

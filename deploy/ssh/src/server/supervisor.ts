@@ -14,6 +14,7 @@ import {
   statePath,
   withEveryService,
 } from "./manifest"
+import { askReadiness, readyUrl, unreadyReason, waitUntilReady } from "./readiness"
 import {
   isMissing,
   isPidRunning,
@@ -31,6 +32,8 @@ const LINUX_CLOCK_TICKS_PER_SECOND = 100
 /** How often memory, CPU, and log sizes are checked. */
 const SAMPLE_INTERVAL_MS = 5_000
 const MAX_RESTART_DELAY_MS = 30_000
+/** How often a restarted web server is asked whether the rest may start, once a second. */
+const HELD_BACK_READY_ATTEMPTS = 15
 /** How long a retiring slot's `api` and `workers` may finish their work once its service stops. */
 const DRAIN_TIMEOUT_MS = 300_000
 /** SIGINT comes this long before SIGKILL, so a draining role can still record its partial work. */
@@ -92,7 +95,7 @@ interface CpuSample {
  * `run/responses`.
  */
 export async function runSupervisor(manifestPath: string): Promise<void> {
-  await new Supervisor(await loadProcessManifest(manifestPath)).run()
+  await new Supervisor(manifestPath, await loadProcessManifest(manifestPath)).run()
 }
 
 /** Asks a slot's running supervisor to restart, start or stop services. */
@@ -134,7 +137,10 @@ class Supervisor {
   private resolveStopped: (() => void) | null = null
   private stateWrites: Promise<void> = Promise.resolve()
 
-  constructor(private readonly manifest: ProcessManifest) {}
+  constructor(
+    private readonly manifestPath: string,
+    private manifest: ProcessManifest
+  ) {}
 
   async run(): Promise<void> {
     await mkdir(this.manifest.logDir, { recursive: true })
@@ -330,8 +336,8 @@ class Supervisor {
     if (services.length === 0) {
       if (this.manifest.heldBack?.some(({ name }) => name === request.service)) {
         throw new Error(
-          `[SshTarget] '${request.service}' stays stopped: a failed deploy migrated the database ` +
-            "past what this release knows. Fix the new release and deploy it again."
+          `[SshTarget] '${request.service}' stays stopped since a failed deploy. Restarting the ` +
+            "whole deployment starts it, if this release still fits the database."
         )
       }
       throw new Error(
@@ -352,7 +358,33 @@ class Supervisor {
         await this.startInstance(desired.service, desired.instance)
       }
     }
-    return `${request.type === "stop" ? "stopped" : `${request.type}ed`} ${[...names].join(", ")}`
+
+    const done = `${request.type === "stop" ? "stopped" : `${request.type}ed`} ${[...names].join(", ")}`
+    if (request.type === "stop" || request.service || !this.manifest.heldBack) return done
+    return `${done}\n${await this.startHeldBack(this.manifest.heldBack)}`
+  }
+
+  /** Starts what a failed deploy left stopped, once the web server says the release still fits. */
+  private async startHeldBack(heldBack: readonly ProcessServiceManifest[]): Promise<string> {
+    const names = heldBack.map(({ name }) => name).join(", ")
+    const url = readyUrl(this.manifest)
+    const readiness =
+      url &&
+      (await waitUntilReady(url, HELD_BACK_READY_ATTEMPTS, {
+        readiness: askReadiness,
+        sleep: Bun.sleep,
+      }))
+    if (!readiness || readiness.status !== "ready") {
+      return `${names} stay stopped, because ${unreadyReason(readiness || null)}`
+    }
+
+    // From here on, systemd and a reboot start them too.
+    this.manifest = withEveryService(this.manifest)
+    await writeFileAtomically(this.manifestPath, `${JSON.stringify(this.manifest, null, 2)}\n`)
+    for (const desired of desiredInstances({ ...this.manifest, services: heldBack })) {
+      await this.startInstance(desired.service, desired.instance)
+    }
+    return `started ${names}`
   }
 
   private async writeResponse(id: string, ok: boolean, message: string): Promise<void> {
