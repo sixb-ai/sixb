@@ -117,8 +117,7 @@ export function createImageRuntime(
       } catch (error) {
         const metadata =
           error instanceof ImageModelResponseError ? error.metadata : failedCallCost(error)
-        if (metadata) await recordImages(accounting, model, callId, metadata, undefined, dimensions)
-        else await accounting.markCallUnknown(callId)
+        await recordImages(accounting, model, callId, metadata, undefined, dimensions)
         throw error
       }
 

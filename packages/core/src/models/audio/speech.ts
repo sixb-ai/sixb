@@ -85,8 +85,7 @@ export function createSpeak(
     } catch (error) {
       const metadata =
         error instanceof SpeechModelResponseError ? error.metadata : failedCallCost(error)
-      if (metadata) await recordSpeech(accounting, model, callId, metadata)
-      else await accounting.markCallUnknown(callId)
+      await recordSpeech(accounting, model, callId, metadata)
       throw error
     }
 

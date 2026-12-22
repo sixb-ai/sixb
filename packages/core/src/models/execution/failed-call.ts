@@ -19,13 +19,11 @@ export function isRefusedModelCall(error: unknown): boolean {
 
 /**
  * What a call billed by unit cost when it failed without a reply to read: nothing if the provider
- * refused it, else undefined. Recording such a call unpriced would leave every cost limit it counts
- * toward unable to admit any call until the period ends: keep its reservation as spent instead.
+ * refused it. Otherwise whether the provider charged is unknown, so no cost is claimed: recorded
+ * unpriced, the call counts toward its limits as the estimate it reserved.
  */
-export function failedCallCost(
-  error: unknown
-): { readonly reportedCost: ModelReportedCost } | undefined {
+export function failedCallCost(error: unknown): { readonly reportedCost?: ModelReportedCost } {
   return isRefusedModelCall(error)
     ? { reportedCost: { money: { currency: "USD", amountNanos: "0" } } }
-    : undefined
+    : {}
 }

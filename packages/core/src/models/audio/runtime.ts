@@ -86,8 +86,7 @@ export function createAudioRuntime(
       } catch (error) {
         const metadata =
           error instanceof TranscriptionModelResponseError ? error.metadata : failedCallCost(error)
-        if (metadata) await recordTranscription(accounting, model, callId, metadata)
-        else await accounting.markCallUnknown(callId)
+        await recordTranscription(accounting, model, callId, metadata)
         throw error
       }
 

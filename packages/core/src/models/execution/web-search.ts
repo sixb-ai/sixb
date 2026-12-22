@@ -12,6 +12,7 @@ import {
   type WebSearchModelResponseMetadata,
   type WebSearchModelResult,
 } from "../web-search-model"
+import { failedCallCost } from "./failed-call"
 import type { AiModelCallRecorder } from "./model-call-recorder"
 import type { ModelExecutionSession } from "./session"
 
@@ -84,14 +85,9 @@ async function executeWebSearch(
     signal.throwIfAborted()
     result = await model.search({ ...request, signal })
   } catch (error) {
-    // A reply Sixb could not read is recorded with what it cost. Without a reply, whether the
-    // provider charged is unknown: recording it unpriced would leave a cost limit unable to count
-    // until its period ends, so the reservation is kept instead, as for a language call.
-    if (error instanceof WebSearchModelResponseError) {
-      await recordWebSearch(accounting, model, callId, error.metadata)
-    } else {
-      await accounting.markCallUnknown(callId)
-    }
+    const metadata =
+      error instanceof WebSearchModelResponseError ? error.metadata : failedCallCost(error)
+    await recordWebSearch(accounting, model, callId, metadata)
     throw error
   }
 
