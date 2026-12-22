@@ -1,20 +1,13 @@
-import type { LogLevel, LogRunRef, SixbRunKind, StoredLogLine } from "@sixb/core"
-import type { LoggingService } from "@sixb/core/internal/logging"
+import type { LogLevel, StoredLogLine } from "@sixb/core"
+import type { LoggingService, LogsSubscribeInput } from "@sixb/core/internal/logging"
 import type { Elysia } from "elysia"
 import { z } from "zod"
 import { LOG_LEVELS, LogRunIdSchema, SIXB_RUN_KINDS } from "../../schemas/logs"
 import type { SixbServer } from "../../server"
 import { decodeWsMessage, safeSend, wsRequestSixb, wsStateKey } from "../../utils/ws"
-import { type HubSubscription, SubscriptionHub } from "./subscription-hub"
+import { SubscriptionHub } from "./subscription-hub"
 
-const READ_PAGE_SIZE = 500
-
-export interface LogSubscriptionFilter {
-  readonly kinds?: readonly SixbRunKind[]
-  readonly levels?: readonly LogLevel[]
-  readonly run?: LogRunRef
-  readonly afterCursor?: string
-}
+type LogHubFilter = Pick<LogsSubscribeInput, "kinds" | "levels" | "run">
 
 const SubscribeSchema = z
   .object({
@@ -58,9 +51,11 @@ export function parseLogSubscriptionMessage(
   return { ok: true, data: parsed.data }
 }
 
-export function createLogSubscriptionHub(logging: LoggingService): SubscriptionHub<StoredLogLine> {
+export function createLogSubscriptionHub(
+  logging: LoggingService
+): SubscriptionHub<StoredLogLine, LogHubFilter> {
   return new SubscriptionHub({
-    subscribe: (deliver, onTrimmed) => logging.subscribe({ from: "latest", onTrimmed }, deliver),
+    subscribe: (input, deliver) => logging.subscribe(input, deliver),
     frames: (logs) => [{ type: "logs", logs }],
     expired: async () => ({
       type: "reset",
@@ -68,31 +63,6 @@ export function createLogSubscriptionHub(logging: LoggingService): SubscriptionH
       cursor: await logging.latestCursor(),
     }),
   })
-}
-
-export function logSubscription(
-  logging: LoggingService,
-  filter: LogSubscriptionFilter
-): HubSubscription<StoredLogLine> {
-  return {
-    matches: (line) => matchesLogFilter(line, filter),
-    replay:
-      filter.afterCursor === undefined
-        ? undefined
-        : {
-            afterCursor: filter.afterCursor,
-            read: async (afterCursor) => {
-              const page = await logging.read({
-                afterCursor,
-                limit: READ_PAGE_SIZE,
-                kinds: filter.kinds,
-                levels: filter.levels,
-                run: filter.run,
-              })
-              return { records: page.lines, cursor: page.cursor, hasMore: page.hasMore }
-            },
-          },
-  }
 }
 
 export function registerLogStreamRoutes(app: Elysia, server: SixbServer) {
@@ -142,12 +112,10 @@ export function registerLogStreamRoutes(app: Elysia, server: SixbServer) {
         await hub.subscribe(
           key,
           ws,
-          logSubscription(logging, {
-            kinds: subscription.kinds,
-            levels,
-            run: subscription.run,
+          {
+            filter: { kinds: subscription.kinds, levels, run: subscription.run },
             afterCursor: subscription.afterCursor,
-          }),
+          },
           () =>
             safeSend(ws, {
               type: "subscribed",
@@ -170,15 +138,4 @@ export function registerLogStreamRoutes(app: Elysia, server: SixbServer) {
       hub.unsubscribe(wsStateKey(ws))
     },
   })
-}
-
-function matchesLogFilter(line: StoredLogLine, filter: LogSubscriptionFilter): boolean {
-  if (filter.run) {
-    if (line.context.run.kind !== filter.run.kind || line.context.run.id !== filter.run.id) {
-      return false
-    }
-  }
-  if (filter.kinds && !filter.kinds.includes(line.context.run.kind)) return false
-  if (filter.levels && !filter.levels.includes(line.level)) return false
-  return true
 }

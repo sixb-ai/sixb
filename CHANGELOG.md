@@ -28,8 +28,10 @@ Sixb packages are versioned independently. Each release entry names the packages
   only if, its change does, and subscribers receive them in one order without missing any. They are
   kept for 2 days, up to 256 MB, or 2 GB while the orchestrator has not read them.
 - Each sync, pipeline, workflow and projection takes its events at its own pace: one that is slow or
-  keeps failing holds back no other, and the runs of one start in the order of their events.
+  keeps failing holds back no other. Only a trigger that has to be retried loses its place in line.
   `GET /api/status` and the Console name the one furthest behind.
+- A browser that follows events or logs is no longer disconnected by a large write: it receives them
+  at its own pace, and is closed only once it takes nothing for 30 seconds.
 - The logs shown in the Console are kept in `storage` too, for 30 days: they survive a restart.
 - `broker` is optional. It carries only the agent's live text and shared editing, and defaults to
   an `InMemoryBroker`. Production roles still refuse in-memory storage.
@@ -40,21 +42,6 @@ Sixb packages are versioned independently. Each release entry names the packages
 ### Upgrade notes
 
 - **Stop every process of the previous version, run `sixb db migrate`, then start this one.** The
-  two versions do not run side by side. `sixb deploy` does this for you. The previous version does
-  not start on a migrated database, and a process of it left running fails every edit. To go back
-  to it, restore your backup.
-- Each process keeps its PostgreSQL connections within a budget: 8 for `serve web`, 6 for
-  `serve orchestrator`, 12 for workers, 6 for a running branch, which reaches production's
-  database, and 20 elsewhere. The storage's pool and the lake's operations default to what it
-  leaves, so a deployment's three services take 26, and 46 during a deploy. Set
-  `SIXB_DB_CONNECTIONS` to give a process more; options that don't fit it stop the process at
-  startup. See [Database connections](docs/deployment/overview.md#database-connections).
-  not start on a migrated database: to go back to it, restore your backup.
-- Let the previous orchestrator catch up before you stop it: what is still in Redis or NATS is not
-  read. Changes to objects, links, telemetry and datasets that it had not read are taken up from
-  storage, the newest 256 MB of them, unless it was more than five minutes behind. The end of a
-  sync, a pipeline or a workflow, a member who joined and an account connected are not: start by
-  hand what they should have triggered. The same is true of events from a process you did not stop.
   two versions do not run side by side. `sixb deploy` does this for you.
 - **Stop the previous orchestrator last**: web servers first, then workers, and the orchestrator a
   few seconds after the last worker has exited. Then start web servers, workers and the
@@ -66,20 +53,15 @@ Sixb packages are versioned independently. Each release entry names the packages
   not the workflows and syncs on `events.dataset(...).updated()`. The end of a sync, a pipeline or a
   workflow, a member who joined and an account connected start nothing: start by hand what they
   should have. The same is true of events from a process you did not stop.
-- The previous version does not start on a migrated database: to go back to it, restore your backup.
-  When `sixb deploy` fails after the migration, it starts the previous release again so that your
-  app answers, but part of its work fails, projections among it: fix the release and deploy again.
-- A process that runs workers opens up to 3 PostgreSQL connections outside its pool: 2 to renew its
-  runs and 1 to hear of queued work. Count them where the server's connections are few.
 - The previous version does not start on a migrated database, and a process of it left running
   fails every edit. To go back to it, restore your backup, then deploy it again. When `sixb deploy`
   fails after the migration, it starts the previous release's web server alone, so that your app
   answers: people can read, but saving a change fails, and queued work waits. Fix the release and
   deploy again.
-- Each process keeps its PostgreSQL connections within a budget: 6 for `serve web` and
+- Each process keeps its PostgreSQL connections within a budget: 8 for `serve web`, 6 for
   `serve orchestrator`, 12 for workers, 6 for a running branch, which reaches production's
   database, and 20 elsewhere. The storage's pool and the lake's operations default to what it
-  leaves, so a deployment's three services take 24, and 42 during a deploy. Set
+  leaves, so a deployment's three services take 26, and 46 during a deploy. Set
   `SIXB_DB_CONNECTIONS` to give a process more; options that don't fit it stop the process at
   startup. See [Database connections](docs/deployment/overview.md#database-connections).
 - PostgreSQL 14 is the oldest version supported.
@@ -93,8 +75,6 @@ Sixb packages are versioned independently. Each release entry names the packages
   go to the system's temporary directory. Plan for as much as your largest dataset, or point
   `TMPDIR` to a directory that has it. `sixb deploy` points it to `/var/tmp`, since `/tmp` is memory
   on Debian 13.
-- Give projection workers local disk: rows that wait for others go to the system's temporary
-  directory. Plan for as much as your largest dataset, or point `TMPDIR` to a directory that has it.
 - `sixb.events.emit` takes the events alone: drop its second argument, `{ source }`.
 - Drop `streamRetention` entries for `__events` and `__logs`: they have no effect.
 - A pipeline run whose input dataset has no version yet ends `cancelled`, with the code
@@ -113,9 +93,6 @@ Sixb packages are versioned independently. Each release entry names the packages
   objects can be read with every marking only, until a run finishes.
 - A projection refuses a version where more than 20,000 objects exchange unique values in one
   circle. The error says how to make the change in two versions.
-- An Action's effects get at most 5,000 of the links that came or went with an object in
-  `commit.changes.links`. `commit.changes.omittedLinks` counts the others, whose events are there as
-  before.
 - With several processes and no shared broker, agent replies show once they end, not word by word,
   **Stop** takes up to two seconds, and people on different web servers see each other's edits to an
   artifact once they are saved.
@@ -128,6 +105,9 @@ Sixb packages are versioned independently. Each release entry names the packages
 - Remove `ontologyMaintenance.publishedOutboxRetentionMs` from `createSixb`: it is gone.
 - Cursors kept from `sixb.events` or a socket have expired: read your state again and follow from
   the new cursor, as for any expired cursor.
+- An Action's effects get at most 5,000 of the links that came or went with an object in
+  `commit.changes.links`. `commit.changes.omittedLinks` counts the others, whose events are there as
+  before.
 
 ## 2026-12-19 — Sixb 0.2.17
 

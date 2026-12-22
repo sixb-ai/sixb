@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import {
   type AuthorizationContext,
   can,
@@ -8,6 +8,7 @@ import {
   InMemoryBroker,
   InMemoryLakeStorage,
   InMemoryStorage,
+  type LogLevel,
   type LogRunRef,
   noopLoggerProvider,
   project,
@@ -158,10 +159,21 @@ describe("/ws/logs", () => {
         )
         expect(await nextWsMessage(ws)).toMatchObject({ type: "subscribed" })
 
-        await seed(sixb, { kind: "pipeline", id: "p2" }, "other run", "error")
-        await seed(sixb, { kind: "pipeline", id: "p1" }, "below floor", "debug")
-        await seed(sixb, { kind: "pipeline", id: "p1" }, "kept one", "info")
-        await seed(sixb, { kind: "pipeline", id: "p1" }, "kept two", "error")
+        const line = (runId: string, message: string, level: LogLevel) => ({
+          level,
+          message,
+          at: "2026-07-11T00:00:00.000Z",
+          context: { run: { kind: "pipeline" as const, id: runId } },
+        })
+        await sixb.storage.logs!.append({
+          projectId: sixb.id,
+          lines: [
+            line("p2", "other run", "error"),
+            line("p1", "below floor", "debug"),
+            line("p1", "kept one", "info"),
+            line("p1", "kept two", "error"),
+          ],
+        })
 
         // The filtered lines were written first, so they would lead this frame.
         const frame = await nextWsMessage(ws)
@@ -176,9 +188,8 @@ describe("/ws/logs", () => {
     })
   })
 
-  test("replays from a cursor and multiplexes clients over one subscription", async () => {
+  test("replays from a cursor", async () => {
     await withServer(async ({ baseUrl, sixb }) => {
-      const subscribe = spyOn(sixb.logging, "subscribe")
       await seed(sixb, { kind: "workflow", id: "w1" }, "before cursor", "info")
       const cursor = (await readLogs(baseUrl)).lines.at(-1)
       if (!cursor) throw new Error("expected a cursor")
@@ -186,10 +197,8 @@ describe("/ws/logs", () => {
 
       const first = new WebSocket(wsUrl(baseUrl))
       const firstConnected = nextWsMessage(first)
-      const second = new WebSocket(wsUrl(baseUrl))
-      const secondConnected = nextWsMessage(second)
       try {
-        await Promise.all([firstConnected, secondConnected])
+        await firstConnected
         const firstFrames = nextWsMessages(first, 2)
         first.send(
           JSON.stringify({
@@ -204,16 +213,8 @@ describe("/ws/logs", () => {
           type: "logs",
           logs: [{ message: "after cursor" }],
         })
-
-        // Install listeners before sending: Bun can deliver local websocket
-        // frames before a listener added after send() observes them.
-        const secondSubscribed = nextWsMessage(second)
-        second.send(JSON.stringify({ type: "subscribe" }))
-        expect(await secondSubscribed).toMatchObject({ type: "subscribed" })
-        expect(subscribe).toHaveBeenCalledTimes(1)
       } finally {
         first.close()
-        second.close()
       }
     })
   })
