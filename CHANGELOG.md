@@ -109,6 +109,12 @@ Sixb packages are versioned independently. Each release entry names the packages
   **Stop** takes up to two seconds, and people on different web servers see each other's edits to an
   artifact once they are saved.
 - The Console shows logs from the upgrade on.
+- `GET /api/status` no longer has `maintenance.outbox`: point your alerts at `status`, or at
+  `events`, which says how far the orchestrator is behind and is null when events start nothing.
+- `onError` contexts lose a few fields. `event.delivery.failed` no longer has `attempts` and
+  `eventIds`: `eventTypes` names what was lost, and nothing tries again. `orchestrator.events.missed`
+  has `target`, such as `pipeline:daily-sales`, instead of `eventType`.
+- Remove `ontologyMaintenance.publishedOutboxRetentionMs` from `createSixb`: it is gone.
 - Cursors kept from `sixb.events` or a socket have expired: read your state again and follow from
   the new cursor, as for any expired cursor.
 
