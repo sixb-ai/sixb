@@ -28,6 +28,12 @@ export interface ProcessManifest {
    */
   readonly env?: Readonly<Record<string, string>>
   readonly services: readonly ProcessServiceManifest[]
+  /**
+   * Services of this release that nothing starts: a failed deploy migrated the database past what
+   * they know. Apart from `services` because the supervisor that reads this is the release's own,
+   * which may be older than this field, and runs whatever it finds there.
+   */
+  readonly heldBack?: readonly ProcessServiceManifest[]
 }
 
 export interface ProcessServiceManifest {
@@ -48,12 +54,27 @@ const SERVICE_KINDS: readonly ProcessServiceKind[] = ["http", "singleton", "work
 /** A service two releases must never run at once: a singleton, or a project script. */
 export function isExclusiveService(service: ProcessServiceManifest): boolean {
   if (service.kind) return service.kind === "singleton" || service.kind === "script"
-  return (
-    service.name !== "web" &&
-    service.name !== "api" &&
-    service.name !== "app" &&
-    service.name !== "workers"
-  )
+  return !isHttpService(service) && service.name !== "workers"
+}
+
+/** A service that answers requests and takes up no queued work: `web`, or `api` and `app` before it. */
+export function isHttpService(service: ProcessServiceManifest): boolean {
+  if (service.kind) return service.kind === "http"
+  return service.name === "web" || service.name === "api" || service.name === "app"
+}
+
+/** The release with nothing but its web server, and the rest held back. */
+export function withWebOnly(manifest: ProcessManifest): ProcessManifest {
+  const { services, ...release } = withEveryService(manifest)
+  const heldBack = services.filter((service) => !isHttpService(service))
+
+  return { ...release, services: services.filter(isHttpService), heldBack }
+}
+
+/** The release with every service it was deployed with. */
+export function withEveryService(manifest: ProcessManifest): ProcessManifest {
+  const { heldBack = [], services, ...release } = manifest
+  return { ...release, services: [...services, ...heldBack] }
 }
 
 export async function loadProcessManifest(path: string): Promise<ProcessManifest> {
@@ -75,9 +96,6 @@ export function responseDir(manifest: Pick<ProcessManifest, "runDir">): string {
 export function parseProcessManifest(value: unknown, source = "process manifest"): ProcessManifest {
   const manifest = record(value, source)
   if (manifest.version !== 1) throw new Error(`[SshTarget] ${source}.version must be 1`)
-  if (!Array.isArray(manifest.services)) {
-    throw new Error(`[SshTarget] ${source}.services must be an array`)
-  }
   const slot = parseSlot(manifest.slot, `${source}.slot`)
 
   return {
@@ -90,10 +108,16 @@ export function parseProcessManifest(value: unknown, source = "process manifest"
     logDir: string(manifest.logDir, `${source}.logDir`),
     releasePath: string(manifest.releasePath, `${source}.releasePath`),
     ...(manifest.env === undefined ? {} : { env: environment(manifest.env, `${source}.env`) }),
-    services: manifest.services.map((service, index) =>
-      parseService(service, `${source}.services[${index}]`)
-    ),
+    services: parseServices(manifest.services, `${source}.services`),
+    ...(manifest.heldBack === undefined
+      ? {}
+      : { heldBack: parseServices(manifest.heldBack, `${source}.heldBack`) }),
   }
+}
+
+function parseServices(value: unknown, source: string): ProcessServiceManifest[] {
+  if (!Array.isArray(value)) throw new Error(`[SshTarget] ${source} must be an array`)
+  return value.map((service, index) => parseService(service, `${source}[${index}]`))
 }
 
 function parseService(value: unknown, source: string): ProcessServiceManifest {

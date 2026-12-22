@@ -4,7 +4,12 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import type { DeployStatus } from "@sixb/core/deploy"
 import { renderProcessLogLine } from "../src/server/logs"
-import { loadProcessManifest, type ProcessManifest } from "../src/server/manifest"
+import {
+  loadProcessManifest,
+  type ProcessManifest,
+  type ProcessServiceKind,
+  type ProcessServiceManifest,
+} from "../src/server/manifest"
 import { type SupervisorCommand, sendSupervisorCommand } from "../src/server/supervisor"
 
 const helper = resolve(import.meta.dir, "../src/server/cli.ts")
@@ -136,6 +141,53 @@ async function startSupervisor(preload?: string): Promise<{ manifestPath: string
     await rm(root, { recursive: true, force: true })
   })
   return { manifestPath, root }
+}
+
+/** A service of a slot that runs until it is stopped. */
+function runs(name: string, kind: ProcessServiceKind): ProcessServiceManifest {
+  return {
+    name,
+    kind,
+    processName: `northline-${name}`,
+    command: process.execPath,
+    args: ["-e", "setInterval(() => {}, 1_000)"],
+    env: {},
+    instances: 1,
+    killTimeoutMs: 2_000,
+    restartDelayMs: 100,
+  }
+}
+
+/** Runs the green slot's supervisor over these services. */
+async function startSlot(
+  runsIn: Pick<ProcessManifest, "services" | "heldBack" | "holdExclusive">
+): Promise<{ manifest: ProcessManifest; manifestPath: string }> {
+  const root = await mkdtemp(join(tmpdir(), "sixb-supervisor-slot-"))
+  const manifest: ProcessManifest = {
+    version: 1,
+    name: "northline",
+    slot: "green",
+    cwd: root,
+    runDir: join(root, "run"),
+    logDir: join(root, "run", "logs"),
+    releasePath: join(root, "release.json"),
+    ...runsIn,
+  }
+  const manifestPath = join(root, "green.json")
+  await writeFile(manifestPath, JSON.stringify(manifest))
+
+  const supervisor = Bun.spawn(
+    [process.execPath, helper, "supervise", "--manifest", manifestPath],
+    {
+      stdout: "ignore",
+      stderr: "ignore",
+    }
+  )
+  cleanups.push(async () => {
+    await killSupervisor(supervisor)
+    await rm(root, { recursive: true, force: true })
+  })
+  return { manifest, manifestPath }
 }
 
 async function ctl(manifestPath: string, ...args: string[]) {
@@ -384,42 +436,9 @@ describe("supervisor", () => {
   // A deploy starts the new slot beside the live one, which still runs the singletons. Reproduce:
   // drop the `holdExclusive` check in `run`; two orchestrators then run at once.
   test("holds the singletons of a slot that isn't live yet until it is told to start them", async () => {
-    const root = await mkdtemp(join(tmpdir(), "sixb-supervisor-hold-"))
-    const keepRunning = ["-e", "setInterval(() => {}, 1_000)"]
-    const service = (name: string, kind: "http" | "singleton") => ({
-      name,
-      kind,
-      processName: `northline-${name}`,
-      command: process.execPath,
-      args: keepRunning,
-      env: {},
-      instances: 1,
-      killTimeoutMs: 2_000,
-      restartDelayMs: 100,
-    })
-    const manifest: ProcessManifest = {
-      version: 1,
-      name: "northline",
-      slot: "green",
+    const { manifest, manifestPath } = await startSlot({
       holdExclusive: true,
-      cwd: root,
-      runDir: join(root, "run"),
-      logDir: join(root, "run", "logs"),
-      releasePath: join(root, "release.json"),
-      services: [service("api", "http"), service("orchestrator", "singleton")],
-    }
-    const manifestPath = join(root, "green.json")
-    await writeFile(manifestPath, JSON.stringify(manifest))
-    const supervisor = Bun.spawn(
-      [process.execPath, helper, "supervise", "--manifest", manifestPath],
-      {
-        stdout: "ignore",
-        stderr: "ignore",
-      }
-    )
-    cleanups.push(async () => {
-      await killSupervisor(supervisor)
-      await rm(root, { recursive: true, force: true })
+      services: [runs("api", "http"), runs("orchestrator", "singleton")],
     })
 
     const held = await until(
@@ -434,6 +453,32 @@ describe("supervisor", () => {
     await sendSupervisorCommand(manifest, "start", { service: "orchestrator" })
     const started = await status(manifestPath)
     expect(started.processes.every((process) => process.status === "running")).toBe(true)
+  })
+
+  // A failed deploy left the release its web server alone. Reproduce: have `handleRequest` look
+  // through `withEveryService(this.manifest)`; `restart` then runs the workers on a database they
+  // don't know.
+  test("starts nothing a failed deploy held back, and says why", async () => {
+    const { manifest, manifestPath } = await startSlot({
+      services: [runs("web", "http")],
+      heldBack: [runs("workers", "workers")],
+    })
+    await until(
+      () => status(manifestPath),
+      (report) => report.processes.some((process) => process.status === "running")
+    )
+
+    await sendSupervisorCommand(manifest, "restart")
+    const refused = await sendSupervisorCommand(manifest, "start", { service: "workers" }).catch(
+      (error: unknown) => error
+    )
+
+    expect(String(refused)).toContain("'workers' stays stopped: a failed deploy migrated")
+    const report = await status(manifestPath)
+    expect(report.processes.map((process) => `${process.service} ${process.status}`)).toEqual([
+      "web running",
+      "workers stopped",
+    ])
   })
 })
 

@@ -46,7 +46,8 @@ the host requirements (`src/check/`) and ships releases.
   a slot still draining ten seconds more before it takes the slot over.
 - **The supervisor** restarts a process that exits, waiting `restartDelayMs` times its restart
   count up to a cap, restarts one past `maxMemory`, and rotates logs at 20 MB. A manifest with
-  `holdExclusive` leaves the singletons and project scripts stopped until a deploy starts them.
+  `holdExclusive` leaves the singletons and project scripts stopped until a deploy starts them;
+  services under `heldBack` never start.
 - **Routes.** Each deployment writes `/etc/caddy/sixb.d/<account>/<name>.caddy`, which the root
   Caddyfile imports. A deploy validates the whole configuration before
   `sudo systemctl reload caddy`, and puts the previous routes back when Caddy rejects the new ones.
@@ -77,7 +78,17 @@ the host requirements (`src/check/`) and ships releases.
    file `SIXB_MIGRATION_RUN_MARKER` names (`.sixb/migration-run-started` in the release) once the
    run is past its point of no return; the runner removes the file before the command and reads it
    after, whatever the outcome. When it is there, the undo that restarts the previous release goes,
-   so a later failure leaves that release stopped until a fixed release deploys.
+   so a later failure leaves that release stopped until a fixed release deploys, and its unit is
+   disabled, so that a reboot leaves it stopped too.
+
+   **A previous release the database outgrew** runs its web server alone. Its workers would claim
+   queued work and fail it for good. Its supervisor is that release's own, of any version, and runs
+   the services its manifest lists; so before the migrations run, `stopLive` rewrites that manifest
+   with the web server alone and the rest under `heldBack`, which no supervisor starts. systemd, a
+   reboot and `ctl` then find nothing else to run. When the deploy fails, `startLive` starts the
+   unit and asks the web server's `/ready`, which compares the migrations the database had with
+   those the release knows. If it fits, the manifest gets its services back and the unit starts over
+   with all of them. If not, it stays that way until a release deploys.
 
 A server from before slots runs one unit, `sixb-<name>.service`. The first slot deploy adopts it as
 the live slot, on the ports its manifest records, and retires it once the new slot serves.
