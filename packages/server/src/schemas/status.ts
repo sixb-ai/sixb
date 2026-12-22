@@ -32,6 +32,7 @@ export const StatusResponseSchema = z.object({
   maintenance: MaintenanceSummarySchema,
   events: z
     .object({
+      target: z.string(),
       behind: z.number().int().nonnegative(),
       since: z.string().nullable(),
       missed: z.boolean(),

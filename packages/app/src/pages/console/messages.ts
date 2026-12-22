@@ -3,14 +3,14 @@ import { defineMessages, type MessageTree, plural, type Translation } from "@six
 /** Source catalog of the Console's run pages and logs. */
 export const en = {
   lateEvents: {
-    /** `age` is relative: "12 minutes ago". */
-    notice: (count: number, formatted: string, age: string) =>
+    /** `target` is what events start: "pipeline:daily-sales". `age` is relative: "12 minutes ago". */
+    notice: (count: number, formatted: string, target: string, age: string) =>
       plural("en", count, {
-        one: `The orchestrator is 1 event behind: it was logged ${age}. What events start may be late.`,
-        other: `The orchestrator is ${formatted} events behind: the oldest was logged ${age}. What events start may be late.`,
+        one: `The orchestrator is 1 event behind for ${target}: it was logged ${age}. Its runs may be late.`,
+        other: `The orchestrator is ${formatted} events behind for ${target}: the oldest was logged ${age}. Its runs may be late.`,
       }),
-    missed:
-      "The orchestrator was away for too long: events it had not read are gone. What they start did not start.",
+    missed: (target: string) =>
+      `The orchestrator was behind for too long: events it had not read for ${target} are gone. The runs they start did not start.`,
   },
   run: {
     started: "Started",
@@ -141,13 +141,13 @@ export type ConsoleMessages = typeof en
 
 export const fr: Translation<ConsoleMessages> = {
   lateEvents: {
-    notice: (count, formatted, age) =>
+    notice: (count, formatted, target, age) =>
       plural("fr", count, {
-        one: `L’orchestrateur a 1 événement de retard, enregistré ${age}. Ce que les événements déclenchent peut être retardé.`,
-        other: `L’orchestrateur a ${formatted} événements de retard, le plus ancien enregistré ${age}. Ce que les événements déclenchent peut être retardé.`,
+        one: `L’orchestrateur a 1 événement de retard pour ${target}, enregistré ${age}. Ses exécutions peuvent être retardées.`,
+        other: `L’orchestrateur a ${formatted} événements de retard pour ${target}, le plus ancien enregistré ${age}. Ses exécutions peuvent être retardées.`,
       }),
-    missed:
-      "L’orchestrateur a été absent trop longtemps : des événements qu’il n’avait pas lus ont été effacés. Ce qu’ils déclenchent n’a pas démarré.",
+    missed: (target) =>
+      `L’orchestrateur a eu trop de retard : des événements qu’il n’avait pas lus pour ${target} ont été effacés. Les exécutions qu’ils déclenchent n’ont pas démarré.`,
   },
   run: {
     started: "Début",

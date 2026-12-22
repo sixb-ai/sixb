@@ -25,22 +25,37 @@ that one instead of running it a week late.
 ## Reading the log
 
 The orchestrator is one named reader of the event log (`DomainEventService.readAs` in
-`packages/core/src/events`), over every event type a route wants. Storage keeps its place: after the
-last event of which nothing is left to do.
+`packages/core/src/events`), with one lane for each thing it starts: `pipeline:daily-sales`,
+`workflow:welcome`, `sync:orders`, `projection:invoices` (`lanesOf` in `compile-routes.ts`).
 
+```text
+                 ┌─ pipeline:daily-sales ── 20,000 events behind, one dispatch after another
+event log ───────┼─ workflow:welcome ────── up to date
+                 └─ sync:orders ─────────── retrying since the last outage
+```
+
+- **A lane reads the events that may start its target**, whatever their types, in the log's order. The
+  runs of one target therefore keep the order of their events, and a target that is slow, or that
+  keeps failing, holds back itself alone.
+- **Storage keeps the place of each lane**: after the last event of which nothing is left to do.
+  They are written together, once a second at most.
 - **A restart goes on from there.** It reads again what the last process had not finished with, jobs
   in retry included, and up to a second of what it had: dispatching twice is safe.
-- **A project's first orchestrator starts at the end of the log**, and one with no route keeps up with
-  it all the same. A schedule a deploy adds therefore starts with the next event, not two days back.
-- **The place is recorded before the maintenance loop starts**, so what the first passes log is read.
+- **A new lane starts at the end of the log.** A target a deploy adds therefore starts with the next
+  event, not two days back. One a deploy removes is forgotten when the orchestrator starts, and so is
+  every lane of a project whose events start nothing.
+- **The places are recorded before the maintenance loop starts**, so what the first passes log is
+  read.
 
-`storage.events.readers.lag` measures from that place, which is how `/api/status` and the Console say
-how far behind the orchestrator is, and since when.
+Lanes that keep up share one read of the log. One that falls behind reads it alone until it is back.
+
+`storage.events.readers.lag` measures from the lane furthest behind, which is how `/api/status` and
+the Console say how late the orchestrator is, for what, and since when.
 
 ## Dispatching
 
-The reader hands over a batch, and waits for the handler before it reads the next. Each job of the
-batch is dispatched on its own (`job-dispatch.ts`):
+A lane hands over a batch of events, and waits for the handler before it reads the next. Each job of
+the batch is dispatched on its own (`job-dispatch.ts`):
 
 ```text
 batch → one attempt per job, in order → next batch
@@ -48,19 +63,19 @@ batch → one attempt per job, in order → next batch
 ```
 
 The unread backlog stays in the log instead of a chain of pending application promises. A job
-that fails costs the jobs behind it one attempt, or 30 seconds if the attempt hangs. What happens
-next depends on the failure:
+that fails costs those behind it, all of its own target, one attempt, or 30 seconds if the attempt
+hangs. What happens next depends on the failure:
 
 | Failure | Examples | Then |
 | --- | --- | --- |
 | About this event | A mapper that throws or returns no object, a workflow input that fails validation, a run that exists with another payload | Reported and dropped at once. The same event would fail the same way |
 | Anything else | PostgreSQL, a hung call, `storage.unavailable` | Retries beside the line, from 250 ms doubling to 10 s, for as long as it takes |
 
-The runs one batch starts of one workflow are the exception to one job at a time: where the
-storage can queue a batch (`dispatchMany`), they are admitted in one transaction, up to 100 at once,
-where the first of them stands in line. A run that fails its checks fails alone; a batch that fails
-as a whole is dispatched again one job at a time. Either way, runs sharing a concurrency key start in
-the order of their events: each is queued at a later millisecond than the one before it.
+The runs of a workflow are the exception to one job at a time: where the storage can queue a batch
+(`dispatchMany`), they are admitted in one transaction, up to 100 at once. A run that fails its
+checks fails alone; a batch that fails as a whole is dispatched again one job at a time. Either way,
+runs sharing a concurrency key start in the order of their events: each is queued at a later
+millisecond than the one before it.
 
 The dispatchers decide what counts as the first kind: a framework error that is not retryable, or
 their own validation errors. Mapper and selector code is wrapped so that whatever it throws counts
@@ -69,11 +84,11 @@ about what it means, and an unclassified failure retries: a defect then keeps a 
 an outage would, but it shows, and a dropped trigger would not. After five minutes a retrying job
 is reported once as `orchestrator.dispatch.failed` with `dropped: false`.
 
-Up to 64 jobs of one target retry at once; its others wait their turn. A target that always fails
-therefore holds back its own jobs and no other's. Past 5,000 held jobs in all, the reader waits for
-one to end, so a long outage leaves its backlog in the log rather than in memory.
+Past 64 jobs in retry, a lane waits for one to end, so a long outage leaves its backlog in the log
+rather than in memory.
 
-A stop abandons the retries. Their batch counts as unfinished, so the next process reads it again.
+A stop abandons the retries, and what is left of the batch in hand. Both count as unfinished, so the
+next process reads them again.
 
 What can still be lost:
 
@@ -82,8 +97,8 @@ What can still be lost:
 | A failure about one event | That trigger, reported with `dropped: true` | Nothing: it is a defect to fix |
 | A cron occurrence that falls while no orchestrator runs | That occurrence: it was never logged | The next one |
 | Storage down when a cron occurrence is due | All but the one in hand: the `cron` pass retries that one until storage accepts it, then counts on from then | The next occurrence |
-| An outage, or a stop, longer than the log's retention | What retention dropped, reported as `orchestrator.events.missed`, once per gap | Projections and `dataset.updated()` pipelines: their passes. Otherwise nothing |
-| A burst over the log's byte limit (256 MB by default) while the reader is behind | The same | The same |
+| An outage, or a stop, longer than the log's retention | What retention dropped, reported as `orchestrator.events.missed` for each target, once per gap | Projections and `dataset.updated()` pipelines: their passes. Otherwise nothing |
+| A burst over the log's byte limit (256 MB by default) while a target is behind | The same, for that target | The same |
 | A worker that dies holding a run | Nothing: the run is a row | The next claim takes it once its lease lapses. A sync, pipeline or workflow run lost for a week ends `cancelled` instead: the `runs` pass ends it. A projection run never does: a newer dataset version supersedes it |
 | A run of an older version whose worker is gone | The rest of that run, which ends `cancelled` after 24 h | The `runs` pass ends it. For `dataset.updated()` pipelines a cancelled run does not count as having read, so the `triggers` pass fires again |
 
@@ -171,7 +186,7 @@ own failure count. See `packages/core/docs/runtime-lifecycle.md`.
 | `lake-retention` | Each `cleanupEvery` from the epoch, when retention runs on its own | Asks for a `lake.retention` job, keyed by the interval's start. A lake worker runs it: one slow catalog write here would stall the project's other upkeep |
 
 A second orchestrator is harmless: both append each cron occurrence, and `occurrenceKey` as the
-idempotency key lets the log keep one. Both read under the same name, so both dispatch the same
+idempotency key lets the log keep one. Both read under the same names, so both dispatch the same
 events, and the runs they admit have the same ids. `sixb deploy` runs one.
 
 The loop writes a heartbeat to storage, which is how `/api/status` in another process knows it runs.

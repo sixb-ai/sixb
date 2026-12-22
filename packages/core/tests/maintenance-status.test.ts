@@ -60,15 +60,18 @@ describe("operationalStatus", () => {
     const since = new Date(NOW.getTime() - expected.waited)
 
     expect(
-      statusOf({ heartbeats: [heartbeat()], lag: { events: 12, since, missed: false } })
+      statusOf({
+        heartbeats: [heartbeat()],
+        lag: { lane: "sync:a", events: 12, since, missed: false },
+      })
     ).toMatchObject({
       status: expected.status,
-      events: { behind: 12, since: since.toISOString(), late: expected.late },
+      events: { target: "sync:a", behind: 12, since: since.toISOString(), late: expected.late },
     })
   })
 
   test("an orchestrator that read everything is not late", () => {
-    const lag = { events: 0, since: null, missed: false }
+    const lag = { lane: "sync:a", events: 0, since: null, missed: false }
     expect(statusOf({ heartbeats: [heartbeat()], lag })).toMatchObject({
       status: "ok",
       events: { behind: 0, since: null, missed: false, late: false },
@@ -77,7 +80,7 @@ describe("operationalStatus", () => {
 
   // Reproduce: leave `missed` out of `late`; a project that lost events reads as up to date.
   test("an orchestrator whose events are gone is late, with nothing left to read", () => {
-    const lag = { events: 0, since: null, missed: true }
+    const lag = { lane: "sync:a", events: 0, since: null, missed: true }
     expect(statusOf({ heartbeats: [heartbeat()], lag })).toMatchObject({
       status: "degraded",
       events: { behind: 0, missed: true, late: true },

@@ -4,8 +4,11 @@ import type { EventCursor } from "../storage/events/types"
 import type { StorageFollower } from "../storage/subscription"
 import type { DomainEvent, StoredDomainEvent } from "./types"
 
-/** The events one look reads, and one subscription that reads alone. */
-export const SUBSCRIPTION_PAGE_EVENTS = 200
+/**
+ * The events one look reads, and one subscription that reads alone. A storage looks at about this
+ * many to find those of some types, so smaller pages would read the same ones several times.
+ */
+export const SUBSCRIPTION_PAGE_EVENTS = 1_000
 
 /** The events kept for subscriptions to take: one further behind reads the log itself. */
 const RECENT_EVENTS = 1_000
@@ -89,6 +92,17 @@ export class EventFeed {
     }
   }
 
+  /**
+   * Has the looks go on from `cursor`, when none has been made: whoever starts there shares them,
+   * instead of each reading alone all that was committed meanwhile.
+   */
+  startFrom(cursor: EventCursor): void {
+    if (this.head !== undefined) return
+
+    this.startAt(cursor)
+    this.lookAgain = true
+  }
+
   private async next(
     member: Member,
     types: EventTypes,
@@ -126,6 +140,7 @@ export class EventFeed {
     if (compareEventCursors(after, this.since) < 0) return undefined
 
     const events = this.recent
+      .filter((page) => compareEventCursors(page.cursor, after) > 0)
       .flatMap((page) => page.events)
       .filter((event) => types.has(event.type) && compareEventCursors(event.cursor, after) > 0)
     return { events, cursor: this.head, hasMore: false }

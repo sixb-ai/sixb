@@ -43,7 +43,8 @@ export interface OutboxUpgradeInput {
  * `packages/sixb` and `packages/server`), `testing/outbox-upgrade-contract.ts` and the suites that
  * run it, `legacy.ts`, `storage/ontology/outbox.ts` with `storedOutboxEvent`, the `outbox.ts` of
  * both SQL providers, the `ontology_outbox` tables, and their name in the lists of what a branch
- * copies.
+ * copies. And the lane `*`, which says where the first lanes of an upgraded project start: what
+ * reads it in `readers.open` of both SQL providers.
  */
 export async function moveOutboxToEventLog(input: OutboxUpgradeInput): Promise<void> {
   const { projectId, storage } = input

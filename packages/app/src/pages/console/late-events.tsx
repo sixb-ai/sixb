@@ -20,10 +20,11 @@ export function LateEvents() {
   })
 
   const events = data?.events
-  if (events?.missed) return <Warning>{messages.missed}</Warning>
+  if (events?.missed) return <Warning>{messages.missed(events.target)}</Warning>
   if (!events?.late || events.since === null) return null
 
   const count = numbers.count(events.behind)
+  const age = format.relative(events.since)
 
-  return <Warning>{messages.notice(events.behind, count, format.relative(events.since))}</Warning>
+  return <Warning>{messages.notice(events.behind, count, events.target, age)}</Warning>
 }

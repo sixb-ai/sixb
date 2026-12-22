@@ -161,6 +161,38 @@ export function runOutboxUpgradeContractSuite(options: OutboxUpgradeContractOpti
       }
     })
 
+    // The migration cannot name the lanes of the orchestrator to come: it leaves one, `*`, where the
+    // earlier version stopped. A lane a later deploy adds has nothing to catch up on.
+    //
+    // Removal proof: start every new lane at the end of the log in `readers.open`; what was logged
+    // before the first orchestrator starts is never read.
+    test("the first lanes of an upgraded project start where the earlier version stopped", async () => {
+      const { events } = storage
+      const reader = { projectId: PROJECT, reader: "upgraded" }
+      await events.readers.open({ ...reader, lanes: ["*"] })
+      await events.append({
+        projectId: PROJECT,
+        events: [{ type: "schedule.triggered", key: "k", event: { type: "schedule.triggered" } }],
+      })
+      const end = await events.end({ projectId: PROJECT })
+
+      const first = await events.readers.open({ ...reader, lanes: ["sync:a", "sync:b"] })
+      const next = await events.readers.open({ ...reader, lanes: ["sync:a", "sync:c"] })
+
+      expect(first).toEqual(
+        new Map([
+          ["sync:a", start],
+          ["sync:b", start],
+        ])
+      )
+      expect(next).toEqual(
+        new Map([
+          ["sync:a", start],
+          ["sync:c", end],
+        ])
+      )
+    })
+
     // Removal proof: move the stored event as it is, without `withRuleValuesOnly`; it keeps the
     // whole object.
     test("moves an event stored with its whole object at the size of one written now", async () => {

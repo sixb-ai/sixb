@@ -38,7 +38,7 @@ import {
   type LakeChangeFeedInput,
 } from "../../core/src/maintenance/passes/lake-change-feed"
 import { projectionsPass } from "../../core/src/maintenance/passes/projections-pass"
-import { compileRoutes } from "../src/compile-routes"
+import { compileRoutes, lanesOf } from "../src/compile-routes"
 import { createMaintenancePasses } from "../src/maintenance-passes"
 import type {
   OrchestratorRoutes,
@@ -105,18 +105,24 @@ class TestEvents extends DomainEventService {
     return logOntologyEvents(this.storage, events)
   }
 
-  /** Leaves the orchestrator's place here: what follows is what the next one to start reads. */
-  async keepPlace(): Promise<void> {
-    const [projectId, { events }] = [this.project, this.storage]
-    const cursor = await events.end({ projectId })
-    await events.readers.advance({ projectId, reader: ORCHESTRATOR_READER, cursor })
+  /** Leaves the place of these lanes here: the next orchestrator that has them reads what follows. */
+  async keepPlace(routes: OrchestratorRoutes): Promise<void> {
+    await this.storage.events.readers.open({
+      projectId: this.project,
+      reader: ORCHESTRATOR_READER,
+      lanes: lanesOf(routes).map(({ target }) => target),
+    })
   }
 
   /** Forgets every event but the last two: the events of these tests are all about one size. */
   async keepTwo(): Promise<void> {
     const [event] = await this.read({ limit: 1 })
-    const maxBytes = JSON.stringify(event).length
-    await this.storage.events.trim({ projectId: this.project, maxAgeMs: 86_400_000, maxBytes })
+    const bytes = JSON.stringify(event).length
+    await this.storage.events.trim({
+      projectId: this.project,
+      maxAgeMs: 86_400_000,
+      maxBytes: bytes,
+    })
   }
 }
 
@@ -306,9 +312,8 @@ class TestRuns {
   readonly workflowRuns = new DispatchedRuns()
 }
 
-// Reproduce: hand `dispatch.all` over without awaiting it in `readPageAs`, and both batches enter at
+// Reproduce: hand `dispatch.all` over without awaiting it in `handlePage`, and both batches enter at
 // once. Skip the retry in JobDispatch, and the run that failed is never queued.
-// A reader takes 200 events at a time, so 250 events make two batches.
 test("catches up a batch at a time, and retries a failed dispatch beside them", async () => {
   const storage = new InMemoryStorage()
   const dispatched = new TestRuns()
@@ -323,10 +328,10 @@ test("catches up a batch at a time, and retries a failed dispatch beside them", 
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
   })
-  await eventRuntime.keepPlace()
-  await eventRuntime.publish(
-    Array.from({ length: 250 }, (_, i) => makeInvoiceUpdatedEvent(0, 700 + i))
-  )
+  await eventRuntime.keepPlace(eventWorkflowRoutes())
+  const publishThree = (from: number) =>
+    eventRuntime.publish([0, 1, 2].map((more) => makeInvoiceUpdatedEvent(0, from + more)))
+  await publishThree(700)
   let release!: () => void
   const blocked = new Promise<void>((resolve) => {
     release = resolve
@@ -346,10 +351,16 @@ test("catches up a batch at a time, and retries a failed dispatch beside them", 
   }) as typeof host.storage.transaction
   const readAs = eventRuntime.readAs.bind(eventRuntime)
   let deliveries = 0
-  eventRuntime.readAs = (input, handler) =>
-    readAs(input, (batch) => {
-      deliveries += 1
-      return handler(batch)
+  eventRuntime.readAs = (input) =>
+    readAs({
+      ...input,
+      lanes: input.lanes.map((lane) => ({
+        ...lane,
+        handle: (batch) => {
+          deliveries += 1
+          return lane.handle(batch)
+        },
+      })),
     })
   jest.useFakeTimers()
   try {
@@ -363,29 +374,30 @@ test("catches up a batch at a time, and retries a failed dispatch beside them", 
         new WorkflowRunDispatcher(host)
       )
       await waitFor(() => attempts > 0)
+      await publishThree(800)
       await waitForTurns(20)
       expect(deliveries).toBe(1)
       release()
       // The failed run left the line: every other event is queued while it waits out its 250ms.
-      await waitFor(() => acknowledged === 249)
+      await waitFor(() => acknowledged === 5)
       expect(deliveries).toBe(2)
       await retriesAfter(250, () => attempts)
-      await waitFor(() => acknowledged === 250)
+      await waitFor(() => acknowledged === 6)
     })
-    expect(attempts).toBe(251)
+    expect(attempts).toBe(7)
     expect(deliveries).toBe(2)
     const queued = await host.storage.workflowRuns!.list({
       projectId: PROJECT_ID,
       statuses: ["queued"],
     })
-    expect(queued.total).toBe(250)
+    expect(queued.total).toBe(6)
   } finally {
     release()
     jest.useRealTimers()
   }
 })
 
-// Removal proof: drop `onTrimmed` from the orchestrator's reader; the busy schedule misses the
+// Removal proof: drop `onTrimmed` from the orchestrator's lanes; the busy schedule misses the
 // events retention discarded under it and nothing is reported.
 test("reports events an event schedule missed while retention discarded them", async () => {
   const eventRuntime = createEvents()
@@ -429,6 +441,7 @@ test("reports events an event schedule missed while retention discarded them", a
       expect.objectContaining({
         type: "orchestrator.events.missed",
         projectId: PROJECT_ID,
+        target: `workflow:${highValueInvoiceWorkflow.id}`,
       }),
     ])
   } finally {
@@ -746,54 +759,53 @@ describe("OrchestratorWorker", () => {
     ])
   })
 
-  // Reproduce: keep `admissions` per target in `eventScheduleJobs`; the runs of the first schedule
-  // all go out before those of the second, whatever the order of their events.
-  test("runs of one workflow go out together, in the order of their events, whichever schedule starts them", async () => {
+  // Reproduce: give each event type a lane of its own, or each schedule; the runs of one all go out
+  // before those of the next, whatever the order of their events.
+  test("runs of one workflow go out together, in the order of their events, whatever starts them", async () => {
     const started = (threshold: number, id: string) =>
       defineSchedule(id)
         .on(events.object(Invoice).updated())
         .where((event) => event.object.p.amount.eq(threshold))
     const small = started(100, "invoice.small")
     const large = started(900, "invoice.large")
+    const daily = defineSchedule("invoice.daily").cron("0 2 * * *")
     const workflow = defineWorkflow("review-invoice")
       .input({})
       .when(small)
       .when(large)
+      .when(daily)
       .then(emptyStep)
+    const routes = compileRoutes({
+      schedules: [small, large, daily],
+      syncs: [],
+      pipelines: [],
+      workflows: [workflow],
+    })
 
     const eventRuntime = createEvents()
-    await eventRuntime.keepPlace()
-    const published = await eventRuntime.publish([
-      makeInvoiceUpdatedEvent(1, 100),
-      makeInvoiceUpdatedEvent(2, 900),
-      makeInvoiceUpdatedEvent(3, 100),
-    ])
+    await eventRuntime.keepPlace(routes)
+    const logged = [
+      ...(await eventRuntime.publish([
+        makeInvoiceUpdatedEvent(1, 100),
+        makeInvoiceUpdatedEvent(2, 900),
+      ])),
+      ...(await eventRuntime.append({ events: [makeScheduleTriggeredEvent(daily.id)] })),
+      ...(await eventRuntime.publish([makeInvoiceUpdatedEvent(3, 100)])),
+    ]
 
     const batches: string[][] = []
     const dispatched = new TestRuns()
     const alone = createTestWorkflowRunDispatcher(dispatched)
-    await startWorker(
-      eventRuntime,
-      dispatched,
-      compileRoutes({
-        schedules: [small, large],
-        syncs: [],
-        pipelines: [],
-        workflows: [workflow],
-      }),
-      PROJECT_ID,
-      undefined,
-      {
-        ...alone,
-        dispatchMany: async (inputs) => {
-          batches.push(inputs.map((input) => input.source.eventId))
-          return Promise.allSettled(inputs.map((input) => alone.dispatch(input)))
-        },
-      }
-    )
+    await startWorker(eventRuntime, dispatched, routes, PROJECT_ID, undefined, {
+      ...alone,
+      dispatchMany: async (inputs) => {
+        batches.push(inputs.map((input) => input.source.eventId))
+        return Promise.allSettled(inputs.map((input) => alone.dispatch(input)))
+      },
+    })
     await waitFor(() => batches.length > 0)
 
-    expect(batches).toEqual([published.map((event) => event.id)])
+    expect(batches).toEqual([logged.map((event) => event.id)])
   })
 
   test("one dataset event schedule fans out to all three kinds of run", async () => {
@@ -1384,18 +1396,17 @@ describe("OrchestratorWorker", () => {
     }
   })
 
-  // Reproduce: await `retry` in `JobDispatch.one`; the pipeline waits for every retry of the sync,
-  // and the test's frozen clock never lets them end.
-  test("a job that keeps failing holds no other route", async () => {
-    const broken = defineSchedule("broken-route").cron("0 2 * * *")
-    const healthy = defineSchedule("healthy-route").cron("0 3 * * *")
-    const sync = defineSync("sync-always-fails")
-      .when(broken)
+  // Reproduce: read every target in one lane; the pipeline waits for the sync's dispatch to end,
+  // and the test's frozen clock never lets it time out.
+  test("a dispatch that hangs holds back no other target, not even for the same event", async () => {
+    const daily = defineSchedule("daily-beside-a-hang").cron("0 2 * * *")
+    const sync = defineSync("sync-hangs")
+      .when(daily)
       .from(connector)
       .read(() => [])
       .intoDataset(rawInvoices)
     const pipeline = definePipeline("pipeline-keeps-running")
-      .when(healthy)
+      .when(daily)
       .then(
         definePipelineStep("pass-through")
           .inputs({ invoices: rawInvoices })
@@ -1403,32 +1414,33 @@ describe("OrchestratorWorker", () => {
           .run(() => {})
       )
     const routes = compileRoutes({
-      schedules: [broken, healthy],
+      schedules: [daily],
       syncs: [sync],
       pipelines: [pipeline],
     })
     const eventRuntime = createEvents()
     const dispatched = new TestRuns()
-    dispatched.syncRuns.queue = async () => {
-      throw new Error("Unavailable")
-    }
+    const hang = Promise.withResolvers<void>()
+    dispatched.syncRuns.queue = () => hang.promise
 
     jest.useFakeTimers()
     try {
-      await quietly(async () => {
-        await startWorker(eventRuntime, dispatched, routes)
-        await eventRuntime.append({ events: [makeScheduleTriggeredEvent(broken.id)] })
-        await eventRuntime.append({ events: [makeScheduleTriggeredEvent(healthy.id)] })
+      await startWorker(eventRuntime, dispatched, routes)
+      const occurrences = ["2026-04-18T02:00:00.000Z", "2026-04-19T02:00:00.000Z"]
+      for (const at of occurrences) {
+        await eventRuntime.append({ events: [makeScheduleTriggeredEvent(daily.id, at)] })
+      }
 
-        await waitFor(() => dispatched.pipelineRuns.take().length === 1)
-      })
+      const started: string[] = []
+      await waitFor(() => started.push(...dispatched.pipelineRuns.take()) === occurrences.length)
     } finally {
+      hang.resolve()
       jest.useRealTimers()
     }
   })
 
-  // Reproduce: let the line wait once 64 jobs are held, whatever their targets; the cron event
-  // behind the failing projections is never read.
+  // Reproduce: read every target in one lane; it stops once 64 projections retry, and the cron event
+  // behind them is never read.
   test("failing projections leave cron routes alone", async () => {
     const daily = defineSchedule("daily-beside-projections").cron("0 2 * * *")
     const sync = defineSync("sync-beside-projections")
@@ -1522,8 +1534,8 @@ describe("OrchestratorWorker", () => {
     })
   })
 
-  // Reproduce: start at the beginning of the log when `readAs` finds no place; the occurrence from
-  // before the start runs too.
+  // Reproduce: start new lanes at the beginning of the log; the occurrence from before the start
+  // runs too.
   test("a project's first orchestrator starts with what comes next", async () => {
     const { daily, routes } = dailySync()
     const eventRuntime = createEvents()
@@ -1556,7 +1568,7 @@ describe("OrchestratorWorker", () => {
     expect(runIds[0]).toContain(meanwhile!.id)
   })
 
-  // Reproduce: pass over a batch as soon as its handler returns, in `readPageAs`; the trigger that
+  // Reproduce: pass over a batch as soon as its handler returns, in `handlePage`; the trigger that
   // was still retrying when the process stopped is lost.
   test("a restart dispatches again what a stop left retrying", async () => {
     const { daily, routes } = dailySync()
@@ -1583,15 +1595,16 @@ describe("OrchestratorWorker", () => {
     expect(runIds[0]).toContain(occurrence!.id)
   })
 
-  // Reproduce: start no reader for a project with no route; its place stays where the last route
-  // left it, and the schedule a deploy adds runs for everything logged since.
+  // Reproduce: open no lane list for a project with no route, or keep in `open` the lanes it is not
+  // given; the place stays where the last route left it, and the schedule a deploy adds runs for
+  // everything logged since.
   test("a schedule a deploy adds starts with the next event", async () => {
     const { daily, routes } = dailySync()
     const eventRuntime = createEvents()
     const none = compileRoutes({ schedules: [], syncs: [], pipelines: [] })
 
     // Schedules once ran here, then a deploy dropped them all.
-    await eventRuntime.keepPlace()
+    await eventRuntime.keepPlace(routes)
     await eventRuntime.append({ events: [makeScheduleTriggeredEvent(daily.id)] })
     const before = await startWorker(eventRuntime, new TestRuns(), none)
     await eventRuntime.append({ events: [makeScheduleTriggeredEvent(daily.id)] })
@@ -1640,11 +1653,12 @@ describe("OrchestratorWorker", () => {
     let dispatched = 0
     const syncs = new SyncRunDispatcher(host)
     const pipelines = new PipelineRunDispatcher(host)
+    const routes = compileRoutes({ schedules: [changed], syncs: [sync], pipelines: [pipeline] })
     const start = async () => {
       const worker = new OrchestratorWorker({
         projectId: PROJECT_ID,
         events: eventRuntime,
-        routes: compileRoutes({ schedules: [changed], syncs: [sync], pipelines: [pipeline] }),
+        routes,
         dispatchers: {
           syncs: { dispatch: (input) => syncs.dispatch(input).finally(() => dispatched++) },
           pipelines: {
@@ -1659,8 +1673,8 @@ describe("OrchestratorWorker", () => {
       return worker
     }
 
-    // The first orchestrator dies before its place is kept.
-    await eventRuntime.keepPlace()
+    // The first orchestrator dies before its places are kept.
+    await eventRuntime.keepPlace(routes)
     const { advance } = storage.events.readers
     storage.events.readers.advance = async () => {}
 
@@ -1702,10 +1716,6 @@ describe("OrchestratorWorker", () => {
   // Reproduce: let `hasRequestedInput` compare the input of an automatic run. The event read again is
   // then reported as work that was lost.
   test.each([
-    {
-      name: "is gone",
-      deployed: () => ({ schedules: [], workflows: [] }),
-    },
     {
       name: "is started by something else",
       deployed: () => {
@@ -1774,7 +1784,7 @@ describe("OrchestratorWorker", () => {
     }
 
     // The first orchestrator dies before its place is kept.
-    await eventRuntime.keepPlace()
+    await eventRuntime.keepPlace(eventWorkflowRoutes())
     const { readers } = storage.events
     const { advance } = readers
     readers.advance = async () => {}

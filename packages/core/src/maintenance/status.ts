@@ -10,7 +10,7 @@ const LATE_AFTER_MS = 5 * 60_000
 export interface OperationalStatusInput {
   /** What each maintenance loop last wrote. Empty when none ever did. */
   readonly heartbeats: readonly MaintenanceHeartbeatRecord[]
-  /** What the orchestrator has left of the event log. Null when none ever read it. */
+  /** What the orchestrator has left of the event log. Null when it has no lane in it. */
   readonly lag: EventReaderLag | null
   readonly now: Date
 }
@@ -40,6 +40,7 @@ export function operationalStatus(input: OperationalStatusInput): OntologyOperat
       })),
     },
     events: lag && {
+      target: lag.lane,
       behind: lag.events,
       since: lag.since?.toISOString() ?? null,
       missed: lag.missed,

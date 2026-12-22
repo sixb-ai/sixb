@@ -5181,6 +5181,7 @@ export type GetStatusResponses = {
       }>
     }
     events: {
+      target: string
       behind: number
       since: string | null
       missed: boolean

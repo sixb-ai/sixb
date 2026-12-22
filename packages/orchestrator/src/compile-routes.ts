@@ -9,6 +9,7 @@ import type {
   OrchestratorDispatch,
   OrchestratorEventScheduleBinding,
   OrchestratorEventScheduleTarget,
+  OrchestratorLane,
   OrchestratorRouteKey,
   OrchestratorRoutes,
   ScheduleConsumerKind,
@@ -103,6 +104,41 @@ export function compileRoutesWithDiagnostics(params: CompileRoutesParams): Compi
   }
 
   return { routes, diagnostics }
+}
+
+/** The routes, split by what they start. */
+export function lanesOf(routes: OrchestratorRoutes): readonly OrchestratorLane[] {
+  const lanes = new Map<string, OrchestratorLane & { readonly routes: MutableOrchestratorRoutes }>()
+
+  const routesTo = (item: OrchestratorDispatch | OrchestratorEventScheduleTarget) => {
+    const target = targetOf(item)
+    const lane = lanes.get(target) ?? { target, dispatcher: item.dispatcher, routes: new Map() }
+    lanes.set(target, lane)
+    return lane.routes
+  }
+
+  for (const [key, { eventType, dispatches, eventSchedules = [] }] of routes) {
+    for (const dispatch of dispatches) {
+      addCompiledRouteDispatch(routesTo(dispatch), { key, eventType }, dispatch)
+    }
+    for (const { schedule, targets } of eventSchedules) {
+      for (const target of targets) {
+        addCompiledEventSchedule(routesTo(target), { key, eventType }, schedule, target)
+      }
+    }
+  }
+
+  return [...lanes.values()]
+}
+
+/** What a dispatch starts. A cron schedule and an event's share a name when they start one thing. */
+function targetOf(item: OrchestratorDispatch | OrchestratorEventScheduleTarget): string {
+  const ids = "request" in item ? item.request.payload : item
+
+  if ("syncId" in ids) return `sync:${ids.syncId}`
+  if ("pipelineId" in ids) return `pipeline:${ids.pipelineId}`
+  if ("workflowId" in ids) return `workflow:${ids.workflowId}`
+  return `projection:${ids.projectionId}`
 }
 
 function addScheduleTarget(input: {

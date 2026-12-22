@@ -158,6 +158,7 @@ export function reportOrchestratorDispatchFailure(
 
 export interface ReportOrchestratorEventsMissedInput {
   readonly projectId: string
+  readonly target: string
   readonly lastTrimmedCursor: string
 }
 
@@ -166,17 +167,17 @@ export function reportOrchestratorEventsMissed(
   input: ReportOrchestratorEventsMissedInput
 ): void {
   const occurredAt = resolveOccurredAt()
-  const message = `[SixbOrchestrator] The orchestrator fell behind the event log's retention and missed events up to cursor '${input.lastTrimmedCursor}'.`
+  const message = `[SixbOrchestrator] The event log discarded events before they were read for '${input.target}', up to cursor '${input.lastTrimmedCursor}'.`
   const error = new Error(message)
   reporter.report(error, {
     ...input,
     type: "orchestrator.events.missed",
-    notificationId: `project:${input.projectId}:events-missed:${input.lastTrimmedCursor}`,
+    notificationId: `project:${input.projectId}:events-missed:${input.target}:${input.lastTrimmedCursor}`,
     occurredAt,
     failure: captureSixbFailure(error, {
       allowedCodes: ["internal.unexpected"],
       defaultCode: "internal.unexpected",
-      details: { lastTrimmedCursor: input.lastTrimmedCursor },
+      details: { target: input.target, lastTrimmedCursor: input.lastTrimmedCursor },
       at: new Date(occurredAt),
     }),
   })

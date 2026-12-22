@@ -15,7 +15,7 @@ function noticeFor(events: {
     status: events.late ? "degraded" : "ok",
     objectTypes: 0,
     maintenance: { owner: "orchestrator", beatAt: null, stale: false, passes: [] },
-    events: { missed: false, ...events },
+    events: { target: "pipeline:rollup", missed: false, ...events },
   })
 
   return renderToStaticMarkup(
@@ -30,13 +30,13 @@ describe("LateEvents", () => {
 
   test("says how far behind the orchestrator is, and since when", () => {
     expect(noticeFor({ behind: 1_240, since, late: true })).toContain(
-      "1,240 events behind: the oldest was logged 12 minutes ago"
+      "1,240 events behind for pipeline:rollup: the oldest was logged 12 minutes ago"
     )
   })
 
   test("says that events are gone, when nothing is left to read either", () => {
     expect(noticeFor({ behind: 0, since: null, late: true, missed: true })).toContain(
-      "events it had not read are gone"
+      "events it had not read for pipeline:rollup are gone"
     )
   })
 

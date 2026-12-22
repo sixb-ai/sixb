@@ -2,9 +2,10 @@
 -- broker only, which this version does not.
 
 -- A project that has one goes on from the start of the log, not from where the log ends once the
--- first orchestrator that reads it starts. Before 0.2.3 it left no heartbeat, only its outbox.
-INSERT INTO event_log_readers (project_id, reader, position)
-SELECT project_id, 'orchestrator', 0
+-- first orchestrator that reads it starts: the lanes that one opens, whose names only the project's
+-- code knows, start where the lane '*' is. Before 0.2.3 it left no heartbeat, only its outbox.
+INSERT INTO event_log_readers (project_id, reader, lane, position)
+SELECT project_id, 'orchestrator', '*', 0
 FROM (
   SELECT project_id FROM maintenance_heartbeats WHERE owner = 'orchestrator'
   UNION

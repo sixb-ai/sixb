@@ -95,6 +95,8 @@ async function open(max: number): Promise<void> {
 test("edits that wait for a row hold up neither the reads of other objects nor claims", async () => {
   const ids = ["locked-1", "locked-2", "locked-3"]
   for (const id of ids) await edit(id, 1)
+  const reader = { projectId: PROJECT, reader: "orchestrator" }
+  await storage.events.readers.open({ ...reader, lanes: ["workflow:one"] })
   const lock = await hold(
     (tx) => tx`SELECT 1 FROM objects WHERE primary_id = ANY(${ids}) FOR UPDATE`
   )
@@ -132,6 +134,8 @@ test("edits that wait for a row leave a place to lists, of a web server's pool",
   await open(4)
   const ids = ["locked-1", "locked-2", "locked-3"]
   for (const id of ids) await edit(id, 1)
+  const reader = { projectId: PROJECT, reader: "orchestrator" }
+  await storage.events.readers.open({ ...reader, lanes: ["workflow:one"] })
   const lock = await hold(
     (tx) => tx`SELECT 1 FROM objects WHERE primary_id = ANY(${ids}) FOR UPDATE`
   )
@@ -139,10 +143,13 @@ test("edits that wait for a row leave a place to lists, of a web server's pool",
   const edits = Promise.all(ids.map((id) => edit(id, 2)))
   await waitForLockWait(connectionString, edits, 2)
   const list = await within(2_000, storage.objects.list({ projectId: PROJECT }))
+  // As `GET /api/status` asks.
+  const lag = await within(2_000, storage.events.readers.lag(reader))
   await lock.release()
   await edits
 
   expect(list).toMatchObject({ total: 4 })
+  expect(lag).toMatchObject({ lane: "workflow:one" })
 })
 
 test("lists that take long leave a place to an edit, of a web server's pool", async () => {

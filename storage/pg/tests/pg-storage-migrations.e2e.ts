@@ -2653,45 +2653,6 @@ describe("Postgres storage migrations", () => {
     })
   })
 
-  test("rebuilds the link indexes without holding every query behind a long one", async () => {
-    // Removal proof: run 153's statements outside its `DO` block. Its lock then waits for the long
-    // query, every read of the table queues behind it, and the read below reaches its timeout.
-    const index = indexOf("153-link-source-row-indexes")
-    await withDatabase({ migrateThrough: index }, async (fixture) => {
-      const { connectionString, schemaName, context } = fixture
-      const long = createPgClient({ connectionString, schemaName, max: 1 })
-      const reader = createPgClient({ connectionString, schemaName, max: 1 })
-      try {
-        const { promise: begun, resolve: begin } = Promise.withResolvers<void>()
-        const { promise: released, resolve: release } = Promise.withResolvers<void>()
-        const longQuery = long.begin(async (tx) => {
-          await tx`SELECT count(*) FROM ontology_source_rows`
-          begin()
-          await released
-        })
-        await begun
-
-        const migrating = steps[index]!.up(context)
-        while (!(await waitsForTheTable(reader))) await Bun.sleep(20)
-
-        const read = await reader
-          .begin(async (tx) => {
-            await tx`SET LOCAL statement_timeout = '10s'`
-            return [...(await tx`SELECT count(*)::int AS count FROM ontology_source_rows`)]
-          })
-          .catch((error: unknown) => error)
-        release()
-        await longQuery
-        await migrating
-
-        expect(read).toEqual([{ count: 0 }])
-      } finally {
-        await long.end()
-        await reader.end()
-      }
-    })
-  }, 30_000)
-
   test("leaves the first orchestrator that reads the log what the last one may not have read", async () => {
     // Removal proof: drop either half of the INSERT from 155, and the orchestrator of "quiet" or
     // "embedded" starts where the log ends. Drop the DELETE, and every event the outbox still keeps
@@ -2741,12 +2702,12 @@ describe("Postgres storage migrations", () => {
         "recent",
       ])
       const readers = await sql`
-        SELECT project_id, reader, position FROM event_log_readers ORDER BY project_id
+        SELECT project_id, reader, lane, position FROM event_log_readers ORDER BY project_id
       `
       expect([...readers]).toEqual([
-        { project_id: "embedded", reader: "orchestrator", position: "0" },
-        { project_id: "quiet", reader: "orchestrator", position: "0" },
-        { project_id: "stopped", reader: "orchestrator", position: "0" },
+        { project_id: "embedded", reader: "orchestrator", lane: "*", position: "0" },
+        { project_id: "quiet", reader: "orchestrator", lane: "*", position: "0" },
+        { project_id: "stopped", reader: "orchestrator", lane: "*", position: "0" },
       ])
     })
   })
@@ -2798,6 +2759,45 @@ describe("Postgres storage migrations", () => {
       expect(await migrate("SELECT 1")).toMatchObject({ status: "migrated" })
     })
   })
+
+  test("rebuilds the link indexes without holding every query behind a long one", async () => {
+    // Removal proof: run 153's statements outside its `DO` block. Its lock then waits for the long
+    // query, every read of the table queues behind it, and the read below reaches its timeout.
+    const index = indexOf("153-link-source-row-indexes")
+    await withDatabase({ migrateThrough: index }, async (fixture) => {
+      const { connectionString, schemaName, context } = fixture
+      const long = createPgClient({ connectionString, schemaName, max: 1 })
+      const reader = createPgClient({ connectionString, schemaName, max: 1 })
+      try {
+        const { promise: begun, resolve: begin } = Promise.withResolvers<void>()
+        const { promise: released, resolve: release } = Promise.withResolvers<void>()
+        const longQuery = long.begin(async (tx) => {
+          await tx`SELECT count(*) FROM ontology_source_rows`
+          begin()
+          await released
+        })
+        await begun
+
+        const migrating = steps[index]!.up(context)
+        while (!(await waitsForTheTable(reader))) await Bun.sleep(20)
+
+        const read = await reader
+          .begin(async (tx) => {
+            await tx`SET LOCAL statement_timeout = '10s'`
+            return [...(await tx`SELECT count(*)::int AS count FROM ontology_source_rows`)]
+          })
+          .catch((error: unknown) => error)
+        release()
+        await longQuery
+        await migrating
+
+        expect(read).toEqual([{ count: 0 }])
+      } finally {
+        await long.end()
+        await reader.end()
+      }
+    })
+  }, 30_000)
 
   test("dirty migration history blocks storage migrations", async () => {
     // A started row above the applied ones: a dirty history has to block a schema that is
