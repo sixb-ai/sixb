@@ -16,6 +16,7 @@ import type {
   RunExecution,
   TakenRun,
 } from "@sixb/core/storage"
+import { renewPgLease } from "./lease-renewal"
 import type { SQLClient } from "./pg-client"
 import { type PgStoreClient, runPgTransaction, tryLockAdvisoryKey } from "./transactions"
 
@@ -264,17 +265,19 @@ function heldStatusSql(table: Pick<PgRunTable<never, never>, "wakes">): string {
  * the hand-back's row lock started before it, and its `now()` would still say the lease is live.
  */
 export async function renewPgRun(
-  sql: PgStoreClient,
+  leases: PgStoreClient,
   table: Pick<PgRunTable<never, never>, "name" | "wakes">,
   input: RenewRunInput
 ): Promise<boolean> {
-  const rows = await sql.unsafe(
-    `UPDATE ${table.name}
-     SET execution_lease_expires_at = now() + $1 * interval '1 millisecond'
-     WHERE project_id = $2 AND id = $3 AND ${heldStatusSql(table)} AND execution_token = $4
-       AND execution_lease_expires_at > clock_timestamp()
-     RETURNING id`,
-    [RUN_LEASE_MS, input.projectId, input.id, input.executionToken]
+  const rows = await renewPgLease(leases, (sql) =>
+    sql.unsafe(
+      `UPDATE ${table.name}
+       SET execution_lease_expires_at = now() + $1 * interval '1 millisecond'
+       WHERE project_id = $2 AND id = $3 AND ${heldStatusSql(table)} AND execution_token = $4
+         AND execution_lease_expires_at > clock_timestamp()
+       RETURNING id`,
+      [RUN_LEASE_MS, input.projectId, input.id, input.executionToken]
+    )
   )
 
   return rows.length > 0

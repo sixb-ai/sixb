@@ -82,17 +82,6 @@ import { registerPostgresStorageTestingAdapter } from "./testing"
 import { type PgStoreClient, runPgTransaction } from "./transactions"
 import { PgWorkWakeups } from "./work-wakeups"
 
-/**
- * Lease renewals run one after the other on a connection of their own, outside the pool, opened on
- * first use. Each is a one-statement write on its run's row, and waits at most this long for that
- * row's lock, so one that waits never holds up the others for longer.
- *
- * A renewal that gave up is tried again at the next one. A run's lease lasts 60 s and is renewed
- * every 20 s, and its worker lets it go 10 s before it ends (`RUN_LEASE_MS`, `keepLease`): the try
- * after a renewal that gave up still lands with those 10 s to spare, less the seconds both waited.
- */
-const LEASE_LOCK_TIMEOUT_MS = 1_000
-
 /** How long production's storage keeps its connection, in a process it only opens a branch for. */
 const OPENS_THE_BRANCH_IDLE_MS = 1_000
 
@@ -226,8 +215,8 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
 
   private readonly sql: SQL
   /**
-   * Renewals only. On the pool, a renewal would queue behind every transaction waiting for a
-   * connection, and a pool full of long commits would let a lease run out under its own run.
+   * Renewals only (`renewPgLease`): one that waits for its row's lock would hold up the pool's short
+   * work, and a pool full of long commits would let a lease run out under its own run.
    */
   private readonly leaseSql: SQL
   private readonly options: PostgresStorageOptions
@@ -325,7 +314,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
       connections: this.poolSize,
       aggregates: options.maxConcurrentAggregates,
     })
-    this.leaseSql = createPgClient({ ...client, max: 1, lockTimeoutMillis: LEASE_LOCK_TIMEOUT_MS })
+    this.leaseSql = createPgClient({ ...client, max: 1 })
     this.wakeups = new PgWorkWakeups(this.sql, this.schemaName)
 
     this.#productionBranches = branch

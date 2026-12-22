@@ -166,6 +166,15 @@ connection, past which it fails with `storage.unavailable` and says what holds t
 
 ### Behind a connection pooler
 
+Every connection of a storage, the pool's, the listener's and the lease connection, starts with the
+same parameters: `search_path`, `enable_incremental_sort` and `jit`, and the timeouts its options
+set. A pooler refuses those it is not told to ignore, and ignoring one drops it: the database user
+must carry it instead (`docs/deployment/overview.md`, "Behind PgBouncer"). A setting that only some
+work needs is set in that work's transaction, never at startup, as `renewPgLease` does.
+
+A branch's connections also start with `role` and their lock scope, which only a direct connection
+carries. Ignored, `role` would leave the branch acting as production's user.
+
 `prepare` defaults to `true`, which is correct for a direct connection. In PgBouncer transaction
 mode, server-side prepared statements need PgBouncer >= 1.21 with `max_prepared_statements > 0`; set
 `prepare: false` for an older PgBouncer, or when that setting is `0`.

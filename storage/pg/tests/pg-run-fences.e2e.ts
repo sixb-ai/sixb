@@ -15,8 +15,8 @@ import { createTestStorage, disposeTestStorage, TEST_POOL_SIZE, waitForLockWait 
 //
 // Renewals have a connection of their own, outside the pool (README.md, `max`). Removal proof: renew
 // on `this.sql` in `PgProjectionRunStorage.renew`, and the third test fails at its bound. They share
-// it, each waiting at most a second for its row's lock: drop `lockTimeoutMillis` from the lease
-// client in `index.ts`, and the fourth test fails at its bound.
+// it, each waiting at most a second for its row's lock: drop the `lock_timeout` of `renewPgLease`,
+// and the fourth test fails at its bound.
 
 const PROJECT = "run-fences"
 

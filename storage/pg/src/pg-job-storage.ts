@@ -24,6 +24,7 @@ import type {
   PutJobInput,
   RetryJobInput,
 } from "@sixb/core/storage"
+import { renewPgLease } from "./lease-renewal"
 import type { SQLClient } from "./pg-client"
 import { type PgStoreClient, runPgTransaction } from "./transactions"
 
@@ -101,13 +102,15 @@ export class PgJobStorage implements JobStorage {
   }
 
   async renew(input: JobLeaseInput): Promise<boolean> {
-    const rows = await this.leases.unsafe(
-      `UPDATE jobs SET execution_lease_expires_at = now() + $1 * interval '1 millisecond'
-       WHERE project_id = $2 AND kind = $3 AND key = $4
-         AND state = 'running' AND execution_token = $5
-         AND execution_lease_expires_at > clock_timestamp()
-       RETURNING 1`,
-      [RUN_LEASE_MS, input.projectId, input.kind, input.key, input.executionToken]
+    const rows = await renewPgLease(this.leases, (sql) =>
+      sql.unsafe(
+        `UPDATE jobs SET execution_lease_expires_at = now() + $1 * interval '1 millisecond'
+         WHERE project_id = $2 AND kind = $3 AND key = $4
+           AND state = 'running' AND execution_token = $5
+           AND execution_lease_expires_at > clock_timestamp()
+         RETURNING 1`,
+        [RUN_LEASE_MS, input.projectId, input.kind, input.key, input.executionToken]
+      )
     )
     return rows.length > 0
   }
