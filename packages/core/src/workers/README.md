@@ -198,9 +198,10 @@ when it was the one that had read the newest inputs, the output would stay stale
 arrives while a run runs queues one more, which the next triggers join: it reads the newest inputs
 once its turn comes.
 
-The worker whose run ended claims again at once, and the end wakes the other workers. A sibling whose lease lapsed holds nothing back: the next claim resumes it first, being older.
-Only a sibling with an execution counts: an older version's run never promised this rule, so it holds
-nothing back, as on that version.
+The worker whose run ended claims again at once, and the end wakes the other workers. A sibling
+whose lease lapsed holds nothing back: the next claim resumes it first, being older. Only a sibling
+with an execution counts: an older version's run never promised this rule, so it holds nothing back,
+as on that version.
 
 ### Runs of a workflow per concurrency key
 

@@ -30,8 +30,9 @@ export interface ProcessManifest {
   readonly services: readonly ProcessServiceManifest[]
   /**
    * Services a failed deploy left stopped, until this release's `/ready` says it still fits the
-   * database, which the deploy may have migrated. Apart from `services` because the supervisor that reads this is the release's own,
-   * which may be older than this field, and runs whatever it finds there.
+   * database, which the deploy may have migrated. Apart from `services` because the supervisor that
+   * reads this is the release's own, which may be older than this field, and runs whatever it finds
+   * there.
    */
   readonly heldBack?: readonly ProcessServiceManifest[]
 }
