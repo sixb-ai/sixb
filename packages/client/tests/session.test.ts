@@ -221,6 +221,48 @@ describe("native sessions", () => {
     expect(api.calls).toEqual([])
   })
 
+  // Reproduce: refresh without `store.exclusive` in refreshStoredSession; both processes refresh.
+  test("processes that share a store through its lock refresh once", async () => {
+    const shared = memoryStore(tokens(1, 30_000))
+    let turn: Promise<unknown> = Promise.resolve()
+    const processStore = (): SixbSessionStore => ({
+      ...shared.store,
+      exclusive: (work) => {
+        const mine = turn.then(work)
+        turn = mine.catch(() => {})
+        return mine
+      },
+    })
+    const api = fakeApi({ acceptedAccessToken: () => "access-2" })
+
+    const issued = await Promise.all(
+      [processStore(), processStore()].map((store) =>
+        getSixbSessionAccessToken({ baseUrl, store, fetch: api.fetch })
+      )
+    )
+
+    expect(issued).toEqual(["access-2", "access-2"])
+    expect(api.calls).toEqual(["POST /api/auth/refresh"])
+  })
+
+  test("keeps tokens saved by a process that takes no turns when its own refresh is refused", async () => {
+    let loads = 0
+    let cleared = false
+    const store: SixbSessionStore = {
+      load: () => (loads++ < 2 ? tokens(1, 30_000) : tokens(2, 10 * 60_000)),
+      save: () => {},
+      clear: () => {
+        cleared = true
+      },
+    }
+    const api = fakeApi({ acceptedAccessToken: () => "access-2", ended: true })
+
+    await expect(getSixbSessionAccessToken({ baseUrl, store, fetch: api.fetch })).resolves.toBe(
+      "access-2"
+    )
+    expect(cleared).toBe(false)
+  })
+
   test("keeps using a still-valid token when an early refresh cannot reach the API", async () => {
     const { store } = memoryStore(tokens(1, 30_000))
     const offline = (async () => {

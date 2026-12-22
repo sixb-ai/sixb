@@ -16,6 +16,8 @@ export interface SixbSessionStore {
   load(): Promise<SixbSessionTokens | null> | SixbSessionTokens | null
   save(tokens: SixbSessionTokens): Promise<void> | void
   clear(): Promise<void> | void
+  /** Runs `work` while nothing else sharing this session does, in this process or another. */
+  exclusive<T>(work: () => Promise<T>): Promise<T>
 }
 
 export class SixbSessionEndedError extends Error {
@@ -29,6 +31,8 @@ export interface SixbDeviceLogin {
 }
 
 const REFRESH_MARGIN_MS = 60_000
+/** How long the API has to answer a refresh, which other commands wait for. */
+const REFRESH_TIMEOUT_MS = 30_000
 
 export function normalizeApiUrl(value: string): string {
   const trimmed = value.trim()
@@ -122,7 +126,7 @@ export async function getSessionAccessToken(options: {
   const remainingMs = Date.parse(tokens.accessExpiresAt) - Date.now()
   if (remainingMs > REFRESH_MARGIN_MS) return tokens.accessToken
   try {
-    return (await renewSession(options, tokens)).accessToken
+    return await renewSessionAccessToken({ ...options, replacing: tokens.accessToken })
   } catch (error) {
     if (!(error instanceof SixbSessionEndedError) && remainingMs > 0) return tokens.accessToken
     throw error
@@ -152,29 +156,58 @@ export async function signOutSession(options: {
   await options.store.clear()
 }
 
-async function renewSession(
-  options: { readonly baseUrl: string; readonly store: SixbSessionStore },
-  current: SixbSessionTokens
-): Promise<SixbSessionTokens> {
-  const baseUrl = normalizeApiUrl(options.baseUrl)
-  const response = await postJson(baseUrl, "/api/auth/refresh", {
-    refreshToken: current.refreshToken,
+/**
+ * An access token in place of `replacing`, which expires or was refused. A refresh token works
+ * once, and each refresh retires the access token before it, so commands sharing the session
+ * refresh one at a time: the first does, and the others find the tokens it saved.
+ */
+export async function renewSessionAccessToken(options: {
+  readonly baseUrl: string
+  readonly store: SixbSessionStore
+  readonly replacing: string
+}): Promise<string> {
+  const { store } = options
+  return store.exclusive(async () => {
+    const current = await store.load()
+    if (!current) throw sessionEnded()
+    if (current.accessToken !== options.replacing) return current.accessToken
+
+    const response = await postJson(
+      normalizeApiUrl(options.baseUrl),
+      "/api/auth/refresh",
+      { refreshToken: current.refreshToken },
+      AbortSignal.timeout(REFRESH_TIMEOUT_MS)
+    )
+    if (response.status === 401) {
+      // A `sixb` from before refreshes were exclusive may have refreshed it meanwhile.
+      const latest = await store.load()
+      if (latest && latest.accessToken !== current.accessToken) return latest.accessToken
+      await store.clear()
+      throw sessionEnded()
+    }
+    if (!response.ok) throw await responseError(response, "refresh the session")
+
+    const next = parseSessionTokens(asRecord(await response.json()))
+    await store.save(next)
+    return next.accessToken
   })
-  if (response.status === 401) {
-    await options.store.clear()
-    throw new SixbSessionEndedError("The session has ended. Sign in again.")
-  }
-  if (!response.ok) throw await responseError(response, "refresh the session")
-  const next = parseSessionTokens(asRecord(await response.json()))
-  await options.store.save(next)
-  return next
 }
 
-async function postJson(baseUrl: string, path: string, body: unknown): Promise<Response> {
+function sessionEnded(): SixbSessionEndedError {
+  return new SixbSessionEndedError("The session has ended. Sign in again.")
+}
+
+async function postJson(
+  baseUrl: string,
+  path: string,
+  body: unknown,
+  signal?: AbortSignal
+): Promise<Response> {
   return fetch(`${baseUrl}${path}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
+    ...(signal ? { signal } : {}),
   })
 }
 

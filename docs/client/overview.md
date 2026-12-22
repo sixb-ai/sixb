@@ -88,6 +88,8 @@ await signOutSixbSession({ baseUrl, store })
 
 The access token lasts 15 minutes. The client refreshes it before it expires, and once more if the API rejects it, so the user stays signed in while the tool is used. The session ends after the API's idle timeout without use, or when it is signed out or revoked; the client then clears the store and calls `onSessionEnded`. The session appears under the tool's name in the user's sessions, on **Settings › Personal** in the app.
 
+If several processes share the stored session, such as commands a script runs at once, also give the store `exclusive(work)`, which runs `work` while no other process does, for example behind a file lock. A refresh token works once, so without it processes that refresh together can sign the user out.
+
 A React Native app signs in the same way and keeps the session in the Keychain or Keystore. Live subscriptions use it too. To hold [live object queries](events.md) while the app is in the background, report AppState to TanStack Query's `focusManager`, as its React Native guide shows:
 
 ```ts

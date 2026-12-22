@@ -29,7 +29,7 @@ Each command finds its API and credential in this order:
    (`$XDG_CONFIG_HOME/sixb/config.json` when set)
 4. In a Sixb project, its `sixb dev`, at `http://localhost:3000`
 
-A sign-in renews itself while in use. `sixb logout` signs it out and removes the profile.
+A sign-in renews itself while in use. Commands can run at the same time: they share it. `sixb logout` signs it out and removes the profile.
 
 ## Commands
 

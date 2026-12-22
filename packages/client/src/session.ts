@@ -13,6 +13,12 @@ export interface SixbSessionStore {
   load(): Promise<SixbSessionTokens | null> | SixbSessionTokens | null
   save(tokens: SixbSessionTokens): Promise<void> | void
   clear(): Promise<void> | void
+  /**
+   * Runs `work` while nothing else sharing this store does. Give it when several processes keep the
+   * same session, such as a lock on its file: a refresh token works once, so they must refresh one
+   * at a time. Without it, only this process's own refreshes take turns.
+   */
+  exclusive?<T>(work: () => Promise<T>): Promise<T>
 }
 
 /** The session was signed out, revoked, or left unused past its idle timeout. Sign in again. */
@@ -44,6 +50,8 @@ export interface SixbDeviceLogin {
 
 // Refresh this long before the access token expires, so no request goes out with one about to lapse.
 const REFRESH_MARGIN_MS = 60_000
+// How long the API has to answer a refresh, which every request on the session waits for.
+const REFRESH_TIMEOUT_MS = 30_000
 
 // One refresh per store at a time: concurrent requests share it, since each refresh retires the
 // refresh token the others would present.
@@ -113,10 +121,21 @@ async function refreshSixbSession(
   options: SixbSessionRequestOptions & { readonly refreshToken: string }
 ): Promise<SixbSessionTokens> {
   const post = sessionRequester(options)
-  const response = await post("/api/auth/refresh", { refreshToken: options.refreshToken })
-  if (response.status === 401) throw sessionEnded()
-  if (!response.ok) throw await requestError(response, "refresh the session")
-  return parseSessionTokens(await response.json())
+  // Not `AbortSignal.timeout`, which React Native lacks.
+  const timeout = new AbortController()
+  const timer = setTimeout(
+    () => timeout.abort(new Error("[SixbClient] The API took too long to refresh the session.")),
+    REFRESH_TIMEOUT_MS
+  )
+  try {
+    const body = { refreshToken: options.refreshToken }
+    const response = await post("/api/auth/refresh", body, timeout.signal)
+    if (response.status === 401) throw sessionEnded()
+    if (!response.ok) throw await requestError(response, "refresh the session")
+    return parseSessionTokens(await response.json())
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 /**
@@ -220,22 +239,33 @@ async function refreshStoredSession(
   options: SixbSessionOptions,
   stale: SixbSessionTokens
 ): Promise<SixbSessionTokens> {
-  try {
+  const { store } = options
+  const refresh = async () => {
     // Another caller, or another process sharing the store, may have rotated the tokens since
     // `stale` was read. Presenting a rotated refresh token later than the grace window would look
     // like a stolen copy and revoke the session.
-    const latest = await options.store.load()
+    const latest = await store.load()
     if (!latest) throw sessionEnded()
     if (latest.refreshToken !== stale.refreshToken) return latest
 
-    const tokens = await refreshSixbSession({ ...options, refreshToken: latest.refreshToken })
-    await options.store.save(tokens)
-    return tokens
-  } catch (error) {
-    if (error instanceof SixbSessionEndedError) {
-      await options.store.clear()
-      options.onSessionEnded?.()
+    try {
+      const tokens = await refreshSixbSession({ ...options, refreshToken: latest.refreshToken })
+      await store.save(tokens)
+      return tokens
+    } catch (error) {
+      if (!(error instanceof SixbSessionEndedError)) throw error
+      // Refused, unless a process that takes no turns refreshed it meanwhile.
+      const saved = await store.load()
+      if (saved && saved.refreshToken !== latest.refreshToken) return saved
+      await store.clear()
+      throw error
     }
+  }
+
+  try {
+    return await (store.exclusive ? store.exclusive(refresh) : refresh())
+  } catch (error) {
+    if (error instanceof SixbSessionEndedError) options.onSessionEnded?.()
     throw error
   } finally {
     refreshing.delete(options.store)
