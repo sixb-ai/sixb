@@ -154,8 +154,10 @@ A release with storage migrations is the exception: the live release was built f
 A failure after the services stopped starts the previous release's web server again, then the rest if `/ready` says the release still fits the database. If the database was already migrated, only the web server runs:
 
 - People can open the app and read, but saving a change or running an action can fail.
-- Workers, the orchestrator and your processes stay stopped, through `sixb deploy restart` and a reboot too. The work they had queued waits, instead of failing on a database they don't know.
+- Workers, the orchestrator and your processes stay stopped, through a reboot too. The work they had queued waits, instead of failing on a database they don't know.
 - The deploy says so. Fix the new release and deploy again: that starts everything. To go back to the previous release, restore a backup from before the migration, then deploy its commit.
+
+If the database was away, `/ready` can't say either, and only the web server runs too. The deploy gives the reason. Once the database answers, deploy again, or run `sixb deploy restart`: it asks `/ready` again and starts the rest if the release fits. A release deployed with an older version restarts its web server only: deploy again.
 
 Without a `web` service, nothing says whether the release still fits, so it stays stopped.
 

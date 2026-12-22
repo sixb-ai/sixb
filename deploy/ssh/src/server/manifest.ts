@@ -29,8 +29,8 @@ export interface ProcessManifest {
   readonly env?: Readonly<Record<string, string>>
   readonly services: readonly ProcessServiceManifest[]
   /**
-   * Services of this release that nothing starts: a failed deploy migrated the database past what
-   * they know. Apart from `services` because the supervisor that reads this is the release's own,
+   * Services a failed deploy left stopped, until this release's `/ready` says it still fits the
+   * database, which the deploy may have migrated. Apart from `services` because the supervisor that reads this is the release's own,
    * which may be older than this field, and runs whatever it finds there.
    */
   readonly heldBack?: readonly ProcessServiceManifest[]
@@ -58,7 +58,7 @@ export function isExclusiveService(service: ProcessServiceManifest): boolean {
 }
 
 /** A service that answers requests and takes up no queued work: `web`, or `api` and `app` before it. */
-export function isHttpService(service: ProcessServiceManifest): boolean {
+function isHttpService(service: ProcessServiceManifest): boolean {
   if (service.kind) return service.kind === "http"
   return service.name === "web" || service.name === "api" || service.name === "app"
 }

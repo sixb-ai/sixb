@@ -1,6 +1,7 @@
 import { readFile, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { resolveProjectSixb } from "./project-sixb"
+import { askReadiness } from "./readiness"
 import type { ReleaseHost } from "./release"
 import { isMissing, readProcessState, writeFileAtomically } from "./state"
 import { sendSupervisorCommand } from "./supervisor"
@@ -68,10 +69,7 @@ export function createReleaseHost(): ReleaseHost {
     },
     reloadCaddy: async () =>
       (await run(["sudo", "-n", "/usr/bin/systemctl", "reload", "caddy"])) === 0,
-    answers: async (url) => {
-      const response = await fetch(url, { signal: AbortSignal.timeout(2_000) }).catch(() => null)
-      return response?.ok === true
-    },
+    readiness: askReadiness,
     supervise: async (runDir, command, service, options) => {
       await sendSupervisorCommand({ runDir }, command, { service, ...options })
     },

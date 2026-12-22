@@ -49,6 +49,7 @@ import {
   withEveryService,
   withWebOnly,
 } from "./manifest"
+import { optionOf, type Readiness, readyUrl, unreadyReason, waitUntilReady } from "./readiness"
 import { isMissing, isPidRunning, type ProcessState, writeFileAtomically } from "./state"
 import type { SupervisorCommand } from "./supervisor"
 
@@ -70,8 +71,8 @@ export interface ReleaseHost {
   /** Validates the whole Caddy configuration; resolves with Caddy's complaint, or null. */
   validateCaddy(): Promise<string | null>
   reloadCaddy(): Promise<boolean>
-  /** Whether a URL answers with a 2xx. */
-  answers(url: string): Promise<boolean>
+  /** What a web server's `/ready` says. */
+  readiness(url: string): Promise<Readiness>
   supervise(
     runDir: string,
     command: SupervisorCommand,
@@ -102,12 +103,6 @@ type Undo = () => Promise<void>
 type Live =
   | { readonly kind: "slot"; readonly slot: DeploySlot; readonly manifest: ProcessManifest }
   | { readonly kind: "legacy"; readonly slot: DeploySlot; readonly manifest: ProcessManifest }
-
-/**
- * The previous release, stopped for the migrations and started again: with every service, or with
- * its web server alone when it doesn't fit the database anymore.
- */
-type Restarted = "whole" | "webOnly"
 
 /**
  * Rolls a release out beside the live one, under the deploy lock the bootstrap holds. The live
@@ -165,8 +160,11 @@ export async function runRelease(
   let committed = false
   /** An ontology migration got past its point of no return: the previous release can't come back. */
   let rolledForward = false
-  /** Set once the previous release, stopped for the migrations, started again and stayed up. */
-  let restarted: Restarted | null = null
+  /**
+   * What the previous release said, stopped for the migrations and started again: "ready", and every
+   * service runs, or anything else, and its web server runs alone.
+   */
+  let restarted: Readiness | null = null
 
   if (release.steps.env) {
     const pull = release.steps.env
@@ -324,8 +322,11 @@ export async function runRelease(
     for (const back of undo.reverse()) {
       await back().catch((failure: unknown) => host.print(errorMessage(failure)))
     }
+    // One an earlier deploy left with its web server alone: why may have changed since.
+    const servingUrl = serving?.manifest.heldBack ? readyUrl(serving.manifest) : null
+    const readiness = servingUrl ? await host.readiness(servingUrl) : restarted
     throw new Error(
-      `${errorMessage(error)}${afterRollback({ live, serving, forwardOnly: rolledForward, restarted })}`
+      `${errorMessage(error)}${afterRollback({ live, serving, forwardOnly: rolledForward, readiness })}`
     )
   }
 }
@@ -335,11 +336,12 @@ function afterRollback(input: {
   readonly live: Live | null
   readonly serving: Live | null
   readonly forwardOnly: boolean
-  readonly restarted: Restarted | null
+  /** What the previous release's `/ready` said, when it was asked. */
+  readonly readiness: Readiness | null
 }): string {
-  const { live, serving, forwardOnly, restarted } = input
+  const { live, serving, forwardOnly, readiness } = input
   if (serving) {
-    return `\nThe previous release is still serving.${webOnlyNotice(serving.manifest.heldBack)}`
+    return `\nThe previous release is still serving.${webOnlyNotice(serving.manifest, readiness)}`
   }
   if (!live) return ""
 
@@ -349,28 +351,35 @@ function afterRollback(input: {
       "release and deploy again."
     )
   }
-  if (!restarted) {
+  if (!readiness) {
     return (
       "\nThe previous release, stopped for the migration, didn't start again: see why above. Fix " +
-      "this release and deploy again."
+      "that and deploy again."
     )
   }
-  const heldBack = restarted === "webOnly" ? withWebOnly(live.manifest).heldBack : []
+  const runs = readiness.status === "ready" ? withEveryService : withWebOnly
   return (
     "\nThe previous release, stopped for the migration, has started again." +
-    webOnlyNotice(heldBack)
+    webOnlyNotice(runs(live.manifest), readiness)
   )
 }
 
-/** What a release that serves its web server alone leaves undone, and the way out. */
-function webOnlyNotice(heldBack: readonly ProcessServiceManifest[] = []): string {
+/** What a release that serves its web server alone leaves undone, why, and the way out. */
+function webOnlyNotice({ heldBack = [] }: ProcessManifest, readiness: Readiness | null): string {
   if (heldBack.length === 0) return ""
+
+  const stopped = heldBack.map(({ name }) => name).join(", ")
+  if (readiness?.status === "outdated") {
+    return (
+      ` It serves the app only: the database is newer than it knows, so ${stopped} stay stopped. ` +
+      "Pages open, but saving a change can fail, and queued work waits. Fix this release and " +
+      "deploy again: that starts everything. Going back to the previous one takes a backup from " +
+      "before the migration, then a deploy of its commit."
+    )
+  }
   return (
-    " It serves the app only: the database is newer than it knows, so " +
-    `${heldBack.map(({ name }) => name).join(", ")} stay stopped. Pages open, but saving ` +
-    "a change can fail, and queued work waits. Fix this release and deploy again: that starts " +
-    "everything. Going back to the previous one takes a backup from before the migration, then a " +
-    "deploy of its commit."
+    ` It serves the app only: ${stopped} stay stopped, because ${unreadyReason(readiness)}. Queued ` +
+    "work waits. Check that the database answers, then deploy again: that starts everything."
   )
 }
 
@@ -399,11 +408,6 @@ function slotOfPorts(manifest: ProcessManifest): DeploySlot {
   const green = new Set<string>(Object.values(SLOT_PORTS.green).map(String))
   const ports = manifest.services.map((service) => optionOf(service, "--port"))
   return ports.some((port) => green.has(port ?? "")) ? "green" : "blue"
-}
-
-function optionOf(service: ProcessServiceManifest, option: string): string | undefined {
-  const at = service.args.indexOf(option)
-  return at >= 0 ? service.args[at + 1] : undefined
 }
 
 /** With nothing live, the slot after the last one used, so a stopped deployment alternates too. */
@@ -482,18 +486,10 @@ async function waitForReadiness(
   )?.http
   if (!api) return
   const url = `http://${api.host}:${api.port}${api.readinessPath}`
-  if (await becomesReady(url, host)) return
+  if ((await waitUntilReady(url, READY_ATTEMPTS, host)).status === "ready") return
 
   await printLogTail(slot, `${release.name}-api-0.log`, host)
   throw new Error(`[SshTarget] The API did not answer ${url} within ${READY_ATTEMPTS} seconds.`)
-}
-
-async function becomesReady(url: string, host: ReleaseHost): Promise<boolean> {
-  for (let attempt = 0; attempt < READY_ATTEMPTS; attempt++) {
-    if (await host.answers(url)) return true
-    await host.sleep(1_000)
-  }
-  return false
 }
 
 /** Every process the slot runs is up, and none has exited since it started. */
@@ -634,23 +630,24 @@ async function startLive(
   layout: DeploymentLayout,
   live: Live,
   host: ReleaseHost
-): Promise<Restarted> {
+): Promise<Readiness> {
   const web = { ...live, manifest: withWebOnly(live.manifest) }
-  const readyUrl = liveReadyUrl(web.manifest)
-  if (!readyUrl) {
+  const url = readyUrl(web.manifest)
+  if (!url) {
     throw new Error(
       "[SshTarget] The previous release stays stopped: it has no web server to tell whether it " +
         "still fits the database."
     )
   }
   await startUnit(layout, web, host)
-  if (!(await becomesReady(readyUrl, host))) return "webOnly"
+  const readiness = await waitUntilReady(url, READY_ATTEMPTS, host)
+  if (readiness.status !== "ready") return readiness
 
   const whole = { ...live, manifest: withEveryService(live.manifest) }
   await stopServices(layout, web, host)
   await writeLiveManifest(layout, whole, whole.manifest)
   await startUnit(layout, whole, host)
-  return "whole"
+  return readiness
 }
 
 /**
@@ -667,13 +664,6 @@ async function startUnit(layout: DeploymentLayout, live: Live, host: ReleaseHost
     await host.sleep(QUIET_MS)
     await assertHealthy(slotLayout(layout, live.slot), host, false)
   }
-}
-
-/** Where a live release says whether the database is the one it knows: `web`, and `api` before it. */
-function liveReadyUrl({ services }: ProcessManifest): string | null {
-  const web = services.find(({ name }) => name === "web" || name === "api")
-  const port = web && optionOf(web, "--port")
-  return port ? `http://${optionOf(web, "--host") ?? "127.0.0.1"}:${port}/ready` : null
 }
 
 /**
