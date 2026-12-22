@@ -47,6 +47,7 @@ interface PipelineReads {
 
 /** What a run that ended not ready waits for. */
 interface MissedInputs {
+  readonly datasetIds: readonly string[]
   /** The version that completed them, once every one of them has a version. */
   readonly arrived: DatasetVersion | undefined
 }
@@ -142,7 +143,11 @@ class TriggerRecovery {
     if (isActive(latest) || (counted && isActive(counted))) return false
 
     // The run that was asked for never happened, whatever this trigger's dataset holds.
-    if (missed?.arrived) return this.recover(trigger, missed.arrived, latest)
+    if (missed?.arrived) {
+      const awaited = await this.awaitsArrivalEvent(trigger.pipelineId, missed)
+      if (!awaited) await this.dispatch(trigger, missed.arrived, latest)
+      return false
+    }
 
     // The feed follows triggers only, so a pipeline that misses an input is looked at every pass.
     const settled = missed === undefined
@@ -152,20 +157,43 @@ class TriggerRecovery {
 
     if (counted && hasRead(counted, pipeline.stepsOfCounted, trigger, change)) return settled
 
-    return this.recover(trigger, change.version, latest)
+    const awaited =
+      this.isFresh(change.version) && (await this.awaitsEvent(trigger.datasetId, pipeline))
+    if (!awaited) await this.dispatch(trigger, change.version, latest)
+
+    // Not settled by a dispatch either: the next pass sees the run it started, which may be
+    // cancelled.
+    return false
   }
 
-  /** Never settles the trigger: the next pass sees the run this starts, which may be cancelled. */
-  private async recover(
-    trigger: DatasetTrigger,
-    version: DatasetVersion,
-    latest: PipelineRunRecord
-  ): Promise<false> {
-    // Its event is most likely on its way: firing now would start a second run beside its own.
-    if (this.now() - version.createdAt.getTime() < RECOVERY_INTERVAL_MS) return false
+  /** Whether one of the inputs that arrived is a trigger whose own event may still run it. */
+  private async awaitsArrivalEvent(pipelineId: string, missed: MissedInputs): Promise<boolean> {
+    for (const datasetId of missed.datasetIds) {
+      const triggers = this.triggersByDatasetId.get(datasetId) ?? []
+      if (!triggers.some((trigger) => trigger.pipelineId === pipelineId)) continue
 
-    await this.dispatch(trigger, version, latest)
+      if (await this.awaitsEvent(datasetId)) return true
+    }
+
     return false
+  }
+
+  /**
+   * Whether the event of a change the pipeline did not read is most likely on its way: firing now
+   * would start a second run beside its own. The oldest such change decides, not the newest: a
+   * dataset that changes every few seconds always has a fresh one. With no `pipeline`, none of the
+   * dataset's changes was read.
+   */
+  private async awaitsEvent(datasetId: string, pipeline?: PipelineReads): Promise<boolean> {
+    const versions = await this.input.lakeStorage.listVersions(datasetId, CHANGE_LOOKBACK)
+    const unread = pipeline ? unreadVersions(versions, pipeline, datasetId) : versions
+    const oldest = unread.filter(firesUpdated).at(-1)
+
+    return oldest !== undefined && this.isFresh(oldest)
+  }
+
+  private isFresh(version: DatasetVersion): boolean {
+    return this.now() - version.createdAt.getTime() < RECOVERY_INTERVAL_MS
   }
 
   private async dispatch(
@@ -227,14 +255,15 @@ class TriggerRecovery {
     for (const run of runs) {
       if (!endedNotReady(run)) continue
 
+      const datasetIds = missedDatasetIds(run)
       const versions: (DatasetVersion | null)[] = []
-      for (const datasetId of missedDatasetIds(run)) {
+      for (const datasetId of datasetIds) {
         versions.push(await this.input.lakeStorage.getLatestVersion(datasetId))
       }
 
       const present = versions.filter((version) => version !== null)
       const complete = present.length === versions.length
-      missed.set(run.id, { arrived: complete ? newest(present) : undefined })
+      missed.set(run.id, { datasetIds, arrived: complete ? newest(present) : undefined })
     }
 
     return missed
@@ -363,12 +392,41 @@ function hasRead(
   trigger: DatasetTrigger,
   change: DatasetChange
 ): boolean {
-  const pins = steps.flatMap((step) =>
-    step.inputs.filter((input) => input.datasetId === trigger.datasetId)
-  )
-  if (pins.length > 0) return pins.every((pin) => change.sameRows.has(pin.versionId))
+  const pins = pinnedVersionIds(steps, trigger.datasetId)
+  if (pins.length > 0) return pins.every((versionId) => change.sameRows.has(versionId))
 
-  return change.version.createdAt <= (run.startedAt ?? run.queuedAt)
+  return existedAtStart(change.version, run)
+}
+
+/** Of `versions`, newest first, those the pipeline's last run did not read, as `hasRead` counts. */
+function unreadVersions(
+  versions: readonly DatasetVersion[],
+  { counted, stepsOfCounted }: PipelineReads,
+  datasetId: string
+): readonly DatasetVersion[] {
+  if (!counted) return versions
+
+  const pins = pinnedVersionIds(stepsOfCounted, datasetId)
+  if (pins.length === 0) return versions.filter((version) => !existedAtStart(version, counted))
+
+  // The oldest of them: a change every step must have seen is unread as long as one has not.
+  const read = Math.max(
+    ...pins.map((versionId) => versions.findIndex((version) => version.versionId === versionId))
+  )
+  return read === -1 ? versions : versions.slice(0, read)
+}
+
+function pinnedVersionIds(
+  steps: readonly PipelineStepRunRecord[],
+  datasetId: string
+): readonly string[] {
+  return steps.flatMap((step) =>
+    step.inputs.filter((input) => input.datasetId === datasetId).map((input) => input.versionId)
+  )
+}
+
+function existedAtStart(version: DatasetVersion, run: PipelineRunRecord): boolean {
+  return version.createdAt <= (run.startedAt ?? run.queuedAt)
 }
 
 /**
