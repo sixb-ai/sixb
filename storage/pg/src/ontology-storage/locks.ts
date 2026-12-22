@@ -132,8 +132,8 @@ export class PgCommitLocks {
 
   /**
    * Objects a commit comes to read later, such as the other ends of a deleted object's links. One it
-   * was to create, and now only asks whether it exists, is one it leaves absent: from then on it
-   * relies on the absence.
+   * was to create, and reads again for its existence alone, is one it leaves absent: from then on
+   * it relies on the absence.
    */
   async lockObjects(
     projectId: string,

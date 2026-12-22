@@ -321,16 +321,17 @@ existing. Whoever holds an object as deleted therefore holds back every change t
   every commit that could create an object of that type until it ends. Commits that only rely on
   absences never wait for each other.
 - **It relies on it and may end it**. A restore brings the object back if its source still holds it,
-  and nothing otherwise; an edit may create an object and delete it. It holds back both others and
-  its own kind, so the restores of a type run one after the other. Without that, two restores of
-  linked objects would each find the other end missing, and the link would be lost.
+  and nothing otherwise. It holds back both others and its own kind, so the restores of a type run
+  one after the other. Without that, two restores of linked objects would each find the other end
+  missing, and the link would be lost.
 
 A commit that creates an object it also expects missing, as a get-or-create does, holds it as its
 creator: relying on it, two of them that each create what the other expects missing would both commit.
 
-A chunk of a projection holds the objects it asserts as their creator, then may leave one out, whose
-unique value another object holds. If it links to that object, which does not exist, it relies on the
-absence from then on: it takes the rest of the type's absence locks and reads the object again.
+A creator may leave its object absent after all: an edit refuses one operation of a batch, or deletes
+what it created; a chunk leaves out an object whose unique value another holds, and still links to it.
+It then relies on the absence, for the links it read or wrote. It takes the rest of the type's
+absence locks and reads the object again: one created since starts the commit again.
 
 **Losing anyway.** Commits that lock the same objects in crossing orders deadlock, and PostgreSQL ends
 one. An insert or a revision check can find that another commit got there first. Core runs such a

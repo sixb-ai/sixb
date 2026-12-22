@@ -597,10 +597,10 @@ export function runConcurrentCommitsContractSuite<TStorage extends Storage>(
       })
     }
 
-    // In the two tests below a commit names an object it could create, and leaves it absent beside a
-    // link that waits for it. The commit that creates the object has to find that link.
+    // In the tests below a commit was to create an object, and leaves it absent beside a link that
+    // waits for it. Whichever commit creates the object has to find that link, and keep it. Removal
+    // proof, for PostgreSQL: have `holdLeftAbsent` return at once.
 
-    // Removal proof, for PostgreSQL: in `editObjectLocks`, let `mayCreate` hold restores alone.
     test("keeps the link to an object an edit creates and deletes while another creates it", async () => {
       await withDevices(["a"], async (storage) => {
         const race = await overlap(
@@ -614,8 +614,27 @@ export function runConcurrentCommitsContractSuite<TStorage extends Storage>(
       })
     })
 
-    // The projection leaves `b` out, whose serial another device holds, and links `a` to it. Removal
-    // proof, for PostgreSQL: drop `holdMissingTargets` from `applyInTransaction`.
+    // A batch goes on without the item it refuses, here for its serial. It read `b` as missing, and
+    // reads the links of `b` next: those the projection just made would go with it.
+    test("keeps the links of an object a projection creates while an edit is refused it", async () => {
+      await withDevices(["a", "holder"], async (storage) => {
+        await writer(storage, "serial").edit([patch("holder", { serial: "s-1" })])
+        await projectLink(storage, "peers", "a", "b")
+
+        const race = await overlap(
+          storage,
+          (first) => first.editEach([upsert("b", { serial: "s-1" })]),
+          (second) => second.project(devices, 1, [asserted("b")]),
+          { holdFirstAfterReading: ({ objects }) => objects.length > 0 }
+        )
+
+        expect(race).toMatchObject({ first: "committed", second: "committed" })
+        expect(await device(storage, "b")).toMatchObject({ properties: { name: "projected" } })
+        expect(await links(storage, "a")).toEqual(["peers:b"])
+      })
+    })
+
+    // The projection leaves `b` out, whose serial another device holds, and links `a` to it.
     test("keeps the link to an object a projection leaves out while an edit creates it", async () => {
       await withDevices(["holder"], async (storage) => {
         await writer(storage, "serial").edit([patch("holder", { serial: "s-1" })])
@@ -762,6 +781,9 @@ function writer(
         expectedLinkScopes: expected.linkScopes ?? [],
         expectedUnclaimedValues: expected.freeValues ?? [],
       }),
+    /** Each operation on its own: one refused leaves the others. */
+    editEach: (operations: readonly OntologyEditOperation[]) =>
+      materializer.edits.commit({ mode: "continue", source, operations }),
     append: (primaryId: string, at: string, value: number) =>
       materializer.telemetry.append({
         source,

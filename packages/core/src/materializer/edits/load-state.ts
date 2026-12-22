@@ -1,5 +1,6 @@
 import type { OntologyObjectRef } from "../../materialization/model"
 import { linkRefKey, objectRefKey } from "../../materialization/refs"
+import type { OntologyRegistry } from "../../ontology"
 import type {
   IncidentLinkKind,
   MaterializationLinkState,
@@ -130,6 +131,20 @@ function appearingObjects(
 
 function distinctObjects(refs: readonly OntologyObjectRef[]): OntologyObjectRef[] {
   return [...new Map(refs.map((ref) => [objectRefKey(ref), ref])).values()]
+}
+
+/**
+ * Those that still don't exist once the operations applied: one was refused, or deleted what
+ * another created. The edit read their links as those of missing objects.
+ */
+export function leftAbsent(
+  ontology: OntologyRegistry,
+  operations: Parameters<typeof buildEditReadSet>[1],
+  objects: EditWorkingState["objects"]
+): OntologyObjectRef[] {
+  return appearingObjects(operations, objects).filter(
+    (ref) => !resolveObject(ontology, objects.get(objectRefKey(ref))!)
+  )
 }
 
 function isRevivingObjectOperation(

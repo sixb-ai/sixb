@@ -146,7 +146,7 @@ export interface MaterializationStateRequestChunk {
   readonly objects: readonly OntologyObjectRef[]
   /**
    * Of `objects`, those read only to know whether they exist, as the target of a link. One found
-   * absent stays so until the commit ends, even one the commit was to create and leaves out.
+   * absent stays so until the commit ends, even if the commit was to create it.
    */
   readonly existenceOnly?: readonly OntologyObjectRef[]
   readonly links: readonly OntologyLinkRef[]
@@ -468,13 +468,11 @@ export interface MaterializationObjectLocks {
   readonly writes?: readonly OntologyObjectRef[]
   /**
    * Written, and brought into existence when they are absent. Two commits may name one object here:
-   * they meet as they write it, or an edit of it that keeps it absent.
+   * they meet as they write it, or an edit of it that keeps it absent. A commit that leaves one
+   * absent in the end reads it again, `existenceOnly`, and relies on its absence from then on.
    */
   readonly creates?: readonly OntologyObjectRef[]
-  /**
-   * Written, and brought into existence or left absent, as what the commit finds decides: an object
-   * it restores, or one it creates and deletes. It may also be named in `creates`.
-   */
+  /** Written, and brought into existence or left absent, as what the commit finds decides. */
   readonly mayCreate?: readonly OntologyObjectRef[]
   readonly deletes?: readonly OntologyObjectRef[]
 }

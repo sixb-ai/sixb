@@ -83,3 +83,26 @@ export async function loadState(
   }
   return result
 }
+
+/**
+ * Holds the absence of objects a commit was to create and leaves absent, as an operation it refused
+ * or a root it left out. Locked as their creator, it would let another create them beside it, and
+ * what it decided from their absence, their links above all, would not hold. Reading them again for
+ * their existence alone says that it relies on it: one created since starts the commit again.
+ */
+export async function holdLeftAbsent(
+  context: Pick<MaterializerContext, "batching">,
+  storage: OntologyMaterializationStorage,
+  session: MaterializationSession,
+  refs: readonly OntologyObjectRef[]
+): Promise<void> {
+  if (refs.length === 0) return
+
+  await loadState(context, storage, session, {
+    objects: refs,
+    existenceOnly: refs,
+    links: [],
+    linkScopes: [],
+    points: [],
+  })
+}
