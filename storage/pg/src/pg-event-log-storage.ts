@@ -20,7 +20,7 @@ import type {
   ReadEventsInput,
   TrimEventsInput,
 } from "@sixb/core/storage"
-import { type PgStoreClient, runPgTransaction } from "./transactions"
+import { type PgStoreClient, runPgRead, runPgTransaction } from "./transactions"
 
 /** How many events a read of some types looks at before it answers, however few match. */
 const FILTERED_SCAN_EVENTS = 2_000
@@ -253,28 +253,32 @@ export class PgEventLogStorage implements EventLogStorage {
   /** Forgets whole batches, the oldest first, in transactions that each delete a bounded part. */
   async trim(input: TrimEventsInput): Promise<number> {
     await placeBatches(this.sql, input.projectId)
-    const [oldest] = await this.sql<{ position: string | null }[]>`
-      SELECT max(placed.position) AS position
-      FROM (
-        SELECT position, events, committed_at, sum(bytes) OVER (
-          ORDER BY position DESC ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
-        ) AS newer_bytes
-        FROM event_log_placements
-        WHERE project_id = ${input.projectId} AND position IS NOT NULL
-      ) AS placed
-      LEFT JOIN (
-        SELECT position, rank FROM event_log_readers
-        WHERE project_id = ${input.projectId}
-        ORDER BY position, rank
-        LIMIT 1
-      ) AS slowest ON true
-      WHERE committed_at < clock_timestamp() - ${input.maxAgeMs}::float8 * interval '1 millisecond'
-        OR newer_bytes >= CASE
-          WHEN (placed.position, placed.events) > (slowest.position, slowest.rank)
-          THEN ${input.maxUnreadBytes}::bigint
-          ELSE ${input.maxBytes}::bigint
-        END
-    `
+    const [oldest] = await runPgRead(
+      this.sql,
+      "scan",
+      (sql) => sql<{ position: string | null }[]>`
+        SELECT max(placed.position) AS position
+        FROM (
+          SELECT position, events, committed_at, sum(bytes) OVER (
+            ORDER BY position DESC ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+          ) AS newer_bytes
+          FROM event_log_placements
+          WHERE project_id = ${input.projectId} AND position IS NOT NULL
+        ) AS placed
+        LEFT JOIN (
+          SELECT position, rank FROM event_log_readers
+          WHERE project_id = ${input.projectId}
+          ORDER BY position, rank
+          LIMIT 1
+        ) AS slowest ON true
+        WHERE committed_at < clock_timestamp() - ${input.maxAgeMs}::float8 * interval '1 millisecond'
+          OR newer_bytes >= CASE
+            WHEN (placed.position, placed.events) > (slowest.position, slowest.rank)
+            THEN ${input.maxUnreadBytes}::bigint
+            ELSE ${input.maxBytes}::bigint
+          END
+      `
+    )
     if (!oldest?.position) return 0
 
     let removed = 0
@@ -409,29 +413,33 @@ class PgEventReaderStorage implements EventReaderStorage {
 
   async lag(input: EventReaderInput): Promise<EventReaderLag | null> {
     await placeBatches(this.sql, input.projectId)
-    const [row] = await this.sql<
-      { lane: string; events: string; since: Date | string | null; missed: boolean }[]
-    >`
-      SELECT slowest.lane,
-        coalesce(sum(
-          placed.events - CASE WHEN placed.position = slowest.position THEN slowest.rank ELSE 0 END
-        ), 0) AS events,
-        min(placed.committed_at) AS since,
-        EXISTS (
-          SELECT FROM event_log_trims AS trimmed
-          WHERE trimmed.project_id = slowest.project_id
-            AND (trimmed.position, trimmed.rank) > (slowest.position, slowest.rank)
-        ) AS missed
-      FROM (
-        SELECT * FROM event_log_readers
-        WHERE project_id = ${input.projectId} AND reader = ${input.reader}
-        ORDER BY position, rank, lane
-        LIMIT 1
-      ) AS slowest
-      LEFT JOIN event_log_placements AS placed ON placed.project_id = slowest.project_id
-        AND (placed.position, placed.events) > (slowest.position, slowest.rank)
-      GROUP BY slowest.project_id, slowest.lane, slowest.position, slowest.rank
-    `
+    const [row] = await runPgRead(
+      this.sql,
+      "scan",
+      (sql) => sql<
+        { lane: string; events: string; since: Date | string | null; missed: boolean }[]
+      >`
+        SELECT slowest.lane,
+          coalesce(sum(
+            placed.events - CASE WHEN placed.position = slowest.position THEN slowest.rank ELSE 0 END
+          ), 0) AS events,
+          min(placed.committed_at) AS since,
+          EXISTS (
+            SELECT FROM event_log_trims AS trimmed
+            WHERE trimmed.project_id = slowest.project_id
+              AND (trimmed.position, trimmed.rank) > (slowest.position, slowest.rank)
+          ) AS missed
+        FROM (
+          SELECT * FROM event_log_readers
+          WHERE project_id = ${input.projectId} AND reader = ${input.reader}
+          ORDER BY position, rank, lane
+          LIMIT 1
+        ) AS slowest
+        LEFT JOIN event_log_placements AS placed ON placed.project_id = slowest.project_id
+          AND (placed.position, placed.events) > (slowest.position, slowest.rank)
+        GROUP BY slowest.project_id, slowest.lane, slowest.position, slowest.rank
+      `
+    )
     if (!row) return null
     return {
       lane: row.lane,
