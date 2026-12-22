@@ -1,32 +1,30 @@
 import { reportOrchestratorEventsMissed } from "@sixb/core/internal/error-reporting"
 import { createSixbError } from "@sixb/core/internal/errors"
 import {
+  type EventLane,
   ORCHESTRATOR_READER,
   readEventsAs,
   type StoredDomainEvent,
 } from "@sixb/core/internal/events"
 import { evaluateEventSchedule } from "@sixb/core/internal/schedules"
 import { Worker } from "@sixb/core/internal/workers"
-import {
-  type DispatchBatch,
-  type DispatchJob,
-  type DispatchOutcome,
-  JobDispatch,
-} from "./job-dispatch"
+import { lanesOf } from "./compile-routes"
+import { type DispatchJob, type DispatchOutcome, JobDispatch } from "./job-dispatch"
 import { routeKeysForEvent } from "./route-key"
 import type {
   OrchestratorDispatch,
   OrchestratorDispatchers,
   OrchestratorEventScheduleBinding,
   OrchestratorEventScheduleTarget,
+  OrchestratorLane,
   OrchestratorRoutes,
   OrchestratorRuntimeOptions,
-  WorkflowDispatcherPort,
   WorkflowDispatchInput,
 } from "./types"
 
 export class OrchestratorWorker extends Worker {
   private readonly options: OrchestratorRuntimeOptions
+  private readonly lanes: readonly OrchestratorLane[]
   private placed: () => void = () => {}
   private readonly reading = new Promise<void>((resolve) => {
     this.placed = resolve
@@ -38,58 +36,70 @@ export class OrchestratorWorker extends Worker {
     }
     super()
     this.options = options
-    for (const key of ["syncs", "pipelines", "projections", "workflows"] as const) {
-      if (hasDispatcherRoutes(options.routes, key)) requireDispatcher(options, key)
-    }
+    this.lanes = lanesOf(options.routes)
+    for (const { dispatcher } of this.lanes) requireDispatcher(options, dispatcher)
   }
 
-  /** Resolves once it has its place in the log: it starts what is logged from then on. */
+  /** Resolves once it has its places in the log: it starts what is logged from then on. */
   async start(): Promise<void> {
     await super.start()
     await Promise.race([this.reading, this.wait()])
   }
 
   /**
-   * One named reader, whose place storage keeps: a restart goes on from there, and reads again what
-   * the last run left unfinished. It keeps up with the log even with nothing to start, so a schedule
-   * a deploy adds starts with the next event.
+   * One named reader, with a lane for each thing it starts. Storage keeps their places: a restart
+   * goes on from there, and reads again what the last run left unfinished.
    */
   protected async run(signal: AbortSignal): Promise<void> {
-    const { events, projectId, reporter, routes } = this.options
-    const dispatch = new JobDispatch({ projectId, reporter, signal })
-    const missed = new MissedEvents(this.options)
-
-    const reader = await readEventsAs(
-      events,
-      {
-        reader: ORCHESTRATOR_READER,
-        types: [...new Set([...routes.values()].map((route) => route.eventType))],
-        onTrimmed: ({ lastTrimmedCursor }) => missed.upTo(lastTrimmedCursor),
-      },
-      (batch) => {
-        missed.read()
-        return dispatch.all(jobsOf(this.options, batch))
-      }
-    )
+    const reader = await readEventsAs(this.options.events, {
+      reader: ORCHESTRATOR_READER,
+      lanes: this.lanes.map((lane) => this.eventLane(lane, signal)),
+    })
     this.placed()
 
     await waitForAbort(signal)
-    await dispatch.drain()
     await reader.stop()
+  }
+
+  /** Dispatches what one target's events ask for, in the log's order. */
+  private eventLane(lane: OrchestratorLane, signal: AbortSignal): EventLane {
+    const { target, dispatcher, routes } = lane
+    const { projectId, reporter } = this.options
+    const missed = new MissedEvents({ projectId, reporter, target })
+    const dispatch = new JobDispatch<RunJob>({
+      projectId,
+      reporter,
+      target,
+      signal,
+      dispatchMany: dispatcher === "workflows" ? workflowBatches(this.options) : null,
+    })
+
+    return {
+      name: target,
+      types: [...new Set([...routes.values()].map((route) => route.eventType))],
+      onTrimmed: ({ lastTrimmedCursor }) => missed.upTo(lastTrimmedCursor),
+      handle: (events) => {
+        missed.read()
+        return dispatch.all(events.flatMap((event) => jobsOf(this.options, routes, event)))
+      },
+    }
   }
 }
 
 /**
- * Reports the events the log discarded before they were read: what they would have started never
- * starts. A reader that stays behind retention is told again before each batch it reads. That is one
- * gap, reported once: the next is reported after a batch arrives with nothing missed before it.
+ * Reports the events the log discarded before they were read for a target: what they would have
+ * started never starts. A lane that stays behind retention is told again before each batch it reads.
+ * That is one gap, reported once: the next is reported after a batch arrives with nothing missed
+ * before it.
  */
 class MissedEvents {
   private inGap = false
   private sinceBatch = false
 
   constructor(
-    private readonly options: Pick<OrchestratorRuntimeOptions, "projectId" | "reporter">
+    private readonly options: Pick<OrchestratorRuntimeOptions, "projectId" | "reporter"> & {
+      readonly target: string
+    }
   ) {}
 
   upTo(lastTrimmedCursor: string): void {
@@ -97,8 +107,8 @@ class MissedEvents {
     if (this.inGap) return
 
     this.inGap = true
-    const { projectId, reporter } = this.options
-    reportOrchestratorEventsMissed(reporter, { projectId, lastTrimmedCursor })
+    const { projectId, reporter, target } = this.options
+    reportOrchestratorEventsMissed(reporter, { projectId, target, lastTrimmedCursor })
   }
 
   /** A batch arrived. */
@@ -108,152 +118,101 @@ class MissedEvents {
   }
 }
 
-/** What each event starts, in the order of the events. */
+interface RunJob extends DispatchJob {
+  /** The workflow run it asks for, or null when its event matches nothing. */
+  readonly workflowRun?: () => WorkflowDispatchInput | null
+}
+
+/** What an event asks of the target these routes lead to. */
 function jobsOf(
   options: OrchestratorRuntimeOptions,
-  events: readonly StoredDomainEvent[]
-): readonly DispatchJob[] {
-  const admissions = new Map<string, WorkflowAdmissions>()
-
-  return events.flatMap((event) => [
-    ...directJobs(options, event),
-    ...eventScheduleJobs(options, event, admissions),
-  ])
-}
-
-function directJobs(
-  options: OrchestratorRuntimeOptions,
+  routes: OrchestratorRoutes,
   event: StoredDomainEvent
-): readonly DispatchJob[] {
-  return routeKeysForEvent(event).flatMap((key) =>
-    (options.routes.get(key)?.dispatches ?? []).map((item) => ({
-      event,
-      target: directTarget(item),
-      dispatch: () => dispatchDirect(options, event, item),
-    }))
-  )
+): readonly RunJob[] {
+  const matching = routeKeysForEvent(event).flatMap((key) => routes.get(key) ?? [])
+
+  return [
+    ...matching.flatMap(({ dispatches }) =>
+      dispatches.map((item) => directJob(options, event, item))
+    ),
+    ...matching.flatMap(({ eventSchedules = [] }) =>
+      eventSchedules.flatMap((binding) =>
+        binding.targets.map((target) => eventScheduleJob(options, event, binding, target))
+      )
+    ),
+  ]
 }
 
-/**
- * One job per event and target. The runs a batch starts of one workflow are admitted together, when
- * its dispatcher can: whichever schedule starts them, the runs of one key keep the events' order.
- */
-function eventScheduleJobs(
+function directJob(
   options: OrchestratorRuntimeOptions,
   event: StoredDomainEvent,
-  admissions: Map<string, WorkflowAdmissions>
-): readonly DispatchJob[] {
-  return routeKeysForEvent(event).flatMap((key) =>
-    (options.routes.get(key)?.eventSchedules ?? []).flatMap((binding) =>
-      binding.targets.map((target) => {
-        const job: DispatchJob = {
-          event,
-          target: eventScheduleTarget(target),
-          dispatch: () => dispatchEventSchedule(options, event, binding, target),
-        }
-        if (target.dispatcher !== "workflows") return job
-
-        const dispatcher = options.dispatchers.workflows
-        if (!dispatcher?.dispatchMany) return job
-
-        let batch = admissions.get(target.workflowId)
-        if (!batch) {
-          batch = new WorkflowAdmissions(dispatcher)
-          admissions.set(target.workflowId, batch)
-        }
-        return batch.add(job, () => workflowScheduleRequest(options, event, binding, target))
-      })
-    )
-  )
+  item: OrchestratorDispatch
+): RunJob {
+  if (item.dispatcher === "workflows") {
+    return workflowJob(options, event, () => cronWorkflowRun(options, event, item))
+  }
+  return { event, dispatch: () => dispatchDirect(options, event, item) }
 }
 
-/**
- * The runs of one workflow that one batch of events starts. Each job's request
- * is read from its event as the batch goes out, as a job that goes alone reads it.
- */
-class WorkflowAdmissions implements DispatchBatch {
-  private readonly requests = new Map<DispatchJob, () => WorkflowDispatchInput | null>()
-
-  constructor(private readonly dispatcher: WorkflowDispatcherPort) {}
-
-  /** `job`, admitted with this batch: `request` reads what it asks for, or null when it matches nothing. */
-  add(job: Omit<DispatchJob, "batch">, request: () => WorkflowDispatchInput | null): DispatchJob {
-    const batched: DispatchJob = { ...job, batch: this }
-    this.requests.set(batched, request)
-    return batched
+function eventScheduleJob(
+  options: OrchestratorRuntimeOptions,
+  event: StoredDomainEvent,
+  binding: OrchestratorEventScheduleBinding,
+  target: OrchestratorEventScheduleTarget
+): RunJob {
+  if (target.dispatcher === "workflows") {
+    return workflowJob(options, event, () =>
+      workflowScheduleRequest(options, event, binding, target)
+    )
   }
+  return { event, dispatch: () => dispatchEventSchedule(options, event, binding, target) }
+}
 
-  async admit(jobs: readonly DispatchJob[]): Promise<readonly DispatchOutcome[]> {
+/** `workflowRun` reads what to ask for from the event, at each attempt. */
+function workflowJob(
+  options: OrchestratorRuntimeOptions,
+  event: StoredDomainEvent,
+  workflowRun: () => WorkflowDispatchInput | null
+): RunJob {
+  return {
+    event,
+    workflowRun,
+    dispatch: async () => {
+      const run = workflowRun()
+      if (run) await requireDispatcher(options, "workflows").dispatch(run)
+    },
+  }
+}
+
+/** Queues runs of one workflow together, or null when its dispatcher takes one at a time. */
+function workflowBatches(
+  options: OrchestratorRuntimeOptions
+): ((jobs: readonly RunJob[]) => Promise<readonly DispatchOutcome[]>) | null {
+  const dispatcher = requireDispatcher(options, "workflows")
+  const dispatchMany = dispatcher.dispatchMany?.bind(dispatcher)
+  if (!dispatchMany) return null
+
+  return async (jobs) => {
     const outcomes: DispatchOutcome[] = jobs.map(() => null)
-    const asked: { readonly index: number; readonly request: WorkflowDispatchInput }[] = []
+    const asked: { readonly index: number; readonly run: WorkflowDispatchInput }[] = []
 
     for (const [index, job] of jobs.entries()) {
       try {
-        const request = this.requests.get(job)
-        if (!request) {
-          throw new Error(
-            `[SixbOrchestrator] Job for event '${job.event.id}' is not in this batch.`
-          )
-        }
-
-        const asks = request()
-        if (asks) asked.push({ index, request: asks })
+        const run = job.workflowRun?.()
+        if (run) asked.push({ index, run })
       } catch (error) {
         outcomes[index] = { error }
       }
     }
-
     if (asked.length === 0) return outcomes
-    if (!this.dispatcher.dispatchMany) {
-      throw new Error("[SixbOrchestrator] The workflow dispatcher cannot admit a batch.")
-    }
 
-    const settled = await this.dispatcher.dispatchMany(asked.map(({ request }) => request))
+    const settled = await dispatchMany(asked.map(({ run }) => run))
     for (const [position, { index }] of asked.entries()) {
       const result = settled[position]
       if (result?.status === "rejected") outcomes[index] = { error: result.reason }
     }
     return outcomes
   }
-}
-
-function directTarget(item: OrchestratorDispatch): string {
-  switch (item.dispatcher) {
-    case "syncs":
-      return `sync:${item.request.payload.syncId}`
-    case "pipelines":
-      return `pipeline:${item.request.payload.pipelineId}`
-    case "projections":
-      return `projection:${item.request.payload.projectionId}`
-    case "workflows":
-      return `workflow:${item.request.payload.workflowId}`
-  }
-}
-
-function eventScheduleTarget(target: OrchestratorEventScheduleTarget): string {
-  switch (target.dispatcher) {
-    case "syncs":
-      return `sync:${target.syncId}`
-    case "pipelines":
-      return `pipeline:${target.pipelineId}`
-    case "workflows":
-      return `workflow:${target.workflowId}`
-  }
-}
-
-async function dispatchEventSchedule(
-  options: OrchestratorRuntimeOptions,
-  sourceEvent: StoredDomainEvent,
-  binding: OrchestratorEventScheduleBinding,
-  target: OrchestratorEventScheduleTarget
-): Promise<void> {
-  const scheduleId = binding.schedule.id
-  const match = readsEvent(options, sourceEvent, scheduleId, () =>
-    evaluateEventSchedule(binding.schedule, sourceEvent)
-  )
-  if (!match) return
-
-  await dispatchEventScheduleTarget(options, sourceEvent, scheduleId, match.event, target)
 }
 
 /**
@@ -288,7 +247,7 @@ function readsEvent<T>(
 async function dispatchDirect(
   options: OrchestratorRuntimeOptions,
   sourceEvent: StoredDomainEvent,
-  item: OrchestratorDispatch
+  item: Exclude<OrchestratorDispatch, { readonly dispatcher: "workflows" }>
 ): Promise<void> {
   switch (item.dispatcher) {
     case "syncs": {
@@ -376,47 +335,54 @@ async function dispatchDirect(
       })
       return
     }
-    case "workflows": {
-      if (sourceEvent.type !== "schedule.triggered") {
-        throw createSixbError(
-          "internal.unexpected",
-          `[SixbOrchestrator] Direct workflow route received unsupported event '${sourceEvent.type}'.`,
-          {
-            details: {
-              projectId: options.projectId,
-              workflowId: item.request.payload.workflowId,
-              sourceEventId: sourceEvent.id,
-              sourceEventType: sourceEvent.type,
-            },
-          }
-        )
-      }
-      const scheduleId = sourceEvent.payload.scheduleId
-      await requireDispatcher(options, "workflows").dispatch({
-        workflowId: item.request.payload.workflowId,
-        runId: scheduleConsumerRunId(
-          "workflow",
-          item.request.payload.workflowId,
-          scheduleId,
-          sourceEvent.id
-        ),
-        input: item.request.payload.input,
-        scheduleId,
-        source: { type: "schedule", eventId: sourceEvent.id },
-        correlationId: correlationIdForEvent(sourceEvent),
-      })
-      return
-    }
   }
 }
 
-async function dispatchEventScheduleTarget(
+/** The run of a workflow a cron occurrence asks for. */
+function cronWorkflowRun(
   options: OrchestratorRuntimeOptions,
   sourceEvent: StoredDomainEvent,
-  scheduleId: string,
-  event: unknown,
-  target: OrchestratorEventScheduleTarget
+  item: Extract<OrchestratorDispatch, { readonly dispatcher: "workflows" }>
+): WorkflowDispatchInput {
+  const { workflowId, input } = item.request.payload
+  if (sourceEvent.type !== "schedule.triggered") {
+    throw createSixbError(
+      "internal.unexpected",
+      `[SixbOrchestrator] Direct workflow route received unsupported event '${sourceEvent.type}'.`,
+      {
+        details: {
+          projectId: options.projectId,
+          workflowId,
+          sourceEventId: sourceEvent.id,
+          sourceEventType: sourceEvent.type,
+        },
+      }
+    )
+  }
+
+  const { scheduleId } = sourceEvent.payload
+  return {
+    workflowId,
+    runId: scheduleConsumerRunId("workflow", workflowId, scheduleId, sourceEvent.id),
+    input,
+    scheduleId,
+    source: { type: "schedule", eventId: sourceEvent.id },
+    correlationId: correlationIdForEvent(sourceEvent),
+  }
+}
+
+async function dispatchEventSchedule(
+  options: OrchestratorRuntimeOptions,
+  sourceEvent: StoredDomainEvent,
+  binding: OrchestratorEventScheduleBinding,
+  target: Exclude<OrchestratorEventScheduleTarget, { readonly dispatcher: "workflows" }>
 ): Promise<void> {
+  const scheduleId = binding.schedule.id
+  const match = readsEvent(options, sourceEvent, scheduleId, () =>
+    evaluateEventSchedule(binding.schedule, sourceEvent)
+  )
+  if (!match) return
+
   switch (target.dispatcher) {
     case "syncs":
       await requireDispatcher(options, "syncs").dispatch({
@@ -442,11 +408,6 @@ async function dispatchEventScheduleTarget(
         source: { type: "event", eventId: sourceEvent.id },
         correlationId: correlationIdForEvent(sourceEvent),
       })
-      return
-    case "workflows":
-      await requireDispatcher(options, "workflows").dispatch(
-        workflowRunRequest(options, sourceEvent, scheduleId, event, target)
-      )
       return
   }
 }
@@ -526,23 +487,6 @@ function correlationIdForEvent(event: StoredDomainEvent): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
-}
-
-function hasDispatcherRoutes(
-  routes: OrchestratorRoutes,
-  key: keyof OrchestratorDispatchers
-): boolean {
-  for (const route of routes.values()) {
-    if (route.dispatches.some((item) => item.dispatcher === key)) return true
-    if (
-      route.eventSchedules?.some((binding) =>
-        binding.targets.some((target) => target.dispatcher === key)
-      )
-    ) {
-      return true
-    }
-  }
-  return false
 }
 
 export function requireDispatcher<TKey extends keyof OrchestratorDispatchers>(

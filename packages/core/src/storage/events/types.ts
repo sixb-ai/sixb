@@ -64,22 +64,36 @@ export interface EventReaderInput {
   readonly reader: string
 }
 
-/** What a named reader has left to read. */
+/** What a named reader has left to read, in its lane that is furthest behind. */
 export interface EventReaderLag {
+  readonly lane: string
   readonly events: number
   /** When the oldest of them was committed. Null when there is none. */
   readonly since: Date | null
-  /** The log forgot events this reader had not read: they are not among those it has left. */
+  /** The log forgot events this lane had not read: they are not among those it has left. */
   readonly missed: boolean
 }
 
-/** How far each named reader got, kept with the log so a restart continues where it was. */
+/**
+ * How far each named reader got, kept with the log so a restart continues where it was. A reader
+ * reads in lanes, each with its own place, so one that is slow holds back no other.
+ */
 export interface EventReaderStorage {
-  /** Null until the reader first advances. */
-  position(input: EventReaderInput): Promise<EventCursor | null>
-  /** Never goes back: an earlier cursor changes nothing. */
-  advance(input: EventReaderInput & { readonly cursor: EventCursor }): Promise<void>
-  /** Null until the reader first advances. */
+  /**
+   * Where each of these lanes, the only ones the reader now has, goes on from. A new one starts at
+   * the end of the log, and one that is not named is forgotten.
+   */
+  open(
+    input: EventReaderInput & { readonly lanes: readonly string[] }
+  ): Promise<ReadonlyMap<string, EventCursor>>
+  /**
+   * Moves lanes to their places, in one write. None goes back: an earlier cursor changes nothing.
+   * One that was forgotten stays so.
+   */
+  advance(
+    input: EventReaderInput & { readonly places: ReadonlyMap<string, EventCursor> }
+  ): Promise<void>
+  /** Null when the reader has no lane. */
   lag(input: EventReaderInput): Promise<EventReaderLag | null>
 }
 

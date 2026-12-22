@@ -81,7 +81,7 @@ export const sixb = createSixb({
     } else if (context.type === "orchestrator.dispatch.failed") {
       failure = `'${context.target}' for event ${context.eventId} ${context.dropped ? "dropped" : "still retrying"} after ${context.attempts} attempt(s)`
     } else if (context.type === "orchestrator.events.missed") {
-      failure = `events were discarded before the orchestrator read them, through ${context.lastTrimmedCursor}`
+      failure = `events were discarded before they were read for '${context.target}', through ${context.lastTrimmedCursor}`
     } else if (context.type === "branch.failed") {
       failure = `branch '${context.branch}' failed with ${context.failure.code}`
     } else if (context.type === "lake.retention.failed") {

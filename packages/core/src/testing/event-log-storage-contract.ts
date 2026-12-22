@@ -318,40 +318,115 @@ export function runEventLogStorageContractSuite<TStorage extends EventLogStorage
     })
 
     describe("readers", () => {
-      const reader = "orchestrator"
+      const reader = { projectId, reader: "orchestrator" }
 
-      test("a reader keeps its furthest position", () =>
+      const open = (storage: TStorage, ...lanes: readonly string[]) =>
+        storage.events.readers.open({ ...reader, lanes })
+
+      const advance = (storage: TStorage, places: Readonly<Record<string, string>>) =>
+        storage.events.readers.advance({ ...reader, places: new Map(Object.entries(places)) })
+
+      test("a new lane starts at the end of the log, and one that is there goes on", () =>
         withStorage(async (storage) => {
-          const { readers } = storage.events
-          const [first, second] = await append(storage, [event("1"), event("2")])
-          expect(await readers.position({ projectId, reader })).toBeNull()
+          const [first] = await append(storage, [event("1")])
+          const opened = await open(storage, "a", "b")
+          const [second] = await append(storage, [event("2")])
+          await advance(storage, { a: second!.cursor })
+          const [third] = await append(storage, [event("3")])
 
-          await readers.advance({ projectId, reader, cursor: second!.cursor })
-          await readers.advance({ projectId, reader, cursor: first!.cursor })
-          await readers.advance({ projectId, reader: "other", cursor: first!.cursor })
-
-          expect(await readers.position({ projectId, reader })).toBe(second!.cursor)
-          expect(await readers.position({ projectId, reader: "other" })).toBe(first!.cursor)
-          expect(await readers.position({ projectId: "other-project", reader })).toBeNull()
+          expect(opened).toEqual(
+            new Map([
+              ["a", first!.cursor],
+              ["b", first!.cursor],
+            ])
+          )
+          expect(await open(storage, "a", "b", "c")).toEqual(
+            new Map([
+              ["a", second!.cursor],
+              ["b", first!.cursor],
+              ["c", third!.cursor],
+            ])
+          )
         }))
 
-      test("its lag is what it has left to read, and since when", () =>
+      // Reproduce: advance every lane to the furthest place, or let an earlier cursor move one back.
+      test("each lane keeps its own furthest place, apart from another reader's and project's", () =>
         withStorage(async (storage) => {
           const { readers } = storage.events
-          expect(await readers.lag({ projectId, reader })).toBeNull()
+          const others = [
+            { projectId, reader: "other", lanes: ["a"] },
+            { projectId: "other-project", reader: "orchestrator", lanes: ["a"] },
+          ]
+          const [start] = (await open(storage, "a", "b")).values()
+          for (const other of others) await readers.open(other)
 
-          const [first] = await append(storage, [event("1"), event("2"), event("3")])
-          await readers.advance({ projectId, reader, cursor: first!.cursor })
+          const [first, second] = await append(storage, [event("1"), event("2")])
+          await advance(storage, { a: second!.cursor, b: first!.cursor })
+          await advance(storage, { a: first!.cursor })
+
+          expect(await open(storage, "a", "b")).toEqual(
+            new Map([
+              ["a", second!.cursor],
+              ["b", first!.cursor],
+            ])
+          )
+          for (const other of others) {
+            expect(await readers.open(other)).toEqual(new Map([["a", start!]]))
+          }
+        }))
+
+      // Reproduce: insert the lane in `advance` when it is not there. The orchestrator of the last
+      // release, still stopping, brings back a target the new one no longer has: nobody reads it,
+      // and the log keeps every event for it.
+      test("a lane that is no longer opened is forgotten, and stays so", () =>
+        withStorage(async (storage) => {
+          await open(storage, "kept", "gone")
+          const [, last] = await append(storage, [event("1"), event("2")])
+          await open(storage, "kept")
+          await advance(storage, { kept: last!.cursor, gone: last!.cursor })
+
+          expect(await storage.events.readers.lag(reader)).toMatchObject({
+            lane: "kept",
+            events: 0,
+          })
+          await append(storage, [event("3")])
+          expect((await open(storage, "gone")).get("gone")).toBe(
+            await storage.events.end({ projectId })
+          )
+        }))
+
+      test("a reader without lanes has no lag", () =>
+        withStorage(async (storage) => {
+          const { readers } = storage.events
+          await append(storage, [event("1")])
+          expect(await readers.lag(reader)).toBeNull()
+
+          await open(storage, "a")
+          expect(await readers.lag(reader)).not.toBeNull()
+
+          await open(storage)
+          expect(await readers.lag(reader)).toBeNull()
+        }))
+
+      // Reproduce: read the lag of the lane furthest ahead.
+      test("its lag is what the lane furthest behind has left to read, and since when", () =>
+        withStorage(async (storage) => {
+          await open(storage, "ahead", "behind")
+          const [first, second] = await append(storage, [event("1"), event("2"), event("3")])
+          await advance(storage, { ahead: second!.cursor, behind: first!.cursor })
           await append(storage, [event("4")])
-          const behind = await readers.lag({ projectId, reader })
-          await readers.advance({
-            projectId,
-            reader,
-            cursor: await storage.events.end({ projectId }),
+
+          expect(await storage.events.readers.lag(reader)).toEqual({
+            lane: "behind",
+            events: 3,
+            since: expect.any(Date),
+            missed: false,
           })
 
-          expect(behind).toEqual({ events: 3, since: expect.any(Date), missed: false })
-          expect(await readers.lag({ projectId, reader })).toEqual({
+          const end = await storage.events.end({ projectId })
+          await advance(storage, { ahead: end, behind: end })
+          expect(await storage.events.readers.lag(reader)).toEqual({
+            lane: expect.any(String),
             events: 0,
             since: null,
             missed: false,
@@ -361,26 +436,23 @@ export function runEventLogStorageContractSuite<TStorage extends EventLogStorage
       // Reproduce: leave `missed` out. A reader whose events are gone seems to have read them all.
       test("its lag says when the log forgot what it had not read, until it reads on", () =>
         withStorage(async (storage) => {
-          const { readers } = storage.events
+          await open(storage, "in time", "late")
           const [first, , third] = await append(storage, [event("1"), event("2"), event("3")])
           await append(storage, [event("4")])
-          await readers.advance({ projectId, reader, cursor: first!.cursor })
-          await readers.advance({ projectId, reader: "in time", cursor: third!.cursor })
+          await advance(storage, { "in time": third!.cursor, late: first!.cursor })
           await storage.events.trim({ projectId, ...NO_LIMIT, maxBytes: 1 })
-          const { cursor } = await read(storage)
 
-          expect(await readers.lag({ projectId, reader })).toMatchObject({
+          expect(await storage.events.readers.lag(reader)).toMatchObject({
+            lane: "late",
             events: 1,
             missed: true,
           })
-          expect(await readers.lag({ projectId, reader: "in time" })).toMatchObject({
-            events: 1,
-            missed: false,
-          })
 
-          await readers.advance({ projectId, reader, cursor })
-          expect(await readers.lag({ projectId, reader })).toMatchObject({
-            events: 0,
+          const { cursor } = await read(storage)
+          await advance(storage, { late: cursor })
+          expect(await storage.events.readers.lag(reader)).toMatchObject({
+            lane: "in time",
+            events: 1,
             missed: false,
           })
         }))

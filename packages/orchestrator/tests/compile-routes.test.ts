@@ -16,7 +16,7 @@ import {
   type WorkflowDefinition,
 } from "@sixb/core"
 import type { ProjectionDispatchDescriptor } from "@sixb/core/internal/projections"
-import { compileRoutes, compileRoutesWithDiagnostics } from "../src/compile-routes"
+import { compileRoutes, compileRoutesWithDiagnostics, lanesOf } from "../src/compile-routes"
 import type { CompileRoutesParams, OrchestratorRouteKey } from "../src/types"
 
 const erpDb = defineConnector("erpDb", {
@@ -250,5 +250,51 @@ describe("compileRoutes", () => {
         },
       },
     ])
+  })
+})
+
+describe("lanesOf", () => {
+  // Reproduce: name a lane after its schedule, or its event type; what one target is asked for is
+  // then read in several lanes, in no order.
+  test("gives each target one lane, with every route to it and to nothing else", () => {
+    const workflow = defineWorkflow("inspect-rooms")
+      .input({})
+      .when(daily)
+      .when(highTemperature)
+      .then(workflowStep)
+    const routes = compile({
+      schedules: [daily, highTemperature],
+      syncs: [makeSync("sync-rooms", daily)],
+      pipelines: [makePipeline("clean-rooms", highTemperature)],
+      workflows: [workflow],
+    })
+
+    const lanes = lanesOf(routes)
+
+    expect(
+      lanes.map(({ target, dispatcher, routes }) => ({
+        target,
+        dispatcher,
+        keys: [...routes.keys()],
+      }))
+    ).toEqual([
+      { target: "sync:sync-rooms", dispatcher: "syncs", keys: ["schedule.triggered:daily"] },
+      {
+        target: "workflow:inspect-rooms",
+        dispatcher: "workflows",
+        keys: ["schedule.triggered:daily", "event-schedule:object.updated:room"],
+      },
+      {
+        target: "pipeline:clean-rooms",
+        dispatcher: "pipelines",
+        keys: ["event-schedule:object.updated:room"],
+      },
+    ])
+
+    const [ofSync, , ofPipeline] = lanes
+    expect(ofSync?.routes.get("schedule.triggered:daily")?.dispatches).toHaveLength(1)
+    expect(
+      ofPipeline?.routes.get("event-schedule:object.updated:room")?.eventSchedules
+    ).toMatchObject([{ targets: [{ pipelineId: "clean-rooms" }] }])
   })
 })

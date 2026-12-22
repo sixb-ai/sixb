@@ -36,9 +36,14 @@ export interface OntologyOperationalStatus {
     readonly stale: boolean
     readonly passes: readonly MaintenancePassStatus[]
   }
-  /** How far the orchestrator is in the event log. Null when none ever read it. */
+  /**
+   * How far the orchestrator is in the event log, for the one of the things it starts that is
+   * furthest behind. Null when none ever ran, or when events start nothing.
+   */
   readonly events: {
-    /** The events from the oldest one it is not done with: unread, or still retrying what it starts. */
+    /** What is furthest behind, such as `pipeline:daily-sales`. */
+    readonly target: string
+    /** The events from the oldest one it is not done with: unread, or still retrying. */
     readonly behind: number
     /** When that oldest one was logged. Null when nothing is left. */
     readonly since: string | null

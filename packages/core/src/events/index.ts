@@ -22,6 +22,7 @@ export { moveOutboxBeforeStart } from "./outbox-upgrade"
 export {
   type EventBatchHandler,
   type EventBatchReceipt,
+  type EventLane,
   type EventReader,
   type EventsReadAsInput,
   ORCHESTRATOR_READER,

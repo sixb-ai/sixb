@@ -174,7 +174,9 @@ Run only **one orchestrator** per project. Multiple instances can duplicate work
 
 A restart goes on with the events it had not finished with, and picks up what happened meanwhile. A schedule added by a deployment starts with the next event.
 
-`GET /api/status` reports whether the orchestrator keeps up: `degraded` when it stopped reporting, when one of its passes keeps failing, or when it is more than five minutes behind on events (`events.behind`, `events.since` and `events.missed` say how far, and whether it missed some); `unknown` when it never reported, which is what a deployment with no orchestrator shows.
+`GET /api/status` reports whether the orchestrator keeps up: `degraded` when it stopped reporting, when one of its passes keeps failing, or when it is more than five minutes behind on events; `unknown` when it never reported, which is what a deployment with no orchestrator shows.
+
+Each sync, pipeline, workflow and projection takes its events at its own pace, so a slow one holds back no other. `events.target` names the one furthest behind, and `events.behind`, `events.since` and `events.missed` say how far, and whether it missed some.
 
 Configure your platform's health checks against the API:
 

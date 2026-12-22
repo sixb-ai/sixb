@@ -47,13 +47,14 @@ CREATE TABLE event_log_trims (
   rank INTEGER NOT NULL
 );
 
--- How far each named reader got.
+-- How far each lane of each named reader got.
 CREATE TABLE event_log_readers (
   project_id TEXT NOT NULL,
   reader TEXT NOT NULL,
+  lane TEXT NOT NULL,
   position BIGINT NOT NULL,
   rank INTEGER NOT NULL,
-  PRIMARY KEY (project_id, reader)
+  PRIMARY KEY (project_id, reader, lane)
 );
 
 -- Each transaction that logs draws one number. The sequence keeps no cache: a number drawn later is

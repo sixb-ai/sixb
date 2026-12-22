@@ -290,8 +290,8 @@ smaller one that commits later.
   never wait for each other. If B wrote an object after A committed, or waited for a lock of A's, A
   drew the smaller one. Draw it nowhere else: a transaction that logged, then waited for another one,
   would come before it. The sequence must keep no cache.
-- **Readers give the positions.** `read`, `end`, `append`, `trim` and `readers.lag` first call
-  `place_event_batches`: under the project's advisory lock, it numbers what committed since the last
+- **Readers give the positions.** `read`, `end`, `append`, `trim`, `readers.open` and `readers.lag`
+  first call `place_event_batches`: under the project's advisory lock, it numbers what committed since the last
   call, in the order of tickets. Whoever sees a commit sees those it followed, so they are numbered
   before it. A commit seen late is numbered late, past every position already read. With nothing to
   number, it reads one index and takes no lock.
@@ -304,8 +304,11 @@ smaller one that commits later.
   elsewhere keeps reading.
 - **A read is one statement**, so what it calls the end is what its events were read against. It
   walks placements until they hold a page, then reads those batches alone.
+- **Named readers** keep the place of each of their lanes in `event_log_readers`. One statement moves
+  them all, and locks them by name first: two orchestrators that move the same lanes wait for each
+  other, and never deadlock.
 - **Trims** delete whole batches, oldest first, and record the last one in `event_log_trims`: a
-  cursor before it has expired. `event_log_readers` keeps how far each named reader got.
+  cursor before it has expired.
 - **Numbered rows stay in the index on rows to number until a vacuum.** A transaction left open for
   hours in this database, such as a dump, keeps them there, and every read walks past them: about
   8 ms per read for each 100,000 commits since it opened. After an hour at 100 commits a second,

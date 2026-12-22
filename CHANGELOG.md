@@ -27,6 +27,9 @@ Sixb packages are versioned independently. Each release entry names the packages
 - Events are kept in `storage`, written in the transaction that caused them: an event exists if, and
   only if, its change does, and subscribers receive them in one order without missing any. They are
   kept for 2 days, up to 256 MB.
+- Each sync, pipeline, workflow and projection takes its events at its own pace: one that is slow or
+  keeps failing holds back no other, and the runs of one start in the order of their events.
+  `GET /api/status` and the Console name the one furthest behind.
 - The logs shown in the Console are kept in `storage` too, for 30 days: they survive a restart.
 - `broker` is optional. It carries only the agent's live text and shared editing, and defaults to
   an `InMemoryBroker`. Production roles still refuse in-memory storage.

@@ -2,17 +2,17 @@ import { type ErrorReporter, SixbErrorReporter } from "../error-reporting/report
 import { reportEventDeliveryFailure } from "../error-reporting/reports"
 import { objectPartitionKey } from "../materialization/event-envelopes"
 import type { EventCursor, EventLogPage, EventLogStorage, WorkWakeups } from "../storage"
+import { compareEventCursors } from "../storage/events/cursor"
 import { startStorageSubscription } from "../storage/subscription"
 import { EVENT_DEFINITIONS, EVENT_TYPES } from "./definitions"
 import { EventsError } from "./errors"
 import { EventFeed, type EventFeedPage, SUBSCRIPTION_PAGE_EVENTS } from "./feed"
 import { type EventsAppendInput, eventLogInput, storedDomainEvent } from "./log-entries"
 import {
-  type EventBatchHandler,
   type EventReader,
-  EventReaderPlace,
+  EventReaderPlaces,
   type EventsReadAsInput,
-  readPageAs,
+  startEventLane,
 } from "./reader"
 import type {
   DomainEvent,
@@ -237,38 +237,34 @@ export class DomainEventService implements DomainEventLog, ObjectEventHistory {
   }
 
   /**
-   * Reads the log under a name, one batch at a time, in order. The reader goes on from where the
-   * last one of its name was done, and one that never read starts with what comes next: its place is
-   * kept before this resolves.
+   * Reads the log under a name, in lanes: each is handed one batch at a time, in order, and goes on
+   * from where the last one of its name was done. A lane that never read starts with what comes
+   * next: its place is kept before this resolves.
    */
-  async readAs(input: EventsReadAsInput, handler: EventBatchHandler): Promise<EventReader> {
+  async readAs(input: EventsReadAsInput): Promise<EventReader> {
     await this.upgradeOutbox()
 
     const reader = { projectId: this.projectId, reader: input.reader }
     const { readers } = this.log
-    let cursor = await readers.position(reader)
-    if (cursor === null) {
-      cursor = await this.log.end({ projectId: this.projectId })
-      await readers.advance({ ...reader, cursor })
-    }
+    const cursors = await readers.open({ ...reader, lanes: input.lanes.map(({ name }) => name) })
+    const places = new EventReaderPlaces((moved) => readers.advance({ ...reader, places: moved }))
 
-    const place = new EventReaderPlace((reached) => readers.advance({ ...reader, cursor: reached }))
-    let handling: Promise<void> | undefined
-    const unsubscribe = startStorageSubscription({
-      follower: this.feed.follow(input.types),
-      first: { events: [], cursor, hasMore: false },
-      deliver: (page) => {
-        handling = readPageAs(page, place, handler)
-        return handling
-      },
-      onTrimmed: (lastTrimmedCursor) => input.onTrimmed?.({ lastTrimmedCursor }),
-    })
+    const furthest = [...cursors.values()].sort(compareEventCursors).at(-1)
+    if (furthest !== undefined) this.feed.startFrom(furthest)
+
+    const stopLanes = input.lanes.map((lane) =>
+      startEventLane({
+        lane,
+        cursor: cursors.get(lane.name)!,
+        place: places.lane(lane.name),
+        follower: this.feed.follow(lane.types),
+      })
+    )
 
     return {
       stop: async () => {
-        unsubscribe()
-        await handling
-        await place.close()
+        await Promise.all(stopLanes.map((stop) => stop()))
+        await places.close()
       },
     }
   }
@@ -316,13 +312,12 @@ export class DomainEventService implements DomainEventLog, ObjectEventHistory {
 /** `DomainEventService.readAs`, for the framework's own readers: a project's code subscribes. */
 export function readEventsAs(
   events: DomainEventLog,
-  input: EventsReadAsInput,
-  handler: EventBatchHandler
+  input: EventsReadAsInput
 ): Promise<EventReader> {
   if (!(events instanceof DomainEventService)) {
-    throw new EventsError("Only the project's own event log keeps a reader's place.")
+    throw new EventsError("Only the project's own event log keeps a reader's places.")
   }
-  return events.readAs(input, handler)
+  return events.readAs(input)
 }
 
 export function createDomainEventService(options: DomainEventServiceOptions): DomainEventService {

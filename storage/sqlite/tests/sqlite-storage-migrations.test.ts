@@ -2044,7 +2044,7 @@ describe("SQLite storage migrations", () => {
   })
 
   test("leaves the first orchestrator that reads the log what the last one may not have read", async () => {
-    // Removal proof: drop either half of the INSERT from 143, and the orchestrator of "quiet" or
+    // Removal proof: drop either half of the INSERT from 144, and the orchestrator of "quiet" or
     // "embedded" starts where the log ends. Drop the DELETE, and every event the outbox still keeps
     // is read again.
     const db = replayedDatabase("144-event-log-upgrade")
@@ -2083,9 +2083,9 @@ describe("SQLite storage migrations", () => {
         { id: "recent" },
       ])
       expect(db.query("SELECT * FROM event_log_readers ORDER BY project_id").all()).toEqual([
-        { project_id: "embedded", reader: "orchestrator", position: 0 },
-        { project_id: "quiet", reader: "orchestrator", position: 0 },
-        { project_id: "stopped", reader: "orchestrator", position: 0 },
+        { project_id: "embedded", reader: "orchestrator", lane: "*", position: 0 },
+        { project_id: "quiet", reader: "orchestrator", lane: "*", position: 0 },
+        { project_id: "stopped", reader: "orchestrator", lane: "*", position: 0 },
       ])
     } finally {
       db.close()

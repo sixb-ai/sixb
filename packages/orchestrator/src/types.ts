@@ -90,6 +90,14 @@ export interface OrchestratorRoute {
 
 export type OrchestratorRoutes = ReadonlyMap<OrchestratorRouteKey, OrchestratorRoute>
 
+/** One thing events start, and the routes that lead to it alone. */
+export interface OrchestratorLane {
+  /** Such as `pipeline:daily-sales`. The log keeps the lane's place under it, across deploys. */
+  readonly target: string
+  readonly dispatcher: keyof OrchestratorDispatchers
+  readonly routes: OrchestratorRoutes
+}
+
 export interface CompileRoutesParams {
   readonly schedules: readonly ScheduleDefinition[]
   readonly syncs: readonly SyncDefinition[]

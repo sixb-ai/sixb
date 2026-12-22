@@ -79,7 +79,7 @@ export class SqliteEventLogStorage implements EventLogStorage {
   }
 
   async end(input: { readonly projectId: string }): Promise<EventCursor> {
-    return EVENT_CURSORS.format(this.bounds(input.projectId).end)
+    return EVENT_CURSORS.format(readBounds(this.db, input.projectId).end)
   }
 
   async trim(input: TrimEventsInput): Promise<number> {
@@ -113,7 +113,7 @@ export class SqliteEventLogStorage implements EventLogStorage {
   }
 
   private page(input: ReadEventsInput): EventLogPage {
-    const { trimmed, end } = this.bounds(input.projectId)
+    const { trimmed, end } = readBounds(this.db, input.projectId)
     const after = input.after === undefined ? trimmed : parsePosition(input.after)
     if (input.after !== undefined) {
       EVENT_CURSORS.assertHeld(input.after, [after], { trimmed: [trimmed], end: [end] })
@@ -137,41 +137,60 @@ export class SqliteEventLogStorage implements EventLogStorage {
     // Nothing else matches up to the end, so the next page starts there.
     return { events, cursor: EVENT_CURSORS.format(end), hasMore: false }
   }
-
-  private bounds(projectId: string): { readonly trimmed: number; readonly end: number } {
-    const row = this.db
-      .query(
-        `SELECT (SELECT position FROM event_log_trims WHERE project_id = ?1) AS trimmed,
-           (SELECT max(position) FROM event_log WHERE project_id = ?1) AS last`
-      )
-      .get(projectId) as { readonly trimmed: number | null; readonly last: number | null }
-
-    const trimmed = row.trimmed ?? 0
-    return { trimmed, end: row.last ?? trimmed }
-  }
 }
 
 class SqliteEventReaderStorage implements EventReaderStorage {
   constructor(private readonly db: Database) {}
 
-  async position(input: EventReaderInput): Promise<EventCursor | null> {
-    const position = this.stored(input)
-    return position === null ? null : EVENT_CURSORS.format(position)
+  async open(
+    input: EventReaderInput & { readonly lanes: readonly string[] }
+  ): Promise<ReadonlyMap<string, EventCursor>> {
+    const { projectId, reader, lanes } = input
+    const add = this.db.query(
+      `INSERT INTO event_log_readers (project_id, reader, lane, position) VALUES (?, ?, ?, ?)
+       ON CONFLICT (project_id, reader, lane) DO NOTHING`
+    )
+
+    return this.db
+      .transaction(() => {
+        // The lane migration 143 left: everything logged since the upgrade is still to be read.
+        const start = this.places(input).get("*") ?? readBounds(this.db, projectId).end
+        for (const lane of lanes) add.run(projectId, reader, lane, start)
+
+        this.db
+          .query(
+            `DELETE FROM event_log_readers
+             WHERE project_id = ? AND reader = ?
+               AND lane NOT IN (${lanes.map(() => "?").join(", ")})`
+          )
+          .run(projectId, reader, ...lanes)
+        return new Map(
+          [...this.places(input)].map(([lane, position]) => [lane, EVENT_CURSORS.format(position)])
+        )
+      })
+      .immediate()
   }
 
-  async advance(input: EventReaderInput & { readonly cursor: EventCursor }): Promise<void> {
+  async advance(
+    input: EventReaderInput & { readonly places: ReadonlyMap<string, EventCursor> }
+  ): Promise<void> {
+    const move = this.db.query(
+      `UPDATE event_log_readers SET position = ?4
+       WHERE project_id = ?1 AND reader = ?2 AND lane = ?3 AND position < ?4`
+    )
     this.db
-      .query(
-        `INSERT INTO event_log_readers (project_id, reader, position) VALUES (?, ?, ?)
-         ON CONFLICT (project_id, reader) DO UPDATE SET position = excluded.position
-         WHERE position < excluded.position`
-      )
-      .run(input.projectId, input.reader, parsePosition(input.cursor))
+      .transaction(() => {
+        for (const [lane, cursor] of input.places) {
+          move.run(input.projectId, input.reader, lane, parsePosition(cursor))
+        }
+      })
+      .immediate()
   }
 
   async lag(input: EventReaderInput): Promise<EventReaderLag | null> {
-    const position = this.stored(input)
-    if (position === null) return null
+    const [furthestBehind] = this.places(input)
+    if (!furthestBehind) return null
+    const [lane, position] = furthestBehind
 
     const left = this.db
       .query(
@@ -188,18 +207,40 @@ class SqliteEventReaderStorage implements EventReaderStorage {
       readonly missed: number
     }
     return {
+      lane,
       events: left.events,
       since: left.since === null ? null : new Date(left.since),
       missed: left.missed === 1,
     }
   }
 
-  private stored(input: EventReaderInput): number | null {
-    const row = this.db
-      .query("SELECT position FROM event_log_readers WHERE project_id = ? AND reader = ?")
-      .get(input.projectId, input.reader) as { readonly position: number } | null
-    return row?.position ?? null
+  /** Where each lane is, the one furthest behind first. */
+  private places(input: EventReaderInput): ReadonlyMap<string, number> {
+    const rows = this.db
+      .query(
+        `SELECT lane, position FROM event_log_readers
+         WHERE project_id = ? AND reader = ?
+         ORDER BY position, lane`
+      )
+      .all(input.projectId, input.reader) as { readonly lane: string; readonly position: number }[]
+    return new Map(rows.map(({ lane, position }) => [lane, position]))
   }
+}
+
+/** The last event the log forgot, and the last one it holds. */
+function readBounds(
+  db: Database,
+  projectId: string
+): { readonly trimmed: number; readonly end: number } {
+  const row = db
+    .query(
+      `SELECT (SELECT position FROM event_log_trims WHERE project_id = ?1) AS trimmed,
+         (SELECT max(position) FROM event_log WHERE project_id = ?1) AS last`
+    )
+    .get(projectId) as { readonly trimmed: number | null; readonly last: number | null }
+
+  const trimmed = row.trimmed ?? 0
+  return { trimmed, end: row.last ?? trimmed }
 }
 
 function parsePosition(cursor: EventCursor): number {

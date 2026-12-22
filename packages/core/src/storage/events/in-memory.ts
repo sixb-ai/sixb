@@ -28,7 +28,8 @@ interface ProjectLog {
   /** The last position given, or trimmed. */
   readonly end: number
   readonly trimmed: number
-  readonly readers: ReadonlyMap<string, number>
+  /** The place of each lane, by reader. */
+  readonly readers: ReadonlyMap<string, ReadonlyMap<string, number>>
 }
 
 const EMPTY: ProjectLog = { events: [], end: 0, trimmed: 0, readers: new Map() }
@@ -39,11 +40,8 @@ const EMPTY: ProjectLog = { events: [], end: 0, trimmed: 0, readers: new Map() }
  */
 export class InMemoryEventLogStorage implements EventLogStorage {
   readonly readers: EventReaderStorage = {
-    position: async (input) => {
-      const position = this.log(input.projectId).readers.get(input.reader)
-      return position === undefined ? null : EVENT_CURSORS.format(position)
-    },
-    advance: async (input) => this.advance(input, input.cursor),
+    open: async (input) => this.open(input, input.lanes),
+    advance: async (input) => this.advance(input, input.places),
     lag: async (input) => this.lag(input),
   }
 
@@ -140,28 +138,51 @@ export class InMemoryEventLogStorage implements EventLogStorage {
     this.logs = snapshot
   }
 
-  private advance(input: EventReaderInput, cursor: EventCursor): void {
+  private open(
+    input: EventReaderInput,
+    lanes: readonly string[]
+  ): ReadonlyMap<string, EventCursor> {
     const log = this.log(input.projectId)
-    const [position = 0] = EVENT_CURSORS.parse(cursor, 1)
-    if (position < (log.readers.get(input.reader) ?? 0)) return
+    const held = log.readers.get(input.reader)
+    const places = new Map(lanes.map((lane) => [lane, held?.get(lane) ?? log.end]))
 
-    this.write(input.projectId, {
-      ...log,
-      readers: new Map([...log.readers, [input.reader, position]]),
-    })
+    this.keepPlaces(input, places)
+    return new Map([...places].map(([lane, position]) => [lane, EVENT_CURSORS.format(position)]))
+  }
+
+  private advance(input: EventReaderInput, reached: ReadonlyMap<string, EventCursor>): void {
+    const places = new Map(this.log(input.projectId).readers.get(input.reader))
+
+    for (const [lane, cursor] of reached) {
+      const held = places.get(lane)
+      const [position = 0] = EVENT_CURSORS.parse(cursor, 1)
+      if (held !== undefined && held < position) places.set(lane, position)
+    }
+    this.keepPlaces(input, places)
   }
 
   private lag(input: EventReaderInput): EventReaderLag | null {
     const log = this.log(input.projectId)
-    const position = log.readers.get(input.reader)
-    if (position === undefined) return null
+    const places = [...(log.readers.get(input.reader) ?? [])]
+    const [furthestBehind] = places.sort(([, left], [, right]) => left - right)
+    if (!furthestBehind) return null
 
+    const [lane, position] = furthestBehind
     const left = eventsAfter(log, position)
     return {
+      lane,
       events: left.length,
       since: left[0]?.loggedAt ?? null,
       missed: position < log.trimmed,
     }
+  }
+
+  private keepPlaces(input: EventReaderInput, places: ReadonlyMap<string, number>): void {
+    const log = this.log(input.projectId)
+    this.write(input.projectId, {
+      ...log,
+      readers: new Map([...log.readers, [input.reader, places]]),
+    })
   }
 
   /** The position a cursor names, if every event after it is still here. */

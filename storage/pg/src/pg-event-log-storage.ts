@@ -247,16 +247,7 @@ export class PgEventLogStorage implements EventLogStorage {
 
   async end(input: { readonly projectId: string }): Promise<EventCursor> {
     await placeBatches(this.sql, input.projectId)
-    const [row] = await this.sql<Place[]>`
-      (SELECT position, events AS rank FROM event_log_placements
-        WHERE project_id = ${input.projectId} AND position IS NOT NULL
-        ORDER BY position DESC LIMIT 1)
-      UNION ALL
-      SELECT position, rank FROM event_log_trims WHERE project_id = ${input.projectId}
-      ORDER BY position DESC
-      LIMIT 1
-    `
-    return EVENT_CURSORS.format(Number(row?.position ?? 0), row?.rank ?? 0)
+    return toCursor(await readEnd(this.sql, input.projectId))
   }
 
   /** Forgets whole batches, the oldest first, in transactions that each delete a bounded part. */
@@ -344,52 +335,115 @@ export class PgEventLogTransaction implements EventLogTransaction {
 class PgEventReaderStorage implements EventReaderStorage {
   constructor(private readonly sql: PgStoreClient) {}
 
-  async position(input: EventReaderInput): Promise<EventCursor | null> {
-    const [row] = await this.sql<Place[]>`
-      SELECT position, rank FROM event_log_readers
-      WHERE project_id = ${input.projectId} AND reader = ${input.reader}
-    `
-    return row ? EVENT_CURSORS.format(Number(row.position), row.rank) : null
+  async open(
+    input: EventReaderInput & { readonly lanes: readonly string[] }
+  ): Promise<ReadonlyMap<string, EventCursor>> {
+    const { projectId, reader } = input
+    const lanes = [...input.lanes]
+    await placeBatches(this.sql, projectId)
+
+    return runPgTransaction(this.sql, async (tx) => {
+      // The lane migration 155 left: everything logged since the upgrade is still to be read.
+      const [upgraded] = await tx<Place[]>`
+        SELECT position, rank FROM event_log_readers
+        WHERE project_id = ${projectId} AND reader = ${reader} AND lane = '*'
+      `
+      const start = upgraded ?? (await readEnd(tx, projectId))
+
+      // A lane that is there is written as it is: it is returned like the others, and a process that
+      // opens other lanes meanwhile does not forget it before this commits.
+      const opened = await tx<(Place & { readonly lane: string })[]>`
+        INSERT INTO event_log_readers (project_id, reader, lane, position, rank)
+        SELECT ${projectId}, ${reader}, lane, ${start.position}::bigint, ${start.rank}::integer
+        FROM unnest(${lanes}::text[]) AS lane
+        ORDER BY lane
+        ON CONFLICT (project_id, reader, lane) DO UPDATE SET position = event_log_readers.position
+        RETURNING lane, position, rank
+      `
+      await tx`
+        DELETE FROM event_log_readers
+        WHERE project_id = ${projectId} AND reader = ${reader} AND lane <> ALL(${lanes}::text[])
+      `
+      return new Map(opened.map((row) => [row.lane, toCursor(row)]))
+    })
   }
 
-  async advance(input: EventReaderInput & { readonly cursor: EventCursor }): Promise<void> {
-    const [position = 0, rank = 0] = EVENT_CURSORS.parse(input.cursor, 2)
+  async advance(
+    input: EventReaderInput & { readonly places: ReadonlyMap<string, EventCursor> }
+  ): Promise<void> {
+    const places = [...input.places].map(([lane, cursor]) => {
+      const [position = 0, rank = 0] = EVENT_CURSORS.parse(cursor, 2)
+      return { lane, position, rank }
+    })
+
+    // Locked in one order: two processes that read under one name move the same lanes.
     await this.sql`
-      INSERT INTO event_log_readers (project_id, reader, position, rank)
-      VALUES (${input.projectId}, ${input.reader}, ${position}::bigint, ${rank}::integer)
-      ON CONFLICT (project_id, reader) DO UPDATE
-      SET position = EXCLUDED.position, rank = EXCLUDED.rank
-      WHERE (event_log_readers.position, event_log_readers.rank) < (EXCLUDED.position, EXCLUDED.rank)
+      WITH held AS MATERIALIZED (
+        SELECT reached.* FROM event_log_readers AS lane
+        JOIN unnest(
+          ${places.map(({ lane }) => lane)}::text[],
+          ${places.map(({ position }) => position)}::bigint[],
+          ${places.map(({ rank }) => rank)}::integer[]
+        ) AS reached (lane, position, rank) USING (lane)
+        WHERE lane.project_id = ${input.projectId} AND lane.reader = ${input.reader}
+        ORDER BY lane.lane
+        FOR NO KEY UPDATE OF lane
+      )
+      UPDATE event_log_readers AS lane SET position = held.position, rank = held.rank
+      FROM held
+      WHERE lane.project_id = ${input.projectId} AND lane.reader = ${input.reader}
+        AND lane.lane = held.lane
+        AND (lane.position, lane.rank) < (held.position, held.rank)
     `
   }
 
   async lag(input: EventReaderInput): Promise<EventReaderLag | null> {
     await placeBatches(this.sql, input.projectId)
     const [row] = await this.sql<
-      { events: string; since: Date | string | null; missed: boolean }[]
+      { lane: string; events: string; since: Date | string | null; missed: boolean }[]
     >`
-      SELECT coalesce(sum(
-          placed.events - CASE WHEN placed.position = reader.position THEN reader.rank ELSE 0 END
+      SELECT slowest.lane,
+        coalesce(sum(
+          placed.events - CASE WHEN placed.position = slowest.position THEN slowest.rank ELSE 0 END
         ), 0) AS events,
         min(placed.committed_at) AS since,
         EXISTS (
           SELECT FROM event_log_trims AS trimmed
-          WHERE trimmed.project_id = reader.project_id
-            AND (trimmed.position, trimmed.rank) > (reader.position, reader.rank)
+          WHERE trimmed.project_id = slowest.project_id
+            AND (trimmed.position, trimmed.rank) > (slowest.position, slowest.rank)
         ) AS missed
-      FROM event_log_readers AS reader
-      LEFT JOIN event_log_placements AS placed ON placed.project_id = reader.project_id
-        AND (placed.position, placed.events) > (reader.position, reader.rank)
-      WHERE reader.project_id = ${input.projectId} AND reader.reader = ${input.reader}
-      GROUP BY reader.project_id, reader.position, reader.rank
+      FROM (
+        SELECT * FROM event_log_readers
+        WHERE project_id = ${input.projectId} AND reader = ${input.reader}
+        ORDER BY position, rank, lane
+        LIMIT 1
+      ) AS slowest
+      LEFT JOIN event_log_placements AS placed ON placed.project_id = slowest.project_id
+        AND (placed.position, placed.events) > (slowest.position, slowest.rank)
+      GROUP BY slowest.project_id, slowest.lane, slowest.position, slowest.rank
     `
     if (!row) return null
     return {
+      lane: row.lane,
       events: Number(row.events),
       since: row.since === null ? null : new Date(row.since),
       missed: row.missed,
     }
   }
+}
+
+/** Where a project's log ends, among the batches that have a position. */
+async function readEnd(sql: PgStoreClient, projectId: string): Promise<Place> {
+  const [end] = await sql<Place[]>`
+    (SELECT position, events AS rank FROM event_log_placements
+      WHERE project_id = ${projectId} AND position IS NOT NULL
+      ORDER BY position DESC LIMIT 1)
+    UNION ALL
+    SELECT position, rank FROM event_log_trims WHERE project_id = ${projectId}
+    ORDER BY position DESC
+    LIMIT 1
+  `
+  return end ?? { position: "0", rank: 0 }
 }
 
 /** Gives their positions to the batches that committed since the last time somebody read. */
@@ -459,5 +513,9 @@ function eventBatches(events: readonly EventLogEntry[]): readonly (readonly Even
 }
 
 function toLoggedEvent(row: StoredEventRow): LoggedEvent {
-  return parseEventLogRow(row, EVENT_CURSORS.format(Number(row.position), row.rank))
+  return parseEventLogRow(row, toCursor(row))
+}
+
+function toCursor({ position, rank }: Place): EventCursor {
+  return EVENT_CURSORS.format(Number(position), rank)
 }

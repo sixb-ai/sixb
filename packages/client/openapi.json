@@ -16006,6 +16006,9 @@
                     "events": {
                       "type": "object",
                       "properties": {
+                        "target": {
+                          "type": "string"
+                        },
                         "behind": {
                           "type": "integer",
                           "minimum": 0
@@ -16021,7 +16024,7 @@
                           "type": "boolean"
                         }
                       },
-                      "required": ["behind", "since", "missed", "late"],
+                      "required": ["target", "behind", "since", "missed", "late"],
                       "additionalProperties": false,
                       "nullable": true
                     }

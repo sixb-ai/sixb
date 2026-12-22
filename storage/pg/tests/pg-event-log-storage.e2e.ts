@@ -342,7 +342,7 @@ describe("PostgresStorage event log, with several transactions at once", () => {
     const { readers } = own.storage.events
     const reader = { projectId, reader: "orchestrator" }
     const start = await own.storage.events.end({ projectId })
-    await readers.advance({ ...reader, cursor: start })
+    await readers.open({ ...reader, lanes: ["sync:a"] })
     await insert(sql, "1")
     await insert(sql, "2")
     expect(await readers.lag(reader)).toMatchObject({ events: 2 })
@@ -355,6 +355,32 @@ describe("PostgresStorage event log, with several transactions at once", () => {
     expect(await follow(start).catch((error: unknown) => error)).toBeInstanceOf(
       StorageCursorExpiredError
     )
+  })
+
+  // Reproduce: drop `held` from `advance` and update from `unnest` directly; the updates lock the
+  // lanes in the order they are given, and PostgreSQL ends one of them for a deadlock.
+  test("two orchestrators move the same lanes at once, whatever their order", async () => {
+    const { readers } = own.storage.events
+    const reader = { projectId, reader: "orchestrator" }
+    const lanes = Array.from({ length: 200 }, (_, index) => `sync:${index}`)
+    await readers.open({ ...reader, lanes })
+
+    const moves: Promise<void>[] = []
+    let last = ""
+    for (let round = 0; round < 20; round++) {
+      await insert(sql, `${round}`)
+      last = await own.storage.events.end({ projectId })
+
+      for (const order of [lanes, [...lanes].reverse()]) {
+        moves.push(
+          readers.advance({ ...reader, places: new Map(order.map((lane) => [lane, last])) })
+        )
+      }
+    }
+    await Promise.all(moves)
+
+    const places = await readers.open({ ...reader, lanes })
+    expect(new Set(places.values())).toEqual(new Set([last]))
   })
 
   test("readers that follow many transactions receive every event once, in the log's order", async () => {
