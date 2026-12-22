@@ -154,7 +154,9 @@ Memory also holds the key of each entry that waits.
 - An object missing a required property fails its run, named, before its chunk writes.
 - A projection the code renamed or dropped leaves its source, which still asserts what it did. An
   object, a link or the place of a single link another source holds is refused, naming it: two live
-  sources of one entity would fail every later edit of it.
+  sources of one entity would fail every later edit of it. If its last run stopped halfway through
+  the links of an object, those stay hidden until the projection is back, or the object is deleted
+  and restored.
 - An object an edit created exists through its `create` override, whatever the source holds. With
   `.whenMissing("remove")`, a run hands that existence to the source once the dataset was read after
   the edit (`sourceReadAt`): the `create` of an object the version misses becomes a `patch`, and the
