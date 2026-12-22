@@ -7,9 +7,10 @@ const RETRY_MS = 15
 
 /**
  * How old a lock grows before it is taken from its owner. Longer than any `work` may take: a
- * session's refresh, the longest, gives up after 30 seconds.
+ * session's refresh, the longest, gives up after 20 seconds. Shorter than the minute the API still
+ * accepts the refresh token an owner replaced, if it died before it saved the new one.
  */
-const ABANDONED_AFTER_MS = 60_000
+const ABANDONED_AFTER_MS = 30_000
 
 /**
  * Runs `work` while no other command holds the lock at `path`, in this process or another. A lock

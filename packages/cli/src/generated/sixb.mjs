@@ -199,7 +199,7 @@ import { randomUUID } from "node:crypto";
 import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 var RETRY_MS = 15;
-var ABANDONED_AFTER_MS = 60000;
+var ABANDONED_AFTER_MS = 30000;
 async function withFileLock(path, work) {
   const owner = JSON.stringify({ host: hostname(), pid: process.pid, id: randomUUID() });
   while (!await take(path, owner)) {
@@ -336,7 +336,8 @@ class SixbSessionEndedError extends Error {
   name = "SixbSessionEndedError";
 }
 var REFRESH_MARGIN_MS = 60000;
-var REFRESH_TIMEOUT_MS = 30000;
+var REFRESH_TIMEOUT_MS = 20000;
+var RENEWAL_TIMEOUT_MS = 40000;
 function normalizeApiUrl(value) {
   const trimmed = value.trim();
   if (trimmed.startsWith("unix:")) {
@@ -441,13 +442,17 @@ async function signOutSession(options) {
 }
 async function renewSessionAccessToken(options) {
   const { store } = options;
+  const giveUpAt = performance.now() + RENEWAL_TIMEOUT_MS;
   return store.exclusive(async () => {
     const current = await store.load();
     if (!current)
       throw sessionEnded();
     if (current.accessToken !== options.replacing)
       return current.accessToken;
-    const response = await postJson(normalizeApiUrl(options.baseUrl), "/api/auth/refresh", { refreshToken: current.refreshToken }, AbortSignal.timeout(REFRESH_TIMEOUT_MS));
+    const timeoutMs = Math.min(REFRESH_TIMEOUT_MS, giveUpAt - performance.now());
+    if (timeoutMs <= 0)
+      throw new Error("The API took too long to refresh the session.");
+    const response = await postJson(normalizeApiUrl(options.baseUrl), "/api/auth/refresh", { refreshToken: current.refreshToken }, AbortSignal.timeout(Math.ceil(timeoutMs)));
     if (response.status === 401) {
       const latest = await store.load();
       if (latest && latest.accessToken !== current.accessToken)
@@ -539,13 +544,16 @@ async function readConfig(options = {}) {
 async function updateConfig(update, options = {}) {
   const path = resolveConfigPath(options);
   const directory = dirname2(path);
-  await mkdir(directory, { recursive: true, mode: CONFIG_DIRECTORY_MODE });
-  await chmod(directory, CONFIG_DIRECTORY_MODE);
+  await ensureConfigDirectory(directory);
   return withFileLock(`${path}.lock`, async () => {
     const config = parseConfig(update(await readConfig(options)), path);
     await writeConfig(path, config);
     return config;
   });
+}
+async function ensureConfigDirectory(directory) {
+  await mkdir(directory, { recursive: true, mode: CONFIG_DIRECTORY_MODE });
+  await chmod(directory, CONFIG_DIRECTORY_MODE);
 }
 async function writeConfig(path, config) {
   const temporary = join2(dirname2(path), `.config-${process.pid}-${randomUUID2()}.tmp`);
@@ -628,10 +636,10 @@ class ProfileUnansweredError extends Error {
     this.name = "ProfileUnansweredError";
   }
 }
-function signedOutOf(profile, apiUrl) {
+function signedOutOf(profile, apiUrl, message = `Profile '${profile}' is not signed in.`) {
   return new CliError({
     code: "signed_out",
-    message: `The sign-in for profile '${profile}' has ended.`,
+    message,
     hint: `sixb login ${apiUrl} --profile ${profile}`
   }, EXIT_API);
 }
@@ -649,7 +657,7 @@ async function profileToken({ name, stored }, options) {
     });
     if (token)
       return token;
-    throw signedOutOf(name, stored.apiUrl);
+    throw signedOutOf(name, stored.apiUrl, `The sign-in for profile '${name}' has ended.`);
   };
   return {
     token: await signedIn(getSessionAccessToken(session)),
@@ -666,7 +674,11 @@ function profileSessionStore(profile, options = {}) {
     load: async () => requireProfile(await readConfig(options), profile).session ?? null,
     save: async (session) => void await update((stored) => ({ ...stored, session })),
     clear: async () => void await update(({ session: _ended, ...stored }) => stored),
-    exclusive: (work) => withFileLock(join2(dirname2(resolveConfigPath(options)), `session-${profile}.lock`), work)
+    exclusive: async (work) => {
+      const directory = dirname2(resolveConfigPath(options));
+      await ensureConfigDirectory(directory);
+      return withFileLock(join2(directory, `session-${profile}.lock`), work);
+    }
   };
 }
 function emptyConfig() {
@@ -891,7 +903,9 @@ async function answer(request, doing, name) {
   try {
     return await request;
   } catch (error) {
-    if (!(error instanceof CliError) || error.body.code === "api_unreachable")
+    if (!(error instanceof CliError))
+      throw error;
+    if (error.body.code === "api_unreachable" || error.body.code === "signed_out")
       throw error;
     throw refusal(doing, error, name);
   }
@@ -5575,7 +5589,7 @@ async function login(args) {
   }
   const profile = options["--profile"]?.trim() || projectId;
   assertProfileName(profile);
-  await updateConfig((config) => ({
+  await profileSessionStore(profile).exclusive(() => updateConfig((config) => ({
     version: 1,
     currentProfile: profile,
     profiles: {
@@ -5587,7 +5601,7 @@ async function login(args) {
         ...session ? { session } : {}
       }
     }
-  }));
+  })));
   const result = { profile, projectId, apiUrl, authenticated: Boolean(token ?? session) };
   renderOutput(result, {
     json: options["--json"],

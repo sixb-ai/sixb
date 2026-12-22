@@ -118,14 +118,18 @@ export async function updateConfig(
 ): Promise<SixbConfigFile> {
   const path = resolveConfigPath(options)
   const directory = dirname(path)
-  await mkdir(directory, { recursive: true, mode: CONFIG_DIRECTORY_MODE })
-  await chmod(directory, CONFIG_DIRECTORY_MODE)
+  await ensureConfigDirectory(directory)
 
   return withFileLock(`${path}.lock`, async () => {
     const config = parseConfig(update(await readConfig(options)), path)
     await writeConfig(path, config)
     return config
   })
+}
+
+async function ensureConfigDirectory(directory: string): Promise<void> {
+  await mkdir(directory, { recursive: true, mode: CONFIG_DIRECTORY_MODE })
+  await chmod(directory, CONFIG_DIRECTORY_MODE)
 }
 
 /** Replaces the file whole, so a command reading it meanwhile never sees half of it. */
@@ -237,12 +241,16 @@ export class ProfileUnansweredError extends Error {
   }
 }
 
-/** The profile's sign-in has ended, and how to sign in again. */
-export function signedOutOf(profile: string, apiUrl: string): CliError {
+/** The API needs a sign-in the profile no longer has, or never had, and how to sign in. */
+export function signedOutOf(
+  profile: string,
+  apiUrl: string,
+  message = `Profile '${profile}' is not signed in.`
+): CliError {
   return new CliError(
     {
       code: "signed_out",
-      message: `The sign-in for profile '${profile}' has ended.`,
+      message,
       hint: `sixb login ${apiUrl} --profile ${profile}`,
     },
     EXIT_API
@@ -265,7 +273,7 @@ async function profileToken(
       return null
     })
     if (token) return token
-    throw signedOutOf(name, stored.apiUrl)
+    throw signedOutOf(name, stored.apiUrl, `The sign-in for profile '${name}' has ended.`)
   }
   return {
     token: await signedIn(getSessionAccessToken(session)),
@@ -274,7 +282,10 @@ async function profileToken(
   }
 }
 
-/** The profile's sign-in, as every `sixb` on this computer shares it. */
+/**
+ * The profile's sign-in, as every `sixb` on this computer shares it. A new sign-in is saved in
+ * `exclusive` too: a refresh of the one it replaces would otherwise save its tokens over it.
+ */
 export function profileSessionStore(
   profile: string,
   options: ProfileStoreOptions = {}
@@ -292,8 +303,11 @@ export function profileSessionStore(
     save: async (session) => void (await update((stored) => ({ ...stored, session }))),
     clear: async () => void (await update(({ session: _ended, ...stored }) => stored)),
     // Its own lock, not the config's: a refresh waits on the network, and other profiles must not.
-    exclusive: (work) =>
-      withFileLock(join(dirname(resolveConfigPath(options)), `session-${profile}.lock`), work),
+    exclusive: async (work) => {
+      const directory = dirname(resolveConfigPath(options))
+      await ensureConfigDirectory(directory)
+      return withFileLock(join(directory, `session-${profile}.lock`), work)
+    },
   }
 }
 

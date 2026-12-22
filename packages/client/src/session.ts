@@ -51,7 +51,10 @@ export interface SixbDeviceLogin {
 // Refresh this long before the access token expires, so no request goes out with one about to lapse.
 const REFRESH_MARGIN_MS = 60_000
 // How long the API has to answer a refresh, which every request on the session waits for.
-const REFRESH_TIMEOUT_MS = 30_000
+const REFRESH_TIMEOUT_MS = 20_000
+// How long a refresh may take in all, its turn in `store.exclusive` included: when the API stops
+// answering, processes that wait together give up together rather than one after another.
+const RENEWAL_TIMEOUT_MS = 40_000
 
 // One refresh per store at a time: concurrent requests share it, since each refresh retires the
 // refresh token the others would present.
@@ -118,15 +121,16 @@ export async function startSixbDeviceLogin(
 
 /** Trade a refresh token for new tokens. Throws `SixbSessionEndedError` when the session is gone. */
 async function refreshSixbSession(
-  options: SixbSessionRequestOptions & { readonly refreshToken: string }
+  options: SixbSessionRequestOptions & {
+    readonly refreshToken: string
+    readonly timeoutMs: number
+  }
 ): Promise<SixbSessionTokens> {
+  if (options.timeoutMs <= 0) throw refreshTimedOut()
   const post = sessionRequester(options)
   // Not `AbortSignal.timeout`, which React Native lacks.
   const timeout = new AbortController()
-  const timer = setTimeout(
-    () => timeout.abort(new Error("[SixbClient] The API took too long to refresh the session.")),
-    REFRESH_TIMEOUT_MS
-  )
+  const timer = setTimeout(() => timeout.abort(refreshTimedOut()), options.timeoutMs)
   try {
     const body = { refreshToken: options.refreshToken }
     const response = await post("/api/auth/refresh", body, timeout.signal)
@@ -240,6 +244,7 @@ async function refreshStoredSession(
   stale: SixbSessionTokens
 ): Promise<SixbSessionTokens> {
   const { store } = options
+  const giveUpAt = performance.now() + RENEWAL_TIMEOUT_MS
   const refresh = async () => {
     // Another caller, or another process sharing the store, may have rotated the tokens since
     // `stale` was read. Presenting a rotated refresh token later than the grace window would look
@@ -249,7 +254,11 @@ async function refreshStoredSession(
     if (latest.refreshToken !== stale.refreshToken) return latest
 
     try {
-      const tokens = await refreshSixbSession({ ...options, refreshToken: latest.refreshToken })
+      const tokens = await refreshSixbSession({
+        ...options,
+        refreshToken: latest.refreshToken,
+        timeoutMs: Math.min(REFRESH_TIMEOUT_MS, giveUpAt - performance.now()),
+      })
       await store.save(tokens)
       return tokens
     } catch (error) {
@@ -270,6 +279,10 @@ async function refreshStoredSession(
   } finally {
     refreshing.delete(options.store)
   }
+}
+
+function refreshTimedOut(): Error {
+  return new Error("[SixbClient] The API took too long to refresh the session.")
 }
 
 function sessionEnded(): SixbSessionEndedError {

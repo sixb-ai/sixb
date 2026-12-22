@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { createHash } from "node:crypto"
 import { InMemoryAuthStorage } from "@sixb/core/storage"
 import { readConfig, resolveProfile, updateConfig } from "../src/profiles"
@@ -80,6 +80,76 @@ describe("a sign-in shared by commands that run at once", () => {
     expect((await storedSession(options))?.refreshToken).toBe("refresh-2")
   })
 
+  // Reproduce: start the clock inside `exclusive` in renewSessionAccessToken (src/session.ts); each
+  // command then waits out a refresh of its own. Drop the signal, and this test times out.
+  test("commands give up together on an API that stopped answering", async () => {
+    const api = await sessionApi()
+    const { options } = await signedIn(api, { expiresInMs: 0 })
+    let clock = 0
+    const limits: number[] = []
+    const now = spyOn(performance, "now").mockImplementation(() => clock)
+    // A limit is reached as soon as the refresh arrives, and the clock says so.
+    const timeout = spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      limits.push(ms)
+      const limit = new AbortController()
+      api.onRefresh(() => {
+        clock += ms
+        limit.abort(new Error("The operation timed out."))
+        return new Promise(() => {})
+      })
+      return limit.signal
+    })
+    cleanups.push(
+      () => now.mockRestore(),
+      () => timeout.mockRestore()
+    )
+
+    const failed = await Promise.all(
+      Array.from({ length: 6 }, () => resolveProfile(options).catch((error: unknown) => error))
+    )
+
+    expect(failed).toEqual(failed.map(() => expect.objectContaining({ apiUrl: api.url })))
+    expect(limits).toEqual([20_000, 20_000])
+    expect((await storedSession(options))?.refreshToken).toBe("refresh-0")
+  })
+
+  // Reproduce: save without `exclusive` in login (src/commands/auth.ts); the refresh then saves the
+  // tokens of the sign-in that was replaced.
+  test("a new sign-in outlasts a refresh of the one it replaces", async () => {
+    const api = await sessionApi()
+    const { env, options } = await signedIn(api, { expiresInMs: 0 })
+    let login: ReturnType<typeof runCli> | undefined
+    api.onRefresh(async () => {
+      login = runCli(["login", api.url, "--profile", "acme", "--token-stdin"], env, "new-token")
+      await api.newTokenChecked
+      // Only saving is left: a login that takes no turn is done by then, one that does waits for us.
+      await Promise.race([login, Bun.sleep(300)])
+    })
+
+    await resolveProfile(options)
+
+    expect(await login).toMatchObject({ exitCode: 0 })
+    expect((await readConfig(options)).profiles.acme).toEqual({
+      apiUrl: api.url,
+      projectId: "acme",
+      token: "new-token",
+    })
+  })
+
+  // Reproduce: drop `signed_out` from answer (src/branches.ts).
+  test("a branch command says the sign-in ended, and how to sign in", async () => {
+    const api = await sessionApi()
+    const { env } = await signedIn(api, { expiresInMs: 10 * MINUTE })
+    await api.revoke()
+
+    const run = await runCli(["branches", "--json"], env)
+
+    expect(JSON.parse(run.stderr).error).toMatchObject({
+      code: "signed_out",
+      hint: `sixb login ${api.url} --profile acme`,
+    })
+  })
+
   test("a refresh the API doesn't answer leaves the sign-in, and the next command, alone", async () => {
     const api = await sessionApi()
     const { options } = await signedIn(api, { expiresInMs: 0 })
@@ -101,6 +171,7 @@ async function sessionApi() {
   let generation = 0
   let beforeRequest: (() => unknown) | undefined
   let beforeRefresh: (() => unknown) | undefined
+  const newTokenChecked = Promise.withResolvers<void>()
   const now = () => new Date(Date.now() + offsetMs)
   const session = { projectId: "acme", id: "ses_cli" }
 
@@ -157,6 +228,10 @@ async function sessionApi() {
       beforeRequest = undefined
       await before?.()
       const token = request.headers.get("authorization")?.replace("Bearer ", "") ?? ""
+      if (token === "new-token") {
+        newTokenChecked.resolve()
+        return Response.json({ id: "acme" })
+      }
       const live = await storage.sessions.findValidByAccessTokenHash({
         ...session,
         tokenHash: hash(token),
@@ -170,6 +245,7 @@ async function sessionApi() {
   cleanups.push(() => server.stop(true))
 
   return {
+    newTokenChecked: newTokenChecked.promise,
     url: `http://127.0.0.1:${server.port}`,
     refresh,
     /** Runs `work` once, as the next request arrives; `onRefresh`, as the next refresh does. */

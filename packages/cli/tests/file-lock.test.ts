@@ -54,7 +54,13 @@ describe("withFileLock", () => {
     expect(await readdir(folder)).toEqual([])
   })
 
-  // Reproduce: drop isDeadHere from abandonedOwner (src/file-lock.ts); this then takes a minute.
+  // Reproduce: drop the owner's check from withFileLock's release (src/file-lock.ts).
+  test("leaves the lock to whoever took it over meanwhile", async () => {
+    await withFileLock(path, () => writeFile(path, "another owner"))
+    expect(await readFile(path, "utf8")).toBe("another owner")
+  })
+
+  // Reproduce: drop isDeadHere from abandonedOwner (src/file-lock.ts); this then takes 30 seconds.
   test("takes over at once from a command that was killed, one waiter at a time", async () => {
     await writeFile(path, JSON.stringify({ host: hostname(), pid: await deadPid(), id: "killed" }))
     expect(await contend(20)).toEqual({ ran: 20, most: 1 })
@@ -64,6 +70,9 @@ describe("withFileLock", () => {
   test("takes over a lock of another machine, or half written, only once it is old", async () => {
     for (const owner of [JSON.stringify({ host: "elsewhere", pid: 1, id: "away" }), ""]) {
       await writeFile(path, owner)
+      // Older than a refresh may take: its owner may still be at it.
+      const aWhileAgo = new Date(Date.now() - 22_000)
+      await utimes(path, aWhileAgo, aWhileAgo)
       let taken = false
       const waiting = withFileLock(path, async () => {
         taken = true
@@ -74,7 +83,7 @@ describe("withFileLock", () => {
       }
       expect(taken).toBe(false)
 
-      const longAgo = new Date(Date.now() - 61_000)
+      const longAgo = new Date(Date.now() - 31_000)
       await utimes(path, longAgo, longAgo)
       await waiting
       expect(taken).toBe(true)

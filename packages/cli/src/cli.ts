@@ -89,7 +89,7 @@ async function runInstanceCommand(args: readonly string[]): Promise<void> {
     ...(resolved.profile ? { profile: resolved.profile } : {}),
     ...(resolved.source === "default" ? {} : { source: resolved.source }),
   }).catch((error: unknown) => {
-    // A command before this one found the sign-in ended, and forgot it: the profile holds none.
+    // The profile holds no sign-in: a command before this one may have found it ended.
     const refused = error instanceof CliError && error.body.status === 401
     if (refused && resolved.profile && target.kind === "production" && !target.token) {
       throw signedOutOf(resolved.profile, resolved.apiUrl)
