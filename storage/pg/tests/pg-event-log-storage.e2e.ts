@@ -348,7 +348,7 @@ describe("PostgresStorage event log, with several transactions at once", () => {
     expect(await readers.lag(reader)).toMatchObject({ events: 2 })
 
     await insert(sql, "3")
-    const limits = { maxAgeMs: 3_600_000, maxBytes: 2 }
+    const limits = { maxAgeMs: 3_600_000, maxBytes: 2, maxUnreadBytes: 2 }
     expect(await own.storage.events.trim({ projectId, ...limits })).toBe(2)
 
     expect((await follow()).types).toEqual(["3"])

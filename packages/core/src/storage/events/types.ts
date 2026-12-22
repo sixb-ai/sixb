@@ -51,12 +51,18 @@ export interface LastEventBeforeInput {
   readonly before: EventCursor
 }
 
+/**
+ * What a trim forgets, always the oldest events: those past the age, read or not, then those with
+ * more bytes after them than their limit. That limit is `maxBytes` for an event every lane of every
+ * named reader has passed, and `maxUnreadBytes` for one that a lane has not.
+ */
 export interface TrimEventsInput {
   readonly projectId: string
-  /** Forgets events older than this, on the storage's clock. */
+  /** On the storage's clock. */
   readonly maxAgeMs: number
-  /** Forgets an event once those after it hold this many bytes. */
   readonly maxBytes: number
+  /** Keeps a backlog from filling the disk. No smaller than `maxBytes`. */
+  readonly maxUnreadBytes: number
 }
 
 export interface EventReaderInput {

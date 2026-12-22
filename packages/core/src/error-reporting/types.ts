@@ -195,7 +195,8 @@ export interface SixbOrchestratorDispatchFailedContext
 /**
  * The event log discarded events before the orchestrator read them for `target`: whatever they would
  * have started of it did not start. It continues with the oldest retained event. An orchestrator
- * stopped for longer than the log's age limit causes this, or a burst larger than its byte limit.
+ * stopped for longer than the log's age limit causes this, or a backlog larger than its byte limit
+ * for unread events.
  */
 export interface SixbOrchestratorEventsMissedContext
   extends SixbFailureContext<"orchestrator.events.missed"> {

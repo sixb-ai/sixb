@@ -52,6 +52,9 @@ Lanes that keep up share one read of the log. One that falls behind reads it alo
 `storage.events.readers.lag` measures from the lane furthest behind, which is how `/api/status` and
 the Console say how late the orchestrator is, for what, and since when.
 
+The log's size limit spares what a lane has not read. Past two days, or eight times that limit, it
+forgets it all the same: an unread backlog must not fill the disk of the project's database.
+
 ## Dispatching
 
 A lane hands over a batch of events, and waits for the handler before it reads the next. Each job of
@@ -98,7 +101,7 @@ What can still be lost:
 | A cron occurrence that falls while no orchestrator runs | That occurrence: it was never logged | The next one |
 | Storage down when a cron occurrence is due | All but the one in hand: the `cron` pass retries that one until storage accepts it, then counts on from then | The next occurrence |
 | An outage, or a stop, longer than the log's retention | What retention dropped, reported as `orchestrator.events.missed` for each target, once per gap | Projections and `dataset.updated()` pipelines: their passes. Otherwise nothing |
-| A burst over the log's byte limit (256 MB by default) while a target is behind | The same, for that target | The same |
+| A backlog over the log's byte limit for unread events (2 GB by default) | The same, for the targets that are behind | The same |
 | A worker that dies holding a run | Nothing: the run is a row | The next claim takes it once its lease lapses. A sync, pipeline or workflow run lost for a week ends `cancelled` instead: the `runs` pass ends it. A projection run never does: a newer dataset version supersedes it |
 | A run of an older version whose worker is gone | The rest of that run, which ends `cancelled` after 24 h | The `runs` pass ends it. For `dataset.updated()` pipelines a cancelled run does not count as having read, so the `triggers` pass fires again |
 

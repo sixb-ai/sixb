@@ -26,7 +26,7 @@ Sixb packages are versioned independently. Each release entry names the packages
 - `sixb serve` runs several projections and workflows at once on PostgreSQL.
 - Events are kept in `storage`, written in the transaction that caused them: an event exists if, and
   only if, its change does, and subscribers receive them in one order without missing any. They are
-  kept for 2 days, up to 256 MB.
+  kept for 2 days, up to 256 MB, or 2 GB while the orchestrator has not read them.
 - Each sync, pipeline, workflow and projection takes its events at its own pace: one that is slow or
   keeps failing holds back no other, and the runs of one start in the order of their events.
   `GET /api/status` and the Console name the one furthest behind.
@@ -61,8 +61,8 @@ Sixb packages are versioned independently. Each release entry names the packages
   orchestrator. `sixb deploy` follows this order; `systemctl stop` on the project's unit does not,
   it stops everything at once.
 - What the previous orchestrator had not read in Redis or NATS when it stopped is not read. Changes
-  to objects, links and telemetry are taken up from storage, the newest 256 MB of them, unless it
-  was more than five minutes behind. A new dataset version starts its projections and pipelines, but
+  to objects, links and telemetry are taken up from storage, the newest 2 GB of them, unless it was
+  more than five minutes behind. A new dataset version starts its projections and pipelines, but
   not the workflows and syncs on `events.dataset(...).updated()`. The end of a sync, a pipeline or a
   workflow, a member who joined and an account connected start nothing: start by hand what they
   should have. The same is true of events from a process you did not stop.

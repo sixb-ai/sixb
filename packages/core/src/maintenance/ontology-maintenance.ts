@@ -2,7 +2,11 @@ import { type BlobStorage, supportsDirectUpload } from "../blob-storage"
 import { moveOutboxToEventLog } from "../events/outbox-upgrade"
 import { ORCHESTRATOR_READER } from "../events/reader"
 import type { RuleProperties } from "../events/rule-properties"
-import { DEFAULT_EVENTS_MAX_BYTES, DEFAULT_EVENTS_RETENTION_MS } from "../events/service"
+import {
+  DEFAULT_EVENTS_MAX_BYTES,
+  DEFAULT_EVENTS_MAX_UNREAD_BYTES,
+  DEFAULT_EVENTS_RETENTION_MS,
+} from "../events/service"
 import type { LoggingService } from "../logging/service"
 import type { VectorIndexingDispatcher } from "../objects/vectors/indexing-dispatch"
 import {
@@ -178,6 +182,7 @@ export class OntologyMaintenance {
           projectId: this.projectId,
           maxAgeMs: DEFAULT_EVENTS_RETENTION_MS,
           maxBytes: DEFAULT_EVENTS_MAX_BYTES,
+          maxUnreadBytes: DEFAULT_EVENTS_MAX_UNREAD_BYTES,
         }),
       failures
     )

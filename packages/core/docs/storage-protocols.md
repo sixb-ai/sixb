@@ -72,7 +72,7 @@ The orchestrator purges expired rows every 60 seconds.
 
 | Table                                           | Purged                                                         | Default |
 | ----------------------------------------------- | -------------------------------------------------------------- | ------- |
-| the event log                                   | events past its age, and the oldest past 256 MiB               | 2 days  |
+| the event log                                   | events past its age, and the oldest past 256 MiB, or past 2 GiB while the orchestrator has not read them | 2 days  |
 | the run logs                                    | lines past `observability.logs.retention`                      | 30 days |
 | `ontology_source_roots`, `ontology_source_rows` | retired roots an earlier release left, with their rows         | next pass |
 | `ontology_sources`                              | an earlier release's version, once it holds no root            | next pass |

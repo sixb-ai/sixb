@@ -24,7 +24,11 @@ export interface EventLogStorageContractSuiteOptions<
 
 const projectId = "events-contract"
 const MINUTE = 60_000
-const NO_LIMIT = { maxAgeMs: 60 * MINUTE, maxBytes: Number.MAX_SAFE_INTEGER }
+const NO_LIMIT = {
+  maxAgeMs: 60 * MINUTE,
+  maxBytes: Number.MAX_SAFE_INTEGER,
+  maxUnreadBytes: Number.MAX_SAFE_INTEGER,
+}
 
 /**
  * Provider-neutral contract for the event log: events written with the change that caused them, in
@@ -259,13 +263,67 @@ export function runEventLogStorageContractSuite<TStorage extends EventLogStorage
           expect(typesOf(await read(storage))).toEqual(["new"])
         }))
 
+      const event100 = (type: string) => event(type, { event: { fill: "x".repeat(89) } })
+
       test("keeps the newest events a size allows", () =>
         withStorage(async (storage) => {
-          const event100 = (type: string) => event(type, { event: { fill: "x".repeat(89) } })
           for (const type of ["1", "2", "3", "4"]) await append(storage, [event100(type)])
 
           expect(await storage.events.trim({ projectId, ...NO_LIMIT, maxBytes: 200 })).toBe(2)
           expect(typesOf(await read(storage))).toEqual(["3", "4"])
+        }))
+
+      // Reproduce: trim by `maxBytes` whatever was read, and the lane that is behind loses "2" and
+      // "3"; ask only the first lane, or only one of the readers, and it loses them as well.
+      test("keeps past that size what one lane of any reader has not read", () =>
+        withStorage(async (storage) => {
+          const { readers } = storage.events
+          await readers.open({ projectId, reader: "one", lanes: ["ahead", "behind"] })
+          await readers.open({ projectId, reader: "other", lanes: ["ahead"] })
+          const appended = []
+          for (const type of ["1", "2", "3", "4", "5"]) {
+            appended.push(...(await append(storage, [event100(type)])))
+          }
+          const [first, , , fourth] = appended.map(({ cursor }) => cursor)
+          await readers.advance({
+            projectId,
+            reader: "one",
+            places: new Map([
+              ["ahead", fourth!],
+              ["behind", first!],
+            ]),
+          })
+          await readers.advance({
+            projectId,
+            reader: "other",
+            places: new Map([["ahead", fourth!]]),
+          })
+          const trim = { projectId, ...NO_LIMIT, maxBytes: 100 }
+
+          expect(await storage.events.trim(trim)).toBe(1)
+          expect(typesOf(await read(storage))).toEqual(["2", "3", "4", "5"])
+
+          await readers.advance({
+            projectId,
+            reader: "one",
+            places: new Map([["behind", fourth!]]),
+          })
+          expect(await storage.events.trim(trim)).toBe(3)
+          expect(typesOf(await read(storage))).toEqual(["5"])
+        }))
+
+      // Reproduce: leave out `maxUnreadBytes`, or the age, for events that were not read.
+      test("forgets what was not read past the larger size, or the age", () =>
+        withStorage(async (storage) => {
+          await storage.events.readers.open({ projectId, reader: "one", lanes: ["behind"] })
+          for (const type of ["1", "2", "3"]) await append(storage, [event100(type)])
+
+          const bySize = { projectId, ...NO_LIMIT, maxBytes: 0, maxUnreadBytes: 200 }
+          expect(await storage.events.trim(bySize)).toBe(1)
+          expect(typesOf(await read(storage))).toEqual(["2", "3"])
+
+          await options.elapse(storage, 2 * MINUTE)
+          expect(await storage.events.trim({ projectId, ...NO_LIMIT, maxAgeMs: MINUTE })).toBe(2)
         }))
 
       // Reproduce: read on from the oldest event left; the reader never knows it missed some.
@@ -440,7 +498,7 @@ export function runEventLogStorageContractSuite<TStorage extends EventLogStorage
           const [first, , third] = await append(storage, [event("1"), event("2"), event("3")])
           await append(storage, [event("4")])
           await advance(storage, { "in time": third!.cursor, late: first!.cursor })
-          await storage.events.trim({ projectId, ...NO_LIMIT, maxBytes: 1 })
+          await storage.events.trim({ projectId, ...NO_LIMIT, maxBytes: 1, maxUnreadBytes: 1 })
 
           expect(await storage.events.readers.lag(reader)).toMatchObject({
             lane: "late",
