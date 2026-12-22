@@ -25,7 +25,7 @@ export interface LinkWalk {
 }
 
 export interface LinksOutcome {
-  /** Null when every link of the page already was right, so that nothing commits. */
+  /** Null when every link of the page already was right, and no object is done: nothing commits. */
   readonly result: ProjectionCommitResult | null
   /** How many links the page holds. */
   readonly links: number
@@ -93,19 +93,15 @@ async function applyInTransaction(
   })
 
   const next = nextPosition(walk, page.next, exists)
-  if (work.length === 0) {
+  const settled = kind === "shows" ? objects.slice(from.object, next?.object) : []
+  if (work.length + settled.length === 0) {
     throw new RolledBackCommit<LinksOutcome>({ result: null, links: page.links.length, next })
   }
 
-  const done = objects.slice(from.object, next?.object)
-  const reached = objects.slice(from.object, next ? next.object + 1 : undefined)
+  const added =
+    kind === "hides" ? objects.slice(from.object, next ? next.object + 1 : undefined) : []
   const result = await finishSourceCommit(context, storage, session, commit, {
-    write: {
-      writes: [],
-      deletes: [],
-      linksPending:
-        kind === "shows" ? { added: [], settled: done } : { added: reached, settled: [] },
-    },
+    write: { writes: [], deletes: [], linksPending: { added, settled } },
     work,
   })
   return { result, links: page.links.length, next }
