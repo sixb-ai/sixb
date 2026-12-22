@@ -16,8 +16,8 @@ import { type PgVisibilityStatisticsCatalog, readsFewObjects } from "./visibilit
 /**
  * Read objects and links through relations that apply the scope's conditions as they are read.
  *
- * Reads run as unscoped ones do, as the same work (`PgWork`) and over the same sort indexes: on the pool, and a vector query on one repeatable-read snapshot for its candidate probe
- * and its rows.
+ * Reads run as unscoped ones do, as the same work (`PgWork`) and over the same sort indexes: on the
+ * pool, and a vector query on one repeatable-read snapshot for its candidate probe and its rows.
  */
 export function createPgConditionalReader(
   sql: PgStoreClient,

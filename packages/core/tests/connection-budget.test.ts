@@ -16,6 +16,7 @@ describe("a process's database connections", () => {
     }
 
     expect(split(6)).toEqual([2, 1])
+    expect(split(8)).toEqual([4, 1])
     expect(split(9)).toEqual([5, 1])
     expect(split(10)).toEqual([4, 2])
     expect(split(14)).toEqual([6, 3])
@@ -36,7 +37,7 @@ describe("a process's database connections", () => {
     }
 
     expect(budget({})).toEqual({ connections: 20, stated: false, source: "the default" })
-    expect(budget({ SIXB_ROLE: "web" }).connections).toBe(6)
+    expect(budget({ SIXB_ROLE: "web" }).connections).toBe(8)
     expect(budget({ SIXB_ROLE: "orchestrator" }).connections).toBe(6)
     expect(budget({ SIXB_ROLE: "worker" }).connections).toBe(12)
     expect(budget({ SIXB_ROLE: "worker-group" })).toEqual({

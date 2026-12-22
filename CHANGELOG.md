@@ -8,21 +8,20 @@ Sixb packages are versioned independently. Each release entry names the packages
 
 - PostgreSQL tells idle workers of queued work, so a run starts at once instead of at the next look,
   and a run whose worker died is taken over as soon as its lease ends.
+- `sixb serve` runs several pipelines and syncs at once when the lake has a PostgreSQL catalog: 2 of
+  each in `serve worker-group`, up to 4 with `SIXB_DB_CONNECTIONS`.
 - One run of a pipeline runs at a time: a source that changes while a run computes is read by the next
   run, instead of by one beside it that could fail and leave the output stale. Different pipelines
   still run side by side.
-- `sixb serve` runs up to 4 pipelines and 4 syncs at once when the lake has a PostgreSQL catalog.
-- `sixb serve` runs several pipelines and syncs at once when the lake has a PostgreSQL catalog: 2 of
-  each in `serve worker-group`, up to 4 with `SIXB_DB_CONNECTIONS`.
 - Opening an object stays fast on PostgreSQL while others run slow searches or wait to edit the same
   objects: such work never takes a process's last connection.
 
 ### Upgrade notes
 
-- Each process keeps its PostgreSQL connections within a budget: 6 for `serve web` and
+- Each process keeps its PostgreSQL connections within a budget: 8 for `serve web`, 6 for
   `serve orchestrator`, 12 for workers, 6 for a running branch, which reaches production's
   database, and 20 elsewhere. The storage's pool and the lake's operations default to what it
-  leaves, so a deployment's three services take 24, and 42 during a deploy. Set
+  leaves, so a deployment's three services take 26, and 46 during a deploy. Set
   `SIXB_DB_CONNECTIONS` to give a process more; options that don't fit it stop the process at
   startup. See [Database connections](docs/deployment/overview.md#database-connections).
 - Remove `maxStreamingReads` from your `DuckLakeStorage` options: it is gone.

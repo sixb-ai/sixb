@@ -8,7 +8,8 @@ const poolSize = (env: Record<string, string>, max?: number) =>
 test("the pool takes what the process's budget leaves it, after the lake's catalog", () => {
   // Red check: size the pool `max ?? 10` again; a web server's then opens 10 of its 6 connections.
   expect(poolSize({})).toBe(10)
-  expect(poolSize({ SIXB_ROLE: "web" })).toBe(2)
+  expect(poolSize({ SIXB_ROLE: "web" })).toBe(4)
+  expect(poolSize({ SIXB_ROLE: "orchestrator" })).toBe(2)
   expect(poolSize({ SIXB_ROLE: "worker-group" })).toBe(6)
   expect(poolSize({ SIXB_ROLE: "web", SIXB_DB_CONNECTIONS: "30" })).toBe(20)
 })
