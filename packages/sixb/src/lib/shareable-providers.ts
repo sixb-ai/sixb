@@ -4,7 +4,8 @@ import type { ProductionRole } from "./production-roles"
 import type { WorkerType } from "./worker-registry"
 
 const STORAGE_REPLACEMENT = "@sixb/pg"
-const BROKER_REPLACEMENTS = "@sixb/broker-redis or @sixb/broker-nats"
+const BROKER_REPLACEMENTS =
+  "PostgresBroker from @sixb/pg, or to @sixb/broker-redis or @sixb/broker-nats"
 
 /**
  * Whether storage holds its rows in this process, where no other role sees them.

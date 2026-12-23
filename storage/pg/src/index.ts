@@ -54,6 +54,7 @@ export type { PgObjectQueryIndex, PgObjectQueryIndexScope } from "./objects/quer
 
 import { type PgObjectTextCountIndex, preparePgObjectTextCounts } from "./objects/text-count-index"
 
+export { PostgresBroker } from "./broker"
 export type { PgObjectTextCountIndex } from "./objects/text-count-index"
 
 import { PgNotifications } from "./notifications"
@@ -84,6 +85,7 @@ import { PgWebhookRunStorage } from "./pg-webhook-run-storage"
 import { PgWorkflowRunStorage } from "./pg-workflow-run-storage"
 import { PgShareGrantStorage } from "./share-grant-storage"
 import { PgShareSessionStorage } from "./share-session-storage"
+import { shareConnections } from "./shared-connections"
 import { asStorageTransactionConflict } from "./storage-errors"
 import { registerPostgresStorageTestingAdapter } from "./testing"
 import { type PgStoreClient, runPgTransaction } from "./transactions"
@@ -184,8 +186,8 @@ export interface PostgresStorageOptions {
  * })
  *
  * export const sixb = createSixb({
- *   broker: myBroker,
  *   storage: pg,
+ *   broker: new PostgresBroker(pg),
  * })
  * ```
  */
@@ -329,6 +331,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
     this.leaseSql = createPgClient({ ...client, max: 1 })
     this.notifications = new PgNotifications(this.sql, this.schemaName)
     this.wakeups = new PgWorkWakeups(this.sql, this.notifications)
+    shareConnections(this, { sql: this.sql, notifications: this.notifications })
     this.statistics = new PgStatisticsRefresh(this.sql)
 
     this.#productionBranches = branch

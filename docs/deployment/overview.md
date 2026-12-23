@@ -13,7 +13,7 @@ Either way, start by preparing your configuration.
 
 Use shared [infrastructure providers](../infrastructure/overview.md) for storage, datasets, and files. In-memory providers cannot share state between production processes, and production services refuse to start on in-memory storage.
 
-A shared `broker`, such as Redis, is optional: without one, agent replies show in the app once they end, not word by word. See [Live text](../infrastructure/overview.md#live-text).
+A shared `broker`, such as `PostgresBroker` on the same database, is optional: without one, agent replies show in the app once they end, not word by word. See [Live text](../infrastructure/overview.md#live-text).
 
 Configure [authentication](../auth/authentication.md), and provide the same project ID, credentials, and OAuth encryption key to each service. Keep these settings in your deployment environment.
 
@@ -136,18 +136,19 @@ services: {
 },
 ```
 
-- **How they divide**: 1 connection hears of queued work, 1 renews leases, 2 for each lake operation at once on a PostgreSQL catalog, and the pool gets the rest. `30` gives a pool of 20 and 4 lake operations.
+- **How they divide**: 1 connection hears of queued work and live text, 1 renews leases, 2 for each lake operation at once on a PostgreSQL catalog, and the pool gets the rest. `30` gives a pool of 20 and 4 lake operations.
 - **Provider options**: `PostgresStorage({ max })` and `DuckLakeStorage({ maxConcurrentOperations })` win over a service's number. With `SIXB_DB_CONNECTIONS`, a process whose options need more stops at startup and says how many to set.
 - **More than 4 lake operations**: `SIXB_DB_CONNECTIONS` gives the lake 4 at most, and refuses a `maxConcurrentOperations` above it. Leave it unset and set both options: the process then opens `max`, plus 2, plus 2 for each lake operation.
 - **A catalog elsewhere**: the lake's share is counted even when its catalog lives on another database. Leave `SIXB_DB_CONNECTIONS` out and set `max` to give the pool those connections.
 - **Branch copies**: while it copies a branch's data, the `branches` worker opens up to 4 more for each copy, two copies at a time: 8 at most. Give it a larger budget to copy faster: with `SIXB_DB_CONNECTIONS=30`, a copy runs on 4 lanes and opens up to 10 more.
+- **Live text on a branch**: with `PostgresBroker`, a branch holds up to 2 more while someone follows an agent reply or a shared artifact there. Leave room for them when you count branches.
 - **Slow work**: transactions, searches, lists and counts leave one connection of each pool free, so opening an object and `/ready` stay fast beside them. From a pool of 4, slow searches always leave room for an edit too, and waiting edits for a list.
 
 Each connection's `application_name` says which service opened it, such as `sixb workers`, and `sixb workers lake` for the lake's catalog, so `pg_stat_activity` shows where they go.
 
 ### Behind PgBouncer
 
-Use session mode, with a `default_pool_size` that holds the connections above. In transaction mode, `LISTEN` hears nothing, so workers look for queued work every second instead of starting it at once.
+Use session mode, with a `default_pool_size` that holds the connections above. In transaction mode, `LISTEN` hears nothing, so workers look for queued work every second instead of starting it at once, and live text from `PostgresBroker` shows in small bursts.
 
 PgBouncer refuses a connection that starts with settings it was not told to ignore:
 
