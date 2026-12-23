@@ -56,6 +56,7 @@ import { type PgObjectTextCountIndex, preparePgObjectTextCounts } from "./object
 
 export type { PgObjectTextCountIndex } from "./objects/text-count-index"
 
+import { PgNotifications } from "./notifications"
 import { PgOntologyStorage, type PgOntologyTransactionContext } from "./ontology-storage"
 import type { PgRootOperation } from "./ontology-storage/shared"
 import { PgStatisticsRefresh, PgTableChanges } from "./ontology-storage/statistics"
@@ -219,6 +220,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
   readonly logs: PgLogStorage
   readonly jobs: PgJobStorage
   readonly wakeups: PgWorkWakeups
+  private readonly notifications: PgNotifications
   private readonly statistics: PgStatisticsRefresh
   readonly migrators: readonly StorageMigrator[]
 
@@ -325,7 +327,8 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
       aggregates: options.maxConcurrentAggregates,
     })
     this.leaseSql = createPgClient({ ...client, max: 1 })
-    this.wakeups = new PgWorkWakeups(this.sql, this.schemaName)
+    this.notifications = new PgNotifications(this.sql, this.schemaName)
+    this.wakeups = new PgWorkWakeups(this.sql, this.notifications)
     this.statistics = new PgStatisticsRefresh(this.sql)
 
     this.#productionBranches = branch
@@ -395,7 +398,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
     this.maintenanceHeartbeats = createOperationScopedFacade(stores.maintenanceHeartbeats, scope)
     this.lakeRetentionRuns = createOperationScopedFacade(stores.lakeRetentionRuns, scope)
     this.events = createEventLogOperationScope(
-      new PgEventLogStorage(this.sql, () => this.wakeups.announceEvents()),
+      new PgEventLogStorage(this.sql, () => this.notifications.announce("events")),
       scope
     )
     this.logs = createOperationScopedFacade(new PgLogStorage(this.sql), scope)
@@ -490,7 +493,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
         }
       )
       if (changes) this.statistics.committed(changes)
-      if (events?.appended) this.wakeups.announceEvents()
+      if (events?.appended) this.notifications.announce("events")
       return result
     } catch (error) {
       throw asStorageTransactionConflict(error)
@@ -546,7 +549,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
     // Not waited for: closing the pool gives a refresh in progress as long as any other query.
     void this.statistics.stop()
     await this.#productionBranches?.close()
-    this.wakeups.close()
+    this.notifications.close()
     await Promise.all([
       this.sql.end({ timeout: this.shutdownTimeoutSeconds }),
       this.leaseSql.end({ timeout: this.shutdownTimeoutSeconds }),
