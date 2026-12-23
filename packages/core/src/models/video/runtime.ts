@@ -13,12 +13,12 @@ import { prepareModelInputFile, readModelInputFile } from "../input-file"
 import type { ModelMoney } from "../pricing"
 import { assertVideoModel } from "./catalog"
 import {
-  abandonVideoOperation,
   checkVideoOperation,
   isWarnings,
   resolveVideoModel,
   type StoredVideoRequest,
   scheduleVideoCheck,
+  settleFailedStart,
   storedVideoRequest,
   storedVideoResult,
 } from "./check"
@@ -186,8 +186,7 @@ export function createVideoRuntime(
         )
       }
     } catch (error) {
-      // A start that failed may still have reached the provider: its budget becomes unknown.
-      await abandonVideoOperation(operations, record, accounting, "The video could not be started.")
+      await settleFailedStart(operations, model, record, accounting, error)
       throw error
     }
 
