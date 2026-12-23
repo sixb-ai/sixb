@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from "bun:test"
 import type { WorkTopic, WorkWatch } from "@sixb/core/storage"
+import { PgNotifications } from "../src/notifications"
 import type { SQL } from "../src/pg-client"
 import { PgWorkWakeups } from "../src/work-wakeups"
 
@@ -57,6 +58,7 @@ class FakeSql {
 
 describe("PgWorkWakeups", () => {
   let sql: FakeSql
+  let notifications: PgNotifications
   let wakeups: PgWorkWakeups
   let woken: string[]
   const warn = spyOn(console, "warn")
@@ -67,12 +69,13 @@ describe("PgWorkWakeups", () => {
     warn.mockReset()
     error.mockReset()
     sql = new FakeSql()
-    wakeups = new PgWorkWakeups(sql.client, SCHEMA)
+    notifications = new PgNotifications(sql.client, SCHEMA)
+    wakeups = new PgWorkWakeups(sql.client, notifications)
     woken = []
   })
 
   afterEach(() => {
-    wakeups.close()
+    notifications.close()
     jest.useRealTimers()
   })
 
