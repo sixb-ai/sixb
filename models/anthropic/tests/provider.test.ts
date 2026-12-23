@@ -819,6 +819,7 @@ describe("Anthropic provider", () => {
     )
     expect(bodies).toHaveLength(2)
   })
+
   test("drops thinking a changed prompt made stale, beside the project's own betas", async () => {
     // Regression proof: return `body` and `betas: []` from messagesPreservedThinking in
     // prepareRequest; the project's betas are then sent alone and Claude 5.6 answers the turn
@@ -847,6 +848,27 @@ describe("Anthropic provider", () => {
       { ...dropsStale, display: "summarized" },
       { type: "adaptive", display: "summarized" },
     ])
+  })
+
+  // Removal proof: return the `Headers` from anthropicHeaders; it spreads to nothing, and the
+  // request goes out without its key.
+  test("gives a project's fetch headers it can spread", async () => {
+    let sent: Record<string, unknown> = {}
+    const provider = createAnthropic({
+      apiKey: "test",
+      fetch: async (_url, init) => {
+        sent = { ...init?.headers, "x-trace": "1" }
+        return sseResponse([])
+      },
+    })
+    await provider("claude-opus-5").stream(request())
+
+    expect(sent).toMatchObject({
+      "x-api-key": "test",
+      "anthropic-version": "2023-06-01",
+      "content-type": "application/json",
+      "x-trace": "1",
+    })
   })
 
   test("maps Messages API requests and normalizes text, thinking, and usage", async () => {

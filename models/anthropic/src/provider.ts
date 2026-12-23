@@ -822,12 +822,15 @@ async function waitForRetry(
   })
 }
 
-/** `requestBetas`: the beta features a JSON body needs; left out for a request without a body. */
+/**
+ * `requestBetas`: the beta features a JSON body needs; left out for a request without a body. A
+ * plain object, for a project's `fetch` to spread: a `Headers` instance spreads to nothing.
+ */
 function anthropicHeaders(
   transport: AnthropicTransport,
   accept: string,
   requestBetas?: readonly string[]
-): Headers {
+): Record<string, string> {
   const headers = new Headers({ accept, ...resolve(transport.headers) })
   const apiKey = resolve(transport.apiKey)
   const workspaceId = resolve(transport.workspaceId)?.trim()
@@ -836,7 +839,7 @@ function anthropicHeaders(
   addMessagesBetas(headers, [...(resolve(transport.betas) ?? []), ...(requestBetas ?? [])])
   if (apiKey) headers.set("x-api-key", apiKey)
   if (workspaceId) headers.set("anthropic-workspace-id", workspaceId)
-  return headers
+  return Object.fromEntries(headers)
 }
 
 function resolve<T>(source: ValueSource<T> | undefined): T | undefined {

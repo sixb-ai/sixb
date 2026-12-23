@@ -542,8 +542,8 @@ class FoundryModel<Protocol extends FoundryProtocol> implements AzureAIFoundryMo
   /** A limit no count predicts, such as the grammar's compiled size: once more, unconstrained. */
   private async postMessages(request: LanguageModelRequest): Promise<Response> {
     const prepared = foundryMessagesRequest(request, this.definition, this.options, this.scope)
-    const post = (prepared: JsonObject) => {
-      const { body, betas } = messagesPreservedThinking(prepared, this.metadata.modelName ?? "")
+    const post = (unbound: JsonObject) => {
+      const { body, betas } = messagesPreservedThinking(unbound, this.metadata.modelName ?? "")
       return this.transport.post(
         JSON.stringify(body),
         request.signal,

@@ -6,11 +6,10 @@ export const THINKING_BLOCK_TYPES = ["thinking", "redacted_thinking"]
 /** Lets a request choose what happens to thinking written before its prefix changed. */
 const THINKING_BINDING_BETA = "thinking-binding-controls-2026-08-01"
 
-/** Claude 5.5 and later, and Fable and Mythos from 5.1. */
-const PRESERVED_THINKING_MODEL =
-  /^claude-(?:(?:fable|mythos)-5-\d{1,2}|[a-z]+-(?:5-(?:[5-9]|\d{2})|[6-9]|\d{2}))(?:-|$)/
+/** Every Claude after 5: Fable and Mythos start at 5.1, the others at 5.5. A date is no version. */
+const PRESERVED_THINKING_MODEL = /^claude-[a-z]+-(?:5-[1-9]\d?|[6-9]|[1-9]\d)(?:-|$)/
 
-export interface MessagesPreservedThinking {
+interface MessagesPreservedThinking {
   readonly body: JsonObject
   /** Beta features the body needs, for {@link addMessagesBetas}. */
   readonly betas: readonly string[]
@@ -26,7 +25,8 @@ export interface MessagesPreservedThinking {
  *
  * So the request asks Claude to drop the stale blocks alone and read the rest. That setting is part
  * of adaptive thinking, which these models run by default and is spelled out here to carry it. With
- * thinking off they refuse the setting but still check, so no thinking is replayed at all.
+ * thinking off they refuse the setting but still check, so no thinking is replayed at all, nor the
+ * notes Claude wrote between tool calls, which it signs the same way.
  *
  * `model` is Claude's own name, not an Azure deployment's. Other models get the body unchanged.
  */
@@ -38,7 +38,7 @@ export function messagesPreservedThinking(
 
   const thinking = object(body.thinking) ?? { type: "adaptive" }
   if (thinking.type !== "adaptive") {
-    return { body: { ...body, messages: withoutThinking(body.messages) }, betas: [] }
+    return { body: { ...body, messages: withoutThinking(body.messages ?? []) }, betas: [] }
   }
   return {
     body: {
@@ -57,8 +57,8 @@ export function addMessagesBetas(headers: Headers, betas: readonly string[]): vo
 }
 
 /** No turn is left empty: `messagesInput` never ends one on thinking. */
-function withoutThinking(messages: JsonValue | undefined): JsonValue {
-  if (!Array.isArray(messages)) return []
+function withoutThinking(messages: JsonValue): JsonValue {
+  if (!Array.isArray(messages)) return messages
   return messages.map((value) => {
     const message = object(value)
     if (message?.role !== "assistant" || !Array.isArray(message.content)) return value
