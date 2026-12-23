@@ -22,6 +22,7 @@ import {
   normalizeReserveAiModelCall,
   normalizeUpdateAiLimitPolicy,
   resolveAiLimitActual,
+  unknownAiLimitAmount,
 } from "@sixb/core/internal/ai-limit-storage-provider"
 import type {
   AiLimitPeriod,
@@ -330,7 +331,7 @@ export class SqliteAiLimitStorage implements AiLimitStorage {
       }
       const accounting = this.requireAccountingEntry(identity.projectId, input.usageRecordId)
       assertAiLimitAccountingMatchesReservation(reservation, accounting)
-      this.reconcileEstimateCounters(reservation, accounting, reconciledAt)
+      this.reconcileEstimateCounters(reservation, accounting, input.estimates, reconciledAt)
       const reconciled: AiModelCallReservation = {
         ...reservation,
         state: "reconciled",
@@ -535,6 +536,7 @@ export class SqliteAiLimitStorage implements AiLimitStorage {
   private reconcileEstimateCounters(
     reservation: AiModelCallReservation,
     entry: AiLimitAccountingEntry,
+    estimates: readonly AiLimitQuantity[] | undefined,
     updatedAt: Date
   ): void {
     for (const bucket of reservation.buckets) {
@@ -557,7 +559,7 @@ export class SqliteAiLimitStorage implements AiLimitStorage {
           bucket.subject,
           amount,
           reservation.period,
-          { reserved: -amount.amount, unknown: amount.amount },
+          { reserved: -amount.amount, unknown: unknownAiLimitAmount(amount, estimates) },
           updatedAt
         )
       }

@@ -452,7 +452,7 @@ function imageEstimator(
     estimateReservation: ({ n, promptTokens, inputImages, dimensions }) => {
       if (rateCard.input === undefined)
         return estimateModelReservation({ outputImages: n, dimensions, rateCard })
-      // An edit is left unpriced once it ends, which would stop every call under the limit.
+      // What the images sent add to the prompt has no bound known before the call.
       if (inputImages > 0) return undefined
       const perImage = gptImageOutputTokens(modelName, dimensions)
       if (perImage === undefined) return undefined

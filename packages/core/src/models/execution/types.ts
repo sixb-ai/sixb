@@ -1,5 +1,6 @@
 import type {
   AiCostStorage,
+  AiLimitQuantity,
   AiLimitStorage,
   AiUsageStorage,
   RecordAiModelCallInput,
@@ -24,4 +25,6 @@ export interface ModelCallAccountingInput {
   readonly ratedAt: Date
   /** True only when admission created an aggregate-budget reservation for this provider attempt. */
   readonly reconcileLimitReservation?: boolean
+  /** What the call comes to as it ends, where its usage or cost is unknown; see `ReconcileAiModelCallInput`. */
+  readonly endEstimates?: readonly AiLimitQuantity[]
 }

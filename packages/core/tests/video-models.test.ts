@@ -5,6 +5,7 @@ import { bindRequestExecution } from "../src/execution/request"
 import {
   createModelCatalog,
   defineModelRateCard,
+  ModelProviderError,
   rateModelCall,
   type VideoModel,
   type VideoModelStatus,
@@ -330,7 +331,7 @@ describe("video generation", () => {
 
   // Removal proof: drop abandonVideoOperation from start()'s catch; the reservation reads as
   // still held and the generation stays pending.
-  test("a start the provider refuses is failed, its budget unknown", async () => {
+  test("a start that may have reached the provider is failed, its budget unknown", async () => {
     let callId = ""
     const { model } = createVideoModel([], {
       async start(request) {
@@ -355,6 +356,47 @@ describe("video generation", () => {
     expect(status!.consumption).toMatchObject({
       reserved: { amount: { amountNanos: "0" } },
       unknown: { amount: { amountNanos: "500000000" } },
+    })
+  })
+
+  // Removal proof: have settleFailedStart abandon every failed start; the refused one spends the
+  // estimate it reserved, and usage never lists it.
+  test("a start the provider refuses is failed and costs nothing", async () => {
+    let callId = ""
+    const { model } = createVideoModel([], {
+      async start(request) {
+        callId = request.callId
+        throw new ModelProviderError("rate limited", "test", "video", { status: 429 })
+      },
+      costEstimator: {
+        estimateReservation: () => ({ currency: "USD", amountNanos: "500000000" }),
+        estimate: () => ({ status: "unpriceable", reason: "missing-rate-card" }),
+      },
+    })
+    const { sixb, storage, identity } = await setup(model)
+    await createCostLimit(storage)
+
+    const failure = await sixb.models.video.start({ prompt: "a fox" }).catch((error) => error)
+    expect(failure).toMatchObject({ status: 429 })
+
+    const nothing = { currency: "USD", amountNanos: "0" }
+    expect(await sixb.models.video.get(callId)).toMatchObject({
+      status: "failed",
+      error: "The video could not be started.",
+      cost: { status: "reported", money: nothing },
+    })
+    const [status] = await storage.aiLimits.listPolicyStatuses({ projectId: "videos" })
+    expect(status).toMatchObject({
+      accountingStatus: "complete",
+      consumption: {
+        actual: { amount: nothing },
+        reserved: { amount: nothing },
+        unknown: { amount: nothing },
+      },
+    })
+    expect(await storage.aiUsage.getLatestForExecution(identity)).toMatchObject({
+      callId,
+      usage: { outputVideoMs: 0 },
     })
   })
 

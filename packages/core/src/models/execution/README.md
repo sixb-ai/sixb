@@ -18,6 +18,9 @@ recorder.wrapModel(model).stream(request)
   → provider stream, handed on event by event (reportModelCalls, ../language-call.ts)
   → at its finish: record usage and valuation, then pass the finish on
   → cancelled, failed or unfinished: record it with its usage unknown
+  → refused before it answers (a 4xx, failed-call.ts): record it as costing nothing
+  → output never counted, or its cost never known: count it toward its limits as its input and what
+    it wrote, not as its reservation
 ```
 
 The model records each call itself, whoever reads its stream: the Agent's loop, direct generation,
@@ -28,8 +31,8 @@ Bindings retry an HTTP refusal (429, 5xx) inside the call: nothing was billed, s
 call. An interrupted call is ambiguous: a dropped connection, or a response its provider broke off
 (an overloaded or server error event, a stream closed before its end, which the protocols mark
 `interrupted`). The model loop (`../../agents/model-loop.ts`) makes it again as a new call,
-admitted and recorded on its own. What the lost call cost stays unknown:
-its reservation is kept, and a call that had started streaming is recorded with its usage unknown.
+admitted and recorded on its own. What the lost call cost stays unknown: a call lost before it
+answered keeps its reservation, and one that had started streaming is recorded with its usage unknown.
 
 ## Embedding flow
 
@@ -111,8 +114,9 @@ hits with a title and a snippet; a hit without an http(s) URL is dropped, not th
 snippets to 300 characters and keeps only dates that parse.
 
 A search that fails without a reply is recorded by `failedCallMetadata` (`failed-call.ts`), as every
-other call but a language one is: a provider's 4xx refusal as nothing used, any other failure
-unpriced, so that its reservation is kept as unknown.
+other call is: a provider's 4xx refusal as nothing used, any other failure unpriced, so that its
+reservation is kept as unknown. A language call that fails so otherwise keeps its reservation too, but
+is not recorded.
 
 ## Decision flow
 
@@ -174,10 +178,10 @@ all before the provider sees it: a job the provider may bill always has a record
 that settles it. Only then does it ask the provider to start the job, and keep the handle it
 returns, with the price variant the provider bills the job at, through `startModelCallOperation`.
 The call ID is the provider's idempotency key, so a retried start never bills a second job. A
-start that fails, queueing its check included, settles the operation as failed and keeps its
-reservation unknown, as a language call does. A process that stops between the provider's start
-and keeping its handle leaves an operation with no handle, which its check settles the same way
-at the ceiling.
+start that fails, queueing its check included, settles the operation as failed. As for a language
+call, one its provider refused is recorded as costing nothing, and any other keeps its reservation
+unknown. A process that stops between the provider's start and keeping its handle leaves an operation
+with no handle, which its check settles at the ceiling, its reservation unknown.
 
 Any later `get`, from the same request or another process, looks at the job once. The look that
 sees it end records the call through `accountingFor` the starting execution and `resumeCall`, so the

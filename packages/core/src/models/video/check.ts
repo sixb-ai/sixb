@@ -11,6 +11,7 @@ import { type JobPut, putJob } from "../../workers/job-kinds"
 import type { ModelCatalog } from "../catalog"
 import { ModelProviderError } from "../errors"
 import type { ModelCallEndEvent, ModelUsage } from "../events"
+import { failedCallMetadata } from "../execution/failed-call"
 import type { AiModelCallRecorder } from "../execution/model-call-recorder"
 import { createExecutionRecorder } from "../execution/session"
 import { estimateModelCall, type ModelCallCost } from "../pricing"
@@ -241,7 +242,7 @@ async function expire(
  * unknown, so its reservation becomes unknown, as for a language call that never finished:
  * recording it as free could under-count a job the provider charged for.
  */
-export async function abandonVideoOperation(
+async function abandonVideoOperation(
   storage: AiUsageStorage,
   record: AiModelCallOperationRecord,
   accounting: AiModelCallRecorder,
@@ -264,6 +265,26 @@ export async function abandonVideoOperation(
   }
 
   return settleRecord(storage, record, { error, result })
+}
+
+/**
+ * Settle a generation whose start failed. One its provider refused is recorded as costing nothing,
+ * which releases its budget; any other may have reached the provider, so its budget becomes unknown.
+ */
+export async function settleFailedStart(
+  storage: AiUsageStorage,
+  model: VideoModel,
+  record: AiModelCallOperationRecord,
+  accounting: AiModelCallRecorder,
+  cause: unknown
+): Promise<AiModelCallOperationRecord> {
+  const error = "The video could not be started."
+  const refused = failedCallMetadata(cause)
+  if (!refused.reportedCost) return abandonVideoOperation(storage, record, accounting, error)
+
+  const stored = storedVideoRequest(record)
+  const event = await recordVideos(accounting, model, record, stored, refused, 0)
+  return settleRecord(storage, record, { error, result: videoResult(event, stored.warnings) })
 }
 
 const LOST_OUTCOME = "The provider ended the video, but Sixb could not keep its outcome."

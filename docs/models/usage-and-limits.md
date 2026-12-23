@@ -58,11 +58,16 @@ includes such calls:
 
 | The call ran | It counts as |
 | --- | --- |
-| Under the limit | The estimate Sixb reserved for it |
+| Under the limit, and it began to answer | Its input, and about what Sixb saw it write |
+| Under the limit, without a reply | The estimate Sixb reserved for it |
 | Before the limit was added, or while it was off | Zero |
 
-An answer's estimate assumes the most it may write: its `maxOutputTokens`, or all its model can write.
-One stopped early counts for more than it cost.
+Before an answer starts, Sixb reserves its input and 4,096 output tokens, or its `maxOutputTokens`
+when lower. Once it ends, only what it used counts. Reasoning a provider keeps hidden is not seen, so
+an answer stopped after such reasoning may have cost more than it counts as.
+
+A request that carries a file, such as an image attached to a chat, has no estimate: while a cost or
+token limit applies, the call is blocked.
 
 Limits control whether calls can start. They are not hard caps on a provider's bill, because a
 call's actual usage can exceed its estimate. Use
@@ -114,9 +119,9 @@ A cost limit lets a call start only when Sixb can estimate its cost first:
 A call with reference images is also blocked under a cost limit when its model is priced by
 tokens. A model whose provider has no published price can only run without a cost limit.
 
-A transcription, image, speech, reranking, web search, embedding or decision call its provider
-refuses, such as over its rate limit, counts as no cost. One that fails without a reply, or is cancelled, may have been billed: its cost is
-unknown, and it counts toward a limit as its estimate.
+A call its provider refuses, such as over its rate limit, counts as no cost. Any call that fails
+without a reply, or is cancelled before one, may have been billed: its cost is unknown, and it counts
+toward a limit as its estimate.
 
 ## Video generation
 

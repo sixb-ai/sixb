@@ -400,6 +400,16 @@ export function resolveAiLimitActual(
   return { amount, accountingStatus }
 }
 
+/** What a call of unknown usage counts as: its estimate as it ended, else what it reserved. */
+export function unknownAiLimitAmount(
+  reserved: NormalizedAiLimitAmount,
+  estimates: readonly AiLimitQuantity[] = []
+): bigint {
+  const key = aiLimitAmountKey(reserved)
+  const ended = estimates.map(normalizeAiLimitAmount).find((it) => aiLimitAmountKey(it) === key)
+  return (ended ?? reserved).amount
+}
+
 export function assertAiLimitAccountingMatchesReservation(
   reservation: AiModelCallReservation,
   entry: AiLimitAccountingEntry

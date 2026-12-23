@@ -77,6 +77,8 @@ export type LanguageModelStreamEvent =
       readonly providerIds?: ModelProviderIds
       readonly id?: string
       readonly modelId?: string
+      /** The prompt as the provider counted it before it answered, when it says so that early. */
+      readonly inputUsage?: ModelUsage
     }
   | { readonly type: "text-start"; readonly id: string; readonly providerData?: ProviderData }
   | { readonly type: "text-delta"; readonly id: string; readonly delta: string }
@@ -268,6 +270,13 @@ export interface ModelCallEndEvent {
   readonly cost: ModelCallCost
   readonly requestedReasoning?: ModelReasoning
   readonly route?: ModelRoute
+  /**
+   * For a call whose provider never counted its output, such as one stopped midway: about how many
+   * tokens it was seen to write. Never its usage, which stays unknown.
+   */
+  readonly writtenOutputTokens?: number
+  /** For such a call: its prompt, when its provider counted it before it answered. */
+  readonly inputUsage?: ModelUsage
 }
 
 export interface ModelStep {

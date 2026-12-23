@@ -557,3 +557,37 @@ test("serializes tool inputs and JSON tool outputs the same whatever their key o
     expect(serialize(live)).toContain('"content":"{\\"endLine\\":2,\\"startLine\\":1}"')
   }
 })
+
+// A stopped answer never reaches the usage its end reports, so what a limit can count of its prompt
+// is what the message opened with. Removal proofs: drop inputUsage from startMessage; take a count of
+// zero in inputUsage(), and a proxied prompt counts for nothing.
+test("tells the prompt's counts as the message opens, without the output it has begun", async () => {
+  const openedWith = async (usage: JsonObject) => {
+    const message = { id: "msg", model: "deployment", usage }
+    const events = messagesEvents(
+      stream([{ type: "message_start", message }]),
+      new AbortController().signal,
+      options
+    )
+    for await (const event of events) {
+      if (event.type === "response-metadata") return event.inputUsage
+    }
+  }
+
+  const inputUsage = await openedWith({
+    input_tokens: 10,
+    cache_read_input_tokens: 900,
+    cache_creation_input_tokens: 90,
+    cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 90 },
+    output_tokens: 3,
+  })
+  expect(inputUsage).toMatchObject({
+    inputTokens: 1_000,
+    uncachedInputTokens: 10,
+    cacheReadInputTokens: 900,
+    cacheWrite1hInputTokens: 90,
+  })
+  expect(inputUsage).not.toHaveProperty("outputTokens")
+
+  expect(await openedWith({ input_tokens: 0, output_tokens: 0 })).toBeUndefined()
+})

@@ -85,8 +85,9 @@ export interface AiLimitPolicyStatus {
   readonly period: AiLimitPeriod
   readonly consumption: AiLimitConsumption
   /**
-   * `unavailable` when the period has calls whose cost or tokens are unknown. Each counts as the
-   * estimate it reserved (`consumption.unknown`), or as nothing when this limit did not exist yet.
+   * `unavailable` when the period has calls whose cost or tokens are unknown. Each counts as its
+   * estimate, the one made as it ended or else the one it reserved (`consumption.unknown`), or as
+   * nothing when this limit did not exist yet.
    * It never refuses a call: what the limit can hold back is already held.
    */
   readonly accountingStatus: "complete" | "unavailable"
@@ -170,6 +171,11 @@ export type ReserveAiModelCallResult =
 
 export interface ReconcileAiModelCallInput extends AiModelCallReservationIdentity {
   readonly usageRecordId: string
+  /**
+   * What the call is estimated at now that it ended. A meter its usage leaves unknown counts it as
+   * this instead of what it reserved.
+   */
+  readonly estimates?: readonly AiLimitQuantity[]
   readonly reconciledAt?: Date
 }
 
