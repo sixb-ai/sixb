@@ -343,14 +343,13 @@ storage's own tables. It takes a `PostgresStorage` for its connections, and open
 - **Connections.** Appends and reads take one from the storage's pool for a statement each. A process
   that follows streams holds the listener it shares with [work wake-ups](#work-wake-ups), however many
   streams it follows. On a branch the broker is production's, with a pool of 1: the process holds up to
-  2 connections past its budget while someone follows live text.
+  2 connections past its budget while someone follows live text, and keeps the listener's afterwards.
 - **The tables are `UNLOGGED`.** Live text costs no WAL, and is not on a replica. A crash of PostgreSQL
-  empties them; a restart does not.
-- **A stream's row is its lock.** An append takes it, gives its records the next positions, and
-  commits, so a reader never sees a position before a smaller one. Different streams never wait for
-  each other.
-- **Cursors** are `b1.<stream>.<position>`, with a random number for the stream. A stream that was
-  deleted or lost to a crash comes back under another one, and its old cursors have expired.
+  empties them, with what no reader had taken yet; a clean restart does not.
+- **A stream's row is its lock**, held to the end of an append, so a reader never sees a position
+  before a smaller one. Appends that do not wait for each other are stored in the order they arrive.
+- **Cursors** are `b1.<stream>.<position>`. A stream that was deleted or lost to a crash comes back
+  with another random number, and its old cursors have expired.
 - **An append announces its stream once it is committed**, never in its transaction, for the reason
   events are ([Work wake-ups](#work-wake-ups)). A subscription reads when it hears of it. One query
   also looks at every followed stream, each 5 s, or each 250 ms while no notification is heard, so a
@@ -358,13 +357,10 @@ storage's own tables. It takes a `PostgresStorage` for its connections, and open
 - **Retention is applied as a stream is read** (`broker_floor`), and its old records are deleted every
   64 appended. A process that appends deletes the streams whose records are all too old, at most every
   10 minutes, in the background.
-- **An append waits for a database that went away**, up to 5 s, as through a restart, and is sent
-  again. The wait is shared: a longer outage holds up a reply once, not at every record. Every record
-  has an idempotency key, the broker's own when the caller gives none, so one whose answer was lost
-  with its connection is stored once.
-- **Both functions keep one plan and never scan** (`plan_cache_mode`, `enable_seqscan`). A connection
-  may plan them while the tables are empty, and would go on scanning them once they are full.
-  `broker_floor` returns a set for PostgreSQL to make it part of the query that calls it.
+- **An append waits for a database that went away**, as through a restart, and is sent again for up to
+  5 s; a host that does not answer takes one `connectTimeoutMillis`. The wait is shared: a longer outage
+  holds up a reply once, not at every record. Every record has an idempotency key, the broker's own
+  when the caller gives none, so one whose answer was lost with its connection is stored once.
 
 ## Concurrent commits
 

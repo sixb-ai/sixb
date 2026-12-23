@@ -32,7 +32,7 @@ import {
 /** Records one read looks at, however few of them match its filters. */
 const READ_RECORDS = 1_000
 
-/** Streams whose retention this process remembers: far more than it writes to at once. */
+/** Streams a process remembers the retention of, beside those it follows. */
 const REMEMBERED_STREAMS = 10_000
 
 /** How often a process that appends looks for idle streams, and how many a statement deletes. */
@@ -68,8 +68,8 @@ export class PostgresBroker implements Broker {
   private readonly ensured = new Map<string, BrokerRetention>()
   private readonly subscriptions = new Set<() => void>()
   private trimAt = 0
-  /** Since when no append reached the database. */
-  private awaySince: number | undefined
+  /** The database's current outage: when the first append to fail began, and the last one failed. */
+  private away: { since: number; until: number } | undefined
   private closed = false
 
   constructor(storage: PostgresStorage) {
@@ -81,13 +81,7 @@ export class PostgresBroker implements Broker {
 
   async ensureStream(params: { projectId: string; stream: BrokerStreamDefinition }): Promise<void> {
     const { id: streamId, retention = {} } = params.stream
-    const topic = streamTopic(this.checked({ projectId: params.projectId, streamId }))
-
-    this.ensured.delete(topic)
-    this.ensured.set(topic, retention)
-    if (this.ensured.size > REMEMBERED_STREAMS) {
-      this.ensured.delete(this.ensured.keys().next().value!)
-    }
+    this.remember(streamTopic(this.checked({ projectId: params.projectId, streamId })), retention)
   }
 
   async append(
@@ -188,17 +182,20 @@ export class PostgresBroker implements Broker {
   /**
    * Runs an append again while the database is away: live text has no other copy to be read from.
    * All appends share one wait, so a long outage holds up a reply once, and not at every record.
+   * One that begins well after the last failure is met by another outage, with a wait of its own.
    */
   private async whenReachable<T>(append: () => PromiseLike<T>): Promise<T> {
     for (;;) {
+      const began = Date.now()
       try {
         const result = await append()
-        this.awaySince = undefined
+        this.away = undefined
         return result
       } catch (error) {
         if (this.closed || !isStorageUnavailable(error)) throw error
-        this.awaySince ??= Date.now()
-        if (Date.now() - this.awaySince >= AWAY_MS) throw error
+        const known = this.away && began - this.away.until < AWAY_MS ? this.away : undefined
+        this.away = { since: known?.since ?? began, until: Date.now() }
+        if (this.away.until - this.away.since >= AWAY_MS) throw error
       }
       await new Promise((resolve) => setTimeout(resolve, AWAY_RETRY_MS))
     }
@@ -242,13 +239,16 @@ export class PostgresBroker implements Broker {
     range: (cursor: string | undefined, limit: number) => StreamRange
   ): Promise<{ records: BrokerRecord[]; cursor: string | undefined; hasMore: boolean }> {
     const name = this.checked(params)
-    const { limit = Number.POSITIVE_INFINITY } = params
+    const { limit = Number.POSITIVE_INFINITY, names, keys } = params
     const records: BrokerRecord[] = []
     if (limit <= 0) return { records, cursor: start, hasMore: false }
 
     const matches = matching(params)
+    // A filter may leave out most of what is read, so `limit` says nothing of how much to read.
+    const filtered = Boolean(names?.length || keys?.length)
+    const pageSize = filtered ? READ_RECORDS : Math.min(READ_RECORDS, limit + 1)
     for (let cursor = start; ; ) {
-      const page = await this.readPage(name, range(cursor, Math.min(READ_RECORDS, limit + 1)))
+      const page = await this.readPage(name, range(cursor, pageSize))
       for (const record of page.records) {
         if (!matches(record)) continue
         if (records.length === limit)
@@ -281,7 +281,21 @@ export class PostgresBroker implements Broker {
         `Stream '${streamId}' has not been ensured for project '${projectId}'. Call ensureStream() first.`
       )
     }
+    this.remember(topic, retention)
     return { projectId, streamId, topic, retention }
+  }
+
+  /** Forgets the stream least recently used: nobody ensures one again while they follow it. */
+  private remember(topic: string, retention: BrokerRetention): void {
+    this.ensured.delete(topic)
+    this.ensured.set(topic, retention)
+    if (this.ensured.size <= REMEMBERED_STREAMS) return
+
+    for (const oldest of this.ensured.keys()) {
+      if (this.followed.has(oldest)) continue
+      this.ensured.delete(oldest)
+      return
+    }
   }
 
   private checked({ projectId, streamId }: StreamName): StreamName {
@@ -291,8 +305,8 @@ export class PostgresBroker implements Broker {
       [streamId, "Stream id"],
     ] as const) {
       if (!value.trim()) throw new BrokerError(`${label} must not be empty`)
-      if (value.length > MAX_STREAM_NAME) {
-        throw new BrokerError(`${label} must be at most ${MAX_STREAM_NAME} characters`)
+      if (Buffer.byteLength(value) > MAX_STREAM_NAME) {
+        throw new BrokerError(`${label} must be at most ${MAX_STREAM_NAME} bytes`)
       }
     }
     return { projectId, streamId }

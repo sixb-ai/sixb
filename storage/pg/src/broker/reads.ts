@@ -1,7 +1,6 @@
 import type { JsonValue } from "@sixb/core"
 import type { BrokerRecord } from "@sixb/core/broker"
 import { CursorFormat } from "@sixb/core/internal/storage"
-import { StorageCursorExpiredError } from "@sixb/core/storage"
 import type { SQL } from "../pg-client"
 
 /** The stream's id, drawn when it was made, then the record's position in it. */
@@ -10,7 +9,7 @@ const CURSORS = new CursorFormat("b1")
 /** What a stream nobody appended to yet has for an id. */
 const NO_STREAM = 0
 
-/** The longest name of a stream: names are indexed, and notified. */
+/** The bytes of the longest stream name: names are indexed, and notified. */
 export const MAX_STREAM_NAME = 512
 
 export interface StreamName {
@@ -74,9 +73,13 @@ export async function readStream(
 
   const floor = Number(held.floor)
   const last = Number(held.last)
-  const at = (position: number) => CURSORS.format(held.stream as unknown as bigint, position)
-  const expired = ofStream !== Number(held.stream) || from < (backward ? floor + 1 : floor)
-  if (ofStream !== NO_STREAM && expired) throw new StorageCursorExpiredError(cursor!, at(floor))
+  const stream = Number(held.stream)
+  const at = (position: number) => CURSORS.format(stream, position)
+  if (cursor !== undefined && ofStream !== NO_STREAM) {
+    // Backward, the record at the cursor must be there for those before it to be.
+    const trimmed = [stream, backward ? floor + 1 : floor]
+    CURSORS.assertHeld(cursor, [ofStream, from], { trimmed, end: [stream, last] })
+  }
 
   const records = rows.flatMap((row) =>
     row.position === null ? [] : toRecord(streamId, row as BrokerRecordRow)
@@ -92,10 +95,29 @@ export async function readStream(
   }
 }
 
+/** Where each stream ends, in one query. A stream that is not there is left out. */
+export async function readEnds(
+  sql: SQL,
+  streams: readonly StreamName[]
+): Promise<(StreamName & { readonly end: string })[]> {
+  const rows = await sql<{ project_id: string; stream_id: string; id: string; last: string }[]>`
+    SELECT project_id, stream_id, id, last FROM broker_streams
+    JOIN unnest(
+      ${streams.map(({ projectId }) => projectId)}::text[],
+      ${streams.map(({ streamId }) => streamId)}::text[]
+    ) AS followed (project_id, stream_id) USING (project_id, stream_id)
+  `
+  return rows.map((row) => ({
+    projectId: row.project_id,
+    streamId: row.stream_id,
+    end: CURSORS.format(row.id, row.last),
+  }))
+}
+
 export function toRecord(streamId: string, row: BrokerRecordRow): BrokerRecord {
   return {
     streamId,
-    cursor: CURSORS.format(row.stream as unknown as bigint, row.position as unknown as bigint),
+    cursor: CURSORS.format(row.stream, row.position),
     ...(row.name === null ? {} : { name: row.name }),
     ...(row.key === null ? {} : { key: row.key }),
     payload: JSON.parse(row.payload) as JsonValue,
