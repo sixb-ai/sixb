@@ -5,6 +5,7 @@ import { bindRequestExecution } from "../src/execution/request"
 import {
   createModelCatalog,
   type ModelCostEstimate,
+  ModelProviderError,
   type TranscriptionModel,
   TranscriptionModelResponseError,
 } from "../src/models"
@@ -528,5 +529,55 @@ describe("audio transcription", () => {
         reserved: { amount: { amountNanos: "0" } },
       },
     })
+  })
+
+  // Removal proofs: drop the 408 from isRefusedModelCall, and a timeout reads as free; record `{}`
+  // for every failure in audio/runtime.ts, and one failure leaves the
+  // limit's accounting `unavailable`, and the next call is refused until the month ends.
+  test.each([
+    ["a refusal costs nothing", 429, "0"],
+    ["a timeout keeps its reservation", 408, "200000"],
+    ["an uncertain failure keeps its reservation", 502, "200000"],
+  ])("a failed call leaves its cost limit usable: %s", async (_, status, unknown) => {
+    let calls = 0
+    const { sixb, audio, storage } = await setup({
+      ...createTranscriber(async () => {
+        if (++calls === 1) {
+          throw new ModelProviderError("failed", "test", "transcriber", { status })
+        }
+        return {
+          output: { text: "Hello" },
+          reportedCost: { money: { currency: "USD", amountNanos: "125000" } },
+        }
+      }),
+      costEstimator: {
+        estimateReservation: () => ({ currency: "USD", amountNanos: "200000" }),
+        estimate: () => ({ status: "unpriceable", reason: "missing-usage" }),
+      },
+    })
+    await storage.aiLimits.createPolicy({
+      id: "cost",
+      projectId: "audio",
+      subject: { type: "project" },
+      limit: {
+        meter: "cost.catalogEstimated",
+        amount: { currency: "USD", amountNanos: "1000000000" },
+      },
+    })
+
+    const failure = await sixb.models.audio.transcribe({ audio }).catch((error) => error)
+    expect(failure).toMatchObject({ status })
+    await sixb.models.audio.transcribe({ audio })
+
+    expect(await storage.aiLimits.listPolicyStatuses({ projectId: "audio" })).toMatchObject([
+      {
+        accountingStatus: "complete",
+        consumption: {
+          actual: { amount: { amountNanos: "125000" } },
+          reserved: { amount: { amountNanos: "0" } },
+          unknown: { amount: { amountNanos: unknown } },
+        },
+      },
+    ])
   })
 })

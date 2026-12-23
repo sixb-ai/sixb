@@ -5,6 +5,7 @@ import { bindRequestExecution } from "../src/execution/request"
 import {
   createModelCatalog,
   defineModelRateCard,
+  ModelProviderError,
   rateModelCall,
   type SpeechModel,
   type SpeechModelRequest,
@@ -268,6 +269,53 @@ describe("speech generation", () => {
     await sixb.models.audio.speak({ text: "Hello there." })
 
     expect(reservation).toEqual({ text: "Hello there.", voice: "alloy" })
+  })
+
+  // Removal proofs: record `{}` for every failure in audio/speech.ts, and the second call is
+  // refused; mark every failure unknown, and a refusal counts as its estimate.
+  test.each([
+    [429, "0"],
+    [502, "200000"],
+  ])("a call that fails with HTTP %d leaves its cost limit usable", async (status, unknown) => {
+    let calls = 0
+    const { sixb, storage } = await setup(
+      createSpeechModel(
+        async () => {
+          if (++calls === 1) throw new ModelProviderError("failed", "test", "voice", { status })
+          return {
+            output: { audio: { data: MP3, mediaType: "audio/mpeg" } },
+            reportedCost: { money: { currency: "USD", amountNanos: "180000" } },
+          }
+        },
+        {
+          costEstimator: {
+            estimateReservation: () => ({ currency: "USD", amountNanos: "200000" }),
+            estimate: () => ({ status: "unpriceable", reason: "missing-usage" }),
+          },
+        }
+      )
+    )
+    await storage.aiLimits.createPolicy({
+      id: "cost",
+      projectId: "speech",
+      subject: { type: "project" },
+      limit: {
+        meter: "cost.catalogEstimated",
+        amount: { currency: "USD", amountNanos: "1000000000" },
+      },
+    })
+
+    const failure = await sixb.models.audio.speak({ text: "Hi." }).catch((error) => error)
+    expect(failure).toMatchObject({ status })
+    await sixb.models.audio.speak({ text: "Hi." })
+    expect(await storage.aiLimits.listPolicyStatuses({ projectId: "speech" })).toMatchObject([
+      {
+        consumption: {
+          actual: { amount: { amountNanos: "180000" } },
+          unknown: { amount: { amountNanos: unknown } },
+        },
+      },
+    ])
   })
 
   test("runs a passed model as given, whether or not the catalog lists it", async () => {

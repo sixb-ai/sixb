@@ -163,15 +163,57 @@ describe("foundry.image()", () => {
       status: "rated",
       money: { currency: "USD", amountNanos: "47000000000" },
     })
-    // Token-priced output has no bound before the call.
+    // An edit cannot be priced once it ends, so it is not admitted under a cost limit.
+    // Removal proof: drop the inputImages check in imageEstimator(); a reservation comes back.
     expect(
       model.costEstimator?.estimateReservation?.({
         n: 1,
         promptTokens: 3,
-        inputImages: 0,
+        inputImages: 1,
         dimensions: {},
       })
     ).toBeUndefined()
+  })
+
+  test("reserves the most output tokens a generation can take", async () => {
+    const reserve = async (
+      modelName: string,
+      modelVersion: string,
+      dimensions: { size?: string; quality?: string },
+      n = 1
+    ) => {
+      const { provider } = foundry(async () => Response.json(gptReply), {
+        deployments: [{ ...gptDeployment, modelName, modelVersion }],
+      })
+      const model = await provider.image("image").resolve()
+      return model.costEstimator?.estimateReservation?.({
+        n,
+        promptTokens: 0,
+        inputImages: 0,
+        dimensions,
+      })?.amountNanos
+    }
+    const two = (dimensions: { size?: string; quality?: string }, n?: number) =>
+      reserve("gpt-image-2", "2026-04-21", dimensions, n)
+
+    // OpenAI lists USD 0.006, 0.053 and 0.211 for a square, 0.165 for a high-quality landscape.
+    // Each image adds 10 input tokens at USD 5 per million: Azure bills the prompt once per image.
+    expect(await two({ size: "1024x1024", quality: "low" })).toBe("5930000")
+    expect(await two({ size: "1024x1024", quality: "medium" })).toBe("52730000")
+    expect(await two({ size: "1024x1024", quality: "high" })).toBe("210770000")
+    expect(await two({ size: "1536x1024", quality: "high" })).toBe("164690000")
+    expect(await two({ size: "1024x1024", quality: "low" }, 3)).toBe("17790000")
+
+    // What the model is left to choose is reserved at its dearest.
+    expect(await two({})).toBe("711620000")
+    expect(await two({ size: "auto", quality: "auto" })).toBe("711620000")
+    expect(await two({ size: "0x0", quality: "auto" })).toBe("711620000")
+
+    // 6,240 tokens at USD 8 per million; gpt-image-1.5 adds 1,000 of text to its 272, at 32.
+    expect(await reserve("gpt-image-1-mini", "2025-10-06", {})).toBe("49940000")
+    expect(
+      await reserve("gpt-image-1.5", "2025-12-16", { size: "1024x1024", quality: "low" })
+    ).toBe("40754000")
   })
 
   test("a GPT Image edit uploads its references; image input tokens leave it unpriced", async () => {

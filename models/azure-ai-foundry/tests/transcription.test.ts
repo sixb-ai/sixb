@@ -138,8 +138,12 @@ describe("foundry.transcription()", () => {
       status: "rated",
       money: { currency: "USD", amountNanos: "5500000000" },
     })
-    // Neither tokens nor duration can be known before Azure decodes the file.
-    expect(model.costEstimator?.estimateReservation).toBeUndefined()
+    // At most 10 s of WAV: 100 tokens in at USD 3 per million, 200 out at 5. A long file stops at
+    // the model's own limits, 16,000 in and 2,000 out.
+    const reserve = (sizeBytes: number) =>
+      model.costEstimator?.estimateReservation?.({ sizeBytes, mediaType: "audio/wav" })?.amountNanos
+    expect(reserve(80_000)).toBe("1300000")
+    expect(reserve(25 * 1024 * 1024)).toBe("58000000")
   })
 
   test("a custom content-type header never replaces the multipart boundary", async () => {
@@ -203,6 +207,11 @@ describe("foundry.transcription()", () => {
       status: "rated",
       money: { amountNanos: "675000" },
     })
+    // Reserved for the longest the file could run: 8 kB a second in WAV, 1 kB compressed.
+    const reserve = (mediaType: string) =>
+      seconds.costEstimator?.estimateReservation?.({ sizeBytes: 320_000, mediaType })?.amountNanos
+    expect(reserve("audio/wav")).toBe("3000000")
+    expect(reserve("audio/webm")).toBe("24000000")
     expect((await seconds.transcribe({ audio, mediaType: "audio/wav" })).usage).toEqual({
       audioDurationMs: 9000,
       raw: { type: "duration", seconds: 9 },

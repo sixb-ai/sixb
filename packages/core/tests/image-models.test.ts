@@ -7,6 +7,7 @@ import {
   defineModelRateCard,
   type ImageModel,
   ImageModelResponseError,
+  ModelProviderError,
   rateModelCall,
 } from "../src/models"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
@@ -351,5 +352,48 @@ describe("image generation", () => {
       inputImages: 0,
       dimensions: { size: "1024x1024" },
     })
+  })
+
+  // Removal proofs: record `{}` for every failure in image/runtime.ts, and the second call is
+  // refused; mark every failure unknown, and a refusal counts as its estimate.
+  test.each([
+    [429, "0"],
+    [502, "18000000"],
+  ])("a call that fails with HTTP %d leaves its cost limit usable", async (status, unknown) => {
+    let calls = 0
+    const { sixb, storage } = await setup({
+      ...createImageModel(async () => {
+        if (++calls === 1) throw new ModelProviderError("failed", "test", "image", { status })
+        return {
+          output: { images: [{ data: PNG, mediaType: "image/png" }] },
+          reportedCost: { money: { currency: "USD", amountNanos: "5000000" } },
+        }
+      }),
+      costEstimator: {
+        estimateReservation: () => ({ currency: "USD", amountNanos: "18000000" }),
+        estimate: () => ({ status: "unpriceable", reason: "missing-usage" }),
+      },
+    })
+    await storage.aiLimits.createPolicy({
+      id: "cost",
+      projectId: "images",
+      subject: { type: "project" },
+      limit: {
+        meter: "cost.catalogEstimated",
+        amount: { currency: "USD", amountNanos: "1000000000" },
+      },
+    })
+
+    const failure = await sixb.models.image.generate({ prompt: "a fox" }).catch((error) => error)
+    expect(failure).toMatchObject({ status })
+    await sixb.models.image.generate({ prompt: "a fox" })
+    expect(await storage.aiLimits.listPolicyStatuses({ projectId: "images" })).toMatchObject([
+      {
+        consumption: {
+          actual: { amount: { amountNanos: "5000000" } },
+          unknown: { amount: { amountNanos: unknown } },
+        },
+      },
+    ])
   })
 })
