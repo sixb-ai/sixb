@@ -6,6 +6,7 @@ import {
   type LanguageModel,
   type LanguageModelStreamEvent,
   type ModelCostEstimator,
+  ModelProviderError,
   rateModelCall,
 } from "@sixb/core/models"
 import { type AiLimitPolicyStatus, InMemoryStorage } from "@sixb/core/storage"
@@ -150,6 +151,41 @@ describe("model runtime reservations", () => {
     if (reserved?.meter !== "tokens.total") throw new Error("Expected a token reservation")
     expect(reserved.amount).toBeGreaterThan(4_096)
     expect(status?.consumption.unknown).toMatchObject({ amount: reserved.amount - 4_096 })
+  })
+
+  // Removal proof: mark every call that fails to open unknown in AiModelCallRecorder.wrapModel; the
+  // refused one holds all it might have written.
+  test.each([
+    ["refused by its provider uses nothing of a limit", 429, 1],
+    ["failed by its provider's server keeps its reservation", 502, 0],
+  ])("a call %s", async (_, status, recorded) => {
+    const context = await setup(() => {
+      throw new ModelProviderError("no answer", "test", "model", { status })
+    })
+    await context.storage.aiLimits.createPolicy({
+      id: "tokens",
+      projectId,
+      subject: { type: "project" },
+      limit: { meter: "tokens.total", amount: 1_000_000 },
+    })
+
+    expect(await context.run().catch((error) => error)).toMatchObject({ status })
+
+    const reserved = context.reservedAtCall()[0]?.consumption.reserved
+    if (reserved?.meter !== "tokens.total") throw new Error("Expected a token reservation")
+    expect(reserved.amount).toBeGreaterThan(4_096)
+    expect(await context.storage.aiLimits.listPolicyStatuses({ projectId })).toMatchObject([
+      {
+        consumption: {
+          actual: { amount: 0 },
+          reserved: { amount: 0 },
+          unknown: { amount: recorded === 1 ? 0 : reserved.amount },
+        },
+      },
+    ])
+    expect(
+      await context.storage.aiUsage.summarizeExecution({ projectId, executionId })
+    ).toMatchObject({ modelCallCount: recorded })
   })
 
   // A call reserves the most it may write, and an answer stopped on the way never says what it used.

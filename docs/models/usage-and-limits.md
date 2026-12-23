@@ -116,9 +116,9 @@ A cost limit lets a call start only when Sixb can estimate its cost first:
 A call with reference images is also blocked under a cost limit when its model is priced by
 tokens. A model whose provider has no published price can only run without a cost limit.
 
-A transcription, image, speech, reranking, web search, embedding or decision call its provider
-refuses, such as over its rate limit, counts as no cost. One that fails without a reply, or is cancelled, may have been billed: its cost is
-unknown, and it counts toward a limit as its estimate.
+A call its provider refuses, such as over its rate limit, counts as no cost; a video generation still
+counts as its estimate. Any call that fails without a reply, or is cancelled before one, may have been
+billed: its cost is unknown, and it counts toward a limit as its estimate.
 
 ## Video generation
 

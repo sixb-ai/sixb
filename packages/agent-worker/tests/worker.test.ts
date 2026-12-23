@@ -8536,7 +8536,10 @@ describe("AgentWorker", () => {
           projectId: PROJECT_ID,
           executionId: agentExecutionId,
         })
-      ).resolves.toMatchObject({ modelCallCount: preflight ? 0 : 1 })
+        // The refused call is recorded beside the one that answered, and adds nothing to its usage.
+      ).resolves.toMatchObject(
+        preflight ? { modelCallCount: 0 } : { modelCallCount: 2, usage: { totalTokens: 17 } }
+      )
     } finally {
       await worker.stop()
     }

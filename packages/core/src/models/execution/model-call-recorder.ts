@@ -10,6 +10,7 @@ import type { ModelCallEndEvent, ModelUsage } from "../events"
 import { reportModelCalls } from "../language-call"
 import type { LanguageModel } from "../language-model"
 import { ModelUsageRecordingError } from "./errors"
+import { failedCallMetadata } from "./failed-call"
 import {
   isPermanentAccountingError,
   normalizeModelCallAccounting,
@@ -121,7 +122,22 @@ export class AiModelCallRecorder {
         try {
           return await recorded.stream(request)
         } catch (error) {
-          await this.markCallUnknown(request.callId)
+          const { usage, reportedCost } = failedCallMetadata(error)
+          if (usage && reportedCost) {
+            // Refused: recorded as costing nothing, which releases what it reserved.
+            await this.onModelCallEnd({
+              callId: request.callId,
+              modelKind: "language",
+              providerId: model.providerId,
+              modelId: model.modelId,
+              responseId: `${request.callId}:response`,
+              usage,
+              cost: { status: "reported", ...reportedCost },
+              ...(request.reasoning === undefined ? {} : { requestedReasoning: request.reasoning }),
+            })
+          } else {
+            await this.markCallUnknown(request.callId)
+          }
           throw error
         }
       },
