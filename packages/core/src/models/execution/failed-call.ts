@@ -1,4 +1,5 @@
 import { ModelProviderError } from "../errors"
+import type { ModelUsage } from "../events"
 import type { ModelReportedCost } from "../pricing"
 
 /**
@@ -7,7 +8,7 @@ import type { ModelReportedCost } from "../pricing"
  * work, as from a gateway whose upstream answered too late, and any other failure may have been
  * billed.
  */
-export function isRefusedModelCall(error: unknown): boolean {
+function isRefusedModelCall(error: unknown): boolean {
   return (
     error instanceof ModelProviderError &&
     error.status !== undefined &&
@@ -18,12 +19,18 @@ export function isRefusedModelCall(error: unknown): boolean {
 }
 
 /**
- * What a call billed by unit cost when it failed without a reply to read: nothing if the provider
- * refused it. Otherwise whether the provider charged is unknown, so no cost is claimed: recorded
- * unpriced, the call counts toward its limits as the estimate it reserved.
+ * How a call that failed without a reply to read is recorded: a refused one used nothing and cost
+ * nothing. Whether any other was billed is unknown, so nothing is claimed, and the call counts
+ * toward its limits as the estimate it reserved.
  */
-export function failedCallCost(error: unknown): { readonly reportedCost?: ModelReportedCost } {
+export function failedCallMetadata(error: unknown): {
+  readonly usage?: ModelUsage
+  readonly reportedCost?: ModelReportedCost
+} {
   return isRefusedModelCall(error)
-    ? { reportedCost: { money: { currency: "USD", amountNanos: "0" } } }
+    ? {
+        usage: { inputTokens: 0, outputTokens: 0 },
+        reportedCost: { money: { currency: "USD", amountNanos: "0" } },
+      }
     : {}
 }

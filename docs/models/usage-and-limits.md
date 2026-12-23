@@ -53,12 +53,16 @@ reranking, web search, image and video generation, and speech are billed by audi
 image, second of video, or character, so only cost limits apply to them.
 
 A call can end without Sixb knowing what it cost or how many tokens it used, as when it fails
-mid-answer. It does not block the calls after it, and the limit shows that it includes such calls:
+mid-answer or someone stops it. It does not block the calls after it, and the limit shows that it
+includes such calls:
 
 | The call ran | It counts as |
 | --- | --- |
 | Under the limit | The estimate Sixb reserved for it |
-| Before the limit was added | Zero |
+| Before the limit was added, or while it was off | Zero |
+
+An answer's estimate assumes 4,096 output tokens, or its `maxOutputTokens`. One stopped after it
+wrote more may have cost more than it counts as.
 
 Limits control whether calls can start. They are not hard caps on a provider's bill, because a
 call's actual usage can exceed its estimate. Use
@@ -110,8 +114,8 @@ A cost limit lets a call start only when Sixb can estimate its cost first:
 A call with reference images is also blocked under a cost limit when its model is priced by
 tokens. A model whose provider has no published price can only run without a cost limit.
 
-A transcription, image or speech call its provider refuses, such as over its rate limit, counts as
-no cost. One that fails without a reply, or is cancelled, may have been billed: its cost is
+A transcription, image, speech, reranking, web search, embedding or decision call its provider
+refuses, such as over its rate limit, counts as no cost. One that fails without a reply, or is cancelled, may have been billed: its cost is
 unknown, and it counts toward a limit as its estimate.
 
 ## Video generation

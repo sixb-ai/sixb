@@ -11,7 +11,7 @@ import {
   type RerankingModelResult,
   validateRerankingResults,
 } from "../reranking-model"
-import { failedCallCost } from "./failed-call"
+import { failedCallMetadata } from "./failed-call"
 import type { AiModelCallRecorder } from "./model-call-recorder"
 import type { ModelExecutionSession } from "./session"
 
@@ -90,7 +90,7 @@ async function executeReranking(
     result = await model.rerank({ query, documents, signal })
   } catch (error) {
     const metadata =
-      error instanceof RerankingModelResponseError ? error.metadata : failedCallCost(error)
+      error instanceof RerankingModelResponseError ? error.metadata : failedCallMetadata(error)
     await recordReranking(accounting, model, callId, metadata)
     throw error
   }

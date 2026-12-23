@@ -80,7 +80,7 @@ export function createAiModelCallLimitController(input: {
         case "denied":
           throw aiUsageLimitExceededError(result.resetAt)
         case "unavailable":
-          throw aiUsageLimitUnavailableError(result.reasons)
+          throw aiUsageLimitUnavailableError(["missingEstimate"])
         case "terminal":
           throw aiUsageLimitUnavailableError(["terminalReservationReplay"])
       }

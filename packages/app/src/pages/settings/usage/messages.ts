@@ -139,8 +139,8 @@ export const en = {
     perRun: (amount: string) => `${amount} each`,
     unpriced: (count: number) =>
       plural("en", count, {
-        one: "1 call has no price yet and counts as $0.",
-        other: `${count} calls have no price yet and count as $0.`,
+        one: "1 call has an unknown cost and is not in this total.",
+        other: `${count} calls have an unknown cost and are not in this total.`,
       }),
     showThem: "Show them",
   },
@@ -253,7 +253,7 @@ export const en = {
     },
     saved: (saved: string, tokens: string, full: string) =>
       `Caching saved ${saved} on this call. The ${tokens} cached tokens would have cost ${full} at the full input price.`,
-    unpriced: "This call has no price yet.",
+    unpriced: "The cost of this call is unknown.",
     details: {
       requested: "Requested",
       answeredBy: "Answered by",
@@ -415,8 +415,8 @@ export const fr: Translation<AiUsageMessages> = {
     perRun: (amount) => `${amount} chacune`,
     unpriced: (count) =>
       plural("fr", count, {
-        one: "1 appel n’a pas encore de prix et compte pour 0 $.",
-        other: `${count} appels n’ont pas encore de prix et comptent pour 0 $.`,
+        one: "1 appel a un coût inconnu et n’est pas compris dans ce total.",
+        other: `${count} appels ont un coût inconnu et ne sont pas compris dans ce total.`,
       }),
     showThem: "Les voir",
   },
@@ -545,7 +545,7 @@ export const fr: Translation<AiUsageMessages> = {
     },
     saved: (saved, tokens, full) =>
       `Le cache a économisé ${saved} sur cet appel. Les ${tokens} jetons en cache auraient coûté ${full} au prix plein.`,
-    unpriced: "Cet appel n’a pas encore de prix.",
+    unpriced: "Le coût de cet appel est inconnu.",
     details: {
       requested: "Demandé",
       answeredBy: "Répondu par",

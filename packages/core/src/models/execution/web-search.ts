@@ -12,7 +12,7 @@ import {
   type WebSearchModelResponseMetadata,
   type WebSearchModelResult,
 } from "../web-search-model"
-import { failedCallCost } from "./failed-call"
+import { failedCallMetadata } from "./failed-call"
 import type { AiModelCallRecorder } from "./model-call-recorder"
 import type { ModelExecutionSession } from "./session"
 
@@ -86,7 +86,7 @@ async function executeWebSearch(
     result = await model.search({ ...request, signal })
   } catch (error) {
     const metadata =
-      error instanceof WebSearchModelResponseError ? error.metadata : failedCallCost(error)
+      error instanceof WebSearchModelResponseError ? error.metadata : failedCallMetadata(error)
     await recordWebSearch(accounting, model, callId, metadata)
     throw error
   }

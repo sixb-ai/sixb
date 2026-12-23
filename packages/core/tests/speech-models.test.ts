@@ -271,8 +271,8 @@ describe("speech generation", () => {
     expect(reservation).toEqual({ text: "Hello there.", voice: "alloy" })
   })
 
-  // Removal proofs: record `{}` for every failure in audio/speech.ts, and the second call is
-  // refused; mark every failure unknown, and a refusal counts as its estimate.
+  // Removal proof: record `{}` for every failure in audio/speech.ts; a refusal counts as its
+  // estimate.
   test.each([
     [429, "0"],
     [502, "200000"],

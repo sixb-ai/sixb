@@ -531,7 +531,7 @@ describe("audio transcription", () => {
     })
   })
 
-  // Removal proofs: return `{}` for every failure in failedCallCost, and the refusal keeps its
+  // Removal proofs: return `{}` for every failure in failedCallMetadata, and the refusal keeps its
   // estimate; drop the 408 from isRefusedModelCall, and a timeout reads as free.
   test.each([
     ["a refusal costs nothing", 429, "complete", "0"],

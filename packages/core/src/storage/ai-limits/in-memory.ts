@@ -252,7 +252,6 @@ export class InMemoryAiLimitStorage implements AiLimitStorage {
         return {
           status: "unavailable",
           unavailablePolicies,
-          reasons: ["missingEstimate"],
         }
       }
       if (exhaustedPolicies.length > 0) {

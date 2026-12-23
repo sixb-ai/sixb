@@ -217,7 +217,6 @@ export class SqliteAiLimitStorage implements AiLimitStorage {
         return {
           status: "unavailable",
           unavailablePolicies,
-          reasons: ["missingEstimate"],
         }
       }
       if (exhaustedPolicies.length > 0) {

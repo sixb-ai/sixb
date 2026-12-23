@@ -248,6 +248,23 @@ describe("web search execution", () => {
     expect((await f.calls())[0]?.cost).toMatchObject({ money: usd("5400000") })
   })
 
+  // Removal proof: record `{}` for every failure in web-search.ts; the refusal holds its estimate.
+  test("a search its provider refuses costs nothing", async () => {
+    const f = await setup(
+      pricedModel(async () => {
+        throw new ModelProviderError("rate limited", "search", "priced", { status: 429 })
+      })
+    )
+    await f.costLimit("1000000000")
+
+    const failure = await f.search({ query: "q", maxResults: 5 }).catch((error) => error)
+    expect(failure).toMatchObject({ status: 429 })
+    expect(await f.policy()).toMatchObject({
+      accountingStatus: "complete",
+      consumption: { actual: { amount: usd("0") }, unknown: { amount: usd("0") } },
+    })
+  })
+
   test("a search that fails before replying counts as its estimate, and blocks no other call", async () => {
     // Removal proof: refuse admission while accountingStatus is unavailable in the in-memory
     // reserve loop; the second search is refused.

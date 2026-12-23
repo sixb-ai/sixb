@@ -163,10 +163,9 @@ export type ReserveAiModelCallResult =
       readonly resetAt: Date
     }
   | {
-      /** Admission failed closed: an applicable policy meters something the call has no estimate for. */
+      /** Admission failed closed: these policies meter something the call has no estimate for. */
       readonly status: "unavailable"
       readonly unavailablePolicies: readonly AiLimitPolicyStatus[]
-      readonly reasons: readonly "missingEstimate"[]
     }
 
 export interface ReconcileAiModelCallInput extends AiModelCallReservationIdentity {

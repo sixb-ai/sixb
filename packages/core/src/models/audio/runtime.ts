@@ -5,7 +5,7 @@ import type { ExecutionContext } from "../../execution"
 import type { SixbRuntimeContext } from "../../runtime/types"
 import type { ModelCatalog } from "../catalog"
 import type { ModelCallEndEvent } from "../events"
-import { failedCallCost } from "../execution/failed-call"
+import { failedCallMetadata } from "../execution/failed-call"
 import type { AiModelCallRecorder } from "../execution/model-call-recorder"
 import type { ModelExecutionSession } from "../execution/session"
 import { prepareModelInputBytes, prepareModelInputFile, readModelInputFile } from "../input-file"
@@ -85,7 +85,9 @@ export function createAudioRuntime(
         result = await model.transcribe({ audio: bytes, mediaType, signal })
       } catch (error) {
         const metadata =
-          error instanceof TranscriptionModelResponseError ? error.metadata : failedCallCost(error)
+          error instanceof TranscriptionModelResponseError
+            ? error.metadata
+            : failedCallMetadata(error)
         await recordTranscription(accounting, model, callId, metadata)
         throw error
       }

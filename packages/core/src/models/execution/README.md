@@ -110,9 +110,9 @@ The call is recorded before its hits are checked: a malformed reply, or a
 hits with a title and a snippet; a hit without an http(s) URL is dropped, not the reply. Sixb cuts
 snippets to 300 characters and keeps only dates that parse.
 
-A search that fails without a reply is recorded by `failedCallCost` (`failed-call.ts`), as every
-other call billed by unit is: a provider's 4xx refusal at no cost, any other failure unpriced, so
-that its reservation is kept as unknown.
+A search that fails without a reply is recorded by `failedCallMetadata` (`failed-call.ts`), as every
+other call but a language one is: a provider's 4xx refusal as nothing used, any other failure
+unpriced, so that its reservation is kept as unknown.
 
 ## Decision flow
 
@@ -126,7 +126,7 @@ Input reservation uses serialized UTF-8 bytes divided by four; output reserves t
 must preserve their actual output-token meters even when their output price is zero.
 
 `DecisionModelResponseError` carries accounting metadata when protocol translation fails after
-a billable response. Other errors retain unknown usage.
+a billable response. Other errors are recorded as a search's are.
 
 ## Image flow
 

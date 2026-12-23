@@ -4,6 +4,7 @@ import type { ExecutionContext } from "../../execution"
 import { cloneJsonValue } from "../../json"
 import type { SixbRuntimeContext } from "../../runtime/types"
 import type { ModelCatalog } from "../catalog"
+import { failedCallMetadata } from "../execution/failed-call"
 import { AI_MODEL_CALL_OUTPUT_TOKEN_ALLOWANCE } from "../execution/model-call-admission"
 import type { AiModelCallRecorder } from "../execution/model-call-recorder"
 import type { ModelExecutionSession } from "../execution/session"
@@ -80,7 +81,8 @@ export function createDecisionRuntime(
         signal.throwIfAborted()
         result = await model.evaluate(request)
       } catch (error) {
-        const metadata = error instanceof DecisionModelResponseError ? error.metadata : {}
+        const metadata =
+          error instanceof DecisionModelResponseError ? error.metadata : failedCallMetadata(error)
         await recordDecision(accounting, model, callId, metadata)
         throw error
       }

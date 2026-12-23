@@ -403,7 +403,6 @@ export function runAiLimitStorageContractSuite<TStorage extends AiLimitStorageCo
         expect(result).toMatchObject({
           status: "unavailable",
           unavailablePolicies: [{ policy: { id: "tokens" } }],
-          reasons: ["missingEstimate"],
         })
       })
     })
@@ -584,7 +583,7 @@ export function runAiLimitStorageContractSuite<TStorage extends AiLimitStorageCo
         }
         await expect(
           storage.aiLimits.reserveModelCall(reservation("language", 0, { estimates: [cost] }))
-        ).resolves.toMatchObject({ status: "unavailable", reasons: ["missingEstimate"] })
+        ).resolves.toMatchObject({ status: "unavailable" })
 
         await recordUsageInput(storage.aiUsage, {
           id: "usage-reranking",

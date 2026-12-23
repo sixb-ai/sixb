@@ -10,7 +10,7 @@ import {
   sameEmbeddingModel,
 } from "../embedding-model"
 import { estimateModelCall } from "../pricing"
-import { isRefusedModelCall } from "./failed-call"
+import { failedCallMetadata } from "./failed-call"
 import type { AiModelCallRecorder } from "./model-call-recorder"
 import type { ModelExecutionSession } from "./session"
 
@@ -96,21 +96,15 @@ async function executeEmbedding(
     signal.throwIfAborted()
     result = await model.embed({ texts, purpose, signal })
   } catch (error) {
-    await recordEmbedding(accounting, model, callId, failedCallMetadata(error))
+    const metadata =
+      error instanceof EmbeddingModelResponseError ? error.metadata : failedCallMetadata(error)
+    await recordEmbedding(accounting, model, callId, metadata)
     throw error
   }
   // Account before cancellation, vector validation or the materializer's optimistic write.
   await recordEmbedding(accounting, model, callId, result ?? {})
   signal.throwIfAborted()
   return result
-}
-
-/** What a failed call is known to have used: a refused one used nothing. */
-function failedCallMetadata(error: unknown): EmbeddingModelResponseMetadata {
-  if (error instanceof EmbeddingModelResponseError) return error.metadata
-  if (isRefusedModelCall(error)) return { usage: { inputTokens: 0 } }
-  // The provider may have accepted the request. Never retry inference or release its budget.
-  return {}
 }
 
 async function recordEmbedding(
