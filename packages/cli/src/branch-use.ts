@@ -28,7 +28,13 @@ const TOKEN_PATH = "/api/branch-handover/token"
 
 /** Where an instance command sends its requests. */
 export type InstanceTarget =
-  | { readonly kind: "production"; readonly baseUrl: string; readonly token?: string }
+  | {
+      readonly kind: "production"
+      readonly baseUrl: string
+      readonly token?: string
+      /** The sign-in's next token, once production refused this one. */
+      readonly renewToken?: (refused: string) => Promise<string>
+    }
   | {
       readonly kind: "here"
       readonly branch: string
@@ -42,7 +48,7 @@ export type InstanceTarget =
       readonly baseUrl: string
       readonly token: string
       /** A new token, once the branch refused this one. */
-      renewToken(): Promise<string>
+      readonly renewToken: () => Promise<string>
     }
 
 /**
@@ -52,6 +58,7 @@ export type InstanceTarget =
 export interface CommandConnection {
   readonly apiUrl: string
   readonly token?: string
+  readonly renewToken?: (refused: string) => Promise<string>
   readonly profile?: string
   readonly branch?: ProfileBranch
 }
@@ -79,6 +86,7 @@ export async function instanceTarget(
       kind: "production",
       baseUrl: resolved.apiUrl,
       ...(resolved.token ? { token: resolved.token } : {}),
+      ...(resolved.renewToken ? { renewToken: resolved.renewToken } : {}),
     }
   }
 
@@ -379,6 +387,7 @@ async function signedInProduction(
     createInstanceApiClient({
       baseUrl: resolved.apiUrl,
       ...(resolved.token ? { token: resolved.token } : {}),
+      ...(resolved.renewToken ? { renewToken: resolved.renewToken } : {}),
     })
   )
 }

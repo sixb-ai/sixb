@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 // src/main.ts
-import { readFile as readFile6 } from "node:fs/promises";
+import { readFile as readFile7 } from "node:fs/promises";
 
 // src/output.ts
 var INSTANCE_CLI_VERSION = "1";
@@ -185,14 +185,97 @@ function formatAlternatives(values) {
 
 // src/branch-here.ts
 import { createHash } from "node:crypto";
-import { chmod as chmod2, mkdir as mkdir2, readFile as readFile2, rm as rm2, writeFile as writeFile2 } from "node:fs/promises";
+import { chmod as chmod2, mkdir as mkdir2, readFile as readFile3, rm as rm3, writeFile as writeFile3 } from "node:fs/promises";
 import { dirname as dirname3, join as join3 } from "node:path";
 
 // src/profiles.ts
-import { randomUUID } from "node:crypto";
-import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { randomUUID as randomUUID2 } from "node:crypto";
+import { chmod, mkdir, readFile as readFile2, rename, rm as rm2, writeFile as writeFile2 } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname as dirname2, isAbsolute, join as join2 } from "node:path";
+
+// src/file-lock.ts
+import { randomUUID } from "node:crypto";
+import { readFile, rm, stat, writeFile } from "node:fs/promises";
+import { hostname } from "node:os";
+var RETRY_MS = 15;
+var ABANDONED_AFTER_MS = 30000;
+async function withFileLock(path, work, waitMs = Number.POSITIVE_INFINITY) {
+  const owner = JSON.stringify({ host: hostname(), pid: process.pid, id: randomUUID() });
+  const giveUpAt = performance.now() + waitMs;
+  while (!await take(path, owner)) {
+    const abandoned = await abandonedOwner(path);
+    if (abandoned === null)
+      await sleep(RETRY_MS + Math.random() * RETRY_MS);
+    else
+      await breakLock(path, abandoned);
+    if (performance.now() >= giveUpAt) {
+      throw new Error("Other sixb commands kept this one waiting too long.");
+    }
+  }
+  try {
+    return await work();
+  } finally {
+    if (await ownerOf(path) === owner)
+      await rm(path, { force: true });
+  }
+}
+async function take(path, owner) {
+  try {
+    await writeFile(path, owner, { flag: "wx", mode: 384 });
+    return true;
+  } catch (error) {
+    if (hasCode(error, "EEXIST"))
+      return false;
+    throw error;
+  }
+}
+async function abandonedOwner(path) {
+  const owner = await ownerOf(path);
+  if (owner === null)
+    return null;
+  if (isDeadHere(owner))
+    return owner;
+  const age = await stat(path).then(({ mtimeMs }) => Date.now() - mtimeMs, () => 0);
+  return age > ABANDONED_AFTER_MS ? owner : null;
+}
+async function breakLock(path, abandoned) {
+  await withFileLock(`${path}.break`, async () => {
+    if (await ownerOf(path) === abandoned)
+      await rm(path, { force: true });
+  });
+}
+async function ownerOf(path) {
+  try {
+    return await readFile(path, "utf8");
+  } catch (error) {
+    if (hasCode(error, "ENOENT"))
+      return null;
+    throw error;
+  }
+}
+function isDeadHere(owner) {
+  let parsed;
+  try {
+    parsed = JSON.parse(owner);
+  } catch {
+    return false;
+  }
+  if (parsed.host !== hostname() || typeof parsed.pid !== "number")
+    return false;
+  try {
+    process.kill(parsed.pid, 0);
+    return false;
+  } catch (error) {
+    return hasCode(error, "ESRCH");
+  }
+}
+function hasCode(error, code) {
+  return error instanceof Error && "code" in error && error.code === code;
+}
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 // src/project.ts
 import { existsSync } from "node:fs";
@@ -257,6 +340,8 @@ class SixbSessionEndedError extends Error {
   name = "SixbSessionEndedError";
 }
 var REFRESH_MARGIN_MS = 60000;
+var REFRESH_TIMEOUT_MS = 20000;
+var TURN_TIMEOUT_MS = 40000;
 function normalizeApiUrl(value) {
   const trimmed = value.trim();
   if (trimmed.startsWith("unix:")) {
@@ -332,7 +417,7 @@ async function getSessionAccessToken(options) {
   if (remainingMs > REFRESH_MARGIN_MS)
     return tokens.accessToken;
   try {
-    return (await renewSession(options, tokens)).accessToken;
+    return await renewSessionAccessToken({ ...options, replacing: tokens.accessToken });
   } catch (error) {
     if (!(error instanceof SixbSessionEndedError) && remainingMs > 0)
       return tokens.accessToken;
@@ -359,26 +444,38 @@ async function signOutSession(options) {
   }
   await options.store.clear();
 }
-async function renewSession(options, current) {
-  const baseUrl = normalizeApiUrl(options.baseUrl);
-  const response = await postJson(baseUrl, "/api/auth/refresh", {
-    refreshToken: current.refreshToken
-  });
-  if (response.status === 401) {
-    await options.store.clear();
-    throw new SixbSessionEndedError("The session has ended. Sign in again.");
-  }
-  if (!response.ok)
-    throw await responseError(response, "refresh the session");
-  const next = parseSessionTokens(asRecord(await response.json()));
-  await options.store.save(next);
-  return next;
+async function renewSessionAccessToken(options) {
+  const { store } = options;
+  return store.exclusive(async () => {
+    const current = await store.load();
+    if (!current)
+      throw sessionEnded();
+    if (current.accessToken !== options.replacing)
+      return current.accessToken;
+    const response = await postJson(normalizeApiUrl(options.baseUrl), "/api/auth/refresh", { refreshToken: current.refreshToken }, AbortSignal.timeout(REFRESH_TIMEOUT_MS));
+    if (response.status === 401) {
+      const latest = await store.load();
+      if (latest && latest.accessToken !== current.accessToken)
+        return latest.accessToken;
+      await store.clear();
+      throw sessionEnded();
+    }
+    if (!response.ok)
+      throw await responseError(response, "refresh the session");
+    const next = parseSessionTokens(asRecord(await response.json()));
+    await store.save(next);
+    return next.accessToken;
+  }, TURN_TIMEOUT_MS);
 }
-async function postJson(baseUrl, path, body) {
+function sessionEnded() {
+  return new SixbSessionEndedError("The session has ended. Sign in again.");
+}
+async function postJson(baseUrl, path, body, signal) {
   return fetch(`${baseUrl}${path}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify(body)
+    body: JSON.stringify(body),
+    ...signal ? { signal } : {}
   });
 }
 function parseSessionTokens(record) {
@@ -430,7 +527,7 @@ async function readConfig(options = {}) {
   const path = resolveConfigPath(options);
   let text;
   try {
-    text = await readFile(path, "utf8");
+    text = await readFile2(path, "utf8");
   } catch (error) {
     if (isFileError(error, "ENOENT"))
       return emptyConfig();
@@ -447,12 +544,21 @@ async function readConfig(options = {}) {
 async function updateConfig(update, options = {}) {
   const path = resolveConfigPath(options);
   const directory = dirname2(path);
-  const config = parseConfig(update(await readConfig(options)), path);
-  const temporary = join2(directory, `.config-${process.pid}-${randomUUID()}.tmp`);
+  await ensureConfigDirectory(directory);
+  return withFileLock(`${path}.lock`, async () => {
+    const config = parseConfig(update(await readConfig(options)), path);
+    await writeConfig(path, config);
+    return config;
+  });
+}
+async function ensureConfigDirectory(directory) {
   await mkdir(directory, { recursive: true, mode: CONFIG_DIRECTORY_MODE });
   await chmod(directory, CONFIG_DIRECTORY_MODE);
+}
+async function writeConfig(path, config) {
+  const temporary = join2(dirname2(path), `.config-${process.pid}-${randomUUID2()}.tmp`);
   try {
-    await writeFile(temporary, `${JSON.stringify(config, null, 2)}
+    await writeFile2(temporary, `${JSON.stringify(config, null, 2)}
 `, {
       encoding: "utf8",
       flag: "wx",
@@ -461,10 +567,9 @@ async function updateConfig(update, options = {}) {
     await rename(temporary, path);
     await chmod(path, CONFIG_FILE_MODE);
   } catch (error) {
-    await rm(temporary, { force: true }).catch(() => {});
+    await rm2(temporary, { force: true }).catch(() => {});
     throw error;
   }
-  return config;
 }
 async function selectInstance(input = {}) {
   const env = input.env ?? process.env;
@@ -531,29 +636,37 @@ class ProfileUnansweredError extends Error {
     this.name = "ProfileUnansweredError";
   }
 }
+function signedOutOf(profile, apiUrl, message = `Profile '${profile}' is not signed in.`) {
+  return new CliError({
+    code: "signed_out",
+    message,
+    hint: `sixb login ${apiUrl} --profile ${profile}`
+  }, EXIT_API);
+}
 async function profileToken({ name, stored }, options) {
   if (!stored.session) {
     return stored.token ? { token: stored.token, tokenSource: "profile" } : {};
   }
-  const token = await getSessionAccessToken({
-    baseUrl: stored.apiUrl,
-    store: profileSessionStore(name, options)
-  }).catch((error) => {
-    if (!(error instanceof SixbSessionEndedError)) {
-      throw new ProfileUnansweredError(stored.apiUrl, error);
-    }
-    return null;
-  });
-  if (!token) {
-    throw new CliError({
-      code: "signed_out",
-      message: `The sign-in for profile '${name}' has ended.`,
-      hint: `sixb login ${stored.apiUrl} --profile ${name}`
-    }, EXIT_API);
-  }
-  return { token, tokenSource: "session" };
+  const session = { baseUrl: stored.apiUrl, store: profileSessionStore(name, options) };
+  const signedIn = async (asked) => {
+    const token = await asked.catch((error) => {
+      if (!(error instanceof SixbSessionEndedError)) {
+        throw new ProfileUnansweredError(stored.apiUrl, error);
+      }
+      return null;
+    });
+    if (token)
+      return token;
+    throw signedOutOf(name, stored.apiUrl, `The sign-in for profile '${name}' has ended.`);
+  };
+  return {
+    token: await signedIn(getSessionAccessToken(session)),
+    tokenSource: "session",
+    renewToken: (refused) => signedIn(renewSessionAccessToken({ ...session, replacing: refused }))
+  };
 }
 function profileSessionStore(profile, options = {}) {
+  assertProfileName(profile);
   const update = (change) => updateConfig((config) => ({
     ...config,
     profiles: { ...config.profiles, [profile]: change(requireProfile(config, profile)) }
@@ -561,7 +674,12 @@ function profileSessionStore(profile, options = {}) {
   return {
     load: async () => requireProfile(await readConfig(options), profile).session ?? null,
     save: async (session) => void await update((stored) => ({ ...stored, session })),
-    clear: async () => void await update(({ session: _ended, ...stored }) => stored)
+    clear: async () => void await update(({ session: _ended, ...stored }) => stored),
+    exclusive: async (work, waitMs) => {
+      const directory = dirname2(resolveConfigPath(options));
+      await ensureConfigDirectory(directory);
+      return withFileLock(join2(directory, `session-${profile}.lock`), work, waitMs);
+    }
   };
 }
 function emptyConfig() {
@@ -705,7 +823,7 @@ ${branch}`).digest("hex").slice(0, 32);
   return join3(dirname3(resolveConfigPath(options)), "branches-here", `${key}.json`);
 }
 async function readHere(path) {
-  const text = await readFile2(path, "utf8").catch(() => null);
+  const text = await readFile3(path, "utf8").catch(() => null);
   if (text === null)
     return null;
   try {
@@ -726,7 +844,7 @@ function isRunning(pid) {
 }
 
 // src/branches.ts
-import { hostname } from "node:os";
+import { hostname as hostname2 } from "node:os";
 async function productionBranches(api) {
   const session = asRecord3(await answer(api.get("/api/auth/session"), "read your sign-in"));
   const user = asRecord3(session.user);
@@ -767,7 +885,7 @@ async function productionBranches(api) {
   };
 }
 function machineName() {
-  const name = hostname().replace(/\.local$/, "").trim();
+  const name = hostname2().replace(/\.local$/, "").trim();
   return (name || "this computer").slice(0, 200);
 }
 function age(at, now = Date.now()) {
@@ -786,7 +904,9 @@ async function answer(request, doing, name) {
   try {
     return await request;
   } catch (error) {
-    if (!(error instanceof CliError) || error.body.code === "api_unreachable")
+    if (!(error instanceof CliError))
+      throw error;
+    if (error.body.code === "api_unreachable" || error.body.code === "signed_out")
       throw error;
     throw refusal(doing, error, name);
   }
@@ -834,9 +954,9 @@ function asRecord3(value) {
 }
 
 // src/api-client.ts
-import { randomUUID as randomUUID2 } from "node:crypto";
+import { randomUUID as randomUUID3 } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { readFile as readFile3, rename as rename2, rm as rm3 } from "node:fs/promises";
+import { readFile as readFile4, rename as rename2, rm as rm4 } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { basename, dirname as dirname4, join as join4 } from "node:path";
 import { Readable } from "node:stream";
@@ -896,7 +1016,7 @@ class ApiClient {
   }
   async upload(path, source, logicalPath, mediaType) {
     const form = new FormData;
-    const bytes = new Uint8Array(await readFile3(source));
+    const bytes = new Uint8Array(await readFile4(source));
     form.append("file", new Blob([bytes], mediaType ? { type: mediaType } : undefined), basename(source));
     if (logicalPath)
       form.append("logicalPath", logicalPath);
@@ -904,13 +1024,13 @@ class ApiClient {
   }
   async download(path, output, query) {
     const response = await this.fetch(this.url(path, query), { method: "GET" });
-    const temporary = join4(dirname4(output), `.${basename(output)}.sixb-${randomUUID2()}.tmp`);
+    const temporary = join4(dirname4(output), `.${basename(output)}.sixb-${randomUUID3()}.tmp`);
     try {
       const body = response.body ? Readable.fromWeb(response.body) : Readable.from([]);
       await pipeline(body, createWriteStream(temporary, { flags: "wx" }));
       await rename2(temporary, output);
     } catch (error) {
-      await rm3(temporary, { force: true }).catch(() => {});
+      await rm4(temporary, { force: true }).catch(() => {});
       throw error;
     }
   }
@@ -940,10 +1060,10 @@ class ApiClient {
   async fetch(url, init) {
     const sentWith = this.currentToken;
     let response = await this.send(url, init);
-    if (response.status === 401 && this.renewToken && !(init.body instanceof ReadableStream)) {
+    if (response.status === 401 && sentWith && this.renewToken && !(init.body instanceof ReadableStream)) {
       await response.body?.cancel();
       if (this.currentToken === sentWith)
-        this.currentToken = await this.renewed();
+        this.currentToken = await this.renewed(sentWith);
       response = await this.send(url, init);
     }
     if (response.ok)
@@ -970,11 +1090,11 @@ class ApiClient {
       ...issues ? { issues } : {}
     }, EXIT_API);
   }
-  renewed() {
+  renewed(refused) {
     const renew = this.renewToken;
     if (!renew)
       return Promise.reject(new Error("Nothing renews this token."));
-    this.renewing ??= renew().finally(() => {
+    this.renewing ??= renew(refused).finally(() => {
       this.renewing = undefined;
     });
     return this.renewing;
@@ -1094,7 +1214,8 @@ async function instanceTarget(resolved, dependencies = {}) {
     return {
       kind: "production",
       baseUrl: resolved.apiUrl,
-      ...resolved.token ? { token: resolved.token } : {}
+      ...resolved.token ? { token: resolved.token } : {},
+      ...resolved.renewToken ? { renewToken: resolved.renewToken } : {}
     };
   }
   const here = await branchRunningHere(resolved.apiUrl, branch.name, dependencies.store);
@@ -1276,7 +1397,8 @@ async function signedInProduction(profile, store) {
   const resolved = await resolveProfile({ ...store, profile });
   return productionBranches(createInstanceApiClient({
     baseUrl: resolved.apiUrl,
-    ...resolved.token ? { token: resolved.token } : {}
+    ...resolved.token ? { token: resolved.token } : {},
+    ...resolved.renewToken ? { renewToken: resolved.renewToken } : {}
   }));
 }
 async function exchangeCode(input) {
@@ -1337,7 +1459,7 @@ function errorText(error) {
 }
 
 // src/commands/actions.ts
-import { randomUUID as randomUUID3 } from "node:crypto";
+import { randomUUID as randomUUID4 } from "node:crypto";
 
 // src/policies.ts
 var CLI_LIMITS = {
@@ -1945,7 +2067,7 @@ var QUERY_EXAMPLES = {
 var FACETS_EXAMPLE = '{"query":{"kind":"start","objectTypeId":"WorkOrder"},"facets":[{"propertyId":"status","limit":10}]}';
 
 // src/commands/shared.ts
-import { readFile as readFile4 } from "node:fs/promises";
+import { readFile as readFile5 } from "node:fs/promises";
 function idSegment(value) {
   if (!value || value === "." || value === "..")
     fail(`'${value ?? ""}' is not an id.`);
@@ -1989,7 +2111,7 @@ async function readJson(source) {
 }
 async function readText(source, noun) {
   try {
-    return source === "-" ? await readStdin() : await readFile4(source, "utf8");
+    return source === "-" ? await readStdin() : await readFile5(source, "utf8");
   } catch (error) {
     if (isFileError2(error, "ENOENT"))
       fail(`${noun} '${source}' does not exist.`);
@@ -2055,7 +2177,7 @@ async function actions(api, args, requestWaitMs = ACTION_REQUEST_WAIT_MS) {
     if (options["--type"] && !subjectId)
       fail("--type names the --subject's type: give both.");
     const subject = subjectId ? await objectSubject(api, actionId, subjectId, options["--type"]) : undefined;
-    const requestedRunId = runId ?? `act_${randomUUID3()}`;
+    const requestedRunId = runId ?? `act_${randomUUID4()}`;
     const waiting = AbortSignal.timeout(requestWaitMs);
     try {
       return writeRequestResult(await api.post(`/api/actions/${idSegment(actionId)}`, {
@@ -2782,7 +2904,7 @@ import { basename as basename3 } from "node:path";
 // src/upload.ts
 import { createHash as createHash2 } from "node:crypto";
 import { createReadStream, openAsBlob } from "node:fs";
-import { stat } from "node:fs/promises";
+import { stat as stat2 } from "node:fs/promises";
 import { basename as basename2 } from "node:path";
 import { Readable as Readable2 } from "node:stream";
 var SIMPLE_UPLOAD_MAX_BYTES = 25 * 1024 * 1024;
@@ -2854,7 +2976,7 @@ async function signedPut(url, headers, body) {
   return response.headers.get("etag");
 }
 async function regularFileSize(source) {
-  const info = await stat(source).catch(() => null);
+  const info = await stat2(source).catch(() => null);
   if (!info)
     fail(`Upload file '${source}' does not exist.`);
   if (!info.isFile())
@@ -3029,7 +3151,7 @@ function parseContentUrl(value) {
 }
 
 // src/commands/memory.ts
-import { lstat, mkdir as mkdir3, readdir, readFile as readFile5, rm as rm4, writeFile as writeFile3 } from "node:fs/promises";
+import { lstat, mkdir as mkdir3, readdir, readFile as readFile6, rm as rm5, writeFile as writeFile4 } from "node:fs/promises";
 import { dirname as dirname5, join as join5 } from "node:path";
 
 // src/memory.ts
@@ -3214,7 +3336,7 @@ function localMemory(explicitDir) {
     async readManifest() {
       let text;
       try {
-        text = await readFile5(manifestPath, "utf8");
+        text = await readFile6(manifestPath, "utf8");
       } catch (error) {
         if (isFileError2(error, "ENOENT"))
           return { repos: {} };
@@ -3228,7 +3350,7 @@ function localMemory(explicitDir) {
     },
     async writeManifest(manifest) {
       await mkdir3(dirname5(manifestPath), { recursive: true });
-      await writeFile3(manifestPath, `${JSON.stringify(manifest, null, 2)}
+      await writeFile4(manifestPath, `${JSON.stringify(manifest, null, 2)}
 `);
     },
     async readRepo(repo) {
@@ -3248,7 +3370,7 @@ function localMemory(explicitDir) {
           if (stats.isDirectory())
             await walk(join5(directory, name), path);
           else if (stats.isFile())
-            files.set(path, await readFile5(join5(directory, name), "utf8"));
+            files.set(path, await readFile6(join5(directory, name), "utf8"));
           else
             fail(`Memory file '${repo}/${path}' is not a regular file.`);
         }
@@ -3259,11 +3381,11 @@ function localMemory(explicitDir) {
     async write(repo, path, contents) {
       const file = fileOf(repo, path);
       if (contents === undefined) {
-        await rm4(file, { force: true });
+        await rm5(file, { force: true });
         return;
       }
       await mkdir3(dirname5(file), { recursive: true });
-      await writeFile3(file, contents);
+      await writeFile4(file, contents);
     }
   };
 }
@@ -3332,7 +3454,7 @@ function parseManifest(value) {
 }
 
 // src/commands/models.ts
-import { access, mkdir as mkdir4, stat as stat2 } from "node:fs/promises";
+import { access, mkdir as mkdir4, stat as stat3 } from "node:fs/promises";
 import { dirname as dirname6, extname, join as join6, parse } from "node:path";
 var MODEL_KINDS = ["language", "image", "video", "speech", "transcription"];
 async function models(api, args) {
@@ -3683,7 +3805,7 @@ async function savedResult(api, result, output) {
   };
 }
 async function saveFiles(api, callId, files, output) {
-  const directory = output.endsWith("/") || (await stat2(output).catch(() => null))?.isDirectory();
+  const directory = output.endsWith("/") || (await stat3(output).catch(() => null))?.isDirectory();
   const paths = files.map((file, index) => {
     const number = files.length > 1 ? `-${index + 1}` : "";
     const extension = (file.mediaType && EXTENSIONS[file.mediaType]) ?? "";
@@ -5294,7 +5416,7 @@ function isRecord2(value) {
 }
 
 // src/commands/workflows.ts
-import { randomUUID as randomUUID4 } from "node:crypto";
+import { randomUUID as randomUUID5 } from "node:crypto";
 async function workflows(api, args) {
   const [sub, ...rest] = args;
   if (!sub || isHelp(sub) || requestsHelp(rest))
@@ -5324,7 +5446,7 @@ async function workflows(api, args) {
       fail("Workflow input must be a JSON object.");
     }
     const simulate = parseStepSimulations(options["--writeback"] ?? [], options["--fail"] ?? []);
-    const runId = options["--run-id"] ?? `run_${randomUUID4()}`;
+    const runId = options["--run-id"] ?? `run_${randomUUID5()}`;
     return writeRequestResult(await api.post(`/api/workflows/${idSegment(workflowId)}/runs`, {
       input,
       runId,
@@ -5421,7 +5543,7 @@ async function dispatch(api, command, args, context = {}) {
 
 // src/commands/auth.ts
 import { spawn as spawn2 } from "node:child_process";
-import { hostname as hostname2 } from "node:os";
+import { hostname as hostname3 } from "node:os";
 import { createInterface as createInterface2 } from "node:readline/promises";
 var LOGIN_HELP = `Usage:
   sixb login <api-url> [--profile <name>] [--token-stdin] [--json]
@@ -5468,7 +5590,7 @@ async function login(args) {
   }
   const profile = options["--profile"]?.trim() || projectId;
   assertProfileName(profile);
-  await updateConfig((config) => ({
+  await profileSessionStore(profile).exclusive(() => updateConfig((config) => ({
     version: 1,
     currentProfile: profile,
     profiles: {
@@ -5480,7 +5602,7 @@ async function login(args) {
         ...session ? { session } : {}
       }
     }
-  }));
+  })));
   const result = { profile, projectId, apiUrl, authenticated: Boolean(token ?? session) };
   renderOutput(result, {
     json: options["--json"],
@@ -5624,7 +5746,7 @@ async function promptForApiUrl() {
 async function authorizeDevice(apiUrl) {
   const device = await startDeviceLogin({
     baseUrl: apiUrl,
-    clientName: `sixb CLI on ${hostname2()}`
+    clientName: `sixb CLI on ${hostname3()}`
   });
   process.stderr.write(`
   ${style.blue("→")} Opening ${device.verificationUriComplete}
@@ -5779,7 +5901,7 @@ async function runInstanceCommand(args) {
   const api = createInstanceApiClient({
     baseUrl: target.baseUrl,
     ...target.token ? { token: target.token } : {},
-    ...target.kind === "branch" ? { renewToken: () => target.renewToken() } : {},
+    ...target.kind !== "here" && target.renewToken ? { renewToken: target.renewToken } : {},
     ...resolved.runId ? { runId: resolved.runId } : {}
   });
   await dispatch(api, command, rest, {
@@ -5787,6 +5909,10 @@ async function runInstanceCommand(args) {
     ...resolved.profile ? { profile: resolved.profile } : {},
     ...resolved.source === "default" ? {} : { source: resolved.source }
   }).catch((error) => {
+    const refused = error instanceof CliError && error.body.status === 401;
+    if (refused && resolved.profile && target.kind === "production" && !target.token) {
+      throw signedOutOf(resolved.profile, resolved.apiUrl);
+    }
     throw branchFailure(error, target);
   });
 }
@@ -5869,7 +5995,7 @@ async function main(args) {
   fail(`Unknown ${command?.startsWith("-") ? "option" : "command"} '${command}'. Run 'sixb --help'.`);
 }
 async function versionLine() {
-  const manifest = await readFile6(new URL("../../package.json", import.meta.url), "utf8").then((text) => JSON.parse(text)).catch(() => null);
+  const manifest = await readFile7(new URL("../../package.json", import.meta.url), "utf8").then((text) => JSON.parse(text)).catch(() => null);
   return manifest?.name === "@sixb/cli" ? `sixb v${manifest.version}` : `sixb CLI ${INSTANCE_CLI_VERSION}`;
 }
 var args = process.argv.slice(2);

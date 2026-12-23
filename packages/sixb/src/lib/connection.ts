@@ -142,23 +142,29 @@ export async function startSignInBeside(
 ): Promise<PendingSignIn> {
   const baseUrl = normalizeApiUrl(apiUrl)
   const login = await startSixbDeviceLogin({ baseUrl, clientName })
-  return pendingSignIn(baseUrl, login, (config, project, session) => {
-    const taken = config.profiles[project]
-    const name =
-      taken && taken.apiUrl !== baseUrl
+  return pendingSignIn(baseUrl, login, async (project, session) => {
+    const nameIn = ({ profiles }: SixbConfigFile) => {
+      const taken = profiles[project]
+      return taken && taken.apiUrl !== baseUrl
         ? `${project}-${new URL(baseUrl).host.replace(":", "-")}`
         : project
-    return {
-      ...config,
-      profiles: { ...config.profiles, [name]: { apiUrl: baseUrl, projectId: project, session } },
     }
+    await profileSessionStore(nameIn(await readConfig())).exclusive(() =>
+      updateConfig((config) => ({
+        ...config,
+        profiles: {
+          ...config.profiles,
+          [nameIn(config)]: { apiUrl: baseUrl, projectId: project, session },
+        },
+      }))
+    )
   })
 }
 
 function pendingSignIn(
   baseUrl: string,
   login: Awaited<ReturnType<typeof startSixbDeviceLogin>>,
-  keep: (config: SixbConfigFile, project: string, session: SixbSessionTokens) => SixbConfigFile
+  keep: (project: string, session: SixbSessionTokens) => Promise<void>
 ): PendingSignIn {
   return {
     apiUrl: baseUrl,
@@ -171,7 +177,7 @@ function pendingSignIn(
         auth: { kind: "bearer", token: session.accessToken },
       })
       const { data: project } = await getProjectInfo({ client, throwOnError: true })
-      await updateConfig((config) => keep(config, project.id, session))
+      await keep(project.id, session)
     },
   }
 }

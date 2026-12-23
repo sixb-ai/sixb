@@ -4,8 +4,8 @@ import { dispatch, isInstanceCommand } from "./commands"
 import { login, logout, profile } from "./commands/auth"
 import { renderHelp } from "./commands/metadata"
 import { use } from "./commands/use"
-import { fail, writeText } from "./output"
-import { type ResolvedProfile, resolveProfile, selectInstance } from "./profiles"
+import { CliError, fail, writeText } from "./output"
+import { type ResolvedProfile, resolveProfile, selectInstance, signedOutOf } from "./profiles"
 import { createInstanceApiClient } from "./run"
 
 const CONNECTION_FLAGS = new Set(["api-url", "profile", "token"])
@@ -81,7 +81,7 @@ async function runInstanceCommand(args: readonly string[]): Promise<void> {
   const api = createInstanceApiClient({
     baseUrl: target.baseUrl,
     ...(target.token ? { token: target.token } : {}),
-    ...(target.kind === "branch" ? { renewToken: () => target.renewToken() } : {}),
+    ...(target.kind !== "here" && target.renewToken ? { renewToken: target.renewToken } : {}),
     ...(resolved.runId ? { runId: resolved.runId } : {}),
   })
   await dispatch(api, command, rest, {
@@ -89,6 +89,11 @@ async function runInstanceCommand(args: readonly string[]): Promise<void> {
     ...(resolved.profile ? { profile: resolved.profile } : {}),
     ...(resolved.source === "default" ? {} : { source: resolved.source }),
   }).catch((error: unknown) => {
+    // The profile holds no sign-in: a command before this one may have found it ended.
+    const refused = error instanceof CliError && error.body.status === 401
+    if (refused && resolved.profile && target.kind === "production" && !target.token) {
+      throw signedOutOf(resolved.profile, resolved.apiUrl)
+    }
     throw branchFailure(error, target)
   })
 }

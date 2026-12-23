@@ -2,11 +2,13 @@ import { randomUUID } from "node:crypto"
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, isAbsolute, join } from "node:path"
+import { withFileLock } from "./file-lock"
 import { CliError, EXIT_API, fail } from "./output"
 import { findProjectRoot } from "./project"
 import {
   getSessionAccessToken,
   normalizeApiUrl,
+  renewSessionAccessToken,
   SixbSessionEndedError,
   type SixbSessionStore,
   type SixbSessionTokens,
@@ -73,6 +75,8 @@ export interface ResolvedProfile {
     | "current-profile"
     | "default"
   readonly tokenSource?: "--token" | "SIXB_API_TOKEN" | "profile" | "session"
+  /** A sign-in's next access token, once the API refused `refused`. */
+  readonly renewToken?: (refused: string) => Promise<string>
 }
 
 export function resolveConfigPath(options: ProfileStoreOptions = {}): string {
@@ -104,17 +108,33 @@ export async function readConfig(options: ProfileStoreOptions = {}): Promise<Six
   return parseConfig(value, path)
 }
 
+/**
+ * Rewrites the config with what `update` makes of it. Commands take turns, so none loses what
+ * another saved between its read and its write.
+ */
 export async function updateConfig(
   update: (config: SixbConfigFile) => SixbConfigFile,
   options: ProfileStoreOptions = {}
 ): Promise<SixbConfigFile> {
   const path = resolveConfigPath(options)
   const directory = dirname(path)
-  const config = parseConfig(update(await readConfig(options)), path)
-  const temporary = join(directory, `.config-${process.pid}-${randomUUID()}.tmp`)
+  await ensureConfigDirectory(directory)
 
+  return withFileLock(`${path}.lock`, async () => {
+    const config = parseConfig(update(await readConfig(options)), path)
+    await writeConfig(path, config)
+    return config
+  })
+}
+
+async function ensureConfigDirectory(directory: string): Promise<void> {
   await mkdir(directory, { recursive: true, mode: CONFIG_DIRECTORY_MODE })
   await chmod(directory, CONFIG_DIRECTORY_MODE)
+}
+
+/** Replaces the file whole, so a command reading it meanwhile never sees half of it. */
+async function writeConfig(path: string, config: SixbConfigFile): Promise<void> {
+  const temporary = join(dirname(path), `.config-${process.pid}-${randomUUID()}.tmp`)
   try {
     await writeFile(temporary, `${JSON.stringify(config, null, 2)}\n`, {
       encoding: "utf8",
@@ -127,8 +147,6 @@ export async function updateConfig(
     await rm(temporary, { force: true }).catch(() => {})
     throw error
   }
-
-  return config
 }
 
 /** The instance a command talks to, before any credential is read. */
@@ -223,39 +241,57 @@ export class ProfileUnansweredError extends Error {
   }
 }
 
+/** The API needs a sign-in the profile no longer has, or never had, and how to sign in. */
+export function signedOutOf(
+  profile: string,
+  apiUrl: string,
+  message = `Profile '${profile}' is not signed in.`
+): CliError {
+  return new CliError(
+    {
+      code: "signed_out",
+      message,
+      hint: `sixb login ${apiUrl} --profile ${profile}`,
+    },
+    EXIT_API
+  )
+}
+
 async function profileToken(
   { name, stored }: { readonly name: string; readonly stored: SixbProfile },
   options: ProfileStoreOptions
-): Promise<Pick<ResolvedProfile, "token" | "tokenSource">> {
+): Promise<Pick<ResolvedProfile, "token" | "tokenSource" | "renewToken">> {
   if (!stored.session) {
     return stored.token ? { token: stored.token, tokenSource: "profile" } : {}
   }
-  const token = await getSessionAccessToken({
-    baseUrl: stored.apiUrl,
-    store: profileSessionStore(name, options),
-  }).catch((error: unknown) => {
-    if (!(error instanceof SixbSessionEndedError)) {
-      throw new ProfileUnansweredError(stored.apiUrl, error)
-    }
-    return null
-  })
-  if (!token) {
-    throw new CliError(
-      {
-        code: "signed_out",
-        message: `The sign-in for profile '${name}' has ended.`,
-        hint: `sixb login ${stored.apiUrl} --profile ${name}`,
-      },
-      EXIT_API
-    )
+  const session = { baseUrl: stored.apiUrl, store: profileSessionStore(name, options) }
+  const signedIn = async (asked: Promise<string | null>): Promise<string> => {
+    const token = await asked.catch((error: unknown) => {
+      if (!(error instanceof SixbSessionEndedError)) {
+        throw new ProfileUnansweredError(stored.apiUrl, error)
+      }
+      return null
+    })
+    if (token) return token
+    throw signedOutOf(name, stored.apiUrl, `The sign-in for profile '${name}' has ended.`)
   }
-  return { token, tokenSource: "session" }
+  return {
+    token: await signedIn(getSessionAccessToken(session)),
+    tokenSource: "session",
+    renewToken: (refused) => signedIn(renewSessionAccessToken({ ...session, replacing: refused })),
+  }
 }
 
+/**
+ * The profile's sign-in, as every `sixb` on this computer shares it. A new sign-in is saved in
+ * `exclusive` too: a refresh of the one it replaces would otherwise save its tokens over it.
+ */
 export function profileSessionStore(
   profile: string,
   options: ProfileStoreOptions = {}
 ): SixbSessionStore {
+  // It names the lock's file, and may be a project ID as an API gave it.
+  assertProfileName(profile)
   const update = (change: (stored: SixbProfile) => SixbProfile) =>
     updateConfig(
       (config) => ({
@@ -268,6 +304,12 @@ export function profileSessionStore(
     load: async () => requireProfile(await readConfig(options), profile).session ?? null,
     save: async (session) => void (await update((stored) => ({ ...stored, session }))),
     clear: async () => void (await update(({ session: _ended, ...stored }) => stored)),
+    // Its own lock, not the config's: a refresh waits on the network, and other profiles must not.
+    exclusive: async (work, waitMs) => {
+      const directory = dirname(resolveConfigPath(options))
+      await ensureConfigDirectory(directory)
+      return withFileLock(join(directory, `session-${profile}.lock`), work, waitMs)
+    },
   }
 }
 

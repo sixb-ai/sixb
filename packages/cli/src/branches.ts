@@ -155,7 +155,9 @@ async function answer(request: Promise<unknown>, doing: string, name?: string): 
   try {
     return await request
   } catch (error) {
-    if (!(error instanceof CliError) || error.body.code === "api_unreachable") throw error
+    if (!(error instanceof CliError)) throw error
+    // Neither is production's answer, and each says what to do itself.
+    if (error.body.code === "api_unreachable" || error.body.code === "signed_out") throw error
     throw refusal(doing, error, name)
   }
 }

@@ -221,6 +221,77 @@ describe("native sessions", () => {
     expect(api.calls).toEqual([])
   })
 
+  // Reproduce: refresh without `store.exclusive` in refreshStoredSession; both processes refresh.
+  test("processes that share a store through its lock refresh once", async () => {
+    const shared = memoryStore(tokens(1, 30_000))
+    let turn: Promise<unknown> = Promise.resolve()
+    const processStore = (): SixbSessionStore => ({
+      ...shared.store,
+      exclusive: (work) => {
+        const mine = turn.then(work)
+        turn = mine.catch(() => {})
+        return mine
+      },
+    })
+    const api = fakeApi({ acceptedAccessToken: () => "access-2" })
+
+    const issued = await Promise.all(
+      [processStore(), processStore()].map((store) =>
+        getSixbSessionAccessToken({ baseUrl, store, fetch: api.fetch })
+      )
+    )
+
+    expect(issued).toEqual(["access-2", "access-2"])
+    expect(api.calls).toEqual(["POST /api/auth/refresh"])
+  })
+
+  // Reproduce: drop the timeout's signal in refreshSixbSession; the request then never ends. Drop
+  // TURN_TIMEOUT_MS, and a process could wait for its turn for as long as others keep coming.
+  test("limits the wait for a turn, and for an API that stopped answering", async () => {
+    jest.useFakeTimers()
+    const shared = memoryStore(tokens(1, -1_000))
+    const waits: number[] = []
+    const store: SixbSessionStore = {
+      ...shared.store,
+      exclusive: (work, waitMs) => {
+        waits.push(waitMs)
+        return work()
+      },
+    }
+    const silent = ((_input: RequestInfo | URL, init?: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason))
+      })) as typeof globalThis.fetch
+
+    const failed = getSixbSessionAccessToken({ baseUrl, store, fetch: silent }).catch(
+      (error: unknown) => error
+    )
+    await untilTimerPending()
+    jest.advanceTimersByTime(20_000)
+
+    expect(await failed).toMatchObject({ message: expect.stringContaining("took too long") })
+    expect(waits).toEqual([40_000])
+    expect(shared.current()?.refreshToken).toBe("refresh-1")
+  })
+
+  test("keeps tokens saved by a process that takes no turns when its own refresh is refused", async () => {
+    let loads = 0
+    let cleared = false
+    const store: SixbSessionStore = {
+      load: () => (loads++ < 2 ? tokens(1, 30_000) : tokens(2, 10 * 60_000)),
+      save: () => {},
+      clear: () => {
+        cleared = true
+      },
+    }
+    const api = fakeApi({ acceptedAccessToken: () => "access-2", ended: true })
+
+    await expect(getSixbSessionAccessToken({ baseUrl, store, fetch: api.fetch })).resolves.toBe(
+      "access-2"
+    )
+    expect(cleared).toBe(false)
+  })
+
   test("keeps using a still-valid token when an early refresh cannot reach the API", async () => {
     const { store } = memoryStore(tokens(1, 30_000))
     const offline = (async () => {

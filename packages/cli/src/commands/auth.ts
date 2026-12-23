@@ -75,19 +75,21 @@ export async function login(args: readonly string[]): Promise<void> {
 
   const profile = options["--profile"]?.trim() || projectId
   assertProfileName(profile)
-  await updateConfig((config) => ({
-    version: 1,
-    currentProfile: profile,
-    profiles: {
-      ...config.profiles,
-      [profile]: {
-        apiUrl,
-        projectId,
-        ...(token ? { token } : {}),
-        ...(session ? { session } : {}),
+  await profileSessionStore(profile).exclusive(() =>
+    updateConfig((config) => ({
+      version: 1,
+      currentProfile: profile,
+      profiles: {
+        ...config.profiles,
+        [profile]: {
+          apiUrl,
+          projectId,
+          ...(token ? { token } : {}),
+          ...(session ? { session } : {}),
+        },
       },
-    },
-  }))
+    }))
+  )
 
   const result = { profile, projectId, apiUrl, authenticated: Boolean(token ?? session) }
   renderOutput(result, {

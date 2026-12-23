@@ -25,7 +25,7 @@ export class ApiClient {
   readonly baseUrl: string
   private readonly socketPath: string | undefined
   private currentToken: string | undefined
-  private readonly renewToken: (() => Promise<string>) | undefined
+  private readonly renewToken: ApiClientOptions["renewToken"]
   /** The renewal under way: requests refused together wait for one new token. */
   private renewing: Promise<string> | undefined
   private readonly runId: string | undefined
@@ -174,9 +174,14 @@ export class ApiClient {
     let response = await this.send(url, init)
 
     // Refused for its token: renewed once, when the body can be sent again.
-    if (response.status === 401 && this.renewToken && !(init.body instanceof ReadableStream)) {
+    if (
+      response.status === 401 &&
+      sentWith &&
+      this.renewToken &&
+      !(init.body instanceof ReadableStream)
+    ) {
       await response.body?.cancel()
-      if (this.currentToken === sentWith) this.currentToken = await this.renewed()
+      if (this.currentToken === sentWith) this.currentToken = await this.renewed(sentWith)
       response = await this.send(url, init)
     }
     if (response.ok) return response
@@ -218,11 +223,11 @@ export class ApiClient {
   }
 
   /** A new token, asked for once however many requests were refused meanwhile. */
-  private renewed(): Promise<string> {
+  private renewed(refused: string): Promise<string> {
     const renew = this.renewToken
     if (!renew) return Promise.reject(new Error("Nothing renews this token."))
 
-    this.renewing ??= renew().finally(() => {
+    this.renewing ??= renew(refused).finally(() => {
       this.renewing = undefined
     })
     return this.renewing
@@ -252,10 +257,10 @@ export interface ApiClientOptions {
   readonly baseUrl: string
   readonly token?: string
   /**
-   * A new token once the API refused `token` (401), such as a short-lived token minted again: the
-   * request is sent once more with it.
+   * A new token once the API refused the last one (401), such as a short-lived token minted again:
+   * the request is sent once more with it.
    */
-  readonly renewToken?: () => Promise<string>
+  readonly renewToken?: (refused: string) => Promise<string>
   /** Names the acting run when a child speaks through its parent's credential: `SIXB_RUN_ID`. */
   readonly runId?: string
 }

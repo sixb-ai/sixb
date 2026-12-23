@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { readConfig, resolveConfigPath, resolveProfile, updateConfig } from "../src/profiles"
@@ -52,6 +52,30 @@ describe("Sixb profiles", () => {
         },
       },
     })
+  })
+
+  // Reproduce: drop withFileLock from updateConfig (src/profiles.ts); most profiles are lost.
+  test("commands saving at once lose nothing of each other's", async () => {
+    const options = { env: { XDG_CONFIG_HOME: await tempConfigRoot() } }
+    const names = Array.from({ length: 12 }, (_, index) => `profile-${index}`)
+
+    await Promise.all(
+      names.map((name) =>
+        updateConfig(
+          (config) => ({
+            ...config,
+            profiles: {
+              ...config.profiles,
+              [name]: { apiUrl: "https://api.example.com", projectId: name },
+            },
+          }),
+          options
+        )
+      )
+    )
+
+    expect(Object.keys((await readConfig(options)).profiles).sort()).toEqual(names.sort())
+    expect(await readdir(dirname(resolveConfigPath(options)))).toEqual(["config.json"])
   })
 
   test("resolves explicit URLs without inheriting stored credentials", async () => {
