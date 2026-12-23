@@ -19,8 +19,8 @@ recorder.wrapModel(model).stream(request)
   → at its finish: record usage and valuation, then pass the finish on
   → cancelled, failed or unfinished: record it with its usage unknown
   → refused before it answers (a 4xx, failed-call.ts): record it as costing nothing
-  → output never counted: count it toward its limits as what it was seen to write, not as its
-    reservation
+  → output never counted, or its cost never known: count it toward its limits as its input and what
+    it wrote, not as its reservation
 ```
 
 The model records each call itself, whoever reads its stream: the Agent's loop, direct generation,
@@ -178,10 +178,10 @@ all before the provider sees it: a job the provider may bill always has a record
 that settles it. Only then does it ask the provider to start the job, and keep the handle it
 returns, with the price variant the provider bills the job at, through `startModelCallOperation`.
 The call ID is the provider's idempotency key, so a retried start never bills a second job. A
-start that fails, queueing its check included, settles the operation as failed and keeps its
-reservation unknown, as a language call does. A process that stops between the provider's start
-and keeping its handle leaves an operation with no handle, which its check settles the same way
-at the ceiling.
+start that fails, queueing its check included, settles the operation as failed. As for a language
+call, one its provider refused is recorded as costing nothing, and any other keeps its reservation
+unknown. A process that stops between the provider's start and keeping its handle leaves an operation
+with no handle, which its check settles at the ceiling, its reservation unknown.
 
 Any later `get`, from the same request or another process, looks at the job once. The look that
 sees it end records the call through `accountingFor` the starting execution and `resumeCall`, so the

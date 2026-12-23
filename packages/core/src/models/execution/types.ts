@@ -25,6 +25,6 @@ export interface ModelCallAccountingInput {
   readonly ratedAt: Date
   /** True only when admission created an aggregate-budget reservation for this provider attempt. */
   readonly reconcileLimitReservation?: boolean
-  /** What a call its provider never counted comes to by what it wrote; see `ReconcileAiModelCallInput`. */
-  readonly writtenEstimates?: readonly AiLimitQuantity[]
+  /** What the call comes to as it ends, where its usage or cost is unknown; see `ReconcileAiModelCallInput`. */
+  readonly endEstimates?: readonly AiLimitQuantity[]
 }

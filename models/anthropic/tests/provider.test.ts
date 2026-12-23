@@ -971,6 +971,13 @@ describe("Anthropic provider", () => {
         id: "msg-1",
         modelId: "claude-opus-5-20260724",
         providerIds: { responseId: "msg-1" },
+        inputUsage: {
+          inputTokens: 19,
+          uncachedInputTokens: 12,
+          cacheReadInputTokens: 3,
+          cacheWriteInputTokens: 4,
+          raw: { input_tokens: 12, cache_read_input_tokens: 3, cache_creation_input_tokens: 4 },
+        },
       },
       { type: "reasoning-start", id: "content:0" },
       { type: "reasoning-delta", id: "content:0", delta: "Think" },

@@ -9,6 +9,7 @@ import {
 import type { ModelCallEndEvent, ModelUsage } from "../events"
 import { reportModelCalls } from "../language-call"
 import type { LanguageModel } from "../language-model"
+import { estimateModelCall } from "../pricing"
 import { ModelUsageRecordingError } from "./errors"
 import { failedCallMetadata } from "./failed-call"
 import {
@@ -19,9 +20,9 @@ import {
 } from "./model-call-accounting"
 import {
   type AiModelCallAdmissionRequest,
-  aiModelCallOutputTokenAllowance,
   estimateAiModelCallInputTokens,
   estimatedAiModelCallTotalTokens,
+  reservedOutputTokens,
 } from "./model-call-admission"
 import { type AiModelCallLimitController, reservationEstimates } from "./model-call-limits"
 import type { ModelCallAccountingInput, ModelCallAccountingStorage } from "./types"
@@ -109,7 +110,7 @@ export class AiModelCallRecorder {
           tools: request.tools,
           responseFormat: request.responseFormat,
         })
-        const outputTokenAllowance = aiModelCallOutputTokenAllowance(request.maxOutputTokens)
+        const outputTokenAllowance = reservedOutputTokens(request.maxOutputTokens)
         await this.admitCall({
           callId: request.callId,
           providerId: model.providerId,
@@ -188,16 +189,36 @@ export class AiModelCallRecorder {
     })
   }
 
-  /** What a call whose output was never counted comes to, for what it was seen to write. */
-  private writtenEstimates(event: ModelCallEndEvent): readonly AiLimitQuantity[] | undefined {
+  /**
+   * What a language call comes to as it ends, for a limit its usage or price leaves unknown: the
+   * tokens its provider counted, else what it was seen to write and its prompt as reserved. A long
+   * conversation is mostly read from cache, at a small part of the rate its reservation assumed.
+   */
+  private endEstimates(event: ModelCallEndEvent): readonly AiLimitQuantity[] | undefined {
     const call = this.reservations.get(event.callId)
-    const written = event.writtenOutputTokens
-    if (call === undefined || written === undefined) return undefined
+    const outputTokens = event.usage.outputTokens ?? event.writtenOutputTokens
+    if (event.modelKind !== "language" || call === undefined || outputTokens === undefined) {
+      return undefined
+    }
+
+    const usage = { ...event.inputUsage, ...event.usage, outputTokens }
+    const cost = estimateModelCall(call, {
+      usage,
+      route: event.route,
+      responseModelId: event.responseModelId,
+    })
+    const inputTokens =
+      usage.inputTokens === undefined
+        ? call.inputTokens
+        : ({ status: "estimated", tokens: usage.inputTokens, method: "providerCount" } as const)
+
     return reservationEstimates(
       {
         ...call,
-        outputTokenAllowance: written,
-        estimatedTotalTokens: estimatedAiModelCallTotalTokens(call.inputTokens, written),
+        inputTokens,
+        outputTokenAllowance: outputTokens,
+        estimatedTotalTokens: estimatedAiModelCallTotalTokens(inputTokens, outputTokens),
+        ...(cost.status === "rated" ? { reservationCost: cost.money } : {}),
       },
       true
     )
@@ -232,7 +253,7 @@ export class AiModelCallRecorder {
         ...(event.usage.raw === undefined ? {} : { rawUsage: rawUsage(event.usage) }),
         occurredAt,
       }
-      const writtenEstimates = this.writtenEstimates(event)
+      const endEstimates = this.endEstimates(event)
       const accounting = normalizeModelCallAccounting({
         usage: record,
         cost: event.cost,
@@ -240,7 +261,7 @@ export class AiModelCallRecorder {
         ...(event.route === undefined ? {} : { route: event.route }),
         ratedAt: new Date(occurredAt),
         ...(this.reservations.has(event.callId) ? { reconcileLimitReservation: true } : {}),
-        ...(writtenEstimates === undefined ? {} : { writtenEstimates }),
+        ...(endEstimates === undefined ? {} : { endEstimates }),
       })
 
       await retryOperation(

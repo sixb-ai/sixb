@@ -29,6 +29,7 @@ const utf8 = new TextEncoder()
  */
 export class LanguageModelCallMeter {
   private usage: ModelUsage = {}
+  private inputUsage: ModelUsage | undefined
   private responseId: string | undefined
   private providerIds: ModelProviderIds | undefined
   private responseModelId: string | undefined
@@ -49,6 +50,7 @@ export class LanguageModelCallMeter {
       this.responseId = event.id ?? this.responseId
       if (event.providerIds) this.providerIds = { ...this.providerIds, ...event.providerIds }
       this.responseModelId = event.modelId ?? this.responseModelId
+      this.inputUsage = event.inputUsage ?? this.inputUsage
     } else if (event.type === "finish") {
       this.settled = true
       this.usage = event.usage
@@ -102,7 +104,10 @@ export class LanguageModelCallMeter {
         : { requestedReasoning: call.requestedReasoning }),
       ...(facts.route === undefined ? {} : { route: facts.route }),
       ...(facts.usage.outputTokens === undefined
-        ? { writtenOutputTokens: estimateTokensFromBytes(this.writtenBytes) }
+        ? {
+            writtenOutputTokens: estimateTokensFromBytes(this.writtenBytes),
+            ...(this.inputUsage === undefined ? {} : { inputUsage: this.inputUsage }),
+          }
         : {}),
     }
   }

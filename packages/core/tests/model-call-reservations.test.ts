@@ -67,6 +67,8 @@ async function setup(
       messages: [{ role: "user", content: [{ type: "text", text: "Hello" }] }],
       tools: [],
       maxSteps: 2,
+      // As the agent asks: all its model can write.
+      maxOutputTokens: 128_000,
       signal,
       generateCallId: () => `call-${++callIndex}`,
     })
@@ -154,7 +156,7 @@ describe("model runtime reservations", () => {
   })
 
   // Removal proof: mark every call that fails to open unknown in AiModelCallRecorder.wrapModel; the
-  // refused one holds all it might have written.
+  // refused one counts as what it reserved.
   test.each([
     ["refused by its provider uses nothing of a limit", 429, 1],
     ["failed by its provider's server keeps its reservation", 502, 0],
@@ -188,9 +190,9 @@ describe("model runtime reservations", () => {
     ).toMatchObject({ modelCallCount: recorded })
   })
 
-  // A call reserves the most it may write, and an answer stopped on the way never says what it used.
-  // Removal proofs: skip `delta` in LanguageModelCallMeter.accept, and it counts as its input alone;
-  // return what the call reserved in unknownAiLimitAmount, and it counts as all it might have written.
+  // An answer stopped on the way never says what it used. Removal proofs: skip `delta` in
+  // LanguageModelCallMeter.accept, and it counts as its input alone; return what the call reserved in
+  // unknownAiLimitAmount, and it counts as its reservation.
   test("a stopped answer counts as what it wrote", async () => {
     const stop = new AbortController()
     const context = await setup(async function* () {
@@ -244,6 +246,94 @@ describe("model runtime reservations", () => {
       callId: "call-1",
       usage: {},
     })
+  })
+
+  // A long conversation is mostly read from cache, far below the rate a reservation assumes. Removal
+  // proof: drop inputUsage in LanguageModelCallMeter.accept; the prompt counts as Sixb estimated it,
+  // at the highest rate.
+  test("a stopped answer counts the prompt its provider counted, at the rates it bills it", async () => {
+    const cached = { ...rateCard, cacheReadInput: "0.1", cacheWriteInput1h: "2" }
+    const stop = new AbortController()
+    const context = await setup(
+      async function* () {
+        yield { type: "stream-start" }
+        yield {
+          type: "response-metadata",
+          inputUsage: {
+            inputTokens: 150_000,
+            uncachedInputTokens: 1_000,
+            cacheReadInputTokens: 147_000,
+            cacheWriteInputTokens: 2_000,
+            cacheWrite5mInputTokens: 0,
+            cacheWrite1hInputTokens: 2_000,
+          },
+        }
+        yield { type: "text-start", id: "answer" }
+        stop.abort()
+        yield { type: "text-delta", id: "answer", delta: "a".repeat(3_200) }
+      },
+      {
+        estimate: ({ usage }) => rateModelCall({ usage, rateCard: cached }),
+        estimateReservation: (tokens) => estimateModelReservation({ ...tokens, rateCard: cached }),
+      }
+    )
+    const { aiLimits, aiUsage } = context.storage
+    const project = { projectId, subject: { type: "project" } } as const
+    await aiLimits.createPolicy({
+      ...project,
+      id: "cost",
+      limit: {
+        meter: "cost.catalogEstimated",
+        amount: { currency: "USD", amountNanos: "1000000000" },
+      },
+    })
+    await aiLimits.createPolicy({
+      ...project,
+      id: "tokens",
+      limit: { meter: "tokens.total", amount: 1_000_000 },
+    })
+
+    expect(await context.run(stop.signal)).toMatchObject({ status: "aborted" })
+
+    // 1,000 at $1, 147,000 at $0.10, 2,000 at $2 and 800 written at $1, a million tokens each.
+    expect(await aiLimits.listPolicyStatuses({ projectId })).toMatchObject([
+      { consumption: { unknown: { amount: { amountNanos: "20500000" } } } },
+      { consumption: { unknown: { amount: 150_800 } } },
+    ])
+    expect(await aiUsage.getLatestForExecution({ projectId, executionId })).toMatchObject({
+      usage: {},
+    })
+  })
+
+  // As when a gateway answers with a model the card does not price. Removal proof: have endEstimates
+  // read writtenOutputTokens alone; the long answer counts as the 4,096 tokens it reserved.
+  test("an answer counted by its provider, but of unknown cost, counts for all it wrote", async () => {
+    const context = await setup(
+      async function* () {
+        yield { type: "stream-start" }
+        const usage = { inputTokens: 10, outputTokens: 20_000 }
+        yield { type: "finish", finishReason: "stop", usage }
+      },
+      {
+        ...catalogEstimator,
+        estimate: () => ({ status: "unpriceable", reason: "missing-rate-card" }),
+      }
+    )
+    await context.storage.aiLimits.createPolicy({
+      id: "cost",
+      projectId,
+      subject: { type: "project" },
+      limit: {
+        meter: "cost.catalogEstimated",
+        amount: { currency: "USD", amountNanos: "1000000000" },
+      },
+    })
+
+    await context.run()
+
+    expect(await context.storage.aiLimits.listPolicyStatuses({ projectId })).toMatchObject([
+      { consumption: { unknown: { amount: { amountNanos: "20010000" } } } },
+    ])
   })
 
   // Removal proofs: leave writtenOutputTokens out of a finished call in LanguageModelCallMeter.end,

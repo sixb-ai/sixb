@@ -82,6 +82,10 @@ class MessageState {
     return this.options.providerId
   }
 
+  private usageOf(raw: JsonObject): ModelUsage {
+    return (this.options.usage ?? messagesUsage)(raw)
+  }
+
   accept(eventName: string, value: JsonObject): readonly LanguageModelStreamEvent[] {
     const type = string(value.type) || eventName
     if (type === "message_start") return this.startMessage(value)
@@ -136,7 +140,7 @@ class MessageState {
           ...(this.stopReason === "model_context_window_exceeded"
             ? { contextWindowExceeded: true }
             : {}),
-          usage: (this.options.usage ?? messagesUsage)(this.usage),
+          usage: this.usageOf(this.usage),
         },
       ]
     }
@@ -152,9 +156,10 @@ class MessageState {
     const id = string(message?.id)
     const modelId = string(message?.model)
     const { requestId } = this.options
+    const inputUsage = this.inputUsage()
     return [
       { type: "stream-start" },
-      ...(id || modelId || requestId
+      ...(id || modelId || requestId || inputUsage
         ? [
             {
               type: "response-metadata" as const,
@@ -164,10 +169,21 @@ class MessageState {
               },
               ...(id ? { id } : {}),
               ...(modelId ? { modelId } : {}),
+              ...(inputUsage ? { inputUsage } : {}),
             },
           ]
         : []),
     ]
+  }
+
+  /**
+   * The prompt's counts, which a message opens with. Its output count has only begun. A proxy may open
+   * it with zeros and count the prompt at the end: no prompt is empty, so zero is no count.
+   */
+  private inputUsage(): ModelUsage | undefined {
+    const { output_tokens: _, output_tokens_details: __, ...input } = this.usage
+    const usage = this.usageOf(input)
+    return usage.inputTokens ? usage : undefined
   }
 
   private startBlock(value: JsonObject): readonly LanguageModelStreamEvent[] {

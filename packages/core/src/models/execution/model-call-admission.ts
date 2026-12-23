@@ -1,15 +1,19 @@
 import type { AiModelCallReservationIdentity } from "../../storage"
 import type { ModelKind } from "../definitions"
+import type { ModelMessage } from "../messages"
 import type { ModelCostEstimator, ModelMoney } from "../pricing"
 
-/** Default output ceiling when a call and its resolved model supply no limit. */
+/**
+ * Default output ceiling when a call and its resolved model supply no limit, and the most output a
+ * call reserves.
+ */
 export const AI_MODEL_CALL_OUTPUT_TOKEN_ALLOWANCE = 4_096
 
 export type AiModelCallInputTokenEstimate =
   | {
       readonly status: "estimated"
       readonly tokens: number
-      readonly method: "utf8BytesDividedByFour"
+      readonly method: "utf8BytesDividedByFour" | "providerCount"
     }
   | {
       readonly status: "unavailable"
@@ -55,14 +59,14 @@ export type MarkAiModelCallUnknown = (input: AiModelCallReservationIdentity) => 
  *
  * The heuristic is intentionally explicit so reservations are reproducible. Non-text inputs are
  * reported as unavailable; an enforced token or cost policy can then fail closed instead of
- * pretending that an image, file, or provider-defined payload has no token cost.
+ * pretending that an image or another file has no token cost.
  */
 export function estimateAiModelCallInputTokens(input: {
-  readonly prompt: unknown
+  readonly prompt: readonly ModelMessage[]
   readonly tools: unknown
   readonly responseFormat: unknown
 }): AiModelCallInputTokenEstimate {
-  if (containsNonTextInput(input.prompt)) {
+  if (hasFileInput(input.prompt)) {
     return { status: "unavailable", reason: "nonTextInput" }
   }
 
@@ -99,6 +103,18 @@ export function aiModelCallOutputTokenAllowance(maxOutputTokens: number | undefi
   return maxOutputTokens
 }
 
+/**
+ * The output a language call reserves. An agent asks for all its model can write, far more than an
+ * answer takes: reserved whole, one call would hold more than a small limit has, and one that got no
+ * reply would count for all of it.
+ */
+export function reservedOutputTokens(maxOutputTokens: number | undefined): number {
+  return Math.min(
+    aiModelCallOutputTokenAllowance(maxOutputTokens),
+    AI_MODEL_CALL_OUTPUT_TOKEN_ALLOWANCE
+  )
+}
+
 export function estimatedAiModelCallTotalTokens(
   inputTokens: AiModelCallInputTokenEstimate,
   outputTokenAllowance: number
@@ -111,31 +127,12 @@ export function estimatedAiModelCallTotalTokens(
   return total
 }
 
-function containsNonTextInput(value: unknown, seen = new WeakSet<object>()): boolean {
-  if (value === null || typeof value !== "object") return false
-  if (
-    value instanceof URL ||
-    value instanceof ArrayBuffer ||
-    ArrayBuffer.isView(value) ||
-    (typeof Blob !== "undefined" && value instanceof Blob)
-  ) {
-    return true
-  }
-  if (seen.has(value)) return false
-  seen.add(value)
-
-  if (!Array.isArray(value)) {
-    const type = Reflect.get(value, "type")
-    if (
-      type === "image" ||
-      type === "file" ||
-      type === "reasoning-file" ||
-      type === "custom" ||
-      type === "provider-state"
-    ) {
-      return true
-    }
-  }
-
-  return Object.values(value).some((entry) => containsNonTextInput(entry, seen))
+/**
+ * Files are the only input that is not text. What tools were sent and returned, and the state a
+ * provider keeps for replay, such as its encrypted reasoning, all reach the model as JSON.
+ */
+function hasFileInput(messages: readonly ModelMessage[]): boolean {
+  return messages.some(
+    (message) => message.role === "user" && message.content.some((part) => part.type === "file")
+  )
 }
