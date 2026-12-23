@@ -35,6 +35,9 @@ Sixb packages are versioned independently. Each release entry names the packages
 - The logs shown in the Console are kept in `storage` too, for 30 days: they survive a restart.
 - `broker` is optional. It carries only the agent's live text and shared editing, and defaults to
   an `InMemoryBroker`. Production roles still refuse in-memory storage.
+- `PostgresBroker` from `@sixb/pg` shows agent replies as they are written, and edits to a shared
+  artifact, across processes with PostgreSQL alone: `broker: new PostgresBroker(storage)`. Redis and
+  NATS keep working.
 - `InMemoryBroker` no longer grows with the project: its records expire on time, streams nobody
   follows are forgotten, and it keeps at most 64 MB (`maxBytes`).
 - A broker that is down no longer fails a cancel, nor what the app shows of an agent run.

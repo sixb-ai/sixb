@@ -91,6 +91,7 @@ describe("separateBrokerWarnings", () => {
     ])
     expect(rest).toEqual([])
     expect(warning).toContain("once they end, not word by word")
+    expect(warning).toContain("PostgresBroker from @sixb/pg")
     expect(warning).toContain("@sixb/broker-redis or @sixb/broker-nats")
   })
 

@@ -28,6 +28,15 @@ const storage = new PostgresStorage({
 export const sixb = createSixb({ storage })
 ```
 
+When the project runs as several processes, give it a broker too, in the same database, so agent
+replies show as they are written ([Broker](#broker)):
+
+```ts
+import { PostgresBroker, PostgresStorage } from "@sixb/pg"
+
+export const sixb = createSixb({ storage, broker: new PostgresBroker(storage) })
+```
+
 All Sixb tables live in one schema, `sixb` by default. Set `schemaName` to share a database with
 other applications; it is pinned through `search_path` on every pooled connection.
 
@@ -99,7 +108,7 @@ limit. Tested with pgvector 0.8.1.
 | Option | Default | Why you would set it |
 | --- | --- | --- |
 | `maxConcurrentAggregates` | `1` | Counts, facets and summaries at once, out of the [work that may last](#work-that-may-last). Increase for larger database CPUs after measuring. |
-| `max` | from the budget | Pool size: what the [connection budget](#connection-budget) leaves, 10 outside `sixb serve`. Each process gets its own pool. It connects outside it too: 1 more for lease renewals, and 1 that listens for queued work. |
+| `max` | from the budget | Pool size: what the [connection budget](#connection-budget) leaves, 10 outside `sixb serve`. Each process gets its own pool. It connects outside it too: 1 more for lease renewals, and 1 that listens for queued work and live text. |
 | `statementTimeoutMillis` | unset | A single stalled query can otherwise pin its connection until the process restarts. Keep it generous or unset for workers that run long bulk writes. |
 | `idleInTransactionSessionTimeoutMillis` | unset | Aborts transactions left open and idle, releasing the connection. |
 | `idleTimeoutMillis` | `60000` | Returns idle connections to the server. Longer keeps quiet apps warm, but holds slots: the pools of every role and replica must fit `max_connections`. |
@@ -189,8 +198,9 @@ mode, server-side prepared statements need PgBouncer >= 1.21 with `max_prepared_
 `prepare: false` for an older PgBouncer, or when that setting is `0`.
 
 A pooler in transaction mode delivers no notifications (`LISTEN`), so workers are not woken when work
-is queued: they look for it every second, and log a warning once. Connect workers to PostgreSQL
-directly, or through a session-mode pool, for work to start at once.
+is queued: they look for it every second, and log a warning once. `PostgresBroker` looks for live
+text four times a second, so it shows in small bursts. Connect to PostgreSQL directly, or through a
+session-mode pool, for both to be immediate.
 
 ## Transactions
 
@@ -256,9 +266,9 @@ Workers do not wait for their next look: the write that makes work ready notifie
 (`sync`, `workflow`, `job:<kind>`…), so every process hears of it once that write commits, whichever
 code made it.
 
-- **One listener per process.** `PgWorkWakeups` opens one `LISTEN` connection, outside the pool, from
-  the first worker that watches to the last. The driver reopens it when it drops, and every worker
-  then looks once, for what was notified meanwhile.
+- **One listener per process.** `PgNotifications` opens one `LISTEN` connection, outside the pool,
+  from the first that listens to the last: workers, and the [broker](#broker)'s subscriptions. The
+  driver reopens it when it drops, and each then looks once, for what was notified meanwhile.
 - **Hearing is proven.** `LISTEN` succeeds behind a pooler that will never deliver anything. The
   listener sends itself a notification through the pool, and counts as hearing once it comes back.
   Until then workers look every second; after 10 s it says so, and keeps trying.
@@ -271,7 +281,8 @@ code made it.
   transaction that notified commits, and holds it to the end of that commit, so those commits follow
   one another: one commit per flush of the disk. Queueing a run can pay that; every commit that logs
   events could not. So no trigger announces events: the process that committed them does, after
-  (`announceEvents`), at most every few milliseconds, in a statement that does not wait for the disk.
+  (`PgNotifications.announce`), at most every few milliseconds, in a statement that does not wait for
+  the disk.
   If the process dies in between, readers find the events at their next look.
 
 A table whose rows workers claim needs its triggers here, its topic in `WorkTopic`, its writes in
@@ -322,6 +333,38 @@ smaller one that commits later.
 it takes the project's log lock, then inserts its lines, so a position is given only once every smaller
 one is committed. A trim weighs lines by the primary key alone, then deletes them in batches, and
 `log_trims` keeps the last one gone.
+
+### Broker
+
+`PostgresBroker` (`src/broker/`) is core's `Broker` in two tables of the storage's schema. It carries
+what is only worth seeing live, such as an agent's reply as it is written: what a run needs is in the
+storage's own tables. It takes a `PostgresStorage` for its connections, and opens none itself.
+
+- **Connections.** Appends and reads take one from the storage's pool for a statement each. A process
+  that follows streams holds the listener it shares with [work wake-ups](#work-wake-ups), however many
+  streams it follows. On a branch the broker is production's, with a pool of 1: the process holds up to
+  2 connections past its budget while someone follows live text.
+- **The tables are `UNLOGGED`.** Live text costs no WAL, and is not on a replica. A crash of PostgreSQL
+  empties them; a restart does not.
+- **A stream's row is its lock.** An append takes it, gives its records the next positions, and
+  commits, so a reader never sees a position before a smaller one. Different streams never wait for
+  each other.
+- **Cursors** are `b1.<stream>.<position>`, with a random number for the stream. A stream that was
+  deleted or lost to a crash comes back under another one, and its old cursors have expired.
+- **An append announces its stream once it is committed**, never in its transaction, for the reason
+  events are ([Work wake-ups](#work-wake-ups)). A subscription reads when it hears of it. One query
+  also looks at every followed stream, each 5 s, or each 250 ms while no notification is heard, so a
+  process that dies before it announces delays its records and loses none.
+- **Retention is applied as a stream is read** (`broker_floor`), and its old records are deleted every
+  64 appended. A process that appends deletes the streams whose records are all too old, at most every
+  10 minutes, in the background.
+- **An append waits for a database that went away**, up to 5 s, as through a restart, and is sent
+  again. The wait is shared: a longer outage holds up a reply once, not at every record. Every record
+  has an idempotency key, the broker's own when the caller gives none, so one whose answer was lost
+  with its connection is stored once.
+- **Both functions keep one plan and never scan** (`plan_cache_mode`, `enable_seqscan`). A connection
+  may plan them while the tables are empty, and would go on scanning them once they are full.
+  `broker_floor` returns a set for PostgreSQL to make it part of the query that calls it.
 
 ## Concurrent commits
 

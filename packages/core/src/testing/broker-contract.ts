@@ -112,7 +112,8 @@ export function runBrokerContractSuite<TBroker extends Broker>(
             payload: { objectTypeId: "Room", primaryId: "room-1" },
           })
           expect(records[0]?.cursor).toBeTruthy()
-          expect(Date.parse(records[0]!.publishedAt)).toBeGreaterThanOrEqual(before)
+          // The time may be of the provider's server, whose clock is not quite this process's.
+          expect(Date.parse(records[0]!.publishedAt)).toBeGreaterThanOrEqual(before - 1_000)
         })
       })
 

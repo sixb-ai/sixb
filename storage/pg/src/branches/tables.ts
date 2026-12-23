@@ -173,6 +173,10 @@ export const PG_BRANCH_EMPTY_TABLES: readonly string[] = [
   "log_lines",
   "log_trims",
 
+  // Live text and edits, of production's runs and artifacts.
+  "broker_streams",
+  "broker_records",
+
   // Pending work: deliveries, indexing, leases.
   "ontology_outbox",
   "object_vector_indexing",

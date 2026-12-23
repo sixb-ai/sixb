@@ -62,7 +62,7 @@ export {
   turnUndoable,
 } from "./artifacts/record"
 export { applyBranchChanges, parseBranchRow, serializeBranch } from "./branches/record"
-export { comparePlaces } from "./cursor"
+export { CursorFormat, comparePlaces } from "./cursor"
 export { EVENT_CURSORS } from "./events/cursor"
 export {
   type EventLogRow,
@@ -123,6 +123,7 @@ export {
 } from "./run-claim"
 export { type LogBounds, logPage, logPageStart } from "./run-logs/page"
 export { LOG_CURSORS, type LogLineRow, logLineRow, parseLogLine } from "./run-logs/rows"
+export { type StorageFollower, startStorageSubscription } from "./subscription"
 export { canFinishSyncRun } from "./sync-runs/transitions"
 export {
   assertTransactionActive,

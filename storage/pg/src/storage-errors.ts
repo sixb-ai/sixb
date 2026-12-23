@@ -211,7 +211,8 @@ function failedStatementLost(error: unknown): Error {
   )
 }
 
-function isStorageUnavailable(error: unknown): boolean {
+/** The database could not be reached, or went away: a restart, a failover, a network that broke. */
+export function isStorageUnavailable(error: unknown): boolean {
   const code = pgErrorCode(error)
   return isConnectionLost(error) || (code !== undefined && CONNECT_FAILED_CODES.has(code))
 }
