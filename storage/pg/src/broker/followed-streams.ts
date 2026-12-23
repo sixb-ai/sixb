@@ -1,7 +1,7 @@
 import type { StorageFollower } from "@sixb/core/internal/storage"
 import type { PgNotifications } from "../notifications"
 import type { SQL } from "../pg-client"
-import { readStream, type StreamName, type StreamPage } from "./reads"
+import { readEnds, readStream, type StreamName, type StreamPage } from "./reads"
 
 type FollowedPage = Pick<StreamPage, "records" | "cursor">
 
@@ -43,6 +43,10 @@ export class FollowedStreams {
     })
   }
 
+  has(topic: string): boolean {
+    return this.streams.has(topic)
+  }
+
   private start(): void {
     if (this.stopListening) return
 
@@ -70,16 +74,8 @@ export class FollowedStreams {
   private async look(): Promise<void> {
     const names = [...this.streams.values()].map(({ name }) => name)
     try {
-      const ends = await this.sql<{ project: string; stream: string; end: string }[]>`
-        SELECT project_id AS project, stream_id AS stream, 'b1.' || id || '.' || last AS end
-        FROM broker_streams
-        JOIN unnest(
-          ${names.map(({ projectId }) => projectId)}::text[],
-          ${names.map(({ streamId }) => streamId)}::text[]
-        ) AS followed (project_id, stream_id) USING (project_id, stream_id)
-      `
-      for (const { project, stream, end } of ends) {
-        this.streams.get(streamTopic({ projectId: project, streamId: stream }))?.isAt(end)
+      for (const { end, ...name } of await readEnds(this.sql, names)) {
+        this.streams.get(streamTopic(name))?.isAt(end)
       }
     } catch {
       // The database is away: the next look says whether it is back.

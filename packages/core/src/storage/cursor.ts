@@ -25,7 +25,8 @@ export class StorageCursorExpiredError extends Error {
 export class CursorFormat {
   constructor(private readonly version: string) {}
 
-  format(...place: readonly (number | bigint)[]): string {
+  /** Numbers past what a double holds come as text, as from a database. */
+  format(...place: readonly (number | bigint | string)[]): string {
     return [this.version, ...place].join(".")
   }
 

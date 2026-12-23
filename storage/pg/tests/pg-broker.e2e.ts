@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test"
 import { connect, createServer, type Server } from "node:net"
 import { type Broker, BrokerCursorExpiredError } from "@sixb/core/broker"
 import { runBrokerContractSuite } from "@sixb/core/testing"
@@ -91,6 +91,7 @@ describe("PostgresBroker streams", () => {
     const proxied = new PostgresStorage({
       connectionString: proxy.connectionString,
       schemaName: connection.schemaName,
+      max: 1,
       shutdownTimeoutMillis: 100,
     })
     cleanups.push(
@@ -103,6 +104,7 @@ describe("PostgresBroker streams", () => {
   }
 
   afterEach(async () => {
+    setSystemTime()
     for (const broker of brokers.splice(0)) broker.close()
     for (const cleanup of cleanups.splice(0)) await cleanup()
     await sql.end()
@@ -160,17 +162,71 @@ describe("PostgresBroker streams", () => {
     ])
   })
 
+  // Keep `since` of the outage before, whatever the time between them, to see it fail.
+  test("an outage long after another one is waited for too", async () => {
+    await start()
+    let cut = false
+    const broker = await openProxied((sent) => {
+      // The first outage outlasts the wait of an append.
+      if (sent.includes("first outage")) setSystemTime(Date.now() + 6_000)
+      else if (cut || !sent.includes("second outage")) return "pass"
+      else cut = true
+      return "cut"
+    })
+
+    const lost = await append(broker, "first outage").catch((error) => error)
+    setSystemTime(Date.now() + 60_000)
+    const record = await append(broker, "second outage")
+
+    expect(lost).toBeInstanceOf(Error)
+    expect(cut).toBe(true)
+    expect(record.payload).toBe("second outage")
+  })
+
+  // Drop the check on followed streams, then `remember` in `requireEnsured`, to see it fail.
+  test("a stream followed or appended to stays known, however many others are ensured", async () => {
+    const broker = await start()
+    const ensure = (id: string) => broker.ensureStream({ projectId, stream: { id, retention: {} } })
+    await ensure("followed")
+    await broker.subscribe({ projectId, streamId: "followed" }, () => {})
+    await ensure("used")
+
+    for (let other = 0; other < 10_000; other += 1) {
+      if (other === 5_000) {
+        await broker.append({ projectId, streamId: "used", records: [{ payload: 1 }] })
+      }
+      await ensure(`other-${other}`)
+    }
+
+    for (const id of ["followed", "used"]) {
+      const [record] = await broker.append({ projectId, streamId: id, records: [{ payload: 2 }] })
+      expect(record?.payload).toBe(2)
+    }
+  })
+
   // Return early from `FollowedStreams.look` to see it fail.
   test("a subscription finds what no notification told it of", async () => {
     await start()
-    const deaf = await openProxied((sent) => (/listen "/i.test(sent) ? "drop" : "pass"))
+    let caughtUp = false
+    let readToTheEnd = () => {}
+    const waiting = new Promise<void>((resolve) => {
+      readToTheEnd = resolve
+    })
+    const deaf = await openProxied((sent) => {
+      if (/listen "/i.test(sent)) return "drop"
+      // The answer after "before" was delivered says that nothing follows it.
+      if (caughtUp && sent.includes("read_broker_records")) readToTheEnd()
+      return "pass"
+    })
     await append(deaf, "before")
     const delivered = new Promise<unknown>((resolve) => {
-      void deaf.subscribe({ projectId, streamId, from: "earliest" }, (records) => {
-        if (records.at(-1)?.payload === "after") resolve(records.at(-1)?.payload)
+      void deaf.subscribe({ projectId, streamId, from: "earliest" }, ([record]) => {
+        if (record?.payload === "before") caughtUp = true
+        else resolve(record?.payload)
       })
     })
 
+    await waiting
     await append(brokers[0]!, "after")
 
     expect(await delivered).toBe("after")
