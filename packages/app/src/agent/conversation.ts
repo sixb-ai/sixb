@@ -184,6 +184,7 @@ export function conversationMessages(input: ConversationMessagesInput): AgentCon
     // one a decision resumes a turn with: its calls' cards say how they ended, and the resumed
     // answer stays right under the one it continues.
     if (isContinuation(message) || isApprovalOutcomeMessage(message)) continue
+    if (holdsOnlyChildQuestions(message)) continue
 
     // A run's reply after a message it read keeps the key its live copy had (see liveMessages).
     const preferred = savedKey(message, input.sentKeys)
@@ -230,6 +231,11 @@ function unfinishedMessage(
   const marked = { ...message, unfinished }
   unfinishedEntries.set(message, marked)
   return marked
+}
+
+/** A sub-agent's question the Agent read just before a message sent as it answered. */
+function holdsOnlyChildQuestions(message: AgentMessage): boolean {
+  return message.parts.length > 0 && message.parts.every((part) => part.type === "child-questions")
 }
 
 function isContinuation(message: AgentMessage): boolean {

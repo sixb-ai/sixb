@@ -15,7 +15,7 @@ export type {
   AgentToolResultFileResolverInput,
   ToModelMessagesOptions,
 } from "./adapters"
-export { agentMessageSteps, childQuestionsMessage, toModelMessages } from "./adapters"
+export { agentMessageSteps, toModelMessages } from "./adapters"
 export type { AgentApprovalResume } from "./approval-continuation"
 export { resumeDecidedAgentTurn } from "./approval-continuation"
 export { getAgentApprovalExecutor } from "./approval-executor"

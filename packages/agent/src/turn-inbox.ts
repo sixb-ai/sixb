@@ -4,7 +4,6 @@ import {
   type AgentChildQuestionsPart,
   type AgentKeyedChildQuestion,
   type AgentRunSession,
-  childQuestionsMessage,
   createAgentMessageId,
   type PausableModelLoopResult,
   toModelMessages,
@@ -62,17 +61,18 @@ export class TurnInbox {
   readonly #deliveries: TurnInboxDelivery[] = []
   #read: AgentInboxItemRecord[] = []
   readonly #context: TurnInboxContext
-  /** The question the conversation already says each sub-agent is paused on, by its key. */
-  #known: ReadonlyMap<string, string>
-  /** Whether the next read looks for paused sub-agents the conversation does not tell of. */
-  #looksForPaused = true
+  /**
+   * The question the conversation already says each sub-agent is paused on, by its key: the next
+   * read tells of the others. Undefined once it did, until the turn compacts.
+   */
+  #told: ReadonlyMap<string, string> | undefined
 
   constructor(
     private readonly session: AgentRunSession,
     context: TurnInboxContext
   ) {
     this.#context = context
-    this.#known = pausedQuestions(context.retainedMessages.flatMap((message) => message.parts))
+    this.#told = pausedQuestions(context.retainedMessages.flatMap((message) => message.parts))
   }
 
   /** What the turn read, in order. */
@@ -85,8 +85,7 @@ export class TurnInbox {
    * tells of those still paused again.
    */
   compacted(): void {
-    this.#known = pausedQuestions(this.#deliveries.flatMap((delivery) => delivery.questions))
-    this.#looksForPaused = true
+    this.#told = pausedQuestions(this.#deliveries.flatMap((delivery) => delivery.questions))
   }
 
   /**
@@ -128,7 +127,7 @@ export class TurnInbox {
     this.#read = [...this.#read, ...items]
     return [
       ...steerModelMessages(items, this.#context, this.#read),
-      ...questions.map(childQuestionsMessage),
+      ...toModelMessages([{ role: "assistant", parts: questions }]),
     ]
   }
 
@@ -140,11 +139,12 @@ export class TurnInbox {
   }
 
   async #paused(): Promise<readonly AgentChildQuestionsPart[]> {
-    if (!this.#looksForPaused) return []
+    const told = this.#told
+    if (!told) return []
 
-    this.#looksForPaused = false
+    this.#told = undefined
     const waiting = (await this.#context.children?.waiting()) ?? []
-    const questions = waiting.filter((question) => this.#known.get(question.key) !== question.id)
+    const questions = waiting.filter((question) => told.get(question.key) !== question.id)
     return questions.length === 0
       ? []
       : [{ type: "child-questions", waiting: true, questions: questions.map(keyedQuestion) }]
@@ -174,7 +174,8 @@ function messagedChildKey(part: AgentMessagePart): string | undefined {
   if (part.state !== "output-available" || !isJsonObject(part.input)) return undefined
 
   const { key } = part.input
-  return typeof key === "string" ? key : undefined
+  // As the tool reads it.
+  return typeof key === "string" ? key.trim() : undefined
 }
 
 /** What the thread keeps of a question. */

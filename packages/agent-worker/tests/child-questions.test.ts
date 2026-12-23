@@ -975,7 +975,7 @@ describe("a child paused on its question, in a later turn", () => {
         if (call <= 3) return asksTheUser(request, call)
         // Each later turn answers West and waits for it.
         if (call === 4 || call === 7) {
-          return toolCalls(["answer", "message_agent", { key: WEST.key, text: ANSWER }])
+          return toolCalls(["answer", "message_agent", { key: `${WEST.key} `, text: ANSWER }])
         }
         const westId = westRunId(harness.parentRequests[1])
         if (call === 5 || call === 8) {
@@ -1007,7 +1007,7 @@ describe("a child paused on its question, in a later turn", () => {
         continues: paused,
       })
       // West waits again, so the third turn is told again. Removal proof: keep the answered
-      // question in `pausedQuestions`.
+      // question in `pausedQuestions`, or read its key untrimmed.
       expect(pausedNotes(harness.parentRequests[5])).toBe(1)
       expect(pausedNotes(harness.parentRequests[6])).toBe(2)
       expectOnlyAppends(harness.parentRequests)
@@ -1054,7 +1054,7 @@ describe("a child paused on its question, in a later turn", () => {
         `- west asks: ${QUESTION}`
       )
       // The first later turn is told, and every one after it reads that again in its place.
-      // Removal proof: drop the `#known` filter from TurnInbox; each turn is told once more.
+      // Removal proof: drop the `#told` filter from TurnInbox; each turn is told once more.
       expect(harness.parentRequests.slice(3).map(pausedNotes)).toEqual(
         harness.parentRequests.slice(3).map(() => 1)
       )
@@ -1068,21 +1068,26 @@ describe("a child paused on its question, in a later turn", () => {
     }
   })
 
-  // Removal proof: drop `takeAgain` from runAgentTurn's recoverStep; the call asked again starts
-  // from a summary that leaves West's question out.
-  test("is told again when the turn compacts the message that told of it", async () => {
+  // Removal proofs: drop `takeAgain` from runAgentTurn's recoverStep, and the call asked again
+  // starts from a summary that leaves West's question out; have TurnInbox's `compacted` forget what
+  // this turn was told, and that call is told twice.
+  test.each([
+    ["an earlier turn", 5],
+    ["the turn itself", 4],
+  ])("is told once when a compaction follows the message that told %s", async (_, tooLong) => {
     const summary = "## Goal\nCompare the west."
+    const filler = "x".repeat(80_000)
     const harness = setup({
       parent: (request, call) => {
-        if (call <= 3) return asksTheUser(request, call)
-        if (call === 4) return answer(`Noted. ${"x".repeat(120_000)}`)
-        // The provider counts the third turn's first call past the window: the turn compacts.
-        if (call === 5) {
+        if (call <= 2) return asksTheUser(request, call)
+        // The provider counts this call past the window: the turn compacts and asks again.
+        if (call === tooLong) {
           throw new ModelProviderError("Too long.", "parent-provider", "parent-model", {
             reason: "context-window-exceeded",
           })
         }
-        return answer(call === 6 ? summary : "Noted.")
+        if (call === tooLong + 1) return answer(summary)
+        return answer(call < tooLong ? `Noted. ${filler}` : "Noted.")
       },
       west: () => toolCalls(["ask", "ask", { questions: [{ question: QUESTION }] }]),
     })
@@ -1090,17 +1095,16 @@ describe("a child paused on its question, in a later turn", () => {
     await harness.worker.start()
     try {
       const { run } = await requestTurn(harness, "How did the west do this year?")
-      await requestTurn(harness, "Something else.", run.threadId)
-      const third = await requestTurn(harness, "Thanks.", run.threadId)
-      await requestTurn(harness, "Thanks again.", run.threadId)
+      for (const text of ["Something else.", "Thanks.", "Thanks again."]) {
+        const { finished } = await requestTurn(harness, text, run.threadId)
+        expect(finished).toMatchObject({ status: "succeeded" })
+      }
 
-      expect(third.finished).toMatchObject({ status: "succeeded" })
-      const [, , , , rejected, , askedAgain, fourth] = harness.parentRequests
-      expect(pausedNotes(rejected)).toBe(1)
-      expect(modelText(askedAgain)).toContain("Compare the west.")
-      expect(pausedNotes(askedAgain)).toBe(1)
-      expectOnlyAppends([askedAgain!, fourth!])
-      expect(pausedNotes(fourth)).toBe(1)
+      expect(pausedNotes(harness.parentRequests[tooLong - 1])).toBe(1)
+      const after = harness.parentRequests.slice(tooLong + 1)
+      expect(modelText(after[0])).toContain("Compare the west.")
+      expect(after.map(pausedNotes)).toEqual(after.map(() => 1))
+      expectOnlyAppends(after)
     } finally {
       await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }

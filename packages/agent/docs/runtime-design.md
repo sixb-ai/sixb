@@ -570,9 +570,9 @@ messages do (`src/ask-tool.ts`, `src/subagent-inbox.ts`, `src/family-mailbox.ts`
   then says it goes on without an answer, and it can ask again.
 - **The next turn continues it.** A turn reads, after its conversation, a
   `<sixb_waiting_children>` block of the conversation's children paused on a question, once: the
-  turns after it read the saved block. A child is told of again only when a compaction left its
-  block out, or when it is still paused after a `message_agent`, its continuation having failed. The
-  block comes from one indexed read, `runs.listThreadSubagents` with `finishReason: "awaiting_answer"`
+  turns after it read the saved block. The same question is told of again only when a compaction left
+  its block out, or when the child is still paused after a `message_agent`, its continuation having
+  failed. The block comes from one indexed read, `runs.listThreadSubagents` with `finishReason: "awaiting_answer"`
   (a partial index on paused children), which finds none at once in a conversation that has none,
   however many turns it had. `wait` lists a paused child's id as `awaiting_answer`, with its
   question, read from the last message of the run that paused. `message_agent` to a key no child

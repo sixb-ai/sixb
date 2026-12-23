@@ -14,7 +14,6 @@ import { approvalOutcomeInstruction } from "./approval-outcome"
 import { childQuestionsInstruction } from "./child-questions-part"
 import { serializeAgentContextForModel } from "./context-model"
 import type {
-  AgentChildQuestionsPart,
   AgentFilePart,
   AgentMessage,
   AgentMessagePart,
@@ -191,11 +190,6 @@ function userModelMessage<TMessage extends AgentMessage>(
   return { role: "user", content }
 }
 
-/** The message a turn reads its sub-agents' questions in, live and when a later turn replays it. */
-export function childQuestionsMessage(part: AgentChildQuestionsPart): ModelMessage {
-  return { role: "user", content: [{ type: "text", text: childQuestionsInstruction(part) }] }
-}
-
 /** One step of a stored assistant message: its parts between two `step-start`s. */
 export interface AgentMessageStep {
   readonly parts: readonly { readonly part: AgentMessagePart; readonly partIndex: number }[]
@@ -265,7 +259,10 @@ function appendAssistantModelMessages<TMessage extends AgentMessage>(
           ...(part.tokens === undefined ? {} : { tokens: part.tokens }),
         })
       } else if (part.type === "child-questions") {
-        questions.push(childQuestionsMessage(part))
+        questions.push({
+          role: "user",
+          content: [{ type: "text", text: childQuestionsInstruction(part) }],
+        })
       }
     }
     if (content.length > 0) result.push({ role: "assistant", content })
