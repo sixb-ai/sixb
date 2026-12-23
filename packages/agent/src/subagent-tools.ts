@@ -53,7 +53,7 @@ import {
   listHandedSources,
   storeHandedFiles,
 } from "./child-files"
-import { type ChildQuestion, type QuestionRef, renderChildQuestions } from "./child-questions"
+import type { ChildQuestion, QuestionRef } from "./child-questions"
 import { ChildMailClosedError, FamilyMailbox } from "./family-mailbox"
 import { agentToolErrorText } from "./model-adapters"
 import { renderModelLine } from "./model-lines"
@@ -259,26 +259,24 @@ export class SubagentCoordinator {
 
   /**
    * How the turn hears its children's questions: those of earlier turns' children still paused on
-   * one, read after the conversation; those it has not read, before its answer ends it; and the
+   * one, read as it starts; those it has not read, before its answer ends it; and the
    * pause, before its end, of each child still waiting on one. And how a pausing turn waits for
    * those still at work.
    */
-  async turnChildren(): Promise<TurnChildren> {
-    let waiting: readonly WaitedQuestion[] = []
-    try {
-      waiting = await this.waitingQuestions()
-    } catch (error) {
-      console.error(
-        `[SixbAgent] Agent run '${this.parentRun.id}' could not read which earlier sub-agents wait on a question; it goes on without them.`,
-        error
-      )
-    }
+  turnChildren(): TurnChildren {
     return {
-      ...(waiting.length > 0 ? { waiting: renderChildQuestions(waiting, { earlier: true }) } : {}),
-      unread: async () => {
-        const unread = await this.unreadQuestions()
-        return unread.length > 0 ? renderChildQuestions(unread) : undefined
+      waiting: async () => {
+        try {
+          return await this.waitingQuestions()
+        } catch (error) {
+          console.error(
+            `[SixbAgent] Agent run '${this.parentRun.id}' could not read which earlier sub-agents wait on a question; it goes on without them.`,
+            error
+          )
+          return []
+        }
       },
+      unread: () => this.unreadQuestions(),
       defer: (signal) => this.deferOpenQuestions(signal),
       settle: (signal) => this.settleChildren(signal),
     }

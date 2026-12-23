@@ -25,7 +25,7 @@ import {
 import type { ConversationAgentRunRecord, UserPrincipal } from "@sixb/core/storage"
 import { createTestAgentExecution } from "@sixb/core/testing"
 import { conversationModelMessages } from "../src/conversation-messages"
-import { runAgentTurn } from "../src/run-agent-turn"
+import { runAgentTurn, type TurnChildren } from "../src/run-agent-turn"
 import { agentThreadModelContext } from "../src/thread-context"
 import { WorkerTestModel } from "./worker-model-fixture"
 
@@ -144,7 +144,8 @@ function testTool(
 
 async function runTurn(
   session: AgentRunSession<ConversationAgentRunRecord>,
-  tools: readonly ModelTool[]
+  tools: readonly ModelTool[],
+  options: { readonly children?: TurnChildren; readonly signal?: AbortSignal } = {}
 ) {
   const model = await session.models.language({ provider: "mock", modelId: "mock-model" })
   const turn = await session.context()
@@ -167,11 +168,31 @@ async function runTurn(
     },
     run: session.run,
     session,
-    signal: session.cancelled,
+    signal: options.signal
+      ? AbortSignal.any([options.signal, session.cancelled])
+      : session.cancelled,
     threadContext: agentThreadModelContext(turn.history),
+    ...(options.children ? { children: options.children } : {}),
   })
   await session.close()
   return finished
+}
+
+/** What a turn hears of its sub-agents: nothing, unless `questions` says. */
+function turnChildren(questions: Partial<Pick<TurnChildren, "waiting" | "unread">>): TurnChildren {
+  return {
+    waiting: async () => [],
+    unread: async () => [],
+    defer: async () => {},
+    settle: async () => {},
+    ...questions,
+  }
+}
+
+const westQuestion = {
+  id: "agt_run_child_west:ask",
+  key: "west",
+  text: "Which fiscal year?",
 }
 
 function answer(text: string): LanguageModelStreamEvent[] {
@@ -533,5 +554,111 @@ describe("a turn's mid-run steers", () => {
       parts: [{ type: "text", text: "Look at this chart." }],
     })
     expect(queued.created).toBe(true)
+  })
+})
+
+// A sub-agent's question reaches a turn as a steer does, but is kept inside the Agent's own
+// message, where the model read it.
+describe("a sub-agent's question", () => {
+  // Removal proofs: push `delivery.questions` before the steers in turnWorkMessages, or leave them
+  // out; the replay then differs from the request the turn sent.
+  test.each([
+    "in-process",
+    "http",
+  ] as const)("replays byte-identically after a steer read with it (%s)", async (mode) => {
+    const requests: LanguageModelRequest[] = []
+    let storage: InMemoryStorage | undefined
+    const model = new WorkerTestModel({
+      stream: async (request) => {
+        requests.push(request)
+        // Ava steers as the model answers, so the turn reads her message and the question at once.
+        if (requests.length === 1) {
+          await storage!.agents.inbox.enqueue({
+            id: "inb_1",
+            projectId,
+            threadId,
+            messageId: "msg_steer_1",
+            authorPrincipal: ava,
+            mode: "steer",
+            parts: [{ type: "text", text: "Check the west too." }],
+            createdAt: new Date("2026-11-14T16:01:30.000Z"),
+          })
+        }
+        const text = requests.length === 1 ? "The build passes." : "West uses the calendar year."
+        return {
+          events: (async function* () {
+            yield* answer(text)
+          })(),
+        }
+      },
+    })
+    const fixture = createHost(model)
+    storage = fixture.storage
+    const run = await seedTurn(storage, "run_1")
+
+    let asks = [westQuestion]
+    const children = turnChildren({
+      unread: async () => {
+        const unread = asks
+        asks = []
+        return unread
+      },
+    })
+    const finished = await runTurn(await openSession(mode, fixture.host, run), [], { children })
+
+    expect(finished.status).toBe("succeeded")
+    expect(requests).toHaveLength(2)
+    const last = requests[1]!.messages
+    expect(last.slice(-3).map((message) => message.role)).toEqual(["assistant", "user", "user"])
+    expect(JSON.stringify(last.at(-1))).toContain("- west asks: Which fiscal year?")
+
+    const replayed = conversationModelMessages({
+      threadContext: agentThreadModelContext(
+        await readAgentTurnHistory({ projectId, storage }, threadId)
+      ),
+      project: { timeZone: "UTC", locale: "en-US" },
+    })
+    expect(replayed.slice(0, last.length - 1)).toEqual(last.slice(1))
+  })
+
+  // Removal proof: drop the `answered` check from turnWorkMessages; the stopped turn keeps a
+  // question the model never answered, and the next one is not told.
+  test("is told again by the next turn when the turn stops before a step reads it", async () => {
+    const requests: LanguageModelRequest[] = []
+    const stop = new AbortController()
+    const model = new WorkerTestModel({
+      stream: async (request) => {
+        requests.push(request)
+        const stopped = requests.length === 1
+        if (stopped) stop.abort()
+        return {
+          events: (async function* () {
+            yield* stopped ? [{ type: "stream-start" } as const] : answer("The build passes.")
+          })(),
+        }
+      },
+    })
+    const { storage, host } = createHost(model)
+    const children = turnChildren({ waiting: async () => [westQuestion] })
+
+    const first = await seedTurn(storage, "run_1")
+    const stopped = await runTurn(await openSession("in-process", host, first), [], {
+      children,
+      signal: stop.signal,
+    })
+    const second = await seedTurn(storage, "run_2")
+    await runTurn(await openSession("in-process", host, second), [], { children })
+
+    expect(stopped.status).toBe("cancelled")
+    expect(requests).toHaveLength(2)
+    for (const request of requests) {
+      expect(JSON.stringify(request.messages).split("<sixb_waiting_children>")).toHaveLength(2)
+    }
+    const { messages } = await storage.agents.messages.list({ projectId, threadId, order: "asc" })
+    expect(messages.map((message) => message.parts.map((part) => part.type))).toEqual([
+      ["text"],
+      ["text"],
+      ["child-questions", "step-start", "text"],
+    ])
   })
 })

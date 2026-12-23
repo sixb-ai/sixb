@@ -554,6 +554,11 @@ messages do (`src/ask-tool.ts`, `src/subagent-inbox.ts`, `src/family-mailbox.ts`
 - **A question the model has not read.** When the model answers without tools, a question it has
   not read comes as one more step, a `<sixb_child_questions>` block: the turn does not end on an
   answer that ignores it.
+- **Where a question is kept.** Both blocks Sixb adds are saved, as a `child-questions` part of the
+  Agent's own message, between the steps the model read them between (`TurnInbox`). Every later
+  request repeats them there, so it starts with the bytes the one before sent: the provider's
+  prompt cache holds, and so does Claude's signed thinking. A block no step followed is not saved,
+  and is read again.
 - **The turn's end.** Before the turn records its end, while it still runs, it writes a `deferred`
   reply to each child still waiting on its question, and waits for each to pause: `succeeded`, `finishReason: "awaiting_answer"`, its work in its thread, the
   `ask` call and its `deferred` output, which names the question's id, included, and its
@@ -564,8 +569,10 @@ messages do (`src/ask-tool.ts`, `src/subagent-inbox.ts`, `src/family-mailbox.ts`
   the same step pauses `awaiting_approval`: only a decision continues it, its `ask` output
   then says it goes on without an answer, and it can ask again.
 - **The next turn continues it.** A turn reads, after its conversation, a
-  `<sixb_waiting_children>` block of the conversation's children still paused on a question. It
-  comes from one indexed read, `runs.listThreadSubagents` with `finishReason: "awaiting_answer"`
+  `<sixb_waiting_children>` block of the conversation's children paused on a question, once: the
+  turns after it read the saved block. The same question is told of again only when a compaction left
+  its block out, or when the child is still paused after a `message_agent`, its continuation having
+  failed. The block comes from one indexed read, `runs.listThreadSubagents` with `finishReason: "awaiting_answer"`
   (a partial index on paused children), which finds none at once in a conversation that has none,
   however many turns it had. `wait` lists a paused child's id as `awaiting_answer`, with its
   question, read from the last message of the run that paused. `message_agent` to a key no child

@@ -4,6 +4,7 @@ import type { AgentMessageRecord } from "../storage/agents/types"
 import { AGENT_CONTINUATION_INSTRUCTION, agentMessageSteps } from "./adapters"
 import { agentMailInstruction } from "./agent-mail"
 import { approvalOutcomeInstruction } from "./approval-outcome"
+import { childQuestionsInstruction } from "./child-questions-part"
 import { agentContextFileKind } from "./context-files"
 import { AGENT_IMAGE_INPUT_TOKENS, AGENT_INLINE_IMAGE_LIMITS } from "./inline-images"
 import type {
@@ -366,6 +367,9 @@ function measureMessage(
         break
       case "mail":
         addBytes(size, "messages", utf8Bytes(agentMailInstruction(part)))
+        break
+      case "child-questions":
+        addBytes(size, "messages", utf8Bytes(childQuestionsInstruction(part)))
         break
       case "context":
         addBytes(size, "messages", utf8Bytes(stableJsonStringify(part.context)))

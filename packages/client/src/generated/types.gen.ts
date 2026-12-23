@@ -11005,6 +11005,15 @@ export type GetWorkflowAgentNodeExecutionResponses = {
           text: string
           afterAnswer?: true
         }
+      | {
+          type: "child-questions"
+          waiting?: true
+          questions: Array<{
+            id: string
+            key: string
+            text: string
+          }>
+        }
     >
     diagnostics?: Array<
       | string
@@ -16317,6 +16326,15 @@ export type ListAgentThreadMessagesResponses = {
             text: string
             afterAnswer?: true
           }
+        | {
+            type: "child-questions"
+            waiting?: true
+            questions: Array<{
+              id: string
+              key: string
+              text: string
+            }>
+          }
       >
       annotations: Array<{
         code: "step_limit_reached" | "output_limit_reached" | "workspace_not_saved"
@@ -17021,6 +17039,15 @@ export type PostAgentThreadMessageResponses = {
             text: string
             afterAnswer?: true
           }
+        | {
+            type: "child-questions"
+            waiting?: true
+            questions: Array<{
+              id: string
+              key: string
+              text: string
+            }>
+          }
       >
       spec?: {
         model?: {
@@ -17571,6 +17598,15 @@ export type ListAgentThreadInboxResponses = {
             text: string
             afterAnswer?: true
           }
+        | {
+            type: "child-questions"
+            waiting?: true
+            questions: Array<{
+              id: string
+              key: string
+              text: string
+            }>
+          }
       >
       spec?: {
         model?: {
@@ -18110,6 +18146,15 @@ export type UpdateAgentThreadInboxItemResponses = {
             inReplyTo?: string
             text: string
             afterAnswer?: true
+          }
+        | {
+            type: "child-questions"
+            waiting?: true
+            questions: Array<{
+              id: string
+              key: string
+              text: string
+            }>
           }
       >
       spec?: {
@@ -18801,6 +18846,15 @@ export type EditAgentThreadMessageResponses = {
             inReplyTo?: string
             text: string
             afterAnswer?: true
+          }
+        | {
+            type: "child-questions"
+            waiting?: true
+            questions: Array<{
+              id: string
+              key: string
+              text: string
+            }>
           }
       >
       spec?: {
@@ -22348,6 +22402,15 @@ export type ListObservedAgentThreadMessagesResponses = {
             inReplyTo?: string
             text: string
             afterAnswer?: true
+          }
+        | {
+            type: "child-questions"
+            waiting?: true
+            questions: Array<{
+              id: string
+              key: string
+              text: string
+            }>
           }
       >
       annotations: Array<{

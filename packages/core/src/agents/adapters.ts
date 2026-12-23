@@ -11,6 +11,7 @@ import type {
 } from "../models"
 import { agentMailInstruction } from "./agent-mail"
 import { approvalOutcomeInstruction } from "./approval-outcome"
+import { childQuestionsInstruction } from "./child-questions-part"
 import { serializeAgentContextForModel } from "./context-model"
 import type {
   AgentFilePart,
@@ -235,6 +236,7 @@ function appendAssistantModelMessages<TMessage extends AgentMessage>(
   for (const step of agentMessageSteps(message)) {
     const content: ModelAssistantPart[] = []
     const toolResults: ModelToolResultPart[] = []
+    const questions: ModelMessage[] = []
     for (const { part, partIndex } of step.parts) {
       if (part.type === "text" || part.type === "reasoning") {
         content.push({
@@ -256,6 +258,11 @@ function appendAssistantModelMessages<TMessage extends AgentMessage>(
           data: part.data,
           ...(part.tokens === undefined ? {} : { tokens: part.tokens }),
         })
+      } else if (part.type === "child-questions") {
+        questions.push({
+          role: "user",
+          content: [{ type: "text", text: childQuestionsInstruction(part) }],
+        })
       }
     }
     if (content.length > 0) result.push({ role: "assistant", content })
@@ -267,6 +274,8 @@ function appendAssistantModelMessages<TMessage extends AgentMessage>(
       const followUp = options.afterToolResults?.({ message, partIndex: first.partIndex })
       if (followUp) result.push(followUp)
     }
+    // Read once the step was over, before the next one.
+    result.push(...questions)
   }
 }
 

@@ -280,6 +280,25 @@ describe("the conversation's messages", () => {
     ])
   })
 
+  test("a sub-agent's question between two messages draws no empty reply", () => {
+    // Removal proof: drop the holdsOnlyChildQuestions check; an empty reply stands between them.
+    const steer = (id: string) => saved({ id, role: "user", parts: [{ type: "text", text: id }] })
+    const asked = saved({
+      id: "msg_asked",
+      role: "assistant",
+      runId: "run_1",
+      parts: [{ type: "child-questions", questions: [{ id: "q", key: "west", text: "Which?" }] }],
+    })
+    const messages = [question, steer("msg_a"), asked, steer("msg_b"), answer]
+
+    expect(merge({ messages }).map((message) => message.id)).toEqual([
+      question.id,
+      "msg_a",
+      "msg_b",
+      answer.id,
+    ])
+  })
+
   test("names each user message's author, the reader's own included", () => {
     const thread = {
       ownerPrincipal: alice,

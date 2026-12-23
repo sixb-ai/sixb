@@ -1,6 +1,7 @@
 import type { AgentStepRequestSize } from "@sixb/core"
 import {
   type AgentContextBudget,
+  type AgentKeyedChildQuestion,
   type AgentRunSession,
   createAgentMessageId,
   measureAgentStepRequest,
@@ -85,10 +86,10 @@ export interface RunAgentTurnInput {
  * those still at work when it pauses.
  */
 export interface TurnChildren {
-  /** Read after the conversation: children of earlier turns still waiting on their question. */
-  readonly waiting?: string
+  /** The questions children of earlier turns are paused on now. */
+  waiting(): Promise<readonly AgentKeyedChildQuestion[]>
   /** The questions the model has not read yet, read in one more step when it answers. */
-  unread(): Promise<string | undefined>
+  unread(): Promise<readonly AgentKeyedChildQuestion[]>
   /**
    * Before the turn records its end: each child still waiting on its question pauses on it, and
    * the turn waits until it has. Only then can its end cancel the others.
@@ -142,19 +143,10 @@ export async function runAgentTurn(input: RunAgentTurnInput): Promise<AgentRunRe
     })
   }
 
-  // What every request starts with: the system prompt, the conversation, then what children of
-  // earlier turns still wait on.
+  // What every request starts with.
   const requestHead = (systemPrompt: string, conversation: readonly ModelMessage[]) => [
     { role: "system" as const, content: systemPrompt },
     ...conversation,
-    ...(input.children?.waiting
-      ? [
-          {
-            role: "user" as const,
-            content: [{ type: "text" as const, text: input.children.waiting }],
-          },
-        ]
-      : []),
   ]
   // What each step's request carried, as it was sent, for its step-start to record. The prompt's
   // sections are known for the prompt the turn rendered, then for the one its compaction rendered.
@@ -171,6 +163,12 @@ export async function runAgentTurn(input: RunAgentTurnInput): Promise<AgentRunRe
     })
   }
 
+  const turnInbox = new TurnInbox(input.session, {
+    retainedMessages: input.threadContext.retainedMessages,
+    ...(input.conversation === undefined ? {} : { conversation: input.conversation }),
+    ...(input.children === undefined ? {} : { children: input.children }),
+    project: { timeZone: context.projectTimeZone, locale: context.projectLocale },
+  })
   const limits = input.contextLimits
   const compactInTurn = limits?.compactInTurn
   const guard =
@@ -191,8 +189,11 @@ export async function runAgentTurn(input: RunAgentTurnInput): Promise<AgentRunRe
         ? {
             compact: async (compaction) => {
               const request = await compactInTurn(compaction)
-              if (request) systemPromptSize = request.systemPromptSize
-              return request && requestHead(request.systemPrompt, request.messages)
+              if (!request) return undefined
+
+              systemPromptSize = request.systemPromptSize
+              turnInbox.compacted()
+              return requestHead(request.systemPrompt, request.messages)
             },
           }
         : {}),
@@ -208,26 +209,24 @@ export async function runAgentTurn(input: RunAgentTurnInput): Promise<AgentRunRe
         return { ...prepared, ...guarded }
       }
     : context.prepareStep
-  const turnInbox = new TurnInbox(input.session, {
-    retainedMessages: input.threadContext.retainedMessages,
-    ...(input.conversation === undefined ? {} : { conversation: input.conversation }),
-    project: { timeZone: context.projectTimeZone, locale: context.projectLocale },
-  })
   const prepareStep = async (step: PrepareModelStepInput) => {
     const prepared = await guardedStep?.(step)
-    const steers = await turnInbox.take(step.stepIndex)
+    const arrived = await turnInbox.take(step.stepIndex)
     const baseMessages = prepared?.messages ?? step.messages
-    const nextMessages = steers.length > 0 ? [...baseMessages, ...steers] : baseMessages
+    const nextMessages = arrived.length > 0 ? [...baseMessages, ...arrived] : baseMessages
     recordRequest(step.stepIndex, nextMessages)
-    if (steers.length === 0) return prepared
+    if (arrived.length === 0) return prepared
     return { ...prepared, messages: nextMessages }
   }
   const recoverStep =
     guard &&
     (async (step: RecoverModelStepInput) => {
       const recovered = await guard.recoverStep(step)
-      if (recovered?.messages) recordRequest(step.stepIndex, recovered.messages)
-      return recovered
+      if (!recovered?.messages) return recovered
+
+      const messages = [...recovered.messages, ...(await turnInbox.takeAgain(step.stepIndex))]
+      recordRequest(step.stepIndex, messages)
+      return { ...recovered, messages }
     })
 
   const finishedSteps: ModelStep[] = []
@@ -270,15 +269,8 @@ export async function runAgentTurn(input: RunAgentTurnInput): Promise<AgentRunRe
         onStepEnd: recordStep,
         // Mid-run steers and unread child questions arrive before the answer ends the turn.
         beforeComplete: async (_step, stepIndex) => {
-          const steers = await turnInbox.take(stepIndex + 1, { afterAnswer: true })
-          const unread = await input.children?.unread()
-          const followUp: ModelMessage[] = [
-            ...steers,
-            ...(unread
-              ? [{ role: "user" as const, content: [{ type: "text" as const, text: unread }] }]
-              : []),
-          ]
-          return followUp.length > 0 ? followUp : undefined
+          const arrived = await turnInbox.take(stepIndex + 1, { afterAnswer: true })
+          return arrived.length > 0 ? arrived : undefined
         },
         signal: abortSignal,
         onEvent: async (chunk) => {

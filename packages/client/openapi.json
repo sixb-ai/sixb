@@ -33683,6 +33683,40 @@
                             },
                             "required": ["type", "id", "from", "kind", "text"],
                             "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "enum": ["child-questions"]
+                              },
+                              "waiting": {
+                                "type": "boolean",
+                                "enum": [true]
+                              },
+                              "questions": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "key": {
+                                      "type": "string"
+                                    },
+                                    "text": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": ["id", "key", "text"],
+                                  "additionalProperties": false
+                                }
+                              }
+                            },
+                            "required": ["type", "questions"],
+                            "additionalProperties": false
                           }
                         ]
                       }
@@ -49157,6 +49191,40 @@
                                   },
                                   "required": ["type", "id", "from", "kind", "text"],
                                   "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "type": {
+                                      "type": "string",
+                                      "enum": ["child-questions"]
+                                    },
+                                    "waiting": {
+                                      "type": "boolean",
+                                      "enum": [true]
+                                    },
+                                    "questions": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "id": {
+                                            "type": "string"
+                                          },
+                                          "key": {
+                                            "type": "string"
+                                          },
+                                          "text": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": ["id", "key", "text"],
+                                        "additionalProperties": false
+                                      }
+                                    }
+                                  },
+                                  "required": ["type", "questions"],
+                                  "additionalProperties": false
                                 }
                               ]
                             }
@@ -51396,6 +51464,40 @@
                                 },
                                 "required": ["type", "id", "from", "kind", "text"],
                                 "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "enum": ["child-questions"]
+                                  },
+                                  "waiting": {
+                                    "type": "boolean",
+                                    "enum": [true]
+                                  },
+                                  "questions": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "id": {
+                                          "type": "string"
+                                        },
+                                        "key": {
+                                          "type": "string"
+                                        },
+                                        "text": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": ["id", "key", "text"],
+                                      "additionalProperties": false
+                                    }
+                                  }
+                                },
+                                "required": ["type", "questions"],
+                                "additionalProperties": false
                               }
                             ]
                           }
@@ -52857,6 +52959,40 @@
                                   },
                                   "required": ["type", "id", "from", "kind", "text"],
                                   "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "type": {
+                                      "type": "string",
+                                      "enum": ["child-questions"]
+                                    },
+                                    "waiting": {
+                                      "type": "boolean",
+                                      "enum": [true]
+                                    },
+                                    "questions": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "id": {
+                                            "type": "string"
+                                          },
+                                          "key": {
+                                            "type": "string"
+                                          },
+                                          "text": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": ["id", "key", "text"],
+                                        "additionalProperties": false
+                                      }
+                                    }
+                                  },
+                                  "required": ["type", "questions"],
+                                  "additionalProperties": false
                                 }
                               ]
                             }
@@ -54215,6 +54351,40 @@
                                   }
                                 },
                                 "required": ["type", "id", "from", "kind", "text"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "enum": ["child-questions"]
+                                  },
+                                  "waiting": {
+                                    "type": "boolean",
+                                    "enum": [true]
+                                  },
+                                  "questions": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "id": {
+                                          "type": "string"
+                                        },
+                                        "key": {
+                                          "type": "string"
+                                        },
+                                        "text": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": ["id", "key", "text"],
+                                      "additionalProperties": false
+                                    }
+                                  }
+                                },
+                                "required": ["type", "questions"],
                                 "additionalProperties": false
                               }
                             ]
@@ -56583,6 +56753,40 @@
                                   }
                                 },
                                 "required": ["type", "id", "from", "kind", "text"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "enum": ["child-questions"]
+                                  },
+                                  "waiting": {
+                                    "type": "boolean",
+                                    "enum": [true]
+                                  },
+                                  "questions": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "id": {
+                                          "type": "string"
+                                        },
+                                        "key": {
+                                          "type": "string"
+                                        },
+                                        "text": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": ["id", "key", "text"],
+                                      "additionalProperties": false
+                                    }
+                                  }
+                                },
+                                "required": ["type", "questions"],
                                 "additionalProperties": false
                               }
                             ]
@@ -66402,6 +66606,40 @@
                                     }
                                   },
                                   "required": ["type", "id", "from", "kind", "text"],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "type": {
+                                      "type": "string",
+                                      "enum": ["child-questions"]
+                                    },
+                                    "waiting": {
+                                      "type": "boolean",
+                                      "enum": [true]
+                                    },
+                                    "questions": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "id": {
+                                            "type": "string"
+                                          },
+                                          "key": {
+                                            "type": "string"
+                                          },
+                                          "text": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": ["id", "key", "text"],
+                                        "additionalProperties": false
+                                      }
+                                    }
+                                  },
+                                  "required": ["type", "questions"],
                                   "additionalProperties": false
                                 }
                               ]
