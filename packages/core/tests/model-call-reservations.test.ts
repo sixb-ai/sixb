@@ -167,12 +167,12 @@ describe("a model call that lost its connection, asked again", () => {
     return result
   }
 
-  async function tokenLimit(storage: InMemoryStorage) {
+  async function tokenLimit(storage: InMemoryStorage, amount = 1_000_000) {
     await storage.aiLimits.createPolicy({
       id: "tokens",
       projectId,
       subject: { type: "project" },
-      limit: { meter: "tokens.total", amount: 1_000_000 },
+      limit: { meter: "tokens.total", amount },
     })
   }
 
@@ -203,9 +203,13 @@ describe("a model call that lost its connection, asked again", () => {
     ).toMatchObject({ callId: "call-2", usage: { inputTokens: 10, outputTokens: 5 } })
   })
 
-  // A limit cannot count a call whose usage is unknown, so it refuses the next one, as it does
-  // whenever an accepted call fails mid-stream: asking again never gets around a limit.
-  test("is refused by a limit the lost call left unable to count", async () => {
+  // The lost call holds the estimate it reserved, so asking again never gets around a limit.
+  // Removal proof: release the estimate in reconcileEstimateCounters whatever the entry's
+  // accountingStatus; the small limit admits the second call.
+  test.each([
+    ["runs under a limit with room for both", 1_000_000, "completed", 2],
+    ["is refused by a limit the lost call used up", 5000, "ai.usage_limit_exceeded", 1],
+  ])("%s", async (_, limit, outcome, providerCalls) => {
     let opened = 0
     const context = await setup(async function* () {
       opened += 1
@@ -213,12 +217,14 @@ describe("a model call that lost its connection, asked again", () => {
       if (opened === 1) throw reset()
       yield { type: "finish", finishReason: "stop", usage: { inputTokens: 10, outputTokens: 5 } }
     })
-    await tokenLimit(context.storage)
+    await tokenLimit(context.storage, limit)
 
-    const error = await outlastPause(() => context.run().catch((error: unknown) => error))
+    const result = await outlastPause(() =>
+      context.run().catch((error: { readonly code?: string }) => ({ status: error.code }))
+    )
 
-    expect(error).toMatchObject({ code: "ai.usage_limit_unavailable" })
-    expect(context.providerCalls()).toBe(1)
+    expect(result).toMatchObject({ status: outcome })
+    expect(context.providerCalls()).toBe(providerCalls)
   })
 
   test("keeps the reservation of a call lost before it answered, which records nothing", async () => {

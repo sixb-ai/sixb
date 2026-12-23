@@ -31,8 +31,7 @@ remain unknown rather than being counted as zero.
 When a call is interrupted, its connection dropped, its provider overloaded or failing mid-answer, or
 its stream cut short, Sixb makes it again as a new call, up to four times within 15 seconds. A call
 interrupted while it streamed stays in usage with its usage unknown, since the provider may have
-billed it. Under a limit, that unknown
-usage blocks the calls after it, as any call that fails mid-stream does.
+billed it.
 
 Every call is recorded before its answer is returned. When storage cannot record it after a few
 quick retries, the call fails, and the agent run or request that made it fails with it.
@@ -52,6 +51,18 @@ are blocked.
 Token limits count calls billed by tokens: generation, embeddings, and decisions. Transcription,
 reranking, web search, image and video generation, and speech are billed by audio duration, search,
 image, second of video, or character, so only cost limits apply to them.
+
+A call can end without Sixb knowing what it cost or how many tokens it used, as when it fails
+mid-answer or someone stops it. It does not block the calls after it, and the limit shows that it
+includes such calls:
+
+| The call ran | It counts as |
+| --- | --- |
+| Under the limit | The estimate Sixb reserved for it |
+| Before the limit was added, or while it was off | Zero |
+
+An answer's estimate assumes the most it may write: its `maxOutputTokens`, or all its model can write.
+One stopped early counts for more than it cost.
 
 Limits control whether calls can start. They are not hard caps on a provider's bill, because a
 call's actual usage can exceed its estimate. Use
@@ -103,9 +114,9 @@ A cost limit lets a call start only when Sixb can estimate its cost first:
 A call with reference images is also blocked under a cost limit when its model is priced by
 tokens. A model whose provider has no published price can only run without a cost limit.
 
-A transcription, image or speech call its provider refuses, such as over its rate limit, counts as
-no cost. One that fails without a reply, or is cancelled, may have been billed: its reservation
-counts as spent until the month ends, and it is not listed in **AI usage**.
+A transcription, image, speech, reranking, web search, embedding or decision call its provider
+refuses, such as over its rate limit, counts as no cost. One that fails without a reply, or is cancelled, may have been billed: its cost is
+unknown, and it counts toward a limit as its estimate.
 
 ## Video generation
 

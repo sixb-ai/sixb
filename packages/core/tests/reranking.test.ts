@@ -9,7 +9,12 @@ import type {
   RerankingModelRequest,
   RerankingModelResult,
 } from "../src/models"
-import { defineModelRateCard, estimateModelReservation, rateModelCall } from "../src/models"
+import {
+  defineModelRateCard,
+  estimateModelReservation,
+  ModelProviderError,
+  rateModelCall,
+} from "../src/models"
 import { executeObjectQuery } from "../src/objects/query"
 import { rerankObjectCandidates } from "../src/objects/query/reranking-executor"
 import { createSelectedObjectQueryAdmission } from "../src/objects/query/selected-read-admission"
@@ -377,6 +382,32 @@ test("reported charges reconcile cost limits without inventing token usage", asy
   ])
   const usage = await f.storage.aiUsage.summarizeExecution(f.identity)
   expect(usage.usage.totalTokens).toBeUndefined()
+})
+
+test("a refused rerank costs nothing", async () => {
+  // Removal proof: record `{}` for every failure in executeReranking; the refusal keeps its estimate.
+  const f = await setup()
+  await f.storage.aiLimits.createPolicy({
+    id: "money",
+    projectId: f.host.id,
+    subject: { type: "project" },
+    limit: { meter: "cost.catalogEstimated", amount: { currency: "USD", amountNanos: "100000" } },
+  })
+  f.rerank.mockRejectedValue(
+    new ModelProviderError("rate limited", "test", "reranker", { status: 429 })
+  )
+  expect(
+    await f
+      .query()
+      .list()
+      .catch((error) => error)
+  ).toMatchObject({ status: 429 })
+  expect(await f.storage.aiLimits.listPolicyStatuses({ projectId: f.host.id })).toMatchObject([
+    {
+      accountingStatus: "complete",
+      consumption: { unknown: { amount: { amountNanos: "0" } } },
+    },
+  ])
 })
 
 test("missing tariffs fail cost admission", async () => {

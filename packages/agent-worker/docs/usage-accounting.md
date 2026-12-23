@@ -21,14 +21,15 @@ After the provider returns, immutable usage and valuation records are written an
 reconciled in the same storage transaction. A call that transaction cannot record fails, and with it
 the run or request that made it. Period totals are initialized from the immutable ledger once,
 then maintained transactionally; routine admission does not rescan month-to-date records.
-An incomplete period is refreshed from the ledger on the next status read or admission attempt.
-When a missing valuation arrives, actual consumption and accounting availability recover without
-resetting active or unknown reservations. Partial repairs continue to block admission.
+
+A call whose cost or tokens stay unknown never stops the calls after it. Reconciling it moves its
+estimate from `reserved` to `unknown`, which counts as spent, and marks the period's
+`accountingStatus` as `unavailable`: its total includes calls that could not be measured. A call
+that ran before the period had a limit reserved nothing, so it counts as zero.
 
 Sixb fails closed when an enabled meter cannot be evaluated safely:
 
 - unknown model identity or unsupported pricing dimensions block a cost-limited call;
-- incomplete token or valuation accounting blocks later admission;
 - unavailable limit storage prevents Agent workers from starting;
 - a provider attempt that may have been billed without usable actuals becomes `unknown` and retains
   capacity.

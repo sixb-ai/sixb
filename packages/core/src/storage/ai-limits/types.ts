@@ -84,7 +84,11 @@ export interface AiLimitPolicyStatus {
   readonly policy: AiLimitPolicy
   readonly period: AiLimitPeriod
   readonly consumption: AiLimitConsumption
-  /** Whether every applicable immutable ledger record could be measured for this policy. */
+  /**
+   * `unavailable` when the period has calls whose cost or tokens are unknown. Each counts as the
+   * estimate it reserved (`consumption.unknown`), or as nothing when this limit did not exist yet.
+   * It never refuses a call: what the limit can hold back is already held.
+   */
   readonly accountingStatus: "complete" | "unavailable"
   readonly exhausted: boolean
   /** True only when the caller supplied the current group set and this group is absent. */
@@ -159,10 +163,9 @@ export type ReserveAiModelCallResult =
       readonly resetAt: Date
     }
   | {
-      /** Admission failed closed because an applicable policy could not be measured safely. */
+      /** Admission failed closed: these policies meter something the call has no estimate for. */
       readonly status: "unavailable"
       readonly unavailablePolicies: readonly AiLimitPolicyStatus[]
-      readonly reasons: readonly ("missingEstimate" | "incompleteAccounting")[]
     }
 
 export interface ReconcileAiModelCallInput extends AiModelCallReservationIdentity {

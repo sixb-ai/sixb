@@ -84,7 +84,7 @@ export interface SpendFilters {
   /** `agent`, `action`, `other`, or `workflow:<id>`. */
   readonly source?: string
   readonly kind?: ModelKind
-  /** Only the calls with no price yet; it narrows the conversations and runs. */
+  /** Only the calls of unknown cost; it narrows the conversations and runs. */
   readonly price?: "unpriceable" | "unvalued"
 }
 

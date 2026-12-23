@@ -248,10 +248,26 @@ describe("web search execution", () => {
     expect((await f.calls())[0]?.cost).toMatchObject({ money: usd("5400000") })
   })
 
-  test("a search that fails before replying keeps its reservation, and the limit keeps counting", async () => {
-    // Removal proof: record the failed call (with empty metadata) instead of markCallUnknown in
-    // executeWebSearch; the 503 is recorded unpriced, and the next search is refused with
-    // ai.usage_limit_unavailable.
+  // Removal proof: record `{}` for every failure in web-search.ts; the refusal holds its estimate.
+  test("a search its provider refuses costs nothing", async () => {
+    const f = await setup(
+      pricedModel(async () => {
+        throw new ModelProviderError("rate limited", "search", "priced", { status: 429 })
+      })
+    )
+    await f.costLimit("1000000000")
+
+    const failure = await f.search({ query: "q", maxResults: 5 }).catch((error) => error)
+    expect(failure).toMatchObject({ status: 429 })
+    expect(await f.policy()).toMatchObject({
+      accountingStatus: "complete",
+      consumption: { actual: { amount: usd("0") }, unknown: { amount: usd("0") } },
+    })
+  })
+
+  test("a search that fails before replying counts as its estimate, and blocks no other call", async () => {
+    // Removal proof: refuse admission while accountingStatus is unavailable in the in-memory
+    // reserve loop; the second search is refused.
     const replies: (() => Promise<WebSearchModelResult>)[] = [
       async () => {
         throw new ModelProviderError("unavailable", "search", "priced", { status: 503 })
@@ -284,7 +300,7 @@ describe("web search execution", () => {
         unknown: { amount: usd("10000000") },
       },
     })
-    expect(await f.calls()).toHaveLength(1)
+    expect(await f.calls()).toHaveLength(3)
 
     // A language call under the same limit still runs.
     const language = f.recorder.wrapModel(pricedLanguageModel())

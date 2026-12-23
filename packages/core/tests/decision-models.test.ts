@@ -8,6 +8,7 @@ import {
   type DecisionModelRequest,
   DecisionModelResponseError,
   type DecisionModelResult,
+  ModelProviderError,
 } from "../src/models"
 import { validateDecisionAnswers } from "../src/models/decision/validation"
 import { validateSchemaOrRefValue } from "../src/ontology/refs"
@@ -437,6 +438,33 @@ test("decision admission denies over-budget calls before contacting the provider
     code: "ai.usage_limit_exceeded",
   })
   expect(calls).toBe(0)
+})
+
+// Removal proof: record `{}` for every failure in decision/runtime.ts; the refusal holds the
+// 4,096 output tokens it reserved.
+test("a decision its provider refuses uses nothing of a limit", async () => {
+  const { sixb, storage, host } = setup(
+    modelWith(async () => {
+      throw new ModelProviderError("rate limited", "test", "decision", { status: 429 })
+    })
+  )
+  await storage.aiLimits.createPolicy({
+    id: "tokens",
+    projectId: host.id,
+    subject: { type: "project" },
+    limit: { meter: "tokens.total", amount: 100_000 },
+  })
+
+  const failure = await sixb.models.decision
+    .evaluate({ input: "x", questions })
+    .catch((error) => error)
+  expect(failure).toMatchObject({ status: 429 })
+  expect(await storage.aiLimits.listPolicyStatuses({ projectId: host.id })).toMatchObject([
+    {
+      accountingStatus: "complete",
+      consumption: { actual: { amount: 0 }, reserved: { amount: 0 }, unknown: { amount: 0 } },
+    },
+  ])
 })
 
 // Removal proof: give admitDecisionCall a fixed callId; both calls then share one record.

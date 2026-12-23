@@ -531,14 +531,13 @@ describe("audio transcription", () => {
     })
   })
 
-  // Removal proofs: drop the 408 from isRefusedModelCall, and a timeout reads as free; record `{}`
-  // for every failure in audio/runtime.ts, and one failure leaves the
-  // limit's accounting `unavailable`, and the next call is refused until the month ends.
+  // Removal proofs: return `{}` for every failure in failedCallMetadata, and the refusal keeps its
+  // estimate; drop the 408 from isRefusedModelCall, and a timeout reads as free.
   test.each([
-    ["a refusal costs nothing", 429, "0"],
-    ["a timeout keeps its reservation", 408, "200000"],
-    ["an uncertain failure keeps its reservation", 502, "200000"],
-  ])("a failed call leaves its cost limit usable: %s", async (_, status, unknown) => {
+    ["a refusal costs nothing", 429, "complete", "0"],
+    ["a timeout counts as its estimate", 408, "unavailable", "200000"],
+    ["an uncertain failure counts as its estimate", 502, "unavailable", "200000"],
+  ])("a failed call is listed and blocks no other: %s", async (_, status, accounting, unknown) => {
     let calls = 0
     const { sixb, audio, storage } = await setup({
       ...createTranscriber(async () => {
@@ -569,9 +568,15 @@ describe("audio transcription", () => {
     expect(failure).toMatchObject({ status })
     await sixb.models.audio.transcribe({ audio })
 
+    const { items } = await storage.aiCosts.listModelCalls({
+      projectId: "audio",
+      from: new Date("2000-01-01"),
+      to: new Date("2100-01-01"),
+    })
+    expect(items).toHaveLength(2)
     expect(await storage.aiLimits.listPolicyStatuses({ projectId: "audio" })).toMatchObject([
       {
-        accountingStatus: "complete",
+        accountingStatus: accounting,
         consumption: {
           actual: { amount: { amountNanos: "125000" } },
           reserved: { amount: { amountNanos: "0" } },

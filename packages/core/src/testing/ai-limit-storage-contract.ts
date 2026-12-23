@@ -403,7 +403,6 @@ export function runAiLimitStorageContractSuite<TStorage extends AiLimitStorageCo
         expect(result).toMatchObject({
           status: "unavailable",
           unavailablePolicies: [{ policy: { id: "tokens" } }],
-          reasons: ["missingEstimate"],
         })
       })
     })
@@ -471,7 +470,9 @@ export function runAiLimitStorageContractSuite<TStorage extends AiLimitStorageCo
       })
     })
 
-    test("conservatively converts a reservation to unknown when actuals are unavailable", async () => {
+    // Removal proof: refuse admission in a provider's reserve loop while its accountingStatus is
+    // unavailable; the last call, which fits, is refused too.
+    test("a call whose tokens stay unknown counts as its estimate and blocks no other", async () => {
       await withStorage(async (storage) => {
         await storage.aiLimits.createPolicy({
           id: "tokens",
@@ -504,10 +505,16 @@ export function runAiLimitStorageContractSuite<TStorage extends AiLimitStorageCo
           accountingStatus: "unavailable",
           consumption: { reserved: { amount: 0 }, unknown: { amount: 5 } },
         })
+        await expect(
+          storage.aiLimits.reserveModelCall(reservation("over-remaining", 6))
+        ).resolves.toMatchObject({ status: "denied" })
+        await expect(
+          storage.aiLimits.reserveModelCall(reservation("fits-remaining", 5))
+        ).resolves.toMatchObject({ status: "reserved" })
       })
     })
 
-    test("fails closed when historical token accounting is incomplete", async () => {
+    test("a call whose tokens are unknown counts as zero toward a limit added after it", async () => {
       await withStorage(async (storage) => {
         await recordUsageInput(storage.aiUsage, {
           id: "usage-partial",
@@ -529,11 +536,8 @@ export function runAiLimitStorageContractSuite<TStorage extends AiLimitStorageCo
           consumption: { actual: { amount: 0 } },
         })
         await expect(
-          storage.aiLimits.reserveModelCall(reservation("after-partial", 1))
-        ).resolves.toMatchObject({
-          status: "unavailable",
-          reasons: ["incompleteAccounting"],
-        })
+          storage.aiLimits.reserveModelCall(reservation("after-partial", 10))
+        ).resolves.toMatchObject({ status: "reserved" })
       })
     })
 
@@ -579,7 +583,7 @@ export function runAiLimitStorageContractSuite<TStorage extends AiLimitStorageCo
         }
         await expect(
           storage.aiLimits.reserveModelCall(reservation("language", 0, { estimates: [cost] }))
-        ).resolves.toMatchObject({ status: "unavailable", reasons: ["missingEstimate"] })
+        ).resolves.toMatchObject({ status: "unavailable" })
 
         await recordUsageInput(storage.aiUsage, {
           id: "usage-reranking",
@@ -830,149 +834,42 @@ export function runAiLimitStorageContractSuite<TStorage extends AiLimitStorageCo
       })
     })
 
-    // Regression check: remove the unavailable-period refresh in the provider's status
-    // path and run this suite with --test-name-pattern "refreshes repaired cost accounting".
-    for (const initialized of [false, true]) {
-      for (const via of ["status", "admission"] as const) {
-        test(`refreshes repaired cost accounting via ${via} (initialized=${initialized})`, async () => {
-          await withStorage(async (storage) => {
-            const cost = (amountNanos: string): AiLimitQuantity => ({
-              meter: "cost.catalogEstimated",
-              amount: { currency: "USD", amountNanos },
-            })
-            const request = (callId: string, amount: string) =>
-              reservation(callId, 0, { estimates: [cost(amount)] })
-            const statuses = () =>
-              storage.aiLimits.listPolicyStatuses({
-                projectId,
-                at: at("2026-08-15T12:00:00.000Z"),
-              })
-            await storage.aiLimits.createPolicy({
-              id: "cost",
-              projectId,
-              subject: support,
-              limit: cost("1000"),
-            })
-            if (initialized) {
-              expect(
-                (await storage.aiLimits.reserveModelCall(request("active", "100"))).status
-              ).toBe("reserved")
-              expect(
-                (await storage.aiLimits.reserveModelCall(request("unknown", "200"))).status
-              ).toBe("reserved")
-              await storage.aiLimits.markReservationUnknown(request("unknown", "200"))
-            }
-            for (const id of ["missing-a", "missing-b"]) {
-              await recordUsage(storage.aiUsage, id, id, 1)
-              if (initialized) {
-                await storage.aiLimits.recordModelCallActuals({ projectId, usageRecordId: id })
-              }
-            }
-            expect((await statuses())[0]?.accountingStatus).toBe("unavailable")
-            await storage.aiCosts.recordModelCallCost(ratedCost("missing-a", "150"))
-            expect((await statuses())[0]).toMatchObject({
-              accountingStatus: "unavailable",
-              consumption: { actual: cost("150") },
-            })
-            await expect(
-              storage.aiLimits.reserveModelCall(request("still-incomplete", "1"))
-            ).resolves.toMatchObject({ status: "unavailable", reasons: ["incompleteAccounting"] })
-
-            await expect(
-              storage.transaction(async (tx) => {
-                if (!tx.aiCosts || !tx.aiLimits) throw new Error("Expected accounting storage")
-                await tx.aiCosts.recordModelCallCost(ratedCost("missing-b", "50"))
-                const [status] = await tx.aiLimits.listPolicyStatuses({
-                  projectId,
-                  at: at("2026-08-15T12:00:00.000Z"),
-                })
-                expect(status?.accountingStatus).toBe("complete")
-                throw new Error("roll back accounting repair")
-              })
-            ).rejects.toThrow("roll back accounting repair")
-            expect((await statuses())[0]?.accountingStatus).toBe("unavailable")
-
-            // The repair appends the missing valuation, but replays an existing usage record:
-            // recordModelCallActuals must not be called again or tokens would be double-counted.
-            await storage.aiCosts.recordModelCallCost(ratedCost("missing-b", "50"))
-            if (via === "admission") {
-              await expect(
-                storage.aiLimits.reserveModelCall(request("too-large", "1001"))
-              ).resolves.toMatchObject({ status: "denied" })
-            }
-            for (let read = 0; read < 2; read++) {
-              expect((await statuses())[0]).toMatchObject({
-                accountingStatus: "complete",
-                consumption: {
-                  actual: cost("200"),
-                  reserved: cost(initialized ? "100" : "0"),
-                  unknown: cost(initialized ? "200" : "0"),
-                  remaining: cost(initialized ? "500" : "800"),
-                },
-              })
-            }
-            await recordUsage(storage.aiUsage, "next-actual", "next-actual", 1)
-            await storage.aiCosts.recordModelCallCost(ratedCost("next-actual", "50"))
-            await storage.aiLimits.recordModelCallActuals({
-              projectId,
-              usageRecordId: "next-actual",
-            })
-            const remaining = initialized ? 450 : 750
-            await expect(
-              storage.aiLimits.reserveModelCall(request("over-budget", String(remaining + 1)))
-            ).resolves.toMatchObject({ status: "denied" })
-            await expect(
-              storage.aiLimits.reserveModelCall(request("fits", String(remaining)))
-            ).resolves.toMatchObject({ status: "reserved" })
-          })
-        })
-      }
-    }
-
-    test("fails cost admission closed until every applicable call is valued", async () => {
+    test("a call whose cost is unknown counts as zero toward a limit added after it", async () => {
       await withStorage(async (storage) => {
+        const cost = (amountNanos: string): AiLimitQuantity => ({
+          meter: "cost.catalogEstimated",
+          amount: { currency: "USD", amountNanos },
+        })
         await recordUsage(storage.aiUsage, "usage-unvalued", "unvalued", 1)
+        await recordUsage(storage.aiUsage, "usage-unpriceable", "unpriceable", 1)
+        await storage.aiCosts.recordModelCallCost(unpriceableCost("usage-unpriceable"))
+        await recordUsage(storage.aiUsage, "usage-rated", "rated", 1)
+        await storage.aiCosts.recordModelCallCost(ratedCost("usage-rated", "150"))
         await storage.aiLimits.createPolicy({
           id: "cost",
           projectId,
           subject: project,
-          limit: {
-            meter: "cost.catalogEstimated",
-            amount: { currency: "USD", amountNanos: "1000000000" },
-          },
-        })
-        await expect(
-          storage.aiLimits.reserveModelCall(
-            reservation("after-unvalued", 1, {
-              estimates: [
-                {
-                  meter: "cost.catalogEstimated",
-                  amount: { currency: "USD", amountNanos: "1" },
-                },
-              ],
-            })
-          )
-        ).resolves.toMatchObject({
-          status: "unavailable",
-          reasons: ["incompleteAccounting"],
+          limit: cost("1000"),
         })
 
-        await storage.aiCosts.recordModelCallCost(unpriceableCost("usage-unvalued"))
+        const [status] = await storage.aiLimits.listPolicyStatuses({
+          projectId,
+          at: at("2026-08-15T12:00:00.000Z"),
+        })
+        expect(status).toMatchObject({
+          accountingStatus: "unavailable",
+          consumption: { actual: cost("150"), unknown: cost("0"), remaining: cost("850") },
+        })
         await expect(
           storage.aiLimits.reserveModelCall(
-            reservation("after-unpriceable", 1, {
-              estimates: [
-                {
-                  meter: "cost.catalogEstimated",
-                  amount: { currency: "USD", amountNanos: "1" },
-                },
-              ],
-            })
+            reservation("over-remaining", 0, { estimates: [cost("851")] })
           )
-        ).resolves.toMatchObject({
-          status: "unavailable",
-          reasons: ["incompleteAccounting"],
-        })
+        ).resolves.toMatchObject({ status: "denied" })
+        await expect(
+          storage.aiLimits.reserveModelCall(
+            reservation("fits-remaining", 0, { estimates: [cost("850")] })
+          )
+        ).resolves.toMatchObject({ status: "reserved" })
       })
     })
 

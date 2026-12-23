@@ -4,6 +4,7 @@ import {
   getAiAccountingOverviewOptions,
   getAiLimitStatusOptions,
   getAuthSessionQueryKey,
+  listAiLimitPoliciesOptions,
   listAiModelCallGroupsOptions,
 } from "@sixb/client/hooks"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
@@ -441,6 +442,61 @@ describe("Usage › Spend", () => {
     const html = text(usagePage("/settings/usage?tab=limits", []))
     expect(html).not.toContain("Spent")
     expect(html).toContain("Limits")
+  })
+
+  // Amber says a limit is close, whatever its calls cost. Removal proof: color the bar amber when
+  // the limit counts calls of unknown cost; it warns at 3% used.
+  test.each([
+    ["1300000000", "3.8% used", "bg-[#007aff]"],
+    ["80000000000", "82.5% used", "bg-amber-500"],
+  ])("a limit with %s nanos of unknown cost reads as %s", (unknown, used, bar) => {
+    const usd = (amountNanos: string) => ({
+      meter: "cost.catalogEstimated" as const,
+      amount: { currency: "USD", amountNanos },
+    })
+    const policy = {
+      id: "ail_1",
+      subject: { type: "project" },
+      limit: usd("100000000000"),
+      period: "calendarMonth",
+      enabled: true,
+      createdAt: "2026-10-01T00:00:00.000Z",
+      updatedAt: "2026-10-01T00:00:00.000Z",
+    }
+    const capabilities = { manage: false }
+    const html = usagePage("/settings/usage?tab=limits", [
+      [listAiLimitPoliciesOptions(limitStatusQuery).queryKey, { items: [policy], capabilities }],
+      [
+        getAiLimitStatusOptions(limitStatusQuery).queryKey,
+        {
+          items: [
+            {
+              policy,
+              period: {
+                kind: "calendarMonth",
+                start: "2026-10-01T00:00:00.000Z",
+                end: "2026-11-01T00:00:00.000Z",
+                resetAt: "2026-11-01T00:00:00.000Z",
+              },
+              consumption: {
+                actual: usd("2500000000"),
+                reserved: usd("0"),
+                unknown: usd(unknown),
+                remaining: usd("0"),
+              },
+              accountingStatus: "unavailable",
+              exhausted: false,
+            },
+          ],
+          capabilities,
+        },
+      ],
+    ])
+
+    expect(text(html)).toContain(used)
+    expect(html).toContain(bar)
+    expect(text(html)).toContain("estimated for calls of unknown cost")
+    expect(text(html)).toContain("Includes calls whose cost is unknown.")
   })
 })
 

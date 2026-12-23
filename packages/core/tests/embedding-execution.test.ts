@@ -265,9 +265,8 @@ describe("embedding execution accounting", () => {
     expect(unknown?.meter === "tokens.total" && unknown.amount > 0).toBe(true)
   })
 
-  // Without the zero-usage record, one 429 leaves the limit's accounting `unavailable` for the rest
-  // of its period and the next call fails with ai.usage_limit_unavailable. Check by recording `{}`.
-  test("an HTTP refusal records zero usage and leaves the limit available", async () => {
+  // Removal proof: record `{}` for a refusal in embedding.ts; its estimate counts as spent.
+  test("an HTTP refusal records zero usage and releases its reservation", async () => {
     const f = setup()
     await f.storage.aiLimits.createPolicy({
       id: "tokens",
@@ -281,12 +280,13 @@ describe("embedding execution accounting", () => {
     expect(await f.search().catch((error: unknown) => error)).toMatchObject({ status: 429 })
 
     const [status] = await f.storage.aiLimits.listPolicyStatuses({ projectId: f.host.id })
-    expect(status?.accountingStatus).toBe("complete")
-    await f.search()
-    expect(f.embed).toHaveBeenCalledTimes(2)
+    expect(status).toMatchObject({
+      accountingStatus: "complete",
+      consumption: { reserved: { amount: 0 }, unknown: { amount: 0 } },
+    })
   })
 
-  test("a 5xx may have been billed, so its usage stays unknown", async () => {
+  test("a 5xx may have been billed, so its usage stays unknown and blocks no other call", async () => {
     // Removal proof: record any HTTP failure with zero usage; the status reads complete.
     const f = setup()
     await f.storage.aiLimits.createPolicy({
@@ -301,7 +301,9 @@ describe("embedding execution accounting", () => {
     expect(await f.search().catch((error: unknown) => error)).toMatchObject({ status: 502 })
 
     const [status] = await f.storage.aiLimits.listPolicyStatuses({ projectId: f.host.id })
-    expect(status?.accountingStatus).not.toBe("complete")
+    expect(status?.accountingStatus).toBe("unavailable")
+    await f.search()
+    expect(f.embed).toHaveBeenCalledTimes(2)
   })
 })
 

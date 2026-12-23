@@ -317,18 +317,12 @@ function LimitRow({
     spent && percent < 0.01
       ? `<${(0.01).toLocaleString(locale)}%`
       : `${percent.toLocaleString(locale, { maximumFractionDigits: 1 })}%`
-  const barTone = status?.exhausted
-    ? "bg-red-500"
-    : status?.accountingStatus === "unavailable" || unknown || percent >= 80
-      ? "bg-amber-500"
-      : "bg-[#007aff]"
+  const barTone = status?.exhausted ? "bg-red-500" : percent >= 80 ? "bg-amber-500" : "bg-[#007aff]"
   const state: { readonly tone: Tone; readonly label: string } = !policy.enabled
     ? { tone: "muted", label: messages.disabled }
     : status?.exhausted
       ? { tone: "error", label: messages.exhausted }
-      : status?.accountingStatus === "unavailable"
-        ? { tone: "warn", label: messages.accountingUnavailable }
-        : { tone: "ok", label: messages.active }
+      : { tone: "ok", label: messages.active }
 
   return (
     <div className="flex flex-col gap-3 px-5 py-4">
@@ -385,7 +379,11 @@ function LimitRow({
             {quantityIsPositive(consumption.reserved) ? (
               <span>{messages.reserved(amount(consumption.reserved))}</span>
             ) : null}
-            {unknown ? <span>{messages.heldUnknown(amount(consumption.unknown))}</span> : null}
+            {unknown ? (
+              <span>
+                {messages.countedUnknown[policy.limit.meter](amount(consumption.unknown))}
+              </span>
+            ) : null}
             <span>
               {messages.resets(
                 new Date(status.period.resetAt).toLocaleString(locale, {
@@ -399,11 +397,9 @@ function LimitRow({
               )}
             </span>
           </div>
-          {status.accountingStatus === "unavailable" || unknown ? (
-            <p className="rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
-              {status.accountingStatus === "unavailable"
-                ? messages.accountingUnavailableNote
-                : messages.unknownNote}
+          {unknown || status.accountingStatus === "unavailable" ? (
+            <p className="text-xs text-muted-foreground">
+              {messages.unknownNote[policy.limit.meter]}
             </p>
           ) : null}
           {status.orphaned ? (

@@ -354,8 +354,9 @@ describe("image generation", () => {
     })
   })
 
-  // Removal proofs: record `{}` for every failure in image/runtime.ts, and the second call is
-  // refused; mark every failure unknown, and a refusal counts as its estimate.
+  // Removal proofs: refuse admission while accountingStatus is unavailable in the in-memory
+  // reserve loop, and the call after the 502 is refused; record `{}` for every failure in
+  // image/runtime.ts, and a refusal counts as its estimate.
   test.each([
     [429, "0"],
     [502, "18000000"],

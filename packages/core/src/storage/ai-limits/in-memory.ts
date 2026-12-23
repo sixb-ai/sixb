@@ -226,7 +226,6 @@ export class InMemoryAiLimitStorage implements AiLimitStorage {
       )
       const exhaustedPolicies: AiLimitPolicyStatus[] = []
       const unavailablePolicies: AiLimitPolicyStatus[] = []
-      const unavailableReasons = new Set<"missingEstimate" | "incompleteAccounting">()
       for (const policy of enabledPolicies) {
         if (
           !subjectKeys.has(aiLimitSubjectKey(policy.subject)) ||
@@ -237,12 +236,8 @@ export class InMemoryAiLimitStorage implements AiLimitStorage {
         const limit = normalizeAiLimitAmount(policy.limit)
         const estimate = estimates.get(aiLimitAmountKey(limit))
         const status = await this.policyStatus(policy, request.period)
-        if (!estimate || status.accountingStatus === "unavailable") {
+        if (!estimate) {
           unavailablePolicies.push(status)
-          if (!estimate) unavailableReasons.add("missingEstimate")
-          if (status.accountingStatus === "unavailable") {
-            unavailableReasons.add("incompleteAccounting")
-          }
           continue
         }
         const actual = normalizeAiLimitAmount(status.consumption.actual).amount
@@ -257,7 +252,6 @@ export class InMemoryAiLimitStorage implements AiLimitStorage {
         return {
           status: "unavailable",
           unavailablePolicies,
-          reasons: [...unavailableReasons].sort(),
         }
       }
       if (exhaustedPolicies.length > 0) {
@@ -435,15 +429,8 @@ export class InMemoryAiLimitStorage implements AiLimitStorage {
     const amount = normalizeAiLimitAmount(policy.limit)
     const key = periodStateKey(policy.projectId, policy.subject, amount, period)
     const existing = this.periodStates.get(key)
-    if (existing?.accountingStatus === "complete") return existing
-    // A late valuation can repair the ledger after this period was cached as unavailable.
+    if (existing) return existing
     const actual = await this.resolvePolicyActual(policy, period, amount)
-    if (existing) {
-      existing.actual = actual.amount
-      existing.accountingStatus = actual.accountingStatus
-      existing.updatedAt = new Date()
-      return existing
-    }
     const state: AiLimitPeriodState = {
       projectId: policy.projectId,
       subject: structuredClone(policy.subject),
@@ -551,7 +538,7 @@ export class InMemoryAiLimitStorage implements AiLimitStorage {
       ((policy.subject.type === "user" || policy.subject.type === "serviceAccount") &&
         !this.options.resolveExecution)
     ) {
-      return { amount: 0n, accountingStatus: "unavailable" }
+      throw missingAccountingSource()
     }
     const records = await this.options.listUsageRecords({ projectId: policy.projectId })
     const entries = await Promise.all(
@@ -574,10 +561,7 @@ export class InMemoryAiLimitStorage implements AiLimitStorage {
     usageRecordId: string
   ): Promise<AiLimitAccountingEntry> {
     if (!this.options.resolveUsageRecord) {
-      throw new AiLimitStorageError(
-        "unavailable_actuals",
-        "[Sixb] In-memory AI limit storage has no immutable accounting source."
-      )
+      throw missingAccountingSource()
     }
     const record = await this.options.resolveUsageRecord({ projectId, usageRecordId })
     if (!record) {
@@ -651,6 +635,14 @@ function missingPolicy(projectId: string, id: string): AiLimitStorageError {
   return new AiLimitStorageError(
     "missing_policy",
     `[Sixb] AI limit policy '${id}' does not exist in project '${projectId}'.`
+  )
+}
+
+/** Standalone storage has no ledger to total a period from: enforcing a limit on it would be a guess. */
+function missingAccountingSource(): AiLimitStorageError {
+  return new AiLimitStorageError(
+    "unavailable_actuals",
+    "[Sixb] In-memory AI limit storage has no immutable accounting source."
   )
 }
 

@@ -1987,10 +1987,6 @@ async function assertAiLimitPreflight(
     throw aiUsageLimitUnavailableError(["limitStorageUnavailable"])
   }
 
-  const unavailable = applicable.filter((status) => status.accountingStatus === "unavailable")
-  if (unavailable.length > 0) {
-    throw aiUsageLimitUnavailableError(["incompleteAccounting"])
-  }
   const exhausted = applicable.filter((status) => status.exhausted)
   if (exhausted.length > 0) {
     const resetAt = new Date(

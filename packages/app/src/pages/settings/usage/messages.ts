@@ -47,18 +47,23 @@ export const en = {
     used: (percent: string) => `${percent} used`,
     remaining: (amount: string) => `${amount} remaining`,
     reserved: (amount: string) => `${amount} reserved`,
-    heldUnknown: (amount: string) => `${amount} held for unknown outcomes`,
+    countedUnknown: {
+      "tokens.total": (amount: string) => `${amount} estimated for calls of unknown usage`,
+      "cost.catalogEstimated": (amount: string) => `${amount} estimated for calls of unknown cost`,
+    },
     resets: (when: string) => `Resets ${when}`,
     monthly: (limit: string) => `${limit} a month`,
     needsObserve: "Seeing its usage takes the AI usage observe grant.",
     disabled: "Disabled",
     exhausted: "Exhausted",
-    accountingUnavailable: "Accounting unavailable",
     orphaned: "Group removed",
     active: "Active",
-    accountingUnavailableNote:
-      "This meter's accounting is incomplete. Calls are refused until every record can be measured.",
-    unknownNote: "A provider's outcome is unknown, so the capacity it reserved stays held.",
+    unknownNote: {
+      "tokens.total":
+        "Includes calls whose tokens are unknown. Each counts as its estimate, or as zero if it ran before this limit.",
+      "cost.catalogEstimated":
+        "Includes calls whose cost is unknown. Each counts as its estimate, or as zero if it ran before this limit.",
+    },
     orphanedNote:
       "This group is no longer defined. Restore it or delete this limit; past usage stays recorded either way.",
     actions: (label: string) => `Actions for ${label}`,
@@ -137,8 +142,8 @@ export const en = {
     perRun: (amount: string) => `${amount} each`,
     unpriced: (count: number) =>
       plural("en", count, {
-        one: "1 call has no price yet and counts as $0.",
-        other: `${count} calls have no price yet and count as $0.`,
+        one: "1 call has an unknown cost and is not in this total.",
+        other: `${count} calls have an unknown cost and are not in this total.`,
       }),
     showThem: "Show them",
   },
@@ -251,7 +256,7 @@ export const en = {
     },
     saved: (saved: string, tokens: string, full: string) =>
       `Caching saved ${saved} on this call. The ${tokens} cached tokens would have cost ${full} at the full input price.`,
-    unpriced: "This call has no price yet.",
+    unpriced: "The cost of this call is unknown.",
     details: {
       requested: "Requested",
       answeredBy: "Answered by",
@@ -320,19 +325,23 @@ export const fr: Translation<AiUsageMessages> = {
     used: (percent: string) => `${percent} utilisés`,
     remaining: (amount: string) => `${amount} restants`,
     reserved: (amount: string) => `${amount} réservés`,
-    heldUnknown: (amount: string) => `${amount} retenus pour des résultats inconnus`,
+    countedUnknown: {
+      "tokens.total": (amount) => `${amount} estimés pour des appels à l’usage inconnu`,
+      "cost.catalogEstimated": (amount) => `${amount} estimés pour des appels au coût inconnu`,
+    },
     resets: (when: string) => `Remise à zéro ${when}`,
     monthly: (limit: string) => `${limit} par mois`,
     needsObserve: "Voir son usage demande l’autorisation d’observer l’usage de l’IA.",
     disabled: "Désactivée",
     exhausted: "Épuisée",
-    accountingUnavailable: "Comptabilité indisponible",
     orphaned: "Groupe supprimé",
     active: "Active",
-    accountingUnavailableNote:
-      "La comptabilité de cette mesure est incomplète. Les appels sont refusés jusqu’à ce que chaque enregistrement puisse être mesuré.",
-    unknownNote:
-      "Le résultat d’un fournisseur est inconnu, la capacité qu’il a réservée reste donc retenue.",
+    unknownNote: {
+      "tokens.total":
+        "Comprend des appels dont les jetons sont inconnus. Chacun compte pour son estimation, ou pour zéro s’il a précédé cette limite.",
+      "cost.catalogEstimated":
+        "Comprend des appels dont le coût est inconnu. Chacun compte pour son estimation, ou pour zéro s’il a précédé cette limite.",
+    },
     orphanedNote:
       "Ce groupe n’est plus défini. Restaurez-le ou supprimez cette limite ; l’usage passé reste enregistré dans les deux cas.",
     actions: (label: string) => `Actions pour ${label}`,
@@ -412,8 +421,8 @@ export const fr: Translation<AiUsageMessages> = {
     perRun: (amount) => `${amount} chacune`,
     unpriced: (count) =>
       plural("fr", count, {
-        one: "1 appel n’a pas encore de prix et compte pour 0 $.",
-        other: `${count} appels n’ont pas encore de prix et comptent pour 0 $.`,
+        one: "1 appel a un coût inconnu et n’est pas compris dans ce total.",
+        other: `${count} appels ont un coût inconnu et ne sont pas compris dans ce total.`,
       }),
     showThem: "Les voir",
   },
@@ -542,7 +551,7 @@ export const fr: Translation<AiUsageMessages> = {
     },
     saved: (saved, tokens, full) =>
       `Le cache a économisé ${saved} sur cet appel. Les ${tokens} jetons en cache auraient coûté ${full} au prix plein.`,
-    unpriced: "Cet appel n’a pas encore de prix.",
+    unpriced: "Le coût de cet appel est inconnu.",
     details: {
       requested: "Demandé",
       answeredBy: "Répondu par",

@@ -55,7 +55,7 @@ when a provider rejects an invalid response.
 
 Accounting precedes cancellation propagation, vector validation, and the optimistic object write:
 a rejected result or stale write does not erase a billable call. A provider's 4xx refusal, such as
-a 429, did no work and is recorded with zero usage, so it leaves AI limits evaluable. Other
+a 429, did no work and is recorded with zero usage, so it releases its reservation. Other
 provider failures, a 5xx among them, are ambiguous: a gateway can answer one after its upstream
 billed. They retain unknown input usage and unresolved capacity.
 Inference is never retried here.
@@ -110,10 +110,9 @@ The call is recorded before its hits are checked: a malformed reply, or a
 hits with a title and a snippet; a hit without an http(s) URL is dropped, not the reply. Sixb cuts
 snippets to 300 characters and keeps only dates that parse.
 
-A search that fails without a reply (an HTTP error, a network failure, the timeout, an abort) is
-not recorded: whether it was billed is unknown, so its reservation is kept as unknown, as for a
-language call. An unpriced record would leave every cost limit unable to count, refusing each call
-it covers until the period ends.
+A search that fails without a reply is recorded by `failedCallMetadata` (`failed-call.ts`), as every
+other call but a language one is: a provider's 4xx refusal as nothing used, any other failure
+unpriced, so that its reservation is kept as unknown.
 
 ## Decision flow
 
@@ -127,7 +126,7 @@ Input reservation uses serialized UTF-8 bytes divided by four; output reserves t
 must preserve their actual output-token meters even when their output price is zero.
 
 `DecisionModelResponseError` carries accounting metadata when protocol translation fails after
-a billable response. Other errors retain unknown usage.
+a billable response. Other errors are recorded as a search's are.
 
 ## Image flow
 
