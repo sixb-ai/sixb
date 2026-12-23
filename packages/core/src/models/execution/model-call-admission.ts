@@ -16,12 +16,8 @@ export type AiModelCallInputTokenEstimate =
       readonly reason: "nonTextInput" | "unserializableInput"
     }
 
-/** Provider-neutral snapshot passed to aggregate-budget admission before a provider request. */
-export interface AiModelCallAdmissionInput {
-  readonly projectId: string
-  readonly executionId: string
-  readonly attempt: number
-  readonly requesterGroupIds: readonly string[]
+/** One provider request, as admission estimates it before it is sent. */
+export interface AiModelCallAdmissionRequest {
   readonly callId: string
   readonly providerId: string
   readonly modelId: string
@@ -33,6 +29,14 @@ export interface AiModelCallAdmissionInput {
   readonly inputTokens: AiModelCallInputTokenEstimate
   readonly outputTokenAllowance: number
   readonly estimatedTotalTokens?: number
+}
+
+/** Provider-neutral snapshot passed to aggregate-budget admission before a provider request. */
+export interface AiModelCallAdmissionInput extends AiModelCallAdmissionRequest {
+  readonly projectId: string
+  readonly executionId: string
+  readonly attempt: number
+  readonly requesterGroupIds: readonly string[]
 }
 
 export interface AiModelCallAdmissionDecision {
@@ -75,9 +79,14 @@ export function estimateAiModelCallInputTokens(input: {
   const bytes = new TextEncoder().encode(serialized).byteLength
   return {
     status: "estimated",
-    tokens: Math.ceil(bytes / 4),
+    tokens: estimateTokensFromBytes(bytes),
     method: "utf8BytesDividedByFour",
   }
+}
+
+/** About how many tokens UTF-8 text takes, for any model's tokenizer. */
+export function estimateTokensFromBytes(bytes: number): number {
+  return Math.ceil(bytes / 4)
 }
 
 export function aiModelCallOutputTokenAllowance(maxOutputTokens: number | undefined): number {

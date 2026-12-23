@@ -28,6 +28,7 @@ import {
   normalizeReserveAiModelCall,
   normalizeUpdateAiLimitPolicy,
   resolveAiLimitActual,
+  unknownAiLimitAmount,
 } from "./provider"
 import type {
   AiLimitPeriod,
@@ -340,7 +341,7 @@ export class InMemoryAiLimitStorage implements AiLimitStorage {
       }
       const accounting = await this.requireAccountingEntry(identity.projectId, input.usageRecordId)
       assertAiLimitAccountingMatchesReservation(reservation, accounting)
-      this.reconcileEstimateCounters(reservation, accounting, reconciledAt)
+      this.reconcileEstimateCounters(reservation, accounting, input.estimates, reconciledAt)
       const reconciled: AiModelCallReservation = {
         ...reservation,
         state: "reconciled",
@@ -472,6 +473,7 @@ export class InMemoryAiLimitStorage implements AiLimitStorage {
   private reconcileEstimateCounters(
     reservation: AiModelCallReservation,
     entry: AiLimitAccountingEntry,
+    estimates: readonly AiLimitQuantity[] | undefined,
     updatedAt: Date
   ): void {
     for (const bucket of reservation.buckets) {
@@ -488,7 +490,7 @@ export class InMemoryAiLimitStorage implements AiLimitStorage {
         state[counter] -= amount.amount
       } else if (reservation.state === "active") {
         state.reserved -= amount.amount
-        state.unknown += amount.amount
+        state.unknown += unknownAiLimitAmount(amount, estimates)
       }
       if (state.reserved < 0n || state.unknown < 0n) {
         throw new Error("[Sixb] In-memory AI limit reservation counter became negative.")

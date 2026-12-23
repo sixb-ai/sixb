@@ -22,6 +22,7 @@ import {
   normalizeReserveAiModelCall,
   normalizeUpdateAiLimitPolicy,
   resolveAiLimitActual,
+  unknownAiLimitAmount,
 } from "@sixb/core/internal/ai-limit-storage-provider"
 import type {
   AiLimitPeriod,
@@ -303,7 +304,13 @@ export class PgAiLimitStorage implements AiLimitStorage {
         input.usageRecordId
       )
       assertAiLimitAccountingMatchesReservation(reservation, accounting)
-      await this.reconcileEstimateCounters(tx, reservation, accounting, reconciledAt)
+      await this.reconcileEstimateCounters(
+        tx,
+        reservation,
+        accounting,
+        input.estimates,
+        reconciledAt
+      )
       const reconciled: AiModelCallReservation = {
         ...reservation,
         state: "reconciled",
@@ -488,6 +495,7 @@ export class PgAiLimitStorage implements AiLimitStorage {
     sql: PgStoreClient,
     reservation: AiModelCallReservation,
     entry: AiLimitAccountingEntry,
+    estimates: readonly AiLimitQuantity[] | undefined,
     updatedAt: Date
   ): Promise<void> {
     for (const bucket of reservation.buckets) {
@@ -512,7 +520,7 @@ export class PgAiLimitStorage implements AiLimitStorage {
           bucket.subject,
           amount,
           reservation.period,
-          { reserved: -amount.amount, unknown: amount.amount },
+          { reserved: -amount.amount, unknown: unknownAiLimitAmount(amount, estimates) },
           updatedAt
         )
       }

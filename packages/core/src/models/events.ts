@@ -268,6 +268,11 @@ export interface ModelCallEndEvent {
   readonly cost: ModelCallCost
   readonly requestedReasoning?: ModelReasoning
   readonly route?: ModelRoute
+  /**
+   * For a call whose provider never counted its output, such as one stopped midway: about how many
+   * tokens it was seen to write. Never its usage, which stays unknown.
+   */
+  readonly writtenOutputTokens?: number
 }
 
 export interface ModelStep {

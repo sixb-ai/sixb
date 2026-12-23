@@ -514,6 +514,46 @@ export function runAiLimitStorageContractSuite<TStorage extends AiLimitStorageCo
       })
     })
 
+    // Removal proof: move the bucket's own estimate to `unknown` in a provider's
+    // reconcileEstimateCounters; the call counts as the 5 it reserved.
+    test.each([
+      ["lower", 2],
+      ["higher", 9],
+    ])("a call whose tokens stay unknown counts as its %s estimate made as it ended", async (_, estimated) => {
+      await withStorage(async (storage) => {
+        await storage.aiLimits.createPolicy({
+          id: "tokens",
+          projectId,
+          subject: project,
+          limit: { meter: "tokens.total", amount: 10 },
+        })
+        const identity = reservation("stopped", 5)
+        await storage.aiLimits.reserveModelCall(identity)
+        await recordUsageInput(storage.aiUsage, {
+          id: "usage-stopped",
+          callId: identity.callId,
+          usage: {},
+        })
+        await storage.aiLimits.recordModelCallActuals({
+          projectId,
+          usageRecordId: "usage-stopped",
+        })
+        await storage.aiLimits.reconcileModelCall({
+          ...identity,
+          usageRecordId: "usage-stopped",
+          estimates: [{ meter: "tokens.total", amount: estimated }],
+        })
+        const [status] = await storage.aiLimits.listPolicyStatuses({
+          projectId,
+          at: identity.reservedAt,
+        })
+        expect(status?.consumption).toMatchObject({
+          reserved: { amount: 0 },
+          unknown: { amount: estimated },
+        })
+      })
+    })
+
     test("a call whose tokens are unknown counts as zero toward a limit added after it", async () => {
       await withStorage(async (storage) => {
         await recordUsageInput(storage.aiUsage, {

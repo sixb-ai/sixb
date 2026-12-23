@@ -13,10 +13,11 @@ import {
   aiUsageLimitUnavailableError,
   applicableAiLimitPolicies,
 } from "../../storage/ai-limits/enforcement"
-import { aiLimitMeterApplies } from "../../storage/ai-limits/provider"
+import { aiLimitMeterApplies, normalizeAiLimitQuantity } from "../../storage/ai-limits/provider"
 import type {
   AiModelCallAdmissionDecision,
   AiModelCallAdmissionInput,
+  AiModelCallAdmissionRequest,
   BeforeAiModelCall,
   MarkAiModelCallUnknown,
 } from "./model-call-admission"
@@ -100,8 +101,9 @@ export function createAiModelCallLimitController(input: {
   }
 }
 
-function reservationEstimates(
-  input: AiModelCallAdmissionInput,
+/** What a call is expected to take from each limit meter it can be estimated for. */
+export function reservationEstimates(
+  input: AiModelCallAdmissionRequest,
   needsCost: boolean
 ): readonly AiLimitQuantity[] {
   const estimates: AiLimitQuantity[] = []
@@ -120,7 +122,8 @@ function reservationEstimates(
       }
 
       if (money) {
-        estimates.push({ meter: "cost.catalogEstimated", amount: money })
+        // Checked here, so that a price no limit can use is no price, and fails no call.
+        estimates.push(normalizeAiLimitQuantity({ meter: "cost.catalogEstimated", amount: money }))
       }
     } catch {
       // An unavailable price must not prevent a token-only policy from being evaluated.

@@ -81,6 +81,7 @@ export async function recordAiModelCallAccounting(
         callId: usage.record.callId,
         usageRecordId: usage.record.id,
         reconciledAt: input.ratedAt,
+        ...(input.writtenEstimates === undefined ? {} : { estimates: input.writtenEstimates }),
       })
     }
     return usage

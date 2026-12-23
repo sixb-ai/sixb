@@ -18,6 +18,8 @@ recorder.wrapModel(model).stream(request)
   → provider stream, handed on event by event (reportModelCalls, ../language-call.ts)
   → at its finish: record usage and valuation, then pass the finish on
   → cancelled, failed or unfinished: record it with its usage unknown
+  → output never counted: count it toward its limits as what it was seen to write, not as its
+    reservation
 ```
 
 The model records each call itself, whoever reads its stream: the Agent's loop, direct generation,
@@ -29,7 +31,8 @@ call. An interrupted call is ambiguous: a dropped connection, or a response its 
 (an overloaded or server error event, a stream closed before its end, which the protocols mark
 `interrupted`). The model loop (`../../agents/model-loop.ts`) makes it again as a new call,
 admitted and recorded on its own. What the lost call cost stays unknown:
-its reservation is kept, and a call that had started streaming is recorded with its usage unknown.
+a call lost before it answered keeps its reservation, and one that had started streaming is recorded
+with its usage unknown.
 
 ## Embedding flow
 

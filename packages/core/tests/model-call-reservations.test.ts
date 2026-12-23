@@ -5,6 +5,7 @@ import {
   estimateModelReservation,
   type LanguageModel,
   type LanguageModelStreamEvent,
+  type ModelCostEstimator,
   rateModelCall,
 } from "@sixb/core/models"
 import { type AiLimitPolicyStatus, InMemoryStorage } from "@sixb/core/storage"
@@ -16,7 +17,15 @@ import { AiModelCallRecorder } from "../src/models/execution/model-call-recorder
 const projectId = "limits-runtime"
 const executionId = "test_agent_execution:run"
 const rateCard = { currency: "USD", input: "1", output: "1" } as const
-async function setup(events: () => AsyncIterable<LanguageModelStreamEvent>) {
+const catalogEstimator: ModelCostEstimator = {
+  estimate: ({ usage }) => rateModelCall({ usage, rateCard }),
+  estimateReservation: (tokens) => estimateModelReservation({ ...tokens, rateCard }),
+}
+
+async function setup(
+  events: () => AsyncIterable<LanguageModelStreamEvent>,
+  costEstimator = catalogEstimator
+) {
   const storage = new InMemoryStorage()
   await createTestAgentExecution(storage, {
     projectId,
@@ -43,10 +52,7 @@ async function setup(events: () => AsyncIterable<LanguageModelStreamEvent>) {
       modelId: "model",
       capabilities: {},
     }),
-    costEstimator: {
-      estimate: ({ usage }) => rateModelCall({ usage, rateCard }),
-      estimateReservation: (tokens) => estimateModelReservation({ ...tokens, rateCard }),
-    },
+    costEstimator,
     async stream() {
       providerCalls++
       reservedAtCall = await storage.aiLimits.listPolicyStatuses({ projectId })
@@ -54,13 +60,13 @@ async function setup(events: () => AsyncIterable<LanguageModelStreamEvent>) {
     },
   }
   let callIndex = 0
-  const run = () =>
+  const run = (signal = new AbortController().signal) =>
     runModelLoop({
       model: recorder.wrapModel(model),
       messages: [{ role: "user", content: [{ type: "text", text: "Hello" }] }],
       tools: [],
       maxSteps: 2,
-      signal: new AbortController().signal,
+      signal,
       generateCallId: () => `call-${++callIndex}`,
     })
   return {
@@ -123,7 +129,7 @@ describe("model runtime reservations", () => {
       },
     })
   })
-  test("retains capacity when an accepted stream fails without final usage", async () => {
+  test("counts only the input of a call that fails before it writes", async () => {
     const context = await setup(async function* () {
       yield { type: "stream-start" }
       throw new Error("connection lost")
@@ -140,7 +146,119 @@ describe("model runtime reservations", () => {
       accountingStatus: "unavailable",
       consumption: { actual: { amount: 0 }, reserved: { amount: 0 } },
     })
-    expect(status?.consumption.unknown.amount).toBeGreaterThan(4096)
+    const reserved = context.reservedAtCall()[0]?.consumption.reserved
+    if (reserved?.meter !== "tokens.total") throw new Error("Expected a token reservation")
+    expect(reserved.amount).toBeGreaterThan(4_096)
+    expect(status?.consumption.unknown).toMatchObject({ amount: reserved.amount - 4_096 })
+  })
+
+  // A call reserves the most it may write, and an answer stopped on the way never says what it used.
+  // Removal proofs: skip `delta` in LanguageModelCallMeter.accept, and it counts as its input alone;
+  // return what the call reserved in unknownAiLimitAmount, and it counts as all it might have written.
+  test("a stopped answer counts as what it wrote", async () => {
+    const stop = new AbortController()
+    const context = await setup(async function* () {
+      yield { type: "stream-start" }
+      yield { type: "reasoning-start", id: "thought" }
+      yield { type: "reasoning-delta", id: "thought", delta: "a".repeat(1_600) }
+      yield { type: "reasoning-end", id: "thought" }
+      yield { type: "tool-input-start", id: "tool", toolName: "write" }
+      yield { type: "tool-input-delta", id: "tool", delta: "a".repeat(800) }
+      yield { type: "text-start", id: "answer" }
+      stop.abort()
+      yield { type: "text-delta", id: "answer", delta: "é".repeat(400) }
+    })
+    const { aiLimits, aiUsage } = context.storage
+    const project = { projectId, subject: { type: "project" } } as const
+    await aiLimits.createPolicy({
+      ...project,
+      id: "cost",
+      limit: {
+        meter: "cost.catalogEstimated",
+        amount: { currency: "USD", amountNanos: "1000000000" },
+      },
+    })
+    await aiLimits.createPolicy({
+      ...project,
+      id: "tokens",
+      limit: { meter: "tokens.total", amount: 1_000_000 },
+    })
+
+    expect(await context.run(stop.signal)).toMatchObject({ status: "aborted" })
+
+    const reserved = context.reservedAtCall()[1]?.consumption.reserved
+    if (reserved?.meter !== "tokens.total") throw new Error("Expected a token reservation")
+    const tokens = reserved.amount - 4_096 + 800
+    expect(await aiLimits.listPolicyStatuses({ projectId })).toMatchObject([
+      {
+        accountingStatus: "unavailable",
+        consumption: {
+          reserved: { amount: { amountNanos: "0" } },
+          // The rate card charges a dollar per million tokens, a thousand nanos each.
+          unknown: { amount: { amountNanos: String(tokens * 1_000) } },
+        },
+      },
+      {
+        accountingStatus: "unavailable",
+        consumption: { reserved: { amount: 0 }, unknown: { amount: tokens } },
+      },
+    ])
+    // An estimate is no usage: the call's own stays unknown.
+    expect(await aiUsage.getLatestForExecution({ projectId, executionId })).toMatchObject({
+      callId: "call-1",
+      usage: {},
+    })
+  })
+
+  // Removal proofs: leave writtenOutputTokens out of a finished call in LanguageModelCallMeter.end,
+  // and the answer without usage counts as its reservation; push the price as it comes in
+  // reservationEstimates, and the call with the bad one fails, unrecorded.
+  test.each<[string, LanguageModelStreamEvent[], ModelCostEstimator]>([
+    [
+      "finished without its usage",
+      [{ type: "finish", finishReason: "stop", usage: {} }],
+      catalogEstimator,
+    ],
+    [
+      "cut off, with a price no limit can use",
+      [],
+      {
+        ...catalogEstimator,
+        estimateReservation: () => ({ currency: "USD", amountNanos: "787.75" }),
+      },
+    ],
+  ])("an answer %s counts as what it wrote", async (_, ending, costEstimator) => {
+    const stop = new AbortController()
+    const context = await setup(async function* () {
+      yield { type: "stream-start" }
+      yield { type: "text-start", id: "answer" }
+      if (ending.length === 0) stop.abort()
+      yield { type: "text-delta", id: "answer", delta: "a".repeat(3_200) }
+      yield { type: "text-end", id: "answer" }
+      yield* ending
+    }, costEstimator)
+    await context.storage.aiLimits.createPolicy({
+      id: "tokens",
+      projectId,
+      subject: { type: "project" },
+      limit: { meter: "tokens.total", amount: 1_000_000 },
+    })
+
+    expect(await context.run(stop.signal)).toMatchObject({
+      status: ending.length === 0 ? "aborted" : "completed",
+    })
+
+    const reserved = context.reservedAtCall()[0]?.consumption.reserved
+    if (reserved?.meter !== "tokens.total") throw new Error("Expected a token reservation")
+    expect(await context.storage.aiLimits.listPolicyStatuses({ projectId })).toMatchObject([
+      {
+        accountingStatus: "unavailable",
+        consumption: {
+          reserved: { amount: 0 },
+          unknown: { amount: reserved.amount - 4_096 + 800 },
+        },
+      },
+    ])
   })
 })
 
@@ -163,6 +281,8 @@ describe("a model call that lost its connection, asked again", () => {
 
     const result = run()
     await paused.promise
+    // The pause starts a moment after its warning when the lost call had streamed something.
+    while (jest.getTimerCount() === 0) await Promise.resolve()
     jest.advanceTimersByTime(MODEL_CALL_RETRY.maxMs)
     return result
   }
@@ -203,7 +323,7 @@ describe("a model call that lost its connection, asked again", () => {
     ).toMatchObject({ callId: "call-2", usage: { inputTokens: 10, outputTokens: 5 } })
   })
 
-  // The lost call holds the estimate it reserved, so asking again never gets around a limit.
+  // The lost call counts as what it wrote, so asking again never gets around a limit.
   // Removal proof: release the estimate in reconcileEstimateCounters whatever the entry's
   // accountingStatus; the small limit admits the second call.
   test.each([
@@ -214,7 +334,11 @@ describe("a model call that lost its connection, asked again", () => {
     const context = await setup(async function* () {
       opened += 1
       yield { type: "stream-start" }
-      if (opened === 1) throw reset()
+      if (opened === 1) {
+        yield { type: "text-start", id: "answer" }
+        yield { type: "text-delta", id: "answer", delta: "a".repeat(4_000) }
+        throw reset()
+      }
       yield { type: "finish", finishReason: "stop", usage: { inputTokens: 10, outputTokens: 5 } }
     })
     await tokenLimit(context.storage, limit)

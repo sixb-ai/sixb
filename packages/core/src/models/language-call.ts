@@ -6,6 +6,7 @@ import type {
   ModelRoute,
   ModelUsage,
 } from "./events"
+import { estimateTokensFromBytes } from "./execution/model-call-admission"
 import type {
   LanguageModel,
   LanguageModelRequest,
@@ -19,6 +20,8 @@ import {
   rateModelCall,
 } from "./pricing"
 
+const utf8 = new TextEncoder()
+
 /**
  * What a language model call's stream says about the call: who served it, what it used and what
  * the provider charged. Only its `finish` event settles the meters, so a call that ends without one
@@ -31,6 +34,7 @@ export class LanguageModelCallMeter {
   private responseModelId: string | undefined
   private reportedCost: ModelReportedCost | undefined
   private route: ModelRoute | undefined
+  private writtenBytes = 0
   private settled = false
 
   /** Whether the stream finished, so its meters are final. */
@@ -39,7 +43,9 @@ export class LanguageModelCallMeter {
   }
 
   accept(event: LanguageModelStreamEvent): void {
-    if (event.type === "response-metadata") {
+    if ("delta" in event) {
+      this.writtenBytes += utf8.encode(event.delta).byteLength
+    } else if (event.type === "response-metadata") {
       this.responseId = event.id ?? this.responseId
       if (event.providerIds) this.providerIds = { ...this.providerIds, ...event.providerIds }
       this.responseModelId = event.modelId ?? this.responseModelId
@@ -66,6 +72,7 @@ export class LanguageModelCallMeter {
   /**
    * How the call ended, as it is recorded: rated from the provider's charge when it reported one,
    * else estimated from the model's rate card. An unfinished call's usage stays unknown, never free.
+   * What a call was seen to write is told apart from its usage, when its provider counted no output.
    */
   end(call: {
     readonly model: Pick<LanguageModel, "providerId" | "modelId" | "costEstimator">
@@ -94,6 +101,9 @@ export class LanguageModelCallMeter {
         ? {}
         : { requestedReasoning: call.requestedReasoning }),
       ...(facts.route === undefined ? {} : { route: facts.route }),
+      ...(facts.usage.outputTokens === undefined
+        ? { writtenOutputTokens: estimateTokensFromBytes(this.writtenBytes) }
+        : {}),
     }
   }
 }

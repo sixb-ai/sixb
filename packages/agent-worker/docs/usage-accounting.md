@@ -27,6 +27,13 @@ estimate from `reserved` to `unknown`, which counts as spent, and marks the peri
 `accountingStatus` as `unavailable`: its total includes calls that could not be measured. A call
 that ran before the period had a limit reserved nothing, so it counts as zero.
 
+A language call reserves the most it may write, often its model's whole output limit, so one stopped
+or cut off mid-stream, or whose provider reports no token counts, would count for far more than it
+used. `LanguageModelCallMeter` counts the text, reasoning and tool input it streamed, at four UTF-8
+bytes a token, and the recorder prices the call again with that output. Reconciling counts that
+estimate instead of the reservation. The call's recorded usage stays unknown: the count misses hidden
+reasoning, and tool input from Chat Completions models, which reaches Sixb only once complete.
+
 Sixb fails closed when an enabled meter cannot be evaluated safely:
 
 - unknown model identity or unsupported pricing dimensions block a cost-limited call;

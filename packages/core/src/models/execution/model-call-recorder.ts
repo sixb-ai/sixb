@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import type { FileRef } from "../../blob-storage/types"
 import {
+  type AiLimitQuantity,
   AiUsageStorageError,
   type ReadonlyJsonObject,
   type RecordAiModelCallInput,
@@ -16,12 +17,12 @@ import {
   requireAccountingCapabilities,
 } from "./model-call-accounting"
 import {
-  type AiModelCallAdmissionInput,
+  type AiModelCallAdmissionRequest,
   aiModelCallOutputTokenAllowance,
   estimateAiModelCallInputTokens,
   estimatedAiModelCallTotalTokens,
 } from "./model-call-admission"
-import type { AiModelCallLimitController } from "./model-call-limits"
+import { type AiModelCallLimitController, reservationEstimates } from "./model-call-limits"
 import type { ModelCallAccountingInput, ModelCallAccountingStorage } from "./types"
 import { aiModelCallUsageFromModel } from "./usage"
 
@@ -56,7 +57,8 @@ export class AiModelCallRecorder {
   private readonly retryDelaysMs: readonly number[]
   private readonly sleep: (ms: number) => Promise<void>
   private readonly recordAccounting: (input: ModelCallAccountingInput) => Promise<void>
-  private readonly reservations = new Set<string>()
+  /** Each call that reserved budget, with the request it was admitted for unless it was resumed. */
+  private readonly reservations = new Map<string, AiModelCallAdmissionRequest | undefined>()
   private admissionError: unknown
   private recordingError: ModelUsageRecordingError | undefined
   /** When the last call it recorded ended, in milliseconds. */
@@ -127,12 +129,7 @@ export class AiModelCallRecorder {
   }
 
   /** Admit one provider attempt, independently of its language or embedding protocol. */
-  async admitCall(
-    call: Omit<
-      AiModelCallAdmissionInput,
-      "projectId" | "executionId" | "attempt" | "requesterGroupIds"
-    >
-  ): Promise<void> {
+  async admitCall(call: AiModelCallAdmissionRequest): Promise<void> {
     this.assertHealthy()
     try {
       const decision = await this.input.limits.beforeModelCall({
@@ -142,7 +139,7 @@ export class AiModelCallRecorder {
         attempt: this.input.attempt,
         requesterGroupIds: this.input.requesterGroupIds,
       })
-      if (decision.reservation === "active") this.reservations.add(call.callId)
+      if (decision.reservation === "active") this.reservations.set(call.callId, call)
     } catch (error) {
       // Execution boundaries must retain the original coded admission failure.
       this.admissionError = error
@@ -161,7 +158,7 @@ export class AiModelCallRecorder {
    * budget it reserved.
    */
   resumeCall(callId: string, reserved: boolean): void {
-    if (reserved) this.reservations.add(callId)
+    if (reserved) this.reservations.set(callId, undefined)
   }
 
   /** Keep an unresolved reservation when an attempted call's billable outcome is unknown. */
@@ -173,6 +170,21 @@ export class AiModelCallRecorder {
       attempt: this.input.attempt,
       callId,
     })
+  }
+
+  /** What a call whose output was never counted comes to, for what it was seen to write. */
+  private writtenEstimates(event: ModelCallEndEvent): readonly AiLimitQuantity[] | undefined {
+    const call = this.reservations.get(event.callId)
+    const written = event.writtenOutputTokens
+    if (call === undefined || written === undefined) return undefined
+    return reservationEstimates(
+      {
+        ...call,
+        outputTokenAllowance: written,
+        estimatedTotalTokens: estimatedAiModelCallTotalTokens(call.inputTokens, written),
+      },
+      true
+    )
   }
 
   readonly onModelCallEnd = async (event: ModelCallEndEvent): Promise<void> => {
@@ -204,6 +216,7 @@ export class AiModelCallRecorder {
         ...(event.usage.raw === undefined ? {} : { rawUsage: rawUsage(event.usage) }),
         occurredAt,
       }
+      const writtenEstimates = this.writtenEstimates(event)
       const accounting = normalizeModelCallAccounting({
         usage: record,
         cost: event.cost,
@@ -211,6 +224,7 @@ export class AiModelCallRecorder {
         ...(event.route === undefined ? {} : { route: event.route }),
         ratedAt: new Date(occurredAt),
         ...(this.reservations.has(event.callId) ? { reconcileLimitReservation: true } : {}),
+        ...(writtenEstimates === undefined ? {} : { writtenEstimates }),
       })
 
       await retryOperation(
