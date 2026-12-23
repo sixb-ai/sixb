@@ -177,6 +177,26 @@ export interface AgentMailPart {
   readonly afterAnswer?: true
 }
 
+/** A question a sub-agent asked the Agent, and the key it was spawned with, to answer it by. */
+export interface AgentKeyedChildQuestion {
+  readonly id: string
+  readonly key: string
+  readonly text: string
+}
+
+/**
+ * Questions of its sub-agents the Agent read before a step, in its reply after the steps that came
+ * before. Sixb writes them once, where the model read them, so every later request repeats them
+ * there: a question that moved or went away would change the conversation behind the prompt cache
+ * and the reasoning signed over it.
+ */
+export interface AgentChildQuestionsPart {
+  readonly type: "child-questions"
+  /** The sub-agents are of earlier turns, paused until they have their answer. */
+  readonly waiting?: true
+  readonly questions: readonly AgentKeyedChildQuestion[]
+}
+
 /** Ordered, hidden provider state required to replay a model response losslessly. */
 export interface AgentProviderStatePart {
   readonly type: "provider-state"
@@ -223,6 +243,7 @@ export type AgentMessagePart =
   | AgentContinuationPart
   | AgentApprovalOutcomePart
   | AgentMailPart
+  | AgentChildQuestionsPart
   | AgentToolCallPart
   | AgentProviderStatePart
 

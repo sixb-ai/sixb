@@ -38,6 +38,9 @@ Sixb packages are versioned independently. Each release entry names the packages
 - `InMemoryBroker` no longer grows with the project: its records expire on time, streams nobody
   follows are forgotten, and it keeps at most 64 MB (`maxBytes`).
 - A broker that is down no longer fails a cancel, nor what the app shows of an agent run.
+- The agent keeps a sub-agent's question in the conversation, where it read it. Each request then
+  starts with exactly what the one before sent, so the provider's prompt cache holds, instead of
+  being lost from that point on.
 
 ### Upgrade notes
 

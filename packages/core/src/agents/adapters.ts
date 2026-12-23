@@ -11,8 +11,10 @@ import type {
 } from "../models"
 import { agentMailInstruction } from "./agent-mail"
 import { approvalOutcomeInstruction } from "./approval-outcome"
+import { childQuestionsInstruction } from "./child-questions-part"
 import { serializeAgentContextForModel } from "./context-model"
 import type {
+  AgentChildQuestionsPart,
   AgentFilePart,
   AgentMessage,
   AgentMessagePart,
@@ -189,6 +191,11 @@ function userModelMessage<TMessage extends AgentMessage>(
   return { role: "user", content }
 }
 
+/** The message a turn reads its sub-agents' questions in, live and when a later turn replays it. */
+export function childQuestionsMessage(part: AgentChildQuestionsPart): ModelMessage {
+  return { role: "user", content: [{ type: "text", text: childQuestionsInstruction(part) }] }
+}
+
 /** One step of a stored assistant message: its parts between two `step-start`s. */
 export interface AgentMessageStep {
   readonly parts: readonly { readonly part: AgentMessagePart; readonly partIndex: number }[]
@@ -235,6 +242,7 @@ function appendAssistantModelMessages<TMessage extends AgentMessage>(
   for (const step of agentMessageSteps(message)) {
     const content: ModelAssistantPart[] = []
     const toolResults: ModelToolResultPart[] = []
+    const questions: ModelMessage[] = []
     for (const { part, partIndex } of step.parts) {
       if (part.type === "text" || part.type === "reasoning") {
         content.push({
@@ -256,6 +264,8 @@ function appendAssistantModelMessages<TMessage extends AgentMessage>(
           data: part.data,
           ...(part.tokens === undefined ? {} : { tokens: part.tokens }),
         })
+      } else if (part.type === "child-questions") {
+        questions.push(childQuestionsMessage(part))
       }
     }
     if (content.length > 0) result.push({ role: "assistant", content })
@@ -267,6 +277,8 @@ function appendAssistantModelMessages<TMessage extends AgentMessage>(
       const followUp = options.afterToolResults?.({ message, partIndex: first.partIndex })
       if (followUp) result.push(followUp)
     }
+    // Read once the step was over, before the next one.
+    result.push(...questions)
   }
 }
 

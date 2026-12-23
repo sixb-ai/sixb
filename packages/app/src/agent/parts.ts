@@ -95,6 +95,8 @@ export function normalizeDurableParts(
       case "provider-state":
       // What the parent told a sub-agent: its card shows it, from the parent's own calls.
       case "mail":
+      // What a sub-agent asked: its card shows it, from the sub-agent's own thread.
+      case "child-questions":
         return []
       default:
         // Compile error if the core message part union grows: handle the new kind above.

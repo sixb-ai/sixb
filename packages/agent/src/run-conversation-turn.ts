@@ -181,7 +181,7 @@ export async function runConversationTurn(input: {
       stopSignal: signal,
       runtime,
       threadContext: environment.threadContext,
-      children: await delegation.turnChildren(),
+      children: delegation.turnChildren(),
       contextLimits: {
         budget: prepared.model.budget,
         measuredBytesPerToken: prepared.model.measuredBytesPerToken,

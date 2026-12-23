@@ -477,6 +477,14 @@ export const AgentMailPartSchema = z.object({
   afterAnswer: z.literal(true).optional(),
 })
 
+/** Questions of its sub-agents the Agent read between two steps of its reply. */
+const AgentChildQuestionsPartSchema = z.object({
+  type: z.literal("child-questions"),
+  /** The sub-agents are of earlier turns, paused until they have their answer. */
+  waiting: z.literal(true).optional(),
+  questions: z.array(z.object({ id: z.string(), key: z.string(), text: z.string() })),
+})
+
 export const AgentMessagePartSchema = z.union([
   AgentTextPartSchema,
   AgentContinuationPartSchema,
@@ -489,6 +497,7 @@ export const AgentMessagePartSchema = z.union([
   AgentToolCallOutputSchema,
   AgentToolCallErrorSchema,
   AgentMailPartSchema,
+  AgentChildQuestionsPartSchema,
 ])
 
 export const AgentRunDiagnosticSchema = z.object({

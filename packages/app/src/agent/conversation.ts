@@ -410,6 +410,8 @@ function savedParts(
       case "provider-state":
       // What the parent told a sub-agent: its card shows it, from the parent's own calls.
       case "mail":
+      // What a sub-agent asked: its card shows it, from the sub-agent's own thread.
+      case "child-questions":
         // Not drawn, and no boundary: text on either side reads as one.
         return
 

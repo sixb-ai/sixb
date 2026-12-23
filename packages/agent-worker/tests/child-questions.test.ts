@@ -24,7 +24,11 @@ import {
 } from "@sixb/core/internal/agents"
 import { emptyGrantIndex } from "@sixb/core/internal/authorization"
 import { bindRequestExecution } from "@sixb/core/internal/request-execution"
-import type { LanguageModelRequest, LanguageModelStream } from "@sixb/core/models"
+import {
+  type LanguageModelRequest,
+  type LanguageModelStream,
+  ModelProviderError,
+} from "@sixb/core/models"
 import type { AgentRunRecord, AgentStorage, SubagentRunRecord } from "@sixb/core/storage"
 import { SubagentInbox } from "../../agent/src/subagent-inbox"
 import { commandScript } from "../../agent/tests/command-script"
@@ -333,6 +337,25 @@ function toolOutput(request: LanguageModelRequest | undefined, toolCallId: strin
   return undefined
 }
 
+/** Each request repeats the one before it, byte for byte, and only adds to its end. */
+function expectOnlyAppends(requests: readonly LanguageModelRequest[]) {
+  // `originalOutput` is the model loop's own, never sent.
+  const sent = requests.map(({ messages }) =>
+    messages.map((message) =>
+      JSON.stringify(message, (key, value) => (key === "originalOutput" ? undefined : value))
+    )
+  )
+  for (const [index, messages] of sent.entries()) {
+    const before = sent[index - 1] ?? []
+    expect(messages.slice(0, before.length)).toEqual(before)
+  }
+}
+
+/** How many times a request tells the Agent which of its earlier sub-agents are paused. */
+function pausedNotes(request: LanguageModelRequest | undefined): number {
+  return modelText(request).split("<sixb_waiting_children>").length - 1
+}
+
 function westRunId(request: LanguageModelRequest | undefined): string {
   const spawned = toolOutput(request, "spawn") as { readonly runId?: string } | undefined
   if (!spawned?.runId) throw new Error("Expected West's run id.")
@@ -541,8 +564,8 @@ describe("a question its parent's turn ends on", () => {
   // answers instead of pausing; drop the `isAwaitingAnswer` continuation from message_agent, and the next turn's
   // answer is refused as a child of an earlier turn; drop the answer from `continuationMessage`, and
   // the continuation never reads it; drop the reply check from SubagentInbox's `unread`, and the
-  // continuation reads the paused child's deferred notice again as a message; drop the waiting
-  // note from `turnQuestions`, and the next turn is not told West waits.
+  // continuation reads the paused child's deferred notice again as a message; drop
+  // `waiting` from `turnChildren`, and the next turn is not told West waits.
   test("pauses the child on it, and the next turn's answer continues it with its work", async () => {
     const harness = setup({
       parent: (request, call) => {
@@ -802,6 +825,11 @@ describe("a turn that ends while a child waits on its question", () => {
       expect(modelText(harness.parentRequests[2])).toContain("<sixb_child_questions>")
       expect(modelText(harness.parentRequests[2])).toContain(`- west asks: ${QUESTION}`)
       expect(west).toMatchObject({ finishReason: "awaiting_answer" })
+
+      // The next turn reads the question where this one did. Removal proof: leave
+      // `delivery.questions` out of turnWorkMessages.
+      await requestTurn(harness, "Thanks.", run.threadId)
+      expectOnlyAppends(harness.parentRequests)
     } finally {
       await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
@@ -978,6 +1006,11 @@ describe("a child paused on its question, in a later turn", () => {
         delivery: "answer",
         continues: paused,
       })
+      // West waits again, so the third turn is told again. Removal proof: keep the answered
+      // question in `pausedQuestions`.
+      expect(pausedNotes(harness.parentRequests[5])).toBe(1)
+      expect(pausedNotes(harness.parentRequests[6])).toBe(2)
+      expectOnlyAppends(harness.parentRequests)
       expect(
         await child(harness.agents, createSubagentRunId(third.run.id, WEST.key))
       ).toMatchObject({ status: "succeeded", result: { text: RESULT } })
@@ -1020,10 +1053,54 @@ describe("a child paused on its question, in a later turn", () => {
       expect(modelText(harness.parentRequests[3 + LATER_TURNS])).toContain(
         `- west asks: ${QUESTION}`
       )
+      // The first later turn is told, and every one after it reads that again in its place.
+      // Removal proof: drop the `#known` filter from TurnInbox; each turn is told once more.
+      expect(harness.parentRequests.slice(3).map(pausedNotes)).toEqual(
+        harness.parentRequests.slice(3).map(() => 1)
+      )
+      expectOnlyAppends(harness.parentRequests)
       expect(toolOutput(harness.parentRequests[4 + LATER_TURNS], "answer")).toMatchObject({
         delivery: "answer",
         continues: createSubagentRunId(first.run.id, WEST.key),
       })
+    } finally {
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
+    }
+  })
+
+  // Removal proof: drop `takeAgain` from runAgentTurn's recoverStep; the call asked again starts
+  // from a summary that leaves West's question out.
+  test("is told again when the turn compacts the message that told of it", async () => {
+    const summary = "## Goal\nCompare the west."
+    const harness = setup({
+      parent: (request, call) => {
+        if (call <= 3) return asksTheUser(request, call)
+        if (call === 4) return answer(`Noted. ${"x".repeat(120_000)}`)
+        // The provider counts the third turn's first call past the window: the turn compacts.
+        if (call === 5) {
+          throw new ModelProviderError("Too long.", "parent-provider", "parent-model", {
+            reason: "context-window-exceeded",
+          })
+        }
+        return answer(call === 6 ? summary : "Noted.")
+      },
+      west: () => toolCalls(["ask", "ask", { questions: [{ question: QUESTION }] }]),
+    })
+    jest.useFakeTimers()
+    await harness.worker.start()
+    try {
+      const { run } = await requestTurn(harness, "How did the west do this year?")
+      await requestTurn(harness, "Something else.", run.threadId)
+      const third = await requestTurn(harness, "Thanks.", run.threadId)
+      await requestTurn(harness, "Thanks again.", run.threadId)
+
+      expect(third.finished).toMatchObject({ status: "succeeded" })
+      const [, , , , rejected, , askedAgain, fourth] = harness.parentRequests
+      expect(pausedNotes(rejected)).toBe(1)
+      expect(modelText(askedAgain)).toContain("Compare the west.")
+      expect(pausedNotes(askedAgain)).toBe(1)
+      expectOnlyAppends([askedAgain!, fourth!])
+      expect(pausedNotes(fourth)).toBe(1)
     } finally {
       await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
