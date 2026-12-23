@@ -47,7 +47,10 @@ export const en = {
     used: (percent: string) => `${percent} used`,
     remaining: (amount: string) => `${amount} remaining`,
     reserved: (amount: string) => `${amount} reserved`,
-    heldUnknown: (amount: string) => `${amount} held for unknown outcomes`,
+    countedUnknown: {
+      "tokens.total": (amount: string) => `${amount} estimated for calls of unknown usage`,
+      "cost.catalogEstimated": (amount: string) => `${amount} estimated for calls of unknown cost`,
+    },
     resets: (when: string) => `Resets ${when}`,
     monthly: (limit: string) => `${limit} a month`,
     needsObserve: "Seeing its usage takes the AI usage observe grant.",
@@ -322,7 +325,10 @@ export const fr: Translation<AiUsageMessages> = {
     used: (percent: string) => `${percent} utilisés`,
     remaining: (amount: string) => `${amount} restants`,
     reserved: (amount: string) => `${amount} réservés`,
-    heldUnknown: (amount: string) => `${amount} retenus pour des résultats inconnus`,
+    countedUnknown: {
+      "tokens.total": (amount) => `${amount} estimés pour des appels à l’usage inconnu`,
+      "cost.catalogEstimated": (amount) => `${amount} estimés pour des appels au coût inconnu`,
+    },
     resets: (when: string) => `Remise à zéro ${when}`,
     monthly: (limit: string) => `${limit} par mois`,
     needsObserve: "Voir son usage demande l’autorisation d’observer l’usage de l’IA.",
