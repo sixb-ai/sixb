@@ -207,6 +207,7 @@ describe("foundry.image()", () => {
     // What the model is left to choose is reserved at its dearest.
     expect(await two({})).toBe("711620000")
     expect(await two({ size: "auto", quality: "auto" })).toBe("711620000")
+    expect(await two({ size: "0x0", quality: "auto" })).toBe("711620000")
 
     // 6,240 tokens at USD 8 per million; gpt-image-1.5 adds 1,000 of text to its 272, at 32.
     expect(await reserve("gpt-image-1-mini", "2025-10-06", {})).toBe("49940000")

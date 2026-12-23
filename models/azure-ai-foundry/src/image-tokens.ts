@@ -27,7 +27,7 @@ export function gptImageOutputTokens(
   const tier: Quality = quality === "low" || quality === "medium" ? quality : "high"
 
   if (name === "gpt-image-2") {
-    const [, width, height] = /^(\d+)x(\d+)$/.exec(size ?? "") ?? []
+    const [, width, height] = /^([1-9]\d*)x([1-9]\d*)$/.exec(size ?? "") ?? []
     return width && height
       ? gptImage2Tokens(Number(width), Number(height), tier)
       : gptImage2Tokens(LARGEST_EDGE, LARGEST_EDGE, tier)
@@ -43,8 +43,8 @@ export function gptImageOutputTokens(
 }
 
 /**
- * gpt-image-2 takes any size, and OpenAI publishes a calculator rather than a table. This formula
- * was derived from it, and gives the price OpenAI lists for each standard size and quality.
+ * gpt-image-2 takes any size, so no table holds them all. This formula was derived from OpenAI's
+ * calculator, and gives the price OpenAI lists for each standard size and quality.
  */
 function gptImage2Tokens(width: number, height: number, quality: Quality): number {
   const long = Math.max(width, height)

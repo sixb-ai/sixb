@@ -531,10 +531,12 @@ describe("audio transcription", () => {
     })
   })
 
-  // Removal proof: record `{}` for every failure in audio/runtime.ts; one failure leaves the
+  // Removal proofs: drop the 408 from isRefusedModelCall, and a timeout reads as free; record `{}`
+  // for every failure in audio/runtime.ts, and one failure leaves the
   // limit's accounting `unavailable`, and the next call is refused until the month ends.
   test.each([
     ["a refusal costs nothing", 429, "0"],
+    ["a timeout keeps its reservation", 408, "200000"],
     ["an uncertain failure keeps its reservation", 502, "200000"],
   ])("a failed call leaves its cost limit usable: %s", async (_, status, unknown) => {
     let calls = 0

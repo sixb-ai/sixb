@@ -63,9 +63,9 @@ const MEDIA_TYPES = Object.freeze(Object.keys(EXTENSIONS))
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 
 /**
- * The fewest bytes a second of speech takes, which bounds how long a file can run: WAV at 8 kHz,
- * 8-bit mono, and a compressed format at 8 kbit/s, below what recorders write. Azure bills the
- * duration it decodes, so a file sparser than this costs more than was reserved.
+ * The fewest bytes a second of audio is taken to use, to estimate how long a file runs: WAV at
+ * 8 kHz, 8-bit mono, and a compressed format at 8 kbit/s, below what recorders write for speech.
+ * Azure bills the duration it decodes, so a file sparser than this costs more than was reserved.
  */
 const MIN_WAV_BYTES_PER_SECOND = 8_000
 const MIN_COMPRESSED_BYTES_PER_SECOND = 1_000

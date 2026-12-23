@@ -104,9 +104,9 @@ binding's.
 
 The request is snapshotted, `maxResults` clamped to 1–10, and the call bounded at 30 seconds with
 no retry. Admission reserves the binding's `estimateReservation({ maxResults })`; without one, cost
-limits refuse the search, as they do transcription. No rate card prices a search, so its cost is
-what the provider reports. The call is recorded before its hits are checked: a malformed reply, or
-a `WebSearchModelResponseError` carrying its metadata, is still accounted. Results must be a list of
+limits refuse the search. No rate card prices a search, so its cost is what the provider reports.
+The call is recorded before its hits are checked: a malformed reply, or a
+`WebSearchModelResponseError` carrying its metadata, is still accounted. Results must be a list of
 hits with a title and a snippet; a hit without an http(s) URL is dropped, not the reply. Sixb cuts
 snippets to 300 characters and keeps only dates that parse.
 

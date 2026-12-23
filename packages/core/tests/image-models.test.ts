@@ -354,10 +354,12 @@ describe("image generation", () => {
     })
   })
 
-  // Removal proof: record `{}` for every failure in image/runtime.ts; the second call is refused.
+  // Removal proofs: record `{}` for every failure in image/runtime.ts, and the second call is
+  // refused; mark every failure unknown, and a refusal counts as its estimate.
   test.each([
-    429, 502,
-  ])("a call that fails with HTTP %d leaves its cost limit usable", async (status) => {
+    [429, "0"],
+    [502, "18000000"],
+  ])("a call that fails with HTTP %d leaves its cost limit usable", async (status, unknown) => {
     let calls = 0
     const { sixb, storage } = await setup({
       ...createImageModel(async () => {
@@ -385,6 +387,13 @@ describe("image generation", () => {
     const failure = await sixb.models.image.generate({ prompt: "a fox" }).catch((error) => error)
     expect(failure).toMatchObject({ status })
     await sixb.models.image.generate({ prompt: "a fox" })
-    expect(calls).toBe(2)
+    expect(await storage.aiLimits.listPolicyStatuses({ projectId: "images" })).toMatchObject([
+      {
+        consumption: {
+          actual: { amount: { amountNanos: "5000000" } },
+          unknown: { amount: { amountNanos: unknown } },
+        },
+      },
+    ])
   })
 })

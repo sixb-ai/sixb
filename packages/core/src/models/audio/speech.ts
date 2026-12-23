@@ -4,7 +4,7 @@ import type { BlobStorage } from "../../blob-storage/types"
 import type { ExecutionContext } from "../../execution"
 import type { ModelCatalog } from "../catalog"
 import type { ModelCallEndEvent } from "../events"
-import { accountFailedModelCall } from "../execution/failed-call"
+import { failedCallCost } from "../execution/failed-call"
 import type { AiModelCallRecorder } from "../execution/model-call-recorder"
 import type { ModelExecutionSession } from "../execution/session"
 import { estimateModelCall, type ModelMoney } from "../pricing"
@@ -83,10 +83,10 @@ export function createSpeak(
       signal.throwIfAborted()
       result = await model.speak({ ...request, signal })
     } catch (error) {
-      const record = (metadata: SpeechModelResponseMetadata) =>
-        recordSpeech(accounting, model, callId, metadata)
-      if (error instanceof SpeechModelResponseError) await record(error.metadata)
-      else await accountFailedModelCall(accounting, callId, error, record)
+      const metadata =
+        error instanceof SpeechModelResponseError ? error.metadata : failedCallCost(error)
+      if (metadata) await recordSpeech(accounting, model, callId, metadata)
+      else await accounting.markCallUnknown(callId)
       throw error
     }
 

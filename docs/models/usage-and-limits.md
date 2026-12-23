@@ -82,8 +82,8 @@ usage or limit, and waits while the project's budget is exhausted.
 Calls to `sixb.models.audio.transcribe()` appear in **AI usage** with their cost and audio duration,
 when available.
 
-Under a cost limit, an Azure AI Foundry transcription reserves the price of the longest audio a
-file of its size could hold, then counts what the call cost. Vercel Gateway transcription is
+Under a cost limit, an Azure AI Foundry transcription reserves a price from the file's size, high
+enough for any ordinary recording, then counts what the call cost. Vercel Gateway transcription is
 blocked, because Sixb cannot estimate its cost before the call.
 
 ## Image and speech generation
@@ -97,7 +97,7 @@ A cost limit lets a call start only when Sixb can estimate its cost first:
 | --- | --- |
 | Per image (most image models, Gemini image models) | Runs. Sixb reserves the price of every image requested. |
 | Per character (most speech models) | Runs. Sixb reserves the price of the text. |
-| By tokens, GPT Image on Azure AI Foundry | Runs. Sixb reserves the most tokens an image of the requested size and quality takes, or of the dearest when the request leaves them to the model. |
+| By tokens, GPT Image 1, 1 mini, 1.5 and 2 on Azure AI Foundry | Runs. Sixb reserves the most tokens an image of the requested size and quality takes, or of the dearest when the request leaves them to the model. |
 | By tokens, other models (GPT Image through the Vercel AI Gateway, Gemini speech, Azure AI Foundry's gpt-4o-mini-tts) | Blocked: the output's size is unknown before the call. |
 
 A call with reference images is also blocked under a cost limit when its model is priced by
