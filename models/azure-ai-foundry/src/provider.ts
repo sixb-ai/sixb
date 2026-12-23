@@ -17,7 +17,11 @@ import {
   UnsupportedModelFeatureError,
 } from "@sixb/core/models"
 import { chatEvents } from "@sixb/model-protocols/chat"
-import { isStrictToolLimitError, messagesEvents } from "@sixb/model-protocols/messages"
+import {
+  isStrictToolLimitError,
+  messagesEvents,
+  messagesPreservedThinking,
+} from "@sixb/model-protocols/messages"
 import { responsesEvents } from "@sixb/model-protocols/responses"
 import { foundryEstimator, foundryUsage, type PricedEstimator } from "./accounting"
 import { refusedCaching } from "./caching"
@@ -538,14 +542,17 @@ class FoundryModel<Protocol extends FoundryProtocol> implements AzureAIFoundryMo
   /** A limit no count predicts, such as the grammar's compiled size: once more, unconstrained. */
   private async postMessages(request: LanguageModelRequest): Promise<Response> {
     const prepared = foundryMessagesRequest(request, this.definition, this.options, this.scope)
-    const post = (body: JsonObject) =>
-      this.transport.post(
+    const post = (unbound: JsonObject) => {
+      const { body, betas } = messagesPreservedThinking(unbound, this.metadata.modelName ?? "")
+      return this.transport.post(
         JSON.stringify(body),
         request.signal,
         this.providerId,
         this.modelId,
-        "messages"
+        "messages",
+        betas
       )
+    }
     try {
       return await post(prepared.body)
     } catch (error) {

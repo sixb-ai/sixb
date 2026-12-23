@@ -123,6 +123,11 @@ thinking runs on those models the adapter sends `display: "summarized"`, and on 
 which think by default, `thinking: { type: "adaptive", display: "summarized" }`. Thinking is billed
 the same either way; no configuration is needed to see a model's reasoning.
 
+Claude 5.5 and later, and Fable and Mythos from 5.1, refuse a conversation whose replayed thinking
+was written under a different system prompt, tool list or history. The adapter asks them to drop
+only that thinking, so a chat continues after a deploy edits its prompt or tools. With thinking off,
+it replays none.
+
 Exact budgets must be at least 1,024 tokens and below the model call's `maxOutputTokens`. Unsupported
 named efforts (including `none`) emit a `[SixbAnthropic]` warning and omit the reasoning override,
 allowing the request to continue with provider-default reasoning. The live catalog normalizes

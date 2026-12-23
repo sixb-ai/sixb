@@ -795,3 +795,40 @@ test("prices Claude at standard speed and global inference, and nothing else", (
       "unpriceable"
     )
 })
+
+// Regression proof: post `prepared` as it is in postMessages; Claude 5.5 and later then get no
+// `block_binding`, and answer a turn whose prompt changed with a 400. Pass `this.modelId` instead
+// of the Azure model name; the deployment name says nothing, so neither request is right.
+test("drops stale thinking by the deployment's Claude model, beside the project's own betas", async () => {
+  const sent: { betas: string | null; thinking: unknown }[] = []
+  const provider = createAzureAIFoundry({
+    endpoint,
+    apiKey: "key",
+    headers: { "anthropic-beta": "project-beta" },
+    fetch: async (_url, init) => {
+      sent.push({
+        betas: new Headers(init?.headers).get("anthropic-beta"),
+        thinking: JSON.parse(String(init?.body)).thinking,
+      })
+      return message()
+    },
+  })
+  const claude = (modelName: string) => ({ definition, identity: { ...metadata, modelName } })
+  // Each deployment is named after the other's model.
+  const models = [
+    provider.messages("claude-opus-5", claude("claude-sonnet-5-6")),
+    provider.messages("claude-sonnet-5-6", claude("claude-opus-5")),
+  ]
+  for (const model of models) await model.stream(request())
+
+  expect(sent).toEqual([
+    {
+      betas: "project-beta,thinking-binding-controls-2026-08-01",
+      thinking: {
+        type: "adaptive",
+        block_binding: { prefix_mismatch_behavior: "drop_block" },
+      },
+    },
+    { betas: "project-beta", thinking: undefined },
+  ])
+})

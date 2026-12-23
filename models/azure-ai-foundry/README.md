@@ -367,6 +367,11 @@ and must stay below the output ceiling. Inline media has a 20 MiB aggregate defa
 configurable with `maxInputFileBytes`. Provider-native tools, audio/video, and worker native-PDF
 projection are unsupported. Direct calls rely on Azure for input/context enforcement.
 
+Claude 5.5 and later, and Fable and Mythos from 5.1, refuse a conversation whose replayed thinking
+was written under a different system prompt, tool list or history. Messages asks them to drop only
+that thinking, so a chat continues after a deploy edits its prompt or tools. With thinking off, it
+replays none. The adapter goes by the model Azure reports, not the deployment's name.
+
 Responses defaults to `reasoningSummary: "auto"` when Azure identifies the publisher as OpenAI,
 the base model is `gpt-5`, `gpt-5-mini`, `gpt-5-nano`, `o3`, or `o4-mini`, and the resolved
 capabilities declare reasoning. The automatic default is omitted when reasoning is `"none"`.
