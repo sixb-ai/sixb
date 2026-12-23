@@ -61,8 +61,8 @@ includes such calls:
 | Under the limit | The estimate Sixb reserved for it |
 | Before the limit was added, or while it was off | Zero |
 
-An answer's estimate assumes 4,096 output tokens, or its `maxOutputTokens`. One stopped after it
-wrote more may have cost more than it counts as.
+An answer's estimate assumes the most it may write: its `maxOutputTokens`, or all its model can write.
+One stopped early counts for more than it cost.
 
 Limits control whether calls can start. They are not hard caps on a provider's bill, because a
 call's actual usage can exceed its estimate. Use
