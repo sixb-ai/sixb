@@ -66,6 +66,9 @@ Before an answer starts, Sixb reserves its input and 4,096 output tokens, or its
 when lower. Once it ends, only what it used counts. Reasoning a provider keeps hidden is not seen, so
 an answer stopped after such reasoning may have cost more than it counts as.
 
+A request that carries a file, such as an image attached to a chat, has no estimate: while a cost or
+token limit applies, the call is blocked.
+
 Limits control whether calls can start. They are not hard caps on a provider's bill, because a
 call's actual usage can exceed its estimate. Use
 [`maxOutputTokens`](./configuration.md#model-and-response-controls) to bound the output of an individual call.

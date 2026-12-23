@@ -77,6 +77,31 @@ describe("AI model-call admission estimates", () => {
     expect(estimate.tokens).toBeGreaterThan(1_000)
   })
 
+  // Removal proof: serialize the request without withoutOriginalOutput.
+  test("leaves out a tool's full result, which the model reads only a part of", () => {
+    const estimate = estimateAiModelCallInputTokens({
+      prompt: [
+        {
+          role: "tool",
+          content: [
+            {
+              type: "tool-result",
+              toolCallId: "call",
+              toolName: "export",
+              output: { type: "text", value: "40,000 rows, saved to a file." },
+              originalOutput: "a".repeat(400_000),
+            },
+          ],
+        },
+      ],
+      tools: [],
+      responseFormat: undefined,
+    })
+
+    if (estimate.status !== "estimated") throw new Error("Expected an estimate")
+    expect(estimate.tokens).toBeLessThan(100)
+  })
+
   test("reserves an ordinary answer, however long the model may write", () => {
     expect(reservedOutputTokens(128_000)).toBe(4_096)
     expect(reservedOutputTokens(undefined)).toBe(4_096)

@@ -1,3 +1,4 @@
+import { isPlainRecord } from "../../json"
 import type { AiModelCallReservationIdentity } from "../../storage"
 import type { ModelKind } from "../definitions"
 import type { ModelMessage } from "../messages"
@@ -72,7 +73,7 @@ export function estimateAiModelCallInputTokens(input: {
 
   let serialized: string | undefined
   try {
-    serialized = JSON.stringify(input)
+    serialized = JSON.stringify(input, withoutOriginalOutput)
   } catch {
     return { status: "unavailable", reason: "unserializableInput" }
   }
@@ -86,6 +87,13 @@ export function estimateAiModelCallInputTokens(input: {
     tokens: estimateTokensFromBytes(bytes),
     method: "utf8BytesDividedByFour",
   }
+}
+
+/** A tool's full result stays beside the shorter one the model reads, and is never sent. */
+function withoutOriginalOutput(_key: string, value: unknown): unknown {
+  return isPlainRecord(value) && value.type === "tool-result"
+    ? { ...value, originalOutput: undefined }
+    : value
 }
 
 /** About how many tokens UTF-8 text takes, for any model's tokenizer. */
