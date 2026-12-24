@@ -9,20 +9,17 @@ import { flushSixbErrors } from "@sixb/core/internal/error-reporting"
 import type { HostedBranchCopyHolder } from "@sixb/core/storage"
 import { createTestSixb } from "@sixb/core/testing"
 import { BranchCopyWorker, COPY_DROP_RETRY_MS, COPY_WAIT_MS } from "../src/copies"
-import { BranchWorker, COPY_UNUSED_MS } from "../src/worker"
 import {
   AGENT,
   askForAgentCopy,
   copied,
   copyOf,
-  flush,
   gate,
   makeCopies,
   NAME,
   pass,
   projectId,
   replaceStore,
-  settings,
   settled,
   setup,
   storeWith,
@@ -32,7 +29,7 @@ import {
 
 // One copy of production per runtime: the branch's preview has its own, and so does each person
 // and each conversation that works on it. How a runtime opens and leaves its copy is core's
-// (`hosted-branches.test.ts`); here, how the worker makes, replaces and drops them.
+// (`branch-copies.test.ts`); here, how the worker makes, replaces and drops them.
 
 useLab()
 
@@ -50,9 +47,10 @@ function opened(result: BranchCopyOpenResult): BranchCopyOpened {
   return result.opened
 }
 
-/** A branch whose preview's copy is made, and whose sandbox does not run. */
+/** A branch whose preview's copy is made, and not deployed yet. */
 async function branchWithCopy(options: Parameters<typeof setup>[0] = {}) {
-  const lab = await setup({ started: false, ...options })
+  const lab = await setup(options)
+  await lab.bo.branches.previews.create(NAME)
   await makeCopies(lab.host)
   await copied(lab.host)
   return lab
@@ -69,7 +67,7 @@ async function branchBoRuns() {
 }
 
 describe("a branch's copies of production", () => {
-  // Guard check: give the worker one slot (`COPY_SLOTS` in `copies.ts`): Ada's copy waits for Bo's.
+  // Guard check: give the worker one slot (`DEFAULT_COPIES` in `copies.ts`): Ada's copy waits for Bo's.
   test("are made side by side for two people, and one's refresh leaves the other's as it is", async () => {
     const { lab, host, bo, member } = await branchWithCopy()
     const ada = await member("ada")
@@ -145,33 +143,20 @@ describe("a branch's copies of production", () => {
     expect(await host.storage.branches?.list()).toEqual([(await copyOf(host)())!.name])
   })
 
-  // A computer asleep, or a worker that died with its preview up, leaves nothing. Guard check: as
-  // above, or wait for a runtime however long it was silent.
+  // A computer asleep leaves nothing. Guard check: as above, or wait for a runtime however long it
+  // was silent.
   test("are made again only once a runtime that left without a word is silent for a minute", async () => {
-    const { lab, host, bo, storage } = await branchWithCopy()
-    const before = (await copyOf(host)())!
-    const now = new Date()
-    await storage.hostedBranches.updateCopy(
-      { projectId, name: before.name, at: now },
-      {
-        runtime: {
-          id: "run_gone",
-          userId: "usr_bo",
-          machine: "preview",
-          openedAt: now,
-          lastSeenAt: now,
-          endedAt: null,
-        },
-      }
-    )
+    const { lab, host, bo } = await branchBoRuns()
+    const silentFrom = Date.now()
     const asked = lab.data.length
 
-    await bo.branches.refresh(NAME)
+    await bo.branches.copies.delete((await copyOf(host, BO)())!.name)
+    await bo.branches.copies.create(NAME)
     await pass(BRANCH_RUNTIME_GONE_MS - 10_000)
     expect(lab.data).toHaveLength(asked)
 
-    const copy = await copied(host)
-    expect(copy.takenAt!.getTime()).toBeGreaterThanOrEqual(now.getTime() + BRANCH_RUNTIME_GONE_MS)
+    const copy = await copied(host, BO)
+    expect(copy.takenAt!.getTime()).toBeGreaterThanOrEqual(silentFrom + BRANCH_RUNTIME_GONE_MS)
     expect(lab.data.slice(asked)).toEqual(MADE)
   })
 
@@ -200,12 +185,13 @@ describe("a branch's copies of production", () => {
     expect(copy.takenAt!.getTime()).toBeGreaterThanOrEqual(again.getTime())
   })
 
-  // A create, then a start, a few milliseconds apart: the second writes on the copy, and asks for no
+  // Two asks a few milliseconds apart: the second writes on the copy, and asks for no
   // job, as the worker is about to begin the first one's. Its job once ended there, done, and
   // nothing made the copy. Guard check: return when `attempt` finds the copy moved on
   // (`copies.ts`), rather than look at it again.
   test("are made though somebody writes on them just as the worker begins", async () => {
-    const { host, storage } = await setup({ started: false })
+    const { host, storage, bo } = await setup()
+    await bo.branches.copies.create(NAME)
     let written = false
     replaceStore(storage, "hostedBranches", (rows) =>
       storeWith(rows, {
@@ -221,7 +207,7 @@ describe("a branch's copies of production", () => {
     )
 
     await makeCopies(host)
-    await copied(host)
+    await copied(host, BO)
     expect(written).toBe(true)
   })
 
@@ -392,7 +378,7 @@ describe("a branch's copies of production", () => {
     const preview = async (name: string) =>
       (await storage.hostedBranches.listCopies({ projectId, branch: name })).at(0) ?? null
 
-    await ci.branches.create("feature/ci")
+    await ci.branches.previews.create("feature/ci")
     const made = await until(
       () => preview("feature/ci"),
       (copy) => copy?.takenAt != null
@@ -400,7 +386,7 @@ describe("a branch's copies of production", () => {
     expect(made?.error).toBeNull()
 
     await storage.auth.serviceAccounts.update({ projectId, id, status: "suspended" })
-    await ci.branches.create("feature/late")
+    await ci.branches.previews.create("feature/late")
     const refused = await until(
       () => preview("feature/late"),
       (copy) => copy?.error != null
@@ -435,10 +421,10 @@ describe("a branch's copies of production", () => {
   // hears of a failure that is none.
   test("are made by the next worker when theirs stops under them", async () => {
     const reported: string[] = []
-    const { lab, host } = await setup({
-      started: false,
+    const { lab, host, bo } = await setup({
       host: { onError: (error) => void reported.push(error.message) },
     })
+    await bo.branches.copies.create(NAME)
     const large = gate()
     lab.copyGate = large.held
     const first = new BranchCopyWorker(host)
@@ -451,10 +437,10 @@ describe("a branch's copies of production", () => {
     const stopped = first.stop()
     large.open()
     await settled(stopped)
-    expect(await copyOf(host)()).toMatchObject({ takenAt: null, error: null })
+    expect(await copyOf(host, BO)()).toMatchObject({ takenAt: null, error: null })
 
     await makeCopies(host)
-    await copied(host)
+    await copied(host, BO)
     await flushSixbErrors(host)
     expect(lab.data).toEqual([...DROPPED, "create storage", ...MADE])
     expect(reported).toEqual([])
@@ -463,211 +449,20 @@ describe("a branch's copies of production", () => {
   // A copy large enough to kill its worker every time once read as on its way for good. Guard
   // check: drop `giveUp` from the job's handler (`copies.ts`).
   test("say so once they lost every worker that made them", async () => {
-    const { lab, host, storage } = await setup({ started: false })
+    const { lab, host, storage, bo } = await setup()
+    await bo.branches.copies.create(NAME)
     for (let lost = 0; lost < 5; lost += 1) {
       expect(await storage.jobs.claimNext({ projectId, kinds: ["branch.copy"] })).not.toBeNull()
       jest.setSystemTime(Date.now() + HOUR_MS)
     }
 
     await makeCopies(host)
-    const given = await until(copyOf(host), (copy) => copy?.error != null)
+    const given = await until(copyOf(host, BO), (copy) => copy?.error != null)
 
     expect(given).toMatchObject({
       takenAt: null,
       error: "Its worker stopped 5 times before it could finish.",
     })
     expect(lab.data).toEqual([])
-  })
-})
-
-// The branch worker looks at the project's copies every minute.
-describe("the copies a branch worker looks after", () => {
-  const work = async (host: ConstructorParameters<typeof BranchWorker>[0]) => {
-    const worker = new BranchWorker(host, { productionEnv: settings.productionEnv })
-    await worker.start()
-    return worker
-  }
-
-  // Guard check: return false from `isUnused` (`worker.ts`), or give both kinds one bound.
-  test("go once unused, an agent's after 2 days and a person's after 7, never the preview's", async () => {
-    const { host, bo } = await branchWithCopy()
-    await bo.branches.copies.create(NAME)
-    await copied(host, BO)
-    await askForAgentCopy(host, "usr_bo")
-    await copied(host, AGENT)
-    const holders = async () =>
-      (await host.storage.hostedBranches!.listCopies({ projectId })).map(
-        ({ holder }) => holder.kind
-      )
-
-    const worker = await work(host)
-    jest.setSystemTime(Date.now() + COPY_UNUSED_MS.agent - HOUR_MS)
-    await pass(2 * 60_000)
-    expect((await holders()).sort()).toEqual(["agent", "person", "preview"])
-
-    jest.setSystemTime(Date.now() + 2 * HOUR_MS)
-    await until(copyOf(host, AGENT), (copy) => copy === null)
-    expect((await holders()).sort()).toEqual(["person", "preview"])
-
-    jest.setSystemTime(Date.now() + COPY_UNUSED_MS.person - COPY_UNUSED_MS.agent)
-    await until(copyOf(host, BO), (copy) => copy === null)
-    await pass(2 * 60_000)
-    expect(await holders()).toEqual(["preview"])
-    await settled(worker.stop())
-  })
-
-  // Guard check: drop `runtimeOnCopy` from `isUnused` (`worker.ts`).
-  test("stay while a runtime is on them, however long ago it was opened", async () => {
-    const { host, bo, runtime, storage } = await branchBoRuns()
-    const used = new Date()
-    jest.setSystemTime(Date.now() + COPY_UNUSED_MS.person + HOUR_MS)
-    await bo.branches.copies.keepOpen(runtime)
-    // As if its use went unwritten: the runtime alone keeps it.
-    await storage.hostedBranches.updateCopy(
-      { projectId, name: runtime.copy, at: new Date() },
-      { lastUsedAt: used }
-    )
-
-    const worker = await work(host)
-    await flush()
-    await pass(30_000)
-    await settled(worker.stop())
-
-    expect(await copyOf(host, BO)()).toMatchObject({ wanted: "kept", runtime: { endedAt: null } })
-  })
-
-  // A copy holds all of production: whoever may no longer have one keeps none, their agents'
-  // included. Guard check: drop `copyRefusal` from `lookAfterCopies` (`worker.ts`).
-  test("go once their person may no longer manage the project's code, and nobody else's", async () => {
-    const { host, bo, member, storage } = await branchWithCopy()
-    const ada = await member("ada")
-    await bo.branches.copies.create(NAME)
-    await ada.branches.copies.create(NAME)
-    await copied(host, BO)
-    const kept = await copied(host, ADA)
-    await askForAgentCopy(host, "usr_bo")
-    await copied(host, AGENT)
-    await storage.auth.groupMemberships.remove({ projectId, userId: "usr_bo", groupId: "staff" })
-
-    const worker = await work(host)
-    await until(copyOf(host, BO), (copy) => copy === null)
-    await until(copyOf(host, AGENT), (copy) => copy === null)
-    await settled(worker.stop())
-
-    // The preview's is the branch's, whoever created it.
-    expect(await copyOf(host)()).toMatchObject({ wanted: "kept", takenAt: expect.any(Date) })
-    expect(await copyOf(host, ADA)()).toEqual(kept)
-  })
-
-  // Guard check: drop the `copyNeedsWork` case from `lookAfterCopies` (`worker.ts`).
-  test("are made though the job that would make them was lost", async () => {
-    const { host } = await branchWithCopy()
-    const { name } = await askForAgentCopy(host, "usr_bo", { job: false })
-    await pass(COPY_WAIT_MS * 3)
-    expect((await copyOf(host, AGENT)())?.takenAt).toBeNull()
-
-    const worker = await work(host)
-    expect((await copied(host, AGENT)).name).toBe(name)
-    await settled(worker.stop())
-  })
-
-  // Five failed drops fail the job for good, while production still holds the data. Guard check:
-  // ask with `replace: false` in `lookAfterCopies` (`worker.ts`).
-  test("are dropped at last though their job was given up", async () => {
-    const { lab, host, bo, storage } = await branchWithCopy()
-    await bo.branches.copies.create(NAME)
-    const { name } = await copied(host, BO)
-    lab.dropsFail = true
-    await bo.branches.copies.delete(name)
-    const job = () => storage.jobs.get({ projectId, kind: "branch.copy", key: name })
-    await until(job, (current) => current?.state === "failed", { stepMs: 60_000 })
-
-    lab.dropsFail = false
-    const worker = await work(host)
-    await until(copyOf(host, BO), (copy) => copy === null)
-    await settled(worker.stop())
-  })
-
-  // Its workers never came back to say it, nor to drop what they had made. Guard check: end the
-  // attempt in `keepError` (`copies.ts`): what they made stays, and nothing knows of it.
-  test("leave nothing in production's storage once they lost every worker that made them", async () => {
-    const { host, bo, storage } = await setup({ started: false })
-    const { name } = (await copyOf(host)())!
-    await storage.hostedBranches.updateCopy(
-      { projectId, name, at: new Date() },
-      { attempt: { id: "lost", startedAt: new Date() } }
-    )
-    await host.storage.branches?.create(name)
-    for (let lost = 0; lost < 5; lost += 1) {
-      await storage.jobs.claimNext({ projectId, kinds: ["branch.copy"] })
-      jest.setSystemTime(Date.now() + HOUR_MS)
-    }
-
-    const worker = await work(host)
-    const cleared = await until(copyOf(host), (copy) => copy?.error != null && !copy.attempt)
-    await settled(worker.stop())
-
-    expect(cleared?.error).toContain("Its worker stopped 5 times")
-    expect(await host.storage.branches?.list()).toEqual([])
-
-    // Asked for again, it is made as any other.
-    await bo.branches.create(NAME)
-    await makeCopies(host)
-    expect((await copied(host)).error).toBeNull()
-  })
-
-  // A branch nobody previews is its people's copies: it goes with the last one. Guard check: drop
-  // the case of a branch without copies from `settleStopped` (`worker.ts`).
-  test("take their branch with them when the last one goes", async () => {
-    const other = "feature/credit-notes"
-    const { host, bo, storage } = await branchWithCopy()
-    await bo.branches.copies.create(other)
-    const { name } = await copied(host, BO, other)
-    const worker = await work(host)
-    await pass(COPY_WAIT_MS * 3)
-    expect(await storage.hostedBranches.get({ projectId, name: other })).not.toBeNull()
-
-    await bo.branches.copies.delete(name)
-    await until(
-      () => storage.hostedBranches.get({ projectId, name: other }),
-      (branch) => branch === null
-    )
-    await settled(worker.stop())
-
-    expect((await bo.branches.list()).map((branch) => branch.name)).toEqual([NAME])
-  })
-
-  // The worker reads a branch's copies, then deletes it: a copy asked for in between keeps it.
-  // Guard check: have the storage's `delete` remove a branch whatever copies it has.
-  test("keep their branch when one is asked for as the worker deletes it", async () => {
-    const other = "feature/credit-notes"
-    const { host, bo, member, storage } = await branchWithCopy()
-    const ada = await member("ada")
-    await bo.branches.copies.create(other)
-    const { name } = await copied(host, BO, other)
-    await bo.branches.copies.delete(name)
-    await until(copyOf(host, BO, other), (copy) => copy === null)
-
-    let asked = false
-    replaceStore(storage, "hostedBranches", (rows) =>
-      storeWith(rows, {
-        listCopies: async (input) => {
-          const read = await rows.listCopies(input)
-          if (!asked) {
-            asked = true
-            await ada.branches.copies.create(other)
-          }
-          return read
-        },
-      })
-    )
-    const worker = await work(host)
-    await copied(host, ADA, other)
-    await settled(worker.stop())
-
-    expect(asked).toBe(true)
-    expect(await storage.hostedBranches.get({ projectId, name: other })).toMatchObject({
-      wanted: "stopped",
-    })
   })
 })

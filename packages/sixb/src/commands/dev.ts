@@ -1,7 +1,6 @@
 import { dirname, resolve } from "node:path"
 import { runDevSupervisor } from "../lib/dev-supervisor"
 import { SixbCliError } from "../lib/errors"
-import { hostedBranchRuntime } from "../lib/hosted-branch"
 import type { DevOptions } from "./dev-runner"
 import { assertDevEnv } from "./env"
 
@@ -34,27 +33,20 @@ export async function runDev(options: DevOptions = {}) {
     process.exit(process.exitCode ?? 0)
   }
   const root = dirname(resolve(options.entry ?? "sixb.config.ts"))
-  const hosted = hostedBranchRuntime()
-  assertBranchOptions(options, hosted !== null)
-
-  // A branch production runs has production's own values, not the project's `dev` ones.
-  if (hosted === null) await assertDevEnv(root)
+  assertBranchOptions(options)
+  await assertDevEnv(root)
 
   const branch = options.branch
   await runDevSupervisor(
     options,
     branch === undefined
       ? {
-          // On a git branch production runs too, `sixb dev` says once that `--branch` would run
-          // the code on its data. A branch's own runtime has nothing to suggest.
-          ...(hosted === null
-            ? {
-                hint: async () => {
-                  const { branchHint } = await import("../lib/branch-hint")
-                  return branchHint({ root })
-                },
-              }
-            : {}),
+          // On a git branch production keeps copies for, `sixb dev` says once that `--branch` would
+          // run the code on one.
+          hint: async () => {
+            const { branchHint } = await import("../lib/branch-hint")
+            return branchHint({ root })
+          },
         }
       : {
           // Local code on the developer's own copy: the branch's preview goes on beside it.
@@ -72,7 +64,7 @@ export async function runDev(options: DevOptions = {}) {
   )
 }
 
-function assertBranchOptions(options: DevOptions, hosted: boolean): void {
+function assertBranchOptions(options: DevOptions): void {
   if (options.refresh && options.branch === undefined) {
     throw new SixbCliError("[SixbDev] --refresh takes a new copy of production for a branch.", {
       remediation: "Run `sixb dev --branch --refresh`.",
@@ -86,15 +78,6 @@ function assertBranchOptions(options: DevOptions, hosted: boolean): void {
       {
         remediation:
           "Run `sixb dev --branch` without --desktop: it opens the branch in your browser, signed in, and `sixb preview --local` signs in another.",
-      }
-    )
-  }
-  if (options.branch !== undefined && hosted) {
-    throw new SixbCliError(
-      "[SixbDev] --branch runs a branch on your computer, not in production's sandbox.",
-      {
-        remediation:
-          "Run `sixb dev` without --branch: production starts the branch's runtime here.",
       }
     )
   }

@@ -67,7 +67,8 @@ function branchServer(options: { readonly answer?: () => Response | null } = {})
     signedOut,
     /** A token the branch takes until `expiresAt`, as though handed over earlier. */
     grant: (token: string, expiresAt: number) => live.set(token, expiresAt),
-    /** Ends every token, as a refresh's new database does. */
+    stop: () => server.stop(true),
+    /** Ends every token, as a preview deployed on a new copy does. */
     forget: () => live.clear(),
   }
 }
@@ -104,7 +105,6 @@ function production(origin: string, refusal?: () => Response | null | Promise<Re
         return Response.json({
           branches: [],
           unavailable: null,
-          sandboxUnavailable: null,
           now: new Date().toISOString(),
         })
       }
@@ -138,15 +138,18 @@ const stored = async (store: { readonly env: Record<string, string> }) =>
 /** The error `sixb` reported, as a program reads it: its last line on stderr. */
 const reported = (stderr: string) => JSON.parse(stderr.trim().split("\n").at(-1) ?? "{}")
 
-/** Production's refusal while the branch's preview doesn't run, as production words it. */
-const notRunning = () =>
+/** Production's refusal while the branch has no preview, as production words it. */
+const notDeployed = () =>
   Response.json(
-    { error: "[Sixb] The preview of 'feature/churn' does not run: start it first." },
+    {
+      error:
+        "[Sixb] 'feature/churn' has no preview: deploy one with `sixb deploy --preview feature/churn`.",
+    },
     { status: 400 }
   )
 
-const NOT_RUNNING =
-  "Production would not let this computer's commands into the branch: The preview of 'feature/churn' does not run: start it first."
+const NOT_DEPLOYED =
+  "Production would not let this computer's commands into the branch: 'feature/churn' has no preview: deploy one with `sixb deploy --preview feature/churn`."
 
 describe("sixb use", () => {
   test("keeps the branch and its token on the profile, its owner's alone, until production", async () => {
@@ -198,24 +201,27 @@ describe("sixb use", () => {
   // The branch refused: the profile keeps sending its commands where they went.
   test("leaves the profile as it was when production refuses, and says why", async () => {
     const branch = branchServer()
-    const { apiUrl } = production(branch.origin, notRunning)
+    const { apiUrl } = production(branch.origin, notDeployed)
     const { env, store } = await profileStore(apiUrl)
 
     const run = await runCli(["use", "feature/churn"], env)
 
     expect(run.exitCode).toBe(3)
-    expect(reported(run.stderr).error).toMatchObject({ status: 400, message: NOT_RUNNING })
+    expect(reported(run.stderr).error).toMatchObject({ status: 400, message: NOT_DEPLOYED })
     expect((await stored(store))?.branch).toBeUndefined()
   })
 
-  test("says who may manage branches, and a branch production doesn't have", async () => {
+  test("says who may manage branches, and that a branch has no preview", async () => {
     const branch = branchServer()
     const forbidden = production(branch.origin, () =>
       Response.json({ error: "Forbidden" }, { status: 403 })
     )
     const unknown = production(branch.origin, () =>
       Response.json(
-        { error: "[Sixb] There is no branch 'feature/nope'. Open it first." },
+        {
+          error:
+            "[Sixb] 'feature/nope' has no preview: deploy one with `sixb deploy --preview feature/nope`.",
+        },
         { status: 400 }
       )
     )
@@ -230,7 +236,7 @@ describe("sixb use", () => {
       "You may not manage branches in production, so it would not let this computer's commands into the branch."
     )
     expect(reported(missing.stderr).error.message).toBe(
-      "Production would not let this computer's commands into the branch: There is no branch 'feature/nope'. Open it first."
+      "Production would not let this computer's commands into the branch: 'feature/nope' has no preview: deploy one with `sixb deploy --preview feature/nope`."
     )
   }, 15_000)
 
@@ -499,57 +505,32 @@ describe("an instance command", () => {
     })
   }, 15_000)
 
-  test("says a branch production no longer has is gone", async () => {
-    let gone = false
+  // The reverse proxy answers for a web server that is down, and nothing does once the preview is
+  // taken down. Guard check: drop either from `branchFailure` (`branch-use.ts`): the command reports
+  // an HTTP error, or an API that cannot be reached, and names no branch.
+  test("says the branch's preview did not answer, down or gone", async () => {
+    let down = false
     const branch = branchServer({
-      answer: () => (gone ? new Response("No branch runs here.", { status: 404 }) : null),
+      answer: () => (down ? new Response("Bad gateway", { status: 502 }) : null),
     })
     const { apiUrl } = production(branch.origin)
     const { env } = await profileStore(apiUrl)
     await runCli(["use", "feature/churn"], env)
-    gone = true
+    const unavailable = {
+      code: "branch_unavailable",
+      message: `feature/churn's preview did not answer at ${branch.origin}.`,
+      hint: "Run 'sixb branches' to see whether it is still deployed. Run 'sixb use production' to work on production meanwhile.",
+    }
 
-    const run = await runCli(["project", "show"], env)
+    down = true
+    const failing = await runCli(["project", "show"], env)
+    expect(failing.exitCode).toBe(3)
+    expect(reported(failing.stderr).error).toEqual({ ...unavailable, status: 502 })
 
-    expect(reported(run.stderr)).toEqual({
-      error: {
-        code: "branch_unavailable",
-        status: 404,
-        message: "feature/churn is no longer next to production.",
-        hint: "Run 'sixb branches create feature/churn' to create it again. Run 'sixb use production' to work on production meanwhile.",
-      },
-    })
-  }, 15_000)
-
-  // A stopped branch keeps its data, and its preview host says it isn't running: the command
-  // says how to start it. Guard check: drop the "isn't running" case from `branchFailure`
-  // (`branch-use.ts`): production's own sentence comes out as an HTTP error.
-  test("says a branch stopped in its sandbox isn't running, and how to start it", async () => {
-    let stopped = false
-    const branch = branchServer({
-      answer: () =>
-        stopped
-          ? new Response("This branch isn't running. Whoever works on it can start it.", {
-              status: 503,
-            })
-          : null,
-    })
-    const { apiUrl } = production(branch.origin)
-    const { env } = await profileStore(apiUrl)
-    await runCli(["use", "feature/churn"], env)
-    stopped = true
-
-    const run = await runCli(["project", "show"], env)
-
-    expect(run.exitCode).toBe(3)
-    expect(reported(run.stderr)).toEqual({
-      error: {
-        code: "branch_unavailable",
-        status: 503,
-        message: "feature/churn isn't running in its sandbox.",
-        hint: "Run 'sixb branches start feature/churn' to start it. Run 'sixb use production' to work on production meanwhile.",
-      },
-    })
+    await branch.stop()
+    const gone = await runCli(["project", "show"], env)
+    expect(gone.exitCode).toBe(3)
+    expect(reported(gone.stderr).error).toEqual(unavailable)
   }, 15_000)
 
   // `--token` is a production credential: it never goes to the branch. Guard check: route by the
@@ -601,8 +582,8 @@ describe("an instance command", () => {
     expect((await stored(renewed.store))?.branch?.token?.value).toBe("sixb_at_1")
   }, 15_000)
 
-  // A refresh of the branch makes its database anew: the token it held is refused, and the
-  // command gets a new one and goes through, without a word. Guard check: drop the 401 branch
+  // A preview deployed on a new copy knows none of the old one's tokens: the one held is refused, and
+  // the command gets a new one and goes through, without a word. Guard check: drop the 401 branch
   // from `ApiClient.fetch` (`api-client.ts`).
   test("asks for a new token when the branch refuses the one it holds", async () => {
     const branch = branchServer()
@@ -624,33 +605,10 @@ describe("an instance command", () => {
     expect((await stored(store))?.branch?.token?.value).toBe("sixb_at_2")
   }, 15_000)
 
-  test("says plainly that the branch is starting", async () => {
-    let starting = false
-    const branch = branchServer({
-      answer: () =>
-        starting
-          ? new Response("The branch is starting. Reload in a moment.", { status: 503 })
-          : null,
-    })
-    const { apiUrl } = production(branch.origin)
-    const { env } = await profileStore(apiUrl)
-    await runCli(["use", "feature/churn"], env)
-    starting = true
-
-    expect(reported((await runCli(["project", "show"], env)).stderr)).toEqual({
-      error: {
-        code: "branch_unavailable",
-        status: 503,
-        message: "feature/churn is starting in production.",
-        hint: "Try again in a moment: 'sixb branches' says how it stands.",
-      },
-    })
-  }, 15_000)
-
   test("says plainly why production would not sign it in again", async () => {
     const branch = branchServer()
     let refuse = false
-    const { apiUrl } = production(branch.origin, () => (refuse ? notRunning() : null))
+    const { apiUrl } = production(branch.origin, () => (refuse ? notDeployed() : null))
     const { env } = await profileStore(apiUrl)
     await runCli(["use", "feature/churn"], env)
     branch.forget()
@@ -659,7 +617,7 @@ describe("an instance command", () => {
     const run = await runCli(["project", "show"], env)
 
     expect(run.exitCode).toBe(3)
-    expect(reported(run.stderr).error).toMatchObject({ status: 400, message: NOT_RUNNING })
+    expect(reported(run.stderr).error).toMatchObject({ status: 400, message: NOT_DEPLOYED })
   }, 15_000)
 })
 

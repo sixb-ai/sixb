@@ -37,17 +37,6 @@ export class PgHostedBranchStorage implements HostedBranchStorage {
     return row ? parseBranchRow(row) : null
   }
 
-  async getByNamespace(input: {
-    readonly projectId: string
-    readonly namespace: string
-  }): Promise<HostedBranchRecord | null> {
-    const [row] = await this.sql<PgBranchRow[]>`
-      SELECT * FROM hosted_branches
-      WHERE project_id = ${input.projectId} AND record->>'namespace' = ${input.namespace}
-    `
-    return row ? parseBranchRow(row) : null
-  }
-
   async list(input: { readonly projectId: string }): Promise<readonly HostedBranchRecord[]> {
     const rows = await this.sql<PgBranchRow[]>`
       SELECT * FROM hosted_branches WHERE project_id = ${input.projectId} ORDER BY name COLLATE "C"
@@ -93,10 +82,11 @@ export class PgHostedBranchStorage implements HostedBranchStorage {
   }
 
   /** A copy added meanwhile fails the statement on its foreign key, rather than be left behind. */
-  async delete(input: HostedBranchRef): Promise<boolean> {
+  async delete(input: HostedBranchRef & { readonly revision: number }): Promise<boolean> {
     const rows = await this.sql`
       DELETE FROM hosted_branches AS branch
       WHERE project_id = ${input.projectId} AND name = ${input.name}
+        AND revision = ${input.revision}
         AND NOT EXISTS (
           SELECT 1 FROM hosted_branch_copies AS copy
           WHERE copy.project_id = branch.project_id AND copy.branch = branch.name

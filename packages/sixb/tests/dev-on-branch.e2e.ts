@@ -11,15 +11,22 @@ import {
   resolveAuthorizationContext,
   SixbHost,
 } from "@sixb/core"
+import {
+  BRANCH_COPIED_AT_ENV,
+  BRANCH_KEY_ENV,
+  BRANCH_PUBLIC_ORIGIN_ENV,
+  branchNamespaceName,
+} from "@sixb/core/internal/branches"
+import { branchModeEnv } from "@sixb/core/internal/runtime"
 import { createTestSixb } from "@sixb/core/testing"
 import { DuckLakeStorage } from "@sixb/ducklake"
 import { PostgresStorage } from "@sixb/pg"
-import { LocalSandboxFactory } from "@sixb/sandboxes-local"
 import { SixbServer } from "@sixb/server"
 
 // `sixb dev --branch`, for real: production on PostgreSQL behind TLS, with a DuckLake lake on a
-// PostgreSQL catalog, its branch worker making the copies and running the git branch in a local
-// sandbox; then the CLI itself, as developers signed in to production run it in their checkouts.
+// PostgreSQL catalog, and its branch worker making the copies; then the CLI itself, as developers
+// signed in to production run it in their checkouts. The branch's preview is its web server alone,
+// started here as its deploy starts it: `deploy-preview.e2e.ts` runs the deploy itself.
 // Each computer reads production's values from the project's env source, and opens production's own
 // storage on its person's copy: what it serves is read from its local API, what it wrote from
 // production's providers, on the copy and off it, and its end from production's rows.
@@ -38,8 +45,6 @@ import { SixbServer } from "@sixb/server"
 //   fails.
 // - the `ended` handler in `openSession` (`dev-supervisor.ts`): a deleted copy leaves `sixb dev`
 //   running, and the fourth test fails.
-// - the hold in `branchOutput.write` (`branch-output.ts`): what the dev process says as it stops
-//   may reach the screen before the sentence that says why, and the fourth test fails.
 // - the `hint` given to the supervisor (`commands/dev.ts`), or asking it at every restart
 //   (`dev-supervisor.ts`): the fifth test fails. That a signed-out `sixb dev` asks production
 //   nothing is the unit test's (`dev-on-branch.test.ts`): production would refuse it anyway.
@@ -50,8 +55,9 @@ import { SixbServer } from "@sixb/server"
 //
 // `sixb use` reaches the branch on its preview origin, `https://<namespace>.shop-preview.test`,
 // which resolves nowhere: the CLI goes through a proxy here, as a wildcard DNS record would send it,
-// to a TLS front with a certificate for the preview domain, which hands each request to
-// production's API with its host, as production's own server for `*.shop-preview.test` does.
+// to a TLS front with a certificate for the preview domain, which hands each request to the
+// preview's web server, as Caddy does beside a deployed one. Production, which runs in this
+// process, reaches it through this process's `fetch`.
 
 const COMPOSE_FILE = join(import.meta.dir, "fixtures/branch-postgres/docker-compose.yml")
 const COMPOSE_PROJECT = `sixb-dev-on-branch-${process.pid}`
@@ -63,12 +69,13 @@ const cliEntry = resolve(import.meta.dir, "../src/index.ts")
 const projectId = "shop"
 const BRANCH = "feature/churn"
 const PREVIEW_DOMAIN = "shop-preview.test"
+const PREVIEW_HOST = `${branchNamespaceName(BRANCH)}.${PREVIEW_DOMAIN}`
 /** Production's sales: past the 10 rows DuckLake inlines, so the branch's own write is a file. */
 const SALES = 40
 
-/** Docker, the clone, the copy and two starts of the project: minutes on a slow runner. */
+/** Docker, two clones and production's data: minutes on a slow runner. */
 const SETUP_MS = 180_000
-/** Production makes the copy, then the project starts on it: here, or in the sandbox. */
+/** Production makes the copy, then the project starts on it. */
 const STARTED_MS = 180_000
 const STEP_MS = 60_000
 
@@ -79,7 +86,7 @@ let work = ""
 /** Bo's own checkout, on his computer. */
 let boWork = ""
 let lakeData = ""
-/** Production's values, as its worker gives them to the sandbox. */
+/** Production's values, as the project's env source gives them. */
 let productionValues: Record<string, string> = {}
 let apiUrl = ""
 let storage: PostgresStorage
@@ -357,8 +364,8 @@ beforeAll(async () => {
     pipelines: [project.totals],
     groups: [project.staff],
     roles: project.roles,
-    source: { repository: origin, previewDomain: PREVIEW_DOMAIN },
-    sandboxes: new LocalSandboxFactory({ isolation: "none" }),
+    source: { repository: origin },
+    previewDomain: PREVIEW_DOMAIN,
     storage,
     lakeStorage: new DuckLakeStorage({
       catalog: {
@@ -374,7 +381,7 @@ beforeAll(async () => {
       dataPath: lakeData,
     }),
     broker: new InMemoryBroker(),
-    blobStorage: new LocalBlobStorage({ basePath: productionValues.FILES_PATH }),
+    blobStorage: new LocalBlobStorage({ basePath: join(directory, "files") }),
     auth: { id: "test", kind: "dev" },
   })
   for (const migrator of storage.migrators) await migrator.migrate()
@@ -421,10 +428,11 @@ beforeAll(async () => {
   await server.start()
   cleanups.push(() => server.stop({ timeoutMs: 0 }))
 
-  const worker = new BranchWorker(production, { productionEnv: async () => productionValues })
+  const worker = new BranchWorker(production)
   await worker.start()
   cleanups.push(() => worker.stop())
 
+  routePreviewOrigin()
   configHome = await signedInHome("usr_ada")
   boConfigHome = await signedInHome("usr_bo")
 }, SETUP_MS)
@@ -613,8 +621,6 @@ async function until<T>(read: () => Promise<T>, done: (value: T) => boolean, ms 
   }
 }
 
-const row = () => storage.hostedBranches.get({ projectId, name: BRANCH })
-
 /** The copy a person runs the branch on, or its preview's: null for none. */
 async function copyOf(holder: "usr_ada" | "usr_bo" | "preview") {
   const copies = await storage.hostedBranches.listCopies({ projectId, branch: BRANCH })
@@ -687,18 +693,17 @@ const here = (dev: DevProcess): Reached => ({
   headers: async () => ({ authorization: `Bearer ${await signedIn(dev)}` }),
 })
 
-/** The branch's preview, on its own host at production's API, as Ada signs a program into it. */
+/** The branch's preview, as Ada signs a program into it. */
 async function preview(): Promise<Reached> {
   const { origin, code } = await branchesAs("usr_ada").signInCli(BRANCH)
-  const host = new URL(origin).host
 
-  const response = await fetch(new URL("/api/branch-handover/token", apiUrl), {
+  const response = await fetch(new URL("/api/branch-handover/token", origin), {
     method: "POST",
-    headers: { host, "content-type": "application/json" },
+    headers: { "content-type": "application/json" },
     body: JSON.stringify({ code, clientName: "e2e" }),
   })
   const { token } = (await response.json()) as { token: string }
-  return { apiUrl, headers: async () => ({ host, authorization: `Bearer ${token}` }) }
+  return { apiUrl: origin, headers: async () => ({ authorization: `Bearer ${token}` }) }
 }
 
 /** `path` on a runtime of the branch. */
@@ -728,11 +733,105 @@ const shipOrder = (on: Reached, primaryId: string) =>
     body: JSON.stringify({ subject: { kind: "object", objectTypeId: "order", primaryId } }),
   })
 
-// ─── The preview domain ──────────────────────────────────────────────────────
+// ─── The preview ─────────────────────────────────────────────────────────────
+
+/** Where the preview's web server listens, and how to end it. Null while none is deployed. */
+let deployedPreview: { readonly port: number; stop(): Promise<void> } | null = null
+
+/** A request for the preview's origin, at its web server, as Caddy hands it on. */
+function toPreview(request: Request, send = fetch): Promise<Response> {
+  if (!deployedPreview) return Promise.resolve(new Response(null, { status: 502 }))
+
+  const { pathname, search } = new URL(request.url)
+  const headers = new Headers(request.headers)
+  headers.set("host", PREVIEW_HOST)
+  return send(`http://127.0.0.1:${deployedPreview.port}${pathname}${search}`, {
+    method: request.method,
+    headers,
+    body: request.body,
+    redirect: "manual",
+  })
+}
+
+/** Sends this process's own requests for the preview's origin to its web server. */
+function routePreviewOrigin(): void {
+  const real = globalThis.fetch
+  const routed = (...args: Parameters<typeof fetch>) => {
+    const url = new URL(args[0] instanceof Request ? args[0].url : String(args[0]))
+    return url.hostname === PREVIEW_HOST ? toPreview(new Request(...args), real) : real(...args)
+  }
+  globalThis.fetch = Object.assign(routed, real)
+  cleanups.push(() => {
+    globalThis.fetch = real
+  })
+}
 
 /**
- * `*.shop-preview.test` as a deployment serves it: a wildcard certificate in front of production's
- * API, which reads the host. What the CLI needs to reach it: a proxy and the certificate's CA.
+ * Deploys the branch's preview as `sixb deploy --preview` does: it asks production for its copy,
+ * runs the branch's code on it with the project's preview values, then says so.
+ */
+async function deployPreview(): Promise<void> {
+  const { previews } = branchesAs("usr_ada")
+  await previews.create(BRANCH)
+  const answer = await until(
+    () => previews.open(BRANCH),
+    ({ status }) => status === "open",
+    STARTED_MS
+  )
+  if (answer.status !== "open") throw new Error("The preview's copy did not open.")
+  const { copy, login, key, takenAt } = answer.opened
+
+  // The API alone, which no build comes before.
+  const origin = `https://${PREVIEW_HOST}`
+  const args = ["serve", "web", "--api-only", "--no-migrate", "--public-origin", origin]
+
+  const port = await freePort()
+  const env = {
+    PATH: process.env.PATH ?? "",
+    HOME: process.env.HOME ?? "",
+    TMPDIR: process.env.TMPDIR ?? "/tmp",
+    CI: "1",
+    NO_COLOR: "1",
+    ...previewValues,
+    ...branchModeEnv({ branch: { name: BRANCH, copy }, login }),
+    [BRANCH_KEY_ENV]: key,
+    [BRANCH_COPIED_AT_ENV]: takenAt.toISOString(),
+    [BRANCH_PUBLIC_ORIGIN_ENV]: origin,
+  }
+  const log = join(directory, `preview-${port}.log`)
+  const proc = Bun.spawn(["bun", cliEntry, ...args, "--port", String(port)], {
+    cwd: work,
+    env,
+    stdout: Bun.file(log),
+    stderr: Bun.file(log),
+  })
+  const stop = async () => {
+    deployedPreview = null
+    proc.kill("SIGKILL")
+    await proc.exited
+  }
+  cleanups.push(stop)
+
+  await until(
+    async () => {
+      if (proc.exitCode !== null) throw new Error(await readFile(log, "utf8"))
+      return (await fetch(`http://127.0.0.1:${port}/ready`).catch(() => null))?.ok ?? false
+    },
+    (ready) => ready
+  )
+  deployedPreview = { port, stop }
+  await previews.deployed(BRANCH, { commit: await git(work, "rev-parse", "HEAD") })
+}
+
+/** Takes the preview down, its copy with it, as `sixb deploy --destroy-preview` does. */
+async function destroyPreview(): Promise<void> {
+  await deployedPreview?.stop()
+  await branchesAs("usr_ada").previews.close(BRANCH)
+}
+
+/**
+ * `*.shop-preview.test` as a wildcard record and Caddy serve it: a certificate in front of the
+ * preview's web server. What the CLI needs to reach it: a proxy and the certificate's CA.
  */
 async function previewDomain(): Promise<Record<string, string>> {
   const certificates = join(directory, "preview-tls")
@@ -761,7 +860,6 @@ async function previewDomain(): Promise<Record<string, string>> {
     certificates
   )
 
-  // The TLS end of the wildcard record: production's API, host and all.
   const front = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -769,15 +867,7 @@ async function previewDomain(): Promise<Record<string, string>> {
       cert: Bun.file(join(certificates, "leaf.pem")),
       key: Bun.file(join(certificates, "leaf.key")),
     },
-    fetch(request) {
-      const url = new URL(request.url)
-      return fetch(`${apiUrl}${url.pathname}${url.search}`, {
-        method: request.method,
-        headers: request.headers,
-        body: request.body,
-        redirect: "manual",
-      })
-    },
+    fetch: (request) => toPreview(request),
   })
   cleanups.push(() => front.stop(true))
 
@@ -886,7 +976,6 @@ describe("sixb dev --branch", () => {
       const copy = await copyOf("usr_ada")
       expect(copy?.name).toMatch(/^feature\/churn@[0-9a-f]{8}$/)
       expect(copy?.runtime).toMatchObject({ userId: "usr_ada", endedAt: null })
-      expect((await row())?.wanted).toBe("stopped")
       expect(await copyOf("preview")).toBeNull()
 
       // Its dev process runs the branch as production runs, with production's values in memory and
@@ -958,10 +1047,12 @@ describe("sixb dev --branch", () => {
   test(
     "runs beside the branch's preview and Bo's own run, none of them seeing the others' writes",
     async () => {
-      // Three runtimes of one branch at once: Ada's computer, Bo's, and production's sandbox.
-      expect((await sixb(["branches", "start", BRANCH, "--json"], {})).code).toBe(0)
-      const [adasDev, bosDev] = await Promise.all([devOnBranch(), devOnBranch([], bos())])
-      await until(row, (current) => current?.state === "ready", STARTED_MS)
+      // Three runtimes of one branch at once: Ada's computer, Bo's, and the project's server.
+      const [adasDev, bosDev] = await Promise.all([
+        devOnBranch(),
+        devOnBranch([], bos()),
+        deployPreview(),
+      ])
 
       const [ada, bo, previewed] = [here(adasDev), here(bosDev), await preview()]
       const names = await Promise.all(
@@ -994,7 +1085,7 @@ describe("sixb dev --branch", () => {
       expect(await bosDev.stop("SIGINT")).toBe(0)
       expect(await orders(ada)).toEqual(["ord-1:shipped", "ord-2:-"])
       expect((await copyOf("usr_ada"))?.runtime?.endedAt).toBeNull()
-      expect((await row())?.state).toBe("ready")
+      expect(await orders(previewed)).toEqual(["ord-1:shipped", "ord-2:shipped"])
       expect(await adasDev.stop("SIGINT")).toBe(0)
     },
     STARTED_MS * 3 + STEP_MS
@@ -1041,16 +1132,13 @@ describe("sixb dev --branch", () => {
       // Bo, who manages branches too, deletes her copy.
       await branchesAs("usr_bo").copies.delete(copy)
 
-      // At its next word, Ada's `sixb dev` stops, and says why, and nothing else: not what its dev
-      // process said as it stopped.
+      // At its next word, Ada's `sixb dev` stops, and its last lines say why. The copy's data stays
+      // until it has: its dev process loses no connection under it, and says no error.
       await dev.line(/no longer runs on its copy/)
       expect(await dev.stop(null)).toBe(1)
       const lines = dev.output().split("\n")
-      const ready = lines.findIndex((line) => line.startsWith("[SixbDev] Ready"))
-      const since = lines.slice(ready + 1)
-      const noise = /^\s+at |error|unhandled|closed|exited/i
-      expect(since.filter((line) => noise.test(line))).toEqual([])
-      expect(since.slice(-2)).toEqual([
+      expect(lines.filter((line) => /^\s+at |error|unhandled/i.test(line))).toEqual([])
+      expect(lines.slice(-2)).toEqual([
         "[SixbDev] This runtime no longer runs on its copy of production: it was deleted.",
         "[SixbDev] Run `sixb dev --branch feature/churn` again to go on.",
       ])
@@ -1061,7 +1149,7 @@ describe("sixb dev --branch", () => {
         (left) => left === null
       )
       expect(await copyOf("usr_bo")).not.toBeNull()
-      expect((await row())?.state).toBe("ready")
+      expect(await copyOf("preview")).not.toBeNull()
     },
     STARTED_MS * 2 + 2 * STEP_MS
   )
@@ -1113,9 +1201,7 @@ describe("sixb dev --branch", () => {
   test(
     "sends sixb objects to the branch's preview, or to this computer while it runs the branch, until sixb use production",
     async () => {
-      // Its preview runs since the second test, which shipped both orders there.
-      await until(row, (current) => current?.state === "ready", STARTED_MS)
-      const { namespace } = (await row())!
+      // Its preview is deployed since the second test, which shipped both orders there.
       const env = await previewDomain()
       const onPreview = ["ord-1:shipped", "ord-2:shipped"]
       const onProduction = ["ord-1:-", "ord-2:-"]
@@ -1128,7 +1214,7 @@ describe("sixb dev --branch", () => {
         using: "branch",
         branch: BRANCH,
         reached: "origin",
-        url: `https://${namespace}.${PREVIEW_DOMAIN}`,
+        url: `https://${PREVIEW_HOST}`,
       })
       // The branch's token, kept on Ada's profile, in her file alone.
       const config = await readFile(join(configHome, "sixb", "config.json"), "utf8")
@@ -1156,8 +1242,8 @@ describe("sixb dev --branch", () => {
 
       // `sixb preview` opens the one people share all the same. `--local` asks this computer's run,
       // which has no app to open: the project has no `app/`.
-      const hosted = await sixb(["preview", BRANCH, "--json"], env)
-      expect(new URL(JSON.parse(hosted.stdout).url).host).toBe(`${namespace}.${PREVIEW_DOMAIN}`)
+      const shared = await sixb(["preview", BRANCH, "--json"], env)
+      expect(new URL(JSON.parse(shared.stdout).url).host).toBe(PREVIEW_HOST)
       const locally = await sixb(["preview", BRANCH, "--local", "--json"], env)
       expect(locally.stderr).toContain("no app of the branch serves on this computer yet")
 
@@ -1165,16 +1251,10 @@ describe("sixb dev --branch", () => {
       expect(await dev.stop("SIGINT")).toBe(0)
       expect(await listedOrders(env)).toMatchObject({ orders: onPreview, went: `→ ${BRANCH}` })
 
-      // A refresh: a new copy, the old token with it. The command signs in again on its own,
-      // and reads the new copy.
-      const before = (await copyOf("preview"))?.takenAt?.getTime() ?? 0
-      expect((await sixb(["branches", "refresh", BRANCH, "--yes", "--json"], env)).code).toBe(0)
-      await until(
-        () => copyOf("preview"),
-        (copy) => (copy?.takenAt?.getTime() ?? 0) > before,
-        STARTED_MS
-      )
-      await until(row, (current) => current?.state === "ready", STARTED_MS)
+      // Deployed again on a new copy, the old token gone with the old one. The command signs in again
+      // on its own, and reads the new copy.
+      await destroyPreview()
+      await deployPreview()
       const refreshed = await listedOrders(env)
       expect(refreshed).toMatchObject({ orders: onProduction, went: `→ ${BRANCH}` })
       const renewed = JSON.parse(await readFile(join(configHome, "sixb", "config.json"), "utf8"))

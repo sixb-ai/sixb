@@ -238,7 +238,7 @@ counting what each holds, then Logs and Branches.
 | Ontology | Actions | `/console/actions` | Each action with its latest run, applied from its card; **Runs** lists every action run, filtered by action and status |
 | Ontology | Workflows | `/console/workflows` | Each workflow with its latest run |
 | | Logs | `/console/logs` | Logs as runs write them, filtered by kind and level and searchable |
-| | Branches | `/console/branches` | The [git branches production runs](../deployment/branches.md), live: **Open** one signed in, refresh it from production, stop or delete it |
+| | Branches | `/console/branches` | The [branches next to production](../deployment/branches.md) and their copies of its data: **Open** a preview signed in, delete a copy or a branch |
 
 Each item opens a page under its list, such as `/console/syncs/crm-accounts`. As with Settings, a
 page of your own at the same path replaces the built-in one.

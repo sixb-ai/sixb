@@ -99,9 +99,7 @@ const MODEL_COMMANDS = `Models:
 
 const BRANCH_COMMANDS = `Branches, next to production:
   sixb branches                       The branches next to production, and how each stands
-  sixb branches create [name]         Create a git branch's preview, on a copy of production's data
-  sixb branches start|stop [name]     Start a branch's preview, or stop it
-  sixb branches refresh|delete [name] Copy production's data again for a preview, or delete a branch
+  sixb branches delete [name]         Delete a branch, with every copy of production on it
   sixb preview [name]                 Open a branch's preview, signed in
   sixb use <branch>|production        Send instance commands to a branch, or back to production`
 
@@ -592,35 +590,27 @@ Manage personal access tokens. Creating a token requires a signed-in session (\`
 Manage service accounts and their access tokens.`,
   branches: `Usage:
   sixb branches [--json]
-  sixb branches create [name] [--json]
-  sixb branches start [name] [--json]
-  sixb branches stop [name] [--json]
-  sixb branches refresh [name] [--yes] [--json]
   sixb branches delete [name] [--yes] [--json]
 
 The branches next to production, as you see them, with their copies of production's data: how old
-each one is, whose it is, and where it runs. A name defaults to the current git branch.
+each one is, whose it is, and what runs on it. \`sixb dev --branch\` runs a branch on your computer,
+on a copy of your own; \`sixb deploy --preview <branch>\` deploys its preview, on another.
 
-\`create\` copies production's data for the git branch's preview; nothing runs yet. \`start\` starts
-the preview, which runs the git branch you pushed; \`stop\` stops it, and its data stays. \`refresh\`
-gets production's data again and discards what the preview wrote. \`sixb dev --branch\` runs the
-branch on your computer, on a copy of your own, which none of these change.
-
-\`delete\` drops the branch: its preview and everyone's copies. It and \`refresh\` ask first; --yes
-answers for you. A copy of yours that nobody ran for 7 days is deleted, and a branch after 14.`,
+\`delete\` drops the branch: everyone's copies, and what its deployed preview runs on. It asks
+first; --yes answers for you. A name defaults to the current git branch. A copy of yours that nobody
+ran for 7 days is deleted on its own.`,
   preview: `Usage:
   sixb preview [name] [--local] [--json]
 
-Signs you into a branch's preview through production, and opens it in your browser. A branch that
-has no preview running yet is created if needed, then started from its last push. With --local, it
-opens the branch as \`sixb dev --branch\` runs it on this computer. The link lets one browser in,
-once, within a minute: where no browser opens, it is printed instead. A name defaults to the current
-git branch.`,
+Signs you into a branch's deployed preview through production, and opens it in your browser. With
+--local, it opens the branch as \`sixb dev --branch\` runs it on this computer. The link lets one
+browser in, once, within a minute: where no browser opens, it is printed instead. A name defaults to
+the current git branch.`,
   use: `Usage:
   sixb use [<branch>|production] [--profile <name>] [--json]
 
-Sends the profile's instance commands (\`sixb objects\`, \`sixb actions\`…) to a branch that runs
-next to production, as you, until \`sixb use production\`. Alone, it says where they go now. The
+Sends the profile's instance commands (\`sixb objects\`, \`sixb actions\`…) to a branch's deployed
+preview, as you, until \`sixb use production\`. Alone, it says where they go now. The
 choice is the profile's, never git's. While \`sixb dev --branch\` runs the branch on this
 computer, they go to it there.`,
   shares: `Usage:

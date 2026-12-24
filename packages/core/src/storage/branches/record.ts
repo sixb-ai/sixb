@@ -9,15 +9,8 @@ import type {
   HostedBranchCopyRuntime,
   HostedBranchCopyWanted,
   HostedBranchDeployment,
-  HostedBranchError,
-  HostedBranchNotice,
   HostedBranchRecord,
-  HostedBranchState,
-  HostedBranchWanted,
 } from "./types"
-
-const STATES: readonly HostedBranchState[] = ["stopped", "starting", "ready", "failed"]
-const WANTED: readonly HostedBranchWanted[] = ["running", "stopped", "deleted"]
 
 /** The branch with `changes` written over it, one revision on. */
 export function applyBranchChanges(
@@ -46,35 +39,18 @@ export function parseBranchRow(row: {
 }): HostedBranchRecord {
   const name = String(row.name)
   const value = storedRecord(row.record, (reason) => corrupt("branch", name, reason))
-  const state = value.state as HostedBranchState
-  const wanted = value.wanted as HostedBranchWanted
-  if (!STATES.includes(state)) throw corrupt("branch", name, "state is unknown")
-  if (!WANTED.includes(wanted)) throw corrupt("branch", name, "wanted is unknown")
 
   return {
     projectId: String(row.project_id),
     name,
     namespace: String(value.namespace),
-    wanted,
-    state,
     createdBy: parsePrincipal(value.createdBy),
     key: String(value.key),
-    port: typeof value.port === "number" ? value.port : null,
-    sandbox: nullableString(value.sandbox),
-    url: nullableString(value.url),
-    generation: typeof value.generation === "number" ? value.generation : null,
-    commit: nullableString(value.commit),
-    error: parseError(value.error),
     remoteCommit: nullableString(value.remoteCommit),
-    remoteError: nullableString(value.remoteError),
-    notices: parseNotices(value.notices),
+    remoteUrl: nullableString(value.remoteUrl),
     deployment: parseDeployment(value.deployment),
-    owner: nullableString(value.owner),
-    leaseExpiresAt: nullableDate(value.leaseExpiresAt),
     createdAt: new Date(String(value.createdAt)),
     updatedAt: new Date(String(value.updatedAt)),
-    openedAt: new Date(String(value.openedAt)),
-    lastSeenAt: new Date(String(value.lastSeenAt)),
     revision: Number(row.revision),
   }
 }
@@ -203,25 +179,6 @@ function parseRuntime(value: unknown): HostedBranchCopyRuntime | null {
     lastSeenAt: new Date(String(runtime.lastSeenAt)),
     endedAt: nullableDate(runtime.endedAt),
   }
-}
-
-function parseError(value: unknown): HostedBranchError | null {
-  if (typeof value !== "object" || value === null) return null
-
-  const { message, file } = value as Record<string, unknown>
-  return { message: String(message), ...(typeof file === "string" ? { file } : {}) }
-}
-
-const NOTICES: readonly HostedBranchNotice["code"][] = ["machine-ended"]
-
-function parseNotices(value: unknown): readonly HostedBranchNotice[] {
-  if (!Array.isArray(value)) return []
-
-  return value.flatMap((entry) => {
-    const { code, message } = (entry ?? {}) as Record<string, unknown>
-    const known = NOTICES.find((candidate) => candidate === code)
-    return known ? [{ code: known, message: String(message) }] : []
-  })
 }
 
 /** A row's record, as text (SQLite) or parsed (jsonb). */

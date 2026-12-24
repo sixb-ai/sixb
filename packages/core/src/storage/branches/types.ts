@@ -2,10 +2,9 @@ import type { AuthorizablePrincipal } from "../../execution/types"
 import type { BranchLogin } from "../../provider-branches"
 
 /**
- * A git branch of the project next to production. Its code runs on copies of production's data,
- * one per runtime ({@link HostedBranchCopyRecord}): the preview's, which a branch worker runs in a
- * sandbox while `wanted` says so, and one per person or conversation that works on it. The worker
- * holding the lease works toward what is wanted and writes what it finds.
+ * A git branch of the project next to production. Its code runs on copies of production's data, one
+ * per runtime ({@link HostedBranchCopyRecord}): its preview's, and one per person or conversation
+ * that works on it. The row lives as long as one of them does.
  * `packages/core/src/branches/README.md` describes the lifecycle.
  */
 export interface HostedBranchRecord {
@@ -14,92 +13,33 @@ export interface HostedBranchRecord {
   readonly name: string
   /**
    * The branch's name where a name must be lowercase, digits and dashes: its preview's host
-   * (`<namespace>.<previewDomain>`) and its sandbox's name.
+   * (`<namespace>.<previews.domain>`), and what its preview is deployed under.
    */
   readonly namespace: string
-  /** Whether its sandbox runs it, or whether it is being deleted. */
-  readonly wanted: HostedBranchWanted
-  /** Where its sandbox's runtime is. */
-  readonly state: HostedBranchState
-  /** Who created it: a person, or the service account that deploys its preview. */
+  /** Who first asked for one of its copies: a person, or the service account that deploys it. */
   readonly createdBy: AuthorizablePrincipal
-  /** What the branch's runtime asks every request for. Only production holds it. */
+  /** What production signs people into its preview with. Only the two of them hold it. */
   readonly key: string
   /**
-   * The port the runtime listens on in its sandbox, drawn when the sandbox is made and kept with
-   * it: null while it has none.
-   */
-  readonly port: number | null
-  /** The sandbox provider's name for its saved state, once it was created. */
-  readonly sandbox: string | null
-  /** Where production reaches the runtime, while it runs. */
-  readonly url: string | null
-  /** The runtime's generation: each change that reaches its checkout starts a new one. */
-  readonly generation: number | null
-  /** The checkout's commit the runtime serves. */
-  readonly commit: string | null
-  /** Why its sandbox's runtime isn't serving. */
-  readonly error: HostedBranchError | null
-  /**
-   * The git branch's head on the remote, as the worker last read it; null until it has. Its
-   * sandbox runs once the remote has it, and the branch ends once the remote no longer does.
+   * The git branch's head on the remote, as a worker last read it; null until the remote has it.
+   * The branch's copies go once the remote had it and no longer does.
    */
   readonly remoteCommit: string | null
-  /**
-   * Why the worker's last read of the remote failed, such as a private repository read without
-   * credentials; null once a read succeeds. Written to branches that wait for the remote.
-   */
-  readonly remoteError: string | null
-  /** What its creator should know about its sandbox, such as a machine that reached its limit. */
-  readonly notices: readonly HostedBranchNotice[]
-  /**
-   * The preview `sixb deploy --preview` runs for it, or null. It runs on the preview's copy and
-   * where the project's previews run, apart from its sandbox.
-   */
+  /** The repository `remoteCommit` was read from: the project may name another one since. */
+  readonly remoteUrl: string | null
+  /** The preview `sixb deploy --preview` runs for it, or null. */
   readonly deployment: HostedBranchDeployment | null
-  /** The worker holding the branch, until `leaseExpiresAt`. */
-  readonly owner: string | null
-  readonly leaseExpiresAt: Date | null
   readonly createdAt: Date
   readonly updatedAt: Date
-  /** When someone last created, started or refreshed its preview. */
-  readonly openedAt: Date
-  /**
-   * When someone last used its preview: asked for it, or reached it. Its sandbox stops after 20
-   * minutes without use. The branch is deleted once neither it nor any of its copies was used for
-   * 14 days, unless its preview is deployed.
-   */
-  readonly lastSeenAt: Date
   /** Grows by one with every write: `update` compares it to tell a stale write from a fresh one. */
   readonly revision: number
 }
-
-/**
- * `running`: its sandbox runs it. `stopped`: nothing runs in its sandbox, its copies stay.
- * `deleted`: its sandbox and each of its copies are dropped, then its row.
- */
-export type HostedBranchWanted = "running" | "stopped" | "deleted"
 
 /** The code a deployed preview runs. */
 export interface HostedBranchDeployment {
   readonly commit: string
   readonly deployedAt: Date
   readonly deployedBy: AuthorizablePrincipal
-}
-
-/** Where a branch's sandbox runtime is: stopped, starting, serving, or failed. */
-export type HostedBranchState = "stopped" | "starting" | "ready" | "failed"
-
-/** Why a branch's runtime isn't serving, with the project file the error points at, if any. */
-export interface HostedBranchError {
-  readonly message: string
-  readonly file?: string
-}
-
-/** `machine-ended`: its sandbox reached its provider's time limit, and the branch stopped. */
-export interface HostedBranchNotice {
-  readonly code: "machine-ended"
-  readonly message: string
 }
 
 /**
@@ -207,11 +147,6 @@ export interface HostedBranchRef {
 
 export interface HostedBranchStorage {
   get(input: HostedBranchRef): Promise<HostedBranchRecord | null>
-  /** The branch whose preview host is `namespace`. */
-  getByNamespace(input: {
-    readonly projectId: string
-    readonly namespace: string
-  }): Promise<HostedBranchRecord | null>
   /** Every branch of the project, by name. */
   list(input: { readonly projectId: string }): Promise<readonly HostedBranchRecord[]>
   /** Adds the branch at revision 1. A name already taken returns that branch, unchanged. */
@@ -226,11 +161,8 @@ export interface HostedBranchStorage {
     input: HostedBranchRef & { readonly revision?: number; readonly at: Date },
     changes: HostedBranchChanges
   ): Promise<HostedBranchRecord | null>
-  /**
-   * Removes the row, unless the branch still has copies, and returns whether it did. Its sandbox is
-   * the caller's to remove first.
-   */
-  delete(input: HostedBranchRef): Promise<boolean>
+  /** Removes the row when the branch is still at `revision` and has no copy. Says whether it did. */
+  delete(input: HostedBranchRef & { readonly revision: number }): Promise<boolean>
 
   getCopy(input: HostedBranchRef): Promise<HostedBranchCopyRecord | null>
   /** The copies of a branch, or of every branch of the project, by name. */

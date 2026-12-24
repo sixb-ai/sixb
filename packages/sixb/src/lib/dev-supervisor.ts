@@ -1,26 +1,11 @@
 import { spawn } from "node:child_process"
 import { dirname, resolve } from "node:path"
 import type { DevOptions } from "../commands/dev-runner"
-import { type BranchOutput, branchOutput } from "./branch-output"
 import { DESKTOP_RUNNER_ENTRY, loadDesktop } from "./desktop"
-import { startBranchFront } from "./dev-branch"
 import { branchTitle, closedLine, type DevBranchEvent, type DevChildMessage } from "./dev-messages"
 import { type DevBranchSession, openInBrowser, withoutEnvFiles } from "./dev-on-branch"
 import { watchDevSource } from "./dev-watch"
 import { errorMessage } from "./errors"
-import { type HostedBranchRuntime, hostedBranchRuntime } from "./hosted-branch"
-
-/**
- * Who hears of the dev processes besides the terminal: a hosted branch's front, which answers
- * production with their state. The terminal gets the supervisor's `[SixbDev]` lines either way.
- */
-export interface DevListener {
-  /** A new dev process is about to start. */
-  starting(): void
-  message(message: DevChildMessage): void
-  exited(code: number | null): void
-  timedOut(timeout: DevTimeout): void
-}
 
 /** What the supervisor opens before the first dev process: this computer's copy on a branch. */
 export type DevSessionOpener = (hooks: {
@@ -32,25 +17,12 @@ export type DevSessionOpener = (hooks: {
 /** How long a dev process has to be ready. */
 export const DEV_STARTUP_TIMEOUT_MS = 60_000
 
-/** Why the supervisor stopped a dev process that did not become ready. */
-export interface DevTimeout {
-  readonly kind: "startup"
-  readonly message: string
-  readonly remediation: string
-}
-
-const STARTUP_TIMED_OUT: DevTimeout = {
-  kind: "startup",
-  message: "Startup timed out.",
-  remediation: "Edit a source file to retry.",
-}
-
 /** A dev process's startup deadline: its minute to say it is ready. */
-export function startupDeadline(onExpired: (timeout: DevTimeout) => void): {
+export function startupDeadline(onExpired: () => void): {
   observe(message: DevChildMessage): void
   clear(): void
 } {
-  const timer = setTimeout(() => onExpired(STARTUP_TIMED_OUT), DEV_STARTUP_TIMEOUT_MS)
+  const timer = setTimeout(onExpired, DEV_STARTUP_TIMEOUT_MS)
 
   return {
     observe(message) {
@@ -114,8 +86,6 @@ export async function runDevSupervisor(
   // The developer, signed into the branch once its first dev process serves the app: the branch
   // keeps the session across restarts.
   let signedIn: Promise<void> | null = null
-  // The branch's dev processes' lines: silent once the copy is no longer this computer's.
-  let childOutput: BranchOutput | null = null
   // No dev process starts before the copy is this computer's: a save meanwhile waits for it.
   let canStart = !input.branch
   const opening = new AbortController()
@@ -134,10 +104,6 @@ export async function runDevSupervisor(
     console.error(`[SixbDev] ${text}`)
   }
   const branchNews = branchLines()
-
-  // A hosted branch answers production through its front, which follows every dev process.
-  const hosted = hostedBranchRuntime()
-  const front = hosted ? startBranchFront({ ...branchFrontOptions(options, hosted), root }) : null
 
   function terminate(current: NonNullable<typeof child>, signal: NodeJS.Signals) {
     try {
@@ -187,9 +153,6 @@ export async function runDevSupervisor(
         // All saves before this spawn are already in its fresh module graph.
         pending = false
         clearTimeout(timer)
-        front?.listener.starting()
-        // A branch's dev process is piped through its gate; the others print to the terminal.
-        const output = childOutput ? "pipe" : "inherit"
         const bunOptions = session ? withoutEnvFiles(process.execArgv) : process.execArgv
         const proc = spawn(process.execPath, [...bunOptions, ...process.argv.slice(1)], {
           env: {
@@ -200,14 +163,8 @@ export async function runDevSupervisor(
             SIXB_DEV_READY: "",
           },
           detached: process.platform !== "win32",
-          stdio: ["ignore", output, output, "ipc"],
+          stdio: ["ignore", "inherit", "inherit", "ipc"],
         })
-        if (childOutput) {
-          const gate = childOutput
-          forwardLines(proc.stdout, (text) => gate.write(text, "stdout"))
-          forwardLines(proc.stderr, (text) => gate.write(text, "stderr"))
-        }
-
         const current = {
           process: proc,
           exited: new Promise<number | null>((resolve, reject) => {
@@ -220,7 +177,6 @@ export async function runDevSupervisor(
           if (!("type" in message)) return
           const said = message as DevChildMessage
           startup?.observe(said)
-          front?.listener.message(said)
           if (said.type === "ready" || said.type === "startup-error") spinning = false
           if (message.type === "ready") {
             const ready = () => console.log(`[SixbDev] Ready (pid ${proc.pid}). Watching ${root}`)
@@ -263,10 +219,9 @@ export async function runDevSupervisor(
         })
         child = current
         spinning = true
-        startup = startupDeadline((timeout) => {
+        startup = startupDeadline(() => {
           if (child === current) {
-            report(`${timeout.message} ${timeout.remediation}`)
-            front?.listener.timedOut(timeout)
+            report("Startup timed out. Edit a source file to retry.")
             terminate(current, "SIGKILL")
           }
         })
@@ -284,16 +239,7 @@ export async function runDevSupervisor(
             child = null
             appWatched = false
             if (stopping || restarting) return
-            const exited = () => {
-              report(`Dev process exited (${code}). Waiting for source changes.`)
-              front?.listener.exited(code)
-            }
-            // On a branch, it waits like an error: the branch's database going away ends it too.
-            if (childOutput) {
-              childOutput.report(() => {
-                if (!stopping) exited()
-              })
-            } else exited()
+            report(`Dev process exited (${code}). Waiting for source changes.`)
           })
           .catch(fail)
       }
@@ -408,19 +354,10 @@ export async function runDevSupervisor(
     }
 
     session = opened
-    childOutput = branchOutput({
-      confirm: () => opened.confirm(),
-      show: (text, stream) => {
-        if (stream === "stderr") console.error(text)
-        else console.log(text)
-      },
-    })
     canStart = true
     void opened.ended.then((reason) => {
       if (stopping) return
       sessionEnded = true
-      // What the dev process says of losing the branch's database is not news: this is.
-      childOutput?.close()
       branchNews({ kind: "ended", ...reason })
       process.exitCode = 1
       requestShutdown()
@@ -454,38 +391,7 @@ export async function runDevSupervisor(
     process.off("SIGINT", requestShutdown)
     process.off("SIGTERM", requestShutdown)
     await shutdown()
-    await front?.stop()
   }
-}
-
-/** Where a hosted branch's front listens, and where it forwards. */
-function branchFrontOptions(options: DevOptions, hosted: HostedBranchRuntime) {
-  if (options.desktop) throw new Error("[SixbDev] A branch's runtime has no desktop window.")
-
-  return {
-    branch: hosted.branch,
-    key: hosted.key,
-    host: options.host ?? "127.0.0.1",
-    port: hosted.ports.front,
-    webPort: hosted.ports.web,
-  }
-}
-
-/** Hands `line` each whole line a stream writes. */
-function forwardLines(stream: NodeJS.ReadableStream | null, line: (text: string) => void): void {
-  if (!stream) return
-  let buffered = ""
-  stream.setEncoding("utf8")
-  stream.on("data", (chunk: string) => {
-    buffered += chunk
-    const lines = buffered.split("\n")
-    buffered = lines.pop() ?? ""
-    for (const text of lines) line(text.replace(/\r$/, ""))
-  })
-  stream.on("end", () => {
-    if (buffered) line(buffered)
-    buffered = ""
-  })
 }
 
 /** Where the dev process serves the app, from its ready message; `null` when it serves none. */

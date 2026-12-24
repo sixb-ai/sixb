@@ -95,51 +95,6 @@ guard("SmolvmSandbox (real bare VM)", () => {
   }, 180_000)
 })
 
-// A hosted branch's runtime: a server the VM keeps running, reached on one of its ports.
-// Removal proof: signal the recorded process alone in `start`'s kill, not its group: the loop
-// it started serves on.
-guard("SmolvmSandbox serving a port (real bare VM)", () => {
-  const port = 20_000 + Math.floor(Math.random() * 9_000)
-  let sandbox: SmolvmSandbox
-
-  beforeAll(async () => {
-    sandbox = await SmolvmSandbox.create({ cli: { bin: "smolvm" }, ports: [port] })
-  }, 180_000)
-
-  afterAll(async () => {
-    await sandbox?.destroy()
-  }, 180_000)
-
-  test("serves a started command on the host's loopback, until it is killed", async () => {
-    const server = await sandbox.start(
-      "sh",
-      [
-        "-c",
-        'while true; do printf "HTTP/1.0 200 OK\\r\\nContent-Length: 6\\r\\n\\r\\n$GREETING" | nc -l -p "$PORT"; done',
-      ],
-      { env: { GREETING: "served", PORT: String(port) } }
-    )
-
-    // The VM's server comes up on its own time: poll it, bounded.
-    let body = ""
-    for (let attempt = 0; attempt < 100 && body !== "served"; attempt += 1) {
-      body = await fetch(sandbox.url(port), { signal: AbortSignal.timeout(1_000) })
-        .then((response) => response.text())
-        .catch(() => "")
-      if (body !== "served") await Bun.sleep(100)
-    }
-    expect(body).toBe("served")
-    expect(() => sandbox.url(port + 1)).toThrow("not published")
-
-    await server.kill()
-    await server.exited
-    const after = await fetch(sandbox.url(port), { signal: AbortSignal.timeout(1_000) })
-      .then((response) => response.text())
-      .catch(() => "")
-    expect(after).toBe("")
-  }, 180_000)
-})
-
 /** This host's address on its network, which a VM reaches; none on a host with no network. */
 function hostAddress(): string | undefined {
   for (const addresses of Object.values(networkInterfaces())) {

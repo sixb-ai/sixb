@@ -34,7 +34,6 @@ export function fixture(setup?: readonly string[]) {
   let snapshotMissing = false
   let networkFails = false
   let networkMissing = false
-  let deleteFailure = 0
   let stopGate: Promise<void> | undefined
   let sessionCreatedAt = 1
   let sessionTimeout = 60_000
@@ -42,8 +41,6 @@ export function fixture(setup?: readonly string[]) {
   let commandResult:
     | { readonly exitCode: number; readonly stdout: string; readonly stderr: string }
     | undefined
-  // Vercel routes each port the sandbox was created with to a subdomain of its own.
-  let ports: number[] = []
   const session = () => ({
     id: `session-${generation}`,
     status,
@@ -65,15 +62,7 @@ export function fixture(setup?: readonly string[]) {
     createdAt: 1,
     updatedAt: 1,
   })
-  const response = () => ({
-    sandbox: named(),
-    session: session(),
-    routes: ports.map((port) => ({
-      port,
-      subdomain: `sb-${port}`,
-      url: `https://sb-${port}.vercel.run`,
-    })),
-  })
+  const response = () => ({ sandbox: named(), session: session(), routes: [] })
   const fetch = Object.assign(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input))
@@ -88,12 +77,10 @@ export function fixture(setup?: readonly string[]) {
         if (exists) return failure(409, "conflict")
         exists = true
         name = typeof body.name === "string" ? body.name : name
-        ports = Array.isArray(body.ports) ? body.ports.map(Number) : []
         return Response.json(response())
       }
       if (path === `/v2/sandboxes/${encodeURIComponent(name)}`) {
         if (method === "DELETE") {
-          if (deleteFailure) return failure(deleteFailure, "delete_failed")
           exists = false
           return Response.json({ sandbox: named() })
         }
@@ -231,9 +218,6 @@ export function fixture(setup?: readonly string[]) {
     },
     loseNetworkSession: () => {
       networkMissing = true
-    },
-    failDelete: (status: number) => {
-      deleteFailure = status
     },
     gateStop: (gate: Promise<void>) => {
       stopGate = gate

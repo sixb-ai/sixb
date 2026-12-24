@@ -30,7 +30,7 @@ import type {
 } from "@sixb/core/storage"
 
 /** Copies one worker makes or drops at once: each has production's providers copy all they hold. */
-const COPY_SLOTS = 2
+const DEFAULT_COPIES = 2
 /** How often a copy that waits, for its runtime to leave or for a place, is looked at again. */
 export const COPY_WAIT_MS = 3_000
 /** A copy that could not be dropped is tried again after this long. */
@@ -45,12 +45,12 @@ type CopyJob = Job<"branch.copy">
  * one whose copy was asked for again, stops before its next step.
  */
 export class BranchCopyWorker extends JobWorker {
-  constructor(host: SixbHostView) {
+  constructor(host: SixbHostView, concurrency = DEFAULT_COPIES) {
     super({
       projectId: host.id,
       jobs: host.storage.jobs,
       wakeups: host.storage.wakeups,
-      slots: COPY_SLOTS,
+      slots: concurrency,
       kinds: jobHandlers({
         "branch.copy": {
           run: (job, signal) => settleCopy(host, job, signal),
@@ -77,7 +77,7 @@ async function settleCopy(host: SixbHostView, job: CopyJob, signal: AbortSignal)
   if (copy.error !== null) return attempt(host, job, copy, signal, clearFailedCopy)
 
   const slot = takeBranchCopySlot(host.id, copy.requestedBy)
-  if ("refused" in slot) return wait()
+  if (!slot) return wait()
   try {
     await attempt(host, job, copy, signal, makeCopy)
   } finally {
@@ -181,7 +181,7 @@ async function clearFailedCopy(
   await settle({})
 }
 
-/** Drops the copy from every provider, then its row. */
+/** Drops the copy from every provider, then its row, and its branch's when it was the last. */
 async function dropCopy(
   host: SixbHostView,
   copy: HostedBranchCopyRecord,
@@ -194,7 +194,12 @@ async function dropCopy(
   }
 
   const { projectId, name, revision } = await settle({})
-  await branchesOf(host).deleteCopy({ projectId, name, revision })
+  const branches = branchesOf(host)
+  await branches.deleteCopy({ projectId, name, revision })
+
+  // Read first: whoever asks for a copy meanwhile writes to the row, and it stays.
+  const branch = await branches.get({ projectId, name: copy.branch })
+  if (branch) await branches.delete(branch)
 }
 
 /**

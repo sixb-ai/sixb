@@ -25,7 +25,6 @@ import {
   waitingText,
 } from "../src/lib/branch-copy"
 import { BRANCH_HINT, BRANCH_HINT_TIMEOUT_MS, branchHint } from "../src/lib/branch-hint"
-import { branchOutput, HELD_OUTPUT_MS, type OutputStream } from "../src/lib/branch-output"
 import { parseCliArgs } from "../src/lib/command-line"
 import { branchTitle, closedLine, type DevBranchEvent } from "../src/lib/dev-messages"
 import {
@@ -58,25 +57,15 @@ afterEach(async () => {
 
 type BranchSummary = BranchListing["branches"][number]
 
-/** A branch next to production, whose preview does not run. */
+/** A branch next to production, with no deployed preview. */
 function summary(overrides: Partial<BranchSummary> = {}): BranchSummary {
   return {
     name: "feature/churn",
-    wanted: "stopped",
-    state: "stopped",
     createdBy: { type: "user", id: "usr_ada" },
-    generation: null,
-    commit: null,
-    error: null,
-    remoteError: null,
-    notices: [],
     deployment: null,
     remoteCommit: "a".repeat(40),
-    previewUrl: "https://feature-churn.preview.shop.dev",
+    previewUrl: null,
     copies: [],
-    claimed: true,
-    openedAt: NOW.toISOString(),
-    lastSeenAt: NOW.toISOString(),
     ...overrides,
   }
 }
@@ -137,7 +126,6 @@ function production(answers: {
     list: async () => ({
       branches: answers.branches ?? [],
       unavailable: null,
-      sandboxUnavailable: null,
       now: NOW.toISOString(),
     }),
     create: async (name, options) => {
@@ -515,85 +503,9 @@ describe("keeping the copy open", () => {
     expect(asked.keepOpen).toBe(5)
   })
 
-  // Guard check: answer `confirm` from the word under way, or from the last one: a copy closed
-  // right after a word reads as still open.
-  test("is confirmed by a word sent after the call, one a second at most", async () => {
-    jest.useFakeTimers({ now: NOW })
-    const underway = Promise.withResolvers<void>()
-    const { api, asked } = production({
-      keepOpen: [async () => {}, async () => {}, () => underway.promise],
-    })
-    const kept = keepCopyOpen({ api, opened: opened() })
-
-    expect(await kept.confirm()).toBe(true)
-    expect(asked.keepOpen).toBe(1)
-
-    // A second confirm within the second waits for its turn, then asks.
-    let again: boolean | undefined
-    void kept.confirm().then((open) => {
-      again = open
-    })
-    jest.advanceTimersByTime(999)
-    await flush()
-    expect(asked.keepOpen).toBe(1)
-    jest.advanceTimersByTime(1)
-    await flush()
-    expect(asked.keepOpen).toBe(2)
-    expect(again).toBe(true)
-
-    // The clock's word under way doesn't count: it may have left before the copy closed.
-    jest.advanceTimersByTime(20_000)
-    expect(asked.keepOpen).toBe(3)
-    const confirmed = kept.confirm()
-    underway.resolve()
-    expect(await confirmed).toBe(true)
-    expect(asked.keepOpen).toBe(4)
-    kept.stop()
-  })
-
-  // Guard check: let `confirm` share a confirmation whose word already left: the errors of a copy
-  // that closed read as the project's own.
-  test("is confirmed by its own word once the last one left", async () => {
-    jest.useFakeTimers({ now: NOW })
-    const sent = Promise.withResolvers<void>()
-    const { api, asked } = production({ keepOpen: [() => sent.promise] })
-    const kept = keepCopyOpen({ api, opened: opened() })
-
-    const first = kept.confirm()
-    await flush()
-    expect(asked.keepOpen).toBe(1)
-
-    // The copy may have closed meanwhile: this one asks again, past the gap.
-    const second = kept.confirm()
-    sent.resolve()
-    expect(await first).toBe(true)
-    jest.advanceTimersByTime(1_000)
-    await flush()
-    expect(asked.keepOpen).toBe(2)
-    expect(await second).toBe(true)
-    kept.stop()
-  })
-
-  // Guard check: report every unanswered word in `ask`: an offline production says so at each error
-  // the dev process writes.
-  test("says nothing of a confirmation production didn't answer", async () => {
-    jest.useFakeTimers({ now: NOW })
-    const { api } = production({ keepOpen: [offline, offline] })
-    const retries: unknown[] = []
-    const kept = keepCopyOpen({ api, opened: opened(), onRetry: (e) => retries.push(e) })
-
-    expect(await kept.confirm()).toBe(true)
-    expect(retries).toHaveLength(0)
-
-    jest.advanceTimersByTime(20_000)
-    await flush()
-    expect(retries).toHaveLength(1)
-    kept.stop()
-  })
-
   // Guard check: treat a refusal as a word production didn't answer in `ask`: `sixb dev` runs on
   // beside whoever opened the copy since.
-  test("ends once production closed the copy, and is confirmed no more", async () => {
+  test("ends once production closed the copy, and asks no more", async () => {
     jest.useFakeTimers({ now: NOW })
     const { api, asked } = production({
       keepOpen: [
@@ -615,9 +527,8 @@ describe("keeping the copy open", () => {
     )
     expect(closed.remediation).toBe("Run `sixb dev --branch feature/churn` again to go on.")
 
-    const confirmed = kept.confirm()
     jest.advanceTimersByTime(60_000)
-    expect(await confirmed).toBe(false)
+    await flush()
     expect(asked.keepOpen).toBe(1)
   })
 
@@ -671,87 +582,6 @@ describe("keeping the copy open", () => {
   })
 })
 
-describe("what the dev process writes", () => {
-  /** A gate whose production answers when the test says. */
-  function gate() {
-    const shown: string[] = []
-    const asked: ((held: boolean) => void)[] = []
-    const output = branchOutput({
-      confirm: () => new Promise<boolean>((resolve) => asked.push(resolve)),
-      show: (text: string, stream: OutputStream) => shown.push(`${stream}: ${text}`),
-    })
-    return { output, shown, asked }
-  }
-
-  // Guard check: show every line at once in `branchOutput.write`: the stack traces
-  // of a copy that closed reach the screen before the supervisor's sentence.
-  test("drops its errors, and all after, once production says the copy closed", async () => {
-    const { output, shown, asked } = gate()
-
-    output.write("Ready", "stdout")
-    output.write("[Sixb] Unhandled maintenance.pass.failed: CONNECTION_CLOSED", "stderr")
-    output.write("    at closed (connection.js:453:57)", "stderr")
-    output.write("Shutting down", "stdout")
-    output.report(() => shown.push("Dev process exited (1)."))
-    for (const answer of asked) answer(false)
-    await flush()
-    output.write("[Sixb] Could not read the event log", "stderr")
-
-    expect(shown).toEqual(["stdout: Ready"])
-  })
-
-  test("shows its errors, in order, once production says the copy is still open", async () => {
-    const { output, shown, asked } = gate()
-
-    output.write("TypeError: x is undefined", "stderr")
-    output.write("    at handler (actions/ship.ts:4:2)", "stderr")
-    output.write("Saved", "stdout")
-    expect(shown).toEqual([])
-
-    for (const answer of asked) answer(true)
-    await flush()
-    output.write("Restarting", "stdout")
-
-    expect(shown).toEqual([
-      "stderr: TypeError: x is undefined",
-      "stderr:     at handler (actions/ship.ts:4:2)",
-      "stdout: Saved",
-      "stdout: Restarting",
-    ])
-  })
-
-  // Guard check: release on any answer in `ask`, not the latest: an answer to a confirmation that
-  // left before the copy closed shows the errors of its closing.
-  test("waits for the answer to its latest error, which may say the branch went", async () => {
-    const { output, shown, asked } = gate()
-
-    output.write("TypeError: x is undefined", "stderr")
-    output.write("[Sixb] Unhandled maintenance.pass.failed: CONNECTION_CLOSED", "stderr")
-    asked[0]?.(true)
-    await flush()
-    expect(shown).toEqual([])
-
-    asked[1]?.(false)
-    await flush()
-    expect(shown).toEqual([])
-  })
-
-  // Guard check: drop the timer from `hold`: an unreachable production keeps every error hidden.
-  test("shows its errors after 3 s when production doesn't answer", async () => {
-    jest.useFakeTimers({ now: NOW })
-    const { output, shown } = gate()
-
-    output.write("TypeError: x is undefined", "stderr")
-    jest.advanceTimersByTime(HELD_OUTPUT_MS - 1)
-    await flush()
-    expect(shown).toEqual([])
-
-    jest.advanceTimersByTime(1)
-    await flush()
-    expect(shown).toEqual(["stderr: TypeError: x is undefined"])
-  })
-})
-
 describe("the hint on plain sixb dev", () => {
   /** A checkout on `feature/churn`, and a CLI config signed in or not. */
   async function checkout(profile: "signed-in" | "signed-out" | "none") {
@@ -777,30 +607,17 @@ describe("the hint on plain sixb dev", () => {
     return { root, env }
   }
 
-  // A branch nobody runs keeps its data: `sixb dev --branch` runs on it all the same. Guard
-  // check: require `wanted === "running"` in `hostedHere` (`lib/branch-hint.ts`), as it did
-  // when a branch was its sandbox.
-  test("is said when the current git branch is a branch next to production, running or not", async () => {
+  // Guard check: match any branch production lists in `hostedHere` (`lib/branch-hint.ts`).
+  test("is said when the current git branch is a branch next to production, and no other", async () => {
     const { root, env } = await checkout("signed-in")
+    const said = (branches: BranchSummary[]) =>
+      branchHint({ root, env, api: async () => production({ branches }).api })
 
-    for (const wanted of ["running", "stopped"] as const) {
-      const { api } = production({ branches: [summary({ wanted })] })
-      expect(await branchHint({ root, env, api: async () => api })).toBe(BRANCH_HINT)
-    }
+    expect(await said([summary({ name: "feature/invoices" }), summary()])).toBe(BRANCH_HINT)
+    expect(await said([summary({ name: "feature/invoices" })])).toBeNull()
     expect(BRANCH_HINT).toBe(
       "This git branch is next to production too: sixb dev --branch runs your code on a copy of its data, yours alone."
     )
-  })
-
-  // Guard check: drop the `wanted !== "deleted"` filter from `hostedHere`: a branch being deleted
-  // is offered.
-  test("says nothing when production has no such branch, or deletes it", async () => {
-    const { root, env } = await checkout("signed-in")
-    const { api } = production({
-      branches: [summary({ name: "feature/invoices" }), summary({ wanted: "deleted" })],
-    })
-
-    expect(await branchHint({ root, env, api: async () => api })).toBeNull()
   })
 
   // Guard check: drop `signedInWithProfile` from `branchHint`: every `sixb dev` asks production,
@@ -1156,10 +973,11 @@ describe("a session on the copy", () => {
         },
       ],
     })
+    jest.useFakeTimers({ now: NOW })
     const { held } = await session(api)
     cleanups.push(() => held.close())
 
-    expect(await held.confirm()).toBe(false)
+    jest.advanceTimersByTime(20_000)
     expect(await held.ended).toEqual({
       message:
         "[SixbCLI] This runtime no longer runs on its copy of production: ada-studio opened it since.",

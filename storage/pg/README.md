@@ -144,7 +144,7 @@ branch's login, and connects to nothing itself.
 
 What the budget leaves out: a branch copy's lanes, each a connection as production's login and one
 as the branch's own. `copyLanesFor` sizes them from the pool, so that the two copies a process
-runs at once open no more than it holds: 1 lane on a worker, 4 from a pool of 16. The first lane's
+runs at once by default open no more than it holds: 1 lane on a worker, 4 from a pool of 16. The first lane's
 login connection also holds the lock that keeps the branch to one creation, so a copy takes nothing
 from the pool for as long as it lasts. The lake's copy holds up to 2 catalog connections beside them.
 

@@ -95,6 +95,18 @@ const previewCopy = async (storage: InMemoryStorage) =>
     (copy) => copy.holder.kind === "preview"
   )
 
+const copyJob = async (storage: InMemoryStorage) =>
+  storage.jobs.get({ projectId, kind: "branch.copy", key: (await previewCopy(storage))!.name })
+
+/** Takes the job out of the way, as the worker that did it. */
+async function workerDoesJob(storage: InMemoryStorage) {
+  const claimed = await storage.jobs.claimNext({ projectId, kinds: ["branch.copy"] })
+  if (!claimed) throw new Error("No worker was asked for a copy.")
+
+  const { kind, key, execution } = claimed
+  await storage.jobs.complete({ projectId, kind, key, executionToken: execution.token })
+}
+
 /** Production's worker made the preview's copy. */
 async function copyMade(storage: InMemoryStorage) {
   const copy = await previewCopy(storage)
@@ -108,7 +120,7 @@ async function copyMade(storage: InMemoryStorage) {
 
 /** A preview the project's CI deployed, on a copy of its own. */
 async function deployedPreview(host: SixbHost, storage: InMemoryStorage) {
-  await as(host, ci).create(NAME)
+  await as(host, ci).previews.create(NAME)
   await copyMade(storage)
   await as(host, ci).previews.deployed(NAME, { commit: "9f2c1ab" })
 }
@@ -122,9 +134,15 @@ const refusalOf = (asked: Promise<unknown>): Promise<string> =>
 describe("a deployed preview", () => {
   test("opens on its copy once production made it, for the project's CI", async () => {
     const { host, storage } = await deploy()
-    const { previews, create } = as(host, ci)
+    const { previews, get } = as(host, ci)
 
-    expect(await create(NAME)).toMatchObject({ createdBy: ci, copies: [{ requestedBy: ci }] })
+    expect(await previews.create(NAME)).toMatchObject({
+      name: expect.stringMatching(/^feature\/invoices@[0-9a-f]{8}$/),
+      holder: { kind: "preview" },
+      requestedBy: ci,
+      data: { state: "copying", startedAt: null },
+    })
+    expect((await get(NAME))?.createdBy).toEqual(ci)
     expect(await previews.open(NAME)).toMatchObject({
       status: "waiting",
       copy: { data: { state: "copying" } },
@@ -145,11 +163,70 @@ describe("a deployed preview", () => {
     })
   })
 
+  // A copy waits for its job, so the two are written together. Guard check: drop
+  // `requestBranchCopyWork` from `askForBranchCopy` (`branches/rows.ts`): the deploy waits for a
+  // copy nobody makes; run `inBranchTransaction` on `runtime.storage` without a transaction: the
+  // create that failed leaves its rows and its job behind.
+  test("asks a worker for its copy, with the rows or not at all", async () => {
+    const { host, storage } = await deploy()
+    const { previews } = as(host, ci)
+
+    // Everything was written, and the transaction fails to commit.
+    const transaction = storage.transaction.bind(storage)
+    storage.transaction = (run, options) =>
+      transaction(async (tx) => {
+        await run(tx)
+        throw new Error("The database went away.")
+      }, options)
+    expect(await refusalOf(previews.create(NAME))).toContain("The database went away.")
+    storage.transaction = transaction
+
+    expect(await storage.hostedBranches.list({ projectId })).toEqual([])
+    expect(await storage.jobs.claimNext({ projectId, kinds: ["branch.copy"] })).toBeNull()
+
+    const { name } = await previews.create(NAME)
+    expect(await copyJob(storage)).toMatchObject({ state: "waiting", payload: { copy: name } })
+  })
+
+  // Every deploy asks for the copy: one it has keeps what the preview wrote, and one that failed is
+  // taken again. Guard checks: drop `copy.error !== null` from what `askForBranchCopy` asks again
+  // for (`branches/rows.ts`): the copy stays failed; ask whatever the copy: each deploy discards
+  // what the preview wrote.
+  test("keeps its copy from one deploy to the next, unless it failed", async () => {
+    const { host, storage } = await deploy()
+    const { previews } = as(host, ci)
+    const { name } = await previews.create(NAME)
+    await workerDoesJob(storage)
+    await copyMade(storage)
+
+    expect(await previews.create(NAME)).toMatchObject({
+      name,
+      data: { state: "ready", takenAt: NOW },
+    })
+    expect((await copyJob(storage))?.state).toBe("done")
+
+    await storage.hostedBranches.updateCopy(
+      { projectId, name, at: NOW },
+      { takenAt: null, error: "The lake could not be copied." }
+    )
+    expect(await previews.create(NAME)).toMatchObject({ name, data: { state: "copying" } })
+    expect((await copyJob(storage))?.state).toBe("waiting")
+  })
+
+  test("needs production to branch its data, and a git branch name", async () => {
+    const { host, storage } = await deploy({ lakeStorage: new InMemoryLakeStorage() })
+    expect(await refusalOf(as(host, ci).previews.create(NAME))).toContain(
+      "[Sixb] Branches need production's lake storage to branch its datasets: @sixb/ducklake."
+    )
+    expect(await refusalOf(as(host, ci).previews.create("../x"))).toContain("Invalid branch name")
+    expect(await storage.hostedBranches.list({ projectId })).toEqual([])
+  })
+
   // A failed copy is asked for again by `create`, once: a deploy waiting on `open` reads why it
   // failed and stops. Guard check: have `open` ask for it as `create` does.
   test("says its copy failed, rather than asking for another", async () => {
     const { host, storage } = await deploy()
-    await as(host, ci).create(NAME)
+    await as(host, ci).previews.create(NAME)
     const copy = (await previewCopy(storage))!
     await storage.hostedBranches.updateCopy(
       { projectId, name: copy.name, at: NOW },
@@ -168,14 +245,11 @@ describe("a deployed preview", () => {
     await deployedPreview(host, storage)
 
     expect(await as(host, bo).get(NAME)).toMatchObject({
-      wanted: "stopped",
       deployment: { commit: "9f2c1ab", deployedAt: NOW, deployedBy: ci },
       previewUrl: `https://${NAMESPACE}.shop-preview.dev`,
     })
   })
 
-  // Guard check: read `branch.url` in `servedPreview` (`branches/execution.ts`) whatever runs the
-  // preview: a deployed one has none.
   test("signs people in on its own origin", async () => {
     const { host, storage } = await deploy()
     await deployedPreview(host, storage)
@@ -197,19 +271,6 @@ describe("a deployed preview", () => {
     } finally {
       fetching.mockRestore()
     }
-  })
-
-  // Its copy is the one its processes run on: taken again under them, they would lose it without a
-  // deploy. Guard check: drop `refuseDeployed` from `refresh` (`branches/execution.ts`).
-  test("starts and changes copies with its deploy only", async () => {
-    const { host, storage } = await deploy()
-    await deployedPreview(host, storage)
-
-    expect(await refusalOf(as(host, bo).refresh(NAME))).toContain(
-      `The preview of '${NAME}' is deployed: deploy it on a new copy with \`sixb deploy --preview ${NAME} --refresh\`.`
-    )
-    expect(await refusalOf(as(host, bo).start(NAME))).toContain("is deployed: it needs no start.")
-    expect((await previewCopy(storage))?.takenAt).toEqual(NOW)
   })
 
   test("closes with its copy, and leaves people's", async () => {
@@ -236,7 +297,7 @@ describe("a deployed preview", () => {
   // on is gone. Guard check: drop the copy's check from `deployed` (`branches/previews.ts`).
   test("is not taken for deployed on a copy that went meanwhile", async () => {
     const { host, storage } = await deploy()
-    await as(host, ci).create(NAME)
+    await as(host, ci).previews.create(NAME)
     await copyMade(storage)
     await as(host, ci).previews.close(NAME)
 
@@ -247,21 +308,9 @@ describe("a deployed preview", () => {
     expect((await branchRow(storage))?.deployment).toBeNull()
   })
 
-  // Guard check: drop the `wanted` check from `open`: a sandbox and a deployment write to one copy.
-  test("never shares its copy with a sandbox", async () => {
-    const { host, storage } = await deploy()
-    await as(host, ci).create(NAME)
-    await copyMade(storage)
-    await storage.hostedBranches.update({ projectId, name: NAME, at: NOW }, { wanted: "running" })
-
-    expect(await refusalOf(as(host, ci).previews.open(NAME))).toContain(
-      "runs in a sandbox, on the same copy: stop it first."
-    )
-  })
-
   test("needs production to say where previews are served", async () => {
     const { host } = await deploy({ previewDomain: undefined })
-    await as(host, ci).create(NAME)
+    await as(host, ci).previews.create(NAME)
 
     expect(await refusalOf(as(host, ci).previews.open(NAME))).toContain(
       "Production does not know where previews are served"
@@ -276,6 +325,7 @@ describe("a deployed preview", () => {
 
     const { previews } = as(host, { type: "serviceAccount", id: "svc_sales" }, "sales")
     for (const asked of [
+      previews.create(NAME),
       previews.open(NAME),
       previews.deployed(NAME, { commit: "0000000" }),
       previews.close(NAME),

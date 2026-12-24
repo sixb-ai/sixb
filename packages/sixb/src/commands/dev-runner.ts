@@ -1,4 +1,4 @@
-import { dirname, relative, resolve, sep } from "node:path"
+import { dirname, resolve } from "node:path"
 import {
   AppPackagesMissingError,
   type CustomAppDevMount,
@@ -6,7 +6,6 @@ import {
   type CustomAppMount,
   createCustomApp,
 } from "@sixb/app/server"
-import { branchRuntimeOf } from "@sixb/core/internal/branches"
 import { createSixbServer, requestTimingOptionsFromEnv } from "@sixb/server"
 import { assertBranchServing, unreachable } from "../lib/branch-runtime"
 import {
@@ -18,8 +17,6 @@ import {
   servedUrl,
 } from "../lib/browser-topology"
 import type { DevChildMessage } from "../lib/dev-messages"
-import { errorMessage, errorRemediation } from "../lib/errors"
-import { hostedBranchRuntime } from "../lib/hosted-branch"
 import { type LoadedSixbHost, loadSixbFromEntry } from "../lib/loadSixb"
 import { stopQuietly } from "../lib/role-lifecycle"
 import { startSixbRuntime, stopSixbProviders } from "../lib/runtime"
@@ -60,8 +57,6 @@ export async function runDevRuntime(options: DevOptions = {}) {
   /** The dev bundle's watcher and compilers, stopped after the server that serves them. */
   let stopDevApp: (() => Promise<void>) | null = null
   let sixb: LoadedSixbHost | null = null
-  /** `sixb dev --branch`: a connection the project cannot make is the developer's network. */
-  let laptopBranch = false
   let runtime: Awaited<ReturnType<typeof startSixbRuntime>> | null = null
   let runtimeOwnsProviders = false
   const abort = new AbortController()
@@ -79,35 +74,17 @@ export async function runDevRuntime(options: DevOptions = {}) {
     task.step("Loading project")
     const projectRoot = dirname(resolve(entry))
 
-    // A branch production runs: this runtime in branch mode, with production's values.
-    const hosted = hostedBranchRuntime()
-    // A hosted branch's unified server listens only where its front forwards to, and browsers
-    // reach both the app and the API through the front's public origin.
-    const topology = resolveBrowserTopology(
-      hosted
-        ? {
-            role: "dev",
-            host: "127.0.0.1",
-            port: String(hosted.ports.web),
-            publicOrigin: hosted.publicOrigin,
-          }
-        : {
-            role: "dev",
-            host: options.host,
-            port: options.port,
-            publicOrigin: options.publicOrigin,
-          }
-    )
-    // Or `sixb dev --branch`: this computer runs a branch production runs otherwise. Either way,
-    // the project's `createSixb()` opens its providers on the branch as it loads.
-    if (process.env.SIXB_BRANCH) {
-      assertBranchServing({ hosted, topology })
-      laptopBranch = hosted === null
-    }
+    const topology = resolveBrowserTopology({
+      role: "dev",
+      host: options.host,
+      port: options.port,
+      publicOrigin: options.publicOrigin,
+    })
+    // `sixb dev --branch`: the project's `createSixb()` opens its providers on the copy as it loads.
+    if (process.env.SIXB_BRANCH) assertBranchServing({ topology })
 
     const host: LoadedSixbHost = await loadSixbFromEntry(entry)
     sixb = host
-    const branch = host.branch ? branchRuntimeOf(host) : null
     abort.signal.throwIfAborted()
 
     const apiBaseUrl = devAppApiBaseUrl(topology)
@@ -181,9 +158,7 @@ export async function runDevRuntime(options: DevOptions = {}) {
         { type: "render", worker: runtime.renderWorker },
       ].flatMap(({ type, worker }) => (worker ? [{ type, concurrency: worker.concurrency }] : [])),
       warnings: [
-        ...(branch
-          ? branchNotice(branch.takenAt, apiUrl(topology), { header: hosted !== null })
-          : []),
+        ...(host.branch ? branchNotice(apiUrl(topology)) : []),
         ...(devApp.warning ? [devApp.warning] : []),
         ...runtime.warnings,
       ],
@@ -201,18 +176,9 @@ export async function runDevRuntime(options: DevOptions = {}) {
     await Promise.race([stopped, runtime.waitForWorkerFailure()])
   } catch (caught) {
     if (!abort.signal.aborted) {
-      const error = laptopBranch ? (unreachable(caught) ?? caught) : caught
-      // The supervisor passes it on to a hosted branch's front, which tells production.
-      const remediation = errorRemediation(error)
-      const file = projectFileOf(error, dirname(entry))
-      send({
-        type: "startup-error",
-        error: {
-          message: errorMessage(error),
-          ...(remediation ? { remediation } : {}),
-          ...(file ? { file } : {}),
-        },
-      })
+      // On a branch, a connection the project cannot make is the developer's network.
+      const error = process.env.SIXB_BRANCH ? (unreachable(caught) ?? caught) : caught
+      send({ type: "startup-error" })
       task.stop()
       await renderCliError(error)
       process.exitCode = 1
@@ -269,53 +235,10 @@ export async function prepareDevApp(
   }
 }
 
-/**
- * What the startup view says of a branch: where its data comes from, and what is off on it. Under
- * `sixb dev --branch` the supervisor's header says the first part already.
- */
-function branchNotice(
-  takenAt: string | null,
-  apiUrl: string,
-  options: { readonly header: boolean }
-): string[] {
+/** What the startup view says of a branch: what is off on it. */
+function branchNotice(apiUrl: string): string[] {
   return [
-    ...(options.header
-      ? [`Branch: ${copiedLine(takenAt)}. Refresh it from production for newer data.`]
-      : []),
     "Off on this branch: connectors, action effects, syncs, inbound webhooks, emails, cron schedules and directory checks. Action writebacks are simulated. Your project's own fetch calls and the agent's web tools still go out.",
     `Run a cron schedule on this branch: sixb schedules run <id> --api-url ${apiUrl}`,
   ]
-}
-
-function copiedLine(takenAt: string | null): string {
-  if (!takenAt) return "production's data"
-
-  const age = Math.max(0, Math.round((Date.now() - Date.parse(takenAt)) / 60_000))
-  const when = age < 60 ? `${age} min ago` : `${Math.round(age / 60)} h ago`
-  return `production's data from ${when} (${takenAt})`
-}
-
-/**
- * The project file a startup error points at, relative to the project: the first frame of its
- * stack inside the project and outside its dependencies, so a broken branch names what to fix.
- */
-export function projectFileOf(error: unknown, root: string): string | undefined {
-  // A loader's error wraps the module's own: its cause holds the frame inside the project.
-  for (let current = error, depth = 0; current instanceof Error && depth < 5; depth += 1) {
-    const file = projectFileInStack(current.stack, root)
-    if (file) return file
-    current = current.cause
-  }
-  return undefined
-}
-
-function projectFileInStack(stack: string | undefined, root: string): string | undefined {
-  if (!stack) return undefined
-  for (const match of stack.matchAll(/(?:\(|at |file:\/\/)(\/[^():\s]+):\d+/g)) {
-    const path = match[1]!
-    if (!path.startsWith(root + sep) || path.includes(`${sep}node_modules${sep}`)) continue
-    if (path.includes(`${sep}.sixb${sep}`)) continue
-    return relative(root, path).split(sep).join("/")
-  }
-  return undefined
 }

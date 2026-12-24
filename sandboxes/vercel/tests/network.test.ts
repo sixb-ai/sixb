@@ -247,6 +247,18 @@ describe("toVercelNetworkPolicy", () => {
     ).toEqual({ subnets: { allow: ["10.0.0.5/32", "2001:db8::1/128"] } })
   })
 
+  test("maps a policy naming both domains and IPs to both kinds of rules", () => {
+    expect(
+      toVercelNetworkPolicy({
+        mode: "restricted",
+        allow: [
+          { name: "registry", origin: "https://registry.npmjs.org" },
+          { name: "database", origin: "https://203.0.113.7:5432" },
+        ],
+      })
+    ).toEqual({ allow: ["registry.npmjs.org"], subnets: { allow: ["203.0.113.7/32"] } })
+  })
+
   test("rejects loopback targets because Vercel runs remotely", () => {
     expect(() =>
       toVercelNetworkPolicy({

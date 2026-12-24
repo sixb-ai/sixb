@@ -64,9 +64,9 @@ export function keptBranches(storage: Pick<Storage, "hostedBranches">): HostedBr
 }
 
 /**
- * The git branch's row, made when it has none. One being deleted is refused. One that is there is
- * written over as read, so a worker about to delete it, unused, finds it moved on. Null when the
- * row itself moved on.
+ * The git branch's row, made when it has none. One that is there is written over as read, so a
+ * worker about to delete it, left without copies, finds it moved on. Null when the row itself moved
+ * on.
  */
 export async function branchRow(
   branches: HostedBranchStorage,
@@ -77,14 +77,7 @@ export async function branchRow(
   }
 ): Promise<HostedBranchRecord | null> {
   const { branch, created } = await branches.create(newBranch(input))
-  if (created) return branch
-
-  if (branch.wanted === "deleted") {
-    throw new Error(
-      `[Sixb] Branch '${input.name}' is being deleted. Create it again once it is gone.`
-    )
-  }
-  return writeBranch(branches, branch, {})
+  return created ? branch : writeBranch(branches, branch, {})
 }
 
 export interface AskForBranchCopyInput {
@@ -176,6 +169,31 @@ export async function dropBranchCopy(
   return dropped
 }
 
+/**
+ * Has workers drop all of the branch's copies, everyone's: its row goes with the last of them. Asked
+ * for again before then, it is a branch like a new one, which the remote and a deploy have yet to
+ * see. Null when a row moved on: what is dropped already stays so, and the next try drops the rest.
+ */
+export async function dropBranch(
+  tx: Pick<StorageTransaction, "jobs">,
+  branches: HostedBranchStorage,
+  branch: HostedBranchRecord
+): Promise<HostedBranchRecord | null> {
+  // First, so nobody adds a copy meanwhile: whoever asks for one writes to this row.
+  const dropped = await writeBranch(branches, branch, {
+    deployment: null,
+    remoteCommit: null,
+    remoteUrl: null,
+  })
+  if (!dropped) return null
+
+  const { projectId, name } = branch
+  for (const copy of await branches.listCopies({ projectId, branch: name })) {
+    if (copy.wanted === "kept" && !(await dropBranchCopy(tx, branches, copy))) return null
+  }
+  return dropped
+}
+
 /** Writes over the branch as read. Null when it moved on meanwhile. */
 export function writeBranch(
   branches: HostedBranchStorage,
@@ -196,35 +214,22 @@ export function writeCopy(
   return branches.updateCopy({ projectId, name, revision, at: new Date() }, changes)
 }
 
-/** A branch's first row: nothing runs it, and it has no copy yet. */
+/** A branch's first row, before its first copy. */
 function newBranch(input: {
   readonly projectId: string
   readonly name: string
   readonly createdBy: AuthorizablePrincipal
 }): Omit<HostedBranchRecord, "updatedAt" | "revision"> {
-  const now = new Date()
+  const { projectId, name, createdBy } = input
   return {
-    projectId: input.projectId,
-    name: input.name,
-    namespace: branchNamespaceName(input.name),
-    wanted: "stopped",
-    state: "stopped",
-    createdBy: input.createdBy,
+    projectId,
+    name,
+    namespace: branchNamespaceName(name),
+    createdBy,
     key: randomBytes(32).toString("base64url"),
-    port: null,
-    sandbox: null,
-    url: null,
-    generation: null,
-    commit: null,
-    error: null,
     remoteCommit: null,
-    remoteError: null,
-    notices: [],
+    remoteUrl: null,
     deployment: null,
-    owner: null,
-    leaseExpiresAt: null,
-    createdAt: now,
-    openedAt: now,
-    lastSeenAt: now,
+    createdAt: new Date(),
   }
 }

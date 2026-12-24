@@ -6,8 +6,8 @@ import type { SandboxConnectionTokenResolver, SandboxSourceCredentials } from "@
 /**
  * Read access to the project's repository from its source authentication, null without one. An
  * OAuth source (`githubOAuth`) reads with the connector connection it names, as an agent's
- * workspace does: the branch creator's own for a branch, the project's for the read of every
- * branch at once. Without a person to read as, it uses its `fallback`, if it has one.
+ * workspace does: `requestedBy`'s own, or the project's. Without a person to read as, it uses its
+ * `fallback`, if it has one.
  */
 export async function authorizeSourceRead(
   host: SixbHostView,

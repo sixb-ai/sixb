@@ -845,9 +845,6 @@ function isRunning(pid) {
 
 // src/branches.ts
 import { hostname as hostname2 } from "node:os";
-function previewCopy(branch) {
-  return branch.copies.find((copy) => copy.holder.kind === "preview") ?? null;
-}
 async function productionBranches(api) {
   const session = asRecord3(await answer(api.get("/api/auth/session"), "read your sign-in"));
   const user = asRecord3(session.user);
@@ -857,20 +854,8 @@ async function productionBranches(api) {
     async list() {
       return await answer(api.get("/api/branches"), "list the branches");
     },
-    async create(name) {
-      return await answer(api.post("/api/branches", { name }), "create the branch");
-    },
-    async start(name) {
-      return await answer(api.post("/api/branches/start", { name }), "start the branch");
-    },
-    async stop(name) {
-      return await answer(api.post("/api/branches/stop", { name }), "stop the branch");
-    },
-    async refresh(name) {
-      return await answer(api.post("/api/branches/refresh", { name }), "refresh the branch");
-    },
     async delete(name) {
-      return await answer(api.delete("/api/branches", { name }), "delete the branch");
+      await answer(api.delete("/api/branches", { name }), "delete the branch");
     },
     async signIn(name) {
       return await answer(api.post("/api/branches/sign-in", { name }), "sign you into the branch");
@@ -938,8 +923,7 @@ function refusal(doing, error) {
   return new CliError({
     code,
     status,
-    message: `Production would not ${doing}: ${plain(reason)}`,
-    ...reason.includes("start it first") ? { hint: "Run 'sixb branches start', or run the branch here with 'sixb dev --branch'." } : {}
+    message: `Production would not ${doing}: ${plain(reason)}`
   }, EXIT_API);
 }
 function plain(message) {
@@ -1240,7 +1224,6 @@ function branchFailure(error, target) {
   if (target.kind === "production" || !(error instanceof CliError))
     return error;
   const { body } = error;
-  const back = "Run 'sixb use production' to work on production meanwhile.";
   if (target.kind === "here" && body.code === "api_unreachable") {
     return new CliError({
       code: "branch_unavailable",
@@ -1255,31 +1238,17 @@ function branchFailure(error, target) {
       hint: "Wait until its 'sixb dev --branch' says it is ready."
     }, EXIT_API);
   }
-  if (target.kind !== "branch" || body.code !== "http_error")
+  if (target.kind !== "branch")
     return error;
-  const again = "Try again in a moment: 'sixb branches' says how it stands.";
-  const said = (message, hint) => new CliError({
+  const down = body.status === 502 || body.status === 504 || body.code === "api_unreachable";
+  if (!down)
+    return error;
+  return new CliError({
     code: "branch_unavailable",
     ...body.status ? { status: body.status } : {},
-    message,
-    hint
+    message: `${target.branch}'s preview did not answer at ${target.baseUrl}.`,
+    hint: `Run 'sixb branches' to see whether it is still deployed. Run 'sixb use production' to work on production meanwhile.`
   }, EXIT_API);
-  if (body.status === 404 && body.message === "No branch runs here.") {
-    return said(`${target.branch} is no longer next to production.`, `Run 'sixb branches create ${target.branch}' to create it again. ${back}`);
-  }
-  if (body.status === 503 && body.message.startsWith("This branch isn't running")) {
-    return said(`${target.branch} isn't running in its sandbox.`, `Run 'sixb branches start ${target.branch}' to start it. ${back}`);
-  }
-  if (body.status === 503 && body.message.startsWith("This branch's copy")) {
-    return said(`Production could not copy its data for ${target.branch}'s preview.`, `Run 'sixb branches start ${target.branch}' to have it copied again. ${back}`);
-  }
-  if (body.status === 503 && body.message.startsWith("The branch is starting")) {
-    return said(`${target.branch} is starting in production.`, again);
-  }
-  if (body.status === 502 || body.status === 504) {
-    return said(`${target.branch} did not answer.`, again);
-  }
-  return error;
 }
 async function selectBranch(input, dependencies = {}) {
   const resolved = await profileOf(input.profile, dependencies.store);
@@ -1568,9 +1537,7 @@ var MODEL_COMMANDS = `Models:
   sixb models calls files <call-id>   Download what an earlier call made`;
 var BRANCH_COMMANDS = `Branches, next to production:
   sixb branches                       The branches next to production, and how each stands
-  sixb branches create [name]         Create a git branch's preview, on a copy of production's data
-  sixb branches start|stop [name]     Start a branch's preview, or stop it
-  sixb branches refresh|delete [name] Copy production's data again for a preview, or delete a branch
+  sixb branches delete [name]         Delete a branch, with every copy of production on it
   sixb preview [name]                 Open a branch's preview, signed in
   sixb use <branch>|production        Send instance commands to a branch, or back to production`;
 var ACCOUNT_COMMANDS = `Account:
@@ -2001,35 +1968,27 @@ Manage personal access tokens. Creating a token requires a signed-in session (\`
 Manage service accounts and their access tokens.`,
   branches: `Usage:
   sixb branches [--json]
-  sixb branches create [name] [--json]
-  sixb branches start [name] [--json]
-  sixb branches stop [name] [--json]
-  sixb branches refresh [name] [--yes] [--json]
   sixb branches delete [name] [--yes] [--json]
 
 The branches next to production, as you see them, with their copies of production's data: how old
-each one is, whose it is, and where it runs. A name defaults to the current git branch.
+each one is, whose it is, and what runs on it. \`sixb dev --branch\` runs a branch on your computer,
+on a copy of your own; \`sixb deploy --preview <branch>\` deploys its preview, on another.
 
-\`create\` copies production's data for the git branch's preview; nothing runs yet. \`start\` starts
-the preview, which runs the git branch you pushed; \`stop\` stops it, and its data stays. \`refresh\`
-gets production's data again and discards what the preview wrote. \`sixb dev --branch\` runs the
-branch on your computer, on a copy of your own, which none of these change.
-
-\`delete\` drops the branch: its preview and everyone's copies. It and \`refresh\` ask first; --yes
-answers for you. A copy of yours that nobody ran for 7 days is deleted, and a branch after 14.`,
+\`delete\` drops the branch: everyone's copies, and what its deployed preview runs on. It asks
+first; --yes answers for you. A name defaults to the current git branch. A copy of yours that nobody
+ran for 7 days is deleted on its own.`,
   preview: `Usage:
   sixb preview [name] [--local] [--json]
 
-Signs you into a branch's preview through production, and opens it in your browser. A branch that
-has no preview running yet is created if needed, then started from its last push. With --local, it
-opens the branch as \`sixb dev --branch\` runs it on this computer. The link lets one browser in,
-once, within a minute: where no browser opens, it is printed instead. A name defaults to the current
-git branch.`,
+Signs you into a branch's deployed preview through production, and opens it in your browser. With
+--local, it opens the branch as \`sixb dev --branch\` runs it on this computer. The link lets one
+browser in, once, within a minute: where no browser opens, it is printed instead. A name defaults to
+the current git branch.`,
   use: `Usage:
   sixb use [<branch>|production] [--profile <name>] [--json]
 
-Sends the profile's instance commands (\`sixb objects\`, \`sixb actions\`…) to a branch that runs
-next to production, as you, until \`sixb use production\`. Alone, it says where they go now. The
+Sends the profile's instance commands (\`sixb objects\`, \`sixb actions\`…) to a branch's deployed
+preview, as you, until \`sixb use production\`. Alone, it says where they go now. The
 choice is the profile's, never git's. While \`sixb dev --branch\` runs the branch on this
 computer, they go to it there.`,
   shares: `Usage:
@@ -2522,19 +2481,10 @@ async function branches(api, args) {
       api: () => productionBranches(api)
     });
   }
-  if (sub === "create" || sub === "start" || sub === "stop") {
-    const { positionals, options } = parseCommandArgs(rest, { "--json": "boolean" }, `branches ${sub}`, [0, 1]);
+  if (sub === "delete") {
+    const { positionals, options } = parseCommandArgs(rest, { "--yes": "boolean", "--json": "boolean" }, "branches delete", [0, 1]);
     return runBranches({
-      action: sub,
-      ...positionals[0] ? { name: positionals[0] } : {},
-      json: options["--json"],
-      api: () => productionBranches(api)
-    });
-  }
-  if (sub === "refresh" || sub === "delete") {
-    const { positionals, options } = parseCommandArgs(rest, { "--yes": "boolean", "--json": "boolean" }, `branches ${sub}`, [0, 1]);
-    return runBranches({
-      action: sub,
+      action: "delete",
       ...positionals[0] ? { name: positionals[0] } : {},
       yes: options["--yes"],
       json: options["--json"],
@@ -2560,16 +2510,7 @@ async function runBranches(options) {
   if (options.action === "list")
     return listBranches(api, options);
   const name = options.name ?? await currentGitBranch(options.cwd ?? process.cwd());
-  if (options.action === "create")
-    return createBranch(api, name, options);
-  const branch = await findBranch(api, name);
-  if (options.action === "start")
-    return startBranch(api, branch, options);
-  if (options.action === "stop")
-    return stopBranch(api, branch, options);
-  if (options.action === "refresh")
-    return refreshBranch(api, branch, options);
-  return deleteBranch(api, branch, options);
+  return deleteBranch(api, await findBranch(api, name), options);
 }
 async function listBranches(api, options) {
   const listing = await api.list();
@@ -2584,73 +2525,12 @@ async function listBranches(api, options) {
       isPreview && branch.previewUrl || "—"
     ];
   })));
-  const sandbox = !listing.unavailable && listing.sandboxUnavailable ? style.dim(`
-Production can't run a branch in a sandbox: it needs ${listing.sandboxUnavailable.message}. 'sixb dev --branch' runs one on your computer.`) : "";
   renderOutput(listing, {
     ...options.json ? { json: true } : {},
     renderText: () => renderTable({
       headers: ["Branch", "Copy", "Production's data", "Runs", "Address"],
       rows,
-      emptyMessage: listing.unavailable ? `Production can't branch its data: it needs ${listing.unavailable.message}.` : "No branch next to production yet. Run 'sixb branches create' or 'sixb dev --branch' in a git branch to create one."
-    }) + sandbox
-  });
-}
-async function createBranch(api, name, options) {
-  const branch = await api.create(name);
-  const copy = previewCopy(branch);
-  renderOutput(branch, {
-    ...options.json ? { json: true } : {},
-    renderText: () => renderKeyValues({
-      title: copy?.data.state === "ready" ? `${name} has a preview next to production` : `${name}'s preview gets a copy of production's data`,
-      items: [{ label: "Production's data", value: dataWords(copy) }],
-      note: "Run 'sixb branches start' to start it from the git branch you pushed. 'sixb dev --branch' runs your code on a copy of your own."
-    })
-  });
-}
-async function startBranch(api, branch, options) {
-  const started = await api.start(branch.name);
-  const copying = previewCopy(started)?.data.state !== "ready";
-  renderOutput(started, {
-    ...options.json ? { json: true } : {},
-    renderText: () => renderKeyValues({
-      title: `${branch.name}'s preview starts`,
-      items: [{ label: "Preview", value: started.previewUrl ?? "once it has started" }],
-      note: `It runs your pushed git branch${copying ? ", once production's data is copied" : ""}: 'sixb branches' follows it, 'sixb preview' opens it.`
-    })
-  });
-}
-async function stopBranch(api, branch, options) {
-  const stopped = await api.stop(branch.name);
-  renderOutput(stopped, {
-    ...options.json ? { json: true } : {},
-    renderText: () => renderKeyValues({
-      title: `${branch.name}'s preview stops`,
-      items: [{ label: "Production's data", value: dataWords(previewCopy(stopped)) }],
-      note: "Its data stays: 'sixb branches start' runs it again."
-    })
-  });
-}
-async function refreshBranch(api, branch, options) {
-  const copy = previewCopy(branch);
-  const since = copy?.data.state === "ready" ? ` since it was copied (${age(Date.parse(copy.data.takenAt))})` : "";
-  const confirmed = await confirm({
-    question: `Refresh ${style.bold(branch.name)}'s preview from production?`,
-    lost: [
-      `What the preview wrote${since} is discarded: its objects, its datasets and its files.`,
-      `It gets production's data again, as it is now. Nobody else's copy changes: 'sixb dev --branch ${branch.name} --refresh' refreshes yours.`
-    ],
-    verb: "Refresh",
-    yes: options.yes === true
-  });
-  if (!confirmed)
-    return;
-  const refreshed = await api.refresh(branch.name);
-  renderOutput(refreshed, {
-    ...options.json ? { json: true } : {},
-    renderText: () => renderKeyValues({
-      title: `${branch.name}'s preview gets production's data again`,
-      items: [{ label: "Production's data", value: dataWords(previewCopy(refreshed)) }],
-      note: refreshed.wanted === "running" ? "Its preview restarts on the new data within minutes: 'sixb branches' follows it." : "Production copies it within minutes: 'sixb branches' follows it."
+      emptyMessage: listing.unavailable ? `Production can't branch its data: it needs ${listing.unavailable.message}.` : "No branch next to production yet. In a git branch, run 'sixb dev --branch' to work on a copy of its data, or 'sixb deploy --preview <branch>' to deploy a preview on one."
     })
   });
 }
@@ -2660,22 +2540,25 @@ async function deleteBranch(api, branch, options) {
   const confirmed = await confirm({
     question: `Delete ${style.bold(branch.name)} next to production?`,
     lost: [
-      "Its preview is deleted, and every copy of production on it, with what was written there: its objects, its datasets and its files.",
+      "Every copy of production on it goes, with what was written there: its objects, its datasets and its files.",
+      ...branch.deployment ? [
+        `Its deployed preview stops working: 'sixb deploy --destroy-preview ${branch.name}' takes it down.`
+      ] : [],
       ...stopping.map((run) => `${run} stops.`),
-      `Your git branch and its commits stay: 'sixb branches create ${branch.name}' or 'sixb dev --branch ${branch.name}' creates it again, on production's data as it is then.`
+      `Your git branch and its commits stay: 'sixb dev --branch ${branch.name}' copies production again, as it is then.`
     ],
     verb: "Delete",
     yes: options.yes === true
   });
   if (!confirmed)
     return;
-  const deleted = await api.delete(branch.name);
-  renderOutput(deleted, {
+  await api.delete(branch.name);
+  renderOutput({ name: branch.name, deleted: true }, {
     ...options.json ? { json: true } : {},
     renderText: () => renderKeyValues({
       title: `${branch.name} is being deleted`,
       items: [{ label: "Branch", value: branch.name }],
-      note: "Production drops its sandbox and its copies within a minute."
+      note: "Production drops its copies within a minute or two."
     })
   });
 }
@@ -2684,19 +2567,16 @@ async function runPreview(options) {
   if (options.local)
     return openLocal(name, options);
   const api = await options.api();
-  const listing = await api.list();
-  const listed = listing.branches.find((candidate) => candidate.name === name);
-  const serving = listed?.wanted === "running" && listed.state === "ready";
-  if (!serving && listing.sandboxUnavailable) {
+  const { branches } = await api.list();
+  if (!branches.find((branch) => branch.name === name)?.previewUrl) {
     throw new CliError({
-      code: "branch.unavailable",
-      message: `Production can't run a branch's preview: it needs ${listing.sandboxUnavailable.message}.`,
-      hint: `Run 'sixb dev --branch ${name}' to run it on this computer.`
+      code: "not_found",
+      message: `${name} has no preview.`,
+      hint: `Run 'sixb deploy --preview ${name}' to deploy one, or 'sixb dev --branch ${name}' to run it on this computer.`
     }, EXIT_API);
   }
-  const branch = serving && listed ? listed : await started(api, name, options.json === true);
-  const { url } = await api.signIn(branch.name);
-  return openSignedIn(branch.name, url, options);
+  const { url } = await api.signIn(name);
+  return openSignedIn(name, url, options);
 }
 async function openLocal(name, options) {
   const here = await options.here?.(name);
@@ -2723,49 +2603,6 @@ async function openSignedIn(name, url, options) {
     })
   });
 }
-var PREVIEW_POLL_MS = 3000;
-var PREVIEW_START_MS = 15 * 60000;
-async function started(api, name, json) {
-  await api.create(name);
-  let branch = await api.start(name);
-  if (!json) {
-    const copying = previewCopy(branch)?.data.state !== "ready";
-    process.stderr.write(`${style.dim(`Starting ${name}: ${copying ? "production copies its data, then runs" : "production runs"} your pushed code…`)}
-`);
-  }
-  const deadline = Date.now() + PREVIEW_START_MS;
-  for (;; ) {
-    if (!branch || branch.wanted === "deleted") {
-      throw new CliError({ code: "not_found", message: `${name} was deleted as it started.` }, EXIT_API);
-    }
-    if (branch.wanted === "running" && branch.state === "ready")
-      return branch;
-    const data = previewCopy(branch)?.data;
-    if (data?.state === "failed") {
-      throw new CliError({
-        code: "branch.failed",
-        message: `Production could not copy its data for ${name}: ${data.error}`,
-        hint: "Run 'sixb preview' again to try once more."
-      }, EXIT_API);
-    }
-    if (branch.state === "failed" || branch.wanted === "stopped") {
-      throw new CliError({
-        code: "branch.failed",
-        message: `${name} could not start${branch.error ? `: ${branch.error.message}` : "."}`,
-        hint: "Run 'sixb branches' to see how it stands, then 'sixb preview' again."
-      }, EXIT_API);
-    }
-    if (Date.now() >= deadline) {
-      throw new CliError({
-        code: "timeout",
-        message: `${name} is still starting: production is ${data?.state === "copying" ? "copying its data" : "starting its code"}.`,
-        hint: "Run 'sixb preview' again in a few minutes."
-      }, EXIT_API);
-    }
-    await new Promise((resolve) => setTimeout(resolve, PREVIEW_POLL_MS));
-    branch = (await api.list()).branches.find((candidate) => candidate.name === name);
-  }
-}
 async function findBranch(api, name) {
   const branch = (await api.list()).branches.find((candidate) => candidate.name === name);
   if (branch)
@@ -2773,7 +2610,7 @@ async function findBranch(api, name) {
   throw new CliError({
     code: "not_found",
     message: `There is no branch '${name}' next to production.`,
-    hint: `Run 'sixb branches create ${name}' to create it, or 'sixb branches' to list them.`
+    hint: "Run 'sixb branches' to list them."
   }, EXIT_API);
 }
 async function holderWords(api, copy) {
@@ -2787,8 +2624,8 @@ async function holderWords(api, copy) {
 async function personWords(api, userId) {
   return await api.personName(userId) ?? "Someone";
 }
-function dataWords(copy, now = Date.now()) {
-  switch (copy?.data.state) {
+function dataWords(copy, now) {
+  switch (copy.data.state) {
     case "ready":
       return `from ${age(Date.parse(copy.data.takenAt), now)}`;
     case "copying":
@@ -2797,26 +2634,16 @@ function dataWords(copy, now = Date.now()) {
       return "Copy failed";
     case "deleting":
       return "Deleting";
-    default:
-      return "None";
   }
 }
 function runtimeWords(copy) {
   return copy.runtime ? `On ${copy.runtime.machine}` : "Not running";
 }
-function previewWords(branch) {
-  if (branch.wanted === "deleted")
-    return "Deleting";
-  if (branch.state === "failed")
-    return "Needs attention";
-  if (branch.wanted === "stopped")
-    return "Not running";
-  if (branch.state === "ready")
-    return "Running";
-  const data = previewCopy(branch)?.data.state;
-  if (data === "copying")
-    return "Waiting for its data";
-  return data === "failed" ? "Needs attention" : "Starting";
+function previewWords({ deployment, remoteCommit }) {
+  if (!deployment)
+    return "Not deployed";
+  const behind = remoteCommit !== null && remoteCommit !== deployment.commit;
+  return `${deployment.commit.slice(0, 7)}${behind ? ", not the last push" : ""}`;
 }
 async function runWords(api, copy) {
   const machine = copy.runtime?.machine;
