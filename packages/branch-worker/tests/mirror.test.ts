@@ -151,7 +151,7 @@ describe("the read of the remote", () => {
       name: "feature/a@1f0c9a3e",
       branch: "feature/a",
       holder: { kind: "person", userId: "usr_ada" },
-      requestedBy: "usr_ada",
+      requestedBy: { type: "user", id: "usr_ada" },
       wanted: "kept",
       login: null,
       takenAt: now,
@@ -278,6 +278,26 @@ describe("the read of the remote", () => {
     expect(inputs[0]?.requestedBy).toEqual({ type: "user", id: "usr_ada" })
   })
 
+  // A service account connects no account of its own: `githubOAuth` has none to read with. Guard
+  // check: take the first branch's creator in `readerOf`, whoever it is.
+  test("reads as a person rather than as the service account that deploys previews", async () => {
+    const inputs: SandboxSourceAuthInput[] = []
+    const { repository, check, open, branches } = await setup({
+      authorized: (input) => inputs.push(input),
+    })
+    await repository.branch("feature/a")
+    await repository.branch("feature/b")
+    await branches.create({
+      ...record("feature/a", "stopped"),
+      createdBy: { type: "serviceAccount", id: "svc_ci" },
+    })
+    await open("feature/b", "stopped")
+
+    await check()
+
+    expect(inputs[0]?.requestedBy).toEqual({ type: "user", id: "usr_ada" })
+  })
+
   // Guard check: authorize on every check in `authorize`.
   test("keeps its source credential until it nears its expiry", async () => {
     let authorized = 0
@@ -320,7 +340,7 @@ function record(
     namespace: name.replace(/[^a-z0-9]+/g, "-"),
     wanted,
     state: "stopped",
-    createdBy: "usr_ada",
+    createdBy: { type: "user", id: "usr_ada" },
     key: "k".repeat(43),
     port: null,
     sandbox: null,
@@ -331,6 +351,7 @@ function record(
     remoteCommit: null,
     remoteError: null,
     notices: [],
+    deployment: null,
     owner: null,
     leaseExpiresAt: null,
     createdAt: at,

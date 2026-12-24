@@ -1586,6 +1586,7 @@ var PROJECT_COMMANDS_HELP = `Project commands, in a Sixb project:
   sixb run <script>                   Run a script against the project, here or in production
   sixb env init|pull|set|status       Keep the project's environment variables in one place
   sixb deploy                         Deploy the project described in sixb.deploy.ts
+  sixb deploy --preview <branch>      Deploy a git branch's preview, on a copy of production
   sixb deploy check|status|logs ...   Check, inspect and follow a deployment
   sixb deploy restart|start|stop ...  Control its services
   sixb serve <role>                   Run a production role: web, orchestrator, worker,
@@ -2778,7 +2779,7 @@ async function findBranch(api, name) {
 async function holderWords(api, copy) {
   if (copy.holder.kind === "preview")
     return "Preview";
-  const theirs = copy.requestedBy === api.userId ? null : await personWords(api, copy.requestedBy);
+  const theirs = copy.requestedBy.id === api.userId ? null : await personWords(api, copy.requestedBy.id);
   if (copy.holder.kind === "agent")
     return theirs ? `${theirs}'s agent` : "Your agent";
   return theirs ?? "Yours";
@@ -2821,7 +2822,7 @@ async function runWords(api, copy) {
   const machine = copy.runtime?.machine;
   if (copy.runtime?.userId === api.userId)
     return `Your run on ${machine}`;
-  return `${await personWords(api, copy.requestedBy)}'s run on ${machine}`;
+  return `${await personWords(api, copy.requestedBy.id)}'s run on ${machine}`;
 }
 async function confirm(input) {
   if (input.yes)

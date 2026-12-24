@@ -6,6 +6,12 @@ import { CliError, EXIT_API } from "./output"
 // developer's own sign-in: what they need of them, their refusals in words. `sixb dev --branch`, in the
 // project's `sixb`, opens its person's copy with its own client.
 
+/** Who asked for something: a person, or the service account that deploys previews. */
+export interface Requester {
+  readonly type: "user" | "serviceAccount"
+  readonly id: string
+}
+
 /** A branch as production lists it: what these commands read of it. */
 export interface BranchSummary {
   readonly name: string
@@ -13,7 +19,7 @@ export interface BranchSummary {
   readonly wanted: "running" | "stopped" | "deleted"
   /** Where its sandbox's runtime is. */
   readonly state: "stopped" | "starting" | "ready" | "failed"
-  readonly createdBy: string
+  readonly createdBy: Requester
   readonly previewUrl: string | null
   /** Its copies of production: its preview's, each person's, each conversation's. */
   readonly copies: readonly CopySummary[]
@@ -28,7 +34,7 @@ export interface CopySummary {
     | { readonly kind: "person"; readonly userId: string }
     | { readonly kind: "agent"; readonly threadId: string }
   /** The person who last asked for it. */
-  readonly requestedBy: string
+  readonly requestedBy: Requester
   /** Its data: on its way, there since `takenAt`, failed, or on its way out. */
   readonly data:
     | { readonly state: "copying" }

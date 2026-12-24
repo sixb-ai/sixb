@@ -1,4 +1,10 @@
-import type { DeployCheck, DeployCommand, DeployRelease, DeployStatus } from "@sixb/core/deploy"
+import type {
+  DeployCheck,
+  DeployCommand,
+  DeployPreviewStatus,
+  DeployRelease,
+  DeployStatus,
+} from "@sixb/core/deploy"
 import {
   commands,
   header,
@@ -71,6 +77,7 @@ export function deployReleaseView({
       header("deploy --dry-run", release.name),
       tone.muted(`${release.target.kind} ${release.target.location} ${glyph.dot} ${configPath}`)
     ),
+    release.preview ? section("Preview", previewRows(release.preview)) : null,
     section("Services", services.join("\n")),
     section(
       "Steps",
@@ -93,6 +100,15 @@ export function deployReleaseView({
     warningLines(warnings),
     headline("idle", "Nothing was deployed", "--json prints the full release")
   )
+}
+
+function previewRows({ branch, memory, cpu, max }: NonNullable<DeployRelease["preview"]>): string {
+  return rows([
+    { label: "branch", value: branch },
+    { label: "limits", value: `${memory} of memory${cpu === undefined ? "" : `, ${cpu} CPU`}` },
+    { label: "at once", value: plural(max, "preview") },
+    { label: "data", value: "a copy of production's, which production makes as it deploys" },
+  ])
 }
 
 /** The line a finished deploy step prints. */
@@ -122,7 +138,9 @@ export function deployCompleteView({
   return screen(
     headline(
       "ok",
-      `${release.name} deployed`,
+      release.preview
+        ? `Preview of ${release.preview.branch} deployed`
+        : `${release.name} deployed`,
       seconds === undefined ? undefined : `${seconds.toFixed(1)}s`
     ),
     urls.length > 0 ? rows(urls) : null,
@@ -137,20 +155,35 @@ export function deployCompleteView({
   )
 }
 
+export function previewDestroyedView({
+  branch,
+  location,
+}: {
+  branch: string
+  location: string
+}): string {
+  return screen(headline("ok", `Preview of ${branch} taken down`, location))
+}
+
 export function deployStatusView({
   name,
   location,
   status,
+  previews = [],
+  deploy = "sixb deploy",
 }: {
   name: string
   location: string
   status: DeployStatus
+  previews?: readonly DeployPreviewStatus[]
+  /** What deploys it. */
+  deploy?: string
 }): string {
   if (!status.release) {
     return screen(
       header("deploy status", name),
       headline("idle", `Nothing is deployed on ${location} yet.`),
-      `${tone.faint("$")} ${tone.blue("sixb deploy")}`
+      `${tone.faint("$")} ${tone.blue(deploy)}`
     )
   }
   const healthy =
@@ -187,7 +220,20 @@ export function deployStatusView({
         `${name} ${healthy ? "is running" : status.running ? "needs attention" : "is stopped"}`
       ),
       `  ${tone.muted(`${release.commit.slice(0, 12)} ${glyph.dot} ${release.ref} ${glyph.dot} deployed ${formatAge(release.deployedAt)} by ${release.deployedBy}`)}`
-    )
+    ),
+    previews.length > 0
+      ? section(
+          "Previews",
+          table(
+            ["branch", "commit", "deployed"],
+            previews.map(({ branch, release }) => [
+              branch,
+              release.commit.slice(0, 12),
+              `${formatAge(release.deployedAt)} by ${release.deployedBy}`,
+            ])
+          )
+        )
+      : null
   )
 }
 
@@ -201,14 +247,17 @@ export function deployChecksView({
   name,
   location,
   checks,
+  next: deploy,
 }: {
   name: string
   location: string
   checks: readonly DeployCheck[]
+  /** What deploys it, once nothing stands in the way. */
+  next: string
 }): string {
   const blocking = checks.filter((check) => check.status === "fail")
   const warnings = checks.filter((check) => check.status === "warning")
-  const next = blocking.length > 0 ? "the steps above, then sixb deploy check" : "sixb deploy"
+  const next = blocking.length > 0 ? "the steps above, then sixb deploy check" : deploy
   // Unwrapped and together, so they paste into a root shell on the server as they are.
   const fixes = [
     ...new Set(

@@ -62,6 +62,11 @@ export function runHostedBranchStorageContractSuite<TStorage extends HostedBranc
           // Guard check: drop a code from `NOTICES` in `storage/branches/record.ts`: its notice
           // is then lost on the way back.
           notices: [{ code: "machine-ended", message: "Its sandbox reached its time limit." }],
+          deployment: {
+            commit: "9f2c1ab",
+            deployedAt: new Date("2026-11-24T12:04:00.000Z"),
+            deployedBy: { type: "serviceAccount", id: "svc_ci" },
+          },
           owner: "branch-worker-1",
           leaseExpiresAt: new Date("2026-11-24T12:05:00.000Z"),
         }
@@ -133,7 +138,7 @@ export function runHostedBranchStorageContractSuite<TStorage extends HostedBranc
 
         const full: Omit<HostedBranchCopyRecord, "updatedAt" | "revision"> = {
           ...copy("feature/a", { kind: "agent", threadId: "thr:1" }),
-          requestedBy: "usr_bo",
+          requestedBy: { type: "serviceAccount", id: "svc_ci" },
           wanted: "deleted",
           takenAt: new Date("2026-11-24T12:01:00.000Z"),
           attempt: { id: "att_1", startedAt: new Date("2026-11-24T12:02:00.000Z") },
@@ -254,7 +259,7 @@ function branch(name: string): Omit<HostedBranchRecord, "updatedAt" | "revision"
     namespace: name.replace(/[^a-z0-9]+/g, "-"),
     wanted: "stopped",
     state: "stopped",
-    createdBy: "usr_ada",
+    createdBy: { type: "user", id: "usr_ada" },
     key: "k".repeat(43),
     port: null,
     sandbox: null,
@@ -265,6 +270,7 @@ function branch(name: string): Omit<HostedBranchRecord, "updatedAt" | "revision"
     remoteCommit: null,
     remoteError: null,
     notices: [],
+    deployment: null,
     owner: null,
     leaseExpiresAt: null,
     createdAt,
@@ -282,7 +288,7 @@ function copy(
     name: `${branch}@${holder.kind}${holder.kind === "person" ? holder.userId : ""}`,
     branch,
     holder,
-    requestedBy: "usr_ada",
+    requestedBy: { type: "user", id: "usr_ada" },
     wanted: "kept",
     takenAt: null,
     login: null,

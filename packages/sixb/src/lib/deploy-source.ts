@@ -48,6 +48,17 @@ export async function packSource(projectDir: string, ref = "HEAD"): Promise<Pack
   }
 }
 
+/** The git branch itself, never a tag of its name: as it is here, else as last fetched. */
+export async function branchRef(projectDir: string, branch: string): Promise<string> {
+  for (const ref of [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`]) {
+    const found = await git(projectDir, ["rev-parse", "--verify", "--quiet", ref]).catch(() => null)
+    if (found) return ref
+  }
+  throw new SixbCliError(`[SixbDeploy] There is no git branch '${branch}' in this repository.`, {
+    remediation: "Fetch it first, or name the commit to deploy with --ref.",
+  })
+}
+
 /** The packages a project prints with Chromium through. */
 const CHROMIUM_PACKAGES = ["playwright", "playwright-core"]
 

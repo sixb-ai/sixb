@@ -18,13 +18,8 @@ import {
 } from "@sixb/core/internal/branches"
 import { branchModeEnv } from "@sixb/core/internal/runtime"
 import type { DevOptions } from "../commands/dev-runner"
-import {
-  type BranchesApi,
-  type CopyOpened,
-  type CopySummary,
-  productionBranches,
-} from "./branch-api"
-import { closeCopy, keepCopyOpen, openCopyWhenMade } from "./branch-copy"
+import { type BranchesApi, type CopyOpened, productionBranches } from "./branch-api"
+import { closeCopy, keepCopyOpen, openCopyWhenMade, waitingText } from "./branch-copy"
 import { type BranchValues, readBranchValues } from "./branch-values"
 import {
   assertServedHereOnly,
@@ -137,8 +132,7 @@ export async function openDevBranch(input: OpenDevBranchInput): Promise<DevBranc
     machine: machineName(),
     refresh: input.refresh,
     signal: input.signal,
-    onProgress: ({ copy, elapsedMs }) =>
-      input.report({ kind: "waiting", text: waitingText(copy, elapsedMs) }),
+    onProgress: (progress) => input.report({ kind: "waiting", text: waitingText(progress) }),
     onUnanswered: () =>
       input.report({ kind: "waiting", text: "Production didn't answer: asking again…" }),
   })
@@ -482,22 +476,6 @@ function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
     signal.addEventListener("abort", onAbort, { once: true })
     work.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort))
   })
-}
-
-/**
- * How long a copy may wait for production's branch worker before it is said: a worker takes one
- * within seconds, as the Console's own wait does.
- */
-const WORKER_WAIT_MS = 60_000
-
-/** What production does while this computer waits for its copy, in words. */
-export function waitingText(copy: CopySummary, elapsedMs: number): string {
-  const waited = elapsedMs >= 5_000 ? ` ${Math.round(elapsedMs / 1000)} s` : ""
-  const unclaimed = copy.data.state === "copying" && copy.data.startedAt === null
-  if (unclaimed && elapsedMs >= WORKER_WAIT_MS) {
-    return `Waiting for production's branch worker…${waited} Check that 'sixb serve worker branches' runs next to production.`
-  }
-  return `Copying production's data…${waited}`
 }
 
 /** The git branch checked out in `root`, or why there is none, as `sixb dev` says it. */

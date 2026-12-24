@@ -4,7 +4,7 @@ import {
   isDeployHttpService,
   isDeploySingletonService,
 } from "./services"
-import type { DeployConfig } from "./types"
+import type { DeployConfig, DeployTarget } from "./types"
 
 type UnknownRecord = Record<string, unknown>
 
@@ -25,7 +25,11 @@ const SCALABLE_PROCESS_OPTIONS = [...PROCESS_OPTIONS, "instances"] as const
  */
 export function validateDeployConfig(value: unknown): DeployConfig {
   const config = record(value, "The deploy config")
-  knownKeys(config, ["name", "domain", "target", "env", "services", "processes", "shares"], "")
+  knownKeys(
+    config,
+    ["name", "domain", "target", "env", "services", "processes", "shares", "previews"],
+    ""
+  )
 
   name(config.name, "name")
   if (config.domain !== undefined) domain(config.domain, "domain")
@@ -34,14 +38,15 @@ export function validateDeployConfig(value: unknown): DeployConfig {
   if (config.services !== undefined) services(config.services)
   if (config.processes !== undefined) processes(config.processes)
   if (config.shares !== undefined) shares(config.shares)
+  if (config.previews !== undefined) previews(config.previews, value as DeployConfig)
 
   return value as DeployConfig
 }
 
-function target(value: unknown): void {
+function target(value: unknown, path = "target"): void {
   const hint = "Use a deploy target, such as `new SshTarget({ host })` from @sixb/deploy-ssh."
   if (typeof value !== "object" || value === null) {
-    throw new Error(`[SixbDeploy] target is required. ${hint}`)
+    throw new Error(`[SixbDeploy] ${path} is required. ${hint}`)
   }
   const candidate = value as UnknownRecord
   const methods = ["listenAddress", "deploy", "status", "logs", "control", "check"]
@@ -50,7 +55,39 @@ function target(value: unknown): void {
     typeof candidate.location !== "string" ||
     methods.some((method) => typeof candidate[method] !== "function")
   ) {
-    throw new Error(`[SixbDeploy] target is not a deploy target. ${hint}`)
+    throw new Error(`[SixbDeploy] ${path} is not a deploy target. ${hint}`)
+  }
+}
+
+function previews(value: unknown, config: DeployConfig): void {
+  const options = record(value, "previews")
+  knownKeys(options, ["target", "domain", "max", "limits"], "previews")
+  target(options.target, "previews.target")
+  domain(options.domain, "previews.domain")
+  if (options.max !== undefined) positiveInteger(options.max, "previews.max")
+  if (options.limits !== undefined) previewLimits(options.limits)
+
+  const { kind, location, destroy, previews } = options.target as DeployTarget
+  if (!destroy || !previews) {
+    throw new Error(`[SixbDeploy] previews.target: a target of kind "${kind}" runs no previews.`)
+  }
+  // The branch's code would run as the account that holds production's values and data.
+  if (kind === config.target.kind && location === config.target.location) {
+    throw new Error(
+      `[SixbDeploy] previews.target is production's own account, ${location}: a branch's code ` +
+        "would read production's values there. Give previews an account of their own, such as " +
+        '`new SshTarget({ host, user: "sixb-previews" })`.'
+    )
+  }
+}
+
+function previewLimits(value: unknown): void {
+  const limits = record(value, "previews.limits")
+  knownKeys(limits, ["memory", "cpu"], "previews.limits")
+  if (limits.memory !== undefined) memorySize(limits.memory, "previews.limits.memory")
+  if (limits.cpu === undefined) return
+  if (typeof limits.cpu !== "number" || !Number.isFinite(limits.cpu) || limits.cpu <= 0) {
+    throw new Error("[SixbDeploy] previews.limits.cpu must be a number of cores, such as 1 or 0.5.")
   }
 }
 
@@ -198,10 +235,12 @@ function processOptions(
   if (options.restartDelayMs !== undefined) {
     positiveInteger(options.restartDelayMs, `${path}.restartDelayMs`, MAX_TIMER_MS)
   }
-  if (options.maxMemory !== undefined) {
-    if (typeof options.maxMemory !== "string" || !MEMORY_PATTERN.test(options.maxMemory.trim())) {
-      throw new Error(`[SixbDeploy] ${path}.maxMemory must be a size such as "512M" or "2G".`)
-    }
+  if (options.maxMemory !== undefined) memorySize(options.maxMemory, `${path}.maxMemory`)
+}
+
+function memorySize(value: unknown, path: string): void {
+  if (typeof value !== "string" || !MEMORY_PATTERN.test(value.trim())) {
+    throw new Error(`[SixbDeploy] ${path} must be a size such as "512M" or "2G".`)
   }
 }
 

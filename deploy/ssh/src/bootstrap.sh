@@ -3,12 +3,16 @@
 # (server/release.ts), which still holds the lock. Runs detached from the SSH session, so a
 # dropped connection never leaves half a deploy; the laptop follows its log.
 #
-# Usage: bootstrap.sh <name> <release-id> <project-path> <bun-version> <incoming> <plan>
+# <folder> is the deployment's, from the account's home: <name>, or one inside it for a preview,
+# which shares the lock and the settings of <name>.
+#
+# Usage: bootstrap.sh <name> <folder> <release-id> <project-path> <bun-version> <incoming> <plan>
 
 set -euo pipefail
-name=$1 release_id=$2 project_path=$3 bun_version=$4 incoming=$5 plan=$6
+name=$1 folder=$2 release_id=$3 project_path=$4 bun_version=$5 incoming=$6 plan=$7
 
-root="$HOME/$name"
+root="$HOME/$folder"
+shared="$HOME/$name/shared"
 release="$root/releases/$release_id"
 project="$release/$project_path"
 bun_dir="$HOME/.sixb/bun/$bun_version"
@@ -16,34 +20,66 @@ bun="$bun_dir/bun"
 
 # Progress for the laptop, as RFC 7464 JSON text sequences; a release ends with its exit code.
 event() { printf '\036{"step":"%s","status":"%s"}\n' "$1" "$2"; }
-trap 'printf "\036{\"exit\":%d}\n" "$?"' EXIT
+ended() {
+  local code=$?
+  # A release that failed only takes room, unless a migration it began has to end from there
+  # (`MIGRATION_RUN_MARKER` in server/release.ts).
+  if [ "$code" != 0 ] && [ -n "$unpacked" ] && ! live && [ ! -e "$project/.sixb/migration-run-started" ]; then
+    rm -rf "$release" || true
+  fi
+  # Last, so it is what the laptop concludes with. Only a preview's deploy has limits of its own.
+  if [ "$code" != 0 ] && [ "$folder" != "$name" ] && [ "$(killed)" -gt 0 ]; then
+    echo "[SshTarget] The deploy ran out of memory: building this branch takes more than previews.limits.memory."
+  fi
+  printf '\036{"exit":%d}\n' "$code"
+}
+# `current` names what serves once a deploy ends. The live slot does as soon as the routes move, and
+# its manifest (`ProcessManifest`) says which release it runs.
+live() {
+  local slot
+  [ "$(readlink "$root/current" 2> /dev/null)" != "releases/$release_id" ] || return 0
+  slot=$(cat "$root/deploy/live-slot" 2> /dev/null) || return 1
+  grep -qF "/releases/$release_id" "$root/deploy/$slot.json" 2> /dev/null
+}
+# Processes the kernel killed for want of memory where this runs.
+killed() {
+  local events; events="/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup 2> /dev/null)/memory.events"
+  if [ -r "$events" ]; then awk '$1 == "oom_kill" { print $2 }' "$events"; else echo 0; fi
+}
+unpacked=""
+trap ended EXIT
+# Asked to stop, it would otherwise end with the code of what ran last, which may be 0.
+trap 'exit 143' TERM
 # `systemctl --user` finds the account's systemd through this; SSH sessions usually set it.
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 
-exec 9> "$root/deploy/lock"
+# Previews of several branches wait in line for one server: longer than a deployment for its own.
+if [ "$folder" = "$name" ]; then wait_minutes=10; else wait_minutes=30; fi
+exec 9> "$HOME/$name/deploy/lock"
 if ! flock -n 9; then
   echo "Waiting for another deploy or script run of $name to finish…"
-  if ! flock -w 600 9; then
-    echo "Another deploy or script run of $name has held its lock for 10 minutes." >&2
+  if ! flock -w $((wait_minutes * 60)) 9; then
+    echo "Another deploy or script run of $name has held its lock for $wait_minutes minutes." >&2
     exit 1
   fi
 fi
 
 event "Prepare release" "running"
 # Unpacking replaces the folder, so it must never be the one that serves.
-if [ "$(readlink "$root/current" 2> /dev/null)" = "releases/$release_id" ]; then
+if live; then
   echo "Release $release_id is the live one. Deploy again to make a new release." >&2
   exit 1
 fi
 rm -rf "$release"
-mkdir -p "$release" "$root/shared"
+unpacked=1
+mkdir -p "$release" "$shared"
 (cd "$incoming" && tar -c -f - --exclude=.env .) | (cd "$release" && tar -x -f -)
 chmod 755 "$release"
 mkdir -p "$project"
 # A deployment from before releases kept its `.env` in its code folder.
-if [ ! -L "$root/code" ] && [ -f "$root/code/$project_path/.env" ] && [ ! -f "$root/shared/.env" ]; then
-  cp -p "$root/code/$project_path/.env" "$root/shared/.env"
-  chmod 600 "$root/shared/.env"
+if [ ! -L "$root/code" ] && [ -f "$root/code/$project_path/.env" ] && [ ! -f "$shared/.env" ]; then
+  cp -p "$root/code/$project_path/.env" "$shared/.env"
+  chmod 600 "$shared/.env"
 fi
 rm -rf "$incoming"
 # Uploads and logs of deploys long gone.

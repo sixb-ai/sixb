@@ -96,6 +96,7 @@ export interface SixbDependencies {
   readonly connectorService: ConnectorService
   readonly connectorConnections?: ConnectorConnectionProcess
   readonly source: ProjectSource | null
+  readonly previewDomain: string | null
   /** What production lacks to branch its data, or null when it can (`branches/hosting.ts`). */
   readonly branchesUnavailable: () => BranchesUnavailable | null
   /** What production lacks to run a branch in a sandbox, or null when it can. */
@@ -237,6 +238,7 @@ function createExecutionFacades<TParams extends Record<string, unknown>>(
     users: createUsersRuntime(runtime, dependencies.members),
     branches: createBranchesRuntime(runtime, execution, {
       source: dependencies.source,
+      previewDomain: dependencies.previewDomain,
       unavailable: dependencies.branchesUnavailable,
       sandboxUnavailable: dependencies.branchSandboxUnavailable,
     }),

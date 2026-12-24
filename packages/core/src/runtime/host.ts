@@ -32,6 +32,7 @@ import {
 } from "../branch-mode"
 import { BRANCH_HANDOVER_STRATEGY_ID } from "../branches/handover"
 import { branchesUnavailable, branchSandboxUnavailable } from "../branches/hosting"
+import { capturePreviewDomain, PREVIEW_DOMAIN_ENV } from "../branches/preview"
 import { captureProjectSource, type ProjectSource } from "../branches/source"
 import { type Broker, InMemoryBroker } from "../broker"
 import { canonicalTimeZone } from "../calendar"
@@ -202,6 +203,8 @@ export interface SixbHostOptions<in out TParams extends ParamsConfig = ParamsCon
   auth?: SixbAuthConfig
   /** Where the project's code lives, so production can run its git branches. */
   source?: ProjectSource
+  /** Where the branches' previews are deployed: createSixb() reads it from `SIXB_PREVIEW_DOMAIN`. */
+  previewDomain?: string
 }
 
 // Invariant by declaration, like `SixbHostOptions`: left to measurement, TypeScript probes `TParams`
@@ -258,6 +261,8 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
   readonly projectRoot: string
   /** Where the project's code lives, or null when the project named no repository. */
   readonly source: ProjectSource | null
+  /** The domain `sixb deploy --preview` serves branches under, `<namespace>.<domain>`, or null. */
+  readonly previewDomain: string | null
   private readonly cron: MaintenancePass
   readonly auth: AuthRuntime
 
@@ -298,6 +303,14 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
       options.source === undefined
         ? null
         : captureProjectSource(options.source, authCookieDomain(options.auth))
+    this.previewDomain =
+      options.previewDomain === undefined
+        ? null
+        : capturePreviewDomain(
+            options.previewDomain,
+            authCookieDomain(options.auth),
+            PREVIEW_DOMAIN_ENV
+          )
 
     const definitions = resolveDefinitions(options)
     assertViewConditionsReadable({
@@ -651,6 +664,7 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
       blobStorage: this.blobStorage,
       apiPublicOrigin: () => getApiPublicOrigin(this),
       source: this.source,
+      previewDomain: this.previewDomain,
       branchesUnavailable: () => branchesUnavailable(this),
       branchSandboxUnavailable: () => branchSandboxUnavailable(this),
       signsInThroughProduction: this.auth.getStrategy()?.id === BRANCH_HANDOVER_STRATEGY_ID,

@@ -463,7 +463,8 @@ async function findBranch(api: BranchesApi, name: string): Promise<BranchSummary
 async function holderWords(api: BranchesApi, copy: CopySummary): Promise<string> {
   if (copy.holder.kind === "preview") return "Preview"
 
-  const theirs = copy.requestedBy === api.userId ? null : await personWords(api, copy.requestedBy)
+  const theirs =
+    copy.requestedBy.id === api.userId ? null : await personWords(api, copy.requestedBy.id)
   if (copy.holder.kind === "agent") return theirs ? `${theirs}'s agent` : "Your agent"
   return theirs ?? "Yours"
 }
@@ -513,7 +514,7 @@ async function runWords(api: BranchesApi, copy: CopySummary): Promise<string> {
   const machine = copy.runtime?.machine
   if (copy.runtime?.userId === api.userId) return `Your run on ${machine}`
 
-  return `${await personWords(api, copy.requestedBy)}'s run on ${machine}`
+  return `${await personWords(api, copy.requestedBy.id)}'s run on ${machine}`
 }
 
 /**

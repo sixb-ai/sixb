@@ -1,7 +1,12 @@
-import type { DeployHttpServiceName, DeployRelease, DeployReleaseService } from "@sixb/core/deploy"
+import type {
+  DeployHttpServiceName,
+  DeployRelease,
+  DeployReleasePreview,
+  DeployReleaseService,
+} from "@sixb/core/deploy"
 import type { DeploymentLayout, ReleaseLayout, SlotLayout } from "./layout"
 import type { ProcessManifest } from "./server/manifest"
-import { drainKillTimeoutMs, INTERRUPT_LEAD_MS } from "./server/supervisor"
+import { drainKillTimeoutMs, INTERRUPT_LEAD_MS, parseMemoryLimit } from "./server/supervisor"
 import { shellQuote } from "./shell"
 import { renderUpdatePage } from "./update-page"
 
@@ -156,7 +161,7 @@ export function renderSlotUnit(release: DeployRelease, layout: DeploymentLayout)
   return [
     `# ${GENERATED}`,
     "[Unit]",
-    `Description=Sixb deployment ${release.name}, %i slot`,
+    `Description=Sixb deployment ${layout.name}, %i slot`,
     "",
     "[Service]",
     "Type=simple",
@@ -174,6 +179,23 @@ export function renderSlotUnit(release: DeployRelease, layout: DeploymentLayout)
     "WantedBy=default.target",
     "",
   ].join("\n")
+}
+
+/** A preview slot's own addition to the slots' template. */
+export function renderSlotLimits(preview: DeployReleasePreview): string {
+  return [`# ${GENERATED}`, "[Service]", ...previewLimits(preview), ""].join("\n")
+}
+
+/**
+ * What a preview may use of the machine, as systemd properties: a slot, all its processes together,
+ * and a deploy as it builds. `readMachine` reads it, so processes size themselves to it. Both slots
+ * run while a push swaps them.
+ */
+export function previewLimits({ memory, cpu }: DeployReleasePreview): string[] {
+  return [
+    `MemoryMax=${parseMemoryLimit(memory)}`,
+    ...(cpu === undefined ? [] : [`CPUQuota=${Math.max(1, Math.round(cpu * 100))}%`]),
+  ]
 }
 
 /**

@@ -26,20 +26,31 @@ async function runBootstrap(
   setup: (home: string, incoming: string) => Promise<void> = async () => {},
   options: {
     readonly runnerExit?: number
+    /** What the runner does before it ends. */
+    readonly runner?: string
     readonly withoutDeployBin?: boolean
     /** Install `@sixb/cli`'s `.bin/sixb` alone, as a project from before `sixb` has it. */
     readonly cliInsteadOfSixb?: boolean
+    /** The deployment's folder: its name's, or a preview's inside it. */
+    readonly folder?: string
   } = {}
 ): Promise<Run> {
+  const folder = options.folder ?? "northline"
   const home = await mkdtemp(join(tmpdir(), "sixb-bootstrap-"))
   cleanups.push(home)
   const tools = join(home, "tools")
-  const incoming = join(home, "northline", "deploy", "incoming", "r2.abc")
+  const incoming = join(home, folder, "deploy", "incoming", "r2.abc")
   await mkdir(tools, { recursive: true })
   await mkdir(join(incoming, "app"), { recursive: true })
   await writeFile(join(incoming, "app", "package.json"), "{}")
   await writeFile(join(incoming, "app", ".env"), "COMMITTED=1\n")
-  await writeFile(join(tools, "flock"), "#!/bin/sh\nexit 0\n", { mode: 0o755 })
+  await writeFile(
+    join(tools, "flock"),
+    `#!/bin/sh\necho "flock $*" >> "$HOME/flock.log"\n[ "$1" != -n ]\n`,
+    {
+      mode: 0o755,
+    }
+  )
   const bunDir = join(home, ".sixb", "bun", "1.4.2")
   await mkdir(bunDir, { recursive: true })
   await writeFile(
@@ -49,7 +60,7 @@ async function runBootstrap(
       'case "$1" in',
       "  --version) echo 1.4.2 ;;",
       `  install) mkdir -p node_modules/.bin node_modules/@sixb/sixb node_modules/@sixb/deploy-ssh/src/server && touch node_modules/@sixb/deploy-ssh/src/server/release.ts node_modules/.bin/sixb${options.cliInsteadOfSixb ? "" : " node_modules/@sixb/sixb/package.json"}${options.withoutDeployBin ? "" : " node_modules/.bin/sixb-deploy-ssh"} ;;`,
-      `  *) echo "runner $*"; exit ${options.runnerExit ?? 0} ;;`,
+      `  *) echo "runner $*"; ${options.runner ?? ":"}; exit ${options.runnerExit ?? 0} ;;`,
       "esac",
     ].join("\n"),
     { mode: 0o755 }
@@ -57,7 +68,7 @@ async function runBootstrap(
   await setup(home, incoming)
 
   const child = Bun.spawn(
-    ["bash", bootstrap, "northline", "r2", "app", "1.4.2", incoming, "/plan.json"],
+    ["bash", bootstrap, "northline", folder, "r2", "app", "1.4.2", incoming, "/plan.json"],
     {
       env: { HOME: home, PATH: `${tools}:${process.env.PATH}`, XDG_RUNTIME_DIR: "/run/user/1" },
       stdout: "pipe",
@@ -89,6 +100,20 @@ describe("the bootstrap", () => {
     expect(await readdir(join(run.home, "northline", "deploy", "incoming"))).toEqual([])
   })
 
+  // Previews of several branches deploy on one server at once: the lock and the settings are the
+  // deployment's. Reproduce: take the lock in `$root`: two pushes then claim the same ports.
+  test("unpacks a preview in its own folder, under the lock its deployment's previews share", async () => {
+    const folder = "northline/previews/feature-churn"
+    const run = await runBootstrap(withDeployDir, { folder })
+
+    expect(run.exitCode).toBe(0)
+    expect(await readdir(join(run.home, folder, "releases"))).toEqual(["r2"])
+    expect(await readdir(join(run.home, "northline", "deploy"))).toEqual(["lock"])
+    expect(await readFile(join(run.home, "flock.log"), "utf8")).toBe(
+      "flock -n 9\nflock -w 1800 9\n"
+    )
+  })
+
   test("reports each step, then its exit code last, for the laptop to follow", async () => {
     const run = await runBootstrap(withDeployDir)
 
@@ -109,6 +134,42 @@ describe("the bootstrap", () => {
 
     expect(run.exitCode).toBe(3)
     expect(parseEvent(run.lines.at(-1) ?? "")).toEqual({ exit: 3 })
+  })
+
+  // Reproduce: drop the `rm` from `ended`: releases that fail pile up until one succeeds. Drop
+  // any of its conditions: it deletes what serves, or what an ontology migration must end from.
+  test.each([
+    ["removes a release that failed", ":", []],
+    ["keeps one that serves", "ln -s releases/r2 ../../../current", ["r2"]],
+    [
+      "keeps one the routes moved to before the deploy was killed",
+      `cd ../../../deploy; echo green > live-slot; echo '{"cwd":"/x/releases/r2/app"}' > green.json`,
+      ["r2"],
+    ],
+    [
+      "removes one its slot was given, while the other still serves",
+      `cd ../../../deploy; echo blue > live-slot; echo '{"cwd":"/x/releases/r2/app"}' > green.json; echo '{"cwd":"/x/releases/r1/app"}' > blue.json`,
+      [],
+    ],
+    [
+      "keeps one whose migration has to end",
+      "mkdir -p .sixb && touch .sixb/migration-run-started",
+      ["r2"],
+    ],
+  ])("%s", async (_case, runner, left) => {
+    const run = await runBootstrap(withDeployDir, { runnerExit: 1, runner })
+
+    expect(run.exitCode).toBe(1)
+    expect(await readdir(join(run.home, "northline", "releases"))).toEqual(left)
+  })
+
+  // systemd stops a deploy as the machine goes down. Reproduce: drop the trap on TERM: it ends with
+  // the code of what ran last, and a deploy cut short says it is done.
+  test("fails when it is stopped, whatever ran last", async () => {
+    const run = await runBootstrap(withDeployDir, { runner: "kill -TERM $PPID; sleep 0.1" })
+
+    expect(run.exitCode).toBe(143)
+    expect(parseEvent(run.lines.at(-1) ?? "")).toEqual({ exit: 143 })
   })
 
   // Reproduce: check `node_modules/.bin/sixb` in bootstrap.sh again; @sixb/cli links one too, so
