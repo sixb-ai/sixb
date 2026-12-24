@@ -13,6 +13,14 @@ const target: DeployTarget = {
   check: async () => [],
 }
 
+/** One that runs previews, as another account. */
+const previewTarget: DeployTarget = {
+  ...target,
+  location: "previews@test-server",
+  destroy: async () => {},
+  previews: async () => [],
+}
+
 function config(overrides: Record<string, unknown> = {}): unknown {
   return { name: "northline", domain: "example.com", target, ...overrides }
 }
@@ -50,6 +58,12 @@ describe("deploy config validation", () => {
         },
       },
       shares: { domain: "share.example.com" },
+      previews: {
+        target: previewTarget,
+        domain: "northline-previews.dev",
+        max: 5,
+        limits: { memory: "3G", cpu: 0.5 },
+      },
     })
 
     expect(validateDeployConfig(full)).toBe(full as DeployConfig)
@@ -162,6 +176,31 @@ describe("deploy config validation", () => {
     rejects(
       process({ entrypoint: "watch.ts", process: { maxMemory: "lots" } }),
       'maxMemory must be a size such as "512M"'
+    )
+  })
+
+  test("checks previews: a domain, a target that takes them down, and limits", () => {
+    const previews = (value: Record<string, unknown>) =>
+      config({ previews: { target: previewTarget, domain: "northline-previews.dev", ...value } })
+
+    rejects(previews({ target: undefined }), "previews.target is required")
+    rejects(
+      previews({ target: { ...previewTarget, destroy: undefined } }),
+      'a target of kind "test" runs no previews'
+    )
+    rejects(previews({ domain: undefined }), "previews.domain")
+    rejects(previews({ max: 0 }), "previews.max must be a positive integer")
+    rejects(previews({ limits: { memory: "lots" } }), "previews.limits.memory must be a size")
+    rejects(previews({ limits: { cpu: 0 } }), "previews.limits.cpu must be a number of cores")
+  })
+
+  // Reproduce: drop the comparison in `previews` (`deploy/validation.ts`): the code of any branch
+  // then runs as the account whose files hold production's values.
+  test("refuses production's own account for previews, and takes another on the same server", () => {
+    const beside = { ...previewTarget, location: target.location }
+    rejects(
+      config({ previews: { target: beside, domain: "northline-previews.dev" } }),
+      "previews.target is production's own account, test-server"
     )
   })
 })

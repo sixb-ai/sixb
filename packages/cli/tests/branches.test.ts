@@ -39,7 +39,7 @@ function copy(
 ): CopySummary {
   return {
     holder,
-    requestedBy: holder.kind === "person" ? holder.userId : "usr_ada",
+    requestedBy: { type: "user", id: holder.kind === "person" ? holder.userId : "usr_ada" },
     data: { state: "copying" },
     runtime: null,
     ...overrides,
@@ -54,7 +54,7 @@ function summary(overrides: Partial<BranchSummary> = {}): BranchSummary {
     name: "feature/churn",
     wanted: "running",
     state: "starting",
-    createdBy: "usr_ada",
+    createdBy: { type: "user", id: "usr_ada" },
     previewUrl: "https://feature-churn.preview.shop.dev",
     copies: previews({ state: "copying" }),
     error: null,
@@ -239,7 +239,7 @@ describe("sixb branches", () => {
           copy(ADA, on("usr_ada", "ada-mbp")),
           copy(BO, { data: READY }),
           copy(agent("thr_1"), on("usr_ada", "agent-box")),
-          copy(agent("thr_2"), { requestedBy: "usr_bo" }),
+          copy(agent("thr_2"), { requestedBy: { type: "user", id: "usr_bo" } }),
         ],
       }),
     ])

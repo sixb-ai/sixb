@@ -20,6 +20,7 @@ import {
   captureActivity,
   clearArtifactState,
   closeBranchCopy,
+  closeBranchPreview,
   completeFileUpload,
   countObjects,
   createAgentThread,
@@ -193,6 +194,7 @@ import {
   moveAgentThreadToComputer,
   type Options,
   openBranchCopy,
+  openBranchPreview,
   postAgentThreadMessage,
   printArtifactPdf,
   queryObjectLinks,
@@ -204,6 +206,7 @@ import {
   refreshBranch,
   releaseAgentComputerSession,
   removeAgentThreadParticipant,
+  reportBranchPreviewDeployed,
   requestAction,
   requestPipelineRun,
   requestSyncRun,
@@ -285,6 +288,9 @@ import type {
   CloseBranchCopyData,
   CloseBranchCopyError,
   CloseBranchCopyResponse,
+  CloseBranchPreviewData,
+  CloseBranchPreviewError,
+  CloseBranchPreviewResponse,
   CompleteFileUploadData,
   CompleteFileUploadError,
   CompleteFileUploadResponse,
@@ -787,6 +793,9 @@ import type {
   OpenBranchCopyData,
   OpenBranchCopyError,
   OpenBranchCopyResponse,
+  OpenBranchPreviewData,
+  OpenBranchPreviewError,
+  OpenBranchPreviewResponse,
   PostAgentThreadMessageData,
   PostAgentThreadMessageError,
   PostAgentThreadMessageResponse,
@@ -818,6 +827,9 @@ import type {
   ReleaseAgentComputerSessionError,
   RemoveAgentThreadParticipantData,
   RemoveAgentThreadParticipantError,
+  ReportBranchPreviewDeployedData,
+  ReportBranchPreviewDeployedError,
+  ReportBranchPreviewDeployedResponse,
   RequestActionData,
   RequestActionError,
   RequestActionResponse,
@@ -3677,6 +3689,89 @@ export const closeBranchCopyMutation = (
   > = {
     mutationFn: async (fnOptions) => {
       const { data } = await closeBranchCopy({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      })
+      return data
+    },
+  }
+  return mutationOptions
+}
+
+/**
+ * Open a preview's copy of production, to deploy the preview on it
+ *
+ * What `sixb deploy --preview` runs the branch's code with. While production makes the copy, it answers 202 with how long to wait.
+ */
+export const openBranchPreviewMutation = (
+  options?: Partial<Options<OpenBranchPreviewData>>
+): UseMutationOptions<
+  OpenBranchPreviewResponse,
+  OpenBranchPreviewError,
+  Options<OpenBranchPreviewData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    OpenBranchPreviewResponse,
+    OpenBranchPreviewError,
+    Options<OpenBranchPreviewData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const { data } = await openBranchPreview({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      })
+      return data
+    },
+  }
+  return mutationOptions
+}
+
+/**
+ * Say a preview is deployed: production signs people into it from then on
+ */
+export const reportBranchPreviewDeployedMutation = (
+  options?: Partial<Options<ReportBranchPreviewDeployedData>>
+): UseMutationOptions<
+  ReportBranchPreviewDeployedResponse,
+  ReportBranchPreviewDeployedError,
+  Options<ReportBranchPreviewDeployedData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    ReportBranchPreviewDeployedResponse,
+    ReportBranchPreviewDeployedError,
+    Options<ReportBranchPreviewDeployedData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const { data } = await reportBranchPreviewDeployed({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      })
+      return data
+    },
+  }
+  return mutationOptions
+}
+
+/**
+ * Drop the copy of a preview that was taken down
+ */
+export const closeBranchPreviewMutation = (
+  options?: Partial<Options<CloseBranchPreviewData>>
+): UseMutationOptions<
+  CloseBranchPreviewResponse,
+  CloseBranchPreviewError,
+  Options<CloseBranchPreviewData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    CloseBranchPreviewResponse,
+    CloseBranchPreviewError,
+    Options<CloseBranchPreviewData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const { data } = await closeBranchPreview({
         ...options,
         ...fnOptions,
         throwOnError: true,

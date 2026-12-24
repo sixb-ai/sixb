@@ -1,3 +1,4 @@
+import type { AuthorizablePrincipal } from "../../execution/types"
 import type { BranchLogin } from "../../provider-branches"
 import type {
   HostedBranchChanges,
@@ -7,6 +8,7 @@ import type {
   HostedBranchCopyRecord,
   HostedBranchCopyRuntime,
   HostedBranchCopyWanted,
+  HostedBranchDeployment,
   HostedBranchError,
   HostedBranchNotice,
   HostedBranchRecord,
@@ -55,7 +57,7 @@ export function parseBranchRow(row: {
     namespace: String(value.namespace),
     wanted,
     state,
-    createdBy: String(value.createdBy),
+    createdBy: parsePrincipal(value.createdBy),
     key: String(value.key),
     port: typeof value.port === "number" ? value.port : null,
     sandbox: nullableString(value.sandbox),
@@ -66,6 +68,7 @@ export function parseBranchRow(row: {
     remoteCommit: nullableString(value.remoteCommit),
     remoteError: nullableString(value.remoteError),
     notices: parseNotices(value.notices),
+    deployment: parseDeployment(value.deployment),
     owner: nullableString(value.owner),
     leaseExpiresAt: nullableDate(value.leaseExpiresAt),
     createdAt: new Date(String(value.createdAt)),
@@ -133,7 +136,7 @@ export function parseBranchCopyRow(row: {
     name,
     branch: String(row.branch),
     holder,
-    requestedBy: String(value.requestedBy),
+    requestedBy: parsePrincipal(value.requestedBy),
     wanted,
     takenAt: nullableDate(value.takenAt),
     login: parseLogin(value.login),
@@ -153,6 +156,25 @@ function parseHolder(key: string): HostedBranchCopyHolder | null {
   const [, kind, id] = /^(person|agent):(.+)$/s.exec(key) ?? []
   if (!id) return null
   return kind === "person" ? { kind, userId: id } : { kind: "agent", threadId: id }
+}
+
+/** Stored as an id alone while only people asked for branches. */
+function parsePrincipal(value: unknown): AuthorizablePrincipal {
+  if (typeof value !== "object" || value === null) return { type: "user", id: String(value) }
+
+  const { type, id } = value as Record<string, unknown>
+  return { type: type === "serviceAccount" ? type : "user", id: String(id) }
+}
+
+function parseDeployment(value: unknown): HostedBranchDeployment | null {
+  if (typeof value !== "object" || value === null) return null
+
+  const deployment = value as Record<string, unknown>
+  return {
+    commit: String(deployment.commit),
+    deployedAt: new Date(String(deployment.deployedAt)),
+    deployedBy: parsePrincipal(deployment.deployedBy),
+  }
 }
 
 function parseLogin(value: unknown): BranchLogin | null {

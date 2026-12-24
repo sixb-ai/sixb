@@ -6,7 +6,11 @@ import { ACTION_RUN_DRAIN_TIMEOUT_MS } from "@sixb/core/internal/actions"
 import { bindAgentRunRequestExecution } from "@sixb/core/internal/agent-execution"
 import { ARTIFACT_FRAME_ROUTE_PREFIX } from "@sixb/core/internal/artifacts/frames"
 import { CSRF_HEADER_NAME, setRequestClientAddress } from "@sixb/core/internal/auth"
-import { assertPreviewSiteApart, branchRuntimeOf } from "@sixb/core/internal/branches"
+import {
+  assertPreviewSiteApart,
+  branchRuntimeOf,
+  PREVIEW_DOMAIN_ENV,
+} from "@sixb/core/internal/branches"
 import { moveOutboxBeforeStart } from "@sixb/core/internal/events"
 import { isSixbServerPath } from "@sixb/core/internal/http"
 import { bindRequestExecution } from "@sixb/core/internal/request-execution"
@@ -1062,20 +1066,24 @@ function ownOriginOnBranch(
 
 /** Production refuses to serve branches on its own site: `assertPreviewSiteApart` says why. */
 function assertPreviewDomainApart(host: SixbHostView, policy: ResolvedSixbApiBrowserPolicy): void {
-  const previewDomain = host.source?.previewDomain
-  if (!previewDomain || host.branch) return
+  if (host.branch) return
 
   const origins = [
     ...(policy.publicOrigin ? [{ what: "API", origin: policy.publicOrigin }] : []),
     ...policy.allowedOrigins.map((origin) => ({ what: "app", origin })),
   ]
-  assertPreviewSiteApart(
-    previewDomain,
-    origins.flatMap(({ what, origin }) => {
-      const host = hostnameOf(origin)
-      return host ? [{ what, host }] : []
-    })
-  )
+  const production = origins.flatMap(({ what, origin }) => {
+    const host = hostnameOf(origin)
+    return host ? [{ what, host }] : []
+  })
+
+  const domains = [
+    { setting: "source.previewDomain", domain: host.source?.previewDomain },
+    { setting: PREVIEW_DOMAIN_ENV, domain: host.previewDomain },
+  ]
+  for (const { setting, domain } of domains) {
+    if (domain) assertPreviewSiteApart(domain, production, setting)
+  }
 }
 
 function hostnameOf(origin: string): string | null {

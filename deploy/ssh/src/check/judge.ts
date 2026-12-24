@@ -1,4 +1,4 @@
-import type { DeployCheck } from "@sixb/core/deploy"
+import type { DeployCheck, DeployReleasePreview } from "@sixb/core/deploy"
 
 /** Where every remedy points: the list of what a server provides. */
 export const HOST_REQUIREMENTS = "https://docs.sixb.ai/deployment/host-requirements"
@@ -19,6 +19,8 @@ export interface JudgeInput {
   readonly settings: "env-token" | "identity" | "env-file"
   /** The project prints with Chromium, so the server needs Chromium's libraries. */
   readonly chromium: boolean
+  /** The release is a branch's preview: the account runs previews, and nothing else. */
+  readonly preview?: DeployReleasePreview
 }
 
 /** The Debian package each tool the deploy uses comes in. */
@@ -64,11 +66,13 @@ export function judge(facts: HostFacts, input: JudgeInput): DeployCheck[] {
   return [
     server(facts),
     account(facts),
-    deployments(facts),
+    deployments(facts, input),
     linger(facts, user),
     caddy(facts, user),
-    settings(facts, input.settings, root),
-    ports(facts, input.ports),
+    settings(facts, input, root),
+    ...(input.preview
+      ? [room(facts, input.preview), limits(facts, input.preview)]
+      : [ports(facts, input.ports)]),
     ...(input.chromium ? [chromium(facts)] : []),
     disk(facts),
   ]
@@ -101,15 +105,65 @@ function account(facts: HostFacts): DeployCheck {
     : ok("account", "Account", name)
 }
 
-function deployments(facts: HostFacts): DeployCheck {
-  const others = (facts.get("deployments.others") ?? "").split(" ").filter(Boolean)
-  return others.length === 0
-    ? ok("deployments", "Deployments", "none other on this server")
+function deployments(facts: HostFacts, { name, preview }: JudgeInput): DeployCheck {
+  const others = words(facts.get("deployments.others")).filter(
+    (other) => !(preview && other.startsWith(`${name}--`))
+  )
+  // By any name its host goes by in SSH config.
+  if (preview && facts.get("deployments.own") === "yes") others.unshift(name)
+  if (others.length === 0) return ok("deployments", "Deployments", "none other on this server")
+
+  return preview
+    ? fail(
+        "deployments",
+        "Deployments",
+        `this account also runs ${others.join(", ")}, whose values a branch's code could read`,
+        { remedy: "Name an account that runs nothing but previews in `previews.target`." }
+      )
     : fail(
         "deployments",
         "Deployments",
         `this server already runs ${others.join(", ")}: a server runs one deployment`
       )
+}
+
+/** Whether one more preview fits under `max`. */
+function room(facts: HostFacts, { namespace, max }: DeployReleasePreview): DeployCheck {
+  const deployed = words(facts.get("previews.deployed"))
+  if (deployed.includes(namespace) || deployed.length < max) {
+    return ok("previews", "Previews", `${deployed.length} of ${max} deployed`)
+  }
+  return fail("previews", "Previews", `${max} already run: ${deployed.join(", ")}`, {
+    remedy:
+      "Take one off with `sixb deploy --destroy-preview <branch>`, or raise `previews.max` in sixb.deploy.ts.",
+  })
+}
+
+/** systemd caps a preview only with the controllers the account's own manager was handed. */
+function limits(facts: HostFacts, { cpu }: DeployReleasePreview): DeployCheck {
+  const handed = words(facts.get("limits.controllers"))
+  const missing = ["memory", ...(cpu === undefined ? [] : ["cpu"])].filter(
+    (controller) => !handed.includes(controller)
+  )
+  if (missing.length === 0) return ok("limits", "Limits", "systemd can cap a preview")
+
+  const uid = pasteable(facts.get("account.uid"))
+  const folder = `/etc/systemd/system/user@${uid}.service.d`
+  return fail(
+    "limits",
+    "Limits",
+    `systemd can't cap a preview's ${missing.join(" or ")}: it could take all of the server's`,
+    {
+      commands: uid
+        ? [
+            `install -d ${folder}`,
+            `printf '[Service]\\nDelegate=cpu memory pids\\n' > ${folder}/sixb.conf`,
+            "systemctl daemon-reload",
+            `systemctl restart user@${uid}.service`,
+          ]
+        : [],
+    }
+  )
 }
 
 function linger(facts: HostFacts, user: string | null): DeployCheck {
@@ -180,7 +234,7 @@ function caddy(facts: HostFacts, user: string | null): DeployCheck {
 
 function settings(
   facts: HostFacts,
-  source: JudgeInput["settings"],
+  { settings: source, preview }: JudgeInput,
   root: string | null
 ): DeployCheck {
   const folder = root ?? "~/<name>"
@@ -191,7 +245,7 @@ function settings(
     const token = fileFact(facts.get("file.env-token"))
     if (!token || token.size === 0) {
       return fail("settings", "Settings", "no env token: the deploy can't pull .env", {
-        remedy: `Put a read-only token for the project's prod values at ${folder}/env-token, mode 600. See ${ENV_TOKEN_DOCS}.`,
+        remedy: `Put a read-only token for the project's ${preview ? "preview" : "prod"} values at ${folder}/env-token, mode 600. See ${ENV_TOKEN_DOCS}.`,
       })
     }
     return privateMode(token.mode)
@@ -205,7 +259,7 @@ function settings(
   const env = shared ?? fileFact(facts.get("file.legacy-env"))
   if (!env) {
     return fail("settings", "Settings", "no .env on the server", {
-      remedy: `Create ${folder}/shared/.env, mode 600, with the project's settings.`,
+      remedy: `Create ${folder}/shared/.env, mode 600, with the project's ${preview ? "values for previews" : "settings"}.`,
     })
   }
   return privateMode(env.mode)
@@ -269,6 +323,10 @@ function fail(
     remedy: fix.remedy ?? `See ${HOST_REQUIREMENTS}.`,
     ...(commands.length > 0 ? { commands } : {}),
   }
+}
+
+function words(value: string | undefined): string[] {
+  return (value ?? "").split(" ").filter(Boolean)
 }
 
 /** A name or path that pastes into a shell as it is, or nothing when it would need quoting. */

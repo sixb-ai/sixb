@@ -12,7 +12,7 @@ import {
   runDeployStatus,
 } from "../src/commands/deploy"
 import { parseCliArgs } from "../src/lib/command-line"
-import { buildDeployRelease, deployPublicOrigins, lakeWorkChecks } from "../src/lib/deploy-release"
+import { buildDeployRelease, deployPublicOrigins, workerChecks } from "../src/lib/deploy-release"
 import { packSource, resolveBunVersion } from "../src/lib/deploy-source"
 import type { ProductionRole } from "../src/lib/production-roles"
 import { FAST_CLI_TIMEOUT_MS, runCliToCompletion } from "./shared/cli-process"
@@ -53,7 +53,7 @@ function release(overrides: Partial<DeployConfig> = {}): DeployRelease {
 }
 
 function lakeRetentionDetails(services: DeployConfig["services"]): readonly string[] {
-  return lakeWorkChecks({ name: "northline", target, services })
+  return workerChecks({ name: "northline", target, services })
     .filter((check) => check.id === "lake-retention")
     .map((check) => check.detail)
 }
@@ -362,6 +362,27 @@ describe("lake retention in a deploy config", () => {
   })
 })
 
+describe("preview copies in a deploy config", () => {
+  const previews: DeployConfig["previews"] = { target, domain: "northline-previews.dev" }
+  const warned = (config: Pick<DeployConfig, "services" | "previews">) =>
+    workerChecks({ name: "northline", target, ...config }).some(({ id }) => id === "preview-copies")
+
+  test("names a worker list that leaves `branches` out, with previews alone", () => {
+    const types = ["sync", "lake"] as const
+
+    expect(warned({ previews, services: { workers: { types: [...types] } } })).toBe(true)
+    expect(warned({ previews, services: { workers: false } })).toBe(true)
+    expect(warned({ previews })).toBe(false)
+    expect(warned({ services: { workers: { types: [...types] } } })).toBe(false)
+  })
+
+  // Production alone signs people into its previews, and makes their copies.
+  test("tells production, and no one else, where its previews are served", () => {
+    expect(release({ previews }).env.SIXB_PREVIEW_DOMAIN).toBe("northline-previews.dev")
+    expect(release().env).not.toHaveProperty("SIXB_PREVIEW_DOMAIN")
+  })
+})
+
 describe("sixb deploy", () => {
   /** A deploy config whose target records what `sixb deploy` hands it. */
   const recordingConfig = `
@@ -617,7 +638,7 @@ export default {
     expect((await records(recordPath)).every((entry) => "check" in entry)).toBe(true)
   })
 
-  // Reproduce: leave `lakeWorkChecks` out of runDeployCheck, or `warnings` out of the views.
+  // Reproduce: leave `workerChecks` out of runDeployCheck, or `warnings` out of the views.
   test("shows a worker list without `lake` in the check, the dry run and the deploy", async () => {
     const root = await repository({
       "package.json": JSON.stringify({ packageManager: "bun@1.4.2" }),

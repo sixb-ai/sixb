@@ -111,7 +111,8 @@ const workerFactories: Record<WorkerType, WorkerFactory> = {
     unmetRequirement: (options) =>
       apiPublicOrigin(options.agentApiBaseUrl) ? null : RENDER_ORIGIN_REQUIRED,
   },
-  // Never selected automatically: production names it to run its git branches next to itself.
+  // Selected with the project's deployed previews, whose copies it makes. A project whose branches
+  // run otherwise names it.
   branches: {
     create: (sixb, options) =>
       new BranchWorker(sixb, {
@@ -261,6 +262,10 @@ export function resolveRegisteredWorkerTypes(sixb: LoadedSixbHost): readonly Wor
     workerTypes.push("render")
   }
 
+  if (branchWorkerRequired(sixb)) {
+    workerTypes.push("branches")
+  }
+
   return workerTypes
 }
 
@@ -316,7 +321,17 @@ export function omittedWorkerWarnings(
           "Documents print to PDF and videos render to MP4 in a render worker, and this group has none: run `sixb serve worker render`, or a PDF or an MP4 someone asks for never comes.",
         ]
       : []),
+    ...(omitted("branches") && branchWorkerRequired(sixb)
+      ? [
+          "Previews need a branches worker and this group has none: run `sixb serve worker branches`, or `sixb deploy --preview` waits for a copy nobody makes.",
+        ]
+      : []),
   ]
+}
+
+/** Production makes the copy each of its deployed previews runs on. */
+function branchWorkerRequired(sixb: LoadedSixbHost): boolean {
+  return sixb.previewDomain !== null
 }
 
 /** An agent worker runs turns and workflow agent nodes, which need agent storage to wait in. */

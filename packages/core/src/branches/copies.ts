@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto"
+import type { AuthorizablePrincipal } from "../execution/types"
 import { assertBranchName } from "../provider-branches"
 import type {
   HostedBranchCopyHolder,
@@ -43,7 +44,7 @@ export function newBranchCopy(input: {
   readonly projectId: string
   readonly branch: string
   readonly holder: HostedBranchCopyHolder
-  readonly requestedBy: string
+  readonly requestedBy: AuthorizablePrincipal
   readonly now: Date
 }): Omit<HostedBranchCopyRecord, "updatedAt" | "revision"> {
   const { projectId, branch, holder, requestedBy, now } = input
@@ -62,7 +63,7 @@ export function newBranchCopy(input: {
  * What asking for a copy writes, whether it has one or not: the attempt under way, if any, is no
  * longer the one wanted, and stops.
  */
-export function copyAskedFor(requestedBy: string, now: Date) {
+export function copyAskedFor(requestedBy: AuthorizablePrincipal, now: Date) {
   return {
     requestedBy,
     wanted: "kept",

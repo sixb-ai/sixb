@@ -1,5 +1,11 @@
 import { z } from "zod"
 
+/** Who asked: a person, or the service account that deploys previews. */
+const RequesterSchema = z.object({
+  type: z.enum(["user", "serviceAccount"]),
+  id: z.string(),
+})
+
 export const BranchNameBodySchema = z.object({
   /** The git branch, such as `feature/invoices`. */
   name: z.string().min(1).max(200),
@@ -20,8 +26,8 @@ export const BranchCopySchema = z.object({
     z.object({ kind: z.literal("person"), userId: z.string() }),
     z.object({ kind: z.literal("agent"), threadId: z.string() }),
   ]),
-  /** The person who last asked for it. */
-  requestedBy: z.string(),
+  /** Who last asked for it. */
+  requestedBy: RequesterSchema,
   /**
    * Its data: on its way, waiting for a branch worker until `startedAt`; production's as of
    * `takenAt`; failed, until someone asks for it again; or on its way out.
@@ -46,7 +52,7 @@ export const BranchSchema = z.object({
   /** Where its sandbox's runtime is. */
   state: z.enum(["stopped", "starting", "ready", "failed"]),
   /** Who created it. */
-  createdBy: z.string(),
+  createdBy: RequesterSchema,
   generation: z.number().nullable(),
   commit: z.string().nullable(),
   /** Why its sandbox's runtime isn't serving. */
@@ -57,6 +63,10 @@ export const BranchSchema = z.object({
   notices: z.array(z.object({ code: z.enum(["machine-ended"]), message: z.string() })),
   /** The git branch's head when production last read the remote, or null before: a push moves it. */
   remoteCommit: z.string().nullable(),
+  /** The preview `sixb deploy --preview` runs for it, or null. */
+  deployment: z
+    .object({ commit: z.string(), deployedAt: z.string(), deployedBy: RequesterSchema })
+    .nullable(),
   /** Where people open it: its own origin, or null until it has one. */
   previewUrl: z.string().nullable(),
   /** Its copies of production, by name: its preview's, each person's, each conversation's. */
@@ -161,3 +171,27 @@ export const BranchCopyClosedResponseSchema = z.object({ closed: z.literal(true)
 export const BranchCopyQuerySchema = z.object({ copy: BranchCopyNameSchema })
 
 export const BranchCopyDeletedResponseSchema = z.object({ deleted: z.literal(true) })
+
+export const BranchPreviewOpenResponseSchema = z.object({
+  status: z.literal("open"),
+  opened: z.object({
+    /** The copy, which the preview names in `SIXB_BRANCH_COPY`. */
+    copy: z.string(),
+    branch: z.string(),
+    /** Its data is production's as of then. */
+    takenAt: z.string(),
+    /** The copy's own login on production's database, which reads nothing of production's there. */
+    login: z.object({ user: z.string(), password: z.string() }).nullable(),
+    /** What production signs people into the preview with. */
+    key: z.string(),
+    /** Where production expects the preview. */
+    url: z.string(),
+  }),
+})
+
+export const BranchPreviewDeployedBodySchema = BranchNameBodySchema.extend({
+  /** The commit the preview now serves. */
+  commit: z.string().min(1).max(200),
+})
+
+export const BranchPreviewClosedResponseSchema = z.object({ closed: z.literal(true) })

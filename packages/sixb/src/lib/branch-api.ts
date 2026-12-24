@@ -13,8 +13,8 @@ import { type Connection, signedInClient } from "./connection"
 import { SixbCliError } from "./errors"
 
 // Production's branch routes, as `sixb dev --branch` calls them with the developer's own sign-in:
-// what it needs of them, their refusals in words. `sixb branches` and `sixb preview` call production
-// from `@sixb/cli`.
+// what it needs of them, their refusals in words. `sixb deploy --preview` calls its own from
+// `preview-api.ts`, and `sixb branches` and `sixb preview` call production from `@sixb/cli`.
 
 /** Production's branches, and what it lacks to copy its data. */
 export type BranchListing = ListBranchesResponses[200]
@@ -171,7 +171,7 @@ function keepOpenRefusal(branch: string, error: unknown, response: Response | un
 }
 
 /** The data of a result, or why production refused. */
-function answer<T>(
+export function answer<T>(
   result: { readonly data?: T; readonly error?: unknown; readonly response?: Response },
   doing: string
 ): T {
@@ -200,7 +200,7 @@ function apiFailure(doing: string, status: number | undefined, message: string):
 
   if (status === 401) {
     return new SixbCliError("[SixbCLI] Production no longer knows your sign-in.", {
-      remediation: "Run `sixb login <production api url>` again.",
+      remediation: "Run `sixb login <production api url>` again, or renew SIXB_API_TOKEN.",
     })
   }
   // Refused for who is asking, a service account or a token narrower than its person: production

@@ -1,8 +1,13 @@
 import { describe, expect, jest, test } from "bun:test"
-import type { BranchCopyOpened, BranchCopyOpenResult } from "@sixb/core"
+import {
+  type BranchCopyOpened,
+  type BranchCopyOpenResult,
+  resolveAuthorizationContext,
+} from "@sixb/core"
 import { BRANCH_RUNTIME_GONE_MS } from "@sixb/core/internal/branches"
 import { flushSixbErrors } from "@sixb/core/internal/error-reporting"
 import type { HostedBranchCopyHolder } from "@sixb/core/storage"
+import { createTestSixb } from "@sixb/core/testing"
 import { BranchCopyWorker, COPY_DROP_RETRY_MS, COPY_WAIT_MS } from "../src/copies"
 import { BranchWorker, COPY_UNUSED_MS } from "../src/worker"
 import {
@@ -354,6 +359,53 @@ describe("a branch's copies of production", () => {
 
     expect(refused?.error).toContain(reason)
     expect(lab.data.slice(asked)).toEqual(DROPPED)
+  })
+
+  // The project's CI asks with its service account's token. Guard check: look every requester up as
+  // a user in `activeGroupIds` (`copies.ts`).
+  test("are made for a service account that manages the project's code, while it is active", async () => {
+    const { host, storage } = await branchWithCopy()
+    const id = "svc_ci"
+    const at = new Date()
+    await storage.auth.serviceAccounts.create({
+      id,
+      projectId,
+      name: "CI",
+      createdByPrincipal: { type: "user", id: "usr_bo" },
+      createdAt: at,
+      updatedAt: at,
+    })
+    await storage.auth.serviceAccountGroupMemberships.upsert({
+      projectId,
+      serviceAccountId: id,
+      groupId: "staff",
+      source: "manual",
+    })
+    const ci = createTestSixb(host, {
+      authorization: resolveAuthorizationContext({
+        principal: { type: "serviceAccount", id },
+        groupIds: ["staff"],
+        roles: host.definitions.security.listResolvedRoles(),
+      }),
+    })
+
+    const preview = async (name: string) =>
+      (await storage.hostedBranches.listCopies({ projectId, branch: name })).at(0) ?? null
+
+    await ci.branches.create("feature/ci")
+    const made = await until(
+      () => preview("feature/ci"),
+      (copy) => copy?.takenAt != null
+    )
+    expect(made?.error).toBeNull()
+
+    await storage.auth.serviceAccounts.update({ projectId, id, status: "suspended" })
+    await ci.branches.create("feature/late")
+    const refused = await until(
+      () => preview("feature/late"),
+      (copy) => copy?.error != null
+    )
+    expect(refused?.error).toContain("is no longer an active service account")
   })
 
   // Its row names what production still holds: it stays until every provider let go, and says why.

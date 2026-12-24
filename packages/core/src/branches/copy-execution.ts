@@ -1,5 +1,6 @@
 import { createSixbError } from "../errors/internal"
 import type { ExecutionContext } from "../execution"
+import type { AuthorizablePrincipal } from "../execution/types"
 import type { BranchLogin } from "../provider-branches"
 import type { SixbRuntimeContext } from "../runtime/types"
 import type {
@@ -41,8 +42,8 @@ export interface BranchCopyView {
   readonly branch: string
   /** Whose it is: the branch's preview, a person, or a conversation whose agent works on it. */
   readonly holder: HostedBranchCopyHolder
-  /** The person who last asked for it. */
-  readonly requestedBy: string
+  /** Who last asked for it: a service account may, for a preview. */
+  readonly requestedBy: AuthorizablePrincipal
   readonly data: BranchCopyData
   /** The runtime on it now, or null. */
   readonly runtime: BranchCopyRuntimeView | null
@@ -148,19 +149,23 @@ export function createBranchCopiesRuntime(
       managed()
       assertGitBranchName(branch)
       assertAvailable()
-      const person = branchPerson(execution)
+      const requestedBy = { type: "user", id: branchPerson(execution) } as const
       const holder = await callingHolder(runtime, execution)
 
       const copy = await overMovingRows(branch, () =>
         inBranchTransaction(runtime, async (tx, branches) => {
-          const row = await branchRow(branches, { projectId, name: branch, createdBy: person })
+          const row = await branchRow(branches, {
+            projectId,
+            name: branch,
+            createdBy: requestedBy,
+          })
           if (!row) return null
 
           return askForBranchCopy(tx, branches, {
             projectId,
             branch,
             holder,
-            requestedBy: person,
+            requestedBy,
             refresh,
             onRunning: (found, open) => refuseOpenCopy({ projectId, storage: tx }, found, open),
           })

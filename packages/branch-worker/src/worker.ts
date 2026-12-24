@@ -256,7 +256,7 @@ export class BranchWorker extends Worker {
 
   /**
    * A branch whose sandbox has nothing to run. It is deleted once its last copy is gone, or once
-   * nobody used it for 14 days, through its revision, so a branch someone just used stays.
+   * nobody used it for 14 days, unless its preview is deployed, through its revision, so a branch someone just used stays.
    * Otherwise the row says it stopped, once per revision: a worker that died holding it left it
    * saying it runs. A failed one keeps saying why.
    */
@@ -267,7 +267,9 @@ export class BranchWorker extends Worker {
   ): Promise<void> {
     const ref = { projectId: this.host.id, name: branch.name, revision: branch.revision, at: now }
     const used = [branch.lastSeenAt, ...copies.map((copy) => copy.lastUsedAt)]
-    const unused = used.every((at) => now.getTime() - at.getTime() > BRANCH_UNUSED_MS)
+    // A deployed preview serves until it is taken down, whether or not anyone opens it.
+    const unused =
+      !branch.deployment && used.every((at) => now.getTime() - at.getTime() > BRANCH_UNUSED_MS)
 
     // Without a copy it never had a preview: its row alone is left, and stays if one was just asked.
     if (copies.length === 0) {

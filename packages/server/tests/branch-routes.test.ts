@@ -48,7 +48,13 @@ afterEach(() => {
  * Production, whose providers branch its data. It runs branches in sandboxes only with
  * `withSandboxes`: a branch exists and runs on a computer without them.
  */
-async function createApp({ withSandboxes = false } = {}) {
+async function createApp({
+  withSandboxes = false,
+  previewDomain,
+}: {
+  readonly withSandboxes?: boolean
+  readonly previewDomain?: string
+} = {}) {
   const storage = new InMemoryStorage()
   const host = new SixbHost({
     id: projectId,
@@ -56,6 +62,7 @@ async function createApp({ withSandboxes = false } = {}) {
     groups: [developers, operators, sales],
     roles,
     source: { repository: "acme/shop" },
+    previewDomain,
     auth: { id: "test", kind: "dev" as const },
     broker: new InMemoryBroker(),
     storage,
@@ -110,6 +117,26 @@ async function tokenHeaders(
   })
 
   return { authorization: `Bearer ${credential.tokenValue}`, "content-type": "application/json" }
+}
+
+/** The project's CI, a service account whose group manages the project's code. */
+async function ciHeaders(storage: InMemoryStorage) {
+  await storage.auth.serviceAccounts.create({
+    id: "sa_ci",
+    projectId,
+    name: "CI",
+    status: "active",
+    createdByPrincipal: { type: "user", id: "usr_dev" },
+    createdAt: new Date("2026-11-24T10:00:00.000Z"),
+    updatedAt: new Date("2026-11-24T10:00:00.000Z"),
+  })
+  await storage.auth.serviceAccountGroupMemberships.upsert({
+    projectId,
+    serviceAccountId: "sa_ci",
+    groupId: "developers",
+    source: "manual",
+  })
+  return tokenHeaders(storage, { type: "serviceAccount", id: "sa_ci" })
 }
 
 /** The database login each copy gets: of the routes, only the one that opens a copy tells it. */
@@ -197,12 +224,12 @@ describe("branch routes", () => {
     expect(branch).toMatchObject({
       name,
       wanted: "stopped",
-      createdBy: "usr_dev",
+      createdBy: { type: "user", id: "usr_dev" },
       copies: [
         {
           branch: name,
           holder: { kind: "preview" },
-          requestedBy: "usr_dev",
+          requestedBy: { type: "user", id: "usr_dev" },
           data: { state: "copying", startedAt: null },
           runtime: null,
         },
@@ -245,9 +272,9 @@ describe("branch routes", () => {
 
   // `sixb branches` and `sixb preview` sign in with `sixb login`'s personal access token. Guard
   // checks: take a route out of `ACCESS_TOKEN_ROUTES` (`http/api-routes.ts`), with its session
-  // security back: it refuses the token, 403. Drop the `branchPerson` check from `list`, `want` or
-  // `wantPreview` (`branches/execution.ts`): the service account lists, stops, deletes, or starts
-  // and refreshes. Throw a plain `Error` there: who you are is refused with 400, where a missing
+  // security back: it refuses the token, 403. Drop the `branchPerson` check from `list`, `want`,
+  // `start` or `refresh` (`branches/execution.ts`): the service account lists, stops, deletes,
+  // starts or refreshes. Throw a plain `Error` there: who you are is refused with 400, where a missing
   // grant answers 403.
   test("answer a person's access token, and refuse a service account's", async () => {
     const { app, storage } = await createApp({ withSandboxes: true })
@@ -268,22 +295,7 @@ describe("branch routes", () => {
     const machine = "dev-laptop"
     const opened = await openedCopy({ app, storage }, person, name, machine)
 
-    await storage.auth.serviceAccounts.create({
-      id: "sa_ci",
-      projectId,
-      name: "CI",
-      status: "active",
-      createdByPrincipal: { type: "user", id: "usr_dev" },
-      createdAt: new Date("2026-11-24T10:00:00.000Z"),
-      updatedAt: new Date("2026-11-24T10:00:00.000Z"),
-    })
-    await storage.auth.serviceAccountGroupMemberships.upsert({
-      projectId,
-      serviceAccountId: "sa_ci",
-      groupId: "developers",
-      source: "manual",
-    })
-    const service = await tokenHeaders(storage, { type: "serviceAccount", id: "sa_ci" })
+    const service = await ciHeaders(storage)
     // Running and ready, so that signing in gets as far as asking who signs in.
     await storage.hostedBranches.update(
       { projectId, name, at: new Date() },
@@ -291,7 +303,6 @@ describe("branch routes", () => {
     )
     const refused = [
       await call(app, "/api/branches", "GET", service),
-      await call(app, "/api/branches", "POST", service, { name: "feature/other" }),
       await call(app, "/api/branches/start", "POST", service, { name }),
       await call(app, "/api/branches/refresh", "POST", service, { name }),
       await call(app, "/api/branches/stop", "POST", service, { name }),
@@ -322,6 +333,71 @@ describe("branch routes", () => {
       person
     )
     expect(await deleted.json()).toMatchObject({ wanted: "deleted" })
+  })
+
+  // `sixb deploy --preview`, from the project's CI. Guard check: answer a preview's route without
+  // `no-store`, or add the key to `BranchSchema` and `toBranchView`: the listing tells it.
+  test("deploy a preview with a service account's token", async () => {
+    setSystemTime(NOW)
+    const { app, storage } = await createApp({ previewDomain: "shop-preview.dev" })
+    await signIn(storage, "usr_dev", "developers")
+    const service = await ciHeaders(storage)
+    const name = "feature/invoices"
+
+    const created = await call(app, "/api/branches", "POST", service, { name })
+    expect(created.status).toBe(202)
+    const { copies } = (await created.json()) as { copies: CopyJson[] }
+
+    const waiting = await call(app, "/api/branches/previews/open", "POST", service, { name })
+    expect(waiting.status).toBe(202)
+    expect(await waiting.json()).toEqual({
+      status: "waiting",
+      retryAfterMs: 3_000,
+      copy: copies[0],
+    })
+
+    await copyTaken(storage, copies[0]!.name)
+    const answer = await call(app, "/api/branches/previews/open", "POST", service, { name })
+    expect(answer.status).toBe(200)
+    expect(answer.headers.get("cache-control")).toBe("no-store")
+    const branch = (await storage.hostedBranches.get({ projectId, name }))!
+    const url = `https://${branch.namespace}.shop-preview.dev`
+    expect(await answer.json()).toEqual({
+      status: "open",
+      opened: {
+        copy: copies[0]!.name,
+        branch: name,
+        takenAt: NOW.toISOString(),
+        login: LOGIN,
+        key: branch.key,
+        url,
+      },
+    })
+
+    const deployed = await call(app, "/api/branches/previews/deployed", "POST", service, {
+      name,
+      commit: "9f2c1ab",
+    })
+    expect(await deployed.json()).toMatchObject({
+      deployment: {
+        commit: "9f2c1ab",
+        deployedAt: NOW.toISOString(),
+        deployedBy: { type: "serviceAccount", id: "sa_ci" },
+      },
+      previewUrl: url,
+    })
+
+    const person = await tokenHeaders(storage, { type: "user", id: "usr_dev" })
+    const listing = await (await call(app, "/api/branches", "GET", person)).text()
+    expect(listing).toContain(url)
+    expect(listing).not.toContain(branch.key)
+
+    const path = `/api/branches/previews?name=${encodeURIComponent(name)}`
+    const closed = await call(app, path, "DELETE", service)
+    expect(closed.status).toBe(202)
+    expect(await storage.hostedBranches.get({ projectId, name })).toMatchObject({
+      deployment: null,
+    })
   })
 
   // Production branches its data, but runs no sandbox: a branch is created, and runs on a
@@ -385,6 +461,14 @@ describe("branch routes", () => {
         await call(app, "/api/branches/sign-in", "POST", headers, { name }),
         await call(app, "/api/branches/cli-sign-in", "POST", headers, { name }),
         await call(app, `/api/branches?name=${encodeURIComponent(name)}`, "DELETE", headers),
+        await call(app, "/api/branches/previews/open", "POST", headers, { name }),
+        await call(app, "/api/branches/previews/deployed", "POST", headers, { name, commit: "0" }),
+        await call(
+          app,
+          `/api/branches/previews?name=${encodeURIComponent(name)}`,
+          "DELETE",
+          headers
+        ),
         await call(app, "/api/branches/copies", "POST", headers, { name }),
         await call(app, "/api/branches/copies/open", "POST", headers, { name, machine: "ops" }),
         await call(app, "/api/branches/copies/keep-open", "POST", headers, opened),
@@ -422,7 +506,7 @@ describe("branch routes", () => {
       name: expect.stringMatching(/^feature\/invoices@[0-9a-f]{8}$/),
       branch: name,
       holder: { kind: "person", userId: "usr_dev" },
-      requestedBy: "usr_dev",
+      requestedBy: { type: "user", id: "usr_dev" },
       data: { state: "copying", startedAt: null },
       runtime: null,
       createdAt: NOW.toISOString(),

@@ -508,6 +508,7 @@ export type {
   HostedBranchCopyRecord,
   HostedBranchCopyRuntime,
   HostedBranchCopyWanted,
+  HostedBranchDeployment,
   HostedBranchError,
   HostedBranchNotice,
   HostedBranchRecord,

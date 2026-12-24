@@ -1,3 +1,4 @@
+import type { AuthorizablePrincipal } from "../../execution/types"
 import type { BranchLogin } from "../../provider-branches"
 
 /**
@@ -20,8 +21,8 @@ export interface HostedBranchRecord {
   readonly wanted: HostedBranchWanted
   /** Where its sandbox's runtime is. */
   readonly state: HostedBranchState
-  /** Who created it. */
-  readonly createdBy: string
+  /** Who created it: a person, or the service account that deploys its preview. */
+  readonly createdBy: AuthorizablePrincipal
   /** What the branch's runtime asks every request for. Only production holds it. */
   readonly key: string
   /**
@@ -51,6 +52,11 @@ export interface HostedBranchRecord {
   readonly remoteError: string | null
   /** What its creator should know about its sandbox, such as a machine that reached its limit. */
   readonly notices: readonly HostedBranchNotice[]
+  /**
+   * The preview `sixb deploy --preview` runs for it, or null. It runs on the preview's copy and
+   * where the project's previews run, apart from its sandbox.
+   */
+  readonly deployment: HostedBranchDeployment | null
   /** The worker holding the branch, until `leaseExpiresAt`. */
   readonly owner: string | null
   readonly leaseExpiresAt: Date | null
@@ -61,7 +67,7 @@ export interface HostedBranchRecord {
   /**
    * When someone last used its preview: asked for it, or reached it. Its sandbox stops after 20
    * minutes without use. The branch is deleted once neither it nor any of its copies was used for
-   * 14 days.
+   * 14 days, unless its preview is deployed.
    */
   readonly lastSeenAt: Date
   /** Grows by one with every write: `update` compares it to tell a stale write from a fresh one. */
@@ -73,6 +79,13 @@ export interface HostedBranchRecord {
  * `deleted`: its sandbox and each of its copies are dropped, then its row.
  */
 export type HostedBranchWanted = "running" | "stopped" | "deleted"
+
+/** The code a deployed preview runs. */
+export interface HostedBranchDeployment {
+  readonly commit: string
+  readonly deployedAt: Date
+  readonly deployedBy: AuthorizablePrincipal
+}
 
 /** Where a branch's sandbox runtime is: stopped, starting, serving, or failed. */
 export type HostedBranchState = "stopped" | "starting" | "ready" | "failed"
@@ -110,7 +123,7 @@ export interface HostedBranchCopyRecord {
    * Who last asked for it. It is taken with their right to copy production, and one that is a
    * person's or an agent's goes once they lose it.
    */
-  readonly requestedBy: string
+  readonly requestedBy: AuthorizablePrincipal
   readonly wanted: HostedBranchCopyWanted
   /** When production took it; null while it is being made, or made again. */
   readonly takenAt: Date | null

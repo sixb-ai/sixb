@@ -657,7 +657,7 @@ export async function askForAgentCopy(
     name: `${NAME}@a9e27`,
     branch: NAME,
     holder: AGENT,
-    requestedBy,
+    requestedBy: { type: "user", id: requestedBy },
     wanted: "kept",
     login: null,
     takenAt: null,

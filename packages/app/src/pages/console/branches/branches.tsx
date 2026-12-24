@@ -847,7 +847,7 @@ function CopyRow({
 function useCopyName(copy: BranchCopy | null): string {
   const { copies: messages } = useBranchesMessages()
   const me = useCurrentUser()
-  const userId = copy?.requestedBy ?? ""
+  const userId = copy?.requestedBy.id ?? ""
   const mine = userId !== "" && me?.id === userId
   const person = useUser(userId, { enabled: userId !== "" && !mine, retry: false }).data
 
@@ -890,7 +890,7 @@ function useDataWords(copy: BranchCopy | null): string | null {
 function BranchMeta({ branch, pill }: { readonly branch: Branch; readonly pill: ReactNode }) {
   const messages = useBranchesMessages()
   const format = useFormat()
-  const startedBy = useStartedBy(branch.createdBy)
+  const startedBy = useStartedBy(branch.createdBy.id)
   const data = useDataWords(previewCopy(branch))
   const lastOpened =
     branch.state === "ready" && branch.wanted === "running"

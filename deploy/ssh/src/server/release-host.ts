@@ -1,10 +1,19 @@
 import { readFile, rm } from "node:fs/promises"
+import { createServer } from "node:net"
 import { join } from "node:path"
 import { resolveProjectSixb } from "./project-sixb"
 import { askReadiness } from "./readiness"
 import type { ReleaseHost } from "./release"
 import { isMissing, readProcessState, writeFileAtomically } from "./state"
 import { sendSupervisorCommand } from "./supervisor"
+
+function isPortFree(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const server = createServer()
+    server.once("error", () => resolve(false))
+    server.listen(port, "127.0.0.1", () => server.close(() => resolve(true)))
+  })
+}
 
 /** The server itself: commands share the release's log, and systemd is the account's own. */
 export function createReleaseHost(): ReleaseHost {
@@ -75,6 +84,7 @@ export function createReleaseHost(): ReleaseHost {
     },
     readState: (runDir) => readProcessState(join(runDir, "state.json")),
     projectSixb: resolveProjectSixb,
+    isPortFree,
     sleep: (ms) => Bun.sleep(ms),
     print: (line) => console.log(line),
   }

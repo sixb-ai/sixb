@@ -1,12 +1,12 @@
 # Hosted branches
 
 A git branch of the project next to production, on production's data at one moment. Its code runs
-in several places at once: its preview, in a sandbox, and each person's computer
-(`sixb dev --branch`). Each runs on **a copy of its own**: each of production's providers branches
-what it holds (`Branches<T>`, `provider-branches.ts`), and production only says which copy, and when.
-A runtime opens every provider on its copy before anything uses them. Branch mode
-(`branch-mode/README.md`) holds it to its gates: production's data is never changed by the framework
-on a branch.
+in several places at once: its preview, deployed (`sixb deploy --preview`) or in a sandbox, and
+each person's computer (`sixb dev --branch`). Each runs on **a copy of its own**: each of
+production's providers branches what it holds (`Branches<T>`, `provider-branches.ts`), and
+production only says which copy, and when. A runtime opens every provider on its copy before
+anything uses them. Branch mode (`branch-mode/README.md`) holds it to its gates: production's data
+is never changed by the framework on a branch.
 
 ```txt
 sixb.branches.create(name)        the branch's row, and its preview's copy: nothing runs
@@ -34,6 +34,7 @@ sixb serve worker branches
 |---|---|
 | `execution.ts` | `sixb.branches`: list, and create, start, refresh, stop, delete and sign into a preview. They only say what is wanted, over the row as read |
 | `copy-execution.ts` | `sixb.branches.copies`: create, open, keep open, close and delete a person's or a conversation's copy |
+| `previews.ts` | `sixb.branches.previews`: what `sixb deploy --preview` asks: create, open, deployed, close |
 | `copies.ts` | A copy's row: its name, the runtime on it, what is left to do for it, its job |
 | `rows.ts` | How both write rows a worker writes too: over the revision read, with the job in the same transaction |
 | `people.ts` | Who may, who asks, and whose copy a caller works on |
@@ -56,7 +57,7 @@ wanted; production's providers hold it under its own name, `<branch>@<8 hex>`.
 
 | Holder | Made by | Dropped |
 |---|---|---|
-| `preview` | `branches.create`, `start`, `refresh` | With its branch |
+| `preview` | `branches.create`, `start`, `refresh`, and `previews.create`, which `sixb deploy --preview` calls | With its branch, or by `previews.close` (`sixb deploy --destroy-preview`) |
 | `person` | Their `copies.create`, which `sixb dev --branch` calls | Unused for 7 days, once they may no longer manage the source, by anyone who manages branches, or with its branch |
 | `agent`, one conversation | Its agent's `copies.create`. No agent runs a branch yet: its sandbox has none of production's values, and its token ends with the turn | As a person's, after 2 days |
 

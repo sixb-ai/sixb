@@ -412,7 +412,7 @@ export class HeldBranch {
     if (!copy || copy.wanted === "deleted" || copy.takenAt === null) return false
 
     const now = new Date()
-    const runtime = openingRuntime({ userId: copy.requestedBy, machine: "preview" }, now)
+    const runtime = openingRuntime({ userId: copy.requestedBy.id, machine: "preview" }, now)
     if (!(await writeCopy(this.branches, copy, { runtime, lastUsedAt: now }))) return false
 
     this.copy = {
@@ -828,7 +828,7 @@ export class HeldBranch {
     this.credentials =
       (await authorizeSourceRead(this.host, {
         signal: this.signal,
-        requestedBy: { type: "user", id: this.branch.createdBy },
+        requestedBy: this.branch.createdBy,
       })) ?? undefined
   }
 

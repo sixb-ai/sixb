@@ -13,6 +13,7 @@ import type {
   DeployServiceName,
   DeploySharesConfig,
   DeployWorkersConfig,
+  DeployWorkerType,
 } from "@sixb/core/deploy"
 import {
   DEPLOY_SERVICES,
@@ -70,6 +71,8 @@ export interface DeployReleaseOptions {
   readonly bunVersion: string
   /** Whether a deploy writes the target's `.env` from the project's source. */
   readonly envFromSource?: boolean
+  /** Which of the source's environments that is. Defaults to `prod`. */
+  readonly env?: "prod" | "preview"
 }
 
 export function buildDeployRelease(
@@ -87,6 +90,8 @@ export function buildDeployRelease(
       [...http].map(([service, address]) => [PUBLIC_ORIGIN_ENV[service], address.publicOrigin])
     ),
     ...(shares ? { SIXB_SHARE_PUBLIC_ORIGIN: `https://${shares.domain}` } : {}),
+    // Production signs people into the previews it deployed, each at its own name under this.
+    ...(config.previews ? { SIXB_PREVIEW_DOMAIN: config.previews.domain } : {}),
     ...config.env,
   }
 
@@ -96,7 +101,9 @@ export function buildDeployRelease(
     bunVersion: options.bunVersion,
     env,
     steps: {
-      ...(options.envFromSource ? { env: sixb("env", "pull", "--env", "prod") } : {}),
+      ...(options.envFromSource
+        ? { env: sixb("env", "pull", "--env", options.env ?? "prod") }
+        : {}),
       build: [sixb("build")],
       // One project load: migrate, then probe every provider, so a broker or queue the services
       // cannot reach fails the deploy instead of passing for healthy, then the lake's datasets.
@@ -202,32 +209,45 @@ function sixbService(
 }
 
 /**
- * What a config without a `lake` worker leaves undone: the lake's retention, and the changes
- * `ingest` stores. Only the project knows whether it has datasets, and this reads the config alone,
- * so it warns and never stops a deploy.
+ * What a config leaves undone for want of a worker. Only the project knows whether it has datasets,
+ * and this reads the config alone, so it warns and never stops a deploy.
  */
-export function lakeWorkChecks(config: DeployConfig): readonly DeployCheck[] {
+export function workerChecks(config: DeployConfig): readonly DeployCheck[] {
   const { workers } = config.services ?? {}
   const types = typeof workers === "object" ? workers.types : undefined
-  const lakeWorkerOmitted = workers === false || (Array.isArray(types) && !types.includes("lake"))
-
-  if (!lakeWorkerOmitted) return []
+  const omitted = (type: DeployWorkerType) =>
+    workers === false || (Array.isArray(types) && !types.includes(type))
 
   return [
-    {
-      id: "lake-retention",
-      label: "Lake retention",
-      status: "warning" as const,
-      detail: "Not deployed: a `lake` worker runs it.",
-      remedy: "Deploy one, or a project with datasets keeps every replaced version.",
-    },
-    {
-      id: "dataset-ingestion",
-      label: "Dataset ingestion",
-      status: "warning" as const,
-      detail: "Not deployed: a `lake` worker writes what `ingest` stores.",
-      remedy: "Deploy one, or ingested changes wait and never reach their dataset.",
-    },
+    ...(omitted("lake")
+      ? [
+          {
+            id: "lake-retention",
+            label: "Lake retention",
+            status: "warning" as const,
+            detail: "Not deployed: a `lake` worker runs it.",
+            remedy: "Deploy one, or a project with datasets keeps every replaced version.",
+          },
+          {
+            id: "dataset-ingestion",
+            label: "Dataset ingestion",
+            status: "warning" as const,
+            detail: "Not deployed: a `lake` worker writes what `ingest` stores.",
+            remedy: "Deploy one, or ingested changes wait and never reach their dataset.",
+          },
+        ]
+      : []),
+    ...(config.previews && omitted("branches")
+      ? [
+          {
+            id: "preview-copies",
+            label: "Preview copies",
+            status: "warning" as const,
+            detail: "Not deployed: a `branches` worker makes the copy each preview runs on.",
+            remedy: "Deploy one, or `sixb deploy --preview` waits for a copy nobody makes.",
+          },
+        ]
+      : []),
   ]
 }
 

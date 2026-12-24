@@ -85,6 +85,11 @@ export const CLI_OPTION_DEFINITIONS = {
     summary: "Go ahead without asking: allow the folders named, or run on the deployment",
     kind: "boolean",
   },
+  "destroy-preview": {
+    syntax: "--destroy-preview <branch>",
+    summary: "Take a git branch's preview down, with its copy of production",
+    kind: "string",
+  },
   deployed: {
     syntax: "--deployed",
     summary: "Run on the deployment sixb.deploy.ts describes",
@@ -202,11 +207,23 @@ interface CommandNode {
   readonly id?: LocalCommandId
   readonly children?: readonly CommandNode[]
   readonly options?: readonly CliOptionName[]
+  /** An option that means something else here than its own definition says, for the help. */
+  readonly optionHelp?: Readonly<
+    Partial<Record<CliOptionName, { readonly syntax: string; readonly summary: string }>>
+  >
   readonly repeatable?: readonly CliOptionName[]
   readonly minimumPositionals?: number
   readonly maximumPositionals?: number
   /** Everything after the first positional is a positional too, passed on untouched. */
   readonly passthrough?: boolean
+}
+
+/** `--preview` on a command that acts on a deployment. */
+const OF_A_PREVIEW: CommandNode["optionHelp"] = {
+  preview: {
+    syntax: "--preview <branch>",
+    summary: "The preview of this git branch, rather than production",
+  },
 }
 
 const commandTree: readonly CommandNode[] = [
@@ -354,8 +371,23 @@ const commandTree: readonly CommandNode[] = [
   },
   {
     ...command("deploy", "Deploy the project described in sixb.deploy.ts", {
-      usage: "sixb deploy [--dry-run] [--ref <ref>] [--json]",
-      options: ["dry-run", "ref", "json"],
+      usage:
+        "sixb deploy [--preview <branch> [--refresh] | --destroy-preview <branch>] [--dry-run] [--ref <ref>] [--json]",
+      options: ["preview", "refresh", "destroy-preview", "dry-run", "ref", "json"],
+      optionHelp: {
+        preview: {
+          syntax: "--preview <branch>",
+          summary: "Deploy a git branch's preview, on its own copy of production's data",
+        },
+        refresh: {
+          syntax: "--refresh",
+          summary: "With --preview: take a new copy, which loses what was written to the last one",
+        },
+        ref: {
+          syntax: "--ref <ref>",
+          summary: "Branch, tag, or commit to deploy (default: HEAD, or the preview's branch)",
+        },
+      },
     }),
     children: [
       command("deploy:check", "Check what stands between you and a working deploy", {
@@ -364,18 +396,23 @@ const commandTree: readonly CommandNode[] = [
       }),
       command("deploy:status", "Show what the deployment runs, and which commit", {
         path: ["deploy", "status"],
-        options: ["json"],
+        usage: "sixb deploy status [--preview <branch>] [--json]",
+        options: ["preview", "json"],
+        optionHelp: OF_A_PREVIEW,
       }),
       command("deploy:logs", "Print the deployment's logs", {
         path: ["deploy", "logs"],
-        usage: "sixb deploy logs [service] [--follow] [--tail <lines>]",
-        options: ["follow", "tail"],
+        usage: "sixb deploy logs [service] [--preview <branch>] [--follow] [--tail <lines>]",
+        options: ["preview", "follow", "tail"],
+        optionHelp: OF_A_PREVIEW,
         maximumPositionals: 1,
       }),
       ...(["restart", "start", "stop"] as const).map((action) =>
         command(`deploy:${action}`, `${capitalize(action)} one service, or every service`, {
           path: ["deploy", action],
-          usage: `sixb deploy ${action} [service]`,
+          usage: `sixb deploy ${action} [service] [--preview <branch>]`,
+          options: ["preview"],
+          optionHelp: OF_A_PREVIEW,
           maximumPositionals: 1,
         })
       ),
@@ -518,6 +555,7 @@ function command(
     readonly path?: readonly string[]
     readonly usage?: string
     readonly options?: readonly CliOptionName[]
+    readonly optionHelp?: CommandNode["optionHelp"]
     readonly repeatable?: readonly CliOptionName[]
     readonly minimumPositionals?: number
     readonly maximumPositionals?: number
@@ -531,6 +569,7 @@ function command(
     summary,
     usage: input.usage ?? `sixb ${path.join(" ")}`,
     options: input.options,
+    ...(input.optionHelp ? { optionHelp: input.optionHelp } : {}),
     repeatable: input.repeatable,
     minimumPositionals: input.minimumPositionals,
     maximumPositionals: input.maximumPositionals ?? 0,
@@ -693,7 +732,18 @@ function parseOptions(
   if (typeof options["api-url"] === "string" && typeof options.profile === "string") {
     throw new CliUsageError("--api-url and --profile cannot be used together.", helpFor(node, path))
   }
+  const misused = node.id === "deploy" ? misusedDeployOption(options) : null
+  if (misused) throw new CliUsageError(misused, helpFor(node, path))
   return { options, positionals }
+}
+
+/** Each would otherwise be ignored, and `--refresh` alone would deploy production. */
+function misusedDeployOption(options: ParsedCliOptions): string | null {
+  if (options.refresh && options.preview === undefined) return "--refresh requires --preview."
+  if (options["destroy-preview"] === undefined) return null
+
+  const other = ["preview", "ref", "dry-run"].find((name) => options[name] !== undefined)
+  return other ? `--destroy-preview and --${other} cannot be used together.` : null
 }
 
 function capitalize(value: string): string {
@@ -713,10 +763,10 @@ function helpFor(node: CommandNode, path: readonly string[]): CliHelp {
       value: child.summary,
     })),
     options: [
-      ...(node.options ?? []).map((name) => ({
-        label: CLI_OPTION_DEFINITIONS[name].syntax,
-        value: CLI_OPTION_DEFINITIONS[name].summary,
-      })),
+      ...(node.options ?? []).map((name) => {
+        const { syntax, summary } = node.optionHelp?.[name] ?? CLI_OPTION_DEFINITIONS[name]
+        return { label: syntax, value: summary }
+      }),
       { label: "--help", value: "Show this help" },
     ],
   }

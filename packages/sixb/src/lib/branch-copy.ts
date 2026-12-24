@@ -9,7 +9,8 @@ import { plainMessage, SixbCliError } from "./errors"
 
 // This computer's hold on its copy of production: opened once production made it, kept open while
 // `sixb dev --branch` runs, closed when it stops. The copy is the developer's own: nobody else's
-// run of the branch, its preview's included, is on it.
+// run of the branch, its preview's included, is on it. `sixb deploy --preview` waits for the
+// preview's the same way, and holds nothing.
 
 /** How long closing may take: past it, production takes this run for gone within a minute. */
 const CLOSE_TIMEOUT_MS = 5_000
@@ -23,35 +24,65 @@ const ASK_TIMEOUT_MS = 30_000
 /** How long to wait before asking again a production that did not answer. */
 const UNANSWERED_RETRY_MS = 3_000
 
-/** What `sixb dev --branch` says while production makes the copy. */
+/** How long production may go without an answer before the command gives up, saying why. */
+export const UNANSWERED_LIMIT_MS = 2 * 60_000
+
+/** What a command says while production makes the copy. */
 export interface CopyProgress {
   readonly copy: CopySummary
   /** How long this computer has waited. */
   readonly elapsedMs: number
 }
 
-/**
- * Asks production for this person's copy, and opens it for this computer once it is made: until
- * then production answers with the copy, and this asks again after the delay it names. A copy that
- * failed says why and stops; running this again asks for it once more.
- */
-export async function openCopyWhenMade(input: {
-  readonly api: BranchesApi
-  readonly name: string
-  readonly machine: string
-  /** Takes a new copy, in place of the one there is. */
-  readonly refresh: boolean
+/** What production answers an open: progress while it makes the copy, then what runs on it. */
+type CopyAnswer<Opened> =
+  | { readonly status: "open"; readonly opened: Opened }
+  | { readonly status: "waiting"; readonly copy: CopySummary; readonly retryAfterMs: number }
+
+interface CopyWait {
   readonly signal: AbortSignal
   readonly onProgress: (progress: CopyProgress) => void
   /** Told when production did not answer: this asks again. */
   readonly onUnanswered?: (error: Error) => void
-}): Promise<CopyOpened> {
-  const { api, name, machine, refresh, signal } = input
+}
+
+/** Asks production for this person's copy, and opens it for this computer once it is made. */
+export function openCopyWhenMade(
+  input: CopyWait & {
+    readonly api: BranchesApi
+    readonly name: string
+    readonly machine: string
+    /** Takes a new copy, in place of the one there is. */
+    readonly refresh: boolean
+  }
+): Promise<CopyOpened> {
+  const { api, name, machine, refresh, ...wait } = input
+  return openWhenMade({
+    ...wait,
+    ask: (signal) => api.create(name, { refresh }, signal),
+    open: (signal) => api.open(name, { machine }, signal),
+  })
+}
+
+/**
+ * Asks for a copy, and opens it once it is made: until then production answers with the copy, and
+ * this asks again after the delay it names. A copy that failed says why and stops; running the
+ * command again asks for it once more.
+ */
+export async function openWhenMade<Opened>(
+  input: CopyWait & {
+    readonly ask: (signal: AbortSignal) => Promise<unknown>
+    readonly open: (signal: AbortSignal) => Promise<CopyAnswer<Opened>>
+  }
+): Promise<Opened> {
+  const { ask, open, signal } = input
   const started = Date.now()
   const timed = () => AbortSignal.any([signal, AbortSignal.timeout(ASK_TIMEOUT_MS)])
 
-  // A copy takes minutes: a blip in the meantime is asked again, not the end of it.
+  // A copy takes minutes: a blip in the meantime is asked again, not the end of it. An address that
+  // never answers ends it: a deploy from CI has nobody to stop it.
   const asked = async <T>(request: () => Promise<T>): Promise<T> => {
+    const since = Date.now()
     for (;;) {
       signal.throwIfAborted()
       try {
@@ -59,6 +90,7 @@ export async function openCopyWhenMade(input: {
       } catch (error) {
         signal.throwIfAborted()
         if (!(error instanceof ProductionUnansweredError)) throw error
+        if (Date.now() - since >= UNANSWERED_LIMIT_MS) throw error
 
         input.onUnanswered?.(error)
         await delay(UNANSWERED_RETRY_MS, signal)
@@ -66,11 +98,11 @@ export async function openCopyWhenMade(input: {
     }
   }
 
-  // Running `sixb dev --branch` asks for a failed copy once more; waiting for the copy never does.
-  await asked(() => api.create(name, { refresh }, timed()))
+  // Running the command asks for a failed copy once more; waiting for the copy never does.
+  await asked(() => ask(timed()))
 
   for (;;) {
-    const answer = await asked(() => api.open(name, { machine }, timed()))
+    const answer = await asked(() => open(timed()))
     if (answer.status === "open") return answer.opened
 
     const stuck = stuckReason(answer.copy)
@@ -81,10 +113,34 @@ export async function openCopyWhenMade(input: {
   }
 }
 
-/** Why a copy will not be made without the developer, or null. */
+/** A copy no branch worker started on by then: none may run. */
+const WORKER_WAIT_MS = 60_000
+
+/** What production does while a command waits for a copy, in words, with how long it waited. */
+export function waitingText({ copy, elapsedMs }: CopyProgress): string {
+  const waited = elapsedMs >= 5_000 ? ` ${Math.round(elapsedMs / 1000)} s` : ""
+  const { doing, hint } = waitingFor({ copy, elapsedMs })
+  return `${doing}…${waited}${hint ? ` ${hint}` : ""}`
+}
+
+/** What that wait is on, and what to look at when it may never end. */
+export function waitingFor({ copy, elapsedMs }: CopyProgress): {
+  readonly doing: string
+  readonly hint?: string
+} {
+  const unclaimed = copy.data.state === "copying" && copy.data.startedAt === null
+  if (!unclaimed || elapsedMs < WORKER_WAIT_MS) return { doing: "Copying production's data" }
+
+  return {
+    doing: "Waiting for production's branch worker",
+    hint: "Check that 'sixb serve worker branches' runs next to production.",
+  }
+}
+
+/** Why a copy will not be made without asking again, or null. */
 function stuckReason(copy: CopySummary): SixbCliError | null {
   if (copy.data.state === "deleting") {
-    return new SixbCliError(`[SixbCLI] Your copy of '${copy.branch}' was deleted as it was made.`, {
+    return new SixbCliError(`[SixbCLI] The copy for '${copy.branch}' was deleted as it was made.`, {
       remediation: "Run this again to get another.",
     })
   }

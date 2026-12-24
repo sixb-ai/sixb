@@ -113,6 +113,7 @@ Each process opens at most a fixed number of PostgreSQL connections, set by its 
 | `serve orchestrator` | 6 |
 | `serve worker-group`, `serve worker` | 12 |
 | Each running [branch](branches.md): its sandbox, or `sixb dev --branch` | 6 |
+| Each [deployed preview](servers.md#deploy-previews-of-git-branches): 3 processes of 6 | 18, and 30 during a push |
 | Anything else (`sixb dev`, scripts) | 20 |
 
 Add up the processes, and count the old ones while a deploy replaces them: [`sixb deploy`](servers.md) starts the new web server and workers beside the old ones, which finish what they run for up to 5 minutes. The orchestrator is never doubled.
@@ -127,6 +128,14 @@ Add up the processes, and count the old ones while a deploy replaces them: [`six
 A running branch connects to production's database, where its data is: count each one beside production's processes, and the `branches` worker that runs them, a worker of 12.
 
 DigitalOcean's managed PostgreSQL with 2 GB of memory allows 47 connections: production's three services, deploys included (46), and no branches. The `branches` worker alone takes 12, and 24 during a deploy. With 4 GB (97 connections), production and the `branches` worker take 70 during a deploy, its copies up to 8 more, and 3 running branches fit beside them (96). `SIXB_BRANCHES_WORKER_CONCURRENCY` caps the branches the worker runs at once, 4 by default; a `sixb dev --branch` counts beside them.
+
+Deployed previews need no worker of their own: production's workers make their copies, up to 8 connections more while they do. Beside production's 46:
+
+| Managed PostgreSQL | Connections | Room for |
+| --- | --- | --- |
+| 2 GB | 47 | Production alone |
+| 4 GB | 97 | 1 preview, and 2 people on `sixb dev --branch` |
+| 8 GB | about 197 | 6 previews, and 3 people on `sixb dev --branch` |
 
 On a larger database, give a process more with `SIXB_DB_CONNECTIONS`: workers that run many projections, for example.
 

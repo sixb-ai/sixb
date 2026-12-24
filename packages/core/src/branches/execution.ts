@@ -1,9 +1,11 @@
 import { branchRefusal } from "../branch-mode/refusals"
 import type { ExecutionContext } from "../execution"
+import type { AuthorizablePrincipal } from "../execution/types"
 import type { SixbRuntimeContext } from "../runtime/types"
 import type {
   HostedBranchChanges,
   HostedBranchCopyRecord,
+  HostedBranchDeployment,
   HostedBranchError,
   HostedBranchRecord,
   HostedBranchState,
@@ -18,14 +20,16 @@ import {
 } from "./copy-execution"
 import { BRANCH_HANDOVER_PREPARE_PATH, BRANCH_HANDOVER_SIGN_IN_PATH } from "./handover"
 import type { BranchesUnavailable } from "./hosting"
-import { assertMayManageBranches, branchPerson, signingInPerson } from "./people"
-import { branchPreviewOrigin } from "./preview"
+import { assertMayManageBranches, branchPerson, previewRequester, signingInPerson } from "./people"
+import { branchPreviewOrigin, deployedPreviewOrigin } from "./preview"
+import { type BranchPreviewsRuntime, createBranchPreviewsRuntime } from "./previews"
 import {
   askForBranchCopy,
   branchRow,
   inBranchTransaction,
   keptBranches,
   overMovingRows,
+  writeBranch,
 } from "./rows"
 import { BRANCH_KEY_HEADER } from "./runtime"
 import { assertGitBranchName, type ProjectSource } from "./source"
@@ -37,7 +41,7 @@ export interface BranchView {
   readonly wanted: HostedBranchWanted
   /** Where its sandbox's runtime is. */
   readonly state: HostedBranchState
-  readonly createdBy: string
+  readonly createdBy: AuthorizablePrincipal
   readonly generation: number | null
   readonly commit: string | null
   /** Why its sandbox's runtime isn't serving. */
@@ -48,6 +52,8 @@ export interface BranchView {
   readonly notices: readonly BranchViewNotice[]
   /** The git branch's head when production last read the remote, or null before: a push moves it. */
   readonly remoteCommit: string | null
+  /** The preview `sixb deploy --preview` runs for it, or null. */
+  readonly deployment: HostedBranchDeployment | null
   /**
    * Where people open it: its own origin under the preview domain, else its sandbox's. Null until
    * it has one.
@@ -81,6 +87,8 @@ export interface BranchViewNotice {
 export interface BranchesRuntime {
   /** The copies people and their agents run branches on, on their own computers. */
   readonly copies: BranchCopiesRuntime
+  /** What `sixb deploy --preview` asks of production. */
+  readonly previews: BranchPreviewsRuntime
   list(): Promise<readonly BranchView[]>
   get(name: string): Promise<BranchView | null>
   /**
@@ -125,6 +133,8 @@ export interface BranchCliSignIn {
 
 export interface BranchesRuntimeDependencies {
   readonly source: ProjectSource | null
+  /** Where deployed previews are served, or null when production deploys none. */
+  readonly previewDomain: string | null
   /** What production lacks to branch its data: no branch is created, nor copied again. */
   readonly unavailable: () => BranchesUnavailable | null
   /** What production lacks to run a branch in a sandbox: no branch starts. */
@@ -137,9 +147,12 @@ export function createBranchesRuntime(
   dependencies: BranchesRuntimeDependencies
 ): BranchesRuntime {
   const { projectId } = runtime
-  const previewDomain = dependencies.source?.previewDomain ?? null
+  const domains: PreviewDomains = {
+    deployed: dependencies.previewDomain,
+    sandboxes: dependencies.source?.previewDomain ?? null,
+  }
   const view = (branch: HostedBranchRecord, copies: readonly HostedBranchCopyRecord[]) =>
-    toBranchView(branch, copies, previewDomain)
+    toBranchView(branch, copies, domains)
 
   /** The branches production keeps, for someone who may manage them. */
   const managed = (): HostedBranchStorage => {
@@ -167,7 +180,7 @@ export function createBranchesRuntime(
     const written = await overMovingRows(name, async () => {
       const branch = await branches.get({ projectId, name })
       if (!branch) throw new Error(`[Sixb] There is no branch '${name}'. Create it first.`)
-      return write(branches, branch, changes(branch))
+      return writeBranch(branches, branch, changes(branch))
     })
     return viewed(written)
   }
@@ -184,7 +197,7 @@ export function createBranchesRuntime(
       readonly changes?: (branch: HostedBranchRecord) => HostedBranchChanges
     }
   ): Promise<BranchView> => {
-    const person = branchPerson(execution, "manages branches")
+    const requestedBy = previewRequester(execution)
     const ref = { projectId, name }
 
     const written = await overMovingRows(name, () =>
@@ -192,33 +205,24 @@ export function createBranchesRuntime(
         if (!input.create && !(await branches.get(ref))) {
           throw new Error(`[Sixb] There is no branch '${name}'. Create it first.`)
         }
-        const branch = await branchRow(branches, { ...ref, createdBy: person })
+        const branch = await branchRow(branches, { ...ref, createdBy: requestedBy })
         if (!branch) return null
 
         const copy = await askForBranchCopy(tx, branches, {
           projectId,
           branch: name,
           holder: { kind: "preview" },
-          requestedBy: person,
+          requestedBy,
           refresh: input.refresh ?? false,
         })
         if (!copy) return null
 
         const now = new Date()
         const changes = { openedAt: now, lastSeenAt: now, ...input.changes?.(branch) }
-        return write(branches, branch, changes)
+        return writeBranch(branches, branch, changes)
       })
     )
     return viewed(written)
-  }
-
-  const write = (
-    branches: HostedBranchStorage,
-    branch: HostedBranchRecord,
-    changes: HostedBranchChanges
-  ) => {
-    const { name, revision } = branch
-    return branches.update({ projectId, name, revision, at: new Date() }, changes)
   }
 
   /**
@@ -228,18 +232,13 @@ export function createBranchesRuntime(
   const handOver = async (name: string): Promise<BranchCliSignIn> => {
     const branch = await managed().get({ projectId, name })
     if (!branch) throw new Error(`[Sixb] There is no branch '${name}'. Create it first.`)
-    if (branch.wanted !== "running") {
-      throw new Error(`[Sixb] The preview of '${name}' does not run: start it first.`)
-    }
-    if (branch.state !== "ready" || !branch.url) {
-      throw new Error(`[Sixb] Branch '${name}' is not ready yet: it is ${branch.state}.`)
-    }
+    const served = servedPreview(branch, domains)
 
     const person = await signingInPerson(runtime, execution)
 
     // The branch's code answers this request, and production sends it from its own network:
     // followed, a redirect would carry the key and the person anywhere production reaches.
-    const response = await fetch(new URL(BRANCH_HANDOVER_PREPARE_PATH, branch.url), {
+    const response = await fetch(new URL(BRANCH_HANDOVER_PREPARE_PATH, served.reachedAt), {
       method: "POST",
       headers: { "content-type": "application/json", [BRANCH_KEY_HEADER]: branch.key },
       body: JSON.stringify(person),
@@ -264,9 +263,14 @@ export function createBranchesRuntime(
       throw new Error(`[Sixb] Branch '${name}' did not let you in: ${reason}`)
     }
 
-    return {
-      origin: branchPreviewOrigin(branch, previewDomain) ?? new URL(branch.url).origin,
-      code: answer.code,
+    return { origin: served.origin, code: answer.code }
+  }
+
+  /** A deployed preview starts, and changes copies, with its deploy. */
+  const refuseDeployed = async (branches: HostedBranchStorage, name: string, instead: string) => {
+    const branch = await branches.get({ projectId, name })
+    if (branch?.deployment) {
+      throw new Error(`[Sixb] The preview of '${name}' is deployed: ${instead}.`)
     }
   }
 
@@ -274,6 +278,12 @@ export function createBranchesRuntime(
     copies: createBranchCopiesRuntime(runtime, execution, {
       managed,
       assertAvailable: () => refuseUnavailable(dependencies.unavailable()),
+    }),
+
+    previews: createBranchPreviewsRuntime(runtime, execution, {
+      managed,
+      viewed,
+      previewDomain: dependencies.previewDomain,
     }),
 
     list: async () => {
@@ -310,7 +320,8 @@ export function createBranchesRuntime(
     },
 
     start: async (name) => {
-      managed()
+      branchPerson(execution, "manages branches")
+      await refuseDeployed(managed(), name, "it needs no start")
       refuseUnavailable(dependencies.unavailable())
       refuseUnavailable(dependencies.sandboxUnavailable(), "A branch's preview needs")
 
@@ -327,7 +338,12 @@ export function createBranchesRuntime(
     },
 
     refresh: async (name) => {
-      managed()
+      branchPerson(execution, "manages branches")
+      await refuseDeployed(
+        managed(),
+        name,
+        `deploy it on a new copy with \`sixb deploy --preview ${name} --refresh\``
+      )
       refuseUnavailable(dependencies.unavailable())
       return wantPreview(name, { refresh: true })
     },
@@ -374,10 +390,48 @@ function isRefusedRedirect(error: unknown): boolean {
   return error instanceof Error && (error as { code?: unknown }).code === "UnexpectedRedirect"
 }
 
+/** Where previews are served: the deployed ones, and those that run in a sandbox. */
+export interface PreviewDomains {
+  readonly deployed: string | null
+  readonly sandboxes: string | null
+}
+
+/** Where people open the branch's preview, and where production reaches it, once it serves. */
+function servedPreview(
+  branch: HostedBranchRecord,
+  domains: PreviewDomains
+): { readonly origin: string; readonly reachedAt: string } {
+  if (branch.deployment) {
+    const origin = previewOrigin(branch, domains)
+    if (!origin) {
+      throw new Error(
+        `[Sixb] Production no longer says where previews are served: deploy it with \`previews\` in sixb.deploy.ts, then sign into '${branch.name}' again.`
+      )
+    }
+    return { origin, reachedAt: origin }
+  }
+
+  if (branch.wanted !== "running") {
+    throw new Error(`[Sixb] The preview of '${branch.name}' does not run: start it first.`)
+  }
+  if (branch.state !== "ready" || !branch.url) {
+    throw new Error(`[Sixb] Branch '${branch.name}' is not ready yet: it is ${branch.state}.`)
+  }
+  return {
+    origin: previewOrigin(branch, domains) ?? new URL(branch.url).origin,
+    reachedAt: branch.url,
+  }
+}
+
+function previewOrigin(branch: HostedBranchRecord, domains: PreviewDomains): string | null {
+  if (!branch.deployment) return branchPreviewOrigin(branch, domains.sandboxes)
+  return domains.deployed && deployedPreviewOrigin(branch.namespace, domains.deployed)
+}
+
 export function toBranchView(
   branch: HostedBranchRecord,
   copies: readonly HostedBranchCopyRecord[],
-  previewDomain: string | null
+  domains: PreviewDomains
 ): BranchView {
   return {
     name: branch.name,
@@ -390,7 +444,8 @@ export function toBranchView(
     remoteError: branch.remoteError,
     notices: branch.notices,
     remoteCommit: branch.remoteCommit,
-    previewUrl: branchPreviewOrigin(branch, previewDomain),
+    deployment: branch.deployment,
+    previewUrl: previewOrigin(branch, domains),
     copies: copies.map(toBranchCopyView),
     claimed: branch.owner !== null && (branch.leaseExpiresAt?.getTime() ?? 0) > Date.now(),
     openedAt: branch.openedAt,

@@ -216,7 +216,7 @@ describe("whose copy it is", () => {
       name: expect.stringMatching(/^feature\/invoices@[0-9a-f]{8}$/),
       branch: NAME,
       holder: { kind: "person", userId: "usr_bo" },
-      requestedBy: "usr_bo",
+      requestedBy: { type: "user", id: "usr_bo" },
       data: { state: "copying", startedAt: null },
       runtime: null,
       createdAt: NOW,
@@ -243,7 +243,7 @@ describe("whose copy it is", () => {
 
     expect(first).toMatchObject({
       holder: { kind: "agent", threadId: "thr_invoices" },
-      requestedBy: "usr_bo",
+      requestedBy: { type: "user", id: "usr_bo" },
     })
     expect(second.holder).toEqual({ kind: "agent", threadId: "thr_payroll" })
     expect(again.name).toBe(first.name)
@@ -395,14 +395,18 @@ describe("asking for a copy", () => {
   test("finds the holder's by any name, one no new copy could have included", async () => {
     const { host, storage } = await deploy()
     const branch = "x".repeat(250)
-    await branchRow(storage.hostedBranches, { projectId, name: branch, createdBy: "usr_bo" })
+    await branchRow(storage.hostedBranches, {
+      projectId,
+      name: branch,
+      createdBy: { type: "user", id: "usr_bo" },
+    })
     const holder = { kind: "person", userId: "usr_bo" } as const
     await storage.hostedBranches.createCopy({
       projectId,
       name: branch,
       branch,
       holder,
-      requestedBy: "usr_bo",
+      requestedBy: { type: "user", id: "usr_bo" },
       wanted: "kept",
       login: null,
       takenAt: NOW,

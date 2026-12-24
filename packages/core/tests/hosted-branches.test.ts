@@ -154,13 +154,13 @@ describe("sixb.branches", () => {
       name: BRANCH.name,
       wanted: "stopped",
       state: "stopped",
-      createdBy: "usr_bo",
+      createdBy: { type: "user", id: "usr_bo" },
       copies: [
         {
           name: expect.stringMatching(/^feature\/invoices@[0-9a-f]{8}$/),
           branch: BRANCH.name,
           holder: { kind: "preview" },
-          requestedBy: "usr_bo",
+          requestedBy: { type: "user", id: "usr_bo" },
           data: { state: "copying", startedAt: null },
           runtime: null,
         },
@@ -474,7 +474,7 @@ describe("sixb.branches", () => {
     expect(await host.storage.hostedBranches?.list({ projectId })).toEqual([])
   })
 
-  test("needs a person and a git branch name", async () => {
+  test("needs someone signed in, and a git branch name", async () => {
     const host = await deploy()
 
     expect(
@@ -483,7 +483,7 @@ describe("sixb.branches", () => {
           .branches.create("x")
           .catch((e: unknown) => e)
       )
-    ).toContain("A person manages branches, not a service account")
+    ).toContain("A person or a service account manages a branch's preview")
     expect(
       String(
         await as(host, ["staff"])

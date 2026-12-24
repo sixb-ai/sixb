@@ -90,7 +90,7 @@ function branch(overrides: Partial<Branch> = {}): Branch {
     name: "feature/route-planner",
     wanted: "running",
     state: "ready",
-    createdBy: ada.id,
+    createdBy: { type: "user", id: ada.id },
     generation: 3,
     commit: "a".repeat(40),
     error: null,
@@ -98,6 +98,7 @@ function branch(overrides: Partial<Branch> = {}): Branch {
     remoteCommit: "a".repeat(40),
     previewUrl: null,
     notices: [],
+    deployment: null,
     copies: [previewCopy()],
     // A worker holds a branch its sandbox runs.
     claimed: true,
@@ -116,7 +117,7 @@ function previewCopy(
     name: "feature/route-planner@1a2b3c4d",
     branch: "feature/route-planner",
     holder: { kind: "preview" },
-    requestedBy: ada.id,
+    requestedBy: { type: "user", id: ada.id },
     data,
     runtime: null,
     createdAt: ago(3 * 60 * 60_000),
@@ -135,7 +136,7 @@ function copyOf(
     ...previewCopy(),
     name: `feature/route-planner@${threadId ?? userId}`,
     holder: threadId ? { kind: "agent", threadId } : { kind: "person", userId },
-    requestedBy: userId,
+    requestedBy: { type: "user", id: userId },
     ...rest,
   }
 }

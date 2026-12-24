@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import type { DeployEvent } from "@sixb/core/deploy"
+import type { DeployEvent, DeployReleasePreview } from "@sixb/core/deploy"
 import { deployRelease } from "../src/operations"
 import { event, type ReleasePlan } from "../src/plan"
 import { RemoteScriptError, type RemoteShell, type RunOptions } from "../src/transport"
@@ -41,9 +41,10 @@ const source = {
   archives: [{ path: ".", open: () => new Blob(["tar"]).stream() }],
 }
 
-async function deploy(shell: FakeShell) {
+async function deploy(shell: FakeShell, preview?: DeployReleasePreview) {
   const events: DeployEvent[] = []
-  const error = await deployRelease(shell, release, source, {
+  const shipped = preview ? { ...release, preview } : release
+  const error = await deployRelease(shell, shipped, source, {
     name: "northline",
     deployedBy: "ci",
     report: (reported) => events.push(reported),
@@ -80,8 +81,30 @@ describe("deploying from the laptop", () => {
     // Reproduce: drop the chmod; the run's log, with all the build output, is then world-readable.
     expect(shell.scripts[0]).toContain('chmod 700 "$root/deploy/runs"')
     // Detached from this connection: a dropped laptop never leaves half a deploy.
-    expect(shell.scripts.find((script) => script.startsWith("setsid nohup bash"))).toContain(
+    expect(shell.scripts.find((script) => script.startsWith("setsid nohup 'bash'"))).toContain(
       "< /dev/null &"
+    )
+  })
+
+  // Reproduce: leave `capped` out of the command. Building a branch then takes the memory and the
+  // cores production serves with, whatever `previews.limits` says.
+  test("builds a preview within the limits it runs in", async () => {
+    const shell = new FakeShell([event({ exit: 0 })])
+    const preview = {
+      branch: "feature/churn",
+      namespace: "churn",
+      max: 3,
+      memory: "2G",
+      cpu: 0.5,
+    }
+
+    const { error } = await deploy(shell, preview)
+
+    expect(error).toBeUndefined()
+    const run = shell.scripts.find((script) => script.startsWith("setsid nohup"))
+    expect(run).toContain("systemd-run --user --scope --quiet --collect ")
+    expect(run).toContain(
+      ` '--property=MemoryMax=${2 * 1024 ** 3}' '--property=CPUQuota=50%' 'bash' '`
     )
   })
 

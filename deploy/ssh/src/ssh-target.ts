@@ -8,6 +8,8 @@ import type {
   DeployListenAddress,
   DeployLogsOptions,
   DeployOperationContext,
+  DeployPreviewContext,
+  DeployPreviewStatus,
   DeployRelease,
   DeployScript,
   DeploySource,
@@ -19,6 +21,8 @@ import { SLOT_PORTS } from "./layout"
 import {
   controlServices,
   deployRelease,
+  destroyPreview,
+  readPreviews,
   readStatus,
   runDeployScript,
   streamLogs,
@@ -83,13 +87,13 @@ export class SshTarget implements DeployTarget {
   }
 
   status(context: DeployOperationContext): Promise<DeployStatus> {
-    return this.#connected((shell) => readStatus(shell, context.name))
+    return this.#connected((shell) => readStatus(shell, context))
   }
 
   logs(options: DeployLogsOptions, context: DeployOperationContext): Promise<void> {
     // Following in a terminal attaches it, so Ctrl-C stops the remote reader too.
     const terminal = options.follow && Boolean(process.stdin.isTTY && process.stdout.isTTY)
-    return this.#connected((shell) => streamLogs(shell, context.name, { ...options, terminal }))
+    return this.#connected((shell) => streamLogs(shell, context, { ...options, terminal }))
   }
 
   control(
@@ -97,11 +101,19 @@ export class SshTarget implements DeployTarget {
     service: string | undefined,
     context: DeployOperationContext
   ): Promise<void> {
-    return this.#connected((shell) => controlServices(shell, context.name, action, service))
+    return this.#connected((shell) => controlServices(shell, context, action, service))
   }
 
   run(script: DeployScript, context: DeployOperationContext): Promise<number> {
     return this.#connected((shell) => runDeployScript(shell, context.name, script))
+  }
+
+  destroy(context: DeployPreviewContext): Promise<void> {
+    return this.#connected((shell) => destroyPreview(shell, context))
+  }
+
+  previews(context: Pick<DeployOperationContext, "name">): Promise<readonly DeployPreviewStatus[]> {
+    return this.#connected((shell) => readPreviews(shell, context.name))
   }
 
   async check(release: DeployRelease, context: DeployCheckContext): Promise<DeployCheck[]> {
@@ -114,7 +126,10 @@ export class SshTarget implements DeployTarget {
         ...(await checkHost(shell, {
           name: context.name,
           projectPath: context.projectPath,
-          ports: [...Object.values(SLOT_PORTS.blue), ...Object.values(SLOT_PORTS.green)],
+          // A preview's deploy claims free ones on the server.
+          ports: release.preview
+            ? []
+            : [...Object.values(SLOT_PORTS.blue), ...Object.values(SLOT_PORTS.green)],
           settings:
             release.steps.env === undefined
               ? "env-file"
@@ -122,6 +137,7 @@ export class SshTarget implements DeployTarget {
                 ? "env-token"
                 : "identity",
           chromium: context.chromium,
+          ...(release.preview ? { preview: release.preview } : {}),
         })),
       ])
     } catch (error) {

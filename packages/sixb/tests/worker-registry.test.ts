@@ -349,6 +349,34 @@ describe("lake retention", () => {
   })
 })
 
+describe("the branches worker", () => {
+  const host = (previewDomain?: string) =>
+    new SixbHost({
+      id: "previews",
+      ontology: [],
+      storage: new InMemoryStorage(),
+      broker: new InMemoryBroker(),
+      blobStorage: new InMemoryBlobStorage(),
+      lakeStorage: new InMemoryLakeStorage(),
+      ...(previewDomain ? { previewDomain } : {}),
+    })
+
+  // Reproduce: drop `branches` from `resolveRegisteredWorkerTypes`: production deploys with
+  // `previews`, and every `sixb deploy --preview` waits for its copy without end.
+  test("runs with the others in a production that deploys previews, and in no other", () => {
+    expect(resolveRegisteredWorkerTypes(host("shop-previews.dev"))).toContain("branches")
+    expect(resolveRegisteredWorkerTypes(host())).not.toContain("branches")
+  })
+
+  test("is missed by a worker list that leaves it out", () => {
+    expect(omittedWorkerWarnings(host("shop-previews.dev"), ["pipeline"])).toEqual([
+      expect.stringContaining("Previews need a branches worker"),
+    ])
+    expect(omittedWorkerWarnings(host("shop-previews.dev"), ["branches"])).toEqual([])
+    expect(omittedWorkerWarnings(host(), ["pipeline"])).toEqual([])
+  })
+})
+
 describe("dataset ingestion", () => {
   const people = defineDataset("raw.people", { schema: [col("id", "string")], primaryKey: "id" })
 

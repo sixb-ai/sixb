@@ -25467,7 +25467,18 @@
                             "enum": ["stopped", "starting", "ready", "failed"]
                           },
                           "createdBy": {
-                            "type": "string"
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "enum": ["user", "serviceAccount"]
+                              },
+                              "id": {
+                                "type": "string"
+                              }
+                            },
+                            "required": ["type", "id"],
+                            "additionalProperties": false
                           },
                           "generation": {
                             "type": "number",
@@ -25514,6 +25525,34 @@
                           },
                           "remoteCommit": {
                             "type": "string",
+                            "nullable": true
+                          },
+                          "deployment": {
+                            "type": "object",
+                            "properties": {
+                              "commit": {
+                                "type": "string"
+                              },
+                              "deployedAt": {
+                                "type": "string"
+                              },
+                              "deployedBy": {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "enum": ["user", "serviceAccount"]
+                                  },
+                                  "id": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": ["type", "id"],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": ["commit", "deployedAt", "deployedBy"],
+                            "additionalProperties": false,
                             "nullable": true
                           },
                           "previewUrl": {
@@ -25575,7 +25614,18 @@
                                   ]
                                 },
                                 "requestedBy": {
-                                  "type": "string"
+                                  "type": "object",
+                                  "properties": {
+                                    "type": {
+                                      "type": "string",
+                                      "enum": ["user", "serviceAccount"]
+                                    },
+                                    "id": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": ["type", "id"],
+                                  "additionalProperties": false
                                 },
                                 "data": {
                                   "anyOf": [
@@ -25697,6 +25747,7 @@
                           "remoteError",
                           "notices",
                           "remoteCommit",
+                          "deployment",
                           "previewUrl",
                           "copies",
                           "claimed",
@@ -25902,7 +25953,18 @@
                       "enum": ["stopped", "starting", "ready", "failed"]
                     },
                     "createdBy": {
-                      "type": "string"
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": ["user", "serviceAccount"]
+                        },
+                        "id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["type", "id"],
+                      "additionalProperties": false
                     },
                     "generation": {
                       "type": "number",
@@ -25949,6 +26011,34 @@
                     },
                     "remoteCommit": {
                       "type": "string",
+                      "nullable": true
+                    },
+                    "deployment": {
+                      "type": "object",
+                      "properties": {
+                        "commit": {
+                          "type": "string"
+                        },
+                        "deployedAt": {
+                          "type": "string"
+                        },
+                        "deployedBy": {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": ["user", "serviceAccount"]
+                            },
+                            "id": {
+                              "type": "string"
+                            }
+                          },
+                          "required": ["type", "id"],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": ["commit", "deployedAt", "deployedBy"],
+                      "additionalProperties": false,
                       "nullable": true
                     },
                     "previewUrl": {
@@ -26010,7 +26100,18 @@
                             ]
                           },
                           "requestedBy": {
-                            "type": "string"
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "enum": ["user", "serviceAccount"]
+                              },
+                              "id": {
+                                "type": "string"
+                              }
+                            },
+                            "required": ["type", "id"],
+                            "additionalProperties": false
                           },
                           "data": {
                             "anyOf": [
@@ -26132,6 +26233,7 @@
                     "remoteError",
                     "notices",
                     "remoteCommit",
+                    "deployment",
                     "previewUrl",
                     "copies",
                     "claimed",
@@ -26243,7 +26345,18 @@
                       "enum": ["stopped", "starting", "ready", "failed"]
                     },
                     "createdBy": {
-                      "type": "string"
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": ["user", "serviceAccount"]
+                        },
+                        "id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["type", "id"],
+                      "additionalProperties": false
                     },
                     "generation": {
                       "type": "number",
@@ -26290,6 +26403,34 @@
                     },
                     "remoteCommit": {
                       "type": "string",
+                      "nullable": true
+                    },
+                    "deployment": {
+                      "type": "object",
+                      "properties": {
+                        "commit": {
+                          "type": "string"
+                        },
+                        "deployedAt": {
+                          "type": "string"
+                        },
+                        "deployedBy": {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": ["user", "serviceAccount"]
+                            },
+                            "id": {
+                              "type": "string"
+                            }
+                          },
+                          "required": ["type", "id"],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": ["commit", "deployedAt", "deployedBy"],
+                      "additionalProperties": false,
                       "nullable": true
                     },
                     "previewUrl": {
@@ -26351,7 +26492,18 @@
                             ]
                           },
                           "requestedBy": {
-                            "type": "string"
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "enum": ["user", "serviceAccount"]
+                              },
+                              "id": {
+                                "type": "string"
+                              }
+                            },
+                            "required": ["type", "id"],
+                            "additionalProperties": false
                           },
                           "data": {
                             "anyOf": [
@@ -26473,6 +26625,7 @@
                     "remoteError",
                     "notices",
                     "remoteCommit",
+                    "deployment",
                     "previewUrl",
                     "copies",
                     "claimed",
@@ -26622,7 +26775,18 @@
                       "enum": ["stopped", "starting", "ready", "failed"]
                     },
                     "createdBy": {
-                      "type": "string"
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": ["user", "serviceAccount"]
+                        },
+                        "id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["type", "id"],
+                      "additionalProperties": false
                     },
                     "generation": {
                       "type": "number",
@@ -26669,6 +26833,34 @@
                     },
                     "remoteCommit": {
                       "type": "string",
+                      "nullable": true
+                    },
+                    "deployment": {
+                      "type": "object",
+                      "properties": {
+                        "commit": {
+                          "type": "string"
+                        },
+                        "deployedAt": {
+                          "type": "string"
+                        },
+                        "deployedBy": {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": ["user", "serviceAccount"]
+                            },
+                            "id": {
+                              "type": "string"
+                            }
+                          },
+                          "required": ["type", "id"],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": ["commit", "deployedAt", "deployedBy"],
+                      "additionalProperties": false,
                       "nullable": true
                     },
                     "previewUrl": {
@@ -26730,7 +26922,18 @@
                             ]
                           },
                           "requestedBy": {
-                            "type": "string"
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "enum": ["user", "serviceAccount"]
+                              },
+                              "id": {
+                                "type": "string"
+                              }
+                            },
+                            "required": ["type", "id"],
+                            "additionalProperties": false
                           },
                           "data": {
                             "anyOf": [
@@ -26852,6 +27055,7 @@
                     "remoteError",
                     "notices",
                     "remoteCommit",
+                    "deployment",
                     "previewUrl",
                     "copies",
                     "claimed",
@@ -27001,7 +27205,18 @@
                       "enum": ["stopped", "starting", "ready", "failed"]
                     },
                     "createdBy": {
-                      "type": "string"
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": ["user", "serviceAccount"]
+                        },
+                        "id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["type", "id"],
+                      "additionalProperties": false
                     },
                     "generation": {
                       "type": "number",
@@ -27048,6 +27263,34 @@
                     },
                     "remoteCommit": {
                       "type": "string",
+                      "nullable": true
+                    },
+                    "deployment": {
+                      "type": "object",
+                      "properties": {
+                        "commit": {
+                          "type": "string"
+                        },
+                        "deployedAt": {
+                          "type": "string"
+                        },
+                        "deployedBy": {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": ["user", "serviceAccount"]
+                            },
+                            "id": {
+                              "type": "string"
+                            }
+                          },
+                          "required": ["type", "id"],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": ["commit", "deployedAt", "deployedBy"],
+                      "additionalProperties": false,
                       "nullable": true
                     },
                     "previewUrl": {
@@ -27109,7 +27352,18 @@
                             ]
                           },
                           "requestedBy": {
-                            "type": "string"
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "enum": ["user", "serviceAccount"]
+                              },
+                              "id": {
+                                "type": "string"
+                              }
+                            },
+                            "required": ["type", "id"],
+                            "additionalProperties": false
                           },
                           "data": {
                             "anyOf": [
@@ -27231,6 +27485,7 @@
                     "remoteError",
                     "notices",
                     "remoteCommit",
+                    "deployment",
                     "previewUrl",
                     "copies",
                     "claimed",
@@ -27379,7 +27634,18 @@
                       "enum": ["stopped", "starting", "ready", "failed"]
                     },
                     "createdBy": {
-                      "type": "string"
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": ["user", "serviceAccount"]
+                        },
+                        "id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["type", "id"],
+                      "additionalProperties": false
                     },
                     "generation": {
                       "type": "number",
@@ -27426,6 +27692,34 @@
                     },
                     "remoteCommit": {
                       "type": "string",
+                      "nullable": true
+                    },
+                    "deployment": {
+                      "type": "object",
+                      "properties": {
+                        "commit": {
+                          "type": "string"
+                        },
+                        "deployedAt": {
+                          "type": "string"
+                        },
+                        "deployedBy": {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": ["user", "serviceAccount"]
+                            },
+                            "id": {
+                              "type": "string"
+                            }
+                          },
+                          "required": ["type", "id"],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": ["commit", "deployedAt", "deployedBy"],
+                      "additionalProperties": false,
                       "nullable": true
                     },
                     "previewUrl": {
@@ -27487,7 +27781,18 @@
                             ]
                           },
                           "requestedBy": {
-                            "type": "string"
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "enum": ["user", "serviceAccount"]
+                              },
+                              "id": {
+                                "type": "string"
+                              }
+                            },
+                            "required": ["type", "id"],
+                            "additionalProperties": false
                           },
                           "data": {
                             "anyOf": [
@@ -27609,6 +27914,7 @@
                     "remoteError",
                     "notices",
                     "remoteCommit",
+                    "deployment",
                     "previewUrl",
                     "copies",
                     "claimed",
@@ -28079,7 +28385,18 @@
                       ]
                     },
                     "requestedBy": {
-                      "type": "string"
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": ["user", "serviceAccount"]
+                        },
+                        "id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["type", "id"],
+                      "additionalProperties": false
                     },
                     "data": {
                       "anyOf": [
@@ -28570,7 +28887,18 @@
                           ]
                         },
                         "requestedBy": {
-                          "type": "string"
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": ["user", "serviceAccount"]
+                            },
+                            "id": {
+                              "type": "string"
+                            }
+                          },
+                          "required": ["type", "id"],
+                          "additionalProperties": false
                         },
                         "data": {
                           "anyOf": [
@@ -28977,6 +29305,909 @@
         "responses": {
           "200": {
             "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "closed": {
+                      "type": "boolean",
+                      "enum": [true]
+                    }
+                  },
+                  "required": ["closed"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Response for status 409",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/branches/previews/open": {
+      "post": {
+        "summary": "Open a preview's copy of production, to deploy the preview on it",
+        "description": "What `sixb deploy --preview` runs the branch's code with. While production makes the copy, it answers 202 with how long to wait.",
+        "tags": ["Branches"],
+        "operationId": "openBranchPreview",
+        "security": [
+          {
+            "sixbCsrf": []
+          },
+          {
+            "sixbAccessToken": []
+          },
+          {
+            "sixbSession": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": ["name"],
+                "additionalProperties": false
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": ["name"],
+                "additionalProperties": false
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": ["name"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": ["open"]
+                    },
+                    "opened": {
+                      "type": "object",
+                      "properties": {
+                        "copy": {
+                          "type": "string"
+                        },
+                        "branch": {
+                          "type": "string"
+                        },
+                        "takenAt": {
+                          "type": "string"
+                        },
+                        "login": {
+                          "type": "object",
+                          "properties": {
+                            "user": {
+                              "type": "string"
+                            },
+                            "password": {
+                              "type": "string"
+                            }
+                          },
+                          "required": ["user", "password"],
+                          "additionalProperties": false,
+                          "nullable": true
+                        },
+                        "key": {
+                          "type": "string"
+                        },
+                        "url": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["copy", "branch", "takenAt", "login", "key", "url"],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": ["status", "opened"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Response for status 202",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": ["waiting"]
+                    },
+                    "copy": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "branch": {
+                          "type": "string"
+                        },
+                        "holder": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": ["preview"]
+                                }
+                              },
+                              "required": ["kind"],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": ["person"]
+                                },
+                                "userId": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": ["kind", "userId"],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": ["agent"]
+                                },
+                                "threadId": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": ["kind", "threadId"],
+                              "additionalProperties": false
+                            }
+                          ]
+                        },
+                        "requestedBy": {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": ["user", "serviceAccount"]
+                            },
+                            "id": {
+                              "type": "string"
+                            }
+                          },
+                          "required": ["type", "id"],
+                          "additionalProperties": false
+                        },
+                        "data": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "state": {
+                                  "type": "string",
+                                  "enum": ["copying"]
+                                },
+                                "startedAt": {
+                                  "type": "string",
+                                  "nullable": true
+                                }
+                              },
+                              "required": ["state", "startedAt"],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "state": {
+                                  "type": "string",
+                                  "enum": ["ready"]
+                                },
+                                "takenAt": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": ["state", "takenAt"],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "state": {
+                                  "type": "string",
+                                  "enum": ["failed"]
+                                },
+                                "error": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": ["state", "error"],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "state": {
+                                  "type": "string",
+                                  "enum": ["deleting"]
+                                },
+                                "error": {
+                                  "type": "string",
+                                  "nullable": true
+                                }
+                              },
+                              "required": ["state", "error"],
+                              "additionalProperties": false
+                            }
+                          ]
+                        },
+                        "runtime": {
+                          "type": "object",
+                          "properties": {
+                            "userId": {
+                              "type": "string"
+                            },
+                            "machine": {
+                              "type": "string"
+                            },
+                            "openedAt": {
+                              "type": "string"
+                            }
+                          },
+                          "required": ["userId", "machine", "openedAt"],
+                          "additionalProperties": false,
+                          "nullable": true
+                        },
+                        "createdAt": {
+                          "type": "string"
+                        },
+                        "lastUsedAt": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "branch",
+                        "holder",
+                        "requestedBy",
+                        "data",
+                        "runtime",
+                        "createdAt",
+                        "lastUsedAt"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "retryAfterMs": {
+                      "type": "number"
+                    }
+                  },
+                  "required": ["status", "copy", "retryAfterMs"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Response for status 409",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/branches/previews/deployed": {
+      "post": {
+        "summary": "Say a preview is deployed: production signs people into it from then on",
+        "tags": ["Branches"],
+        "operationId": "reportBranchPreviewDeployed",
+        "security": [
+          {
+            "sixbCsrf": []
+          },
+          {
+            "sixbAccessToken": []
+          },
+          {
+            "sixbSession": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "commit": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": ["name", "commit"],
+                "additionalProperties": false
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "commit": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": ["name", "commit"],
+                "additionalProperties": false
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "commit": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": ["name", "commit"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "wanted": {
+                      "type": "string",
+                      "enum": ["running", "stopped", "deleted"]
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": ["stopped", "starting", "ready", "failed"]
+                    },
+                    "createdBy": {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": ["user", "serviceAccount"]
+                        },
+                        "id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["type", "id"],
+                      "additionalProperties": false
+                    },
+                    "generation": {
+                      "type": "number",
+                      "nullable": true
+                    },
+                    "commit": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "file": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["message"],
+                      "additionalProperties": false,
+                      "nullable": true
+                    },
+                    "remoteError": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "notices": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "code": {
+                            "type": "string",
+                            "enum": ["machine-ended"]
+                          },
+                          "message": {
+                            "type": "string"
+                          }
+                        },
+                        "required": ["code", "message"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "remoteCommit": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "deployment": {
+                      "type": "object",
+                      "properties": {
+                        "commit": {
+                          "type": "string"
+                        },
+                        "deployedAt": {
+                          "type": "string"
+                        },
+                        "deployedBy": {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": ["user", "serviceAccount"]
+                            },
+                            "id": {
+                              "type": "string"
+                            }
+                          },
+                          "required": ["type", "id"],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": ["commit", "deployedAt", "deployedBy"],
+                      "additionalProperties": false,
+                      "nullable": true
+                    },
+                    "previewUrl": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "copies": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "branch": {
+                            "type": "string"
+                          },
+                          "holder": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": ["preview"]
+                                  }
+                                },
+                                "required": ["kind"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": ["person"]
+                                  },
+                                  "userId": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": ["kind", "userId"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": ["agent"]
+                                  },
+                                  "threadId": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": ["kind", "threadId"],
+                                "additionalProperties": false
+                              }
+                            ]
+                          },
+                          "requestedBy": {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "enum": ["user", "serviceAccount"]
+                              },
+                              "id": {
+                                "type": "string"
+                              }
+                            },
+                            "required": ["type", "id"],
+                            "additionalProperties": false
+                          },
+                          "data": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "state": {
+                                    "type": "string",
+                                    "enum": ["copying"]
+                                  },
+                                  "startedAt": {
+                                    "type": "string",
+                                    "nullable": true
+                                  }
+                                },
+                                "required": ["state", "startedAt"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "state": {
+                                    "type": "string",
+                                    "enum": ["ready"]
+                                  },
+                                  "takenAt": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": ["state", "takenAt"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "state": {
+                                    "type": "string",
+                                    "enum": ["failed"]
+                                  },
+                                  "error": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": ["state", "error"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "state": {
+                                    "type": "string",
+                                    "enum": ["deleting"]
+                                  },
+                                  "error": {
+                                    "type": "string",
+                                    "nullable": true
+                                  }
+                                },
+                                "required": ["state", "error"],
+                                "additionalProperties": false
+                              }
+                            ]
+                          },
+                          "runtime": {
+                            "type": "object",
+                            "properties": {
+                              "userId": {
+                                "type": "string"
+                              },
+                              "machine": {
+                                "type": "string"
+                              },
+                              "openedAt": {
+                                "type": "string"
+                              }
+                            },
+                            "required": ["userId", "machine", "openedAt"],
+                            "additionalProperties": false,
+                            "nullable": true
+                          },
+                          "createdAt": {
+                            "type": "string"
+                          },
+                          "lastUsedAt": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "branch",
+                          "holder",
+                          "requestedBy",
+                          "data",
+                          "runtime",
+                          "createdAt",
+                          "lastUsedAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "claimed": {
+                      "type": "boolean"
+                    },
+                    "openedAt": {
+                      "type": "string"
+                    },
+                    "lastSeenAt": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "wanted",
+                    "state",
+                    "createdBy",
+                    "generation",
+                    "commit",
+                    "error",
+                    "remoteError",
+                    "notices",
+                    "remoteCommit",
+                    "deployment",
+                    "previewUrl",
+                    "copies",
+                    "claimed",
+                    "openedAt",
+                    "lastSeenAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Response for status 409",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/branches/previews": {
+      "delete": {
+        "summary": "Drop the copy of a preview that was taken down",
+        "tags": ["Branches"],
+        "operationId": "closeBranchPreview",
+        "security": [
+          {
+            "sixbCsrf": []
+          },
+          {
+            "sixbAccessToken": []
+          },
+          {
+            "sixbSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Response for status 202",
             "content": {
               "application/json": {
                 "schema": {
