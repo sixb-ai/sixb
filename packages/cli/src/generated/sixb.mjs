@@ -1596,7 +1596,9 @@ var PROJECT_COMMANDS_HELP = `Project commands, in a Sixb project:
                                       worker-group
   sixb db migrate|prepare             Manage runtime storage
   sixb lake check|cleanup|rejected    Inspect and maintain lake storage
-  sixb desktop build                  Ship the app as a desktop app
+  sixb desktop build                  Package the deployed app as a desktop app for this machine
+  sixb desktop release                Build, sign and publish the desktop app for this system
+  sixb desktop status                 Show which desktop app version the deployment serves
 
 Agent on this computer:
   sixb connect                        Run messages from the web in folders on this computer`;

@@ -6,6 +6,7 @@ import { hostname } from "node:os"
 import { isAbsolute, join } from "node:path"
 import {
   app,
+  autoUpdater,
   BrowserWindow,
   dialog,
   type Event,
@@ -13,12 +14,15 @@ import {
   ipcMain,
   type MessageBoxOptions,
   nativeTheme,
+  net,
   session,
   shell,
 } from "electron"
+import { offerToMoveToApplications } from "./applications"
 import { COMPUTER_CHANNELS } from "./bridge"
 import { createNavigationState, isWebUrl, nextNavigationStep, type ShellConfig } from "./navigation"
 import { DesktopRunner, RUNNER_BINARY, runnerEnvironment, startRunnerProcess } from "./runner"
+import { keepUpToDate } from "./updates"
 import {
   HIDDEN_TITLE_BAR_CSS,
   hasHiddenTitleBar,
@@ -204,9 +208,37 @@ function installComputerAccess(running: DesktopRunner): void {
   })
 }
 
-void app.whenReady().then(() => {
+/** Offers to move the app to Applications: true when it moved, and this copy is quitting. */
+function moveToApplications(): Promise<boolean> {
+  return offerToMoveToApplications({
+    isInApplications: () => app.isInApplicationsFolder(),
+    ask: async () => {
+      const { response } = await dialog.showMessageBox({
+        type: "question",
+        message: `Move ${config.name} to Applications?`,
+        buttons: ["Move to Applications", "Don't Move"],
+        defaultId: 0,
+        cancelId: 1,
+      })
+      return response === 0
+    },
+    move: () => app.moveToApplicationsFolder(),
+    declinedFile: join(app.getPath("userData"), "stays-outside-applications"),
+  })
+}
+
+void app.whenReady().then(async () => {
   // A packaged app carries its icon in its bundle. Run from source, it would show Electron's.
   if (icon && !app.isPackaged) app.dock?.setIcon(icon)
+
+  if (app.isPackaged && process.platform === "darwin") {
+    if (await moveToApplications()) return
+    keepUpToDate(config, {
+      updater: autoUpdater,
+      version: app.getVersion(),
+      fetch: (url) => net.fetch(url, { cache: "no-store" }),
+    })
+  }
 
   // Judged by the frame that asks, which may be another site's embedded in the app.
   session.defaultSession.setPermissionRequestHandler(

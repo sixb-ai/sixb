@@ -33,6 +33,7 @@ export function otherSlot(slot: DeploySlot): DeploySlot {
  *   ~/<name>/env-token          the token a deploy pulls `.env` with, for a project with one
  *   ~/<name>/deploy/            lock, uploads, release record, live slot, slot launchers, ctl
  *   ~/<name>/run/<slot>/        each slot's supervisor state, control requests and logs
+ *   ~/<name>/desktop/          the desktop app's release for each system, which the app serves
  *   ~/.sixb/bun/<version>/      Bun, shared by releases on the same version
  */
 export interface DeploymentLayout {
@@ -58,6 +59,8 @@ export interface DeploymentLayout {
   readonly unitTemplate: string
   readonly caddyDir: string
   readonly caddySnippet: string
+  /** Outside the releases, so a deploy leaves the desktop app's releases alone. */
+  readonly desktopDir: string
 }
 
 export interface SlotLayout {
@@ -108,6 +111,7 @@ export function deploymentLayout(input: {
     unitTemplate: posix.join(unitDir, `sixb-${input.name}@.service`),
     caddyDir,
     caddySnippet: posix.join(caddyDir, `${input.name}.caddy`),
+    desktopDir: posix.join(root, "desktop"),
   } satisfies DeploymentLayout
 }
 

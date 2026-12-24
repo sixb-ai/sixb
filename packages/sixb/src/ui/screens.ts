@@ -16,6 +16,7 @@ import {
   screen,
   section,
   stack,
+  table,
   visibleWidth,
   warnings as warningLines,
   wrap,
@@ -129,6 +130,23 @@ export function keyValueResultView({
     rows(items),
     headline(TITLE_STATUS[titleColor], title),
     message ? paragraph(message, tone.muted) : null
+  )
+}
+
+export function tableResultView({
+  subtitle,
+  headers,
+  rows: cells,
+  emptyMessage,
+}: {
+  subtitle?: string
+  headers: readonly string[]
+  rows: readonly (readonly string[])[]
+  emptyMessage: string
+}): string {
+  return screen(
+    header(undefined, subtitle),
+    cells.length > 0 ? table(headers, cells) : tone.muted(emptyMessage)
   )
 }
 
