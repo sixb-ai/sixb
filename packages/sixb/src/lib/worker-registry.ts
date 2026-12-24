@@ -15,12 +15,15 @@ import type { LoadedSixbHost } from "./loadSixb"
 import { configuredOrigin } from "./public-origin"
 import { isBrokerProcessLocal } from "./shareable-providers"
 
+/**
+ * What `sixb serve worker` runs, in the order it starts them: what consumes a run before what
+ * produces one. Agents are apart, in `sixb serve agents`.
+ */
 export const WORKER_TYPES = [
-  "sync",
-  "agent",
-  "pipeline",
   "projection",
+  "pipeline",
   "workflow",
+  "sync",
   "lake",
   "render",
   "branches",
@@ -35,301 +38,153 @@ export type WorkerProcess = Worker & {
 }
 
 export interface WorkerCreationOptions {
-  readonly agentApiBaseUrl?: string
-  readonly workerConcurrency?: WorkerConcurrency
-  readonly subagentConcurrency?: number
-  readonly subagentConcurrencyPerRun?: number
+  /** Where the API is reached: `--public-origin`, else `SIXB_PUBLIC_ORIGIN`. */
+  readonly publicOrigin?: string
+  readonly concurrency?: WorkerConcurrency
 }
 
-interface WorkerFactory {
+interface WorkerDefinition {
+  /** Whether the project has work for it. */
+  readonly needed: (sixb: LoadedSixbHost) => boolean
   readonly create: (sixb: LoadedSixbHost, options: WorkerCreationOptions) => WorkerProcess
   /**
-   * Why this worker cannot be constructed with the given options, or `null` when it can.
-   * Asked before anything is constructed, so a group names every reason at once.
-   *
-   * A malformed input throws instead of answering: it is one bad value rather than one
-   * unsatisfied worker, and the list of workers it took down would say nothing about it.
+   * Why it cannot start here, or `null` when it can. Asked before anything starts or migrates, so
+   * the command names every reason at once.
    */
   readonly unmetRequirement?: (
-    options: WorkerCreationOptions,
-    agentApiRequired: boolean,
-    /** The loaded project, when the check runs after it loads. */
-    sixb: LoadedSixbHost | undefined
+    sixb: LoadedSixbHost,
+    options: WorkerCreationOptions
   ) => string | null
 }
 
-const AGENT_ORIGIN_REQUIRED =
-  "requires --public-origin or SIXB_PUBLIC_ORIGIN (agent workers call the API)"
+const ORIGIN_REQUIRED = "requires --public-origin or SIXB_PUBLIC_ORIGIN"
 
-const RENDER_ORIGIN_REQUIRED =
-  "requires --public-origin or SIXB_PUBLIC_ORIGIN (render sandboxes fetch their files from the API)"
-
-const workerFactories: Record<WorkerType, WorkerFactory> = {
-  sync: {
-    create: (sixb, options) =>
-      new SyncWorker(sixb, { concurrency: options.workerConcurrency?.sync }),
-  },
-  agent: {
-    create: (sixb, options) =>
-      new AgentWorker(sixb, {
-        apiBaseUrl: agentRuntimeRequired(sixb.definitions)
-          ? resolveAgentApiBaseUrl(options.agentApiBaseUrl)
-          : undefined,
-        concurrency: options.workerConcurrency?.agent,
-        subagentConcurrency: options.subagentConcurrency,
-        subagentConcurrencyPerRun: options.subagentConcurrencyPerRun,
-        // The app runs elsewhere and reads the answer from storage: live text would only fill this
-        // process's memory.
-        ...(isBrokerProcessLocal(sixb) ? { streamSink: SILENT_STREAM_SINK } : {}),
-      }),
-    unmetRequirement: (options, agentApiRequired) =>
-      !agentApiRequired || apiPublicOrigin(options.agentApiBaseUrl) ? null : AGENT_ORIGIN_REQUIRED,
+const workerDefinitions: Record<WorkerType, WorkerDefinition> = {
+  projection: {
+    needed: (sixb) => sixb.definitions.projections.list().length > 0,
+    create: (sixb, { concurrency }) =>
+      new ProjectionWorker(sixb, { concurrency: concurrency?.projection }),
   },
   pipeline: {
-    create: (sixb, options) =>
-      new PipelineWorker(sixb, { concurrency: options.workerConcurrency?.pipeline }),
-  },
-  projection: {
-    create: (sixb, options) =>
-      new ProjectionWorker(sixb, {
-        concurrency: options.workerConcurrency?.projection,
-      }),
+    needed: (sixb) => sixb.definitions.pipelines.list().length > 0,
+    create: (sixb, { concurrency }) =>
+      new PipelineWorker(sixb, { concurrency: concurrency?.pipeline }),
   },
   workflow: {
-    create: (sixb, options) =>
-      new WorkflowWorker(sixb, { concurrency: options.workerConcurrency?.workflow }),
+    needed: (sixb) => sixb.definitions.workflows.list().length > 0,
+    create: (sixb, { concurrency }) =>
+      new WorkflowWorker(sixb, { concurrency: concurrency?.workflow }),
+  },
+  sync: {
+    needed: (sixb) => sixb.definitions.syncs.list().length > 0,
+    create: (sixb, { concurrency }) => new SyncWorker(sixb, { concurrency: concurrency?.sync }),
   },
   lake: {
-    create: (sixb, options) =>
-      new LakeWorker(sixb, { concurrency: options.workerConcurrency?.lake }),
+    needed: (sixb) =>
+      getLakeRetentionRuntime(sixb).automatic || getDatasetIngestRuntime(sixb).enabled,
+    create: (sixb, { concurrency }) => new LakeWorker(sixb, { concurrency: concurrency?.lake }),
   },
   render: {
-    create: (sixb, options) =>
-      new RenderWorker(sixb, { concurrency: options.workerConcurrency?.render }),
+    // Renders run in the project's sandboxes, so a project with none asks for none.
+    needed: (sixb) => sixb.sandboxes !== undefined,
+    create: (sixb, { concurrency }) => new RenderWorker(sixb, { concurrency: concurrency?.render }),
     // Without the origin it would still print PDFs, and fail every job that fetches a file only
     // after its retries, where nobody looks.
-    unmetRequirement: (options) =>
-      apiPublicOrigin(options.agentApiBaseUrl) ? null : RENDER_ORIGIN_REQUIRED,
+    unmetRequirement: (_sixb, { publicOrigin }) =>
+      apiPublicOrigin(publicOrigin)
+        ? null
+        : `${ORIGIN_REQUIRED} (render sandboxes fetch their files from the API)`,
   },
-  // Never selected automatically: production names it to run its git branches next to itself.
   branches: {
-    create: (sixb, options) =>
+    // Production asks for it, with `--branches`, to run its git branches next to itself.
+    needed: () => false,
+    create: (sixb, { concurrency, publicOrigin }) =>
       new BranchWorker(sixb, {
-        concurrency: options.workerConcurrency?.branches,
-        appPublicOrigin: apiPublicOrigin(options.agentApiBaseUrl) ?? undefined,
+        concurrency: concurrency?.branches,
+        appPublicOrigin: apiPublicOrigin(publicOrigin) ?? undefined,
         productionEnv: branchProductionEnv(sixb.projectRoot),
       }),
-    unmetRequirement: (_options, _agentApiRequired, sixb) =>
-      sixb ? BranchWorker.unmetRequirement(sixb) : null,
+    unmetRequirement: (sixb) => BranchWorker.unmetRequirement(sixb),
   },
 }
 
-export function createWorkerForType(
+/** The workers the project has work for, and the branch worker when asked. */
+export function resolveWorkerTypes(
   sixb: LoadedSixbHost,
-  workerType: string,
+  options: { readonly branches?: boolean } = {}
+): readonly WorkerType[] {
+  return WORKER_TYPES.filter(
+    (type) => workerDefinitions[type].needed(sixb) || (type === "branches" && options.branches)
+  )
+}
+
+export function createWorker(
+  sixb: LoadedSixbHost,
+  type: WorkerType,
   options: WorkerCreationOptions = {}
 ): WorkerProcess {
-  const factory = isWorkerType(workerType) ? workerFactories[workerType] : undefined
-  if (!factory) {
-    throw new Error(`[SixbWorker] Unknown worker '${workerType}'. Available: ${knownWorkers()}`)
-  }
-
-  return factory.create(sixb, options)
-}
-
-export function resolveWorkerTypeToStart(requestedWorker?: string): WorkerType {
-  if (!requestedWorker) {
-    throw new Error(
-      `[SixbWorker] Usage: sixb serve worker <${knownWorkers().replaceAll(", ", "|")}>`
-    )
-  }
-
-  if (requestedWorker === "action") throw removedActionWorker()
-  if (!isWorkerType(requestedWorker)) {
-    throw new Error(
-      `[SixbWorker] Unknown worker '${requestedWorker}'. Available: ${knownWorkers()}`
-    )
-  }
-
-  return requestedWorker
-}
-
-/** `action` was a worker type until Actions ran in the process that requests them. */
-function removedActionWorker(): Error {
-  return new Error(
-    "[SixbWorker] 'action' is no longer a worker type: Actions run in the process that requests " +
-      "them (API, workflows, syncs). Remove it from the command."
-  )
+  return workerDefinitions[type].create(sixb, options)
 }
 
 /**
- * Why this worker cannot be constructed with these options, or `null` when it can. Exported
- * for `sixb serve worker`, which has to answer this before it migrates storage.
+ * Refuses a worker that cannot start whole, naming every reason at once: without one of its types,
+ * jobs pile up in a queue nobody claims, which looks exactly like an idle system.
  */
-export function unmetWorkerRequirement(
-  workerType: string,
-  options: WorkerCreationOptions,
-  agentApiRequired: boolean,
-  sixb?: LoadedSixbHost
-): string | null {
-  return isWorkerType(workerType)
-    ? (workerFactories[workerType].unmetRequirement?.(options, agentApiRequired, sixb) ?? null)
-    : null
-}
-
-export interface WorkerGroupInputs {
-  readonly agentApiRequired: boolean
-  readonly workerTypes: readonly string[]
-  readonly options: WorkerCreationOptions
-  /**
-   * Whether the types were auto-selected rather than named on the command line. It changes the
-   * remedy only: an auto-selected type can also be dropped by naming the rest.
-   */
-  readonly autoSelected: boolean
-  /** The loaded project, which some workers need more of than options. */
-  readonly sixb?: LoadedSixbHost
-}
-
-/**
- * Refuses a worker group that cannot start whole, naming every reason at once.
- *
- * Five of six workers means jobs piling up in a queue nobody claims, which looks exactly like
- * an idle system — so the refusal is right, and it has to say which workers it took down.
- */
-export function assertWorkerInputs(input: WorkerGroupInputs): void {
-  const unmet = input.workerTypes
-    .map((workerType) => ({
-      workerType,
-      reason: unmetWorkerRequirement(workerType, input.options, input.agentApiRequired, input.sixb),
-    }))
-    .filter((entry): entry is { workerType: string; reason: string } => entry.reason !== null)
-
+export function assertWorkersCanStart(
+  sixb: LoadedSixbHost,
+  types: readonly WorkerType[],
+  options: WorkerCreationOptions
+): void {
+  const unmet = types.flatMap((type) => {
+    const reason = workerDefinitions[type].unmetRequirement?.(sixb, options)
+    return reason ? [`${type} ${reason}`] : []
+  })
   if (unmet.length === 0) return
 
-  const blocked = unmet.map((entry) => `${entry.workerType} ${entry.reason}`).join("; ")
-  const ready = input.workerTypes.filter(
-    (workerType) => !unmet.some((entry) => entry.workerType === workerType)
+  throw new SixbCliError(`[SixbCLI] \`sixb serve worker\` cannot start: ${unmet.join("; ")}.`)
+}
+
+export interface AgentWorkerOptions {
+  /** Where agents reach the API: `--public-origin`, else `SIXB_PUBLIC_ORIGIN`. */
+  readonly publicOrigin?: string
+  readonly concurrency?: number
+  readonly subagentConcurrency?: number
+  readonly subagentConcurrencyPerRun?: number
+  /** Whether the app runs in this process too, as in `sixb dev`. */
+  readonly besideApp?: boolean
+}
+
+export function createAgentWorker(
+  sixb: LoadedSixbHost,
+  { publicOrigin, besideApp = false, ...options }: AgentWorkerOptions
+): AgentWorker {
+  const apiBaseUrl = apiPublicOrigin(publicOrigin)
+  if (!apiBaseUrl) {
+    throw new SixbCliError(
+      `[SixbCLI] Agents call the API from their sandboxes, which ${ORIGIN_REQUIRED}.`
+    )
+  }
+
+  return new AgentWorker(sixb, {
+    ...options,
+    apiBaseUrl,
+    // An app elsewhere reads the answer from storage: live text would only fill this process's
+    // memory.
+    ...(!besideApp && isBrokerProcessLocal(sixb) ? { streamSink: SILENT_STREAM_SINK } : {}),
+  })
+}
+
+/** Agents run turns and workflow agent nodes, which need agent storage to wait in. */
+export function agentsNeeded(sixb: LoadedSixbHost): boolean {
+  const { models, workflows } = sixb.definitions
+
+  return (
+    sixb.storage.agents !== undefined &&
+    (models?.language !== undefined ||
+      workflows.list().some((workflow) => workflow.nodes.some((node) => node.type === "agent")))
   )
-  const readyNote =
-    ready.length > 0
-      ? ` No worker started, including the ${ready.length} that were ready (${ready.join(", ")}).`
-      : ""
-  // Only when there is something to name: with every auto-selected worker blocked, this
-  // offered the command that had just failed as the way out of its own failure.
-  const remediation =
-    input.autoSelected && ready.length > 0
-      ? `These were selected automatically from what the project registers. Fix the above, or ` +
-        `name the workers you want: \`sixb serve worker-group ${ready.join(" ")}\`.`
-      : undefined
-
-  throw new SixbCliError(
-    `[SixbCLI] \`sixb serve worker-group\` cannot start: ${blocked}.${readyNote}`,
-    {
-      remediation,
-    }
-  )
-}
-
-export function resolveRegisteredWorkerTypes(sixb: LoadedSixbHost): readonly WorkerType[] {
-  const workerTypes: WorkerType[] = []
-
-  if (sixb.definitions.syncs.list().length > 0) {
-    workerTypes.push("sync")
-  }
-
-  if (sixb.definitions.pipelines.list().length > 0) {
-    workerTypes.push("pipeline")
-  }
-
-  if (sixb.definitions.projections.list().length > 0) {
-    workerTypes.push("projection")
-  }
-
-  if (agentWorkerRequired(sixb)) {
-    workerTypes.push("agent")
-  }
-
-  if (sixb.definitions.workflows.list().length > 0) {
-    workerTypes.push("workflow")
-  }
-
-  if (lakeWorkerRequired(sixb)) {
-    workerTypes.push("lake")
-  }
-
-  if (renderWorkerRequired(sixb)) {
-    workerTypes.push("render")
-  }
-
-  return workerTypes
-}
-
-function knownWorkers(): string {
-  return WORKER_TYPES.join(", ")
-}
-
-function isWorkerType(value: string): value is WorkerType {
-  return WORKER_TYPES.some((workerType) => workerType === value)
 }
 
 function apiPublicOrigin(value: string | undefined): string | null {
   return configuredOrigin(value, "SIXB_PUBLIC_ORIGIN", "public origin")
-}
-
-function resolveAgentApiBaseUrl(value: string | undefined): string {
-  const apiBaseUrl = apiPublicOrigin(value)
-  if (!apiBaseUrl) {
-    throw new Error(`[SixbWorker] The agent worker ${AGENT_ORIGIN_REQUIRED}.`)
-  }
-  return apiBaseUrl
-}
-
-export function lakeWorkerRequired(sixb: LoadedSixbHost): boolean {
-  return getLakeRetentionRuntime(sixb).automatic || getDatasetIngestRuntime(sixb).enabled
-}
-
-/** Renders run in the project's sandboxes, so a project with none asks for none. */
-export function renderWorkerRequired(sixb: LoadedSixbHost): boolean {
-  return sixb.sandboxes !== undefined
-}
-
-/** Requests stay queued while no worker claims them, which looks like an idle system. */
-export function omittedWorkerWarnings(
-  sixb: LoadedSixbHost,
-  workerTypes: readonly string[]
-): readonly string[] {
-  const omitted = (workerType: WorkerType) => !workerTypes.includes(workerType)
-
-  return [
-    ...(omitted("lake") && getLakeRetentionRuntime(sixb).automatic
-      ? [
-          "Lake cleanup needs a lake worker and this group has none: run `sixb serve worker lake`, or the lake keeps growing.",
-        ]
-      : []),
-    ...(omitted("lake") && getDatasetIngestRuntime(sixb).enabled
-      ? [
-          "Ingested changes need a lake worker and this group has none: run `sixb serve worker lake`, or they wait and never reach their dataset.",
-        ]
-      : []),
-    ...(omitted("render") && renderWorkerRequired(sixb)
-      ? [
-          "Documents print to PDF and videos render to MP4 in a render worker, and this group has none: run `sixb serve worker render`, or a PDF or an MP4 someone asks for never comes.",
-        ]
-      : []),
-  ]
-}
-
-/** An agent worker runs turns and workflow agent nodes, which need agent storage to wait in. */
-export function agentWorkerRequired(sixb: LoadedSixbHost): boolean {
-  return agentRuntimeRequired(sixb.definitions) && Boolean(sixb.storage.agents)
-}
-
-/** A language model or a workflow agent node: what an agent worker runs. */
-export function agentRuntimeRequired(definitions: LoadedSixbHost["definitions"]): boolean {
-  return (
-    definitions.models?.language !== undefined ||
-    definitions.workflows
-      .list()
-      .some((workflow) => workflow.nodes.some((node) => node.type === "agent"))
-  )
 }

@@ -122,6 +122,7 @@ describe("deploy release", () => {
     expect(built.services.map((entry) => [entry.name, entry.kind])).toEqual([
       ["web", "http"],
       ["orchestrator", "singleton"],
+      ["agents", "agents"],
       ["workers", "workers"],
     ])
     expect(built.bunVersion).toBe("1.4.2")
@@ -130,7 +131,8 @@ describe("deploy release", () => {
     )
     expect(service(built, "web").http?.readinessPath).toBe("/ready")
     expect(commandLine(built, "orchestrator")).toBe("sixb serve orchestrator --no-migrate")
-    expect(commandLine(built, "workers")).toBe("sixb serve worker-group --no-migrate")
+    expect(commandLine(built, "agents")).toBe("sixb serve agents --no-migrate")
+    expect(commandLine(built, "workers")).toBe("sixb serve worker --no-migrate")
     // No `env` step: a project without a source keeps its own `.env`.
     expect(built.steps).toEqual({
       build: [{ program: "sixb", args: ["build"] }],
@@ -144,16 +146,15 @@ describe("deploy release", () => {
     const built = release({
       services: {
         web: { apiOnly: true },
-        workers: {
-          types: ["sync", "agent"],
-          concurrency: { sync: 2, agent: 8 },
-        },
+        agents: { concurrency: 16 },
+        workers: { branches: true, concurrency: { sync: 2, pipeline: 4 } },
       },
     })
     const roles: Readonly<Record<string, ProductionRole>> = {
       web: "web",
       orchestrator: "orchestrator",
-      workers: "worker-group",
+      agents: "agents",
+      workers: "worker",
     }
 
     for (const entry of built.services) {
@@ -180,8 +181,9 @@ describe("deploy release", () => {
     expect(commandLine(built, "web")).toBe(
       "sixb serve web --host 127.0.0.1 --port 3001 --api-only --no-migrate"
     )
+    expect(commandLine(built, "agents")).toBe("sixb serve agents --concurrency 16 --no-migrate")
     expect(commandLine(built, "workers")).toBe(
-      "sixb serve worker-group sync agent --concurrency sync=2 --concurrency agent=8 --no-migrate"
+      "sixb serve worker --branches --concurrency sync=2 --concurrency pipeline=4 --no-migrate"
     )
   })
 
@@ -200,6 +202,7 @@ describe("deploy release", () => {
     ).toEqual([
       ["web", true],
       ["orchestrator", true],
+      ["agents", true],
       ["workers", true],
     ])
     const overridden = release({
@@ -343,22 +346,13 @@ describe("deploy source", () => {
 })
 
 describe("lake retention in a deploy config", () => {
-  test("says nothing when both halves deploy", () => {
+  test("says nothing when the workers deploy", () => {
     expect(lakeRetentionDetails(undefined)).toEqual([])
-    expect(lakeRetentionDetails({ workers: { types: "all" } })).toEqual([])
-    expect(lakeRetentionDetails({ workers: { types: ["sync", "lake"] } })).toEqual([])
-  })
-
-  test("names a worker list that leaves `lake` out", () => {
-    expect(lakeRetentionDetails({ workers: { types: ["sync"] } })).toEqual([
-      "Not deployed: a `lake` worker runs it.",
-    ])
+    expect(lakeRetentionDetails({ workers: { concurrency: { sync: 2 } } })).toEqual([])
   })
 
   test("names turned off workers", () => {
-    expect(lakeRetentionDetails({ workers: false })).toEqual([
-      "Not deployed: a `lake` worker runs it.",
-    ])
+    expect(lakeRetentionDetails({ workers: false })).toEqual(["Not deployed: the workers run it."])
   })
 })
 
@@ -618,20 +612,20 @@ export default {
   })
 
   // Reproduce: leave `lakeWorkChecks` out of runDeployCheck, or `warnings` out of the views.
-  test("shows a worker list without `lake` in the check, the dry run and the deploy", async () => {
+  test("shows turned off workers in the check, the dry run and the deploy", async () => {
     const root = await repository({
       "package.json": JSON.stringify({ packageManager: "bun@1.4.2" }),
       "sixb.deploy.ts": recordingConfig.replace(
         'name: "northline",',
-        'name: "northline",\n  services: { workers: { types: ["sync", "pipeline"] } },'
+        'name: "northline",\n  services: { workers: false },'
       ),
     })
     const env = { DEPLOY_RECORD: join(await tempDir(), "record.jsonl") }
 
     const check = await deploy(env, () => runDeployCheck({ cwd: root }))
     expect(check.exitCode ?? 0).toBe(0)
-    expect(check.output).toContain("Not deployed: a `lake` worker runs it.")
-    expect(check.output).toContain("Not deployed: a `lake` worker writes what `ingest` stores.")
+    expect(check.output).toContain("Not deployed: the workers run it.")
+    expect(check.output).toContain("Not deployed: the workers write what `ingest` stores.")
     expect(check.output).toContain("2 to look at")
 
     const dryRun = await deploy(env, () => runDeploy({ cwd: root, dryRun: true }))
@@ -650,7 +644,12 @@ export default {
     expect(result.error).toBeUndefined()
     const built = JSON.parse(result.output) as DeployRelease
     expect(built.target).toEqual({ kind: "ssh", location: "sixb@203.0.113.10" })
-    expect(built.services.map((entry) => entry.name)).toEqual(["web", "orchestrator", "workers"])
+    expect(built.services.map((entry) => entry.name)).toEqual([
+      "web",
+      "orchestrator",
+      "agents",
+      "workers",
+    ])
     expect(service(built, "web").http?.port).toBe(3001)
     expect(service(built, "web").http?.publicOrigin).toBe("https://ops.example.com")
   })

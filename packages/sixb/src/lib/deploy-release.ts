@@ -12,38 +12,18 @@ import type {
   DeployScalableProcessOptions,
   DeployServiceName,
   DeploySharesConfig,
-  DeployWorkersConfig,
 } from "@sixb/core/deploy"
-import {
-  DEPLOY_SERVICES,
-  isDeployHttpService,
-  isDeploySingletonService,
-} from "@sixb/core/internal/deploy"
+import { DEPLOY_SERVICES, deployServiceKind, isDeployHttpService } from "@sixb/core/internal/deploy"
 import { SixbCliError } from "./errors"
 import type { ProductionRole } from "./production-roles"
 
-/**
- * The service that deploys each production role. Total over the role union: a new role does not
- * compile until it names its service, or `null` for a role a deployment never runs on its own.
- */
-const ROLE_SERVICES = {
+/** The role behind each service. Total over the services, and one no role runs does not compile. */
+const SERVICE_ROLES = {
   web: "web",
   orchestrator: "orchestrator",
-  "worker-group": "workers",
-  // A deployment co-hosts its workers in one `worker-group`; `workers.process.instances` scales it.
-  worker: null,
-} as const satisfies Record<ProductionRole, DeployServiceName | null>
-
-type RoleOf<Service extends DeployServiceName> = {
-  [Role in ProductionRole]: (typeof ROLE_SERVICES)[Role] extends Service ? Role : never
-}[ProductionRole]
-
-/** The role behind each service. A service that no role deploys does not compile. */
-const SERVICE_ROLES: { readonly [Service in DeployServiceName]: RoleOf<Service> } = {
-  web: "web",
-  orchestrator: "orchestrator",
-  workers: "worker-group",
-}
+  agents: "agents",
+  workers: "worker",
+} as const satisfies Record<DeployServiceName, ProductionRole>
 
 /** The variable each role reads for a surface's public origin. */
 const PUBLIC_ORIGIN_ENV = {
@@ -57,8 +37,8 @@ const DEFAULT_KILL_TIMEOUT_MS = 10_000
 const DEFAULT_RESTART_DELAY_MS = 1_000
 
 /**
- * Every service runs Actions in process: the web server for the requests it serves, the workers for
- * workflow action nodes, the orchestrator for the held calls its agent repairs run. Stopping, each
+ * Every service runs Actions in process: the web server for the requests it serves, the worker for
+ * workflow action nodes, the agents for their tool calls, the orchestrator for the held calls its agent repairs run. Stopping, each
  * first waits up to 65 s for the Actions it is running and their effects
  * (`ACTION_RUN_DRAIN_TIMEOUT_MS` in core), so a graceful restart must not kill it before. A literal
  * keeps the runtime out of the deploy command; `deploy.test.ts` holds the two together.
@@ -80,7 +60,7 @@ export function buildDeployRelease(
   const http = resolveHttpServices(config, enabled)
   const shares = resolveShares(config, http)
 
-  // Every service gets every origin: the API checks browser origins, and agent workers call it.
+  // Every service gets every origin: the API checks browser origins, and agents call it.
   const env: DeployEnv = {
     NODE_ENV: "production",
     ...Object.fromEntries(
@@ -169,31 +149,23 @@ function sixbService(
   env: DeployEnv,
   http: ReadonlyMap<DeployHttpServiceName, DeployReleaseHttp>
 ): DeployReleaseService {
-  const role = SERVICE_ROLES[service]
   const override = config.services?.[service]
   const options = typeof override === "object" ? override : {}
   const address = isDeployHttpService(service) ? http.get(service) : undefined
-  const workers = config.services?.workers
-  const apiOnly = service === "web" && servesApiOnly(config)
-  const args = address
-    ? [
-        role,
-        "--host",
-        address.host,
-        "--port",
-        String(address.port),
-        ...(apiOnly ? ["--api-only"] : []),
-      ]
-    : service === "workers"
-      ? workerGroupArgs(typeof workers === "object" ? workers : {})
-      : [role]
-
   const processOptions: DeployScalableProcessOptions = options.process ?? {}
   return {
     name: service,
-    kind: address ? "http" : isDeploySingletonService(service) ? "singleton" : "workers",
+    kind: deployServiceKind(service),
     // The release migrates storage once, before any service starts, so no service races it.
-    command: { program: "sixb", args: ["serve", ...args, "--no-migrate"] },
+    command: {
+      program: "sixb",
+      args: [
+        "serve",
+        SERVICE_ROLES[service],
+        ...serviceArgs(config, service, address),
+        "--no-migrate",
+      ],
+    },
     env: { ...env, ...options.env },
     instances: processOptions.instances ?? 1,
     ...(address ? { http: address } : {}),
@@ -201,44 +173,56 @@ function sixbService(
   }
 }
 
+function serviceArgs(
+  config: DeployConfig,
+  service: DeployServiceName,
+  address: DeployReleaseHttp | undefined
+): string[] {
+  const { agents, workers } = config.services ?? {}
+
+  if (address) {
+    const args = ["--host", address.host, "--port", String(address.port)]
+    return servesApiOnly(config) ? [...args, "--api-only"] : args
+  }
+  if (service === "agents" && typeof agents === "object" && agents.concurrency !== undefined) {
+    return ["--concurrency", String(agents.concurrency)]
+  }
+  if (service === "workers" && typeof workers === "object") {
+    return [
+      ...(workers.branches ? ["--branches"] : []),
+      ...Object.entries(workers.concurrency ?? {}).flatMap(([type, concurrency]) => [
+        "--concurrency",
+        `${type}=${concurrency}`,
+      ]),
+    ]
+  }
+  return []
+}
+
 /**
- * What a config without a `lake` worker leaves undone: the lake's retention, and the changes
- * `ingest` stores. Only the project knows whether it has datasets, and this reads the config alone,
- * so it warns and never stops a deploy.
+ * What a deployment without workers leaves undone: the lake's retention, and the changes `ingest`
+ * stores. Only the project knows whether it has datasets, and this reads the config alone, so it
+ * warns and never stops a deploy.
  */
 export function lakeWorkChecks(config: DeployConfig): readonly DeployCheck[] {
-  const { workers } = config.services ?? {}
-  const types = typeof workers === "object" ? workers.types : undefined
-  const lakeWorkerOmitted = workers === false || (Array.isArray(types) && !types.includes("lake"))
-
-  if (!lakeWorkerOmitted) return []
+  if (config.services?.workers !== false) return []
 
   return [
     {
       id: "lake-retention",
       label: "Lake retention",
       status: "warning" as const,
-      detail: "Not deployed: a `lake` worker runs it.",
-      remedy: "Deploy one, or a project with datasets keeps every replaced version.",
+      detail: "Not deployed: the workers run it.",
+      remedy: "Deploy them, or a project with datasets keeps every replaced version.",
     },
     {
       id: "dataset-ingestion",
       label: "Dataset ingestion",
       status: "warning" as const,
-      detail: "Not deployed: a `lake` worker writes what `ingest` stores.",
-      remedy: "Deploy one, or ingested changes wait and never reach their dataset.",
+      detail: "Not deployed: the workers write what `ingest` stores.",
+      remedy: "Deploy them, or ingested changes wait and never reach their dataset.",
     },
   ]
-}
-
-function workerGroupArgs(options: DeployWorkersConfig): string[] {
-  const types = options.types === undefined || options.types === "all" ? [] : options.types
-  const args = ["worker-group", ...types]
-
-  for (const [workerType, concurrency] of Object.entries(options.concurrency ?? {})) {
-    args.push("--concurrency", `${workerType}=${concurrency}`)
-  }
-  return args
 }
 
 function projectProcess(

@@ -36,9 +36,10 @@ describe("deploy config validation", () => {
           process: {},
         },
         orchestrator: { process: { killTimeoutMs: 30_000 } },
+        agents: { concurrency: 16, process: { maxMemory: "1G" } },
         workers: {
-          types: ["sync", "agent", "workflow"],
-          concurrency: { sync: 2, agent: 8 },
+          branches: true,
+          concurrency: { sync: 2, pipeline: 4 },
           process: { instances: 2, maxMemory: "1.5G" },
         },
       },
@@ -119,31 +120,41 @@ describe("deploy config validation", () => {
     rejects(config({ shares: {} }), "shares.domain must be a non-empty string")
   })
 
-  test("checks worker types and concurrency", () => {
-    rejects(config({ services: { workers: { types: [] } } }), "non-empty list of worker types")
+  test("checks what the agents and the workers may set", () => {
     rejects(
-      config({ services: { workers: { types: ["sync", "sentinel"] } } }),
+      config({ services: { workers: { concurrency: { sync: 0 } } } }),
+      "services.workers.concurrency.sync must be a positive integer"
+    )
+    rejects(
+      config({ services: { workers: { concurrency: { sentinel: 1 } } } }),
       'unknown worker type "sentinel"'
     )
     rejects(
-      config({ services: { workers: { types: ["sync", "sync"] } } }),
-      "lists sync more than once"
+      config({ services: { workers: { branches: "main" } } }),
+      "services.workers.branches must be a boolean"
     )
     rejects(
-      config({ services: { workers: { concurrency: { agent: 0 } } } }),
-      "services.workers.concurrency.agent must be a positive integer"
+      config({ services: { agents: { concurrency: 0 } } }),
+      "services.agents.concurrency must be a positive integer"
+    )
+    rejects(
+      config({ services: { agents: { process: { instances: 2 } } } }),
+      "raise services.agents.concurrency for more turns at once"
     )
   })
 
-  test("points a config that still names the action worker to where Actions run", () => {
-    const removed = "Actions run in the process that requests them (API, workflows, syncs)."
+  test("points a config from before agents had their own service to what replaces it", () => {
     rejects(
-      config({ services: { workers: { types: ["sync", "action"] } } }),
-      `services.workers.types names "action", which is no longer a worker type: ${removed}`
+      config({ services: { workers: { types: ["sync", "agent"] } } }),
+      "agents run in the `agents` service. Remove the setting"
+    )
+    rejects(
+      config({ services: { workers: { concurrency: { agent: 8 } } } }),
+      "Set services.agents.concurrency."
     )
     rejects(
       config({ services: { workers: { concurrency: { action: 1 } } } }),
-      `services.workers.concurrency names "action", which is no longer a worker type: ${removed}`
+      "Actions run in the process that requests them (API, workflows, syncs)."
     )
   })
 

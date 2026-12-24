@@ -130,23 +130,20 @@ async function main(): Promise<void> {
       await runWorker({
         entry: getFlag("entry"),
         noMigrate: hasFlag("no-migrate"),
-        workerType: positionals[0],
+        branches: hasFlag("branches"),
         publicOrigin: getFlag("public-origin"),
-        concurrency: getFlag("concurrency"),
-        subagentConcurrency: getFlag("subagent-concurrency"),
-        subagentConcurrencyPerRun: getFlag("subagent-concurrency-per-run"),
+        concurrency: getFlags("concurrency"),
       })
       break
     }
 
-    case "serve:worker-group": {
-      const { runWorkerGroup } = await import("./commands/worker-group")
-      await runWorkerGroup({
+    case "serve:agents": {
+      const { runAgents } = await import("./commands/agents")
+      await runAgents({
         entry: getFlag("entry"),
         noMigrate: hasFlag("no-migrate"),
-        workerTypes: positionals,
         publicOrigin: getFlag("public-origin"),
-        concurrency: getFlags("concurrency"),
+        concurrency: getFlag("concurrency"),
         subagentConcurrency: getFlag("subagent-concurrency"),
         subagentConcurrencyPerRun: getFlag("subagent-concurrency-per-run"),
       })

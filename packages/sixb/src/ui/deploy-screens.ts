@@ -267,12 +267,8 @@ function formatBytes(bytes: number): string {
 function describeDeployProcess(service: DeployRelease["services"][number]): string {
   const count = plural(service.instances, "process", "processes")
   if (service.kind === "script") return `project script · ${count}`
-  // `worker-group` without worker types runs every type the project registers work for.
-  const namesWorkerTypes = service.command.args[1] && !service.command.args[1].startsWith("-")
-  if (service.kind === "workers" && !namesWorkerTypes) {
-    return `${count} · every worker type the project registers`
-  }
-  return count
+  // Only the project says, once the deploy loads it on the target.
+  return service.kind === "agents" ? `${count} · if the project uses agents` : count
 }
 
 function formatDeployCommand(command: DeployCommand): string {

@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises"
 import { resolve } from "node:path"
 import type { DeploySlot } from "../layout"
 
-export type ProcessServiceKind = "http" | "singleton" | "workers" | "script"
+export type ProcessServiceKind = "http" | "singleton" | "agents" | "workers" | "script"
 
 /** What the supervisor runs for one deployment, written by `sixb deploy` on each deploy. */
 export interface ProcessManifest {
@@ -11,8 +11,8 @@ export interface ProcessManifest {
   /** Which port pair (`blue` or `green`) this release's HTTP services bind. */
   readonly slot?: DeploySlot
   /**
-   * Leaves the singletons and project scripts stopped at start, while another slot still runs
-   * them: a deploy starts them here once the routes have moved. See `isExclusiveService`.
+   * Leaves the singletons, project scripts and workers stopped at start, while another slot still
+   * runs them: a deploy starts them here once the routes have moved. See `isExclusiveService`.
    */
   readonly holdExclusive?: boolean
   /** The project directory every process starts in. */
@@ -50,15 +50,32 @@ export interface ProcessServiceManifest {
   readonly maxMemory?: string
 }
 
-const SERVICE_KINDS: readonly ProcessServiceKind[] = ["http", "singleton", "workers", "script"]
+const SERVICE_KINDS: readonly ProcessServiceKind[] = [
+  "http",
+  "singleton",
+  "agents",
+  "workers",
+  "script",
+]
 
-/** A service two releases must never run at once: a singleton, or a project script. */
+/**
+ * A service two releases never run at once. A second singleton or project script would duplicate its
+ * work. Two sets of workers would be safe, but take twice the memory and database connections that a
+ * server and its database are sized for.
+ */
 export function isExclusiveService(service: ProcessServiceManifest): boolean {
-  if (service.kind) return service.kind === "singleton" || service.kind === "script"
-  return !isHttpService(service) && service.name !== "workers"
+  return !isHttpService(service) && service.kind !== "agents"
 }
 
-/** A service that takes queued work. */
+/**
+ * A service that finishes what it runs before it stops, for up to the drain window: requests, agent
+ * turns, and jobs.
+ */
+export function finishesItsWork(service: ProcessServiceManifest): boolean {
+  return isHttpService(service) || isWorker(service) || service.kind === "agents"
+}
+
+/** The background work, except agents: one or more processes that take jobs from storage. */
 export function isWorker(service: ProcessServiceManifest): boolean {
   return service.kind ? service.kind === "workers" : service.name === "workers"
 }

@@ -1,58 +1,40 @@
-import { WORKER_TYPES, type WorkerConcurrency, type WorkerType } from "./worker-registry"
+import { SixbCliError } from "./errors"
+import { WORKER_TYPES, type WorkerConcurrency } from "./worker-registry"
 
-/** The environment variable that sets each worker type's concurrency. */
-const ENVIRONMENT_VARIABLES = {
-  sync: "SIXB_SYNC_WORKER_CONCURRENCY",
-  agent: "SIXB_AGENT_WORKER_CONCURRENCY",
-  pipeline: "SIXB_PIPELINE_WORKER_CONCURRENCY",
-  projection: "SIXB_PROJECTION_WORKER_CONCURRENCY",
-  workflow: "SIXB_WORKFLOW_WORKER_CONCURRENCY",
-  lake: "SIXB_LAKE_WORKER_CONCURRENCY",
-  render: "SIXB_RENDER_WORKER_CONCURRENCY",
-  branches: "SIXB_BRANCHES_WORKER_CONCURRENCY",
-} as const satisfies Record<WorkerType, string>
-
-/** Resolve the scalar concurrency accepted by `sixb serve worker <type>`. */
-export function resolveSingleWorkerConcurrency(
-  workerType: WorkerType,
-  value: string | undefined
-): WorkerConcurrency {
-  const environmentVariable = ENVIRONMENT_VARIABLES[workerType]
-  const configured = value?.trim() ?? nonblank(process.env[environmentVariable])
-  if (configured === undefined) return {}
-
-  return { [workerType]: parseConcurrency(configured, `--concurrency or ${environmentVariable}`) }
+/** `--concurrency` of `sixb serve agents`: turns at once. */
+export function resolveAgentConcurrency(value: string | undefined): number | undefined {
+  refuseRemovedVariables()
+  return value === undefined ? undefined : parseConcurrency(value.trim(), "--concurrency <count>")
 }
 
 /**
- * Resolve repeatable `<type>=<count>` values for co-hosted workers. Per-type CLI values override
- * their environment variables; repeated CLI values use the last occurrence.
+ * `--concurrency <type>=<count>` of `sixb serve worker`, once per type it changes. A type named
+ * twice takes the last.
  */
 export function resolveWorkerConcurrency(values: readonly string[] = []): WorkerConcurrency {
-  const overrides = values.map(parseWorkerConcurrencyEntry)
-  const overriddenWorkerTypes = new Set(overrides.map((entry) => entry.workerType))
-  const resolved: Partial<Record<WorkerType, number>> = {}
-
-  for (const workerType of WORKER_TYPES) {
-    if (overriddenWorkerTypes.has(workerType)) continue
-
-    const environmentVariable = ENVIRONMENT_VARIABLES[workerType]
-    const configured = nonblank(process.env[environmentVariable])
-    if (configured !== undefined) {
-      resolved[workerType] = parseConcurrency(configured, environmentVariable)
-    }
+  refuseRemovedVariables()
+  if (values.some((value) => value.startsWith("agent="))) {
+    throw new SixbCliError("[SixbCLI] `sixb serve worker` runs no agents.", {
+      remediation: "Set theirs with `sixb serve agents --concurrency <count>`.",
+    })
   }
+  return parseEntries(values, WORKER_TYPES)
+}
 
-  for (const entry of overrides) {
-    resolved[entry.workerType] = entry.concurrency
-  }
+/** `--concurrency` of `sixb dev`, which runs the agents too: `agent=4` beside `sync=2`. */
+export function resolveDevConcurrency(values: readonly string[] = []): {
+  readonly agents: number | undefined
+  readonly workers: WorkerConcurrency
+} {
+  refuseRemovedVariables()
 
-  return resolved
+  const { agent, ...workers } = parseEntries(values, ["agent", ...WORKER_TYPES])
+  return { agents: agent, workers }
 }
 
 /**
- * Resolve the agent worker's child agents: at once in this process, and at once for one turn.
- * `undefined` leaves the worker's built-in defaults in authority.
+ * The child agents that run at once: in this process, and for one turn. What is left out keeps the
+ * worker's own default.
  */
 export function resolveSubagentConcurrency(input: {
   readonly perWorker: string | undefined
@@ -81,26 +63,45 @@ export function resolveSubagentConcurrency(input: {
   }
 }
 
-function parseWorkerConcurrencyEntry(value: string): {
-  readonly workerType: WorkerType
-  readonly concurrency: number
-} {
-  const separator = value.indexOf("=")
-  if (separator <= 0 || separator !== value.lastIndexOf("=")) {
-    throw invalidWorkerConcurrencyEntry(value)
-  }
+function parseEntries<Type extends string>(
+  values: readonly string[],
+  types: readonly Type[]
+): Partial<Record<Type, number>> {
+  const entries: Partial<Record<Type, number>> = {}
 
-  const workerType = value.slice(0, separator).trim()
-  const configured = value.slice(separator + 1).trim()
-  if (!isWorkerType(workerType)) {
-    throw new Error(
-      `[SixbCLI] Unknown worker concurrency type '${workerType || value}'. Available: ${WORKER_TYPES.join(", ")}.`
-    )
-  }
+  for (const value of values) {
+    const [name = "", count, ...rest] = value.split("=").map((part) => part.trim())
+    if (!name || count === undefined || rest.length > 0) {
+      throw new Error(
+        `[SixbCLI] Invalid worker concurrency '${value}'. Use a repeatable type=count value like ` +
+          "--concurrency pipeline=4 --concurrency sync=2."
+      )
+    }
+    const type = types.find((candidate) => candidate === name)
+    if (!type) {
+      throw new Error(
+        `[SixbCLI] Unknown worker concurrency type '${name}'. Available: ${types.join(", ")}.`
+      )
+    }
 
-  return {
-    workerType,
-    concurrency: parseConcurrency(configured, `--concurrency ${workerType}=<count>`),
+    entries[type] = parseConcurrency(count, `--concurrency ${type}=<count>`)
+  }
+  return entries
+}
+
+/** Each worker type had a variable of its own. Set, it would now change nothing. */
+function refuseRemovedVariables(): void {
+  for (const type of ["agent", ...WORKER_TYPES]) {
+    const variable = `SIXB_${type.toUpperCase()}_WORKER_CONCURRENCY`
+    if (!nonblank(process.env[variable])) continue
+
+    const [flag, setting] =
+      type === "agent"
+        ? ["sixb serve agents --concurrency <count>", "services.agents.concurrency"]
+        : [`sixb serve worker --concurrency ${type}=<count>`, "services.workers.concurrency"]
+    throw new SixbCliError(`[SixbCLI] ${variable} is no longer read.`, {
+      remediation: `Remove it, and use \`${flag}\`, or \`${setting}\` in sixb.deploy.ts.`,
+    })
   }
 }
 
@@ -120,19 +121,8 @@ function nonblank(value: string | undefined): string | undefined {
   return value?.trim() || undefined
 }
 
-function isWorkerType(value: string): value is WorkerType {
-  return WORKER_TYPES.some((workerType) => workerType === value)
-}
-
 function invalidConcurrency(value: string, source: string): Error {
   return new Error(
     `[SixbCLI] Invalid worker concurrency '${value}'. Use a positive integer with ${source}.`
-  )
-}
-
-function invalidWorkerConcurrencyEntry(value: string): Error {
-  return new Error(
-    `[SixbCLI] Invalid worker concurrency '${value}'. Use a repeatable type=count value like ` +
-      "--concurrency agent=4 --concurrency sync=2."
   )
 }

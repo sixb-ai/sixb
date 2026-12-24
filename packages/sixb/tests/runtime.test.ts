@@ -35,6 +35,7 @@ import { createTestSixb } from "@sixb/core/testing"
 import { createTestingScope } from "../../core/src/execution/scopes"
 import {
   migrateRuntimeStorage,
+  type RunningSixbRuntime,
   startOrchestratorRuntime,
   startSixbRuntime,
   stopSixbProviders,
@@ -132,6 +133,10 @@ async function appendScheduleTriggered(
     ],
   })
   return event!
+}
+
+function typesOf(runtime: RunningSixbRuntime) {
+  return runtime.worker?.running.map(({ type }) => type)
 }
 
 describe("startSixbRuntime", () => {
@@ -247,12 +252,9 @@ describe("startSixbRuntime", () => {
 
     const runtime = await startSixbRuntime(sixb, { cohostWorkers: true })
 
-    expect(runtime.agentWorker).toBeNull()
-    expect(runtime.syncWorker).toBeNull()
-    expect(runtime.projectionWorker).toBeNull()
-    expect(runtime.pipelineWorker).toBeNull()
-    expect(runtime.workflowWorker).toBeNull()
-    expect(runtime.orchestratorWorker).not.toBeNull()
+    expect(runtime.agents).toBeNull()
+    expect(runtime.worker?.running).toEqual([])
+    expect(runtime.orchestrator).not.toBeNull()
     expect(runtime.warnings).toHaveLength(0)
 
     await runtime.stop()
@@ -306,7 +308,7 @@ describe("startSixbRuntime", () => {
     try {
       const runtime = await startSixbRuntime(sixb, {
         cohostWorkers: true,
-        agentApiBaseUrl: "http://localhost:3001",
+        publicOrigin: "http://localhost:3001",
         api: {
           start: async () => {
             calls.push("api:start")
@@ -396,10 +398,9 @@ describe("startSixbRuntime", () => {
 
     const runtime = await startSixbRuntime(sixb, { cohostWorkers: false })
 
-    expect(runtime.agentWorker).toBeNull()
-    expect(runtime.syncWorker).toBeNull()
-    expect(runtime.projectionWorker).toBeNull()
-    expect(runtime.workflowWorker).toBeNull()
+    expect(runtime.agents).toBeNull()
+    expect(runtime.worker).toBeNull()
+    expect(runtime.orchestrator).toBeNull()
 
     await runtime.stop()
   })
@@ -460,8 +461,7 @@ describe("startSixbRuntime", () => {
       workerConcurrency: { sync: 3 },
     })
 
-    expect(runtime.syncWorker).not.toBeNull()
-    expect(runtime.syncWorker?.concurrency).toBe(3)
+    expect(runtime.worker?.running).toEqual([{ type: "sync", concurrency: 3 }])
 
     await new SyncRunDispatcher({
       branch: null,
@@ -485,7 +485,7 @@ describe("startSixbRuntime", () => {
     await runtime.stop()
   })
 
-  // Reproduce: leave the LakeWorker out of startSixbRuntime in lib/runtime.ts.
+  // Reproduce: leave `startWorker` out of startSixbRuntime in lib/runtime.ts.
   test("co-hosts lake retention without syncs, from the loop's request to the worker", async () => {
     const passes: LakeRetentionOptions[] = []
     const lakeStorage = new (class extends InMemoryLakeStorage {
@@ -517,8 +517,7 @@ describe("startSixbRuntime", () => {
     })
 
     const runtime = await startSixbRuntime(sixb, { cohostWorkers: true })
-    expect(runtime.lakeWorker).not.toBeNull()
-    expect(runtime.syncWorker).toBeNull()
+    expect(typesOf(runtime)).toEqual(["lake"])
 
     await waitFor(
       async () => passes.length,
@@ -529,7 +528,7 @@ describe("startSixbRuntime", () => {
     await runtime.stop()
   })
 
-  // Reproduce: leave the LakeWorker out of startSixbRuntime in lib/runtime.ts; the delivery then
+  // Reproduce: leave `startWorker` out of startSixbRuntime in lib/runtime.ts; the delivery then
   // waits, stored, for a worker that never comes.
   test("co-hosts the flush of ingested changes, from ingestion to a dataset version", async () => {
     const people = defineDataset("raw.crm.people", {
@@ -549,7 +548,7 @@ describe("startSixbRuntime", () => {
 
     const runtime = await startSixbRuntime(sixb, { cohostWorkers: true })
     try {
-      expect(runtime.lakeWorker).not.toBeNull()
+      expect(typesOf(runtime)).toEqual(["lake"])
 
       const committed = Promise.withResolvers<string>()
       const unsubscribe = await sixb.events.subscribe(
@@ -627,7 +626,7 @@ describe("startSixbRuntime", () => {
     let runtime: Awaited<ReturnType<typeof startSixbRuntime>> | null = null
     try {
       runtime = await startSixbRuntime(sixb, { cohostWorkers: true })
-      expect(runtime.projectionWorker).not.toBeNull()
+      expect(typesOf(runtime)).toContain("projection")
 
       await sixb.events.append({
         events: [
@@ -710,8 +709,8 @@ describe("startSixbRuntime", () => {
     try {
       runtime = await startSixbRuntime(sixb, { cohostWorkers: true })
 
-      expect(runtime.pipelineWorker).not.toBeNull()
-      expect(runtime.orchestratorWorker).not.toBeNull()
+      expect(typesOf(runtime)).toContain("pipeline")
+      expect(runtime.orchestrator).not.toBeNull()
       expect(runtime.warnings).toHaveLength(0)
 
       await sixb.events.append({
@@ -765,8 +764,8 @@ describe("startSixbRuntime", () => {
     let runtime: Awaited<ReturnType<typeof startSixbRuntime>> | null = null
     try {
       runtime = await startSixbRuntime(sixb, { cohostWorkers: true })
-      expect(runtime.workflowWorker).not.toBeNull()
-      expect(runtime.orchestratorWorker).not.toBeNull()
+      expect(typesOf(runtime)).toContain("workflow")
+      expect(runtime.orchestrator).not.toBeNull()
       expect(runtime.warnings).toHaveLength(0)
 
       const sourceEvent = await appendScheduleTriggered(sixb, daily.id)

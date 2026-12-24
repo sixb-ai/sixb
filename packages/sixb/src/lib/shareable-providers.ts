@@ -1,7 +1,6 @@
 import { SixbCliError } from "./errors"
 import type { LoadedSixbHost } from "./loadSixb"
 import type { ProductionRole } from "./production-roles"
-import type { WorkerType } from "./worker-registry"
 
 const STORAGE_REPLACEMENT = "@sixb/pg"
 const BROKER_REPLACEMENTS =
@@ -53,15 +52,12 @@ export function processLocalWarnings(sixb: LoadedSixbHost): readonly string[] {
   ]
 }
 
-/** What a worker that runs apart from the app cannot show there without a shared broker. */
-export function separateBrokerWarnings(
-  sixb: LoadedSixbHost,
-  workerTypes: readonly WorkerType[]
-): readonly string[] {
-  if (!isBrokerProcessLocal(sixb) || !workerTypes.includes("agent")) return []
+/** What agents that run apart from the app cannot show there without a shared broker. */
+export function separateBrokerWarnings(sixb: LoadedSixbHost): readonly string[] {
+  if (!isBrokerProcessLocal(sixb)) return []
 
   return [
-    "This project has no broker that its processes share. Agent replies from this worker show in " +
+    "This project has no broker that its processes share. Agent replies show in " +
       "the app once they end, not word by word. To show them as they are written, set `broker` to " +
       `${BROKER_REPLACEMENTS}.`,
   ]

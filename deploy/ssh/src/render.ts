@@ -86,12 +86,12 @@ export function renderProcessManifest(
 }
 
 /**
- * A retiring `api` or `workers` drains until the supervisor's SIGINT, so it finishes its work on
- * its own rather than being cut short. The window follows the service's own kill timeout.
+ * A retiring service that takes work drains until the supervisor's SIGINT, so it finishes its work
+ * on its own rather than being cut short. The window follows the service's own kill timeout.
  */
 function serviceEnvWithDrain(service: DeployReleaseService): Record<string, string> {
   if (
-    (service.name === "web" || service.name === "workers") &&
+    ["web", "agents", "workers"].includes(service.name) &&
     service.env.SIXB_DRAIN_TIMEOUT_MS === undefined
   ) {
     const drainTimeoutMs = drainKillTimeoutMs(service.process.killTimeoutMs) - INTERRUPT_LEAD_MS
@@ -135,7 +135,7 @@ function renderServerCommand(
 /**
  * The slot service's template: `sixb-<name>@blue` and `sixb-<name>@green` each run their slot's
  * launcher. Lingering starts the live slot's at boot. Stopping one signals only the supervisor,
- * which lets its HTTP services and workers drain before systemd's stop timeout.
+ * which lets its web server and agents drain before systemd's stop timeout.
  *
  * Workers keep what grows with a dataset in temporary files (`TMPDIR`). `/tmp` is a `tmpfs` on
  * Debian 13, where those files would take the memory they exist to spare: `/var/tmp` is on disk.

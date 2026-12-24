@@ -77,7 +77,7 @@ describe("lake operations at once", () => {
       )
 
     expect(operations({ SIXB_ROLE: "web" })).toBe(1)
-    expect(operations({ SIXB_ROLE: "worker-group" })).toBe(byCores(2))
+    expect(operations({ SIXB_ROLE: "worker" })).toBe(byCores(2))
     expect(operations({ SIXB_DB_CONNECTIONS: "30" })).toBe(byCores(4))
 
     // The project's own number wins over a role's, but not over the operator's.

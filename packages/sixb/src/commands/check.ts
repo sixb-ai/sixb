@@ -8,6 +8,7 @@ import { assertDeclaredEnv } from "../lib/env-config"
 import { errorMessage } from "../lib/errors"
 import { checkRuntimeHealth } from "../lib/health"
 import { type LoadedSixbHost, loadSixbFromEntry } from "../lib/loadSixb"
+import { writeNeededServices } from "../lib/needed-services"
 import {
   checkRuntimeLakeDefinitions,
   checkRuntimePipelineMarkings,
@@ -45,6 +46,8 @@ export async function runCheck(options: CheckOptions = {}) {
   })
 
   try {
+    await writeNeededServices(sixb)
+
     // Every check that can fail runs before the ontology migrations, the unique values and the
     // object shapes, the writes the old release can't run beside: a deploy that fails here
     // restarts it on data it still fits, with nothing prepared it would leave stale. From the
@@ -259,11 +262,11 @@ async function lakeWorkerWarnings(
 
   return [
     ...(status?.state === "no-worker"
-      ? ["Lake cleanup is requested but no lake worker has run it. Run `sixb serve worker lake`."]
+      ? ["Lake cleanup is requested but no worker has run it. Run `sixb serve worker`."]
       : []),
     ...(stalled.length > 0
       ? [
-          `Ingested changes wait and nothing writes them, in ${stalled.join(", ")}. Run \`sixb serve worker lake\`.`,
+          `Ingested changes wait and nothing writes them, in ${stalled.join(", ")}. Run \`sixb serve worker\`.`,
         ]
       : []),
   ]

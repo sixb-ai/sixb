@@ -1,7 +1,6 @@
 export {
   DEPLOY_SERVICES,
-  DEPLOY_WORKER_TYPES,
+  deployServiceKind,
   isDeployHttpService,
-  isDeploySingletonService,
 } from "./services"
 export { validateDeployConfig } from "./validation"

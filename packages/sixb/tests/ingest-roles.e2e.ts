@@ -155,7 +155,7 @@ describe("ingestion across roles", () => {
       const { directory, env } = await project()
 
       await whileServing(env, async (send) => {
-        await whileRunning(["worker", "lake"], env, async () => {
+        await whileRunning(["worker"], env, async () => {
           expect((await send("1")).status).toBe(200)
 
           expect((await untilInLake(directory, 1)).at(0)?.producer?.kind).toBe("ingest")
@@ -177,7 +177,7 @@ describe("ingestion across roles", () => {
 
         for (const response of await Promise.all(burst)) expect(response.status).toBe(200)
 
-        await whileRunning(["worker", "lake"], env, async () => {
+        await whileRunning(["worker"], env, async () => {
           expect(await untilInLake(directory, 20)).toHaveLength(1)
         })
       })
@@ -195,7 +195,7 @@ describe("ingestion across roles", () => {
       await whileServing(refusing, async (send) => {
         expect((await send("1")).status).toBe(200)
 
-        await whileRunning(["worker", "lake"], env, async () => {
+        await whileRunning(["worker"], env, async () => {
           await whileRunning(["orchestrator"], env, async () => {
             expect(await untilInLake(directory, 1)).toHaveLength(1)
           })
