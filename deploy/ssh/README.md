@@ -42,11 +42,13 @@ the host requirements (`src/check/`) and ships releases.
   `ExecStart` is the slot's launcher, `deploy/<slot>`: its release's supervisor
   (`src/server/supervisor.ts`) with that release's Bun, over `deploy/<slot>.json`. Lingering starts
   the live slot at boot. Stopping a slot's service signals only the supervisor (`KillMode=mixed`),
-  which gives the web server and workers up to five minutes to finish their work; the next deploy gives
+  which gives the web server and the agents up to five minutes to finish their work; the next deploy gives
   a slot still draining ten seconds more before it takes the slot over.
 - **The supervisor** restarts a process that exits, waiting `restartDelayMs` times its restart
   count up to a cap, restarts one past `maxMemory`, and rotates logs at 20 MB. A manifest with
-  `holdExclusive` leaves the singletons and project scripts stopped until a deploy starts them;
+  `holdExclusive` leaves the singletons, project scripts and workers stopped until a deploy starts
+  them. A stop request with `drain` gives a service up to five minutes to finish what it runs, where a
+  plain one gives it `killTimeoutMs`;
   services under `heldBack` start only when the whole deployment is restarted and `/ready` says the
   release fits the database.
 - **A worker out of memory** takes nothing else down (`src/server/worker-containment.ts`). The
@@ -78,10 +80,19 @@ the host requirements (`src/check/`) and ships releases.
    (stopping the live release first when `sixb db migrate --check` exits 3, storage migrations
    pending or an object type narrowed, or 4, an ontology migration run under way; its orchestrator
    stops last, so that it reads what the workers report as they stop), starts the idle
-   slot, waits until it is healthy, moves the routes, moves the singletons, checks again, then makes
-   the slot live and stops the other one. Each step that changes what serves records an undo; a
-   failure runs them in reverse, which leaves the previous release serving. The runner reaches
-   systemd, Caddy and the supervisors through `ReleaseHost`, which the tests fake.
+   slot, waits until it is healthy, moves the routes, moves the singletons, moves the workers, checks
+   again, then makes the slot live and stops the other one. Each step that changes what serves
+   records an undo; a failure runs them in reverse, which leaves the previous release serving. The
+   runner reaches systemd, Caddy and the supervisors through `ReleaseHost`, which the tests fake.
+
+   **The workers never run twice.** "Move workers" drains the live slot's workers, then starts the new
+   ones, so a server and its database are sized for one set. The web server and the agents do
+   overlap: people wait on them. A supervisor from a release before `drain` ignores it, and gives its
+   workers `killTimeoutMs`.
+
+   **Services the project has no work for** are left out. Only a command that loads the project
+   knows, so `sixb check --migrate` writes `{ "agents": false }` to the file `SIXB_NEEDED_SERVICES`
+   names, and the runner drops the `agents` service from the manifest.
 
    An ontology migration run only goes forward. The migrating command writes the run's id to the
    file `SIXB_MIGRATION_RUN_MARKER` names (`.sixb/migration-run-started` in the release) once the

@@ -62,11 +62,16 @@ export default createSixb({
 })
 ```
 
-Then run the branch worker beside production's other workers, from the project production runs:
+Then let production's worker run them:
 
-```bash
-sixb serve worker branches
+```ts
+// sixb.deploy.ts
+services: {
+  workers: { branches: true },
+},
 ```
+
+Without `sixb deploy`, start it with `sixb serve worker --branches`.
 
 | Needs | Why |
 |---|---|
@@ -234,7 +239,7 @@ preview, checks its copy against its code as a deploy does, and runs the migrati
 |---|---|
 | You push | Its started preview reloads the code within about 10 seconds, and installs again when `package.json` or a lockfile changed. Its data stays |
 | Nobody uses it for 20 minutes | Its preview stops. Its data stays |
-| A deploy drains its worker | Its preview stops, and starts again on the next worker |
+| A deploy replaces the worker | Its preview stops, and starts again on the next worker |
 | Nobody uses it for 14 days | Is deleted, data and all |
 | Its git branch is deleted | Is deleted. A merge alone deletes nothing |
 | Its preview's checkout fails | The preview fails with the step and its output (clone, install: 10 minutes each). Its data stays |
