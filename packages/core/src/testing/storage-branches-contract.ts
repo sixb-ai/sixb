@@ -18,6 +18,7 @@ import type { Branches } from "../provider-branches"
 import { migrateStorage } from "../storage/migrations"
 import type { OntologyMigrationStorage } from "../storage/ontology/migrations"
 import type { Storage } from "../storage/types"
+import { withBranchLogins } from "./branch-logins"
 import { createTestSixb } from "./execution"
 
 export interface StorageBranchesContractSuiteOptions<TStorage extends Storage> {
@@ -96,7 +97,7 @@ export function runStorageBranchesContractSuite<TStorage extends Storage>(
     const storage = await options.createStorage()
     try {
       if (!storage.branches) throw new Error(`[Sixb] ${label} has no branches.`)
-      await run(storage, storage.branches)
+      await run(storage, withBranchLogins<Storage>(storage.branches))
     } finally {
       await options.cleanup?.(storage)
     }

@@ -119,8 +119,10 @@ export class FoundryTransport {
           `${PREFIX} credential must have a getToken method, such as DefaultAzureCredential from @azure/identity.`
         )
     } else if (
+      // Left out or blank, the first call reports it: a project loads without the key.
+      options.apiKey !== undefined &&
       typeof options.apiKey !== "function" &&
-      (typeof options.apiKey !== "string" || !options.apiKey.trim())
+      typeof options.apiKey !== "string"
     )
       throw new TypeError(`${PREFIX} apiKey or credential is required.`)
     if (

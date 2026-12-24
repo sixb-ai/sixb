@@ -14,7 +14,8 @@ const retryCodes = new Set([
 ])
 export function monday(options: MondayConnectorOptions): MondayConnector {
   if (!options || typeof options !== "object") throw new Error("[SixbMonday] options are required.")
-  if (typeof options.token !== "function") token(options.token)
+  // Left out or blank, the first call reports it: a project loads without the token.
+  if (typeof options.token !== "function" && !absent(options.token)) token(options.token)
   const timeoutMs = integer(options.timeoutMs ?? 30_000, "timeoutMs", 1, 2_147_483_647)
   const minDelayMs = integer(options.minDelayMs ?? 100, "minDelayMs", 0, 2_147_483_647)
   const maxRetries = integer(options.maxRetries ?? 2, "maxRetries", 0, 10)
@@ -100,6 +101,9 @@ export function monday(options: MondayConnectorOptions): MondayConnector {
       return createMondayClient(createMondayHttp(await transport.connect(context)))
     },
   }
+}
+function absent(value: unknown): boolean {
+  return value === undefined || (typeof value === "string" && !value.trim())
 }
 function token(value: unknown): string {
   if (typeof value !== "string" || !value.trim() || /[\r\n]/.test(value))

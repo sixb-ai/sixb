@@ -29,6 +29,24 @@ describe("companycam projects", () => {
     globalThis.fetch = originalFetch
   })
 
+  test("loads with an absent token, which connecting names before any request", async () => {
+    let requests = 0
+    mockFetch(() => {
+      requests += 1
+      return Promise.resolve(json({}))
+    })
+
+    for (const token of [undefined, " "] as string[]) {
+      const adapter = companycam({ token })
+      const error = await Promise.resolve()
+        .then(() => adapter.connect(CONTEXT))
+        .catch((caught: unknown) => caught)
+
+      expect(String(error)).toContain("[SixbCompanyCam] token must not be empty.")
+    }
+    expect(requests).toBe(0)
+  })
+
   test("list sends auth, base path, and paging/query params", async () => {
     let url = ""
     let auth = ""

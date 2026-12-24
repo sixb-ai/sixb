@@ -96,8 +96,55 @@ describe("github connector auth modes", () => {
       } as unknown as Parameters<typeof github>[0])
     ).toThrow("Specify either token or auth, not both")
     expect(() => connector({ clientId: "bad:id" })).toThrow("oauth.clientId")
-    expect(() => connector({ clientSecret: " " })).toThrow("oauth.clientSecret")
+    expect(() => connector({ clientSecret: "two\nlines" })).toThrow("oauth.clientSecret")
     expect(() => connector({ scopes: ["repo", ""] })).toThrow("oauth.scopes")
+  })
+
+  test("loads with an absent credential, which the first call names before any request", async () => {
+    let requests = 0
+    globalThis.fetch = Object.assign(
+      async () => {
+        requests += 1
+        return Response.json({})
+      },
+      { preconnect() {} }
+    ) as typeof fetch
+
+    for (const absent of [undefined, " "] as string[]) {
+      const app = { appId: "123", privateKey: pem, installationId: 42 }
+      const adapters: [GitHubConnector, string][] = [
+        [github({ token: absent }), "token must not be empty"],
+        [github({ auth: { token: absent } }), "token must not be empty"],
+        [github({ auth: { app: { ...app, appId: absent } } }), "App ID must be"],
+        [github({ auth: { app: { ...app, privateKey: absent } } }), "App private key must be"],
+      ]
+      for (const [adapter, message] of adapters) {
+        const error = await Promise.resolve()
+          .then(() => adapter.connect(CONTEXT))
+          .catch((caught: unknown) => caught)
+        expect(String(error)).toContain(message)
+      }
+
+      for (const field of ["clientId", "clientSecret"] as const) {
+        const adapter = connector({ [field]: absent })
+        const { authentication } = adapter
+
+        // A sandbox source built on the connector is defined at start too.
+        expect(() => githubOAuth({ connector: defineConnector("github", adapter) })).not.toThrow()
+
+        expect(() =>
+          authentication.authorizationUrl(AUTHORIZATION_CONTEXT, { state: "state" })
+        ).toThrow(`oauth.${field}`)
+
+        // Any kind but retryable would mark the grant as needing a new sign-in.
+        const refreshed = authentication.refresh(CONTEXT, {
+          accessToken: "access",
+          refreshToken: "refresh",
+        })
+        expect(await oauthErrorKind(Promise.resolve(refreshed))).toBe("retryable")
+      }
+    }
+    expect(requests).toBe(0)
   })
 
   test("mints, caches, refreshes on 401, and revokes GitHub App installation tokens", async () => {

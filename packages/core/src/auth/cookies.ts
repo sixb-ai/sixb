@@ -113,7 +113,7 @@ export function shouldUseSecureCookies(
   }
 
   // This machine's own address is never Secure unless it is https: a branch runs `sixb dev` on a
-  // developer's loopback with production's values, `NODE_ENV=production` included.
+  // developer's loopback with `NODE_ENV=production`.
   const url = new URL(request.url)
   if (isLoopbackHostname(url.hostname)) {
     return url.protocol === "https:"

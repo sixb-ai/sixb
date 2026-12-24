@@ -13,8 +13,26 @@ afterEach(() => {
 const account = { stripeAccount: "acct_1" }
 
 describe("stripe connector", () => {
+  test("loads with an absent key, which connecting names before any request", async () => {
+    const requests = recorder([])
+
+    for (const apiKey of [undefined, " "] as string[]) {
+      const adapter = stripe({ apiKey, webhookSecret: apiKey })
+      const error = await Promise.resolve()
+        .then(() => adapter.connect(CONTEXT))
+        .catch((caught: unknown) => caught)
+
+      expect(String(error)).toContain("[SixbStripe] apiKey must not be empty.")
+    }
+    expect(requests).toHaveLength(0)
+
+    // A handler still needs its secret: the route would otherwise have nothing to verify with.
+    expect(() => stripe({ apiKey: API_KEY, webhookSecret: " ", onEvent: () => {} })).toThrow(
+      "This webhook has no credential"
+    )
+  })
+
   test("validates connector options before constructing the SDK", () => {
-    expect(() => stripe({ apiKey: " " })).toThrow("apiKey must not be empty")
     expect(() => stripe({ apiKey: 42 as unknown as string })).toThrow(
       "apiKey must be a string or a function"
     )

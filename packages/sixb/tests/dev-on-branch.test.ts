@@ -29,7 +29,6 @@ import {
   handOver,
   openDevBranch,
   PRODUCTION_SIGN_IN_ENV,
-  readProductionValues,
   signInDoor,
   waitingText,
 } from "../src/lib/dev-on-branch"
@@ -41,6 +40,8 @@ import { errorRemediation } from "../src/lib/errors"
 
 const NOW = new Date("2026-11-30T12:00:00.000Z")
 const COPY = "feature/churn@1a2b3c4d"
+/** The copy's own database login. */
+const LOGIN = { user: "sixb_branch_1a2b", password: "drawn-for-it" }
 const SUPERVISOR = resolve(import.meta.dir, "../src/lib/dev-supervisor.ts")
 const cleanups: (() => Promise<unknown>)[] = []
 
@@ -100,6 +101,7 @@ function opened(): CopyOpened {
     copy: COPY,
     branch: "feature/churn",
     takenAt: new Date(NOW.getTime() - 2 * 60 * 60_000).toISOString(),
+    login: LOGIN,
     runtime: "run_1",
     keepOpenEveryMs: 20_000,
     person: { id: "usr_ada", email: "ada@shop.test", displayName: "Ada", groupIds: ["developers"] },
@@ -830,17 +832,18 @@ describe("the hint on plain sixb dev", () => {
 describe("what reaches the dev process", () => {
   // Guard check: drop the blanked variables from `childEnv`: a dev process signs in to
   // production as the developer with SIXB_PROFILE or SIXB_API_TOKEN. Spread `values` last: a
-  // value named SIXB_BRANCH, SIXB_BRANCH_COPY or NODE_ENV in production's source changes what the
+  // value named SIXB_BRANCH, SIXB_BRANCH_COPY or NODE_ENV in the project's source changes what the
   // branch runs as, and on whose data. Drop the copy's name: core refuses the branch.
-  test("production's values, the branch and its copy with its key, never production's sign-in", () => {
+  test("the preview values, the branch, its copy with its login and key, never production's sign-in", () => {
     const env = childEnv(
       opened(),
       {
-        DATABASE_URL: "postgres://shop@10.0.0.7:5432/shop",
-        STRIPE_KEY: "sk_live_shop",
+        DATABASE_URL: "postgres://10.0.0.7:5432/shop",
+        STRIPE_KEY: "sk_test_shop",
         NODE_ENV: "staging",
         SIXB_BRANCH: "main",
         SIXB_BRANCH_COPY: "main@00000000",
+        SIXB_BRANCH_USER: "postgres",
         SIXB_BRANCH_KEY: "production's own",
         SIXB_API_TOKEN: "sixb_live_token",
       },
@@ -848,10 +851,12 @@ describe("what reaches the dev process", () => {
     )
 
     expect(env).toMatchObject({
-      DATABASE_URL: "postgres://shop@10.0.0.7:5432/shop",
-      STRIPE_KEY: "sk_live_shop",
+      DATABASE_URL: "postgres://10.0.0.7:5432/shop",
+      STRIPE_KEY: "sk_test_shop",
       SIXB_BRANCH: "feature/churn",
       SIXB_BRANCH_COPY: COPY,
+      SIXB_BRANCH_USER: LOGIN.user,
+      SIXB_BRANCH_PASSWORD: LOGIN.password,
       NODE_ENV: "production",
       SIXB_BRANCH_KEY: "k".repeat(43),
       SIXB_BRANCH_COPIED_AT: opened().takenAt,
@@ -898,56 +903,27 @@ describe("what reaches the dev process", () => {
     }
   })
 
-  // Guard check: drop the `!source` refusal from `readProductionValues`: a project without a
-  // source fails later, in the dev process, on a value nothing gave it.
-  test("is refused before any copy when the project has no env source", async () => {
+  // Guard check: open the copy before reading the values in `openDevBranch`: production makes one
+  // the branch then can't run on.
+  test("is refused before any copy when the project has no preview values", async () => {
     const root = await mkdtemp(join(tmpdir(), "sixb-dev-branch-"))
     cleanups.push(() => rm(root, { recursive: true, force: true }))
     const { api, asked } = production({ open: [open()] })
-    const start = () =>
-      openDevBranch({
-        root,
-        options: {},
-        branch: "feature/churn",
-        refresh: false,
-        signal: new AbortController().signal,
-        report: () => {},
-        warn: () => {},
-        api: async () => api,
-      }).catch((caught: unknown) => caught)
 
-    expect(String(await start())).toContain("sixb.env.ts names none")
+    const error = await openDevBranch({
+      root,
+      options: {},
+      branch: "feature/churn",
+      refresh: false,
+      signal: new AbortController().signal,
+      report: () => {},
+      warn: () => {},
+      api: async () => api,
+    }).catch((caught: unknown) => caught)
 
-    await Bun.write(
-      join(root, "sixb.env.ts"),
-      'export default { vars: { DATABASE_URL: "required" } }\n'
-    )
-    const error = await start()
-
-    expect(String(error)).toContain("sixb.env.ts names none")
-    expect(errorRemediation(error)).toContain("source: doppler(")
+    expect(String(error)).toContain("the project's preview values: none yet")
+    expect(errorRemediation(error)).toContain(".env.preview")
     expect(asked.calls).toEqual([])
-  })
-
-  test("reads production's values with the source's own sign-in, for prod", async () => {
-    const root = await mkdtemp(join(tmpdir(), "sixb-dev-branch-"))
-    cleanups.push(() => rm(root, { recursive: true, force: true }))
-    await Bun.write(
-      join(root, "sixb.env.ts"),
-      `export default {
-  vars: { DATABASE_URL: "required" },
-  source: {
-    names: async () => [],
-    write: async () => {},
-    read: async (env) => ({ DATABASE_URL: \`postgres://\${env}.shop.test/shop\` }),
-  },
-}
-`
-    )
-
-    expect(await readProductionValues(root)).toEqual({
-      DATABASE_URL: "postgres://prod.shop.test/shop",
-    })
   })
 
   // Guard check: drop `assertLoopbackOnly` from `openDevBranch`: the branch opens and serves
@@ -973,7 +949,7 @@ describe("what reaches the dev process", () => {
       report: () => {},
       warn: () => {},
       api: async () => api,
-      productionValues: async () => ({}),
+      previewValues: async () => ({ values: {}, absent: [] }),
     }).catch((caught: unknown) => caught)
 
     expect(String(error)).toContain("0.0.0.0 would let others reach it")
@@ -1002,7 +978,7 @@ describe("what reaches the dev process", () => {
       report: () => {},
       warn: () => {},
       api: async () => api,
-      productionValues: async () => ({}),
+      previewValues: async () => ({ values: {}, absent: [] }),
     }).catch((caught: unknown) => caught)
 
     expect((error as Error).name).toBe("AbortError")
@@ -1026,7 +1002,10 @@ describe("a session on the copy", () => {
       report: (event) => events.push(event),
       warn: (text) => warnings.push(text),
       api: async () => api,
-      productionValues: async () => ({ DATABASE_URL: "postgres://shop" }),
+      previewValues: async () => ({
+        values: { DATABASE_URL: "postgres://db.shop.test/shop" },
+        absent: [],
+      }),
       ...overrides,
     })
     return { held, events, warnings }
@@ -1041,15 +1020,17 @@ describe("a session on the copy", () => {
 
     expect(asked.creates).toEqual([{ name: "feature/churn", refresh: true }])
     expect(events).toEqual([
-      { kind: "waiting", text: "Reading production's values…" },
+      { kind: "waiting", text: "Reading the project's preview values…" },
       { kind: "waiting", text: "Opening your copy of feature/churn…" },
       { kind: "waiting", text: "Copying production's data…" },
       { kind: "opened", view: { name: "feature/churn", takenAt: opened().takenAt } },
     ])
     expect(held.env).toMatchObject({
-      DATABASE_URL: "postgres://shop",
+      DATABASE_URL: "postgres://db.shop.test/shop",
       SIXB_BRANCH: "feature/churn",
       SIXB_BRANCH_COPY: COPY,
+      SIXB_BRANCH_USER: LOGIN.user,
+      SIXB_BRANCH_PASSWORD: LOGIN.password,
     })
     expect(await hereFile()).toMatchObject({ branch: "feature/churn" })
 
@@ -1221,7 +1202,7 @@ describe("signing in again while this computer runs the branch", () => {
       report: () => {},
       warn: () => {},
       api: async () => api,
-      productionValues: async () => ({}),
+      previewValues: async () => ({ values: {}, absent: [] }),
     })
     cleanups.push(() => session.close())
 

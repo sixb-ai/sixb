@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { DEFAULT_LINKEDIN_VERSION, linkedin } from "../src"
-import { createTestClient, DEFAULT_OPTIONS, json, recorder, testTokenSource } from "./helpers"
+import {
+  CONTEXT,
+  createTestClient,
+  DEFAULT_OPTIONS,
+  json,
+  recorder,
+  testTokenSource,
+} from "./helpers"
 
 const originalFetch = globalThis.fetch
 afterEach(() => {
@@ -37,10 +44,30 @@ describe("linkedin connector", () => {
     expect(calls[0]?.headers.get("linkedin-version")).toBe("202607")
   })
 
+  test("loads with an absent client, which signing in and refreshing name", async () => {
+    const calls = recorder([])
+    const authorization = { ...CONTEXT, redirectUri: "https://api.example/callback" }
+
+    for (const field of ["clientId", "clientSecret"] as const) {
+      for (const absent of [undefined, " "] as string[]) {
+        const { authentication } = linkedin({ ...DEFAULT_OPTIONS, [field]: absent })
+
+        expect(() => authentication.authorizationUrl(authorization, { state: "s" })).toThrow(field)
+
+        // Any kind but retryable would mark the grant as needing a new sign-in.
+        const error = await Promise.resolve(
+          authentication.refresh(CONTEXT, { accessToken: "access", refreshToken: "refresh" })
+        ).catch((caught: unknown) => caught)
+        expect(error).toMatchObject({
+          kind: "retryable",
+          message: `[SixbLinkedin] ${field} must not be empty.`,
+        })
+      }
+    }
+    expect(calls).toHaveLength(0)
+  })
+
   test("validates configuration and resource identifiers early", async () => {
-    expect(() => linkedin({ ...DEFAULT_OPTIONS, clientId: " " })).toThrow(
-      "clientId must not be empty"
-    )
     expect(() => linkedin({ ...DEFAULT_OPTIONS, version: "v2" })).toThrow("YYYYMM")
     expect(() => linkedin({ ...DEFAULT_OPTIONS, baseUrl: " " })).toThrow(
       "baseUrl must not be empty"

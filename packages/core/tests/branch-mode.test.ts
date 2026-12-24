@@ -20,6 +20,9 @@ const BRANCH: SixbBranch = { name: "feature/invoices", copy: "feature/invoices@1
 /** What whoever starts the branch sets. */
 const BRANCH_ENV = { SIXB_BRANCH: BRANCH.name, SIXB_BRANCH_COPY: BRANCH.copy }
 
+/** And the copy's login, when a database holds it. */
+const LOGIN_ENV = { SIXB_BRANCH_USER: "sixb_branch_ab12", SIXB_BRANCH_PASSWORD: "drawn-for-it" }
+
 runOnBranch(`${import.meta.dir}/on-branch`)
 
 function expectRefusal(error: unknown, ...mentions: string[]): void {
@@ -54,8 +57,7 @@ describe("branch mode", () => {
     )
   })
 
-  // A branch runs with production's values, `NODE_ENV=production` included: the project's own
-  // convention picks production's providers, which open on the branch.
+  // The project's own convention then picks production's providers, which open on the branch.
   test("runs with NODE_ENV=production", () => {
     expect(resolveBranchMode({ ...BRANCH_ENV, NODE_ENV: "production" })).toEqual(BRANCH)
   })
@@ -103,10 +105,11 @@ describe("branch mode", () => {
   // hand `options` to the host instead of `providers` in `createSixb` (`runtime/create.ts`), and
   // production takes the object; fall back to the provider in `openProvider`
   // (`branch-mode/opened.ts`), and the unbranchable lake is used as is; open `branch.name` there, and
-  // no provider is opened on the runtime's own copy.
+  // no provider is opened on the runtime's own copy; hand `options.broker` to the host whatever the
+  // storage, in `createSixb`, and the branch's live text goes through production's.
   test("runs only on providers opened on the branch", async () => {
     const child = Bun.spawn([process.execPath, `${import.meta.dir}/fixtures/branch-opening.ts`], {
-      env: { ...process.env, ...BRANCH_ENV },
+      env: { ...process.env, ...BRANCH_ENV, ...LOGIN_ENV },
       stdout: "pipe",
       stderr: "pipe",
     })
@@ -124,7 +127,7 @@ describe("branch mode", () => {
       `[Sixb] Branch "${BRANCH.name}": this host's storage, lake storage and blob storage are production's`
     )
     expect(result.missing).toContain(
-      `Branch "${BRANCH.name}": the project's storage (InMemoryStorage) holds no copy "${BRANCH.copy}"`
+      `Branch "${BRANCH.name}" could not be opened on the project's storage (InMemoryStorage): no such schema`
     )
     expect(result.unbranchable).toContain(
       `Branch "${BRANCH.name}" cannot run: the project's lake storage (InMemoryLakeStorage) cannot be branched`
@@ -132,16 +135,18 @@ describe("branch mode", () => {
     expect(result).toMatchObject({
       branch: BRANCH,
       opened: [
-        `storage: ${BRANCH.copy}`,
-        `lakeStorage: ${BRANCH.copy}`,
-        `blobStorage: ${BRANCH.copy}`,
+        `storage: ${BRANCH.copy} as sixb_branch_ab12 (drawn-for-it)`,
+        `lakeStorage: ${BRANCH.copy} as sixb_branch_ab12 (drawn-for-it)`,
+        `blobStorage: ${BRANCH.copy} as sixb_branch_ab12 (drawn-for-it)`,
       ],
+      brokerOnTheCopy: true,
       // Nobody signs into a branch but through the handover.
       strategy: "branch-handover",
       runtime: { key: null, origin: null, productionOrigin: null, takenAt: null },
       onBranch: 1,
       production: 0,
-      calls: [],
+      // Asked for the copy's broker, and for nothing else.
+      calls: ["broker.withStorage"],
     })
   })
 })

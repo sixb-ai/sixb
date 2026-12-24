@@ -9,10 +9,21 @@ const SCOPE = "com.intuit.quickbooks.accounting"
 export function createQuickBooksOAuth(
   options: QuickBooksConnectorOptions
 ): ConnectorOAuth2Authentication {
-  const authorization = `Basic ${Buffer.from(`${options.clientId}:${options.clientSecret}`).toString("base64")}`
+  /** Retryable: an absent client leaves every grant intact, so none needs reauthorization. */
+  function assertClient() {
+    for (const field of ["clientId", "clientSecret"] as const) {
+      if (!options[field]?.trim())
+        throw new ConnectorOAuthError(
+          "retryable",
+          `[SixbQuickBooks] ${field} must be a non-empty string.`
+        )
+    }
+  }
 
   async function request(url: string, body: BodyInit, signal: AbortSignal, revoke = false) {
     signal.throwIfAborted()
+    assertClient()
+    const authorization = `Basic ${Buffer.from(`${options.clientId}:${options.clientSecret}`).toString("base64")}`
     let response: Response
     let data: unknown
     try {
@@ -87,6 +98,7 @@ export function createQuickBooksOAuth(
     pkce: "disabled",
     callbackParameters: ["realmId"],
     authorizationUrl(context, input) {
+      assertClient()
       const url = new URL("https://appcenter.intuit.com/connect/oauth2")
       url.search = new URLSearchParams({
         client_id: options.clientId,

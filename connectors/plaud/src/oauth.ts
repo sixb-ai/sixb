@@ -45,7 +45,13 @@ export async function oauthRequest(
 }
 
 export function createPlaudOAuth(options: PlaudConnectorOptions): ConnectorOAuth2Authentication {
+  /** Retryable: an absent client leaves every grant intact, so none needs reauthorization. */
+  function assertClient() {
+    if (!options.clientId?.trim())
+      throw new ConnectorOAuthError("retryable", "[SixbPlaud] clientId must not be empty.")
+  }
   async function exchange(parameters: Record<string, string>, signal: AbortSignal) {
+    assertClient()
     return normalizeCredentials(
       await oauthRequest(
         "token",
@@ -61,6 +67,7 @@ export function createPlaudOAuth(options: PlaudConnectorOptions): ConnectorOAuth
     pkce: "S256",
     authorizationUrl(context, input) {
       context.signal.throwIfAborted()
+      assertClient()
       if (!input.codeChallenge || input.codeChallengeMethod !== "S256")
         throw new Error("[SixbPlaud] PKCE S256 is required.")
       const url = new URL("authorize", OAUTH_BASE)

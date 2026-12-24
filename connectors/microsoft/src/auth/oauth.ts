@@ -40,8 +40,11 @@ export function createMicrosoftOAuth(
   timeoutMs: number
 ): MicrosoftOAuth {
   const tenantId = assertSpecificTenant(nonEmpty(options.tenantId, "oauth.tenantId"))
-  const clientId = nonEmpty(options.clientId, "oauth.clientId")
-  const clientSecret = nonEmpty(options.clientSecret, "oauth.clientSecret")
+  // Left out or blank, signing in and refreshing report it: a project loads without them.
+  for (const field of ["clientId", "clientSecret"] as const) {
+    if (options[field] !== undefined && typeof options[field] !== "string")
+      throw new MicrosoftConfigurationError(`oauth.${field} must be a string.`)
+  }
   const scopes = requestedScopes(options.scopes)
   const endpoint = `https://login.microsoftonline.com/${segment(tenantId, "tenantId")}/oauth2/v2.0`
   const signalFor = (context: ConnectorContext) =>
@@ -52,6 +55,7 @@ export function createMicrosoftOAuth(
     context: ConnectorContext,
     operation: TokenOperation
   ): Promise<Record<string, unknown>> => {
+    assertClient(options)
     // A refresh can be repeated safely. A code exchange whose response was lost may have used up
     // the one-time code.
     const unknownOutcome = operation === "refresh token" ? "retryable" : "ambiguous"
@@ -65,8 +69,8 @@ export function createMicrosoftOAuth(
           "Content-Type": "application/x-www-form-urlencoded",
         },
         body: new URLSearchParams({
-          client_id: clientId,
-          client_secret: clientSecret,
+          client_id: options.clientId,
+          client_secret: options.clientSecret,
           ...parameters,
         }),
         redirect: "error",
@@ -93,8 +97,9 @@ export function createMicrosoftOAuth(
     authentication: {
       type: "oauth2",
       authorizationUrl(context, input) {
+        assertClient(options)
         const url = new URL(`${endpoint}/authorize`)
-        url.searchParams.set("client_id", clientId)
+        url.searchParams.set("client_id", options.clientId)
         url.searchParams.set("response_type", "code")
         url.searchParams.set("response_mode", "query")
         url.searchParams.set("redirect_uri", context.redirectUri)
@@ -168,6 +173,17 @@ export function createMicrosoftOAuth(
     discoverAccounts(_context, credentials) {
       return [microsoftAccount(credentials.authorizationContext)]
     },
+  }
+}
+
+/** Retryable: an absent client leaves every grant intact, so none needs reconnecting. */
+function assertClient(options: MicrosoftOAuthOptions): void {
+  for (const field of ["clientId", "clientSecret"] as const) {
+    if (!options[field]?.trim())
+      throw new ConnectorOAuthError(
+        "retryable",
+        `[SixbMicrosoft] oauth.${field} must not be empty.`
+      )
   }
 }
 

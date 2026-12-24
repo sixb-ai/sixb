@@ -13,6 +13,24 @@ describe("pipedrive deals", () => {
     globalThis.fetch = originalFetch
   })
 
+  test("loads with an absent token, which connecting names before any request", async () => {
+    let requests = 0
+    mockFetch(() => {
+      requests += 1
+      return Promise.resolve(json({}))
+    })
+
+    for (const apiToken of [undefined, " "] as string[]) {
+      const adapter = pipedrive({ apiToken })
+      const error = await Promise.resolve()
+        .then(() => adapter.connect(CONTEXT))
+        .catch((caught: unknown) => caught)
+
+      expect(String(error)).toContain("[SixbPipedrive] apiToken must not be empty.")
+    }
+    expect(requests).toBe(0)
+  })
+
   test("list sends API-token auth and v2 query params", async () => {
     let requested = ""
     let apiToken = ""

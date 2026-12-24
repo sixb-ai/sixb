@@ -91,8 +91,28 @@ describe("pennylane reliability", () => {
     expect((startedAt[2] ?? 0) - (startedAt[1] ?? 0)).toBeGreaterThanOrEqual(8)
   })
 
+  test("loads with an absent token, which connecting names before any request", async () => {
+    let requests = 0
+    mockFetch(() => {
+      requests += 1
+      return Promise.resolve(json({}))
+    })
+
+    for (const accessToken of [undefined, " "] as string[]) {
+      const adapter = pennylane({ accessToken })
+      const error = await Promise.resolve()
+        .then(() => adapter.connect(CONTEXT))
+        .catch((caught: unknown) => caught)
+
+      expect(String(error)).toContain("[SixbPennylane] accessToken must not be empty.")
+    }
+    expect(requests).toBe(0)
+  })
+
   test("rejects invalid token resolvers and retry settings", async () => {
-    expect(() => pennylane({ accessToken: " " })).toThrow("accessToken must not be empty")
+    expect(() => pennylane({ accessToken: 42 as unknown as string })).toThrow(
+      "accessToken must be a string or a function"
+    )
 
     const adapter = pennylane({ accessToken: "token", retry: { maxRetries: -1 } })
     await expect(adapter.connect(CONTEXT)).rejects.toThrow("non-negative integer")

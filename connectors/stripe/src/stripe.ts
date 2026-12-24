@@ -72,17 +72,15 @@ function collectWebhooks(
 }
 
 function assertApiKeyResolver(apiKey: StripeApiKeyResolver): void {
-  if (typeof apiKey === "string" && !apiKey.trim()) {
-    throw new Error("[SixbStripe] apiKey must not be empty.")
-  }
-  if (typeof apiKey !== "string" && typeof apiKey !== "function") {
+  // Left out or blank, the first call reports it: a project loads without the key.
+  if (apiKey !== undefined && typeof apiKey !== "string" && typeof apiKey !== "function") {
     throw new Error("[SixbStripe] apiKey must be a string or a function.")
   }
 }
 
 async function resolveApiKey(apiKey: StripeApiKeyResolver): Promise<string> {
   const value = typeof apiKey === "function" ? await apiKey() : apiKey
-  if (!value.trim()) {
+  if (!value?.trim()) {
     throw new Error("[SixbStripe] apiKey must not be empty.")
   }
   return value
@@ -103,8 +101,5 @@ function assertOptions(options: StripeConnectorOptions): void {
   }
   if (options.stripeContext !== undefined && !options.stripeContext.trim()) {
     throw new Error("[SixbStripe] stripeContext must not be empty.")
-  }
-  if (options.webhookSecret !== undefined && !options.webhookSecret.trim()) {
-    throw new Error("[SixbStripe] webhookSecret must not be empty.")
   }
 }

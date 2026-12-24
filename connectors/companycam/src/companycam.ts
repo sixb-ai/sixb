@@ -23,8 +23,6 @@ export type CompanyCamConnector = ConnectorAdapter<"companycam", CompanyCamClien
  * ```
  */
 export function companycam(options: CompanyCamConnectorOptions): CompanyCamConnector {
-  assertNonEmpty(options.token, "token")
-
   const restAdapter = rest({
     baseUrl: normalizeBaseUrl(options.baseUrl ?? DEFAULT_BASE_URL),
     headers: {
@@ -53,6 +51,9 @@ export function companycam(options: CompanyCamConnectorOptions): CompanyCamConne
         ]
       : undefined,
     async connect(context) {
+      // Here rather than above: a project loads without the token.
+      assertNonEmpty(options.token, "token")
+
       const http = createHttp(await restAdapter.connect(context))
       return createCompanyCamClient(http, options.webhookSecret)
     },

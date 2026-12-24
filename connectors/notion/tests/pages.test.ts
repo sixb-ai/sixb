@@ -372,10 +372,21 @@ describe("Notion request safety", () => {
     expect(calls).toHaveLength(0)
   })
 
+  test("loads with an absent token, which the first call names before any request", async () => {
+    mockFetch()
+    for (const token of [undefined, "  "] as string[]) {
+      const api = await client({ token })
+      const error = await api.pages
+        .retrieve({ page_id: PAGE_ID })
+        .catch((caught: unknown) => caught)
+      expect(String(error)).toContain("[SixbNotion] token must be a non-empty")
+    }
+    expect(calls).toHaveLength(0)
+  })
+
   test("validates secrets and configuration, including resolved secrets", async () => {
     mockFetch()
-    for (const token of ["", "  ", "token\nheader"])
-      expect(() => notion({ token })).toThrow("token")
+    expect(() => notion({ token: "token\nheader" })).toThrow("token")
     for (const baseUrl of [
       "relative",
       "file:///tmp",

@@ -15,7 +15,7 @@ export class InMemoryStorageBranches implements Branches<InMemoryStorage> {
     this.#copy = copy
   }
 
-  async create(name: string): Promise<void> {
+  async create(name: string): Promise<undefined> {
     assertBranchName(name)
     if (this.#branches.has(name)) throw branchExists(name)
 

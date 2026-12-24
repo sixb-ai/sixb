@@ -11,7 +11,7 @@ const secure = (url: string) =>
   shouldUseSecureCookies(new Request(url), resolveAuthCookieOptions(undefined))
 
 describe("auth cookies", () => {
-  // `sixb dev --branch` runs on a developer's loopback with production's values: a Secure cookie
+  // `sixb dev --branch` runs on a developer's loopback with `NODE_ENV=production`: a Secure cookie
   // over plain http there is one the browser never sends back. Guard check: drop the loopback
   // return in `shouldUseSecureCookies` (`auth/cookies.ts`), or match `::1` without its brackets.
   test("are Secure on this machine's own address only over https, whatever NODE_ENV", () => {

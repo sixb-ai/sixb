@@ -1,5 +1,5 @@
 import { type RestClient, rest } from "@sixb/connector-rest"
-import type { ConnectorContext, ConnectorTokenSource } from "@sixb/core"
+import { type ConnectorContext, ConnectorOAuthError, type ConnectorTokenSource } from "@sixb/core"
 import type { TiktokResponseMetadata } from "./types/common"
 import type { TiktokConnectorOptions } from "./types/options"
 
@@ -135,6 +135,28 @@ export function withTiktokQuery(path: string, query: TiktokQuery): string {
   }
   const search = params.toString()
   return search ? `${path}?${search}` : path
+}
+
+/** The app's credentials, under the names each of TikTok's three APIs gives them. */
+export function clientCredentials(
+  options: TiktokConnectorOptions
+): Readonly<Record<string, string | undefined>> {
+  if (options.api === "organic") {
+    return { clientId: options.clientId, clientSecret: options.clientSecret }
+  }
+  if (options.api === "display") {
+    return { clientKey: options.clientKey, clientSecret: options.clientSecret }
+  }
+  return { appId: options.appId, secret: options.secret }
+}
+
+/** Retryable: an absent client leaves every grant intact, so none needs reauthorization. */
+export function assertClient(options: TiktokConnectorOptions): void {
+  for (const [field, value] of Object.entries(clientCredentials(options))) {
+    if (!value?.trim()) {
+      throw new ConnectorOAuthError("retryable", `[SixbTikTok] ${field} must not be empty.`)
+    }
+  }
 }
 
 export function assertNonEmpty(

@@ -162,11 +162,14 @@ async function workerDoesJob(storage: InMemoryStorage) {
   await storage.jobs.complete({ projectId, kind, key, executionToken: execution.token })
 }
 
+/** What the database gives a copy, as its worker writes it. */
+const LOGIN = { user: "sixb_branch_ab12", password: "drawn-for-it" }
+
 /** The person's copy, made: production's data as of now. */
 async function madeCopy(host: SixbHost, storage: InMemoryStorage, userId = "usr_bo") {
   const { name } = await as(host, userId).copies.create(NAME)
   await workerDoesJob(storage)
-  await copyWrites(storage, name, { takenAt: new Date() })
+  await copyWrites(storage, name, { takenAt: new Date(), login: LOGIN })
   return name
 }
 
@@ -401,6 +404,7 @@ describe("asking for a copy", () => {
       holder,
       requestedBy: "usr_bo",
       wanted: "kept",
+      login: null,
       takenAt: NOW,
       attempt: null,
       error: null,
@@ -457,6 +461,7 @@ describe("opening a copy", () => {
       copy: name,
       branch: NAME,
       takenAt: NOW,
+      login: LOGIN,
       runtime: expect.stringMatching(/^run_/),
       keepOpenEveryMs: 20_000,
       person: { id: "usr_bo", email: "bo@example.com", displayName: "bo", groupIds: ["staff"] },

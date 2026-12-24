@@ -48,18 +48,19 @@ export function createRequester(options: TeamleaderClientOptions): TeamleaderReq
 }
 
 export function assertAccessTokenResolver(accessToken: TeamleaderAccessTokenResolver): void {
-  if (typeof accessToken === "string" && !accessToken.trim()) {
-    throw new Error("[SixbTeamleader] accessToken must not be empty.")
-  }
-
-  if (typeof accessToken !== "string" && typeof accessToken !== "function") {
+  // Left out or blank, the first call reports it: a project loads without the token.
+  if (
+    accessToken !== undefined &&
+    typeof accessToken !== "string" &&
+    typeof accessToken !== "function"
+  ) {
     throw new Error("[SixbTeamleader] accessToken must be a string or a function.")
   }
 }
 
 async function resolveAccessToken(accessToken: TeamleaderAccessTokenResolver): Promise<string> {
   const value = typeof accessToken === "function" ? await accessToken() : accessToken
-  if (!value.trim()) {
+  if (!value?.trim()) {
     throw new Error("[SixbTeamleader] accessToken must not be empty.")
   }
 

@@ -114,8 +114,25 @@ describe("meta connector — pages", () => {
     expect(ids).toEqual(["page-1", "page-1", "page-2"])
   })
 
-  test("rejects an empty access token or node id before requesting", async () => {
-    expect(() => meta({ accessToken: "  " })).toThrow("accessToken must not be empty")
+  test("loads with an absent token, which connecting names before any request", async () => {
+    let requests = 0
+    mockFetch(() => {
+      requests += 1
+      return Promise.resolve(json({}))
+    })
+
+    for (const accessToken of [undefined, " "] as string[]) {
+      const adapter = meta({ accessToken })
+      const error = await Promise.resolve()
+        .then(() => adapter.connect(CONTEXT))
+        .catch((caught: unknown) => caught)
+
+      expect(String(error)).toContain("[SixbMeta] accessToken must not be empty.")
+    }
+    expect(requests).toBe(0)
+  })
+
+  test("rejects an empty node id before requesting", async () => {
     const client = await meta({ accessToken: "t" }).connect(CONTEXT)
     expect(() => client.instagram("  ")).toThrow("igUserId must not be empty")
   })

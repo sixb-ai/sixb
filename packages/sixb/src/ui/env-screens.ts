@@ -77,16 +77,21 @@ export function envInitView(input: {
 export interface EnvStatusRow {
   readonly name: string
   readonly dev: EnvStatusCell
+  readonly preview: EnvStatusCell
   readonly prod: EnvStatusCell
   readonly declared: boolean
 }
 
-/** `set` has a value; `missing` must have one; `unneeded` needs none; `unknown` can't be read. */
-export type EnvStatusCell = "set" | "missing" | "unneeded" | "unknown"
+/**
+ * `set` has a value; `missing` must have one; `absent` is one a branch runs without; `unneeded`
+ * needs none; `unknown` can't be read.
+ */
+export type EnvStatusCell = "set" | "missing" | "absent" | "unneeded" | "unknown"
 
 const CELLS: Readonly<Record<EnvStatusCell, () => string>> = {
   set: () => tone.ok("✓"),
   missing: () => tone.fail("✗ missing"),
+  absent: () => tone.warn("not set"),
   unneeded: () => tone.faint("–"),
   unknown: () => tone.faint("no access"),
 }
@@ -95,13 +100,17 @@ export function envStatusView(input: {
   readonly rows: readonly EnvStatusRow[]
   readonly missing: number
 }): string {
+  // A project without branches has no `preview` to read.
+  const previews = input.rows.some((row) => row.preview !== "unknown")
+
   return screen(
     header("env status"),
     table(
-      ["", "dev", "prod", ""],
+      ["", "dev", ...(previews ? ["preview"] : []), "prod", ""],
       input.rows.map((row) => [
         row.name,
         CELLS[row.dev](),
+        ...(previews ? [CELLS[row.preview]()] : []),
         CELLS[row.prod](),
         row.declared ? "" : tone.muted("not in sixb.env.ts"),
       ])

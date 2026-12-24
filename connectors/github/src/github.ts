@@ -98,7 +98,10 @@ export function github(
     const adapter: GitHubAppConnector = {
       type: "github",
       webhooks,
-      connect(context) {
+      async connect(context) {
+        // Checked before any request: the transport would retry one whose JWT cannot be signed.
+        installations.signer.assertCredentials()
+
         return connectGitHubApp(context, baseUrl, apiBaseUrl, installations)
       },
       async disconnect() {
@@ -109,14 +112,20 @@ export function github(
   }
 
   const token = options.auth && "token" in options.auth ? options.auth.token : options.token
-  assertNonEmpty(token ?? "", "token")
-  const headers = githubHeaders(token as string)
+  if (token !== undefined && typeof token !== "string") {
+    throw new Error("[SixbGitHub] token must be a string.")
+  }
 
   return {
     type: "github",
     webhooks,
-    connect(context) {
-      return connectGitHub(context, baseUrl, apiBaseUrl, { headers })
+    async connect(context) {
+      // Here rather than above: a project loads without the token.
+      assertNonEmpty(token ?? "", "token")
+
+      return connectGitHub(context, baseUrl, apiBaseUrl, {
+        headers: githubHeaders(token as string),
+      })
     },
   }
 }

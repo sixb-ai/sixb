@@ -252,6 +252,23 @@ describe("sftp connector", () => {
     await Bun.sleep(0)
   })
 
+  test("loads with an absent username, which connecting names", async () => {
+    for (const username of [undefined, " "] as string[]) {
+      const adapter = sftp({ host: "sftp.invalid", username, password: "secret" })
+      const error = await Promise.resolve()
+        .then(() =>
+          adapter.connect({
+            projectId: "demo",
+            connectorId: "files",
+            signal: new AbortController().signal,
+          })
+        )
+        .catch((caught: unknown) => caught)
+
+      expect(String(error)).toContain("[SixbSftp] username must not be empty.")
+    }
+  })
+
   test("validates read-ahead configuration before connecting", () => {
     const connection = {
       host: "127.0.0.1",

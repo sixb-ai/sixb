@@ -83,6 +83,7 @@ export function blobStorageBranches(folders: BlobBranchFolders): Branches<BlobSt
           `${label} Branch '${name}' already exists. Drop it first to start it again from main.`
         )
       }
+      return undefined
     },
 
     async open(name) {

@@ -12,6 +12,7 @@ import { createSixb, defineObjectType, prop, SixbHost } from "../../src"
 import { InMemoryBlobStorage } from "../../src/blob-storage"
 import { branchRuntimeOf } from "../../src/branches"
 import { InMemoryLakeStorage } from "../../src/lake-storage"
+import type { BranchLogin } from "../../src/provider-branches"
 import { InMemoryStorage } from "../../src/storage"
 import { createTestSixb } from "../../src/testing"
 import { branchable } from "../helpers/branchable"
@@ -44,9 +45,10 @@ function recorded<T extends object>(provider: T, path: string): T {
 const production = new InMemoryStorage()
 const onBranch = new InMemoryStorage()
 
-/** The copy each provider was opened on. */
+/** The copy each provider was opened on, and the login it was opened with. */
 const opened: string[] = []
-const opening = (what: string) => (name: string) => opened.push(`${what}: ${name}`)
+const opening = (what: string) => (name: string, login?: BranchLogin) =>
+  opened.push(`${what}: ${name} as ${login?.user} (${login?.password})`)
 
 const providers = () => ({
   storage: branchable(recorded(production, "storage"), onBranch, opening("storage")),
@@ -61,7 +63,19 @@ const providers = () => ({
     opening("blobStorage")
   ),
 })
-const { broker } = createTestRuntimeDeps()
+
+// A broker kept in the project's storage, as PostgresBroker is: on a branch, it is the copy's.
+const { broker: brokerOnCopy } = createTestRuntimeDeps()
+const brokerStorages: unknown[] = []
+const broker = recorded(
+  Object.assign(createTestRuntimeDeps().broker, {
+    withStorage(storage: unknown) {
+      brokerStorages.push(storage)
+      return brokerOnCopy
+    },
+  }),
+  "broker"
+)
 
 const outcome = async (build: () => unknown) => {
   try {
@@ -81,6 +95,7 @@ try {
   const project = { id: "opening", projectRoot, ontologies: [Invoice], broker }
   const host = await createSixb({ ...project, ...providers() })
   const openedOnce = [...opened]
+  const brokerOnTheCopy = brokerStorages.length === 1 && brokerStorages[0] === host.storage
   await createTestSixb(host)
     .objects(Invoice)
     .upsert({ properties: { id: "inv-1" } })
@@ -122,6 +137,7 @@ try {
       unbranchable,
       branch: host.branch,
       opened: openedOnce,
+      brokerOnTheCopy,
       strategy: host.auth.getStrategy()?.id ?? null,
       runtime: branchRuntimeOf(host),
       onBranch: await count(onBranch),

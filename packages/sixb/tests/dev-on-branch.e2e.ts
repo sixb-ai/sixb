@@ -77,8 +77,10 @@ let work = ""
 /** Bo's own checkout, on his computer. */
 let boWork = ""
 let lakeData = ""
-/** Production's values, as its env source gives them to Ada and its worker to the sandbox. */
+/** Production's values, as its worker gives them to the sandbox. */
 let productionValues: Record<string, string> = {}
+/** The project's `preview` values: where production's data is, and no login to it. */
+let previewValues: Record<string, string> = {}
 let apiUrl = ""
 let storage: PostgresStorage
 let production: SixbHost
@@ -171,6 +173,7 @@ if (env.SIXB_BRANCH && env.SIXB_E2E_SEEN) {
       copy: env.SIXB_BRANCH_COPY ?? null,
       nodeEnv: env.NODE_ENV ?? null,
       databaseUrl: env.DATABASE_URL ?? null,
+      user: env.SIXB_BRANCH_USER ?? null,
       argv: process.argv,
       signIn: ["SIXB_API_URL", "SIXB_API_TOKEN", "SIXB_TOKEN", "SIXB_PROFILE"].map(
         (name) => env[name] ?? null
@@ -216,18 +219,20 @@ export default createSixb({
 `
 
 /**
- * The project's env source: production's values, as a secrets manager gives them to whoever may
- * read them. Here, a file the test writes.
+ * The project's env source: its `preview` values, as a secrets manager gives them to whoever may
+ * read them, and no one production's. Here, a file the test writes.
  */
 const ENV_CONFIG = `import { readFileSync } from "node:fs"
 
 export default {
-  vars: { DATABASE_URL: "prod" },
+  vars: { DATABASE_URL: "prod", LAKE_CATALOG_PASSWORD: "prod" },
   source: {
     names: async () => [],
     write: async () => {},
-    read: async (env) =>
-      env === "prod" ? JSON.parse(readFileSync(process.env.SIXB_E2E_PROD_VALUES, "utf8")) : {},
+    read: async (env) => {
+      if (env === "prod") throw new Error("Ada may not read production's values.")
+      return JSON.parse(readFileSync(process.env.SIXB_E2E_PREVIEW_VALUES, "utf8"))
+    },
   },
 }
 `
@@ -333,7 +338,13 @@ beforeAll(async () => {
     LAKE_DATA: lakeData,
     FILES_PATH: join(directory, "files"),
   }
-  await writeFile(join(directory, "prod-values.json"), JSON.stringify(productionValues))
+  previewValues = {
+    DATABASE_URL: `postgres://127.0.0.1:${port}/shop?sslmode=require`,
+    LAKE_CATALOG_PORT: String(port),
+    LAKE_DATA: lakeData,
+    FILES_PATH: join(directory, "files"),
+  }
+  await writeFile(join(directory, "preview-values.json"), JSON.stringify(previewValues))
 
   const apiPort = await freePort()
   apiUrl = `http://127.0.0.1:${apiPort}`
@@ -511,7 +522,7 @@ async function sixbDev(
       SIXB_API_TOKEN: "sixb_pat_must_not_reach_the_branch",
       SIXB_TOKEN: "sixb_pat_nor_this_one",
       SIXB_E2E_SEEN: seenFile,
-      SIXB_E2E_PROD_VALUES: join(directory, "prod-values.json"),
+      SIXB_E2E_PREVIEW_VALUES: join(directory, "preview-values.json"),
       ...env,
     },
     stdout: "pipe",
@@ -875,14 +886,15 @@ describe("sixb dev --branch", () => {
       expect((await row())?.wanted).toBe("stopped")
       expect(await copyOf("preview")).toBeNull()
 
-      // Its dev process runs the branch as production runs, with production's values read from the
-      // env source in memory: none on its command line, none of production's sign-in.
+      // Its dev process runs the branch as production runs, with the project's preview values in
+      // memory and its copy's own login: none on its command line, none of production's sign-in.
       const seen = await seenBy(dev)
       expect(seen).toMatchObject({
         branch: BRANCH,
         copy: copy?.name,
         nodeEnv: "production",
-        databaseUrl: productionValues.DATABASE_URL,
+        databaseUrl: previewValues.DATABASE_URL,
+        user: copy?.login?.user,
       })
       expect(seen.signIn).toEqual(["", "", "", ""])
       expect(seen.argv.join(" ")).not.toContain("sixb_")

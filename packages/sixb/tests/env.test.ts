@@ -29,6 +29,7 @@ afterAll(async () => {
 /** What the fake source holds, kept in a file because the CLI loads the source from sixb.env.ts. */
 interface SourceState {
   dev?: Record<string, string>
+  preview?: Record<string, string>
   prod?: Record<string, string>
   /** Makes reads fail: `down` is an outage, `refused` is a refusal. */
   fail?: "down" | "refused"
@@ -178,6 +179,31 @@ describe("sixb env pull", () => {
     expect(await Bun.file(join(dir, ".env")).exists()).toBe(false)
   })
 
+  // Reproduce: remove the preview check at the top of runEnvPull. `sixb dev` then runs on what the
+  // project's branches run with.
+  test("refuses preview without a server's token file, saying who reads it", async () => {
+    const dir = await project({ preview: { A: "preview-value" } }, {})
+
+    const error = await runEnvPull({ cwd: dir, env: "preview" }).catch((failure) => failure)
+
+    expect(errorRemediation(error)).toContain("`sixb dev --branch` reads them itself")
+    expect(await Bun.file(join(dir, ".env")).exists()).toBe(false)
+  })
+
+  // Reproduce: throw whatever the environment in pullEnv: a preview then never deploys without
+  // each of production's secrets.
+  test("a server pulls preview without a value it requires, and says which", async () => {
+    const dir = await project({ preview: { A: "1" } }, { A: "required", STRIPE_KEY: "required" })
+    const tokenFile = join(dir, "env-token")
+    await writeFile(tokenFile, "server-token")
+
+    const result = await runInProcess(() => runEnvPull({ cwd: dir, env: "preview", tokenFile }))
+
+    expect(result.error).toBeUndefined()
+    expect(result.output).toContain("preview is missing STRIPE_KEY")
+    expect(await dotEnv(dir)).toContain("A='1'")
+  })
+
   test("a server pulls prod with the token in its file", async () => {
     const dir = await project({ prod: { A: "prod-value" } }, {})
     const tokenFile = join(dir, "env-token")
@@ -245,7 +271,7 @@ describe("sixb env pull", () => {
 
     const error = await runEnvPull({ cwd: dir, env: "staging" }).catch((failure) => failure)
 
-    expect(String(error)).toContain("--env dev or --env prod")
+    expect(String(error)).toContain("--env dev, --env preview or --env prod")
   })
 
   describe("when a deploy can't reach the source", () => {
@@ -394,7 +420,7 @@ describe("sixb env set", () => {
   })
 
   test.each([
-    ["no environment", ["NAME"], "value", "--env dev or --env prod"],
+    ["no environment", ["NAME"], "value", "--env dev, --env preview or --env prod"],
     ["a bad name", ["BAD-NAME", "--env", "dev"], "value", "not a variable name"],
     ["an empty value", ["NAME", "--env", "dev"], "", "needs a value"],
   ])("rejects %s", async (_case, args, stdin, message) => {
@@ -430,6 +456,7 @@ describe("sixb env status", () => {
       {
         dev: { BOTH: "the-secret-value", EXTRA: "1" },
         prod: { BOTH: "the-secret-value", PROD_ONLY: "2" },
+        noAccess: ["preview"],
       },
       { BOTH: "required", PROD_ONLY: "prod", LATER: "required", MAYBE: "optional" }
     )
@@ -450,6 +477,23 @@ describe("sixb env status", () => {
     expect(result.output).toContain("2 values missing")
     expect(result.output).not.toContain("the-secret-value")
     expect(result.exitCode).toBe(1)
+  })
+
+  // Reproduce: call it `missing` in runEnvStatus. A CI that checks the status then fails for a key
+  // the project chose not to give its branches.
+  test("shows what branches run without, which is no failure", async () => {
+    const dir = await project(
+      { dev: { A: "1", KEY: "1" }, preview: { A: "1" }, prod: { A: "1", KEY: "1", MAIL: "1" } },
+      { A: "required", KEY: "required", MAIL: "prod" }
+    )
+
+    const result = await runInProcess(() => runEnvStatus({ cwd: dir }))
+
+    expect(result.output.replace(/ +/g, " ")).toContain("dev preview prod")
+    expect(result.output.replace(/ +/g, " ")).toContain("KEY ✓ not set ✓")
+    expect(result.output.replace(/ +/g, " ")).toContain("MAIL – not set ✓")
+    expect(result.output).toContain("Everything sixb.env.ts requires is set")
+    expect(result.exitCode ?? 0).toBe(0)
   })
 
   test("passes when everything required is set", async () => {

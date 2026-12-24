@@ -19,7 +19,7 @@ import {
   SixbHost,
 } from "@sixb/core"
 import { BRANCH_STATUS_PATH } from "@sixb/core/internal/branches"
-import type { Storage } from "@sixb/core/storage"
+import type { HostedBranchCopyRecord, Storage } from "@sixb/core/storage"
 import { createTestSixb } from "@sixb/core/testing"
 import { DuckLakeStorage } from "@sixb/ducklake"
 import { PostgresStorage } from "@sixb/pg"
@@ -371,11 +371,11 @@ async function branchOrders(): Promise<readonly string[]> {
 }
 
 /** A host on what production's storage holds under a copy's name, as a runtime on it has. */
-async function storageOn(copy: string) {
+async function storageOn({ name, login }: Pick<HostedBranchCopyRecord, "name" | "login">) {
   const branches = (storage as Storage).branches
   if (!branches) throw new Error("Production's storage cannot be branched.")
 
-  const opened = await branches.open(copy)
+  const opened = await branches.open(name, login ?? undefined)
   const host = new SixbHost({
     id: projectId,
     ontology: [Order, Payslip, Shipment],
@@ -510,7 +510,7 @@ describe("a branch production runs", () => {
       // Taken now, it has the order the preview's copy predates.
       const opened = await bo().branches.copies.open(NAME, { machine: "bo-laptop" })
       if (opened.status !== "open") throw new Error("Bo's copy is made.")
-      const onCopy = await storageOn(opened.opened.copy)
+      const onCopy = await storageOn({ name: opened.opened.copy, login: opened.opened.login })
       expect(await orders(onCopy.host)).toEqual(["ord-1", "ord-2", "ord-3"])
       await onCopy.close()
       expect(await branchOrders()).toEqual(["ord-1", "ord-2"])
@@ -530,7 +530,7 @@ describe("a branch production runs", () => {
 
       // The branch writes an order of its own; production got a new one meanwhile. Through the
       // storage opened on the branch: the test's stand-in for the branch's own writes.
-      const onCopy = await storageOn(before.name)
+      const onCopy = await storageOn(before)
       await createTestSixb(onCopy.host)
         .objects(Order)
         .upsert({ properties: { id: "ord-branch", total: 1 } })

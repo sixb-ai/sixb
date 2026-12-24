@@ -30,8 +30,6 @@ export function createCanvaOAuth(
   options: ResolvedCanvaOptions,
   identify: IdentifyCanvaUser
 ): ConnectorOAuth2Authentication {
-  const client = Buffer.from(`${options.clientId}:${options.clientSecret}`).toString("base64")
-
   /** Never replayed: a lost response may have consumed the code or rotated the refresh token. */
   async function post(
     url: string,
@@ -39,6 +37,9 @@ export function createCanvaOAuth(
     signal: AbortSignal
   ): Promise<{ status: number; body: unknown }> {
     signal.throwIfAborted()
+    assertClient(options)
+
+    const client = Buffer.from(`${options.clientId}:${options.clientSecret}`).toString("base64")
 
     let response: Response
     let body: unknown
@@ -84,6 +85,8 @@ export function createCanvaOAuth(
     pkce: "S256",
 
     authorizationUrl(context, input) {
+      assertClient(options)
+
       if (!input.codeChallenge || input.codeChallengeMethod !== "S256")
         throw new Error("[SixbCanva] PKCE S256 is required.")
 
@@ -170,6 +173,14 @@ export function createCanvaOAuth(
 
       throw rejection(status, body)
     },
+  }
+}
+
+/** Retryable: an absent client leaves every grant intact, so none needs reauthorization. */
+function assertClient(options: ResolvedCanvaOptions): void {
+  for (const field of ["clientId", "clientSecret"] as const) {
+    if (!options[field]?.trim())
+      throw new ConnectorOAuthError("retryable", `[SixbCanva] ${field} must not be empty.`)
   }
 }
 

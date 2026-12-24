@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { assertBranchName } from "../provider-branches"
+import { assertBranchName, type BranchLogin } from "../provider-branches"
 import { RuntimeError } from "../runtime/errors"
 import { type BranchedProviders, unopenedProviders } from "./opened"
 
@@ -23,6 +23,23 @@ export const BRANCH_NAME_ENV = "SIXB_BRANCH"
 
 /** The copy of production the runtime runs on, set beside {@link BRANCH_NAME_ENV}. */
 export const BRANCH_COPY_ENV = "SIXB_BRANCH_COPY"
+
+/** The database login of that copy, when its providers keep it in one: what `branches.open` takes. */
+export const BRANCH_USER_ENV = "SIXB_BRANCH_USER"
+export const BRANCH_PASSWORD_ENV = "SIXB_BRANCH_PASSWORD"
+
+/** The variables a process on the copy starts with, over the project's own. */
+export function branchModeEnv(input: {
+  readonly branch: SixbBranch
+  readonly login: BranchLogin | null
+}): Record<string, string> {
+  const { branch, login } = input
+  return {
+    [BRANCH_NAME_ENV]: branch.name,
+    [BRANCH_COPY_ENV]: branch.copy,
+    ...(login ? { [BRANCH_USER_ENV]: login.user, [BRANCH_PASSWORD_ENV]: login.password } : {}),
+  }
+}
 
 /** Read the branch the host says this process runs as. */
 export function resolveBranchMode(
@@ -56,11 +73,20 @@ export function resolveBranchMode(
 const HOST_ENV: Readonly<Record<string, string | undefined>> = Object.freeze({
   [BRANCH_NAME_ENV]: process.env[BRANCH_NAME_ENV],
   [BRANCH_COPY_ENV]: process.env[BRANCH_COPY_ENV],
+  [BRANCH_USER_ENV]: process.env[BRANCH_USER_ENV],
+  [BRANCH_PASSWORD_ENV]: process.env[BRANCH_PASSWORD_ENV],
 })
 
 /** The branch this process runs as, as its environment said when core loaded: null off one. */
 export function hostBranch(): SixbBranch | null {
   return resolveBranchMode(HOST_ENV)
+}
+
+/** The login of the copy this process runs on, or null when it was given none. */
+export function hostBranchLogin(): BranchLogin | null {
+  const user = HOST_ENV[BRANCH_USER_ENV]
+  const password = HOST_ENV[BRANCH_PASSWORD_ENV]
+  return user && password ? { user, password } : null
 }
 
 /**

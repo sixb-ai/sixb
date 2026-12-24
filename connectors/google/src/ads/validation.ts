@@ -27,7 +27,7 @@ export function normalizeCustomerId(value: string, field: string): string {
 }
 
 export function assertNonEmpty(value: string, field: string): void {
-  if (!value.trim()) {
+  if (!value?.trim()) {
     throw new GoogleAdsConfigurationError(`${field} must not be empty.`)
   }
 }

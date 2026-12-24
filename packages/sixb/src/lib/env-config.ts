@@ -1,6 +1,7 @@
 import { resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import type { EnvConfig, EnvName, EnvVarRule } from "@sixb/core/env"
+import { BRANCH_NAME_ENV } from "@sixb/core/internal/runtime"
 import { SixbCliError } from "./errors"
 
 export const ENV_CONFIG_FILE = "sixb.env.ts"
@@ -64,9 +65,9 @@ export function missingEnvVars(
     .map(([name]) => name)
 }
 
-/** Whether a variable with this rule must have a value in `env`. */
+/** Whether a variable with this rule must have a value in `env`. A branch runs as production does. */
 export function envVarNeeded(rule: EnvVarRule, env: EnvName): boolean {
-  return rule === "required" || (rule === "prod" && env === "prod")
+  return rule === "required" || (rule === "prod" && env !== "dev")
 }
 
 /** The sentence every command uses to name what is missing. */
@@ -74,14 +75,28 @@ export function missingEnvSentence(names: readonly string[]): string {
   return `Missing ${names.join(", ")}, which ${ENV_CONFIG_FILE} requires.`
 }
 
-/** Stops a command that is about to run the project without a variable it declares. */
+/**
+ * Stops a command that is about to run the project without a variable it declares. On a branch it
+ * only says so: what needs the variable fails, and the rest of the branch runs.
+ */
 export async function assertDeclaredEnv(cwd: string): Promise<void> {
   const config = await loadEnvConfig(cwd)
   if (!config) return
 
+  if (process.env[BRANCH_NAME_ENV]) {
+    const absent = missingEnvVars(config, process.env, "preview")
+    if (absent.length > 0) console.warn(`[SixbEnv] ${absentOnBranch(absent)}`)
+    return
+  }
+
   const env = process.env.NODE_ENV === "production" ? "prod" : "dev"
   const missing = missingEnvVars(config, process.env, env)
   if (missing.length > 0) throw missingEnvError(config, missing)
+}
+
+/** What a branch says of the variables `preview` has no value for. */
+export function absentOnBranch(names: readonly string[]): string {
+  return `No preview value for ${names.join(", ")}: what needs ${names.length > 1 ? "them" : "it"} fails on this branch, and the rest runs.`
 }
 
 /** The failure for a project about to run without these variables, and what fixes it. */

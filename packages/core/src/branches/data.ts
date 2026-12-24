@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import type { BlobStorage } from "../blob-storage"
 import type { LakeStorage } from "../lake-storage/types"
-import type { Branches } from "../provider-branches"
+import type { Branches, BranchLogin } from "../provider-branches"
 import type { Storage } from "../storage/types"
 
 /**
@@ -38,6 +38,9 @@ function branchedProviders(host: BranchDataHost): readonly Branches<unknown>[] {
  * refuses a name it holds already: `dropBranchData` first, for a new copy, and after a step that
  * fails, for what the steps before it made.
  *
+ * Returns the copy's own database login, which the storage makes and the lake's catalog then takes;
+ * null when the project's providers keep no database.
+ *
  * `fence` throws once another attempt makes the copy. It runs before each step: a caller paused for
  * long stops there, and leaves what it made to that other attempt, which drops it first.
  */
@@ -45,11 +48,14 @@ export async function createBranchData(
   host: BranchDataHost,
   name: string,
   fence: () => Promise<void> = async () => {}
-): Promise<void> {
+): Promise<BranchLogin | null> {
+  let login: BranchLogin | undefined
+
   for (const provider of branchedProviders(host)) {
     await fence()
-    await provider.create(name)
+    login = (await provider.create(name, login)) ?? login
   }
+  return login ?? null
 }
 
 /**

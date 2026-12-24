@@ -28444,6 +28444,20 @@
                         "takenAt": {
                           "type": "string"
                         },
+                        "login": {
+                          "type": "object",
+                          "properties": {
+                            "user": {
+                              "type": "string"
+                            },
+                            "password": {
+                              "type": "string"
+                            }
+                          },
+                          "required": ["user", "password"],
+                          "additionalProperties": false,
+                          "nullable": true
+                        },
                         "runtime": {
                           "type": "string"
                         },
@@ -28478,6 +28492,7 @@
                         "copy",
                         "branch",
                         "takenAt",
+                        "login",
                         "runtime",
                         "keepOpenEveryMs",
                         "person"

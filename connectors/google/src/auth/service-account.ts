@@ -27,9 +27,11 @@ export function createServiceAccountTokenSource(
   subject: string | undefined,
   deps: ServiceAccountTokenSourceDeps = {}
 ): TokenSource {
-  const key = normalizeKey(keyInput)
+  // A malformed key fails here; an absent one fails on the first token, so a project loads without.
+  const key = parseKey(keyInput)
   const now = deps.now ?? (() => Date.now())
-  const exchange = deps.exchange ?? ((nowMs: number) => exchangeToken(key, scopes, subject, nowMs))
+  const exchange =
+    deps.exchange ?? ((nowMs: number) => exchangeToken(completeKey(key), scopes, subject, nowMs))
 
   let cached: { token: string; expEpochMs: number } | null = null
   let inflight: Promise<string> | null = null
@@ -159,20 +161,32 @@ async function importPrivateKey(pem: string): Promise<CryptoKey> {
   }
 }
 
-function normalizeKey(input: string | ServiceAccountKey): ServiceAccountKey {
-  const key = typeof input === "string" ? parseKey(input) : input
-  if (!key.client_email || !key.private_key) {
+/** Throws unless the key names both its account and its private key. */
+export function assertServiceAccountKey(input: string | ServiceAccountKey): void {
+  completeKey(parseKey(input))
+}
+
+function completeKey(key: ServiceAccountKey | undefined): ServiceAccountKey {
+  if (!key?.client_email?.trim() || !key.private_key?.trim()) {
     throw new GoogleAuthError("serviceAccountKey must include client_email and private_key.")
   }
   return key
 }
 
-function parseKey(raw: string): ServiceAccountKey {
+function parseKey(raw: string | ServiceAccountKey): ServiceAccountKey | undefined {
+  if (typeof raw === "object" || raw === undefined) return raw
+  if (typeof raw !== "string") {
+    throw new GoogleAuthError("serviceAccountKey must be a JSON string or an object.")
+  }
+  if (!raw.trim()) return undefined
+
+  let key: ServiceAccountKey
   try {
-    return JSON.parse(raw) as ServiceAccountKey
+    key = JSON.parse(raw) as ServiceAccountKey
   } catch {
     throw new GoogleAuthError("serviceAccountKey string must be valid JSON.")
   }
+  return completeKey(key)
 }
 
 function describeTokenError(status: number, payload: unknown): string {

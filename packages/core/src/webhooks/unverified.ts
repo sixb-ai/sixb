@@ -1,3 +1,5 @@
+import { hostBranch } from "../branch-mode/mode"
+
 /**
  * How a webhook is allowed to treat the credential its provider sends.
  *
@@ -31,8 +33,11 @@ export interface WebhookVerificationSubject {
   readonly verifies: string
   /** The option carrying the credential, written as the caller would type it. */
   readonly credentialOption: string
-  /** The option that accepts unverified deliveries, written as the caller would type it. */
-  readonly allowOption: string
+  /**
+   * The option that accepts unverified deliveries, written as the caller would type it. Left out by
+   * a connector that has none.
+   */
+  readonly allowOption?: string
 }
 
 export class UnverifiedWebhookError extends Error {
@@ -46,18 +51,24 @@ export class UnverifiedWebhookError extends Error {
  * Refusing is the point: a missing credential used to mean `.verify()` returned early and the
  * route accepted anything that reached it. Throwing here fails `createSixb()` instead, so the
  * API role never starts open.
+ *
+ * On a branch a missing credential stops nothing: its route turns every delivery away before
+ * `verify()` runs, and the project's values for previews need not hold a secret nothing uses.
  */
 export function resolveWebhookVerification<TCredential>(
   subject: WebhookVerificationSubject,
   options: { readonly credential?: TCredential; readonly allowUnverified?: boolean }
 ): WebhookVerification<TCredential> {
-  if (options.credential) return { credential: options.credential }
+  const { credential } = options
+  const blank = typeof credential === "string" && credential.trim() === ""
+  if (credential && !blank) return { credential }
 
-  if (!options.allowUnverified) {
+  if (!options.allowUnverified && !hostBranch()) {
+    const allow = subject.allowOption ? `, or pass ${subject.allowOption} to accept that` : ""
     throw new UnverifiedWebhookError(
       `[${subject.connector}] This webhook has no credential, so ${subject.verifies} cannot be ` +
         `checked and the route would accept unverified requests from anyone who can reach it. ` +
-        `Set ${subject.credentialOption}, or pass ${subject.allowOption} to accept that.`
+        `Set ${subject.credentialOption}${allow}.`
     )
   }
 
@@ -72,7 +83,8 @@ export function warnUnverifiedWebhook<TCredential>(
   subject: WebhookVerificationSubject,
   verification: WebhookVerification<TCredential>
 ): void {
-  if (verification.credential) return
+  // A branch's route accepts none.
+  if (verification.credential || hostBranch()) return
 
   console.warn(
     `[${subject.connector}] ${subject.allowOption}, so ${subject.verifies} is not checked ` +

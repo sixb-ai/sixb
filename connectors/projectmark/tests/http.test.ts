@@ -37,8 +37,18 @@ describe("authentication", () => {
     expect(calls).toHaveLength(0)
   })
 
-  test("refuses an empty token when the connector is defined", () => {
-    expect(() => projectmark({ token: "  " })).toThrow("token must not be empty")
+  test("loads with an absent token, which the first call names before any request", async () => {
+    const calls = recordFetch(() => json([]))
+
+    for (const token of [undefined, "  "] as string[]) {
+      const client = await connect({ token })
+      const error = await rejection(client.opportunityStages.list())
+
+      expect(String(error)).toContain("[SixbProjectMark] token must not be empty.")
+    }
+    expect(calls).toHaveLength(0)
+
+    expect(() => projectmark({ token: 42 as unknown as string })).toThrow("token")
   })
 })
 

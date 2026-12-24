@@ -1,5 +1,5 @@
 import type { CanvaConnectorOptions } from "./types"
-import { integer, nonEmpty } from "./validation"
+import { integer } from "./validation"
 
 export type ResolvedCanvaOptions = Required<CanvaConnectorOptions>
 
@@ -16,10 +16,18 @@ export function resolveCanvaOptions(options: CanvaConnectorOptions): ResolvedCan
     throw new Error("[SixbCanva] scopes must not contain duplicates.")
 
   return {
-    clientId: nonEmpty(options.clientId, "clientId"),
-    clientSecret: nonEmpty(options.clientSecret, "clientSecret"),
+    clientId: clientCredential(options.clientId, "clientId"),
+    clientSecret: clientCredential(options.clientSecret, "clientSecret"),
     scopes: [...options.scopes],
     timeoutMs: integer(options.timeoutMs ?? 30_000, 1, "timeoutMs"),
     maxRetries: integer(options.maxRetries ?? 2, 0, "maxRetries"),
   }
+}
+
+/** Left out or blank, signing in and refreshing report it: a project loads without it. */
+function clientCredential(value: string, label: string): string {
+  if (value !== undefined && typeof value !== "string")
+    throw new Error(`[SixbCanva] ${label} must be a string.`)
+
+  return value
 }

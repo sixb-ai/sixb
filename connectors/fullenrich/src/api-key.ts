@@ -2,6 +2,8 @@ import { FullEnrichApiError } from "./errors"
 import type { FullEnrichApiKeyResolver } from "./types"
 
 export function assertApiKeyResolver(apiKey: FullEnrichApiKeyResolver): void {
+  // Left out or blank, the first call reports it: a project loads without the key.
+  if (apiKey === undefined || (typeof apiKey === "string" && !apiKey.trim())) return
   if (typeof apiKey === "function") return
   if (typeof apiKey !== "string") {
     throw new Error("[SixbFullEnrich] apiKey must be a string or a function.")

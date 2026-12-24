@@ -104,17 +104,15 @@ function normalizeBaseUrl(baseUrl: string): string {
 }
 
 function assertApiKeyResolver(apiKey: AceIotApiKeyResolver): void {
-  if (typeof apiKey === "string" && !apiKey.trim()) {
-    throw new AceIotConfigurationError("[SixbAceIot] apiKey must not be empty.")
-  }
-  if (typeof apiKey !== "string" && typeof apiKey !== "function") {
+  // Left out or blank, the first call reports it: a project loads without the key.
+  if (apiKey !== undefined && typeof apiKey !== "string" && typeof apiKey !== "function") {
     throw new AceIotConfigurationError("[SixbAceIot] apiKey must be a string or a function.")
   }
 }
 
 async function resolveApiKey(apiKey: AceIotApiKeyResolver): Promise<string> {
   const value = typeof apiKey === "function" ? await apiKey() : apiKey
-  if (!value.trim()) {
+  if (!value?.trim()) {
     throw new AceIotConfigurationError("[SixbAceIot] apiKey must not be empty.")
   }
 

@@ -226,6 +226,7 @@ export function readyCopy(
     requestedBy: ada.id,
     wanted: "kept" as const,
     takenAt: at,
+    login: null,
     attempt: null,
     error: null,
     runtime: null,

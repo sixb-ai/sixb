@@ -17,6 +17,7 @@ export function imap(connection: ImapConnection): ImapConnector {
       if (context.signal.aborted) {
         throw new ImapAbortedError()
       }
+      assertCredentials(normalizedConnection)
       return createImapClient(normalizedConnection, context.signal)
     },
     disconnect(client) {
@@ -32,12 +33,6 @@ function normalizeConnection(connection: ImapConnection): ImapConnection {
   if (!host) {
     throw new ImapConnectorError("host must not be empty.")
   }
-  if (!user) {
-    throw new ImapConnectorError("auth.user must not be empty.")
-  }
-  if (!connection.auth?.pass) {
-    throw new ImapConnectorError("auth.pass must not be empty.")
-  }
   validatePort(connection.port)
   validateTimeout("connectTimeoutMs", connection.connectTimeoutMs)
   validateTimeout("socketTimeoutMs", connection.socketTimeoutMs)
@@ -50,7 +45,7 @@ function normalizeConnection(connection: ImapConnection): ImapConnection {
   return {
     host,
     ...(connection.port === undefined ? {} : { port: connection.port }),
-    auth: { user, pass: connection.auth.pass },
+    auth: { user: user ?? "", pass: connection.auth?.pass ?? "" },
     ...(connection.tls
       ? {
           tls: {
@@ -67,6 +62,16 @@ function normalizeConnection(connection: ImapConnection): ImapConnection {
     ...(connection.socketTimeoutMs === undefined
       ? {}
       : { socketTimeoutMs: connection.socketTimeoutMs }),
+  }
+}
+
+/** Checked when connecting, so that a project loads without them. */
+function assertCredentials({ auth }: ImapConnection): void {
+  if (!auth.user) {
+    throw new ImapConnectorError("auth.user must not be empty.")
+  }
+  if (!auth.pass) {
+    throw new ImapConnectorError("auth.pass must not be empty.")
   }
 }
 

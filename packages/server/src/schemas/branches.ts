@@ -127,6 +127,8 @@ export const BranchCopyOpenResponseSchema = z.object({
     branch: z.string(),
     /** Its data is production's as of then. */
     takenAt: z.string(),
+    /** The copy's own login on production's database, which reads nothing of production's there. */
+    login: z.object({ user: z.string(), password: z.string() }).nullable(),
     /** Names this runtime to `keep-open` and `close`. */
     runtime: z.string(),
     keepOpenEveryMs: z.number(),

@@ -62,6 +62,24 @@ function jsonResponse(body: unknown, init?: ResponseInit): Response {
 }
 
 describe("teamleader connector", () => {
+  test("loads with an absent token, which the first call names before any request", async () => {
+    let requests = 0
+
+    for (const accessToken of [undefined, " "] as string[]) {
+      const client = createTeamleaderClient({
+        accessToken,
+        fetch: mockFetch(() => {
+          requests += 1
+          return Promise.resolve(jsonResponse({ data: [] }))
+        }),
+      })
+      const error = await client.deals.list().catch((caught: unknown) => caught)
+
+      expect(String(error)).toContain("[SixbTeamleader] accessToken must not be empty.")
+    }
+    expect(requests).toBe(0)
+  })
+
   test("connects an adapter that POSTs JSON with a resolved bearer token and forwards webhooks", async () => {
     const requests: CapturedRequest[] = []
     const webhook = defineTeamleaderWebhook("events").handle(() => {})

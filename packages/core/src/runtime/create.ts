@@ -12,7 +12,7 @@ import {
   discoverProjectInstructions,
 } from "../bootstrap/agent-context"
 import { discoverOntologySources, discoverProjectDefinitions } from "../bootstrap/discovery"
-import { hostBranch, openOnBranch } from "../branch-mode"
+import { hostBranch, hostBranchLogin, openOnBranch } from "../branch-mode"
 import { branchHandoverAuth } from "../branches/handover"
 import { attachBranchRuntime, branchRuntimeFromEnv } from "../branches/runtime"
 import type { ProjectSource } from "../branches/source"
@@ -142,10 +142,11 @@ export async function createSixb<const TParams extends ParamsConfig = ParamsConf
   const { maxSteps, subagentMaxSteps, web } = options.agent ?? {}
 
   // On a branch, the project's providers hold production's data: each is opened on the branch
-  // before the host, or anything else, uses it. People sign in only through the handover.
+  // before the host, or anything else, uses it, and a broker kept in the storage goes with it.
+  // People sign in only through the handover.
   const branch = hostBranch()
   const runtime = branch && branchRuntimeFromEnv(process.env)
-  const providers = branch ? await openOnBranch(branch, options) : options
+  const providers = branch ? await openOnBranch(branch, options, hostBranchLogin()) : options
   const auth = runtime
     ? branchHandoverAuth(options.auth, runtime.origin ?? undefined)
     : options.auth
@@ -158,7 +159,7 @@ export async function createSixb<const TParams extends ParamsConfig = ParamsConf
     locale: options.locale,
     timeZone: options.timeZone,
     ontology: allSources,
-    broker: options.broker,
+    broker: (branch && options.broker?.withStorage?.(providers.storage)) || options.broker,
     storage: providers.storage,
     lakeStorage: providers.lakeStorage,
     lakeMaintenance: options.lakeMaintenance,

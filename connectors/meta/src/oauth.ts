@@ -52,8 +52,7 @@ export function createMetaAuthentication(
   options: FacebookLoginOptions,
   endpoints: MetaOAuthEndpoints
 ): ConnectorOAuth2Authentication {
-  assertNonEmpty(options.appId, "appId")
-  assertNonEmpty(options.appSecret, "appSecret")
+  assertAppOptions(options)
   const login = loginParameter(options)
 
   return {
@@ -62,6 +61,7 @@ export function createMetaAuthentication(
     pkce: "disabled",
 
     authorizationUrl(context, input) {
+      requireApp(options)
       const url = new URL(`${FACEBOOK_DIALOG_HOST}/${endpoints.graphVersion}/dialog/oauth`)
       url.searchParams.set("client_id", options.appId)
       url.searchParams.set("redirect_uri", context.redirectUri)
@@ -112,6 +112,7 @@ export function createMetaAuthentication(
     },
 
     async revoke(context, credentials) {
+      requireApp(options)
       // The user token is usually expired by the time a grant is revoked, so revoke as the app.
       const userId = credentials.authorizationContext?.userId
       if (!nonEmptyString(userId)) {
@@ -132,6 +133,26 @@ export function createMetaAuthentication(
         throw error
       }
     },
+  }
+}
+
+type AppCredentials = Pick<MetaOAuthConnectorOptions, "appId" | "appSecret">
+
+/** Left out or blank, `requireApp` reports it at sign-in: a project loads without them. */
+export function assertAppOptions(options: AppCredentials): void {
+  for (const field of ["appId", "appSecret"] as const) {
+    if (options[field] !== undefined && typeof options[field] !== "string") {
+      throw new Error(`[SixbMeta] ${field} must be a string.`)
+    }
+  }
+}
+
+/** Retryable: an absent app leaves every grant intact, so none needs reauthorization. */
+export function requireApp(options: AppCredentials): void {
+  for (const field of ["appId", "appSecret"] as const) {
+    if (!options[field]?.trim()) {
+      throw new ConnectorOAuthError("retryable", `[SixbMeta] ${field} must not be empty.`)
+    }
   }
 }
 
@@ -158,6 +179,7 @@ export async function exchangeFacebookLoginCode(
   endpoints: MetaOAuthEndpoints,
   code: string
 ): Promise<{ readonly accessToken: string; readonly userId: string; readonly expiresIn?: number }> {
+  requireApp(options)
   const exchanged = await graphRequest(context, options, endpoints, "code exchange", {
     method: "POST",
     path: "oauth/access_token",

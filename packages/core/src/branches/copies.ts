@@ -67,6 +67,7 @@ export function copyAskedFor(requestedBy: string, now: Date) {
     requestedBy,
     wanted: "kept",
     takenAt: null,
+    login: null,
     attempt: null,
     error: null,
     lastUsedAt: now,

@@ -14,7 +14,6 @@ const GRANT = {
 
 describe("Canva connector", () => {
   test.each([
-    ["a client secret", { clientSecret: " " }, "clientSecret must not be empty"],
     ["scopes", { scopes: [] }, "scopes must name at least one Canva scope"],
     [
       "distinct scopes",
@@ -24,6 +23,29 @@ describe("Canva connector", () => {
     ["a positive timeout", { timeoutMs: 0 }, "timeoutMs must be an integer >= 1"],
   ] as const)("requires %s", (_label, options, message) => {
     expect(() => canva({ ...OPTIONS, ...options })).toThrow(message)
+  })
+
+  test("loads with an absent client, which signing in and refreshing name", async () => {
+    const calls = recordFetch(() => json({}))
+
+    for (const field of ["clientId", "clientSecret"] as const) {
+      for (const absent of [undefined, " "] as string[]) {
+        const { authentication } = canva({ ...OPTIONS, [field]: absent })
+        const authorization = { ...CONTEXT, redirectUri: "https://api.example/callback" }
+
+        expect(() => authentication.authorizationUrl(authorization, { state: "s" })).toThrow(field)
+
+        // Any kind but retryable would mark the grant as needing a new sign-in.
+        const error = await Promise.resolve(
+          authentication.refresh(CONTEXT, { accessToken: "access", refreshToken: "refresh" })
+        ).catch((caught: unknown) => caught)
+        expect(error).toMatchObject({
+          kind: "retryable",
+          message: `[SixbCanva] ${field} must not be empty.`,
+        })
+      }
+    }
+    expect(calls).toHaveLength(0)
   })
 
   test("offers the user and team of the grant as the account to connect", async () => {

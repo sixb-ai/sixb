@@ -8,7 +8,13 @@ import { createAdsClient } from "./ads/client"
 import { createDisplayClient } from "./display/client"
 import { createTiktokDisplayHttp } from "./display/http"
 import { getDisplayProfile } from "./display/resources"
-import { assertNonEmpty, createTiktokHttp, fixedTokenSource } from "./http"
+import {
+  assertClient,
+  assertNonEmpty,
+  clientCredentials,
+  createTiktokHttp,
+  fixedTokenSource,
+} from "./http"
 import { createTiktokAuthentication } from "./oauth"
 import { createOrganicClient } from "./organic/client"
 import type { TiktokAdsClient, TiktokDisplayClient, TiktokOrganicClient } from "./types/client"
@@ -121,6 +127,7 @@ async function discoverOrganicAccount(
   options: TiktokOrganicConnectorOptions,
   credentials: ConnectorOAuthCredentials
 ): Promise<readonly ConnectorAccountCandidate[]> {
+  assertClient(options)
   const http = await createTiktokHttp(context, options, fixedTokenSource(credentials.accessToken))
   const tokenInfo = await http.post<OrganicTokenInfo>(
     "tt_user/token_info/get/",
@@ -151,6 +158,7 @@ async function discoverAdvertisers(
   options: TiktokAdsConnectorOptions,
   credentials: ConnectorOAuthCredentials
 ): Promise<readonly ConnectorAccountCandidate[]> {
+  assertClient(options)
   const http = await createTiktokHttp(context, options, fixedTokenSource(credentials.accessToken))
   const result = await http.get<AdvertiserListData>("oauth2/advertiser/get/", {
     app_id: options.appId,
@@ -170,16 +178,19 @@ function validateOptions(options: TiktokConnectorOptions): void {
     throw new Error("[SixbTikTok] timeoutMs must be a positive number.")
   }
 
+  // Left out or blank, signing in and refreshing report them: a project loads without them.
+  for (const [field, value] of Object.entries(clientCredentials(options))) {
+    if (value !== undefined && typeof value !== "string") {
+      throw new Error(`[SixbTikTok] ${field} must be a string.`)
+    }
+  }
+
   if (options.api === "organic") {
-    assertNonEmpty(options.clientId, "clientId")
-    assertNonEmpty(options.clientSecret, "clientSecret")
     assertNonEmpty(options.authorizationUrl, "authorizationUrl")
     return
   }
 
   if (options.api === "display") {
-    assertNonEmpty(options.clientKey, "clientKey")
-    assertNonEmpty(options.clientSecret, "clientSecret")
     const scopes = options.scopes
     if (scopes?.length === 0) {
       throw new Error("[SixbTikTok] scopes must contain at least one scope.")
@@ -188,7 +199,5 @@ function validateOptions(options: TiktokConnectorOptions): void {
     return
   }
 
-  assertNonEmpty(options.appId, "appId")
-  assertNonEmpty(options.secret, "secret")
   if (options.scope !== undefined) assertNonEmpty(options.scope, "scope")
 }

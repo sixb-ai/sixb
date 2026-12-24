@@ -7,8 +7,9 @@ import {
   type ConnectorOAuthCredentials,
   ConnectorOAuthError,
   type OAuthConnectorAdapter,
+  resolveWebhookVerification,
 } from "@sixb/core"
-import { createTokenSource, validateAuth } from "./auth"
+import { createTokenSource, validateAuthOptions } from "./auth"
 import { createMicrosoftOAuth } from "./auth/oauth"
 import { createMicrosoftClient, type MicrosoftClient } from "./client"
 import { type ClientStateSource, personalClientState } from "./client-state"
@@ -37,10 +38,10 @@ export function microsoft(
 }
 
 function microsoftApplication(options: MicrosoftConnectorOptions): MicrosoftConnector {
-  validateAuth(options.auth)
+  validateAuthOptions(options.auth)
   validateNotifications(options)
   const timeoutMs = validTimeout(options.timeoutMs)
-  const secret = options.webhookSecret
+  const secret = configuredSecret(options.webhookSecret)
   return {
     type: "microsoft",
     webhooks:
@@ -72,7 +73,7 @@ function microsoftApplication(options: MicrosoftConnectorOptions): MicrosoftConn
 function microsoftOAuth(options: MicrosoftOAuthConnectorOptions): MicrosoftOAuthConnector {
   validateNotifications(options)
   const timeoutMs = validTimeout(options.timeoutMs)
-  const secret = options.webhookSecret
+  const secret = configuredSecret(options.webhookSecret)
   const { authentication, discoverAccounts } = createMicrosoftOAuth(options.auth.oauth, timeoutMs)
   return {
     type: "microsoft",
@@ -202,13 +203,26 @@ function restOptions(
 function validateNotifications(
   options: MicrosoftConnectorOptions | MicrosoftOAuthConnectorOptions
 ): void {
-  if (options.webhookSecret !== undefined) validateWebhookSecret(options.webhookSecret)
+  // Blank counts as unset: subscribing reports it.
+  const secret = configuredSecret(options.webhookSecret)
+  if (secret !== undefined) validateWebhookSecret(secret)
   if (options.onEvent !== undefined && typeof options.onEvent !== "function") {
     throw new MicrosoftConfigurationError("onEvent must be a function.")
   }
-  if (options.onEvent && options.webhookSecret === undefined) {
-    throw new MicrosoftConfigurationError("webhookSecret is required when onEvent is configured.")
+  if (options.onEvent) {
+    resolveWebhookVerification(
+      {
+        connector: "SixbMicrosoft",
+        verifies: "each notification's clientState",
+        credentialOption: "`webhookSecret` on `microsoft()`",
+      },
+      { credential: secret }
+    )
   }
+}
+
+function configuredSecret(secret: string | undefined): string | undefined {
+  return secret?.trim() ? secret : undefined
 }
 
 function validTimeout(timeoutMs = 30_000): number {
