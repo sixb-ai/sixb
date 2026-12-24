@@ -398,6 +398,33 @@ describe("supervisor", () => {
     expect(performance.now() - started).toBeLessThan(2_000)
   }, 10_000)
 
+  // A deploy stops the previous workers this way, and must not cut their runs short. Reproduce: drop
+  // the `drain` branch from `handleRequest`; each is then killed 200 ms in.
+  test("lets workers finish what they run when a stop drains them", async () => {
+    const slow = {
+      ...runs("workers", "workers"),
+      args: [
+        "-e",
+        'process.on("SIGTERM", () => setTimeout(() => { console.log("finished"); process.exit(0) }, 1_000)); setInterval(() => {}, 1_000); console.log("listening")',
+      ],
+      instances: 2,
+      killTimeoutMs: 200,
+    }
+    const { manifest } = await startSlot({ services: [slow] })
+    const logs = () =>
+      Promise.all(
+        [0, 1].map((index) =>
+          readFile(join(manifest.logDir, `northline-workers-${index}.log`), "utf8")
+        )
+      )
+    await until(logs, (texts) => texts.every((text) => text.includes("listening")))
+
+    await sendSupervisorCommand(manifest, "stop", { service: "workers", drain: true })
+
+    await until(logs, (texts) => texts.every((text) => text.includes("exit code=")))
+    for (const text of await logs()) expect(text).toContain("exit code=0")
+  })
+
   // Reproduce: remove the final awaited writeState() in stopManaged(). The stop response then
   // overtakes the held state write, leaving status at "stopping" after a successful command.
   test("publishes the stopped state before acknowledging stop", async () => {

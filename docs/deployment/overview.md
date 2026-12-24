@@ -76,11 +76,14 @@ Run each needed command as a separate managed process or container:
 | --- | --- |
 | `bun sixb serve web` | Serve your built app, HTTP API, WebSockets, and API docs on one port (pass `--api-only` to serve the API alone). |
 | `bun sixb serve orchestrator` | Run cron schedules, dispatch event-triggered work, and keep the project healthy. |
-| `bun sixb serve worker-group` | Run workers for the project's registered work, [lake cleanup](../datasets/overview.md#storage-maintenance) and [ingested changes](../datasets/ingestion.md) included. |
+| `bun sixb serve agents` | Run the agent's turns and the agent steps of workflows. Only for a project that uses them. |
+| `bun sixb serve worker` | Run all other background work: syncs, pipelines, projections, workflows, rendering, [storage maintenance](../datasets/overview.md#storage-maintenance) and [ingested changes](../datasets/ingestion.md). |
 
 Keep the orchestrator running even when the project has no schedules: it starts what events trigger, repairs triggers that were lost, purges expired records, and requests lake cleanup.
 
-Start the web server, then the workers, then the orchestrator. Stop them in this order too: the web server, the workers once they have finished their work, and the orchestrator last, a few seconds later, so that it reads what the workers reported as they stopped.
+Agents have a process of their own because someone waits on each turn: a heavy pipeline next to it doesn't slow it down.
+
+Start the web server, then the agents and the worker, then the orchestrator. Stop them in this order too: the web server, the agents and the worker once they have finished their work, and the orchestrator last, a few seconds later, so that it reads what they reported as they stopped.
 
 In development, `bun sixb dev` starts these services together. Use the separate commands in production so your process manager can restart and scale them independently.
 
@@ -88,7 +91,7 @@ In development, `bun sixb dev` starts these services together. Use the separate 
 
 Two versions of your project don't run side by side when the new one brings storage migrations: stop every process of the old one first, the orchestrator last. [`sixb deploy`](servers.md) does this for you.
 
-API, worker, and orchestrator processes apply storage migrations at startup. If your release step already ran them, pass `--no-migrate` or set `SIXB_SKIP_MIGRATION=1` on those processes.
+Every service applies storage migrations at startup. If your release step already ran them, pass `--no-migrate` or set `SIXB_SKIP_MIGRATION=1` on those processes.
 
 PostgreSQL serializes concurrent migrations. With SQLite, run migrations separately before starting multiple processes against the same file.
 
@@ -97,11 +100,11 @@ PostgreSQL serializes concurrent migrations. With SQLite, run migrations separat
 A process sizes its dataset engine, and how many pipelines and syncs it runs at once, from the memory it can use:
 
 - **In a container with a memory limit**: all of it. Run one service per container.
-- **Otherwise**: a third of the machine's, so that the web server, the orchestrator and the workers fit on one server.
+- **Otherwise**: a third of the machine's, so that the services fit on one server.
 
-When another number of Sixb processes share that memory, set `SIXB_HOST_PROCESSES` to it on each one: `1` for workers alone on their server, for example. [`sixb deploy`](servers.md) does this for you, and gives each worker its own [memory limit](servers.md#services).
+When another number of Sixb processes share that memory, set `SIXB_HOST_PROCESSES` to it on each one: `1` for workers alone on their server, for example. [`sixb deploy`](servers.md) does this for you, and gives the worker its own [memory limit](servers.md#services).
 
-Workers also use the temporary directory of their system, for the rows of a dataset that have to wait for others while its objects are updated, and for the index of a large dataset's rows while a new version is compared with it (up to 150 bytes a row, for each projection that runs). Give it as much room as your largest dataset, on a disk rather than a `tmpfs`, or set `TMPDIR` to a directory that has it. [`sixb deploy`](servers.md) sets it to `/var/tmp`, since `/tmp` is a `tmpfs` on Debian 13.
+The worker also uses the temporary directory of their system, for the rows of a dataset that have to wait for others while its objects are updated, and for the index of a large dataset's rows while a new version is compared with it (up to 150 bytes a row, for each projection that runs). Give it as much room as your largest dataset, on a disk rather than a `tmpfs`, or set `TMPDIR` to a directory that has it. [`sixb deploy`](servers.md) sets it to `/var/tmp`, since `/tmp` is a `tmpfs` on Debian 13.
 
 ## Database connections
 
@@ -111,24 +114,25 @@ Each process opens at most a fixed number of PostgreSQL connections, set by its 
 | --- | --- |
 | `serve web` | 8 |
 | `serve orchestrator` | 6 |
-| `serve worker-group`, `serve worker` | 12 |
+| `serve agents` | 6 |
+| `serve worker` | 12 |
 | Each running [branch](branches.md): its sandbox, or `sixb dev --branch` | 6 |
 | Anything else (`sixb dev`, scripts) | 20 |
 
-Add up the processes, and count the old ones while a deploy replaces them: [`sixb deploy`](servers.md) starts the new web server and workers beside the old ones, which finish what they run for up to 5 minutes. The orchestrator is never doubled.
+Add up the processes, and count the old ones while a deploy replaces them: [`sixb deploy`](servers.md) starts the new web server and agents beside the old ones, which finish what they run for up to 5 minutes. The orchestrator and the worker are never doubled.
 
 | Services | Connections | During a deploy |
 | --- | --- | --- |
-| orchestrator, workers | 18 | 30 |
 | web, orchestrator | 14 | 22 |
-| web, orchestrator, workers | 26 | 46 |
-| web, orchestrator, 2 worker instances | 38 | 70 |
+| web, orchestrator, worker | 26 | 34 |
+| web, orchestrator, agents, worker | 32 | 46 |
+| web, orchestrator, agents, 2 worker instances | 44 | 58 |
 
-A running branch connects to production's database, where its data is: count each one beside production's processes, and the `branches` worker that runs them, a worker of 12.
+A running branch connects to production's database, where its data is: count each one beside production's processes.
 
-DigitalOcean's managed PostgreSQL with 2 GB of memory allows 47 connections: production's three services, deploys included (46), and no branches. The `branches` worker alone takes 12, and 24 during a deploy. With 4 GB (97 connections), production and the `branches` worker take 70 during a deploy, its copies up to 8 more, and 3 running branches fit beside them (96). `SIXB_BRANCHES_WORKER_CONCURRENCY` caps the branches the worker runs at once, 4 by default; a `sixb dev --branch` counts beside them.
+DigitalOcean's managed PostgreSQL with 2 GB of memory allows 47 connections: production's four services, deploys included (46), and no branches. With 4 GB (97 connections), production takes 46 during a deploy, copies of branches up to 8 more, and 7 running branches fit beside them (96). The worker runs up to 4 branches at once; [`--concurrency branches=<count>`](../cli/overview.md#worker-options) changes that. A `sixb dev --branch` counts beside them.
 
-On a larger database, give a process more with `SIXB_DB_CONNECTIONS`: workers that run many projections, for example.
+On a larger database, give a process more with `SIXB_DB_CONNECTIONS`: a worker that runs many projections, for example.
 
 ```ts
 services: {
@@ -140,11 +144,11 @@ services: {
 - **Provider options**: `PostgresStorage({ max })` and `DuckLakeStorage({ maxConcurrentOperations })` win over a service's number. With `SIXB_DB_CONNECTIONS`, a process whose options need more stops at startup and says how many to set.
 - **More than 4 lake operations**: `SIXB_DB_CONNECTIONS` gives the lake 4 at most, and refuses a `maxConcurrentOperations` above it. Leave it unset and set both options: the process then opens `max`, plus 2, plus 2 for each lake operation.
 - **A catalog elsewhere**: the lake's share is counted even when its catalog lives on another database. Leave `SIXB_DB_CONNECTIONS` out and set `max` to give the pool those connections.
-- **Branch copies**: while it copies a branch's data, the `branches` worker opens up to 4 more for each copy, two copies at a time: 8 at most. Give it a larger budget to copy faster: with `SIXB_DB_CONNECTIONS=30`, a copy runs on 4 lanes and opens up to 10 more.
+- **Branch copies**: while it copies a branch's data, the worker opens up to 4 more for each copy, two copies at a time: 8 at most. Give it a larger budget to copy faster: with `SIXB_DB_CONNECTIONS=30`, a copy runs on 4 lanes and opens up to 10 more.
 - **Live text on a branch**: with `PostgresBroker`, a branch holds up to 2 more while someone follows an agent reply or a shared artifact there, and keeps 1 of them afterwards. Leave room for them when you count branches.
 - **Slow work**: transactions, searches, lists and counts leave one connection of each pool free, so opening an object and `/ready` stay fast beside them. From a pool of 4, slow searches always leave room for an edit too, and waiting edits for a list.
 
-Each connection's `application_name` says which service opened it, such as `sixb workers`, and `sixb workers lake` for the lake's catalog, so `pg_stat_activity` shows where they go.
+Each connection's `application_name` says which service opened it, such as `sixb worker`, and `sixb worker lake` for the lake's catalog, so `pg_stat_activity` shows where they go.
 
 ### Behind PgBouncer
 
@@ -169,7 +173,7 @@ ALTER ROLE app IN DATABASE app SET jit = off;
 
 ## Scaling and health
 
-API and browser services can run multiple replicas. Workers can also scale through replicas or [concurrency settings](../cli/overview.md#worker-options).
+The web server, the agents and the worker can each run as several replicas. On one machine, raise their [concurrency](../cli/overview.md#worker-options) first.
 
 Run only **one orchestrator** per project. Multiple instances can duplicate work. Two orchestrators overlapping during a rollout are safe: each cron occurrence is recorded once, so it starts one run.
 

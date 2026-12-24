@@ -9,7 +9,7 @@ Sixb packages are versioned independently. Each release entry names the packages
 - PostgreSQL tells idle workers of queued work, so a run starts at once instead of at the next look,
   and a run whose worker died is taken over as soon as its lease ends.
 - `sixb serve` runs several pipelines and syncs at once when the lake has a PostgreSQL catalog: 2 of
-  each in `serve worker-group`, up to 4 with `SIXB_DB_CONNECTIONS`.
+  each, up to 4 with `SIXB_DB_CONNECTIONS`.
 - One run of a pipeline runs at a time: a source that changes while a run computes is read by the next
   run, instead of by one beside it that could fail and leave the output stale. Different pipelines
   still run side by side.
@@ -44,6 +44,11 @@ Sixb packages are versioned independently. Each release entry names the packages
 - The agent keeps a sub-agent's question in the conversation, where it read it. Each request then
   starts with exactly what the one before sent, so the provider's prompt cache holds, instead of
   being lost from that point on.
+- Agents run in a process of their own, `sixb serve agents`, so a heavy pipeline or sync no longer slows
+  a chat down. `sixb serve worker` runs all other background work in one process.
+- `sixb deploy` no longer runs two sets of workers at once: the old ones finish what they run, for up
+  to five minutes, then the new ones start. A deploy needs less memory, and as many database
+  connections as before.
 - With `sixb deploy`, a worker that runs out of memory stops alone. Each one has its own memory limit,
   and the app and the orchestrator keep running while it restarts. Before, the whole deployment could
   stop with it. Workers also give way to the app when the server's CPU is busy.
@@ -67,10 +72,28 @@ Sixb packages are versioned independently. Each release entry names the packages
   fails after the migration, it starts the previous release's web server alone, so that your app
   answers: people can read, but saving a change fails, and queued work waits. Fix the release and
   deploy again.
+- Agents and the other background work are now two commands, and one worker runs every type:
+
+  | Before | Now |
+  | --- | --- |
+  | `sixb serve worker-group`, `sixb serve worker <type>` | `sixb serve worker`, and `sixb serve agents` for agents |
+  | `sixb serve worker branches` | `sixb serve worker --branches` |
+  | `SIXB_AGENT_WORKER_CONCURRENCY` | `sixb serve agents --concurrency <count>` |
+  | `SIXB_<TYPE>_WORKER_CONCURRENCY` | `sixb serve worker --concurrency <type>=<count>` |
+  | `services.workers.types` | Remove it. `services.workers.branches: true` for `branches` |
+  | `services.workers.concurrency.agent` | `services.agents.concurrency` |
+
+  The old ones stop with an error that names the new one. `sixb deploy` starts the agents without a
+  change to `sixb.deploy.ts`, in a project that uses them. A project that runs its own processes has
+  to add `sixb serve agents`: no turn runs without it.
+- Settings under `services.workers` no longer reach the agents. Repeat the `env` they need, and
+  `process.maxMemory`, under `services.agents`.
+- A chat that runs during this upgrade gets about a minute to finish: the previous release decides
+  that. From the next deploy on, it gets five.
 - Each process keeps its PostgreSQL connections within a budget: 8 for `serve web`, 6 for
-  `serve orchestrator`, 12 for workers, 6 for a running branch, which reaches production's
+  `serve orchestrator`, 6 for `serve agents`, 12 for `serve worker`, 6 for a running branch, which reaches production's
   database, and 20 elsewhere. The storage's pool and the lake's operations default to what it
-  leaves, so a deployment's three services take 26, and 46 during a deploy. Set
+  leaves, so a deployment's four services take 32, and 46 during a deploy. Set
   `SIXB_DB_CONNECTIONS` to give a process more; options that don't fit it stop the process at
   startup. See [Database connections](docs/deployment/overview.md#database-connections).
 - PostgreSQL 14 is the oldest version supported.
@@ -92,12 +115,12 @@ Sixb packages are versioned independently. Each release entry names the packages
 - Drop `streamRetention` entries for `__events` and `__logs`: they have no effect.
 - A pipeline run whose input dataset has no version yet ends `cancelled`, with the code
   `pipeline.inputs_not_ready`, instead of `failed`.
-- To keep one pipeline or sync at a time, pass `--concurrency` or set
-  `SIXB_PIPELINE_WORKER_CONCURRENCY` and `SIXB_SYNC_WORKER_CONCURRENCY`.
+- To keep one pipeline or sync at a time, pass `--concurrency pipeline=1 --concurrency sync=1` to
+  `sixb serve worker`, or set `services.workers.concurrency` in `sixb.deploy.ts`.
 - On PostgreSQL, a process runs several workflows and projections at once instead of 1: its pool
-  less 2 for workflows, and half of that for projections, at most 2 per core. `serve worker-group`
-  runs 4 and 2, and more with `SIXB_DB_CONNECTIONS`. To keep one at a time, set
-  `SIXB_WORKFLOW_WORKER_CONCURRENCY=1` and `SIXB_PROJECTION_WORKER_CONCURRENCY=1`.
+  less 2 for workflows, and half of that for projections, at most 2 per core. `serve worker` runs
+  4 and 2, and more with `SIXB_DB_CONNECTIONS`. To keep one at a time, set the `workflow` and
+  `projection` concurrency to 1.
 - While a projection runs, some objects show the new version and others the previous one, and a run
   that fails keeps what it applied. Objects with many links get them in the commits right after
   their own, 5,000 at a time, and lose them in those before. A workflow that needs the whole version

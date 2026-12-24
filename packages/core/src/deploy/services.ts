@@ -11,12 +11,12 @@ import type {
 const SERVICES = {
   web: "http",
   orchestrator: "singleton",
+  agents: "agents",
   workers: "workers",
-} as const satisfies Record<DeployServiceName, "http" | "singleton" | "workers">
+} as const satisfies Record<DeployServiceName, "http" | "singleton" | "agents" | "workers">
 
 const WORKER_TYPES = {
   sync: true,
-  agent: true,
   pipeline: true,
   projection: true,
   workflow: true,
@@ -29,6 +29,11 @@ const WORKER_TYPES = {
 export const DEPLOY_SERVICES = Object.keys(SERVICES) as DeployServiceName[]
 
 export const DEPLOY_WORKER_TYPES = Object.keys(WORKER_TYPES) as DeployWorkerType[]
+
+/** What each service is to a target: how it starts beside the previous release, and stops. */
+export function deployServiceKind(service: DeployServiceName): (typeof SERVICES)[typeof service] {
+  return SERVICES[service]
+}
 
 export function isDeployHttpService(service: DeployServiceName): service is DeployHttpServiceName {
   return SERVICES[service] === "http"

@@ -67,6 +67,9 @@ describe("a worker's memory limit", () => {
   })
 
   test("is at least half of the server", () => {
+    const agents = service("agents", "agents")
+
+    expect(workerMemoryBytes(workers, [web, orchestrator, agents, workers], 4 * GIB)).toBe(2 * GIB)
     expect(workerMemoryBytes(workers, [web, orchestrator, workers], 2 * GIB)).toBe(GIB)
   })
 

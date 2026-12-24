@@ -24,7 +24,7 @@ import { type LoadedSixbHost, loadSixbFromEntry } from "../lib/loadSixb"
 import { stopQuietly } from "../lib/role-lifecycle"
 import { startSixbRuntime, stopSixbProviders } from "../lib/runtime"
 import { generateProjectTypes } from "../lib/typegen"
-import { resolveSubagentConcurrency, resolveWorkerConcurrency } from "../lib/worker-concurrency"
+import { resolveDevConcurrency, resolveSubagentConcurrency } from "../lib/worker-concurrency"
 import { devView, renderCliError, renderStatic, startTask } from "../ui"
 
 export interface DevOptions {
@@ -47,7 +47,7 @@ export async function runDevRuntime(options: DevOptions = {}) {
   // A branch runs as production does, with production's NODE_ENV: whatever started it set it.
   if (!process.env.SIXB_BRANCH) process.env.NODE_ENV = "development"
 
-  const workerConcurrency = resolveWorkerConcurrency(options.concurrency)
+  const concurrency = resolveDevConcurrency(options.concurrency)
   const subagents = resolveSubagentConcurrency({
     perWorker: options.subagentConcurrency,
     perRun: options.subagentConcurrencyPerRun,
@@ -159,8 +159,9 @@ export async function runDevRuntime(options: DevOptions = {}) {
         },
         stop: () => server.stop({ timeoutMs: 0 }),
       },
-      agentApiBaseUrl: topology.publicOrigin,
-      workerConcurrency,
+      publicOrigin: topology.publicOrigin,
+      agentConcurrency: concurrency.agents,
+      workerConcurrency: concurrency.workers,
       ...subagents,
     })
     abort.signal.throwIfAborted()
@@ -172,14 +173,9 @@ export async function runDevRuntime(options: DevOptions = {}) {
       wsUrl: apiEventsUrl(topology),
       appUrl: devApp.mount ? servedUrl(topology) : null,
       workers: [
-        { type: "agent", worker: runtime.agentWorker },
-        { type: "projection", worker: runtime.projectionWorker },
-        { type: "pipeline", worker: runtime.pipelineWorker },
-        { type: "workflow", worker: runtime.workflowWorker },
-        { type: "sync", worker: runtime.syncWorker },
-        { type: "lake", worker: runtime.lakeWorker },
-        { type: "render", worker: runtime.renderWorker },
-      ].flatMap(({ type, worker }) => (worker ? [{ type, concurrency: worker.concurrency }] : [])),
+        ...(runtime.agents ? [{ type: "agent", concurrency: runtime.agents.concurrency }] : []),
+        ...(runtime.worker?.running ?? []),
+      ],
       warnings: [
         ...(branch
           ? branchNotice(branch.takenAt, apiUrl(topology), { header: hosted !== null })

@@ -145,7 +145,7 @@ export function roleView({
   storage,
   warnings = [],
 }: {
-  /** The command that started it, such as `api` or `worker-group`. */
+  /** The command that started it, such as `web` or `worker`. */
   command: string
   name: string
   items: readonly KeyValueItem[]

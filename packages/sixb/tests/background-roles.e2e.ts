@@ -15,13 +15,13 @@ function fixtureEntry(name: string): string {
   return resolve(import.meta.dir, "fixtures", name, "sixb.config.ts")
 }
 
-const WORKER_GROUP_TIMEOUT_MS = 30_000
+const ROLE_TIMEOUT_MS = 30_000
 const CLAIM_TIMEOUT_MS = 10_000
 
 /**
- * Starts the group, waits until each expected worker type has looked for work, then stops
- * it. A worker claims as it starts, before the group reports ready, so the set of types that
- * claimed is final by then: a type missing from it was never started.
+ * Starts the role, waits until each expected worker type has looked for work, then stops it. A
+ * worker claims as it starts, before the role reports ready, so the set of types that claimed is
+ * final by then: a type missing from it was never started.
  */
 async function startThenStop(
   args: readonly string[],
@@ -72,53 +72,49 @@ function claimedWorkerTypes(logEntries: Array<Record<string, unknown>>): Set<str
 }
 
 // Each test runs its own process with its own log, so they run together.
-describe("sixb serve worker-group (e2e)", () => {
+describe("the background roles (e2e)", () => {
   test.concurrent(
-    "starts all registered worker types by default",
+    "sixb serve worker starts everything but the agents",
     async () => {
-      const { ready, logEntries } = await startThenStop(["worker-group"], "worker-group", [
-        "sync",
-        "pipeline",
-        "projection",
-        "agent",
-      ])
+      const everything = ["sync", "pipeline", "projection"]
+      const { ready, logEntries } = await startThenStop(["worker"], "background-work", everything)
 
       expect(ready).toBe(true)
+      expect([...claimedWorkerTypes(logEntries)].sort()).toEqual([...everything].sort())
       // Brings the storage schema up to date at startup, like every other role that reads
-      // or writes through it. Co-hosting workers in one process does not change that.
+      // or writes through it.
       expect(logEntries).toContainEqual({ type: "storage:migrate" })
-      // Same startup budget the single-purpose roles are held to: co-hosting several
-      // workers in one process must not make that process attach the lake catalog at boot,
+      // Every worker in one process must not make that process attach the lake catalog at boot,
       // which is what made starting every role at once stampede a shared DuckLake.
       expect(logEntries.some((entry) => entry.type === "lake:assert")).toBe(false)
       // Clean shutdown closes storage and lake storage.
       expect(logEntries).toContainEqual({ type: "storage:close" })
       expect(logEntries).toContainEqual({ type: "lake-storage:close" })
     },
-    WORKER_GROUP_TIMEOUT_MS
+    ROLE_TIMEOUT_MS
   )
 
   test.concurrent(
-    "starts only the selected worker types",
+    "sixb serve agents starts the agents alone",
     async () => {
-      const { ready, logEntries } = await startThenStop(
-        ["worker-group", "sync", "agent", "--concurrency", "sync=2", "--concurrency", "agent=6"],
-        "worker-group",
-        ["sync", "agent"]
-      )
+      const { ready, logEntries } = await startThenStop(["agents"], "background-work", ["agent"])
 
       expect(ready).toBe(true)
-      // Each worker's concurrency is `worker-registry.test.ts`'s to prove: most claim one run at a
-      // time, so a claim no longer shows it.
-      const claimed = claimedWorkerTypes(logEntries)
-      expect(claimed.has("sync")).toBe(true)
-      expect(claimed.has("agent")).toBe(true)
-      // Registered, but not named on the command line.
-      expect(claimed.has("pipeline")).toBe(false)
-      expect(claimed.has("projection")).toBe(false)
+      expect([...claimedWorkerTypes(logEntries)]).toEqual(["agent"])
       expect(logEntries).toContainEqual({ type: "storage:close" })
-      expect(logEntries).toContainEqual({ type: "lake-storage:close" })
     },
-    WORKER_GROUP_TIMEOUT_MS
+    ROLE_TIMEOUT_MS
+  )
+
+  // A deployment starts it before it knows, and starts again what ends. Reproduce: return early
+  // from runAgents in a project without agents.
+  test.concurrent(
+    "sixb serve agents stays up in a project without agents",
+    async () => {
+      const { ready, exitCode } = await startThenStop(["agents"], "prod-roles", [])
+
+      expect({ ready, exitCode }).toEqual({ ready: true, exitCode: 0 })
+    },
+    ROLE_TIMEOUT_MS
   )
 })

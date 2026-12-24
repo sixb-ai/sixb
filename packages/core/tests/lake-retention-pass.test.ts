@@ -183,7 +183,7 @@ describe("the lake-retention pass", () => {
 })
 
 describe("a request nobody answers", () => {
-  // Separate `sixb serve worker <type>` processes leave no one able to tell at startup. Reproduce:
+  // No process can tell at startup whether a worker runs anywhere. Reproduce:
   // drop the `status` check from run in lake-retention-pass.ts.
   test("says so in the orchestrator's output", async () => {
     const warn = spyOn(console, "warn").mockImplementation(() => {})
@@ -193,7 +193,7 @@ describe("a request nobody answers", () => {
     await settle()
     await loop.stop()
 
-    expect(String(warn.mock.calls[0])).toContain("no lake worker has run it")
+    expect(String(warn.mock.calls[0])).toContain("no worker has run it")
   })
 
   test("says nothing when a worker answers", async () => {

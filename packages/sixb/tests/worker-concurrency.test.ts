@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { SixbCliError } from "../src/lib/errors"
 import {
-  resolveSingleWorkerConcurrency,
+  resolveAgentConcurrency,
+  resolveDevConcurrency,
   resolveSubagentConcurrency,
   resolveWorkerConcurrency,
 } from "../src/lib/worker-concurrency"
@@ -8,9 +10,6 @@ import {
 const environmentVariables = [
   "SIXB_SYNC_WORKER_CONCURRENCY",
   "SIXB_AGENT_WORKER_CONCURRENCY",
-  "SIXB_PIPELINE_WORKER_CONCURRENCY",
-  "SIXB_PROJECTION_WORKER_CONCURRENCY",
-  "SIXB_WORKFLOW_WORKER_CONCURRENCY",
   "SIXB_SUBAGENT_CONCURRENCY",
   "SIXB_SUBAGENT_CONCURRENCY_PER_RUN",
 ] as const
@@ -18,6 +17,16 @@ const environmentVariables = [
 const originalEnvironment = Object.fromEntries(
   environmentVariables.map((name) => [name, process.env[name]])
 ) as Record<(typeof environmentVariables)[number], string | undefined>
+
+function refusal(run: () => unknown): SixbCliError {
+  try {
+    run()
+  } catch (error) {
+    if (error instanceof SixbCliError) return error
+    throw error
+  }
+  throw new Error("Expected the call to throw a SixbCliError.")
+}
 
 describe("worker concurrency configuration", () => {
   beforeEach(() => {
@@ -35,50 +44,61 @@ describe("worker concurrency configuration", () => {
   })
 
   test("leaves worker defaults in authority when nothing is configured", () => {
-    expect(resolveSingleWorkerConcurrency("agent", undefined)).toEqual({})
+    expect(resolveAgentConcurrency(undefined)).toBeUndefined()
     expect(resolveWorkerConcurrency()).toEqual({})
+    expect(resolveDevConcurrency()).toEqual({ agents: undefined, workers: {} })
   })
 
-  test("resolves a scalar for a single worker and lets the flag win over its environment", () => {
-    process.env.SIXB_AGENT_WORKER_CONCURRENCY = "3"
-
-    expect(resolveSingleWorkerConcurrency("agent", undefined)).toEqual({ agent: 3 })
-    expect(resolveSingleWorkerConcurrency("agent", "8")).toEqual({ agent: 8 })
-  })
-
-  test("does not validate an environment value replaced by a typed CLI override", () => {
-    process.env.SIXB_AGENT_WORKER_CONCURRENCY = "invalid"
-
-    // Reverting to environment-first parsing makes this throw before the valid override is read.
-    expect(resolveWorkerConcurrency(["agent=8"])).toEqual({ agent: 8 })
-  })
-
-  test("combines per-worker environments and repeatable typed overrides", () => {
-    process.env.SIXB_AGENT_WORKER_CONCURRENCY = "3"
-    process.env.SIXB_SYNC_WORKER_CONCURRENCY = "2"
-    process.env.SIXB_WORKFLOW_WORKER_CONCURRENCY = "4"
-
-    expect(resolveWorkerConcurrency(["agent=8", "projection=5", "agent=10"])).toEqual({
-      agent: 10,
-      sync: 2,
+  test("reads a count per worker type, the last one of a type twice named", () => {
+    expect(resolveWorkerConcurrency(["sync=8", "projection=5", "sync=10"])).toEqual({
+      sync: 10,
       projection: 5,
-      workflow: 4,
     })
+    expect(resolveAgentConcurrency("8")).toBe(8)
+    // `sixb dev` runs both.
+    expect(resolveDevConcurrency(["agent=4", "sync=2"])).toEqual({
+      agents: 4,
+      workers: { sync: 2 },
+    })
+  })
+
+  test("points agents given to the worker to their own command", () => {
+    const failure = refusal(() => resolveWorkerConcurrency(["agent=8"]))
+
+    expect(failure.message).toContain("`sixb serve worker` runs no agents")
+    expect(failure.remediation).toContain("sixb serve agents --concurrency <count>")
+  })
+
+  // A variable that silently stopped working would leave a server at its default. Reproduce: drop
+  // `refuseRemovedVariables`.
+  test("refuses a removed variable, and names what replaces it", () => {
+    process.env.SIXB_SYNC_WORKER_CONCURRENCY = "2"
+    const sync = refusal(() => resolveWorkerConcurrency())
+    expect(sync.message).toContain("SIXB_SYNC_WORKER_CONCURRENCY is no longer read")
+    expect(sync.remediation).toContain("sixb serve worker --concurrency sync=<count>")
+    expect(sync.remediation).toContain("services.workers.concurrency")
+
+    delete process.env.SIXB_SYNC_WORKER_CONCURRENCY
+    process.env.SIXB_AGENT_WORKER_CONCURRENCY = "2"
+    expect(refusal(() => resolveAgentConcurrency("8")).remediation).toContain(
+      "services.agents.concurrency"
+    )
   })
 
   test("rejects malformed, zero, fractional, and unsafe concurrency values", () => {
     for (const value of ["", "0", "-1", "1.5", "many", "9007199254740992"]) {
-      expect(() => resolveSingleWorkerConcurrency("sync", value)).toThrow(
-        "Invalid worker concurrency"
-      )
+      expect(() => resolveAgentConcurrency(value)).toThrow("Invalid worker concurrency")
     }
   })
 
   test("rejects malformed mappings and unknown worker types", () => {
-    expect(() => resolveWorkerConcurrency(["agent"])).toThrow("type=count")
+    for (const value of ["sync", "=2", "sync=2=3"]) {
+      expect(() => resolveWorkerConcurrency([value])).toThrow("type=count")
+    }
     expect(() => resolveWorkerConcurrency(["unknown=2"])).toThrow(
-      "Unknown worker concurrency type 'unknown'"
+      "Unknown worker concurrency type 'unknown'. Available: projection,"
     )
+    expect(() => resolveDevConcurrency(["unknown=2"])).toThrow("Available: agent, projection,")
   })
 
   test("resolves the agent worker's child agents per worker and per turn", () => {

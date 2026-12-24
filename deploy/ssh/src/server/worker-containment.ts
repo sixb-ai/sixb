@@ -3,7 +3,8 @@ import { join } from "node:path"
 import { isWorker, type ProcessServiceManifest } from "./manifest"
 
 /**
- * Keeps a worker's memory and CPU use away from the web server and the orchestrator beside it.
+ * Keeps a worker's memory and CPU use away from the web server, the orchestrator and the agents
+ * beside it.
  *
  * Each worker instance runs in its own cgroup with a memory limit. One that reaches it is stopped by
  * the kernel and restarted by the supervisor; nothing outside that cgroup can be picked. The worker
@@ -13,7 +14,7 @@ import { isWorker, type ProcessServiceManifest } from "./manifest"
  * where the other services start too:
  *
  *   sixb-<name>@blue.service/
- *     main/        the supervisor, web, the orchestrator, scripts
+ *     main/        the supervisor, web, the orchestrator, agents, scripts
  *     workers-0/   memory.max
  *
  * This needs cgroup v2 and `Delegate=yes` in the slot's unit.
@@ -33,8 +34,8 @@ const OTHER_PROCESS_MEMORY = 750 * MIB
 const WORKER_NICE = 10
 
 /**
- * The highest score: when the whole server runs out of memory, as it can while a deploy runs the old
- * and the new workers, the kernel stops a worker first. The other services have
+ * The highest score: when the whole server runs out of memory, as it can while a deploy runs two web
+ * servers, the kernel stops a worker first. The other services have
  * systemd's default, 200 at most.
  */
 const WORKER_OOM_SCORE = 1000

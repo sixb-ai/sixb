@@ -3,7 +3,7 @@
  * It sets `SIXB_ROLE` before it loads the project, so the providers the project constructs size
  * themselves for it.
  */
-export type ProcessRole = "web" | "orchestrator" | "worker" | "worker-group"
+export type ProcessRole = "web" | "orchestrator" | "agents" | "worker"
 
 /**
  * The connections a process may open to its storage's database, and how they divide between its
@@ -46,17 +46,17 @@ const MIN_CONNECTIONS = 6
 
 /**
  * A role's connections, unless `SIXB_DB_CONNECTIONS` says otherwise. The web server gets a pool of 4,
- * for a few edits and searches at once beside the reads that must stay fast. Workers get a pool of
- * 6, which runs a few projections and workflows at once beside 2 lake operations. A deployed project
- * runs a web server, an orchestrator and a worker group: 26 connections together, and 46 while a
- * deploy starts the next web server and workers beside the ones that drain, which a managed
- * PostgreSQL of 2 GB (47 connections) holds.
+ * for a few edits and searches at once beside the reads that must stay fast. The worker gets a pool
+ * of 6, which runs a few projections and workflows at once beside 2 lake operations. Agents get the
+ * fewest that divide: a turn mostly waits on its model. A deployed project runs one of each: 32
+ * connections together, and 46 while a deploy starts the next web server and agents beside the ones
+ * that drain, which a managed PostgreSQL of 2 GB (47 connections) holds.
  */
 const ROLE_CONNECTIONS: Readonly<Record<ProcessRole, number>> = {
   web: 8,
   orchestrator: 6,
+  agents: 6,
   worker: 12,
-  "worker-group": 12,
 }
 
 /**
@@ -76,8 +76,8 @@ const BRANCH_CONNECTIONS = 6
 const APPLICATION_NAMES: Readonly<Record<ProcessRole, string>> = {
   web: "sixb web",
   orchestrator: "sixb orchestrator",
+  agents: "sixb agents",
   worker: "sixb worker",
-  "worker-group": "sixb workers",
 }
 
 type Env = Readonly<Record<string, string | undefined>>
@@ -130,7 +130,7 @@ export function readConnectionBudget(env: Env = process.env): ConnectionBudget {
 }
 
 /**
- * The name this process's connections carry, `sixb workers`, or `sixb` outside a role. Undefined
+ * The name this process's connections carry, `sixb worker`, or `sixb` outside a role. Undefined
  * when `PGAPPNAME` names them: PostgreSQL's clients read it themselves.
  */
 export function readApplicationName(env: Env = process.env): string | undefined {

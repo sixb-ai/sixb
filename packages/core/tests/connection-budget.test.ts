@@ -39,17 +39,27 @@ describe("a process's database connections", () => {
     expect(budget({})).toEqual({ connections: 20, stated: false, source: "the default" })
     expect(budget({ SIXB_ROLE: "web" }).connections).toBe(8)
     expect(budget({ SIXB_ROLE: "orchestrator" }).connections).toBe(6)
-    expect(budget({ SIXB_ROLE: "worker" }).connections).toBe(12)
-    expect(budget({ SIXB_ROLE: "worker-group" })).toEqual({
+    expect(budget({ SIXB_ROLE: "agents" }).connections).toBe(6)
+    expect(budget({ SIXB_ROLE: "worker" })).toEqual({
       connections: 12,
       stated: false,
-      source: "the worker-group role's default",
+      source: "the worker role's default",
     })
     expect(budget({ SIXB_ROLE: "web", SIXB_DB_CONNECTIONS: " 30 " })).toEqual({
       connections: 30,
       stated: true,
       source: "SIXB_DB_CONNECTIONS=30",
     })
+  })
+
+  // A managed PostgreSQL of 2 GB takes 47. A deploy runs both web servers and both sets of agents,
+  // while the orchestrator and the worker move: the old one stops before the new one starts.
+  test("fit a small managed PostgreSQL, through a deploy too", () => {
+    const of = (role: string) => readConnectionBudget({ SIXB_ROLE: role }).connections
+    const running = of("web") + of("orchestrator") + of("agents") + of("worker")
+
+    expect(running).toBe(32)
+    expect(running + of("web") + of("agents")).toBeLessThanOrEqual(47)
   })
 
   test("are a branch's on a branch, whatever the role, unless SIXB_DB_CONNECTIONS says", () => {
@@ -67,7 +77,7 @@ describe("a process's database connections", () => {
       source: "a branch's default",
       onBranch: true,
     })
-    expect(budget({ ...branch, SIXB_ROLE: "worker-group" }).connections).toBe(6)
+    expect(budget({ ...branch, SIXB_ROLE: "worker" }).connections).toBe(6)
     expect(budget({ ...branch, SIXB_DB_CONNECTIONS: "10" })).toEqual({
       connections: 10,
       stated: true,
@@ -87,7 +97,7 @@ describe("a process's database connections", () => {
       "SIXB_DB_CONNECTIONS=5 is too few: a process needs at least 6"
     )
     expect(() => readConnectionBudget({ SIXB_ROLE: "toString" })).toThrow(
-      "[Sixb] SIXB_ROLE is 'toString', which is no role of `sixb serve` (web, orchestrator, worker, worker-group). Unset it: `sixb serve` sets it for the process it starts."
+      "[Sixb] SIXB_ROLE is 'toString', which is no role of `sixb serve` (web, orchestrator, agents, worker). Unset it: `sixb serve` sets it for the process it starts."
     )
   })
 
@@ -109,7 +119,8 @@ describe("a process's database connections", () => {
   test("carry the role's name, so pg_stat_activity tells the processes apart", () => {
     expect(readApplicationName({})).toBe("sixb")
     expect(readApplicationName({ SIXB_ROLE: "web" })).toBe("sixb web")
-    expect(readApplicationName({ SIXB_ROLE: "worker-group" })).toBe("sixb workers")
+    expect(readApplicationName({ SIXB_ROLE: "agents" })).toBe("sixb agents")
+    expect(readApplicationName({ SIXB_ROLE: "worker" })).toBe("sixb worker")
     expect(readApplicationName({ SIXB_ROLE: "web", PGAPPNAME: "shop" })).toBeUndefined()
   })
 })

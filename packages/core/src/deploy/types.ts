@@ -45,11 +45,14 @@ export type DeployHttpServiceName = "web"
 /** The services that must run as exactly one process: a second would duplicate their work. */
 export type DeploySingletonServiceName = "orchestrator"
 
-export type DeployServiceName = DeployHttpServiceName | DeploySingletonServiceName | "workers"
+export type DeployServiceName =
+  | DeployHttpServiceName
+  | DeploySingletonServiceName
+  | "agents"
+  | "workers"
 
 export type DeployWorkerType =
   | "sync"
-  | "agent"
   | "pipeline"
   | "projection"
   | "workflow"
@@ -61,6 +64,9 @@ export interface DeployServicesConfig {
   readonly web?: boolean | DeployHttpServiceConfig
   /** Always runs: everything else relies on it, so it can be adjusted but never turned off. */
   readonly orchestrator?: DeploySingletonServiceConfig
+  /** Runs agent turns, apart from the workers. Runs in a project that uses agents. */
+  readonly agents?: boolean | DeployAgentsConfig
+  /** Runs all other background work, such as syncs and pipelines, in one process. */
   readonly workers?: boolean | DeployWorkersConfig
 }
 
@@ -80,12 +86,17 @@ export interface DeploySingletonServiceConfig {
   readonly process?: DeployProcessOptions
 }
 
+export interface DeployAgentsConfig {
+  /** Agent turns the process runs at once. Defaults to 8. */
+  readonly concurrency?: number
+  /** Added to the deployment's `env` for the agents only. */
+  readonly env?: DeployEnv
+  readonly process?: DeployProcessOptions
+}
+
 export interface DeployWorkersConfig {
-  /**
-   * The worker types to run. `"all"`, the default, runs every type the project registers work
-   * for.
-   */
-  readonly types?: readonly DeployWorkerType[] | "all"
+  /** Also runs the project's git branches next to production. */
+  readonly branches?: boolean
   /** Jobs each worker type runs at once inside one process. */
   readonly concurrency?: Readonly<Partial<Record<DeployWorkerType, number>>>
   /** Added to the deployment's `env` for the workers only. */
@@ -222,7 +233,7 @@ export interface DeployCommand {
 
 export interface DeployReleaseService {
   readonly name: string
-  readonly kind: "http" | "singleton" | "workers" | "script"
+  readonly kind: "http" | "singleton" | "agents" | "workers" | "script"
   readonly command: DeployCommand
   /** The complete environment: the release's, then the service's own additions. */
   readonly env: DeployEnv

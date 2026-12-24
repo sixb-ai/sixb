@@ -7,12 +7,14 @@ import type { Readable } from "node:stream"
 import { openProcessLog, processLogPath, rotateLogIfLarge } from "./logs"
 import {
   controlDir,
+  finishesItsWork,
   isExclusiveService,
   isWorker,
   loadProcessManifest,
   type ProcessManifest,
   type ProcessServiceManifest,
   responseDir,
+  saveProcessManifest,
   statePath,
   withEveryService,
 } from "./manifest"
@@ -45,7 +47,7 @@ const SAMPLE_INTERVAL_MS = 5_000
 const MAX_RESTART_DELAY_MS = 30_000
 /** How often a restarted web server is asked whether the rest may start, once a second. */
 const HELD_BACK_READY_ATTEMPTS = 15
-/** How long a retiring slot's `api` and `workers` may finish their work once its service stops. */
+/** How long a retiring release's web server, agents and workers may finish their work. */
 const DRAIN_TIMEOUT_MS = 300_000
 /** SIGINT comes this long before SIGKILL, so a draining role can still record its partial work. */
 export const INTERRUPT_LEAD_MS = 10_000
@@ -59,6 +61,8 @@ interface SupervisorRequest {
   readonly id: string
   readonly type: SupervisorCommand
   readonly service?: string
+  /** For a stop: whether its processes get the whole drain window, as when their slot retires. */
+  readonly drain?: boolean
 }
 
 interface SupervisorResponse {
@@ -108,7 +112,7 @@ interface CpuSample {
 /**
  * Runs every process one slot's manifest lists, restarting any that exit, and answers control
  * requests. One per slot, started by the slot's `systemd --user` service; stopping that service
- * lets the HTTP services and workers finish their work for up to five minutes.
+ * lets the web server, the agents and the workers finish their work for up to five minutes.
  *
  * Requests arrive as files in `run/control` followed by `SIGUSR2`, so a caller needs nothing but
  * the file system and the supervisor's pid from `run/state.json`. The supervisor answers in
@@ -122,7 +126,11 @@ export async function runSupervisor(manifestPath: string): Promise<void> {
 export async function sendSupervisorCommand(
   manifest: Pick<ProcessManifest, "runDir">,
   type: SupervisorCommand,
-  options: { readonly service?: string; readonly timeoutMs?: number } = {}
+  options: {
+    readonly service?: string
+    readonly drain?: boolean
+    readonly timeoutMs?: number
+  } = {}
 ): Promise<string> {
   const state = await readProcessState(statePath(manifest))
   if (!state || !isPidRunning(state.supervisorPid)) {
@@ -137,6 +145,7 @@ export async function sendSupervisorCommand(
       id,
       type,
       ...(options.service ? { service: options.service } : {}),
+      ...(options.drain ? { drain: true } : {}),
     })}\n`
   )
   process.kill(state.supervisorPid, "SIGUSR2")
@@ -421,7 +430,9 @@ class Supervisor {
     const names = new Set(services.map((service) => service.name))
     const running = [...this.managed.values()].filter((managed) => names.has(managed.service.name))
 
-    if (request.type !== "start") {
+    if (request.drain) {
+      await this.drain(running)
+    } else if (request.type !== "start") {
       for (const managed of running) await this.stopManaged(managed)
     }
     if (request.type !== "stop") {
@@ -453,7 +464,7 @@ class Supervisor {
 
     // From here on, systemd and a reboot start them too.
     this.manifest = withEveryService(this.manifest)
-    await writeFileAtomically(this.manifestPath, `${JSON.stringify(this.manifest, null, 2)}\n`)
+    await saveProcessManifest(this.manifestPath, this.manifest)
     for (const desired of desiredInstances({ ...this.manifest, services: heldBack })) {
       await this.startInstance(desired.service, desired.instance)
     }
@@ -508,19 +519,23 @@ class Supervisor {
     this.shuttingDown = true
     if (this.sampleTimer) clearInterval(this.sampleTimer)
 
-    // A slot stops when it retires: its HTTP services and workers finish what they are doing.
-    await Promise.all(
-      [...this.managed.values()].map((managed) =>
-        this.stopManaged(
-          managed,
-          isExclusiveService(managed.service)
-            ? managed.service.killTimeoutMs
-            : drainKillTimeoutMs(managed.service.killTimeoutMs)
-        )
-      )
-    )
+    // A slot stops when it retires: what runs in it finishes first.
+    await this.drain([...this.managed.values()])
     await this.writeState()
     this.resolveStopped?.()
+  }
+
+  /** Stops them together, those that take work with the whole drain window to finish it. */
+  private async drain(running: readonly ManagedInstance[]): Promise<void> {
+    await Promise.all(
+      running.map((managed) => {
+        const { killTimeoutMs } = managed.service
+        return this.stopManaged(
+          managed,
+          finishesItsWork(managed.service) ? drainKillTimeoutMs(killTimeoutMs) : killTimeoutMs
+        )
+      })
+    )
   }
 
   /**
@@ -674,6 +689,7 @@ function parseRequest(value: unknown): SupervisorRequest {
     id: request.id,
     type: request.type as SupervisorCommand,
     ...(typeof request.service === "string" ? { service: request.service } : {}),
+    ...(request.type === "stop" && request.drain === true ? { drain: true } : {}),
   }
 }
 

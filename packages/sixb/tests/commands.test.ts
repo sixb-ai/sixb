@@ -79,12 +79,9 @@ describe("sixb command line", () => {
     }
     expect(output).not.toContain("--concurrency <value>")
 
-    const worker = await runInProcess(() => renderHelp(helpFor(["serve", "worker"])))
-    const workerOutput = worker.output.replace(/\s+/g, " ")
-    expect(workerOutput).toContain("--concurrency <value>")
-    expect(workerOutput).toContain("--subagent-concurrency-per-run <count>")
-    expect(workerOutput).not.toContain("--type <type>")
-    expect(workerOutput).not.toContain("--worker <type>")
+    const agents = await runInProcess(() => renderHelp(helpFor(["serve", "agents"])))
+    expect(agents.output).toContain("--concurrency <value>")
+    expect(agents.output).toContain("--subagent-concurrency-per-run <count>")
   })
 
   // `@sixb/cli` can't import this package, so it keeps its own list to word an error by.
@@ -113,7 +110,7 @@ describe("sixb command line", () => {
 
     const help = await runInProcess(() => renderHelp(serveHelp.help))
 
-    expect(help.output).toContain("sixb serve <web|orchestrator|worker|worker-group> [options]")
+    expect(help.output).toContain("sixb serve <web|orchestrator|agents|worker> [options]")
     expect(help.output).not.toContain("Real-time digital twin framework")
   })
 
@@ -123,10 +120,11 @@ describe("sixb command line", () => {
     [["auth", "status"], "Unknown command 'auth'"],
     [["create", "my-project"], "Unknown command 'create'"],
     [["check", "--unknown-option"], "Unknown option '--unknown-option'"],
-    [["serve", "worker"], "Invalid arguments for 'serve worker'"],
     [["serve", "worker", "--type", "pipeline"], "Unknown option '--type'"],
-    [["serve", "worker", "sync", "--concurrency"], "--concurrency requires a value"],
-    [["serve", "worker-group", "sync", "--concurrency"], "--concurrency requires a value"],
+    [["serve", "worker", "--concurrency"], "--concurrency requires a value"],
+    [["serve", "worker", "sync"], "'sixb serve worker sync' was removed. Run 'sixb serve worker'"],
+    [["serve", "worker-group"], "'sixb serve worker-group' was removed. Run 'sixb serve worker'"],
+    [["serve", "worker-group", "agent"], "and 'sixb serve agents' for agents."],
   ])("rejects %j before running a command", (args, message) => {
     const error = usageError(args)
 
@@ -134,15 +132,9 @@ describe("sixb command line", () => {
     expect(error.message).toContain(message)
   })
 
-  test("shows the worker types when the type is missing", () => {
-    expect(usageError(["serve", "worker"]).help?.usage).toContain(
-      "<sync|agent|pipeline|projection|workflow>"
-    )
-  })
-
   test("keeps the whole value of an equals-form option", () => {
-    // Splitting on every `=` truncates this to 3, which passes validation and starts the worker.
-    expect(parseCliArgs(["serve", "worker", "sync", "--concurrency=3=4"])).toMatchObject({
+    // Splitting on every `=` truncates this to 3, which passes validation and starts the role.
+    expect(parseCliArgs(["serve", "agents", "--concurrency=3=4"])).toMatchObject({
       options: { concurrency: "3=4" },
     })
   })
@@ -235,11 +227,11 @@ describe("sixb command line", () => {
     expect(output).toContain("sixb check")
   })
 
-  // Reproduce: pass `concurrency: undefined` to runWorker in src/index.ts, or skip
+  // Reproduce: pass `concurrency: undefined` to runAgents in src/index.ts, or skip
   // `renderCliError` in its catch.
   test.concurrent("hands a command its flags, and prints the failure it throws", async () => {
     const entry = resolve(import.meta.dir, "fixtures", "valid-project", "sixb.config.ts")
-    const result = await runCli(["serve", "worker", "sync", "--entry", entry, "--concurrency=3=4"])
+    const result = await runCli(["serve", "agents", "--entry", entry, "--concurrency=3=4"])
 
     expect(result.exitCode).toBe(1)
     expect(result.stdout).toContain("Invalid worker concurrency '3=4'")

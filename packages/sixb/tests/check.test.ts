@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { resolve } from "node:path"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
 import { runCheck } from "../src/commands/check"
 import { lakeFixture } from "./fixtures/lake-project/sixb.config"
 import { runCliToCompletion } from "./shared/cli-process"
@@ -16,8 +18,11 @@ afterEach(() => {
   lakeFixture.events = []
 })
 
-function check(fixture: string) {
-  return runInProcess(() => runCheck({ entry: fixtureEntry(fixture) }))
+function check(fixture: string, env: Record<string, string> = {}) {
+  return runInProcess(() => {
+    Object.assign(process.env, env)
+    return runCheck({ entry: fixtureEntry(fixture) })
+  })
 }
 
 describe("sixb check", () => {
@@ -62,19 +67,19 @@ describe("sixb check", () => {
     )
   })
 
-  // No process can tell what the others run, so storage is what notices separate
-  // `sixb serve worker` processes without `lake`. Reproduce: drop `lakeWorkerWarnings` from
+  // No process can tell what the others run, so storage is what notices a deployment without a
+  // worker. Reproduce: drop `lakeWorkerWarnings` from
   // commands/check.ts.
   test("warns when requests for lake cleanup go unanswered", async () => {
     lakeFixture.unansweredRequest = true
 
     const result = await check("lake-project")
 
-    expect(result.output).toContain("no lake worker has run it")
+    expect(result.output).toContain("no worker has run it")
     expect(result.exitCode).toBe(0)
   })
 
-  // A project on `sixb serve web` with no lake worker. Reproduce: drop `stalledIngestDatasets` from
+  // A project on `sixb serve web` with no worker. Reproduce: drop `stalledIngestDatasets` from
   // commands/check.ts.
   test("names the datasets whose ingested changes nothing writes", async () => {
     lakeFixture.stalledIngest = true
@@ -102,7 +107,24 @@ describe("sixb check", () => {
     const result = await check("lake-project")
 
     expect(result.output).toMatch(/✓ \S+ is healthy/)
-    expect(result.output).not.toContain("lake worker")
+    expect(result.output).not.toContain("no worker has run it")
+  })
+
+  // A deploy asks, to start no process for what the project has not. Reproduce: drop
+  // `writeNeededServices` from commands/check.ts.
+  test("writes which services the project needs where a deploy asks for it", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "sixb-check-needed-"))
+    const path = join(dir, ".sixb", "needed-services.json")
+
+    try {
+      await check("lake-project", { SIXB_NEEDED_SERVICES: path })
+      expect(await Bun.file(path).json()).toEqual({ agents: false })
+
+      await check("background-work", { SIXB_NEEDED_SERVICES: path })
+      expect(await Bun.file(path).json()).toEqual({ agents: true })
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 
   // The process boundary: a deploy gated on `sixb check` needs the process to end. This fixture's

@@ -67,7 +67,7 @@ A server runs one deployment.
 
 ### Services
 
-Set `web` or `workers` to `false` to turn it off, or pass an object to adjust a service:
+Set `web`, `agents` or `workers` to `false` to turn it off, or pass an object to adjust a service:
 
 ```ts
 export default defineDeploy({
@@ -76,23 +76,25 @@ export default defineDeploy({
   target: new SshTarget({ host: "203.0.113.10" }),
   services: {
     web: { domain: "shop.example.com" },
+    agents: { concurrency: 4 },
     workers: {
       concurrency: { sync: 4 },
-      process: { instances: 2, maxMemory: "1G" },
+      process: { maxMemory: "3G" },
     },
   },
 })
 ```
 
-The orchestrator always runs, and cannot be turned off: it runs cron schedules, starts what events trigger, ends runs no worker will take back, repairs agent turns and approvals a crash left behind, and requests [storage maintenance](../datasets/overview.md#storage-maintenance), which runs in the `lake` worker. A worker takes back a run that lost its worker; the orchestrator ends one lost for a week, or left running by an older version. A projection run is never ended that way: a run for a newer dataset version replaces it. The `lake` worker also writes the changes [`ingest`](../datasets/ingestion.md) stores; without it they wait, and Console › Lake health shows them. `sixb deploy` warns when a deployment leaves the `lake` worker out.
+The orchestrator always runs, and cannot be turned off: it runs cron schedules, starts what events trigger, ends runs no worker will take back, repairs agent turns and approvals a crash left behind, and requests [storage maintenance](../datasets/overview.md#storage-maintenance), which runs in the worker. A worker takes back a run that lost its worker; the orchestrator ends one lost for a week, or left running by an older version. A projection run is never ended that way: a run for a newer dataset version replaces it. The worker also writes the changes [`ingest`](../datasets/ingestion.md) stores; without it they wait, and Console › Lake health shows them. `sixb deploy` warns when `workers` is off.
 
 | Service | Settings |
 | --- | --- |
 | `web` | `domain`, `apiOnly` (serve the API without the app), `env`, `process` |
 | `orchestrator` | `env`, `process`. It always runs as one process. |
-| `workers` | `types` (default: every type the project registers work for), `concurrency` per type, `env`, `process` |
+| `agents` | `concurrency` (turns at once, 8 by default), `env`, `process`. It starts only when the project uses agents, and runs as one process. |
+| `workers` | `concurrency` per [type](../cli/overview.md#production-services), `branches` (`true` also runs the project's [branches](branches.md)), `env`, `process` |
 
-Each worker has a memory limit, so a job that needs too much memory stops only its worker, which starts again. The app and the orchestrator keep running. The limit is what remains after 750 MB for each other process, and the workers together always get at least half of the server: 2.5 GB on a 4 GB server. Set `maxMemory` on `workers` to change it. Workers also run at a lower CPU priority, so that the app stays fast while they are busy.
+The worker has a memory limit, so a job that needs too much memory stops only the worker, which starts again. The app, the agents and the orchestrator keep running. The limit is what remains after 750 MB for each other process, and always at least half of the server: 2 GB on a 4 GB server, or 2.5 GB without agents. Set `maxMemory` on `workers` to change it. The worker also runs at a lower CPU priority, so that the app and the agent stay fast while it is busy.
 
 `process` sets `maxMemory` (restart a process that grows past a size such as `"512M"`), `killTimeoutMs` (how long a stopping process may take; default 70000 for every service, which first waits up to 65 seconds for the Actions it is running and their effects, and 10000 for your own processes), and `restartDelayMs` (the wait before restarting a process that exited, growing with each restart; default 1000). For `workers` and your own processes, `instances` runs several copies.
 
@@ -144,19 +146,20 @@ A deploy:
 1. Checks the server.
 2. Unpacks the commit into its own `releases/<id>` folder, then installs the pinned Bun and the dependencies.
 3. [Writes `.env`](environment-variables.md#deploy) into the release if the project has a source, and runs `sixb build` (carrying one generation of hashed browser chunks forward, so open tabs never `404`).
-4. Runs `sixb check --migrate --lake` from the new release: it brings the storage schema up to date, checks every provider, and checks the lake's datasets.
-5. Starts the new release beside the live one, on its own ports, without its singletons (`orchestrator` and your processes). It waits for the API's `/ready`, and fails if a process exits in its first seconds.
-6. Moves Caddy's routes to the new release, then moves the singletons, and checks again.
-7. Lets the previous release finish its requests and agent turns for up to five minutes, then stops it. A deploy within those minutes gives it ten more seconds.
+4. Runs `sixb check --migrate --lake` from the new release: it brings the storage schema up to date, checks every provider, checks the lake's datasets, and tells the deploy whether the project uses agents.
+5. Starts the new release beside the live one, on its own ports, without what runs only once: the orchestrator, the workers and your processes. It waits for the API's `/ready`, and fails if a process exits in its first seconds.
+6. Moves Caddy's routes to the new release, then the orchestrator and your processes.
+7. Moves the workers: the previous ones finish what they run, for up to five minutes, then the new ones start. Queued work waits meanwhile, and a run that takes longer starts again on the new workers.
+8. Checks the services again, then lets the previous web server and agents finish their requests and turns for up to five minutes before it stops them. A deploy within those minutes gives it ten more seconds.
 
-Any failure before the routes move leaves the live release serving; a failure after it moves the routes and singletons back. Either way, the deploy says what failed. The server runs the deploy, so closing your laptop or losing the connection doesn't stop it: `sixb deploy status` shows the release once it ends. Two deploys of the same project never overlap; the second waits for the first.
+Any failure before the routes move leaves the live release serving; a failure after that moves everything back. Either way, the deploy says what failed. The server runs the deploy, so closing your laptop or losing the connection doesn't stop it: `sixb deploy status` shows the release once it ends. Two deploys of the same project never overlap; the second waits for the first.
 
 A release with storage migrations is the exception: the live release was built for the schema before them, so it stops while they run, and the new release starts cold once they're done. The cutover takes as long as the migrations and the new release's start, usually seconds. A [narrowed object type](object-type-changes.md) stops the live release the same way, while the deploy checks the stored objects against it. Once an [ontology migration](../ontology/migrations.md) run has started, the deploy only goes forward: a later failure leaves the previous release stopped until you deploy a fix.
 
 A failure after the services stopped starts the previous release's web server again, then the rest if `/ready` says the release still fits the database. If the database was already migrated, only the web server runs:
 
 - People can open the app and read, but saving a change or running an action can fail.
-- Workers, the orchestrator and your processes stay stopped, through a reboot too. The work they had queued waits, instead of failing on a database they don't know.
+- The agents, the workers, the orchestrator and your processes stay stopped, through a reboot too. The work they had queued waits, instead of failing on a database they don't know.
 - The deploy says so. Fix the new release and deploy again: that starts everything. To go back to the previous release, restore a backup from before the migration, then deploy its commit.
 
 If the database was away, `/ready` can't say either, and only the web server runs too. The deploy gives the reason. Once the database answers, deploy again, or run `sixb deploy restart`: it asks `/ready` again and starts the rest if the release fits. A release deployed with an older version restarts its web server only: deploy again.

@@ -20,11 +20,20 @@ import {
   SLOT_PORTS,
   slotLayout,
 } from "../src/layout"
-import { parseEvent, type ReleasePlan } from "../src/plan"
+import { parseEvent, type ReleasePlan, releaseStepLabels } from "../src/plan"
 import { releaseForSlot, renderProcessManifest } from "../src/render"
-import { isExclusiveService, loadProcessManifest } from "../src/server/manifest"
+import {
+  isExclusiveService,
+  loadProcessManifest,
+  type ProcessManifest,
+} from "../src/server/manifest"
 import type { Readiness } from "../src/server/readiness"
-import { carryAssets, type ReleaseHost, runRelease } from "../src/server/release"
+import {
+  carryAssets,
+  type ReleaseHost,
+  runRelease,
+  type SuperviseOptions,
+} from "../src/server/release"
 import type { ProcessState } from "../src/server/state"
 import { release } from "./fixtures/release"
 
@@ -80,6 +89,8 @@ class FakeServer implements ReleaseHost {
   migrationApplying = false
   /** Whether `sixb check --migrate` starts an ontology migration run: it writes the marker. */
   migrationRuns = false
+  /** What `sixb check --migrate` says the project has work for, or nothing at all. */
+  neededServices: Readonly<Record<string, boolean>> | null = null
   /** Makes `sixb check --migrate` fail, after starting its run when `migrationRuns`. */
   migrateFails = false
 
@@ -104,6 +115,11 @@ class FakeServer implements ReleaseHost {
       if (this.migrationRuns && marker) {
         await mkdir(dirname(marker), { recursive: true })
         await writeFile(marker, "migration_run\n")
+      }
+      const needed = options.env?.SIXB_NEEDED_SERVICES
+      if (this.neededServices && needed) {
+        await mkdir(dirname(needed), { recursive: true })
+        await writeFile(needed, JSON.stringify(this.neededServices))
       }
       return this.migrateFails ? 1 : 0
     }
@@ -165,9 +181,10 @@ class FakeServer implements ReleaseHost {
     runDir: string,
     command: string,
     service: string,
-    options: { readonly timeoutMs?: number } = {}
+    options: SuperviseOptions = {}
   ) {
-    const call = `${runDir.split("/").at(-1)} ${command} ${service}`
+    const slot = runDir.split("/").at(-1)
+    const call = `${slot} ${options.drain ? "drain" : command} ${service}`
     this.calls.push(call)
     this.timeouts.set(call, options.timeoutMs)
     if (this.refuses.has(call)) throw new Error(`refused: ${call}`)
@@ -307,6 +324,19 @@ async function runningIn(server: FakeServer, slot: DeploySlot): Promise<string[]
   return state!.instances.filter(({ status }) => status === "running").map(({ service }) => service)
 }
 
+/** The fixture's release with everything `sixb deploy` runs. */
+function fullRelease(): DeployRelease {
+  const orchestrator = release.services.find(({ name }) => name === "orchestrator")!
+  return {
+    ...release,
+    services: [
+      ...release.services,
+      { ...orchestrator, name: "agents", kind: "agents" },
+      { ...orchestrator, name: "workers", kind: "workers" },
+    ],
+  }
+}
+
 /** Releases a later deploy drained and the next one prunes. */
 async function oldReleases(...ids: string[]): Promise<void> {
   for (const id of ids) await mkdir(join(home, "northline", "releases", id), { recursive: true })
@@ -340,8 +370,12 @@ describe("a first deploy", () => {
       "Check services",
       "Update routes",
       "Move singletons",
+      "Move workers",
       "Retire previous release",
     ])
+    // `sixb deploy` marks the steps it was told to expect, and prints any other as plain output. The
+    // first four belong to the laptop and the bootstrap.
+    expect(releaseStepLabels(plan().release).slice(4)).toEqual(server.steps())
   })
 })
 
@@ -596,6 +630,113 @@ describe("a deploy beside the live release", () => {
     await runRelease(plan(), server, { home, user: "deploy" })
 
     expect((await readdir(layout.releasesDir)).sort()).toEqual(["r1", "r2"])
+  })
+})
+
+describe("agents and workers", () => {
+  // Two sets of workers take more database connections than a small PostgreSQL has, and twice the
+  // memory. Reproduce: let `isExclusiveService` leave the workers out, and green runs them beside
+  // blue's from the start.
+  test("starts green's workers once blue's have finished, and its agents at once", async () => {
+    const server = new FakeServer()
+    await liveInBlue(server, fullRelease())
+    let atRouting: string[] = []
+    const reload = server.reloadCaddy.bind(server)
+    server.reloadCaddy = async () => {
+      atRouting = await runningIn(server, "green")
+      return reload()
+    }
+
+    await runRelease(plan({ release: fullRelease() }), server, { home, user: "deploy" })
+
+    expect(atRouting).toEqual(["web", "agents"])
+    expect(server.calls.filter((call) => /^(blue|green) /.test(call))).toEqual([
+      "blue stop orchestrator",
+      "blue stop watcher",
+      "green start orchestrator",
+      "green start watcher",
+      "blue drain workers",
+      "green start workers",
+    ])
+    // Long enough for the whole window a supervisor gives them.
+    expect(server.timeouts.get("blue drain workers")).toBeGreaterThan(300_000)
+    // Blue's agents finish their turns as its slot stops, which the deploy does not wait for.
+    expect(await runningIn(server, "blue")).toEqual(["web", "agents"])
+  })
+
+  // Going back to an older release runs that release's server half, which reads the live manifest and
+  // refuses a kind it does not know. Reproduce: write the manifest as it is in
+  // `saveProcessManifest`, and `agents` is among the kinds.
+  test("leaves a manifest that a release from before the agents service can read", async () => {
+    const server = new FakeServer()
+
+    await runRelease(plan({ release: fullRelease() }), server, { home, user: "deploy" })
+
+    const layout = deploymentLayout({ home, user: "deploy", name: "northline" })
+    const path = slotLayout(layout, "blue").manifest
+    const saved = JSON.parse(await readFile(path, "utf8")) as ProcessManifest
+    const read = await loadProcessManifest(path)
+    const kinds = ({ services }: ProcessManifest) =>
+      Object.fromEntries(services.map(({ name, kind }) => [name, kind]))
+
+    expect(kinds(saved)).toEqual({ ...kinds(read), agents: "workers" })
+    expect(kinds(read).agents).toBe("agents")
+  })
+
+  // Reproduce: drop the undo that starts blue's workers, and nothing does the queued work.
+  test("goes back to blue's workers when green's do not stay up", async () => {
+    const server = new FakeServer()
+    await liveInBlue(server, fullRelease())
+    server.crashes.add("workers")
+
+    const error = await runRelease(plan({ release: fullRelease() }), server, {
+      home,
+      user: "deploy",
+    }).catch((failure: unknown) => failure)
+
+    expect(String(error)).toContain("workers did not stay up")
+    expect(String(error)).toContain("The previous release is still serving.")
+    expect(server.calls.slice(server.calls.indexOf("green start workers"))).toEqual([
+      "green start workers",
+      "green stop workers",
+      "blue start workers",
+      "green stop orchestrator",
+      "green stop watcher",
+      "blue start orchestrator",
+      "blue start watcher",
+      "reload caddy -> 3001",
+      "systemctl stop sixb-northline@green.service",
+    ])
+  })
+
+  // Reproduce: pass `plan.release` to `writeServiceFiles`.
+  test("starts no agents for a project that has none", async () => {
+    const server = new FakeServer()
+    await liveInBlue(server, fullRelease())
+    const layout = deploymentLayout({ home, user: "deploy", name: "northline" })
+    const deployed = async () =>
+      (await loadProcessManifest(slotLayout(layout, "green").manifest)).services.map(
+        ({ name }) => name
+      )
+
+    server.neededServices = { agents: false }
+    await runRelease(plan({ release: fullRelease() }), server, { home, user: "deploy" })
+
+    expect(await deployed()).toEqual(["web", "orchestrator", "watcher", "workers"])
+  })
+
+  // What `sixb check` says is not known: an older `sixb` writes nothing.
+  test("starts them when the project says it has some, or says nothing", async () => {
+    for (const needed of [{ agents: true }, null]) {
+      await rm(join(home, "northline"), { recursive: true, force: true })
+      const server = new FakeServer()
+      await liveInBlue(server, fullRelease())
+      server.neededServices = needed
+
+      await runRelease(plan({ release: fullRelease() }), server, { home, user: "deploy" })
+
+      expect(await runningIn(server, "green")).toContain("agents")
+    }
   })
 })
 

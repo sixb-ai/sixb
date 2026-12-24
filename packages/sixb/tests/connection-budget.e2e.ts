@@ -12,7 +12,7 @@ import { $, SQL } from "bun"
 // test's. Its own PostgreSQL, on a port Docker picks, so it runs beside the packages' suites.
 
 const PROCESS = join(import.meta.dir, "fixtures/connection-budget/process.ts")
-const WORKER_GROUP_CONNECTIONS = 12
+const WORKER_CONNECTIONS = 12
 const BRANCH_CONNECTIONS = 6
 
 const CONTAINER_BUDGET_MS = 90_000
@@ -40,25 +40,24 @@ afterAll(async () => {
   await $`docker rm -f ${container}`.quiet().nothrow()
 })
 
-// The process runs as a worker group, as `sixb serve worker-group` starts it, so its budget is the
-// role's: 12.
+// The process runs as the worker, as `sixb serve worker` starts it, so its budget is the role's: 12.
 //
 // Reproduce: size the pool `max ?? 10` in `PostgresStorage` again, or drop the budget from
 // `resolveMaxConcurrentOperations` in DuckLake, and the process opens more than 12. Drop
 // `readApplicationName` from either provider, and its connections go by the driver's name.
-test("a worker group's connections never pass its budget, and carry its name", async () => {
+test("the worker's connections never pass its budget, and carry its name", async () => {
   const database = await newDatabase("budget")
   const dataDir = await mkdtemp(join(tmpdir(), "sixb-connection-budget-"))
 
   try {
     const { peak, names } = await measure(
-      spawn({ SIXB_ROLE: "worker-group", BUDGET_DATABASE_URL: database, BUDGET_DATA_DIR: dataDir })
+      spawn({ SIXB_ROLE: "worker", BUDGET_DATABASE_URL: database, BUDGET_DATA_DIR: dataDir })
     )
 
-    expect(peak).toBeLessThanOrEqual(WORKER_GROUP_CONNECTIONS)
+    expect(peak).toBeLessThanOrEqual(WORKER_CONNECTIONS)
     // The load reached the budget: a process that opened fewer would pass the check above anyway.
-    expect(peak).toBeGreaterThanOrEqual(WORKER_GROUP_CONNECTIONS - 1)
-    expect([...names].sort()).toEqual(["sixb workers", "sixb workers lake"])
+    expect(peak).toBeGreaterThanOrEqual(WORKER_CONNECTIONS - 1)
+    expect([...names].sort()).toEqual(["sixb worker", "sixb worker lake"])
   } finally {
     await rm(dataDir, { recursive: true, force: true })
   }

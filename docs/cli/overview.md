@@ -122,10 +122,19 @@ Each command runs one service. See [Deployment](../deployment/overview.md) for t
 | --- | --- |
 | `sixb serve web` | Unified web server: built app, HTTP API, WebSockets, and OpenAPI docs on one port (`--api-only` serves the API without the app). |
 | `sixb serve orchestrator` | Run cron schedules, dispatch event-triggered work, and keep the project healthy. |
-| `sixb serve worker <type>` | Execute one kind of background job. |
-| `sixb serve worker-group [types...]` | Run several worker types in one process. |
+| `sixb serve agents` | Run the agent's turns and the agent steps of workflows. |
+| `sixb serve worker` | Run all other background work: syncs, pipelines, projections, workflows, storage maintenance and rendering. |
 
-Worker types are `agent`, `sync`, `pipeline`, `projection`, `workflow`, `lake`, and `render`, which pictures canvas boards, [prints designed documents to PDF](../artifacts/overview.md#print-a-document-to-pdf), and [derives posters, proxies and transcripts of videos and sounds](../artifacts/overview.md#videos-and-sounds) in the project's sandboxes. Actions have no worker: they run in the process that requests them. With no types, `worker-group` selects the project's registered work, `render` among it when the project has a sandbox provider.
+`sixb serve worker` starts the types of work your project has:
+
+| Type | Runs |
+| --- | --- |
+| `sync`, `pipeline`, `projection`, `workflow` | The ones your project defines. |
+| `lake` | [Storage maintenance](../datasets/overview.md#storage-maintenance) and [ingested changes](../datasets/ingestion.md). |
+| `render` | With a sandbox provider: pictures of canvas boards, [documents printed to PDF](../artifacts/overview.md#print-a-document-to-pdf), and [posters, proxies and transcripts of videos and sounds](../artifacts/overview.md#videos-and-sounds). |
+| `branches` | With `--branches`: the project's [branches](../deployment/branches.md). |
+
+Actions have no worker: they run in the process that requests them.
 
 Public-origin flags have matching environment variables:
 
@@ -136,36 +145,34 @@ Public-origin flags have matching environment variables:
 
 `sixb serve web` accepts `--trusted-proxies` to choose which proxies identify the client address; see [Run behind a proxy](../deployment/overview.md#run-behind-a-proxy).
 
-The web server, agent workers, render workers, and workers that create [download URLs](../server/overview.md#share-a-file-with-an-external-service) need `SIXB_PUBLIC_ORIGIN`. Flags override environment variables.
+The web server, the agents, and a worker that renders or creates [download URLs](../server/overview.md#share-a-file-with-an-external-service) need `SIXB_PUBLIC_ORIGIN`. Flags override environment variables.
 
 Schema-using services migrate storage and prepare declared query structures at startup. Unchanged query declarations are checked without rebuilding. Use `--no-migrate` or `SIXB_SKIP_MIGRATION=1` when `sixb db migrate` ran both steps in a separate release step. Initial PostgreSQL text backfills can block writes; allow maintenance time or prepare before starting the release.
 
 ## Worker options
 
-Set concurrency for one worker or per worker type in a group:
+Set how many jobs run at once, per type for the worker:
 
 ```bash
-sixb serve worker sync --concurrency 2
-sixb serve worker-group sync agent --concurrency sync=2 --concurrency agent=8
+sixb serve agents --concurrency 4
+sixb serve worker --concurrency sync=2 --concurrency pipeline=1
 ```
 
-Agent workers default to 8 concurrent jobs, lake workers to 4, render workers to 2, and other types to 1. `sixb serve` runs more of the other types when its providers allow it:
+`sixb serve agents` runs 8 turns at once by default. The worker runs 4 `lake` jobs, 2 `render` jobs, and one of each other type, or more when its providers allow it:
 
-| Workers | Default with `sixb serve` |
+| Type | Default with `sixb serve worker` |
 | --- | --- |
-| Pipelines, syncs | One per operation the [dataset storage](https://github.com/sixb-ai/sixb/tree/main/storage/ducklake#runtime-and-connections) runs at once: 2 for a lake with a PostgreSQL catalog in `serve worker-group`, up to 4 with more [connections](../deployment/overview.md#database-connections) and [memory](../deployment/overview.md#memory) |
-| Workflows | With PostgreSQL, its connection pool less 2: 4 in `serve worker-group`, whose pool is 6 of its [12 connections](../deployment/overview.md#database-connections) |
-| Projections | With PostgreSQL, half of the workflows, at most 2 per core: 2 in `serve worker-group` |
+| Pipelines, syncs | One per operation the [dataset storage](https://github.com/sixb-ai/sixb/tree/main/storage/ducklake#runtime-and-connections) runs at once: 2 for a lake with a PostgreSQL catalog, up to 4 with more [connections](../deployment/overview.md#database-connections) and [memory](../deployment/overview.md#memory) |
+| Workflows | With PostgreSQL, its connection pool less 2: 4, from a pool of 6 of the worker's [12 connections](../deployment/overview.md#database-connections) |
+| Projections | With PostgreSQL, half of the workflows, at most 2 per core: 2 |
 
-The same per-type options work with `sixb dev`.
-
-Set `SIXB_<TYPE>_WORKER_CONCURRENCY` to configure concurrency through the environment. Command flags take precedence. Replicas multiply the total concurrency.
+`sixb dev` takes the same `--concurrency <type>=<count>`, with `agent=<count>` for the agent's turns. With `sixb deploy`, set [`concurrency`](../deployment/servers.md#services) in `sixb.deploy.ts`. Each replica runs that many.
 
 The orchestrator indexes [vector profiles](../ontology/properties.md#configure-vector-search) and conversations for search, and checks on video generations, up to 8 at once. An embedding call the provider refuses over its rate limit waits and is sent again.
 
 Agent turns have no time or step limit: a turn runs until the agent answers or someone stops it. Set [AI limits](../models/usage-and-limits.md) to cap what a turn can spend.
 
-When the agent [delegates](../models/overview.md#it-delegates), its sub-agents run in the same worker as its turn. Each agent worker runs up to 4 sub-agents at once, and one turn keeps up to 4 at work. Change them with `--subagent-concurrency` and `--subagent-concurrency-per-run`, or `SIXB_SUBAGENT_CONCURRENCY` and `SIXB_SUBAGENT_CONCURRENCY_PER_RUN`, on the same commands.
+When the agent [delegates](../models/overview.md#it-delegates), its sub-agents run in the same process as its turn. Each process runs up to 4 sub-agents at once, and one turn keeps up to 4 at work. Change them with `--subagent-concurrency` and `--subagent-concurrency-per-run`, or `SIXB_SUBAGENT_CONCURRENCY` and `SIXB_SUBAGENT_CONCURRENCY_PER_RUN`, on `sixb serve agents` and `sixb dev`.
 
 ## Environment variables
 

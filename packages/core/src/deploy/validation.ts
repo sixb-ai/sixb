@@ -100,9 +100,25 @@ function services(value: unknown): void {
           instances: `The ${service} runs exactly one process: a second would duplicate its work.`,
         })
       }
+    } else if (service === "agents") {
+      knownKeys(options, ["concurrency", "env", "process"], path)
+      if (options.concurrency !== undefined) {
+        positiveInteger(options.concurrency, `${path}.concurrency`)
+      }
+      if (options.process !== undefined) {
+        processOptions(options.process, `${path}.process`, PROCESS_OPTIONS, {
+          instances: `Agents run in one process: raise ${path}.concurrency for more turns at once.`,
+        })
+      }
     } else {
-      knownKeys(options, ["types", "concurrency", "env", "process"], path)
-      if (options.types !== undefined) workerTypes(options.types, `${path}.types`)
+      knownKeys(options, ["branches", "concurrency", "env", "process"], path, {
+        types:
+          "The workers run every type the project registers work for, and agents run in the " +
+          "`agents` service. Remove the setting; for the branch worker, set `branches: true`.",
+      })
+      if (options.branches !== undefined && typeof options.branches !== "boolean") {
+        throw new Error(`[SixbDeploy] ${path}.branches must be a boolean.`)
+      }
       if (options.concurrency !== undefined) {
         workerConcurrency(options.concurrency, `${path}.concurrency`)
       }
@@ -140,31 +156,16 @@ function processes(value: unknown): void {
   }
 }
 
-function workerTypes(value: unknown, path: string): void {
-  if (value === "all") return
-  if (!Array.isArray(value) || value.length === 0) {
-    throw new Error(`[SixbDeploy] ${path} must be "all" or a non-empty list of worker types.`)
-  }
-  const seen = new Set<string>()
-  for (const workerType of value) {
-    if (workerType === "action") throw removedActionWorker(path)
-    if (!(DEPLOY_WORKER_TYPES as readonly unknown[]).includes(workerType)) {
-      throw new Error(
-        `[SixbDeploy] ${path} has unknown worker type ${JSON.stringify(workerType)}. ` +
-          `Available: ${DEPLOY_WORKER_TYPES.join(", ")}.`
-      )
-    }
-    if (seen.has(workerType)) {
-      throw new Error(`[SixbDeploy] ${path} lists ${workerType} more than once.`)
-    }
-    seen.add(workerType)
-  }
-}
-
 function workerConcurrency(value: unknown, path: string): void {
   const config = record(value, path)
   for (const [workerType, concurrency] of Object.entries(config)) {
     if (workerType === "action") throw removedActionWorker(path)
+    if (workerType === "agent") {
+      throw new Error(
+        `[SixbDeploy] ${path} names "agent", but agents run in their own service. ` +
+          "Set services.agents.concurrency."
+      )
+    }
     if (!(DEPLOY_WORKER_TYPES as readonly string[]).includes(workerType)) {
       throw new Error(
         `[SixbDeploy] ${path} has unknown worker type "${workerType}". ` +
