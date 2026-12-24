@@ -52,11 +52,7 @@ async function hostedHere(input: BranchHintInput, signal: AbortSignal): Promise<
   const api = await (input.api ?? signedInBranches)(signal)
   const listing = await api.list(signal)
 
-  // One being deleted takes no new copy.
-  const hosted = listing.branches.some(
-    (branch) => branch.name === name && branch.wanted !== "deleted"
-  )
-  return hosted ? BRANCH_HINT : null
+  return listing.branches.some((branch) => branch.name === name) ? BRANCH_HINT : null
 }
 
 /** Production's branches as the CLI's profile: loaded only once signed in. */

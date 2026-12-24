@@ -13,7 +13,7 @@ import {
 } from "@sixb/core"
 import { createSessionCredential } from "@sixb/core/internal/auth"
 import { BRANCH_KEY_HEADER, branchNamespaceName } from "@sixb/core/internal/branches"
-import type { HostedBranchCopyRecord } from "@sixb/core/storage"
+import type { HostedBranchRecord } from "@sixb/core/storage"
 import { createSixbApi, SixbServer } from "../src/server"
 import { branchable, hostOnBranch } from "./helpers"
 
@@ -186,53 +186,30 @@ export async function signIn(storage: InMemoryStorage) {
   }
 }
 
-export function readyBranch(url: string) {
+/** The domain previews are served under, and where that branch's is. */
+export const PREVIEW_DOMAIN = "shop-preview.test"
+export const PREVIEW_ORIGIN = `https://${branchNamespaceName("feature/invoices")}.${PREVIEW_DOMAIN}`
+
+/** The branch, its preview deployed. */
+export function deployedBranch(
+  overrides: Partial<Omit<HostedBranchRecord, "updatedAt" | "revision">> = {}
+) {
   const at = new Date()
+  const commit = "a".repeat(40)
   return {
     projectId,
     name: "feature/invoices",
     namespace: branchNamespaceName("feature/invoices"),
-    wanted: "running" as const,
-    state: "ready" as const,
     createdBy: { type: "user" as const, id: ada.id },
     key: KEY,
-    port: 20_000,
-    sandbox: null,
-    url,
-    generation: 1,
-    commit: null,
-    error: null,
-    remoteCommit: "a".repeat(40),
-    remoteError: null,
-    notices: [],
-    deployment: null,
-    owner: "worker",
-    leaseExpiresAt: new Date(at.getTime() + 60_000),
+    remoteCommit: commit,
+    remoteUrl: "https://github.com/acme/shop.git",
+    deployment: {
+      commit,
+      deployedAt: at,
+      deployedBy: { type: "serviceAccount" as const, id: "sa_ci" },
+    },
     createdAt: at,
-    openedAt: at,
-    lastSeenAt: at,
-  }
-}
-
-/** A copy of production on that branch, taken and with nothing on it: the preview's unless named. */
-export function readyCopy(
-  overrides: Partial<Omit<HostedBranchCopyRecord, "updatedAt" | "revision">> = {}
-) {
-  const at = new Date()
-  return {
-    projectId,
-    name: "feature/invoices@1a2b3c4d",
-    branch: "feature/invoices",
-    holder: { kind: "preview" as const },
-    requestedBy: { type: "user" as const, id: ada.id },
-    wanted: "kept" as const,
-    takenAt: at,
-    login: null,
-    attempt: null,
-    error: null,
-    runtime: null,
-    createdAt: at,
-    lastUsedAt: at,
     ...overrides,
   }
 }

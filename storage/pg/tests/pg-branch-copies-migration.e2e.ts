@@ -148,6 +148,88 @@ test("branch copy logins migration has each copy made again, except one on its w
   }
 })
 
+// Removal proofs: drop the first UPDATE from 160 and a branch being deleted keeps its copies, which
+// nothing drops any more; drop a key from the second and the row keeps what nothing reads.
+test("branches without sandboxes migration keeps what a branch still says", async () => {
+  const { steps } = postgresStorageMigrations
+  const migration = steps.findIndex((step) => step.id === "160-branches-without-sandboxes")
+  expect(migration).toBeGreaterThan(-1)
+
+  const created = await createTestStorage({ migrateThrough: migration })
+  const sql = createPgClient({
+    connectionString: created.connectionString,
+    schemaName: created.schemaName,
+    max: 1,
+  })
+  try {
+    const { data, copyRequestedAt, copyError, attachment, ...stored } = before("feature")
+    const deployment = {
+      commit: "9f2c1ab",
+      deployedAt: TAKEN,
+      deployedBy: { type: "serviceAccount", id: "svc_ci" },
+    }
+    const branches = new PgHostedBranchStorage(sql)
+    const at = new Date(CREATED)
+
+    for (const [name, wanted] of [
+      ["kept", "running"],
+      ["leaving", "deleted"],
+    ] as const) {
+      const record = { ...stored, namespace: name, wanted, deployment, remoteCommit: "9f2c1ab" }
+      await sql`
+        INSERT INTO hosted_branches (project_id, name, revision, record)
+        VALUES ('p', ${name}, 7, ${JSON.stringify(record)}::text::jsonb)
+      `
+      await branches.createCopy({
+        projectId: "p",
+        name: `${name}@1f0c9a3e`,
+        branch: name,
+        holder: { kind: "preview" },
+        requestedBy: { type: "user", id: "usr_ada" },
+        wanted: "kept",
+        attempt: null,
+        takenAt: new Date(TAKEN),
+        login: null,
+        error: null,
+        runtime: null,
+        createdAt: at,
+        lastUsedAt: at,
+      })
+    }
+
+    await steps[migration]!.up({
+      exec: async (text: string) => {
+        await sql.unsafe(text)
+      },
+    })
+
+    const copies = await branches.listCopies({ projectId: "p" })
+    expect(copies.map(({ branch, wanted }) => ({ branch, wanted }))).toEqual([
+      { branch: "kept", wanted: "kept" },
+      { branch: "leaving", wanted: "deleted" },
+    ])
+
+    const [row] = await sql<{ readonly record: unknown; readonly revision: number }[]>`
+      SELECT record, revision FROM hosted_branches WHERE name = 'kept'
+    `
+    expect(row).toEqual({
+      revision: 8,
+      record: {
+        namespace: "kept",
+        createdBy: "usr_ada",
+        key: "k".repeat(43),
+        remoteCommit: "9f2c1ab",
+        deployment,
+        createdAt: CREATED,
+        updatedAt: CREATED,
+      },
+    })
+  } finally {
+    await sql.end()
+    await disposeTestStorage(created.storage)
+  }
+})
+
 /** A branch's record as it was stored when a branch had one copy. */
 function before(name: string): Record<string, unknown> {
   return {

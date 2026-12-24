@@ -125,7 +125,10 @@ export interface BranchCopiesRuntime {
   keepOpen(runtime: BranchCopyRuntimeRef): Promise<void>
   /** Leaves the copy, which keeps its data. */
   close(runtime: BranchCopyRuntimeRef): Promise<void>
-  /** Drops a copy, yours or anyone's: a runtime on it stops. A preview's goes with its branch. */
+  /**
+   * Drops a copy, yours or anyone's: a runtime on it stops. A preview's goes with its preview, or its
+   * branch.
+   */
   delete(copy: string): Promise<void>
 }
 
@@ -268,7 +271,7 @@ export function createBranchCopiesRuntime(
           if (!copy) throw new Error(`[Sixb] There is no copy '${name}'.`)
           if (copy.holder.kind === "preview") {
             throw new Error(
-              `[Sixb] '${name}' is the copy the preview of '${copy.branch}' runs on: delete the branch.`
+              `[Sixb] '${name}' is the copy the preview of '${copy.branch}' runs on: take the preview down with \`sixb deploy --destroy-preview ${copy.branch}\`, or delete the branch.`
             )
           }
           return dropBranchCopy(tx, branches, copy)

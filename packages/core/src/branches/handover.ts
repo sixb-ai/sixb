@@ -35,11 +35,11 @@ export const BRANCH_HANDOVER_STRATEGY_ID = "branch-handover"
 export const BRANCH_SESSION_MAX_MS = 4 * 60 * 60_000
 
 /**
- * The auth a branch production runs serves: the project's sessions and cookies, but a strategy
+ * The auth a branch serves: the project's sessions and cookies, but a strategy
  * that signs nobody in, so the handover is the only way in. Its sessions end within
  * {@link BRANCH_SESSION_MAX_MS}. Its cookies stay on the branch's own origin, whatever domain
  * production's span, and are `Secure` exactly when that origin is https: its API sees plain http
- * from the front, and runs with production's `NODE_ENV`, so it cannot tell by itself.
+ * from its reverse proxy, and runs with production's `NODE_ENV`, so it cannot tell by itself.
  */
 export function branchHandoverAuth(
   config: SixbAuthConfig | undefined,

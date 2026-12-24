@@ -1,25 +1,19 @@
 import { BRANCH_KEY_ENV } from "@sixb/core/internal/branches"
 import { assertServedHereOnly, type BrowserTopology } from "./browser-topology"
 import { plainMessage, SixbCliError } from "./errors"
-import type { HostedBranchRuntime } from "./hosted-branch"
 
 // A dev process on a branch. Its host comes from the project's own `createSixb()`, which opens the
-// project's providers on the branch; whoever started it, production in the branch's sandbox
-// (`hosted`) or `sixb dev --branch` on a developer's computer, lets people in through the handover,
-// with the key it gave the process.
+// project's providers on the branch; the `sixb dev --branch` that started it lets the developer in
+// through the handover, with the key it gave the process.
 
 /**
- * What a dev process on a branch needs before it serves: the key people are let in with, and on a
- * developer's computer, this computer only. A branch holds all of production's data, served there
- * over plain http.
+ * What a dev process on a branch needs before it serves: the key people are let in with, and to
+ * serve this computer only. A branch holds all of production's data, served over plain http.
  */
 export function assertBranchServing(input: {
-  readonly hosted: HostedBranchRuntime | null
   readonly topology: BrowserTopology
   readonly env?: Readonly<Record<string, string | undefined>>
 }): void {
-  if (input.hosted) return
-
   assertServedHereOnly(input.topology)
   if ((input.env ?? process.env)[BRANCH_KEY_ENV]) return
 

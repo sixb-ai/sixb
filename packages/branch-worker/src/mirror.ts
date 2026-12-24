@@ -1,29 +1,26 @@
 import { tmpdir } from "node:os"
 import type { AuthorizablePrincipal, SandboxRequestCredential, SixbHostView } from "@sixb/core"
-import { sourceGitUrl } from "@sixb/core/internal/branches"
+import {
+  dropBranch,
+  inBranchTransaction,
+  sourceGitUrl,
+  writeBranch,
+} from "@sixb/core/internal/branches"
 import type { SandboxSourceCredentials } from "@sixb/core/sandboxes"
-import type {
-  HostedBranchChanges,
-  HostedBranchRecord,
-  HostedBranchStorage,
-} from "@sixb/core/storage"
+import type { HostedBranchRecord, HostedBranchStorage } from "@sixb/core/storage"
 import { authorizeSourceRead } from "./source-auth"
 
 /** How long one `git ls-remote` may take before the check gives up until the next one. */
 const GIT_TIMEOUT_MS = 2 * 60_000
-/** How many times a verdict is written over a row that keeps moving on, before the next read. */
-const WRITE_ATTEMPTS = 3
 /** A source credential is replaced this long before it expires. */
 const CREDENTIALS_MARGIN_MS = 5 * 60_000
 
 /**
- * What the project's remote holds, read for every branch at once, so no sandbox polls its own
- * remote. A new commit reaches the row's `remoteCommit`, and the worker holding the branch pulls
- * it. A branch whose remote branch is gone ends, running or not, once the remote had it. A branch
- * the remote never had stays as it is, and so do its copies; only its sandbox needs the push, so
- * one started before it fails, saying so. A merge ends nothing by itself: the
- * branch ends when its remote branch is deleted, as a merged one usually is, or after 14 days
- * unused.
+ * What the project's remote holds, read for every branch at once. A new commit reaches the row's
+ * `remoteCommit`, which tells a preview that is behind. A branch whose remote branch is gone ends,
+ * once the remote had it, and its copies go. One the remote never had stays as it is: people run a
+ * branch on their computers before they push it. A merge ends nothing by itself: the branch ends
+ * when its remote branch is deleted, as a merged one usually is, or once its copies are unused.
  *
  * Only `git ls-remote`: nothing is fetched on production's host.
  */
@@ -31,6 +28,8 @@ export class BranchMirror {
   private credentials: SandboxSourceCredentials | undefined
   /** Who the current credential reads as. */
   private readsAs: string | undefined
+  /** Why the last read failed, said once. */
+  private failure: string | null = null
 
   constructor(
     private readonly host: SixbHostView,
@@ -38,77 +37,83 @@ export class BranchMirror {
   ) {}
 
   /**
-   * Reads the remote's heads, and writes each branch's verdict to its row. A read that fails says
-   * why on the branches that wait for it, so the Console shows more than a branch waiting.
+   * Reads the remote's heads, and writes what they say of each branch to its row. A read that fails
+   * changes nothing, and is said once for as long as it fails the same way.
    */
   async check(signal: AbortSignal): Promise<void> {
+    try {
+      await this.read(signal)
+      this.failure = null
+    } catch (error) {
+      // A stopping worker kills its git: nothing went wrong.
+      if (signal.aborted) return
+
+      const failure = this.explain(error)
+      if (failure !== this.failure) console.error(`[SixbBranchWorker] ${failure}`)
+      this.failure = failure
+    }
+  }
+
+  private async read(signal: AbortSignal): Promise<void> {
     const rows = await this.branches.list({ projectId: this.host.id })
     if (rows.length === 0) return
 
-    let remote: ReadonlyMap<string, string>
-    try {
-      remote = await this.remoteHeads(signal, readerOf(rows))
-    } catch (error) {
-      if (!signal.aborted) await this.tellWaiting(rows, this.remoteError(error))
-      throw error
-    }
-
-    for (const listed of rows) await this.tell(listed, remote)
-  }
-
-  /**
-   * Writes the remote's verdict on one branch. A busy branch's row moves every few seconds, as its
-   * worker reports, which can be sooner than the remote is read: a row moved on meanwhile is read
-   * again, and its verdict written on what it holds now.
-   */
-  private async tell(listed: HostedBranchRecord, remote: ReadonlyMap<string, string>) {
-    let row: HostedBranchRecord | null = listed
-
-    for (let attempt = 0; row && attempt < WRITE_ATTEMPTS; attempt += 1) {
-      if (row.wanted === "deleted") return
-      const found = verdict(row, remote, this.url())
-      const changes = row.remoteError === null ? found : { ...found, remoteError: null }
-      if (!changes) return
-
-      const ref = { projectId: this.host.id, name: row.name }
-      const written = await this.branches.update(
-        { ...ref, revision: row.revision, at: new Date() },
-        changes
-      )
-      if (written) return
-      row = await this.branches.get(ref)
-    }
-  }
-
-  /** Writes why the remote could not be read on the branches that wait for its first read. */
-  private async tellWaiting(rows: readonly HostedBranchRecord[], message: string): Promise<void> {
+    const remoteUrl = this.url()
+    const heads = await this.headsFor(rows, signal)
     for (const row of rows) {
-      const waiting = row.wanted === "running" && row.remoteCommit === null
-      if (!waiting || row.remoteError === message) continue
-
-      // A row its worker moved on meanwhile is told at the next read.
-      await this.branches.update(
-        { projectId: this.host.id, name: row.name, revision: row.revision, at: new Date() },
-        { remoteError: message }
-      )
+      const head = heads.get(row.name)
+      // A row moved on meanwhile is told at the next read.
+      if (head && (head !== row.remoteCommit || remoteUrl !== row.remoteUrl)) {
+        await writeBranch(this.branches, row, { remoteCommit: head, remoteUrl })
+      }
+      // Gone from the remote, which had it: so is the branch, and all of its copies. A project moved
+      // to another repository deletes nothing before its branches are pushed there.
+      if (!head && row.remoteCommit !== null && row.remoteUrl === remoteUrl) {
+        await inBranchTransaction(this.host, (tx, branches) => dropBranch(tx, branches, row))
+      }
     }
   }
 
   /** Why the read failed, in git's or the source auth's words, and what a private one needs. */
-  private remoteError(error: unknown): string {
+  private explain(error: unknown): string {
     const reason = (error instanceof Error ? error.message : String(error))
       .replace(/^\[\w+\] /, "")
       .replace(/\.$/, "")
     const hint = this.host.sandboxDefinition?.auth
       ? ""
       : " A private repository needs the sandbox factory's `auth`, such as `githubApp(...)`."
-    return `Production could not read the branches of ${this.url()}: ${reason}.${hint}`
+    return `Could not read the branches of ${this.url()}, so none ends with its remote branch: ${reason}.${hint}`
   }
 
   /** Lets the source credential go. */
   async close(): Promise<void> {
     await this.credentials?.revoke().catch(() => {})
     this.credentials = undefined
+  }
+
+  /**
+   * The remote's heads, read as the first of the branches' creators who can: one may have left, or
+   * never connected their account.
+   */
+  private async headsFor(
+    rows: readonly HostedBranchRecord[],
+    signal: AbortSignal
+  ): Promise<ReadonlyMap<string, string>> {
+    const readers = readersOf(rows, this.readsAs)
+    // Without the source's own authentication, everyone reads alike.
+    if (!this.host.sandboxDefinition?.auth) readers.splice(1)
+
+    const failures: unknown[] = []
+    for (const reader of readers) {
+      try {
+        return await this.remoteHeads(signal, reader)
+      } catch (error) {
+        // Slow for one is slow for all.
+        if (signal.aborted || error instanceof GitTimeoutError) throw error
+        failures.push(error)
+      }
+    }
+    throw failures[0]
   }
 
   /** The remote's heads: each branch's commit, by name. */
@@ -133,7 +138,7 @@ export class BranchMirror {
   /**
    * Read access from the project's source authentication, as `reader`, kept until it nears its
    * expiry. An OAuth source reading as each person (`githubOAuth`) has no project-wide reader, so
-   * the remote is read as a branch's creator, who reads it to clone their branch anyway.
+   * the remote is read as someone who created a branch.
    */
   private async authorize(
     signal: AbortSignal,
@@ -160,41 +165,16 @@ export class BranchMirror {
 }
 
 /**
- * Whose read the remote is read with: a waiting branch's creator first, as it waits on it, and a
- * person before a service account, which connects no account of its own.
+ * Whom to read the remote as, in order: who last could, then people, then service accounts, which
+ * connect no account of their own.
  */
-function readerOf(rows: readonly HostedBranchRecord[]): AuthorizablePrincipal {
-  const reader =
-    rows.find((row) => row.wanted === "running" && row.remoteCommit === null) ??
-    rows.find((row) => row.createdBy.type === "user") ??
-    (rows[0] as HostedBranchRecord)
-  return reader.createdBy
-}
-
-/**
- * What the remote says of one branch: its new head, its end, or nothing. Once the remote had the
- * git branch, the row says so for good (`remoteCommit`): only then does its absence end the branch.
- */
-function verdict(
-  row: HostedBranchRecord,
-  heads: ReadonlyMap<string, string>,
-  url: string
-): HostedBranchChanges | null {
-  const head = heads.get(row.name)
-  if (head) return row.remoteCommit === head ? null : { remoteCommit: head }
-
-  // Gone from the remote: so is the branch, and all of its copies, as for a delete.
-  if (row.remoteCommit !== null) return { wanted: "deleted" }
-
-  // Not pushed yet: only a sandbox clones it.
-  if (row.wanted !== "running") return null
-  return {
-    wanted: "stopped",
-    state: "failed",
-    error: {
-      message: `There is no branch '${row.name}' on ${url}: push it, then start it again.`,
-    },
-  }
+function readersOf(
+  rows: readonly HostedBranchRecord[],
+  last: string | undefined
+): AuthorizablePrincipal[] {
+  const readers = new Map(rows.map(({ createdBy }) => [createdBy.id, createdBy]))
+  const rank = ({ id, type }: AuthorizablePrincipal) => (id === last ? 0 : type === "user" ? 1 : 2)
+  return [...readers.values()].sort((left, right) => rank(left) - rank(right))
 }
 
 /**
@@ -212,6 +192,8 @@ export function gitCredentialEnv(
   if (credentials.length > 0) env.GIT_CONFIG_COUNT = String(credentials.length)
   return env
 }
+
+class GitTimeoutError extends Error {}
 
 /** One git command, with a bound, its output. */
 async function git(
@@ -240,7 +222,7 @@ async function git(
       child.exited,
     ])
     if (timedOut) {
-      throw new Error(
+      throw new GitTimeoutError(
         `[SixbBranchWorker] git ${args[0]} took longer than ${GIT_TIMEOUT_MS / 1_000} s.`
       )
     }

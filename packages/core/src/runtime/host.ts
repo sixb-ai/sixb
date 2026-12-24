@@ -31,7 +31,7 @@ import {
   type SixbBranch,
 } from "../branch-mode"
 import { BRANCH_HANDOVER_STRATEGY_ID } from "../branches/handover"
-import { branchesUnavailable, branchSandboxUnavailable } from "../branches/hosting"
+import { branchesUnavailable } from "../branches/hosting"
 import { capturePreviewDomain, PREVIEW_DOMAIN_ENV } from "../branches/preview"
 import { captureProjectSource, type ProjectSource } from "../branches/source"
 import { type Broker, InMemoryBroker } from "../broker"
@@ -242,22 +242,7 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
   readonly storage: Storage
   readonly lakeStorage: LakeStorage
   readonly blobStorage: BlobStorage
-  readonly sandboxes?: Pick<
-    SandboxFactory,
-    | "create"
-    | "resume"
-    | "destroy"
-    | "stop"
-    | "sharesHost"
-    | "runsBranches"
-    | "forwardsRequestCredentials"
-    | "servesOnLoopback"
-  >
-  /**
-   * The variables the sandbox recipe sets, by name. Its provider gives them to every sandbox it
-   * makes, so a hosted branch refuses a recipe that sets any.
-   */
-  readonly sandboxRecipeEnv: readonly string[]
+  readonly sandboxes?: Pick<SandboxFactory, "create" | "resume">
   readonly projectRoot: string
   /** Where the project's code lives, or null when the project named no repository. */
   readonly source: ProjectSource | null
@@ -297,12 +282,8 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
     this.lakeStorage = options.lakeStorage
     this.blobStorage = options.blobStorage
     this.sandboxes = options.sandboxes
-    this.sandboxRecipeEnv = Object.keys(options.sandboxes?.configuration?.env ?? {})
     this.projectRoot = resolve(options.projectRoot ?? process.cwd())
-    this.source =
-      options.source === undefined
-        ? null
-        : captureProjectSource(options.source, authCookieDomain(options.auth))
+    this.source = options.source === undefined ? null : captureProjectSource(options.source)
     this.previewDomain =
       options.previewDomain === undefined
         ? null
@@ -663,10 +644,8 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
         : { connectorConnections: this.connectorService.connectionProcess }),
       blobStorage: this.blobStorage,
       apiPublicOrigin: () => getApiPublicOrigin(this),
-      source: this.source,
       previewDomain: this.previewDomain,
       branchesUnavailable: () => branchesUnavailable(this),
-      branchSandboxUnavailable: () => branchSandboxUnavailable(this),
       signsInThroughProduction: this.auth.getStrategy()?.id === BRANCH_HANDOVER_STRATEGY_ID,
       lakeStorage: this.lakeStorage,
       datasetVersionMarkings: this.datasetVersionMarkings,

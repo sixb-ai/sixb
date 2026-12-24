@@ -7,7 +7,6 @@ import {
   SandboxError,
   type SandboxFileRecord,
   SandboxNotRunningError,
-  type SandboxProcess,
   SandboxRequestRefusedError,
   type SandboxSessionOptions,
   type SandboxStatus,
@@ -89,8 +88,6 @@ export interface VercelSandboxClient {
   readonly expiresAt?: Date
   /** Add `durationMs` to the session's lifetime, up to the plan's maximum. */
   readonly extendTimeout?: (durationMs: number) => Promise<void>
-  /** The public URL of a port the sandbox was created with. Throws for any other port. */
-  readonly domain?: (port: number) => string
   runCommand(
     params: VercelRunCommandParams & { readonly detached: true }
   ): Promise<VercelCommandClient>
@@ -133,7 +130,6 @@ export interface VercelSandboxOptions extends SandboxSessionOptions {
 export class VercelSandbox implements Sandbox {
   readonly setRequestCredentials?: Sandbox["setRequestCredentials"]
   readonly credentialedUrl?: Sandbox["credentialedUrl"]
-  readonly url?: Sandbox["url"]
   readonly readFile?: Sandbox["readFile"]
   readonly id: string
   readonly provider = "vercel"
@@ -147,8 +143,6 @@ export class VercelSandbox implements Sandbox {
   private readonly keepAliveIdleMs: number | undefined
   /** How to abandon each command in flight, which a stop does. */
   private readonly inFlight = new Set<() => void>()
-  /** Commands {@link start} left running: the sandbox is in use while one serves. */
-  private readonly serving = new Set<VercelCommandClient>()
   private destroyed = false
   private stopPromise: Promise<void> | undefined
 
@@ -173,19 +167,6 @@ export class VercelSandbox implements Sandbox {
 
     if (options.client.extendTimeout && options.client.expiresAt !== undefined) {
       this.startKeepAlive()
-    }
-
-    const { domain } = options.client
-    if (domain) {
-      this.url = (port) => {
-        try {
-          return domain.call(options.client, port)
-        } catch {
-          throw new SandboxError(
-            `[Sandbox] port ${port} of ${this.id} is not public: create the sandbox with it in \`ports\`.`
-          )
-        }
-      }
     }
 
     if (options.client.readFile) {
@@ -404,76 +385,6 @@ export class VercelSandbox implements Sandbox {
     }
   }
 
-  /**
-   * A detached command that outlives this call: it ends when it exits, is killed, or the session
-   * stops. While it runs the sandbox counts as in use, so its session is kept alive.
-   */
-  readonly start = async (
-    command: string,
-    args: readonly string[] = [],
-    options: Pick<RunCommandOptions, "cwd" | "env"> = {}
-  ): Promise<SandboxProcess> => {
-    this.assertRunning("start commands")
-    this.markUsed()
-
-    const marker = randomUUID()
-    let handle: VercelCommandClient
-    try {
-      handle = await this.client.runCommand({
-        cmd: command,
-        args: [...args],
-        cwd: posix.resolve(this.workingDirectory, options.cwd ?? "."),
-        env: { ...this.sandboxEnv, ...(options.env ?? {}), [COMMAND_MARKER]: marker },
-        detached: true,
-      })
-    } catch (error) {
-      if (isSessionStopped(error)) throw this.sessionStopped()
-      throw new SandboxError(
-        `[Sandbox] vercel could not start a command in ${this.id}: ${errorMessage(error)}`
-      )
-    }
-
-    this.serving.add(handle)
-    const exited = handle.wait().then(
-      (finished) => normalizeExitCode(finished.exitCode, false),
-      () => KILLED_EXIT_CODE
-    )
-    void exited.then(() => this.serving.delete(handle))
-
-    let killing: Promise<void> | undefined
-    return {
-      exited,
-      kill: () => {
-        // Its own process, then whatever it started, as a killed command's are.
-        killing ??= handle
-          .kill("SIGKILL")
-          .catch(() => {})
-          .then(() => this.killMarkedProcesses(marker))
-        return killing
-      },
-    }
-  }
-
-  /** Makes sure the session lasts at least `ms` more, extending it when it would end sooner. */
-  readonly keepAlive = async (ms: number): Promise<void> => {
-    this.assertRunning("extend its session")
-    this.markUsed()
-
-    const { expiresAt, extendTimeout } = this.client
-    if (!extendTimeout || !expiresAt) return
-    const missing = Date.now() + ms - expiresAt.getTime()
-    if (missing <= 0) return
-
-    try {
-      await extendTimeout.call(this.client, missing)
-    } catch (error) {
-      if (isSessionStopped(error)) throw this.sessionStopped()
-      throw new SandboxError(
-        `[Sandbox] vercel could not extend the session of ${this.id}: ${errorMessage(error)}`
-      )
-    }
-  }
-
   async writeFiles(files: readonly SandboxFileRecord[]): Promise<void> {
     this.assertRunning("write files")
     if (files.length === 0) {
@@ -515,11 +426,7 @@ export class VercelSandbox implements Sandbox {
     for (const abort of this.inFlight) {
       abort()
     }
-    for (const commandHandle of this.serving) {
-      commandHandle.kill("SIGKILL").catch(() => {})
-    }
     this.inFlight.clear()
-    this.serving.clear()
     try {
       await this.client.stop()
     } catch (error) {
@@ -561,7 +468,6 @@ export class VercelSandbox implements Sandbox {
     this.currentStatus = "stopped"
     this.stopKeepAlive()
     this.inFlight.clear()
-    this.serving.clear()
     return new SandboxNotRunningError(
       `[Sandbox] sandbox ${this.id} stopped: Vercel ended its session.`
     )
@@ -587,7 +493,6 @@ export class VercelSandbox implements Sandbox {
     const idle =
       this.keepAliveIdleMs !== undefined &&
       this.inFlight.size === 0 &&
-      this.serving.size === 0 &&
       Date.now() - this.lastUsedAt >= this.keepAliveIdleMs
     if (idle) {
       this.pauseKeepAlive()

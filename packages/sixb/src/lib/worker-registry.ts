@@ -1,6 +1,7 @@
 import { AgentWorker } from "@sixb/agent-worker"
 import { BranchWorker } from "@sixb/branch-worker"
 import { SILENT_STREAM_SINK } from "@sixb/core/internal/agents"
+import { branchesUnavailable } from "@sixb/core/internal/branches"
 import { getDatasetIngestRuntime, getLakeRetentionRuntime } from "@sixb/core/internal/runtime"
 import type { Worker } from "@sixb/core/internal/workers"
 import { LakeWorker } from "@sixb/lake-worker"
@@ -9,7 +10,6 @@ import { ProjectionWorker } from "@sixb/projection-worker"
 import { RenderWorker } from "@sixb/render-worker"
 import { SyncWorker } from "@sixb/sync-worker"
 import { WorkflowWorker } from "@sixb/workflow-worker"
-import { branchProductionEnv } from "./branch-production-env"
 import { SixbCliError } from "./errors"
 import type { LoadedSixbHost } from "./loadSixb"
 import { configuredOrigin } from "./public-origin"
@@ -111,15 +111,9 @@ const workerFactories: Record<WorkerType, WorkerFactory> = {
     unmetRequirement: (options) =>
       apiPublicOrigin(options.agentApiBaseUrl) ? null : RENDER_ORIGIN_REQUIRED,
   },
-  // Selected with the project's deployed previews, whose copies it makes. A project whose branches
-  // run otherwise names it.
   branches: {
     create: (sixb, options) =>
-      new BranchWorker(sixb, {
-        concurrency: options.workerConcurrency?.branches,
-        appPublicOrigin: apiPublicOrigin(options.agentApiBaseUrl) ?? undefined,
-        productionEnv: branchProductionEnv(sixb.projectRoot),
-      }),
+      new BranchWorker(sixb, { concurrency: options.workerConcurrency?.branches }),
     unmetRequirement: (_options, _agentApiRequired, sixb) =>
       sixb ? BranchWorker.unmetRequirement(sixb) : null,
   },
@@ -321,7 +315,8 @@ export function omittedWorkerWarnings(
           "Documents print to PDF and videos render to MP4 in a render worker, and this group has none: run `sixb serve worker render`, or a PDF or an MP4 someone asks for never comes.",
         ]
       : []),
-    ...(omitted("branches") && branchWorkerRequired(sixb)
+    // Only for a production that deploys previews: another may keep no branches at all.
+    ...(omitted("branches") && sixb.previewDomain !== null
       ? [
           "Previews need a branches worker and this group has none: run `sixb serve worker branches`, or `sixb deploy --preview` waits for a copy nobody makes.",
         ]
@@ -329,9 +324,9 @@ export function omittedWorkerWarnings(
   ]
 }
 
-/** Production makes the copy each of its deployed previews runs on. */
+/** Anyone who manages the project's code may ask a production that can branch its data for a copy. */
 function branchWorkerRequired(sixb: LoadedSixbHost): boolean {
-  return sixb.previewDomain !== null
+  return !sixb.branch && branchesUnavailable(sixb) === null
 }
 
 /** An agent worker runs turns and workflow agent nodes, which need agent storage to wait in. */

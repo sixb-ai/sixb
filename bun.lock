@@ -833,13 +833,7 @@
       "name": "@sixb/branch-worker",
       "version": "0.2.15",
       "devDependencies": {
-        "@sixb/blob-local": "workspace:*",
-        "@sixb/broker-redis": "workspace:*",
         "@sixb/core": "workspace:*",
-        "@sixb/ducklake": "workspace:*",
-        "@sixb/pg": "workspace:*",
-        "@sixb/sandboxes-local": "workspace:*",
-        "@sixb/server": "workspace:*",
         "@types/bun": "latest",
         "typescript": "^5.7.0",
       },

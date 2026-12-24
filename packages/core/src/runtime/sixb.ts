@@ -15,7 +15,6 @@ import type { BlobStorage } from "../blob-storage/types"
 import type { SixbBranch } from "../branch-mode"
 import { type BranchesRuntime, createBranchesRuntime } from "../branches/execution"
 import type { BranchesUnavailable } from "../branches/hosting"
-import type { ProjectSource } from "../branches/source"
 import { registerConnectorConnectionsRuntime } from "../connectors/connections/capability"
 import type { ConnectorConnectionProcess } from "../connectors/connections/contracts"
 import { createConnectorConnectionsRuntime } from "../connectors/connections/execution"
@@ -95,12 +94,9 @@ export interface SixbDependencies {
   readonly activity: ActivityService
   readonly connectorService: ConnectorService
   readonly connectorConnections?: ConnectorConnectionProcess
-  readonly source: ProjectSource | null
   readonly previewDomain: string | null
   /** What production lacks to branch its data, or null when it can (`branches/hosting.ts`). */
   readonly branchesUnavailable: () => BranchesUnavailable | null
-  /** What production lacks to run a branch in a sandbox, or null when it can. */
-  readonly branchSandboxUnavailable: () => BranchesUnavailable | null
   /** A branch production runs: people sign in through production's handover, and no other way. */
   readonly signsInThroughProduction: boolean
   readonly members: MemberStatusRuntime
@@ -237,10 +233,8 @@ function createExecutionFacades<TParams extends Record<string, unknown>>(
     }),
     users: createUsersRuntime(runtime, dependencies.members),
     branches: createBranchesRuntime(runtime, execution, {
-      source: dependencies.source,
       previewDomain: dependencies.previewDomain,
       unavailable: dependencies.branchesUnavailable,
-      sandboxUnavailable: dependencies.branchSandboxUnavailable,
     }),
     connector: createConnectorRuntime(runtime, execution, dependencies.connectorService),
     blobs: createBlobsRuntime(

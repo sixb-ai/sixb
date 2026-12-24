@@ -1,5 +1,5 @@
 import type { BranchCopyOpened, BranchCopyView, BranchView, SixbHostView } from "@sixb/core"
-import { branchesUnavailable, branchSandboxUnavailable } from "@sixb/core/internal/branches"
+import { branchesUnavailable } from "@sixb/core/internal/branches"
 import type { Elysia } from "elysia"
 import { accessTokenSecurityRequirement } from "../auth/access-token-boundary"
 import { requireRequestSixb } from "../auth/scope"
@@ -16,6 +16,7 @@ import {
   BranchCopyRuntimeBodySchema,
   BranchCopySchema,
   BranchCopyWaitingResponseSchema,
+  BranchDeletedResponseSchema,
   BranchListResponseSchema,
   BranchNameBodySchema,
   BranchNameQuerySchema,
@@ -54,7 +55,6 @@ export function registerHostedBranchRoutes(app: Elysia, host: SixbHostView) {
           return {
             branches: branches.map(serializeBranch),
             unavailable: branchesUnavailable(host),
-            sandboxUnavailable: branchSandboxUnavailable(host),
             now: new Date().toISOString(),
           }
         } catch (error) {
@@ -72,104 +72,6 @@ export function registerHostedBranchRoutes(app: Elysia, host: SixbHostView) {
       }
     )
     .post(
-      "/api/branches",
-      async (context) => {
-        try {
-          const branch = await requireRequestSixb(context).branches.create(context.body.name)
-
-          context.set.status = 202
-          return serializeBranch(branch)
-        } catch (error) {
-          return handleRouteError(error, context.set)
-        }
-      },
-      {
-        body: BranchNameBodySchema,
-        response: { 202: BranchSchema, ...errors },
-        detail: {
-          summary: "Create a git branch's preview, on its own copy of production",
-          description:
-            "Production copies its data, as it is now, in its own providers: the preview's copy reads `copying` until it is done. A preview that exists stays as it is, except one whose copy failed, which is copied again. Nothing runs yet: start it.",
-          tags: [OPENAPI_TAGS.branches.name],
-          operationId: "createBranch",
-          security: accessTokenSecurityRequirement("createBranch"),
-        },
-      }
-    )
-    .post(
-      "/api/branches/start",
-      async (context) => {
-        try {
-          const branch = await requireRequestSixb(context).branches.start(context.body.name)
-
-          context.set.status = 202
-          return serializeBranch(branch)
-        } catch (error) {
-          return handleRouteError(error, context.set)
-        }
-      },
-      {
-        body: BranchNameBodySchema,
-        response: { 202: BranchSchema, ...errors },
-        detail: {
-          summary: "Run a branch's preview in its sandbox, from its pushed git branch",
-          description:
-            "It runs once its copy of production is made, which this asks for when there is none or it failed, and stops after 20 minutes nobody reaches it.",
-          tags: [OPENAPI_TAGS.branches.name],
-          operationId: "startBranch",
-          security: accessTokenSecurityRequirement("startBranch"),
-        },
-      }
-    )
-    .post(
-      "/api/branches/refresh",
-      async (context) => {
-        try {
-          const branch = await requireRequestSixb(context).branches.refresh(context.body.name)
-
-          context.set.status = 202
-          return serializeBranch(branch)
-        } catch (error) {
-          return handleRouteError(error, context.set)
-        }
-      },
-      {
-        body: BranchNameBodySchema,
-        response: { 202: BranchSchema, ...errors },
-        detail: {
-          summary: "Copy production again for a branch's preview, discarding what it wrote",
-          description:
-            "A running preview starts again on the new copy. The copies people run on their computers stay as they are.",
-          tags: [OPENAPI_TAGS.branches.name],
-          operationId: "refreshBranch",
-          security: accessTokenSecurityRequirement("refreshBranch"),
-        },
-      }
-    )
-    .post(
-      "/api/branches/stop",
-      async (context) => {
-        try {
-          const branch = await requireRequestSixb(context).branches.stop(context.body.name)
-
-          context.set.status = 202
-          return serializeBranch(branch)
-        } catch (error) {
-          return handleRouteError(error, context.set)
-        }
-      },
-      {
-        body: BranchNameBodySchema,
-        response: { 202: BranchSchema, ...errors },
-        detail: {
-          summary: "Stop a branch's preview, which keeps its data",
-          tags: [OPENAPI_TAGS.branches.name],
-          operationId: "stopBranch",
-          security: accessTokenSecurityRequirement("stopBranch"),
-        },
-      }
-    )
-    .post(
       "/api/branches/sign-in",
       async (context) => {
         try {
@@ -182,7 +84,7 @@ export function registerHostedBranchRoutes(app: Elysia, host: SixbHostView) {
         body: BranchNameBodySchema,
         response: { 200: BranchSignInResponseSchema, ...errors },
         detail: {
-          summary: "Sign into a running branch: a one-time URL on the branch's own origin",
+          summary: "Sign into a deployed preview: a one-time URL on the preview's own origin",
           tags: [OPENAPI_TAGS.branches.name],
           operationId: "signIntoBranch",
           security: accessTokenSecurityRequirement("signIntoBranch"),
@@ -205,9 +107,9 @@ export function registerHostedBranchRoutes(app: Elysia, host: SixbHostView) {
         body: BranchNameBodySchema,
         response: { 200: BranchCliSignInResponseSchema, ...errors },
         detail: {
-          summary: "Sign a program into a running branch: a one-time code for a branch CLI token",
+          summary: "Sign a program into a deployed preview: a one-time code for a branch CLI token",
           description:
-            "The code is good once, within a minute: the program trades it on the branch's `origin`, `POST /api/branch-handover/token` with `{ code, clientName }`, for a bearer token of the branch's that lasts 4 hours at most.",
+            "The code is good once, within a minute: the program trades it on the preview's `origin`, `POST /api/branch-handover/token` with `{ code, clientName }`, for a bearer token of the branch's that lasts 4 hours at most.",
           tags: [OPENAPI_TAGS.branches.name],
           operationId: "signIntoBranchFromCli",
           security: accessTokenSecurityRequirement("signIntoBranchFromCli"),
@@ -338,10 +240,36 @@ export function registerHostedBranchRoutes(app: Elysia, host: SixbHostView) {
         detail: {
           summary: "Delete someone's copy of production on a branch",
           description:
-            "A runtime on it stops within a minute, then production drops it. The preview's copy goes with its branch.",
+            "A runtime on it stops within a minute, then production drops it. The preview's copy goes with its preview, or its branch.",
           tags: [OPENAPI_TAGS.branches.name],
           operationId: "deleteBranchCopy",
           security: accessTokenSecurityRequirement("deleteBranchCopy"),
+        },
+      }
+    )
+    .post(
+      "/api/branches/previews",
+      async (context) => {
+        try {
+          const { previews } = requireRequestSixb(context).branches
+          const copy = await previews.create(context.body.name)
+
+          context.set.status = 202
+          return serializeCopy(copy)
+        } catch (error) {
+          return handleRouteError(error, context.set)
+        }
+      },
+      {
+        body: BranchNameBodySchema,
+        response: { 202: BranchCopySchema, ...errors },
+        detail: {
+          summary: "Ask for the copy of production a git branch's preview runs on",
+          description:
+            "What `sixb deploy --preview` starts with. A branch's preview has one: one it has stays as it is, except one that failed, which is copied again.",
+          tags: [OPENAPI_TAGS.branches.name],
+          operationId: "createBranchPreview",
+          security: accessTokenSecurityRequirement("createBranchPreview"),
         },
       }
     )
@@ -431,19 +359,21 @@ export function registerHostedBranchRoutes(app: Elysia, host: SixbHostView) {
       "/api/branches",
       async (context) => {
         try {
-          const branch = await requireRequestSixb(context).branches.delete(context.query.name)
+          await requireRequestSixb(context).branches.delete(context.query.name)
 
           context.set.status = 202
-          return serializeBranch(branch)
+          return { deleted: true as const }
         } catch (error) {
           return handleRouteError(error, context.set)
         }
       },
       {
         query: BranchNameQuerySchema,
-        response: { 202: BranchSchema, ...errors },
+        response: { 202: BranchDeletedResponseSchema, ...errors },
         detail: {
-          summary: "Delete a branch: its sandbox, and all of its copies of production",
+          summary: "Delete a branch: all of its copies of production, everyone's",
+          description:
+            "Each runtime on one stops within a minute, then production drops them. A preview still deployed has no data from then on: `sixb deploy --destroy-preview` takes it down.",
           tags: [OPENAPI_TAGS.branches.name],
           operationId: "deleteBranch",
           security: accessTokenSecurityRequirement("deleteBranch"),
@@ -455,14 +385,11 @@ export function registerHostedBranchRoutes(app: Elysia, host: SixbHostView) {
 function serializeBranch(branch: BranchView) {
   return {
     ...branch,
-    notices: branch.notices.map((notice) => ({ ...notice })),
     deployment: branch.deployment && {
       ...branch.deployment,
       deployedAt: branch.deployment.deployedAt.toISOString(),
     },
     copies: branch.copies.map(serializeCopy),
-    openedAt: branch.openedAt.toISOString(),
-    lastSeenAt: branch.lastSeenAt.toISOString(),
   }
 }
 

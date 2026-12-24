@@ -327,7 +327,7 @@ export default {
     const asked = await records()
     expect(order(asked)).toEqual([
       "check",
-      "POST /api/branches",
+      "POST /api/branches/previews",
       "POST /api/branches/previews/open",
       "deploy",
       "POST /api/branches/previews/deployed",
@@ -402,7 +402,7 @@ export default {
       "check",
       "destroy",
       "DELETE /api/branches/previews",
-      "POST /api/branches",
+      "POST /api/branches/previews",
       "POST /api/branches/previews/open",
       "deploy",
       "POST /api/branches/previews/deployed",

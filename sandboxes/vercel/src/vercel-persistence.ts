@@ -14,7 +14,7 @@ type PersistentSession = Pick<
   Session,
   "sessionId" | "status" | "cwd" | "runCommand" | "readFile" | "writeFiles" | "stop" | "update"
 > &
-  Partial<Pick<Session, "createdAt" | "timeout" | "extendTimeout" | "domain">>
+  Partial<Pick<Session, "createdAt" | "timeout" | "extendTimeout">>
 
 export interface VercelPersistentClient {
   readonly name: string
@@ -33,7 +33,7 @@ export const vercelPersistenceOperations: VercelPersistenceOperations = VercelSd
 
 export function persistentSandboxError(
   error: unknown,
-  operation: "create" | "resume" | "configure" | "destroy" | "stop"
+  operation: "create" | "resume" | "configure"
 ): SandboxError {
   if (error instanceof SandboxError) return error
   if (error instanceof APIError) {
@@ -83,7 +83,7 @@ export function assertPersistentName(name: string): void {
 }
 
 /** The session states Vercel is still running, or still saving: resume waits for them. */
-export const ACTIVE_SESSION_STATES: ReadonlySet<string> = new Set([
+const ACTIVE_SESSION_STATES: ReadonlySet<string> = new Set([
   "pending",
   "running",
   "stopping",
@@ -135,7 +135,6 @@ export async function bindPersistentSandbox(
       return sessionExpiry(session)
     },
     ...(session.extendTimeout ? { extendTimeout: session.extendTimeout.bind(session) } : {}),
-    ...(session.domain ? { domain: session.domain.bind(session) } : {}),
     runCommand: sessionRunCommand(session),
     readFile: (file, opts) => session.readFile(file, opts),
     writeFiles: (files, opts) => session.writeFiles([...files], opts),

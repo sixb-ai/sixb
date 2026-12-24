@@ -509,13 +509,9 @@ export type {
   HostedBranchCopyRuntime,
   HostedBranchCopyWanted,
   HostedBranchDeployment,
-  HostedBranchError,
-  HostedBranchNotice,
   HostedBranchRecord,
   HostedBranchRef,
-  HostedBranchState,
   HostedBranchStorage,
-  HostedBranchWanted,
 } from "./branches"
 export type {
   AttachConnectorConnectionRunAuthorizationInput,

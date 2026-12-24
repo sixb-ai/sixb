@@ -8,7 +8,6 @@ import {
   type BranchesApi,
   type BranchSummary,
   type CopySummary,
-  previewCopy,
   productionBranches,
 } from "../branches"
 import { renderKeyValues, renderOutput, renderTable, style } from "../format"
@@ -37,30 +36,15 @@ export async function branches(api: ApiClient, args: readonly string[]): Promise
     })
   }
 
-  if (sub === "create" || sub === "start" || sub === "stop") {
-    const { positionals, options } = parseCommandArgs(
-      rest,
-      { "--json": "boolean" },
-      `branches ${sub}`,
-      [0, 1]
-    )
-    return runBranches({
-      action: sub,
-      ...(positionals[0] ? { name: positionals[0] } : {}),
-      json: options["--json"],
-      api: () => productionBranches(api),
-    })
-  }
-
-  if (sub === "refresh" || sub === "delete") {
+  if (sub === "delete") {
     const { positionals, options } = parseCommandArgs(
       rest,
       { "--yes": "boolean", "--json": "boolean" },
-      `branches ${sub}`,
+      "branches delete",
       [0, 1]
     )
     return runBranches({
-      action: sub,
+      action: "delete",
       ...(positionals[0] ? { name: positionals[0] } : {}),
       yes: options["--yes"],
       json: options["--json"],
@@ -90,7 +74,7 @@ export async function preview(api: ApiClient, args: readonly string[]): Promise<
 }
 
 export interface BranchesCommandOptions {
-  readonly action: "list" | "create" | "start" | "stop" | "refresh" | "delete"
+  readonly action: "list" | "delete"
   readonly name?: string
   readonly yes?: boolean
   readonly json?: boolean
@@ -106,14 +90,7 @@ export async function runBranches(options: BranchesCommandOptions): Promise<void
   if (options.action === "list") return listBranches(api, options)
 
   const name = options.name ?? (await currentGitBranch(options.cwd ?? process.cwd()))
-  if (options.action === "create") return createBranch(api, name, options)
-
-  const branch = await findBranch(api, name)
-
-  if (options.action === "start") return startBranch(api, branch, options)
-  if (options.action === "stop") return stopBranch(api, branch, options)
-  if (options.action === "refresh") return refreshBranch(api, branch, options)
-  return deleteBranch(api, branch, options)
+  return deleteBranch(api, await findBranch(api, name), options)
 }
 
 async function listBranches(api: BranchesApi, options: BranchesCommandOptions): Promise<void> {
@@ -135,14 +112,6 @@ async function listBranches(api: BranchesApi, options: BranchesCommandOptions): 
     )
   )
 
-  // Without a sandbox, branches still run on a computer: said under the list, not in its place.
-  const sandbox =
-    !listing.unavailable && listing.sandboxUnavailable
-      ? style.dim(
-          `\nProduction can't run a branch in a sandbox: it needs ${listing.sandboxUnavailable.message}. 'sixb dev --branch' runs one on your computer.`
-        )
-      : ""
-
   renderOutput(listing, {
     ...(options.json ? { json: true } : {}),
     renderText: () =>
@@ -151,102 +120,7 @@ async function listBranches(api: BranchesApi, options: BranchesCommandOptions): 
         rows,
         emptyMessage: listing.unavailable
           ? `Production can't branch its data: it needs ${listing.unavailable.message}.`
-          : "No branch next to production yet. Run 'sixb branches create' or 'sixb dev --branch' in a git branch to create one.",
-      }) + sandbox,
-  })
-}
-
-async function createBranch(
-  api: BranchesApi,
-  name: string,
-  options: BranchesCommandOptions
-): Promise<void> {
-  const branch = await api.create(name)
-  const copy = previewCopy(branch)
-
-  renderOutput(branch, {
-    ...(options.json ? { json: true } : {}),
-    renderText: () =>
-      renderKeyValues({
-        title:
-          copy?.data.state === "ready"
-            ? `${name} has a preview next to production`
-            : `${name}'s preview gets a copy of production's data`,
-        items: [{ label: "Production's data", value: dataWords(copy) }],
-        note: "Run 'sixb branches start' to start it from the git branch you pushed. 'sixb dev --branch' runs your code on a copy of your own.",
-      }),
-  })
-}
-
-async function startBranch(
-  api: BranchesApi,
-  branch: BranchSummary,
-  options: BranchesCommandOptions
-): Promise<void> {
-  const started = await api.start(branch.name)
-  const copying = previewCopy(started)?.data.state !== "ready"
-
-  renderOutput(started, {
-    ...(options.json ? { json: true } : {}),
-    renderText: () =>
-      renderKeyValues({
-        title: `${branch.name}'s preview starts`,
-        items: [{ label: "Preview", value: started.previewUrl ?? "once it has started" }],
-        note: `It runs your pushed git branch${copying ? ", once production's data is copied" : ""}: 'sixb branches' follows it, 'sixb preview' opens it.`,
-      }),
-  })
-}
-
-async function stopBranch(
-  api: BranchesApi,
-  branch: BranchSummary,
-  options: BranchesCommandOptions
-): Promise<void> {
-  const stopped = await api.stop(branch.name)
-
-  renderOutput(stopped, {
-    ...(options.json ? { json: true } : {}),
-    renderText: () =>
-      renderKeyValues({
-        title: `${branch.name}'s preview stops`,
-        items: [{ label: "Production's data", value: dataWords(previewCopy(stopped)) }],
-        note: "Its data stays: 'sixb branches start' runs it again.",
-      }),
-  })
-}
-
-async function refreshBranch(
-  api: BranchesApi,
-  branch: BranchSummary,
-  options: BranchesCommandOptions
-): Promise<void> {
-  const copy = previewCopy(branch)
-  const since =
-    copy?.data.state === "ready"
-      ? ` since it was copied (${age(Date.parse(copy.data.takenAt))})`
-      : ""
-  const confirmed = await confirm({
-    question: `Refresh ${style.bold(branch.name)}'s preview from production?`,
-    lost: [
-      `What the preview wrote${since} is discarded: its objects, its datasets and its files.`,
-      `It gets production's data again, as it is now. Nobody else's copy changes: 'sixb dev --branch ${branch.name} --refresh' refreshes yours.`,
-    ],
-    verb: "Refresh",
-    yes: options.yes === true,
-  })
-  if (!confirmed) return
-
-  const refreshed = await api.refresh(branch.name)
-  renderOutput(refreshed, {
-    ...(options.json ? { json: true } : {}),
-    renderText: () =>
-      renderKeyValues({
-        title: `${branch.name}'s preview gets production's data again`,
-        items: [{ label: "Production's data", value: dataWords(previewCopy(refreshed)) }],
-        note:
-          refreshed.wanted === "running"
-            ? "Its preview restarts on the new data within minutes: 'sixb branches' follows it."
-            : "Production copies it within minutes: 'sixb branches' follows it.",
+          : "No branch next to production yet. In a git branch, run 'sixb dev --branch' to work on a copy of its data, or 'sixb deploy --preview <branch>' to deploy a preview on one.",
       }),
   })
 }
@@ -261,26 +135,34 @@ async function deleteBranch(
   const confirmed = await confirm({
     question: `Delete ${style.bold(branch.name)} next to production?`,
     lost: [
-      "Its preview is deleted, and every copy of production on it, with what was written there: its objects, its datasets and its files.",
+      "Every copy of production on it goes, with what was written there: its objects, its datasets and its files.",
+      ...(branch.deployment
+        ? [
+            `Its deployed preview stops working: 'sixb deploy --destroy-preview ${branch.name}' takes it down.`,
+          ]
+        : []),
       ...stopping.map((run) => `${run} stops.`),
-      `Your git branch and its commits stay: 'sixb branches create ${branch.name}' or 'sixb dev --branch ${branch.name}' creates it again, on production's data as it is then.`,
+      `Your git branch and its commits stay: 'sixb dev --branch ${branch.name}' copies production again, as it is then.`,
     ],
     verb: "Delete",
     yes: options.yes === true,
   })
   if (!confirmed) return
 
-  const deleted = await api.delete(branch.name)
+  await api.delete(branch.name)
 
-  renderOutput(deleted, {
-    ...(options.json ? { json: true } : {}),
-    renderText: () =>
-      renderKeyValues({
-        title: `${branch.name} is being deleted`,
-        items: [{ label: "Branch", value: branch.name }],
-        note: "Production drops its sandbox and its copies within a minute.",
-      }),
-  })
+  renderOutput(
+    { name: branch.name, deleted: true },
+    {
+      ...(options.json ? { json: true } : {}),
+      renderText: () =>
+        renderKeyValues({
+          title: `${branch.name} is being deleted`,
+          items: [{ label: "Branch", value: branch.name }],
+          note: "Production drops its copies within a minute or two.",
+        }),
+    }
+  )
 }
 
 export interface PreviewCommandOptions {
@@ -297,38 +179,30 @@ export interface PreviewCommandOptions {
 }
 
 /**
- * Signs the developer into the branch's preview through production's handover, and opens it. A
- * preview that does not run is created if needed, started, and waited for: production copies its
- * data, then runs its pushed code. With `local`, the `sixb dev --branch` that runs the branch on
- * this computer signs the browser in instead: its first link went once, and the session it made
- * ends at 4 h. A link lets one browser in, once, within a minute: printed only where no browser
- * opens it.
+ * Signs the developer into the branch's deployed preview through production's handover, and opens
+ * it. With `local`, the `sixb dev --branch` that runs the branch on this computer signs the browser
+ * in instead: its first link went once, and the session it made ends at 4 h. A link lets one browser
+ * in, once, within a minute: printed only where no browser opens it.
  */
 export async function runPreview(options: PreviewCommandOptions): Promise<void> {
   const name = options.name ?? (await currentGitBranch(options.cwd ?? process.cwd()))
   if (options.local) return openLocal(name, options)
 
   const api = await options.api()
-  const listing = await api.list()
-  const listed = listing.branches.find((candidate) => candidate.name === name)
-
-  const serving = listed?.wanted === "running" && listed.state === "ready"
-  // Without sandboxes, nothing would ever serve it: refused before production copies its data.
-  if (!serving && listing.sandboxUnavailable) {
+  const { branches } = await api.list()
+  if (!branches.find((branch) => branch.name === name)?.previewUrl) {
     throw new CliError(
       {
-        code: "branch.unavailable",
-        message: `Production can't run a branch's preview: it needs ${listing.sandboxUnavailable.message}.`,
-        hint: `Run 'sixb dev --branch ${name}' to run it on this computer.`,
+        code: "not_found",
+        message: `${name} has no preview.`,
+        hint: `Run 'sixb deploy --preview ${name}' to deploy one, or 'sixb dev --branch ${name}' to run it on this computer.`,
       },
       EXIT_API
     )
   }
 
-  const branch = serving && listed ? listed : await started(api, name, options.json === true)
-
-  const { url } = await api.signIn(branch.name)
-  return openSignedIn(branch.name, url, options)
+  const { url } = await api.signIn(name)
+  return openSignedIn(name, url, options)
 }
 
 async function openLocal(name: string, options: PreviewCommandOptions): Promise<void> {
@@ -376,75 +250,7 @@ async function openSignedIn(
   })
 }
 
-/** How often `sixb preview` reads a starting branch again. */
-const PREVIEW_POLL_MS = 3_000
-
-/** How long `sixb preview` waits for a branch to start: a large copy can take longer. */
-const PREVIEW_START_MS = 15 * 60_000
-
-/**
- * Starts the branch in its sandbox, creating it when production has none by that name, and waits
- * until it serves. Production copies its data first: a few minutes for a large project.
- */
-async function started(api: BranchesApi, name: string, json: boolean): Promise<BranchSummary> {
-  // A start takes a branch there is: it is created when there is none.
-  await api.create(name)
-  let branch: BranchSummary | undefined = await api.start(name)
-
-  if (!json) {
-    const copying = previewCopy(branch)?.data.state !== "ready"
-    process.stderr.write(
-      `${style.dim(`Starting ${name}: ${copying ? "production copies its data, then runs" : "production runs"} your pushed code…`)}\n`
-    )
-  }
-
-  const deadline = Date.now() + PREVIEW_START_MS
-  for (;;) {
-    if (!branch || branch.wanted === "deleted") {
-      throw new CliError(
-        { code: "not_found", message: `${name} was deleted as it started.` },
-        EXIT_API
-      )
-    }
-    if (branch.wanted === "running" && branch.state === "ready") return branch
-    const data = previewCopy(branch)?.data
-    if (data?.state === "failed") {
-      throw new CliError(
-        {
-          code: "branch.failed",
-          message: `Production could not copy its data for ${name}: ${data.error}`,
-          hint: "Run 'sixb preview' again to try once more.",
-        },
-        EXIT_API
-      )
-    }
-    if (branch.state === "failed" || branch.wanted === "stopped") {
-      throw new CliError(
-        {
-          code: "branch.failed",
-          message: `${name} could not start${branch.error ? `: ${branch.error.message}` : "."}`,
-          hint: "Run 'sixb branches' to see how it stands, then 'sixb preview' again.",
-        },
-        EXIT_API
-      )
-    }
-    if (Date.now() >= deadline) {
-      throw new CliError(
-        {
-          code: "timeout",
-          message: `${name} is still starting: production is ${data?.state === "copying" ? "copying its data" : "starting its code"}.`,
-          hint: "Run 'sixb preview' again in a few minutes.",
-        },
-        EXIT_API
-      )
-    }
-
-    await new Promise((resolve) => setTimeout(resolve, PREVIEW_POLL_MS))
-    branch = (await api.list()).branches.find((candidate) => candidate.name === name)
-  }
-}
-
-/** The branch production runs under `name`, or why there is none. */
+/** The branch next to production under `name`, or why there is none. */
 async function findBranch(api: BranchesApi, name: string): Promise<BranchSummary> {
   const branch = (await api.list()).branches.find((candidate) => candidate.name === name)
   if (branch) return branch
@@ -453,7 +259,7 @@ async function findBranch(api: BranchesApi, name: string): Promise<BranchSummary
     {
       code: "not_found",
       message: `There is no branch '${name}' next to production.`,
-      hint: `Run 'sixb branches create ${name}' to create it, or 'sixb branches' to list them.`,
+      hint: "Run 'sixb branches' to list them.",
     },
     EXIT_API
   )
@@ -475,8 +281,8 @@ async function personWords(api: BranchesApi, userId: string): Promise<string> {
 }
 
 /** A copy's data, in plain words. */
-function dataWords(copy: CopySummary | null, now = Date.now()): string {
-  switch (copy?.data.state) {
+function dataWords(copy: CopySummary, now: number): string {
+  switch (copy.data.state) {
     case "ready":
       return `from ${age(Date.parse(copy.data.takenAt), now)}`
     case "copying":
@@ -485,8 +291,6 @@ function dataWords(copy: CopySummary | null, now = Date.now()): string {
       return "Copy failed"
     case "deleting":
       return "Deleting"
-    default:
-      return "None"
   }
 }
 
@@ -495,18 +299,12 @@ function runtimeWords(copy: CopySummary): string {
   return copy.runtime ? `On ${copy.runtime.machine}` : "Not running"
 }
 
-/** How a branch's preview stands, in plain words. */
-function previewWords(branch: BranchSummary): string {
-  if (branch.wanted === "deleted") return "Deleting"
-  // A sandbox that failed stops with its failure: it says so until someone starts it again.
-  if (branch.state === "failed") return "Needs attention"
-  if (branch.wanted === "stopped") return "Not running"
-  if (branch.state === "ready") return "Running"
+/** What a branch's preview runs, in plain words. */
+function previewWords({ deployment, remoteCommit }: BranchSummary): string {
+  if (!deployment) return "Not deployed"
 
-  // Started, with no data to run: it starts once a copy someone asks for lands.
-  const data = previewCopy(branch)?.data.state
-  if (data === "copying") return "Waiting for its data"
-  return data === "failed" ? "Needs attention" : "Starting"
+  const behind = remoteCommit !== null && remoteCommit !== deployment.commit
+  return `${deployment.commit.slice(0, 7)}${behind ? ", not the last push" : ""}`
 }
 
 /** A run a delete stops, as it names it. */

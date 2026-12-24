@@ -12,8 +12,8 @@ section).
 The host says so, as it says `NODE_ENV`: `SIXB_BRANCH=<git branch>` makes a runtime a branch, and
 `SIXB_BRANCH_COPY` names the copy of production it runs on, which no other runtime does. Neither
 starts without the other. `SIXB_BRANCH_USER` and `SIXB_BRANCH_PASSWORD` are the copy's own database
-login, when a provider keeps it in one. Whatever starts a branch sets them (production does, for each
-preview; `sixb dev --branch` does, for each dev process); a project never does. A branch runs with
+login, when a provider keeps it in one. Whatever starts a branch sets them (`sixb deploy --preview`
+for each service, `sixb dev --branch` for each dev process); a project never does. A branch runs with
 `NODE_ENV=production`.
 
 `mode.ts` captures them once, when core is first evaluated. Core is imported before the

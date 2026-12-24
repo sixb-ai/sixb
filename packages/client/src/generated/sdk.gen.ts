@@ -77,9 +77,9 @@ import type {
   CreateBranchCopyData,
   CreateBranchCopyErrors,
   CreateBranchCopyResponses,
-  CreateBranchData,
-  CreateBranchErrors,
-  CreateBranchResponses,
+  CreateBranchPreviewData,
+  CreateBranchPreviewErrors,
+  CreateBranchPreviewResponses,
   CreateDeviceAuthorizationData,
   CreateDeviceAuthorizationErrors,
   CreateDeviceAuthorizationResponses,
@@ -597,9 +597,6 @@ import type {
   RefreshAuthSessionData,
   RefreshAuthSessionErrors,
   RefreshAuthSessionResponses,
-  RefreshBranchData,
-  RefreshBranchErrors,
-  RefreshBranchResponses,
   ReleaseAgentComputerSessionData,
   ReleaseAgentComputerSessionErrors,
   ReleaseAgentComputerSessionResponses,
@@ -705,9 +702,6 @@ import type {
   SignOutSharedAccessData,
   SignOutSharedAccessErrors,
   SignOutSharedAccessResponses,
-  StartBranchData,
-  StartBranchErrors,
-  StartBranchResponses,
   StartConnectorConnectionRunData,
   StartConnectorConnectionRunErrors,
   StartConnectorConnectionRunResponses,
@@ -717,9 +711,6 @@ import type {
   StopAgentBackgroundCommandData,
   StopAgentBackgroundCommandErrors,
   StopAgentBackgroundCommandResponses,
-  StopBranchData,
-  StopBranchErrors,
-  StopBranchResponses,
   SuspendAuthMemberData,
   SuspendAuthMemberErrors,
   SuspendAuthMemberResponses,
@@ -2196,7 +2187,9 @@ export const runSchedule = <ThrowOnError extends boolean = false>(
   })
 
 /**
- * Delete a branch: its sandbox, and all of its copies of production
+ * Delete a branch: all of its copies of production, everyone's
+ *
+ * Each runtime on one stops within a minute, then production drops them. A preview still deployed has no data from then on: `sixb deploy --destroy-preview` takes it down.
  */
 export const deleteBranch = <ThrowOnError extends boolean = false>(
   options: Options<DeleteBranchData, ThrowOnError>
@@ -2227,93 +2220,7 @@ export const listBranches = <ThrowOnError extends boolean = false>(
   })
 
 /**
- * Create a git branch's preview, on its own copy of production
- *
- * Production copies its data, as it is now, in its own providers: the preview's copy reads `copying` until it is done. A preview that exists stays as it is, except one whose copy failed, which is copied again. Nothing runs yet: start it.
- */
-export const createBranch = <ThrowOnError extends boolean = false>(
-  options: Options<CreateBranchData, ThrowOnError>
-) =>
-  (options.client ?? client).post<CreateBranchResponses, CreateBranchErrors, ThrowOnError>({
-    security: [
-      { name: "x-sixb-csrf", type: "apiKey" },
-      { scheme: "bearer", type: "http" },
-      { scheme: "bearer", type: "http" },
-    ],
-    url: "/api/branches",
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...options.headers,
-    },
-  })
-
-/**
- * Run a branch's preview in its sandbox, from its pushed git branch
- *
- * It runs once its copy of production is made, which this asks for when there is none or it failed, and stops after 20 minutes nobody reaches it.
- */
-export const startBranch = <ThrowOnError extends boolean = false>(
-  options: Options<StartBranchData, ThrowOnError>
-) =>
-  (options.client ?? client).post<StartBranchResponses, StartBranchErrors, ThrowOnError>({
-    security: [
-      { name: "x-sixb-csrf", type: "apiKey" },
-      { scheme: "bearer", type: "http" },
-      { scheme: "bearer", type: "http" },
-    ],
-    url: "/api/branches/start",
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...options.headers,
-    },
-  })
-
-/**
- * Copy production again for a branch's preview, discarding what it wrote
- *
- * A running preview starts again on the new copy. The copies people run on their computers stay as they are.
- */
-export const refreshBranch = <ThrowOnError extends boolean = false>(
-  options: Options<RefreshBranchData, ThrowOnError>
-) =>
-  (options.client ?? client).post<RefreshBranchResponses, RefreshBranchErrors, ThrowOnError>({
-    security: [
-      { name: "x-sixb-csrf", type: "apiKey" },
-      { scheme: "bearer", type: "http" },
-      { scheme: "bearer", type: "http" },
-    ],
-    url: "/api/branches/refresh",
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...options.headers,
-    },
-  })
-
-/**
- * Stop a branch's preview, which keeps its data
- */
-export const stopBranch = <ThrowOnError extends boolean = false>(
-  options: Options<StopBranchData, ThrowOnError>
-) =>
-  (options.client ?? client).post<StopBranchResponses, StopBranchErrors, ThrowOnError>({
-    security: [
-      { name: "x-sixb-csrf", type: "apiKey" },
-      { scheme: "bearer", type: "http" },
-      { scheme: "bearer", type: "http" },
-    ],
-    url: "/api/branches/stop",
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...options.headers,
-    },
-  })
-
-/**
- * Sign into a running branch: a one-time URL on the branch's own origin
+ * Sign into a deployed preview: a one-time URL on the preview's own origin
  */
 export const signIntoBranch = <ThrowOnError extends boolean = false>(
   options: Options<SignIntoBranchData, ThrowOnError>
@@ -2333,9 +2240,9 @@ export const signIntoBranch = <ThrowOnError extends boolean = false>(
   })
 
 /**
- * Sign a program into a running branch: a one-time code for a branch CLI token
+ * Sign a program into a deployed preview: a one-time code for a branch CLI token
  *
- * The code is good once, within a minute: the program trades it on the branch's `origin`, `POST /api/branch-handover/token` with `{ code, clientName }`, for a bearer token of the branch's that lasts 4 hours at most.
+ * The code is good once, within a minute: the program trades it on the preview's `origin`, `POST /api/branch-handover/token` with `{ code, clientName }`, for a bearer token of the branch's that lasts 4 hours at most.
  */
 export const signIntoBranchFromCli = <ThrowOnError extends boolean = false>(
   options: Options<SignIntoBranchFromCliData, ThrowOnError>
@@ -2361,7 +2268,7 @@ export const signIntoBranchFromCli = <ThrowOnError extends boolean = false>(
 /**
  * Delete someone's copy of production on a branch
  *
- * A runtime on it stops within a minute, then production drops it. The preview's copy goes with its branch.
+ * A runtime on it stops within a minute, then production drops it. The preview's copy goes with its preview, or its branch.
  */
 export const deleteBranchCopy = <ThrowOnError extends boolean = false>(
   options: Options<DeleteBranchCopyData, ThrowOnError>
@@ -2471,6 +2378,52 @@ export const closeBranchCopy = <ThrowOnError extends boolean = false>(
   })
 
 /**
+ * Drop the copy of a preview that was taken down
+ */
+export const closeBranchPreview = <ThrowOnError extends boolean = false>(
+  options: Options<CloseBranchPreviewData, ThrowOnError>
+) =>
+  (options.client ?? client).delete<
+    CloseBranchPreviewResponses,
+    CloseBranchPreviewErrors,
+    ThrowOnError
+  >({
+    security: [
+      { name: "x-sixb-csrf", type: "apiKey" },
+      { scheme: "bearer", type: "http" },
+      { scheme: "bearer", type: "http" },
+    ],
+    url: "/api/branches/previews",
+    ...options,
+  })
+
+/**
+ * Ask for the copy of production a git branch's preview runs on
+ *
+ * What `sixb deploy --preview` starts with. A branch's preview has one: one it has stays as it is, except one that failed, which is copied again.
+ */
+export const createBranchPreview = <ThrowOnError extends boolean = false>(
+  options: Options<CreateBranchPreviewData, ThrowOnError>
+) =>
+  (options.client ?? client).post<
+    CreateBranchPreviewResponses,
+    CreateBranchPreviewErrors,
+    ThrowOnError
+  >({
+    security: [
+      { name: "x-sixb-csrf", type: "apiKey" },
+      { scheme: "bearer", type: "http" },
+      { scheme: "bearer", type: "http" },
+    ],
+    url: "/api/branches/previews",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  })
+
+/**
  * Open a preview's copy of production, to deploy the preview on it
  *
  * What `sixb deploy --preview` runs the branch's code with. While production makes the copy, it answers 202 with how long to wait.
@@ -2518,26 +2471,6 @@ export const reportBranchPreviewDeployed = <ThrowOnError extends boolean = false
       "Content-Type": "application/json",
       ...options.headers,
     },
-  })
-
-/**
- * Drop the copy of a preview that was taken down
- */
-export const closeBranchPreview = <ThrowOnError extends boolean = false>(
-  options: Options<CloseBranchPreviewData, ThrowOnError>
-) =>
-  (options.client ?? client).delete<
-    CloseBranchPreviewResponses,
-    CloseBranchPreviewErrors,
-    ThrowOnError
-  >({
-    security: [
-      { name: "x-sixb-csrf", type: "apiKey" },
-      { scheme: "bearer", type: "http" },
-      { scheme: "bearer", type: "http" },
-    ],
-    url: "/api/branches/previews",
-    ...options,
   })
 
 /**

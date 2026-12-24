@@ -71,7 +71,7 @@ export const PG_BRANCH_TIMEOUTS = {
  */
 const PG_BRANCH_CONNECTIONS = 40
 
-/** Copies a process runs at once: core's `MAX_COPIES_PER_PROJECT`. */
+/** Copies a process runs at once, unless its branches worker is given another `concurrency`. */
 const COPIES_AT_ONCE = 2
 
 /** Past a few, more lanes stop paying: they share production's CPU. */

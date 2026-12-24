@@ -32,8 +32,8 @@ import {
   createAuthPersonalAccessToken,
   createAuthServiceAccount,
   createAuthServiceAccountAccessToken,
-  createBranch,
   createBranchCopy,
+  createBranchPreview,
   createDeviceAuthorization,
   createFileUpload,
   decideAgentApproval,
@@ -203,7 +203,6 @@ import {
   reauthorizeConnectorConnection,
   recreateAgentThreadSandbox,
   refreshAuthSession,
-  refreshBranch,
   releaseAgentComputerSession,
   removeAgentThreadParticipant,
   reportBranchPreviewDeployed,
@@ -239,11 +238,9 @@ import {
   signOut,
   signOutAll,
   signOutSharedAccess,
-  startBranch,
   startConnectorConnectionRun,
   startVideoGeneration,
   stopAgentBackgroundCommand,
-  stopBranch,
   suspendAuthMember,
   transcribeAudio,
   unshareArtifact,
@@ -327,9 +324,9 @@ import type {
   CreateBranchCopyData,
   CreateBranchCopyError,
   CreateBranchCopyResponse,
-  CreateBranchData,
-  CreateBranchError,
-  CreateBranchResponse,
+  CreateBranchPreviewData,
+  CreateBranchPreviewError,
+  CreateBranchPreviewResponse,
   CreateDeviceAuthorizationData,
   CreateDeviceAuthorizationError,
   CreateDeviceAuthorizationResponse,
@@ -820,9 +817,6 @@ import type {
   RefreshAuthSessionData,
   RefreshAuthSessionError,
   RefreshAuthSessionResponse,
-  RefreshBranchData,
-  RefreshBranchError,
-  RefreshBranchResponse,
   ReleaseAgentComputerSessionData,
   ReleaseAgentComputerSessionError,
   RemoveAgentThreadParticipantData,
@@ -926,9 +920,6 @@ import type {
   SignOutSharedAccessData,
   SignOutSharedAccessError,
   SignOutSharedAccessResponse,
-  StartBranchData,
-  StartBranchError,
-  StartBranchResponse,
   StartConnectorConnectionRunData,
   StartConnectorConnectionRunError,
   StartConnectorConnectionRunResponse,
@@ -938,9 +929,6 @@ import type {
   StopAgentBackgroundCommandData,
   StopAgentBackgroundCommandError,
   StopAgentBackgroundCommandResponse,
-  StopBranchData,
-  StopBranchError,
-  StopBranchResponse,
   SuspendAuthMemberData,
   SuspendAuthMemberError,
   SuspendAuthMemberResponse,
@@ -3363,7 +3351,9 @@ export const runScheduleMutation = (
 }
 
 /**
- * Delete a branch: its sandbox, and all of its copies of production
+ * Delete a branch: all of its copies of production, everyone's
+ *
+ * Each runtime on one stops within a minute, then production drops them. A preview still deployed has no data from then on: `sixb deploy --destroy-preview` takes it down.
  */
 export const deleteBranchMutation = (
   options?: Partial<Options<DeleteBranchData>>
@@ -3411,105 +3401,7 @@ export const listBranchesOptions = (options?: Options<ListBranchesData>) =>
   })
 
 /**
- * Create a git branch's preview, on its own copy of production
- *
- * Production copies its data, as it is now, in its own providers: the preview's copy reads `copying` until it is done. A preview that exists stays as it is, except one whose copy failed, which is copied again. Nothing runs yet: start it.
- */
-export const createBranchMutation = (
-  options?: Partial<Options<CreateBranchData>>
-): UseMutationOptions<CreateBranchResponse, CreateBranchError, Options<CreateBranchData>> => {
-  const mutationOptions: UseMutationOptions<
-    CreateBranchResponse,
-    CreateBranchError,
-    Options<CreateBranchData>
-  > = {
-    mutationFn: async (fnOptions) => {
-      const { data } = await createBranch({
-        ...options,
-        ...fnOptions,
-        throwOnError: true,
-      })
-      return data
-    },
-  }
-  return mutationOptions
-}
-
-/**
- * Run a branch's preview in its sandbox, from its pushed git branch
- *
- * It runs once its copy of production is made, which this asks for when there is none or it failed, and stops after 20 minutes nobody reaches it.
- */
-export const startBranchMutation = (
-  options?: Partial<Options<StartBranchData>>
-): UseMutationOptions<StartBranchResponse, StartBranchError, Options<StartBranchData>> => {
-  const mutationOptions: UseMutationOptions<
-    StartBranchResponse,
-    StartBranchError,
-    Options<StartBranchData>
-  > = {
-    mutationFn: async (fnOptions) => {
-      const { data } = await startBranch({
-        ...options,
-        ...fnOptions,
-        throwOnError: true,
-      })
-      return data
-    },
-  }
-  return mutationOptions
-}
-
-/**
- * Copy production again for a branch's preview, discarding what it wrote
- *
- * A running preview starts again on the new copy. The copies people run on their computers stay as they are.
- */
-export const refreshBranchMutation = (
-  options?: Partial<Options<RefreshBranchData>>
-): UseMutationOptions<RefreshBranchResponse, RefreshBranchError, Options<RefreshBranchData>> => {
-  const mutationOptions: UseMutationOptions<
-    RefreshBranchResponse,
-    RefreshBranchError,
-    Options<RefreshBranchData>
-  > = {
-    mutationFn: async (fnOptions) => {
-      const { data } = await refreshBranch({
-        ...options,
-        ...fnOptions,
-        throwOnError: true,
-      })
-      return data
-    },
-  }
-  return mutationOptions
-}
-
-/**
- * Stop a branch's preview, which keeps its data
- */
-export const stopBranchMutation = (
-  options?: Partial<Options<StopBranchData>>
-): UseMutationOptions<StopBranchResponse, StopBranchError, Options<StopBranchData>> => {
-  const mutationOptions: UseMutationOptions<
-    StopBranchResponse,
-    StopBranchError,
-    Options<StopBranchData>
-  > = {
-    mutationFn: async (fnOptions) => {
-      const { data } = await stopBranch({
-        ...options,
-        ...fnOptions,
-        throwOnError: true,
-      })
-      return data
-    },
-  }
-  return mutationOptions
-}
-
-/**
- * Sign into a running branch: a one-time URL on the branch's own origin
+ * Sign into a deployed preview: a one-time URL on the preview's own origin
  */
 export const signIntoBranchMutation = (
   options?: Partial<Options<SignIntoBranchData>>
@@ -3532,9 +3424,9 @@ export const signIntoBranchMutation = (
 }
 
 /**
- * Sign a program into a running branch: a one-time code for a branch CLI token
+ * Sign a program into a deployed preview: a one-time code for a branch CLI token
  *
- * The code is good once, within a minute: the program trades it on the branch's `origin`, `POST /api/branch-handover/token` with `{ code, clientName }`, for a bearer token of the branch's that lasts 4 hours at most.
+ * The code is good once, within a minute: the program trades it on the preview's `origin`, `POST /api/branch-handover/token` with `{ code, clientName }`, for a bearer token of the branch's that lasts 4 hours at most.
  */
 export const signIntoBranchFromCliMutation = (
   options?: Partial<Options<SignIntoBranchFromCliData>>
@@ -3563,7 +3455,7 @@ export const signIntoBranchFromCliMutation = (
 /**
  * Delete someone's copy of production on a branch
  *
- * A runtime on it stops within a minute, then production drops it. The preview's copy goes with its branch.
+ * A runtime on it stops within a minute, then production drops it. The preview's copy goes with its preview, or its branch.
  */
 export const deleteBranchCopyMutation = (
   options?: Partial<Options<DeleteBranchCopyData>>
@@ -3700,6 +3592,62 @@ export const closeBranchCopyMutation = (
 }
 
 /**
+ * Drop the copy of a preview that was taken down
+ */
+export const closeBranchPreviewMutation = (
+  options?: Partial<Options<CloseBranchPreviewData>>
+): UseMutationOptions<
+  CloseBranchPreviewResponse,
+  CloseBranchPreviewError,
+  Options<CloseBranchPreviewData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    CloseBranchPreviewResponse,
+    CloseBranchPreviewError,
+    Options<CloseBranchPreviewData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const { data } = await closeBranchPreview({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      })
+      return data
+    },
+  }
+  return mutationOptions
+}
+
+/**
+ * Ask for the copy of production a git branch's preview runs on
+ *
+ * What `sixb deploy --preview` starts with. A branch's preview has one: one it has stays as it is, except one that failed, which is copied again.
+ */
+export const createBranchPreviewMutation = (
+  options?: Partial<Options<CreateBranchPreviewData>>
+): UseMutationOptions<
+  CreateBranchPreviewResponse,
+  CreateBranchPreviewError,
+  Options<CreateBranchPreviewData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    CreateBranchPreviewResponse,
+    CreateBranchPreviewError,
+    Options<CreateBranchPreviewData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const { data } = await createBranchPreview({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      })
+      return data
+    },
+  }
+  return mutationOptions
+}
+
+/**
  * Open a preview's copy of production, to deploy the preview on it
  *
  * What `sixb deploy --preview` runs the branch's code with. While production makes the copy, it answers 202 with how long to wait.
@@ -3745,33 +3693,6 @@ export const reportBranchPreviewDeployedMutation = (
   > = {
     mutationFn: async (fnOptions) => {
       const { data } = await reportBranchPreviewDeployed({
-        ...options,
-        ...fnOptions,
-        throwOnError: true,
-      })
-      return data
-    },
-  }
-  return mutationOptions
-}
-
-/**
- * Drop the copy of a preview that was taken down
- */
-export const closeBranchPreviewMutation = (
-  options?: Partial<Options<CloseBranchPreviewData>>
-): UseMutationOptions<
-  CloseBranchPreviewResponse,
-  CloseBranchPreviewError,
-  Options<CloseBranchPreviewData>
-> => {
-  const mutationOptions: UseMutationOptions<
-    CloseBranchPreviewResponse,
-    CloseBranchPreviewError,
-    Options<CloseBranchPreviewData>
-  > = {
-    mutationFn: async (fnOptions) => {
-      const { data } = await closeBranchPreview({
         ...options,
         ...fnOptions,
         throwOnError: true,

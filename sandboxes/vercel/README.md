@@ -72,9 +72,6 @@ await resumed.stop()
   `SandboxStillRunningError` and a non-persistent one with `SandboxError`. Missing state throws
   `SandboxStateUnavailableError` from `@sixb/core/sandboxes`; the SDK's destructive
   `getOrCreate()` fallback is deliberately not used.
-- `factory.destroy(name)` deletes a named sandbox and its snapshots, running or stopped, with the
-  factory's API credentials alone: it resumes nothing, so it needs no source credentials. A name
-  already gone resolves; any other failure rejects.
 - Commands, file writes, network updates and stop target the acquired SDK `Session`, not an
   automatically-resuming named handle. They cannot migrate to a later VM after a timeout.
 - Run env is supplied per command, not stored as named VM defaults. VM creation defaults to
@@ -130,8 +127,7 @@ by agents need Bash, standard file utilities, CA certificates, and Bun 1.3+ or N
 
 The stock runtime has neither `gh` nor `bun`, which agents working in a repository usually need.
 Boot the [Sixb agent image](../agent-image/README.md#use-with-a-sandbox-provider) for those
-workspaces. A [hosted branch](../../docs/deployment/branches.md) installs the Bun it needs from the
-npm registry when the image has none, or one older than 1.4.2.
+workspaces.
 
 For additional tools, prefer one of these setup strategies:
 
@@ -162,7 +158,7 @@ new VercelSandboxFactory({
 | `snapshotId` | — | Boot from a Vercel Sandbox snapshot; mutually exclusive with `runtime` and `image`. |
 | `source` | — | Common Sixb HTTPS Git source; credentials and provider-specific clone options are not accepted. |
 | `resources` | Vercel default | `{ vcpus }`; memory is 2048 MB per vCPU. |
-| `ports` | `[]` | Ports to expose through Vercel sandbox domains, with the `ports` a sandbox is created with: 4 at most. `url(port)` gives a port's public URL; a server `start` left running keeps the session alive while it serves. |
+| `ports` | `[]` | Ports to expose through Vercel sandbox domains. |
 | `sessionTimeoutMs` | Vercel default | Sandbox session lifetime at creation; separate from Sixb's per-command timeout. An open sandbox extends its session by 15 minutes whenever less than 5 are left, up to your plan's maximum. A persistent one unused for 30 minutes lets its session end. |
 | `timeout` | — | Default Sixb per-command timeout, in ms, capped at Vercel's 5 hours (`maxCommandTimeout`). A timed-out or aborted command is killed with everything it started, found by its `SIXB_SANDBOX_COMMAND` environment variable; the call returns at most 5 seconds later. |
 | `setupTimeoutMs` | `30_000` | Timeout for provider setup commands like creating a custom working directory. |

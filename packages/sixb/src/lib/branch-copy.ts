@@ -157,18 +157,9 @@ function stuckReason(copy: CopySummary): SixbCliError | null {
 export interface KeptCopy {
   /** Settles, never rejects, once production closed the copy under this computer: why, in words. */
   readonly closed: Promise<CopyClosedError>
-  /**
-   * Whether this computer still has the copy, production asked after this call rather than at the
-   * next turn: the dev process started failing, which may be the copy going away. One ask per
-   * {@link CONFIRM_GAP_MS} at most: a call sooner waits for the next one. False once it closed.
-   */
-  confirm(): Promise<boolean>
   /** Says nothing more to production. */
   stop(): void
 }
-
-/** How often something other than the clock may ask production. */
-const CONFIRM_GAP_MS = 1_000
 
 /**
  * Tells production every `keepOpenEveryMs` that this run goes on. Only its refusal ends the run: an
@@ -178,76 +169,37 @@ const CONFIRM_GAP_MS = 1_000
 export function keepCopyOpen(input: {
   readonly api: BranchesApi
   readonly opened: CopyOpened
-  /** Told of each word on the clock production did not answer. */
+  /** Told of each word production did not answer. */
   readonly onRetry?: (error: unknown) => void
 }): KeptCopy {
   const { api, opened } = input
   const { copy, runtime, branch } = opened
   let timer: ReturnType<typeof setTimeout> | undefined
   let stopped = false
-  let over = false
-  let asking: Promise<void> | null = null
-  // A confirmation whose ask has not left yet: whoever asks meanwhile shares it.
-  let unsent: Promise<void> | null = null
-  let confirmedAt = Number.NEGATIVE_INFINITY
 
   let end!: (error: CopyClosedError) => void
   const closed = new Promise<CopyClosedError>((resolve) => {
     end = resolve
   })
 
-  // A confirmation's failure is the clock's to say: it comes once every 20 s, not at every error.
-  const ask = async (onClock: boolean) => {
-    clearTimeout(timer)
-
+  const say = async () => {
     try {
       await api.keepOpen({ copy, runtime, branch }, AbortSignal.timeout(KEEP_OPEN_TIMEOUT_MS))
     } catch (error) {
       if (stopped) return
       if (error instanceof CopyClosedError) {
         stopped = true
-        over = true
         end(error)
         return
       }
-      if (onClock) input.onRetry?.(error)
+      input.onRetry?.(error)
     }
-    if (!stopped) timer = setTimeout(() => say(true), opened.keepOpenEveryMs)
+    if (!stopped) timer = setTimeout(say, opened.keepOpenEveryMs)
   }
-
-  // One ask at a time: whoever asks meanwhile waits for the one under way.
-  const say = (onClock: boolean): Promise<void> => {
-    if (stopped) return Promise.resolve()
-
-    asking ??= ask(onClock).finally(() => {
-      asking = null
-    })
-    return asking
-  }
-
-  // An ask sent after the call: one under way may have left before the copy closed.
-  const askAgain = async () => {
-    await asking
-
-    const wait = confirmedAt + CONFIRM_GAP_MS - Date.now()
-    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait))
-
-    // Leaving now: a call from here on needs an ask of its own.
-    unsent = null
-    confirmedAt = Date.now()
-    await say(false)
-  }
-
-  timer = setTimeout(() => say(true), opened.keepOpenEveryMs)
+  timer = setTimeout(say, opened.keepOpenEveryMs)
 
   return {
     closed,
-    async confirm() {
-      unsent ??= askAgain()
-      await unsent
-
-      return !over
-    },
     stop() {
       stopped = true
       clearTimeout(timer)

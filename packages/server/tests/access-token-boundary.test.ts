@@ -69,7 +69,7 @@ describe("access token auth boundary", () => {
       ["GET", "/api/pipeline-runs/run_1"],
       // `sixb branches`, `sixb preview` and `sixb dev --branch` sign in with a person's token.
       ["GET", "/api/branches"],
-      ["POST", "/api/branches"],
+      ["POST", "/api/branches/previews"],
       ["DELETE", "/api/branches?name=feature%2Finvoices"],
       ["POST", "/api/branches/copies"],
       ["POST", "/api/branches/copies/open"],

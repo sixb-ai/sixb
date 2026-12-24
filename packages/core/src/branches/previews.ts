@@ -8,12 +8,16 @@ import type { BranchView } from "./execution"
 import { previewRequester } from "./people"
 import { deployedPreviewOrigin } from "./preview"
 import {
+  askForBranchCopy,
+  branchRow,
   copyHeldBy,
   dropBranchCopy,
   inBranchTransaction,
   overMovingRows,
   writeBranch,
+  writeCopy,
 } from "./rows"
+import { assertGitBranchName } from "./source"
 
 /**
  * An open's answer: the preview's copy while production makes it (ask again after `retryAfterMs`,
@@ -41,9 +45,14 @@ export interface BranchPreviewOpened {
  * What `sixb deploy --preview` asks of production. It ships the branch's code itself, to where the
  * project's previews run: production makes the copy the preview runs on, says how to open it, and
  * signs people into what is deployed. Whoever manages the project's code may ask, the service
- * account of its CI included. `branches.create` asks for the copy first.
+ * account of its CI included.
  */
 export interface BranchPreviewsRuntime {
+  /**
+   * Asks production for the preview's copy, which gets the git branch a branch when it has none.
+   * One it has stays as it is, except one that failed, which is asked for again.
+   */
+  create(name: string): Promise<BranchCopyView>
   /** What the branch's preview runs with, once its copy is made. */
   open(name: string): Promise<BranchPreviewOpenResult>
   /** Says the preview now serves `commit`: from here on, people are signed into it. */
@@ -56,8 +65,12 @@ export interface BranchPreviewsDependencies {
   /** The project's branches, for someone who may manage them: anyone else is refused. */
   readonly managed: () => HostedBranchStorage
   readonly viewed: (branch: HostedBranchRecord) => Promise<BranchView>
+  /** Refuses when production cannot branch its data. */
+  readonly assertAvailable: () => void
   readonly previewDomain: string | null
 }
+
+const holder = { kind: "preview" } as const
 
 export function createBranchPreviewsRuntime(
   runtime: SixbRuntimeContext,
@@ -65,7 +78,7 @@ export function createBranchPreviewsRuntime(
   dependencies: BranchPreviewsDependencies
 ): BranchPreviewsRuntime {
   const { projectId } = runtime
-  const { managed, viewed } = dependencies
+  const { managed, viewed, assertAvailable } = dependencies
 
   const previewDomain = (): string => {
     if (dependencies.previewDomain) return dependencies.previewDomain
@@ -74,12 +87,10 @@ export function createBranchPreviewsRuntime(
     )
   }
 
-  /** The branch and its preview's copy, which `branches.create` asked for. */
+  /** The branch and its preview's copy, which `create` asked for. */
   const previewOf = async (branches: HostedBranchStorage, name: string) => {
     const branch = await branches.get({ projectId, name })
-    const copy =
-      branch &&
-      (await copyHeldBy(branches, { projectId, branch: name, holder: { kind: "preview" } }))
+    const copy = branch && (await copyHeldBy(branches, { projectId, branch: name, holder }))
     if (!branch || !copy) {
       throw new Error(`[Sixb] '${name}' has no copy of production for a preview: create it first.`)
     }
@@ -87,17 +98,30 @@ export function createBranchPreviewsRuntime(
   }
 
   return {
+    async create(name) {
+      managed()
+      assertGitBranchName(name)
+      assertAvailable()
+      const requestedBy = previewRequester(execution)
+
+      const copy = await overMovingRows(name, () =>
+        inBranchTransaction(runtime, async (tx, branches) => {
+          const row = await branchRow(branches, { projectId, name, createdBy: requestedBy })
+          if (!row) return null
+
+          const asked = { projectId, branch: name, holder, requestedBy, refresh: false }
+          return askForBranchCopy(tx, branches, asked)
+        })
+      )
+      return toBranchCopyView(copy)
+    },
+
     async open(name) {
       const branches = managed()
       previewRequester(execution)
       const domain = previewDomain()
 
       const { branch, copy } = await previewOf(branches, name)
-      if (branch.wanted === "running") {
-        throw new Error(
-          `[Sixb] The preview of '${name}' runs in a sandbox, on the same copy: stop it first.`
-        )
-      }
       if (copy.wanted === "deleted" || copy.takenAt === null) {
         return {
           status: "waiting",
@@ -120,25 +144,26 @@ export function createBranchPreviewsRuntime(
     },
 
     async deployed(name, { commit }) {
-      const branches = managed()
+      managed()
       const deployedBy = previewRequester(execution)
       previewDomain()
 
-      const written = await overMovingRows(name, async () => {
-        const { branch, copy } = await previewOf(branches, name)
-        if (branch.wanted === "deleted" || copy.wanted === "deleted" || copy.takenAt === null) {
-          throw new Error(
-            `[Sixb] The copy the preview of '${name}' was deployed on is gone: deploy it again.`
-          )
-        }
+      const written = await overMovingRows(name, () =>
+        inBranchTransaction(runtime, async (_tx, branches) => {
+          const { branch, copy } = await previewOf(branches, name)
+          if (copy.wanted === "deleted" || copy.takenAt === null) {
+            throw new Error(
+              `[Sixb] The copy the preview of '${name}' was deployed on is gone: deploy it again.`
+            )
+          }
 
-        const now = new Date()
-        return writeBranch(branches, branch, {
-          deployment: { commit, deployedAt: now, deployedBy },
-          openedAt: now,
-          lastSeenAt: now,
+          const now = new Date()
+          const deployment = { commit, deployedAt: now, deployedBy }
+          const deployed = await writeBranch(branches, branch, { deployment })
+          // With the copy, so a worker about to drop it, unused, finds it moved on.
+          return deployed && (await writeCopy(branches, copy, { lastUsedAt: now })) && deployed
         })
-      })
+      )
       return viewed(written)
     },
 
@@ -151,7 +176,6 @@ export function createBranchPreviewsRuntime(
           const branch = await branches.get({ projectId, name })
           if (!branch) return "closed"
 
-          const holder = { kind: "preview" } as const
           const copy = await copyHeldBy(branches, { projectId, branch: name, holder })
           if (copy?.wanted === "kept" && !(await dropBranchCopy(tx, branches, copy))) return null
           return writeBranch(branches, branch, { deployment: null })

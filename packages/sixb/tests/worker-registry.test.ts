@@ -350,29 +350,40 @@ describe("lake retention", () => {
 })
 
 describe("the branches worker", () => {
-  const host = (previewDomain?: string) =>
-    new SixbHost({
-      id: "previews",
-      ontology: [],
-      storage: new InMemoryStorage(),
-      broker: new InMemoryBroker(),
-      blobStorage: new InMemoryBlobStorage(),
-      lakeStorage: new InMemoryLakeStorage(),
-      ...(previewDomain ? { previewDomain } : {}),
+  /** A provider that branches what it holds, as PostgreSQL, DuckLake and the file stores do. */
+  const branching = <T extends object>(provider: T): T =>
+    Object.defineProperty(provider, "branches", {
+      value: { create() {}, open() {}, list: async () => [], drop() {} },
     })
 
-  // Reproduce: drop `branches` from `resolveRegisteredWorkerTypes`: production deploys with
-  // `previews`, and every `sixb deploy --preview` waits for its copy without end.
-  test("runs with the others in a production that deploys previews, and in no other", () => {
-    expect(resolveRegisteredWorkerTypes(host("shop-previews.dev"))).toContain("branches")
-    expect(resolveRegisteredWorkerTypes(host())).not.toContain("branches")
+  const host = (options: { previewDomain?: string; branches?: boolean } = {}) => {
+    const { previewDomain, branches = true } = options
+    const own = branches ? branching : <T>(provider: T) => provider
+    return new SixbHost({
+      id: "previews",
+      ontology: [],
+      storage: own(new InMemoryStorage()),
+      broker: new InMemoryBroker(),
+      blobStorage: own(new InMemoryBlobStorage()),
+      lakeStorage: own(new InMemoryLakeStorage()),
+      ...(previewDomain ? { previewDomain } : {}),
+    })
+  }
+
+  // `sixb dev --branch` needs it too, where no preview is deployed. Reproduce: drop `branches` from
+  // `resolveRegisteredWorkerTypes`: whoever runs a branch waits for its copy without end.
+  test("runs with the others where production can be copied, and nowhere else", () => {
+    expect(resolveRegisteredWorkerTypes(host())).toContain("branches")
+    expect(resolveRegisteredWorkerTypes(host({ branches: false }))).not.toContain("branches")
   })
 
   test("is missed by a worker list that leaves it out", () => {
-    expect(omittedWorkerWarnings(host("shop-previews.dev"), ["pipeline"])).toEqual([
-      expect.stringContaining("Previews need a branches worker"),
-    ])
-    expect(omittedWorkerWarnings(host("shop-previews.dev"), ["branches"])).toEqual([])
+    expect(
+      omittedWorkerWarnings(host({ previewDomain: "shop-previews.dev" }), ["pipeline"])
+    ).toEqual([expect.stringContaining("Previews need a branches worker")])
+    expect(
+      omittedWorkerWarnings(host({ previewDomain: "shop-previews.dev" }), ["branches"])
+    ).toEqual([])
     expect(omittedWorkerWarnings(host(), ["pipeline"])).toEqual([])
   })
 })

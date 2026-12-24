@@ -105,8 +105,9 @@ export interface CreateSixbOptions<in out TParams extends ParamsConfig = ParamsC
   migrations?: readonly MigrationDefinition[]
   auth?: SixbAuthConfig
   /**
-   * Where the project's code lives, such as `{ repository: "acme/operations" }`: production runs
-   * its git branches next to itself from there (`sixb serve worker branches`).
+   * Where the project's code lives, such as `{ repository: "acme/operations" }`: production follows
+   * its git branches there. It says when a push is not deployed yet, and drops a deleted branch's
+   * copies.
    */
   source?: ProjectSource
   projectRoot?: string
