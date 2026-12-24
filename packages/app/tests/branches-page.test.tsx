@@ -518,7 +518,7 @@ describe("Console › Branches", () => {
     expect(
       view.getAllByText(/^Waiting for a free worker: production's data is copied/)
     ).toHaveLength(1)
-    expect(view.getAllByText("sixb serve worker branches")).toHaveLength(1)
+    expect(view.getAllByText("sixb serve worker")).toHaveLength(1)
   })
 
   // Production wrote the copy's times on its own clock: a browser five minutes ahead once said one
@@ -533,7 +533,7 @@ describe("Console › Branches", () => {
     )
 
     expect(copyRows(copiesOf(view))).toEqual(["Your copy · Copying production's data…"])
-    expect(view.queryByText("sixb serve worker branches")).toBeNull()
+    expect(view.queryByText("sixb serve worker")).toBeNull()
   })
 
   test("says when a copy nobody runs is deleted", () => {

@@ -1557,8 +1557,8 @@ var PROJECT_COMMANDS_HELP = `Project commands, in a Sixb project:
   sixb deploy --preview <branch>      Deploy a git branch's preview, on a copy of production
   sixb deploy check|status|logs ...   Check, inspect and follow a deployment
   sixb deploy restart|start|stop ...  Control its services
-  sixb serve <role>                   Run a production role: web, orchestrator, worker,
-                                      worker-group
+  sixb serve <role>                   Run a production role: web, orchestrator, agents,
+                                      worker
   sixb db migrate|prepare             Manage runtime storage
   sixb lake check|cleanup|rejected    Inspect and maintain lake storage
   sixb desktop build                  Ship the app as a desktop app

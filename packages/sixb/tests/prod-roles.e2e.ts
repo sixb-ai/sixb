@@ -146,8 +146,8 @@ const backgroundRoles: Array<{
   command: readonly string[]
 }> = [
   { name: "orchestrator", command: ["orchestrator"] },
-  { name: "worker sync", command: ["worker", "sync"] },
-  { name: "worker lake", command: ["worker", "lake"] },
+  { name: "agents", command: ["agents"] },
+  { name: "worker", command: ["worker"] },
 ]
 
 describe("role startup connection budget", () => {

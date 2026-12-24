@@ -23,7 +23,7 @@ import { SharedBroker } from "../shared/sharedBroker"
 const sandboxes: SandboxFactory = {
   supportsRequestCredentials: true,
   async create() {
-    throw new Error("The worker-group fixture does not execute agent runs.")
+    throw new Error("The background-work fixture does not execute agent runs.")
   },
 }
 
@@ -71,7 +71,7 @@ function logFixtureEvent(entry: Record<string, unknown>): void {
 }
 
 class TrackingLakeStorage extends InMemoryLakeStorage {
-  // Logs every definition probe so the group's startup can be shown not to open the lake
+  // Logs every definition probe so the worker's startup can be shown not to open the lake
   // catalog. Co-hosting pipeline and projection workers makes this the role most likely to
   // regress into a startup-time lake attach.
   override async assertDatasetDefinitionsCompatible(
@@ -89,7 +89,7 @@ class TrackingLakeStorage extends InMemoryLakeStorage {
 }
 
 // Logs a worker type's first claim from its run table. Workers claim as soon as they start, so this
-// reveals exactly which workers a `worker-group` invocation booted, without relying on its output.
+// reveals exactly what a role runs, without relying on its output.
 function claimLogging<TInput, TResult>(
   claimNext: (input: TInput) => Promise<TResult>,
   runs: object,
@@ -161,7 +161,7 @@ function loggingStorage() {
 }
 
 export const sixb = new SixbHost({
-  id: "cli-worker-group",
+  id: "cli-background-work",
   ontology: [Order],
   connectors: [erpDb],
   broker: new SharedBroker(),

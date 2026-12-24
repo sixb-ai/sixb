@@ -1,4 +1,5 @@
 import type {
+  DeployAgentsConfig,
   DeployConfig,
   DeployEnv,
   DeployPreview,
@@ -131,29 +132,32 @@ function previewConfig(
         domain: `${namespace}.${domain}`,
       },
       ...(services?.orchestrator ? { orchestrator: services.orchestrator } : {}),
+      agents: previewAgents(services?.agents),
       workers: previewWorkers(services?.workers),
     },
   }
 }
 
-/**
- * One group of workers, without production's own, as a branch runs no branches, nor production's
- * `concurrency`: a branch's process has fewer connections, and sizes itself to them.
- */
+// Production's `concurrency` stays production's: a branch's process has fewer connections, and sizes
+// itself to them.
+
+function previewAgents(
+  agents: boolean | DeployAgentsConfig | undefined
+): boolean | DeployAgentsConfig {
+  if (typeof agents !== "object") return agents ?? true
+
+  const { concurrency: _production, ...rest } = agents
+  return rest
+}
+
+/** One worker process, however many production runs. */
 function previewWorkers(
   workers: boolean | DeployWorkersConfig | undefined
 ): boolean | DeployWorkersConfig {
   if (typeof workers !== "object") return workers ?? true
 
-  const { types, concurrency: _production, process, ...rest } = workers
-  const own = typeof types === "object" ? types.filter((type) => type !== "branches") : types
-  if (own?.length === 0) return false
-
-  return {
-    ...rest,
-    ...(own ? { types: own } : {}),
-    ...(process ? { process: { ...process, instances: 1 } } : {}),
-  }
+  const { concurrency: _production, process, ...rest } = workers
+  return { ...rest, ...(process ? { process: { ...process, instances: 1 } } : {}) }
 }
 
 /** The branch's bar links back to production's app, when it deploys one. */

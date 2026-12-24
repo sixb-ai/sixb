@@ -22,8 +22,8 @@ export interface LakeRetentionPassInput {
  * Intervals are counted from the epoch and key the job, so a restart or a second orchestrator
  * requests nothing more while storage keeps that job.
  *
- * A worker list can leave the lake worker out in ways nothing can tell at startup, such as separate
- * `sixb serve worker <type>` processes, so each request says when the last one went unanswered.
+ * No process knows whether a worker runs anywhere, so each request says when the last one went
+ * unanswered.
  */
 export function lakeRetentionPass(input: LakeRetentionPassInput): MaintenancePass {
   const { projectId, cleanupEveryMs, jobs, status } = input
@@ -58,7 +58,7 @@ export function lakeRetentionPass(input: LakeRetentionPassInput): MaintenancePas
 
       if ((await status()).state === "no-worker") {
         console.warn(
-          "[Sixb] Lake cleanup is requested but no lake worker has run it: run `sixb serve worker lake`, or add `lake` to the worker group."
+          "[Sixb] Lake cleanup is requested but no worker has run it: run `sixb serve worker`."
         )
       }
     },

@@ -28,12 +28,7 @@ class ProcessLocalStorage {
   readonly scope = "process" as const
 }
 
-const EVENT_PLANE_ROLES: readonly ProductionRole[] = [
-  "web",
-  "orchestrator",
-  "worker",
-  "worker-group",
-]
+const EVENT_PLANE_ROLES: readonly ProductionRole[] = ["web", "orchestrator", "agents", "worker"]
 
 describe("assertShareableStorage", () => {
   // Reproduce: drop the storage slot, and a worker starts on rows only its own process writes.
@@ -84,20 +79,16 @@ describe("assertShareableStorage", () => {
 describe("separateBrokerWarnings", () => {
   const ofBroker = (broker: unknown) => sixbWith({ broker })
 
-  test("says what a worker that runs the agent cannot show without a shared broker", () => {
-    const [warning, ...rest] = separateBrokerWarnings(ofBroker(new ProcessLocalBroker()), [
-      "sync",
-      "agent",
-    ])
+  test("says what agents cannot show without a shared broker", () => {
+    const [warning, ...rest] = separateBrokerWarnings(ofBroker(new ProcessLocalBroker()))
     expect(rest).toEqual([])
     expect(warning).toContain("once they end, not word by word")
     expect(warning).toContain("PostgresBroker from @sixb/pg")
     expect(warning).toContain("@sixb/broker-redis or @sixb/broker-nats")
   })
 
-  test("says nothing of a shared broker, nor for a worker without the agent", () => {
-    expect(separateBrokerWarnings(ofBroker(new SharedBroker()), ["agent"])).toEqual([])
-    expect(separateBrokerWarnings(ofBroker(new InMemoryBroker()), ["sync", "lake"])).toEqual([])
+  test("says nothing of a shared broker", () => {
+    expect(separateBrokerWarnings(ofBroker(new SharedBroker()))).toEqual([])
   })
 })
 

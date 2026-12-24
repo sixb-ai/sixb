@@ -10,7 +10,8 @@ test("the pool takes what the process's budget leaves it, after the lake's catal
   expect(poolSize({})).toBe(10)
   expect(poolSize({ SIXB_ROLE: "web" })).toBe(4)
   expect(poolSize({ SIXB_ROLE: "orchestrator" })).toBe(2)
-  expect(poolSize({ SIXB_ROLE: "worker-group" })).toBe(6)
+  expect(poolSize({ SIXB_ROLE: "agents" })).toBe(2)
+  expect(poolSize({ SIXB_ROLE: "worker" })).toBe(6)
   expect(poolSize({ SIXB_ROLE: "web", SIXB_DB_CONNECTIONS: "30" })).toBe(20)
 })
 

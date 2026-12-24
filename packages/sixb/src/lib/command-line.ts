@@ -30,12 +30,12 @@ export const CLI_OPTION_DEFINITIONS = {
   },
   concurrency: {
     syntax: "--concurrency <value>",
-    summary: "Concurrent jobs: count for worker; repeat type=count for dev/worker-group",
+    summary: "Jobs at once: a count for agents; for worker and dev, type=count for each type",
     kind: "string",
   },
   "subagent-concurrency": {
     syntax: "--subagent-concurrency <count>",
-    summary: "Child agents an agent worker runs at once (default: 4)",
+    summary: "Child agents the process runs at once (default: 4)",
     kind: "string",
   },
   "subagent-concurrency-per-run": {
@@ -181,8 +181,8 @@ export type LocalCommandId =
   | "dev"
   | "serve:web"
   | "serve:orchestrator"
+  | "serve:agents"
   | "serve:worker"
-  | "serve:worker-group"
   | "check"
   | "run"
   | "typegen"
@@ -241,8 +241,8 @@ const commandTree: readonly CommandNode[] = [
   }),
   {
     name: "serve",
-    summary: "Run production roles: web, orchestrator, worker, worker-group",
-    usage: "sixb serve <web|orchestrator|worker|worker-group> [options]",
+    summary: "Run production roles: web, orchestrator, agents, worker",
+    usage: "sixb serve <web|orchestrator|agents|worker> [options]",
     children: [
       command("serve:web", "Start the production web server: app, API, docs, and event stream", {
         path: ["serve", "web"],
@@ -264,27 +264,8 @@ const commandTree: readonly CommandNode[] = [
           options: ["entry", "no-migrate"],
         }
       ),
-      command(
-        "serve:worker",
-        "Start one queue worker: sync, agent, pipeline, projection, workflow",
-        {
-          path: ["serve", "worker"],
-          usage: "sixb serve worker <sync|agent|pipeline|projection|workflow> [options]",
-          options: [
-            "entry",
-            "no-migrate",
-            "public-origin",
-            "concurrency",
-            "subagent-concurrency",
-            "subagent-concurrency-per-run",
-          ],
-          minimumPositionals: 1,
-          maximumPositionals: 1,
-        }
-      ),
-      command("serve:worker-group", "Run several queue workers in one process", {
-        path: ["serve", "worker-group"],
-        usage: "sixb serve worker-group [types...] [options]",
+      command("serve:agents", "Run agents: chats and workflow agent steps", {
+        path: ["serve", "agents"],
         options: [
           "entry",
           "no-migrate",
@@ -293,8 +274,11 @@ const commandTree: readonly CommandNode[] = [
           "subagent-concurrency",
           "subagent-concurrency-per-run",
         ],
+      }),
+      command("serve:worker", "Run all other background work, such as syncs and pipelines", {
+        path: ["serve", "worker"],
+        options: ["entry", "no-migrate", "public-origin", "concurrency"],
         repeatable: ["concurrency"],
-        maximumPositionals: Number.POSITIVE_INFINITY,
       }),
     ],
   },
@@ -500,6 +484,7 @@ export function parseCliArgs(args: readonly string[]): ParsedCli {
 
   const root = commandTree.find((node) => node.name === first)
   if (!root) throw unknownCommand(first)
+  refuseSeparateWorkers(args)
   return parseLocalCommand(root, args)
 }
 
@@ -575,6 +560,20 @@ function command(
 function unknownCommand(name = ""): CliUsageError {
   const kind = name.startsWith("-") ? "option" : "command"
   return new CliUsageError(`Unknown ${kind} '${name}'. Run 'sixb --help'.`, null)
+}
+
+/** Each worker type could run in a process of its own, and `worker-group` ran several. */
+function refuseSeparateWorkers([serve, role, type]: readonly string[]): void {
+  if (serve !== "serve") return
+  const named = role === "worker" && type !== undefined && !type.startsWith("-")
+  if (role !== "worker-group" && !named) return
+
+  const removed = named ? `serve worker ${type}` : "serve worker-group"
+  throw new CliUsageError(
+    `'sixb ${removed}' was removed. Run 'sixb serve worker' for all background work, and ` +
+      "'sixb serve agents' for agents.",
+    null
+  )
 }
 
 function parseHelpArgs(path: readonly string[]): ParsedCli {

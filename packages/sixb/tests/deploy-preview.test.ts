@@ -94,7 +94,12 @@ describe("a preview's release", () => {
       max: 3,
       memory: "2G",
     })
-    expect(release.services.map(({ name }) => name)).toEqual(["web", "orchestrator", "workers"])
+    expect(release.services.map(({ name }) => name)).toEqual([
+      "web",
+      "orchestrator",
+      "agents",
+      "workers",
+    ])
     expect(service(release, "web").http).toMatchObject({
       domain: `${NAMESPACE}.shop-previews.dev`,
       publicOrigin: OPENED.url,
@@ -137,34 +142,40 @@ describe("a preview's release", () => {
     expect(service(release, "web").http?.domain).toBe(`${NAMESPACE}.shop-previews.dev`)
   })
 
-  // Reproduce: pass `services.workers` through as it is: a branch with production's own worker, or
-  // two of each process, takes twice the connections the docs count, and production's concurrency
-  // asks for more than they allow.
-  test("runs one of each process, without production's own worker, scripts or shared links", () => {
+  // Reproduce: pass `services.workers` or `services.agents` through as they are: two of each process
+  // take twice the connections the docs count, and production's concurrency asks for more than they
+  // allow.
+  test("runs one of each process, without production's concurrency, scripts or shared links", () => {
     const release = built({
       shares: { domain: "share.example.com" },
       processes: { watcher: { entrypoint: "scripts/watch.ts" } },
       services: {
+        agents: { concurrency: 16, env: { TONE: "short" } },
         workers: {
-          types: ["sync", "agent", "branches"],
-          concurrency: { agent: 4, branches: 2 },
+          concurrency: { sync: 4, branches: 2 },
           process: { instances: 3, maxMemory: "1G" },
         },
       },
     })
 
-    expect(release.services.map(({ name }) => name)).toEqual(["web", "orchestrator", "workers"])
+    expect(release.services.map(({ name }) => name)).toEqual([
+      "web",
+      "orchestrator",
+      "agents",
+      "workers",
+    ])
+    const agents = service(release, "agents")
+    expect(agents.command.args).toEqual(["serve", "agents", "--no-migrate"])
+    expect(agents.env.TONE).toBe("short")
     const { command, process, instances } = service(release, "workers")
-    expect(command.args.join(" ")).not.toContain("branches")
-    expect(command.args.join(" ")).not.toContain("concurrency")
-    expect(command.args.join(" ")).toContain("agent")
+    expect(command.args).toEqual(["serve", "worker", "--no-migrate"])
     expect(instances).toBe(1)
     expect(process.maxMemory).toBe("1G")
     expect(release.env).not.toHaveProperty("SIXB_SHARE_PUBLIC_ORIGIN")
     // Only production signs people into previews.
     expect(release.env).not.toHaveProperty("SIXB_PREVIEW_DOMAIN")
 
-    const alone = built({ services: { workers: { types: ["branches"] } } })
+    const alone = built({ services: { agents: false, workers: false } })
     expect(alone.services.map(({ name }) => name)).toEqual(["web", "orchestrator"])
   })
 
