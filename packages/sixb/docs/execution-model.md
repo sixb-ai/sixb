@@ -42,8 +42,10 @@ half of the model.
 ### Workers
 
 Sync, pipeline, workflow and projection workers claim queued runs straight from their run records
-in `storage`, and agent workers claim queued turns and workflow agent nodes from theirs. A waiting
-workflow run is claimed again once it is due: its agent step or its children answered, or its sleep
+in `storage`, and agent workers claim queued turns and workflow agent nodes from theirs. They run in
+two processes: `sixb serve agents` for the agent worker, since someone waits on a turn, and
+`sixb serve worker` for all the others (`src/lib/start-worker.ts`). `sixb dev` runs both in one. A
+waiting workflow run is claimed again once it is due: its agent step or its children answered, or its sleep
 or a step's next attempt came round.
 
 | Worker       | Claims from                                   | Queued by                                                             |
@@ -62,8 +64,8 @@ Actions have no queue and no worker.
 
 #### Concurrency
 
-Each worker claims as many runs as it has slots. A flag or `SIXB_<TYPE>_WORKER_CONCURRENCY` sets
-them; otherwise `sixb serve worker` and `worker-group` use:
+Each worker claims as many runs as it has slots. `--concurrency` sets them; otherwise
+`sixb serve worker` and `sixb serve agents` use:
 
 | Worker | Slots | Why |
 | --- | --- | --- |

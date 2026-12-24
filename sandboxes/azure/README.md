@@ -152,17 +152,17 @@ bun sixb dev --public-origin https://your-tunnel.ngrok.app
 ```
 
 Use a development project with synthetic data: this tunnel exposes its local API.
-For a separately deployed agent worker, point it at your deployed API:
+For agents deployed on their own, point them at your deployed API:
 
 ```sh
-bun sixb serve worker agent \
+bun sixb serve agents \
   --public-origin https://app.example.com \
   --concurrency 2
 ```
 
-The worker automatically requests restricted access to the API origin, installs the
+The process automatically requests restricted access to the API origin, installs the
 Sixb CLI and run context, runs `sixb status`, and destroys the sandbox after the run.
-Model-provider credentials stay with your existing worker configuration.
+Model-provider credentials stay with that process.
 
 ## Production auth
 

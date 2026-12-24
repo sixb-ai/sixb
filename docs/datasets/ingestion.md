@@ -70,9 +70,8 @@ Ingestion updates source data. Existing pipelines and projections determine the 
 
 ## Where it runs and what can fail
 
-- The `lake` worker writes ingested changes. `sixb dev` and `sixb serve worker-group` include it; a
-  deployment that names its worker `types` must list `lake`, and `sixb deploy` warns when it does
-  not.
+- The worker writes ingested changes: `sixb serve worker`, or `sixb dev` in development. `sixb deploy`
+  warns when a deployment has none.
 - Changes reach the lake with no orchestrator running. Keep it on all the same: it reports changes
   that wait, and asks again for a write that was lost when no other `ingest` call comes.
 - A server embedded with `createSixbServer` has no lake worker, so `ingest` writes the changes before

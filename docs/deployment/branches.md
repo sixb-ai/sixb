@@ -70,8 +70,7 @@ export default createSixb({
 | A direct connection to the database | A pooler bound to one user (DigitalOcean's pools) refuses the copy's login |
 | `source` (optional) | Production reads the repository every minute: a branch deleted there is deleted here, and the Console says when a push isn't deployed. A private one takes the sandbox factory's `auth`, such as `githubApp(...)` |
 
-`sixb serve worker-group` then makes the copies, beside production's other work. Workers you name
-yourself need one more: `sixb serve worker branches`.
+`sixb serve worker` then makes the copies, beside production's other work.
 
 ## What a branch runs with
 

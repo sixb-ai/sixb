@@ -4,8 +4,8 @@ Makes and drops the copies of production's data that git branches run on, inside
 storage, and cleans up after branches nobody uses. It runs no branch code: production records what
 is wanted (`sixb.branches.copies`, `sixb.branches.previews`), and this worker does it.
 
-You normally do not import it. `sixb serve worker branches` constructs it, and `sixb serve
-worker-group` too when production can branch its data. The public guide is
+You normally do not import it. `sixb serve worker` constructs it when production can branch its
+data. The public guide is
 `docs/deployment/branches.md`; what a copy holds, who may open one and how people sign in are in
 `packages/core/src/branches/README.md`.
 
