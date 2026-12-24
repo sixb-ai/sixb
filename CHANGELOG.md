@@ -6,12 +6,37 @@ Sixb packages are versioned independently. Each release entry names the packages
 
 ### Highlights
 
+- Agents run in a process of their own, `sixb serve agents`, so a heavy pipeline or sync no longer slows
+  a chat down. `sixb serve worker` runs all other background work in one process.
+- `sixb deploy` no longer runs two sets of workers at once: the old ones finish what they run, for up
+  to five minutes, then the new ones start. A deploy needs less memory, and as many database
+  connections as before.
 - With `sixb deploy`, a worker that runs out of memory stops alone. Each one has its own memory limit,
   and the app and the orchestrator keep running while it restarts. Before, the whole deployment could
   stop with it. Workers also give way to the app when the server's CPU is busy.
 
 ### Upgrade notes
 
+- Agents and the other background work are now two commands, and one worker runs every type:
+
+  | Before | Now |
+  | --- | --- |
+  | `sixb serve worker-group`, `sixb serve worker <type>` | `sixb serve worker`, and `sixb serve agents` for agents |
+  | `SIXB_AGENT_WORKER_CONCURRENCY` | `sixb serve agents --concurrency <count>` |
+  | `SIXB_<TYPE>_WORKER_CONCURRENCY` | `sixb serve worker --concurrency <type>=<count>` |
+  | `services.workers.types` | Remove it |
+  | `services.workers.concurrency.agent` | `services.agents.concurrency` |
+
+  The old ones stop with an error that names the new one. `sixb deploy` starts the agents without a
+  change to `sixb.deploy.ts`, in a project that uses them. A project that runs its own processes has
+  to add `sixb serve agents`: no turn runs without it.
+- Settings under `services.workers` no longer reach the agents. Repeat the `env` they need, and
+  `process.maxMemory`, under `services.agents`.
+- A chat that runs during this upgrade gets about a minute to finish: the previous release decides
+  that. From the next deploy on, it gets five.
+- `serve agents` takes 6 PostgreSQL connections, so a deployment's four services take 32 instead of 26,
+  and still 46 during a deploy. A preview takes 24 instead of 18, and 36 during a push. See
+  [Database connections](docs/deployment/overview.md#database-connections).
 - `sixb deploy` limits each worker's memory: what is left after 750 MB for each other process, and at
   least half of the server for the workers together. `services.workers.process.maxMemory` sets another
   limit. A worker that reaches it now stops at once, where one past `maxMemory` used to finish its
