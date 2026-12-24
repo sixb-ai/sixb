@@ -31,7 +31,8 @@ export interface SixbApiRoute {
 /**
  * `read` changes nothing (a read sent as POST); `memory` writes the Agent's own notes; `file` stores
  * a blob nothing points at yet; `model` costs what AI limits already bound; `artifact` publishes
- * into the run's conversation, or answers a comment on one of its artifacts.
+ * into the run's conversation, or answers a comment on one of its artifacts; `branch` works on the
+ * conversation's own copy of production, which nothing else reads.
  */
 export type AgentApiEffect =
   | "read"
@@ -41,6 +42,7 @@ export type AgentApiEffect =
   | "file"
   | "model"
   | "artifact"
+  | "branch"
 
 export const SIXB_API_ROUTES: readonly SixbApiRoute[] = [
   {
@@ -1275,26 +1277,45 @@ export const SIXB_API_ROUTES: readonly SixbApiRoute[] = [
     accessToken: true,
     agentApi: false,
   },
-  // `sixb dev --branch` runs a branch on its person's machine: a personal access token attaches
-  // as its person, as `sixb login` does. A service account runs no branch: the runtime refuses it.
+  // `sixb dev --branch` runs a branch on its caller's own copy of production: a person's with
+  // `sixb login`'s session or a personal access token, a conversation's with its agent's run token.
+  // The runtime refuses a service account, and a workflow's agent.
   {
-    operationId: "attachBranch",
+    operationId: "createBranchCopy",
     method: "POST",
-    path: "/api/branches/attach",
+    path: "/api/branches/copies",
     accessToken: true,
-    agentApi: false,
+    agentApi: true,
+    agentEffect: "branch",
   },
   {
-    operationId: "renewBranchAttachment",
+    operationId: "openBranchCopy",
     method: "POST",
-    path: "/api/branches/attachments/renew",
+    path: "/api/branches/copies/open",
     accessToken: true,
-    agentApi: false,
+    agentApi: true,
+    agentEffect: "branch",
   },
   {
-    operationId: "releaseBranchAttachment",
+    operationId: "keepBranchCopyOpen",
     method: "POST",
-    path: "/api/branches/attachments/release",
+    path: "/api/branches/copies/keep-open",
+    accessToken: true,
+    agentApi: true,
+    agentEffect: "branch",
+  },
+  {
+    operationId: "closeBranchCopy",
+    method: "POST",
+    path: "/api/branches/copies/close",
+    accessToken: true,
+    agentApi: true,
+    agentEffect: "branch",
+  },
+  {
+    operationId: "deleteBranchCopy",
+    method: "DELETE",
+    path: "/api/branches/copies",
     accessToken: true,
     agentApi: false,
   },

@@ -9,33 +9,34 @@ section).
 
 ## Entering it
 
-The host says so, as it says `NODE_ENV`: `SIXB_BRANCH=<git branch>` is the only variable that makes
-a runtime a branch. Whatever starts a branch sets it (production does, for each branch it runs;
+The host says so, as it says `NODE_ENV`: `SIXB_BRANCH=<git branch>` makes a runtime a branch, and
+`SIXB_BRANCH_COPY` names the copy of production it runs on, which no other runtime does. Neither
+starts without the other. Whatever starts a branch sets both (production does, for each preview;
 `sixb dev --branch` does, for each dev process); a project never does. `NODE_ENV` stays what the
 project runs with: a branch runs with production's values, `NODE_ENV=production` included.
 
-`mode.ts` captures the variable once, when core is first evaluated. Core is imported before the
-body of `sixb.config.ts` runs, so a project that deletes or changes it afterwards changes nothing.
-`SixbHost` resolves it first thing in its constructor (`resolveHostBranch`), before any provider is
-wrapped or any report is made. Code reads the result as `host.branch` or `sixb.branch`: `{ name }`,
-or `null` in production and plain `sixb dev`. Startup fails with a `[Sixb]` error when the name is
+`mode.ts` captures them once, when core is first evaluated. Core is imported before the
+body of `sixb.config.ts` runs, so a project that deletes or changes one afterwards changes nothing.
+`SixbHost` resolves them first thing in its constructor (`resolveHostBranch`), before any provider is
+wrapped or any report is made. Code reads the result as `host.branch` or `sixb.branch`: `{ name,
+copy }`, or `null` in production and plain `sixb dev`. Startup fails with a `[Sixb]` error when either is
 not a git branch name.
 
 The CLI checks the other way round: every command loads the project through `loadSixbFromEntry`,
-which reads `SIXB_BRANCH` before the project's code runs and refuses to start a host that does not
-run as that branch, such as one the project wrapped or built around the variable.
+which reads both before the project's code runs and refuses to start a host that does not run as
+that branch on that copy, such as one the project wrapped or built around the variables.
 
 An environment variable, not a `createSixb` option: the project's `sixb.config.ts` calls
 `createSixb`, and a project must not be able to turn the gates off. Every process of a branch
 (the API, the orchestrator, each worker) builds its own host from the same environment, so they all
 agree without passing anything.
 
-## Opened on the branch
+## Opened on the copy
 
 The project's own providers hold production's data. On a branch, `createSixb()` opens each of
-them on the branch first thing, through the provider itself (`branches.open(name)`, `openOnBranch`
+them on the runtime's copy first thing, through the provider itself (`branches.open(copy)`, `openOnBranch`
 in `opened.ts`), and builds the host on what they return: the host, and everything that runs on
-it, never holds production's. A provider without `branches`, or that does not hold the branch, is
+it, never holds production's. A provider without `branches`, or that does not hold the copy, is
 refused, naming it.
 
 `SixbHost` checks it again (`resolveHostBranch`): in a process on a branch, a host built on a
@@ -76,8 +77,8 @@ to do instead (`refusals.ts`). Nothing turned off is a silent no-op. The HTTP AP
 
 - `onError` contexts carry `branch`, the branch's name (`SixbErrorReporter`).
 - The broker gets a transport id, `<project>--branch-<slug>-<hash>`, instead of the project id
-  (`transport.ts`), so on a broker shared with production, plain `sixb dev` or another branch, no
-  subscriber reads what the branch publishes. Storage and events keep the project id: the branch's
+  (`transport.ts`): the copy's own, so on a broker shared with production, plain `sixb dev`, another
+  branch or another runtime of this one, no subscriber reads what the runtime publishes. Storage and events keep the project id: the branch's
   providers hold its data apart already, and its work waits in its own storage's rows.
 - Projection run ids are production's (`createProjectionRunId`): the copy holds production's applied
   sources, so a branch dispatching a version production applied finds the run done

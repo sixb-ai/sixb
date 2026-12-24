@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test"
-import type { HostedBranchRecord, HostedBranchStorage } from "../storage/branches"
+import type {
+  HostedBranchCopyHolder,
+  HostedBranchCopyRecord,
+  HostedBranchRecord,
+  HostedBranchStorage,
+} from "../storage/branches"
 
 export interface BranchStorageContractSuiteOptions<
   TStorage extends HostedBranchStorage = HostedBranchStorage,
@@ -12,7 +17,7 @@ export interface BranchStorageContractSuiteOptions<
 const projectId = "branch-contract"
 const createdAt = new Date("2026-11-24T12:00:00.000Z")
 
-/** Provider-neutral persistence contract for the rows of hosted branches. */
+/** Provider-neutral persistence contract for the rows of hosted branches and of their copies. */
 export function runHostedBranchStorageContractSuite<TStorage extends HostedBranchStorage>(
   label: string,
   options: BranchStorageContractSuiteOptions<TStorage>
@@ -51,23 +56,9 @@ export function runHostedBranchStorageContractSuite<TStorage extends HostedBranc
           generation: 3,
           commit: "a".repeat(40),
           error: { message: "The project failed to start.", file: "ontology/invoice.ts" },
-          data: { takenAt: new Date("2026-11-24T12:01:00.000Z") },
-          copyRequestedAt: new Date("2026-11-24T12:02:00.000Z"),
-          copyError: "The lake could not be branched.",
           port: 20_000,
           remoteCommit: "b".repeat(40),
           remoteError: "git ls-remote failed: could not read Username",
-          attachment: {
-            id: "att_1",
-            secretHash: "s".repeat(64),
-            userId: "usr_ada",
-            machine: "ada-laptop",
-            attachedAt: new Date("2026-11-24T12:03:00.000Z"),
-            expiresAt: new Date("2026-11-24T12:04:00.000Z"),
-            // Guard check: drop `revokedAt` from `parseAttachment` (`storage/branches/record.ts`):
-            // a revoked lease reads back as one that holds.
-            revokedAt: new Date("2026-11-24T12:03:30.000Z"),
-          },
           // Guard check: drop a code from `NOTICES` in `storage/branches/record.ts`: its notice
           // is then lost on the way back.
           notices: [{ code: "machine-ended", message: "Its sandbox reached its time limit." }],
@@ -111,38 +102,6 @@ export function runHostedBranchStorageContractSuite<TStorage extends HostedBranc
       })
     })
 
-    // Two people attaching at once both read the branch free: one lease only may come of it.
-    test("lets one of two writes over the same revision through, and keeps the other out", async () => {
-      await withStorage(async (storage) => {
-        await storage.create(branch("feature/invoices"))
-        const at = new Date("2026-11-24T12:10:00.000Z")
-        const ref = { projectId, name: "feature/invoices", revision: 1, at }
-        const attachment = (id: string) => ({
-          id,
-          secretHash: id.repeat(32),
-          userId: `usr_${id}`,
-          machine: `${id}-laptop`,
-          attachedAt: at,
-          expiresAt: new Date(at.getTime() + 60_000),
-          revokedAt: null,
-        })
-
-        const written = await Promise.all([
-          storage.update(ref, { attachment: attachment("aa") }),
-          storage.update(ref, { attachment: attachment("bb") }),
-        ])
-        const winners = written.filter((row) => row !== null)
-
-        expect(winners).toHaveLength(1)
-        expect((await storage.get(ref))?.attachment).toEqual(winners[0]?.attachment ?? null)
-
-        // A lease that ends is written away whole.
-        expect(
-          (await storage.update({ ...ref, revision: 2 }, { attachment: null }))?.attachment
-        ).toBeNull()
-      })
-    })
-
     test("finds a branch by its namespace, in its project only", async () => {
       await withStorage(async (storage) => {
         await storage.create(branch("feature/invoices"))
@@ -165,6 +124,126 @@ export function runHostedBranchStorageContractSuite<TStorage extends HostedBranc
         expect(await storage.get({ projectId, name: "feature/invoices" })).toBeNull()
       })
     })
+
+    test("keeps every field of a copy as written, by project, branch and name", async () => {
+      await withStorage(async (storage) => {
+        await storage.create(branch("feature/a"))
+        await storage.create(branch("feature/b"))
+        await storage.create({ ...branch("feature/a"), projectId: "other" })
+
+        const full: Omit<HostedBranchCopyRecord, "updatedAt" | "revision"> = {
+          ...copy("feature/a", { kind: "agent", threadId: "thr:1" }),
+          requestedBy: "usr_bo",
+          wanted: "deleted",
+          takenAt: new Date("2026-11-24T12:01:00.000Z"),
+          attempt: { id: "att_1", startedAt: new Date("2026-11-24T12:02:00.000Z") },
+          error: "The lake could not be copied.",
+          runtime: {
+            id: "run_1",
+            userId: "usr_bo",
+            machine: "bo-laptop",
+            openedAt: new Date("2026-11-24T12:03:00.000Z"),
+            lastSeenAt: new Date("2026-11-24T12:04:00.000Z"),
+            // Guard check: drop `endedAt` from `parseRuntime` (`storage/branches/record.ts`): a
+            // runtime production ended reads back as one that may go on.
+            endedAt: new Date("2026-11-24T12:05:00.000Z"),
+          },
+          lastUsedAt: new Date("2026-11-24T12:06:00.000Z"),
+        }
+        const preview = copy("feature/a", { kind: "preview" })
+        const elsewhere = copy("feature/b", { kind: "preview" })
+        await storage.createCopy(preview)
+        await storage.createCopy(full)
+        await storage.createCopy(elsewhere)
+        await storage.createCopy({ ...preview, projectId: "other" })
+
+        expect(await storage.getCopy({ projectId, name: full.name })).toEqual({
+          ...full,
+          updatedAt: createdAt,
+          revision: 1,
+        })
+
+        const names = (rows: readonly HostedBranchCopyRecord[]) => rows.map((row) => row.name)
+        expect(names(await storage.listCopies({ projectId, branch: "feature/a" }))).toEqual([
+          full.name,
+          preview.name,
+        ])
+        expect(names(await storage.listCopies({ projectId }))).toEqual([
+          full.name,
+          preview.name,
+          elsewhere.name,
+        ])
+      })
+    })
+
+    test("gives a holder one copy per branch", async () => {
+      await withStorage(async (storage) => {
+        await storage.create(branch("feature/invoices"))
+        const ada = copy("feature/invoices", { kind: "person", userId: "usr_ada" })
+
+        // Two asks at once: one makes it, the other gets it.
+        const asked = await Promise.all([
+          storage.createCopy(ada),
+          storage.createCopy({ ...ada, name: "feature/invoices@other" }),
+        ])
+        const bo = await storage.createCopy(
+          copy("feature/invoices", { kind: "person", userId: "usr_bo" })
+        )
+
+        expect(asked.map(({ created }) => created).sort()).toEqual([false, true])
+        expect(asked[0].copy).toEqual(asked[1].copy)
+        expect(bo.created).toBe(true)
+        expect(await storage.listCopies({ projectId })).toHaveLength(2)
+      })
+    })
+
+    test("lets one of two writes over a copy's revision through", async () => {
+      await withStorage(async (storage) => {
+        await storage.create(branch("feature/invoices"))
+        const asked = copy("feature/invoices", { kind: "preview" })
+        await storage.createCopy(asked)
+
+        const at = new Date("2026-11-24T12:10:00.000Z")
+        const ref = { projectId, name: asked.name, revision: 1, at }
+        const attempt = (id: string) => ({ attempt: { id, startedAt: at } })
+
+        const written = await Promise.all([
+          storage.updateCopy(ref, attempt("one")),
+          storage.updateCopy(ref, attempt("two")),
+        ])
+        const winners = written.filter((row) => row !== null)
+
+        expect(winners).toHaveLength(1)
+        expect(winners[0]).toMatchObject({ revision: 2, updatedAt: at })
+        expect(await storage.getCopy(ref)).toEqual(winners[0] ?? null)
+
+        // What a write takes away is gone, and one without a revision writes over what is there.
+        const { revision: _revision, ...current } = ref
+        expect(await storage.updateCopy(current, { attempt: null })).toMatchObject({
+          attempt: null,
+          revision: 3,
+        })
+      })
+    })
+
+    test("keeps a branch while it has copies", async () => {
+      await withStorage(async (storage) => {
+        const ref = { projectId, name: "feature/invoices" }
+        await storage.create(branch(ref.name))
+        const asked = copy(ref.name, { kind: "preview" })
+        await storage.createCopy(asked)
+
+        expect(await storage.delete(ref)).toBe(false)
+        expect(await storage.deleteCopy({ projectId, name: asked.name, revision: 2 })).toBe(false)
+        expect(await storage.deleteCopy({ projectId, name: asked.name, revision: 1 })).toBe(true)
+        expect(await storage.getCopy({ projectId, name: asked.name })).toBeNull()
+        expect(await storage.delete(ref)).toBe(true)
+
+        const orphan = await storage.createCopy(asked).catch((error: unknown) => error)
+        expect(orphan).toBeInstanceOf(Error)
+        expect(await storage.listCopies({ projectId })).toEqual([])
+      })
+    })
   })
 }
 
@@ -183,17 +262,33 @@ function branch(name: string): Omit<HostedBranchRecord, "updatedAt" | "revision"
     generation: null,
     commit: null,
     error: null,
-    data: null,
-    copyRequestedAt: createdAt,
-    copyError: null,
     remoteCommit: null,
     remoteError: null,
-    attachment: null,
     notices: [],
     owner: null,
     leaseExpiresAt: null,
     createdAt,
     openedAt: createdAt,
     lastSeenAt: createdAt,
+  }
+}
+
+function copy(
+  branch: string,
+  holder: HostedBranchCopyHolder
+): Omit<HostedBranchCopyRecord, "updatedAt" | "revision"> {
+  return {
+    projectId,
+    name: `${branch}@${holder.kind}${holder.kind === "person" ? holder.userId : ""}`,
+    branch,
+    holder,
+    requestedBy: "usr_ada",
+    wanted: "kept",
+    takenAt: null,
+    attempt: null,
+    error: null,
+    runtime: null,
+    createdAt,
+    lastUsedAt: createdAt,
   }
 }

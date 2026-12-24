@@ -119,8 +119,8 @@ export async function instanceTarget(
 }
 
 /**
- * A branch's failure in words about the branch: its preview's own answer while someone's computer
- * runs it, it starts or it is stopped, a branch gone, or the `sixb dev --branch` here not answering yet.
+ * A branch's failure in words about the branch: its preview's own answer while it starts
+ * or is stopped, a branch gone, or the `sixb dev --branch` here not answering yet.
  */
 export function branchFailure(error: unknown, target: InstanceTarget): unknown {
   if (target.kind === "production" || !(error instanceof CliError)) return error
@@ -176,8 +176,11 @@ export function branchFailure(error: unknown, target: InstanceTarget): unknown {
       `Run 'sixb branches start ${target.branch}' to start it. ${back}`
     )
   }
-  if (body.status === 503 && body.message.includes("is running on")) {
-    return said(body.message, back)
+  if (body.status === 503 && body.message.startsWith("This branch's copy")) {
+    return said(
+      `Production could not copy its data for ${target.branch}'s preview.`,
+      `Run 'sixb branches start ${target.branch}' to have it copied again. ${back}`
+    )
   }
   if (body.status === 503 && body.message.startsWith("The branch is starting")) {
     return said(`${target.branch} is starting in production.`, again)
@@ -422,7 +425,7 @@ export async function exchangeCode(input: {
   const text = await response.text()
   const answer = parseJson(text) as { token?: unknown; expiresAt?: unknown; error?: unknown }
   if (!response.ok || typeof answer.token !== "string" || typeof answer.expiresAt !== "string") {
-    // The preview's own words, when it gave some: "This branch is running on Ada's computer…".
+    // The preview's own words, when it gave some: "The branch is starting. Reload in a moment."
     // Never an answer that went through: it may hold a token.
     const words = response.ok ? "" : text.trim().slice(0, 300)
     const reason = typeof answer.error === "string" ? answer.error : words

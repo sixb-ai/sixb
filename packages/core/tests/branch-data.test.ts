@@ -8,11 +8,11 @@ import {
 } from "../src/branches"
 import type { Branches } from "../src/provider-branches"
 
-// Production's side of a branch's data: each provider branches what it holds, and production
-// only says which branch, and in what order. The providers' own suites prove what `create`, `open`
+// Production's side of a copy: each provider branches what it holds, and production only says under
+// which name, and in what order. The providers' own suites prove what `create`, `open`
 // and `drop` do with what they hold; these are the order and the clean-up around them.
 
-const NAME = "feature/invoices"
+const NAME = "feature/invoices@1a2b3c4d"
 
 /** A provider's branches, saying each call in `log`, and failing `create` when told to. */
 function branches(
@@ -62,8 +62,8 @@ function production(
   return { host, log }
 }
 
-describe("a branch's data", () => {
-  // No object is ahead of the lake: the branch's projections catch up on what the lake holds more.
+describe("a copy's data", () => {
+  // No object is ahead of the lake: the copy's projections catch up on what the lake holds more.
   // Guard check: create the providers in another order in `branchedProviders` (`branches/data.ts`).
   test("is made objects first, then the lake, then files, and dropped the other way", async () => {
     const { host, log } = production()
@@ -82,7 +82,7 @@ describe("a branch's data", () => {
     expect(await host.storage.branches?.list()).toEqual([])
   })
 
-  // A branch has all of its data or none. Guard check: drop the `catch` that drops what was
+  // A copy has all of its data or none. Guard check: drop the `catch` that drops what was
   // created in `createBranchData`: the objects and the lake stay, and the next copy, refused by a
   // name its providers hold, never starts.
   test("drops what it made when a later provider fails", async () => {
@@ -116,14 +116,14 @@ describe("a branch's data", () => {
     }
   })
 
-  // A worker paused mid-copy may have lost the branch to another, whose copy reuses the name: it
+  // A worker paused mid-copy may have lost it to another attempt, which reuses the name: it
   // goes no further, and drops nothing that may now be the other's. Guard check: drop the `fence()`
   // calls in `createBranchData`: the lake is made, then the objects are dropped.
-  test("stops, dropping nothing, once the caller no longer holds the branch", async () => {
+  test("stops, dropping nothing, once another attempt makes the copy", async () => {
     for (const lostAt of ["step", "clean-up"] as const) {
       const { host, log } = production(lostAt === "clean-up" ? { create: "lake" } : {})
       let fences = 0
-      const lost = new Error("lost the branch")
+      const lost = new Error("lost the copy")
       // The objects' step goes through; the hold is lost before the next step, or before the
       // clean-up after the lake fails.
       const fence = async () => {
@@ -173,7 +173,7 @@ describe("a branch's data", () => {
 
 describe("a branch's namespace", () => {
   test("is readable, and kept apart from every other branch's by its exact name", () => {
-    expect(branchNamespaceName(NAME)).toMatch(/^feature-invoices-[0-9a-f]{8}$/)
+    expect(branchNamespaceName("feature/invoices")).toMatch(/^feature-invoices-[0-9a-f]{8}$/)
     expect(branchNamespaceName("feature/a")).not.toBe(branchNamespaceName("feature-a"))
     expect(branchNamespaceName("x".repeat(100)).length).toBeLessThanOrEqual(40)
   })

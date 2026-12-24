@@ -23,24 +23,25 @@ import {
   branchCheckout,
   branchPreviewOrigin,
   branchSandboxUnavailable,
-  copyWanted,
-  dropBranchData,
-  liveAttachment,
+  inBranchTransaction,
+  leaveBranchCopy,
+  openingRuntime,
+  overMovingRows,
   parseBranchRuntimeStatus,
-  revokedAttachment,
+  writeCopy,
 } from "@sixb/core/internal/branches"
 import { reportBranchFailure } from "@sixb/core/internal/error-reporting"
 import { captureSixbFailure } from "@sixb/core/internal/errors"
-import { BRANCH_NAME_ENV } from "@sixb/core/internal/runtime"
+import { BRANCH_COPY_ENV, BRANCH_NAME_ENV } from "@sixb/core/internal/runtime"
 import { waitUnlessAborted } from "@sixb/core/internal/workers"
 import { SandboxStateUnavailableError, SandboxStillRunningError } from "@sixb/core/sandboxes"
 import type {
   HostedBranchChanges,
+  HostedBranchCopyRecord,
   HostedBranchNotice,
   HostedBranchRecord,
   HostedBranchStorage,
 } from "@sixb/core/storage"
-import { copyBranchData } from "./copy"
 import { freeRuntimePort } from "./ports"
 import { authorizeSourceRead } from "./source-auth"
 
@@ -51,7 +52,7 @@ export const BRANCH_LEASE_MS = 60_000
 /** A branch nobody reaches for this long stops. */
 export const BRANCH_IDLE_MS = 20 * 60_000
 
-/** The lease is renewed this often, apart from the ticks: a copy or a checkout can outlast it. */
+/** The lease is renewed this often, apart from the ticks: a checkout can outlast it. */
 const HEARTBEAT_MS = BRANCH_LEASE_MS / 3
 /**
  * A step that destroys what the branch has runs only while the lease holds at least this long:
@@ -105,7 +106,9 @@ const MACHINE_ENDED: HostedBranchNotice = {
 class LostBranchError extends Error {}
 
 /**
- * One worker's hold on one branch: its copy, its sandbox, its runtime and the lease on its row.
+ * One worker's hold on one branch: its sandbox, its preview's runtime and the lease on its row.
+ * The runtime runs on the preview's copy of production, which it holds open as any runtime does:
+ * nobody else's work on the branch reaches it.
  * A timer renews the lease beside the work, whatever it is doing, and lets the branch go when it
  * cannot renew it in time, as another worker may hold it then.
  */
@@ -143,11 +146,8 @@ export class HeldBranch {
   private restarts = 0
   private restartAt = 0
   private keptAliveAt = 0
-  /**
-   * The lease of the machine running the branch, while one does (`sixb dev --branch`): the
-   * sandbox's runtime stays stopped until it ends.
-   */
-  private attachedTo: string | null = null
+  /** The preview's copy, while this hold keeps it open: its runtime starts on nothing else. */
+  private copy: OpenedCopy | null = null
   private renewing: Promise<void> | undefined
 
   constructor(
@@ -170,7 +170,10 @@ export class HeldBranch {
 
   /** Works toward what the branch's row wants until it lets the branch go. */
   async life(): Promise<void> {
-    const heartbeat = setInterval(() => void this.renewLease(), HEARTBEAT_MS)
+    const heartbeat = setInterval(() => {
+      void this.renewLease()
+      void this.keepCopyOpen()
+    }, HEARTBEAT_MS)
     try {
       if (this.branch.wanted === "deleted") return await this.teardown()
 
@@ -296,7 +299,7 @@ export class HeldBranch {
 
   /**
    * Goes on only while this hold owns the branch, for long enough: right before each step that
-   * destroys what the branch has, its data or its sandbox. A worker paused past its
+   * destroys the branch's sandbox. A worker paused past its
    * lease (a machine asleep) wakes to I/O that runs before its heartbeat: renewing first tells
    * it whether another worker took the branch meanwhile.
    */
@@ -316,8 +319,8 @@ export class HeldBranch {
   }
 
   /**
-   * One step toward what the row wants: its data first, then its sandbox's runtime when it is
-   * wanted running. Returns true once the hold lets the branch go.
+   * One step toward what the row wants: its sandbox's runtime, on the preview's copy. Returns true
+   * once the hold lets the branch go.
    */
   private async tick(): Promise<boolean> {
     const branch = await this.read()
@@ -329,39 +332,34 @@ export class HeldBranch {
       return true
     }
 
-    // A machine running the branch on its data: its lease, or one production revoked that the
-    // machine may still run on until it learns, at its next renewal.
-    const attachment = liveAttachment(branch, now) ?? revokedAttachment(branch, now)
-    if (attachment) await this.attach(attachment.id)
-    else if (this.attachedTo) await this.handBack()
-
-    // The data first, which the sandbox's runtime runs on: a new copy replaces the old one whole,
-    // so the runtime stops meanwhile, and what the branch wrote goes with it. A machine on the
-    // data holds the copy back until it is done.
-    if (!this.attachedTo && copyWanted(branch)) {
+    // A refresh ends the runtime, as it does any: production drops the copy once it has left.
+    const copy = await this.previewCopy()
+    if (this.copy && !isOpen(this.copy, copy)) {
       await this.stopRuntime()
-      if (!(await this.copy())) return false
+      await this.leaveCopy()
     }
 
-    if (this.branch.wanted !== "running") {
-      // Nothing runs in its sandbox. A copy waiting for a machine is the next claim's.
-      await this.close(this.branch.state === "failed" ? { state: "failed" } : {})
+    if (branch.wanted !== "running") {
+      await this.close(branch.state === "failed" ? { state: "failed" } : {})
       return true
     }
-
-    // A machine running the branch uses it: it never stops idle meanwhile.
-    if (!attachment && now - this.branch.lastSeenAt.getTime() > BRANCH_IDLE_MS) {
-      await this.close({ wanted: "stopped" })
-      return true
-    }
-    // Without data, its sandbox has nothing to run: the copy failed and says why. It stays wanted
-    // running, so the copy someone asks again brings its preview back.
-    if (this.branch.copyError !== null) {
+    // Without a copy its sandbox has nothing to run. It stays wanted running, so the copy someone
+    // asks for again brings the preview back.
+    if (!copy || copy.wanted === "deleted" || copy.error !== null) {
       await this.close({})
       return true
     }
+    // A preview that waits for its copy is in use, up to when the copy was made. Open, it is used by
+    // who visits it: its own runtime keeps the copy used.
+    const usedAt = this.copy
+      ? branch.lastSeenAt.getTime()
+      : Math.max(branch.lastSeenAt.getTime(), copy.lastUsedAt.getTime())
+    if (copy.takenAt !== null && now - usedAt > BRANCH_IDLE_MS) {
+      await this.close({ wanted: "stopped" })
+      return true
+    }
     // Its sandbox clones the pushed git branch: the next claim waits for the remote's word.
-    if (this.branch.remoteCommit === null) {
+    if (branch.remoteCommit === null) {
       await this.close({})
       return true
     }
@@ -369,11 +367,9 @@ export class HeldBranch {
     // Opened once per hold; a hold stopping or no longer wanted running meanwhile goes on to close.
     if (this.url === undefined) await this.openSandbox()
     if (this.url === undefined) return false
-    const sandbox = this.requireSandbox()
 
-    // A machine running the branch needs no sandbox: one that ended stops the branch only once
-    // its lease ends, when the sandbox would run it again.
-    if (!attachment && sandbox.status !== "running") {
+    const sandbox = this.requireSandbox()
+    if (sandbox.status !== "running") {
       throw new SandboxNotRunningError(`[SixbBranchWorker] The sandbox of '${branch.name}' ended.`)
     }
 
@@ -385,13 +381,12 @@ export class HeldBranch {
     }
     await this.renewCredentials(now)
 
-    // A push reaches the checkout either way: the sandbox's runtime starts on it at its next start.
     const remoteCommit = this.branch.remoteCommit
-    if (remoteCommit !== this.checkedOut) await this.pull(remoteCommit)
-    if (this.attachedTo) return false
+    if (remoteCommit !== null && remoteCommit !== this.checkedOut) await this.pull(remoteCommit)
 
     if (!this.runtime) {
       if (this.branch.state !== "starting") await this.write({ state: "starting", error: null })
+      if (!this.copy && !(await this.openCopy())) return false
       await this.startRuntime()
     }
     await this.restartExited(now)
@@ -399,47 +394,71 @@ export class HeldBranch {
     return false
   }
 
-  /**
-   * A machine holds the branch: the sandbox's runtime stops, its sandbox stays. The machine runs
-   * on the branch's same data, so the branch holds one runtime: its own, from here.
-   */
-  private async attach(id: string): Promise<void> {
-    const first = this.attachedTo === null
-    this.attachedTo = id
-    if (!first) return
-
-    await this.stopRuntime()
-    this.restartAt = 0
-    await this.write({ state: "stopped", generation: null, error: null })
+  /** The copy of production the branch's preview runs on, or null when it has none. */
+  private async previewCopy(): Promise<HostedBranchCopyRecord | null> {
+    const copies = await this.branches.listCopies({
+      projectId: this.host.id,
+      branch: this.branch.name,
+    })
+    return copies.find((copy) => copy.holder.kind === "preview") ?? null
   }
 
   /**
-   * The machine's lease ended, released or lapsed: the sandbox's runtime, when it is wanted, starts
-   * again on the last push. A lapsed lease is written away first, over the revision read, so a
-   * renewal that comes late is refused rather than run the branch twice. A lease taken meanwhile
-   * stands, and the next tick sees it.
+   * Opens the preview's copy for the runtime about to start, in place of a lost worker's: this hold
+   * owns the branch. False while production still makes it.
    */
-  private async handBack(): Promise<void> {
-    const branch = await this.read()
-    if (liveAttachment(branch)) return
+  private async openCopy(): Promise<boolean> {
+    const copy = await this.previewCopy()
+    if (!copy || copy.wanted === "deleted" || copy.takenAt === null) return false
 
-    // Its idle time starts now.
     const now = new Date()
-    const handedBack = await this.branches.update(
-      { projectId: this.host.id, name: branch.name, revision: branch.revision, at: now },
-      { attachment: null, lastSeenAt: now }
+    const runtime = openingRuntime({ userId: copy.requestedBy, machine: "preview" }, now)
+    if (!(await writeCopy(this.branches, copy, { runtime, lastUsedAt: now }))) return false
+
+    this.copy = { name: copy.name, takenAt: copy.takenAt, runtime: runtime.id }
+    this.restarts = 0
+    this.restartAt = 0
+    // Its idle time starts here: making the copy took a while.
+    await this.write({ lastSeenAt: now })
+    return true
+  }
+
+  /** Says the runtime is still on its copy. One that was ended is stopped at the next tick. */
+  private async keepCopyOpen(): Promise<void> {
+    const open = this.copy
+    if (!open) return
+
+    try {
+      await overMovingRows(open.name, async () => {
+        const copy = await this.branches.getCopy({ projectId: this.host.id, name: open.name })
+        if (!copy?.runtime || !isOpen(open, copy)) return "ended"
+
+        const now = new Date()
+        const runtime = { ...copy.runtime, lastSeenAt: now }
+        return writeCopy(this.branches, copy, { runtime, lastUsedAt: now })
+      })
+    } catch (error) {
+      console.error(`[SixbBranchWorker] Could not keep the copy '${open.name}' open.`, error)
+    }
+  }
+
+  /** Leaves the copy, whose data production keeps, or replaces when a refresh waits for it. */
+  private async leaveCopy(): Promise<void> {
+    const open = this.copy
+    this.copy = null
+    if (!open) return
+
+    await overMovingRows(open.name, () =>
+      inBranchTransaction(this.host, async (tx, branches) => {
+        const copy = await branches.getCopy({ projectId: this.host.id, name: open.name })
+        return copy?.runtime?.id === open.runtime ? leaveBranchCopy(tx, branches, copy) : "left"
+      })
     )
-    // Moved on meanwhile: the next tick looks again.
-    if (!handedBack) return
-    this.branch = handedBack
-    this.decidedOn = handedBack
-    this.attachedTo = null
   }
 
   /**
    * Makes the branch's sandbox ready to run it: resumed, or made anew with its checkout, as the
-   * branch's creator reads the repository. The runtime starts at the tick, unless a machine holds
-   * the branch.
+   * branch's creator reads the repository. The runtime starts at the tick.
    */
   private async openSandbox(): Promise<void> {
     const { host } = this
@@ -450,7 +469,7 @@ export class HeldBranch {
     const sandboxes = host.sandboxes as SandboxFactory
 
     await this.authorizeSource()
-    await this.write({ state: this.attachedTo ? "stopped" : "starting", error: null })
+    await this.write({ state: "starting", error: null })
 
     // The worker's own environment never reaches the sandbox. Its network is open, as on a
     // developer's computer: branch mode turns off the framework's own effects, and the project's
@@ -618,53 +637,16 @@ export class HeldBranch {
   }
 
   /**
-   * Has production's providers copy all of production's data for the branch: `copy.ts` says how.
-   * False while there is no place for it: the next tick asks again. A copy that fails says why on
-   * the row, and nothing takes another until someone asks for one.
-   */
-  private async copy(): Promise<boolean> {
-    // Until the copy ends, the branch has none, rather than half of one, and the runtime that
-    // served the old copy is gone: its preview says it starts again rather than proxy to nothing.
-    // Its sandbox stays, at the same address.
-    await this.read()
-    await this.write({
-      data: null,
-      ...(this.branch.state === "ready" ? { state: "starting" } : {}),
-    })
-
-    try {
-      const copied = await copyBranchData(this.host, this.branch, () => this.fence())
-      if (!copied) return false
-
-      // A copy that took long counts as use: the branch stops idle only from here.
-      await this.write({ lastSeenAt: new Date(), data: { takenAt: copied.takenAt } })
-    } catch (error) {
-      if (error instanceof LostBranchError || this.signal.aborted) throw error
-
-      reportBranchFailure(this.host, error, {
-        projectId: this.host.id,
-        branch: this.branch.name,
-        failure: captureSixbFailure(error, {
-          allowedCodes: ["internal.unexpected"],
-          defaultCode: "internal.unexpected",
-        }),
-      })
-      await this.write({ data: null, copyError: errorMessage(error) })
-    }
-    return true
-  }
-
-  /**
    * Starts the runtime with production's values, in branch mode: it opens production's providers
-   * on the branch before anything uses them. Never while a machine holds the branch.
+   * on the preview's copy before anything uses them. Never without that copy open.
    */
   private async startRuntime(): Promise<void> {
     const { sandbox } = this
-    if (!sandbox?.start || this.attachedTo) return
+    if (!sandbox?.start || !this.copy) return
 
     const process = await sandbox.start("sh", ["-c", BRANCH_RUNTIME_COMMAND], {
       cwd: this.projectDirectory(),
-      env: this.runtimeEnv(),
+      env: this.runtimeEnv(this.copy),
     })
 
     const runtime = { process, exited: false }
@@ -681,7 +663,7 @@ export class HeldBranch {
    * What the runtime starts with: production's values, then branch mode's variables over them, as
    * production runs (`NODE_ENV=production`), with its front's key and port.
    */
-  private runtimeEnv(): Record<string, string> {
+  private runtimeEnv(copy: OpenedCopy): Record<string, string> {
     const { branch } = this
     const origin = this.publicOrigin()
     const publicOrigin: Readonly<Record<string, string>> = origin
@@ -691,19 +673,17 @@ export class HeldBranch {
     const production: Readonly<Record<string, string>> = this.settings.appPublicOrigin
       ? { [BRANCH_PRODUCTION_ORIGIN_ENV]: this.settings.appPublicOrigin.replace(/\/+$/, "") }
       : {}
-    const copiedAt: Readonly<Record<string, string>> = branch.data
-      ? { [BRANCH_COPIED_AT_ENV]: branch.data.takenAt.toISOString() }
-      : {}
 
     return {
       ...this.productionValues,
       [BRANCH_NAME_ENV]: branch.name,
+      [BRANCH_COPY_ENV]: copy.name,
+      [BRANCH_COPIED_AT_ENV]: copy.takenAt.toISOString(),
       NODE_ENV: "production",
       [BRANCH_KEY_ENV]: branch.key,
       [BRANCH_PORT_ENV]: String(branch.port),
       ...publicOrigin,
       ...production,
-      ...copiedAt,
     }
   }
 
@@ -864,35 +844,23 @@ export class HeldBranch {
       await sandbox.stop()
       if (!this.host.sandboxes?.resume) await sandbox.destroy()
     }
+    await this.leaveCopy()
     await this.write({ ...STOPPED, ...changes })
   }
 
   /**
-   * Drops everything the branch has: its sandbox, its data, then its row. A step that
-   * fails keeps the row, wanted deleted, so the next claim tries again: a sandbox still running
-   * branch code is never left without one.
+   * Deletes the branch's sandbox, then lets the branch go: the worker drops its copies and its row
+   * once the row names no sandbox. A step that fails keeps the name, so the next claim tries again:
+   * a sandbox still running branch code is never left without a row.
    */
   private async teardown(): Promise<void> {
     await this.credentials?.revoke().catch(() => {})
-    await this.untilMachineDone()
     await this.fence()
     await this.sandbox?.destroy()
     this.sandbox = undefined
     if (this.branch.sandbox) await destroySaved(this.host, this.branch.sandbox)
-    await this.fence()
-    await dropBranchData(this.host, this.branch.name)
-    await this.branches.delete({ projectId: this.host.id, name: this.branch.name })
-  }
-
-  /**
-   * Waits while a machine whose lease production revoked may still run on the branch's data: it
-   * learns at its next renewal, then releases the branch. Its lease expiring ends the wait anyway.
-   */
-  private async untilMachineDone(): Promise<void> {
-    while (revokedAttachment(await this.read())) {
-      await waitUnlessAborted(BRANCH_TICK_MS, this.signal)
-      this.signal.throwIfAborted()
-    }
+    await this.leaveCopy()
+    await this.write({ ...STOPPED, sandbox: null, port: null })
   }
 
   /**
@@ -906,6 +874,8 @@ export class HeldBranch {
     await this.credentials?.revoke().catch(() => {})
     await this.sandbox?.stop().catch(() => {})
     if (!this.host.sandboxes?.resume) await this.sandbox?.destroy().catch(() => {})
+    // One left open anyway is free again within a minute.
+    await this.leaveCopy().catch(() => {})
   }
 
   /**
@@ -977,6 +947,19 @@ export class HeldBranch {
   }
 }
 
+/** The preview's copy as this hold opened it. */
+interface OpenedCopy {
+  readonly name: string
+  readonly takenAt: Date
+  /** What its row knows this hold's runtime by. */
+  readonly runtime: string
+}
+
+/** Whether `open` still stands on the copy as stored: a refresh or a delete ends it. */
+function isOpen(open: OpenedCopy, copy: HostedBranchCopyRecord | null): boolean {
+  return copy?.runtime?.id === open.runtime && copy.runtime.endedAt === null
+}
+
 /**
  * Deletes the sandbox a provider saved under `name`, by name: no session, no credentials. One
  * already gone is done; a failure throws, so the branch keeps the name and tries again.
@@ -1001,16 +984,12 @@ function requireSource(host: SixbHostView) {
  * refresh, a delete.
  */
 function askedSince(before: HostedBranchRecord, now: HostedBranchRecord): boolean {
-  return (
-    now.wanted !== before.wanted ||
-    now.openedAt.getTime() !== before.openedAt.getTime() ||
-    now.copyRequestedAt.getTime() !== before.copyRequestedAt.getTime()
-  )
+  return now.wanted !== before.wanted || now.openedAt.getTime() !== before.openedAt.getTime()
 }
 
 /** What the worker writes once asked since: never what was asked of the branch. */
 function withoutAsked(changes: HostedBranchChanges): HostedBranchChanges {
-  const { wanted: _wanted, copyError: _copyError, ...rest } = changes
+  const { wanted: _wanted, ...rest } = changes
   return rest
 }
 

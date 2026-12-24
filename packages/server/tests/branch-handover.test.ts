@@ -7,13 +7,22 @@ import {
   branchNamespaceName,
   siteOf,
 } from "@sixb/core/internal/branches"
-import type { HostedBranchRecord } from "@sixb/core/storage"
+import type { HostedBranchCopyRecord, HostedBranchRecord } from "@sixb/core/storage"
 import {
   BRANCH_PREVIEW_HEADERS_TIMEOUT_MS,
   BRANCH_PREVIEW_MAX_IN_FLIGHT,
 } from "../src/routes/branch-preview"
 import { createSixbApi, SixbServer } from "../src/server"
-import { ada, cookiesOf, KEY, options, projectId, readyBranch, signIn } from "./branch-shop"
+import {
+  ada,
+  cookiesOf,
+  KEY,
+  options,
+  projectId,
+  readyBranch,
+  readyCopy,
+  signIn,
+} from "./branch-shop"
 import { createTestBrowserPolicy } from "./helpers"
 
 // Production lets Ada into a branch it runs: it asks the branch, with the branch's key, for a
@@ -34,7 +43,11 @@ afterEach(async () => {
  */
 async function branchServer(): Promise<{ url: string; groups: string }> {
   const child = Bun.spawn([process.execPath, `${import.meta.dir}/fixtures/branch-server.ts`], {
-    env: { ...process.env, SIXB_BRANCH: "feature/invoices" },
+    env: {
+      ...process.env,
+      SIXB_BRANCH: "feature/invoices",
+      SIXB_BRANCH_COPY: "feature/invoices@1a2b3c4d",
+    },
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",
@@ -153,7 +166,7 @@ describe("signing into a branch from production", () => {
   })
 
   // The branch's code answers production's request, from production's network: a redirect it
-  // gives must reach nothing there. Red check: drop `redirect: "error"` from `signIn`
+  // gives must reach nothing there. Red check: drop `redirect: "error"` from `handOver`
   // (`branches/execution.ts`): production posts the key and Ada to the internal server.
   test("follows no redirect the branch answers with", async () => {
     const reached: Request[] = []
@@ -295,8 +308,8 @@ describe("signing a program into a branch from production", () => {
   })
 
   // The branch holds Ada in her groups once, for every session of hers: a token narrower than
-  // her would narrow her browser's session there too. Guard check: give `signingIn`
-  // (`branches/execution.ts`) the token's groups instead of refusing it: the code is handed over,
+  // her would narrow her browser's session there too. Guard check: give `signingInPerson`
+  // (`branches/people.ts`) the token's groups instead of refusing it: the code is handed over,
   // and the branch drops her from admins. Refuse it with a plain `Error`: it answers 400, where a
   // credential that may not act answers 403.
   test("refuses a token narrower than the person, and leaves the browser's groups whole", async () => {
@@ -312,42 +325,6 @@ describe("signing a program into a branch from production", () => {
         "[Sixb] Signing into a branch needs a token that acts with all your groups: this one is limited to developers. Sign in again with `sixb login`.",
     })
     expect(await groupsOnBranch()).toEqual(["admins", "developers"])
-  })
-
-  // One runtime per branch: while a computer runs it, nothing answers on its origin.
-  test("is refused, naming whose computer runs the branch", async () => {
-    const storage = new InMemoryStorage()
-    const production = new SixbHost(options(storage, { source: { repository: "acme/shop" } }))
-    const app = createSixbApi(
-      new SixbServer({ host: production, quiet: true, browser: createTestBrowserPolicy() })
-    )
-    const headers = await signIn(storage)
-    const at = new Date()
-    await storage.hostedBranches.create({
-      ...readyBranch("http://127.0.0.1:1"),
-      attachment: {
-        id: "att_1",
-        secretHash: "0".repeat(64),
-        userId: ada.id,
-        machine: "ada-mbp",
-        attachedAt: at,
-        expiresAt: new Date(at.getTime() + 60_000),
-        revokedAt: null,
-      },
-    })
-
-    const answer = await app.fetch(
-      new Request("http://localhost/api/branches/cli-sign-in", {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ name: "feature/invoices" }),
-      })
-    )
-    expect(answer.status).toBe(409)
-    expect(await answer.json()).toMatchObject({
-      code: "branch.attached",
-      error: expect.stringContaining("ada-mbp"),
-    })
   })
 })
 
@@ -395,8 +372,9 @@ describe("a branch's preview host", () => {
       request: Request,
       server: Bun.Server<undefined>
     ) => Response | Promise<Response> | undefined,
-    branch: Partial<Pick<HostedBranchRecord, "wanted" | "state" | "attachment" | "copyError">> = {},
-    websocket?: Bun.WebSocketHandler<undefined>
+    branch: Partial<Pick<HostedBranchRecord, "wanted" | "state">> = {},
+    websocket?: Bun.WebSocketHandler<undefined>,
+    copies: readonly ReturnType<typeof readyCopy>[] = [readyCopy()]
   ) {
     const fake = Bun.serve<undefined>({
       port: 0,
@@ -422,6 +400,7 @@ describe("a branch's preview host", () => {
       ...readyBranch(`http://127.0.0.1:${fake.port}`),
       ...branch,
     })
+    for (const copy of copies) await storage.hostedBranches.createCopy(copy)
     await storage.auth.users.create({
       projectId,
       id: ada.id,
@@ -505,10 +484,13 @@ describe("a branch's preview host", () => {
   // Its copy failed, so nothing starts until someone asks for another: "starting" would never end.
   // Guard check: drop the `copyFailed` answer from `BranchPreview.forward`.
   test("says a started branch whose copy failed can't start, and serves nothing", async () => {
-    const { call, branchHost } = await previewLab(() => new Response("from the branch"), {
-      state: "starting",
-      copyError: "The lake could not be branched.",
-    })
+    const failed = readyCopy({ takenAt: null, error: "The lake could not be branched." })
+    const { call, branchHost } = await previewLab(
+      () => new Response("from the branch"),
+      { state: "starting" },
+      undefined,
+      [failed]
+    )
 
     const answer = await call(branchHost)
 
@@ -518,46 +500,39 @@ describe("a branch's preview host", () => {
     )
   })
 
-  // One runtime per branch: while Ada's machine runs it, its preview has nothing to serve, whether
-  // its sandbox was started or not; only a started one comes back here after. Guard checks: drop
-  // the `liveAttachment` answer from `BranchPreview.forward`; read the lease only of a branch
-  // wanted running there: the stopped one says it isn't running, though Ada's computer runs it;
-  // say it comes back whatever is wanted, in `onTheirMachine`: the stopped one promises a preview
-  // nobody started.
-  test("says a branch someone's machine runs is on their computer, and serves nothing", async () => {
-    for (const [wanted, said] of [
-      ["running", "This branch is running on Ada's computer. It comes back here when they stop."],
-      ["stopped", "This branch is running on Ada's computer."],
-    ] as const) {
-      const seen: string[] = []
-      const { call, branchHost } = await previewLab(
-        (request) => {
-          seen.push(request.url)
-          return new Response("from the branch")
-        },
-        {
-          wanted,
-          attachment: {
-            id: "att_1",
-            secretHash: "s".repeat(64),
-            userId: "usr_ada",
-            machine: "ada-laptop",
-            attachedAt: new Date(),
-            expiresAt: new Date(Date.now() + 60_000),
-            revokedAt: null,
-          },
-        }
-      )
-
-      const answer = await call(branchHost)
-
-      expect({ wanted, status: answer.status, said: await answer.text() }).toEqual({
-        wanted,
-        status: 503,
-        said,
-      })
-      expect(seen).toEqual([])
+  // Ada runs the branch on her computer, on a copy of her own: what happens to it is no news of the
+  // preview, which keeps its own. Guard check: drop the `preview` check from `copyFailed`
+  // (`routes/branch-preview.ts`): Ada's failed copy says the preview can't start.
+  test("reads its own copy, whatever happens to the copies people run", async () => {
+    const at = new Date()
+    const adas = {
+      name: "feature/invoices@5e6f7a8b",
+      holder: { kind: "person", userId: ada.id },
+    } as const
+    const running: HostedBranchCopyRecord["runtime"] = {
+      id: "run_1",
+      userId: ada.id,
+      machine: "ada-laptop",
+      openedAt: at,
+      lastSeenAt: at,
+      endedAt: null,
     }
+
+    const ready = await previewLab(() => new Response("from the branch"), {}, undefined, [
+      readyCopy(),
+      readyCopy({ ...adas, runtime: running }),
+    ])
+    expect(await (await ready.call(ready.branchHost)).text()).toBe("from the branch")
+
+    const starting = await previewLab(
+      () => new Response("from the branch"),
+      { state: "starting" },
+      undefined,
+      [readyCopy(), readyCopy({ ...adas, takenAt: null, error: "The lake failed." })]
+    )
+    expect(await (await starting.call(starting.branchHost)).text()).toBe(
+      "The branch is starting. Reload in a moment."
+    )
   })
 
   // Branch code answers these, so branches share a bounded number of production's connections.

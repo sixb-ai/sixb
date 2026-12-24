@@ -60,7 +60,7 @@ A budget gives the lake 4 operations at most, from `SIXB_DB_CONNECTIONS=18` on: 
 the storage's pool with its own `max`; the process then holds that pool, the 2 connections beside
 it, and 2 for each operation.
 
-In a process on a branch, production's lake only opens the branch: finding it attaches production's
+In a process on a branch, production's lake only opens the branch's copy: finding it attaches production's
 catalog, and `branches.open` closes production's runtime after, so only the branch's lake holds
 catalog connections.
 

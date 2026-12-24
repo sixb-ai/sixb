@@ -4,10 +4,13 @@ import { readdirSync } from "node:fs"
 /** The branch every file under a package's `tests/on-branch/` runs on. */
 export const ON_BRANCH = "feature/invoices"
 
+/** The copy of production they run on, which their providers are opened on. */
+export const ON_BRANCH_COPY = `${ON_BRANCH}@1a2b3c4d`
+
 /**
  * Runs each `*.branch.ts` file in `directory` in a `bun test` process of its own, on a branch as
- * production starts one: `SIXB_BRANCH` set before core loads, which nothing in this process can
- * do, since core read it when it loaded. A file that fails prints what its process said.
+ * production starts one: `SIXB_BRANCH` and `SIXB_BRANCH_COPY` set before core loads, which nothing
+ * in this process can do, since core read them when it loaded. A file that fails prints what its process said.
  */
 export function runOnBranch(directory: string, timeoutMs = 60_000): void {
   const files = readdirSync(directory)
@@ -20,7 +23,7 @@ export function runOnBranch(directory: string, timeoutMs = 60_000): void {
       async () => {
         const child = Bun.spawn([process.execPath, "test", `./${file}`], {
           cwd: directory,
-          env: { ...process.env, SIXB_BRANCH: ON_BRANCH },
+          env: { ...process.env, SIXB_BRANCH: ON_BRANCH, SIXB_BRANCH_COPY: ON_BRANCH_COPY },
           stdout: "pipe",
           stderr: "pipe",
         })

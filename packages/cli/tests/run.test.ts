@@ -247,13 +247,10 @@ describe("instance CLI connections", () => {
       hostname: "127.0.0.1",
       port: 0,
       fetch: () =>
-        new Response(
-          "This branch is running on Ada's computer. It comes back here when they stop.",
-          {
-            status: 503,
-            headers: { "content-type": "text/plain;charset=utf-8" },
-          }
-        ),
+        new Response("This branch isn't running. Whoever works on it can start it.", {
+          status: 503,
+          headers: { "content-type": "text/plain;charset=utf-8" },
+        }),
     })
 
     const client = createInstanceApiClient({ baseUrl: `http://127.0.0.1:${server.port}` })
@@ -262,7 +259,7 @@ describe("instance CLI connections", () => {
       body: {
         code: "http_error",
         status: 503,
-        message: "This branch is running on Ada's computer. It comes back here when they stop.",
+        message: "This branch isn't running. Whoever works on it can start it.",
       },
     })
   })

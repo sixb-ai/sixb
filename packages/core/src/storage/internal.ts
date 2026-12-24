@@ -61,7 +61,13 @@ export {
   storedCommentAnchor,
   turnUndoable,
 } from "./artifacts/record"
-export { applyBranchChanges, parseBranchRow, serializeBranch } from "./branches/record"
+export {
+  branchCopyHolderKey,
+  parseBranchCopyRow,
+  parseBranchRow,
+  serializeBranch,
+  serializeBranchCopy,
+} from "./branches/record"
 export { CursorFormat, comparePlaces } from "./cursor"
 export { EVENT_CURSORS } from "./events/cursor"
 export {

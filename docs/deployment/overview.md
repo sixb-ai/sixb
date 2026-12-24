@@ -140,7 +140,7 @@ services: {
 - **Provider options**: `PostgresStorage({ max })` and `DuckLakeStorage({ maxConcurrentOperations })` win over a service's number. With `SIXB_DB_CONNECTIONS`, a process whose options need more stops at startup and says how many to set.
 - **More than 4 lake operations**: `SIXB_DB_CONNECTIONS` gives the lake 4 at most, and refuses a `maxConcurrentOperations` above it. Leave it unset and set both options: the process then opens `max`, plus 2, plus 2 for each lake operation.
 - **A catalog elsewhere**: the lake's share is counted even when its catalog lives on another database. Leave `SIXB_DB_CONNECTIONS` out and set `max` to give the pool those connections.
-- **Branch copies**: while it copies a branch's data, the `branches` worker opens up to 4 more for each copy, two copies at a time: 8 at most. Give it a larger budget to copy faster: with `SIXB_DB_CONNECTIONS=30`, a copy runs on 4 lanes and opens up to 10 more.
+- **Branch copies**: while it copies production's data, the `branches` worker opens up to 4 more for each copy, two copies at a time: 8 at most. Give it a larger budget to copy faster: with `SIXB_DB_CONNECTIONS=30`, a copy runs on 4 lanes and opens up to 10 more.
 - **Live text on a branch**: with `PostgresBroker`, a branch holds up to 2 more while someone follows an agent reply or a shared artifact there, and keeps 1 of them afterwards. Leave room for them when you count branches.
 - **Slow work**: transactions, searches, lists and counts leave one connection of each pool free, so opening an object and `/ready` stay fast beside them. From a pool of 4, slow searches always leave room for an edit too, and waiting edits for a list.
 

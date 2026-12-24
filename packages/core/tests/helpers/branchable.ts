@@ -3,12 +3,19 @@ import type { Branches } from "../../src/provider-branches"
 
 /**
  * `provider`, branched by handing out `branch` when opened: what a real provider does in its own
- * storage. Every other member is the provider's own.
+ * storage. `onOpen` hears the name each open asks for. Every other member is the provider's own.
  */
-export function branchable<T extends object>(provider: T, branch: T): T {
+export function branchable<T extends object>(
+  provider: T,
+  branch: T,
+  onOpen?: (name: string) => void
+): T {
   const branches: Branches<T> = {
     create: async () => {},
-    open: async () => unbranched(branch),
+    open: async (name) => {
+      onOpen?.(name)
+      return unbranched(branch)
+    },
     list: async () => [],
     drop: async () => {},
   }

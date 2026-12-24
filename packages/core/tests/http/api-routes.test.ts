@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { isAllowedAgentApiRequest } from "../../src/agents/run-token"
+import { findAgentApiRoute, isAllowedAgentApiRequest } from "../../src/agents/run-token"
 import { SIXB_API_ROUTES } from "../../src/http"
 import { assertSixbApiRoutes } from "../../src/http/api-routes"
 
@@ -38,6 +38,32 @@ test("the Agent reaches no approval decision or mode route", () => {
     ["GET", "/api/agent-approvals"],
     ["GET", "/api/agent/preferences"],
     ["PUT", "/api/agent/preferences"],
+  ] as const) {
+    expect({ method, path, allowed: isAllowedAgentApiRequest(method, path) }).toEqual({
+      method,
+      path,
+      allowed: false,
+    })
+  }
+})
+
+// Guard proof: declare `deleteBranchCopy` or `startBranch` with `agentApi: true`; the Agent could
+// drop anyone's copy, or work on the preview everyone sees.
+test("the Agent works on its conversation's copy of a branch, and on nothing else of branches", () => {
+  for (const path of ["", "/open", "/keep-open", "/close"]) {
+    expect(findAgentApiRoute("POST", `/api/branches/copies${path}`)?.effect).toBe("branch")
+  }
+
+  for (const [method, path] of [
+    ["DELETE", "/api/branches/copies"],
+    ["GET", "/api/branches"],
+    ["POST", "/api/branches"],
+    ["DELETE", "/api/branches"],
+    ["POST", "/api/branches/start"],
+    ["POST", "/api/branches/refresh"],
+    ["POST", "/api/branches/stop"],
+    ["POST", "/api/branches/sign-in"],
+    ["POST", "/api/branches/cli-sign-in"],
   ] as const) {
     expect({ method, path, allowed: isAllowedAgentApiRequest(method, path) }).toEqual({
       method,

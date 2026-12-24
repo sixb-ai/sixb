@@ -1,5 +1,6 @@
 export type { SixbBranch } from "./mode"
 export {
+  BRANCH_COPY_ENV,
   BRANCH_NAME_ENV,
   branchTransportId,
   hostBranch,

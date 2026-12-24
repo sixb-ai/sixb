@@ -3,14 +3,14 @@ import type { BranchesApi } from "./branch-api"
 
 // Plain `sixb dev` runs on the project's local dev providers, and never switches on its own. When
 // the git branch it runs on is also a branch next to production, it says once that
-// `sixb dev --branch` would run the code on that branch's data. Best effort: signed in with `sixb login` only, never
-// past a second and a half, and silent whatever goes wrong.
+// `sixb dev --branch` would run the code on a copy of production's data. Best effort: signed in
+// with `sixb login` only, never past a second and a half, and silent whatever goes wrong.
 
 /** How long `sixb dev` waits for production's answer before it lets the hint go. */
 export const BRANCH_HINT_TIMEOUT_MS = 1_500
 
 export const BRANCH_HINT =
-  "This git branch is next to production too: sixb dev --branch runs your code on its data."
+  "This git branch is next to production too: sixb dev --branch runs your code on a copy of its data, yours alone."
 
 export interface BranchHintInput {
   /** The project's checkout. */
@@ -52,7 +52,7 @@ async function hostedHere(input: BranchHintInput, signal: AbortSignal): Promise<
   const api = await (input.api ?? signedInBranches)(signal)
   const listing = await api.list(signal)
 
-  // One being deleted has no data to run on.
+  // One being deleted takes no new copy.
   const hosted = listing.branches.some(
     (branch) => branch.name === name && branch.wanted !== "deleted"
   )

@@ -4,14 +4,7 @@ import type { DevOptions } from "../commands/dev-runner"
 import { type BranchOutput, branchOutput } from "./branch-output"
 import { DESKTOP_RUNNER_ENTRY, loadDesktop } from "./desktop"
 import { startBranchFront } from "./dev-branch"
-import {
-  branchTitle,
-  type DevBranchEvent,
-  type DevChildMessage,
-  handedBackLine,
-  previewLine,
-  pushedLine,
-} from "./dev-messages"
+import { branchTitle, closedLine, type DevBranchEvent, type DevChildMessage } from "./dev-messages"
 import { type DevBranchSession, openInBrowser } from "./dev-on-branch"
 import { watchDevSource } from "./dev-watch"
 import { errorMessage } from "./errors"
@@ -29,7 +22,7 @@ export interface DevListener {
   timedOut(timeout: DevTimeout): void
 }
 
-/** What the supervisor opens before the first dev process: a branch this computer holds. */
+/** What the supervisor opens before the first dev process: this computer's copy on a branch. */
 export type DevSessionOpener = (hooks: {
   readonly signal: AbortSignal
   readonly report: (event: DevBranchEvent) => void
@@ -81,17 +74,13 @@ function branchLines(): (event: DevBranchEvent) => void {
       const step = event.text.replace(/… \d+ s$/, "…")
       if (step !== waiting) console.log(`[SixbDev] ${step}`)
       waiting = step
-    } else if (event.kind === "attached") {
+    } else if (event.kind === "opened") {
       console.log(`[SixbDev] ▰ ${branchTitle(event.view)}`)
-      const preview = previewLine(event.view)
-      if (preview) console.log(`[SixbDev] Preview: ${preview}`)
-    } else if (event.kind === "pushed") {
-      console.log(`[SixbDev] ${pushedLine(event.commit)}`)
     } else if (event.kind === "ended") {
       console.error(`[SixbDev] ${event.message.replace(/^\[Sixb[A-Za-z]*\]\s*/, "")}`)
       if (event.remediation) console.error(`[SixbDev] ${event.remediation}`)
     } else {
-      console.log(`[SixbDev] Handed ${event.name} back: ${handedBackLine(event.sandboxRuns)}.`)
+      console.log(`[SixbDev] ${closedLine(event.name)}`)
     }
   }
 }
@@ -119,15 +108,15 @@ export async function runDevSupervisor(
   let started = false
   let timer: ReturnType<typeof setTimeout> | undefined
   let startup: ReturnType<typeof startupDeadline> | undefined
-  // The branch this computer holds, across every dev process; `opening` stops its attach.
+  // This computer's copy on the branch, across every dev process; `opening` stops asking for it.
   let session: DevBranchSession | null = null
   let sessionEnded = false
   // The developer, signed into the branch once its first dev process serves the app: the branch
   // keeps the session across restarts.
   let signedIn: Promise<void> | null = null
-  // The branch's dev processes' lines: silent once the branch is no longer this computer's.
+  // The branch's dev processes' lines: silent once the copy is no longer this computer's.
   let childOutput: BranchOutput | null = null
-  // No dev process starts before the branch is this computer's: a save meanwhile waits for it.
+  // No dev process starts before the copy is this computer's: a save meanwhile waits for it.
   let canStart = !input.branch
   const opening = new AbortController()
   let complete!: () => void
@@ -345,15 +334,14 @@ export async function runDevSupervisor(
     }
   }
 
-  /** Hands the branch back once no dev process runs on it. */
+  /** Leaves the copy once no dev process runs on it. */
   async function closeSession() {
     const held = session
     session = null
     if (!held) return
 
     await held.close()
-    if (!sessionEnded)
-      branchNews({ kind: "released", name: held.name, sandboxRuns: held.sandboxRuns })
+    if (!sessionEnded) branchNews({ kind: "closed", name: held.name })
   }
 
   /**
@@ -390,15 +378,14 @@ export async function runDevSupervisor(
   }
 
   const requestShutdown = () => {
-    // A second ctrl+c quits at once: whatever held the first, the lease lapses within a minute.
+    // A second ctrl+c quits at once: whatever held the first, production notices within a minute.
     if (stopping && input.branch) process.exit(130)
     void shutdown().catch(fail)
   }
 
   /**
-   * Opens the branch before the first dev process, and stops `sixb dev` once the branch is no
-   * longer this computer's: taken over, or ended by production. False when `sixb dev` stopped
-   * meanwhile, the branch handed back already.
+   * Opens the copy before the first dev process, and stops `sixb dev` once production closed it
+   * under this computer. False when `sixb dev` stopped meanwhile, the copy closed already.
    */
   async function openSession(open: DevSessionOpener): Promise<boolean> {
     let opened: DevBranchSession
@@ -409,7 +396,7 @@ export async function runDevSupervisor(
         warn: report,
       })
     } catch (error) {
-      // Stopped while production prepared the branch: nothing to say, nothing held.
+      // Stopped while production made the copy: nothing to say, nothing open.
       if (opening.signal.aborted) return false
       throw error
     }

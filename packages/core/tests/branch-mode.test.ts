@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { resolveBranchMode, type SixbBranch } from "../src/branch-mode"
+import { branchTransportId, resolveBranchMode, type SixbBranch } from "../src/branch-mode"
 import { isSixbError } from "../src/errors/internal"
 import {
   connectAccount,
@@ -12,9 +12,13 @@ import { runOnBranch } from "./helpers/on-branch"
 
 // How a process comes to run as a branch. What a host on a branch refuses is
 // `on-branch/gates.branch.ts`'s, which runs in a process on the branch, as production starts one:
-// core reads `SIXB_BRANCH` when it loads, so no host in this process is ever on a branch.
+// core reads `SIXB_BRANCH` and `SIXB_BRANCH_COPY` when it loads, so no host in this process is ever
+// on a branch.
 
-const BRANCH: SixbBranch = { name: "feature/invoices" }
+const BRANCH: SixbBranch = { name: "feature/invoices", copy: "feature/invoices@1a2b3c4d" }
+
+/** What whoever starts the branch sets. */
+const BRANCH_ENV = { SIXB_BRANCH: BRANCH.name, SIXB_BRANCH_COPY: BRANCH.copy }
 
 runOnBranch(`${import.meta.dir}/on-branch`)
 
@@ -28,20 +32,43 @@ function expectRefusal(error: unknown, ...mentions: string[]): void {
 describe("branch mode", () => {
   test("is off unless the host names the branch", () => {
     expect(resolveBranchMode({})).toBeNull()
-    expect(resolveBranchMode({ SIXB_BRANCH: "feature/invoices" })).toEqual(BRANCH)
+    expect(resolveBranchMode(BRANCH_ENV)).toEqual(BRANCH)
 
-    expect(() => resolveBranchMode({ SIXB_BRANCH: "my branch" })).toThrow(
+    expect(() => resolveBranchMode({ ...BRANCH_ENV, SIXB_BRANCH: "my branch" })).toThrow(
       '[Sixb] SIXB_BRANCH: Invalid branch name "my branch"'
     )
-    expect(() => resolveBranchMode({ SIXB_BRANCH: "" })).toThrow("Invalid branch name")
+    expect(() => resolveBranchMode({ ...BRANCH_ENV, SIXB_BRANCH: "" })).toThrow(
+      "Invalid branch name"
+    )
+  })
+
+  // Every copy of a branch is some runtime's own. Guard check: fall back to the branch's name for a
+  // missing copy in `resolveBranchMode` (`branch-mode/mode.ts`): a runtime started by hand opens the
+  // copy a branch from before had, which is its preview's.
+  test("refuses a branch whose copy of production is not named, or not a name", () => {
+    expect(() => resolveBranchMode({ SIXB_BRANCH: BRANCH.name })).toThrow(
+      "[Sixb] SIXB_BRANCH is set without SIXB_BRANCH_COPY"
+    )
+    expect(() => resolveBranchMode({ ...BRANCH_ENV, SIXB_BRANCH_COPY: "my copy" })).toThrow(
+      '[Sixb] SIXB_BRANCH_COPY: Invalid branch name "my copy"'
+    )
   })
 
   // A branch runs with production's values, `NODE_ENV=production` included: the project's own
   // convention picks production's providers, which open on the branch.
   test("runs with NODE_ENV=production", () => {
-    expect(resolveBranchMode({ SIXB_BRANCH: "feature/invoices", NODE_ENV: "production" })).toEqual(
-      BRANCH
-    )
+    expect(resolveBranchMode({ ...BRANCH_ENV, NODE_ENV: "production" })).toEqual(BRANCH)
+  })
+
+  // The preview and a person's `sixb dev --branch` hold the same objects under the same ids, and may
+  // share a broker. Guard check: hash `branch.name` in `branchTransportId` (`branch-mode/mode.ts`):
+  // what one publishes reaches the other's subscribers.
+  test("keys its broker streams by its copy, in characters every broker takes", () => {
+    const id = branchTransportId("shop", BRANCH)
+
+    expect(id).toMatch(/^shop--branch-feature-invoices-[0-9a-f]{8}$/)
+    expect(branchTransportId("shop", { ...BRANCH })).toBe(id)
+    expect(branchTransportId("shop", { ...BRANCH, copy: "feature/invoices@5e6f7a8b" })).not.toBe(id)
   })
 
   // Guard check: read `process.env` in `resolveHostBranch` instead of the values `mode.ts` captured
@@ -53,7 +80,7 @@ describe("branch mode", () => {
     const child = Bun.spawn(
       [process.execPath, `${import.meta.dir}/fixtures/branch-config.ts`, tamper],
       {
-        env: { ...process.env, SIXB_BRANCH: BRANCH.name },
+        env: { ...process.env, ...BRANCH_ENV },
         stdout: "pipe",
         stderr: "pipe",
       }
@@ -75,10 +102,11 @@ describe("branch mode", () => {
   // `resolveHostBranch` (`branch-mode/mode.ts`), and the direct host builds and calls production;
   // hand `options` to the host instead of `providers` in `createSixb` (`runtime/create.ts`), and
   // production takes the object; fall back to the provider in `openProvider`
-  // (`branch-mode/opened.ts`), and the unbranchable lake is used as is.
+  // (`branch-mode/opened.ts`), and the unbranchable lake is used as is; open `branch.name` there, and
+  // no provider is opened on the runtime's own copy.
   test("runs only on providers opened on the branch", async () => {
     const child = Bun.spawn([process.execPath, `${import.meta.dir}/fixtures/branch-opening.ts`], {
-      env: { ...process.env, SIXB_BRANCH: BRANCH.name },
+      env: { ...process.env, ...BRANCH_ENV },
       stdout: "pipe",
       stderr: "pipe",
     })
@@ -96,13 +124,18 @@ describe("branch mode", () => {
       `[Sixb] Branch "${BRANCH.name}": this host's storage, lake storage and blob storage are production's`
     )
     expect(result.missing).toContain(
-      `Branch "${BRANCH.name}" does not exist in the project's storage (InMemoryStorage)`
+      `Branch "${BRANCH.name}": the project's storage (InMemoryStorage) holds no copy "${BRANCH.copy}"`
     )
     expect(result.unbranchable).toContain(
       `Branch "${BRANCH.name}" cannot run: the project's lake storage (InMemoryLakeStorage) cannot be branched`
     )
     expect(result).toMatchObject({
       branch: BRANCH,
+      opened: [
+        `storage: ${BRANCH.copy}`,
+        `lakeStorage: ${BRANCH.copy}`,
+        `blobStorage: ${BRANCH.copy}`,
+      ],
       // Nobody signs into a branch but through the handover.
       strategy: "branch-handover",
       runtime: { key: null, origin: null, productionOrigin: null, takenAt: null },

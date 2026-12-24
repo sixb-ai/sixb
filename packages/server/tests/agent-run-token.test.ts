@@ -24,6 +24,7 @@ import {
   InMemoryStorage,
   link,
   param,
+  project,
   prop,
   ref,
   SixbHost,
@@ -62,7 +63,7 @@ import { Elysia } from "elysia"
 import { registerAgentApprovalRoutes } from "../src/routes/agent-approvals"
 import { registerAgentRoutes } from "../src/routes/agents"
 import { createSixbApi, SixbServer } from "../src/server"
-import { createTestBrowserPolicy } from "./helpers"
+import { branchable, createTestBrowserPolicy } from "./helpers"
 
 /** Runs `start` with the clock pinned at `time`, so the run it starts has exact times. */
 async function pinnedAt<T>(time: Date, start: () => Promise<T>): Promise<T> {
@@ -246,6 +247,11 @@ const agentUsers = defineGroup("agent-users")
 const agentUserRole = defineRole("agent.user", {
   grantedTo: [agentUsers],
   grants: [can.run(agent)],
+})
+/** Lets the run's group manage the project's code, and so work on its branches. */
+const codeManagerRole = defineRole("code.manager", {
+  grantedTo: [agentRuntime],
+  grants: [can.manage(project.source)],
 })
 const threadObservers = defineGroup("thread-observers")
 const threadObserverRole = defineRole("agent.thread-observer", {
@@ -2515,6 +2521,125 @@ describe("agent approval gate", () => {
   })
 })
 
+describe("a run token and the project's branches", () => {
+  const branch = "feature/invoices"
+  const machine = "agent-sandbox"
+
+  async function branchRuntime(options: Parameters<typeof createRunTokenRuntime>[0] = {}) {
+    const runtime = await createRunTokenRuntime({ codeManager: true, ...options })
+    const { app, storage } = runtime
+    const post = (path: string, body: unknown) =>
+      app.fetch(jsonRequest("POST", `/api/branches${path}`, body))
+    const copies = () => storage.hostedBranches.listCopies({ projectId: PROJECT_ID })
+
+    /** What a branch worker writes once production's providers made the copy. */
+    const copyTaken = (name: string) =>
+      storage.hostedBranches.updateCopy(
+        { projectId: PROJECT_ID, name, at: new Date() },
+        { takenAt: new Date() }
+      )
+    return { ...runtime, post, copies, copyTaken }
+  }
+
+  // The approval mode holds what changes the ontology or reaches beyond Sixb: a copy nothing else
+  // reads is neither. Guard checks: set `agentApi: false` on one of the four routes
+  // (`http/api-routes.ts`): it answers 403; answer the person's holder for an agent in
+  // `callingHolder` (`branches/people.ts`): the copy is its requester's.
+  test("works on its conversation's own copy, without asking, whatever the approval mode", async () => {
+    const { post, copies, copyTaken } = await branchRuntime({ approvalMode: "manual" })
+
+    const created = await post("/copies", { name: branch })
+    expect(created.status).toBe(202)
+    const copy = (await created.json()) as { name: string }
+    expect(copy).toMatchObject({
+      branch,
+      holder: { kind: "agent", threadId: "thread-1" },
+      requestedBy: "usr_requester",
+      data: { state: "copying" },
+    })
+    expect((await post("/copies/open", { name: branch, machine })).status).toBe(202)
+
+    await copyTaken(copy.name)
+    const answer = await post("/copies/open", { name: branch, machine })
+    expect(answer.status).toBe(200)
+    const { opened } = (await answer.json()) as { opened: { copy: string; runtime: string } }
+    // The branch signs its requester in, in their groups.
+    expect(opened).toMatchObject({
+      copy: copy.name,
+      person: { id: "usr_requester", groupIds: [agentRuntime.id] },
+    })
+
+    const runtime = { copy: opened.copy, runtime: opened.runtime }
+    expect(await (await post("/copies/keep-open", runtime)).json()).toEqual({ open: true })
+    expect((await copies())[0]?.runtime).toMatchObject({ userId: "usr_requester", machine })
+    expect(await (await post("/copies/close", runtime)).json()).toEqual({ closed: true })
+    expect((await copies())[0]?.runtime).toBeNull()
+  })
+
+  // A sub-agent works for its parent's conversation. Guard check: read `run.threadId` instead of
+  // `agentRunConversation` in `callingHolder`: the copy is held by the child's own thread.
+  test("gives a child agent its conversation's copy", async () => {
+    const { post } = await branchRuntime({ executionKind: "subagent" })
+
+    const created = await post("/copies", { name: branch })
+
+    expect(created.status).toBe(202)
+    expect(await created.json()).toMatchObject({ holder: { kind: "agent", threadId: "thread-1" } })
+  })
+
+  test("gives a workflow AI task none, since it has no conversation", async () => {
+    const { post, copies } = await branchRuntime({ executionKind: "workflow" })
+
+    const refused = await post("/copies", { name: branch })
+
+    expect(refused.status).toBe(403)
+    expect(await refused.json()).toMatchObject({
+      error: "[Sixb] An agent works on a branch from a conversation, not from a workflow.",
+    })
+    expect(await copies()).toEqual([])
+  })
+
+  test("is refused when its requester may not manage the project's code", async () => {
+    const { post, copies } = await branchRuntime({ codeManager: false })
+
+    expect((await post("/copies", { name: branch })).status).toBe(403)
+    expect((await post("/copies/open", { name: branch, machine })).status).toBe(403)
+    expect(await copies()).toEqual([])
+  })
+
+  // Deleting a copy, and everything about previews, stays a person's. Guard check: set
+  // `agentApi: true` on one of these routes (`http/api-routes.ts`), with the `branch` effect.
+  test("deletes no copy, and reaches no preview", async () => {
+    const { app, post, copies } = await branchRuntime()
+    const { name: copy } = (await (await post("/copies", { name: branch })).json()) as {
+      name: string
+    }
+
+    for (const [method, path, body] of [
+      ["DELETE", `/api/branches/copies?copy=${encodeURIComponent(copy)}`],
+      ["GET", "/api/branches"],
+      ["POST", "/api/branches", { name: branch }],
+      ["POST", "/api/branches/start", { name: branch }],
+      ["POST", "/api/branches/refresh", { name: branch }],
+      ["POST", "/api/branches/stop", { name: branch }],
+      ["POST", "/api/branches/sign-in", { name: branch }],
+      ["POST", "/api/branches/cli-sign-in", { name: branch }],
+      ["DELETE", `/api/branches?name=${encodeURIComponent(branch)}`],
+    ] as const) {
+      const response = await app.fetch(jsonRequest(method, path, body))
+
+      expect({ method, path, status: response.status }).toEqual({ method, path, status: 403 })
+      expect(await response.json()).toEqual({
+        error: `A run token cannot call ${method} ${path.split("?")[0]}.`,
+      })
+    }
+
+    expect((await copies()).map(({ name, wanted }) => ({ name, wanted }))).toEqual([
+      { name: copy, wanted: "kept" },
+    ])
+  })
+})
+
 describe("approval mode routes", () => {
   test("keep the requester's default and their choice in a thread, and list what waits", async () => {
     const { app, apiBaseUrl, sixb } = await createRunTokenRuntime({ approvalMode: "manual" })
@@ -2777,6 +2902,8 @@ async function createRunTokenRuntime(
     readonly conversationOwner?: string
     /** Its requester holds can.run(agent), and reads their conversations through the Agent. */
     readonly agentUser?: boolean
+    /** Its group may manage the project's code, in a production that can branch its data. */
+    readonly codeManager?: boolean
     readonly blobStorage?: BlobStorage
   } = {}
 ): Promise<{
@@ -2808,6 +2935,7 @@ async function createRunTokenRuntime(
       agentRole,
       noteReaderRole,
       ...(options.agentUser ? [agentUserRole, threadObserverRole] : []),
+      ...(options.codeManager ? [codeManagerRole] : []),
     ],
     models: {
       embedding: [options.embed ? { ...deviceEmbeddings, embed: options.embed } : deviceEmbeddings],
@@ -2817,8 +2945,12 @@ async function createRunTokenRuntime(
     },
     broker: new InMemoryBroker(),
     storage,
-    lakeStorage: new InMemoryLakeStorage(),
-    blobStorage: options.blobStorage ?? new InMemoryBlobStorage(),
+    lakeStorage: options.codeManager
+      ? branchable(new InMemoryLakeStorage(), new InMemoryLakeStorage())
+      : new InMemoryLakeStorage(),
+    blobStorage: options.codeManager
+      ? branchable(new InMemoryBlobStorage(), new InMemoryBlobStorage())
+      : (options.blobStorage ?? new InMemoryBlobStorage()),
     auth: options.auth === false ? undefined : { id: "test", kind: "dev" as const },
   })
 

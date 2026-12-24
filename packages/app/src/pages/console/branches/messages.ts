@@ -12,7 +12,7 @@ export const en = {
   empty: {
     title: "No branches yet",
     description:
-      "Create one for a git branch: production's data as it is now, kept apart from production. Run it on your computer with sixb dev --branch, or start its preview here. Sixb never changes production's data on a branch.",
+      "Create a preview for a git branch: it runs the code you pushed on a copy of production's data. On your computer, sixb dev --branch runs your code on a copy of your own. Sixb never changes production's data on a branch.",
   },
   setup: {
     title: "Branches aren't set up yet",
@@ -47,30 +47,22 @@ export const en = {
     stopped: "Not running",
     attention: "Needs attention",
     deleting: "Deleting",
-    attached: "On a computer",
-    releasing: "Refresh pending",
+    none: "No preview",
   },
-  attached: {
-    pill: (name: string) => `On ${name}'s computer`,
-    pillYours: "On your computer",
-    note: (name: string) => `${name} is running this branch on their computer.`,
-    noteYours: (machine: string) => `You're running this branch on your computer (${machine}).`,
-    back: "Its preview comes back when they stop.",
-    backYours: "Its preview comes back when you stop.",
-    ends: (name: string) => `It stops running on ${name}'s computer.`,
-    endsYours: "It stops running on your computer.",
-    /** Where nobody's name is known: the machine's. */
-    pillOn: (machine: string) => `On ${machine}`,
-    noteOn: (machine: string) => `This branch is running on ${machine}.`,
-    endsOn: (machine: string) => `It stops running on ${machine}.`,
-    waitsOn: (machine: string) =>
-      `The refresh waits for ${machine} to stop running this branch, within a minute.`,
-    waits: (name: string) =>
-      `The refresh waits for ${name}'s computer to stop running this branch, within a minute.`,
-    waitsYours: (machine: string) =>
-      `The refresh waits for your computer (${machine}) to stop running this branch, within a minute.`,
-    /** How to reach it: `sixb preview` signs you in where `sixb dev --branch` serves it. */
-    openYours: "To open it, run this in the project on your computer:",
+  /** The copies people and their agents run the branch on, apart from the preview's. */
+  copies: {
+    label: "Other copies on this branch",
+    on: (machine: string) => `On ${machine}`,
+    yours: "Your copy",
+    yourAgent: "Your agent's copy",
+    of: (name: string) => `${name}'s copy`,
+    agentOf: (name: string) => `${name}'s agent's copy`,
+    /** Where nobody's name is known. */
+    someones: "Someone's copy",
+    someonesAgent: "An agent's copy",
+    /** `copy` is one of the names above. */
+    remove: (copy: string) => `Delete “${copy}”`,
+    stops: (machines: string) => `The branch stops running on ${machines}.`,
   },
   steps: {
     label: "Progress",
@@ -83,6 +75,8 @@ export const en = {
   },
   waitingForWorker:
     "Waiting for a free worker: the branch carries on as soon as one is free. If it keeps waiting, ask a developer to check the branch worker:",
+  /** The same of one person's copy, on its row. */
+  waitingForWorkerShort: "Waiting for a free worker",
   waitingForWorkers: (count: number) =>
     `${count} branches are waiting for a free worker: each carries on as soon as one is free. If they keep waiting, ask a developer to check the branch worker:`,
   copyFailed: {
@@ -125,6 +119,7 @@ export const en = {
   stopped: (name: string) => `Stopping ${name}`,
   refreshed: (name: string) => `Refreshing ${name} from production`,
   deleted: (name: string) => `Deleting ${name}`,
+  copyDeleted: "Deleting the copy",
   announce: (name: string, status: string) => `${name}: ${status}`,
   actionFailed: "That didn't work. Try again in a moment.",
   attention: {
@@ -138,21 +133,27 @@ export const en = {
     "machine-ended": "This branch stopped at its time limit. Start it to keep going.",
   },
   refresh: {
-    title: (name: string) => `Refresh ${name} from production?`,
+    title: (name: string) => `Refresh ${name}'s preview from production?`,
     description:
-      "The branch gets production's data as it is now. Changes made on this branch's data are lost. The git branch and its code aren't touched.",
+      "The preview gets production's data as it is now. Changes made on its data are lost. The other copies, the git branch and its code aren't touched.",
     confirm: "Refresh",
   },
   remove: {
     title: (name: string) => `Delete ${name}?`,
     description:
-      "Changes made on this branch's data are lost. The git branch and its code aren't touched.",
+      "Its preview and everyone's copies are deleted, with the changes made on their data. The git branch and its code aren't touched.",
     confirm: "Delete branch",
+  },
+  removeCopy: {
+    title: (copy: string, branch: string) => `Delete “${copy}” on ${branch}?`,
+    description:
+      "Changes made on this copy's data are lost. The preview and the other copies aren't touched.",
+    confirm: "Delete copy",
   },
   create: {
     title: "New branch",
     description:
-      "Production copies its data as it is now, kept apart. Run it on your computer with sixb dev --branch, or start its preview here.",
+      "Its preview gets a copy of production's data as it is now. On your computer, sixb dev --branch runs your code on a copy of your own.",
     label: "Git branch",
     placeholder: "feature/route-planner",
     start: "Start its preview",
@@ -178,7 +179,7 @@ export const fr: Translation<BranchesMessages> = {
   empty: {
     title: "Aucune branche pour l’instant",
     description:
-      "Créez-en une pour une branche git : les données de production telles qu’elles sont maintenant, à l’écart de la production. Faites-la tourner sur votre ordinateur avec sixb dev --branch, ou démarrez son aperçu ici. Sur une branche, Sixb ne modifie jamais les données de production.",
+      "Créez un aperçu pour une branche git : il fait tourner le code que vous avez poussé sur une copie des données de production. Sur votre ordinateur, sixb dev --branch fait tourner votre code sur votre propre copie. Sur une branche, Sixb ne modifie jamais les données de production.",
   },
   setup: {
     title: "Les branches ne sont pas encore configurées",
@@ -215,29 +216,19 @@ export const fr: Translation<BranchesMessages> = {
     stopped: "À l’arrêt",
     attention: "À vérifier",
     deleting: "Suppression",
-    attached: "Sur un ordinateur",
-    releasing: "Actualisation en attente",
+    none: "Sans aperçu",
   },
-  attached: {
-    pill: (name: string) => `Sur l’ordinateur de ${name}`,
-    pillYours: "Sur votre ordinateur",
-    note: (name: string) => `${name} fait tourner cette branche sur son ordinateur.`,
-    noteYours: (machine: string) =>
-      `Vous faites tourner cette branche sur votre ordinateur (${machine}).`,
-    back: "Son aperçu revient dès qu’elle s’y arrête.",
-    backYours: "Son aperçu revient dès que vous l’arrêtez.",
-    ends: (name: string) => `Elle ne tournera plus sur l’ordinateur de ${name}.`,
-    endsYours: "Elle ne tournera plus sur votre ordinateur.",
-    pillOn: (machine: string) => `Sur ${machine}`,
-    noteOn: (machine: string) => `Cette branche tourne sur ${machine}.`,
-    endsOn: (machine: string) => `Elle ne tournera plus sur ${machine}.`,
-    waitsOn: (machine: string) =>
-      `L’actualisation attend que la branche s’arrête sur ${machine}, d’ici une minute.`,
-    waits: (name: string) =>
-      `L’actualisation attend que la branche s’arrête sur l’ordinateur de ${name}, d’ici une minute.`,
-    waitsYours: (machine: string) =>
-      `L’actualisation attend que la branche s’arrête sur votre ordinateur (${machine}), d’ici une minute.`,
-    openYours: "Pour l’ouvrir, lancez ceci dans le projet sur votre ordinateur :",
+  copies: {
+    label: "Autres copies sur cette branche",
+    on: (machine: string) => `Sur ${machine}`,
+    yours: "Votre copie",
+    yourAgent: "Copie de votre agent",
+    of: (name: string) => `Copie de ${name}`,
+    agentOf: (name: string) => `Copie de l’agent de ${name}`,
+    someones: "Copie d’un membre",
+    someonesAgent: "Copie d’un agent",
+    remove: (copy: string) => `Supprimer « ${copy} »`,
+    stops: (machines: string) => `La branche s’arrêtera sur ${machines}.`,
   },
   steps: {
     label: "Progression",
@@ -250,6 +241,7 @@ export const fr: Translation<BranchesMessages> = {
   },
   waitingForWorker:
     "En attente d’un serveur libre : la branche continue dès qu’il y en a un. Si l’attente dure, demandez à un développeur de vérifier le serveur des branches :",
+  waitingForWorkerShort: "En attente d’un serveur libre",
   waitingForWorkers: (count: number) =>
     `${count} branches attendent un serveur libre : chacune continue dès qu’il y en a un. Si l’attente dure, demandez à un développeur de vérifier le serveur des branches :`,
   copyFailed: {
@@ -292,6 +284,7 @@ export const fr: Translation<BranchesMessages> = {
   stopped: (name: string) => `Arrêt de ${name}`,
   refreshed: (name: string) => `Actualisation de ${name} depuis la production`,
   deleted: (name: string) => `Suppression de ${name}`,
+  copyDeleted: "Suppression de la copie",
   announce: (name: string, status: string) => `${name} : ${status}`,
   actionFailed: "L’action n’a pas abouti. Réessayez dans un instant.",
   attention: {
@@ -306,21 +299,27 @@ export const fr: Translation<BranchesMessages> = {
       "Cette branche s’est arrêtée, sa durée maximale atteinte. Démarrez-la pour continuer.",
   },
   refresh: {
-    title: (name: string) => `Actualiser ${name} depuis la production ?`,
+    title: (name: string) => `Actualiser l’aperçu de ${name} depuis la production ?`,
     description:
-      "La branche reprend les données de production telles qu’elles sont maintenant. Les modifications faites sur ses données sont perdues. La branche git et son code ne sont pas touchés.",
+      "L’aperçu reprend les données de production telles qu’elles sont maintenant. Les modifications faites sur ses données sont perdues. Les autres copies, la branche git et son code ne sont pas touchés.",
     confirm: "Actualiser",
   },
   remove: {
     title: (name: string) => `Supprimer ${name} ?`,
     description:
-      "Les modifications faites sur les données de cette branche sont perdues. La branche git et son code ne sont pas touchés.",
+      "Son aperçu et les copies de chacun sont supprimés, avec les modifications faites sur leurs données. La branche git et son code ne sont pas touchés.",
     confirm: "Supprimer la branche",
+  },
+  removeCopy: {
+    title: (copy: string, branch: string) => `Supprimer « ${copy} » sur ${branch} ?`,
+    description:
+      "Les modifications faites sur les données de cette copie sont perdues. L’aperçu et les autres copies ne sont pas touchés.",
+    confirm: "Supprimer la copie",
   },
   create: {
     title: "Nouvelle branche",
     description:
-      "La production copie ses données telles qu’elles sont maintenant, à l’écart. Faites-la tourner sur votre ordinateur avec sixb dev --branch, ou démarrez son aperçu ici.",
+      "Son aperçu reçoit une copie des données de production telles qu’elles sont maintenant. Sur votre ordinateur, sixb dev --branch fait tourner votre code sur votre propre copie.",
     label: "Branche git",
     placeholder: "feature/route-planner",
     start: "Démarrer son aperçu",

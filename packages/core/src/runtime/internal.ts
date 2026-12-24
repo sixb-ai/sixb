@@ -4,6 +4,7 @@ export type { MediaTranscriber } from "../artifacts/media/transcriber"
 export { findMediaTranscriber } from "../artifacts/media/transcriber"
 export type { SixbBranch } from "../branch-mode"
 export {
+  BRANCH_COPY_ENV,
   BRANCH_NAME_ENV,
   branchRefusals,
   resolveBranchMode,

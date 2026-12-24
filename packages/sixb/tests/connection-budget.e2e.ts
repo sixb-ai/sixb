@@ -25,7 +25,7 @@ let admin: SQL
 let port = 0
 
 beforeAll(async () => {
-  await $`docker run -d --rm --name ${container} -e POSTGRES_PASSWORD=test -p 127.0.0.1::5432 pgvector/pgvector:0.8.1-pg17`.quiet()
+  await $`docker run -d --rm --name ${container} --tmpfs /var/lib/postgresql/data -e POSTGRES_PASSWORD=test -p 127.0.0.1::5432 pgvector/pgvector:0.8.1-pg17`.quiet()
   const published = await $`docker port ${container} 5432`.text()
   port = Number(published.trim().split("\n")[0]?.split(":").at(-1))
 
@@ -64,7 +64,7 @@ test("a worker group's connections never pass its budget, and carry its name", a
   }
 }, 120_000)
 
-// A branch's runtime connects to production's database, where its branch is a schema, and holds
+// A branch's runtime connects to production's database, where its copy is a schema, and holds
 // production's storage and lake beside the branch's: they only open it.
 //
 // Reproduce: drop the branch's default from `readConnectionBudget` (core), and the process opens
@@ -80,7 +80,11 @@ test("a branch's process, production's providers included, never passes a branch
     const created = spawn({ ...env, BUDGET_STEP: "branch" })
     expect(await created.proc.exited, await created.stderr).toBe(0)
 
-    const branch = spawn({ ...env, SIXB_BRANCH: "feature/budget" })
+    const branch = spawn({
+      ...env,
+      SIXB_BRANCH: "feature/budget",
+      SIXB_BRANCH_COPY: "feature/budget@1a2b3c4d",
+    })
     await untilPrinted(branch, "opened")
 
     // What production's storage opened the branch with, it lets go before the load starts.

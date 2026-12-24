@@ -75,6 +75,9 @@ const CLI_API_ROUTES = [
 const ARTIFACTS_THROUGH_THE_RUNNER =
   "The run's session reaches artifacts for publish_artifact and $SIXB_ARTIFACTS."
 
+const COPIES_THROUGH_DEV =
+  "`sixb dev --branch`, the project's own `sixb`, opens the conversation's copy of production."
+
 const INTENTIONAL_CLI_ROUTE_ALTERNATIVES = new Map([
   [
     "GET /api/objects/:objectTypeId/:objectId",
@@ -92,6 +95,10 @@ const INTENTIONAL_CLI_ROUTE_ALTERNATIVES = new Map([
   ["GET /api/artifacts/:artifactId/versions/:version/queries/:name", ARTIFACTS_THROUGH_THE_RUNNER],
   ["POST /api/artifacts", ARTIFACTS_THROUGH_THE_RUNNER],
   ["PUT /api/artifacts/:artifactId/content", ARTIFACTS_THROUGH_THE_RUNNER],
+  ["POST /api/branches/copies", COPIES_THROUGH_DEV],
+  ["POST /api/branches/copies/open", COPIES_THROUGH_DEV],
+  ["POST /api/branches/copies/keep-open", COPIES_THROUGH_DEV],
+  ["POST /api/branches/copies/close", COPIES_THROUGH_DEV],
 ])
 
 describe("the sandbox CLI's route coverage", () => {

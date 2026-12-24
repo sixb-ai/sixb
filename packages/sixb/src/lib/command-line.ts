@@ -45,12 +45,12 @@ export const CLI_OPTION_DEFINITIONS = {
   },
   branch: {
     syntax: "--branch [name]",
-    summary: "Run on a branch's copy of production (default: the current git branch)",
+    summary: "Run on your own copy of production, for a git branch (default: the current one)",
     kind: "optional",
   },
-  "take-over": {
-    syntax: "--take-over",
-    summary: "With --branch: end another computer's run of the branch, and take it",
+  refresh: {
+    syntax: "--refresh",
+    summary: "With --branch: take a new copy of production, and discard what you wrote to yours",
     kind: "boolean",
   },
   desktop: {
@@ -221,7 +221,7 @@ const commandTree: readonly CommandNode[] = [
       "subagent-concurrency-per-run",
       "desktop",
       "branch",
-      "take-over",
+      "refresh",
     ],
     repeatable: ["concurrency"],
   }),

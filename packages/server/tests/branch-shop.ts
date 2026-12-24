@@ -13,6 +13,7 @@ import {
 } from "@sixb/core"
 import { createSessionCredential } from "@sixb/core/internal/auth"
 import { BRANCH_KEY_HEADER, branchNamespaceName } from "@sixb/core/internal/branches"
+import type { HostedBranchCopyRecord } from "@sixb/core/storage"
 import { createSixbApi, SixbServer } from "../src/server"
 import { branchable, hostOnBranch } from "./helpers"
 
@@ -201,17 +202,35 @@ export function readyBranch(url: string) {
     generation: 1,
     commit: null,
     error: null,
-    data: { takenAt: at },
-    copyRequestedAt: at,
-    copyError: null,
     remoteCommit: "a".repeat(40),
     remoteError: null,
-    attachment: null,
     notices: [],
     owner: "worker",
     leaseExpiresAt: new Date(at.getTime() + 60_000),
     createdAt: at,
     openedAt: at,
     lastSeenAt: at,
+  }
+}
+
+/** A copy of production on that branch, taken and with nothing on it: the preview's unless named. */
+export function readyCopy(
+  overrides: Partial<Omit<HostedBranchCopyRecord, "updatedAt" | "revision">> = {}
+) {
+  const at = new Date()
+  return {
+    projectId,
+    name: "feature/invoices@1a2b3c4d",
+    branch: "feature/invoices",
+    holder: { kind: "preview" as const },
+    requestedBy: ada.id,
+    wanted: "kept" as const,
+    takenAt: at,
+    attempt: null,
+    error: null,
+    runtime: null,
+    createdAt: at,
+    lastUsedAt: at,
+    ...overrides,
   }
 }

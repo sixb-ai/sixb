@@ -38,6 +38,10 @@ Sixb packages are versioned independently. Each release entry names the packages
 - `PostgresBroker` from `@sixb/pg` shows agent replies as they are written, and edits to a shared
   artifact, across processes with PostgreSQL alone: `broker: new PostgresBroker(storage)`. Redis and
   NATS keep working.
+- Each run of a branch has a copy of production's data of its own: the preview's, one for each person
+  who runs `sixb dev --branch`, one for each conversation whose agent works on it. Local work no
+  longer pauses the preview, nor takes the branch from a colleague. `sixb dev --branch --refresh`
+  takes fresh data for yours, and `sixb branches` and the Console list whose copies there are.
 - `InMemoryBroker` no longer grows with the project: its records expire on time, streams nobody
   follows are forgotten, and it keeps at most 64 MB (`maxBytes`).
 - A broker that is down no longer fails a cancel, nor what the app shows of an agent run.
@@ -108,6 +112,14 @@ Sixb packages are versioned independently. Each release entry names the packages
 - `onError` contexts lose a few fields. `event.delivery.failed` no longer has `attempts` and
   `eventIds`: `eventTypes` names what was lost, and nothing tries again. `orchestrator.events.missed`
   has `target`, such as `pipeline:daily-sales`, instead of `eventType`.
+- A branch from before the upgrade keeps its data as its preview's copy. The next `sixb dev --branch`
+  makes a copy of your own, from production: what you wrote on the branch until then stays in the
+  preview's.
+- `sixb dev --branch --take-over` is gone: your copy is yours. `sixb preview` always opens the hosted
+  preview; add `--local` to open the branch `sixb dev --branch` runs on this computer.
+- `sixb.branches` lists each branch's `copies` instead of `data` and `attachment`, and
+  `POST /api/branches/attach` gives way to `/api/branches/copies`. A branch runs with the `sixb` of
+  its own code: deploy production first, then bring the branches still open up to date with it.
 - Remove `ontologyMaintenance.publishedOutboxRetentionMs` from `createSixb`: it is gone.
 - Cursors kept from `sixb.events` or a socket have expired: read your state again and follow from
   the new cursor, as for any expired cursor.

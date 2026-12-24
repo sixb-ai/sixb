@@ -159,6 +159,14 @@ export interface ArtifactVideoStillsJob {
   readonly media: readonly VideoMediaFile[]
 }
 
+/**
+ * A branch's copy of production is wanted, or wanted gone: a branch worker makes it, or drops it, as
+ * its row says by then. One job per copy, by its name.
+ */
+export interface BranchCopyJob {
+  readonly copy: string
+}
+
 /** Every kind of job the framework puts in `storage.jobs`, and what its payload holds. */
 export interface JobPayloads {
   "dataset.ingest.flush": DatasetIngestFlushJob
@@ -172,6 +180,7 @@ export interface JobPayloads {
   "artifact.video.export": ArtifactVideoExportJob
   "artifact.video.segment": ArtifactVideoSegmentJob
   "artifact.video.stills": ArtifactVideoStillsJob
+  "branch.copy": BranchCopyJob
 }
 
 export type JobKind = keyof JobPayloads

@@ -7,6 +7,8 @@ services:
       POSTGRES_PASSWORD: test
       POSTGRES_DB: postgres
     command: ["-c", "fsync=off", "-c", "full_page_writes=off"]
+    tmpfs:
+      - /var/lib/postgresql/data
     ports:
       - "127.0.0.1:25335:5432"
     healthcheck:

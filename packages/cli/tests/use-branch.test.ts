@@ -138,15 +138,15 @@ const stored = async (store: { readonly env: Record<string, string> }) =>
 /** The error `sixb` reported, as a program reads it: its last line on stderr. */
 const reported = (stderr: string) => JSON.parse(stderr.trim().split("\n").at(-1) ?? "{}")
 
-/** Production's refusal while Bo's computer runs the branch, as production words it. */
-const runsOnBo = () =>
+/** Production's refusal while the branch's preview doesn't run, as production words it. */
+const notRunning = () =>
   Response.json(
-    {
-      code: "branch.attached",
-      error: `[Sixb] Branch 'feature/churn' runs on Bo's machine (bo-mbp) since ${new Date(Date.now() - 2 * 60_000).toISOString()}. Wait until they stop, or take it over to end theirs.`,
-    },
-    { status: 409 }
+    { error: "[Sixb] The preview of 'feature/churn' does not run: start it first." },
+    { status: 400 }
   )
+
+const NOT_RUNNING =
+  "Production would not let this computer's commands into the branch: The preview of 'feature/churn' does not run: start it first."
 
 describe("sixb use", () => {
   test("keeps the branch and its token on the profile, its owner's alone, until production", async () => {
@@ -196,22 +196,15 @@ describe("sixb use", () => {
   }, 15_000)
 
   // The branch refused: the profile keeps sending its commands where they went.
-  test("leaves the profile as it was when production refuses, and names who runs the branch", async () => {
+  test("leaves the profile as it was when production refuses, and says why", async () => {
     const branch = branchServer()
-    const { apiUrl } = production(branch.origin, runsOnBo)
+    const { apiUrl } = production(branch.origin, notRunning)
     const { env, store } = await profileStore(apiUrl)
 
     const run = await runCli(["use", "feature/churn"], env)
 
     expect(run.exitCode).toBe(3)
-    expect(reported(run.stderr)).toEqual({
-      error: {
-        code: "branch.attached",
-        status: 409,
-        message: "Branch 'feature/churn' runs on Bo's machine (bo-mbp), attached 2 min ago.",
-        hint: "Commands reach feature/churn again once they stop. Run 'sixb use production' to work on production meanwhile.",
-      },
-    })
+    expect(reported(run.stderr).error).toMatchObject({ status: 400, message: NOT_RUNNING })
     expect((await stored(store))?.branch).toBeUndefined()
   })
 
@@ -386,6 +379,39 @@ describe("an instance command", () => {
     expect(after.stderr).toBe("→ feature/churn\n")
     expect(JSON.parse(after.stdout)).toEqual({ id: "shop", on: "branch" })
     expect(asked).toEqual(["feature/churn"])
+  }, 15_000)
+
+  // Guard check: drop `--local` from what `preview` parses (`commands/branches.ts`), or pass it no
+  // `here`: Ada can't open what runs beside her once her first link is spent.
+  test("opens what runs here with sixb preview --local", async () => {
+    const door = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => Response.json({ url: "http://localhost:4100/auth/branch-handover?code=2" }),
+    })
+    cleanups.push(async () => door.stop(true))
+    const { apiUrl, seen } = production("http://127.0.0.1:9")
+    const { env, store } = await profileStore(apiUrl)
+    const local = ["preview", "feature/churn", "--local", "--json"]
+
+    const none = await runCli(local, env)
+    await markBranchHere(
+      {
+        productionApiUrl: apiUrl,
+        branch: "feature/churn",
+        apiOrigin: "http://127.0.0.1:9",
+        signIn: { url: `http://127.0.0.1:${door.port}/sign-in`, secret: "s3cret" },
+      },
+      store
+    )
+    const run = await runCli(local, env)
+
+    expect(reported(none.stderr).error.message).toBe("feature/churn doesn't run on this computer.")
+    expect(JSON.parse(run.stdout)).toEqual({
+      name: "feature/churn",
+      url: "http://localhost:4100/auth/branch-handover?code=2",
+    })
+    expect(seen).toEqual([])
   }, 15_000)
 
   // Its dev process answers a moment before `sixb dev --branch` signed `sixb use` in, and refused
@@ -598,42 +624,19 @@ describe("an instance command", () => {
     expect((await stored(store))?.branch?.token?.value).toBe("sixb_at_2")
   }, 15_000)
 
-  test("says plainly when another computer runs the branch, or it starts", async () => {
-    let held = false
+  test("says plainly that the branch is starting", async () => {
     let starting = false
     const branch = branchServer({
-      answer: () => {
-        if (held) {
-          return new Response(
-            "This branch is running on Bo's computer. It comes back here when they stop.",
-            { status: 503 }
-          )
-        }
-        if (starting) {
-          return new Response("The branch is starting. Reload in a moment.", { status: 503 })
-        }
-        return null
-      },
+      answer: () =>
+        starting
+          ? new Response("The branch is starting. Reload in a moment.", { status: 503 })
+          : null,
     })
     const { apiUrl } = production(branch.origin)
     const { env } = await profileStore(apiUrl)
     await runCli(["use", "feature/churn"], env)
-    held = true
-
-    const run = await runCli(["project", "show"], env)
-
-    expect(run.exitCode).toBe(3)
-    expect(reported(run.stderr)).toEqual({
-      error: {
-        code: "branch_unavailable",
-        status: 503,
-        message: "This branch is running on Bo's computer. It comes back here when they stop.",
-        hint: "Run 'sixb use production' to work on production meanwhile.",
-      },
-    })
-
-    held = false
     starting = true
+
     expect(reported((await runCli(["project", "show"], env)).stderr)).toEqual({
       error: {
         code: "branch_unavailable",
@@ -647,7 +650,7 @@ describe("an instance command", () => {
   test("says plainly why production would not sign it in again", async () => {
     const branch = branchServer()
     let refuse = false
-    const { apiUrl } = production(branch.origin, () => (refuse ? runsOnBo() : null))
+    const { apiUrl } = production(branch.origin, () => (refuse ? notRunning() : null))
     const { env } = await profileStore(apiUrl)
     await runCli(["use", "feature/churn"], env)
     branch.forget()
@@ -656,14 +659,7 @@ describe("an instance command", () => {
     const run = await runCli(["project", "show"], env)
 
     expect(run.exitCode).toBe(3)
-    expect(reported(run.stderr)).toEqual({
-      error: {
-        code: "branch.attached",
-        status: 409,
-        message: "Branch 'feature/churn' runs on Bo's machine (bo-mbp), attached 2 min ago.",
-        hint: "Commands reach feature/churn again once they stop. Run 'sixb use production' to work on production meanwhile.",
-      },
-    })
+    expect(reported(run.stderr).error).toMatchObject({ status: 400, message: NOT_RUNNING })
   }, 15_000)
 })
 

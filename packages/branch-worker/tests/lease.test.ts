@@ -2,10 +2,9 @@ import { describe, expect, jest, test } from "bun:test"
 import { BRANCH_LEASE_MS, BRANCH_TICK_MS } from "../src/held-branch"
 import { BranchWorker } from "../src/worker"
 import {
-  atGate,
+  gate,
   hold,
   NAME,
-  onCleanup,
   pass,
   projectId,
   ready,
@@ -20,15 +19,13 @@ import {
 useLab()
 
 describe("the lease on a branch", () => {
-  // A clone and a copy took longer than the lease, which only the tick renewed: a second worker
-  // took the branch mid-open, and both copied into the same branch.
+  // A clone took longer than the lease, which only the tick renewed: a second worker took the
+  // branch mid-open, and both made it a sandbox.
   // Guard check: remove the heartbeat from `life` (`held-branch.ts`).
   test("never lapses while its owner opens the branch, however long that takes", async () => {
     const { lab, host } = await setup()
-    let release: () => void = () => {}
-    lab.createGate = new Promise<void>((resolve) => {
-      release = resolve
-    })
+    const clone = gate()
+    lab.createGate = clone.held
 
     const first = new BranchWorker(host, { productionEnv: settings.productionEnv })
     const second = new BranchWorker(host, { productionEnv: settings.productionEnv })
@@ -43,7 +40,7 @@ describe("the lease on a branch", () => {
     await pass(5 * 60_000, 200)
     expect((await row(host)())?.owner).toBe(owner)
 
-    release()
+    clone.open()
     await ready(host)
     await settled(second.stop())
     await settled(first.stop())
@@ -74,7 +71,6 @@ describe("the lease on a branch", () => {
 
     expect(taken?.owner).not.toBe("branch-worker-gone")
     expect(lab.created).toHaveLength(1)
-    expect(taken?.data).not.toBeNull()
   })
 
   // A worker cut off from its storage kept the branch's runtime up after its lease ran out, while
@@ -122,47 +118,31 @@ describe("the lease on a branch", () => {
     expect(await row(host)()).toMatchObject({ owner: "worker-b" })
   })
 
-  // A worker asleep mid-copy woke to its copy's next step before its heartbeat, and dropped the
-  // branch's data its new owner was running on. Guard check: drop the `fence` before
-  // `dropBranchData` in `copyBranchData` (`copy.ts`).
-  test("drops nothing of a branch another worker took while it was paused mid-copy", async () => {
-    const { lab, host, bo, storage } = await setup()
-    const held = await hold(host)
-    await ready(host)
-    const asked = lab.data.length
-    jest.advanceTimersByTime(1_000)
-    await bo.branches.refresh(NAME)
-
-    // Asleep right after the copy began, as it checks who it copies for.
-    let wake: () => void = () => {}
-    const asleep = new Promise<void>((resolve) => {
-      wake = resolve
-    })
-    // Outside the storage's own lock, which the worker's next write waits on.
-    const auth = storage.auth
-    let checked = 0
-    const users = new Proxy(auth.users, {
-      get(target, key) {
-        const value: unknown = Reflect.get(target, key, target)
-        if (key !== "getById" || typeof value !== "function") return value
-        return async (...args: unknown[]) => {
-          checked += 1
-          await atGate(asleep)
-          return value.apply(target, args)
-        }
+  // A worker asleep mid-delete woke to its next step before its heartbeat, and destroyed the
+  // sandbox its new owner was opening. Guard check: drop the `fence` from `teardown`
+  // (`held-branch.ts`).
+  test("destroys no sandbox of a branch another worker took while it was paused mid-delete", async () => {
+    const asleep = gate()
+    let deleting = false
+    const { lab, host, bo, storage } = await setup({
+      resumable: true,
+      auth: {
+        authorize: async () => ({
+          requests: [],
+          expiresAt: new Date(Date.now() + 60 * 60_000),
+          revoke: async () => {
+            deleting = true
+            await asleep.held
+          },
+        }),
       },
     })
-    Object.defineProperty(storage, "auth", {
-      configurable: true,
-      value: new Proxy(auth, {
-        get: (target, key) => (key === "users" ? users : Reflect.get(target, key, target)),
-      }),
-    })
-    onCleanup(() => Object.defineProperty(storage, "auth", { configurable: true, value: auth }))
-
+    const held = await hold(host)
+    await ready(host)
+    await bo.branches.delete(NAME)
     await until(
-      async () => checked,
-      (calls) => calls === 1
+      async () => deleting,
+      (began) => began
     )
 
     // Past its lease, while another worker takes the branch over.
@@ -171,10 +151,10 @@ describe("the lease on a branch", () => {
       { projectId, name: NAME, at: new Date() },
       { owner: "worker-b", leaseExpiresAt: new Date(Date.now() + BRANCH_LEASE_MS) }
     )
-    wake()
+    asleep.open()
     await settled(held.life)
 
-    expect(lab.data.slice(asked)).toEqual([])
-    expect(await row(host)()).toMatchObject({ owner: "worker-b" })
+    expect(lab.destroyed).toEqual([])
+    expect(await row(host)()).toMatchObject({ owner: "worker-b", sandbox: expect.any(String) })
   })
 })

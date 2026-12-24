@@ -5,11 +5,11 @@ import { CliError, EXIT_API } from "./output"
 import { type ProfileStoreOptions, resolveConfigPath } from "./profiles"
 import { normalizeApiUrl } from "./session"
 
-// Which branches this computer runs, as `sixb dev --branch` says while it holds one: `sixb use`
-// sends that branch's commands to the local runtime then, with the branch CLI token the
-// supervisor signed its person in for, through the runtime's handover. A file per branch beside the profiles, its owner's alone, gone when
-// `sixb dev --branch` stops; one a crash left behind names a process that no longer runs, or a
-// local API that runs no such branch.
+// Which branches this computer runs, as `sixb dev --branch` says while it runs one: `sixb use`
+// sends that branch's commands to the local runtime then, with the branch CLI token the supervisor
+// signed its person in for, through the runtime's handover. A file per branch beside the profiles,
+// its owner's alone, gone when `sixb dev --branch` stops; one a crash left behind names a process
+// that no longer runs, or a local API that runs no such branch.
 
 /** How long the local API has to say which branch it runs. */
 const PROBE_TIMEOUT_MS = 2_000
@@ -21,13 +21,13 @@ export interface BranchHere {
   readonly productionApiUrl: string
   /** The local runtime's API origin. */
   readonly apiOrigin: string
-  /** The `sixb dev --branch` supervisor that holds the branch. */
+  /** The `sixb dev --branch` supervisor that runs the branch. */
   readonly pid: number
   /** A branch CLI token of the local runtime's, once the supervisor signed its person in. */
   readonly token?: { readonly value: string; readonly expiresAt: string }
   /**
    * Where the supervisor hands out a link that signs a browser into the branch, as its person,
-   * to whoever holds `secret`: `sixb preview` asks it, as production's Console asks production.
+   * to whoever holds `secret`: `sixb preview --local` asks it, as production's Console asks production.
    */
   readonly signIn?: { readonly url: string; readonly secret: string }
 }
@@ -105,7 +105,7 @@ async function servedBranch(here: BranchHere): Promise<string | null | undefined
 
 /**
  * A one-time link, from the `sixb dev --branch` that runs the branch here, that signs a browser
- * into it as the person who attached it: good once, within a minute.
+ * into it as the person who runs it: good once, within a minute.
  */
 export async function signInHere(here: BranchHere): Promise<string> {
   if (!here.signIn) {
@@ -135,7 +135,7 @@ export async function signInHere(here: BranchHere): Promise<string> {
     {
       code: "branch.here",
       message: `The 'sixb dev --branch' running ${here.branch} here did not sign you in${typeof answer?.error === "string" ? `: ${answer.error}` : "."}`,
-      hint: "Run 'sixb preview' again once the branch serves.",
+      hint: "Run 'sixb preview --local' again once the branch serves.",
     },
     EXIT_API
   )
