@@ -92,6 +92,8 @@ The orchestrator always runs, and cannot be turned off: it runs cron schedules, 
 | `orchestrator` | `env`, `process`. It always runs as one process. |
 | `workers` | `types` (default: every type the project registers work for), `concurrency` per type, `env`, `process` |
 
+Each worker has a memory limit, so a job that needs too much memory stops only its worker, which starts again. The app and the orchestrator keep running. The limit is what remains after 750 MB for each other process, and the workers together always get at least half of the server: 2.5 GB on a 4 GB server. Set `maxMemory` on `workers` to change it. Workers also run at a lower CPU priority, so that the app stays fast while they are busy.
+
 `process` sets `maxMemory` (restart a process that grows past a size such as `"512M"`), `killTimeoutMs` (how long a stopping process may take; default 70000 for every service, which first waits up to 65 seconds for the Actions it is running and their effects, and 10000 for your own processes), and `restartDelayMs` (the wait before restarting a process that exited, growing with each restart; default 1000). For `workers` and your own processes, `instances` runs several copies.
 
 ### Your own processes

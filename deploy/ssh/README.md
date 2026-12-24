@@ -49,6 +49,14 @@ the host requirements (`src/check/`) and ships releases.
   `holdExclusive` leaves the singletons and project scripts stopped until a deploy starts them;
   services under `heldBack` start only when the whole deployment is restarted and `/ready` says the
   release fits the database.
+- **A worker out of memory** takes nothing else down (`src/server/worker-containment.ts`). The
+  supervisor gives each worker instance its own cgroup with a memory limit: `maxMemory`, or what is
+  left after 750 MB for every other process, and at least half of the server for the workers
+  together. It reads the server's memory when it starts, so a resized server needs a reboot and no
+  deploy. The kernel stops a worker at its limit, and the supervisor restarts it. Workers also run at
+  `nice 10`, and are the first to go when the whole server runs out. This needs cgroup v2 and the
+  unit's `Delegate=yes`; without them workers run unlimited, and the unit's journal says why. Swap
+  still counts for a worker: with a swap file, it slows down at its limit before it stops.
 - **Routes.** Each deployment writes `/etc/caddy/sixb.d/<account>/<name>.caddy`, which the root
   Caddyfile imports. A deploy validates the whole configuration before
   `sudo systemctl reload caddy`, and puts the previous routes back when Caddy rejects the new ones.

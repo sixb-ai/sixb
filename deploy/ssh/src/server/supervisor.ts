@@ -1,12 +1,14 @@
 import { type ChildProcess, spawn } from "node:child_process"
 import type { WriteStream } from "node:fs"
 import { mkdir, readdir, readFile, rm } from "node:fs/promises"
+import { totalmem } from "node:os"
 import { resolve } from "node:path"
 import type { Readable } from "node:stream"
 import { openProcessLog, processLogPath, rotateLogIfLarge } from "./logs"
 import {
   controlDir,
   isExclusiveService,
+  isWorker,
   loadProcessManifest,
   type ProcessManifest,
   type ProcessServiceManifest,
@@ -25,6 +27,15 @@ import {
   writeFileAtomically,
   writeProcessState,
 } from "./state"
+import {
+  containedCommand,
+  countSixbProcesses,
+  openWorkerCgroups,
+  outOfMemoryKills,
+  parseMemoryLimit,
+  type WorkerCgroups,
+  workerMemoryBytes,
+} from "./worker-containment"
 
 export type SupervisorCommand = "restart" | "start" | "stop"
 
@@ -62,6 +73,8 @@ interface ManagedInstance {
   readonly instance: number
   readonly child: ChildProcess
   readonly logPath: string
+  /** A worker's own cgroup, where the kernel enforces its memory limit. */
+  readonly memory?: WorkerMemory
   log: WriteStream
   startedAt: string
   stoppedAt?: string
@@ -78,6 +91,13 @@ interface ManagedInstance {
   lastExitCode?: number | null
   lastSignal?: NodeJS.Signals | null
   lastError?: string
+}
+
+interface WorkerMemory {
+  readonly cgroup: string
+  readonly limitBytes: number
+  /** The kills its cgroup had counted when this process started. */
+  readonly killsBefore: number
 }
 
 interface CpuSample {
@@ -136,6 +156,7 @@ class Supervisor {
   private sampleTimer: ReturnType<typeof setInterval> | null = null
   private resolveStopped: (() => void) | null = null
   private stateWrites: Promise<void> = Promise.resolve()
+  private workerCgroups: WorkerCgroups | null = null
 
   constructor(
     private readonly manifestPath: string,
@@ -149,6 +170,7 @@ class Supervisor {
     process.once("SIGINT", () => void this.shutdown())
     process.once("SIGTERM", () => void this.shutdown())
     process.on("SIGUSR2", () => void this.handleControlRequests())
+    this.workerCgroups = await this.openWorkerCgroups()
 
     for (const desired of desiredInstances(this.manifest)) {
       if (this.manifest.holdExclusive && isExclusiveService(desired.service)) continue
@@ -163,18 +185,57 @@ class Supervisor {
     })
   }
 
+  /** Null where a worker can't have its own memory limit: it then shares the server's. */
+  private async openWorkerCgroups(): Promise<WorkerCgroups | null> {
+    if (!this.allServices().some(isWorker)) return null
+    try {
+      return await openWorkerCgroups()
+    } catch (error) {
+      console.warn(`[SshTarget] Workers run without a memory limit: ${errorMessage(error)}`)
+      return null
+    }
+  }
+
+  /** The release's services, with those a failed deploy left stopped. */
+  private allServices(): readonly ProcessServiceManifest[] {
+    return withEveryService(this.manifest).services
+  }
+
+  private async limitWorkerMemory(
+    service: ProcessServiceManifest,
+    instance: number
+  ): Promise<WorkerMemory | undefined> {
+    if (!this.workerCgroups || !isWorker(service)) return undefined
+    const limitBytes = workerMemoryBytes(service, this.allServices(), totalmem())
+    try {
+      const cgroup = await this.workerCgroups.limit(`${service.name}-${instance}`, limitBytes)
+      return { cgroup, limitBytes, killsBefore: await outOfMemoryKills(cgroup) }
+    } catch (error) {
+      console.warn(
+        `[SshTarget] ${service.name}#${instance} runs without a memory limit: ${errorMessage(error)}`
+      )
+      return undefined
+    }
+  }
+
   private async startInstance(service: ProcessServiceManifest, instance: number): Promise<void> {
     const key = instanceKey(service.processName, instance)
     const logPath = processLogPath(this.manifest, service.processName, instance)
     const log = await openProcessLog(logPath)
+    const memory = await this.limitWorkerMemory(service, instance)
     // A restart already under way when shutdown began must not leave a process behind.
     if (this.shuttingDown) {
       log.end()
       return
     }
-    const child = spawn(service.command, [...service.args], {
+    const { command, args } = isWorker(service)
+      ? containedCommand(service, memory?.cgroup)
+      : { command: service.command, args: [...service.args] }
+    // A limit is this process's alone. Without one, it takes its part of the server.
+    const hostProcesses = memory ? 1 : countSixbProcesses(this.allServices())
+    const child = spawn(command, args, {
       cwd: this.manifest.cwd,
-      env: { ...process.env, ...service.env },
+      env: { ...process.env, SIXB_HOST_PROCESSES: String(hostProcesses), ...service.env },
       stdio: ["ignore", "pipe", "pipe"],
     })
     const managed: ManagedInstance = {
@@ -184,6 +245,7 @@ class Supervisor {
       child,
       log,
       logPath,
+      ...(memory ? { memory } : {}),
       startedAt: new Date().toISOString(),
       status: "running",
       restarts: this.restartCounts.get(key) ?? 0,
@@ -226,6 +288,7 @@ class Supervisor {
     managed.log.write(
       `[${managed.stoppedAt}] exit code=${code ?? "null"} signal=${signal ?? "null"}\n`
     )
+    await this.explainMemoryKill(managed)
     void endLog(managed)
 
     if (this.shuttingDown || managed.stopping) {
@@ -245,6 +308,16 @@ class Supervisor {
       void this.startInstance(managed.service, managed.instance)
     }, delay)
     await this.writeState()
+  }
+
+  /** Says why a worker the kernel killed at its limit is gone: its own log ends without a word. */
+  private async explainMemoryKill(managed: ManagedInstance): Promise<void> {
+    const { memory } = managed
+    if (!memory || managed.lastSignal !== "SIGKILL") return
+    if ((await outOfMemoryKills(memory.cgroup)) === memory.killsBefore) return
+
+    managed.lastError = `ran out of memory: its limit is ${formatBytes(memory.limitBytes)}`
+    managed.log.write(`[${new Date().toISOString()}] ${managed.lastError}\n`)
   }
 
   private async stopManaged(
@@ -409,6 +482,8 @@ class Supervisor {
       if (!memory) continue
       managed.memoryBytes = memory
 
+      // The kernel enforces a worker's limit where it has its own cgroup.
+      if (managed.memory) continue
       const limit = managed.service.maxMemory ? parseMemoryLimit(managed.service.maxMemory) : null
       if (limit && memory > limit) {
         managed.lastError = `memory limit exceeded: ${formatBytes(memory)} > ${managed.service.maxMemory}`
@@ -604,14 +679,6 @@ function parseRequest(value: unknown): SupervisorRequest {
 
 function instanceKey(processName: string, instance: number): string {
   return `${processName}:${instance}`
-}
-
-export function parseMemoryLimit(value: string): number | null {
-  const match = value.trim().match(/^(\d+(?:\.\d+)?)\s*(b|k|kb|m|mb|g|gb)?$/i)
-  if (!match) return null
-  const unit = (match[2] ?? "b").toLowerCase()[0]
-  const multiplier = unit === "g" ? 1024 ** 3 : unit === "m" ? 1024 ** 2 : unit === "k" ? 1024 : 1
-  return Math.round(Number(match[1]) * multiplier)
 }
 
 async function readLinuxRssBytes(pid: number): Promise<number | null> {

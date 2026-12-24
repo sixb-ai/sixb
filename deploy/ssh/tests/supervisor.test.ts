@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { getPriority, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import type { DeployStatus } from "@sixb/core/deploy"
 import { renderProcessLogLine } from "../src/server/logs"
@@ -326,6 +326,42 @@ describe("supervisor", () => {
       (value) => value.stdout.includes("listening")
     )
     expect(logs.stdout).toMatch(/^\d\d:\d\d:\d\d api {1}listening$/m)
+  })
+
+  // Without a memory limit of their own, as here, workers take their part of the server.
+  test("starts workers at a lower priority, and tells each process how many share the server", async () => {
+    const report =
+      'setInterval(() => console.log("share", process.env.SIXB_HOST_PROCESSES, "nice", require("os").getPriority(), "."), 50)'
+    const reports = (name: string, kind: ProcessServiceKind, env = {}) => ({
+      ...runs(name, kind),
+      args: ["-e", report],
+      env,
+    })
+    const { manifest } = await startSlot({
+      services: [
+        reports("web", "http"),
+        { ...reports("workers", "workers"), instances: 2 },
+        reports("stated", "singleton", { SIXB_HOST_PROCESSES: "6" }),
+        reports("watcher", "script"),
+      ],
+    })
+
+    const said = async (name: string) => {
+      const log = await until(
+        () => readFile(join(manifest.logDir, `northline-${name}.log`), "utf8"),
+        (text) => /share .* \./.test(text)
+      )
+      return log
+        .match(/share (\S+) nice (\S+) \./)
+        ?.slice(1)
+        .map(Number)
+    }
+
+    const usual = getPriority()
+    expect(await said("web-0")).toEqual([4, usual])
+    expect(await said("workers-0")).toEqual([4, usual + 10])
+    expect(await said("workers-1")).toEqual([4, usual + 10])
+    expect(await said("stated-0")).toEqual([6, usual])
   })
 
   test("stops, starts, and restarts one service on request", async () => {

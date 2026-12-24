@@ -58,6 +58,11 @@ export function isExclusiveService(service: ProcessServiceManifest): boolean {
   return !isHttpService(service) && service.name !== "workers"
 }
 
+/** A service that takes queued work. */
+export function isWorker(service: ProcessServiceManifest): boolean {
+  return service.kind ? service.kind === "workers" : service.name === "workers"
+}
+
 /** A service that answers requests and takes up no queued work: `web`, or `api` and `app` before it. */
 function isHttpService(service: ProcessServiceManifest): boolean {
   if (service.kind) return service.kind === "http"
