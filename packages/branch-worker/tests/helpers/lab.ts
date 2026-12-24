@@ -22,11 +22,12 @@ import {
   BRANCH_INSTALL_COMMAND,
   BRANCH_KEY_HEADER,
   BRANCH_STATUS_PATH,
+  requestBranchCopyWork,
 } from "@sixb/core/internal/branches"
 import type { CreateSandboxOptions, SandboxSourceAuth } from "@sixb/core/sandboxes"
-import type { Branches } from "@sixb/core/storage"
+import type { Branches, HostedBranchCopyHolder, HostedBranchCopyRecord } from "@sixb/core/storage"
 import { createTestSixb } from "@sixb/core/testing"
-import * as copyModule from "../../src/copy"
+import { BranchCopyWorker } from "../../src/copies"
 import {
   BRANCH_LEASE_MS,
   BRANCH_TICK_MS,
@@ -53,43 +54,39 @@ const staff = defineRole("staff", {
 })
 
 const cleanups: (() => Promise<unknown> | unknown)[] = []
+const gates: (() => void)[] = []
 
-// The clock is fake, the worker's I/O is not: it reads its runtime's front over HTTP. Work still running when the clock moves on
-// sees time jump under it on a busy runner: the branch never answers, nobody ever used it, the
-// copy outlasts its bound. `flush` waits for that work, except where a test's gate holds it.
+// The clock is fake, the worker's I/O is not: it reads its runtime's front over HTTP. A read still
+// running when the clock moves on sees time jump under it on a busy runner: the branch never
+// answers, nobody ever used it. `flush` waits for those reads.
 // To see it fail without: have the front answer 50 ms late (`await Bun.spawn(["sleep", "0.05"])
 // .exited` in its `fetch`), and most of the worker's tests fail.
 
-// Each test's own: work a test left behind is no later test's to wait for.
-let pending = { work: new Set<Promise<unknown>>(), held: 0 }
+// Each test's own: a read a test left behind is no later test's to wait for.
+let pending = new Set<Promise<unknown>>()
 
 function track<T>(promise: Promise<T>): Promise<T> {
-  const { work } = pending
-  work.add(promise)
-  void promise.catch(() => {}).finally(() => work.delete(promise))
+  const reads = pending
+  reads.add(promise)
+  void promise.catch(() => {}).finally(() => reads.delete(promise))
   return promise
 }
 
-/**
- * Waits at a test's gate inside the work `flush` waits for: the copy held there on purpose is not
- * waited for. Gates outside that work (a sandbox's create, the runtime's load) need none.
- */
-export async function atGate(gate: Promise<void> | null): Promise<void> {
-  if (!gate) return
-  const counted = pending
-  counted.held += 1
-  try {
-    await gate
-  } finally {
-    counted.held -= 1
-  }
+/** Holds the work that awaits it until `open`, or until its test ends, however it ends. */
+export function gate(): { readonly held: Promise<void>; readonly open: () => void } {
+  let open: () => void = () => {}
+  const held = new Promise<void>((resolve) => {
+    open = resolve
+  })
+  gates.push(open)
+  return { held, open }
 }
 
 /** Runs each test of the file on a fake clock, and cleans up after it. */
 export function useLab(): void {
   beforeEach(() => {
     jest.useFakeTimers({ now: new Date("2026-11-24T12:00:00.000Z") })
-    pending = { work: new Set(), held: 0 }
+    pending = new Set()
 
     const realFetch = globalThis.fetch
     const fetchWhole = async (...args: Parameters<typeof fetch>) => {
@@ -104,18 +101,12 @@ export function useLab(): void {
       return track(fetchWhole(...args))
     }) as typeof fetch)
 
-    const copy = copyModule.copyBranchData
-    const copies = spyOn(copyModule, "copyBranchData").mockImplementation((...args) =>
-      track(copy(...args))
-    )
-
-    onCleanup(() => {
-      reads.mockRestore()
-      copies.mockRestore()
-    })
+    onCleanup(() => reads.mockRestore())
   })
   afterEach(async () => {
     jest.useRealTimers()
+    // First: a worker waits, as it stops, for the work a gate holds.
+    for (const open of gates.splice(0)) open()
     for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
   })
 }
@@ -149,13 +140,13 @@ export interface Lab {
   /** What a pull in the sandbox brings, and the files it changes. */
   remoteHead: string
   changedFiles: string[]
-  /** What production's providers were asked of the branch, in order: `create storage`, … */
+  /** What production's providers were asked of the branch's copies, in order: `create storage`, … */
   readonly data: string[]
-  /** What the next drop of the branch's data throws, once. */
+  /** What the next drop of a copy's objects throws, once. */
   dropFailure: Error | null
-  /** Every drop of the branch's data fails while set. */
+  /** Every drop of a copy's objects fails while set. */
   dropsFail: boolean
-  /** How many times production's storage was asked to drop the branch's objects. */
+  /** How many times production's storage was asked to drop a copy's objects. */
   drops: number
   /** Thrown by the next sandbox destroy, once. */
   destroyFailure: Error | null
@@ -420,24 +411,31 @@ export async function setup(
     ...hostOptions,
   })
 
-  await storage.auth.users.create({ projectId, id: "usr_bo", email: "bo@example.com" })
-  await storage.auth.groupMemberships.upsert({
-    projectId,
-    userId: "usr_bo",
-    groupId: "staff",
-    source: "manual",
-  })
   await createTestSixb(host)
     .objects(Order)
     .upsert({ properties: { id: "ord-1" } })
 
-  const bo = createTestSixb(host, {
-    authorization: resolveAuthorizationContext({
-      principal: { type: "user", id: "usr_bo" },
-      groupIds: ["staff"],
-      roles: host.definitions.security.listResolvedRoles(),
-    }),
-  })
+  /** A new member of the staff, who may manage the project's code, signed in to production. */
+  const member = async (name: string) => {
+    const id = `usr_${name}`
+    await storage.auth.users.create({ projectId, id, email: `${name}@example.com` })
+    await storage.auth.groupMemberships.upsert({
+      projectId,
+      userId: id,
+      groupId: "staff",
+      source: "manual",
+    })
+
+    return createTestSixb(host, {
+      authorization: resolveAuthorizationContext({
+        principal: { type: "user", id },
+        groupIds: ["staff"],
+        roles: host.definitions.security.listResolvedRoles(),
+      }),
+    })
+  }
+
+  const bo = await member("bo")
   await bo.branches.create(NAME)
   if (options.started ?? true) await bo.branches.start(NAME)
   // The remote has it: the worker's read of the remote would say so.
@@ -446,7 +444,7 @@ export async function setup(
     { remoteCommit: await repository.head(NAME) }
   )
 
-  return { lab, host, storage, bo, repository }
+  return { lab, host, storage, bo, member, repository }
 }
 
 /** The values production started with, as the deployment gives them to the worker. */
@@ -463,14 +461,14 @@ export const settings: HeldBranchSettings = {
 
 /**
  * `provider`, which branches what it holds as a provider does, saying each call in `lab.data`:
- * its own storage stands for each branch. Every other member is the provider's own.
+ * its own storage stands for each copy. Every other member is the provider's own.
  */
 function branched<T extends object>(provider: T, what: string, lab: Lab): T {
   const held = new Map<string, T>()
   const branches: Branches<T> = {
     async create(name) {
       lab.data.push(`create ${what}`)
-      if (what === "storage") await atGate(lab.copyGate)
+      if (what === "storage") await lab.copyGate
       if (held.has(name)) throw new Error(`[Fake] The ${what} holds branch '${name}' already.`)
       held.set(name, provider)
     },
@@ -495,17 +493,54 @@ function branched<T extends object>(provider: T, what: string, lab: Lab): T {
     },
   }
 
-  return new Proxy(provider, {
+  return storeWith(provider, { branches } as unknown as Partial<T>)
+}
+
+/** The hosts whose copies are made and dropped already. */
+const copying = new WeakSet<SixbHost>()
+
+/** Makes and drops the host's copies until the test ends, as a branch worker does beside its holds. */
+export async function makeCopies(host: SixbHost): Promise<void> {
+  if (copying.has(host)) return
+  copying.add(host)
+
+  const worker = new BranchCopyWorker(host)
+  await worker.start()
+  onCleanup(() => worker.stop())
+}
+
+/**
+ * Puts `store` in place of the storage's own until the test ends. What it waits for is outside the
+ * lock the in-memory storage's own calls take, so the rest of the storage answers meanwhile.
+ */
+export function replaceStore<K extends "auth" | "hostedBranches">(
+  storage: InMemoryStorage,
+  key: K,
+  replace: (own: InMemoryStorage[K]) => InMemoryStorage[K]
+): void {
+  const own = storage[key]
+  Object.defineProperty(storage, key, { configurable: true, value: replace(own) })
+  onCleanup(() => Object.defineProperty(storage, key, { configurable: true, value: own }))
+}
+
+/** `store`, but for `overrides`. */
+export function storeWith<T extends object>(store: T, overrides: Partial<T>): T {
+  return new Proxy(store, {
     get(target, key) {
-      if (key === "branches") return branches
+      if (key in overrides) return Reflect.get(overrides, key)
       const value: unknown = Reflect.get(target, key, target)
       return typeof value === "function" ? value.bind(target) : value
     },
   })
 }
 
-/** Claims the branch as the worker does, and holds it until the returned stop. */
+/**
+ * Claims the branch as the worker does, and holds it until the returned stop. Its copies are made
+ * and dropped meanwhile.
+ */
 export async function hold(host: SixbHost, overrides: Partial<HeldBranchSettings> = {}) {
+  await makeCopies(host)
+
   const branches = host.storage.hostedBranches!
   const row = (await branches.get({ projectId, name: NAME }))!
   const claimed = (await branches.update(
@@ -529,15 +564,14 @@ export async function hold(host: SixbHost, overrides: Partial<HeldBranchSettings
   }
 }
 
-/** Lets callbacks and I/O run, the clock still, until no work but what a gate holds is left. */
+/** Lets callbacks and I/O run, the clock still, until no read is left. */
 export async function flush(turns = 2_000): Promise<void> {
-  const busy = () => pending.work.size > pending.held
   do {
-    while (busy()) await new Promise<void>((resolve) => setImmediate(resolve))
+    while (pending.size > 0) await new Promise<void>((resolve) => setImmediate(resolve))
     for (let turn = 0; turn < turns; turn += 1) {
       await new Promise<void>((resolve) => setImmediate(resolve))
     }
-  } while (busy())
+  } while (pending.size > 0)
 }
 
 /** Ticks the clock until `done`, letting the work of each tick finish first. */
@@ -579,3 +613,51 @@ export async function pass(ms: number, turns = 500): Promise<void> {
 export const row = (host: SixbHost) => () =>
   host.storage.hostedBranches!.get({ projectId, name: NAME })
 export const ready = (host: SixbHost) => until(row(host), (branch) => branch?.state === "ready")
+
+/** Reads the copy of production `holder` has on the branch: the preview's, unless said otherwise. */
+export const copyOf =
+  (host: SixbHost, holder: HostedBranchCopyHolder = { kind: "preview" }, branch = NAME) =>
+  async (): Promise<HostedBranchCopyRecord | null> => {
+    const copies = await host.storage.hostedBranches!.listCopies({ projectId, branch })
+    return copies.find((copy) => Bun.deepEquals(copy.holder, holder)) ?? null
+  }
+
+/** Waits until production made that copy. */
+export async function copied(
+  host: SixbHost,
+  holder?: HostedBranchCopyHolder,
+  branch?: string
+): Promise<HostedBranchCopyRecord> {
+  const copy = await until(copyOf(host, holder, branch), (found) => Boolean(found?.takenAt))
+  return copy!
+}
+
+export const AGENT: HostedBranchCopyHolder = { kind: "agent", threadId: "thr_invoices" }
+
+/**
+ * A conversation's copy, as its agent asks for it for `requestedBy`. Without `job` nobody asked a
+ * worker for it, as when its job was lost.
+ */
+export async function askForAgentCopy(
+  host: SixbHost,
+  requestedBy: string,
+  options: { readonly job?: boolean } = {}
+): Promise<HostedBranchCopyRecord> {
+  const now = new Date()
+  const { copy } = await host.storage.hostedBranches!.createCopy({
+    projectId,
+    name: `${NAME}@a9e27`,
+    branch: NAME,
+    holder: AGENT,
+    requestedBy,
+    wanted: "kept",
+    takenAt: null,
+    attempt: null,
+    error: null,
+    runtime: null,
+    createdAt: now,
+    lastUsedAt: now,
+  })
+  if (options.job ?? true) await requestBranchCopyWork(host.storage.jobs, copy)
+  return copy
+}

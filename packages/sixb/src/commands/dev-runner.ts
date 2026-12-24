@@ -39,8 +39,8 @@ export interface DevOptions {
   desktop?: boolean
   /** Run on a branch's copy of production: the branch named, or `true` for the current git one. */
   branch?: string | true
-  /** With `branch`: end another computer's run of it, and take it. */
-  takeOver?: boolean
+  /** With `branch`: take a new copy of production first, and discard the one there is. */
+  refresh?: boolean
 }
 
 export async function runDevRuntime(options: DevOptions = {}) {

@@ -1,6 +1,8 @@
-import { applyBranchChanges } from "./record"
+import { applyBranchChanges, applyBranchCopyChanges, branchCopyHolderKey } from "./record"
 import type {
   HostedBranchChanges,
+  HostedBranchCopyChanges,
+  HostedBranchCopyRecord,
   HostedBranchRecord,
   HostedBranchRef,
   HostedBranchStorage,
@@ -8,6 +10,7 @@ import type {
 
 export class InMemoryHostedBranchStorage implements HostedBranchStorage {
   private rows = new Map<string, HostedBranchRecord>()
+  private copies = new Map<string, HostedBranchCopyRecord>()
 
   async get(input: HostedBranchRef): Promise<HostedBranchRecord | null> {
     const row = this.rows.get(key(input))
@@ -27,9 +30,7 @@ export class InMemoryHostedBranchStorage implements HostedBranchStorage {
 
   async list(input: { readonly projectId: string }): Promise<readonly HostedBranchRecord[]> {
     return structuredClone(
-      [...this.rows.values()]
-        .filter((row) => row.projectId === input.projectId)
-        .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+      [...this.rows.values()].filter((row) => row.projectId === input.projectId).sort(byName)
     )
   }
 
@@ -58,16 +59,84 @@ export class InMemoryHostedBranchStorage implements HostedBranchStorage {
   }
 
   async delete(input: HostedBranchRef): Promise<boolean> {
-    return this.rows.delete(key(input))
+    const copies = this.copiesOf({ projectId: input.projectId, branch: input.name })
+    return copies.length === 0 && this.rows.delete(key(input))
   }
 
-  snapshot(): ReadonlyMap<string, HostedBranchRecord> {
-    return structuredClone(this.rows)
+  async getCopy(input: HostedBranchRef): Promise<HostedBranchCopyRecord | null> {
+    const row = this.copies.get(key(input))
+    return row ? structuredClone(row) : null
   }
 
-  restore(snapshot: ReadonlyMap<string, HostedBranchRecord>): void {
-    this.rows = structuredClone(new Map(snapshot))
+  async listCopies(input: {
+    readonly projectId: string
+    readonly branch?: string
+  }): Promise<readonly HostedBranchCopyRecord[]> {
+    return structuredClone(this.copiesOf(input).sort(byName))
   }
+
+  async createCopy(
+    record: Omit<HostedBranchCopyRecord, "updatedAt" | "revision">
+  ): Promise<{ readonly copy: HostedBranchCopyRecord; readonly created: boolean }> {
+    const { projectId, branch } = record
+    if (!this.rows.has(key({ projectId, name: branch }))) {
+      throw new Error(`[Sixb] There is no branch '${branch}' to copy production for.`)
+    }
+
+    const holder = branchCopyHolderKey(record.holder)
+    const existing = this.copiesOf({ projectId, branch }).find(
+      (candidate) => branchCopyHolderKey(candidate.holder) === holder
+    )
+    if (existing) return { copy: structuredClone(existing), created: false }
+
+    const copy: HostedBranchCopyRecord = { ...record, updatedAt: record.createdAt, revision: 1 }
+    this.copies.set(key(record), structuredClone(copy))
+    return { copy: structuredClone(copy), created: true }
+  }
+
+  async updateCopy(
+    input: HostedBranchRef & { readonly revision?: number; readonly at: Date },
+    changes: HostedBranchCopyChanges
+  ): Promise<HostedBranchCopyRecord | null> {
+    const existing = this.copies.get(key(input))
+    if (!existing) return null
+    if (input.revision !== undefined && existing.revision !== input.revision) return null
+
+    const copy = applyBranchCopyChanges(existing, changes, input.at)
+    this.copies.set(key(input), structuredClone(copy))
+    return structuredClone(copy)
+  }
+
+  async deleteCopy(input: HostedBranchRef & { readonly revision: number }): Promise<boolean> {
+    if (this.copies.get(key(input))?.revision !== input.revision) return false
+    return this.copies.delete(key(input))
+  }
+
+  private copiesOf(input: { readonly projectId: string; readonly branch?: string }) {
+    return [...this.copies.values()].filter(
+      (row) =>
+        row.projectId === input.projectId &&
+        (input.branch === undefined || row.branch === input.branch)
+    )
+  }
+
+  snapshot(): InMemoryHostedBranchSnapshot {
+    return structuredClone({ branches: this.rows, copies: this.copies })
+  }
+
+  restore(snapshot: InMemoryHostedBranchSnapshot): void {
+    this.rows = structuredClone(new Map(snapshot.branches))
+    this.copies = structuredClone(new Map(snapshot.copies))
+  }
+}
+
+export interface InMemoryHostedBranchSnapshot {
+  readonly branches: ReadonlyMap<string, HostedBranchRecord>
+  readonly copies: ReadonlyMap<string, HostedBranchCopyRecord>
+}
+
+function byName(a: { readonly name: string }, b: { readonly name: string }): number {
+  return a.name < b.name ? -1 : a.name > b.name ? 1 : 0
 }
 
 function key(input: HostedBranchRef): string {

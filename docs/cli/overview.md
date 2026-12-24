@@ -84,9 +84,9 @@ Run these from your project root:
 | --- | --- |
 | `bun create sixb my-app` | Create a new project. |
 | `sixb dev` | Start the local API, app, and workers. |
-| `sixb dev --branch [name]` | Run your local code on a [branch of production's data](../deployment/branches.md#work-on-a-branch) (default: the current git branch), with production's values read from the project's env source. Your computer must reach production's database and storage. `--take-over` takes it from another computer. |
-| `sixb branches` | List the branches next to production: their data age, where each runs, and its preview. `create [name]` branches production's data, `start [name]` runs the branch in its sandbox from what you pushed, `stop [name]` stops it there. `refresh [name]` gets production's data again, `delete [name]` deletes one; both ask first unless `--yes`. |
-| `sixb preview [name]` | Open a branch's preview in your browser, signed in, creating and starting the branch when needed. |
+| `sixb dev --branch [name]` | Run your local code on [your own copy of production's data](../deployment/branches.md#work-on-a-branch), for a git branch (default: the current one), with production's values read from the project's env source. Your computer must reach production's database and storage. `--refresh` takes a new copy first. |
+| `sixb branches` | List the branches next to production with their copies: whose each is, its data's age, and where it runs. `create [name]` copies production's data for a preview, `start [name]` runs it in its sandbox from what you pushed, `stop [name]` stops it. `refresh [name]` gives it production's data again, `delete [name]` deletes the branch with everyone's copies; both ask first unless `--yes`. |
+| `sixb preview [name]` | Open a branch's preview in your browser, signed in, creating and starting it when needed. `--local` opens the one `sixb dev --branch` runs on this computer. |
 | `sixb use <branch>` | Send the [instance commands](#query-and-operate) to a branch instead of production, until `sixb use production`; `sixb use` alone says where they go. [More](../deployment/branches.md#query-a-branch-from-the-cli). |
 | `sixb build` | Build the runtime and browser assets into `.sixb/dist`. |
 | `sixb desktop build` | Package the deployed app as a [desktop app](../apps/desktop.md) for this machine. |

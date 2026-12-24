@@ -220,6 +220,13 @@ describe("InMemoryBroker memory", () => {
     expect(delivered).toEqual([...batches[0]!, ...written.slice(gapEnd + 1)])
   })
 
+  // Reproduce: drop `constructor` in branch-mode/transport.ts, and `sixb check` says "Object".
+  test("a branch's broker goes by the name of the project's", () => {
+    expect(namespaceBroker(new InMemoryBroker(), "a-branch").constructor.name).toBe(
+      "InMemoryBroker"
+    )
+  })
+
   // Reproduce: drop `options` from `subscribe` in branch-mode/transport.ts.
   test("a branch's follower is told of a gap too", async () => {
     const broker = namespaceBroker(new InMemoryBroker({ maxBytes: 2 * KB }), "a-branch")

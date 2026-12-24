@@ -67,6 +67,15 @@ describe("access token auth boundary", () => {
       ["GET", "/api/pipelines/catalog"],
       ["GET", "/api/pipeline-runs"],
       ["GET", "/api/pipeline-runs/run_1"],
+      // `sixb branches`, `sixb preview` and `sixb dev --branch` sign in with a person's token.
+      ["GET", "/api/branches"],
+      ["POST", "/api/branches"],
+      ["DELETE", "/api/branches?name=feature%2Finvoices"],
+      ["POST", "/api/branches/copies"],
+      ["POST", "/api/branches/copies/open"],
+      ["POST", "/api/branches/copies/keep-open"],
+      ["POST", "/api/branches/copies/close"],
+      ["DELETE", "/api/branches/copies?copy=feature%2Finvoices%401a2b3c4d"],
     ] as const
 
     for (const [method, path] of allowedRoutes) {

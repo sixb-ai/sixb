@@ -13,9 +13,9 @@ export interface BranchedProviders {
 }
 
 /**
- * The project's storage, lake storage and blob storage opened on `branch`, each by the provider
- * itself (`branches.open`): what a host on the branch runs on. A provider that cannot be branched,
- * or does not hold the branch, is refused, naming it: a branch never runs on production's own
+ * The project's storage, lake storage and blob storage opened on the branch's copy, each by the
+ * provider itself (`branches.open`): what a host on the branch runs on. A provider that cannot be
+ * branched, or does not hold the copy, is refused, naming it: a branch never runs on production's own
  * storage, lake or files.
  */
 export async function openOnBranch(
@@ -61,11 +61,11 @@ async function openProvider<T extends object>(
   }
 
   try {
-    return await branches.open(branch.name)
+    return await branches.open(branch.copy)
   } catch (error) {
-    // Told apart only now: a provider that holds the branch says why it could not open it.
+    // Told apart only now: a provider that holds the copy says why it could not open it.
     const held = await branches.list().then(
-      (names) => names.includes(branch.name),
+      (names) => names.includes(branch.copy),
       () => true
     )
     if (held) {
@@ -77,9 +77,9 @@ async function openProvider<T extends object>(
     }
 
     throw new RuntimeError(
-      `[Sixb] Branch "${branch.name}" does not exist in the project's ${what}${named}. ` +
-        "Production branches its data when the branch is opened: from the Console, " +
-        "`sixb preview` or `sixb dev --branch`.",
+      `[Sixb] Branch "${branch.name}": the project's ${what}${named} holds no copy ` +
+        `"${branch.copy}". Production makes one when the branch is opened, from the Console, ` +
+        "`sixb preview` or `sixb dev --branch`, and drops one that is deleted or unused.",
       { cause: error }
     )
   }

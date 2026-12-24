@@ -29,7 +29,7 @@ const roles = [
   }),
 ]
 
-// Guard check: drop the `runtime.branch` refusal from `store` in `branches/execution.ts`.
+// Guard check: drop the `runtime.branch` refusal from `managed` in `branches/execution.ts`.
 test("branches are managed in production, not from another branch", async () => {
   const host = new SixbHost(
     await onBranch({
@@ -47,9 +47,11 @@ test("branches are managed in production, not from another branch", async () => 
     roles: host.definitions.security.listResolvedRoles(),
   })
 
-  const refused = await createTestSixb(host, { authorization })
-    .branches.create("other")
-    .catch((e: unknown) => e)
+  const { branches } = createTestSixb(host, { authorization })
 
-  expect(String(refused)).toContain(`Branch "${ON_BRANCH}": branches are managed in production`)
+  for (const asked of [branches.create("other"), branches.copies.create("other")]) {
+    const refused = await asked.catch((e: unknown) => e)
+
+    expect(String(refused)).toContain(`Branch "${ON_BRANCH}": branches are managed in production`)
+  }
 })

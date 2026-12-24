@@ -15,30 +15,29 @@ import {
   BRANCH_KEY_ENV,
   BRANCH_KEY_HEADER,
 } from "@sixb/core/internal/branches"
-import { BRANCH_NAME_ENV } from "@sixb/core/internal/runtime"
+import { BRANCH_COPY_ENV, BRANCH_NAME_ENV } from "@sixb/core/internal/runtime"
 import type { DevOptions } from "../commands/dev-runner"
 import {
-  type BranchAttachment,
   type BranchesApi,
-  type BranchSummary,
-  type LeaseRenewal,
+  type CopyOpened,
+  type CopySummary,
   productionBranches,
 } from "./branch-api"
-import { attachWhenLoaded, holdLease, releaseLease } from "./branch-attachment"
+import { closeCopy, keepCopyOpen, openCopyWhenMade } from "./branch-copy"
 import {
   assertServedHereOnly,
   type BrowserTopology,
   resolveBrowserTopology,
 } from "./browser-topology"
-import type { DevBranchEvent, DevBranchView } from "./dev-messages"
+import type { DevBranchEvent } from "./dev-messages"
 import { ENV_CONFIG_FILE, loadEnvConfig } from "./env-config"
 import { errorRemediation, plainMessage, SixbCliError } from "./errors"
 
-// `sixb dev --branch`, its supervisor's side: signed in to production as the developer, it attaches
-// this computer to the branch and holds the lease for as long as it runs, across every restart of
-// the dev process, and hands the branch back when it stops. Production gives it the lease and
-// nothing else: it reads production's values from the project's env source itself, as the
-// developer, and hands them to each dev process in memory. Nothing of them is written to disk.
+// `sixb dev --branch`, its supervisor's side: signed in to production as the developer, it opens
+// their own copy of production's data on the branch, and keeps it open for as long as it runs,
+// across every restart of the dev process. Production gives it the copy's name and nothing else: it
+// reads production's values from the project's env source itself, as the developer, and hands them
+// to each dev process in memory. Nothing of them is written to disk.
 //
 // It plays production's part in the handover too: it draws the key the dev processes let people
 // in with, and signs the developer in through it, as production does for a branch it runs.
@@ -53,13 +52,11 @@ export const PRODUCTION_SIGN_IN_ENV = [
 
 /** What the supervisor holds while `sixb dev --branch` runs. */
 export interface DevBranchSession {
-  /** The git branch this computer holds. */
+  /** The git branch this computer runs. */
   readonly name: string
-  /** Whether the branch's sandbox runs it once handed back, as production last said. */
-  readonly sandboxRuns: boolean
   /**
-   * Whether this computer still holds the branch, as production says now: asked when the dev
-   * process starts failing, which may be the branch going to another computer.
+   * Whether this computer still has its copy, as production says now: asked when the dev process
+   * starts failing, which may be the copy going away.
    */
   confirm(): Promise<boolean>
   /** Variables every dev process starts with, over the supervisor's own. */
@@ -77,9 +74,9 @@ export interface DevBranchSession {
    * process starts again meanwhile.
    */
   serving(apiOrigin: string | null): Promise<void>
-  /** Settles once the branch went to someone else, or production ended this computer's run. */
+  /** Settles once production closed the copy under this computer. */
   readonly ended: Promise<{ readonly message: string; readonly remediation?: string }>
-  /** Hands the branch back. */
+  /** Leaves the copy, which keeps its data. */
   close(): Promise<void>
 }
 
@@ -88,7 +85,8 @@ export interface OpenDevBranchInput {
   readonly options: DevOptions
   /** The branch named after `--branch`, or `true` for the current git branch. */
   readonly branch: string | true
-  readonly takeOver: boolean
+  /** Takes a new copy of production's data first: what was written to the old one is discarded. */
+  readonly refresh: boolean
   readonly signal: AbortSignal
   /** Where the session's news goes: the live footer or the plain lines. */
   readonly report: (event: DevBranchEvent) => void
@@ -101,9 +99,9 @@ export interface OpenDevBranchInput {
 }
 
 /**
- * Attaches this computer to the branch, with production's values read first: everything a dev
+ * Opens the developer's copy on the branch, with production's values read first: everything a dev
  * process needs to run on it. Every check that needs no production runs first, so a mistake costs
- * no attach.
+ * no copy.
  */
 export async function openDevBranch(input: OpenDevBranchInput): Promise<DevBranchSession> {
   const name = input.branch === true ? await gitBranch(input.root) : input.branch
@@ -115,41 +113,37 @@ export async function openDevBranch(input: OpenDevBranchInput): Promise<DevBranc
     input.signal
   )
 
-  input.report({ kind: "waiting", text: `Attaching ${name} to this computer…` })
+  input.report({ kind: "waiting", text: `Opening your copy of ${name}…` })
   const api = await untilAborted((input.api ?? productionBranches)(), input.signal)
 
-  const attachment = await attachWhenLoaded({
+  const opened = await openCopyWhenMade({
     api,
     name,
     machine: machineName(),
-    takeOver: input.takeOver,
+    refresh: input.refresh,
     signal: input.signal,
-    onProgress: ({ branch, elapsedMs }) =>
-      input.report({ kind: "waiting", text: waitingText(branch, elapsedMs) }),
+    onProgress: ({ copy, elapsedMs }) =>
+      input.report({ kind: "waiting", text: waitingText(copy, elapsedMs) }),
     onUnanswered: () =>
       input.report({ kind: "waiting", text: "Production didn't answer: asking again…" }),
   })
 
-  // A push reaches the sandbox's checkout while this computer holds the branch: said, once each,
-  // while its sandbox runs it.
-  const pushes = pushWatch()
-  const onRenewed = (renewal: LeaseRenewal) => {
-    const commit = pushes.next(renewal)
-    if (commit) input.report({ kind: "pushed", commit })
-  }
-
-  const lease = holdLease({
+  const kept = keepCopyOpen({
     api,
-    attachment,
-    onRenewed,
+    opened,
     onRetry: (error) =>
-      input.warn(`Couldn't renew the branch's lease, trying again: ${plainMessage(error)}`),
+      input.warn(`Couldn't tell production this run goes on, trying again: ${plainMessage(error)}`),
   })
+  let ended = false
+  void kept.closed.then(() => {
+    ended = true
+  })
+
   let unmark: (() => Promise<void>) | null = null
   // What the dev processes let people in with: only this supervisor holds it.
   const key = randomBytes(32).toString("base64url")
   // Where `sixb preview` asks for another sign-in: the first link went once, within a minute.
-  const door = signInDoor({ key, person: attachment.person })
+  const door = signInDoor({ key, person: opened.person })
   // Where `sixb use` sends the branch's commands meanwhile, and the token it signs them in with.
   const hereOrigin = localApiOrigin(devTopology(input.options))
   const here = {
@@ -169,7 +163,7 @@ export async function openDevBranch(input: OpenDevBranchInput): Promise<DevBranc
       hereToken = await cliToken({
         apiOrigin: hereOrigin,
         key,
-        person: attachment.person,
+        person: opened.person,
         clientName: `sixb use on ${machineName()}`,
       })
       if (closed) return
@@ -194,44 +188,33 @@ export async function openDevBranch(input: OpenDevBranchInput): Promise<DevBranc
     closed = true
     clearTimeout(renewal)
     door.stop()
-    lease.stop()
+    kept.stop()
     // `sixb use` sends the branch's commands to its preview again from now on.
     await unmark?.().catch(() => {})
-    await releaseLease(api, attachment, input.warn)
+    // Once production ended the run, or stopped answering this sign-in, there is nothing to tell it.
+    if (!ended) await closeCopy(api, opened, input.warn)
   }
 
   try {
-    // Stopped as production answered: the branch goes back at once.
+    // Stopped as production answered: the copy is closed at once.
     input.signal.throwIfAborted()
 
-    // From now on its preview is paused: `sixb use <branch>` sends its commands here, where they
-    // say so while the runtime starts.
+    // From now on `sixb use <branch>` sends its commands here, where they say so while the runtime
+    // starts.
     unmark = await markBranchHere(here)
-
-    // Only for the screen: a listing that fails leaves the preview unsaid, nothing more.
-    const branch = await api
-      .list(AbortSignal.timeout(10_000))
-      .then((listing) => listing.branches.find((candidate) => candidate.name === name))
-      .catch(() => undefined)
-    if (branch)
-      pushes.start({ remoteCommit: branch.remoteCommit, sandboxRuns: branch.wanted === "running" })
-    const view = branchView(attachment, branch, pushes.sandboxRuns)
     input.signal.throwIfAborted()
-    input.report({ kind: "attached", view })
+    input.report({ kind: "opened", view: { name, takenAt: opened.takenAt } })
 
     return {
       name,
-      get sandboxRuns() {
-        return pushes.sandboxRuns
-      },
-      confirm: () => lease.confirm(),
-      env: childEnv(name, attachment, values, key),
-      signIn: (apiOrigin) => handOver({ apiOrigin, key, person: attachment.person }),
+      confirm: () => kept.confirm(),
+      env: childEnv(opened, values, key),
+      signIn: (apiOrigin) => handOver({ apiOrigin, key, person: opened.person }),
       serving: async (apiOrigin) => {
         door.serving(apiOrigin)
         await signInHere()
       },
-      ended: lease.ended.then((error) => ({
+      ended: kept.closed.then((error) => ({
         message: error.message,
         ...(errorRemediation(error) ? { remediation: errorRemediation(error) } : {}),
       })),
@@ -270,17 +253,17 @@ export async function readProductionValues(
  * again and would fill a missing variable, never one that is set.
  */
 export function childEnv(
-  name: string,
-  attachment: Pick<BranchAttachment, "copy">,
+  opened: Pick<CopyOpened, "branch" | "copy" | "takenAt">,
   values: Readonly<Record<string, string>>,
   key: string
 ): Record<string, string> {
   return {
     ...values,
-    [BRANCH_NAME_ENV]: name,
+    [BRANCH_NAME_ENV]: opened.branch,
+    [BRANCH_COPY_ENV]: opened.copy,
     NODE_ENV: "production",
     [BRANCH_KEY_ENV]: key,
-    [BRANCH_COPIED_AT_ENV]: attachment.copy.takenAt,
+    [BRANCH_COPIED_AT_ENV]: opened.takenAt,
     ...Object.fromEntries(PRODUCTION_SIGN_IN_ENV.map((variable) => [variable, ""])),
   }
 }
@@ -297,7 +280,7 @@ export const HERE_RENEW_RETRY_MS = 60_000
 interface HandoverInput {
   readonly apiOrigin: string
   readonly key: string
-  readonly person: BranchAttachment["person"]
+  readonly person: CopyOpened["person"]
 }
 
 /**
@@ -471,79 +454,19 @@ function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
 }
 
 /**
- * How long a branch may wait for production's branch worker before it is said: a worker takes a
- * new one within seconds, as the Console's own wait does.
+ * How long a copy may wait for production's branch worker before it is said: a worker takes one
+ * within seconds, as the Console's own wait does.
  */
 const WORKER_WAIT_MS = 60_000
 
-/** What production does while this computer waits for the branch's data, in words. */
-export function waitingText(branch: BranchSummary, elapsedMs: number): string {
+/** What production does while this computer waits for its copy, in words. */
+export function waitingText(copy: CopySummary, elapsedMs: number): string {
   const waited = elapsedMs >= 5_000 ? ` ${Math.round(elapsedMs / 1000)} s` : ""
-  if (!branch.claimed && elapsedMs >= WORKER_WAIT_MS) {
+  const unclaimed = copy.data.state === "copying" && copy.data.startedAt === null
+  if (unclaimed && elapsedMs >= WORKER_WAIT_MS) {
     return `Waiting for production's branch worker…${waited} Check that 'sixb serve worker branches' runs next to production.`
   }
   return `Copying production's data…${waited}`
-}
-
-/** What the screen shows of the branch once this computer holds it. */
-function branchView(
-  attachment: BranchAttachment,
-  branch: BranchSummary | undefined,
-  sandboxRuns: boolean
-): DevBranchView {
-  return {
-    name: attachment.branch,
-    takenAt: attachment.copy.takenAt,
-    previewUrl: branch?.previewUrl ?? null,
-    sandboxRuns,
-  }
-}
-
-/**
- * Where production last read the git branch's remote, and whether the branch's sandbox runs it
- * once this computer lets go.
- */
-export interface RemoteHead {
-  readonly remoteCommit: string | null
-  readonly sandboxRuns: boolean
-}
-
-/**
- * The git branch's pushes, as production says where its remote stands: each new commit once,
- * while the branch's sandbox runs it, which runs that commit once handed back. Where it stood as
- * this computer took the branch is no news; nor is the first answer when production's listing did
- * not say, or a commit production does not give.
- */
-export function pushWatch(): {
-  /** Where the remote stood as this computer took the branch. */
-  start(remote: RemoteHead): void
-  /** The commit pushed since production last said, or null. */
-  next(remote: RemoteHead): string | null
-  /** Whether the branch's sandbox runs it once handed back, as production last said. */
-  readonly sandboxRuns: boolean
-} {
-  let sandboxRuns = false
-  // Undefined until production said; null before the first push.
-  let last: string | null | undefined
-
-  return {
-    start(remote) {
-      sandboxRuns = remote.sandboxRuns
-      if (last === undefined) last = remote.remoteCommit
-    },
-    next(remote) {
-      sandboxRuns = remote.sandboxRuns
-      const commit = remote.remoteCommit
-      if (commit === null || commit === last) return null
-
-      const known = last !== undefined
-      last = commit
-      return known && sandboxRuns ? commit : null
-    },
-    get sandboxRuns() {
-      return sandboxRuns
-    },
-  }
 }
 
 /** The git branch checked out in `root`, or why there is none, as `sixb dev` says it. */

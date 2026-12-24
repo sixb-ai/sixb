@@ -501,9 +501,13 @@ export type {
 } from "./auth"
 export { AuthStorageError, InMemoryAuthStorage, MAX_PENDING_DEVICE_AUTHORIZATIONS } from "./auth"
 export type {
-  HostedBranchAttachmentRecord,
   HostedBranchChanges,
-  HostedBranchData,
+  HostedBranchCopyAttempt,
+  HostedBranchCopyChanges,
+  HostedBranchCopyHolder,
+  HostedBranchCopyRecord,
+  HostedBranchCopyRuntime,
+  HostedBranchCopyWanted,
   HostedBranchError,
   HostedBranchNotice,
   HostedBranchRecord,

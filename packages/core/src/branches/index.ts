@@ -5,28 +5,23 @@
 
 export { assertBranchName } from "../provider-branches"
 export {
-  BRANCH_ATTACHMENT_LEASE_MS,
-  BRANCH_ATTACHMENT_SECRET_PREFIX,
-  liveAttachment,
-  revoked,
-  revokedAttachment,
-} from "./attachments"
+  BRANCH_RUNTIME_GONE_MS,
+  copyNeedsWork,
+  openingRuntime,
+  requestBranchCopyWork,
+  runtimeLeftOnCopy,
+  runtimeOnCopy,
+} from "./copies"
+export type { BranchCopiesRuntime, BranchCopyView } from "./copy-execution"
 export { takeBranchCopySlot } from "./copy-slots"
 export {
   type BranchDataHost,
   branchNamespaceName,
-  copyWanted,
   createBranchData,
   dropBranchData,
-  loadedCopy,
   unbranchedProvider,
 } from "./data"
-export {
-  assertMayManageBranches,
-  type BranchesRuntime,
-  type BranchView,
-  toBranchView,
-} from "./execution"
+export { type BranchesRuntime, type BranchView, toBranchView } from "./execution"
 export {
   BRANCH_HANDOVER_CODE_TTL_MS,
   BRANCH_HANDOVER_PREPARE_PATH,
@@ -43,12 +38,20 @@ export {
   branchesUnavailable,
   branchSandboxUnavailable,
 } from "./hosting"
+export { assertMayManageBranches } from "./people"
 export {
   assertPreviewSiteApart,
   branchPreviewOrigin,
   previewNamespaceOf,
   siteOf,
 } from "./preview"
+export {
+  dropBranchCopy,
+  inBranchTransaction,
+  leaveBranchCopy,
+  overMovingRows,
+  writeCopy,
+} from "./rows"
 export {
   attachBranchRuntime,
   BRANCH_COPIED_AT_ENV,

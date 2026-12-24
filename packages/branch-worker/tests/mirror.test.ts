@@ -6,11 +6,11 @@ import {
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
-import { revokedAttachment } from "@sixb/core/internal/branches"
 import type { SandboxSourceAuthInput } from "@sixb/core/sandboxes"
 import type { HostedBranchRecord } from "@sixb/core/storage"
 import { BranchMirror, gitCredentialEnv } from "../src/mirror"
 import { gitRepository } from "./helpers/git"
+import { storeWith } from "./helpers/lab"
 
 // The worker's read of the remote, as it reads it every 10 seconds: a real git remote on disk,
 // and branch rows in memory.
@@ -100,12 +100,7 @@ describe("the read of the remote", () => {
 
     // Its worker reports as the mirror reads the remote: the revision the mirror read is gone.
     let reported = false
-    const busy: typeof branches = {
-      get: (input) => branches.get(input),
-      getByNamespace: (input) => branches.getByNamespace(input),
-      list: (input) => branches.list(input),
-      create: (record) => branches.create(record),
-      delete: (input) => branches.delete(input),
+    const busy = storeWith(branches, {
       update: async (input, changes) => {
         if (!reported) {
           reported = true
@@ -116,7 +111,7 @@ describe("the read of the remote", () => {
         }
         return branches.update(input, changes)
       },
-    }
+    })
     const mirror = new BranchMirror(host, busy)
     cleanups.push(() => mirror.close())
 
@@ -142,39 +137,51 @@ describe("the read of the remote", () => {
     expect((await row("feature/b"))?.wanted).toBe("deleted")
   })
 
-  // A branch deleted from the remote once had its data dropped under the machine still running on
-  // it. Its lease is revoked, as a delete revokes it: the worker drops nothing until the machine
-  // is done. Guard check: want it deleted alone in `verdict` (`mirror.ts`).
-  test("revokes the lease of a machine on a branch its remote deleted", async () => {
+  // The worker drops the branch's copies, each once its runtime has left: the read of the remote
+  // touches none, and says nothing else on the row. Guard check: write anything beside `wanted` in
+  // `verdict` (`mirror.ts`).
+  test("only marks the branch its remote deleted, and leaves its copies to the worker", async () => {
     const { repository, check, row, open, branches } = await setup()
     await repository.branch("feature/a")
     await open("feature/a")
     await check()
     const now = new Date()
-    await branches.update(
-      { projectId, name: "feature/a", at: now },
-      {
-        attachment: {
-          id: "att_ada",
-          secretHash: "0".repeat(64),
-          userId: "usr_ada",
-          machine: "ada-laptop",
-          attachedAt: now,
-          expiresAt: new Date(now.getTime() + 60_000),
-          revokedAt: null,
-        },
-      }
-    )
+    const { copy } = await branches.createCopy({
+      projectId,
+      name: "feature/a@1f0c9a3e",
+      branch: "feature/a",
+      holder: { kind: "person", userId: "usr_ada" },
+      requestedBy: "usr_ada",
+      wanted: "kept",
+      takenAt: now,
+      attempt: null,
+      error: null,
+      runtime: {
+        id: "run_ada",
+        userId: "usr_ada",
+        machine: "ada-laptop",
+        openedAt: now,
+        lastSeenAt: now,
+        endedAt: null,
+      },
+      createdAt: now,
+      lastUsedAt: now,
+    })
+    const before = await row("feature/a")
 
     await repository.deleteBranch("feature/a")
     await check()
 
-    const deleted = await row("feature/a")
-    expect(deleted).toMatchObject({ wanted: "deleted", attachment: { id: "att_ada" } })
-    expect(revokedAttachment(deleted!)).not.toBeNull()
+    expect(await row("feature/a")).toEqual({
+      ...before!,
+      wanted: "deleted",
+      revision: before!.revision + 1,
+      updatedAt: expect.any(Date),
+    })
+    expect(await branches.getCopy({ projectId, name: copy.name })).toEqual(copy)
   })
 
-  // A branch's data and a machine's run need no push: only its sandbox clones it. Guard check:
+  // A branch's copies need no push: only its sandbox clones it. Guard check:
   // drop the `wanted !== "running"` case from `verdict` (`mirror.ts`): it fails as a started one.
   test("writes nothing on a branch the remote never had that does not run in its sandbox", async () => {
     const { repository, check, row, open } = await setup()
@@ -320,12 +327,8 @@ function record(
     generation: null,
     commit: null,
     error: null,
-    data: null,
-    copyRequestedAt: at,
-    copyError: null,
     remoteCommit: null,
     remoteError: null,
-    attachment: null,
     notices: [],
     owner: null,
     leaseExpiresAt: null,

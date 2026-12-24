@@ -18,9 +18,9 @@ import { createTestSixb } from "@sixb/core/testing"
 import { createSixbApi, SixbServer } from "../../src/server"
 import { branchable, createTestBrowserPolicy, getFreePort, hostOnBranch } from "../helpers"
 
-// A branch on a laptop, as `sixb dev --branch` starts it: production's NODE_ENV, the branch
-// production's providers made of production's data, and nobody in but through the handover the
-// supervisor plays production's part in, as the person who attached it, under the project's roles.
+// A branch on a laptop, as `sixb dev --branch` starts it: production's NODE_ENV, its person's copy
+// of production's data, and nobody in but through the handover the supervisor plays production's
+// part in, as the person who opened the copy, under the project's roles.
 // It runs in a process on the branch: `tests/on-branch.test.ts` starts it.
 
 const PROJECT = "branch-runtime"
@@ -101,7 +101,7 @@ function underProduction<T>(work: () => T): T {
 }
 
 beforeAll(async () => {
-  // The branch's storage, as production's storage branched it: a copy of production's data.
+  // The person's copy, as production's storage branched it: production's data.
   const copy = new InMemoryStorage()
   const seeding = await onLaptop(copy)
   for (const [id, status] of [

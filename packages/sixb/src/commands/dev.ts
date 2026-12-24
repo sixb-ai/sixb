@@ -57,14 +57,14 @@ export async function runDev(options: DevOptions = {}) {
             : {}),
         }
       : {
-          // Local code on the branch's data, production's sandbox paused meanwhile.
+          // Local code on the developer's own copy: the branch's preview goes on beside it.
           branch: async (hooks) => {
             const { openDevBranch } = await import("../lib/dev-on-branch")
             return openDevBranch({
               root,
               options,
               branch,
-              takeOver: options.takeOver === true,
+              refresh: options.refresh === true,
               ...hooks,
             })
           },
@@ -73,9 +73,9 @@ export async function runDev(options: DevOptions = {}) {
 }
 
 function assertBranchOptions(options: DevOptions, hosted: boolean): void {
-  if (options.takeOver && options.branch === undefined) {
-    throw new SixbCliError("[SixbDev] --take-over takes a branch from another computer.", {
-      remediation: "Run `sixb dev --branch --take-over`.",
+  if (options.refresh && options.branch === undefined) {
+    throw new SixbCliError("[SixbDev] --refresh takes a new copy of production for a branch.", {
+      remediation: "Run `sixb dev --branch --refresh`.",
     })
   }
   // The window opens the app signed out, and a branch signs nobody in but through the link its
@@ -85,7 +85,7 @@ function assertBranchOptions(options: DevOptions, hosted: boolean): void {
       "[SixbDev] --desktop doesn't open a branch: its window can't sign into one.",
       {
         remediation:
-          "Run `sixb dev --branch` without --desktop: it opens the branch in your browser, signed in, and `sixb preview` signs in another.",
+          "Run `sixb dev --branch` without --desktop: it opens the branch in your browser, signed in, and `sixb preview --local` signs in another.",
       }
     )
   }

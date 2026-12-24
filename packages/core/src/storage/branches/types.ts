@@ -1,10 +1,9 @@
 /**
- * A git branch of the project next to production: production's own providers branch the data
- * they hold (`Storage.branches`, `LakeStorage.branches`, `BlobStorage.branches`), and a branch
- * worker can run the branch's code against that data in a sandbox. The data is the branch's from
- * its creation; its sandbox runs only while `wanted` says so. The worker holding the lease works
- * toward what is wanted and writes what it finds. `packages/core/src/branches/README.md`
- * describes the lifecycle.
+ * A git branch of the project next to production. Its code runs on copies of production's data,
+ * one per runtime ({@link HostedBranchCopyRecord}): the preview's, which a branch worker runs in a
+ * sandbox while `wanted` says so, and one per person or conversation that works on it. The worker
+ * holding the lease works toward what is wanted and writes what it finds.
+ * `packages/core/src/branches/README.md` describes the lifecycle.
  */
 export interface HostedBranchRecord {
   readonly projectId: string
@@ -38,15 +37,6 @@ export interface HostedBranchRecord {
   readonly commit: string | null
   /** Why its sandbox's runtime isn't serving. */
   readonly error: HostedBranchError | null
-  /** The copy of production it holds, or null before its first copy and while a new one is made. */
-  readonly data: HostedBranchData | null
-  /**
-   * When a copy was last asked for: its creation, a refresh, or a create after a copy failed. The
-   * worker takes one while none was taken after this, unless the last one failed.
-   */
-  readonly copyRequestedAt: Date
-  /** Why the last copy failed; null once one is asked for again. */
-  readonly copyError: string | null
   /**
    * The git branch's head on the remote, as the worker last read it; null until it has. Its
    * sandbox runs once the remote has it, and the branch ends once the remote no longer does.
@@ -57,20 +47,19 @@ export interface HostedBranchRecord {
    * credentials; null once a read succeeds. Written to branches that wait for the remote.
    */
   readonly remoteError: string | null
-  /** The laptop that runs the branch's code on its data while its lease lasts, or null. */
-  readonly attachment: HostedBranchAttachmentRecord | null
-  /** What its creator should know about the copy or the runtime, such as a reset copy. */
+  /** What its creator should know about its sandbox, such as a machine that reached its limit. */
   readonly notices: readonly HostedBranchNotice[]
   /** The worker holding the branch, until `leaseExpiresAt`. */
   readonly owner: string | null
   readonly leaseExpiresAt: Date | null
   readonly createdAt: Date
   readonly updatedAt: Date
-  /** When someone last created, started or refreshed it. */
+  /** When someone last created, started or refreshed its preview. */
   readonly openedAt: Date
   /**
-   * When someone last used it: asked for it, reached its runtime, or ran it on their machine. Its
-   * sandbox stops after 20 minutes without use, and the branch is deleted after 14 days.
+   * When someone last used its preview: asked for it, or reached it. Its sandbox stops after 20
+   * minutes without use. The branch is deleted once neither it nor any of its copies was used for
+   * 14 days.
    */
   readonly lastSeenAt: Date
   /** Grows by one with every write: `update` compares it to tell a stale write from a fresh one. */
@@ -78,29 +67,8 @@ export interface HostedBranchRecord {
 }
 
 /**
- * A person's machine running the branch's code on the branch's data (`sixb dev --branch`): one
- * runtime per branch, so its sandbox's runtime stops meanwhile. The lease lasts while the machine
- * renews it; past `expiresAt`, the branch goes back to its sandbox. A refresh or a delete revokes
- * it rather than remove it: the machine may still run on the branch's data until its next renewal
- * says so, so nothing drops that data before `expiresAt` or the machine's release.
- */
-export interface HostedBranchAttachmentRecord {
-  readonly id: string
-  /** SHA-256 of its secret: only the machine holds the secret. */
-  readonly secretHash: string
-  /** Who attached. */
-  readonly userId: string
-  /** The machine, as it names itself: its host name. */
-  readonly machine: string
-  readonly attachedAt: Date
-  readonly expiresAt: Date
-  /** When production ended the lease: its renewals are refused from then on. Null while it holds. */
-  readonly revokedAt: Date | null
-}
-
-/**
- * `running`: its sandbox runs it. `stopped`: nothing runs in its sandbox, its data stays.
- * `deleted`: its sandbox and its data in every provider are dropped, then its row.
+ * `running`: its sandbox runs it. `stopped`: nothing runs in its sandbox, its copies stay.
+ * `deleted`: its sandbox and each of its copies are dropped, then its row.
  */
 export type HostedBranchWanted = "running" | "stopped" | "deleted"
 
@@ -119,10 +87,77 @@ export interface HostedBranchNotice {
   readonly message: string
 }
 
-/** The copy a branch runs on, taken at S. */
-export interface HostedBranchData {
-  /** S: when production took the copy. */
-  readonly takenAt: Date
+/**
+ * One runtime's copy of production on a branch. Production's providers each hold it under its
+ * `name` (`Storage.branches`, `LakeStorage.branches`, `BlobStorage.branches`), and one runtime at a
+ * time runs on it, so what two runtimes of a branch do never meets. Always copied from production,
+ * never from another copy.
+ */
+export interface HostedBranchCopyRecord {
+  readonly projectId: string
+  /**
+   * What production's providers hold it under, and what `SIXB_BRANCH_COPY` names:
+   * `<branch>@<id>`. A copy made when a branch had one only keeps that branch's name.
+   */
+  readonly name: string
+  /** The git branch it is a copy for. */
+  readonly branch: string
+  /** Whose it is. A holder has one copy per branch. */
+  readonly holder: HostedBranchCopyHolder
+  /**
+   * Who last asked for it. It is taken with their right to copy production, and one that is a
+   * person's or an agent's goes once they lose it.
+   */
+  readonly requestedBy: string
+  readonly wanted: HostedBranchCopyWanted
+  /** When production took it; null while it is being made, or made again. */
+  readonly takenAt: Date | null
+  /** The attempt making it now: another one replaces it, and it then stops. */
+  readonly attempt: HostedBranchCopyAttempt | null
+  /** Why the last attempt failed. Nothing tries again until someone asks. */
+  readonly error: string | null
+  /** The runtime on it, or null. */
+  readonly runtime: HostedBranchCopyRuntime | null
+  readonly createdAt: Date
+  readonly updatedAt: Date
+  /** When a runtime last ran on it, or it was last asked for: an unused one is deleted. */
+  readonly lastUsedAt: Date
+  /** Grows by one with every write, as a branch's. */
+  readonly revision: number
+}
+
+/**
+ * The branch's preview, a person, or a conversation whose agent works on the branch: a person and
+ * their agents never share a copy.
+ */
+export type HostedBranchCopyHolder =
+  | { readonly kind: "preview" }
+  | { readonly kind: "person"; readonly userId: string }
+  | { readonly kind: "agent"; readonly threadId: string }
+
+/** `deleted`: dropped from every provider once no runtime is left on it, then its row. */
+export type HostedBranchCopyWanted = "kept" | "deleted"
+
+export interface HostedBranchCopyAttempt {
+  readonly id: string
+  readonly startedAt: Date
+}
+
+/**
+ * The runtime on a copy. It says it is there every 20 seconds, and is gone after a minute without
+ * a word. A refresh or a delete ends it rather than remove it: it may still run until its next word
+ * is refused, so nothing drops the copy before it closes or that minute is up.
+ */
+export interface HostedBranchCopyRuntime {
+  readonly id: string
+  /** Who runs it. */
+  readonly userId: string
+  /** The machine, as it names itself: its host name. */
+  readonly machine: string
+  readonly openedAt: Date
+  readonly lastSeenAt: Date
+  /** When production ended it: its word is refused from then on. Null while it may run. */
+  readonly endedAt: Date | null
 }
 
 /** What a write may change: everything but the identity and the bookkeeping. */
@@ -133,6 +168,15 @@ export type HostedBranchChanges = Partial<
   >
 >
 
+/** What a write may change of a copy: everything but the identity and the bookkeeping. */
+export type HostedBranchCopyChanges = Partial<
+  Omit<
+    HostedBranchCopyRecord,
+    "projectId" | "name" | "branch" | "holder" | "createdAt" | "updatedAt" | "revision"
+  >
+>
+
+/** A branch, or a copy, by its name. */
 export interface HostedBranchRef {
   readonly projectId: string
   readonly name: string
@@ -159,6 +203,32 @@ export interface HostedBranchStorage {
     input: HostedBranchRef & { readonly revision?: number; readonly at: Date },
     changes: HostedBranchChanges
   ): Promise<HostedBranchRecord | null>
-  /** Removes the row. Its sandbox and its data are the caller's to remove first. */
+  /**
+   * Removes the row, unless the branch still has copies, and returns whether it did. Its sandbox is
+   * the caller's to remove first.
+   */
   delete(input: HostedBranchRef): Promise<boolean>
+
+  getCopy(input: HostedBranchRef): Promise<HostedBranchCopyRecord | null>
+  /** The copies of a branch, or of every branch of the project, by name. */
+  listCopies(input: {
+    readonly projectId: string
+    readonly branch?: string
+  }): Promise<readonly HostedBranchCopyRecord[]>
+  /**
+   * Adds the copy at revision 1. A holder that has one on the branch gets that one, unchanged.
+   * Throws when the branch has no row.
+   */
+  createCopy(
+    record: Omit<HostedBranchCopyRecord, "updatedAt" | "revision">
+  ): Promise<{ readonly copy: HostedBranchCopyRecord; readonly created: boolean }>
+  /** As `update`, for a copy. */
+  updateCopy(
+    input: HostedBranchRef & { readonly revision?: number; readonly at: Date },
+    changes: HostedBranchCopyChanges
+  ): Promise<HostedBranchCopyRecord | null>
+  /**
+   * Removes the row when the copy is still at `revision`. Its data is the caller's to drop first.
+   */
+  deleteCopy(input: HostedBranchRef & { readonly revision: number }): Promise<boolean>
 }

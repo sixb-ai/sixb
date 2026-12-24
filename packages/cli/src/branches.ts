@@ -4,7 +4,7 @@ import { CliError, EXIT_API } from "./output"
 
 // Production's branch routes, as `sixb branches`, `sixb preview` and `sixb use` call them with the
 // developer's own sign-in: what they need of them, their refusals in words. `sixb dev --branch`, in the
-// project's `sixb`, attaches through the same routes with its own client.
+// project's `sixb`, opens its person's copy with its own client.
 
 /** A branch as production lists it: what these commands read of it. */
 export interface BranchSummary {
@@ -14,15 +14,34 @@ export interface BranchSummary {
   /** Where its sandbox's runtime is. */
   readonly state: "stopped" | "starting" | "ready" | "failed"
   readonly createdBy: string
-  readonly attachment: { readonly userId: string; readonly machine: string } | null
   readonly previewUrl: string | null
-  /** Its copy of production's data: on its way, there since `takenAt`, or failed. */
+  /** Its copies of production: its preview's, each person's, each conversation's. */
+  readonly copies: readonly CopySummary[]
+  /** Why its sandbox's runtime isn't serving, while it is failed. */
+  readonly error: { readonly message: string } | null
+}
+
+/** One runtime's copy of production on a branch. */
+export interface CopySummary {
+  readonly holder:
+    | { readonly kind: "preview" }
+    | { readonly kind: "person"; readonly userId: string }
+    | { readonly kind: "agent"; readonly threadId: string }
+  /** The person who last asked for it. */
+  readonly requestedBy: string
+  /** Its data: on its way, there since `takenAt`, failed, or on its way out. */
   readonly data:
     | { readonly state: "copying" }
     | { readonly state: "ready"; readonly takenAt: string }
     | { readonly state: "failed"; readonly error: string }
-  /** Why its sandbox's runtime isn't serving, while it is failed. */
-  readonly error: { readonly message: string } | null
+    | { readonly state: "deleting" }
+  /** The runtime on it now. */
+  readonly runtime: { readonly userId: string; readonly machine: string } | null
+}
+
+/** The copy the branch's preview runs on, or null when it has no preview. */
+export function previewCopy(branch: BranchSummary): CopySummary | null {
+  return branch.copies.find((copy) => copy.holder.kind === "preview") ?? null
 }
 
 /** Production's branches, and what it lacks to branch its data or to run one in a sandbox. */
@@ -38,13 +57,15 @@ export interface BranchesApi {
   /** Who is signed in. */
   readonly userId: string | null
   list(): Promise<BranchListing>
-  /** Creates the branch: production copies its data. One that exists stays as it is. */
+  /** Creates the branch's preview: production copies its data. One that exists stays as it is. */
   create(name: string): Promise<BranchSummary>
-  /** Starts an existing branch's preview: its sandbox runs its pushed git branch. */
+  /** Starts the branch's preview: its sandbox runs its pushed git branch. */
   start(name: string): Promise<BranchSummary>
   /** Stops its preview: its data stays. */
   stop(name: string): Promise<BranchSummary>
+  /** Gives its preview a new copy of production's data. */
   refresh(name: string): Promise<BranchSummary>
+  /** Deletes the branch, with all of its copies. */
   delete(name: string): Promise<BranchSummary>
   signIn(name: string): Promise<{ readonly url: string }>
   /** A one-time code for a branch CLI token, and the branch's origin to trade it on. */
@@ -111,8 +132,7 @@ export async function productionBranches(api: ApiClient): Promise<BranchesApi> {
     async signInCli(name) {
       return (await answer(
         api.post("/api/branches/cli-sign-in", { name }, { signal: AbortSignal.timeout(15_000) }),
-        USE,
-        name
+        "let this computer's commands into the branch"
       )) as { readonly origin: string; readonly code: string }
     },
 
@@ -128,7 +148,7 @@ export async function productionBranches(api: ApiClient): Promise<BranchesApi> {
   }
 }
 
-/** The machine's name, as production shows it to whoever finds the branch taken. */
+/** The machine's name, as production shows it to whoever sees what runs on it. */
 export function machineName(): string {
   const name = hostname()
     .replace(/\.local$/, "")
@@ -147,22 +167,19 @@ export function age(at: number, now = Date.now()): string {
   return `${Math.floor(hours / 24)} days ago`
 }
 
-/** What `sixb use` asks production for, in its refusals' words. */
-const USE = "let this computer's commands into the branch"
-
 /** What production answered, or why it refused, in the words of what was asked. */
-async function answer(request: Promise<unknown>, doing: string, name?: string): Promise<unknown> {
+async function answer(request: Promise<unknown>, doing: string): Promise<unknown> {
   try {
     return await request
   } catch (error) {
     if (!(error instanceof CliError)) throw error
     // Neither is production's answer, and each says what to do itself.
     if (error.body.code === "api_unreachable" || error.body.code === "signed_out") throw error
-    throw refusal(doing, error, name)
+    throw refusal(doing, error)
   }
 }
 
-function refusal(doing: string, error: CliError, name = "the branch"): CliError {
+function refusal(doing: string, error: CliError): CliError {
   const { status, code } = error.body
 
   if (status === 401) {
@@ -193,39 +210,17 @@ function refusal(doing: string, error: CliError, name = "the branch"): CliError 
       EXIT_API
     )
   }
-  // A computer runs the branch, so its preview is paused, and commands reach it there alone:
-  // production names it, and whose it is.
-  if (code === "branch.attached") {
-    return new CliError(
-      {
-        code,
-        status,
-        message: held(error.body.message),
-        hint:
-          doing === USE
-            ? `Commands reach ${name} again once they stop. Run 'sixb use production' to work on production meanwhile.`
-            : "Its preview comes back once that computer stops running it.",
-      },
-      EXIT_API
-    )
-  }
   return new CliError(
-    { code, status, message: `Production would not ${doing}: ${plain(error.body.message)}` },
+    {
+      code,
+      status,
+      message: `Production would not ${doing}: ${plain(reason)}`,
+      ...(reason.includes("start it first")
+        ? { hint: "Run 'sixb branches start', or run the branch here with 'sixb dev --branch'." }
+        : {}),
+    },
     EXIT_API
   )
-}
-
-/**
- * Production's "runs on Ada's machine (ada-mbp) since <ISO time>", its time made an age, and
- * without its own advice: the hint says what to do.
- */
-function held(message: string): string {
-  return plain(message)
-    .replace(
-      / since (\d{4}-\d{2}-\d{2}T[\d:.]+Z)/,
-      (_, at: string) => `, attached ${age(Date.parse(at))}`
-    )
-    .replace(/\s*Wait until they stop, or take it over to end theirs\.$/, "")
 }
 
 /** Production's message without its own prefix. */

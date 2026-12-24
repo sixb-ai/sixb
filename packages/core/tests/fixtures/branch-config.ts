@@ -11,8 +11,10 @@ import { createTestRuntimeDeps } from "../test-runtime-deps"
 
 if (process.argv[2] === "delete") {
   delete process.env.SIXB_BRANCH
+  delete process.env.SIXB_BRANCH_COPY
 } else {
   process.env.SIXB_BRANCH = "main"
+  process.env.SIXB_BRANCH_COPY = "main@5e6f7a8b"
 }
 
 const Invoice = defineObjectType({

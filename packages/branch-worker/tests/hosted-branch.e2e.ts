@@ -28,9 +28,10 @@ import { BranchWorker } from "../src"
 
 // Production on PostgreSQL, a DuckLake lake on a PostgreSQL catalog, files in a folder and Redis,
 // its repository a git origin on this machine, and the branch run for real: cloned in a local
-// sandbox, its own `sixb dev` started with production's values, on the branch each of production's
-// providers made of its data. Deleting the git branch drops all of it: the schema and its role,
-// the lake's catalog copy and files, and the files' folder.
+// sandbox, its own `sixb dev` started with production's values, on the preview's copy, which each of
+// production's providers made of its data, while Bo has a copy of their own beside it. Deleting the
+// git branch drops all of it: each copy's schema and role, the lake's catalog copy and files, and
+// the files' folder.
 
 const projectId = "shop"
 const NAME = "feature/invoices"
@@ -283,6 +284,13 @@ const bo = () =>
 
 const row = () => storage.hostedBranches.get({ projectId, name: NAME })
 
+/** The branch's copy of production that its preview runs on, or Bo's own. */
+async function copyOf(kind: "preview" | "person") {
+  const copies = await storage.hostedBranches.listCopies({ projectId, branch: NAME })
+  return copies.find(({ holder }) => holder.kind === kind) ?? null
+}
+const preview = () => copyOf("preview")
+
 async function writeSales(target: DuckLakeStorage, prefix: string): Promise<void> {
   const write = await target.beginWrite({ dataset: sales, mode: "snapshot" })
   await write.writeRows(
@@ -362,6 +370,28 @@ async function branchOrders(): Promise<readonly string[]> {
   return body.objects.map((object) => object.primaryId).sort()
 }
 
+/** A host on what production's storage holds under a copy's name, as a runtime on it has. */
+async function storageOn(copy: string) {
+  const branches = (storage as Storage).branches
+  if (!branches) throw new Error("Production's storage cannot be branched.")
+
+  const opened = await branches.open(copy)
+  const host = new SixbHost({
+    id: projectId,
+    ontology: [Order, Payslip, Shipment],
+    storage: opened,
+    broker: new RedisBroker({ connection: { url: process.env.REDIS_URL } }),
+    lakeStorage: new InMemoryLakeStorage(),
+    blobStorage: new InMemoryBlobStorage(),
+  })
+  return { host, close: async () => opened.close?.() }
+}
+
+async function orders(host: SixbHost): Promise<readonly string[]> {
+  const { objects } = await createTestSixb(host).objects(Order).list({ limit: 50 })
+  return objects.map((order) => order.primaryId).sort()
+}
+
 describe("a branch production runs", () => {
   test(
     "serves the git branch's code on a copy of production's data",
@@ -376,16 +406,18 @@ describe("a branch production runs", () => {
 
       expect(ready?.error).toBeNull()
       expect(ready).toMatchObject({ state: "ready", notices: [] })
-      expect(ready?.data?.takenAt).toBeInstanceOf(Date)
+      const copy = (await preview())!
+      expect(copy).toMatchObject({ error: null, runtime: { machine: "preview" } })
+      expect(copy.takenAt).toBeInstanceOf(Date)
       expect(await branchOrders()).toEqual(["ord-1", "ord-2"])
 
       // The lake and the files were branched too: the branch reads production's sales and invoice.
-      expect(await lake.branches?.list()).toEqual([NAME])
-      expect(await files.branches.list()).toEqual([NAME])
-      const branchLake = (await lake.branches!.open(NAME)) as DuckLakeStorage
+      expect(await lake.branches?.list()).toEqual([copy.name])
+      expect(await files.branches.list()).toEqual([copy.name])
+      const branchLake = (await lake.branches!.open(copy.name)) as DuckLakeStorage
       expect(await countRows(branchLake)).toBe(SALES)
       await branchLake.close()
-      expect(await (await files.branches.open(NAME)).stat(invoice)).not.toBeNull()
+      expect(await (await files.branches.open(copy.name)).stat(invoice)).not.toBeNull()
 
       // Without a session of the branch's, nobody reads it; only production reads its status.
       const anonymous = await fetch(new URL("/api/objects?objectTypeId=order", ready!.url!))
@@ -437,7 +469,7 @@ describe("a branch production runs", () => {
   test(
     "reloads the code a push brings, and keeps its data",
     async () => {
-      const before = (await row())!
+      const before = (await preview())!
       const work = join(directory, "push")
       await git(directory, "clone", "--quiet", "--branch", NAME, origin, work)
       await writeFile(join(work, "sixb.config.ts"), `${config("string")}\n// Invoices come next.\n`)
@@ -453,8 +485,39 @@ describe("a branch production runs", () => {
       )
 
       expect(pulled?.remoteCommit).toBe(pushed)
-      expect(pulled?.data?.takenAt).toEqual(before.data?.takenAt)
+      expect((await preview())?.takenAt).toEqual(before.takenAt)
       expect(await branchOrders()).toEqual(["ord-1", "ord-2"])
+    },
+    READY_MS
+  )
+
+  test(
+    "gives Bo a copy of their own beside the preview's, which runs on",
+    async () => {
+      const served = (await row())!
+      const before = (await preview())!
+      await createTestSixb(production)
+        .objects(Order)
+        .upsert({ properties: { id: "ord-3", total: 10 } })
+
+      await bo().branches.copies.create(NAME)
+      const own = await until(
+        () => copyOf("person"),
+        (copy) => copy?.takenAt != null || copy?.error != null
+      )
+      expect(own?.error).toBeNull()
+
+      // Taken now, it has the order the preview's copy predates.
+      const opened = await bo().branches.copies.open(NAME, { machine: "bo-laptop" })
+      if (opened.status !== "open") throw new Error("Bo's copy is made.")
+      const onCopy = await storageOn(opened.opened.copy)
+      expect(await orders(onCopy.host)).toEqual(["ord-1", "ord-2", "ord-3"])
+      await onCopy.close()
+      expect(await branchOrders()).toEqual(["ord-1", "ord-2"])
+      await bo().branches.copies.close(opened.opened)
+
+      expect((await preview())?.runtime?.id).toBe(before.runtime!.id)
+      expect(await row()).toMatchObject({ state: "ready", generation: served.generation })
     },
     READY_MS
   )
@@ -462,36 +525,23 @@ describe("a branch production runs", () => {
   test(
     "takes a new copy on refresh, and drops what the branch wrote",
     async () => {
-      const before = (await row())!
+      const before = (await preview())!
       expect(await branchOrders()).toEqual(["ord-1", "ord-2"])
 
-      // The branch writes an order of its own; production gets a new one meanwhile. Through the
+      // The branch writes an order of its own; production got a new one meanwhile. Through the
       // storage opened on the branch: the test's stand-in for the branch's own writes.
-      const branches = (storage as Storage).branches
-      if (!branches) throw new Error("Production's storage cannot be branched.")
-      const namespace = await branches.open(NAME)
-      const onBranch = new SixbHost({
-        id: projectId,
-        ontology: [Order, Payslip, Shipment],
-        storage: namespace,
-        broker: new RedisBroker({ connection: { url: process.env.REDIS_URL } }),
-        lakeStorage: new InMemoryLakeStorage(),
-        blobStorage: new InMemoryBlobStorage(),
-      })
-      await createTestSixb(onBranch)
+      const onCopy = await storageOn(before.name)
+      await createTestSixb(onCopy.host)
         .objects(Order)
         .upsert({ properties: { id: "ord-branch", total: 1 } })
-      await namespace.close?.()
+      await onCopy.close()
       expect(await branchOrders()).toEqual(["ord-1", "ord-2", "ord-branch"])
       await createTestSixb(production)
         .objects(Order)
         .upsert({ properties: { id: "ord-3", total: 10 } })
 
       await bo().branches.refresh(NAME)
-      await until(
-        row,
-        (branch) => (branch?.data?.takenAt.getTime() ?? 0) > (before.data?.takenAt.getTime() ?? 0)
-      )
+      await until(preview, (copy) => (copy?.takenAt?.getTime() ?? 0) > before.takenAt!.getTime())
       await until(row, (branch) => branch?.state === "ready")
 
       expect(await until(branchOrders, (ids) => ids.length === 3)).toEqual([
@@ -504,20 +554,22 @@ describe("a branch production runs", () => {
   )
 
   test(
-    "drops its sandbox and its data once its git branch is deleted",
+    "drops its sandbox and each of its copies once its git branch is deleted",
     async () => {
       const branch = (await row())!
+      const { name } = (await preview())!
 
       // The branch writes a lake file and an uploaded file of its own; production's stay as they are.
-      const branchLake = (await lake.branches!.open(NAME)) as DuckLakeStorage
+      const branchLake = (await lake.branches!.open(name)) as DuckLakeStorage
       await writeSales(branchLake, "b")
       await branchLake.close()
-      await (await files.branches.open(NAME)).put({ body: new TextEncoder().encode("draft") })
+      await (await files.branches.open(name)).put({ body: new TextEncoder().encode("draft") })
       const lakeBranches = `${productionValues.LAKE_DATA}-branches`
       const filesBranches = `${productionValues.FILES_PATH}-branches`
       expect(await filesUnder(lakeBranches)).not.toEqual([])
       expect(await filesUnder(filesBranches)).not.toEqual([])
-      expect(await branchSchemasAndRoles()).toHaveLength(3)
+      // Three for each of its two copies: its objects' schema, their role, and its lake's schema.
+      expect(await branchSchemasAndRoles()).toHaveLength(6)
 
       await git(origin, "branch", "--quiet", "-D", NAME)
       await until(row, (current) => current === null)

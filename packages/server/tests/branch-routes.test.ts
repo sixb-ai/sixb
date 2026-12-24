@@ -112,6 +112,59 @@ async function tokenHeaders(
   return { authorization: `Bearer ${credential.tokenValue}`, "content-type": "application/json" }
 }
 
+/** What a branch worker writes once production's providers made the copy. */
+async function copyTaken(storage: InMemoryStorage, copy: string, takenAt = new Date()) {
+  await storage.hostedBranches.updateCopy(
+    { projectId, name: copy, at: new Date() },
+    { takenAt, attempt: null, error: null }
+  )
+}
+
+interface CopyJson extends Record<string, unknown> {
+  readonly name: string
+  readonly holder: Record<string, unknown>
+  readonly data: Record<string, unknown>
+  readonly runtime: Record<string, unknown> | null
+}
+
+interface OpenedJson extends Record<string, unknown> {
+  readonly copy: string
+  readonly runtime: string
+}
+
+/** The person's copy of `branch`, taken and open on `machine`: what keeps it open and closes it. */
+async function openedCopy(
+  { app, storage }: Awaited<ReturnType<typeof createApp>>,
+  headers: Record<string, string>,
+  branch: string,
+  machine = "dev-laptop"
+): Promise<OpenedJson> {
+  const created = await call(app, "/api/branches/copies", "POST", headers, { name: branch })
+  const copy = (await created.json()) as CopyJson
+  if (copy.data.state === "copying") await copyTaken(storage, copy.name)
+
+  const answer = await call(app, "/api/branches/copies/open", "POST", headers, {
+    name: branch,
+    machine,
+  })
+  const { opened } = (await answer.json()) as { opened: OpenedJson }
+  return { copy: opened.copy, runtime: opened.runtime }
+}
+
+/** Where a copy is deleted: its name holds a `/` and an `@`. */
+function copyPath(copy: string): string {
+  return `/api/branches/copies?copy=${encodeURIComponent(copy)}`
+}
+
+async function listedCopies(
+  app: ReturnType<typeof createSixbApi>,
+  headers: Record<string, string>
+): Promise<readonly CopyJson[]> {
+  const answer = await call(app, "/api/branches", "GET", headers)
+  const { branches } = (await answer.json()) as { branches: { copies: CopyJson[] }[] }
+  return branches.flatMap((branch) => branch.copies)
+}
+
 function call(
   app: ReturnType<typeof createSixbApi>,
   path: string,
@@ -137,11 +190,20 @@ describe("branch routes", () => {
 
     const created = await call(app, "/api/branches", "POST", headers, { name })
     expect(created.status).toBe(202)
-    expect(await created.json()).toMatchObject({
+    const branch = (await created.json()) as { copies: CopyJson[] }
+    expect(branch).toMatchObject({
       name,
       wanted: "stopped",
       createdBy: "usr_dev",
-      data: { state: "copying" },
+      copies: [
+        {
+          branch: name,
+          holder: { kind: "preview" },
+          requestedBy: "usr_dev",
+          data: { state: "copying", startedAt: null },
+          runtime: null,
+        },
+      ],
       claimed: false,
     })
 
@@ -150,23 +212,21 @@ describe("branch routes", () => {
     expect(await started.json()).toMatchObject({ wanted: "running" })
 
     // Production copied its data.
-    await storage.hostedBranches.update(
-      { projectId, name, at: new Date() },
-      { data: { takenAt: new Date(NOW.getTime() + 60_000) } }
-    )
+    await copyTaken(storage, branch.copies[0]?.name ?? "", new Date(NOW.getTime() + 60_000))
     const listed = (await (await call(app, "/api/branches", "GET", headers)).json()) as {
-      branches: Record<string, unknown>[]
+      branches: (Record<string, unknown> & { copies: CopyJson[] })[]
     }
     expect(listed.branches.map((branch) => branch.name)).toEqual([name])
     expect(listed.branches[0]).not.toHaveProperty("key")
-    expect(listed.branches[0]?.data).toEqual({
-      state: "ready",
-      takenAt: "2026-11-30T08:01:00.000Z",
-    })
+    expect(listed.branches[0]?.copies.map((copy) => copy.data)).toEqual([
+      { state: "ready", takenAt: "2026-11-30T08:01:00.000Z" },
+    ])
 
     setSystemTime(new Date(NOW.getTime() + 120_000))
     const refreshed = await call(app, "/api/branches/refresh", "POST", headers, { name })
-    expect(await refreshed.json()).toMatchObject({ data: { state: "copying" } })
+    expect(await refreshed.json()).toMatchObject({
+      copies: [{ holder: { kind: "preview" }, data: { state: "copying" } }],
+    })
 
     const stopped = await call(app, "/api/branches/stop", "POST", headers, { name })
     expect(await stopped.json()).toMatchObject({ wanted: "stopped" })
@@ -182,9 +242,10 @@ describe("branch routes", () => {
 
   // `sixb branches` and `sixb preview` sign in with `sixb login`'s personal access token. Guard
   // checks: take a route out of `ACCESS_TOKEN_ROUTES` (`http/api-routes.ts`), with its session
-  // security back: it refuses the token, 403. Drop the `openingPerson` check from `list` or `want`
-  // (`branches/execution.ts`): the service account lists, starts, refreshes and stops. Throw a
-  // plain `Error` there: who you are is refused with 400, where a missing grant answers 403.
+  // security back: it refuses the token, 403. Drop the `branchPerson` check from `list`, `want` or
+  // `wantPreview` (`branches/execution.ts`): the service account lists, stops, deletes, or starts
+  // and refreshes. Throw a plain `Error` there: who you are is refused with 400, where a missing
+  // grant answers 403.
   test("answer a person's access token, and refuse a service account's", async () => {
     const { app, storage } = await createApp({ withSandboxes: true })
     await signIn(storage, "usr_dev", "developers")
@@ -199,6 +260,10 @@ describe("branch routes", () => {
     expect(listed.branches.map((branch) => branch.name)).toEqual([name])
     expect((await call(app, "/api/branches/refresh", "POST", person, { name })).status).toBe(202)
     expect((await call(app, "/api/branches/stop", "POST", person, { name })).status).toBe(202)
+
+    // `sixb dev --branch` opens the person's own copy with the same token.
+    const machine = "dev-laptop"
+    const opened = await openedCopy({ app, storage }, person, name, machine)
 
     await storage.auth.serviceAccounts.create({
       id: "sa_ci",
@@ -229,6 +294,11 @@ describe("branch routes", () => {
       await call(app, "/api/branches/stop", "POST", service, { name }),
       await call(app, "/api/branches/sign-in", "POST", service, { name }),
       await call(app, `/api/branches?name=${encodeURIComponent(name)}`, "DELETE", service),
+      await call(app, "/api/branches/copies", "POST", service, { name }),
+      await call(app, "/api/branches/copies/open", "POST", service, { name, machine }),
+      await call(app, "/api/branches/copies/keep-open", "POST", service, opened),
+      await call(app, "/api/branches/copies/close", "POST", service, opened),
+      await call(app, copyPath(opened.copy), "DELETE", service),
     ]
     for (const answer of refused) {
       expect(answer.status).toBe(403)
@@ -236,7 +306,12 @@ describe("branch routes", () => {
         /^\[Sixb\] (A person .+, not a service account: sign in as one|Only a person signs into a branch)\.$/
       )
     }
+    expect(
+      (await storage.hostedBranches.getCopy({ projectId, name: opened.copy }))?.runtime?.id
+    ).toBe(opened.runtime)
 
+    const kept = await call(app, "/api/branches/copies/keep-open", "POST", person, opened)
+    expect(kept.status).toBe(200)
     const deleted = await call(
       app,
       `/api/branches?name=${encodeURIComponent(name)}`,
@@ -281,33 +356,22 @@ describe("branch routes", () => {
     })
   })
 
-  // A branch runs code nobody reviewed on its creator's data: who sees one stays a trusted set.
-  // Guard checks: take `console.observe` again in `assertMayManageBranches`, or read the rows
-  // through `hostedStorage()` rather than `store()` in `attach` or `renewAttachment`
-  // (`branches/execution.ts`).
+  // A branch runs code nobody reviewed on production's data: who reaches one stays a trusted set.
+  // Guard checks: take `console.observe` again in `assertMayManageBranches`
+  // (`branches/people.ts`); or read the rows through `keptBranches()` rather than `managed()` in
+  // `create`, `open`, `keepOpen` or `delete` (`branches/copy-execution.ts`).
   test("refuse, on every route, whoever does not manage the project's source", async () => {
     const { app, storage } = await createApp()
     const developer = await signIn(storage, "usr_dev", "developers")
-    await call(app, "/api/branches", "POST", developer, { name: "feature/invoices" })
     const name = "feature/invoices"
+    await call(app, "/api/branches", "POST", developer, { name })
+    const opened = await openedCopy({ app, storage }, developer, name)
 
     for (const [userId, groupId] of [
       ["usr_ops", "operators"],
       ["usr_sales", "sales"],
     ] as const) {
       const headers = await signIn(storage, userId, groupId)
-
-      // A machine's attach and renewal too. Its release takes no grant: a machine gives the
-      // branch back whatever its person may still do.
-      const machine = [
-        await call(app, "/api/branches/attach", "POST", headers, { name, machine: "ops-laptop" }),
-        await call(app, "/api/branches/attachments/renew", "POST", headers, {
-          name,
-          id: "att_1",
-          secret: "sixb_attach_secret",
-        }),
-      ]
-      expect(machine.map((answer) => answer.status)).toEqual([403, 403])
 
       const answers = [
         await call(app, "/api/branches", "GET", headers),
@@ -318,125 +382,238 @@ describe("branch routes", () => {
         await call(app, "/api/branches/sign-in", "POST", headers, { name }),
         await call(app, "/api/branches/cli-sign-in", "POST", headers, { name }),
         await call(app, `/api/branches?name=${encodeURIComponent(name)}`, "DELETE", headers),
+        await call(app, "/api/branches/copies", "POST", headers, { name }),
+        await call(app, "/api/branches/copies/open", "POST", headers, { name, machine: "ops" }),
+        await call(app, "/api/branches/copies/keep-open", "POST", headers, opened),
+        await call(app, copyPath(opened.copy), "DELETE", headers),
       ]
-      expect(answers.map((answer) => answer.status)).toEqual([
-        403, 403, 403, 403, 403, 403, 403, 403,
-      ])
+      expect(answers.map((answer) => answer.status)).toEqual(answers.map(() => 403))
+
+      // Leaving a copy takes no grant, and leaves only one's own.
+      const closed = await call(app, "/api/branches/copies/close", "POST", headers, opened)
+      expect(closed.status).toBe(200)
     }
 
     expect((await storage.hostedBranches.list({ projectId })).map((row) => row.wanted)).toEqual([
       "stopped",
     ])
+    const copies = await storage.hostedBranches.listCopies({ projectId })
+    expect(copies.map((copy) => copy.holder.kind).sort()).toEqual(["person", "preview"])
+    expect(copies.map((copy) => copy.wanted)).toEqual(["kept", "kept"])
+    expect(copies.find((copy) => copy.name === opened.copy)?.runtime?.id).toBe(opened.runtime)
   })
 
   // `sixb dev --branch`: what the CLI asks for, and what it gets.
-  test("attach a machine to a branch, renew its lease and release it", async () => {
+  test("create your copy of production, open it, keep it open and close it", async () => {
     setSystemTime(NOW)
     const { app, storage } = await createApp()
     const headers = await signIn(storage, "usr_dev", "developers")
     const name = "feature/invoices"
-    await call(app, "/api/branches", "POST", headers, { name })
+    const machine = "dev-laptop"
 
-    const waiting = await call(app, "/api/branches/attach", "POST", headers, {
-      name,
-      machine: "dev-laptop",
-    })
-    expect(waiting.status).toBe(202)
-    expect(await waiting.json()).toMatchObject({
-      status: "waiting",
-      retryAfterMs: 3_000,
-      branch: { name, wanted: "stopped", data: { state: "copying" }, attachment: null },
-    })
-
-    // Production copied its data.
-    await storage.hostedBranches.update(
-      { projectId, name, at: new Date() },
-      { data: { takenAt: new Date(NOW.getTime() + 60_000) } }
-    )
-
-    const answer = await call(app, "/api/branches/attach", "POST", headers, {
-      name,
-      machine: "dev-laptop",
-    })
-    expect(answer.status).toBe(200)
-    const { attachment } = (await answer.json()) as {
-      attachment: { id: string; secret: string } & Record<string, unknown>
-    }
-    // A lease, when the copy was taken, and who the machine lets in: nothing of production's data
-    // or credentials.
-    expect(attachment).toEqual({
-      id: expect.stringMatching(/^att_/),
-      secret: expect.stringMatching(/^sixb_attach_/),
+    // A copy needs no preview: the branch gets its row, and nothing else.
+    const created = await call(app, "/api/branches/copies", "POST", headers, { name })
+    expect(created.status).toBe(202)
+    const copy = (await created.json()) as CopyJson
+    expect(copy).toEqual({
+      name: expect.stringMatching(/^feature\/invoices@[0-9a-f]{8}$/),
       branch: name,
-      userId: "usr_dev",
+      holder: { kind: "person", userId: "usr_dev" },
+      requestedBy: "usr_dev",
+      data: { state: "copying", startedAt: null },
+      runtime: null,
+      createdAt: NOW.toISOString(),
+      lastUsedAt: NOW.toISOString(),
+    })
+
+    const waiting = await call(app, "/api/branches/copies/open", "POST", headers, { name, machine })
+    expect(waiting.status).toBe(202)
+    expect(await waiting.json()).toEqual({ status: "waiting", retryAfterMs: 3_000, copy })
+
+    await copyTaken(storage, copy.name, new Date(NOW.getTime() + 60_000))
+    const answer = await call(app, "/api/branches/copies/open", "POST", headers, { name, machine })
+    expect(answer.status).toBe(200)
+    const { status, opened } = (await answer.json()) as { status: string; opened: OpenedJson }
+    expect(status).toBe("open")
+    // The copy, how to keep it, and who the runtime lets in: nothing of production's data or
+    // credentials.
+    expect(opened).toEqual({
+      copy: copy.name,
+      branch: name,
+      takenAt: "2026-11-30T08:01:00.000Z",
+      runtime: expect.stringMatching(/^run_/),
+      keepOpenEveryMs: 20_000,
       person: {
         id: "usr_dev",
         email: "usr_dev@acme.com",
         displayName: null,
         groupIds: ["developers"],
       },
-      expiresAt: expect.any(String),
-      renewEveryMs: 20_000,
-      copy: { takenAt: "2026-11-30T08:01:00.000Z" },
     })
 
-    // The Console shows who runs it.
-    const listed = (await (await call(app, "/api/branches", "GET", headers)).json()) as {
-      branches: { attachment: unknown }[]
-    }
-    expect(listed.branches[0]?.attachment).toMatchObject({
+    // The Console shows who runs it, and where: never what keeps it open.
+    expect(await listedCopies(app, headers)).toMatchObject([
+      { name: copy.name, data: { state: "ready", takenAt: "2026-11-30T08:01:00.000Z" } },
+    ])
+    expect((await listedCopies(app, headers))[0]?.runtime).toEqual({
       userId: "usr_dev",
-      machine: "dev-laptop",
-      attachedAt: expect.any(String),
-      expiresAt: expect.any(String),
+      machine,
+      openedAt: NOW.toISOString(),
     })
 
-    // Someone else's machine is refused, and told whose it is.
-    const other = await signIn(storage, "usr_other", "developers")
-    const taken = await call(app, "/api/branches/attach", "POST", other, {
-      name,
-      machine: "other-laptop",
-    })
-    expect(taken.status).toBe(409)
-    expect(await taken.json()).toMatchObject({
-      code: "branch.attached",
-      error: expect.stringContaining("usr_dev@acme.com's machine (dev-laptop)"),
-    })
+    const runtime = { copy: opened.copy, runtime: opened.runtime }
+    const kept = await call(app, "/api/branches/copies/keep-open", "POST", headers, runtime)
+    expect(kept.status).toBe(200)
+    expect(await kept.json()).toEqual({ open: true })
 
-    const lease = { name, id: attachment.id, secret: attachment.secret }
-    const renewed = await call(app, "/api/branches/attachments/renew", "POST", headers, lease)
-    expect(renewed.status).toBe(200)
-    expect(await renewed.json()).toEqual({
-      expiresAt: expect.any(String),
-      remoteCommit: null,
-      sandboxRuns: false,
+    const closed = await call(app, "/api/branches/copies/close", "POST", headers, runtime)
+    expect(closed.status).toBe(200)
+    expect(await closed.json()).toEqual({ closed: true })
+    expect((await listedCopies(app, headers))[0]?.runtime).toBeNull()
+
+    const late = await call(app, "/api/branches/copies/keep-open", "POST", headers, runtime)
+    expect(late.status).toBe(409)
+    expect(await late.json()).toMatchObject({
+      code: "branch.copy_closed",
+      error: expect.stringContaining("it was closed."),
     })
-
-    const released = await call(app, "/api/branches/attachments/release", "POST", headers, lease)
-    expect(await released.json()).toEqual({ released: true })
-
-    const ended = await call(app, "/api/branches/attachments/renew", "POST", headers, lease)
-    expect(ended.status).toBe(409)
-    expect(await ended.json()).toMatchObject({ code: "branch.attachment_ended" })
   })
 
-  // Guard check: renew through `hostedStorage()` instead of `store()` in `renewAttachment`.
-  test("refuse to renew a lease once its person may manage branches no more", async () => {
+  // Guard check: drop `"branch.copy_open"` from `HTTP_STATUS_BY_ERROR_CODE` (`utils/http.ts`).
+  test("refuse your copy to a second machine and to a refresh while a runtime is on it", async () => {
+    const lab = await createApp()
+    const { app, storage } = lab
+    const headers = await signIn(storage, "usr_dev", "developers")
+    const name = "feature/invoices"
+    const opened = await openedCopy(lab, headers, name)
+
+    const refused = [
+      await call(app, "/api/branches/copies/open", "POST", headers, { name, machine: "dev-tower" }),
+      await call(app, "/api/branches/copies", "POST", headers, { name, refresh: true }),
+    ]
+    for (const answer of refused) {
+      expect(answer.status).toBe(409)
+      expect(await answer.json()).toMatchObject({
+        code: "branch.copy_open",
+        error: expect.stringContaining("usr_dev@acme.com runs 'feature/invoices' on dev-laptop"),
+      })
+    }
+
+    // Once it is closed, a refresh takes a new copy under the same name.
+    await call(app, "/api/branches/copies/close", "POST", headers, opened)
+    const refreshed = await call(app, "/api/branches/copies", "POST", headers, {
+      name,
+      refresh: true,
+    })
+    expect(refreshed.status).toBe(202)
+    expect(await refreshed.json()).toMatchObject({
+      name: opened.copy,
+      data: { state: "copying" },
+    })
+  })
+
+  // Two people work on a branch at once, each on a copy of their own, beside its preview. Guard
+  // check: answer one holder for everyone in `callingHolder` (`branches/people.ts`).
+  test("give each person their own copy, apart from the preview's", async () => {
+    const lab = await createApp()
+    const { app, storage } = lab
+    const headers = await signIn(storage, "usr_dev", "developers")
+    const other = await signIn(storage, "usr_other", "developers")
+    const name = "feature/invoices"
+    await call(app, "/api/branches", "POST", headers, { name })
+
+    const mine = await openedCopy(lab, headers, name)
+    const theirs = await openedCopy(lab, other, name, "other-laptop")
+
+    expect(theirs.copy).not.toBe(mine.copy)
+    const copies = await listedCopies(app, headers)
+    expect(copies.map((copy) => copy.holder)).toHaveLength(3)
+    expect(copies.map((copy) => copy.holder)).toEqual(
+      expect.arrayContaining([
+        { kind: "preview" },
+        { kind: "person", userId: "usr_dev" },
+        { kind: "person", userId: "usr_other" },
+      ])
+    )
+    // Naming someone's runtime keeps nothing open: it is theirs.
+    const kept = await call(app, "/api/branches/copies/keep-open", "POST", headers, theirs)
+    expect(kept.status).toBe(409)
+  })
+
+  test("say a copy is to be created first, and that one failed until it is asked for again", async () => {
     const { app, storage } = await createApp()
     const headers = await signIn(storage, "usr_dev", "developers")
     const name = "feature/invoices"
-    await call(app, "/api/branches", "POST", headers, { name })
-    await storage.hostedBranches.update(
-      { projectId, name, at: new Date() },
-      {
-        data: {
-          takenAt: new Date(),
-        },
-      }
+    const open = () =>
+      call(app, "/api/branches/copies/open", "POST", headers, { name, machine: "dev-laptop" })
+
+    const missing = await open()
+    expect(missing.status).toBe(400)
+    expect(await missing.json()).toMatchObject({
+      error: "[Sixb] You have no copy of production for 'feature/invoices': create it first.",
+    })
+
+    const created = await call(app, "/api/branches/copies", "POST", headers, { name })
+    const copy = (await created.json()) as CopyJson
+    await storage.hostedBranches.updateCopy(
+      { projectId, name: copy.name, at: new Date() },
+      { error: "The lake could not be branched." }
     )
-    const { attachment } = (await (
-      await call(app, "/api/branches/attach", "POST", headers, { name, machine: "dev-laptop" })
-    ).json()) as { attachment: { id: string; secret: string } }
+    const failed = await open()
+    expect(failed.status).toBe(202)
+    expect(await failed.json()).toMatchObject({
+      status: "waiting",
+      copy: { data: { state: "failed", error: "The lake could not be branched." } },
+    })
+
+    const again = await call(app, "/api/branches/copies", "POST", headers, { name })
+    expect(await again.json()).toMatchObject({ name: copy.name, data: { state: "copying" } })
+  })
+
+  // Whoever manages branches cleans up after someone who left. The preview's copy goes with its
+  // branch: dropped alone, a running preview would lose its data. Guard check: drop the `preview`
+  // refusal from `delete` (`branches/copy-execution.ts`).
+  test("delete anyone's copy, never the preview's, and tell the runtime on it", async () => {
+    const lab = await createApp()
+    const { app, storage } = lab
+    const headers = await signIn(storage, "usr_dev", "developers")
+    const other = await signIn(storage, "usr_other", "developers")
+    const name = "feature/invoices"
+    await call(app, "/api/branches", "POST", headers, { name })
+    const theirs = await openedCopy(lab, other, name)
+
+    const deleted = await call(app, copyPath(theirs.copy), "DELETE", headers)
+    expect(deleted.status).toBe(202)
+    expect(await deleted.json()).toEqual({ deleted: true })
+
+    const ended = await call(app, "/api/branches/copies/keep-open", "POST", other, theirs)
+    expect(ended.status).toBe(409)
+    expect(await ended.json()).toMatchObject({
+      code: "branch.copy_closed",
+      error: expect.stringContaining("it was deleted."),
+    })
+
+    const copies = await listedCopies(app, headers)
+    expect(copies.find((copy) => copy.name === theirs.copy)?.data).toEqual({
+      state: "deleting",
+      error: null,
+    })
+    const preview = copies.find((copy) => copy.holder.kind === "preview")
+    const kept = await call(app, copyPath(preview?.name ?? ""), "DELETE", headers)
+    expect(kept.status).toBe(400)
+    expect(await kept.json()).toMatchObject({ error: expect.stringContaining("delete the branch") })
+
+    const unknown = await call(app, copyPath("feature/other@00000000"), "DELETE", headers)
+    expect(unknown.status).toBe(400)
+  })
+
+  // Guard check: read the copy through `keptBranches()` instead of `managed()` in `keepOpen`
+  // (`branches/copy-execution.ts`).
+  test("refuse to keep a copy open once its person may manage branches no more", async () => {
+    const lab = await createApp()
+    const { app, storage } = lab
+    const headers = await signIn(storage, "usr_dev", "developers")
+    const opened = await openedCopy(lab, headers, "feature/invoices")
 
     // They move to sales.
     await storage.auth.groupMemberships.upsert({
@@ -450,17 +627,17 @@ describe("branch routes", () => {
       userId: "usr_dev",
       groupId: "developers",
     })
-    const lease = { name, id: attachment.id, secret: attachment.secret }
     // Past the 5 s production trusts a resolved session for.
     setSystemTime(new Date(Date.now() + 6_000))
 
+    const kept = await call(app, "/api/branches/copies/keep-open", "POST", headers, opened)
+    expect(kept.status).toBe(403)
+
+    // Leaving the copy takes no grant.
+    const closed = await call(app, "/api/branches/copies/close", "POST", headers, opened)
+    expect(closed.status).toBe(200)
     expect(
-      (await call(app, "/api/branches/attachments/renew", "POST", headers, lease)).status
-    ).toBe(403)
-    // Giving the branch back takes no grant.
-    expect(
-      (await call(app, "/api/branches/attachments/release", "POST", headers, lease)).status
-    ).toBe(200)
-    expect((await storage.hostedBranches.get({ projectId, name }))?.attachment).toBeNull()
+      (await storage.hostedBranches.getCopy({ projectId, name: opened.copy }))?.runtime
+    ).toBeNull()
   })
 })

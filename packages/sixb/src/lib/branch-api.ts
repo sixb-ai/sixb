@@ -1,61 +1,57 @@
 import { age } from "@sixb/cli"
 import {
-  type AttachBranchResponses,
-  attachBranch,
-  createBranch,
+  closeBranchCopy,
+  createBranchCopy,
   isSixbApiError,
+  keepBranchCopyOpen,
   type ListBranchesResponses,
   listBranches,
-  type RenewBranchAttachmentResponses,
-  releaseBranchAttachment,
-  renewBranchAttachment,
+  type OpenBranchCopyResponses,
+  openBranchCopy,
 } from "@sixb/client"
 import { type Connection, connect } from "./connection"
 import { SixbCliError } from "./errors"
 
 // Production's branch routes, as `sixb dev --branch` calls them with the developer's own sign-in:
-// what it needs of them, their refusals in words. `sixb branches` and `sixb preview` call the same
-// routes from `@sixb/cli`.
+// what it needs of them, their refusals in words. `sixb branches` and `sixb preview` call production
+// from `@sixb/cli`.
 
-/** A branch as production lists it. */
-export type BranchSummary = ListBranchesResponses[200]["branches"][number]
-
-/** Production's branches, and what it lacks to branch its data or run one in a sandbox. */
+/** Production's branches, and what it lacks to copy its data. */
 export type BranchListing = ListBranchesResponses[200]
 
-/** A machine's lease on a branch, and what it runs the branch with. */
-export type BranchAttachment = AttachBranchResponses[200]["attachment"]
+/** A copy of production's data, as production shows it while it makes it. */
+export type CopySummary = OpenBranchCopyResponses[202]["copy"]
 
-/**
- * A renewed lease: until when, where the git branch's remote stands, which a push moves, and
- * whether the branch's sandbox runs it once this computer lets go.
- */
-export type LeaseRenewal = RenewBranchAttachmentResponses[200]
+/** What production answers an open: progress while it makes the copy, then the copy. */
+export type OpenAnswer = OpenBranchCopyResponses[200 | 202]
 
-/** What production answers an attach: progress while it copies its data, then the lease. */
-export type AttachAnswer =
-  | { readonly status: "waiting"; readonly branch: BranchSummary; readonly retryAfterMs: number }
-  | { readonly status: "attached"; readonly attachment: BranchAttachment }
+/** The copy this computer opened, and what it runs it with. */
+export type CopyOpened = OpenBranchCopyResponses[200]["opened"]
 
-/** Another computer runs the branch: production names it, and whose it is. */
-export class BranchAttachedError extends SixbCliError {
-  constructor(message: string, name: string) {
-    super(`[SixbCLI] ${held(message)}`, {
-      remediation: `Wait until they stop, or run \`sixb dev --branch ${name} --take-over\` to take it.`,
+/** Names this computer's run to production. */
+export type CopyRun = Pick<CopyOpened, "copy" | "runtime" | "branch">
+
+/** The developer runs their copy somewhere else: production names where. */
+export class CopyOpenError extends SixbCliError {
+  constructor(message: string) {
+    super(`[SixbCLI] ${opened(message)}`, {
+      remediation: "Stop `sixb dev --branch` there, then run this again.",
     })
-    this.name = "BranchAttachedError"
+    this.name = "CopyOpenError"
   }
 }
 
-/** This computer's lease ended: taken over, lapsed, or the branch was refreshed or deleted. */
-export class AttachmentEndedError extends SixbCliError {
-  constructor(message: string, options: { readonly name: string; readonly remediation?: string }) {
-    super(`[SixbCLI] ${plain(message).replace(/\s*Attach again\.$/, "")}`, {
+/** The copy is no longer this computer's: refreshed, deleted, or opened somewhere else. */
+export class CopyClosedError extends SixbCliError {
+  constructor(
+    message: string,
+    options: { readonly branch: string; readonly remediation?: string }
+  ) {
+    super(`[SixbCLI] ${plain(message)}`, {
       remediation:
-        options.remediation ??
-        `Run \`sixb dev --branch ${options.name}\` again, with --take-over if another computer took it.`,
+        options.remediation ?? `Run \`sixb dev --branch ${options.branch}\` again to go on.`,
     })
-    this.name = "AttachmentEndedError"
+    this.name = "CopyClosedError"
   }
 }
 
@@ -72,26 +68,17 @@ export class ProductionUnansweredError extends SixbCliError {
 
 /** What `sixb dev --branch` asks of production's branches. */
 export interface BranchesApi {
-  /** Production's API, where this computer holds its lease. */
+  /** Production's API, which this computer's copy is of. */
   readonly apiUrl: string
   list(signal?: AbortSignal): Promise<BranchListing>
   /**
-   * Creates the branch, production branching its data; one that exists stays as it is, except a
-   * copy that failed, which is asked for again.
+   * Asks for the person's copy on the branch. One they have stays as it is, except one that failed,
+   * which is asked for again; `refresh` takes a new one.
    */
-  create(name: string, signal?: AbortSignal): Promise<BranchSummary>
-  attach(
-    name: string,
-    options: { machine: string; takeOver: boolean },
-    signal?: AbortSignal
-  ): Promise<AttachAnswer>
-  renew(name: string, lease: LeaseRef): Promise<LeaseRenewal>
-  release(name: string, lease: LeaseRef, signal?: AbortSignal): Promise<void>
-}
-
-export interface LeaseRef {
-  readonly id: string
-  readonly secret: string
+  create(name: string, options: { refresh: boolean }, signal?: AbortSignal): Promise<CopySummary>
+  open(name: string, options: { machine: string }, signal?: AbortSignal): Promise<OpenAnswer>
+  keepOpen(run: CopyRun, signal?: AbortSignal): Promise<void>
+  close(run: CopyRun, signal?: AbortSignal): Promise<void>
 }
 
 /**
@@ -128,85 +115,62 @@ export function branchesOf(connection: Connection): BranchesApi {
       return answer(result, "list the branches")
     },
 
-    async create(name, signal) {
-      const result = await createBranch({ client, body: { name }, ...(signal ? { signal } : {}) })
-      return answer(result, "create the branch")
-    },
-
-    async attach(name, options, signal) {
-      const result = await attachBranch({
+    async create(name, { refresh }, signal) {
+      const result = await createBranchCopy({
         client,
-        body: {
-          name,
-          machine: options.machine,
-          ...(options.takeOver ? { takeOver: true } : {}),
-        },
+        body: { name, ...(refresh ? { refresh } : {}) },
         ...(signal ? { signal } : {}),
       })
-      if (result.error) {
-        throw attachRefusal(name, result.error, result.response, AttachRefusal.attach)
-      }
-      return answer(result, "attach this computer") as AttachAnswer
+      return answer(result, "copy its data")
     },
 
-    async renew(name, lease) {
-      const result = await renewBranchAttachment({
+    async open(name, { machine }, signal) {
+      const result = await openBranchCopy({
         client,
-        body: { name, ...lease },
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      })
-      if (result.error) {
-        throw attachRefusal(name, result.error, result.response, AttachRefusal.renew)
-      }
-      return answer(result, "keep the branch")
-    },
-
-    async release(name, lease, signal) {
-      const result = await releaseBranchAttachment({
-        client,
-        body: { name, ...lease },
+        body: { name, machine },
         ...(signal ? { signal } : {}),
       })
-      answer(result, "hand the branch back")
+      return answer(result, "open your copy")
+    },
+
+    async keepOpen({ copy, runtime, branch }, signal) {
+      const result = await keepBranchCopyOpen({
+        client,
+        body: { copy, runtime },
+        ...(signal ? { signal } : {}),
+      })
+      if (result.error) throw keepOpenRefusal(branch, result.error, result.response)
+    },
+
+    async close({ copy, runtime }, signal) {
+      const result = await closeBranchCopy({
+        client,
+        body: { copy, runtime },
+        ...(signal ? { signal } : {}),
+      })
+      answer(result, "close your copy")
     },
   }
 }
 
-/** How long a renewal may take: a lease lasts a minute, and it renews every 20 s. */
-const REQUEST_TIMEOUT_MS = 15_000
+/** Why this run may not go on: production closed its copy, or no longer knows its person. */
+function keepOpenRefusal(branch: string, error: unknown, response: Response | undefined): Error {
+  const { message, code } = refusalOf(error)
+  if (code === "branch.copy_closed") return new CopyClosedError(message, { branch })
 
-const AttachRefusal = {
-  attach: "attach this computer",
-  renew: "keep the branch",
-} as const
-
-/** A coded refusal as its own error: a takeover to offer, or a lease to stop on. */
-function attachRefusal(
-  name: string,
-  error: unknown,
-  response: Response | undefined,
-  doing: (typeof AttachRefusal)[keyof typeof AttachRefusal]
-): Error {
-  const body = bodyOf(error)
-  const message = typeof body.error === "string" ? body.error : ""
-
-  if (body.code === "branch.attached") return new BranchAttachedError(message, name)
-  if (body.code === "branch.attachment_ended") return new AttachmentEndedError(message, { name })
-
-  if (doing === AttachRefusal.renew && response?.status === 401) {
-    return new AttachmentEndedError("Production no longer knows your sign-in.", {
-      name,
+  if (response?.status === 401) {
+    return new CopyClosedError("Production no longer knows your sign-in.", {
+      branch,
       remediation: "Run `sixb login <production api url>`, then `sixb dev --branch` again.",
     })
   }
-  // A renewal refused for the grant: this person may manage branches no more.
-  if (doing === AttachRefusal.renew && response?.status === 403) {
-    return new AttachmentEndedError(
-      message || "You may no longer manage branches, so this computer runs the branch no more.",
-      { name, remediation: "Ask someone who manages the project's code to grant you that." }
-    )
+  if (response?.status === 403) {
+    return new CopyClosedError("You may no longer manage branches: production deletes your copy.", {
+      branch,
+      remediation: "Ask someone who manages the project's code to grant you that.",
+    })
   }
-  return apiFailure(doing, response?.status, message || errorText(error))
+  return apiFailure("keep your copy open", response?.status, message)
 }
 
 /** The data of a result, or why production refused. */
@@ -216,18 +180,22 @@ function answer<T>(
 ): T {
   if (result.error === undefined && result.data !== undefined) return result.data
 
-  const body = bodyOf(result.error)
-  throw apiFailure(
-    doing,
-    result.response?.status,
-    typeof body.error === "string" ? body.error : errorText(result.error)
-  )
+  const { message, code } = refusalOf(result.error)
+  if (code === "branch.copy_open") throw new CopyOpenError(message)
+  throw apiFailure(doing, result.response?.status, message)
 }
 
-/** Production's answer to a refused request: the client wraps it in an error of its own. */
-function bodyOf(error: unknown): { readonly error?: unknown; readonly code?: unknown } {
-  const body = isSixbApiError(error) ? error.body : error
-  return typeof body === "object" && body !== null ? body : {}
+/** What production said as it refused: the client wraps its answer in an error of its own. */
+function refusalOf(error: unknown): { readonly message: string; readonly code?: unknown } {
+  const answered = isSixbApiError(error) ? error.body : error
+  const body = (typeof answered === "object" && answered !== null ? answered : {}) as {
+    readonly error?: unknown
+    readonly code?: unknown
+  }
+  return {
+    message: typeof body.error === "string" ? body.error : errorText(error),
+    code: body.code,
+  }
 }
 
 function apiFailure(doing: string, status: number | undefined, message: string): SixbCliError {
@@ -265,14 +233,14 @@ function plain(message: string): string {
 }
 
 /**
- * Production's "runs on Ada's machine (ada-mbp) since <ISO time>", its time made an age, and
+ * Production's "Ada runs 'feature/x' on ada-mbp since <ISO time>.", its time made an age, and
  * without its own advice: the CLI's remediation says what to do.
  */
-function held(message: string): string {
+function opened(message: string): string {
   return plain(message)
     .replace(
-      / since (\d{4}-\d{2}-\d{2}T[\d:.]+Z)/,
-      (_, at: string) => `, attached ${age(Date.parse(at))}`
+      / since (\d{4}-\d{2}-\d{2}T[\d:.]+Z)\./,
+      (_, at: string) => `, started ${age(Date.parse(at))}.`
     )
-    .replace(/\s*Wait until they stop, or take it over to end theirs\.$/, "")
+    .replace(/ Stop it there first\./, "")
 }

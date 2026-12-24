@@ -564,6 +564,7 @@ export const postgresStorageMigrations = defineStorageMigrations<PostgresMigrati
     pgSql("155-event-log-upgrade", eventLogUpgradeSql),
     pgSql("156-run-logs", runLogsSql),
     pgSql("157-broker", brokerSql),
+    pgSql("158-hosted-branch-copies", hostedBranchCopiesSql),
   ],
 })
 
@@ -769,3 +770,4 @@ import eventLogSql from "./migrations/154-event-log.sql" with { type: "text" }
 import eventLogUpgradeSql from "./migrations/155-event-log-upgrade.sql" with { type: "text" }
 import runLogsSql from "./migrations/156-run-logs.sql" with { type: "text" }
 import brokerSql from "./migrations/157-broker.sql" with { type: "text" }
+import hostedBranchCopiesSql from "./migrations/158-hosted-branch-copies.sql" with { type: "text" }

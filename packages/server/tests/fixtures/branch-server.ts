@@ -1,9 +1,9 @@
 import { ada, branchApp, projectId } from "../branch-shop"
 
 // A branch production runs, served from a process on the branch as production starts one
-// (`SIXB_BRANCH` set): what production's side of the handover reaches over HTTP. It prints the
-// branch's URL, and the URL of Ada's groups there, which nothing on the branch's API shows to
-// production. It stops when its parent closes its stdin.
+// (`SIXB_BRANCH` and `SIXB_BRANCH_COPY` set): what production's side of the handover reaches over
+// HTTP. It prints the branch's URL, and the URL of Ada's groups there, which nothing on the
+// branch's API shows to production. It stops when its parent closes its stdin.
 
 const branch = await branchApp()
 await branch.server.start()

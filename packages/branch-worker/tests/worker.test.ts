@@ -1,20 +1,24 @@
 import { describe, expect, jest, test } from "bun:test"
 import { InMemoryStorage, type SixbHostView } from "@sixb/core"
 import { branchesUnavailable, branchSandboxUnavailable } from "@sixb/core/internal/branches"
-import type { HostedBranchAttachmentRecord } from "@sixb/core/storage"
 import { BRANCH_TICK_MS } from "../src/held-branch"
 import { BRANCH_UNUSED_MS, BranchWorker } from "../src/worker"
 import {
+  copied,
+  copyOf,
   flush,
+  gate,
   hold,
   NAME,
   pass,
   projectId,
   ready,
+  replaceStore,
   row,
   settings,
   settled,
   setup,
+  storeWith,
   until,
   useLab,
 } from "./helpers/lab"
@@ -31,9 +35,9 @@ function hostWith(host: SixbHostView, overrides: Partial<SixbHostView>): SixbHos
 }
 
 describe("the branch worker", () => {
-  // A branch is its data and its sandbox: one nobody used for 14 days goes whole, as a delete
+  // A branch is its copies and its sandbox: one nobody used for 14 days goes whole, as a delete
   // does. Guard check: drop the `unused` case from `settleStopped` (`worker.ts`).
-  test("deletes a branch nobody used for 14 days: its sandbox, its data and its row", async () => {
+  test("deletes a branch nobody used for 14 days: its sandbox, its copies and its row", async () => {
     const { host, bo, lab } = await setup({ resumable: true })
     const held = await hold(host)
     const opened = await ready(host)
@@ -52,15 +56,13 @@ describe("the branch worker", () => {
     expect(await host.storage.branches?.list()).toEqual([])
   })
 
-  // A machine on the branch's data uses it, whatever the row says of its last use: its lease, or
-  // one a refresh revoked that it runs on until its next renewal. Guard check: drop
-  // `!onItsData(branch, now)` from `settleStopped` (`worker.ts`); for the 13 days, compare
-  // `lastSeenAt` to a shorter bound.
+  // Whoever runs the branch on their computer uses it, though its preview was never opened since.
+  // Guard check: leave the copies' use out of `unused` in `settleStopped` (`worker.ts`); for the 13
+  // days, compare to a shorter bound.
   test.each([
-    ["used 13 days ago", BRANCH_UNUSED_MS - DAY_MS, null],
-    ["unused for 14 days while a machine holds its lease", BRANCH_UNUSED_MS, "live"],
-    ["unused for 14 days while a machine runs on a revoked lease", BRANCH_UNUSED_MS, "revoked"],
-  ] as const)("keeps a branch %s", async (_, unusedMs, lease) => {
+    ["used 13 days ago", BRANCH_UNUSED_MS - DAY_MS, false],
+    ["whose preview nobody used for 14 days while Bo runs it", BRANCH_UNUSED_MS, true],
+  ] as const)("keeps a branch %s", async (_, unusedMs, running) => {
     const { host, bo, storage } = await setup()
     const held = await hold(host)
     await ready(host)
@@ -69,15 +71,7 @@ describe("the branch worker", () => {
 
     jest.setSystemTime(Date.now() + unusedMs + 60_000)
     const now = new Date()
-    const attachment: HostedBranchAttachmentRecord = {
-      id: "att_bo",
-      secretHash: "0".repeat(64),
-      userId: "usr_bo",
-      machine: "bo-laptop",
-      attachedAt: now,
-      expiresAt: new Date(now.getTime() + 60_000),
-      revokedAt: lease === "revoked" ? now : null,
-    }
+    if (running) await bo.branches.copies.create(NAME)
     // Left saying it runs by a worker that died holding it: the word the worker writes on its row
     // shows it looked at the branch.
     await storage.hostedBranches.update(
@@ -86,7 +80,6 @@ describe("the branch worker", () => {
         state: "ready",
         owner: "branch-worker-gone",
         leaseExpiresAt: new Date(now.getTime() - 1),
-        ...(lease ? { attachment } : {}),
       }
     )
 
@@ -101,11 +94,10 @@ describe("the branch worker", () => {
     expect(looked).toMatchObject({ wanted: "stopped", state: "stopped", owner: null })
   })
 
-  // A branch is its data first: once created, a worker that could run no sandbox copies it, then
-  // lets it go. Guard check: drop the `copyWanted` case from `workOf` (`worker.ts`), and nothing
-  // copies it; or drop the let-go of a branch not wanted running from `tick` (`held-branch.ts`),
-  // and the hold opens a sandbox it has no repository for.
-  test("copies a created branch's data without a repository or a sandbox, then lets it go", async () => {
+  // A branch is its copies first: a worker that could run no sandbox makes them all the same.
+  // Guard check: start `copies` only with a repository in `start` (`worker.ts`); or have `workOf`
+  // hold a branch not wanted running, and the hold opens a sandbox it has no repository for.
+  test("copies production for a created branch without a repository or a sandbox", async () => {
     const { host, lab } = await setup({
       started: false,
       host: { source: undefined, sandboxes: undefined },
@@ -113,52 +105,68 @@ describe("the branch worker", () => {
 
     const worker = new BranchWorker(host, options)
     await worker.start()
-    const copied = await until(
-      row(host),
-      (branch) => branch?.data !== null && branch?.owner === null
-    )
+    const copy = await copied(host)
+    await pass(BRANCH_TICK_MS * 3)
     await settled(worker.stop())
 
-    expect(copied).toMatchObject({
+    expect(copy).toMatchObject({ error: null, runtime: null })
+    expect(lab.data.slice(-3)).toEqual(["create storage", "create lake", "create files"])
+    expect(await row(host)()).toMatchObject({
       wanted: "stopped",
       state: "stopped",
       error: null,
-      copyError: null,
       sandbox: null,
-      attachment: null,
+      owner: null,
       leaseExpiresAt: null,
     })
-    expect(copied?.data?.takenAt).toBeInstanceOf(Date)
-    expect(lab.data.slice(-3)).toEqual(["create storage", "create lake", "create files"])
+  })
+
+  // Its sandbox runs on its copy: a large one once had it cloned, then waiting, for nothing.
+  // Guard check: drop `!copy?.takenAt` from `workOf` (`worker.ts`).
+  test("makes a started branch's sandbox only once its copy is made", async () => {
+    const { lab, host } = await setup()
+    const large = gate()
+    lab.copyGate = large.held
+
+    const worker = new BranchWorker(host, options)
+    await worker.start()
+    await until(
+      async () => lab.data,
+      (calls) => calls.includes("create storage")
+    )
+    await pass(BRANCH_TICK_MS * 3)
+    expect(lab.created).toEqual([])
+    expect(await row(host)()).toMatchObject({ wanted: "running", owner: null })
+
+    large.open()
+    await ready(host)
+    await settled(worker.stop())
+    expect(lab.created).toHaveLength(1)
   })
 
   // A started branch whose copy failed was once stopped, so the copy asked again brought no
-  // preview back; then claimed again at every poll. Guard check: close with
-  // `{ wanted: "stopped" }` on a `copyError` in `tick` (`held-branch.ts`), or drop the `copyError`
-  // case from `workOf` (`worker.ts`).
+  // preview back; then claimed again at every poll. Guard check: write `wanted: "stopped"` in
+  // `settleStopped`, or drop `!copy?.takenAt` from `workOf` (`worker.ts`).
   test("keeps a started branch whose copy failed wanted running, unclaimed, until asked again", async () => {
-    const { host, lab, bo } = await setup()
-    const rows = host.storage.hostedBranches!
-    const update = rows.update.bind(rows)
+    const { host, lab, bo, storage } = await setup()
     let claims = 0
-    rows.update = async (input, changes) => {
-      if (typeof changes.owner === "string") claims += 1
-      return update(input, changes)
-    }
+    replaceStore(storage, "hostedBranches", (rows) =>
+      storeWith(rows, {
+        update: async (input, changes) => {
+          if (typeof changes.owner === "string") claims += 1
+          return rows.update(input, changes)
+        },
+      })
+    )
     lab.dropFailure = new Error("lock timeout")
 
     const worker = new BranchWorker(host, options)
     await worker.start()
-    const failed = await until(
-      row(host),
-      (branch) => branch?.copyError !== null && branch?.owner === null
-    )
-    const claimed = claims
+    await until(copyOf(host), (copy) => copy?.error === "lock timeout")
     await pass(BRANCH_TICK_MS * 5)
 
-    expect(failed).toMatchObject({ wanted: "running", copyError: "lock timeout", data: null })
-    expect(claimed).toBe(1)
-    expect(claims).toBe(claimed)
+    expect(await row(host)()).toMatchObject({ wanted: "running", state: "stopped", error: null })
+    expect(claims).toBe(0)
     expect(lab.created).toEqual([])
 
     // Asked again, it is copied, then runs in its sandbox: nobody starts it again.
@@ -166,42 +174,34 @@ describe("the branch worker", () => {
     await ready(host)
     await settled(worker.stop())
 
+    expect(claims).toBe(1)
     expect(lab.started).toHaveLength(1)
   })
 
-  // A copy that fails is the data's failure, not its runtime's, and waits to be asked for again.
-  // Guard check: rethrow from the `catch` of `copy` (`held-branch.ts`), and the runtime fails in
-  // its stead; or drop `copyError === null` from `copyWanted`, and the copy is taken again at once.
-  test("says why its copy failed apart from its runtime, and copies again only once asked", async () => {
+  // Why its sandbox failed is its runtime's, and a copy says its own. Guard check: write the copy's
+  // error on the branch's row in `makeCopy` (`copies.ts`), or drop the `failed` case from
+  // `settleStopped` (`worker.ts`).
+  test("keeps why its runtime failed apart from why its copy did", async () => {
     const { host, lab, bo } = await setup()
     lab.checkoutFailure = { step: "git clone", stderr: "fatal: unable to access the repository" }
     const held = await hold(host)
     await settled(held.life)
     const failed = await row(host)()
-    expect(failed).toMatchObject({ wanted: "stopped", state: "failed", copyError: null })
+    expect(failed).toMatchObject({ wanted: "stopped", state: "failed" })
+    expect((await copyOf(host)())?.error).toBeNull()
 
     lab.dropFailure = new Error("lock timeout")
-    jest.advanceTimersByTime(1_000)
     await bo.branches.refresh(NAME)
     const worker = new BranchWorker(host, options)
     await worker.start()
-    const refused = await until(row(host), (branch) => branch?.copyError !== null)
-    const drops = lab.drops
-    await pass(BRANCH_TICK_MS * 5)
-
-    expect(refused).toMatchObject({
-      copyError: "lock timeout",
-      data: null,
-      state: "failed",
-      error: failed?.error,
-    })
-    expect(lab.drops).toBe(drops)
+    await until(copyOf(host), (copy) => copy?.error === "lock timeout")
+    await pass(BRANCH_TICK_MS * 3)
+    expect(await row(host)()).toMatchObject({ state: "failed", error: failed?.error })
 
     await bo.branches.refresh(NAME)
-    const copied = await until(row(host), (branch) => branch?.data !== null)
+    await copied(host)
     await settled(worker.stop())
-
-    expect(copied).toMatchObject({ copyError: null, state: "failed", error: failed?.error })
+    expect(await row(host)()).toMatchObject({ state: "failed", error: failed?.error })
   })
 
   // A worker that died holding a branch left it saying it runs. Guard check: drop the write of
@@ -214,7 +214,6 @@ describe("the branch worker", () => {
         wanted: "stopped",
         state: "ready",
         url: "http://127.0.0.1:20000",
-        data: { takenAt: new Date() },
         owner: "branch-worker-gone",
         leaseExpiresAt: new Date(Date.now() - 1),
       }
@@ -251,7 +250,8 @@ describe("the branch worker", () => {
   })
 
   // A delete once swallowed a failed destroy and dropped the row: the sandbox ran on, unknown.
-  // Guard check: catch the error of `this.sandbox?.destroy()` in `teardown` (`held-branch.ts`).
+  // Guard check: catch the error of `this.sandbox?.destroy()` in `teardown` (`held-branch.ts`), or
+  // write `owner: null` with the error in `failed`.
   test("keeps a branch whose sandbox it could not destroy, and destroys it on the next claim", async () => {
     const { host, lab, bo } = await setup({ resumable: true })
     const held = await hold(host)
@@ -262,10 +262,13 @@ describe("the branch worker", () => {
     const failed = await until(row(host), (branch) => branch?.error !== null)
     await settled(held.life)
     expect(failed).toMatchObject({ wanted: "deleted", owner: expect.any(String) })
-    expect(lab.destroyed).toEqual([])
 
+    // Minutes later, not at every tick: once it was tried again every 3 s, for good.
     const worker = new BranchWorker(host, options)
     await worker.start()
+    await pass(60_000)
+    expect(lab.destroyed).toEqual([])
+
     await until(row(host), (branch) => branch === null)
     await settled(worker.stop())
     expect(lab.destroyed).toEqual([failed?.sandbox as string])
@@ -296,20 +299,29 @@ describe("the branch worker", () => {
     expect(lab.resumed).toEqual([])
   })
 
-  // A delete whose drop failed once read `stopped`: the schema and role stayed, and nobody tried
-  // again. Guard check: let a failed teardown fall through to the failure write in `failed`.
-  test("tries a failed delete again until the branch is gone", async () => {
+  // A branch's row names the copies production still holds: one that cannot be dropped yet keeps it,
+  // wanted deleted. Guard check: delete the row whatever `copies` holds in `drop` (`worker.ts`),
+  // and have the storage's `delete` allow it.
+  test("deletes a branch only once production dropped each of its copies", async () => {
     const { host, lab, bo } = await setup()
+    await hold(host)
+    await ready(host)
+    await bo.branches.copies.create(NAME)
+    await copied(host, { kind: "person", userId: "usr_bo" })
     lab.dropFailure = new Error("lock timeout")
-    await bo.branches.delete(NAME)
 
+    await bo.branches.delete(NAME)
     const worker = new BranchWorker(host, options)
     await worker.start()
-    const failed = await until(row(host), (branch) => branch?.error !== null)
-    expect(failed).toMatchObject({ wanted: "deleted", owner: expect.any(String) })
+    const left = () => host.storage.hostedBranches!.listCopies({ projectId })
+    await until(left, (copies) => copies.length === 1 && copies[0]?.error === "lock timeout")
+    await pass(BRANCH_TICK_MS * 3)
+    expect(await row(host)()).toMatchObject({ wanted: "deleted" })
 
     await until(row(host), (branch) => branch === null)
     await settled(worker.stop())
+    expect(await left()).toEqual([])
+    expect(await host.storage.branches?.list()).toEqual([])
   })
 
   // On SIGTERM the worker sat out its whole drain with every sandbox up, past the 10-30 s a
@@ -329,13 +341,16 @@ describe("the branch worker", () => {
     expect(await row(host)()).toMatchObject({ wanted: "running", state: "stopped", owner: null })
   })
 
-  // Guard check: drop the `stopping` case from `failed` (`held-branch.ts`): the branch fails.
-  test("puts a branch back, not failed, when it drains during the branch's copy", async () => {
-    const { host, lab } = await setup()
-    let release: () => void = () => {}
-    lab.copyGate = new Promise<void>((resolve) => {
-      release = resolve
+  // A copy is long, and lost if it is cut short: a drain waits for it, as long as it may. Guard
+  // check: leave `copies` out of `drain` (`worker.ts`).
+  test("waits for the copy under way as it drains", async () => {
+    // Without a repository: a read of the remote under way would hold the drain too.
+    const { host, lab } = await setup({
+      started: false,
+      host: { source: undefined, sandboxes: undefined },
     })
+    const large = gate()
+    lab.copyGate = large.held
     const worker = new BranchWorker(host, options)
     await worker.start()
     await until(
@@ -343,9 +358,32 @@ describe("the branch worker", () => {
       (data) => data.includes("create storage")
     )
 
+    let ended = false
+    const drained = worker.drain().finally(() => {
+      ended = true
+    })
+    await pass(BRANCH_TICK_MS * 3)
+    expect(ended).toBe(false)
+
+    large.open()
+    await settled(drained)
+
+    expect(await drained).toBe(true)
+    expect(await copyOf(host)()).toMatchObject({ takenAt: expect.any(Date), error: null })
+  })
+
+  // Guard check: drop the `stopping` case from `failed` (`held-branch.ts`): the branch fails.
+  test("puts a branch back, not failed, when it drains during the branch's checkout", async () => {
+    const { host, lab } = await setup()
+    const clone = gate()
+    lab.createGate = clone.held
+    const worker = new BranchWorker(host, options)
+    await worker.start()
+    await until(row(host), (branch) => branch?.state === "starting")
+
     const drained = worker.drain()
     await flush()
-    release()
+    clone.open()
     await settled(drained)
 
     expect(await drained).toBe(true)
@@ -353,28 +391,8 @@ describe("the branch worker", () => {
       wanted: "running",
       state: "stopped",
       error: null,
-      copyError: null,
       owner: null,
     })
-  })
-
-  // A delete that kept failing was tried again every 3 s, for good. Guard check: write
-  // `owner: null` with the error in `failed` (`held-branch.ts`).
-  test("tries a failing delete again minutes later, not at every tick", async () => {
-    const { host, lab, bo } = await setup()
-    lab.dropsFail = true
-    await bo.branches.delete(NAME)
-
-    const worker = new BranchWorker(host, options)
-    await worker.start()
-    await until(row(host), (branch) => branch?.error !== null)
-    const first = lab.drops
-    await pass(60_000)
-    expect(lab.drops).toBe(first)
-
-    await pass(2 * 60_000)
-    expect(lab.drops).toBe(first + 1)
-    await settled(worker.stop())
   })
 
   // A worker stopping mid-pass once claimed the branch its own hold had just let go, and made a
@@ -383,12 +401,9 @@ describe("the branch worker", () => {
     const { lab, host } = await setup()
     const rows = host.storage.hostedBranches!
     const list = rows.list.bind(rows)
-    let release: () => void = () => {}
-    const gate = new Promise<void>((resolve) => {
-      release = resolve
-    })
+    const slow = gate()
     rows.list = async (input) => {
-      await gate
+      await slow.held
       return list(input)
     }
 
@@ -396,7 +411,7 @@ describe("the branch worker", () => {
     await worker.start()
     await flush()
     const stopping = worker.stop()
-    release()
+    slow.open()
     await settled(stopping)
 
     expect(lab.created).toEqual([])
@@ -410,7 +425,7 @@ describe("the branch worker", () => {
     const { lab, host, storage } = await setup()
     await storage.hostedBranches.update(
       { projectId, name: NAME, at: new Date() },
-      { remoteCommit: null, data: { takenAt: new Date() } }
+      { remoteCommit: null }
     )
     const rows = host.storage.hostedBranches!
     const update = rows.update.bind(rows)
@@ -420,13 +435,14 @@ describe("the branch worker", () => {
 
     const worker = new BranchWorker(host, options)
     await worker.start()
+    await copied(host)
     await pass(BRANCH_TICK_MS * 5)
     await settled(worker.stop())
 
     expect(lab.created).toEqual([])
   })
 
-  // A branch's data needs production's providers alone: a worker with no repository or sandbox
+  // A branch's copies need production's providers alone: a worker with no repository or sandbox
   // factory still copies, and only a start is refused. Guard check: have `unmetRequirement` ask
   // `branchSandboxUnavailable` too (`worker.ts`).
   test("needs production's PostgreSQL and providers that branch, and nothing a sandbox needs", async () => {
@@ -451,7 +467,7 @@ describe("the branch worker", () => {
   })
 })
 
-// What a branch's sandbox needs on top of its data: a start asks it first, and a sandbox opened
+// What a branch's sandbox needs on top of its copy: a start asks it first, and a sandbox opened
 // without it fails the branch's runtime, saying so.
 describe("a branch's sandbox", () => {
   test("needs the repository and a sandbox factory", async () => {
@@ -474,7 +490,7 @@ describe("a branch's sandbox", () => {
     expect(branchSandboxUnavailable(host, "development")?.message).toContain(
       "recipe without env (it sets OPENAI_API_KEY)"
     )
-    // A start asks it first: the branch, created, keeps its data and never runs in its sandbox.
+    // A start asks it first: the branch, created, keeps its copy and never runs in its sandbox.
     let refused: unknown = null
     try {
       await bo.branches.start(NAME)

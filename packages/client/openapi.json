@@ -25516,92 +25516,165 @@
                             "type": "string",
                             "nullable": true
                           },
-                          "attachment": {
-                            "type": "object",
-                            "properties": {
-                              "userId": {
-                                "type": "string"
-                              },
-                              "machine": {
-                                "type": "string"
-                              },
-                              "attachedAt": {
-                                "type": "string"
-                              },
-                              "expiresAt": {
-                                "type": "string"
-                              }
-                            },
-                            "required": ["userId", "machine", "attachedAt", "expiresAt"],
-                            "additionalProperties": false,
-                            "nullable": true
-                          },
-                          "revokedAttachment": {
-                            "type": "object",
-                            "properties": {
-                              "userId": {
-                                "type": "string"
-                              },
-                              "machine": {
-                                "type": "string"
-                              },
-                              "attachedAt": {
-                                "type": "string"
-                              },
-                              "expiresAt": {
-                                "type": "string"
-                              }
-                            },
-                            "required": ["userId", "machine", "attachedAt", "expiresAt"],
-                            "additionalProperties": false,
-                            "nullable": true
-                          },
                           "previewUrl": {
                             "type": "string",
                             "nullable": true
                           },
-                          "data": {
-                            "anyOf": [
-                              {
-                                "type": "object",
-                                "properties": {
-                                  "state": {
-                                    "type": "string",
-                                    "enum": ["copying"]
-                                  }
+                          "copies": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "name": {
+                                  "type": "string"
                                 },
-                                "required": ["state"],
-                                "additionalProperties": false
-                              },
-                              {
-                                "type": "object",
-                                "properties": {
-                                  "state": {
-                                    "type": "string",
-                                    "enum": ["ready"]
+                                "branch": {
+                                  "type": "string"
+                                },
+                                "holder": {
+                                  "anyOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "enum": ["preview"]
+                                        }
+                                      },
+                                      "required": ["kind"],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "enum": ["person"]
+                                        },
+                                        "userId": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": ["kind", "userId"],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "enum": ["agent"]
+                                        },
+                                        "threadId": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": ["kind", "threadId"],
+                                      "additionalProperties": false
+                                    }
+                                  ]
+                                },
+                                "requestedBy": {
+                                  "type": "string"
+                                },
+                                "data": {
+                                  "anyOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "state": {
+                                          "type": "string",
+                                          "enum": ["copying"]
+                                        },
+                                        "startedAt": {
+                                          "type": "string",
+                                          "nullable": true
+                                        }
+                                      },
+                                      "required": ["state", "startedAt"],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "state": {
+                                          "type": "string",
+                                          "enum": ["ready"]
+                                        },
+                                        "takenAt": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": ["state", "takenAt"],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "state": {
+                                          "type": "string",
+                                          "enum": ["failed"]
+                                        },
+                                        "error": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": ["state", "error"],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "state": {
+                                          "type": "string",
+                                          "enum": ["deleting"]
+                                        },
+                                        "error": {
+                                          "type": "string",
+                                          "nullable": true
+                                        }
+                                      },
+                                      "required": ["state", "error"],
+                                      "additionalProperties": false
+                                    }
+                                  ]
+                                },
+                                "runtime": {
+                                  "type": "object",
+                                  "properties": {
+                                    "userId": {
+                                      "type": "string"
+                                    },
+                                    "machine": {
+                                      "type": "string"
+                                    },
+                                    "openedAt": {
+                                      "type": "string"
+                                    }
                                   },
-                                  "takenAt": {
-                                    "type": "string"
-                                  }
+                                  "required": ["userId", "machine", "openedAt"],
+                                  "additionalProperties": false,
+                                  "nullable": true
                                 },
-                                "required": ["state", "takenAt"],
-                                "additionalProperties": false
+                                "createdAt": {
+                                  "type": "string"
+                                },
+                                "lastUsedAt": {
+                                  "type": "string"
+                                }
                               },
-                              {
-                                "type": "object",
-                                "properties": {
-                                  "state": {
-                                    "type": "string",
-                                    "enum": ["failed"]
-                                  },
-                                  "error": {
-                                    "type": "string"
-                                  }
-                                },
-                                "required": ["state", "error"],
-                                "additionalProperties": false
-                              }
-                            ]
+                              "required": [
+                                "name",
+                                "branch",
+                                "holder",
+                                "requestedBy",
+                                "data",
+                                "runtime",
+                                "createdAt",
+                                "lastUsedAt"
+                              ],
+                              "additionalProperties": false
+                            }
                           },
                           "claimed": {
                             "type": "boolean"
@@ -25624,10 +25697,8 @@
                           "remoteError",
                           "notices",
                           "remoteCommit",
-                          "attachment",
-                          "revokedAttachment",
                           "previewUrl",
-                          "data",
+                          "copies",
                           "claimed",
                           "openedAt",
                           "lastSeenAt"
@@ -25749,8 +25820,8 @@
         }
       },
       "post": {
-        "summary": "Create a branch of production's data for a git branch",
-        "description": "Production branches its data, as it is now, in its own providers: the branch reads `copying` until it is done. A branch that exists stays as it is, except one whose copy failed, which is copied again. Nothing runs it yet: start it, or run it on a computer with `sixb dev --branch`.",
+        "summary": "Create a git branch's preview, on its own copy of production",
+        "description": "Production copies its data, as it is now, in its own providers: the preview's copy reads `copying` until it is done. A preview that exists stays as it is, except one whose copy failed, which is copied again. Nothing runs yet: start it.",
         "tags": ["Branches"],
         "operationId": "createBranch",
         "security": [
@@ -25880,92 +25951,165 @@
                       "type": "string",
                       "nullable": true
                     },
-                    "attachment": {
-                      "type": "object",
-                      "properties": {
-                        "userId": {
-                          "type": "string"
-                        },
-                        "machine": {
-                          "type": "string"
-                        },
-                        "attachedAt": {
-                          "type": "string"
-                        },
-                        "expiresAt": {
-                          "type": "string"
-                        }
-                      },
-                      "required": ["userId", "machine", "attachedAt", "expiresAt"],
-                      "additionalProperties": false,
-                      "nullable": true
-                    },
-                    "revokedAttachment": {
-                      "type": "object",
-                      "properties": {
-                        "userId": {
-                          "type": "string"
-                        },
-                        "machine": {
-                          "type": "string"
-                        },
-                        "attachedAt": {
-                          "type": "string"
-                        },
-                        "expiresAt": {
-                          "type": "string"
-                        }
-                      },
-                      "required": ["userId", "machine", "attachedAt", "expiresAt"],
-                      "additionalProperties": false,
-                      "nullable": true
-                    },
                     "previewUrl": {
                       "type": "string",
                       "nullable": true
                     },
-                    "data": {
-                      "anyOf": [
-                        {
-                          "type": "object",
-                          "properties": {
-                            "state": {
-                              "type": "string",
-                              "enum": ["copying"]
-                            }
+                    "copies": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
                           },
-                          "required": ["state"],
-                          "additionalProperties": false
-                        },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "state": {
-                              "type": "string",
-                              "enum": ["ready"]
+                          "branch": {
+                            "type": "string"
+                          },
+                          "holder": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": ["preview"]
+                                  }
+                                },
+                                "required": ["kind"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": ["person"]
+                                  },
+                                  "userId": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": ["kind", "userId"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": ["agent"]
+                                  },
+                                  "threadId": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": ["kind", "threadId"],
+                                "additionalProperties": false
+                              }
+                            ]
+                          },
+                          "requestedBy": {
+                            "type": "string"
+                          },
+                          "data": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "state": {
+                                    "type": "string",
+                                    "enum": ["copying"]
+                                  },
+                                  "startedAt": {
+                                    "type": "string",
+                                    "nullable": true
+                                  }
+                                },
+                                "required": ["state", "startedAt"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "state": {
+                                    "type": "string",
+                                    "enum": ["ready"]
+                                  },
+                                  "takenAt": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": ["state", "takenAt"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "state": {
+                                    "type": "string",
+                                    "enum": ["failed"]
+                                  },
+                                  "error": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": ["state", "error"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "state": {
+                                    "type": "string",
+                                    "enum": ["deleting"]
+                                  },
+                                  "error": {
+                                    "type": "string",
+                                    "nullable": true
+                                  }
+                                },
+                                "required": ["state", "error"],
+                                "additionalProperties": false
+                              }
+                            ]
+                          },
+                          "runtime": {
+                            "type": "object",
+                            "properties": {
+                              "userId": {
+                                "type": "string"
+                              },
+                              "machine": {
+                                "type": "string"
+                              },
+                              "openedAt": {
+                                "type": "string"
+                              }
                             },
-                            "takenAt": {
-                              "type": "string"
-                            }
+                            "required": ["userId", "machine", "openedAt"],
+                            "additionalProperties": false,
+                            "nullable": true
                           },
-                          "required": ["state", "takenAt"],
-                          "additionalProperties": false
+                          "createdAt": {
+                            "type": "string"
+                          },
+                          "lastUsedAt": {
+                            "type": "string"
+                          }
                         },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "state": {
-                              "type": "string",
-                              "enum": ["failed"]
-                            },
-                            "error": {
-                              "type": "string"
-                            }
-                          },
-                          "required": ["state", "error"],
-                          "additionalProperties": false
-                        }
-                      ]
+                        "required": [
+                          "name",
+                          "branch",
+                          "holder",
+                          "requestedBy",
+                          "data",
+                          "runtime",
+                          "createdAt",
+                          "lastUsedAt"
+                        ],
+                        "additionalProperties": false
+                      }
                     },
                     "claimed": {
                       "type": "boolean"
@@ -25988,10 +26132,8 @@
                     "remoteError",
                     "notices",
                     "remoteCommit",
-                    "attachment",
-                    "revokedAttachment",
                     "previewUrl",
-                    "data",
+                    "copies",
                     "claimed",
                     "openedAt",
                     "lastSeenAt"
@@ -26055,7 +26197,7 @@
         }
       },
       "delete": {
-        "summary": "Delete a branch: its sandbox and its data",
+        "summary": "Delete a branch: its sandbox, and all of its copies of production",
         "tags": ["Branches"],
         "operationId": "deleteBranch",
         "security": [
@@ -26150,92 +26292,165 @@
                       "type": "string",
                       "nullable": true
                     },
-                    "attachment": {
-                      "type": "object",
-                      "properties": {
-                        "userId": {
-                          "type": "string"
-                        },
-                        "machine": {
-                          "type": "string"
-                        },
-                        "attachedAt": {
-                          "type": "string"
-                        },
-                        "expiresAt": {
-                          "type": "string"
-                        }
-                      },
-                      "required": ["userId", "machine", "attachedAt", "expiresAt"],
-                      "additionalProperties": false,
-                      "nullable": true
-                    },
-                    "revokedAttachment": {
-                      "type": "object",
-                      "properties": {
-                        "userId": {
-                          "type": "string"
-                        },
-                        "machine": {
-                          "type": "string"
-                        },
-                        "attachedAt": {
-                          "type": "string"
-                        },
-                        "expiresAt": {
-                          "type": "string"
-                        }
-                      },
-                      "required": ["userId", "machine", "attachedAt", "expiresAt"],
-                      "additionalProperties": false,
-                      "nullable": true
-                    },
                     "previewUrl": {
                       "type": "string",
                       "nullable": true
                     },
-                    "data": {
-                      "anyOf": [
-                        {
-                          "type": "object",
-                          "properties": {
-                            "state": {
-                              "type": "string",
-                              "enum": ["copying"]
-                            }
+                    "copies": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
                           },
-                          "required": ["state"],
-                          "additionalProperties": false
-                        },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "state": {
-                              "type": "string",
-                              "enum": ["ready"]
+                          "branch": {
+                            "type": "string"
+                          },
+                          "holder": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": ["preview"]
+                                  }
+                                },
+                                "required": ["kind"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": ["person"]
+                                  },
+                                  "userId": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": ["kind", "userId"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": ["agent"]
+                                  },
+                                  "threadId": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": ["kind", "threadId"],
+                                "additionalProperties": false
+                              }
+                            ]
+                          },
+                          "requestedBy": {
+                            "type": "string"
+                          },
+                          "data": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "state": {
+                                    "type": "string",
+                                    "enum": ["copying"]
+                                  },
+                                  "startedAt": {
+                                    "type": "string",
+                                    "nullable": true
+                                  }
+                                },
+                                "required": ["state", "startedAt"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "state": {
+                                    "type": "string",
+                                    "enum": ["ready"]
+                                  },
+                                  "takenAt": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": ["state", "takenAt"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "state": {
+                                    "type": "string",
+                                    "enum": ["failed"]
+                                  },
+                                  "error": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": ["state", "error"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "state": {
+                                    "type": "string",
+                                    "enum": ["deleting"]
+                                  },
+                                  "error": {
+                                    "type": "string",
+                                    "nullable": true
+                                  }
+                                },
+                                "required": ["state", "error"],
+                                "additionalProperties": false
+                              }
+                            ]
+                          },
+                          "runtime": {
+                            "type": "object",
+                            "properties": {
+                              "userId": {
+                                "type": "string"
+                              },
+                              "machine": {
+                                "type": "string"
+                              },
+                              "openedAt": {
+                                "type": "string"
+                              }
                             },
-                            "takenAt": {
-                              "type": "string"
-                            }
+                            "required": ["userId", "machine", "openedAt"],
+                            "additionalProperties": false,
+                            "nullable": true
                           },
-                          "required": ["state", "takenAt"],
-                          "additionalProperties": false
+                          "createdAt": {
+                            "type": "string"
+                          },
+                          "lastUsedAt": {
+                            "type": "string"
+                          }
                         },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "state": {
-                              "type": "string",
-                              "enum": ["failed"]
-                            },
-                            "error": {
-                              "type": "string"
-                            }
-                          },
-                          "required": ["state", "error"],
-                          "additionalProperties": false
-                        }
-                      ]
+                        "required": [
+                          "name",
+                          "branch",
+                          "holder",
+                          "requestedBy",
+                          "data",
+                          "runtime",
+                          "createdAt",
+                          "lastUsedAt"
+                        ],
+                        "additionalProperties": false
+                      }
                     },
                     "claimed": {
                       "type": "boolean"
@@ -26258,10 +26473,8 @@
                     "remoteError",
                     "notices",
                     "remoteCommit",
-                    "attachment",
-                    "revokedAttachment",
                     "previewUrl",
-                    "data",
+                    "copies",
                     "claimed",
                     "openedAt",
                     "lastSeenAt"
@@ -26327,8 +26540,8 @@
     },
     "/api/branches/start": {
       "post": {
-        "summary": "Run a branch's code in its sandbox, from its pushed git branch",
-        "description": "The branch runs once its data is copied, and stops after 20 minutes nobody reaches it. A branch whose copy failed waits for a create or a refresh.",
+        "summary": "Run a branch's preview in its sandbox, from its pushed git branch",
+        "description": "It runs once its copy of production is made, which this asks for when there is none or it failed, and stops after 20 minutes nobody reaches it.",
         "tags": ["Branches"],
         "operationId": "startBranch",
         "security": [
@@ -26458,92 +26671,165 @@
                       "type": "string",
                       "nullable": true
                     },
-                    "attachment": {
-                      "type": "object",
-                      "properties": {
-                        "userId": {
-                          "type": "string"
-                        },
-                        "machine": {
-                          "type": "string"
-                        },
-                        "attachedAt": {
-                          "type": "string"
-                        },
-                        "expiresAt": {
-                          "type": "string"
-                        }
-                      },
-                      "required": ["userId", "machine", "attachedAt", "expiresAt"],
-                      "additionalProperties": false,
-                      "nullable": true
-                    },
-                    "revokedAttachment": {
-                      "type": "object",
-                      "properties": {
-                        "userId": {
-                          "type": "string"
-                        },
-                        "machine": {
-                          "type": "string"
-                        },
-                        "attachedAt": {
-                          "type": "string"
-                        },
-                        "expiresAt": {
-                          "type": "string"
-                        }
-                      },
-                      "required": ["userId", "machine", "attachedAt", "expiresAt"],
-                      "additionalProperties": false,
-                      "nullable": true
-                    },
                     "previewUrl": {
                       "type": "string",
                       "nullable": true
                     },
-                    "data": {
-                      "anyOf": [
-                        {
-                          "type": "object",
-                          "properties": {
-                            "state": {
-                              "type": "string",
-                              "enum": ["copying"]
-                            }
+                    "copies": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
                           },
-                          "required": ["state"],
-                          "additionalProperties": false
-                        },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "state": {
-                              "type": "string",
-                              "enum": ["ready"]
+                          "branch": {
+                            "type": "string"
+                          },
+                          "holder": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": ["preview"]
+                                  }
+                                },
+                                "required": ["kind"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": ["person"]
+                                  },
+                                  "userId": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": ["kind", "userId"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": ["agent"]
+                                  },
+                                  "threadId": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": ["kind", "threadId"],
+                                "additionalProperties": false
+                              }
+                            ]
+                          },
+                          "requestedBy": {
+                            "type": "string"
+                          },
+                          "data": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "state": {
+                                    "type": "string",
+                                    "enum": ["copying"]
+                                  },
+                                  "startedAt": {
+                                    "type": "string",
+                                    "nullable": true
+                                  }
+                                },
+                                "required": ["state", "startedAt"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "state": {
+                                    "type": "string",
+                                    "enum": ["ready"]
+                                  },
+                                  "takenAt": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": ["state", "takenAt"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "state": {
+                                    "type": "string",
+                                    "enum": ["failed"]
+                                  },
+                                  "error": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": ["state", "error"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "state": {
+                                    "type": "string",
+                                    "enum": ["deleting"]
+                                  },
+                                  "error": {
+                                    "type": "string",
+                                    "nullable": true
+                                  }
+                                },
+                                "required": ["state", "error"],
+                                "additionalProperties": false
+                              }
+                            ]
+                          },
+                          "runtime": {
+                            "type": "object",
+                            "properties": {
+                              "userId": {
+                                "type": "string"
+                              },
+                              "machine": {
+                                "type": "string"
+                              },
+                              "openedAt": {
+                                "type": "string"
+                              }
                             },
-                            "takenAt": {
-                              "type": "string"
-                            }
+                            "required": ["userId", "machine", "openedAt"],
+                            "additionalProperties": false,
+                            "nullable": true
                           },
-                          "required": ["state", "takenAt"],
-                          "additionalProperties": false
+                          "createdAt": {
+                            "type": "string"
+                          },
+                          "lastUsedAt": {
+                            "type": "string"
+                          }
                         },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "state": {
-                              "type": "string",
-                              "enum": ["failed"]
-                            },
-                            "error": {
-                              "type": "string"
-                            }
-                          },
-                          "required": ["state", "error"],
-                          "additionalProperties": false
-                        }
-                      ]
+                        "required": [
+                          "name",
+                          "branch",
+                          "holder",
+                          "requestedBy",
+                          "data",
+                          "runtime",
+                          "createdAt",
+                          "lastUsedAt"
+                        ],
+                        "additionalProperties": false
+                      }
                     },
                     "claimed": {
                       "type": "boolean"
@@ -26566,10 +26852,8 @@
                     "remoteError",
                     "notices",
                     "remoteCommit",
-                    "attachment",
-                    "revokedAttachment",
                     "previewUrl",
-                    "data",
+                    "copies",
                     "claimed",
                     "openedAt",
                     "lastSeenAt"
@@ -26635,8 +26919,8 @@
     },
     "/api/branches/refresh": {
       "post": {
-        "summary": "Branch a branch's data again from production, discarding what it wrote",
-        "description": "A computer running the branch stops at its next renewal, and the copy waits for it. A sandbox running it starts again on the new copy.",
+        "summary": "Copy production again for a branch's preview, discarding what it wrote",
+        "description": "A running preview starts again on the new copy. The copies people run on their computers stay as they are.",
         "tags": ["Branches"],
         "operationId": "refreshBranch",
         "security": [
@@ -26766,92 +27050,165 @@
                       "type": "string",
                       "nullable": true
                     },
-                    "attachment": {
-                      "type": "object",
-                      "properties": {
-                        "userId": {
-                          "type": "string"
-                        },
-                        "machine": {
-                          "type": "string"
-                        },
-                        "attachedAt": {
-                          "type": "string"
-                        },
-                        "expiresAt": {
-                          "type": "string"
-                        }
-                      },
-                      "required": ["userId", "machine", "attachedAt", "expiresAt"],
-                      "additionalProperties": false,
-                      "nullable": true
-                    },
-                    "revokedAttachment": {
-                      "type": "object",
-                      "properties": {
-                        "userId": {
-                          "type": "string"
-                        },
-                        "machine": {
-                          "type": "string"
-                        },
-                        "attachedAt": {
-                          "type": "string"
-                        },
-                        "expiresAt": {
-                          "type": "string"
-                        }
-                      },
-                      "required": ["userId", "machine", "attachedAt", "expiresAt"],
-                      "additionalProperties": false,
-                      "nullable": true
-                    },
                     "previewUrl": {
                       "type": "string",
                       "nullable": true
                     },
-                    "data": {
-                      "anyOf": [
-                        {
-                          "type": "object",
-                          "properties": {
-                            "state": {
-                              "type": "string",
-                              "enum": ["copying"]
-                            }
+                    "copies": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
                           },
-                          "required": ["state"],
-                          "additionalProperties": false
-                        },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "state": {
-                              "type": "string",
-                              "enum": ["ready"]
+                          "branch": {
+                            "type": "string"
+                          },
+                          "holder": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": ["preview"]
+                                  }
+                                },
+                                "required": ["kind"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": ["person"]
+                                  },
+                                  "userId": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": ["kind", "userId"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": ["agent"]
+                                  },
+                                  "threadId": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": ["kind", "threadId"],
+                                "additionalProperties": false
+                              }
+                            ]
+                          },
+                          "requestedBy": {
+                            "type": "string"
+                          },
+                          "data": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "state": {
+                                    "type": "string",
+                                    "enum": ["copying"]
+                                  },
+                                  "startedAt": {
+                                    "type": "string",
+                                    "nullable": true
+                                  }
+                                },
+                                "required": ["state", "startedAt"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "state": {
+                                    "type": "string",
+                                    "enum": ["ready"]
+                                  },
+                                  "takenAt": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": ["state", "takenAt"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "state": {
+                                    "type": "string",
+                                    "enum": ["failed"]
+                                  },
+                                  "error": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": ["state", "error"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "state": {
+                                    "type": "string",
+                                    "enum": ["deleting"]
+                                  },
+                                  "error": {
+                                    "type": "string",
+                                    "nullable": true
+                                  }
+                                },
+                                "required": ["state", "error"],
+                                "additionalProperties": false
+                              }
+                            ]
+                          },
+                          "runtime": {
+                            "type": "object",
+                            "properties": {
+                              "userId": {
+                                "type": "string"
+                              },
+                              "machine": {
+                                "type": "string"
+                              },
+                              "openedAt": {
+                                "type": "string"
+                              }
                             },
-                            "takenAt": {
-                              "type": "string"
-                            }
+                            "required": ["userId", "machine", "openedAt"],
+                            "additionalProperties": false,
+                            "nullable": true
                           },
-                          "required": ["state", "takenAt"],
-                          "additionalProperties": false
+                          "createdAt": {
+                            "type": "string"
+                          },
+                          "lastUsedAt": {
+                            "type": "string"
+                          }
                         },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "state": {
-                              "type": "string",
-                              "enum": ["failed"]
-                            },
-                            "error": {
-                              "type": "string"
-                            }
-                          },
-                          "required": ["state", "error"],
-                          "additionalProperties": false
-                        }
-                      ]
+                        "required": [
+                          "name",
+                          "branch",
+                          "holder",
+                          "requestedBy",
+                          "data",
+                          "runtime",
+                          "createdAt",
+                          "lastUsedAt"
+                        ],
+                        "additionalProperties": false
+                      }
                     },
                     "claimed": {
                       "type": "boolean"
@@ -26874,10 +27231,8 @@
                     "remoteError",
                     "notices",
                     "remoteCommit",
-                    "attachment",
-                    "revokedAttachment",
                     "previewUrl",
-                    "data",
+                    "copies",
                     "claimed",
                     "openedAt",
                     "lastSeenAt"
@@ -26943,7 +27298,7 @@
     },
     "/api/branches/stop": {
       "post": {
-        "summary": "Stop a branch's sandbox; its data stays, and a computer running it goes on",
+        "summary": "Stop a branch's preview, which keeps its data",
         "tags": ["Branches"],
         "operationId": "stopBranch",
         "security": [
@@ -27073,92 +27428,165 @@
                       "type": "string",
                       "nullable": true
                     },
-                    "attachment": {
-                      "type": "object",
-                      "properties": {
-                        "userId": {
-                          "type": "string"
-                        },
-                        "machine": {
-                          "type": "string"
-                        },
-                        "attachedAt": {
-                          "type": "string"
-                        },
-                        "expiresAt": {
-                          "type": "string"
-                        }
-                      },
-                      "required": ["userId", "machine", "attachedAt", "expiresAt"],
-                      "additionalProperties": false,
-                      "nullable": true
-                    },
-                    "revokedAttachment": {
-                      "type": "object",
-                      "properties": {
-                        "userId": {
-                          "type": "string"
-                        },
-                        "machine": {
-                          "type": "string"
-                        },
-                        "attachedAt": {
-                          "type": "string"
-                        },
-                        "expiresAt": {
-                          "type": "string"
-                        }
-                      },
-                      "required": ["userId", "machine", "attachedAt", "expiresAt"],
-                      "additionalProperties": false,
-                      "nullable": true
-                    },
                     "previewUrl": {
                       "type": "string",
                       "nullable": true
                     },
-                    "data": {
-                      "anyOf": [
-                        {
-                          "type": "object",
-                          "properties": {
-                            "state": {
-                              "type": "string",
-                              "enum": ["copying"]
-                            }
+                    "copies": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
                           },
-                          "required": ["state"],
-                          "additionalProperties": false
-                        },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "state": {
-                              "type": "string",
-                              "enum": ["ready"]
+                          "branch": {
+                            "type": "string"
+                          },
+                          "holder": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": ["preview"]
+                                  }
+                                },
+                                "required": ["kind"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": ["person"]
+                                  },
+                                  "userId": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": ["kind", "userId"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": ["agent"]
+                                  },
+                                  "threadId": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": ["kind", "threadId"],
+                                "additionalProperties": false
+                              }
+                            ]
+                          },
+                          "requestedBy": {
+                            "type": "string"
+                          },
+                          "data": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "state": {
+                                    "type": "string",
+                                    "enum": ["copying"]
+                                  },
+                                  "startedAt": {
+                                    "type": "string",
+                                    "nullable": true
+                                  }
+                                },
+                                "required": ["state", "startedAt"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "state": {
+                                    "type": "string",
+                                    "enum": ["ready"]
+                                  },
+                                  "takenAt": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": ["state", "takenAt"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "state": {
+                                    "type": "string",
+                                    "enum": ["failed"]
+                                  },
+                                  "error": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": ["state", "error"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "state": {
+                                    "type": "string",
+                                    "enum": ["deleting"]
+                                  },
+                                  "error": {
+                                    "type": "string",
+                                    "nullable": true
+                                  }
+                                },
+                                "required": ["state", "error"],
+                                "additionalProperties": false
+                              }
+                            ]
+                          },
+                          "runtime": {
+                            "type": "object",
+                            "properties": {
+                              "userId": {
+                                "type": "string"
+                              },
+                              "machine": {
+                                "type": "string"
+                              },
+                              "openedAt": {
+                                "type": "string"
+                              }
                             },
-                            "takenAt": {
-                              "type": "string"
-                            }
+                            "required": ["userId", "machine", "openedAt"],
+                            "additionalProperties": false,
+                            "nullable": true
                           },
-                          "required": ["state", "takenAt"],
-                          "additionalProperties": false
+                          "createdAt": {
+                            "type": "string"
+                          },
+                          "lastUsedAt": {
+                            "type": "string"
+                          }
                         },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "state": {
-                              "type": "string",
-                              "enum": ["failed"]
-                            },
-                            "error": {
-                              "type": "string"
-                            }
-                          },
-                          "required": ["state", "error"],
-                          "additionalProperties": false
-                        }
-                      ]
+                        "required": [
+                          "name",
+                          "branch",
+                          "holder",
+                          "requestedBy",
+                          "data",
+                          "runtime",
+                          "createdAt",
+                          "lastUsedAt"
+                        ],
+                        "additionalProperties": false
+                      }
                     },
                     "claimed": {
                       "type": "boolean"
@@ -27181,10 +27609,8 @@
                     "remoteError",
                     "notices",
                     "remoteCommit",
-                    "attachment",
-                    "revokedAttachment",
                     "previewUrl",
-                    "data",
+                    "copies",
                     "claimed",
                     "openedAt",
                     "lastSeenAt"
@@ -27372,14 +27798,9 @@
                   "properties": {
                     "error": {
                       "type": "string"
-                    },
-                    "code": {
-                      "type": "string",
-                      "enum": ["branch.attached", "branch.attachment_ended", "branch.refused"],
-                      "description": "Stable machine-readable failure code for programmatic handling."
                     }
                   },
-                  "required": ["error", "code"],
+                  "required": ["error"],
                   "additionalProperties": false
                 }
               }
@@ -27391,7 +27812,7 @@
     "/api/branches/cli-sign-in": {
       "post": {
         "summary": "Sign a program into a running branch: a one-time code for a branch CLI token",
-        "description": "The code is good once, within a minute: the program trades it on the branch's `origin`, `POST /api/branch-handover/token` with `{ code, clientName }`, for a bearer token of the branch's that lasts 4 hours at most. Refused with `branch.attached` while a computer runs the branch.",
+        "description": "The code is good once, within a minute: the program trades it on the branch's `origin`, `POST /api/branch-handover/token` with `{ code, clientName }`, for a bearer token of the branch's that lasts 4 hours at most.",
         "tags": ["Branches"],
         "operationId": "signIntoBranchFromCli",
         "security": [
@@ -27516,10 +27937,298 @@
                   "properties": {
                     "error": {
                       "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/branches/copies": {
+      "post": {
+        "summary": "Ask for your own copy of production on a branch",
+        "description": "You have one per branch, which nobody else's runtime reaches; an agent's is its conversation's. One you have stays as it is, except one that failed, which is copied again. `refresh` takes a new one, refused with `branch.copy_open` while a runtime is on it.",
+        "tags": ["Branches"],
+        "operationId": "createBranchCopy",
+        "security": [
+          {
+            "sixbCsrf": []
+          },
+          {
+            "sixbAccessToken": []
+          },
+          {
+            "sixbSession": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "refresh": {
+                    "type": "boolean"
+                  }
+                },
+                "required": ["name"],
+                "additionalProperties": false
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "refresh": {
+                    "type": "boolean"
+                  }
+                },
+                "required": ["name"],
+                "additionalProperties": false
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "refresh": {
+                    "type": "boolean"
+                  }
+                },
+                "required": ["name"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Response for status 202",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "branch": {
+                      "type": "string"
+                    },
+                    "holder": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": ["preview"]
+                            }
+                          },
+                          "required": ["kind"],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": ["person"]
+                            },
+                            "userId": {
+                              "type": "string"
+                            }
+                          },
+                          "required": ["kind", "userId"],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": ["agent"]
+                            },
+                            "threadId": {
+                              "type": "string"
+                            }
+                          },
+                          "required": ["kind", "threadId"],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "requestedBy": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "state": {
+                              "type": "string",
+                              "enum": ["copying"]
+                            },
+                            "startedAt": {
+                              "type": "string",
+                              "nullable": true
+                            }
+                          },
+                          "required": ["state", "startedAt"],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "state": {
+                              "type": "string",
+                              "enum": ["ready"]
+                            },
+                            "takenAt": {
+                              "type": "string"
+                            }
+                          },
+                          "required": ["state", "takenAt"],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "state": {
+                              "type": "string",
+                              "enum": ["failed"]
+                            },
+                            "error": {
+                              "type": "string"
+                            }
+                          },
+                          "required": ["state", "error"],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "state": {
+                              "type": "string",
+                              "enum": ["deleting"]
+                            },
+                            "error": {
+                              "type": "string",
+                              "nullable": true
+                            }
+                          },
+                          "required": ["state", "error"],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "runtime": {
+                      "type": "object",
+                      "properties": {
+                        "userId": {
+                          "type": "string"
+                        },
+                        "machine": {
+                          "type": "string"
+                        },
+                        "openedAt": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["userId", "machine", "openedAt"],
+                      "additionalProperties": false,
+                      "nullable": true
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "lastUsedAt": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "branch",
+                    "holder",
+                    "requestedBy",
+                    "data",
+                    "runtime",
+                    "createdAt",
+                    "lastUsedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Response for status 409",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
                     },
                     "code": {
                       "type": "string",
-                      "enum": ["branch.attached", "branch.attachment_ended", "branch.refused"],
+                      "enum": ["branch.copy_open", "branch.copy_closed", "branch.refused"],
                       "description": "Stable machine-readable failure code for programmatic handling."
                     }
                   },
@@ -27530,14 +28239,114 @@
             }
           }
         }
+      },
+      "delete": {
+        "summary": "Delete someone's copy of production on a branch",
+        "description": "A runtime on it stops within a minute, then production drops it. The preview's copy goes with its branch.",
+        "tags": ["Branches"],
+        "operationId": "deleteBranchCopy",
+        "security": [
+          {
+            "sixbCsrf": []
+          },
+          {
+            "sixbAccessToken": []
+          },
+          {
+            "sixbSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "copy",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Response for status 202",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "deleted": {
+                      "type": "boolean",
+                      "enum": [true]
+                    }
+                  },
+                  "required": ["deleted"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Response for status 409",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
       }
     },
-    "/api/branches/attach": {
+    "/api/branches/copies/open": {
       "post": {
-        "summary": "Run a branch on your machine: a lease on it",
-        "description": "The branch must exist: create it first. While production copies its data, answers 202 with the branch: ask again after `retryAfterMs`, and stop once its data reads `failed`. Then takes a lease for this machine, which stops the branch's sandbox runtime while it lasts; renew it every `renewEveryMs`. The machine runs the branch with production's values, which it reads itself. Another machine's lease is refused with `branch.attached`, unless `takeOver`.",
+        "summary": "Open your copy of production for a runtime on your machine",
+        "description": "Create the copy first. While production makes it, answers 202 with the copy: ask again after `retryAfterMs`, and stop once its data reads `failed`. The runtime then says it is still there every `keepOpenEveryMs`: production takes it for gone after a minute without a word. A copy a runtime of another machine is on is refused with `branch.copy_open`.",
         "tags": ["Branches"],
-        "operationId": "attachBranch",
+        "operationId": "openBranchCopy",
         "security": [
           {
             "sixbCsrf": []
@@ -27565,9 +28374,6 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 200
-                  },
-                  "takeOver": {
-                    "type": "boolean"
                   }
                 },
                 "required": ["name", "machine"],
@@ -27587,9 +28393,6 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 200
-                  },
-                  "takeOver": {
-                    "type": "boolean"
                   }
                 },
                 "required": ["name", "machine"],
@@ -27609,9 +28412,6 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 200
-                  },
-                  "takeOver": {
-                    "type": "boolean"
                   }
                 },
                 "required": ["name", "machine"],
@@ -27630,22 +28430,25 @@
                   "properties": {
                     "status": {
                       "type": "string",
-                      "enum": ["attached"]
+                      "enum": ["open"]
                     },
-                    "attachment": {
+                    "opened": {
                       "type": "object",
                       "properties": {
-                        "id": {
-                          "type": "string"
-                        },
-                        "secret": {
+                        "copy": {
                           "type": "string"
                         },
                         "branch": {
                           "type": "string"
                         },
-                        "userId": {
+                        "takenAt": {
                           "type": "string"
+                        },
+                        "runtime": {
+                          "type": "string"
+                        },
+                        "keepOpenEveryMs": {
+                          "type": "number"
                         },
                         "person": {
                           "type": "object",
@@ -27669,38 +28472,20 @@
                           },
                           "required": ["id", "email", "displayName", "groupIds"],
                           "additionalProperties": false
-                        },
-                        "expiresAt": {
-                          "type": "string"
-                        },
-                        "renewEveryMs": {
-                          "type": "number"
-                        },
-                        "copy": {
-                          "type": "object",
-                          "properties": {
-                            "takenAt": {
-                              "type": "string"
-                            }
-                          },
-                          "required": ["takenAt"],
-                          "additionalProperties": false
                         }
                       },
                       "required": [
-                        "id",
-                        "secret",
+                        "copy",
                         "branch",
-                        "userId",
-                        "person",
-                        "expiresAt",
-                        "renewEveryMs",
-                        "copy"
+                        "takenAt",
+                        "runtime",
+                        "keepOpenEveryMs",
+                        "person"
                       ],
                       "additionalProperties": false
                     }
                   },
-                  "required": ["status", "attachment"],
+                  "required": ["status", "opened"],
                   "additionalProperties": false
                 }
               }
@@ -27717,113 +28502,60 @@
                       "type": "string",
                       "enum": ["waiting"]
                     },
-                    "branch": {
+                    "copy": {
                       "type": "object",
                       "properties": {
                         "name": {
                           "type": "string"
                         },
-                        "wanted": {
-                          "type": "string",
-                          "enum": ["running", "stopped", "deleted"]
-                        },
-                        "state": {
-                          "type": "string",
-                          "enum": ["stopped", "starting", "ready", "failed"]
-                        },
-                        "createdBy": {
+                        "branch": {
                           "type": "string"
                         },
-                        "generation": {
-                          "type": "number",
-                          "nullable": true
-                        },
-                        "commit": {
-                          "type": "string",
-                          "nullable": true
-                        },
-                        "error": {
-                          "type": "object",
-                          "properties": {
-                            "message": {
-                              "type": "string"
-                            },
-                            "file": {
-                              "type": "string"
-                            }
-                          },
-                          "required": ["message"],
-                          "additionalProperties": false,
-                          "nullable": true
-                        },
-                        "remoteError": {
-                          "type": "string",
-                          "nullable": true
-                        },
-                        "notices": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "code": {
-                                "type": "string",
-                                "enum": ["machine-ended"]
+                        "holder": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": ["preview"]
+                                }
                               },
-                              "message": {
-                                "type": "string"
-                              }
+                              "required": ["kind"],
+                              "additionalProperties": false
                             },
-                            "required": ["code", "message"],
-                            "additionalProperties": false
-                          }
-                        },
-                        "remoteCommit": {
-                          "type": "string",
-                          "nullable": true
-                        },
-                        "attachment": {
-                          "type": "object",
-                          "properties": {
-                            "userId": {
-                              "type": "string"
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": ["person"]
+                                },
+                                "userId": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": ["kind", "userId"],
+                              "additionalProperties": false
                             },
-                            "machine": {
-                              "type": "string"
-                            },
-                            "attachedAt": {
-                              "type": "string"
-                            },
-                            "expiresAt": {
-                              "type": "string"
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": ["agent"]
+                                },
+                                "threadId": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": ["kind", "threadId"],
+                              "additionalProperties": false
                             }
-                          },
-                          "required": ["userId", "machine", "attachedAt", "expiresAt"],
-                          "additionalProperties": false,
-                          "nullable": true
+                          ]
                         },
-                        "revokedAttachment": {
-                          "type": "object",
-                          "properties": {
-                            "userId": {
-                              "type": "string"
-                            },
-                            "machine": {
-                              "type": "string"
-                            },
-                            "attachedAt": {
-                              "type": "string"
-                            },
-                            "expiresAt": {
-                              "type": "string"
-                            }
-                          },
-                          "required": ["userId", "machine", "attachedAt", "expiresAt"],
-                          "additionalProperties": false,
-                          "nullable": true
-                        },
-                        "previewUrl": {
-                          "type": "string",
-                          "nullable": true
+                        "requestedBy": {
+                          "type": "string"
                         },
                         "data": {
                           "anyOf": [
@@ -27833,9 +28565,13 @@
                                 "state": {
                                   "type": "string",
                                   "enum": ["copying"]
+                                },
+                                "startedAt": {
+                                  "type": "string",
+                                  "nullable": true
                                 }
                               },
-                              "required": ["state"],
+                              "required": ["state", "startedAt"],
                               "additionalProperties": false
                             },
                             {
@@ -27865,37 +28601,57 @@
                               },
                               "required": ["state", "error"],
                               "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "state": {
+                                  "type": "string",
+                                  "enum": ["deleting"]
+                                },
+                                "error": {
+                                  "type": "string",
+                                  "nullable": true
+                                }
+                              },
+                              "required": ["state", "error"],
+                              "additionalProperties": false
                             }
                           ]
                         },
-                        "claimed": {
-                          "type": "boolean"
+                        "runtime": {
+                          "type": "object",
+                          "properties": {
+                            "userId": {
+                              "type": "string"
+                            },
+                            "machine": {
+                              "type": "string"
+                            },
+                            "openedAt": {
+                              "type": "string"
+                            }
+                          },
+                          "required": ["userId", "machine", "openedAt"],
+                          "additionalProperties": false,
+                          "nullable": true
                         },
-                        "openedAt": {
+                        "createdAt": {
                           "type": "string"
                         },
-                        "lastSeenAt": {
+                        "lastUsedAt": {
                           "type": "string"
                         }
                       },
                       "required": [
                         "name",
-                        "wanted",
-                        "state",
-                        "createdBy",
-                        "generation",
-                        "commit",
-                        "error",
-                        "remoteError",
-                        "notices",
-                        "remoteCommit",
-                        "attachment",
-                        "revokedAttachment",
-                        "previewUrl",
+                        "branch",
+                        "holder",
+                        "requestedBy",
                         "data",
-                        "claimed",
-                        "openedAt",
-                        "lastSeenAt"
+                        "runtime",
+                        "createdAt",
+                        "lastUsedAt"
                       ],
                       "additionalProperties": false
                     },
@@ -27903,7 +28659,7 @@
                       "type": "number"
                     }
                   },
-                  "required": ["status", "branch", "retryAfterMs"],
+                  "required": ["status", "copy", "retryAfterMs"],
                   "additionalProperties": false
                 }
               }
@@ -27955,7 +28711,7 @@
                     },
                     "code": {
                       "type": "string",
-                      "enum": ["branch.attached", "branch.attachment_ended", "branch.refused"],
+                      "enum": ["branch.copy_open", "branch.copy_closed", "branch.refused"],
                       "description": "Stable machine-readable failure code for programmatic handling."
                     }
                   },
@@ -27968,12 +28724,12 @@
         }
       }
     },
-    "/api/branches/attachments/renew": {
+    "/api/branches/copies/keep-open": {
       "post": {
-        "summary": "Keep a machine's lease on a branch another minute",
-        "description": "Answers where the branch's remote stands too, and whether its sandbox runs it once the machine lets go: a push while the machine holds the branch reaches that sandbox's checkout, not the machine. Refused with `branch.attachment_ended` once the lease lapsed, was taken over, or the branch was refreshed or deleted, and with 403 once you may manage branches no more.",
+        "summary": "Say a runtime is still on its copy of production",
+        "description": "Refused with `branch.copy_closed` once the copy was refreshed, deleted or opened again elsewhere, and with 403 once you may manage branches no more: the runtime then stops.",
         "tags": ["Branches"],
-        "operationId": "renewBranchAttachment",
+        "operationId": "keepBranchCopyOpen",
         "security": [
           {
             "sixbCsrf": []
@@ -27992,23 +28748,18 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "name": {
+                  "copy": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 200
+                    "maxLength": 255
                   },
-                  "id": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 200
-                  },
-                  "secret": {
+                  "runtime": {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 200
                   }
                 },
-                "required": ["name", "id", "secret"],
+                "required": ["copy", "runtime"],
                 "additionalProperties": false
               }
             },
@@ -28016,23 +28767,18 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "name": {
+                  "copy": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 200
+                    "maxLength": 255
                   },
-                  "id": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 200
-                  },
-                  "secret": {
+                  "runtime": {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 200
                   }
                 },
-                "required": ["name", "id", "secret"],
+                "required": ["copy", "runtime"],
                 "additionalProperties": false
               }
             },
@@ -28040,23 +28786,18 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "name": {
+                  "copy": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 200
+                    "maxLength": 255
                   },
-                  "id": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 200
-                  },
-                  "secret": {
+                  "runtime": {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 200
                   }
                 },
-                "required": ["name", "id", "secret"],
+                "required": ["copy", "runtime"],
                 "additionalProperties": false
               }
             }
@@ -28070,189 +28811,168 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "expiresAt": {
-                      "type": "string"
-                    },
-                    "remoteCommit": {
-                      "type": "string",
-                      "nullable": true
-                    },
-                    "sandboxRuns": {
-                      "type": "boolean"
-                    }
-                  },
-                  "required": ["expiresAt", "remoteCommit", "sandboxRuns"],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Response for status 400",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": ["error"],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Response for status 403",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": ["error"],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Response for status 409",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    },
-                    "code": {
-                      "type": "string",
-                      "enum": ["branch.attached", "branch.attachment_ended", "branch.refused"],
-                      "description": "Stable machine-readable failure code for programmatic handling."
-                    }
-                  },
-                  "required": ["error", "code"],
-                  "additionalProperties": false
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/branches/attachments/release": {
-      "post": {
-        "summary": "End a machine's lease on a branch: its sandbox, when started, runs its last push",
-        "tags": ["Branches"],
-        "operationId": "releaseBranchAttachment",
-        "security": [
-          {
-            "sixbCsrf": []
-          },
-          {
-            "sixbAccessToken": []
-          },
-          {
-            "sixbSession": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "name": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 200
-                  },
-                  "id": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 200
-                  },
-                  "secret": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 200
-                  }
-                },
-                "required": ["name", "id", "secret"],
-                "additionalProperties": false
-              }
-            },
-            "application/x-www-form-urlencoded": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "name": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 200
-                  },
-                  "id": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 200
-                  },
-                  "secret": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 200
-                  }
-                },
-                "required": ["name", "id", "secret"],
-                "additionalProperties": false
-              }
-            },
-            "multipart/form-data": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "name": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 200
-                  },
-                  "id": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 200
-                  },
-                  "secret": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 200
-                  }
-                },
-                "required": ["name", "id", "secret"],
-                "additionalProperties": false
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Response for status 200",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "released": {
+                    "open": {
                       "type": "boolean",
                       "enum": [true]
                     }
                   },
-                  "required": ["released"],
+                  "required": ["open"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Response for status 409",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string",
+                      "enum": ["branch.copy_open", "branch.copy_closed", "branch.refused"],
+                      "description": "Stable machine-readable failure code for programmatic handling."
+                    }
+                  },
+                  "required": ["error", "code"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/branches/copies/close": {
+      "post": {
+        "summary": "Say a runtime left its copy of production, which keeps its data",
+        "tags": ["Branches"],
+        "operationId": "closeBranchCopy",
+        "security": [
+          {
+            "sixbCsrf": []
+          },
+          {
+            "sixbAccessToken": []
+          },
+          {
+            "sixbSession": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "copy": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  },
+                  "runtime": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": ["copy", "runtime"],
+                "additionalProperties": false
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "copy": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  },
+                  "runtime": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": ["copy", "runtime"],
+                "additionalProperties": false
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "copy": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  },
+                  "runtime": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": ["copy", "runtime"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "closed": {
+                      "type": "boolean",
+                      "enum": [true]
+                    }
+                  },
+                  "required": ["closed"],
                   "additionalProperties": false
                 }
               }
@@ -33037,8 +33757,8 @@
                                               "agent.step_limit_reached",
                                               "ai.usage_limit_exceeded",
                                               "ai.usage_limit_unavailable",
-                                              "branch.attached",
-                                              "branch.attachment_ended",
+                                              "branch.copy_open",
+                                              "branch.copy_closed",
                                               "branch.refused",
                                               "connector.adapter_invalid",
                                               "connector.authorization_invalid",
@@ -41833,8 +42553,8 @@
                         "agent.step_limit_reached",
                         "ai.usage_limit_exceeded",
                         "ai.usage_limit_unavailable",
-                        "branch.attached",
-                        "branch.attachment_ended",
+                        "branch.copy_open",
+                        "branch.copy_closed",
                         "branch.refused",
                         "connector.adapter_invalid",
                         "connector.authorization_invalid",
@@ -48539,8 +49259,8 @@
                                                     "agent.step_limit_reached",
                                                     "ai.usage_limit_exceeded",
                                                     "ai.usage_limit_unavailable",
-                                                    "branch.attached",
-                                                    "branch.attachment_ended",
+                                                    "branch.copy_open",
+                                                    "branch.copy_closed",
                                                     "branch.refused",
                                                     "connector.adapter_invalid",
                                                     "connector.authorization_invalid",
@@ -50818,8 +51538,8 @@
                                                   "agent.step_limit_reached",
                                                   "ai.usage_limit_exceeded",
                                                   "ai.usage_limit_unavailable",
-                                                  "branch.attached",
-                                                  "branch.attachment_ended",
+                                                  "branch.copy_open",
+                                                  "branch.copy_closed",
                                                   "branch.refused",
                                                   "connector.adapter_invalid",
                                                   "connector.authorization_invalid",
@@ -52307,8 +53027,8 @@
                                                     "agent.step_limit_reached",
                                                     "ai.usage_limit_exceeded",
                                                     "ai.usage_limit_unavailable",
-                                                    "branch.attached",
-                                                    "branch.attachment_ended",
+                                                    "branch.copy_open",
+                                                    "branch.copy_closed",
                                                     "branch.refused",
                                                     "connector.adapter_invalid",
                                                     "connector.authorization_invalid",
@@ -53706,8 +54426,8 @@
                                                   "agent.step_limit_reached",
                                                   "ai.usage_limit_exceeded",
                                                   "ai.usage_limit_unavailable",
-                                                  "branch.attached",
-                                                  "branch.attachment_ended",
+                                                  "branch.copy_open",
+                                                  "branch.copy_closed",
                                                   "branch.refused",
                                                   "connector.adapter_invalid",
                                                   "connector.authorization_invalid",
@@ -56108,8 +56828,8 @@
                                                   "agent.step_limit_reached",
                                                   "ai.usage_limit_exceeded",
                                                   "ai.usage_limit_unavailable",
-                                                  "branch.attached",
-                                                  "branch.attachment_ended",
+                                                  "branch.copy_open",
+                                                  "branch.copy_closed",
                                                   "branch.refused",
                                                   "connector.adapter_invalid",
                                                   "connector.authorization_invalid",
@@ -63221,8 +63941,8 @@
                                           "agent.step_limit_reached",
                                           "ai.usage_limit_exceeded",
                                           "ai.usage_limit_unavailable",
-                                          "branch.attached",
-                                          "branch.attachment_ended",
+                                          "branch.copy_open",
+                                          "branch.copy_closed",
                                           "branch.refused",
                                           "connector.adapter_invalid",
                                           "connector.authorization_invalid",
@@ -63907,8 +64627,8 @@
                                         "agent.step_limit_reached",
                                         "ai.usage_limit_exceeded",
                                         "ai.usage_limit_unavailable",
-                                        "branch.attached",
-                                        "branch.attachment_ended",
+                                        "branch.copy_open",
+                                        "branch.copy_closed",
                                         "branch.refused",
                                         "connector.adapter_invalid",
                                         "connector.authorization_invalid",
@@ -64961,8 +65681,8 @@
                                           "agent.step_limit_reached",
                                           "ai.usage_limit_exceeded",
                                           "ai.usage_limit_unavailable",
-                                          "branch.attached",
-                                          "branch.attachment_ended",
+                                          "branch.copy_open",
+                                          "branch.copy_closed",
                                           "branch.refused",
                                           "connector.adapter_invalid",
                                           "connector.authorization_invalid",
@@ -65955,8 +66675,8 @@
                                                     "agent.step_limit_reached",
                                                     "ai.usage_limit_exceeded",
                                                     "ai.usage_limit_unavailable",
-                                                    "branch.attached",
-                                                    "branch.attachment_ended",
+                                                    "branch.copy_open",
+                                                    "branch.copy_closed",
                                                     "branch.refused",
                                                     "connector.adapter_invalid",
                                                     "connector.authorization_invalid",

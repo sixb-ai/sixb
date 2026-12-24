@@ -11,10 +11,18 @@ import { type BranchedProviders, unopenedProviders } from "./opened"
 export interface SixbBranch {
   /** The git branch's name, such as `"feature/invoices"`. */
   readonly name: string
+  /**
+   * This runtime's own copy of production on the branch, such as `"feature/invoices@1f0c9a3e"`:
+   * the branch's preview and each person running it have one each.
+   */
+  readonly copy: string
 }
 
 /** The branch's name. Whatever starts the branch sets it, as it sets `NODE_ENV`. */
 export const BRANCH_NAME_ENV = "SIXB_BRANCH"
+
+/** The copy of production the runtime runs on, set beside {@link BRANCH_NAME_ENV}. */
+export const BRANCH_COPY_ENV = "SIXB_BRANCH_COPY"
 
 /** Read the branch the host says this process runs as. */
 export function resolveBranchMode(
@@ -23,19 +31,31 @@ export function resolveBranchMode(
   const name = env[BRANCH_NAME_ENV]
   if (name === undefined) return null
 
-  assertBranchName(name, (message) => new RuntimeError(`[Sixb] ${BRANCH_NAME_ENV}: ${message}`))
+  const refuse = (variable: string) => (message: string) =>
+    new RuntimeError(`[Sixb] ${variable}: ${message}`)
+  assertBranchName(name, refuse(BRANCH_NAME_ENV))
 
-  return Object.freeze({ name })
+  const copy = env[BRANCH_COPY_ENV]
+  if (copy === undefined) {
+    throw new RuntimeError(
+      `[Sixb] ${BRANCH_NAME_ENV} is set without ${BRANCH_COPY_ENV}, which names the copy of ` +
+        "production to run on. Leave both to what starts a branch, such as `sixb dev --branch`."
+    )
+  }
+  assertBranchName(copy, refuse(BRANCH_COPY_ENV))
+
+  return Object.freeze({ name, copy })
 }
 
 /**
- * The variable as it was when core was first evaluated. Core is imported before the body of
+ * The variables as they were when core was first evaluated. Core is imported before the body of
  * `sixb.config.ts` runs, so nothing the project's code does to `process.env` changes the branch a
- * host runs as. Only the raw value is kept: it is validated when a host is built, so a wrong one
+ * host runs as. Only the raw values are kept: they are validated when a host is built, so a wrong one
  * fails the host, not every import of core.
  */
 const HOST_ENV: Readonly<Record<string, string | undefined>> = Object.freeze({
   [BRANCH_NAME_ENV]: process.env[BRANCH_NAME_ENV],
+  [BRANCH_COPY_ENV]: process.env[BRANCH_COPY_ENV],
 })
 
 /** The branch this process runs as, as its environment said when core loaded: null off one. */
@@ -64,12 +84,13 @@ export function resolveHostBranch(providers: BranchedProviders): SixbBranch | nu
 }
 
 /**
- * The project id the branch's broker streams go by, so that nothing it publishes reaches a
- * subscriber of production, or of another branch, on a shared broker.
+ * The project id a runtime on a branch keys its broker streams by, so that nothing it publishes
+ * reaches a subscriber of production, or of another copy, on a shared broker. The branch's other
+ * runtimes hold the same objects and artifacts under the same ids: it takes the copy's name to tell
+ * them apart, not the branch's.
  *
- * It keeps to `[a-zA-Z0-9_-]`, which every broker accepts. A git branch name may hold `/` or `.`,
- * so the readable part is a slug, and the hash of the exact name keeps `feature/a` and `feature-a`
- * apart. One runtime runs a branch at a time, so the name is all it takes.
+ * It keeps to `[a-zA-Z0-9_-]`, which every broker accepts. A name may hold `/` or `.`, so the
+ * readable part is a slug, and the hash of the exact name keeps `feature/a` and `feature-a` apart.
  */
 export function branchTransportId(projectId: string, branch: SixbBranch): string {
   const slug = branch.name
@@ -77,7 +98,7 @@ export function branchTransportId(projectId: string, branch: SixbBranch): string
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 32)
-  const hash = createHash("sha256").update(branch.name).digest("hex").slice(0, 8)
+  const hash = createHash("sha256").update(branch.copy).digest("hex").slice(0, 8)
 
   return `${projectId}--branch-${slug}-${hash}`
 }

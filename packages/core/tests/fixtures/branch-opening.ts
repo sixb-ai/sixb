@@ -1,8 +1,9 @@
 /**
- * A branch's runtime as `sixb dev` starts one: `SIXB_BRANCH` set before core loads. Builds the
- * project's host twice: straight on production's providers, then with createSixb(), which opens
- * them on the branch. Prints what each attempt gave, every call production's providers took, and
- * where an object written on the branch went.
+ * A branch's runtime as `sixb dev` starts one: `SIXB_BRANCH` and `SIXB_BRANCH_COPY` set before core
+ * loads. Builds the project's host twice: straight on production's providers, then with
+ * createSixb(), which opens them on the branch's copy. Prints what each attempt gave, the names the
+ * providers were opened on, every call production's providers took, and where an object written on
+ * the branch went.
  */
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -42,15 +43,22 @@ function recorded<T extends object>(provider: T, path: string): T {
 
 const production = new InMemoryStorage()
 const onBranch = new InMemoryStorage()
+
+/** The copy each provider was opened on. */
+const opened: string[] = []
+const opening = (what: string) => (name: string) => opened.push(`${what}: ${name}`)
+
 const providers = () => ({
-  storage: branchable(recorded(production, "storage"), onBranch),
+  storage: branchable(recorded(production, "storage"), onBranch, opening("storage")),
   lakeStorage: branchable(
     recorded(new InMemoryLakeStorage(), "lakeStorage"),
-    new InMemoryLakeStorage()
+    new InMemoryLakeStorage(),
+    opening("lakeStorage")
   ),
   blobStorage: branchable(
     recorded(new InMemoryBlobStorage(), "blobStorage"),
-    new InMemoryBlobStorage()
+    new InMemoryBlobStorage(),
+    opening("blobStorage")
   ),
 })
 const { broker } = createTestRuntimeDeps()
@@ -72,6 +80,7 @@ const projectRoot = await mkdtemp(join(tmpdir(), "sixb-branch-opening-"))
 try {
   const project = { id: "opening", projectRoot, ontologies: [Invoice], broker }
   const host = await createSixb({ ...project, ...providers() })
+  const openedOnce = [...opened]
   await createTestSixb(host)
     .objects(Invoice)
     .upsert({ properties: { id: "inv-1" } })
@@ -112,6 +121,7 @@ try {
       missing,
       unbranchable,
       branch: host.branch,
+      opened: openedOnce,
       strategy: host.auth.getStrategy()?.id ?? null,
       runtime: branchRuntimeOf(host),
       onBranch: await count(onBranch),

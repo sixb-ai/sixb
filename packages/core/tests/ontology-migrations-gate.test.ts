@@ -808,7 +808,7 @@ describe("a run on a branch", () => {
   // `sixb db migrate` without the branch doesn't reach it. Guard removal: word a branch's hint as
   // production's in `resumeHint`.
   test("says the branch's next start finishes it, never `sixb db migrate`", () => {
-    const branch = resumeHint({ name: "feature/invoices" })
+    const branch = resumeHint({ name: "feature/invoices", copy: "feature/invoices@1a2b3c4d" })
     expect(`${branch.started} ${branch.stopped}`).not.toContain("sixb db migrate")
     expect(resumeHint(null).stopped).toBe("Run `sixb db migrate` to resume it.")
   })

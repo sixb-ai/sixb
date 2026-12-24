@@ -7,10 +7,10 @@
  * bun process.ts, with SIXB_ROLE as `sixb serve` sets it, BUDGET_DATABASE_URL and BUDGET_DATA_DIR.
  * It prints `ready` once the load runs, and exits once it has run for LOAD_MS.
  *
- * On a branch, as a branch's runtime: BUDGET_STEP=branch first creates the branch, from a process
- * of production's. Then, with SIXB_BRANCH, the process opens production's providers on it as
- * `createSixb` does, prints `opened`, and waits for a line on its input before the load, which
- * runs on the branch.
+ * On a branch, as a branch's runtime: BUDGET_STEP=branch first creates the branch's copy, from a
+ * process of production's. Then, with SIXB_BRANCH and SIXB_BRANCH_COPY as `sixb dev --branch` sets
+ * them, the process opens production's providers on that copy as `createSixb` does, prints
+ * `opened`, and waits for a line on its input before the load, which runs on the copy.
  */
 import { col, defineDataset, migrateStorage } from "@sixb/core"
 import type { ProjectionRunClaim } from "@sixb/core/storage"
@@ -24,7 +24,7 @@ const PROJECT = "connection-budget"
 const TRANSACTIONS = 12
 const RUNS = 8
 const DATASETS = 6
-const BRANCH = "feature/budget"
+const COPY = "feature/budget@1a2b3c4d"
 
 const databaseUrl = requireEnv("BUDGET_DATABASE_URL")
 const url = new URL(databaseUrl)
@@ -53,8 +53,8 @@ if (!process.env.SIXB_BRANCH) {
 }
 
 if (process.env.BUDGET_STEP === "branch") {
-  await production.branches?.create(BRANCH)
-  await productionLake.branches?.create(BRANCH)
+  await production.branches?.create(COPY)
+  await productionLake.branches?.create(COPY)
   await Promise.all([productionLake.close(), production.close()])
   process.exit(0)
 }
@@ -90,9 +90,10 @@ if (process.env.SIXB_BRANCH) await Promise.all([productionLake.close(), producti
 
 /** As `createSixb` opens a branch's providers, then waits for the test to start the load. */
 async function openOnTheBranch(): Promise<{ storage: PostgresStorage; lake: DuckLakeStorage }> {
+  const copy = requireEnv("SIXB_BRANCH_COPY")
   const opened = {
-    storage: await requireBranches(production.branches).open(BRANCH),
-    lake: await requireBranches(productionLake.branches).open(BRANCH),
+    storage: await requireBranches(production.branches).open(copy),
+    lake: await requireBranches(productionLake.branches).open(copy),
   }
   console.log("opened")
 
