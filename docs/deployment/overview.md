@@ -99,7 +99,7 @@ A process sizes its dataset engine, and how many pipelines and syncs it runs at 
 - **In a container with a memory limit**: all of it. Run one service per container.
 - **Otherwise**: a third of the machine's, so that the web server, the orchestrator and the workers fit on one server.
 
-When another number of Sixb processes share that memory, set `SIXB_HOST_PROCESSES` to it on each one: `1` for workers alone on their server, for example. [`sixb deploy`](servers.md) sets it for you.
+When another number of Sixb processes share that memory, set `SIXB_HOST_PROCESSES` to it on each one: `1` for workers alone on their server, for example. [`sixb deploy`](servers.md) does this for you, and gives each worker its own [memory limit](servers.md#services).
 
 Workers also use the temporary directory of their system, for the rows of a dataset that have to wait for others while its objects are updated, and for the index of a large dataset's rows while a new version is compared with it (up to 150 bytes a row, for each projection that runs). Give it as much room as your largest dataset, on a disk rather than a `tmpfs`, or set `TMPDIR` to a directory that has it. [`sixb deploy`](servers.md) sets it to `/var/tmp`, since `/tmp` is a `tmpfs` on Debian 13.
 

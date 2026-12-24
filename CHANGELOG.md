@@ -2,6 +2,21 @@
 
 Sixb packages are versioned independently. Each release entry names the packages that shipped.
 
+## Unreleased
+
+### Highlights
+
+- With `sixb deploy`, a worker that runs out of memory stops alone. Each one has its own memory limit,
+  and the app and the orchestrator keep running while it restarts. Before, the whole deployment could
+  stop with it. Workers also give way to the app when the server's CPU is busy.
+
+### Upgrade notes
+
+- `sixb deploy` limits each worker's memory: what is left after 750 MB for each other process, and at
+  least half of the server for the workers together. `services.workers.process.maxMemory` sets another
+  limit. A worker that reaches it now stops at once, where one past `maxMemory` used to finish its
+  runs first; another attempt takes them up. See [Services](docs/deployment/servers.md#services).
+
 ## 2026-12-28 — Sixb 0.2.19
 
 0.2.19 adds computed properties, which take their value from the others of their object, and

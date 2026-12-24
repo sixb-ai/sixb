@@ -6,7 +6,8 @@ import type {
 } from "@sixb/core/deploy"
 import type { DeploymentLayout, ReleaseLayout, SlotLayout } from "./layout"
 import type { ProcessManifest } from "./server/manifest"
-import { drainKillTimeoutMs, INTERRUPT_LEAD_MS, parseMemoryLimit } from "./server/supervisor"
+import { drainKillTimeoutMs, INTERRUPT_LEAD_MS } from "./server/supervisor"
+import { parseMemoryLimit } from "./server/worker-containment"
 import { shellQuote } from "./shell"
 import { renderUpdatePage } from "./update-page"
 
@@ -61,7 +62,6 @@ export function renderProcessManifest(
   }
 ): ProcessManifest {
   const project = input.release.project
-  const hostEnv = { SIXB_HOST_PROCESSES: String(countSixbProcesses(release)) }
 
   return {
     version: 1,
@@ -82,20 +82,13 @@ export function renderProcessManifest(
         service.command.program === "sixb"
           ? [input.projectSixb, ...service.command.args]
           : [...service.command.args],
-      env: { ...hostEnv, ...serviceEnvWithDrain(service) },
+      env: serviceEnvWithDrain(service),
       instances: service.instances,
       killTimeoutMs: service.process.killTimeoutMs,
       restartDelayMs: service.process.restartDelayMs,
       ...(service.process.maxMemory ? { maxMemory: service.process.maxMemory } : {}),
     })),
   }
-}
-
-/** The processes that divide the server's memory between them. A project's own scripts don't. */
-function countSixbProcesses(release: DeployRelease): number {
-  return release.services
-    .filter((service) => service.kind !== "script")
-    .reduce((total, service) => total + service.instances, 0)
 }
 
 /**
@@ -153,6 +146,10 @@ function renderServerCommand(
  * Workers keep what grows with a dataset in temporary files (`TMPDIR`). `/tmp` is a `tmpfs` on
  * Debian 13, where those files would take the memory they exist to spare: `/var/tmp` is on disk.
  * A project's own `TMPDIR` still wins, since a service's environment comes after the unit's.
+ *
+ * A worker out of memory must not take the web server with it. `Delegate` lets the supervisor give
+ * each worker its own memory limit (`server/worker-containment.ts`). Without `OOMPolicy=continue`,
+ * systemd stops the whole slot when the kernel kills one of its processes.
  */
 export function renderSlotUnit(release: DeployRelease, layout: DeploymentLayout): string {
   const killTimeoutMs = Math.max(
@@ -173,6 +170,8 @@ export function renderSlotUnit(release: DeployRelease, layout: DeploymentLayout)
     "RestartSec=2",
     "KillMode=mixed",
     "KillSignal=SIGTERM",
+    "Delegate=yes",
+    "OOMPolicy=continue",
     `TimeoutStopSec=${Math.ceil(killTimeoutMs / 1000) + 15}`,
     "",
     "[Install]",
