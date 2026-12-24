@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises"
 import { resolve } from "node:path"
 import type { DeploySlot } from "../layout"
+import { writeFileAtomically } from "./state"
 
 export type ProcessServiceKind = "http" | "singleton" | "agents" | "workers" | "script"
 
@@ -100,6 +101,24 @@ export function withEveryService(manifest: ProcessManifest): ProcessManifest {
   return { ...release, services: [...services, ...heldBack] }
 }
 
+/**
+ * Writes a manifest that a release from before the `agents` service can read too: going back to one
+ * runs its server half over the live manifest, and it refuses a kind it does not know. Agents are
+ * workers to it, which drain as they should. `parseService` reads them back.
+ */
+export async function saveProcessManifest(path: string, manifest: ProcessManifest): Promise<void> {
+  const readable = (services: readonly ProcessServiceManifest[]) =>
+    services.map((service) =>
+      service.kind === "agents" ? { ...service, kind: "workers" as const } : service
+    )
+  const saved: ProcessManifest = {
+    ...manifest,
+    services: readable(manifest.services),
+    ...(manifest.heldBack ? { heldBack: readable(manifest.heldBack) } : {}),
+  }
+  await writeFileAtomically(path, `${JSON.stringify(saved, null, 2)}\n`)
+}
+
 export async function loadProcessManifest(path: string): Promise<ProcessManifest> {
   return parseProcessManifest(JSON.parse(await readFile(path, "utf8")), path)
 }
@@ -149,10 +168,12 @@ function parseService(value: unknown, source: string): ProcessServiceManifest {
     throw new Error(`[SshTarget] ${source}.args must be an array of strings`)
   }
   const env = environment(service.env, `${source}.env`)
-  const kind = parseKind(service.kind, `${source}.kind`)
+  const name = string(service.name, `${source}.name`)
+  const savedKind = parseKind(service.kind, `${source}.kind`)
+  const kind = savedKind === "workers" && name === "agents" ? "agents" : savedKind
 
   return {
-    name: string(service.name, `${source}.name`),
+    name,
     ...(kind === undefined ? {} : { kind }),
     processName: string(service.processName, `${source}.processName`),
     command: string(service.command, `${source}.command`),

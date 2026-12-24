@@ -79,7 +79,7 @@ describe("deployment files", () => {
 
   // Reproduce: give `serviceEnvWithDrain` a fixed 290000 again; a 15-minute kill timeout then
   // still drains for 290 seconds.
-  test("drain a retiring web server until just before the supervisor's SIGINT", () => {
+  test("drain what retires until just before the supervisor's SIGINT", () => {
     const web = release.services[0]
     if (!web) throw new Error("The fixture has a web service.")
     const longTurns: DeployRelease = {
@@ -89,6 +89,15 @@ describe("deployment files", () => {
 
     expect(manifestFor(release).services[0]?.env.SIXB_DRAIN_TIMEOUT_MS).toBe("290000")
     expect(manifestFor(longTurns).services[0]?.env.SIXB_DRAIN_TIMEOUT_MS).toBe("890000")
+
+    const background = (["agents", "workers"] as const).map((kind) => ({
+      ...web,
+      name: kind,
+      kind,
+      http: undefined,
+    }))
+    const drains = manifestFor({ ...release, services: background }).services
+    expect(drains.map(({ env }) => env.SIXB_DRAIN_TIMEOUT_MS)).toEqual(["290000", "290000"])
   })
 
   test("start each slot's supervisor from a template unit that outlasts its drain", () => {

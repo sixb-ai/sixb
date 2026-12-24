@@ -43,6 +43,7 @@ export function releaseStepLabels(release: DeployRelease): string[] {
     "Check services",
     "Update routes",
     "Move singletons",
+    "Move workers",
     "Retire previous release",
   ]
 }

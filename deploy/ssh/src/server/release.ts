@@ -40,18 +40,27 @@ import {
 import { assertKeepsBrowserDomain } from "./browser-domain"
 import {
   controlDir,
+  finishesItsWork,
   isExclusiveService,
+  isWorker,
   loadProcessManifest,
   type ProcessManifest,
   type ProcessServiceManifest,
   responseDir,
+  saveProcessManifest,
   statePath,
   withEveryService,
   withWebOnly,
 } from "./manifest"
 import { optionOf, type Readiness, readyUrl, unreadyReason, waitUntilReady } from "./readiness"
 import { isMissing, isPidRunning, type ProcessState, writeFileAtomically } from "./state"
-import type { SupervisorCommand } from "./supervisor"
+import { drainKillTimeoutMs, type SupervisorCommand } from "./supervisor"
+
+export interface SuperviseOptions {
+  /** For a stop: gives the service the whole drain window to finish what it runs. */
+  readonly drain?: boolean
+  readonly timeoutMs?: number
+}
 
 /** What the rollout does to the server beyond its own files, so a test can stand in for it. */
 export interface ReleaseHost {
@@ -77,7 +86,7 @@ export interface ReleaseHost {
     runDir: string,
     command: SupervisorCommand,
     service: string,
-    options?: { readonly timeoutMs?: number }
+    options?: SuperviseOptions
   ): Promise<void>
   readState(runDir: string): Promise<ProcessState | null>
   /** The entry of the project's own `@sixb/sixb` package, which its services and release steps run on. */
@@ -117,7 +126,8 @@ export async function runRelease(
   host: ReleaseHost,
   account: { readonly home: string; readonly user: string }
 ) {
-  const { release } = plan
+  // Without the services the project turns out not to need, once it has been loaded.
+  let { release } = plan
   const layout = deploymentLayout({ ...account, name: release.name })
   const next = releaseLayout(layout, {
     id: plan.releaseId,
@@ -198,13 +208,16 @@ export async function runRelease(
     throw new Error(`[SshTarget] sixb db migrate --check exited with code ${code}.`)
   }
 
+  const neededServices = join(next.project, NEEDED_SERVICES)
+
   try {
     for (const command of release.steps.beforeStart) {
       await step(commandLabel(command), async () => {
         // The live release was built for the schema before this one's migrations, so it stops
         // while they run, and the new release starts cold. A deploy without any keeps serving.
+        const services = { [NEEDED_SERVICES_ENV_VAR]: neededServices }
         if (!(migrates(command) && serving && (await pendingMigrations()))) {
-          await mustRun(command)
+          await mustRun(command, services)
           return
         }
 
@@ -223,7 +236,7 @@ export async function runRelease(
         const marker = join(next.project, MIGRATION_RUN_MARKER)
         await rm(marker, { force: true })
         try {
-          await mustRun(command, { [MIGRATION_RUN_MARKER_ENV_VAR]: marker })
+          await mustRun(command, { ...services, [MIGRATION_RUN_MARKER_ENV_VAR]: marker })
         } finally {
           if (await exists(marker)) {
             const at = undo.indexOf(restart)
@@ -240,7 +253,11 @@ export async function runRelease(
       })
     }
 
-    const exclusive = release.services.filter((service) => isExclusive(service.kind))
+    release = await withNeededServices(release, neededServices)
+    const singletons = release.services.filter(
+      ({ kind }) => kind === "singleton" || kind === "script"
+    )
+    const workers = release.services.filter(({ kind }) => kind === "workers")
     const holdExclusive = serving !== null
 
     await step("Start new release", async () => {
@@ -265,7 +282,7 @@ export async function runRelease(
       await waitForReadiness(release, slot, host)
       const quiet = QUIET_MS - (Date.now() - startedAt)
       if (quiet > 0) await host.sleep(quiet)
-      await assertHealthy(slot, host, holdExclusive)
+      await assertHealthy(slot, host, holdExclusive ? isExclusiveService : undefined)
     })
 
     await step("Update routes", async () => {
@@ -289,7 +306,9 @@ export async function runRelease(
     await step("Move singletons", async () => {
       if (!serving) return
       const previous = serving
-      const running = previous.manifest.services.filter(isExclusiveService)
+      const running = previous.manifest.services.filter(
+        (service) => isExclusiveService(service) && !isWorker(service)
+      )
       // Each undo is in place before the work it reverses, so a failure halfway is undone too:
       // the new slot's singletons stop before the previous release's start again.
       undo.push(async () => {
@@ -299,11 +318,39 @@ export async function runRelease(
       })
       for (const service of running) await controlLive(previous, layout, "stop", service.name, host)
       undo.push(async () => {
-        for (const service of exclusive) await host.supervise(slot.runDir, "stop", service.name)
+        for (const service of singletons) await host.supervise(slot.runDir, "stop", service.name)
       })
-      for (const service of exclusive) await host.supervise(slot.runDir, "start", service.name)
-      if (exclusive.length > 0) await host.sleep(2_000)
-      await assertHealthy(slot, host, false)
+      for (const service of singletons) await host.supervise(slot.runDir, "start", service.name)
+      if (singletons.length > 0) await host.sleep(2_000)
+      await assertHealthy(slot, host, isWorker)
+    })
+
+    // The previous workers finish what they run before the new ones start, so the server and its
+    // database never hold both. Queued work waits meanwhile.
+    await step("Move workers", async () => {
+      if (!serving) return
+      const previous = serving
+      const running = previous.manifest.services.filter(isWorker)
+      if (running.length > 0) {
+        host.print("The previous workers get up to 5 minutes to finish what they run.")
+      }
+      undo.push(async () => {
+        for (const service of running) {
+          await controlLive(previous, layout, "start", service.name, host)
+        }
+      })
+      for (const service of running) {
+        await controlLive(previous, layout, "stop", service.name, host, {
+          drain: true,
+          timeoutMs: stopTimeoutMs(service, { drain: true }),
+        })
+      }
+      undo.push(async () => {
+        for (const service of workers) await host.supervise(slot.runDir, "stop", service.name)
+      })
+      for (const service of workers) await host.supervise(slot.runDir, "start", service.name)
+      if (workers.length > 0) await host.sleep(QUIET_MS)
+      await assertHealthy(slot, host)
     })
 
     await step("Retire previous release", async () => {
@@ -471,7 +518,7 @@ async function writeServiceFiles(
   await mkdir(layout.unitDir, { recursive: true })
   await mkdir(layout.deployDir, { recursive: true })
   await mkdir(slot.logDir, { recursive: true })
-  await writeFileAtomically(slot.manifest, `${JSON.stringify(manifest, null, 2)}\n`)
+  await saveProcessManifest(slot.manifest, manifest)
   await writeExecutable(slot.launcher, renderLauncher(next, slot))
   await writeFileAtomically(layout.unitTemplate, renderSlotUnit(release, layout))
 }
@@ -492,8 +539,15 @@ async function waitForReadiness(
   throw new Error(`[SshTarget] The API did not answer ${url} within ${READY_ATTEMPTS} seconds.`)
 }
 
-/** Every process the slot runs is up, and none has exited since it started. */
-async function assertHealthy(slot: SlotLayout, host: ReleaseHost, holdExclusive: boolean) {
+/**
+ * Every process the slot runs is up, and none has exited since it started. `isHeld` names those that
+ * still run in the previous release's slot, and not here yet.
+ */
+async function assertHealthy(
+  slot: SlotLayout,
+  host: ReleaseHost,
+  isHeld: (service: ProcessServiceManifest) => boolean = () => false
+) {
   let state: ProcessState | null = null
   for (let waited = 0; waited < SUPERVISOR_START_MS; waited += 250) {
     state = await host.readState(slot.runDir)
@@ -504,8 +558,8 @@ async function assertHealthy(slot: SlotLayout, host: ReleaseHost, holdExclusive:
     throw new Error(`[SshTarget] The ${slot.slot} slot's supervisor did not start.`)
   }
   const manifest = await loadProcessManifest(slot.manifest)
-  const exclusive = holdExclusive ? manifest.services.filter(isExclusiveService) : []
-  const held = new Set([...exclusive, ...(manifest.heldBack ?? [])].map(({ name }) => name))
+  const waiting = [...manifest.services.filter(isHeld), ...(manifest.heldBack ?? [])]
+  const held = new Set(waiting.map(({ name }) => name))
   const down = state.instances.filter(
     (instance) =>
       !held.has(instance.service) && (instance.status !== "running" || instance.restarts > 0)
@@ -552,7 +606,7 @@ async function controlLive(
   command: "start" | "stop",
   service: string,
   host: ReleaseHost,
-  options: { readonly timeoutMs?: number } = {}
+  options: SuperviseOptions = {}
 ): Promise<void> {
   if (live.kind === "slot") {
     await host.supervise(slotLayout(layout, live.slot).runDir, command, service, options)
@@ -584,13 +638,24 @@ async function stopServices(
   for (const service of inStopOrder(live.manifest.services)) {
     if (service.name === ORCHESTRATOR) await host.sleep(LAST_EVENTS_MS)
 
-    // Its instances stop one after the other, each given its own time to finish its work.
-    const timeoutMs = service.instances * service.killTimeoutMs + STOP_MARGIN_MS
-    await controlLive(live, layout, "stop", service.name, host, { timeoutMs }).catch(
-      (error: unknown) => host.print(errorMessage(error))
-    )
+    await controlLive(live, layout, "stop", service.name, host, {
+      timeoutMs: stopTimeoutMs(service),
+    }).catch((error: unknown) => host.print(errorMessage(error)))
   }
   await host.systemctl("stop", liveUnit(layout, live))
+}
+
+/**
+ * What a supervisor may take to stop a service. Its instances stop one after the other, each with
+ * its own kill timeout, or together when they drain. A supervisor older than that drain does the
+ * first either way.
+ */
+function stopTimeoutMs(
+  { instances, killTimeoutMs }: ProcessServiceManifest,
+  { drain = false } = {}
+): number {
+  const inTurn = instances * killTimeoutMs
+  return Math.max(inTurn, drain ? drainKillTimeoutMs(killTimeoutMs) : 0) + STOP_MARGIN_MS
 }
 
 const ORCHESTRATOR = "orchestrator"
@@ -601,7 +666,7 @@ function inStopOrder(
 ): readonly ProcessServiceManifest[] {
   const rank = (service: ProcessServiceManifest) => {
     if (service.name === ORCHESTRATOR) return 2
-    return isExclusiveService(service) ? 1 : 0
+    return finishesItsWork(service) ? 0 : 1
   }
   return [...services].sort((left, right) => rank(left) - rank(right))
 }
@@ -617,7 +682,7 @@ function writeLiveManifest(
 ): Promise<void> {
   const path =
     live.kind === "legacy" ? legacyLayout(layout).manifest : slotLayout(layout, live.slot).manifest
-  return writeFileAtomically(path, `${JSON.stringify(manifest, null, 2)}\n`)
+  return saveProcessManifest(path, manifest)
 }
 
 /**
@@ -662,7 +727,7 @@ async function startUnit(layout: DeploymentLayout, live: Live, host: ReleaseHost
   }
   if (live.kind === "slot") {
     await host.sleep(QUIET_MS)
-    await assertHealthy(slotLayout(layout, live.slot), host, false)
+    await assertHealthy(slotLayout(layout, live.slot), host)
   }
 }
 
@@ -691,7 +756,7 @@ async function makeLive(input: {
     projectSixb: host.projectSixb(next.project),
     holdExclusive: false,
   })
-  await writeFileAtomically(slot.manifest, `${JSON.stringify(manifest, null, 2)}\n`)
+  await saveProcessManifest(slot.manifest, manifest)
 
   // Anything else that starts at boot goes, live or not: a slot or service that had stopped would
   // otherwise come back at the next boot beside this one, with its own singletons.
@@ -864,12 +929,21 @@ const ONTOLOGY_MIGRATION_APPLYING = 4
 const MIGRATION_RUN_MARKER_ENV_VAR = "SIXB_MIGRATION_RUN_MARKER"
 const MIGRATION_RUN_MARKER = ".sixb/migration-run-started"
 
-function migrates(command: DeployCommand): boolean {
-  return command.program === "sixb" && command.args.includes("--migrate")
+/**
+ * …and which services the project has work for, such as `{ "agents": false }`: a release runs no
+ * process for the rest. A `sixb` that writes nothing leaves them all.
+ */
+const NEEDED_SERVICES_ENV_VAR = "SIXB_NEEDED_SERVICES"
+const NEEDED_SERVICES = ".sixb/needed-services.json"
+
+async function withNeededServices(release: DeployRelease, path: string): Promise<DeployRelease> {
+  const needed = JSON.parse((await readText(path)) ?? "{}") as Readonly<Record<string, unknown>>
+
+  return { ...release, services: release.services.filter(({ name }) => needed[name] !== false) }
 }
 
-function isExclusive(kind: DeployRelease["services"][number]["kind"]): boolean {
-  return kind === "singleton" || kind === "script"
+function migrates(command: DeployCommand): boolean {
+  return command.program === "sixb" && command.args.includes("--migrate")
 }
 
 async function printLogTail(slot: SlotLayout, file: string, host: ReleaseHost): Promise<void> {
