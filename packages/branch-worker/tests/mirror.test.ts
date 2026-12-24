@@ -153,6 +153,7 @@ describe("the read of the remote", () => {
       holder: { kind: "person", userId: "usr_ada" },
       requestedBy: "usr_ada",
       wanted: "kept",
+      login: null,
       takenAt: now,
       attempt: null,
       error: null,

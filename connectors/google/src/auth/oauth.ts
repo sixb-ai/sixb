@@ -44,8 +44,16 @@ export interface GoogleOAuth {
  * deletes the stored tokens; the account owner removes the grant itself from their Google account.
  */
 export function createGoogleOAuth(options: GoogleOAuthOptions): GoogleOAuth {
-  const clientId = nonEmpty(options.clientId, "oauth.clientId")
-  const clientSecret = nonEmpty(options.clientSecret, "oauth.clientSecret")
+  // Left out or blank, signing in and refreshing report it: a project loads without them.
+  for (const field of ["clientId", "clientSecret"] as const) {
+    if (options[field] !== undefined && typeof options[field] !== "string") {
+      throw new GoogleAuthError(`oauth.${field} must be a string.`)
+    }
+  }
+  const client = () => ({
+    clientId: clientCredential(options.clientId, "oauth.clientId"),
+    clientSecret: clientCredential(options.clientSecret, "oauth.clientSecret"),
+  })
   const scopes = requestedScopes(options.scopes)
   const hostedDomain =
     options.hostedDomain === undefined ? undefined : normalizeHostedDomain(options.hostedDomain)
@@ -54,6 +62,7 @@ export function createGoogleOAuth(options: GoogleOAuthOptions): GoogleOAuth {
     authentication: {
       type: "oauth2",
       authorizationUrl(context, input) {
+        const { clientId } = client()
         const url = new URL(AUTHORIZATION_URL)
         url.searchParams.set("response_type", "code")
         url.searchParams.set("client_id", clientId)
@@ -73,6 +82,7 @@ export function createGoogleOAuth(options: GoogleOAuthOptions): GoogleOAuth {
       },
 
       async exchangeCode(context, input) {
+        const { clientId, clientSecret } = client()
         const credentials = tokenCredentials(
           await requestToken(
             {
@@ -112,6 +122,7 @@ export function createGoogleOAuth(options: GoogleOAuthOptions): GoogleOAuth {
             "[SixbGoogle] The connection has no refresh token; reauthorization is required."
           )
         }
+        const { clientId, clientSecret } = client()
         return tokenCredentials(
           await requestToken(
             {
@@ -296,9 +307,10 @@ function normalizeHostedDomain(value: string): string {
   return domain
 }
 
-function nonEmpty(value: string, field: string): string {
-  if (typeof value !== "string" || !value.trim()) {
-    throw new GoogleAuthError(`${field} must not be empty.`)
+/** Retryable: an absent client leaves every grant intact, so none needs reauthorization. */
+function clientCredential(value: string, field: string): string {
+  if (!value?.trim()) {
+    throw new ConnectorOAuthError("retryable", `[SixbGoogle] ${field} must not be empty.`)
   }
   return value.trim()
 }

@@ -13,6 +13,29 @@ describe("pandadoc documents", () => {
     globalThis.fetch = originalFetch
   })
 
+  test("loads with an absent key, which connecting names before any request", async () => {
+    let requests = 0
+    mockFetch(() => {
+      requests += 1
+      return Promise.resolve(json({}))
+    })
+
+    for (const apiKey of [undefined, " "] as string[]) {
+      const adapter = pandadoc({ apiKey, webhookSharedKey: apiKey })
+      const error = await Promise.resolve()
+        .then(() => adapter.connect(CONTEXT))
+        .catch((caught: unknown) => caught)
+
+      expect(String(error)).toContain("[SixbPandaDoc] apiKey must not be empty.")
+    }
+    expect(requests).toBe(0)
+
+    // A handler still needs its key: the route would otherwise have nothing to verify with.
+    expect(() => pandadoc({ apiKey: "k", webhookSharedKey: " ", onEvent: () => {} })).toThrow(
+      "This webhook has no credential"
+    )
+  })
+
   test("list sends API-key auth and serializes query params", async () => {
     let requested = ""
     let authorization = ""

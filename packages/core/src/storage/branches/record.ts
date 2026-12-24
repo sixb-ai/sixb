@@ -1,3 +1,4 @@
+import type { BranchLogin } from "../../provider-branches"
 import type {
   HostedBranchChanges,
   HostedBranchCopyAttempt,
@@ -135,6 +136,7 @@ export function parseBranchCopyRow(row: {
     requestedBy: String(value.requestedBy),
     wanted,
     takenAt: nullableDate(value.takenAt),
+    login: parseLogin(value.login),
     attempt: parseAttempt(value.attempt),
     error: nullableString(value.error),
     runtime: parseRuntime(value.runtime),
@@ -151,6 +153,13 @@ function parseHolder(key: string): HostedBranchCopyHolder | null {
   const [, kind, id] = /^(person|agent):(.+)$/s.exec(key) ?? []
   if (!id) return null
   return kind === "person" ? { kind, userId: id } : { kind: "agent", threadId: id }
+}
+
+function parseLogin(value: unknown): BranchLogin | null {
+  if (typeof value !== "object" || value === null) return null
+
+  const login = value as Record<string, unknown>
+  return { user: String(login.user), password: String(login.password) }
 }
 
 function parseAttempt(value: unknown): HostedBranchCopyAttempt | null {

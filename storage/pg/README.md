@@ -139,12 +139,11 @@ part, or the constructor throws and names the budget that would: a number the op
 one the database was sized for.
 
 A process on a branch (`SIXB_BRANCH`) gets a branch's budget, 6, whatever its role: it runs on
-production's database. Production's storage there only opens the branch (`createSixb`), so it takes
-no part of the budget: a pool of 1, whose connection closes a second after its last query. The
-branch's storage takes the budget.
+production's database. The project's own storage there only opens the branch (`createSixb`), with the
+branch's login, and connects to nothing itself.
 
 What the budget leaves out: a branch copy's lanes, each a connection as production's login and one
-as the branch's role. `copyLanesFor` sizes them from the pool, so that the two copies a process
+as the branch's own. `copyLanesFor` sizes them from the pool, so that the two copies a process
 runs at once open no more than it holds: 1 lane on a worker, 4 from a pool of 16. The first lane's
 login connection also holds the lock that keeps the branch to one creation, so a copy takes nothing
 from the pool for as long as it lasts. The lake's copy holds up to 2 catalog connections beside them.
@@ -190,8 +189,8 @@ set. A pooler refuses those it is not told to ignore, and ignoring one drops it:
 must carry it instead (`docs/deployment/overview.md`, "Behind PgBouncer"). A setting that only some
 work needs is set in that work's transaction, never at startup, as `renewPgLease` does.
 
-A branch's connections also start with `role` and their lock scope, which only a direct connection
-carries. Ignored, `role` would leave the branch acting as production's user.
+A branch's connections also start with their lock scope and connect as a login of their own, which
+a pooler bound to one user refuses.
 
 `prepare` defaults to `true`, which is correct for a direct connection. In PgBouncer transaction
 mode, server-side prepared statements need PgBouncer >= 1.21 with `max_prepared_statements > 0`; set
@@ -338,12 +337,12 @@ one is committed. A trim weighs lines by the primary key alone, then deletes the
 
 `PostgresBroker` (`src/broker/`) is core's `Broker` in two tables of the storage's schema. It carries
 what is only worth seeing live, such as an agent's reply as it is written: what a run needs is in the
-storage's own tables. It takes a `PostgresStorage` for its connections, and opens none itself.
+storage's own tables. It takes a `PostgresStorage` for its connections, and opens none itself: on a
+branch, `createSixb` moves it to the branch's storage (`withStorage`).
 
 - **Connections.** Appends and reads take one from the storage's pool for a statement each. A process
   that follows streams holds the listener it shares with [work wake-ups](#work-wake-ups), however many
-  streams it follows. On a branch the broker is production's, with a pool of 1: the process holds up to
-  2 connections past its budget while someone follows live text, and keeps the listener's afterwards.
+  streams it follows.
 - **The tables are `UNLOGGED`.** Live text costs no WAL, and is not on a replica. A crash of PostgreSQL
   empties them, with what no reader had taken yet; a clean restart does not.
 - **A stream's row is its lock**, held to the end of an append, so a reader never sees a position
@@ -472,20 +471,32 @@ A process counts its own commits only, so autovacuum still owns routine maintena
 data at one moment, in production's own database. A git branch has one for each of its runtimes
 (`packages/core/src/branches/README.md`), each apart from the others. The code is in `src/branches/`.
 
-**A schema and a role per branch.** Each branch is a schema, `<schema>_branch_<slug>_<hash>` (cut
-to PostgreSQL's 63 bytes), owned by a role of its own, `sixb_branch_<hash>`, which cannot log in. A
-branch's storage connects with production's login and acts as the role from its first statement
-(the `role` startup parameter), with the branch's schema as its `search_path`. The role owns its
-schema and holds no privilege on production's, so a wrong `search_path` or a call site that names
-production's schema fails (`42501`, `42P01`) instead of writing production. It guards against
-mistakes, not against the branch's own code, which runs with production's login.
+**A schema and a login per branch.** Each branch is a schema, `<schema>_branch_<slug>_<hash>` (cut
+to PostgreSQL's 63 bytes), owned by a role of its own, `sixb_branch_<hash>`. `create` gives the role
+a random password and returns both (`BranchLogin`): whoever opens the branch connects as it, with
+the branch's schema as its `search_path`, and needs no login of production's. The login owns its
+schema and holds no privilege on production's, so what runs on the branch, the project's own code
+included, cannot read or write production's (`42501`). Creating the branch again makes a new
+password.
+
+The password goes to the server in the statement that makes the role, as managed servers require
+(some refuse a hash). A server that logs its DDL (`log_statement = ddl`) logs it with the
+statement: it opens that one copy, until the copy is made again or dropped.
 
 **`CREATEROLE`.** Production's login creates and drops the roles. Without the attribute, `create`
-refuses and prints the statement to run as a superuser: `ALTER ROLE "<login>" CREATEROLE`.
+refuses and prints the statement to run as a superuser: `ALTER ROLE "<login>" CREATEROLE`. Opening a
+branch needs none of it.
 
 **Advisory locks.** They belong to the whole database. A branch's sessions carry their schema in
 `sixb.lock_scope`, and `lockAdvisoryKeys` moves their keys apart by it, so a branch never waits on
 production's locks. Production's sessions have no scope: their keys are unchanged.
+
+**What it shares.** Privileges are apart, the instance is not: a branch loads the same server, may
+hold up to 40 of its connections (`CONNECTION LIMIT`), and could take one of production's advisory
+locks on purpose. Its login can also connect to the server's other databases, as any login may,
+until `REVOKE CONNECT ON DATABASE <name> FROM PUBLIC`. A database with a schema every login may create
+in, as `public` was before PostgreSQL 15, is refused at `create`: production's queries could run a
+function a branch puts there.
 
 **Timeouts.** A branch's sessions run under a 15-minute statement timeout, a 1-minute idle
 transaction timeout and, on PostgreSQL 17, a 30-minute transaction timeout, or production's own when
@@ -511,14 +522,13 @@ execution the copy records; a service account forgets the session it was created
 3. Identity sequences continue from production's; indexes are built again, then foreign keys,
    which check every copied row; then `ANALYZE`.
 
-A copy holds 2 connections a lane: one as the login, one as the role. The schema's comment says
+A copy holds 2 connections a lane: one as production's login, one as the branch's. The schema's comment says
 `loading` until the copy finished: `list` leaves it out, `open` refuses it, and the next `create`
 drops it and starts again. A copy that fails drops the schema and the role. A session advisory lock
 keeps two processes from creating the same branch at once.
 
-**Dropping** closes the storages `open` returned, ends the branch's sessions (their
-`application_name` is the role) when their locks hold the drop back, and drops the schema and the
-role. Dropping again does nothing.
+**Dropping** closes the storages `open` returned here, then ends the login, so nothing connects
+again, and the sessions it still has elsewhere, and drops the schema and the role. Dropping again does nothing.
 
 ## Preparing queries
 

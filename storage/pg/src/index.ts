@@ -91,9 +91,6 @@ import { registerPostgresStorageTestingAdapter } from "./testing"
 import { type PgStoreClient, runPgTransaction } from "./transactions"
 import { PgWorkWakeups } from "./work-wakeups"
 
-/** How long production's storage keeps its connection, in a process it only opens a branch for. */
-const OPENS_THE_BRANCH_IDLE_MS = 1_000
-
 export interface PostgresStorageOptions {
   /**
    * Full connection string (e.g. DATABASE_URL). Takes precedence over individual fields.
@@ -269,11 +266,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
       1,
       Math.round((options.shutdownTimeoutMillis ?? 5000) / 1000)
     )
-    const budget = readConnectionBudget()
-    // In a process on a branch, production's storage only opens the branch (`createSixb`), and the
-    // branch's storage takes the budget: one connection, let go a second after its last query.
-    const opensTheBranchOnly = budget.onBranch && branch === undefined
-    this.maxConcurrentOperations = opensTheBranchOnly ? 1 : resolvePoolSize(options.max, budget)
+    this.maxConcurrentOperations = resolvePoolSize(options.max, readConnectionBudget())
 
     const statementTimeoutMillis = resolveTimeoutMillis(
       options.statementTimeoutMillis,
@@ -304,7 +297,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
               PG_BRANCH_TIMEOUTS.idleInTransactionMillis
             ),
             branch: {
-              role: branch.role,
+              login: branch.login,
               lockScope: branch.schema,
               ...(branch.transactionTimeout
                 ? { transactionTimeoutMillis: PG_BRANCH_TIMEOUTS.transactionMillis }
@@ -319,11 +312,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
           }),
       ...(options.prepare !== undefined ? { prepare: options.prepare } : {}),
     }
-    this.sql = createPgClient({
-      ...client,
-      max: this.maxConcurrentOperations,
-      ...(opensTheBranchOnly ? { idleTimeoutMillis: OPENS_THE_BRANCH_IDLE_MS } : {}),
-    })
+    this.sql = createPgClient({ ...client, max: this.maxConcurrentOperations })
     limitLastingWork(this.sql, {
       connections: this.maxConcurrentOperations,
       aggregates: options.maxConcurrentAggregates,
@@ -346,7 +335,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
               max: input.max,
               schemaName: input.schemaName,
               ...(input.branch
-                ? { branch: { role: input.branch.role, lockScope: input.branch.schema } }
+                ? { branch: { login: input.branch.login, lockScope: input.branch.schema } }
                 : {}),
             }),
           executionsOn: (sql) =>
@@ -416,7 +405,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
 
   /**
    * How this storage reaches its database: every pool it opens, a branch's included, shares it.
-   * Its connections carry the process's role, as `sixb workers`; a branch's carry the branch's.
+   * Its connections carry the process's role, as `sixb workers`.
    */
   private connectionOptions() {
     const { connectionString, host, port, database, user, password, connectTimeoutMillis, ssl } =

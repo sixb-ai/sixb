@@ -170,7 +170,7 @@ export class SqliteStorageBranches<TStorage extends { close(): void }>
     this.#host = host
   }
 
-  async create(name: string): Promise<void> {
+  async create(name: string): Promise<undefined> {
     assertBranchName(name)
     const executionId = `exec_branch_${randomUUID()}`
 

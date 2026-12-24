@@ -83,7 +83,6 @@ class HttpStatusError extends Error {
 /** GitHub.com Git access through short-lived, repository-scoped installation tokens. */
 export function githubApp(options: GitHubAppOptions): SandboxSourceAuth {
   const signer = createAppJwtSigner(options)
-  const { appId } = signer
   const jwt = () => signer.signJwt()
 
   // The bot identity belongs to the App, not to a repository, so one lookup serves every run of
@@ -92,7 +91,7 @@ export function githubApp(options: GitHubAppOptions): SandboxSourceAuth {
   let lookup: Promise<GitIdentity> | undefined
   const gitIdentity = (token: string) => {
     if (!lookup) {
-      const pending = botIdentity(appId, jwt(), token)
+      const pending = botIdentity(signer.appId, jwt(), token)
       lookup = pending
       pending.catch(() => {
         if (lookup === pending) lookup = undefined
@@ -206,10 +205,6 @@ export function githubOAuth(options: GitHubOAuthSandboxOptions): SandboxSourceAu
   const ownerMode = parseOwnerMode(options.owner)
   const fallback = parseFallback(options.fallback)
 
-  // The client that issued the person's token is the only one GitHub lets scope or revoke it.
-  const { clientId, authorization: basicAuth } = client
-  const encodedClientId = encodeURIComponent(clientId)
-
   return Object.freeze({
     async authorize(input: SandboxSourceAuthInput): Promise<SandboxSourceCredentials> {
       const { source, signal, requestedBy, connectionToken } = input
@@ -234,6 +229,10 @@ export function githubOAuth(options: GitHubOAuthSandboxOptions): SandboxSourceAu
           "[SixbGitHub] Sandbox OAuth requires a host with connector connection support."
         )
       }
+
+      // The client that issued the person's token is the only one GitHub lets scope or revoke it.
+      const { clientId, authorization: basicAuth } = client
+      const encodedClientId = encodeURIComponent(clientId)
 
       const { permissions, label } = ACCESS[access]
       const scopeToken = (accessToken: string) =>

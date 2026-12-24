@@ -52,6 +52,9 @@ export function fullenrich(options: FullEnrichConnectorOptions): FullEnrichConne
     type: "fullenrich",
     ...(webhooks.length > 0 ? { webhooks } : {}),
     async connect(context) {
+      // Checked before any request: the transport would retry one whose headers cannot be built.
+      if (typeof options.apiKey !== "function") await resolveApiKey(options.apiKey)
+
       return createFullEnrichClient(
         createFullEnrichHttp(await transport.connect(context), context.signal)
       )

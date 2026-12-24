@@ -11,10 +11,12 @@ import {
   defineWorkflowStep,
   events,
   prop,
+  resolveWebhookVerification,
   type ScheduleDefinition,
   type SixbErrorContext,
   SixbHost,
   type SixbHostOptions,
+  warnUnverifiedWebhook,
 } from "../../src"
 import { drainActionRuns } from "../../src/actions"
 import type { MagicLinkAuthStrategy, OidcAuthStrategy } from "../../src/auth"
@@ -98,6 +100,31 @@ describe("connectors on a branch", () => {
     const error = await rejectionOf(createTestSixb(host).connector(erp))
     expectRefusal(error, "connector 'erp'")
     expect(connects).toBe(0)
+  })
+})
+
+describe("webhooks on a branch", () => {
+  // The route refuses every delivery (`packages/server/tests/on-branch/webhooks.branch.ts`), so a project
+  // loads without the secrets its previews have no use for. Guard check: drop `hostBranch()` from
+  // `resolveWebhookVerification` (`webhooks/unverified.ts`).
+  test("load without a credential, and warn about none", () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {})
+    const subject = {
+      connector: "SixbAcme",
+      verifies: "the signature",
+      credentialOption: "`webhookSecret`",
+      allowOption: "`allowUnverified: true`",
+    }
+
+    try {
+      const verification = resolveWebhookVerification(subject, { credential: undefined })
+      warnUnverifiedWebhook(subject, verification)
+
+      expect(verification).toEqual({ allowUnverified: true })
+      expect(warn).not.toHaveBeenCalled()
+    } finally {
+      warn.mockRestore()
+    }
   })
 })
 

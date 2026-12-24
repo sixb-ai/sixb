@@ -6,6 +6,7 @@ import {
   ConnectorOAuthError,
   type ConnectorOAuthErrorKind,
 } from "@sixb/core"
+import { isAbsent } from "./app-auth"
 import { githubWebOrigin } from "./http"
 import type { GitHubOAuthClient } from "./oauth-client"
 import type { GitHubOAuthOptions } from "./types/options"
@@ -25,8 +26,15 @@ export interface GitHubOAuth {
 }
 
 export function createGitHubOAuth(options: GitHubOAuthOptions, apiBaseUrl: URL): GitHubOAuth {
-  const clientId = parseClientId(options.clientId, "oauth.clientId")
-  const clientSecret = parseSecret(options.clientSecret, "oauth.clientSecret")
+  // Malformed credentials fail here; absent ones fail on use, so a project loads without them.
+  if (!isAbsent(options.clientId)) parseClientId(options.clientId, "oauth.clientId")
+  if (!isAbsent(options.clientSecret)) parseSecret(options.clientSecret, "oauth.clientSecret")
+  const client = () => {
+    const clientId = parseClientId(options.clientId, "oauth.clientId")
+    const clientSecret = parseSecret(options.clientSecret, "oauth.clientSecret")
+    const basicAuth = `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString("base64")}`
+    return { clientId, clientSecret, basicAuth }
+  }
   const webOrigin =
     options.webBaseUrl === undefined
       ? githubWebOrigin(apiBaseUrl)
@@ -36,7 +44,6 @@ export function createGitHubOAuth(options: GitHubOAuthOptions, apiBaseUrl: URL):
   const scopeParam =
     configuredScopes === undefined ? OFFLINE_ACCESS_SCOPE : configuredScopes.join(" ")
   const requiredScopes = (configuredScopes ?? []).filter((scope) => scope !== OFFLINE_ACCESS_SCOPE)
-  const basicAuth = `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString("base64")}`
   const apiBase = ensureTrailingSlash(apiBaseUrl)
 
   return {
@@ -44,6 +51,7 @@ export function createGitHubOAuth(options: GitHubOAuthOptions, apiBaseUrl: URL):
       type: "oauth2",
       pkce,
       authorizationUrl(context, input) {
+        const { clientId } = client()
         const url = new URL("/login/oauth/authorize", webOrigin)
         url.searchParams.set("client_id", clientId)
         url.searchParams.set("redirect_uri", context.redirectUri)
@@ -58,6 +66,7 @@ export function createGitHubOAuth(options: GitHubOAuthOptions, apiBaseUrl: URL):
       },
 
       async exchangeCode(context, input) {
+        const { clientId, clientSecret } = client()
         const credentials = tokenCredentials(
           await requestToken(
             webOrigin,
@@ -99,6 +108,7 @@ export function createGitHubOAuth(options: GitHubOAuthOptions, apiBaseUrl: URL):
             "[SixbGitHub] The connection has no refresh token; reauthorization is required."
           )
         }
+        const { clientId, clientSecret } = client()
         return tokenCredentials(
           await requestToken(
             webOrigin,
@@ -130,6 +140,7 @@ export function createGitHubOAuth(options: GitHubOAuthOptions, apiBaseUrl: URL):
           return
         }
 
+        const { clientId, basicAuth } = client()
         let response: Response
         try {
           response = await fetch(
@@ -195,7 +206,15 @@ export function createGitHubOAuth(options: GitHubOAuthOptions, apiBaseUrl: URL):
       return [githubAccount(body)]
     },
 
-    client: Object.freeze({ clientId, apiBaseUrl: apiBase.href, authorization: basicAuth }),
+    client: Object.freeze({
+      get clientId() {
+        return client().clientId
+      },
+      apiBaseUrl: apiBase.href,
+      get authorization() {
+        return client().basicAuth
+      },
+    }),
   }
 }
 
@@ -310,16 +329,20 @@ function githubAccount(body: unknown): ConnectorAccountCandidate {
   }
 }
 
+/** Retryable: an absent client leaves every grant intact, so none needs reauthorization. */
 function parseClientId(value: unknown, field: string): string {
   if (typeof value !== "string" || !/^[A-Za-z0-9_.-]+$/.test(value.trim())) {
-    throw new Error(`[SixbGitHub] ${field} must be a non-empty client identifier.`)
+    throw new ConnectorOAuthError(
+      "retryable",
+      `[SixbGitHub] ${field} must be a non-empty client identifier.`
+    )
   }
   return value.trim()
 }
 
 function parseSecret(value: unknown, field: string): string {
   if (typeof value !== "string" || !value.trim() || /[\r\n]/.test(value)) {
-    throw new Error(`[SixbGitHub] ${field} must not be empty.`)
+    throw new ConnectorOAuthError("retryable", `[SixbGitHub] ${field} must not be empty.`)
   }
   return value
 }

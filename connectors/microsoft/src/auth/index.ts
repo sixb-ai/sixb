@@ -13,32 +13,57 @@ export interface TokenSource {
   invalidate(): void
 }
 
-export function validateAuth(auth: MicrosoftAuthOptions): void {
-  const modes = [
-    auth.token !== undefined,
-    auth.clientSecret !== undefined,
-    auth.clientCertificate !== undefined,
-  ]
-  if (modes.filter(Boolean).length !== 1)
-    throw new MicrosoftConfigurationError(
-      "Select exactly one auth mode: token, clientSecret or clientCertificate."
-    )
+/** What is malformed or contradictory. An absent credential passes: a project loads without it. */
+export function validateAuthOptions(auth: MicrosoftAuthOptions): void {
+  const modeNamed = "token" in auth || "clientSecret" in auth || "clientCertificate" in auth
+  if (!modeNamed || authModes(auth) > 1) throw authModeError()
   if (auth.token !== undefined) {
     if (typeof auth.token !== "function")
       throw new MicrosoftConfigurationError("auth.token must be a function.")
     return
   }
-  nonEmpty(auth.clientId, "clientId")
   assertSpecificTenant(nonEmpty(auth.tenantId, "tenantId"))
-  if (auth.clientSecret !== undefined) nonEmpty(auth.clientSecret, "clientSecret")
-  if (auth.clientCertificate) {
-    if (!/^[a-fA-F0-9]{64}$/.test(auth.clientCertificate.thumbprintSha256)) {
-      throw new MicrosoftConfigurationError(
-        "clientCertificate.thumbprintSha256 must contain 64 hexadecimal characters."
-      )
-    }
-    nonEmpty(auth.clientCertificate.privateKey, "clientCertificate.privateKey")
+  for (const field of ["clientId", "clientSecret"] as const) {
+    if (auth[field] !== undefined && typeof auth[field] !== "string")
+      throw new MicrosoftConfigurationError(`${field} must be a string.`)
   }
+  const thumbprint = auth.clientCertificate?.thumbprintSha256
+  if (thumbprint?.trim()) assertThumbprint(thumbprint)
+}
+
+/** Everything a token request needs, checked when connecting. */
+function validateAuth(auth: MicrosoftAuthOptions): void {
+  if (auth.token !== undefined) return
+
+  nonEmpty(auth.clientId, "clientId")
+  if (auth.clientCertificate) {
+    assertThumbprint(auth.clientCertificate.thumbprintSha256)
+    nonEmpty(auth.clientCertificate.privateKey, "clientCertificate.privateKey")
+    return
+  }
+  nonEmpty(auth.clientSecret as string, "clientSecret")
+}
+
+function authModes(auth: MicrosoftAuthOptions): number {
+  const modes = [
+    auth.token !== undefined,
+    auth.clientSecret !== undefined,
+    auth.clientCertificate !== undefined,
+  ]
+  return modes.filter(Boolean).length
+}
+
+function authModeError(): MicrosoftConfigurationError {
+  return new MicrosoftConfigurationError(
+    "Select exactly one auth mode: token, clientSecret or clientCertificate."
+  )
+}
+
+function assertThumbprint(thumbprint: string): void {
+  if (!/^[a-fA-F0-9]{64}$/.test(thumbprint))
+    throw new MicrosoftConfigurationError(
+      "clientCertificate.thumbprintSha256 must contain 64 hexadecimal characters."
+    )
 }
 
 export function createTokenSource(

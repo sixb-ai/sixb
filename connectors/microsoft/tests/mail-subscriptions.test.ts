@@ -34,6 +34,19 @@ describe("mail subscriptions", () => {
     expect(requests[0].headers.get("prefer")).toBe('IdType="ImmutableId"')
   })
 
+  test("a blank webhook secret never signs a subscription, nor serves a handler", async () => {
+    const auth = { token: () => "token" }
+    expect(() => microsoft({ auth, webhookSecret: " ", onEvent() {} })).toThrow(
+      "Set `webhookSecret` on `microsoft()`"
+    )
+
+    const requests = mockFetch(() => json({ id: "s" }))
+    const { mail } = await connect({ webhookSecret: " " })
+    const error = await mail.subscribe("u", options()).catch((caught: unknown) => caught)
+    expect(String(error)).toContain("webhookSecret")
+    expect(requests).toHaveLength(0)
+  })
+
   // Delivery URL, lifetime and missing-secret checks are shared with contacts.subscribe and
   // subscriptions.create, whose tests cover them.
   test("validates the webhook secret configuration and change types", async () => {

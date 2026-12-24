@@ -32,7 +32,7 @@ import {
 } from "@sixb/core/internal/branches"
 import { reportBranchFailure } from "@sixb/core/internal/error-reporting"
 import { captureSixbFailure } from "@sixb/core/internal/errors"
-import { BRANCH_COPY_ENV, BRANCH_NAME_ENV } from "@sixb/core/internal/runtime"
+import { branchModeEnv } from "@sixb/core/internal/runtime"
 import { waitUnlessAborted } from "@sixb/core/internal/workers"
 import { SandboxStateUnavailableError, SandboxStillRunningError } from "@sixb/core/sandboxes"
 import type {
@@ -415,7 +415,12 @@ export class HeldBranch {
     const runtime = openingRuntime({ userId: copy.requestedBy, machine: "preview" }, now)
     if (!(await writeCopy(this.branches, copy, { runtime, lastUsedAt: now }))) return false
 
-    this.copy = { name: copy.name, takenAt: copy.takenAt, runtime: runtime.id }
+    this.copy = {
+      name: copy.name,
+      takenAt: copy.takenAt,
+      login: copy.login,
+      runtime: runtime.id,
+    }
     this.restarts = 0
     this.restartAt = 0
     // Its idle time starts here: making the copy took a while.
@@ -676,8 +681,10 @@ export class HeldBranch {
 
     return {
       ...this.productionValues,
-      [BRANCH_NAME_ENV]: branch.name,
-      [BRANCH_COPY_ENV]: copy.name,
+      ...branchModeEnv({
+        branch: { name: branch.name, copy: copy.name },
+        login: copy.login,
+      }),
       [BRANCH_COPIED_AT_ENV]: copy.takenAt.toISOString(),
       NODE_ENV: "production",
       [BRANCH_KEY_ENV]: branch.key,
@@ -951,6 +958,7 @@ export class HeldBranch {
 interface OpenedCopy {
   readonly name: string
   readonly takenAt: Date
+  readonly login: HostedBranchCopyRecord["login"]
   /** What its row knows this hold's runtime by. */
   readonly runtime: string
 }

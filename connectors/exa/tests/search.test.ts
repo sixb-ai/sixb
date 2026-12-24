@@ -169,8 +169,25 @@ describe("Exa web search", () => {
     })
   })
 
+  test("loads with an absent key, which the first search names before any request", async () => {
+    let requests = 0
+    globalThis.fetch = (async () => {
+      requests += 1
+      return Response.json(reply())
+    }) as unknown as typeof fetch
+
+    for (const apiKey of [undefined, " "] as string[]) {
+      const error = await exaSearch({ apiKey })
+        .search({ query: "bun", maxResults: 1 })
+        .catch((caught: unknown) => caught)
+
+      expect(error).toBeInstanceOf(ModelProviderError)
+      expect(String(error)).toContain("apiKey must not be empty")
+    }
+    expect(requests).toBe(0)
+  })
+
   test("rejects options it cannot honor", () => {
-    expect(() => exaSearch({ apiKey: "" })).toThrow("apiKey must not be empty")
     expect(() => exaSearch({ apiKey: "k", maxResults: 11 })).toThrow("from 1 to 10")
     // @ts-expect-error -- deliberately unsupported
     expect(() => exaSearch({ apiKey: "k", type: "deep" })).toThrow('"auto" or "fast"')

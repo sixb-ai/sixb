@@ -35,6 +35,10 @@ export function pennylane(options: PennylaneConnectorOptions): PennylaneConnecto
     type: "pennylane",
     async connect(context) {
       assertReliabilityOptions(options)
+
+      // Checked before any request: the transport would retry one whose headers cannot be built.
+      if (typeof options.accessToken !== "function") await resolveToken(options.accessToken)
+
       const restClient = await restAdapter.connect(context)
       return createPennylaneClient(createPennylaneHttp(restClient))
     },
@@ -84,17 +88,15 @@ function normalizeBaseUrl(baseUrl: string): string {
 }
 
 function assertTokenResolver(token: PennylaneAccessTokenResolver): void {
-  if (typeof token === "string" && !token.trim()) {
-    throw new Error("[SixbPennylane] accessToken must not be empty.")
-  }
-  if (typeof token !== "string" && typeof token !== "function") {
+  // Left out or blank, the first call reports it: a project loads without the token.
+  if (token !== undefined && typeof token !== "string" && typeof token !== "function") {
     throw new Error("[SixbPennylane] accessToken must be a string or a function.")
   }
 }
 
 async function resolveToken(token: PennylaneAccessTokenResolver): Promise<string> {
   const value = typeof token === "function" ? await token() : token
-  if (!value.trim()) {
+  if (!value?.trim()) {
     throw new Error("[SixbPennylane] accessToken must not be empty.")
   }
 

@@ -46,6 +46,33 @@ test("public registration binds the deployment callbacks without a client secret
   expect(calls).toBe(1)
 })
 
+test("loads with an absent client ID, which signing in and refreshing name", async () => {
+  let calls = 0
+  mockFetch(() => {
+    calls++
+    return json(tokenResponse)
+  })
+  for (const clientId of [undefined, " "] as string[]) {
+    const { authentication } = plaud({ clientId })
+    expect(() =>
+      authentication.authorizationUrl(oauthContext, {
+        state: "state",
+        codeChallenge: "challenge",
+        codeChallengeMethod: "S256",
+      })
+    ).toThrow("clientId must not be empty")
+    // Any kind but retryable would mark the grant as needing a new sign-in.
+    const error = await Promise.resolve(authentication.refresh(context, credentials)).catch(
+      (caught: unknown) => caught
+    )
+    expect(error).toMatchObject({
+      kind: "retryable",
+      message: "[SixbPlaud] clientId must not be empty.",
+    })
+  }
+  expect(calls).toBe(0)
+})
+
 test("invalid registration input is rejected before network access", async () => {
   let calls = 0
   mockFetch(() => {

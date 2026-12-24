@@ -249,6 +249,8 @@ export function registerHostedBranchRoutes(app: Elysia, host: SixbHostView) {
             context.set.status = 202
             return { ...result, copy: serializeCopy(result.copy) }
           }
+          // It holds the copy's password.
+          context.set.headers["cache-control"] = "no-store"
           return { status: result.status, opened: serializeOpened(result.opened) }
         } catch (error) {
           return handleRouteError(error, context.set)

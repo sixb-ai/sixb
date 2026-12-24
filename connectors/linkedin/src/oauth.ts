@@ -21,8 +21,12 @@ export interface LinkedinOAuthOptions {
 }
 
 export function createLinkedinOAuth(options: LinkedinOAuthOptions) {
-  const clientId = nonEmpty(options.clientId, "clientId")
-  const clientSecret = nonEmpty(options.clientSecret, "clientSecret")
+  // Left out or blank, signing in and refreshing report it: a project loads without them.
+  for (const field of ["clientId", "clientSecret"] as const) {
+    if (options[field] !== undefined && typeof options[field] !== "string") {
+      throw new Error(`[SixbLinkedin] ${field} must be a string.`)
+    }
+  }
   const scopes = normalizeScopes(options.scopes)
 
   return {
@@ -31,6 +35,7 @@ export function createLinkedinOAuth(options: LinkedinOAuthOptions) {
       context: OAuthConnectorAuthorizationContext,
       input: OAuthConnectorAuthorizationUrlInput
     ): URL {
+      const { clientId } = requireClient(options)
       const url = new URL(LINKEDIN_AUTHORIZATION_URL)
       url.searchParams.set("response_type", "code")
       url.searchParams.set("client_id", clientId)
@@ -41,10 +46,11 @@ export function createLinkedinOAuth(options: LinkedinOAuthOptions) {
       return url
     },
 
-    exchangeCode(
+    async exchangeCode(
       context: OAuthConnectorAuthorizationContext,
       input: OAuthConnectorCodeExchangeInput
     ): Promise<ConnectorOAuthCredentials> {
+      const { clientId, clientSecret } = requireClient(options)
       return exchangeToken(
         {
           grant_type: "authorization_code",
@@ -68,6 +74,7 @@ export function createLinkedinOAuth(options: LinkedinOAuthOptions) {
           "[SixbLinkedin] LinkedIn did not issue a programmatic refresh token; reauthorization is required."
         )
       }
+      const { clientId, clientSecret } = requireClient(options)
       return exchangeToken(
         {
           grant_type: "refresh_token",
@@ -240,9 +247,16 @@ function normalizeScopes(scopes: readonly LinkedinOAuthScope[]): readonly Linked
   return normalized
 }
 
-function nonEmpty(value: string, field: string): string {
-  assertNonEmpty(value, field)
-  return value
+/** Retryable: an absent client leaves every grant intact, so none needs reauthorization. */
+function requireClient(
+  options: LinkedinOAuthOptions
+): Pick<LinkedinOAuthOptions, "clientId" | "clientSecret"> {
+  for (const field of ["clientId", "clientSecret"] as const) {
+    if (!options[field]?.trim()) {
+      throw new ConnectorOAuthError("retryable", `[SixbLinkedin] ${field} must not be empty.`)
+    }
+  }
+  return options
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

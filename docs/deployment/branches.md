@@ -19,18 +19,23 @@ takes `can.manage(project.source)`: grant it only to people trusted with all of 
 
 | Data | In a copy |
 |---|---|
-| Objects (`@sixb/pg`) | Copied into a schema of production's database, owned by a role of its own |
+| Objects (`@sixb/pg`) | Copied into a schema of production's database, owned by a database login of its own |
 | Datasets (`@sixb/ducklake`) | A catalog of its own beside production's. It reads production's files in place and writes its own to a folder of its own |
 | Uploaded files | Read from production's storage in place; new ones go to a folder of its own |
 | Sessions, access tokens, connections, agent threads, run history | Not taken: they stay in production |
 
-A branch runs with production's configuration and values: the same database login, the same
-storage keys. Whoever may push to the repository and holds the grant is trusted with them.
+Production gives each copy a **database login of its own**, which reads and writes that copy and
+nothing of production's. The runtime that opens the copy gets it. Refreshing the copy changes its
+password, deleting it ends it.
+
+`sixb dev --branch` runs with [your project's `preview` values](#give-branches-their-values). A
+preview in a sandbox still runs with production's own: whoever may push to the repository and holds
+the grant is trusted with them.
 
 ## What is off on a branch
 
-A branch holds production's keys, so the framework keeps its effects inside the branch. Each of
-these refuses with a message that says why:
+The framework keeps a branch's effects inside the branch, whatever keys it runs with. Each of these
+refuses with a message that says why:
 
 | Off | Why |
 |---|---|
@@ -43,8 +48,8 @@ these refuses with a message that says why:
 An action's writeback is never called on a branch either: the action
 [answers in its place](../actions/overview.md#test-on-a-branch), and its edits run on that reply.
 
-Your project's own code is not stopped: a `fetch` it makes, or a client it opens with production's
-values, reaches the real service. On `@sixb/sandboxes-smolvm`, a branch goes out through its host,
+Your project's own code is not stopped: a `fetch` it makes, or a client it opens with one of the
+branch's keys, reaches the real service. On `@sixb/sandboxes-smolvm`, a branch goes out through its host,
 so it also reaches that host's private network and its cloud's metadata endpoint: give that host
 nothing production's values don't already grant.
 
@@ -75,15 +80,33 @@ sixb serve worker branches
 
 | Needs | Why |
 |---|---|
-| `@sixb/pg`, PostgreSQL 16+, with a login that may `CREATEROLE` | Production creates and drops each copy's role. Managed admin users such as `doadmin` may |
-| `@sixb/ducklake` for datasets, and a blob storage that supports branches | They branch what they hold |
+| `@sixb/pg`, PostgreSQL 16+, with a login that may `CREATEROLE` | Production creates and drops each copy's login. Managed admin users such as `doadmin` may. A database made before PostgreSQL 15 also needs `REVOKE CREATE ON SCHEMA public FROM PUBLIC`, once |
+| `@sixb/ducklake` for datasets, and a blob storage that supports branches | They branch what they hold. A PostgreSQL catalog must be on the same server as the project's database: a copy has one login for both |
 | For previews: `source`, and `@sixb/sandboxes-vercel` or `@sixb/sandboxes-smolvm` | A branch's preview serves from it. smolvm also needs a [preview domain](#use-a-branch-in-the-browser). Production refuses `@sixb/sandboxes-local`, which would run branches on its own host |
 | The sandbox factory's `auth` for a private repository | `githubApp(...)`, or `githubOAuth(...)`, which clones as the branch's creator. smolvm cannot clone with it, so production refuses that pair |
 | Production's values on the worker | A branch gets the project's `.env` (`sixb env pull --env prod` writes one) and every variable `sixb.env.ts` declares that the worker's environment sets |
 | A sandbox recipe without `env` | A branch runs with production's values only |
-| Production's database and storage reachable from the sandbox | On Vercel, from Vercel's addresses. Use a direct connection: a pooler bound to one user (DigitalOcean's pools) refuses the copy's role |
+| Production's database and storage reachable from the sandbox | On Vercel, from Vercel's addresses. Use a direct connection: a pooler bound to one user (DigitalOcean's pools) refuses the copy's login |
 | Bun 1.4.2+ in the sandbox | Boot it from the [Sixb agent image](https://github.com/sixb-ai/sixb/tree/main/sandboxes/agent-image#use-with-a-sandbox-provider); otherwise the branch installs Bun first |
 | `SIXB_PUBLIC_ORIGIN` on the worker (optional) | Production's web origin, which every page of a branch links back to |
+
+## Give branches their values
+
+Your project says what its branches run with, in an environment of its own beside `dev` and `prod`:
+`preview`, in the source [`sixb.env.ts`](environment-variables.md) names, or a `.env.preview` file
+git ignores. Production never hands out a variable.
+
+| Put in `preview` | |
+|---|---|
+| Production's `DATABASE_URL`, without its user and password | `postgres://db.example.com:5432/shop`: the copy's login takes their place. The same goes for the lake's catalog |
+| A storage key of the branches' own | It reads `<basePath>/`, and reads, writes and lists `<basePath>-branches/`. Same for the lake's `<dataPath>/` and `<dataPath>-branches/` |
+| A model key | Give it a limit: what an agent does on a branch is paid for |
+| `connectorConnections.encryptionKey` and the like | Any key made for branches: a branch holds none of production's connections |
+
+Leave out what branches should do without, such as a payment provider's key or a webhook's secret:
+`sixb dev --branch` says so and starts, and only what needs that key fails. It never falls back on
+your `.env`, except for `SIXB_…` variables, which set Sixb itself. One storage key serves every
+branch, so one branch can read the files another one wrote.
 
 ## Work on a branch
 
@@ -105,7 +128,7 @@ Signed in to production (`sixb login <production api url>`), from your project's
 
 ```txt
 $ sixb dev --branch
-[SixbDev] Reading production's values…
+[SixbDev] Reading the project's preview values…
 [SixbDev] Opening your copy of feature/churn…
 [SixbDev] Copying production's data…
 [SixbDev] ▰ feature/churn · production's data from just now
@@ -119,9 +142,9 @@ $ sixb dev --branch
 
 - The first run makes your copy, within minutes; the next ones open it again, with what you wrote.
   Nobody else runs on it, and the branch's preview goes on beside it.
-- **Your computer connects to production's services itself**, with production's values read from
-  the project's env source (`sixb.env.ts`) with your own sign-in to it, kept in memory. A project
-  without an env source cannot run a branch locally.
+- **Your computer connects to production's services itself**, with the project's
+  [`preview` values](#give-branches-their-values), read with your own sign-in to its env source and
+  kept in memory, and your copy's login. It holds none of production's keys.
 - **Reaching them is yours to set up**: an address production's database allows, or the VPN that
   reaches it. The lake and the uploaded files must be on object storage, with a DuckLake catalog in
   PostgreSQL: a lake or files on production's own disk cannot be reached from your computer. When a
@@ -225,7 +248,8 @@ preview, checks its copy against its code as a deploy does, and runs the migrati
 ## Limits
 
 Each copy takes the room of production's objects in its database: datasets and uploaded files are
-read in place.
+read in place. Its login opens 40 connections at most: a process takes 6, unless your
+`PostgresStorage` sets its own `max`.
 
 | When | The branch |
 |---|---|

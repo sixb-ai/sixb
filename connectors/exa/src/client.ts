@@ -109,11 +109,8 @@ function requestExa<T>(
 }
 
 export function assertApiKeyResolver(apiKey: ExaApiKeyResolver): void {
-  if (typeof apiKey === "string") {
-    if (!apiKey.trim()) throw new Error("[SixbExa] apiKey must not be empty.")
-    return
-  }
-  if (typeof apiKey !== "function") {
+  // Left out or blank, the first call reports it: a project loads without the key.
+  if (apiKey !== undefined && typeof apiKey !== "string" && typeof apiKey !== "function") {
     throw new Error("[SixbExa] apiKey must be a string or a function.")
   }
 }

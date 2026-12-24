@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto"
 import {
   defineWebhook,
+  resolveWebhookVerification,
   type WebhookDefinition,
   type WebhookHandlerContext,
   type WebhookHandlerResult,
@@ -40,14 +41,22 @@ export interface QuickBooksEventsWebhookOptions {
 export function quickbooksEventsWebhook(
   options: QuickBooksEventsWebhookOptions
 ): WebhookDefinition<readonly QuickBooksCloudEvent[], QuickBooksClient> {
-  nonEmpty(options.verifierToken, "webhook verifierToken")
+  const { credential: verifierToken } = resolveWebhookVerification(
+    {
+      connector: "SixbQuickBooks",
+      verifies: "the intuit-signature",
+      credentialOption: "`verifierToken` on `quickbooksEventsWebhook()`",
+    },
+    { credential: options.verifierToken }
+  )
   if (typeof options.onEvent !== "function")
     throw new Error("[SixbQuickBooks] webhook onEvent must be a function.")
-  const { verifierToken, onEvent } = options
+  const { onEvent } = options
   let builder = defineWebhook("events")
     .post()
     .json({ parse: parseCloudEvents })
     .verify(({ request, rawBody }) => {
+      if (!verifierToken) throw new Error("[SixbQuickBooks] webhook verifierToken is not set.")
       const signature = request.headers.get("intuit-signature")
       if (!signature || !/^[A-Za-z0-9+/]{43}=$/.test(signature))
         throw new Error("[SixbQuickBooks] Missing or malformed intuit-signature.")

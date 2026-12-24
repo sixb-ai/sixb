@@ -153,10 +153,12 @@ function normalizeBaseUrl(baseUrl: string): string {
 }
 
 function assertCredentialResolver(credential: FleetioCredentialResolver, field: string): void {
-  if (typeof credential === "string" && !credential.trim()) {
-    throw new FleetioConfigurationError(`[SixbFleetio] ${field} must not be empty.`)
-  }
-  if (typeof credential !== "string" && typeof credential !== "function") {
+  // Left out or blank, the first call reports it: a project loads without the credential.
+  if (
+    credential !== undefined &&
+    typeof credential !== "string" &&
+    typeof credential !== "function"
+  ) {
     throw new FleetioConfigurationError(`[SixbFleetio] ${field} must be a string or a function.`)
   }
 }
@@ -166,7 +168,7 @@ async function resolveCredential(
   field: string
 ): Promise<string> {
   const value = typeof credential === "function" ? await credential() : credential
-  if (!value.trim()) {
+  if (!value?.trim()) {
     throw new FleetioConfigurationError(`[SixbFleetio] ${field} must not be empty.`)
   }
 

@@ -68,10 +68,30 @@ describe("google managed OAuth — configuration", () => {
     expect([typed.type, wrong.type]).toEqual(["google", "google"])
   })
 
-  test("validates the OAuth client early", () => {
-    expect(() => connector({ clientId: " " })).toThrow(GoogleAuthError)
-    expect(() => connector({ clientId: " " })).toThrow("oauth.clientId must not be empty")
-    expect(() => connector({ clientSecret: "" })).toThrow("oauth.clientSecret must not be empty")
+  test("loads with an absent client, which signing in and refreshing name", async () => {
+    const calls = recordTokenCalls(() => json({}))
+
+    for (const field of ["clientId", "clientSecret"] as const) {
+      for (const absent of [undefined, " "] as string[]) {
+        const { authentication } = connector({ [field]: absent })
+
+        expect(() =>
+          authentication.authorizationUrl(AUTHORIZATION_CONTEXT, { state: "state" })
+        ).toThrow(`oauth.${field} must not be empty`)
+
+        // Any kind but retryable would mark the grant as needing a new sign-in.
+        const refreshed = authentication.refresh(CONTEXT, {
+          accessToken: "access",
+          refreshToken: "refresh",
+        })
+        expect(await oauthErrorKind(refreshed)).toBe("retryable")
+      }
+    }
+    expect(calls).toHaveLength(0)
+  })
+
+  test("validates the OAuth scopes and domain early", () => {
+    expect(() => connector({ scopes: [] })).toThrow(GoogleAuthError)
     expect(() => connector({ scopes: [] })).toThrow("non-empty scope")
     expect(() => connector({ scopes: [GMAIL, " "] })).toThrow("non-empty scope")
     expect(() => connector({ hostedDomain: "https://example.com" })).toThrow(

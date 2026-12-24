@@ -163,11 +163,12 @@ function normalizeBaseUrl(baseUrl: string): string {
 }
 
 function assertCredentialResolver(credential: CtmCredentialResolver, field: string): void {
-  if (typeof credential === "string" && !credential.trim()) {
-    throw new CtmConfigurationError(`[SixbCtm] ${field} must not be empty.`)
-  }
-
-  if (typeof credential !== "string" && typeof credential !== "function") {
+  // Left out or blank, the first call reports it: a project loads without the credential.
+  if (
+    credential !== undefined &&
+    typeof credential !== "string" &&
+    typeof credential !== "function"
+  ) {
     throw new CtmConfigurationError(`[SixbCtm] ${field} must be a string or a function.`)
   }
 }

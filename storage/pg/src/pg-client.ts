@@ -74,11 +74,12 @@ export interface CreatePgClientOptions {
   readonly prepare?: boolean
   readonly ssl?: boolean | "require" | "prefer"
   /**
-   * A branch's connection: every session starts acting as the branch's role, with its advisory
-   * keys apart from production's (`lockAdvisoryKeys`). `transaction_timeout` needs PostgreSQL 17.
+   * A branch's connection: with the branch's own login, whatever the options say otherwise, and
+   * its advisory keys apart from production's (`lockAdvisoryKeys`). `transaction_timeout` needs
+   * PostgreSQL 17.
    */
   readonly branch?: {
-    readonly role: string
+    readonly login: { readonly user: string; readonly password: string }
     readonly lockScope: string
     readonly transactionTimeoutMillis?: number
   }
@@ -122,11 +123,8 @@ export function createPgClient(options: CreatePgClientOptions): SQL {
     connection.application_name = options.applicationName
   }
   if (options.branch) {
-    // Startup parameters are the session's defaults: `RESET ROLE` and `RESET ALL` come back to them.
-    connection.role = options.branch.role
+    // Startup parameters are the session's defaults: `RESET ALL` comes back to them.
     connection[PG_LOCK_SCOPE_SETTING] = options.branch.lockScope
-    // Which sessions are the branch's, for dropping it: they all log in as production's user.
-    connection.application_name = options.branch.role
     if (options.branch.transactionTimeoutMillis !== undefined) {
       connection.transaction_timeout = options.branch.transactionTimeoutMillis
     }
@@ -141,6 +139,8 @@ export function createPgClient(options: CreatePgClientOptions): SQL {
     options.connectTimeoutMillis !== undefined
       ? Math.max(1, Math.round(options.connectTimeoutMillis / 1000))
       : DEFAULT_CONNECT_TIMEOUT_SECONDS
+
+  const { user, password } = options.branch?.login ?? options
 
   const base = {
     max: options.max,
@@ -159,6 +159,9 @@ export function createPgClient(options: CreatePgClientOptions): SQL {
     eager_types: true,
     ...(options.prepare !== undefined ? { prepare: options.prepare } : {}),
     ...tlsOptions(options),
+    // Over a connection string's own as well.
+    ...(user !== undefined ? { username: user } : {}),
+    ...(password !== undefined ? { password } : {}),
   }
 
   if (options.connectionString) {
@@ -170,8 +173,6 @@ export function createPgClient(options: CreatePgClientOptions): SQL {
     host: options.host ?? "localhost",
     port: options.port ?? 5432,
     ...(options.database !== undefined ? { database: options.database } : {}),
-    ...(options.user !== undefined ? { username: options.user } : {}),
-    ...(options.password !== undefined ? { password: options.password } : {}),
   })
 }
 

@@ -262,8 +262,23 @@ describe("Exa connector", () => {
     }
   })
 
+  test("loads with an absent key, which the first call names before any request", async () => {
+    let requests = 0
+    mockFetch(() => {
+      requests += 1
+      return Promise.resolve(json(searchResponse()))
+    })
+
+    for (const apiKey of [undefined, " "] as string[]) {
+      const client = await connect({ apiKey })
+      const error = await client.search({ query: "sixb" }).catch((caught: unknown) => caught)
+
+      expect(String(error)).toContain("apiKey must not be empty")
+    }
+    expect(requests).toBe(0)
+  })
+
   test("validates credentials, base URLs, requests, and successful response bodies", async () => {
-    expect(() => exa({ apiKey: "" })).toThrow("apiKey must not be empty")
     expect(() => exa({ apiKey: "key", baseUrl: "relative" })).toThrow(
       "baseUrl must be an absolute HTTP(S) URL"
     )

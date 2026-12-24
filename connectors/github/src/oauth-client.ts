@@ -1,4 +1,7 @@
-/** The App's OAuth client, as the connector that issued a person's tokens holds it. */
+/**
+ * The App's OAuth client, as the connector that issued a person's tokens holds it. Reading
+ * `clientId` or `authorization` throws when the App's client ID or secret is absent.
+ */
 export interface GitHubOAuthClient {
   readonly clientId: string
   /** The connector's API base URL, with a trailing slash: `https://api.github.com/` by default. */

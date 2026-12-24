@@ -1,6 +1,6 @@
 import { rest } from "@sixb/connector-rest"
 import type { ConnectorAdapter, ConnectorContext } from "@sixb/core"
-import { createTokenSource } from "../auth"
+import { assertCredentials, createTokenSource } from "../auth"
 import { createGoogleAdsClient, type GoogleAdsClient } from "./client"
 import { createGoogleAdsHttp } from "./http"
 import type { GoogleAdsConnectorOptions } from "./types"
@@ -20,8 +20,6 @@ export type GoogleAdsConnector = ConnectorAdapter<"google-ads", GoogleAdsClient>
 
 /** Read-only Google Ads reporting connector for one manager-account hierarchy. */
 export function googleAds(options: GoogleAdsConnectorOptions): GoogleAdsConnector {
-  assertNonEmpty(options.developerToken, "developerToken")
-  const developerToken = options.developerToken.trim()
   assertGoogleAdsScope(options.auth)
   const loginCustomerId = normalizeCustomerId(options.loginCustomerId, "loginCustomerId")
   const apiVersion = options.apiVersion ?? DEFAULT_GOOGLE_ADS_API_VERSION
@@ -32,6 +30,11 @@ export function googleAds(options: GoogleAdsConnectorOptions): GoogleAdsConnecto
   return {
     type: "google-ads",
     async connect(context) {
+      // Here rather than above: a project loads without them.
+      assertNonEmpty(options.developerToken, "developerToken")
+      assertCredentials(options.auth)
+      const developerToken = options.developerToken.trim()
+
       const api = await rest({
         baseUrl,
         headers: async ({ path }) => {

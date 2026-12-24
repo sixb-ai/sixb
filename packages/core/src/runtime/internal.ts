@@ -6,6 +6,9 @@ export type { SixbBranch } from "../branch-mode"
 export {
   BRANCH_COPY_ENV,
   BRANCH_NAME_ENV,
+  BRANCH_PASSWORD_ENV,
+  BRANCH_USER_ENV,
+  branchModeEnv,
   branchRefusals,
   resolveBranchMode,
 } from "../branch-mode"

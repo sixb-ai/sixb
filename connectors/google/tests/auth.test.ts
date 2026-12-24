@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { createTokenSource, type GoogleAuthOptions } from "../src/auth"
 import { GoogleAuthError } from "../src/errors"
+import { google } from "../src/google"
 import {
+  CONTEXT,
   decodeJwtClaims,
   generateServiceAccountKey,
   json,
@@ -26,7 +28,7 @@ test.each<[string, GoogleAuthOptions, string | RegExp]>([
   ],
   [
     "a service-account key without client_email",
-    { serviceAccountKey: { client_email: "", private_key: "" }, scopes: ["s"] },
+    { serviceAccountKey: JSON.stringify({ private_key: "pk" }), scopes: ["s"] },
     /client_email/,
   ],
   [
@@ -37,6 +39,44 @@ test.each<[string, GoogleAuthOptions, string | RegExp]>([
 ])("createTokenSource rejects %s before any network call", (_name, auth, message) => {
   expect(() => createTokenSource(auth)).toThrow(GoogleAuthError)
   expect(() => createTokenSource(auth)).toThrow(message)
+})
+
+test.each<[string, unknown, string]>([
+  ["no key", { serviceAccountKey: undefined, scopes: ["s"] }, "serviceAccountKey must include"],
+  ["a blank key", { serviceAccountKey: " ", scopes: ["s"] }, "serviceAccountKey must include"],
+  [
+    "no private key",
+    { serviceAccountKey: { client_email: "a@b.c", private_key: undefined }, scopes: ["s"] },
+    "serviceAccountKey must include",
+  ],
+  [
+    "a token resolved to nothing",
+    { token: () => undefined },
+    "auth.token must not resolve to an empty value",
+  ],
+])("loads with %s, which the first token names before any request", async (_name, auth, message) => {
+  let requests = 0
+  mockFetch(async () => {
+    requests += 1
+    return json({})
+  })
+
+  const error = await createTokenSource(auth as GoogleAuthOptions)
+    .get()
+    .catch((caught: unknown) => caught)
+
+  expect(error).toBeInstanceOf(GoogleAuthError)
+  expect(String(error)).toContain(message)
+  expect(requests).toBe(0)
+})
+
+test("google() names an absent service-account key when connecting, not after retries", async () => {
+  const adapter = google({ auth: { serviceAccountKey: "", scopes: ["s"] } })
+  const error = await Promise.resolve()
+    .then(() => adapter.connect(CONTEXT))
+    .catch((caught: unknown) => caught)
+
+  expect(String(error)).toContain("serviceAccountKey must include client_email and private_key")
 })
 
 describe("createTokenSource — Application Default Credentials mode", () => {

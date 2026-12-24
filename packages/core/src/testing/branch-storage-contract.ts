@@ -285,6 +285,7 @@ function copy(
     requestedBy: "usr_ada",
     wanted: "kept",
     takenAt: null,
+    login: null,
     attempt: null,
     error: null,
     runtime: null,

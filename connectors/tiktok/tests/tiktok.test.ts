@@ -24,6 +24,39 @@ afterEach(() => {
 })
 
 describe("TikTok OAuth", () => {
+  test.each([
+    ["organic", "clientId", { clientSecret: "secret", authorizationUrl: "https://tiktok.example" }],
+    ["organic", "clientSecret", { clientId: "id", authorizationUrl: "https://tiktok.example" }],
+    ["display", "clientKey", { clientSecret: "secret" }],
+    ["display", "clientSecret", { clientKey: "key" }],
+    ["ads", "appId", { secret: "secret" }],
+    ["ads", "secret", { appId: "id" }],
+  ])("loads the %s API with an absent %s, which signing in names", async (api, field, rest) => {
+    let requests = 0
+    mockFetch(async () => {
+      requests += 1
+      return json({})
+    })
+
+    for (const absent of [undefined, " "]) {
+      const { authentication } = tiktok({ api, ...rest, [field]: absent } as unknown as Parameters<
+        typeof tiktok
+      >[0])
+
+      expect(() =>
+        authentication.authorizationUrl(authorizationContext, authorizationInput)
+      ).toThrow(`[SixbTikTok] ${field} must not be empty.`)
+
+      // Any kind but retryable would mark a grant as needing a new sign-in.
+      const error = await Promise.resolve(
+        authentication.exchangeCode(authorizationContext, { code: "code" })
+      ).catch((caught: unknown) => caught)
+      expect(error).toBeInstanceOf(ConnectorOAuthError)
+      expect(error).toMatchObject({ kind: "retryable" })
+    }
+    expect(requests).toBe(0)
+  })
+
   test("builds the organic account-holder URL with its exact trailing-slash redirect", () => {
     const adapter = organicAdapter()
     expect(adapter.authentication.pkce).toBe("disabled")

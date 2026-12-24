@@ -7,7 +7,8 @@ export function notion(options: NotionConnectorOptions): NotionConnector {
   if (!options || typeof options !== "object") {
     throw new Error("[SixbNotion] options must be an object.")
   }
-  if (typeof options.token !== "function") assertToken(options.token)
+  // Left out or blank, the first call reports it: a project loads without the token.
+  if (typeof options.token !== "function" && !isAbsent(options.token)) assertToken(options.token)
   const timeoutMs = options.timeoutMs ?? 30_000
   const minDelayMs = options.minDelayMs ?? 350
   const maxRetries = options.maxRetries ?? 2
@@ -46,6 +47,10 @@ export function notion(options: NotionConnectorOptions): NotionConnector {
       return { pages: createPagesResource(await http.connect(context)) }
     },
   }
+}
+
+function isAbsent(value: unknown): boolean {
+  return value === undefined || (typeof value === "string" && !value.trim())
 }
 
 function assertToken(value: unknown): asserts value is string {

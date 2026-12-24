@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, jest, setSystemTime, test } from "bun:test"
-import type { UnipileClient } from "../src"
+import type { UnipileClient, UnipileConnectorOptions } from "../src"
 import { UnipileApiError, unipile } from "../src"
 import {
   CONTEXT,
@@ -126,13 +126,25 @@ describe("connector validation", () => {
     )
   })
 
-  test("rejects an empty static token and an empty token returned by a resolver", async () => {
-    expect(() => unipile({ dsn: DSN, accessToken: "" })).toThrow("accessToken must not be empty")
+  test("loads with an absent token, which the first call names before any request", async () => {
+    const calls = recorder([])
 
-    recorder([json({ object: "AccountList", items: [], cursor: null })])
-    const client = await unipile({ dsn: DSN, accessToken: () => "" }).connect(CONTEXT)
+    for (const accessToken of [
+      undefined,
+      " ",
+      () => "",
+    ] as UnipileConnectorOptions["accessToken"][]) {
+      const client = await createTestClient({ accessToken, webhookSecret: " " })
+      const error = await client.accounts.list().catch((caught: unknown) => caught)
 
-    await expect(client.accounts.list()).rejects.toThrow("accessToken must not be empty")
+      expect(String(error)).toContain("[SixbUnipile] accessToken must not be empty.")
+    }
+    expect(calls).toHaveLength(0)
+
+    // A handler still needs its secret: the route would otherwise have nothing to verify with.
+    expect(() =>
+      unipile({ dsn: DSN, accessToken: TOKEN, webhookSecret: " ", onEvent: () => {} })
+    ).toThrow("This webhook has no credential")
   })
 
   test("rejects invalid retry counts when connecting", async () => {

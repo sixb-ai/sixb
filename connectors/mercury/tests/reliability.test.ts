@@ -213,8 +213,25 @@ test("baseUrl can target the sandbox and is normalized to end with a slash", asy
   expect(requested).toStartWith("https://api-sandbox.mercury.com/api/v1/accounts")
 })
 
+test("loads with an absent token, which connecting names before any request", async () => {
+  let requests = 0
+  mockFetch(() => {
+    requests += 1
+    return Promise.resolve(json({}))
+  })
+
+  for (const accessToken of [undefined, " "] as string[]) {
+    const adapter = mercury({ accessToken })
+    const error = await Promise.resolve()
+      .then(() => adapter.connect(CONTEXT))
+      .catch((caught: unknown) => caught)
+
+    expect(String(error)).toContain("[SixbMercury] accessToken must not be empty.")
+  }
+  expect(requests).toBe(0)
+})
+
 test("connector options are validated eagerly", () => {
-  expect(() => mercury({ accessToken: "  " })).toThrow("accessToken must not be empty")
   expect(() => mercury({ accessToken: 42 as unknown as string })).toThrow(
     "accessToken must be a string or a function"
   )

@@ -112,11 +112,14 @@ async function tokenHeaders(
   return { authorization: `Bearer ${credential.tokenValue}`, "content-type": "application/json" }
 }
 
+/** The database login each copy gets: of the routes, only the one that opens a copy tells it. */
+const LOGIN = { user: "sixb_branch_ab12", password: "drawn-for-the-copy" }
+
 /** What a branch worker writes once production's providers made the copy. */
 async function copyTaken(storage: InMemoryStorage, copy: string, takenAt = new Date()) {
   await storage.hostedBranches.updateCopy(
     { projectId, name: copy, at: new Date() },
-    { takenAt, attempt: null, error: null }
+    { takenAt, login: LOGIN, attempt: null, error: null }
   )
 }
 
@@ -433,14 +436,16 @@ describe("branch routes", () => {
     await copyTaken(storage, copy.name, new Date(NOW.getTime() + 60_000))
     const answer = await call(app, "/api/branches/copies/open", "POST", headers, { name, machine })
     expect(answer.status).toBe(200)
+    expect(answer.headers.get("cache-control")).toBe("no-store")
     const { status, opened } = (await answer.json()) as { status: string; opened: OpenedJson }
     expect(status).toBe("open")
-    // The copy, how to keep it, and who the runtime lets in: nothing of production's data or
-    // credentials.
+    // The copy, its own login, how to keep it, and who the runtime lets in: nothing of production's
+    // data or credentials.
     expect(opened).toEqual({
       copy: copy.name,
       branch: name,
       takenAt: "2026-11-30T08:01:00.000Z",
+      login: LOGIN,
       runtime: expect.stringMatching(/^run_/),
       keepOpenEveryMs: 20_000,
       person: {
@@ -450,6 +455,12 @@ describe("branch routes", () => {
         groupIds: ["developers"],
       },
     })
+
+    // Whoever manages the project's code sees every copy, and no login but their own copy's. Guard
+    // check: add `login` to `toBranchCopyView` (`branches/copy-execution.ts`) and to
+    // `BranchCopySchema`: the listing tells it.
+    const listing = await call(app, "/api/branches", "GET", headers)
+    expect(await listing.text()).not.toContain(LOGIN.password)
 
     // The Console shows who runs it, and where: never what keeps it open.
     expect(await listedCopies(app, headers)).toMatchObject([

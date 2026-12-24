@@ -16,7 +16,7 @@ import {
   BRANCH_KEY_ENV,
   BRANCH_KEY_HEADER,
 } from "@sixb/core/internal/branches"
-import { BRANCH_COPY_ENV, BRANCH_NAME_ENV } from "@sixb/core/internal/runtime"
+import { branchModeEnv } from "@sixb/core/internal/runtime"
 import type { DevOptions } from "../commands/dev-runner"
 import {
   type BranchesApi,
@@ -31,14 +31,15 @@ import {
   resolveBrowserTopology,
 } from "./browser-topology"
 import type { DevBranchEvent } from "./dev-messages"
-import { ENV_CONFIG_FILE, loadEnvConfig } from "./env-config"
+import { absentOnBranch } from "./env-config"
 import { errorRemediation, plainMessage, SixbCliError } from "./errors"
+import { type PreviewValues, readPreviewValues } from "./preview-values"
 
 // `sixb dev --branch`, its supervisor's side: signed in to production as the developer, it opens
 // their own copy of production's data on the branch, and keeps it open for as long as it runs,
-// across every restart of the dev process. Production gives it the copy's name and nothing else: it
-// reads production's values from the project's env source itself, as the developer, and hands them
-// to each dev process in memory. Nothing of them is written to disk.
+// across every restart of the dev process. Production gives it the copy's name and login, and no
+// variable: it reads the project's `preview` values itself, as the developer, and hands them to each
+// dev process in memory. Nothing of them is written to disk.
 //
 // It plays production's part in the handover too: it draws the key the dev processes let people
 // in with, and signs the developer in through it, as production does for a branch it runs.
@@ -95,12 +96,12 @@ export interface OpenDevBranchInput {
   readonly warn: (text: string) => void
   /** Production's branches; signed in as the CLI's profile by default. */
   readonly api?: () => Promise<BranchesApi>
-  /** Production's values, read as the developer; from the project's env source by default. */
-  readonly productionValues?: (root: string) => Promise<Readonly<Record<string, string>>>
+  /** What the branch runs with, read as the developer; the project's `preview` values by default. */
+  readonly previewValues?: (root: string) => Promise<PreviewValues>
 }
 
 /**
- * Opens the developer's copy on the branch, with production's values read first: everything a dev
+ * Opens the developer's copy on the branch, with the preview values read first: everything a dev
  * process needs to run on it. Every check that needs no production runs first, so a mistake costs
  * no copy.
  */
@@ -108,11 +109,12 @@ export async function openDevBranch(input: OpenDevBranchInput): Promise<DevBranc
   const name = input.branch === true ? await gitBranch(input.root) : input.branch
   assertLoopbackOnly(input.options)
 
-  input.report({ kind: "waiting", text: "Reading production's values…" })
-  const values = await untilAborted(
-    (input.productionValues ?? readProductionValues)(input.root),
+  input.report({ kind: "waiting", text: "Reading the project's preview values…" })
+  const { values, absent } = await untilAborted(
+    (input.previewValues ?? readPreviewValues)(input.root),
     input.signal
   )
+  if (absent.length > 0) input.warn(absentOnBranch(absent))
 
   input.report({ kind: "waiting", text: `Opening your copy of ${name}…` })
   const api = await untilAborted((input.api ?? productionBranches)(), input.signal)
@@ -229,40 +231,22 @@ export async function openDevBranch(input: OpenDevBranchInput): Promise<DevBranc
 }
 
 /**
- * Production's values, read from the project's env source as the developer: with their own
- * sign-in to it, never a server's token. A project without a source has none to give a branch.
- */
-export async function readProductionValues(
-  root: string
-): Promise<Readonly<Record<string, string>>> {
-  const source = (await loadEnvConfig(root))?.source
-  if (!source) {
-    throw new SixbCliError(
-      `[SixbDev] \`sixb dev --branch\` runs the branch with production's values, read from the project's env source as you, and ${ENV_CONFIG_FILE} names none.`,
-      {
-        remediation:
-          'Name it in sixb.env.ts, such as `source: doppler({ project: "shop" })` from @sixb/env-doppler, then run `sixb dev --branch` again.',
-      }
-    )
-  }
-  return source.read("prod")
-}
-
-/**
- * Variables a dev process of the branch starts with: production's values, then branch mode, as
+ * Variables a dev process of the branch starts with: the preview values, then branch mode, as
  * production runs (`NODE_ENV=production`), the key it lets people in with, and production's
  * sign-in blanked. Blank, not deleted: each dev process is a new Bun process, which loads `.env*`
  * again and would fill a missing variable, never one that is set.
  */
 export function childEnv(
-  opened: Pick<CopyOpened, "branch" | "copy" | "takenAt">,
+  opened: Pick<CopyOpened, "branch" | "copy" | "login" | "takenAt">,
   values: Readonly<Record<string, string>>,
   key: string
 ): Record<string, string> {
   return {
     ...values,
-    [BRANCH_NAME_ENV]: opened.branch,
-    [BRANCH_COPY_ENV]: opened.copy,
+    ...branchModeEnv({
+      branch: { name: opened.branch, copy: opened.copy },
+      login: opened.login,
+    }),
     NODE_ENV: "production",
     [BRANCH_KEY_ENV]: key,
     [BRANCH_COPIED_AT_ENV]: opened.takenAt,

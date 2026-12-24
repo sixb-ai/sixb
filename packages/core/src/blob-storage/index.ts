@@ -1,4 +1,4 @@
-export { assertBranchName, type Branches } from "../provider-branches"
+export { assertBranchName, type Branches, type BranchLogin } from "../provider-branches"
 export {
   BLOB_BRANCH_MARKER,
   type BlobBranchFolders,

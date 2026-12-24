@@ -2,7 +2,7 @@ import { createPlaudClient } from "./client"
 import { createHttp } from "./http"
 import { createPlaudOAuth } from "./oauth"
 import type { PlaudConnector, PlaudConnectorOptions } from "./types"
-import { integer, nonEmpty } from "./validation"
+import { integer } from "./validation"
 
 /** Plaud data access with the authorization lifecycle owned by Sixb. */
 export function plaud(input: PlaudConnectorOptions): PlaudConnector {
@@ -10,7 +10,9 @@ export function plaud(input: PlaudConnectorOptions): PlaudConnector {
     ...input,
     downloadHosts: input.downloadHosts ? [...input.downloadHosts] : undefined,
   }
-  nonEmpty(options.clientId, "clientId")
+  // Left out or blank, signing in and refreshing report it: a project loads without it.
+  if (options.clientId !== undefined && typeof options.clientId !== "string")
+    throw new Error("[SixbPlaud] clientId must be a string.")
   integer(options.timeoutMs ?? 30_000, 1, "timeoutMs")
   integer(options.maxRetries ?? 2, 0, "maxRetries")
   integer(options.minDelayMs ?? 0, 0, "minDelayMs")

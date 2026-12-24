@@ -15,6 +15,11 @@ import {
 
 afterEach(restoreFetch)
 
+const CONTEXT = {
+  projectId: "test",
+  connectorId: "fullenrich",
+  signal: new AbortController().signal,
+}
 const BASE = "https://app.fullenrich.com/api/v2"
 
 describe("FullEnrich transport", () => {
@@ -38,8 +43,22 @@ describe("FullEnrich transport", () => {
     ])
   })
 
+  test("loads with an absent key, which connecting names before any request", async () => {
+    mockFetch(() => Response.json({ balance: 5000 }))
+
+    for (const apiKey of [undefined, " "] as string[]) {
+      const adapter = fullenrich({ apiKey })
+      const error = await Promise.resolve()
+        .then(() => adapter.connect(CONTEXT))
+        .catch((caught: unknown) => caught)
+
+      expect(String(error)).toContain("apiKey must be a non-empty")
+    }
+    expect(calls).toHaveLength(0)
+  })
+
   test("rejects invalid configuration before connecting", () => {
-    expect(() => fullenrich({ apiKey: " " })).toThrow("apiKey must be a non-empty")
+    expect(() => fullenrich({ apiKey: "two\nlines" })).toThrow("apiKey must be a non-empty")
     expect(() => fullenrich({ apiKey: API_KEY, baseUrl: "ftp://example.com" })).toThrow(
       "baseUrl must be an absolute HTTP(S) URL"
     )

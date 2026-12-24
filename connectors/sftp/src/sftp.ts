@@ -30,6 +30,11 @@ export function sftp(connection: SftpConnection, options: SftpOptions = {}): Sft
         throw new Error("[SixbSftp] Connection aborted before it started.")
       }
 
+      // Here rather than above: a project loads without the login.
+      if (!connection.username?.trim()) {
+        throw new Error("[SixbSftp] username must not be empty.")
+      }
+
       const sshClient = await createSshClient()
       if (context.signal.aborted) {
         throw new Error("[SixbSftp] Connection aborted before it started.")
@@ -159,10 +164,6 @@ async function closeClient(state: ConnectionState): Promise<void> {
 }
 
 function assertConnection(connection: SftpConnection): void {
-  if (!connection.username?.trim()) {
-    throw new Error("[SixbSftp] username must not be empty.")
-  }
-
   if (!connection.host?.trim() && !connection.sock) {
     throw new Error("[SixbSftp] host must not be empty when sock is not provided.")
   }

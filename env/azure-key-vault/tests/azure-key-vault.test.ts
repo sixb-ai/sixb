@@ -160,6 +160,19 @@ describe("azureKeyVault", () => {
     ).toThrow(expected)
   })
 
+  // Red check: read `vaults[env]` as it is in `call`: it asks Azure for a vault named undefined.
+  test("reads preview from its own vault, and says so when there is none", async () => {
+    await fakeAz(signedIn)
+    const refused = await source()
+      .names("preview")
+      .catch((error: unknown) => error)
+
+    expect(String(refused)).toContain("`vaults` names no vault for preview")
+    expect(() =>
+      azureKeyVault({ vaults: { dev: "shop-dev", preview: "no/slash", prod: "shop-prod" } })
+    ).toThrow("Set `vaults`")
+  })
+
   test("touches nothing until a command needs it", async () => {
     const log = await fakeAz(signedIn)
     const sent = fakeAzure(() => json({}))

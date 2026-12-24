@@ -22,11 +22,6 @@ export interface ConnectionBudget {
   readonly pool: number
   /** Lake operations at once on a PostgreSQL catalog. */
   readonly lakeOperations: number
-  /**
-   * Whether the process runs on a branch (`SIXB_BRANCH`). Production's storage and lake there only
-   * open the branch, and hold no part of the budget: the branch's take it.
-   */
-  readonly onBranch: boolean
 }
 
 /** The storage's connections outside its pool: one listens for queued work, one renews leases. */
@@ -68,7 +63,8 @@ const DEFAULT_CONNECTIONS = 20
 /**
  * A process on a branch, whatever its role: a hosted branch's `sixb dev`, or `sixb dev --branch` on
  * a developer's computer. Both reach production's database, where the branch is a schema, so each
- * running branch counts beside production's own processes.
+ * running branch counts beside production's own processes. The project's own storage and lake only
+ * open the copy there: they connect to nothing.
  */
 const BRANCH_CONNECTIONS = 6
 
@@ -88,26 +84,22 @@ type Env = Readonly<Record<string, string | undefined>>
  * process as it starts.
  */
 export function readConnectionBudget(env: Env = process.env): ConnectionBudget {
-  // The variable branch mode reads (`branch-mode/mode.ts`), which whatever starts a branch sets.
-  const onBranch = Boolean(env.SIXB_BRANCH)
-
   const stated = statedConnections(env)
   if (stated !== undefined) {
     return {
       ...splitConnections(stated),
       stated: true,
       source: `SIXB_DB_CONNECTIONS=${stated}`,
-      onBranch,
     }
   }
 
   // Not stated: a project's own max still wins on a branch, as it does in production.
-  if (onBranch) {
+  // `SIXB_BRANCH` is the variable branch mode reads (`branch-mode/mode.ts`).
+  if (env.SIXB_BRANCH) {
     return {
       ...splitConnections(BRANCH_CONNECTIONS),
       stated: false,
       source: "a branch's default",
-      onBranch,
     }
   }
 
@@ -117,7 +109,6 @@ export function readConnectionBudget(env: Env = process.env): ConnectionBudget {
       ...splitConnections(DEFAULT_CONNECTIONS),
       stated: false,
       source: "the default",
-      onBranch,
     }
   }
 
@@ -125,7 +116,6 @@ export function readConnectionBudget(env: Env = process.env): ConnectionBudget {
     ...splitConnections(ROLE_CONNECTIONS[role]),
     stated: false,
     source: `the ${role} role's default`,
-    onBranch,
   }
 }
 

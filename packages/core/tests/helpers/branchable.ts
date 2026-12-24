@@ -1,19 +1,24 @@
-import { type BranchedProviders, hostBranch, openOnBranch } from "../../src/branch-mode"
-import type { Branches } from "../../src/provider-branches"
+import {
+  type BranchedProviders,
+  hostBranch,
+  hostBranchLogin,
+  openOnBranch,
+} from "../../src/branch-mode"
+import type { Branches, BranchLogin } from "../../src/provider-branches"
 
 /**
  * `provider`, branched by handing out `branch` when opened: what a real provider does in its own
- * storage. `onOpen` hears the name each open asks for. Every other member is the provider's own.
+ * storage. `onOpen` hears the name each open asks for, and the login it brings. Every other member is the provider's own.
  */
 export function branchable<T extends object>(
   provider: T,
   branch: T,
-  onOpen?: (name: string) => void
+  onOpen?: (name: string, login?: BranchLogin) => void
 ): T {
   const branches: Branches<T> = {
-    create: async () => {},
-    open: async (name) => {
-      onOpen?.(name)
+    create: async () => undefined,
+    open: async (name, login) => {
+      onOpen?.(name, login)
       return unbranched(branch)
     },
     list: async () => [],
@@ -59,5 +64,5 @@ export async function openHere<T extends BranchedProviders>(options: T): Promise
   const branch = hostBranch()
   if (!branch) throw new Error("No SIXB_BRANCH: run this file through tests/on-branch.test.ts.")
 
-  return { ...options, ...(await openOnBranch(branch, options)) }
+  return { ...options, ...(await openOnBranch(branch, options, hostBranchLogin())) }
 }

@@ -56,8 +56,8 @@ describe("a process's database connections", () => {
     // Red check: drop the branch's default from readConnectionBudget; a branch's `sixb dev` then
     // takes the 20 of a process no role names, on production's database.
     const budget = (env: Record<string, string>) => {
-      const { connections, stated, source, onBranch } = readConnectionBudget(env)
-      return { connections, stated, source, onBranch }
+      const { connections, stated, source } = readConnectionBudget(env)
+      return { connections, stated, source }
     }
     const branch = { SIXB_BRANCH: "feature/invoices" }
 
@@ -65,16 +65,13 @@ describe("a process's database connections", () => {
       connections: 6,
       stated: false,
       source: "a branch's default",
-      onBranch: true,
     })
     expect(budget({ ...branch, SIXB_ROLE: "worker-group" }).connections).toBe(6)
     expect(budget({ ...branch, SIXB_DB_CONNECTIONS: "10" })).toEqual({
       connections: 10,
       stated: true,
       source: "SIXB_DB_CONNECTIONS=10",
-      onBranch: true,
     })
-    expect(budget({}).onBranch).toBe(false)
   })
 
   test("refuse a number they cannot divide, and a role sixb serve never sets", () => {
