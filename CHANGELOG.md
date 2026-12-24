@@ -44,6 +44,9 @@ Sixb packages are versioned independently. Each release entry names the packages
 - The agent keeps a sub-agent's question in the conversation, where it read it. Each request then
   starts with exactly what the one before sent, so the provider's prompt cache holds, instead of
   being lost from that point on.
+- With `sixb deploy`, a worker that runs out of memory stops alone. Each one has its own memory limit,
+  and the app and the orchestrator keep running while it restarts. Before, the whole deployment could
+  stop with it. Workers also give way to the app when the server's CPU is busy.
 
 ### Upgrade notes
 
@@ -76,6 +79,10 @@ Sixb packages are versioned independently. Each release entry names the packages
 - DuckDB takes less memory by default: 60% of what the process may use, which is a container's
   limit, or a third of the machine. Set `SIXB_HOST_PROCESSES` when another number of Sixb processes
   share the machine, as `sixb deploy` does, or set `memory_limit` yourself.
+- `sixb deploy` limits each worker's memory: what is left after 750 MB for each other process, and at
+  least half of the server for the workers together. `services.workers.process.maxMemory` sets another
+  limit. A worker that reaches it now stops at once, where one past `maxMemory` used to finish its
+  runs first; another attempt takes them up. See [Services](docs/deployment/servers.md#services).
 - Give projection workers local disk: rows that wait for others, and the roots a run compares a
   version of more than 500,000 rows with (150 bytes a row at most, for each projection that runs),
   go to the system's temporary directory. Plan for as much as your largest dataset, or point

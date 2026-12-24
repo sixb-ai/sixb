@@ -139,7 +139,7 @@ new DuckLakeStorage({
 
 `SIXB_HOST_PROCESSES` is the number of Sixb processes that share that memory when it is another one:
 `1` for a worker alone on its server, `3` for a container that runs all three services. `sixb deploy`
-sets it from the services it runs.
+sets it from the services it runs, and gives each worker a memory limit of its own.
 
 `memory_limit` covers what DuckDB keeps in its buffer pool, not every allocation: a process's memory
 can peak past it. Past the limit DuckDB spills to `temp_directory` where an operator can, and
