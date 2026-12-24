@@ -32,8 +32,8 @@ const MIB = 1024 * 1024
 const CGROUP_ROOT = "/sys/fs/cgroup"
 
 /**
- * Sixb processes on one host when nothing says otherwise: the web server, the orchestrator and a
- * worker group, as a project deployed on one machine runs.
+ * Sixb processes on one host when nothing says otherwise: the web server, the orchestrator and the
+ * worker. Agents hold little data themselves.
  */
 const DEFAULT_HOST_PROCESSES = 3
 

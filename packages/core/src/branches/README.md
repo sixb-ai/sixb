@@ -16,7 +16,7 @@ sixb deploy --preview              sixb dev --branch
   sixb.branches.previews.create      sixb.branches.copies.create     the branch's row, if new, and
         │                                  │                         the copy's, with its job
         ▼                                  ▼
-sixb serve worker branches  (a worker group runs it too)
+sixb serve worker
   ├─ copies       a `branch.copy` job each: storage, lake, then blob storage each
   │               `branches.create(copy)`, or `drop(copy)`
   └─ every min    copies unused, or of someone who may no longer manage the source, are dropped;

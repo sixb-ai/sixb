@@ -6,7 +6,7 @@ import type { ProductionRole } from "../src/lib/production-roles"
 import { constructedInRoles } from "./fixtures/production-role/sixb.config"
 
 const ENTRY = join(import.meta.dir, "fixtures", "production-role", "sixb.config.ts")
-const ROLES: readonly ProductionRole[] = ["web", "orchestrator", "worker", "worker-group"]
+const ROLES: readonly ProductionRole[] = ["web", "orchestrator", "agents", "worker"]
 
 const previous = {
   SIXB_PUBLIC_ORIGIN: process.env.SIXB_PUBLIC_ORIGIN,

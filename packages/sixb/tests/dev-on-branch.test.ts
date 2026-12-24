@@ -376,7 +376,7 @@ describe("opening your copy", () => {
       "Copying production's data… 70 s"
     )
     expect(waitingText({ copy: unclaimed(), elapsedMs: 70_000 })).toBe(
-      "Waiting for production's branch worker… 70 s Check that 'sixb serve worker branches' runs next to production."
+      "Waiting for production's branch worker… 70 s Check that 'sixb serve worker' runs next to production."
     )
   })
 })

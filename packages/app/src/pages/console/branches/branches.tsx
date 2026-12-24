@@ -76,7 +76,7 @@ const SETUP_SNIPPETS: Partial<Record<Unavailable["code"], string>> = {
 const SETUP_GUIDE = "https://docs.sixb.ai/deployment/branches"
 
 /** The command that runs a branch worker next to production. */
-const WORKER_COMMAND = "sixb serve worker branches"
+const WORKER_COMMAND = "sixb serve worker"
 
 const DAY_MS = 24 * 60 * 60_000
 

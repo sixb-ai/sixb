@@ -22,7 +22,7 @@ import { SixbServer } from "@sixb/server"
 // account's token, and a secrets manager that gives the server production's values. The target is
 // this machine: it runs the release's steps, then each of its services as a process, as
 // `deploy/ssh` does with systemd. So every production role runs on the copy: `check` migrates it,
-// `web` serves it, `orchestrator` starts a pipeline on its event, and `worker-group` runs that.
+// `web` serves it, `orchestrator` starts a pipeline on its event, and `worker` runs that.
 //
 // To see what a guard proves, remove it and run this file:
 // - the branch's variables on `release.env` (`preview-release.ts`): `sixb check --migrate` runs with
@@ -47,7 +47,7 @@ const PREVIEW_DOMAIN = "shop-previews.test"
 const SALES = 40
 
 const SETUP_MS = 180_000
-/** The copy, the release's steps and three cold starts. */
+/** The copy, the release's steps and four cold starts. */
 const DEPLOY_MS = 180_000
 const STEP_MS = 30_000
 
@@ -623,14 +623,14 @@ describe("sixb deploy --preview", () => {
       expect((await productionOrders().get("ord-1"))?.properties.status).toBeUndefined()
       expect(await hasRows(lake, definitions.doubled)).toBe(false)
 
-      // Three processes, within the connections the docs count. The values they run with name
+      // Four processes, within the connections the docs count. The values they run with name
       // production's own user: every connection is the copy's login all the same.
       const held = (await database`
         SELECT usename AS user, count(*)::int AS count FROM pg_stat_activity
-        WHERE application_name ~ '^sixb (web|orchestrator|workers)' GROUP BY usename
+        WHERE application_name ~ '^sixb (web|orchestrator|agents|worker)' GROUP BY usename
       `) as { user: string; count: number }[]
       expect(held.map(({ user }) => user)).toEqual([login.user])
-      expect(held[0]?.count).toBeLessThanOrEqual(18)
+      expect(held[0]?.count).toBeLessThanOrEqual(24)
     },
     DEPLOY_MS + 2 * STEP_MS
   )
@@ -660,7 +660,7 @@ describe("sixb deploy --preview", () => {
       const user = (await copies())[0]?.login?.user ?? ""
       expect((await roles(user))[0]?.count).toBe(1)
       const pids = await pidsOf(NAMESPACE)
-      expect(pids).toHaveLength(3)
+      expect(pids).toHaveLength(4)
 
       const { code, output } = await ci("deploy", "--destroy-preview", BRANCH)
       expect({ code, output }).toMatchObject({ code: 0 })

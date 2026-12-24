@@ -1,5 +1,6 @@
 export { defineDeploy } from "./define"
 export type {
+  DeployAgentsConfig,
   DeployCheck,
   DeployCheckContext,
   DeployCommand,

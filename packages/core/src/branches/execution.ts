@@ -47,7 +47,7 @@ export interface BranchView {
  * The branches next to production. A branch's code runs on copies of production's data, which
  * production's own providers hold: its preview's (`previews`), and one for each person or agent
  * that runs it (`copies`). A branch exists while it has one. A branch worker
- * (`sixb serve worker branches`) makes and drops them: these only say what is wanted.
+ * (`sixb serve worker` runs it) makes and drops them: these only say what is wanted.
  */
 export interface BranchesRuntime {
   /** The copies people and their agents run branches on, on their own computers. */

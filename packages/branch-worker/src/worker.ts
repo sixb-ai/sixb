@@ -53,10 +53,7 @@ export class BranchWorker extends Worker {
     return this.copies.concurrency
   }
 
-  /**
-   * Why this host cannot branch its data, or null when it can: asked before a worker is made, so
-   * `sixb serve worker` refuses before it changes anything.
-   */
+  /** Why this host cannot branch its data, or null when it can. */
   static unmetRequirement(host: SixbHostView): string | null {
     const unavailable = branchesUnavailable(host)
     return unavailable ? `needs ${unavailable.message}` : null

@@ -133,7 +133,7 @@ export function waitingFor({ copy, elapsedMs }: CopyProgress): {
 
   return {
     doing: "Waiting for production's branch worker",
-    hint: "Check that 'sixb serve worker branches' runs next to production.",
+    hint: "Check that 'sixb serve worker' runs next to production.",
   }
 }
 

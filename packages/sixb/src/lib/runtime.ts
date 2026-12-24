@@ -1,4 +1,4 @@
-import { AgentWorker, agentJobHandlers } from "@sixb/agent-worker"
+import { type AgentWorker, agentJobHandlers } from "@sixb/agent-worker"
 import { migrateStorage } from "@sixb/core"
 import { ACTION_RUN_DRAIN_TIMEOUT_MS, drainActionRuns } from "@sixb/core/internal/actions"
 import { flushSixbErrors } from "@sixb/core/internal/error-reporting"
@@ -11,50 +11,36 @@ import {
 import { getDatasetIngestRuntime } from "@sixb/core/internal/runtime"
 import { checkPipelineMarkings, getAppliedMarkings } from "@sixb/core/internal/security"
 import { SyncRunDispatcher } from "@sixb/core/internal/syncs"
-import { JobWorker, type Worker } from "@sixb/core/internal/workers"
+import { JobWorker } from "@sixb/core/internal/workers"
 import { WorkflowRunDispatcher, workflowConcurrencyLimits } from "@sixb/core/internal/workflows"
 import { assertLakeDatasetDefinitionsCompatible } from "@sixb/core/lake-storage"
-import { LakeWorker } from "@sixb/lake-worker"
 import {
   type CompileRoutesDiagnostic,
   compileRoutesWithDiagnostics,
   createMaintenancePasses,
   OrchestratorWorker,
 } from "@sixb/orchestrator"
-import { PipelineWorker } from "@sixb/pipeline-worker"
-import { ProjectionWorker, vectorIndexingJobHandlers } from "@sixb/projection-worker"
-import { RenderWorker } from "@sixb/render-worker"
-import { SyncWorker } from "@sixb/sync-worker"
-import { WorkflowWorker } from "@sixb/workflow-worker"
+import { vectorIndexingJobHandlers } from "@sixb/projection-worker"
 import type { LoadedSixbHost } from "./loadSixb"
 import { stopQuietly } from "./role-lifecycle"
-import type { WorkerConcurrency } from "./worker-registry"
+import { failureOf, type RunningWorker, startWorker } from "./start-worker"
 import {
-  agentRuntimeRequired,
-  agentWorkerRequired,
-  lakeWorkerRequired,
-  renderWorkerRequired,
+  agentsNeeded,
+  createAgentWorker,
+  resolveWorkerTypes,
+  type WorkerConcurrency,
 } from "./worker-registry"
-
-export function waitForWorkerFailure(worker: Worker | null | undefined): Promise<never> {
-  return new Promise<never>((_resolve, reject) => {
-    worker?.wait().catch(reject)
-  })
-}
 
 async function closeProvider(provider: { close?(): void | Promise<void> }): Promise<void> {
   await provider.close?.()
 }
 
 export interface RunningSixbRuntime {
-  readonly syncWorker: SyncWorker | null
-  readonly lakeWorker: LakeWorker | null
-  readonly renderWorker: RenderWorker | null
-  readonly agentWorker: AgentWorker | null
-  readonly projectionWorker: ProjectionWorker | null
-  readonly pipelineWorker: PipelineWorker | null
-  readonly workflowWorker: WorkflowWorker | null
-  readonly orchestratorWorker: OrchestratorWorker | null
+  /** What runs agent turns, in a project that uses agents. */
+  readonly agents: AgentWorker | null
+  /** All other background work. */
+  readonly worker: RunningWorker | null
+  readonly orchestrator: RunningOrchestratorRuntime | null
   readonly warnings: readonly string[]
   waitForWorkerFailure(): Promise<never>
   stop(): Promise<void>
@@ -67,7 +53,8 @@ export interface StartSixbRuntimeOptions {
    * worker starts only once it listens and stops before it closes.
    */
   readonly api?: RuntimeApiServer
-  readonly agentApiBaseUrl?: string
+  readonly publicOrigin?: string
+  readonly agentConcurrency?: number
   readonly workerConcurrency?: WorkerConcurrency
   readonly subagentConcurrency?: number
   readonly subagentConcurrencyPerRun?: number
@@ -228,10 +215,7 @@ export async function startOrchestratorRuntime(
     jobWorker,
     warnings,
     waitForWorkerFailure() {
-      return Promise.race([
-        waitForWorkerFailure(orchestratorWorker),
-        waitForWorkerFailure(jobWorker),
-      ])
+      return Promise.race([failureOf(orchestratorWorker), failureOf(jobWorker)])
     },
     async stop() {
       await stopQuietly(() => maintenance.stop())
@@ -252,53 +236,28 @@ function hasRecoverableRuns({ definitions }: LoadedSixbHost): boolean {
  * Starts the background runtimes owned by the CLI host.
  *
  * Startup order (consumers before producers):
- *   1. ProjectionWorker (claims runs from storage)
- *   2. PipelineWorker (claims runs from storage)
- *   3. WorkflowWorker (claims runs from storage)
- *   4. SyncWorker (claims runs from storage)
- *   5. LakeWorker and RenderWorker (claim jobs from storage)
- *   6. Orchestrator (subscribes to events, queues runs, runs cron and the maintenance loop, and
+ *   1. The worker: every type the project has work for, which claim it from storage (`startWorker`)
+ *   2. Orchestrator (subscribes to events, queues runs, runs cron and the maintenance loop, and
  *      the model-call and indexing jobs)
- *   7. API server, when this process serves it
- *   8. AgentWorker (claims turns and workflow agent nodes from storage; its turns call the API)
+ *   3. API server, when this process serves it
+ *   4. Agents (claim turns and workflow agent nodes from storage; the turns call the API)
  *
- * Shutdown order (producers before consumers):
- *   1. AgentWorker (ends its turns while the API still answers them)
- *   2. API server
- *   3. Orchestrator (stops cron, drains pending dispatches)
- *   4. RenderWorker and LakeWorker
- *   5. SyncWorker
- *   6. WorkflowWorker
- *   7. PipelineWorker
- *   8. ProjectionWorker
- *   9. Runtime providers (connectors, broker)
+ * Shutdown takes the reverse order, so agents end their turns while the API still answers them, then
+ * closes the providers.
  */
 export async function startSixbRuntime(
   sixb: LoadedSixbHost,
   options: StartSixbRuntimeOptions = {}
 ): Promise<RunningSixbRuntime> {
-  let orchestratorRuntime: RunningOrchestratorRuntime | null = null
-  let syncWorker: SyncWorker | null = null
-  let lakeWorker: LakeWorker | null = null
-  let renderWorker: RenderWorker | null = null
-  let agentWorker: AgentWorker | null = null
-  let pipelineWorker: PipelineWorker | null = null
-  let workflowWorker: WorkflowWorker | null = null
-  let orchestratorWorker: OrchestratorWorker | null = null
-  let jobWorker: JobWorker | null = null
-  let projectionWorker: ProjectionWorker | null = null
-  const warnings: string[] = []
+  let agents: AgentWorker | null = null
+  let worker: RunningWorker | null = null
+  let orchestrator: RunningOrchestratorRuntime | null = null
 
   async function stop() {
-    await stopQuietly(() => agentWorker?.stop() ?? Promise.resolve())
+    await stopQuietly(() => agents?.stop() ?? Promise.resolve())
     await stopQuietly(() => options.api?.stop() ?? Promise.resolve())
-    await stopQuietly(() => orchestratorRuntime?.stop() ?? Promise.resolve())
-    await stopQuietly(() => renderWorker?.stop() ?? Promise.resolve())
-    await stopQuietly(() => lakeWorker?.stop() ?? Promise.resolve())
-    await stopQuietly(() => syncWorker?.stop() ?? Promise.resolve())
-    await stopQuietly(() => workflowWorker?.stop() ?? Promise.resolve())
-    await stopQuietly(() => pipelineWorker?.stop() ?? Promise.resolve())
-    await stopQuietly(() => projectionWorker?.stop() ?? Promise.resolve())
+    await stopQuietly(() => orchestrator?.stop() ?? Promise.resolve())
+    await stopQuietly(() => worker?.stop() ?? Promise.resolve())
     await stopSixbProviders(sixb)
   }
 
@@ -311,95 +270,45 @@ export async function startSixbRuntime(
     await checkRuntimePipelineMarkings(sixb)
 
     if (options.cohostWorkers) {
+      const { publicOrigin } = options
+
       // Constructed here so a configuration error stops startup early; started last, below.
-      if (agentWorkerRequired(sixb)) {
-        agentWorker = new AgentWorker(sixb, {
-          apiBaseUrl: agentRuntimeRequired(sixb.definitions)
-            ? requireAgentApiBaseUrl(options.agentApiBaseUrl)
-            : undefined,
-          concurrency: options.workerConcurrency?.agent,
+      if (agentsNeeded(sixb)) {
+        agents = createAgentWorker(sixb, {
+          publicOrigin,
+          besideApp: true,
+          concurrency: options.agentConcurrency,
           subagentConcurrency: options.subagentConcurrency,
           subagentConcurrencyPerRun: options.subagentConcurrencyPerRun,
         })
       }
 
-      const projectionCount = sixb.definitions.projections.list().length
-      if (projectionCount > 0) {
-        projectionWorker = new ProjectionWorker(sixb, {
-          concurrency: options.workerConcurrency?.projection,
-        })
-        await projectionWorker.start()
-      }
-
-      if (sixb.definitions.pipelines.list().length > 0) {
-        pipelineWorker = new PipelineWorker(sixb, {
-          concurrency: options.workerConcurrency?.pipeline,
-        })
-        await pipelineWorker.start()
-      }
-
-      if (sixb.definitions.workflows.list().length > 0) {
-        workflowWorker = new WorkflowWorker(sixb, {
-          concurrency: options.workerConcurrency?.workflow,
-        })
-        await workflowWorker.start()
-      }
-
-      if (sixb.definitions.syncs.list().length > 0) {
-        syncWorker = new SyncWorker(sixb, { concurrency: options.workerConcurrency?.sync })
-        await syncWorker.start()
-      }
-
-      if (lakeWorkerRequired(sixb)) {
-        lakeWorker = new LakeWorker(sixb, { concurrency: options.workerConcurrency?.lake })
-        await lakeWorker.start()
-      }
-
-      if (renderWorkerRequired(sixb)) {
-        renderWorker = new RenderWorker(sixb, { concurrency: options.workerConcurrency?.render })
-        await renderWorker.start()
-      }
-
-      orchestratorRuntime = await startOrchestratorRuntime(sixb)
-      orchestratorWorker = orchestratorRuntime.orchestratorWorker
-      jobWorker = orchestratorRuntime.jobWorker
-      warnings.push(...orchestratorRuntime.warnings)
+      worker = await startWorker(sixb, {
+        types: resolveWorkerTypes(sixb),
+        publicOrigin,
+        concurrency: options.workerConcurrency,
+      })
+      orchestrator = await startOrchestratorRuntime(sixb)
     }
 
     await options.api?.start()
-    await agentWorker?.start()
+    await agents?.start()
   } catch (error) {
     await stop()
     throw error
   }
 
-  const activeWorkers = (): Worker[] => {
-    const workers: Worker[] = []
-    if (syncWorker) workers.push(syncWorker)
-    if (lakeWorker) workers.push(lakeWorker)
-    if (renderWorker) workers.push(renderWorker)
-    if (agentWorker) workers.push(agentWorker)
-    if (projectionWorker) workers.push(projectionWorker)
-    if (pipelineWorker) workers.push(pipelineWorker)
-    if (workflowWorker) workers.push(workflowWorker)
-    if (orchestratorWorker) workers.push(orchestratorWorker)
-    if (jobWorker) workers.push(jobWorker)
-    return workers
-  }
-
   return {
-    syncWorker,
-    lakeWorker,
-    renderWorker,
-    agentWorker,
-    projectionWorker,
-    pipelineWorker,
-    workflowWorker,
-    orchestratorWorker,
-    warnings,
-    waitForWorkerFailure() {
-      return Promise.race(activeWorkers().map(waitForWorkerFailure))
-    },
+    agents,
+    worker,
+    orchestrator,
+    warnings: orchestrator?.warnings ?? [],
+    waitForWorkerFailure: () =>
+      Promise.race([
+        failureOf(agents),
+        ...(worker ? [worker.waitForFailure()] : []),
+        ...(orchestrator ? [orchestrator.waitForWorkerFailure()] : []),
+      ]),
     stop,
   }
 }
@@ -411,12 +320,4 @@ function formatRouteDiagnosticWarning(diagnostic: CompileRoutesDiagnostic): stri
     case "schedule.reference.unknown":
       return `[Sixb] ${diagnostic.consumerKind} '${diagnostic.consumerId}' references unknown schedule '${diagnostic.scheduleId}'; it was not auto-routed.`
   }
-}
-
-function requireAgentApiBaseUrl(value: string | undefined): string {
-  const trimmed = value?.trim()
-  if (!trimmed) {
-    throw new Error("[SixbCLI] Agent workers require an API public origin.")
-  }
-  return trimmed
 }
