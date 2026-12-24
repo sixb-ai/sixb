@@ -3,7 +3,7 @@ import { createPostgresMigrator, postgresStorageMigrations, quoteIdent } from ".
 import { ensureObjectPartition } from "../objects/partitions"
 import type { ReservedSQL, SQL } from "../pg-client"
 import { withReservedPgConnection } from "../transactions"
-import { PG_BRANCH_COPIED_TABLES, type PgBranchReplacement } from "./tables"
+import { PG_BRANCH_COPIED_TABLES, type PgBranchReplacement, telemetryExecutions } from "./tables"
 
 /**
  * Copies production's data into a branch's schema, in four steps:
@@ -15,7 +15,7 @@ import { PG_BRANCH_COPIED_TABLES, type PgBranchReplacement } from "./tables"
  *    `INSERT … SELECT` per table and per partition, on parallel lanes that share one
  *    `REPEATABLE READ` snapshot (`pg_export_snapshot`). This is the only time production's
  *    snapshot stays open, and each lane ends its part as soon as it has nothing left to copy.
- *    Each commit names the copy's execution (`tables.ts`).
+ *    Each commit names the copy's execution, but a telemetry run's (`tables.ts`).
  * 3. As production's login: identity sequences continue from production's.
  * 4. As the branch's role, on parallel lanes: the indexes again, then the foreign keys, which
  *    check every copied row, then `ANALYZE`.
@@ -25,7 +25,7 @@ import { PG_BRANCH_COPIED_TABLES, type PgBranchReplacement } from "./tables"
 export interface PgBranchCopyInput {
   readonly productionSchema: string
   readonly branchSchema: string
-  /** The execution every copied commit names. */
+  /** The execution the copied commits name. */
   readonly executionId: string
   /** Production's login, on production's database, `lanes` connections. */
   readonly asLogin: SQL
@@ -42,6 +42,8 @@ interface CopyUnit {
   readonly source: string
   readonly target: string
   readonly replace: Readonly<Record<string, PgBranchReplacement>>
+  /** A condition on the source's rows. */
+  readonly rows: string
   readonly bytes: number
 }
 
@@ -147,6 +149,7 @@ async function copyUnits(
     source: production(partition.name),
     target: branch("objects"),
     replace: {},
+    rows: "true",
   }))
   for (const table of PG_BRANCH_COPIED_TABLES) {
     if (table.name === "objects") continue
@@ -154,6 +157,7 @@ async function copyUnits(
       source: production(table.name),
       target: branch(table.name),
       replace: table.replace ?? {},
+      rows: table.rows?.(production) ?? "true",
     })
   }
 
@@ -277,6 +281,16 @@ async function copyRows(
       await executions.create(branchCopyExecution(projectId, input.executionId))
     }
 
+    // Correlated, for the index: PostgreSQL hashes an `IN` here only while it fits in `work_mem`, and
+    // past that reads every telemetry run again for each commit.
+    const copyExecution = `CASE
+      WHEN EXISTS (
+        ${telemetryExecutions(production)}
+          AND project_id = copied.project_id AND execution_id = copied.execution_id
+      ) THEN execution_id
+      ELSE '${input.executionId.replaceAll("'", "''")}'
+    END`
+
     const units = await copyUnits(first, production, branch)
 
     for (const lane of others) await begin(lane, exported!.id)
@@ -286,7 +300,7 @@ async function copyRows(
       lanes.map(async (lane) => {
         try {
           for (let unit = queue.shift(); unit; unit = queue.shift()) {
-            await copyUnit(lane, unit, input.executionId)
+            await copyUnit(lane, unit, { copyExecution, null: "NULL" })
           }
         } catch (error) {
           queue.length = 0
@@ -306,7 +320,11 @@ async function copyRows(
 }
 
 /** One `INSERT … SELECT` of the columns both sides hold, generated ones aside. */
-async function copyUnit(lane: ReservedSQL, unit: CopyUnit, executionId: string): Promise<void> {
+async function copyUnit(
+  lane: ReservedSQL,
+  unit: CopyUnit,
+  replacements: Readonly<Record<PgBranchReplacement, string>>
+): Promise<void> {
   const columns = await lane<{ name: string; identity: string }[]>`
     SELECT a.attname AS name, a.attidentity AS identity
     FROM pg_attribute a
@@ -323,9 +341,7 @@ async function copyUnit(lane: ReservedSQL, unit: CopyUnit, executionId: string):
   const names = columns.map((column) => quoteIdent(column.name))
   const values = columns.map((column) => {
     const replacement = unit.replace[column.name]
-    if (replacement === "null") return "NULL"
-    if (replacement === "copyExecution") return `'${executionId.replaceAll("'", "''")}'`
-    return quoteIdent(column.name)
+    return replacement ? replacements[replacement] : quoteIdent(column.name)
   })
   const overriding = columns.some((column) => column.identity === "a")
     ? "OVERRIDING SYSTEM VALUE"
@@ -333,7 +349,7 @@ async function copyUnit(lane: ReservedSQL, unit: CopyUnit, executionId: string):
 
   await lane.unsafe(
     `INSERT INTO ${unit.target} (${names.join(", ")}) ${overriding}
-     SELECT ${values.join(", ")} FROM ${unit.source}`
+     SELECT ${values.join(", ")} FROM ${unit.source} AS copied WHERE ${unit.rows}`
   )
 }
 

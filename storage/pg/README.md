@@ -509,6 +509,11 @@ connections, conversations, AI accounting, activity, run history, pending work a
 records. A test fails when a migration adds a table in neither list. Copied commits name one
 execution the copy records; a service account forgets the session it was created in.
 
+The runs of telemetry projections are the exception to run history. Such a projection keeps no
+source: only its runs say which rows it applied. They are copied with their executions, which their
+commits go on naming, so the branch applies no version twice, and finishes a run still open on its
+copy once production's lease on it expires.
+
 **How `create` copies.**
 
 1. As the role: this package's migrations on the new schema, the partitions of `objects`

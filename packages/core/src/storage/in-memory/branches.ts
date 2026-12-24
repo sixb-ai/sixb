@@ -51,11 +51,14 @@ export class InMemoryStorageBranches implements Branches<InMemoryStorage> {
  * identities, service accounts and group memberships), and the
  * artifacts objects hold, with their versions, restore points, what readers keep in them and what
  * Sixb derived from them. Every other store starts empty on purpose: a branch missing data is
- * visible, a branch holding a session or a credential is not. Run history goes with it: each
- * commit names the one execution `create` records instead of the one that made it, and so does a
- * migration run production left open, which the branch finishes on its copy. An artifact's
- * comments, the conversations it is shared in and the Agent turns that wrote it stay behind, as
- * conversations and runs do; so do its frame grants, which are credentials.
+ * visible, a branch holding a session or a credential is not.
+ *
+ * Run history goes with it, but for the telemetry projections' runs. Each other commit names the
+ * one execution `create` records instead of the one that made it, and so does a migration run
+ * production left open, which the branch finishes on its copy.
+ *
+ * An artifact's comments, the conversations it is shared in and the Agent turns that wrote it stay
+ * behind, as conversations and runs do; so do its frame grants, which are credentials.
  *
  * Every store, and every part of a store it copies from, is named here: nothing is spread. A store
  * or a part the snapshot gains does not compile until it is either copied or left empty.
@@ -65,10 +68,19 @@ export function branchSnapshot(
   empty: InMemoryStorageSnapshot,
   copyExecutionId: string
 ): InMemoryStorageSnapshot {
+  // A telemetry projection has no source: its runs say which rows it applied. They go whole, with
+  // their executions and commits, and the branch finishes one still open on its copy.
+  const telemetryRuns = new Map(
+    [...production.projectionRuns.rows].filter(([, run]) => run.identity.protocol === "telemetry")
+  )
+  const telemetryExecutions = new Set([...telemetryRuns.values()].map((run) => run.executionId))
+
   const commitsById = new Map(
     [...production.ontology.commitsById].map(([id, commit]) => [
       id,
-      { ...commit, executionId: copyExecutionId },
+      telemetryExecutions.has(commit.executionId)
+        ? commit
+        : { ...commit, executionId: copyExecutionId },
     ])
   )
 
@@ -126,6 +138,10 @@ export function branchSnapshot(
       // Pending work.
       vectorIndexing: empty.ontology.vectorIndexing,
     },
+    projectionRuns: { rows: telemetryRuns },
+    executions: new Map(
+      [...production.executions].filter(([, execution]) => telemetryExecutions.has(execution.id))
+    ),
     auth: {
       users: production.auth.users,
       identities: production.auth.identities,
@@ -154,7 +170,6 @@ export function branchSnapshot(
 
     // Run history, conversations, accounting, credentials, pending work and records about
     // production itself.
-    executions: empty.executions,
     agents: empty.agents,
     aiUsage: empty.aiUsage,
     aiCosts: empty.aiCosts,
@@ -162,7 +177,6 @@ export function branchSnapshot(
     actionRuns: empty.actionRuns,
     syncRuns: empty.syncRuns,
     pipelineRuns: empty.pipelineRuns,
-    projectionRuns: empty.projectionRuns,
     workflowRuns: empty.workflowRuns,
     webhookRuns: empty.webhookRuns,
     shareGrants: empty.shareGrants,

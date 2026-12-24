@@ -22,7 +22,8 @@ takes `can.manage(project.source)`: grant it only to people trusted with all of 
 | Objects (`@sixb/pg`) | Copied into a schema of production's database, owned by a database login of its own |
 | Datasets (`@sixb/ducklake`) | A catalog of its own beside production's. It reads production's files in place and writes its own to a folder of its own |
 | Uploaded files | Read from production's storage in place; new ones go to a folder of its own |
-| Sessions, access tokens, connections, agent threads, run history | Not taken: they stay in production |
+| Sessions, access tokens, connections, agent threads | Not taken: they stay in production |
+| Run history | Not taken, except for telemetry projections: their runs say which rows are already applied |
 
 Production gives each copy a **database login of its own**, which reads and writes that copy and
 nothing of production's. The runtime that opens the copy gets it. Refreshing the copy changes its

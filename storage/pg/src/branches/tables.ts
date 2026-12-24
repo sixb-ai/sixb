@@ -8,15 +8,23 @@ export interface PgBranchCopiedTable {
   readonly name: string
   /** Columns the copy does not take from production, and what it writes instead. */
   readonly replace?: Readonly<Record<string, PgBranchReplacement>>
+  /** Which rows the copy takes, as a condition: all without. */
+  readonly rows?: (production: (table: string) => string) => string
 }
 
 /**
  * `copyExecution`: the execution `create` records for the copy. The executions that made
- * production's commits are run history, which a branch starts without.
+ * production's commits are run history, which a branch starts without, but for those of telemetry
+ * runs: a commit of theirs keeps its own.
  * `null`: a reference to a row the branch starts without, such as the session a service account
  * was created in.
  */
 export type PgBranchReplacement = "copyExecution" | "null"
+
+/** The executions the copy takes: those of telemetry runs. */
+export const telemetryExecutions = (production: (table: string) => string) =>
+  `SELECT project_id, execution_id FROM ${production("projection_runs")}
+   WHERE materialization_protocol = 'telemetry'`
 
 /**
  * The data: objects, links, edits, telemetry, vectors, unique values, projection state, the shapes
@@ -45,6 +53,14 @@ export const PG_BRANCH_COPIED_TABLES: readonly PgBranchCopiedTable[] = [
   { name: "ontology_source_roots" },
   { name: "ontology_source_rows" },
   { name: "ontology_links_pending" },
+
+  // A telemetry projection has no source: its runs say which rows it applied. They go whole, with
+  // their executions and commits, and the branch finishes one still open on its copy.
+  { name: "projection_runs", rows: () => "materialization_protocol = 'telemetry'" },
+  {
+    name: "executions",
+    rows: (production) => `(project_id, id) IN (${telemetryExecutions(production)})`,
+  },
 
   // The shape each type's objects fit: the branch's code is checked against it, as a deploy is.
   { name: "ontology_type_shapes" },
@@ -147,12 +163,10 @@ export const PG_BRANCH_EMPTY_TABLES: readonly string[] = [
   "activity_interactions",
 
   // Run history.
-  "executions",
   "action_runs",
   "pipeline_runs",
   "pipeline_run_joins",
   "pipeline_step_runs",
-  "projection_runs",
   "sync_runs",
   "sync_run_joins",
   "webhook_runs",

@@ -1,8 +1,11 @@
 import { describe, expect, test } from "bun:test"
 import {
   artifactRef,
+  col,
+  defineDataset,
   defineMigration,
   defineObjectType,
+  defineProjection,
   link,
   type MigrationDefinition,
   type ObjectTypeWithPropertyTokens,
@@ -13,13 +16,17 @@ import {
 } from ".."
 import { InMemoryBlobStorage } from "../blob-storage"
 import { InMemoryBroker } from "../broker"
+import { restoreTrustedPrimitiveExecutionScope } from "../execution/durable"
 import { InMemoryLakeStorage } from "../lake-storage"
+import { createOntologyMaterializer, ProjectionRegistry } from "../materializer"
 import type { Branches } from "../provider-branches"
 import { migrateStorage } from "../storage/migrations"
 import type { OntologyMigrationStorage } from "../storage/ontology/migrations"
+import type { ProjectionRunClaim } from "../storage/projection-runs"
 import type { Storage } from "../storage/types"
 import { withBranchLogins } from "./branch-logins"
 import { createTestSixb } from "./execution"
+import { reclaimTestProjectionRun, startTestProjectionRun } from "./projection-execution"
 
 export interface StorageBranchesContractSuiteOptions<TStorage extends Storage> {
   /** Production's storage for one test: migrated, holding no project yet, with `branches`. */
@@ -56,6 +63,21 @@ const Invoice = defineObjectType({
   ],
   links: [link("customer", Customer, { cardinality: "one" })],
 })
+
+const Meter = defineObjectType({
+  id: "BranchMeter",
+  name: "Meter",
+  properties: [
+    prop("id", "string", { primary: true, required: true }),
+    prop("temperature", "double", { mode: "telemetry" }),
+  ],
+})
+const readings = defineDataset("branch.readings", {
+  schema: [col("meter_id", "string"), col("at", "timestamp"), col("value", "float64")],
+})
+const readingsProjection = defineProjection("branch-readings", Meter.p.temperature)
+  .fromDataset(readings)
+  .points({ objectId: "meter_id", at: "at", value: "value" })
 
 // The branch's code renames a customer's `name` to `fullName`, with the migration that moves it.
 const RenamedCustomer = defineObjectType({
@@ -405,6 +427,60 @@ export function runStorageBranchesContractSuite<TStorage extends Storage>(
       timeout
     )
 
+    // Reproduce, in the provider's copy: leave the telemetry runs behind, and the branch starts both
+    // over, on commits it holds already. Give their commits the copy's execution, and the open run
+    // fails on its first batch, which another execution made.
+    test(
+      "a telemetry projection goes on from production's runs, and the branch finishes an open one",
+      async () => {
+        await withStorage(async (production, branches) => {
+          await seed(production)
+          await deploy(production, [Customer, Invoice, Meter])
+          await createTestSixb(host(production, [Customer, Invoice, Meter]))
+            .objects(Meter)
+            .upsert({ properties: { id: "m1" } })
+
+          const ended = await startReadings(production, "v1")
+          await appendReading(production, ended, { batchOrdinal: 0, last: true })
+          await endReadings(production, ended)
+          const open = await startReadings(production, "v2")
+          const first = await appendReading(production, open, { batchOrdinal: 0, last: false })
+
+          await branches.create("feature/churn")
+          const branch = await branches.open("feature/churn")
+          expect(await readingsRun(branch, "v1")).toEqual(await readingsRun(production, "v1"))
+          expect(await readingsRun(branch, "v2")).toMatchObject({
+            status: "running",
+            telemetryCheckpoint: { nextBatchOrdinal: 1 },
+          })
+          const execution = { projectId: PROJECT, id: open.run.executionId }
+          expect(await branch.executions.getById(execution)).toEqual(
+            await production.executions.getById(execution)
+          )
+
+          // The branch's worker takes the run over: the batch production wrote is done.
+          const taken = await reclaimTestProjectionRun(branch.projectionRuns!, {
+            projectId: PROJECT,
+            execution: open.execution,
+          })
+          expect(await appendReading(branch, taken, { batchOrdinal: 0, last: false })).toEqual({
+            ...first,
+            created: false,
+          })
+          await appendReading(branch, taken, { batchOrdinal: 1, last: true })
+          await endReadings(branch, taken)
+
+          // Production's own goes on, where it was.
+          expect(await readingsRun(production, "v2")).toMatchObject({
+            status: "running",
+            telemetryCheckpoint: { nextBatchOrdinal: 1 },
+          })
+          await appendReading(production, open, { batchOrdinal: 1, last: true })
+        })
+      },
+      timeout
+    )
+
     // Reproduce: copy a migration run's `execution_id` as production's. The branch's batches then
     // cite an execution the branch doesn't hold, which PostgreSQL and SQLite refuse.
     test(
@@ -447,6 +523,98 @@ export function runStorageBranchesContractSuite<TStorage extends Storage>(
       timeout
     )
   })
+}
+
+const meterOntology = new OntologyRegistry({ sources: [Customer, Invoice, Meter] })
+const meterProjections = new ProjectionRegistry({
+  projections: [readingsProjection],
+  ontology: meterOntology,
+  datasetsById: new Map([[readings.id, readings]]),
+})
+
+function readingsVersion(versionId: string) {
+  return {
+    datasetId: readings.id,
+    versionId,
+    createdAt: `2026-12-01T10:0${versionId.at(-1)}:00.000Z`,
+  }
+}
+
+/** Takes a run of the readings' projection on a version of its dataset. */
+function startReadings(storage: Storage, versionId: string): Promise<ProjectionRunClaim> {
+  const resolved = meterProjections.resolveTelemetry(readingsProjection.id)
+  return startTestProjectionRun(storage, {
+    projectId: PROJECT,
+    id: `readings-${versionId}`,
+    identity: {
+      projectionId: readingsProjection.id,
+      projectionKind: "telemetry",
+      protocol: "telemetry",
+      datasetVersion: readingsVersion(versionId),
+      ontologyRevision: resolved.ontologyRevision,
+      projectionRevision: resolved.projectionRevision,
+      ownershipHash: resolved.ownershipHash,
+    },
+    target: { objectTypeId: Meter.id },
+    fixedBatchSize: 1,
+  })
+}
+
+/** Commits a batch of the run, one reading of `m1`. */
+async function appendReading(
+  storage: Storage,
+  claim: ProjectionRunClaim,
+  batch: { readonly batchOrdinal: number; readonly last: boolean }
+) {
+  const { run } = claim
+  const execution = await storage.executions.getById({ projectId: PROJECT, id: run.executionId })
+  const materializer = createOntologyMaterializer({
+    projectId: PROJECT,
+    ontology: meterOntology,
+    projections: meterProjections,
+    storage,
+  }).withScope(
+    restoreTrustedPrimitiveExecutionScope({
+      execution: execution!,
+      primitive: { kind: "projection", id: readingsProjection.id, runId: run.id },
+    })
+  )
+
+  return materializer.telemetry.append({
+    source: {
+      kind: "projection",
+      projection: { projectionId: readingsProjection.id },
+      datasetVersion: run.identity.datasetVersion,
+      execution: claim.execution,
+      batchOrdinal: batch.batchOrdinal,
+      sourceRowCount: 1,
+      sourceRowsSkipped: 0,
+      inputExhausted: batch.last,
+    },
+    points: [
+      {
+        series: { object: { objectTypeId: Meter.id, primaryId: "m1" }, propertyId: "temperature" },
+        value: 20 + batch.batchOrdinal,
+        at: run.identity.datasetVersion.createdAt,
+      },
+    ],
+  })
+}
+
+async function endReadings(storage: Storage, claim: ProjectionRunClaim): Promise<void> {
+  await storage.projectionRuns?.finish({
+    projectId: PROJECT,
+    id: claim.run.id,
+    identity: claim.run.identity,
+    executionToken: claim.execution.executionToken,
+    protocol: "telemetry",
+    status: "succeeded",
+    inputExhausted: true,
+  })
+}
+
+function readingsRun(storage: Storage, versionId: string) {
+  return storage.projectionRuns!.getById({ projectId: PROJECT, id: `readings-${versionId}` })
 }
 
 /** Two customers, an invoice linked to one, a member, and what a branch leaves behind. */
@@ -590,10 +758,13 @@ function briefVersion(title: string) {
   } as const
 }
 
-function host(storage: Storage): SixbHost {
+function host(
+  storage: Storage,
+  ontology: readonly ObjectTypeWithPropertyTokens[] = [Customer, Invoice]
+): SixbHost {
   return new SixbHost({
     id: PROJECT,
-    ontology: [Customer, Invoice],
+    ontology,
     blobStorage: new InMemoryBlobStorage(),
     broker: new InMemoryBroker(),
     lakeStorage: new InMemoryLakeStorage(),

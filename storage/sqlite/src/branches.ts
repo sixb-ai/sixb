@@ -44,6 +44,8 @@ export const SQLITE_BRANCH_KEPT_TABLES = [
   "ontology_source_roots",
   "ontology_source_rows",
   "ontology_links_pending",
+  "projection_runs",
+  "executions",
   "ontology_type_shapes",
   "ontology_migration_runs",
   "ontology_migration_run_lanes",
@@ -128,12 +130,10 @@ export const SQLITE_BRANCH_EMPTIED_TABLES = [
   "activity_visits",
   "activity_page_views",
   "activity_interactions",
-  "executions",
   "action_runs",
   "pipeline_runs",
   "pipeline_run_joins",
   "pipeline_step_runs",
-  "projection_runs",
   "sync_runs",
   "sync_run_joins",
   "webhook_runs",
@@ -299,7 +299,16 @@ function prepareBranchDatabase(db: Database, executionId: string): void {
   try {
     db.transaction(() => {
       for (const table of SQLITE_BRANCH_EMPTIED_TABLES) db.run(`DELETE FROM "${table}"`)
-      db.run("UPDATE ontology_commits SET execution_id = ?", [executionId])
+
+      // A telemetry projection has no source: its runs say which rows it applied. They stay whole,
+      // with their executions and commits, and the branch finishes one still open on its copy.
+      db.run("DELETE FROM projection_runs WHERE materialization_protocol <> 'telemetry'")
+      const kept = "SELECT project_id, execution_id FROM projection_runs"
+      db.run(`DELETE FROM executions WHERE (project_id, id) NOT IN (${kept})`)
+      db.run(
+        `UPDATE ontology_commits SET execution_id = ? WHERE (project_id, execution_id) NOT IN (${kept})`,
+        [executionId]
+      )
       db.run("UPDATE ontology_migration_runs SET execution_id = ?", [executionId])
       db.run("UPDATE auth_service_accounts SET created_by_session_id = NULL")
     })()
