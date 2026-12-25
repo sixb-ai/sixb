@@ -88,6 +88,8 @@ export interface ReleaseHost {
   sleep(ms: number): Promise<void>
   /** Whether nothing listens on a loopback port. */
   isPortFree(port: number): Promise<boolean>
+  /** The loopback ports Caddy sends people to but for `ownRoutes`, every account's deployments'. */
+  routedPorts(ownRoutes: string): Promise<ReadonlySet<number>>
   print(line: string): void
 }
 
@@ -160,10 +162,8 @@ export async function runRelease(
   // Before anything is built or stopped: the release has to keep answering where people go.
   if (live) assertKeepsBrowserDomain(live.manifest, release)
   if (preview) await assertRoomForPreview(layout, preview)
-  const ports = preview
-    ? await claimPreviewPorts(layout, (port) => host.isPortFree(port))
-    : SLOT_PORTS
 
+  let ports: SlotPorts = SLOT_PORTS
   let serving = live
   const slot = slotLayout(layout, live ? otherSlot(live.slot) : await idleSlot(layout))
   const undo: Undo[] = []
@@ -258,6 +258,16 @@ export async function runRelease(
       // An adopted service an earlier deploy left draining may hold this slot's ports. Retiring it
       // for good waits for the commit, so a release that fails here leaves it as it was.
       if (live?.kind !== "legacy") await stopDraining(legacyLayout(layout).unit, host)
+      // Only now: this slot's previous release may have been draining on them.
+      if (preview) {
+        // A stopped deployment listens on nothing, and its address still leads to its port.
+        const routed = await host.routedPorts(layout.caddySnippet)
+        ports = await claimPreviewPorts(
+          layout,
+          slot.slot,
+          async (port) => !routed.has(port) && (await host.isPortFree(port))
+        )
+      }
       await writeServiceFiles({ layout, slot, next, release, ports, holdExclusive, host })
       await host.systemctl("daemon-reload")
       // A supervisor that was killed leaves its state and unanswered requests behind.
