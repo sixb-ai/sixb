@@ -25638,6 +25638,10 @@
                                     }
                                   ]
                                 },
+                                "sizeBytes": {
+                                  "type": "number",
+                                  "nullable": true
+                                },
                                 "runtime": {
                                   "type": "object",
                                   "properties": {
@@ -25668,6 +25672,7 @@
                                 "holder",
                                 "requestedBy",
                                 "data",
+                                "sizeBytes",
                                 "runtime",
                                 "createdAt",
                                 "lastUsedAt"
@@ -26346,6 +26351,10 @@
                         }
                       ]
                     },
+                    "sizeBytes": {
+                      "type": "number",
+                      "nullable": true
+                    },
                     "runtime": {
                       "type": "object",
                       "properties": {
@@ -26376,6 +26385,7 @@
                     "holder",
                     "requestedBy",
                     "data",
+                    "sizeBytes",
                     "runtime",
                     "createdAt",
                     "lastUsedAt"
@@ -26848,6 +26858,10 @@
                             }
                           ]
                         },
+                        "sizeBytes": {
+                          "type": "number",
+                          "nullable": true
+                        },
                         "runtime": {
                           "type": "object",
                           "properties": {
@@ -26878,6 +26892,7 @@
                         "holder",
                         "requestedBy",
                         "data",
+                        "sizeBytes",
                         "runtime",
                         "createdAt",
                         "lastUsedAt"
@@ -27458,6 +27473,10 @@
                         }
                       ]
                     },
+                    "sizeBytes": {
+                      "type": "number",
+                      "nullable": true
+                    },
                     "runtime": {
                       "type": "object",
                       "properties": {
@@ -27488,6 +27507,7 @@
                     "holder",
                     "requestedBy",
                     "data",
+                    "sizeBytes",
                     "runtime",
                     "createdAt",
                     "lastUsedAt"
@@ -27908,6 +27928,10 @@
                             }
                           ]
                         },
+                        "sizeBytes": {
+                          "type": "number",
+                          "nullable": true
+                        },
                         "runtime": {
                           "type": "object",
                           "properties": {
@@ -27938,6 +27962,7 @@
                         "holder",
                         "requestedBy",
                         "data",
+                        "sizeBytes",
                         "runtime",
                         "createdAt",
                         "lastUsedAt"
@@ -28277,6 +28302,10 @@
                               }
                             ]
                           },
+                          "sizeBytes": {
+                            "type": "number",
+                            "nullable": true
+                          },
                           "runtime": {
                             "type": "object",
                             "properties": {
@@ -28307,6 +28336,7 @@
                           "holder",
                           "requestedBy",
                           "data",
+                          "sizeBytes",
                           "runtime",
                           "createdAt",
                           "lastUsedAt"

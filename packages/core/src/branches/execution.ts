@@ -108,9 +108,16 @@ export function createBranchesRuntime(
     return keptBranches(runtime.storage)
   }
 
+  /** What each of the ready copies adds to production's database, for a storage that says. */
+  const sizesOf = async (copies: readonly HostedBranchCopyRecord[]): Promise<CopySizes> => {
+    const ready = copies.filter((copy) => copy.wanted === "kept" && copy.takenAt !== null)
+    const names = ready.map((copy) => copy.name)
+    return (await runtime.storage.branches?.sizes?.(names)) ?? new Map()
+  }
+
   const viewed = async (branch: HostedBranchRecord): Promise<BranchView> => {
     const copies = await managed().listCopies({ projectId, branch: branch.name })
-    return toBranchView(branch, copies, previewDomain)
+    return toBranchView(branch, copies, await sizesOf(copies), previewDomain)
   }
 
   const assertAvailable = (): void => {
@@ -186,10 +193,12 @@ export function createBranchesRuntime(
         kept.list({ projectId }),
         kept.listCopies({ projectId }),
       ])
+      const sizes = await sizesOf(copies)
       return branches.map((branch) =>
         toBranchView(
           branch,
           copies.filter((copy) => copy.branch === branch.name),
+          sizes,
           previewDomain
         )
       )
@@ -244,9 +253,13 @@ function previewOrigin(branch: HostedBranchRecord, previewDomain: string | null)
   return deployedPreviewOrigin(branch.namespace, previewDomain)
 }
 
+/** Bytes by copy name. */
+type CopySizes = ReadonlyMap<string, number>
+
 function toBranchView(
   branch: HostedBranchRecord,
   copies: readonly HostedBranchCopyRecord[],
+  sizes: CopySizes,
   previewDomain: string | null
 ): BranchView {
   return {
@@ -255,6 +268,6 @@ function toBranchView(
     remoteCommit: branch.remoteCommit,
     deployment: branch.deployment,
     previewUrl: previewOrigin(branch, previewDomain),
-    copies: copies.map(toBranchCopyView),
+    copies: copies.map((copy) => toBranchCopyView(copy, sizes.get(copy.name))),
   }
 }

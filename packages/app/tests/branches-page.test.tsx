@@ -132,6 +132,7 @@ function previewCopy(
     holder: { kind: "preview" },
     requestedBy: { type: "user", id: ada.id },
     data,
+    sizeBytes: null,
     runtime: null,
     createdAt: ago(3 * 60 * 60_000),
     lastUsedAt: ago(10_000),
@@ -391,7 +392,7 @@ describe("Console › Branches", () => {
       listOf([
         branch({
           copies: [
-            copyOf(ada.id, { runtime: runtimeOn("ada-macbook") }),
+            copyOf(ada.id, { runtime: runtimeOn("ada-macbook"), sizeBytes: 8.25 * 1024 ** 3 }),
             copyOf(ada.id, { threadId: "thr_1", data: COPYING }),
             previewCopy(),
             copyOf("usr_sam", { data: { state: "ready", takenAt: ago(3 * DAY_MS) } }),
@@ -405,7 +406,7 @@ describe("Console › Branches", () => {
     expect(await within(list).findByText("Sam Ortiz's copy")).toBeDefined()
     expect(copyRows(list)).toEqual([
       "Preview · 9f2c1ab deployed 20 minutes ago · Production data from 2 hours ago · Open",
-      "Your copy · On ada-macbook · Production data from 2 hours ago",
+      "Your copy · On ada-macbook · Production data from 2 hours ago · 8.3 GB",
       "Your agent's copy (thr_1) · Copying production's data…",
       "Sam Ortiz's copy · Production data from 3 days ago",
       "Sam Ortiz's agent's copy (thr_2) · Deleting",

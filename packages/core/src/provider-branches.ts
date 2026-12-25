@@ -36,6 +36,13 @@ export interface Branches<T> {
   /** The names of the branches this provider holds, sorted. */
   list(): Promise<readonly string[]>
 
+  /**
+   * The bytes these branches take in the provider's database, by name: what each one adds to it.
+   * Leaves out a branch it does not hold, or cannot measure now. Only a provider that copies what it
+   * holds has one: the others read it in place.
+   */
+  sizes?(names: readonly string[]): Promise<ReadonlyMap<string, number>>
+
   /** Deletes the branch and everything it owns. Dropping a branch that does not exist does nothing. */
   drop(name: string): Promise<void>
 }

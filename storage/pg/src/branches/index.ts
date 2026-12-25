@@ -96,6 +96,9 @@ const DROP_ATTEMPTS = 5
 /** How long it leaves whoever reads the branch before it looks again. */
 const DROP_PAUSE_MS = 1_000
 
+/** How long reading the branches' sizes waits for a lock, such as a migration's of a branch. */
+const SIZES_LOCK_TIMEOUT = "500ms"
+
 /** `lock_not_available`: a statement waited for a lock past its `lock_timeout`. */
 const LOCK_TIMEOUT_CODE = "55P03"
 
@@ -241,6 +244,38 @@ export class PgStorageBranches<TStorage extends { close(): Promise<void> }>
         return comment?.state === "ready" ? [comment.branch] : []
       })
       .sort()
+  }
+
+  /** Reading a table's size takes a lock on it: past a short wait, no size is known this time. */
+  async sizes(names: readonly string[]): Promise<ReadonlyMap<string, number>> {
+    const branches = new Map(
+      names.map((name) => [branchSchemaName(this.#host.schemaName, name), name])
+    )
+    if (branches.size === 0) return new Map()
+
+    const measure = async (connection: ReservedSQL) =>
+      connection<{ schema: string; bytes: string }[]>`
+        SELECT n.nspname AS schema, sum(pg_total_relation_size(c.oid))::text AS bytes
+        FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = ANY(${[...branches.keys()]}) AND c.relkind = 'r'
+        GROUP BY n.nspname`
+    try {
+      const rows = await withReservedPgConnection(
+        this.#host.sql,
+        (connection) =>
+          runPgTransactionOn(
+            connection,
+            () => measure(connection),
+            "readCommitted",
+            SIZES_LOCK_TIMEOUT
+          ),
+        "scan"
+      )
+      return new Map(rows.map(({ schema, bytes }) => [branches.get(schema)!, Number(bytes)]))
+    } catch (error) {
+      if (pgErrorCode(error) === LOCK_TIMEOUT_CODE) return new Map()
+      throw error
+    }
   }
 
   async drop(name: string): Promise<void> {

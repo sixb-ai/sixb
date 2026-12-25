@@ -199,9 +199,9 @@ The API has the same: `GET /api/branches`, `DELETE /api/branches?name=…` and
 ## In the Console
 
 **Console › Branches** lists each branch with who created it and its copies: the preview's, with the
-commit it was deployed from, then those people run it on, how old their data is and on
-which computer. **Open** signs you into the preview in a new tab. You can delete anyone's copy, or
-the branch with all of them.
+commit it was deployed from, then those people run it on, how old their data is, what they take in
+production's database and on which computer. **Open** signs you into the preview in a new tab. You
+can delete anyone's copy, or the branch with all of them.
 
 Every page of a branch's app opens under a thin bar: the branch, how old its data is, how to refresh
 it, and on a preview **Back to production**.
@@ -222,10 +222,16 @@ preview's deploy, checks its copy against its code as a deploy does, and runs th
 ## Limits
 
 Each copy takes the room of production's objects in its database: datasets and uploaded files are
-read in place. Its login opens 40 connections at most: a process takes 6, unless your
-`PostgresStorage` sets its own `max`. `SIXB_DB_CONNECTIONS` and the `SIXB_…_CONCURRENCY` variables
-size production's processes: a branch ignores them. A worker makes two copies at a time, one per
-person: the next one waits.
+read in place. Nothing limits how many there are: size the database's disk for the people and the
+previews you expect, and watch it as you do production's. The Console and `sixb branches` say what
+each copy takes.
+
+A copy's login opens 40 connections at most: a process takes 6, unless your `PostgresStorage` sets
+its own `max`. `SIXB_DB_CONNECTIONS` and the `SIXB_…_CONCURRENCY` variables size production's
+processes: a branch ignores them.
+
+A worker makes two copies at a time, one per person: the next one waits. One that fails leaves
+nothing in production's storage.
 
 | When | What happens |
 |---|---|

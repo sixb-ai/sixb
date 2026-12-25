@@ -78,6 +78,7 @@ function copying(data: CopySummary["data"] = { state: "copying", startedAt: NOW.
     holder: { kind: "person", userId: "usr_ada" },
     requestedBy: { type: "user", id: "usr_ada" },
     data,
+    sizeBytes: null,
     runtime: null,
     createdAt: NOW.toISOString(),
     lastUsedAt: NOW.toISOString(),
