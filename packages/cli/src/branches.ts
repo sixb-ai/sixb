@@ -38,6 +38,8 @@ export interface CopySummary {
     | { readonly state: "ready"; readonly takenAt: string }
     | { readonly state: "failed"; readonly error: string }
     | { readonly state: "deleting" }
+  /** What it adds to production's database, in bytes: null while it isn't known. */
+  readonly sizeBytes: number | null
   /** The runtime on it now. */
   readonly runtime: { readonly userId: string; readonly machine: string } | null
 }

@@ -218,6 +218,7 @@ describe("whose copy it is", () => {
       holder: { kind: "person", userId: "usr_bo" },
       requestedBy: { type: "user", id: "usr_bo" },
       data: { state: "copying", startedAt: null },
+      sizeBytes: null,
       runtime: null,
       createdAt: NOW,
       lastUsedAt: NOW,
@@ -227,6 +228,36 @@ describe("whose copy it is", () => {
 
     const names = (await storage.hostedBranches.listCopies({ projectId })).map(({ name }) => name)
     expect(names).toEqual([preview.name, bo.name, ada.name].sort())
+  })
+
+  // A copy that is being made or dropped has its tables locked, and no size worth saying. Guard check:
+  // ask `sizes` for every copy in `sizesOf` (`branches/execution.ts`).
+  test("is listed with what each ready copy adds to production's database", async () => {
+    const { host, storage } = await deploy()
+    const bo = await as(host).copies.create(NAME)
+    const ada = await as(host, "usr_ada").copies.create(NAME)
+    await storage.hostedBranches.updateCopy(
+      { projectId, name: bo.name, at: NOW },
+      { takenAt: NOW, attempt: null }
+    )
+
+    const measured: (readonly string[])[] = []
+    Object.assign(storage.branches!, {
+      sizes: async (names: readonly string[]) => {
+        measured.push(names)
+        return new Map(names.map((name) => [name, 8_000_000]))
+      },
+    })
+
+    const [branch] = await as(host).list()
+    const sizes = branch?.copies.map((copy) => [copy.name, copy.sizeBytes])
+    expect(sizes?.sort()).toEqual(
+      [
+        [bo.name, 8_000_000],
+        [ada.name, null],
+      ].sort()
+    )
+    expect(measured).toEqual([[bo.name]])
   })
 
   // The person and their agent work side by side: neither meets what the other writes. Guard check:

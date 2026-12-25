@@ -36,7 +36,7 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react"
-import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react"
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react"
 import { useSearchParams } from "react-router-dom"
 import { useCurrentUser } from "../../../session"
 import { notify, SectionPage } from "../../section-page"
@@ -52,6 +52,7 @@ import {
   Snippet,
   useFormat,
   useLoadFailure,
+  useNumbers,
 } from "../../section-ui"
 import { SkeletonBlock } from "../skeletons"
 import { useBranchesMessages } from "./messages"
@@ -577,10 +578,15 @@ function Row({
 }) {
   const messages = useBranchesMessages()
   const format = useFormat()
+  const numbers = useNumbers()
   const data = useDataWords(copy)
   const error = "error" in copy.data ? copy.data.error : null
   const expiry = copyExpiry(branch, copy, now)
-  const said = [...facts, copyWaits(copy, now) ? messages.waitingForWorkerShort : data]
+  const said = [
+    ...facts,
+    copyWaits(copy, now) ? messages.waitingForWorkerShort : data,
+    ...(copy.sizeBytes === null ? [] : [numbers.bytes(copy.sizeBytes)]),
+  ]
 
   const expires =
     expiry === null
@@ -605,18 +611,18 @@ function Row({
             </Pill>
           ) : null}
         </div>
-        {/* One fact a line on a phone, where a separator would start a line. */}
-        <div className="mt-0.5 flex min-w-0 flex-col text-muted-foreground sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-1.5">
-          {said.map((fact, index) => (
-            <Fragment key={fact}>
-              {index > 0 ? (
-                <span className="hidden sm:inline">
+        {/* One fact a line on a phone. Elsewhere a line starts with its separator, out of sight. */}
+        <div className="mt-0.5 overflow-hidden text-muted-foreground">
+          <div className="flex min-w-0 flex-col sm:-ml-3.5 sm:flex-row sm:flex-wrap">
+            {said.map((fact) => (
+              <span key={fact} className="flex min-w-0">
+                <span className="hidden w-3.5 shrink-0 text-center sm:inline">
                   <MetaDot />
                 </span>
-              ) : null}
-              <span>{fact}</span>
-            </Fragment>
-          ))}
+                <span className="min-w-0">{fact}</span>
+              </span>
+            ))}
+          </div>
         </div>
         {lines.map((line, index) => (
           <p key={index} className="mt-1 text-foreground">

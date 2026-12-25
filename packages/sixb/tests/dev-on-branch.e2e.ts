@@ -768,7 +768,7 @@ function routePreviewOrigin(): void {
 
 /**
  * Deploys the branch's preview as `sixb deploy --preview` does: it asks production for its copy,
- * runs the branch's code on it with the project's preview values, then says so.
+ * runs the branch's code on it with production's values, then says so.
  */
 async function deployPreview(): Promise<void> {
   const { previews } = branchesAs("usr_ada")
@@ -792,7 +792,7 @@ async function deployPreview(): Promise<void> {
     TMPDIR: process.env.TMPDIR ?? "/tmp",
     CI: "1",
     NO_COLOR: "1",
-    ...previewValues,
+    ...productionValues,
     ...branchModeEnv({ branch: { name: BRANCH, copy }, login }),
     [BRANCH_KEY_ENV]: key,
     [BRANCH_COPIED_AT_ENV]: takenAt.toISOString(),

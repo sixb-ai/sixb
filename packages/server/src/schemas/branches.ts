@@ -38,6 +38,8 @@ export const BranchCopySchema = z.object({
     z.object({ state: z.literal("failed"), error: z.string() }),
     z.object({ state: z.literal("deleting"), error: z.string().nullable() }),
   ]),
+  /** What it adds to production's database, in bytes: null while it isn't ready, or not known. */
+  sizeBytes: z.number().nullable(),
   /** The runtime on it now. */
   runtime: z.object({ userId: z.string(), machine: z.string(), openedAt: z.string() }).nullable(),
   createdAt: z.string(),

@@ -40,6 +40,7 @@ function copy(
     holder,
     requestedBy: { type: "user", id: holder.kind === "person" ? holder.userId : "usr_ada" },
     data: { state: "copying" },
+    sizeBytes: null,
     runtime: null,
     ...overrides,
   }
@@ -170,13 +171,15 @@ describe("sixb branches", () => {
     const text = await printed(() => runBranches({ action: "list", api: async () => api }))
     const row = (name: string) => text.split("\n").find((line) => line.includes(name)) ?? ""
 
-    expect(text).toMatch(/Branch\s+Copy\s+Production's data\s+Runs\s+Address/)
-    expect(row("feature/invoices")).toMatch(/Preview\s+from 2 h ago\s+9f2c1ab\s+https:\/\/feature-/)
+    expect(text).toMatch(/Branch\s+Copy\s+Production's data\s+Size\s+Runs\s+Address/)
+    expect(row("feature/invoices")).toMatch(
+      /Preview\s+from 2 h ago\s+—\s+9f2c1ab\s+https:\/\/feature-/
+    )
     expect(row("feature/behind")).toMatch(/9f2c1ab, not the last push\s+https:/)
-    expect(row("feature/unread")).toMatch(/from 2 h ago\s+9f2c1ab\s+https:/)
-    expect(row("feature/new")).toMatch(/Copying\s+Not deployed\s+—/)
-    expect(row("feature/full")).toMatch(/Copy failed\s+Not deployed/)
-    expect(row("feature/gone")).toMatch(/Deleting\s+Not deployed/)
+    expect(row("feature/unread")).toMatch(/from 2 h ago\s+—\s+9f2c1ab\s+https:/)
+    expect(row("feature/new")).toMatch(/Copying\s+—\s+Not deployed\s+—/)
+    expect(row("feature/full")).toMatch(/Copy failed\s+—\s+Not deployed/)
+    expect(row("feature/gone")).toMatch(/Deleting\s+—\s+Not deployed/)
   })
 
   // One row per copy: the preview's, each person's and each conversation's, which never meet.
@@ -189,8 +192,8 @@ describe("sixb branches", () => {
       deployed({
         copies: [
           ...previews(READY),
-          copy(ADA, on("usr_ada", "ada-mbp")),
-          copy(BO, { data: READY }),
+          copy(ADA, { ...on("usr_ada", "ada-mbp"), sizeBytes: 8.25 * 1024 ** 3 }),
+          copy(BO, { data: READY, sizeBytes: 240 * 1024 ** 2 }),
           copy(agent("thr_1"), on("usr_ada", "agent-box")),
           copy(agent("thr_2"), { requestedBy: { type: "user", id: "usr_bo" } }),
         ],
@@ -201,11 +204,11 @@ describe("sixb branches", () => {
     const rows = text.split("\n").filter((line) => line.includes("feature/churn"))
 
     expect(rows).toHaveLength(5)
-    expect(rows[0]).toMatch(/Preview\s+from 2 h ago\s+9f2c1ab\s+https:/)
-    expect(rows[1]).toMatch(/Yours\s+from 2 h ago\s+On ada-mbp\s+—/)
-    expect(rows[2]).toMatch(/Bo\s+from 2 h ago\s+Not running\s+—/)
-    expect(rows[3]).toMatch(/Your agent\s+from 2 h ago\s+On agent-box\s+—/)
-    expect(rows[4]).toMatch(/Bo's agent\s+Copying\s+Not running\s+—/)
+    expect(rows[0]).toMatch(/Preview\s+from 2 h ago\s+—\s+9f2c1ab\s+https:/)
+    expect(rows[1]).toMatch(/Yours\s+from 2 h ago\s+8\.3 GB\s+On ada-mbp\s+—/)
+    expect(rows[2]).toMatch(/Bo\s+from 2 h ago\s+240 MB\s+Not running\s+—/)
+    expect(rows[3]).toMatch(/Your agent\s+from 2 h ago\s+—\s+On agent-box\s+—/)
+    expect(rows[4]).toMatch(/Bo's agent\s+Copying\s+—\s+Not running\s+—/)
   })
 
   test("says what production lacks to branch its data, or how to start when there is no branch", async () => {
@@ -230,7 +233,7 @@ describe("sixb branches", () => {
 
     const text = await printed(() => runBranches({ action: "list", api: async () => api }))
 
-    expect(text).toMatch(/feature\/churn\s+Someone\s+from 2 h ago\s+On bo-mbp/)
+    expect(text).toMatch(/feature\/churn\s+Someone\s+from 2 h ago\s+—\s+On bo-mbp/)
     expect(text).not.toContain("usr_bo")
   })
 

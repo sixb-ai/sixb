@@ -412,6 +412,7 @@ describe("branch routes", () => {
       holder: { kind: "person", userId: "usr_dev" },
       requestedBy: { type: "user", id: "usr_dev" },
       data: { state: "copying", startedAt: null },
+      sizeBytes: null,
       runtime: null,
       createdAt: NOW.toISOString(),
       lastUsedAt: NOW.toISOString(),

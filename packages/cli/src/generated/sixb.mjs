@@ -2521,6 +2521,7 @@ async function listBranches(api, options) {
       branch.name,
       await holderWords(api, copy),
       dataWords(copy, now),
+      sizeWords(copy.sizeBytes),
       isPreview ? previewWords(branch) : runtimeWords(copy),
       isPreview && branch.previewUrl || "—"
     ];
@@ -2528,7 +2529,7 @@ async function listBranches(api, options) {
   renderOutput(listing, {
     ...options.json ? { json: true } : {},
     renderText: () => renderTable({
-      headers: ["Branch", "Copy", "Production's data", "Runs", "Address"],
+      headers: ["Branch", "Copy", "Production's data", "Size", "Runs", "Address"],
       rows,
       emptyMessage: listing.unavailable ? `Production can't branch its data: it needs ${listing.unavailable.message}.` : "No branch next to production yet. In a git branch, run 'sixb dev --branch' to work on a copy of its data, or 'sixb deploy --preview <branch>' to deploy a preview on one."
     })
@@ -2635,6 +2636,17 @@ function dataWords(copy, now) {
     case "deleting":
       return "Deleting";
   }
+}
+function sizeWords(bytes) {
+  if (bytes === null)
+    return "—";
+  const units = ["MB", "GB", "TB"];
+  let size = bytes / 1024 ** 2;
+  while (size >= 1024 && units.length > 1) {
+    size /= 1024;
+    units.shift();
+  }
+  return `${size < 10 ? size.toFixed(1) : Math.round(size)} ${units[0]}`;
 }
 function runtimeWords(copy) {
   return copy.runtime ? `On ${copy.runtime.machine}` : "Not running";

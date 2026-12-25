@@ -8568,6 +8568,7 @@ export type ListBranchesResponses = {
               state: "deleting"
               error: string | null
             }
+        sizeBytes: number | null
         runtime: {
           userId: string
           machine: string
@@ -8796,6 +8797,7 @@ export type CreateBranchCopyResponses = {
           state: "deleting"
           error: string | null
         }
+    sizeBytes: number | null
     runtime: {
       userId: string
       machine: string
@@ -8910,6 +8912,7 @@ export type OpenBranchCopyResponses = {
             state: "deleting"
             error: string | null
           }
+      sizeBytes: number | null
       runtime: {
         userId: string
         machine: string
@@ -9133,6 +9136,7 @@ export type CreateBranchPreviewResponses = {
           state: "deleting"
           error: string | null
         }
+    sizeBytes: number | null
     runtime: {
       userId: string
       machine: string
@@ -9237,6 +9241,7 @@ export type OpenBranchPreviewResponses = {
             state: "deleting"
             error: string | null
           }
+      sizeBytes: number | null
       runtime: {
         userId: string
         machine: string
@@ -9341,6 +9346,7 @@ export type ReportBranchPreviewDeployedResponses = {
             state: "deleting"
             error: string | null
           }
+      sizeBytes: number | null
       runtime: {
         userId: string
         machine: string

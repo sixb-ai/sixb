@@ -105,6 +105,7 @@ async function listBranches(api: BranchesApi, options: BranchesCommandOptions): 
           branch.name,
           await holderWords(api, copy),
           dataWords(copy, now),
+          sizeWords(copy.sizeBytes),
           isPreview ? previewWords(branch) : runtimeWords(copy),
           (isPreview && branch.previewUrl) || "—",
         ]
@@ -116,7 +117,7 @@ async function listBranches(api: BranchesApi, options: BranchesCommandOptions): 
     ...(options.json ? { json: true } : {}),
     renderText: () =>
       renderTable({
-        headers: ["Branch", "Copy", "Production's data", "Runs", "Address"],
+        headers: ["Branch", "Copy", "Production's data", "Size", "Runs", "Address"],
         rows,
         emptyMessage: listing.unavailable
           ? `Production can't branch its data: it needs ${listing.unavailable.message}.`
@@ -292,6 +293,19 @@ function dataWords(copy: CopySummary, now: number): string {
     case "deleting":
       return "Deleting"
   }
+}
+
+/** What a copy adds to production's database. */
+function sizeWords(bytes: number | null): string {
+  if (bytes === null) return "—"
+
+  const units = ["MB", "GB", "TB"]
+  let size = bytes / 1024 ** 2
+  while (size >= 1024 && units.length > 1) {
+    size /= 1024
+    units.shift()
+  }
+  return `${size < 10 ? size.toFixed(1) : Math.round(size)} ${units[0]}`
 }
 
 /** Where a person's or an agent's copy runs, in plain words. */

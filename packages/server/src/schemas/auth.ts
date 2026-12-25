@@ -290,7 +290,7 @@ export const AuthSessionResponseSchema = z.union([
     authEnabled: z.boolean(),
     /**
      * On a branch, where nobody signs in but through whoever started it: how to get back in.
-     * `onThisComputer` for one `sixb dev --branch` runs, which `sixb preview` signs into again;
+     * `onThisComputer` for one `sixb dev --branch` runs, which `sixb preview --local` signs into again;
      * else production's Console, at `productionUrl` when the deployment says where.
      */
     branch: z
