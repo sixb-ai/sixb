@@ -53,20 +53,21 @@ describe("a branch's values", () => {
     ).toEqual(expected)
   })
 
-  // Red check: drop `blank` from what it returns. The branch's process loads `.env` as it starts,
-  // and runs on `sixb dev`'s key without a word.
-  test("leave a declared variable they lack blank, and name the ones a branch needs", async () => {
+  // Unset, not blank: `process.env.AGENT_MODEL ?? "a default"` reads what a deployed preview reads.
+  // Red check: drop `unset` from what it returns. The branch's process inherits this one's
+  // environment, and runs on `sixb dev`'s key without a word.
+  test("leave out a declared variable they lack, and name the ones a branch needs", async () => {
     const vars = `{ A: "required", STRIPE_KEY: "required", MAPS_KEY: "optional", MAIL_KEY: "prod" }`
     const dir = await project(withSource(`{ A: "1" }`, vars))
 
-    expect(await readPreviewValues(dir)).toEqual({
-      values: { A: "1", STRIPE_KEY: "", MAPS_KEY: "", MAIL_KEY: "" },
+    expect(await readPreviewValues(dir)).toStrictEqual({
+      values: { A: "1", STRIPE_KEY: undefined, MAPS_KEY: undefined, MAIL_KEY: undefined },
       absent: ["STRIPE_KEY", "MAIL_KEY"],
     })
   })
 
-  // Red check: leave `...local` out of `blank`, or a file out of `LOCAL_ENV_FILES`.
-  test("leave blank, and name, what only this computer's .env files set", async () => {
+  // Red check: leave `...local` out of `unset`, or a file out of `LOCAL_ENV_FILES`.
+  test("leave out, and name, what only this computer's .env files set", async () => {
     const dir = await project({
       ".env.preview": "A=1\n",
       ".env": "A=dev's\nSTRIPE_KEY=dev's\nSIXB_LOG=debug\nNODE_ENV=development\n",
@@ -75,7 +76,12 @@ describe("a branch's values", () => {
     })
 
     const { values, absent } = await readPreviewValues(dir)
-    expect(values).toEqual({ A: "1", STRIPE_KEY: "", MAPS_KEY: "", MAIL_KEY: "" })
+    expect(values).toStrictEqual({
+      A: "1",
+      STRIPE_KEY: undefined,
+      MAPS_KEY: undefined,
+      MAIL_KEY: undefined,
+    })
     expect([...absent].sort()).toEqual(["MAIL_KEY", "MAPS_KEY", "STRIPE_KEY"])
   })
 

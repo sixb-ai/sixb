@@ -44,7 +44,7 @@ import { type PreviewValues, readPreviewValues } from "./preview-values"
 // It plays production's part in the handover too: it draws the key the dev processes let people
 // in with, and signs the developer in through it, as production does for a branch it runs.
 
-/** What production's sign-in is read from in the environment: blank in every dev process. */
+/** What production's sign-in is read from in the environment: no dev process gets it. */
 export const PRODUCTION_SIGN_IN_ENV = [
   "SIXB_API_URL",
   "SIXB_API_TOKEN",
@@ -61,8 +61,8 @@ export interface DevBranchSession {
    * starts failing, which may be the copy going away.
    */
   confirm(): Promise<boolean>
-  /** Variables every dev process starts with, over the supervisor's own. */
-  readonly env: Readonly<Record<string, string>>
+  /** Variables every dev process starts with, over the supervisor's own: undefined for without. */
+  readonly env: Readonly<Record<string, string | undefined>>
   /**
    * The one-time link that signs the developer into the branch, on the API at `apiOrigin`, where
    * a dev process serves it: good once, within a minute.
@@ -232,15 +232,15 @@ export async function openDevBranch(input: OpenDevBranchInput): Promise<DevBranc
 
 /**
  * Variables a dev process of the branch starts with: the preview values, then branch mode, as
- * production runs (`NODE_ENV=production`), the key it lets people in with, and production's
- * sign-in blanked. Blank, not deleted: each dev process is a new Bun process, which loads `.env*`
- * again and would fill a missing variable, never one that is set.
+ * production runs (`NODE_ENV=production`) and the key it lets people in with, but not
+ * production's sign-in. The project's `.env*` files are `sixb dev`'s: neither the dev process nor
+ * what it starts loads them, or they would fill what the branch runs without.
  */
 export function childEnv(
   opened: Pick<CopyOpened, "branch" | "copy" | "login" | "takenAt">,
-  values: Readonly<Record<string, string>>,
+  values: PreviewValues["values"],
   key: string
-): Record<string, string> {
+): Record<string, string | undefined> {
   return {
     ...values,
     ...branchModeEnv({
@@ -250,8 +250,22 @@ export function childEnv(
     NODE_ENV: "production",
     [BRANCH_KEY_ENV]: key,
     [BRANCH_COPIED_AT_ENV]: opened.takenAt,
-    ...Object.fromEntries(PRODUCTION_SIGN_IN_ENV.map((variable) => [variable, ""])),
+    BUN_OPTIONS: [
+      ...withoutEnvFiles((process.env.BUN_OPTIONS ?? "").split(/\s+/).filter(Boolean)),
+      "--no-env-file",
+    ].join(" "),
+    ...Object.fromEntries(PRODUCTION_SIGN_IN_ENV.map((variable) => [variable, undefined])),
   }
+}
+
+/** Bun's own options but for the `.env` files they name: `--env-file=<path>`, or in two words. */
+export function withoutEnvFiles(options: readonly string[]): string[] {
+  return options.filter(
+    (option, index) =>
+      option !== "--env-file" &&
+      !option.startsWith("--env-file=") &&
+      options[index - 1] !== "--env-file"
+  )
 }
 
 /** How long the dev process has to prepare a sign-in. */
