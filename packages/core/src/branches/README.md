@@ -184,10 +184,11 @@ and no push, and the branch's preview goes on beside it. Its supervisor, signed 
 developer, reads the project's `preview` values (CLI `preview-values.ts`: its env source's, with the
 developer's own sign-in to it, or `.env.preview`), opens the copy, keeps it open across every reload
 of the code and closes it on exit. It hands each dev process, in memory, those values, branch mode's
-variables with the copy's login, `NODE_ENV=production` and when the data was taken. A declared
-variable the project gives branches no value for is blank, so the project's `.env` does not fill it.
-Production's sign-in variables are blanked too (the developer's profile stays in their `sixb` config, which code running as them
-can read).
+variables with the copy's login, `NODE_ENV=production` and when the data was taken. A variable
+the project gives branches no value for is left out, and neither the dev process nor what it starts
+loads the project's `.env` files (`BUN_OPTIONS=--no-env-file`): the code reads what a deployed
+preview reads. Production's sign-in variables are left out too (the developer's profile stays in
+their `sixb` config, which code running as them can read).
 
 The developer signs in as on a preview: the supervisor plays production's part in the handover
 ("Signing in" below). It mints the runtime's key, hands it to the dev process, asks the branch's API

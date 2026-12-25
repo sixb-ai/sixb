@@ -9,24 +9,26 @@ export const PREVIEW_ENV_FILE = ".env.preview"
 
 const HOW = `Give the source in ${ENV_CONFIG_FILE} a \`preview\` environment or, without a source, write ${PREVIEW_ENV_FILE}. It holds production's database address without its user, and what the branch may use of the rest.`
 
-/** The files Bun fills a process's environment from, here as it starts and in what it starts. */
+/** The files Bun filled this process's environment from. */
 const LOCAL_ENV_FILES = ["", ".development", ".production"].flatMap((mode) => [
   `.env${mode}`,
   `.env${mode}.local`,
 ])
 
-/** What a branch runs with, and what it runs without: declared, or in this computer's `.env`. */
 export interface PreviewValues {
-  readonly values: Readonly<Record<string, string>>
+  /**
+   * What a branch runs with. Undefined for what this computer sets and `preview` does not: the
+   * branch starts without it, as its deployed preview does.
+   */
+  readonly values: Readonly<Record<string, string | undefined>>
+  /** What it runs without, to tell the developer: declared, or in this computer's `.env`. */
   readonly absent: readonly string[]
 }
 
 /**
  * The project's `preview` values: from its source, read as whoever runs this, or from
- * `.env.preview`. Never from production, and written nowhere.
- *
- * A variable they lack is blank, not left out: the branch's process loads the project's `.env` files
- * too, and would run on `sixb dev`'s value without a word.
+ * `.env.preview`. Never from production, nor from what this computer sets for `sixb dev`, and
+ * written nowhere.
  */
 export async function readPreviewValues(root: string): Promise<PreviewValues> {
   const config = await loadEnvConfig(root)
@@ -47,9 +49,11 @@ export async function readPreviewValues(root: string): Promise<PreviewValues> {
 
   const vars: EnvConfig["vars"] = config?.vars ?? {}
   const local = (await localNames(root)).filter((name) => !(name in vars) && !values[name])
-  const blank = Object.fromEntries([...Object.keys(vars), ...local].map((name) => [name, ""]))
+  const unset = Object.fromEntries(
+    [...Object.keys(vars), ...local].map((name) => [name, undefined])
+  )
   const declared = config ? missingEnvVars(config, values, "preview") : []
-  return { values: { ...blank, ...values }, absent: [...declared, ...local] }
+  return { values: { ...unset, ...values }, absent: [...declared, ...local] }
 }
 
 /** What this computer's `.env` files set for the project. What they set for Sixb stays. */

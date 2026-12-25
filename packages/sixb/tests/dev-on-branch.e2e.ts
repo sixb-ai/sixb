@@ -25,9 +25,11 @@ import { SixbServer } from "@sixb/server"
 // production's providers, on the copy and off it, and its end from production's rows.
 //
 // To see what a guard proves, remove it and run this file:
-// - `childEnv`'s blanked variables (`dev-on-branch.ts`): the dev process sees SIXB_PROFILE,
+// - `childEnv`'s undefined variables (`dev-on-branch.ts`): the dev process sees SIXB_PROFILE,
 //   SIXB_API_TOKEN and SIXB_TOKEN, and the first test fails. (SIXB_API_URL stays unproven: set,
 //   it would sign the supervisor itself in elsewhere.)
+// - `--no-env-file` in `childEnv` (`dev-on-branch.ts`), or `unset` in `readPreviewValues`
+//   (`preview-values.ts`): the dev process reads `.env.local`, and the first test fails.
 // - `closeSession` in the supervisor's shutdown (`dev-supervisor.ts`): the copy stays open for a
 //   minute, and the first test fails at its end.
 // - the holder in `copies.open` (core's `copy-execution.ts`), opening the branch's first copy
@@ -178,6 +180,10 @@ if (env.SIXB_BRANCH && env.SIXB_E2E_SEEN) {
       signIn: ["SIXB_API_URL", "SIXB_API_TOKEN", "SIXB_TOKEN", "SIXB_PROFILE"].map(
         (name) => env[name] ?? null
       ),
+      model: env.SHOP_MODEL ?? "the code's own",
+      modelInAnother: Bun.spawnSync(["bun", "-p", "process.env.SHOP_MODEL ?? null"])
+        .stdout.toString()
+        .trim(),
     })
   )
 }
@@ -305,7 +311,8 @@ beforeAll(async () => {
   await writeFile(join(work, "definitions.ts"), DEFINITIONS)
   await writeFile(join(work, "sixb.config.ts"), CONFIG)
   await writeFile(join(work, "sixb.env.ts"), ENV_CONFIG)
-  await writeFile(join(work, ".gitignore"), ".sixb/\n")
+  await writeFile(join(work, ".env.local"), "SHOP_MODEL=her dev model\n")
+  await writeFile(join(work, ".gitignore"), ".sixb/\n.env.local\n")
   const modules = await installDependencies()
   await symlink(modules, join(work, "node_modules"))
   await git(work, "add", "-A")
@@ -643,6 +650,8 @@ async function seenBy(dev: DevProcess) {
     databaseUrl: string | null
     argv: string[]
     signIn: (string | null)[]
+    model: string
+    modelInAnother: string
   }
 }
 
@@ -896,7 +905,10 @@ describe("sixb dev --branch", () => {
         databaseUrl: previewValues.DATABASE_URL,
         user: copy?.login?.user,
       })
-      expect(seen.signIn).toEqual(["", "", "", ""])
+      expect(seen.signIn).toEqual([null, null, null, null])
+      // Her `.env.local` is `sixb dev`'s: the branch runs without what only it sets, as a deployed
+      // preview does, and so does what it starts.
+      expect(seen).toMatchObject({ model: "the code's own", modelInAnother: "null" })
       expect(seen.argv.join(" ")).not.toContain("sixb_")
       expect(seen.argv.join(" ")).not.toContain("postgres://")
       expect(await readdir(work)).not.toContain(".env")

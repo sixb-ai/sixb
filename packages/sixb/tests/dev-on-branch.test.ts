@@ -31,6 +31,7 @@ import {
   PRODUCTION_SIGN_IN_ENV,
   signInDoor,
   waitingText,
+  withoutEnvFiles,
 } from "../src/lib/dev-on-branch"
 import { errorRemediation } from "../src/lib/errors"
 
@@ -830,7 +831,7 @@ describe("the hint on plain sixb dev", () => {
 })
 
 describe("what reaches the dev process", () => {
-  // Guard check: drop the blanked variables from `childEnv`: a dev process signs in to
+  // Guard check: drop the undefined variables from `childEnv`: a dev process signs in to
   // production as the developer with SIXB_PROFILE or SIXB_API_TOKEN. Spread `values` last: a
   // value named SIXB_BRANCH, SIXB_BRANCH_COPY or NODE_ENV in the project's source changes what the
   // branch runs as, and on whose data. Drop the copy's name: core refuses the branch.
@@ -864,8 +865,16 @@ describe("what reaches the dev process", () => {
     expect(env).not.toHaveProperty("SIXB_BRANCH_PERSON")
     for (const variable of ["SIXB_API_URL", "SIXB_API_TOKEN", "SIXB_TOKEN", "SIXB_PROFILE"]) {
       expect(PRODUCTION_SIGN_IN_ENV).toContain(variable as never)
-      expect(env[variable]).toBe("")
+      expect(env).toHaveProperty(variable, undefined)
     }
+  })
+
+  // A file named on the command line, or in BUN_OPTIONS, wins over --no-env-file. Guard check: return
+  // `options` as they are from `withoutEnvFiles`.
+  test("none of the .env files Bun was told to read", () => {
+    expect(
+      withoutEnvFiles(["--smol", "--env-file=.env.work", "--env-file", ".env.mine", "--hot"])
+    ).toEqual(["--smol", "--hot"])
   })
 
   // The supervisor plays production's part in the handover: the dev process lets in only who it
