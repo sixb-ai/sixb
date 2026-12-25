@@ -415,8 +415,8 @@ describe("PostgresStorage branches", () => {
   )
 
   // `pg_dump` reads every schema of the database under one transaction: a copy that expired during
-  // the night's backup once ended it. Red check: drop `l.mode <> 'AccessShareLock'` from
-  // `#endWriters`: the backup's session is ended.
+  // the night's backup once ended it, and one that waits in line for its tables makes a parallel dump
+  // give up. Red check: drop `#isRead` from `#dropSchemaAndRole`: the backup finds the drop waiting.
   test(
     "drop waits for another time while a backup reads the branch, and ends what writes there",
     async () => {
@@ -429,16 +429,23 @@ describe("PostgresStorage branches", () => {
         await backup.unsafe(`BEGIN; LOCK TABLE ${objects} IN ACCESS SHARE MODE`)
         await writer.unsafe(`BEGIN; LOCK TABLE ${objects} IN ROW EXCLUSIVE MODE`)
 
-        const refused = await errorOf(() => storage.branches!.drop("feature/churn"))
-        expect(String(refused)).toContain("another session still reads it, such as a backup")
-        expect(await errorOf(() => writer`SELECT 1`)).toBeInstanceOf(Error)
-        expect(await backup.unsafe(`SELECT count(*)::int AS objects FROM ${objects}`)).toEqual([
-          { objects: 0 },
-        ] as never)
+        let dropping = true
+        const refused = errorOf(() => storage.branches!.drop("feature/churn")).finally(() => {
+          dropping = false
+        })
+        while (dropping) {
+          const [waiting] = await backup<{ drops: number }[]>`
+            SELECT count(*)::int AS drops FROM pg_locks
+            WHERE NOT granted AND relation = to_regclass(${objects})`
+          expect(waiting?.drops).toBe(0)
+          await Bun.sleep(50)
+        }
+        expect(String(await refused)).toContain("another session still reads it, such as a backup")
 
         await backup.unsafe("COMMIT")
         await storage.branches!.drop("feature/churn")
         expect(await storage.branches!.list()).toEqual([])
+        expect(await errorOf(() => writer`SELECT 1`)).toBeInstanceOf(Error)
       } finally {
         backup.release()
         writer.release()

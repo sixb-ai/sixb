@@ -93,6 +93,9 @@ export function copyLanesFor(poolSize: number): number {
 const DROP_LOCK_TIMEOUT = "2s"
 const DROP_ATTEMPTS = 5
 
+/** How long it leaves whoever reads the branch before it looks again. */
+const DROP_PAUSE_MS = 1_000
+
 /** `lock_not_available`: a statement waited for a lock past its `lock_timeout`. */
 const LOCK_TIMEOUT_CODE = "55P03"
 
@@ -408,33 +411,43 @@ export class PgStorageBranches<TStorage extends { close(): Promise<void> }>
     await this.#endLogin(sql, role)
 
     for (let attempt = 1; ; attempt += 1) {
+      const last = attempt === DROP_ATTEMPTS
+
+      // Asked first: a parallel `pg_dump` gives up as soon as a drop waits in line for its tables.
+      if (await this.#isRead(sql, schema)) {
+        if (last) throw schemaInUse(schema)
+        await Bun.sleep(DROP_PAUSE_MS)
+        continue
+      }
+
       try {
-        await withReservedPgConnection(sql, async (connection) => {
-          await connection.unsafe(`SET lock_timeout = '${DROP_LOCK_TIMEOUT}'`)
-          try {
-            await connection.unsafe(`DROP SCHEMA IF EXISTS ${quoteIdent(schema)} CASCADE`)
-            const [exists] = await connection<{ exists: boolean }[]>`
-              SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = ${role}) AS exists`
-            if (exists?.exists) {
-              await connection.unsafe(`DROP OWNED BY ${quoteIdent(role)}`)
-              await connection.unsafe(`DROP ROLE ${quoteIdent(role)}`)
-            }
-          } finally {
-            await connection.unsafe("RESET lock_timeout")
-          }
-        })
-        return
+        return await this.#dropOnce(sql, schema, role)
       } catch (error) {
         const code = pgErrorCode(error)
-        if (code === DISK_FULL_CODE && attempt < DROP_ATTEMPTS) {
-          await this.#makeRoom(sql, schema)
-          continue
-        }
-        if (code !== LOCK_TIMEOUT_CODE) throw error
-        if (attempt === DROP_ATTEMPTS) throw schemaBeingRead(schema, error)
-        await this.#endWriters(sql, schema)
+        if (code !== LOCK_TIMEOUT_CODE && code !== DISK_FULL_CODE) throw error
+        if (last) throw code === LOCK_TIMEOUT_CODE ? schemaInUse(schema, error) : error
+
+        if (code === LOCK_TIMEOUT_CODE) await this.#endWriters(sql, schema)
+        else await this.#makeRoom(sql, schema)
       }
     }
+  }
+
+  async #dropOnce(sql: SQL | ReservedSQL, schema: string, role: string): Promise<void> {
+    await withReservedPgConnection(sql, async (connection) => {
+      await connection.unsafe(`SET lock_timeout = '${DROP_LOCK_TIMEOUT}'`)
+      try {
+        await connection.unsafe(`DROP SCHEMA IF EXISTS ${quoteIdent(schema)} CASCADE`)
+        const [exists] = await connection<{ exists: boolean }[]>`
+          SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = ${role}) AS exists`
+        if (exists?.exists) {
+          await connection.unsafe(`DROP OWNED BY ${quoteIdent(role)}`)
+          await connection.unsafe(`DROP ROLE ${quoteIdent(role)}`)
+        }
+      } finally {
+        await connection.unsafe("RESET lock_timeout")
+      }
+    })
   }
 
   /**
@@ -473,14 +486,31 @@ export class PgStorageBranches<TStorage extends { close(): Promise<void> }>
     await sql`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = ${role}`
   }
 
-  /** Ends the sessions holding more than a read's lock in the schema. */
+  /** Whether another session has the schema's tables locked, only to read them. */
+  async #isRead(sql: SQLClient, schema: string): Promise<boolean> {
+    const readers = await sql`
+      SELECT l.pid FROM pg_locks l
+      JOIN pg_class c ON c.oid = l.relation
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = ${schema} AND l.granted AND l.pid <> pg_backend_pid()
+      GROUP BY l.pid HAVING bool_and(l.mode = 'AccessShareLock')
+      LIMIT 1`
+    return readers.length > 0
+  }
+
+  /**
+   * Ends the sessions holding more than a read's lock in the schema, but for those production's login
+   * may not end: autovacuum's, which gives way by itself, or a superuser's.
+   */
   async #endWriters(sql: SQLClient, schema: string): Promise<void> {
     await sql`
       SELECT pg_terminate_backend(pid) FROM (
         SELECT DISTINCT l.pid FROM pg_locks l
         JOIN pg_class c ON c.oid = l.relation
         JOIN pg_namespace n ON n.oid = c.relnamespace
+        JOIN pg_stat_activity a ON a.pid = l.pid
         WHERE n.nspname = ${schema} AND l.granted AND l.mode <> 'AccessShareLock'
+          AND pg_has_role(a.usesysid, 'USAGE')
       ) AS sessions
       WHERE pid <> pg_backend_pid()
     `
@@ -524,8 +554,7 @@ function loginRefused(name: string, cause: unknown): Error {
   )
 }
 
-/** What outlasts every attempt only reads: whatever writes was ended. */
-function schemaBeingRead(schema: string, cause: unknown): Error {
+function schemaInUse(schema: string, cause?: unknown): Error {
   return new Error(
     `[SixbPg] Schema '${schema}' is not dropped yet: another session still reads it, such as a backup. Drop the branch again once that is done.`,
     { cause }
