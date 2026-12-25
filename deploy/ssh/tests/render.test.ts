@@ -208,7 +208,7 @@ describe("deployment files", () => {
   })
 
   // Reproduce: leave `stream_close_delay` out of the web site; Caddy's reload then closes every
-  // open WebSocket with 1001 before the retiring server can send 1012, and each page shows a drop.
+  // open WebSocket with 1001, before the retiring server is done with what it streams to them.
   test("keep WebSockets on the retiring release through Caddy's reload", () => {
     const web = release.services[0]
     if (!web) throw new Error("The fixture has a web service.")

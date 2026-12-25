@@ -75,6 +75,8 @@ class FakeServer implements ReleaseHost {
   preview: { readonly namespace: string } | undefined
   /** Loopback ports something else listens on. */
   readonly takenPorts = new Set<number>()
+  /** Loopback ports another deployment's routes lead to, listening or not. */
+  readonly routed = new Set<number>()
   ready = true
   /** What `/ready` says when `ready` is false. */
   unready: Readiness = { status: "outdated" }
@@ -138,6 +140,10 @@ class FakeServer implements ReleaseHost {
 
   async isPortFree(port: number) {
     return !this.takenPorts.has(port)
+  }
+
+  async routedPorts() {
+    return this.routed
   }
 
   async isActive(unit: string) {
@@ -1213,11 +1219,13 @@ describe("a branch's preview", () => {
       readonly max?: number
       readonly memory?: string
       readonly takenPorts?: readonly number[]
+      readonly routed?: readonly number[]
     } = {}
   ): Promise<FakeServer> {
     const server = new FakeServer()
     server.preview = { namespace }
     for (const port of options.takenPorts ?? []) server.takenPorts.add(port)
+    for (const port of options.routed ?? []) server.routed.add(port)
     const layout = previewLayout(namespace)
     await mkdir(join(layout.releasesDir, "r2", PROJECT), { recursive: true })
     await mkdir(layout.deployDir, { recursive: true })
@@ -1280,9 +1288,30 @@ describe("a branch's preview", () => {
 
   test("keeps the ports it claimed from one deploy to the next", async () => {
     await deployPreview(CHURN)
-    await deployPreview(CHURN, { takenPorts: [3100, 3101] })
+    const server = await deployPreview(CHURN, { takenPorts: [3100] })
 
+    expect(server.routedPort()).toBe("3101")
     expect(await portsOf(CHURN)).toEqual({ blue: { web: 3100 }, green: { web: 3101 } })
+  })
+
+  // Two projects' previews on one server, each under its own account: neither reads what the other
+  // claimed, and nothing listens on the port of the slot that rests. Reproduce: return `own` whatever
+  // listens, in `claimPreviewPorts` (`server/previews.ts`): each push fails from then on.
+  test("starts on another port when one it kept is another account's by now", async () => {
+    await deployPreview(CHURN)
+    const server = await deployPreview(CHURN, { takenPorts: [3100, 3101, 3102] })
+
+    expect(server.routedPort()).toBe("3103")
+    expect(await portsOf(CHURN)).toEqual({ blue: { web: 3100 }, green: { web: 3103 } })
+  })
+
+  // Reproduce: ask `isPortFree` alone in `runRelease` (`server/release.ts`): the stopped preview's
+  // address then serves another project's.
+  test("leaves alone the port of another account's preview that is stopped", async () => {
+    const server = await deployPreview(CHURN, { routed: [3100] })
+
+    expect(server.routedPort()).toBe("3101")
+    expect(await portsOf(CHURN)).toEqual({ blue: { web: 3101 }, green: { web: 3102 } })
   })
 
   // Reproduce: count every folder in `deployedPreviews` (`server/previews.ts`): a first deploy that
