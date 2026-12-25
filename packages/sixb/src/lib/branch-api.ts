@@ -161,7 +161,7 @@ function keepOpenRefusal(branch: string, error: unknown, response: Response | un
   if (response?.status === 401) {
     return new CopyClosedError("Production no longer knows your sign-in.", {
       branch,
-      remediation: "Run `sixb login <production api url>`, then `sixb dev --branch` again.",
+      remediation: `Run \`sixb login <production api url>\`, then \`sixb dev --branch ${branch}\` again.`,
     })
   }
   if (response?.status === 403) {

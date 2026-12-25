@@ -54,7 +54,7 @@ export function registerBranchHandoverRoutes(
   // A branch `sixb dev --branch` runs answers no origin of its own: its supervisor signs people in.
   const anotherLink = branchRuntimeOf(host)?.origin
     ? "Open the branch again from production."
-    : "Run `sixb preview` in the project for another."
+    : `Run \`sixb preview ${host.branch?.name} --local\` in the project for another.`
   const usedLink = () =>
     htmlMessageResponse(
       `This link was used already, or it expired. ${anotherLink}`,

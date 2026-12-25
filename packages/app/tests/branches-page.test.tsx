@@ -1314,7 +1314,7 @@ describe("the branch bar", () => {
         within(bar).getByRole("button", { name: "Refresh feature/route-planner from production" })
       )
     })
-    expect(await view.findByText("sixb dev --branch --refresh")).toBeDefined()
+    expect(await view.findByText("sixb dev --branch feature/route-planner --refresh")).toBeDefined()
   })
 
   // A hosted branch whose deployment doesn't say where production is: no way there, and no
@@ -1400,8 +1400,9 @@ describe("a branch's app signed out", () => {
       </LocaleProvider>
     )
 
-  // Its supervisor's link signed one browser in, once: `sixb preview` hands another.
-  test("tells the developer on a computer's branch to run sixb preview", () => {
+  // Its supervisor's link signed one browser in, once: `sixb preview --local` hands another. Without
+  // `--local` the command opens the preview production runs: another copy, and the code last pushed.
+  test("tells the developer on a computer's branch to run sixb preview --local", () => {
     const view = signedOut({
       name: "feature/route-planner",
       onThisComputer: true,
@@ -1410,7 +1411,7 @@ describe("a branch's app signed out", () => {
 
     expect(view.getByRole("heading").textContent).toBe("You're signed out of feature/route-planner")
     expect(view.getByText(/You need a new sign-in link/)).toBeDefined()
-    expect(view.getByText("sixb preview feature/route-planner")).toBeDefined()
+    expect(view.getByText("sixb preview feature/route-planner --local")).toBeDefined()
     expect(view.getByRole("button", { name: "Copy" })).toBeDefined()
     expect(view.queryByRole("link")).toBeNull()
   })

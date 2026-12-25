@@ -115,7 +115,7 @@ $ sixb dev --branch
   api      http://localhost:3000/api
 
 ^C
-[SixbDev] Your copy of feature/churn stays next to production: run `sixb dev --branch` to go on with it.
+[SixbDev] Your copy of feature/churn stays next to production: run `sixb dev --branch feature/churn` to go on with it.
 ```
 
 - The first run makes your copy, within minutes; the next ones open it again, with what you wrote.

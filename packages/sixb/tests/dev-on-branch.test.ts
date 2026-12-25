@@ -427,7 +427,7 @@ describe("production's refusals", () => {
       ],
       [
         "[SixbCLI] Production no longer knows your sign-in.",
-        "Run `sixb login <production api url>`, then `sixb dev --branch` again.",
+        "Run `sixb login <production api url>`, then `sixb dev --branch feature/churn` again.",
       ],
       [
         "[SixbCLI] You may no longer manage branches: production deletes your copy.",
@@ -1250,7 +1250,7 @@ describe("the screen", () => {
 
     expect(branchTitle(view, NOW.getTime())).toBe("feature/churn · production's data from 2 h ago")
     expect(closedLine("feature/churn")).toBe(
-      "Your copy of feature/churn stays next to production: run `sixb dev --branch` to go on with it."
+      "Your copy of feature/churn stays next to production: run `sixb dev --branch feature/churn` to go on with it."
     )
   })
 
@@ -1304,7 +1304,7 @@ process.exit(0)
       expect(said(stdout)).toEqual([
         "[SixbDev] Copying production's data…",
         expect.stringContaining("[SixbDev] ▰ feature/churn · production's data from"),
-        "[SixbDev] Your copy of feature/churn stays next to production: run `sixb dev --branch` to go on with it.",
+        "[SixbDev] Your copy of feature/churn stays next to production: run `sixb dev --branch feature/churn` to go on with it.",
       ])
       expect(said(stderr)).toEqual(["[SixbDev] Your copy closed.", "[SixbDev] Run it again."])
     },

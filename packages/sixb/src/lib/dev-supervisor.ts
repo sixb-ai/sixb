@@ -228,7 +228,7 @@ export async function runDevSupervisor(
             if (session && app && !signedIn) signedIn = signInToBranch(session, app)
 
             if (session) {
-              // `sixb preview` signs browsers in here, and `sixb use` reaches the branch here with
+              // `sixb preview --local` signs browsers in here, and `sixb use` reaches the branch here with
               // its token; without, its commands are refused. Ready means both work.
               void session
                 .serving(app?.apiOrigin ?? null)
