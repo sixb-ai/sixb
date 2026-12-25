@@ -448,6 +448,40 @@ describe("PostgresStorage branches", () => {
     TIMEOUT_MS
   )
 
+  // A copy that fills production's disk fails, and dropping its schema then writes to a catalog that has
+  // no room either. The trigger refuses as the disk did until the copy's largest table is gone. Red
+  // check: drop `#makeRoom` from `#dropSchemaAndRole`: the copy keeps the disk full.
+  test(
+    "drop gives a full disk its room back, the largest table first",
+    async () => {
+      const { storage } = await createTestStorage()
+      const sql = sqlOf(storage)
+      try {
+        await storage.branches!.create("feature/churn")
+        const schema = branchSchemaName("sixb_test", "feature/churn")
+        await sql.unsafe(
+          `CREATE TABLE ${schema}.largest AS SELECT repeat(md5(i::text), 32) AS text FROM generate_series(1, 20000) AS i`
+        )
+        await sql.unsafe(`
+          CREATE FUNCTION public.no_room() RETURNS event_trigger LANGUAGE plpgsql AS $$
+          BEGIN
+            IF to_regclass('${schema}.largest') IS NOT NULL THEN
+              RAISE EXCEPTION 'No space left on device' USING ERRCODE = 'disk_full';
+            END IF;
+          END $$;
+          CREATE EVENT TRIGGER no_room ON ddl_command_start WHEN TAG IN ('DROP SCHEMA')
+            EXECUTE FUNCTION public.no_room();`)
+
+        await storage.branches!.drop("feature/churn")
+        expect(await storage.branches!.list()).toEqual([])
+      } finally {
+        await sql.unsafe("DROP EVENT TRIGGER IF EXISTS no_room")
+        await dispose(storage)
+      }
+    },
+    TIMEOUT_MS
+  )
+
   // A server that keeps its databases apart takes CONNECT from every login. Red check: drop
   // `#letConnect`: the copy fails, its login refused.
   test(

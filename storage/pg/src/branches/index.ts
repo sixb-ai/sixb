@@ -93,6 +93,12 @@ export function copyLanesFor(poolSize: number): number {
 const DROP_LOCK_TIMEOUT = "2s"
 const DROP_ATTEMPTS = 5
 
+/** `lock_not_available`: a statement waited for a lock past its `lock_timeout`. */
+const LOCK_TIMEOUT_CODE = "55P03"
+
+/** `disk_full`: production's disk, which a copy that failed may have filled. */
+const DISK_FULL_CODE = "53100"
+
 /** A password, or a login, the server doesn't take: `invalid_password`, `invalid_authorization`. */
 const LOGIN_REFUSED_CODES = new Set(["28P01", "28000"])
 
@@ -419,9 +425,42 @@ export class PgStorageBranches<TStorage extends { close(): Promise<void> }>
         })
         return
       } catch (error) {
-        if (pgErrorCode(error) !== "55P03") throw error
+        const code = pgErrorCode(error)
+        if (code === DISK_FULL_CODE && attempt < DROP_ATTEMPTS) {
+          await this.#makeRoom(sql, schema)
+          continue
+        }
+        if (code !== LOCK_TIMEOUT_CODE) throw error
         if (attempt === DROP_ATTEMPTS) throw schemaBeingRead(schema, error)
         await this.#endWriters(sql, schema)
+      }
+    }
+  }
+
+  /**
+   * Dropping a schema writes to the database's catalog, which a full disk refuses. Dropping one table
+   * writes next to nothing: the largest that goes gives the rest its room.
+   */
+  async #makeRoom(sql: SQL | ReservedSQL, schema: string): Promise<void> {
+    const tables = await sql<{ name: string }[]>`
+      SELECT c.relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = ${schema} AND c.relkind = 'r'
+      ORDER BY pg_total_relation_size(c.oid) DESC`
+
+    for (const { name } of tables) {
+      const table = `${quoteIdent(schema)}.${quoteIdent(name)}`
+      try {
+        await withReservedPgConnection(sql, (connection) =>
+          runPgTransactionOn(
+            connection,
+            () => connection.unsafe(`DROP TABLE IF EXISTS ${table} CASCADE`),
+            "readCommitted",
+            DROP_LOCK_TIMEOUT
+          )
+        )
+        return
+      } catch (error) {
+        if (pgErrorCode(error) !== DISK_FULL_CODE) throw error
       }
     }
   }
