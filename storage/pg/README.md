@@ -485,7 +485,7 @@ statement: it opens that one copy, until the copy is made again or dropped.
 
 **`CREATEROLE`.** Production's login creates and drops the roles. Without the attribute, `create`
 refuses and prints the statement to run as a superuser: `ALTER ROLE "<login>" CREATEROLE`. Opening a
-branch needs none of it.
+branch needs none of it. On a database that took `CONNECT` from `PUBLIC`, it grants it to each role.
 
 **Advisory locks.** They belong to the whole database. A branch's sessions carry their schema in
 `sixb.lock_scope`, and `lockAdvisoryKeys` moves their keys apart by it, so a branch never waits on
@@ -528,7 +528,10 @@ drops it and starts again. A copy that fails drops the schema and the role. A se
 keeps two processes from creating the same branch at once.
 
 **Dropping** closes the storages `open` returned here, then ends the login, so nothing connects
-again, and the sessions it still has elsewhere, and drops the schema and the role. Dropping again does nothing.
+again, and the sessions it still has elsewhere, and drops the schema and the role. Another session
+that writes in the schema is ended too. One that only reads it, as `pg_dump` does with every schema
+of the database, goes on: the drop fails, and the branch worker tries it again. Dropping again does
+nothing.
 
 ## Preparing queries
 

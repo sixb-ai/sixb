@@ -333,8 +333,9 @@ class PostgresBranchCatalogs implements BranchCatalogs {
   }
 
   /**
-   * What still runs on the branch may hold a lock on its catalog: past a short wait its session is
-   * ended, and the drop tried again. Dropping what does not exist does nothing.
+   * What still runs on the branch, or writes there, may hold a lock on its catalog: past a short wait
+   * its session is ended, and the drop tried again. Anyone else who only reads it, such as a backup,
+   * stays: the drop then fails. Dropping what does not exist does nothing.
    */
   async drop(name: string): Promise<void> {
     const schema = this.schemaOf(name)
@@ -354,7 +355,8 @@ class PostgresBranchCatalogs implements BranchCatalogs {
           ])
         })
       } catch (error) {
-        if (!isLockTimeout(error) || attempt === DROP_ATTEMPTS) throw error
+        if (!isLockTimeout(error)) throw error
+        if (attempt === DROP_ATTEMPTS) throw schemaBeingRead(schema, error)
         await this.endLockHolders(schema)
       }
     }
@@ -419,7 +421,7 @@ class PostgresBranchCatalogs implements BranchCatalogs {
     )
   }
 
-  /** Ends the sessions holding a lock in the schema. */
+  /** Ends the branch's own sessions holding a lock in the schema, and any that writes there. */
   private async endLockHolders(schema: string): Promise<void> {
     await this.connections.withAttachedRuntime((runtime) =>
       this.query(
@@ -428,7 +430,9 @@ class PostgresBranchCatalogs implements BranchCatalogs {
           SELECT DISTINCT l.pid FROM pg_locks l
           JOIN pg_class c ON c.oid = l.relation
           JOIN pg_namespace n ON n.oid = c.relnamespace
-          WHERE n.nspname = ${quoteSqlString(schema)}
+          JOIN pg_stat_activity a ON a.pid = l.pid
+          WHERE n.nspname = ${quoteSqlString(schema)} AND l.granted
+            AND (a.usesysid = n.nspowner OR l.mode <> 'AccessShareLock')
         ) AS sessions
         WHERE pid <> pg_backend_pid()`
       )
@@ -823,6 +827,14 @@ function isDuplicateSchema(error: unknown): boolean {
 /** PostgreSQL's own words, which reach here inside a DuckDB error. */
 function isLockTimeout(error: unknown): boolean {
   return error instanceof Error && error.message.includes("due to lock timeout")
+}
+
+/** What outlasts every attempt only reads, and is not the branch's: the rest was ended. */
+function schemaBeingRead(schema: string, cause: unknown): LakeStorageError {
+  return new LakeStorageError(
+    `[SixbDuckLake] The catalog's schema '${schema}' is not dropped yet: another session still reads it, such as a backup. Drop the branch again once that is done.`,
+    { cause }
+  )
 }
 
 /** DuckLake's own words for a schema that holds no catalog, attached without creating one. */

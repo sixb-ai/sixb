@@ -264,4 +264,7 @@ read in place. Its login opens 40 connections at most: a process takes 6, unless
 | Vercel ends its session at your plan's limit | Its preview stops, and says so |
 | A request runs long | It has 30 s to start answering and 5 min to finish; a WebSocket lasts an hour |
 
+A `pg_dump` of production's database takes the copies with it: leave them out with
+`-N '*_branch_*'`. A copy a backup is reading is deleted once the backup is done.
+
 Not on a branch yet: syncs and connectors, PostgreSQL connection pooling.
