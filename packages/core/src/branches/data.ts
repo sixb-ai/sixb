@@ -17,62 +17,38 @@ export interface BranchDataHost {
   readonly blobStorage: BlobStorage
 }
 
-interface BranchedProvider {
-  readonly what: string
-  readonly branches: Branches<unknown>
-}
-
 /**
  * Production's providers in the order a copy is made: objects first, then the lake, so no
  * object is ahead of the lake (the copy's projections catch up on what the lake holds more),
  * then uploaded files. Throws, naming the first that cannot be branched.
  */
-function branchedProviders(host: BranchDataHost): readonly BranchedProvider[] {
+function branchedProviders(host: BranchDataHost): readonly Branches<unknown>[] {
   const unmet = unbranchedProvider(host)
   if (unmet) throw new Error(`[Sixb] Branches need ${unmet.message}.`)
 
   return [
-    { what: "objects", branches: host.storage.branches as Branches<unknown> },
-    { what: "lake", branches: host.lakeStorage.branches as Branches<unknown> },
-    { what: "files", branches: host.blobStorage.branches as Branches<unknown> },
+    host.storage.branches as Branches<unknown>,
+    host.lakeStorage.branches as Branches<unknown>,
+    host.blobStorage.branches as Branches<unknown>,
   ]
 }
 
 /**
- * Makes the copy `name`: production's data as it is now, in each provider's own storage. A step that
- * fails drops what the steps before it made, so a copy has all of its data or none. A provider
- * refuses a name it holds already: `dropBranchData` first, for a new copy.
+ * Makes the copy `name`: production's data as it is now, in each provider's own storage. A provider
+ * refuses a name it holds already: `dropBranchData` first, for a new copy, and after a step that
+ * fails, for what the steps before it made.
  *
- * `fence` throws once another attempt makes the copy. It runs before each step and before that
- * clean-up: a caller paused for long stops there, and leaves what it made to that other attempt,
- * which drops it first.
+ * `fence` throws once another attempt makes the copy. It runs before each step: a caller paused for
+ * long stops there, and leaves what it made to that other attempt, which drops it first.
  */
 export async function createBranchData(
   host: BranchDataHost,
   name: string,
   fence: () => Promise<void> = async () => {}
 ): Promise<void> {
-  const providers = branchedProviders(host)
-  const created: BranchedProvider[] = []
-
-  try {
-    for (const provider of providers) {
-      await fence()
-      await provider.branches.create(name)
-      created.push(provider)
-    }
-  } catch (error) {
+  for (const provider of branchedProviders(host)) {
     await fence()
-
-    for (const provider of created.reverse()) {
-      await provider.branches.drop(name).catch((dropping: unknown) => {
-        console.error(
-          `[Sixb] Branch copy '${name}': could not drop its ${provider.what} after it failed; the next attempt drops it first.`,
-          dropping
-        )
-      })
-    }
-    throw error
+    await provider.create(name)
   }
 }
 
@@ -91,7 +67,7 @@ export async function dropBranchData(
 
   for (const provider of [...branchedProviders(host)].reverse()) {
     await fence()
-    await provider.branches.drop(name).catch((error: unknown) => failures.push(error))
+    await provider.drop(name).catch((error: unknown) => failures.push(error))
   }
   if (failures.length > 0) throw failures[0]
 }

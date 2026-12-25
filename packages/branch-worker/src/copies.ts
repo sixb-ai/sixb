@@ -69,6 +69,7 @@ async function settleCopy(host: SixbHostView, job: CopyJob, signal: AbortSignal)
   if (runtimeLeftOnCopy(copy)) return wait()
 
   if (copy.wanted === "deleted") return attempt(host, job, copy, signal, dropCopy)
+  if (copy.error !== null) return attempt(host, job, copy, signal, clearFailedCopy)
 
   const slot = takeBranchCopySlot(host.id, copy.requestedBy)
   if ("refused" in slot) return wait()
@@ -82,7 +83,9 @@ async function settleCopy(host: SixbHostView, job: CopyJob, signal: AbortSignal)
 interface Attempt {
   /** Throws once the attempt is no longer the copy's: called before each step. */
   readonly fence: () => Promise<void>
-  /** Writes what came of it, while it is the copy's. */
+  /** Writes on the copy while the attempt is its own, and goes on. */
+  readonly write: (changes: HostedBranchCopyChanges) => Promise<HostedBranchCopyRecord>
+  /** Writes what came of it, which ends it. */
   readonly settle: (changes: HostedBranchCopyChanges) => Promise<HostedBranchCopyRecord>
 }
 
@@ -103,17 +106,19 @@ async function attempt(
     if (found?.attempt?.id !== id) throw new SupersededError()
     return found
   }
-  const settle = async (changes: HostedBranchCopyChanges): Promise<HostedBranchCopyRecord> => {
-    const settled = { attempt: null, ...changes }
-    return (await writeCopy(branches, await current(), settled)) ?? settle(changes)
-  }
+  const write = async (changes: HostedBranchCopyChanges): Promise<HostedBranchCopyRecord> =>
+    (await writeCopy(branches, await current(), changes)) ?? write(changes)
 
   // Written on since it was read, which may only be someone using it: looked at again at once.
   const begun = await writeCopy(branches, copy, { attempt: { id, startedAt: new Date() } })
   if (!begun) return putJobAgain(host.storage.jobs, job)
 
   try {
-    await run(host, begun, { fence: async () => void (await current()), settle })
+    await run(host, begun, {
+      fence: async () => void (await current()),
+      write,
+      settle: (changes) => write({ ...changes, attempt: null }),
+    })
   } catch (error) {
     if (!(error instanceof SupersededError)) throw error
   }
@@ -123,7 +128,7 @@ async function attempt(
 async function makeCopy(
   host: SixbHostView,
   copy: HostedBranchCopyRecord,
-  { fence, settle }: Attempt
+  { fence, write, settle }: Attempt
 ): Promise<void> {
   try {
     const refusal = await copyRefusal(host, copy.requestedBy)
@@ -148,8 +153,27 @@ async function makeCopy(
         defaultCode: "internal.unexpected",
       }),
     })
+
+    // What it made goes first: on a full disk, nothing else could be written before.
+    const left = await dropData(host, copy, fence)
+    if (left) {
+      await write({ error: errorMessage(error) })
+      throw left
+    }
     await settle({ error: errorMessage(error) })
   }
+}
+
+/** Drops what a failed attempt left, which ends it: the copy still says why it failed. */
+async function clearFailedCopy(
+  host: SixbHostView,
+  copy: HostedBranchCopyRecord,
+  { fence, settle }: Attempt
+): Promise<void> {
+  const left = await dropData(host, copy, fence)
+  if (left) throw left
+
+  await settle({})
 }
 
 /** Drops the copy from every provider, then its row. */
@@ -158,25 +182,46 @@ async function dropCopy(
   copy: HostedBranchCopyRecord,
   { fence, settle }: Attempt
 ): Promise<void> {
-  try {
-    await dropBranchData(host, copy.name, fence)
-  } catch (error) {
-    await fence()
-
-    console.error(`[SixbBranchWorker] The copy '${copy.name}' is not dropped yet.`, error)
-    await settle({ error: errorMessage(error) })
-    throw new RetryLater(COPY_DROP_RETRY_MS, { cause: error })
+  const left = await dropData(host, copy, fence)
+  if (left) {
+    await settle({ error: errorMessage(left.cause) })
+    throw left
   }
 
   const { projectId, name, revision } = await settle({})
   await branchesOf(host).deleteCopy({ projectId, name, revision })
 }
 
-/** Why a copy its workers kept losing is not made: they never came back to say it. */
+/**
+ * Drops what production's providers hold of the copy. Null once they hold nothing: otherwise why,
+ * as what has its job try again later.
+ */
+async function dropData(
+  host: SixbHostView,
+  copy: HostedBranchCopyRecord,
+  fence: Attempt["fence"]
+): Promise<RetryLater | null> {
+  try {
+    await dropBranchData(host, copy.name, fence)
+    return null
+  } catch (error) {
+    await fence()
+
+    console.error(`[SixbBranchWorker] The copy '${copy.name}' is not dropped yet.`, error)
+    return new RetryLater(COPY_DROP_RETRY_MS, { cause: error })
+  }
+}
+
+/**
+ * Why a copy its workers kept losing is not made: they never came back to say it. The last one's
+ * attempt stays, so that what it left is dropped.
+ */
 async function keepError(host: SixbHostView, job: CopyJob, reason: string): Promise<void> {
   const branches = branchesOf(host)
   const copy = await branches.getCopy({ projectId: host.id, name: job.payload.copy })
-  if (copy && copyNeedsWork(copy)) await writeCopy(branches, copy, { attempt: null, error: reason })
+  if (!copy || !copyNeedsWork(copy)) return
+
+  await writeCopy(branches, copy, { error: copy.error ?? reason })
 }
 
 /**

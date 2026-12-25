@@ -291,6 +291,42 @@ describe("a branch's copies of production", () => {
     expect((await copied(host, BO)).error).toBeNull()
   })
 
+  // What a failed copy made of production is as large as production: it goes at once, whichever
+  // step failed. Guard check: drop `dropData` from the `catch` of `makeCopy` (`copies.ts`): its
+  // objects and its lake stay for a week.
+  test("leave nothing in production's storage once they failed", async () => {
+    const { lab, host, bo } = await branchWithCopy()
+    const asked = lab.data.length
+
+    lab.createFailure = new Error("No space left on device")
+    await bo.branches.copies.create(NAME)
+    const failed = await until(copyOf(host, BO), (copy) => copy?.error != null)
+
+    expect(failed).toMatchObject({ error: "No space left on device", attempt: null })
+    expect(lab.data.slice(asked)).toEqual([...MADE, ...DROPPED])
+    expect(await host.storage.branches?.list()).toEqual([(await copyOf(host)())!.name])
+  })
+
+  // Guard check: settle the copy whether `dropData` dropped it or not (`makeCopy`, `copies.ts`), or
+  // leave `attempt` out of `copyNeedsWork` (`copies.ts` in core): nothing drops it again.
+  test("say so at once when they failed, and go once production can drop them", async () => {
+    const { lab, host, bo } = await branchWithCopy()
+    await bo.branches.copies.create(NAME)
+    const { name } = await copied(host, BO)
+
+    lab.dropsFail = true
+    jest.advanceTimersByTime(1_000)
+    await bo.branches.copies.create(NAME, { refresh: true })
+    const failed = await until(copyOf(host, BO), (copy) => copy?.error != null)
+    expect(failed?.error).toBe("lock timeout")
+    expect(await host.storage.branches?.list()).toContain(name)
+
+    lab.dropsFail = false
+    const cleared = await until(copyOf(host, BO), (copy) => copy?.attempt === null)
+    expect(cleared).toMatchObject({ wanted: "kept", takenAt: null, error: "lock timeout" })
+    expect(await host.storage.branches?.list()).not.toContain(name)
+  })
+
   // A copy is taken with the right of who asked, as production knows them when it is made. Guard
   // check: drop `copyRefusal` from `makeCopy` (`copies.ts`).
   test.each([
@@ -317,7 +353,7 @@ describe("a branch's copies of production", () => {
     const refused = await until(copyOf(host, BO), (copy) => copy?.error != null)
 
     expect(refused?.error).toContain(reason)
-    expect(lab.data).toHaveLength(asked)
+    expect(lab.data.slice(asked)).toEqual(DROPPED)
   })
 
   // Its row names what production still holds: it stays until every provider let go, and says why.
@@ -498,6 +534,34 @@ describe("the copies a branch worker looks after", () => {
     const worker = await work(host)
     await until(copyOf(host, BO), (copy) => copy === null)
     await settled(worker.stop())
+  })
+
+  // Its workers never came back to say it, nor to drop what they had made. Guard check: end the
+  // attempt in `keepError` (`copies.ts`): what they made stays, and nothing knows of it.
+  test("leave nothing in production's storage once they lost every worker that made them", async () => {
+    const { host, bo, storage } = await setup({ started: false })
+    const { name } = (await copyOf(host)())!
+    await storage.hostedBranches.updateCopy(
+      { projectId, name, at: new Date() },
+      { attempt: { id: "lost", startedAt: new Date() } }
+    )
+    await host.storage.branches?.create(name)
+    for (let lost = 0; lost < 5; lost += 1) {
+      await storage.jobs.claimNext({ projectId, kinds: ["branch.copy"] })
+      jest.setSystemTime(Date.now() + HOUR_MS)
+    }
+
+    const worker = await work(host)
+    const cleared = await until(copyOf(host), (copy) => copy?.error != null && !copy.attempt)
+    await settled(worker.stop())
+
+    expect(cleared?.error).toContain("Its worker stopped 5 times")
+    expect(await host.storage.branches?.list()).toEqual([])
+
+    // Asked for again, it is made as any other.
+    await bo.branches.create(NAME)
+    await makeCopies(host)
+    expect((await copied(host)).error).toBeNull()
   })
 
   // A branch nobody previews is its people's copies: it goes with the last one. Guard check: drop

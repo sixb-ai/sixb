@@ -142,6 +142,8 @@ export interface Lab {
   changedFiles: string[]
   /** What production's providers were asked of the branch's copies, in order: `create storage`, … */
   readonly data: string[]
+  /** What the next copy of production's files throws, once: its objects and its lake are made. */
+  createFailure: Error | null
   /** What the next drop of a copy's objects throws, once. */
   dropFailure: Error | null
   /** Every drop of a copy's objects fails while set. */
@@ -339,6 +341,7 @@ export async function setup(
     remoteHead: await repository.head(NAME),
     changedFiles: [],
     data: [],
+    createFailure: null,
     dropFailure: null,
     dropsFail: false,
     drops: 0,
@@ -469,6 +472,11 @@ function branched<T extends object>(provider: T, what: string, lab: Lab): T {
     async create(name) {
       lab.data.push(`create ${what}`)
       if (what === "storage") await lab.copyGate
+      if (what === "files" && lab.createFailure) {
+        const failure = lab.createFailure
+        lab.createFailure = null
+        throw failure
+      }
       if (held.has(name)) throw new Error(`[Fake] The ${what} holds branch '${name}' already.`)
       held.set(name, provider)
     },
