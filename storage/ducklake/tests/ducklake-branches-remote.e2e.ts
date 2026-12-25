@@ -226,6 +226,43 @@ describe("DuckLakeStorage postgres catalog, branches", () => {
     }
   })
 
+  // `pg_dump` reads every schema of the database under one transaction: a copy that expired during
+  // the night's backup once ended it. Red check: end every holder in `endLockHolders`.
+  test("a backup reading a branch goes on, and the branch is dropped once it is done", async () => {
+    const main = await createLake("local")
+    const { catalog } = optionsOf(main)
+    if (catalog.type !== "postgres") throw new Error("This suite's catalogs are PostgreSQL.")
+    const login = {
+      user: `sixb_branch_${randomUUID().replaceAll("-", "")}`,
+      password: randomUUID(),
+    }
+    const server = serverSql()
+    try {
+      await server.unsafe(`CREATE ROLE ${login.user} LOGIN PASSWORD '${login.password}'`)
+      await main.createDataset(people)
+      await main.branches.create("feature/held", login)
+
+      const backup = await server.reserve()
+      const [{ schema } = { schema: "" }] = await backup<{ schema: string }[]>`
+        SELECT nspname AS schema FROM pg_namespace
+        WHERE starts_with(nspname, ${`${catalog.metadataSchema}_branch_`})`
+      await backup.unsafe(`BEGIN; LOCK TABLE "${schema}".ducklake_schema IN ACCESS SHARE MODE`)
+
+      const refused = await main.branches.drop("feature/held").catch((error: unknown) => error)
+      expect(String(refused)).toContain("another session still reads it, such as a backup")
+
+      await backup.unsafe("COMMIT")
+      backup.release()
+      await main.branches.drop("feature/held")
+      expect(await main.branches.list()).toEqual([])
+    } finally {
+      await server.unsafe(`DROP OWNED BY ${login.user}`).catch(() => {})
+      await server.unsafe(`DROP ROLE IF EXISTS ${login.user}`)
+      await server.close({ timeout: 0 })
+      await closeLake(main)
+    }
+  })
+
   // A project always has some branch open. Red check: in `hold`, restart the schedule of every file:
   // what main replaced before the newest branch stays for good.
   test("main keeps a file for the branches that list it, and for no other", async () => {

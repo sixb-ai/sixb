@@ -89,7 +89,7 @@ export function copyLanesFor(poolSize: number): number {
   return Math.max(1, Math.min(MAX_COPY_LANES, lanes))
 }
 
-/** How long dropping a branch waits for a lock, before it ends the sessions holding it. */
+/** How long dropping a branch waits for a lock, before it ends the sessions writing there. */
 const DROP_LOCK_TIMEOUT = "2s"
 const DROP_ATTEMPTS = 5
 
@@ -298,6 +298,7 @@ export class PgStorageBranches<TStorage extends { close(): Promise<void> }>
       await login.unsafe(
         `CREATE ROLE ${quoteIdent(role)} LOGIN PASSWORD ${literal(password)} CONNECTION LIMIT ${PG_BRANCH_CONNECTIONS} NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`
       )
+      await this.#letConnect(login, role)
       // PostgreSQL 16 made a member's rights explicit: one created with CREATEROLE only administers it.
       await login.unsafe(
         `GRANT ${quoteIdent(role)} TO CURRENT_USER${version >= 160000 ? " WITH INHERIT TRUE, SET TRUE" : ""}`
@@ -307,6 +308,26 @@ export class PgStorageBranches<TStorage extends { close(): Promise<void> }>
         `COMMENT ON SCHEMA ${quoteIdent(schema)} IS ${literal(branchSchemaComment({ branch: name, state: "loading" }))}`
       )
     })
+  }
+
+  /**
+   * Every login may connect to a database, unless it took that from them (`REVOKE CONNECT … FROM
+   * PUBLIC`): the branch's then gets it, until its role is dropped.
+   */
+  async #letConnect(login: ReservedSQL, role: string): Promise<void> {
+    const { database } = await this.#facts()
+    const [connect] = await login<{ allowed: boolean; user: string; grants: boolean }[]>`
+      SELECT has_database_privilege(${role}, ${database}, 'CONNECT') AS allowed,
+        current_user AS user,
+        has_database_privilege(${database}, 'CONNECT WITH GRANT OPTION') AS grants`
+    if (!connect || connect.allowed) return
+
+    if (!connect.grants) {
+      throw new Error(
+        `[SixbPg] Branches need their logins to connect to production's database '${database}', which production's user '${connect.user}' cannot let them. As the database's owner, run: GRANT CONNECT ON DATABASE ${quoteIdent(database)} TO ${quoteIdent(connect.user)} WITH GRANT OPTION`
+      )
+    }
+    await login.unsafe(`GRANT CONNECT ON DATABASE ${quoteIdent(database)} TO ${quoteIdent(role)}`)
   }
 
   async #copy(input: {
@@ -373,8 +394,9 @@ export class PgStorageBranches<TStorage extends { close(): Promise<void> }>
 
   /**
    * Drops the schema with everything in it, then the role. Its login goes first, and the sessions it
-   * opened, so nothing comes back meanwhile. Any other session holding a lock the drop waits for is
-   * ended, and the drop tried again. Dropping what does not exist does nothing.
+   * opened, so nothing comes back meanwhile. Any other session that writes in the schema is ended,
+   * and the drop tried again. One that only reads it is somebody's, such as a backup's, and stays:
+   * the drop then fails. Dropping what does not exist does nothing.
    */
   async #dropSchemaAndRole(sql: SQL | ReservedSQL, schema: string, role: string): Promise<void> {
     await this.#endLogin(sql, role)
@@ -397,8 +419,9 @@ export class PgStorageBranches<TStorage extends { close(): Promise<void> }>
         })
         return
       } catch (error) {
-        if (pgErrorCode(error) !== "55P03" || attempt === DROP_ATTEMPTS) throw error
-        await this.#endLockHolders(sql, schema)
+        if (pgErrorCode(error) !== "55P03") throw error
+        if (attempt === DROP_ATTEMPTS) throw schemaBeingRead(schema, error)
+        await this.#endWriters(sql, schema)
       }
     }
   }
@@ -411,14 +434,14 @@ export class PgStorageBranches<TStorage extends { close(): Promise<void> }>
     await sql`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = ${role}`
   }
 
-  /** Ends the sessions holding a lock in the schema. */
-  async #endLockHolders(sql: SQLClient, schema: string): Promise<void> {
+  /** Ends the sessions holding more than a read's lock in the schema. */
+  async #endWriters(sql: SQLClient, schema: string): Promise<void> {
     await sql`
       SELECT pg_terminate_backend(pid) FROM (
         SELECT DISTINCT l.pid FROM pg_locks l
         JOIN pg_class c ON c.oid = l.relation
         JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE n.nspname = ${schema}
+        WHERE n.nspname = ${schema} AND l.granted AND l.mode <> 'AccessShareLock'
       ) AS sessions
       WHERE pid <> pg_backend_pid()
     `
@@ -458,6 +481,14 @@ function loginRefused(name: string, cause: unknown): Error {
   const reason = cause instanceof Error ? ` (${cause.message})` : ""
   return new Error(
     `[SixbPg] The database refused the login of branch '${name}': its copy was made again or deleted since, or the storage's address is not production's${reason}.`,
+    { cause }
+  )
+}
+
+/** What outlasts every attempt only reads: whatever writes was ended. */
+function schemaBeingRead(schema: string, cause: unknown): Error {
+  return new Error(
+    `[SixbPg] Schema '${schema}' is not dropped yet: another session still reads it, such as a backup. Drop the branch again once that is done.`,
     { cause }
   )
 }

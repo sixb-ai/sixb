@@ -414,6 +414,66 @@ describe("PostgresStorage branches", () => {
     TIMEOUT_MS
   )
 
+  // `pg_dump` reads every schema of the database under one transaction: a copy that expired during
+  // the night's backup once ended it. Red check: drop `l.mode <> 'AccessShareLock'` from
+  // `#endWriters`: the backup's session is ended.
+  test(
+    "drop waits for another time while a backup reads the branch, and ends what writes there",
+    async () => {
+      const { storage } = await createTestStorage()
+      const backup = await sqlOf(storage).reserve()
+      const writer = await sqlOf(storage).reserve()
+      try {
+        await storage.branches!.create("feature/churn")
+        const objects = `${branchSchemaName("sixb_test", "feature/churn")}.objects`
+        await backup.unsafe(`BEGIN; LOCK TABLE ${objects} IN ACCESS SHARE MODE`)
+        await writer.unsafe(`BEGIN; LOCK TABLE ${objects} IN ROW EXCLUSIVE MODE`)
+
+        const refused = await errorOf(() => storage.branches!.drop("feature/churn"))
+        expect(String(refused)).toContain("another session still reads it, such as a backup")
+        expect(await errorOf(() => writer`SELECT 1`)).toBeInstanceOf(Error)
+        expect(await backup.unsafe(`SELECT count(*)::int AS objects FROM ${objects}`)).toEqual([
+          { objects: 0 },
+        ] as never)
+
+        await backup.unsafe("COMMIT")
+        await storage.branches!.drop("feature/churn")
+        expect(await storage.branches!.list()).toEqual([])
+      } finally {
+        backup.release()
+        writer.release()
+        await dispose(storage)
+      }
+    },
+    TIMEOUT_MS
+  )
+
+  // A server that keeps its databases apart takes CONNECT from every login. Red check: drop
+  // `#letConnect`: the copy fails, its login refused.
+  test(
+    "a branch's login connects to a database only some may connect to",
+    async () => {
+      const { storage } = await createTestStorage()
+      const sql = sqlOf(storage)
+      const [{ database }] = await sql<{ database: string }[]>`
+        SELECT current_database() AS database`
+      try {
+        await sql.unsafe(`REVOKE CONNECT ON DATABASE ${quoteIdent(database)} FROM PUBLIC`)
+        const login = await storage.branches!.create("feature/churn")
+        const branch = await storage.branches!.open("feature/churn", login!)
+        await branch.close()
+
+        // Its right to connect goes with it: a role that still holds one could not be dropped.
+        await storage.branches!.drop("feature/churn")
+        const roles = await sql`SELECT 1 FROM pg_roles WHERE rolname = ${login!.user}`
+        expect(roles).toHaveLength(0)
+      } finally {
+        await dispose(storage)
+      }
+    },
+    TIMEOUT_MS
+  )
+
   // Red checks: drop the `catch` in `#sessionOn`, or `CONNECTION LIMIT` from the role.
   test(
     "a login is for one copy, not the next of that name, and holds a share of the connections",
