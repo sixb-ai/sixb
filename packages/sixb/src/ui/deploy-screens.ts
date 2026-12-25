@@ -170,12 +170,15 @@ export function deployStatusView({
   location,
   status,
   previews = [],
+  previewsError,
   deploy = "sixb deploy",
 }: {
   name: string
   location: string
   status: DeployStatus
   previews?: readonly DeployPreviewStatus[]
+  /** Why nobody could say which previews run. */
+  previewsError?: string
   /** What deploys it. */
   deploy?: string
 }): string {
@@ -233,6 +236,9 @@ export function deployStatusView({
             ])
           )
         )
+      : null,
+    previewsError
+      ? marked(tone.warn(glyph.warn), `Previews unknown: ${previewsError}`, tone.muted)
       : null
   )
 }
