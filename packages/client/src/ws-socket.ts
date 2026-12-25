@@ -23,7 +23,10 @@ const DEFAULT_SIXB_API_BASE_URL = "http://localhost:3000"
 const DEFAULT_RECONNECT_DELAY_MS = 1000
 const DEFAULT_READY_TIMEOUT_MS = 10_000
 /** RFC 6455 Service Restart: sent when a server drains so clients hop silently to the new slot. */
-export const SERVICE_RESTART_CLOSE_CODE = 1012
+const SERVICE_RESTART_CLOSE_CODE = 1012
+/** Going Away: sent by the proxy when it drops the streams of the routes a deploy replaced. */
+const GOING_AWAY_CLOSE_CODE = 1001
+const PLANNED_CLOSE_CODES = new Set([SERVICE_RESTART_CLOSE_CODE, GOING_AWAY_CLOSE_CODE])
 const SERVICE_RESTART_MIN_DELAY_MS = 50
 const SERVICE_RESTART_JITTER_MS = 100
 const SERVICE_RESTART_GRACE_MS = 1_500
@@ -276,11 +279,12 @@ export function createReconnectingSocket(options: ReconnectingSocketOptions): Re
         return
       }
 
-      // Planned server restart (1012): hop immediately with jitter and suppress the reconnecting
+      // A planned close: hop immediately with jitter and suppress the reconnecting
       // indicator during the brief handoff unless the new server fails to answer in time.
       if (
         reconnect &&
-        event?.code === SERVICE_RESTART_CLOSE_CODE &&
+        event?.code !== undefined &&
+        PLANNED_CLOSE_CODES.has(event.code) &&
         !handingOff &&
         failures === 0
       ) {
