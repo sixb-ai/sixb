@@ -699,6 +699,7 @@ export {
 
 // ── Connectors ─────────────────────────────────────────────
 
+export { requireInProduction } from "./branch-mode"
 export type {
   AnyConnectorAdapter,
   ConnectorAccessToken,

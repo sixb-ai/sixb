@@ -41,7 +41,14 @@ describe("sql connector", () => {
     await adapter.disconnect?.(client)
   })
 
-  test("rejects an empty connection string", () => {
-    expect(() => sql("   ")).toThrow("[SixbSql] connection must not be empty.")
+  test("loads with an absent connection, which connecting names", async () => {
+    for (const connection of [undefined, "   "] as string[]) {
+      const adapter = sql(connection)
+      const error = await Promise.resolve()
+        .then(() => adapter.connect(createContext()))
+        .catch((caught: unknown) => caught)
+
+      expect(String(error)).toContain("[SixbSql] connection must not be empty.")
+    }
   })
 })

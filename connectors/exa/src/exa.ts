@@ -1,4 +1,5 @@
 import { type RestConnector, rest } from "@sixb/connector-rest"
+import { requireInProduction } from "@sixb/core"
 import { assertApiKeyResolver, createExaClient } from "./client"
 import type { ExaConnector, ExaConnectorOptions } from "./types"
 
@@ -22,6 +23,7 @@ export function exaRest(options: ExaConnectorOptions): RestConnector {
     throw new Error("[SixbExa] options must be an object.")
   }
   assertApiKeyResolver(options.apiKey)
+  requireInProduction("SixbExa", { apiKey: options.apiKey })
 
   return rest({ baseUrl: normalizeBaseUrl(options.baseUrl ?? DEFAULT_BASE_URL) })
 }

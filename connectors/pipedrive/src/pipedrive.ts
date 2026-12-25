@@ -1,5 +1,5 @@
 import { rest } from "@sixb/connector-rest"
-import { type ConnectorAdapter, resolveWebhookVerification } from "@sixb/core"
+import { type ConnectorAdapter, requireInProduction, resolveWebhookVerification } from "@sixb/core"
 import { createPipedriveClient } from "./client"
 import { createPipedriveHttp } from "./http"
 import type { PipedriveClient, PipedriveConnectorOptions, PipedriveTokenResolver } from "./types"
@@ -12,6 +12,7 @@ export type PipedriveConnector = ConnectorAdapter<"pipedrive", PipedriveClient>
 
 export function pipedrive(options: PipedriveConnectorOptions): PipedriveConnector {
   assertTokenResolver(options.apiToken)
+  requireInProduction("SixbPipedrive", { apiToken: options.apiToken })
 
   const commonRestOptions = {
     headers: async () => ({

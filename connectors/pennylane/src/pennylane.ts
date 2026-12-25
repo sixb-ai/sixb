@@ -1,5 +1,5 @@
 import { type RestRetryContext, type RestRetryPolicy, rest } from "@sixb/connector-rest"
-import type { ConnectorAdapter } from "@sixb/core"
+import { type ConnectorAdapter, requireInProduction } from "@sixb/core"
 import { createPennylaneClient } from "./client"
 import { createPennylaneHttp } from "./http"
 import type {
@@ -19,6 +19,7 @@ export type PennylaneConnector = ConnectorAdapter<"pennylane", PennylaneClient>
 
 export function pennylane(options: PennylaneConnectorOptions): PennylaneConnector {
   assertTokenResolver(options.accessToken)
+  requireInProduction("SixbPennylane", { accessToken: options.accessToken })
 
   const restAdapter = rest({
     baseUrl: normalizeBaseUrl(options.baseUrl ?? DEFAULT_BASE_URL),

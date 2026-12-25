@@ -72,7 +72,7 @@ describe("Microsoft delegated OAuth — configuration", () => {
   test("loads with an absent client, which signing in and refreshing name", async () => {
     const forms = tokenEndpoint(() => json({}))
 
-    for (const field of ["clientId", "clientSecret"] as const) {
+    for (const field of ["tenantId", "clientId", "clientSecret"] as const) {
       for (const absent of [undefined, " "] as string[]) {
         const { authentication } = connector({ [field]: absent })
 

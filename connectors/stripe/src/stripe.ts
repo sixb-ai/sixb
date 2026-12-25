@@ -1,5 +1,5 @@
 import type { ConnectorAdapter, WebhookDefinition } from "@sixb/core"
-import { resolveWebhookVerification } from "@sixb/core"
+import { requireInProduction, resolveWebhookVerification } from "@sixb/core"
 import Stripe from "stripe"
 import { createStripeClient, type StripeClient } from "./client"
 import type { StripeApiKeyResolver, StripeConnectorOptions } from "./types"
@@ -19,6 +19,11 @@ export type StripeConnector = ConnectorAdapter<"stripe", StripeClient>
  */
 export function stripe(options: StripeConnectorOptions): StripeConnector {
   assertApiKeyResolver(options.apiKey)
+  requireInProduction(
+    "SixbStripe",
+    { apiKey: options.apiKey },
+    { webhookSecret: options.webhookSecret }
+  )
   assertOptions(options)
 
   return {

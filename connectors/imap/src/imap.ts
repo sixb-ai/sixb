@@ -1,3 +1,4 @@
+import { requireInProduction } from "@sixb/core"
 import { createImapClient } from "./client"
 import { ImapAbortedError, ImapConnectorError } from "./errors"
 import type { ImapConnection, ImapConnector } from "./types"
@@ -17,7 +18,7 @@ export function imap(connection: ImapConnection): ImapConnector {
       if (context.signal.aborted) {
         throw new ImapAbortedError()
       }
-      assertCredentials(normalizedConnection)
+      assertServer(normalizedConnection)
       return createImapClient(normalizedConnection, context.signal)
     },
     disconnect(client) {
@@ -27,12 +28,11 @@ export function imap(connection: ImapConnection): ImapConnector {
 }
 
 function normalizeConnection(connection: ImapConnection): ImapConnection {
-  const host = connection.host?.trim()
-  const user = connection.auth?.user?.trim()
+  const host = connection.host?.trim() ?? ""
+  const user = connection.auth?.user?.trim() ?? ""
+  const pass = connection.auth?.pass ?? ""
+  requireInProduction("SixbImap", { host, "auth.user": user, "auth.pass": pass })
 
-  if (!host) {
-    throw new ImapConnectorError("host must not be empty.")
-  }
   validatePort(connection.port)
   validateTimeout("connectTimeoutMs", connection.connectTimeoutMs)
   validateTimeout("socketTimeoutMs", connection.socketTimeoutMs)
@@ -45,7 +45,7 @@ function normalizeConnection(connection: ImapConnection): ImapConnection {
   return {
     host,
     ...(connection.port === undefined ? {} : { port: connection.port }),
-    auth: { user: user ?? "", pass: connection.auth?.pass ?? "" },
+    auth: { user, pass },
     ...(connection.tls
       ? {
           tls: {
@@ -65,8 +65,11 @@ function normalizeConnection(connection: ImapConnection): ImapConnection {
   }
 }
 
-/** Checked when connecting, so that a project loads without them. */
-function assertCredentials({ auth }: ImapConnection): void {
+/** Checked when connecting, so that a project loads without the server and its login. */
+function assertServer({ host, auth }: ImapConnection): void {
+  if (!host) {
+    throw new ImapConnectorError("host must not be empty.")
+  }
   if (!auth.user) {
     throw new ImapConnectorError("auth.user must not be empty.")
   }

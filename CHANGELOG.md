@@ -46,8 +46,11 @@ Sixb packages are versioned independently. Each release entry names the packages
   nothing of production's. `sixb dev --branch` no longer needs production's values: the project keeps
   what its branches run with in a `preview` environment of its own, in Doppler, Azure Key Vault or
   `.env.preview`. `sixb env` reads and writes it beside `dev` and `prod`.
-- A connector or a model provider without its key no longer stops the project from starting: calling
-  it fails, naming the option.
+- `sixb dev` and branches start without the keys of the project's connectors, of Azure AI Foundry
+  and of its OIDC sign-in: what uses one fails, naming the option. Production still refuses to start
+  without them, now for every setting a connector reads from the environment, the addresses and ids
+  included; a webhook's secret is needed in `sixb dev` too, as before. Your own adapters can do the
+  same with `requireInProduction` from `@sixb/core`.
 - `InMemoryBroker` no longer grows with the project: its records expire on time, streams nobody
   follows are forgotten, and it keeps at most 64 MB (`maxBytes`).
 - A broker that is down no longer fails a cancel, nor what the app shows of an agent run.

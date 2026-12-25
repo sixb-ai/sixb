@@ -22,7 +22,7 @@ export const ctmConnector = defineConnector(
   ctm({
     accessKey: process.env.CTM_ACCESS_KEY!,
     secretKey: process.env.CTM_SECRET_KEY!,
-    accountId: Number(process.env.CTM_ACCOUNT_ID),
+    accountId: process.env.CTM_ACCOUNT_ID,
   })
 )
 ```

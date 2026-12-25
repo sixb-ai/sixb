@@ -7,6 +7,7 @@ import {
   type ConnectorOAuthCredentials,
   ConnectorOAuthError,
   type OAuthConnectorAdapter,
+  requireInProduction,
   resolveWebhookVerification,
 } from "@sixb/core"
 import { createTokenSource, validateAuthOptions } from "./auth"
@@ -203,7 +204,8 @@ function restOptions(
 function validateNotifications(
   options: MicrosoftConnectorOptions | MicrosoftOAuthConnectorOptions
 ): void {
-  // Blank counts as unset: subscribing reports it.
+  requireInProduction("SixbMicrosoft", {}, { webhookSecret: options.webhookSecret })
+  // Elsewhere, blank counts as unset: subscribing reports it.
   const secret = configuredSecret(options.webhookSecret)
   if (secret !== undefined) validateWebhookSecret(secret)
   if (options.onEvent !== undefined && typeof options.onEvent !== "function") {

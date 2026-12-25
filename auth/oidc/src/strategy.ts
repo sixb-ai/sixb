@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import type { GroupDefinition } from "@sixb/core"
+import { type GroupDefinition, requireInProduction } from "@sixb/core"
 import type {
   AuthDirectoryCheckInput,
   AuthStrategyDirectory,
@@ -24,7 +24,7 @@ import {
 import { type AuthStorage, AuthStorageError } from "@sixb/core/storage"
 import { type OidcClaims, toOidcClaims, verifiedEmail } from "./claims"
 import { defaultOidcClientAdapter, type OidcClientAdapter } from "./client"
-import type { OidcDirectory } from "./directory"
+import type { OidcDirectory, OidcDirectoryApp } from "./directory"
 import { createOidcInvitationEmail, type SendOidcInvitationInput } from "./email"
 import { OidcAuthError } from "./errors"
 import { createOpaqueSecret, formatOidcState, parseOidcState, sha256 } from "./state"
@@ -78,9 +78,7 @@ class OidcAuthStrategyImpl implements OidcAuthStrategy {
   readonly bootstrapGroupIds: readonly string[]
   readonly directory?: AuthStrategyDirectory
 
-  private readonly issuer: URL
-  private readonly clientId: string
-  private readonly clientSecret: string
+  private readonly app: () => OidcDirectoryApp
   private readonly allowedDomains?: ReadonlySet<string>
   private readonly bootstrapUsers: ReadonlySet<string>
   private readonly publicOrigin?: string
@@ -96,9 +94,7 @@ class OidcAuthStrategyImpl implements OidcAuthStrategy {
 
   constructor(options: OidcOptions) {
     this.id = normalizeStrategyId(options.id)
-    this.issuer = normalizeHttpUrl(options.issuer, "OIDC issuer")
-    this.clientId = assertNonEmpty(options.clientId, "OIDC clientId")
-    this.clientSecret = assertNonEmpty(options.clientSecret, "OIDC clientSecret")
+    this.app = appOf(options)
     const allowedDomains = normalizeAllowedDomains(options.allowedDomains)
     this.allowedDomains = allowedDomains.length > 0 ? new Set(allowedDomains) : undefined
     this.bootstrapUsers = new Set((options.bootstrapUsers ?? []).map(normalizeEmail))
@@ -136,7 +132,7 @@ class OidcAuthStrategyImpl implements OidcAuthStrategy {
       claims: toOidcClaims({ ...identity.claims, sub: identity.subject }),
     }))
     const answers = await directory.check({
-      app: { issuer: this.issuer, clientId: this.clientId, clientSecret: this.clientSecret },
+      app: this.app(),
       identities,
       signal: input.signal,
     })
@@ -387,7 +383,9 @@ class OidcAuthStrategyImpl implements OidcAuthStrategy {
   }
 
   private async getConfiguration(): Promise<unknown> {
-    this.discoveryPromise ??= this.client.discovery(this.issuer, this.clientId, this.clientSecret)
+    const { issuer, clientId, clientSecret } = this.app()
+
+    this.discoveryPromise ??= this.client.discovery(issuer, clientId, clientSecret)
     return this.discoveryPromise
   }
 
@@ -434,6 +432,26 @@ class OidcAuthStrategyImpl implements OidcAuthStrategy {
     readonly consumedAt: Date
   }): Promise<void> {
     await input.authStorage.oidcAuthorizationAttempts.consume(input).catch(() => undefined)
+  }
+}
+
+/**
+ * The project's registration at the provider. Left out or blank, its first use reports it: a branch
+ * signs people in through production, so it loads without one.
+ */
+function appOf(options: OidcOptions): () => OidcDirectoryApp {
+  const { issuer, clientId, clientSecret } = options
+  requireInProduction("SixbOidc", { issuer, clientId, clientSecret })
+
+  const provider = String(issuer ?? "").trim() ? normalizeHttpUrl(issuer, "OIDC issuer") : undefined
+  return () => {
+    if (!provider) throw new OidcAuthError("OIDC issuer is required.")
+
+    return {
+      issuer: provider,
+      clientId: assertNonEmpty(clientId, "OIDC clientId"),
+      clientSecret: assertNonEmpty(clientSecret, "OIDC clientSecret"),
+    }
   }
 }
 

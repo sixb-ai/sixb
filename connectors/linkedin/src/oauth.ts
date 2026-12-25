@@ -5,6 +5,7 @@ import {
   type OAuthConnectorAuthorizationContext,
   type OAuthConnectorAuthorizationUrlInput,
   type OAuthConnectorCodeExchangeInput,
+  requireInProduction,
 } from "@sixb/core"
 import { assertNonEmpty } from "./restli"
 import type { LinkedinOAuthScope } from "./types/options"
@@ -27,6 +28,10 @@ export function createLinkedinOAuth(options: LinkedinOAuthOptions) {
       throw new Error(`[SixbLinkedin] ${field} must be a string.`)
     }
   }
+  requireInProduction("SixbLinkedin", {
+    clientId: options.clientId,
+    clientSecret: options.clientSecret,
+  })
   const scopes = normalizeScopes(options.scopes)
 
   return {

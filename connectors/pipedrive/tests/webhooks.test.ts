@@ -110,7 +110,7 @@ describe("pipedriveEventsWebhook without credentials", () => {
 
   test("refuses credentials an unset environment variable would produce", () => {
     // `{ username: process.env.X!, password: process.env.Y! }` is a truthy object whatever the
-    // variables hold, so the union cannot see this one. Both entry points have to catch it.
+    // variables hold, so the union cannot see this one. `resolveWebhookVerification` reads its fields.
     const empty = { username: "", password: "" }
     const unset = { username: undefined, password: undefined } as unknown as {
       username: string
@@ -118,10 +118,10 @@ describe("pipedriveEventsWebhook without credentials", () => {
     }
 
     expect(() => pipedriveEventsWebhook({ credential: empty, onEvent: () => {} })).toThrow(
-      /non-empty username and password/
+      /This webhook has no credential/
     )
     expect(() => pipedriveEventsWebhook({ credential: unset, onEvent: () => {} })).toThrow(
-      /non-empty username and password/
+      /This webhook has no credential/
     )
     expect(() => pipedrive({ apiToken: "t", webhookAuth: empty, onEvent: () => {} })).toThrow(
       /`webhookAuth` on `pipedrive\(\)`/

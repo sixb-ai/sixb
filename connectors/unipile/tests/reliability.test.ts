@@ -126,7 +126,7 @@ describe("connector validation", () => {
     )
   })
 
-  test("loads with an absent token, which the first call names before any request", async () => {
+  test("loads with an absent token or DSN, named before any request", async () => {
     const calls = recorder([])
 
     for (const accessToken of [
@@ -138,6 +138,10 @@ describe("connector validation", () => {
       const error = await client.accounts.list().catch((caught: unknown) => caught)
 
       expect(String(error)).toContain("[SixbUnipile] accessToken must not be empty.")
+    }
+    for (const dsn of [undefined, " "] as string[]) {
+      const error = await createTestClient({ dsn }).catch((caught: unknown) => caught)
+      expect(String(error)).toContain("[SixbUnipile] dsn must not be empty.")
     }
     expect(calls).toHaveLength(0)
 

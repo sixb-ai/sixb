@@ -1,3 +1,4 @@
+import { requireInProduction } from "@sixb/core"
 import type { CanvaConnectorOptions } from "./types"
 import { integer } from "./validation"
 
@@ -15,9 +16,12 @@ export function resolveCanvaOptions(options: CanvaConnectorOptions): ResolvedCan
   if (new Set(options.scopes).size !== options.scopes.length)
     throw new Error("[SixbCanva] scopes must not contain duplicates.")
 
+  const { clientId, clientSecret } = options
+  requireInProduction("SixbCanva", { clientId, clientSecret })
+
   return {
-    clientId: clientCredential(options.clientId, "clientId"),
-    clientSecret: clientCredential(options.clientSecret, "clientSecret"),
+    clientId: clientCredential(clientId, "clientId"),
+    clientSecret: clientCredential(clientSecret, "clientSecret"),
     scopes: [...options.scopes],
     timeoutMs: integer(options.timeoutMs ?? 30_000, 1, "timeoutMs"),
     maxRetries: integer(options.maxRetries ?? 2, 0, "maxRetries"),

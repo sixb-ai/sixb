@@ -5,10 +5,11 @@ import {
   type ConnectorOAuthCredentials,
   ConnectorOAuthError,
   type ConnectorOAuthErrorKind,
+  requireInProduction,
 } from "@sixb/core"
 import { MicrosoftConfigurationError } from "../errors"
 import { isRecord } from "../guards"
-import { nonEmpty, segment } from "../validation"
+import { segment } from "../validation"
 import { assertSpecificTenant } from "./tenant"
 import type { MicrosoftOAuthOptions } from "./types"
 
@@ -39,14 +40,20 @@ export function createMicrosoftOAuth(
   options: MicrosoftOAuthOptions,
   timeoutMs: number
 ): MicrosoftOAuth {
-  const tenantId = assertSpecificTenant(nonEmpty(options.tenantId, "oauth.tenantId"))
   // Left out or blank, signing in and refreshing report it: a project loads without them.
+  if (options.tenantId?.trim()) assertSpecificTenant(options.tenantId)
   for (const field of ["clientId", "clientSecret"] as const) {
     if (options[field] !== undefined && typeof options[field] !== "string")
       throw new MicrosoftConfigurationError(`oauth.${field} must be a string.`)
   }
+  requireInProduction("SixbMicrosoft", {
+    "oauth.tenantId": options.tenantId,
+    "oauth.clientId": options.clientId,
+    "oauth.clientSecret": options.clientSecret,
+  })
   const scopes = requestedScopes(options.scopes)
-  const endpoint = `https://login.microsoftonline.com/${segment(tenantId, "tenantId")}/oauth2/v2.0`
+  const endpoint = () =>
+    `https://login.microsoftonline.com/${segment(options.tenantId, "tenantId")}/oauth2/v2.0`
   const signalFor = (context: ConnectorContext) =>
     AbortSignal.any([context.signal, AbortSignal.timeout(timeoutMs)])
 
@@ -62,7 +69,7 @@ export function createMicrosoftOAuth(
     let response: Response
     let body: unknown
     try {
-      response = await fetch(`${endpoint}/token`, {
+      response = await fetch(`${endpoint()}/token`, {
         method: "POST",
         headers: {
           Accept: "application/json",
@@ -98,7 +105,7 @@ export function createMicrosoftOAuth(
       type: "oauth2",
       authorizationUrl(context, input) {
         assertClient(options)
-        const url = new URL(`${endpoint}/authorize`)
+        const url = new URL(`${endpoint()}/authorize`)
         url.searchParams.set("client_id", options.clientId)
         url.searchParams.set("response_type", "code")
         url.searchParams.set("response_mode", "query")
@@ -178,7 +185,7 @@ export function createMicrosoftOAuth(
 
 /** Retryable: an absent client leaves every grant intact, so none needs reconnecting. */
 function assertClient(options: MicrosoftOAuthOptions): void {
-  for (const field of ["clientId", "clientSecret"] as const) {
+  for (const field of ["tenantId", "clientId", "clientSecret"] as const) {
     if (!options[field]?.trim())
       throw new ConnectorOAuthError(
         "retryable",

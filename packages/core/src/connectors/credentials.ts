@@ -1,4 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto"
+import type { SixbBranch } from "../branch-mode"
 import { createConnectorCodedError } from "./errors"
 
 export type ConnectorCredentialPurpose = "oauth-authorization" | "pkce-verifier"
@@ -53,6 +54,21 @@ export function createConnectorCredentialProtectorFromKey(
     )
   }
   return createAesGcmConnectorCredentialProtector(key)
+}
+
+/**
+ * What seals the project's OAuth connections, from the key it configures. A branch holds none and
+ * makes none, so it starts without the key.
+ */
+export function connectorCredentialProtector(
+  encodedKey: string | undefined,
+  branch: SixbBranch | null
+): ConnectorCredentialProtector | undefined {
+  if (branch && !encodedKey?.trim()) return createEphemeralConnectorCredentialProtector()
+
+  return encodedKey === undefined
+    ? undefined
+    : createConnectorCredentialProtectorFromKey(encodedKey)
 }
 
 function createAesGcmConnectorCredentialProtector(

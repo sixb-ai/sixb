@@ -1,5 +1,10 @@
 import { rest } from "@sixb/connector-rest"
-import type { ConnectorAdapter, ConnectorContext, OAuthConnectorAdapter } from "@sixb/core"
+import {
+  type ConnectorAdapter,
+  type ConnectorContext,
+  type OAuthConnectorAdapter,
+  requireInProduction,
+} from "@sixb/core"
 import { createMetaAdAccountAuthentication, discoverMetaAdAccounts } from "./ad-account-login"
 import { type MetaAccessTokenSource, withAccessToken } from "./auth"
 import { createMetaClient } from "./client"
@@ -104,6 +109,7 @@ export function meta(
   if (accessToken !== undefined && typeof accessToken !== "string") {
     throw new Error("[SixbMeta] accessToken must be a string.")
   }
+  requireInProduction("SixbMeta", { accessToken })
   const transport = createMetaTransport(options)
 
   return {

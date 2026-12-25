@@ -1,5 +1,5 @@
 import { rest } from "@sixb/connector-rest"
-import { type ConnectorAdapter, resolveWebhookVerification } from "@sixb/core"
+import { type ConnectorAdapter, requireInProduction, resolveWebhookVerification } from "@sixb/core"
 import { createPandaDocClient } from "./client"
 import { createPandaDocHttp } from "./http"
 import type { PandaDocClient, PandaDocConnectorOptions, PandaDocKeyResolver } from "./types"
@@ -12,6 +12,11 @@ export type PandaDocConnector = ConnectorAdapter<"pandadoc", PandaDocClient>
 export function pandadoc(options: PandaDocConnectorOptions): PandaDocConnector {
   assertKeyResolver(options.apiKey, "apiKey")
   assertKeyResolver(options.webhookSharedKey, "webhookSharedKey")
+  requireInProduction(
+    "SixbPandaDoc",
+    { apiKey: options.apiKey },
+    { webhookSharedKey: options.webhookSharedKey }
+  )
 
   const restAdapter = rest({
     baseUrl: normalizeBaseUrl(options.baseUrl ?? DEFAULT_BASE_URL),

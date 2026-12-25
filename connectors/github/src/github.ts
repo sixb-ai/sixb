@@ -11,6 +11,7 @@ import {
   type ConnectorAdapter,
   type ConnectorContext,
   type OAuthConnectorAdapter,
+  requireInProduction,
   resolveWebhookVerification,
 } from "@sixb/core"
 import {
@@ -115,6 +116,7 @@ export function github(
   if (token !== undefined && typeof token !== "string") {
     throw new Error("[SixbGitHub] token must be a string.")
   }
+  requireInProduction("SixbGitHub", { token })
 
   return {
     type: "github",

@@ -1,3 +1,4 @@
+import { requireInProduction } from "@sixb/core"
 import type { SFTPWrapper, Client as SshClient } from "ssh2"
 import { createSftpClient } from "./client"
 import { createSshClient } from "./ssh"
@@ -20,7 +21,7 @@ const connections = new WeakMap<SftpClient, ConnectionState>()
  * SSH connection and SFTP session.
  */
 export function sftp(connection: SftpConnection, options: SftpOptions = {}): SftpConnector {
-  assertConnection(connection)
+  requireInProduction("SixbSftp", settingsOf(connection))
   const readAheadRequests = resolveReadAheadRequests(options.readAheadRequests)
 
   return {
@@ -30,9 +31,9 @@ export function sftp(connection: SftpConnection, options: SftpOptions = {}): Sft
         throw new Error("[SixbSftp] Connection aborted before it started.")
       }
 
-      // Here rather than above: a project loads without the login.
-      if (!connection.username?.trim()) {
-        throw new Error("[SixbSftp] username must not be empty.")
+      // Here rather than above: a project loads without the server and its login.
+      for (const [option, value] of Object.entries(settingsOf(connection))) {
+        if (!value?.toString().trim()) throw new Error(`[SixbSftp] ${option} must not be empty.`)
       }
 
       const sshClient = await createSshClient()
@@ -163,8 +164,16 @@ async function closeClient(state: ConnectionState): Promise<void> {
   })
 }
 
-function assertConnection(connection: SftpConnection): void {
-  if (!connection.host?.trim() && !connection.sock) {
-    throw new Error("[SixbSftp] host must not be empty when sock is not provided.")
+/** What reaching the server takes: its host, unless a socket does, and the login the project names. */
+function settingsOf(connection: SftpConnection): Record<string, SftpConnection["privateKey"]> {
+  const { sock, host, username, password, privateKey, agent, authHandler, tryKeyboard } = connection
+  const settings = { ...(sock ? {} : { host }), username }
+  const secret = password?.trim() || privateKey?.toString().trim()
+  if (secret || agent || authHandler || tryKeyboard) return settings
+
+  return {
+    ...settings,
+    ...("password" in connection ? { password } : {}),
+    ...("privateKey" in connection ? { privateKey } : {}),
   }
 }

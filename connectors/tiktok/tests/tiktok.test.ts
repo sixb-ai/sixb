@@ -57,6 +57,21 @@ describe("TikTok OAuth", () => {
     expect(requests).toBe(0)
   })
 
+  test("loads the organic API with an absent authorizationUrl, which signing in names", () => {
+    for (const authorizationUrl of [undefined, " "] as string[]) {
+      const { authentication } = tiktok({
+        api: "organic",
+        clientId: "id",
+        clientSecret: "secret",
+        authorizationUrl,
+      })
+
+      expect(() =>
+        authentication.authorizationUrl(authorizationContext, authorizationInput)
+      ).toThrow("[SixbTikTok] authorizationUrl must not be empty.")
+    }
+  })
+
   test("builds the organic account-holder URL with its exact trailing-slash redirect", () => {
     const adapter = organicAdapter()
     expect(adapter.authentication.pkce).toBe("disabled")
