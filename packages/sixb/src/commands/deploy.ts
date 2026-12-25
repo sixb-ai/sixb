@@ -4,6 +4,7 @@ import type {
   DeployConfig,
   DeployControlAction,
   DeployOperationContext,
+  DeployPreviewStatus,
   DeployTarget,
 } from "@sixb/core/deploy"
 import { loadDeployConfig } from "../lib/deploy-config"
@@ -17,7 +18,7 @@ import {
   usesChromium,
 } from "../lib/deploy-source"
 import { ENV_CONFIG_FILE, loadEnvConfig } from "../lib/env-config"
-import { SixbCliError } from "../lib/errors"
+import { plainMessage, SixbCliError } from "../lib/errors"
 import {
   deployChecksView,
   deployCompleteView,
@@ -206,7 +207,7 @@ export async function runDeployStatus(options: {
 }) {
   const { config } = await loadDeployConfig(options.cwd)
   const { target, context, title, deploy } = await operated(config, options.preview)
-  const { status, previews } = await withTask(
+  const { status, ...previews } = await withTask(
     "deploy status",
     `Asking ${target.location}`,
     async (task) => {
@@ -214,14 +215,26 @@ export async function runDeployStatus(options: {
       if (!config.previews || options.preview !== undefined) return { status, previews: [] }
 
       task.step(`Asking ${config.previews.target.location}`)
-      return { status, previews: (await config.previews.target.previews?.(context)) ?? [] }
+      return { status, ...(await runningPreviews(config.previews.target, context)) }
     }
   )
-  if (options.json) return writeJson({ ...status, previews })
+  if (options.json) return writeJson({ ...status, ...previews })
 
   await renderStatic(
-    deployStatusView({ name: title, location: target.location, status, previews, deploy })
+    deployStatusView({ name: title, location: target.location, status, ...previews, deploy })
   )
+}
+
+/** The previews that run, or why nobody could say: production's status stands without them. */
+async function runningPreviews(
+  target: DeployTarget,
+  context: DeployOperationContext
+): Promise<{ readonly previews: readonly DeployPreviewStatus[]; readonly previewsError?: string }> {
+  try {
+    return { previews: (await target.previews?.(context)) ?? [] }
+  } catch (error) {
+    return { previews: [], previewsError: plainMessage(error) }
+  }
 }
 
 export async function runDeployLogs(options: {

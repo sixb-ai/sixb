@@ -226,6 +226,7 @@ const target = (location) => ({
   },
   async destroy(context) { record({ destroy: of(context) }) },
   async previews() {
+    if (process.env.PREVIEWS_FAIL) throw new Error("[SshTarget] Could not connect to previews@server.")
     return [{ branch: "feature/pricing", namespace: "pricing", release: { commit: "def", ref: "feature/pricing", deployedAt: new Date().toISOString(), deployedBy: "ci" } }]
   },
 })
@@ -489,6 +490,26 @@ export default {
 
     const logs = await run(() => runDeployLogs({ preview: BRANCH, cwd: root }))
     expect(logs.output).toContain(`logs of ${BRANCH} on previews@server`)
+  })
+
+  // Reproduce: let `runningPreviews` (`commands/deploy.ts`) throw: nothing says how production does.
+  test("status answers for production while the previews' account does not", async () => {
+    const { root, run } = await project()
+    const unreachable = { PREVIEWS_FAIL: "1" }
+
+    const shown = await run(() => runDeployStatus({ cwd: root }), unreachable)
+    expect(shown.error).toBeUndefined()
+    expect(shown.output).toContain("northline is running")
+    expect(shown.output).toContain(
+      "Previews unknown: [SshTarget] Could not connect to previews@server."
+    )
+
+    const { output } = await run(() => runDeployStatus({ json: true, cwd: root }), unreachable)
+    expect(JSON.parse(output)).toMatchObject({
+      running: true,
+      previews: [],
+      previewsError: "[SshTarget] Could not connect to previews@server.",
+    })
   })
 
   test("check covers production, then its previews", async () => {
