@@ -86,8 +86,8 @@ One runtime at a time is an agreement: nothing cuts one off, as it runs with pro
 A `branch.copy` job makes or drops a copy, as its row says when the job runs. A row's write and its
 job are one transaction, and one job per copy keeps two workers off it. The worker writes an attempt
 to the row and reads it back before each step: a copy asked for again meanwhile, or a worker back
-from a pause, stops the old attempt before its next step. A copy that fails says why and waits for
-someone to ask; one that could not be dropped is tried again every 2 minutes.
+from a pause, stops the old attempt before its next step. A copy that fails is dropped, says why and
+waits for someone to ask; a drop that fails is tried again every 2 minutes.
 
 ## What a copy holds
 
@@ -100,7 +100,7 @@ values, the database login and storage keys included.
 | Holds | How |
 |---|---|
 | Who took it | The worker refuses whoever asked once they are no longer an active member holding the grant |
-| All or nothing | `createBranchData` creates objects, then the lake, then blobs: no object is ahead of the lake, and the branch's projections catch up on what the lake holds more. A provider that fails drops what the others made, so the next copy is never refused by a name they hold |
+| All or nothing | `createBranchData` creates objects, then the lake, then blobs: no object is ahead of the lake, and the branch's projections catch up on what the lake holds more. Once one fails, the worker drops what the others made: a failed copy holds no room in production's storage, and its attempt goes on until it is gone |
 | Each provider branches what it holds | `unbranchedProvider` refuses a production whose storage, lake or blob storage has no `branches`, naming it: no branch is created, the worker never starts, and the Console says what to use |
 | Nothing goes through the framework | No provider contract takes a URL, a token or a production endpoint. A branch's runtime opens the project's own providers, with production's values, on its copy |
 | Who runs on it | Everyone signs in through production's handover, which checks the grant, on a hosted branch and on a computer alike; requests run under the project's own roles and markings |

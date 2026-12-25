@@ -110,11 +110,15 @@ export function endedRuntime(
   return runtime && runtime.endedAt === null ? { ...runtime, endedAt: now } : runtime
 }
 
-/** Whether a worker has something to do for the copy: make it, or drop it. */
+/**
+ * Whether a worker has something to do for the copy: make it, drop it, or drop what a failed
+ * attempt left, which ends once that is gone.
+ */
 export function copyNeedsWork(
-  copy: Pick<HostedBranchCopyRecord, "wanted" | "takenAt" | "error">
+  copy: Pick<HostedBranchCopyRecord, "wanted" | "takenAt" | "attempt" | "error">
 ): boolean {
-  return copy.wanted === "deleted" || (copy.takenAt === null && copy.error === null)
+  if (copy.wanted === "deleted") return true
+  return copy.error === null ? copy.takenAt === null : copy.attempt !== null
 }
 
 /**

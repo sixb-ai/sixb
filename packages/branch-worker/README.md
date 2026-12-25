@@ -16,7 +16,7 @@ production runs. It is never started on its own: production names it. The public
 
 | Step | What happens |
 |---|---|
-| Make | `createBranchData` as whoever asked, who must still hold `can.manage(project.source)`: storage, lake, then blob storage each `branches.create(copy)`. A failure is written to the copy, which waits for someone to ask again |
+| Make | `createBranchData` as whoever asked, who must still hold `can.manage(project.source)`: storage, lake, then blob storage each `branches.create(copy)`. One that fails is dropped at once, or every 2 minutes until it goes, and its row says why: it waits for someone to ask again |
 | Drop | `dropBranchData`, then the copy's row. Tried again every 2 minutes until it goes |
 | Every minute | Copies unused, or of someone who lost the grant, are dropped; one whose job was lost gets another |
 

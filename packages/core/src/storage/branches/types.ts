@@ -112,7 +112,10 @@ export interface HostedBranchCopyRecord {
   readonly wanted: HostedBranchCopyWanted
   /** When production took it; null while it is being made, or made again. */
   readonly takenAt: Date | null
-  /** The attempt making it now: another one replaces it, and it then stops. */
+  /**
+   * The attempt making it now: another one replaces it, and it then stops. One that failed goes on
+   * until production's providers dropped what it made.
+   */
   readonly attempt: HostedBranchCopyAttempt | null
   /** Why the last attempt failed. Nothing tries again until someone asks. */
   readonly error: string | null
