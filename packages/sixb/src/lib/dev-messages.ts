@@ -44,5 +44,5 @@ export function branchTitle(view: DevBranchView, now = Date.now()): string {
 
 /** What becomes of the copy once `sixb dev --branch` stops. */
 export function closedLine(name: string): string {
-  return `Your copy of ${name} stays next to production: run \`sixb dev --branch\` to go on with it.`
+  return `Your copy of ${name} stays next to production: run \`sixb dev --branch ${name}\` to go on with it.`
 }

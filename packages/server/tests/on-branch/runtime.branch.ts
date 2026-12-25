@@ -196,7 +196,7 @@ describe("a branch on a laptop", () => {
     expect(response.status).toBe(401)
     expect((await get("/api/objects?objectTypeId=ticket")).status).toBe(401)
 
-    // The app asks no one to sign in: the supervisor's link does, which `sixb preview` asks for
+    // The app asks no one to sign in: the supervisor's link does, which `sixb preview --local` asks for
     // again. Guard check: answer `onThisComputer: false` in `signedOutSessionResponse`
     // (`routes/auth.ts`).
     expect(await (await get("/api/auth/session")).json()).toEqual({
@@ -213,7 +213,9 @@ describe("a branch on a laptop", () => {
     const used = await trade("used")
 
     expect(used.status).toBe(400)
-    expect(await used.text()).toContain("Run `sixb preview` in the project for another.")
+    expect(await used.text()).toContain(
+      "Run `sixb preview feature/invoices --local` in the project for another."
+    )
   })
 
   // Guard check: return true from `fromProduction` (`routes/branch-handover.ts`).

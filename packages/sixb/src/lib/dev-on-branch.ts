@@ -68,7 +68,7 @@ export interface DevBranchSession {
   signIn(apiOrigin: string): Promise<string>
   /**
    * A dev process serves the branch, its app's API at `apiOrigin` where browsers reach it (null
-   * without an app): `sixb preview` gets a link from the supervisor that signs one in there, and
+   * without an app): `sixb preview --local` gets a link from the supervisor that signs one in there, and
    * `sixb use`'s commands are signed in to it, for as long as the branch's sessions last. A token
    * still good for a while is kept, and one is renewed before it runs out, whether or not a dev
    * process starts again meanwhile.
@@ -142,7 +142,7 @@ export async function openDevBranch(input: OpenDevBranchInput): Promise<DevBranc
   let unmark: (() => Promise<void>) | null = null
   // What the dev processes let people in with: only this supervisor holds it.
   const key = randomBytes(32).toString("base64url")
-  // Where `sixb preview` asks for another sign-in: the first link went once, within a minute.
+  // Where `sixb preview --local` asks for another sign-in: the first link went once, within a minute.
   const door = signInDoor({ key, person: opened.person })
   // Where `sixb use` sends the branch's commands meanwhile, and the token it signs them in with.
   const hereOrigin = localApiOrigin(devTopology(input.options))
@@ -296,7 +296,7 @@ export async function handOver(input: HandoverInput): Promise<string> {
 }
 
 /**
- * Where `sixb preview` asks this supervisor for a link that signs a browser into the branch as
+ * Where `sixb preview --local` asks this supervisor for a link that signs a browser into the branch as
  * `person`, on the API a dev process serves, as production's Console asks production: on this
  * computer's loopback only, and only with the secret in the here-file, which only its owner reads.
  */
@@ -320,7 +320,10 @@ export function signInDoor(input: {
         return Response.json({ error: "Not found." }, { status: 404 })
       }
       if (!sameSecret(request.headers.get(HERE_SIGN_IN_SECRET_HEADER), secret)) {
-        return Response.json({ error: "This sign-in is for `sixb preview`." }, { status: 401 })
+        return Response.json(
+          { error: "This sign-in is for `sixb preview --local`." },
+          { status: 401 }
+        )
       }
       if (!apiOrigin) {
         return Response.json(
@@ -348,7 +351,7 @@ export function signInDoor(input: {
   }
 }
 
-/** Where the supervisor's sign-in answers `sixb preview`. */
+/** Where the supervisor's sign-in answers `sixb preview --local`. */
 const HERE_SIGN_IN_PATH = "/sign-in"
 
 /** Whether `given` is `secret`, compared in constant time. */

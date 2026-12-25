@@ -583,7 +583,7 @@ describe("sixb preview", () => {
       code: "branch.unavailable",
       message:
         "Production can't run a branch's preview: it needs a sandbox provider in sixb.config.ts.",
-      hint: "Run 'sixb dev --branch' to run it on this computer.",
+      hint: "Run 'sixb dev --branch feature/churn' to run it on this computer.",
     })
     expect(asked.calls).toEqual([])
   })
@@ -641,7 +641,7 @@ describe("sixb preview", () => {
     expect(production).toBe(0)
     expect(text).toContain("Open this link to sign into feature/churn")
     expect(text).toContain("http://localhost:4100/auth/branch-handover?code=2")
-    expect(text).toContain("run 'sixb preview --local' again for another")
+    expect(text).toContain("run 'sixb preview feature/churn --local' again for another")
   })
 
   // The two run on two copies: `sixb preview` means the one people share, whatever runs here.
@@ -663,7 +663,7 @@ describe("sixb preview", () => {
     )
 
     expect(text).toContain("https://feature-churn.preview.shop.dev/auth/x?code=1")
-    expect(text).toContain("run 'sixb preview' again for another")
+    expect(text).toContain("run 'sixb preview feature/churn' again for another")
     expect(asked).toEqual([])
   })
 
@@ -682,7 +682,7 @@ describe("sixb preview", () => {
 
     expect(((await local("feature/quiet")) as CliError).body).toMatchObject({
       message: "feature/quiet doesn't run on this computer.",
-      hint: "Run 'sixb dev --branch' to run it here, or 'sixb preview' to open its preview.",
+      hint: "Run 'sixb dev --branch feature/quiet' to run it here, or 'sixb preview feature/quiet' to open its preview.",
     })
     expect(String(await local("feature/churn"))).toContain(
       "did not sign you in: no app of the branch serves on this computer yet."

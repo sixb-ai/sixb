@@ -930,7 +930,7 @@ describe("sixb dev --branch", () => {
       // Ada stops: her copy is closed, and keeps its data.
       expect(await dev.stop("SIGINT")).toBe(0)
       expect(dev.output()).toContain(
-        "[SixbDev] Your copy of feature/churn stays next to production: run `sixb dev --branch` to go on with it."
+        "[SixbDev] Your copy of feature/churn stays next to production: run `sixb dev --branch feature/churn` to go on with it."
       )
       expect(await copyOf("usr_ada")).toMatchObject({ name: copy?.name, runtime: null })
     },

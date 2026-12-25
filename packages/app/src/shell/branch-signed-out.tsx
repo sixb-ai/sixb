@@ -27,7 +27,7 @@ const useSignedOutMessages = defineMessages<typeof en>({ en, fr }).useMessages
 /** A branch, as a signed-out session says how to get back into it. */
 export interface SignedOutBranch {
   readonly name: string
-  /** A branch `sixb dev --branch` runs: `sixb preview` signs in again. */
+  /** A branch `sixb dev --branch` runs: `sixb preview --local` signs in again. */
   readonly onThisComputer: boolean
   /** Production's app, when the deployment says where: its Console opens the branch again. */
   readonly productionUrl: string | null
@@ -58,7 +58,7 @@ export function BranchSignedOut({ branch }: { readonly branch: SignedOutBranch }
             {branch.onThisComputer ? messages.onThisComputer : messages.fromProduction}
           </p>
           {branch.onThisComputer ? (
-            <Snippet value={`sixb preview ${branch.name}`} />
+            <Snippet value={`sixb preview ${branch.name} --local`} />
           ) : consoleUrl ? (
             <Button asChild size="sm" className="max-sm:h-10">
               <a href={consoleUrl}>

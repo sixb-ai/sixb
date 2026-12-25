@@ -2636,7 +2636,7 @@ async function refreshBranch(api, branch, options) {
     question: `Refresh ${style.bold(branch.name)}'s preview from production?`,
     lost: [
       `What the preview wrote${since} is discarded: its objects, its datasets and its files.`,
-      "It gets production's data again, as it is now. Nobody else's copy changes: 'sixb dev --branch --refresh' refreshes yours."
+      `It gets production's data again, as it is now. Nobody else's copy changes: 'sixb dev --branch ${branch.name} --refresh' refreshes yours.`
     ],
     verb: "Refresh",
     yes: options.yes === true
@@ -2661,7 +2661,7 @@ async function deleteBranch(api, branch, options) {
     lost: [
       "Its preview is deleted, and every copy of production on it, with what was written there: its objects, its datasets and its files.",
       ...stopping.map((run) => `${run} stops.`),
-      "Your git branch and its commits stay: 'sixb branches create' or 'sixb dev --branch' creates it again, on production's data as it is then."
+      `Your git branch and its commits stay: 'sixb branches create ${branch.name}' or 'sixb dev --branch ${branch.name}' creates it again, on production's data as it is then.`
     ],
     verb: "Delete",
     yes: options.yes === true
@@ -2690,7 +2690,7 @@ async function runPreview(options) {
     throw new CliError({
       code: "branch.unavailable",
       message: `Production can't run a branch's preview: it needs ${listing.sandboxUnavailable.message}.`,
-      hint: "Run 'sixb dev --branch' to run it on this computer."
+      hint: `Run 'sixb dev --branch ${name}' to run it on this computer.`
     }, EXIT_API);
   }
   const branch = serving && listed ? listed : await started(api, name, options.json === true);
@@ -2704,7 +2704,7 @@ async function openLocal(name, options) {
   throw new CliError({
     code: "branch.here",
     message: `${name} doesn't run on this computer.`,
-    hint: "Run 'sixb dev --branch' to run it here, or 'sixb preview' to open its preview."
+    hint: `Run 'sixb dev --branch ${name}' to run it here, or 'sixb preview ${name}' to open its preview.`
   }, EXIT_API);
 }
 async function openSignedIn(name, url, options) {
@@ -2717,7 +2717,7 @@ async function openSignedIn(name, url, options) {
       title: opened ? `Opened ${name} in your browser, signed in` : `Open this link to sign into ${name}`,
       items: [{ label: "Preview", value: opened ? new URL(url).origin : url }],
       ...opened ? {} : {
-        note: `It signs one browser in, once, within a minute: run 'sixb preview${options.local ? " --local" : ""}' again for another.`
+        note: `It signs one browser in, once, within a minute: run 'sixb preview ${name}${options.local ? " --local" : ""}' again for another.`
       }
     })
   });

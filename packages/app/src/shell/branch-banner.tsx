@@ -298,7 +298,7 @@ function RefreshHere({ name }: { readonly name: string }) {
           {withCommand(messages.refreshHere.hint, DEV_ON_BRANCH)}
         </p>
         <div className="mt-3">
-          <Snippet value={`${DEV_ON_BRANCH} --refresh`} />
+          <Snippet value={`${DEV_ON_BRANCH} ${name} --refresh`} />
         </div>
       </PopoverContent>
     </Popover>
