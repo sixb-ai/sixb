@@ -1,4 +1,4 @@
-import type { OAuthConnectorAdapter } from "@sixb/core"
+import { type OAuthConnectorAdapter, requireInProduction } from "@sixb/core"
 import { createQuickBooksHttp } from "./http"
 import { createQuickBooksOAuth } from "./oauth"
 import { createAccountsResource } from "./resources/accounts"
@@ -60,6 +60,11 @@ export function quickbooks(input: QuickBooksConnectorOptions): QuickBooksConnect
     throw new Error("[SixbQuickBooks] clientId must be a string.")
   if (options.clientSecret !== undefined && typeof options.clientSecret !== "string")
     throw new Error("[SixbQuickBooks] clientSecret must be a string.")
+  requireInProduction("SixbQuickBooks", {
+    clientId: options.clientId,
+    clientSecret: options.clientSecret,
+  })
+
   if (options.environment !== "sandbox" && options.environment !== "production")
     throw new Error("[SixbQuickBooks] environment must be sandbox or production.")
   for (const [name, value, minimum] of [

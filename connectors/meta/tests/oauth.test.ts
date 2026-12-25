@@ -187,7 +187,6 @@ describe("Meta OAuth authorization", () => {
     [{ ...options, scopes: ["pages_show_list"] }, "exactly one of configId or scopes"],
     [{ appId: "app-id", appSecret: "app-secret", scopes: [] }, "at least one permission"],
     [{ appId: "app-id", appSecret: "app-secret", scopes: ["a b"] }, "single permission"],
-    [{ ...options, configId: "" }, "configId must not be empty"],
   ])("rejects invalid login options %#", (invalid, message) => {
     expect(() => meta(invalid as MetaOAuthConnectorOptions)).toThrow(message)
   })
@@ -221,6 +220,23 @@ describe("Meta OAuth authorization", () => {
       }
     }
     expect(calls).toHaveLength(0)
+  })
+
+  test.each([
+    ["Pages", {}],
+    ["Instagram", { accounts: "instagram" }],
+  ])("loads %s sign-in with an absent configId, which signing in names", (_label, login) => {
+    for (const configId of [undefined, ""]) {
+      const { authentication } = meta({
+        ...options,
+        ...login,
+        configId,
+      } as unknown as MetaOAuthConnectorOptions)
+
+      expect(() =>
+        authentication.authorizationUrl({ ...context, redirectUri }, { state: "state-1" })
+      ).toThrow("configId must not be empty")
+    }
   })
 
   test("exchanges the code for a long-lived grant holding every granted Page token", async () => {

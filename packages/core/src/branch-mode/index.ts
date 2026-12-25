@@ -13,4 +13,5 @@ export {
 } from "./mode"
 export { type BranchedProviders, openOnBranch } from "./opened"
 export { branchRefusal, branchRefusals } from "./refusals"
+export { requireInProduction } from "./required-settings"
 export { namespaceBroker } from "./transport"

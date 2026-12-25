@@ -81,7 +81,7 @@ describe("requests", () => {
   })
 
   test("reject invalid account IDs before any request", () => {
-    expect(() => ctm({ accessKey: "key", secretKey: "secret", accountId: Number.NaN })).toThrow(
+    expect(() => ctm({ accessKey: "key", secretKey: "secret", accountId: -1 })).toThrow(
       CtmConfigurationError
     )
   })

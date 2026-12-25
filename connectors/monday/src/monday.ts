@@ -1,4 +1,5 @@
 import { rest } from "@sixb/connector-rest"
+import { requireInProduction } from "@sixb/core"
 import { createMondayClient } from "./client"
 import { retryDelay } from "./errors"
 import { createMondayHttp } from "./http"
@@ -16,6 +17,8 @@ export function monday(options: MondayConnectorOptions): MondayConnector {
   if (!options || typeof options !== "object") throw new Error("[SixbMonday] options are required.")
   // Left out or blank, the first call reports it: a project loads without the token.
   if (typeof options.token !== "function" && !absent(options.token)) token(options.token)
+  requireInProduction("SixbMonday", { token: options.token })
+
   const timeoutMs = integer(options.timeoutMs ?? 30_000, "timeoutMs", 1, 2_147_483_647)
   const minDelayMs = integer(options.minDelayMs ?? 100, "minDelayMs", 0, 2_147_483_647)
   const maxRetries = integer(options.maxRetries ?? 2, "maxRetries", 0, 10)

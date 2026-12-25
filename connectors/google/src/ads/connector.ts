@@ -1,5 +1,5 @@
 import { rest } from "@sixb/connector-rest"
-import type { ConnectorAdapter, ConnectorContext } from "@sixb/core"
+import { type ConnectorAdapter, type ConnectorContext, requireInProduction } from "@sixb/core"
 import { assertCredentials, createTokenSource } from "../auth"
 import { createGoogleAdsClient, type GoogleAdsClient } from "./client"
 import { createGoogleAdsHttp } from "./http"
@@ -21,7 +21,14 @@ export type GoogleAdsConnector = ConnectorAdapter<"google-ads", GoogleAdsClient>
 /** Read-only Google Ads reporting connector for one manager-account hierarchy. */
 export function googleAds(options: GoogleAdsConnectorOptions): GoogleAdsConnector {
   assertGoogleAdsScope(options.auth)
-  const loginCustomerId = normalizeCustomerId(options.loginCustomerId, "loginCustomerId")
+  // Left out or blank, connecting reports it: a project loads without the ID.
+  if (options.loginCustomerId?.trim()) {
+    normalizeCustomerId(options.loginCustomerId, "loginCustomerId")
+  }
+  requireInProduction("SixbGoogleAds", {
+    developerToken: options.developerToken,
+    loginCustomerId: options.loginCustomerId,
+  })
   const apiVersion = options.apiVersion ?? DEFAULT_GOOGLE_ADS_API_VERSION
   assertMajorApiVersion(apiVersion)
   const baseUrl = versionedBaseUrl(options.baseUrl ?? DEFAULT_GOOGLE_ADS_BASE_URL, apiVersion)
@@ -34,6 +41,7 @@ export function googleAds(options: GoogleAdsConnectorOptions): GoogleAdsConnecto
       assertNonEmpty(options.developerToken, "developerToken")
       assertCredentials(options.auth)
       const developerToken = options.developerToken.trim()
+      const loginCustomerId = normalizeCustomerId(options.loginCustomerId, "loginCustomerId")
 
       const api = await rest({
         baseUrl,

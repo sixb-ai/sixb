@@ -54,6 +54,7 @@ function createOrganicAuthentication(
     pkce: "disabled",
     authorizationUrl(context, input) {
       assertClient(options)
+      assertNonEmpty(options.authorizationUrl, "authorizationUrl")
       const url = new URL(options.authorizationUrl)
       if (url.protocol !== "https:") {
         throw new Error("[SixbTikTok] authorizationUrl must use HTTPS.")

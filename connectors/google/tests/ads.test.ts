@@ -74,6 +74,8 @@ describe("googleAds configuration", () => {
     for (const [absent, message] of [
       [{ developerToken: undefined }, "developerToken must not be empty"],
       [{ developerToken: "  " }, "developerToken must not be empty"],
+      [{ loginCustomerId: undefined }, "loginCustomerId must be a 10-digit"],
+      [{ loginCustomerId: "" }, "loginCustomerId must be a 10-digit"],
       [{ auth: { serviceAccountKey, scopes: [GOOGLE_ADS_SCOPE] } }, "serviceAccountKey must"],
     ] as [Partial<GoogleAdsConnectorOptions>, string][]) {
       const adapter = googleAds(options(absent))

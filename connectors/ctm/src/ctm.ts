@@ -6,6 +6,7 @@ import {
 } from "@sixb/connector-rest"
 import {
   type ConnectorAdapter,
+  requireInProduction,
   resolveWebhookVerification,
   type WebhookDefinition,
 } from "@sixb/core"
@@ -16,6 +17,7 @@ import type {
   CtmClient,
   CtmConnectorOptions,
   CtmCredentialResolver,
+  CtmId,
   CtmRequestMethod,
   CtmRetryContext,
   CtmRetryPolicy,
@@ -48,10 +50,15 @@ export type CtmConnector = ConnectorAdapter<"ctm", CtmClient>
 export function ctm(options: CtmConnectorOptions): CtmConnector {
   assertCredentialResolver(options.accessKey, "accessKey")
   assertCredentialResolver(options.secretKey, "secretKey")
+  requireInProduction(
+    "SixbCtm",
+    { accessKey: options.accessKey, secretKey: options.secretKey },
+    { accountId: options.accountId }
+  )
 
-  if (options.accountId !== undefined) {
-    pathId(options.accountId, "accountId", CtmConfigurationError)
-  }
+  // Read from an unset variable, it is no account: the client asks for one where it needs it.
+  const accountId = isAccountGiven(options.accountId) ? options.accountId : undefined
+  if (accountId !== undefined) pathId(accountId, "accountId", CtmConfigurationError)
 
   const restAdapter = rest({
     baseUrl: normalizeBaseUrl(options.baseUrl ?? DEFAULT_BASE_URL),
@@ -88,7 +95,7 @@ export function ctm(options: CtmConnectorOptions): CtmConnector {
 
       const restClient = await restAdapter.connect(context)
 
-      return createCtmClient(createCtmHttp(restClient), options.accountId)
+      return createCtmClient(createCtmHttp(restClient), accountId)
     },
   }
 }
@@ -136,6 +143,11 @@ function toCtmRetryContext(context: RestRetryContext): CtmRetryContext {
     response: context.response,
     error: context.error,
   }
+}
+
+function isAccountGiven(accountId: CtmId | undefined): boolean {
+  if (typeof accountId === "string") return accountId.trim() !== ""
+  return accountId !== undefined && !Number.isNaN(accountId)
 }
 
 function assertReliabilityOptions(options: CtmConnectorOptions): void {

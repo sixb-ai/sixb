@@ -1,6 +1,7 @@
 import { type RestRetryContext, type RestRetryPolicy, rest } from "@sixb/connector-rest"
 import {
   type ConnectorAdapter,
+  requireInProduction,
   resolveWebhookVerification,
   type WebhookDefinition,
 } from "@sixb/core"
@@ -22,28 +23,34 @@ const DEFAULT_MAX_RETRIES = 2
 
 /** Unipile v1 connector for messaging and LinkedIn outreach. */
 export function unipile(options: UnipileConnectorOptions): UnipileConnector {
-  const { apiBaseUrl, dsn } = normalizeDsn(options.dsn)
+  // Left out or blank, connecting reports it: a project loads without the DSN.
+  if (options.dsn?.trim()) normalizeDsn(options.dsn)
   assertTokenResolver(options.accessToken)
+  requireInProduction(
+    "SixbUnipile",
+    { dsn: options.dsn, accessToken: options.accessToken },
+    { webhookSecret: options.webhookSecret }
+  )
   assertOptionalPositive(options.timeoutMs, "timeoutMs")
   assertOptionalNonNegative(options.minDelayMs, "minDelayMs")
-
-  const restAdapter = rest({
-    baseUrl: apiBaseUrl,
-    headers: async () => ({
-      "X-API-KEY": await resolveToken(options.accessToken),
-      Accept: "application/json",
-    }),
-    timeoutMs: options.timeoutMs,
-    minDelayMs: options.minDelayMs,
-    retry: toRestRetryPolicy(options.retry),
-  })
 
   return {
     type: "unipile",
     webhooks: collectWebhooks(options),
     async connect(context) {
       assertRetryPolicy(options.retry)
-      const restClient = await restAdapter.connect(context)
+      const { apiBaseUrl, dsn } = normalizeDsn(options.dsn)
+
+      const restClient = await rest({
+        baseUrl: apiBaseUrl,
+        headers: async () => ({
+          "X-API-KEY": await resolveToken(options.accessToken),
+          Accept: "application/json",
+        }),
+        timeoutMs: options.timeoutMs,
+        minDelayMs: options.minDelayMs,
+        retry: toRestRetryPolicy(options.retry),
+      }).connect(context)
       return createUnipileClient(createUnipileHttp(restClient), {
         dsn,
         webhookSecret: options.webhookSecret?.trim() ? options.webhookSecret : undefined,

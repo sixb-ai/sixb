@@ -5,6 +5,7 @@ import {
   type ConnectorOAuthCredentials,
   ConnectorOAuthError,
   type ConnectorOAuthErrorKind,
+  requireInProduction,
 } from "@sixb/core"
 import { isAbsent } from "./app-auth"
 import { githubWebOrigin } from "./http"
@@ -29,6 +30,11 @@ export function createGitHubOAuth(options: GitHubOAuthOptions, apiBaseUrl: URL):
   // Malformed credentials fail here; absent ones fail on use, so a project loads without them.
   if (!isAbsent(options.clientId)) parseClientId(options.clientId, "oauth.clientId")
   if (!isAbsent(options.clientSecret)) parseSecret(options.clientSecret, "oauth.clientSecret")
+  requireInProduction("SixbGitHub", {
+    "oauth.clientId": options.clientId,
+    "oauth.clientSecret": options.clientSecret,
+  })
+
   const client = () => {
     const clientId = parseClientId(options.clientId, "oauth.clientId")
     const clientSecret = parseSecret(options.clientSecret, "oauth.clientSecret")

@@ -1,3 +1,4 @@
+import { requireInProduction } from "@sixb/core"
 import { GoogleAuthError } from "../errors"
 import { isRecord } from "../guards"
 import { formatOAuthError, readJsonSafe } from "./token-response"
@@ -29,6 +30,11 @@ export function createServiceAccountTokenSource(
 ): TokenSource {
   // A malformed key fails here; an absent one fails on the first token, so a project loads without.
   const key = parseKey(keyInput)
+  requireInProduction("SixbGoogle", {
+    "serviceAccountKey.client_email": key?.client_email,
+    "serviceAccountKey.private_key": key?.private_key,
+  })
+
   const now = deps.now ?? (() => Date.now())
   const exchange =
     deps.exchange ?? ((nowMs: number) => exchangeToken(completeKey(key), scopes, subject, nowMs))

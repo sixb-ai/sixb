@@ -4,7 +4,7 @@ import {
   rest,
   shouldRetryRestRequest,
 } from "@sixb/connector-rest"
-import type { ConnectorAdapter } from "@sixb/core"
+import { type ConnectorAdapter, requireInProduction } from "@sixb/core"
 import { createAceIotClient } from "./client"
 import { AceIotConfigurationError } from "./errors"
 import { createAceIotHttp } from "./http"
@@ -24,6 +24,7 @@ export type AceIotConnector = ConnectorAdapter<"ace-iot", AceIotClient>
 
 export function aceIot(options: AceIotConnectorOptions): AceIotConnector {
   assertApiKeyResolver(options.apiKey)
+  requireInProduction("SixbAceIot", { apiKey: options.apiKey })
 
   const restAdapter = rest({
     baseUrl: normalizeBaseUrl(options.baseUrl ?? DEFAULT_BASE_URL),

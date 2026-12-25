@@ -1,6 +1,7 @@
 import { type RestRetryContext, type RestRetryPolicy, rest } from "@sixb/connector-rest"
 import {
   type ConnectorAdapter,
+  requireInProduction,
   resolveWebhookVerification,
   type WebhookDefinition,
 } from "@sixb/core"
@@ -36,6 +37,7 @@ export type MercuryConnector = ConnectorAdapter<"mercury", MercuryClient>
  */
 export function mercury(options: MercuryConnectorOptions): MercuryConnector {
   assertTokenResolver(options.accessToken)
+  requireInProduction("SixbMercury", { accessToken: options.accessToken })
 
   const restAdapter = rest({
     baseUrl: normalizeBaseUrl(options.baseUrl ?? DEFAULT_BASE_URL),

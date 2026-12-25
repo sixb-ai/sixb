@@ -1,3 +1,4 @@
+import { requireInProduction } from "@sixb/core"
 import type { SamsaraConnectorOptions } from "./types"
 import { integer, nonEmpty } from "./validation"
 
@@ -18,6 +19,7 @@ export function resolveSamsaraOptions(options: SamsaraConnectorOptions): Resolve
   // Left out or blank, the first call reports it: a project loads without the token.
   if (token !== undefined && typeof token !== "string" && typeof token !== "function")
     usableToken(token)
+  requireInProduction("SixbSamsara", { token })
 
   return {
     async token() {

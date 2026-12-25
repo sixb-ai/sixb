@@ -5,6 +5,7 @@ import {
   type ConnectorOAuthCredentials,
   ConnectorOAuthError,
   type ConnectorOAuthErrorKind,
+  requireInProduction,
 } from "@sixb/core"
 import { GoogleAuthError } from "../errors"
 import { isRecord } from "../guards"
@@ -50,6 +51,11 @@ export function createGoogleOAuth(options: GoogleOAuthOptions): GoogleOAuth {
       throw new GoogleAuthError(`oauth.${field} must be a string.`)
     }
   }
+  requireInProduction("SixbGoogle", {
+    "oauth.clientId": options.clientId,
+    "oauth.clientSecret": options.clientSecret,
+  })
+
   const client = () => ({
     clientId: clientCredential(options.clientId, "oauth.clientId"),
     clientSecret: clientCredential(options.clientSecret, "oauth.clientSecret"),

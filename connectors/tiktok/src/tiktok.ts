@@ -1,8 +1,9 @@
-import type {
-  ConnectorAccountCandidate,
-  ConnectorContext,
-  ConnectorOAuthCredentials,
-  OAuthConnectorAdapter,
+import {
+  type ConnectorAccountCandidate,
+  type ConnectorContext,
+  type ConnectorOAuthCredentials,
+  type OAuthConnectorAdapter,
+  requireInProduction,
 } from "@sixb/core"
 import { createAdsClient } from "./ads/client"
 import { createDisplayClient } from "./display/client"
@@ -185,10 +186,11 @@ function validateOptions(options: TiktokConnectorOptions): void {
     }
   }
 
-  if (options.api === "organic") {
-    assertNonEmpty(options.authorizationUrl, "authorizationUrl")
-    return
-  }
+  requireInProduction("SixbTikTok", {
+    ...clientCredentials(options),
+    ...(options.api === "organic" ? { authorizationUrl: options.authorizationUrl } : {}),
+  })
+  if (options.api === "organic") return
 
   if (options.api === "display") {
     const scopes = options.scopes

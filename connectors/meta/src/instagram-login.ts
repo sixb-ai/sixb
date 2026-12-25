@@ -4,6 +4,7 @@ import {
   type ConnectorOAuth2Authentication,
   type ConnectorOAuthCredentials,
   ConnectorOAuthError,
+  requireInProduction,
 } from "@sixb/core"
 import { assertNonEmpty } from "./http"
 import {
@@ -44,7 +45,7 @@ export function createMetaInstagramAuthentication(
   endpoints: MetaOAuthEndpoints
 ): ConnectorOAuth2Authentication {
   assertAppOptions(options)
-  assertNonEmpty(options.configId, "configId")
+  requireInProduction("SixbMeta", { configId: options.configId })
 
   return {
     type: "oauth2",
@@ -53,6 +54,8 @@ export function createMetaInstagramAuthentication(
 
     authorizationUrl(context, input) {
       requireApp(options)
+      assertNonEmpty(options.configId, "configId")
+
       const url = new URL(`${FACEBOOK_DIALOG_HOST}/${endpoints.graphVersion}/dialog/oauth`)
       url.searchParams.set("client_id", options.appId)
       url.searchParams.set("redirect_uri", context.redirectUri)

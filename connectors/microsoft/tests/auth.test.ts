@@ -186,6 +186,7 @@ describe("Microsoft application authentication", () => {
   })
 
   test.each([
+    ["no tenant ID", { ...auth, tenantId: undefined }, "tenantId must not be empty"],
     ["no client ID", { ...auth, clientId: undefined }, "clientId must not be empty"],
     ["no client secret", { ...auth, clientSecret: undefined }, "clientSecret must not be empty"],
     ["a blank client secret", { ...auth, clientSecret: " " }, "clientSecret must not be empty"],

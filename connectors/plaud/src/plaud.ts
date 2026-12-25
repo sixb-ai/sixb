@@ -1,3 +1,4 @@
+import { requireInProduction } from "@sixb/core"
 import { createPlaudClient } from "./client"
 import { createHttp } from "./http"
 import { createPlaudOAuth } from "./oauth"
@@ -13,6 +14,8 @@ export function plaud(input: PlaudConnectorOptions): PlaudConnector {
   // Left out or blank, signing in and refreshing report it: a project loads without it.
   if (options.clientId !== undefined && typeof options.clientId !== "string")
     throw new Error("[SixbPlaud] clientId must be a string.")
+  requireInProduction("SixbPlaud", { clientId: options.clientId })
+
   integer(options.timeoutMs ?? 30_000, 1, "timeoutMs")
   integer(options.maxRetries ?? 2, 0, "maxRetries")
   integer(options.minDelayMs ?? 0, 0, "minDelayMs")

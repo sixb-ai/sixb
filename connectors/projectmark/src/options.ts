@@ -1,3 +1,4 @@
+import { requireInProduction } from "@sixb/core"
 import type { ProjectMarkConnectorOptions } from "./types"
 import { integer, nonEmpty } from "./validation"
 
@@ -20,6 +21,7 @@ export function resolveProjectMarkOptions(
   // Left out or blank, the first call reports it: a project loads without the token.
   if (token !== undefined && typeof token !== "string" && typeof token !== "function")
     usableToken(token)
+  requireInProduction("SixbProjectMark", { token })
 
   return {
     async token() {

@@ -69,6 +69,7 @@ to do instead (`refusals.ts`). Nothing turned off is a silent no-op. The HTTP AP
 | Cron schedules off, with a startup notice; `sixb schedules run <id>` (`POST /api/schedules/:scheduleId/runs`, `sixb.schedules.run`) runs one now, and refuses one that starts a sync | `SixbHost.startMaintenance`, `SchedulesRuntime.run` | Nothing starts on its own clock. A sync's dispatch would refuse it only after the run was accepted, out of the caller's sight |
 | Event schedules on | Orchestrator routes, untouched | Rule → workflow chains stay testable, inside the branch |
 | Syncs off: a trigger's dispatch and a requested run are refused | `SyncRunDispatcher.dispatch`, `requestSyncRun` | Production's data reaches the branch through the copy. The orchestrator reports a refused trigger to `onError` once and drops it |
+| A connector's settings and the sign-in's not asked for as the project loads, nor the key that seals OAuth connections; production refuses to start without them | `requireInProduction` (`required-settings.ts`), `resolveWebhookVerification`, `connectorCredentialProtector` | A branch uses none of them: its project's `preview` values need not hold them |
 | Inbound webhooks refused before a run is admitted | `registerWebhookRoutes` (server) | Providers call production |
 | Directory checks off, and refused when called | `SixbHost.directoryPasses`, `AuthRuntime.checkDirectory` | They suspend people |
 | No invitation and no sign-in link emailed | `withoutEmails` in `auth/runtime.ts` | A branch's members are production's people |

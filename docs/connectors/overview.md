@@ -22,6 +22,11 @@ export const billing = defineConnector("billing", rest({
 
 Sixb creates the client on first use and reuses it.
 
+When a library connector is missing a key, or another setting it reads from your environment,
+production refuses to start and names it. `sixb dev` and [branches](../deployment/branches.md) start
+without it, and only using the connector fails. A webhook's secret is needed in `sixb dev` too, since
+its route would accept requests from anyone.
+
 ## Custom connectors
 
 If your system isn't in the library, define a custom adapter. Its `connect()` function returns
@@ -46,6 +51,15 @@ export const billing = defineConnector("billing", {
 
 `createBillingClient` is your own client or SDK wrapper. Optionally provide `disconnect()` to
 close the client and release resources.
+
+To hold your adapter to the same rule as the library's, name what production can't do without where
+you create it:
+
+```ts
+import { requireInProduction } from "@sixb/core"
+
+requireInProduction("Billing", { token: process.env.BILLING_TOKEN })
+```
 
 ## Use a connector
 

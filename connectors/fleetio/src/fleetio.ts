@@ -6,6 +6,7 @@ import {
 } from "@sixb/connector-rest"
 import {
   type ConnectorAdapter,
+  requireInProduction,
   resolveWebhookVerification,
   type WebhookDefinition,
 } from "@sixb/core"
@@ -45,6 +46,10 @@ export type FleetioConnector = ConnectorAdapter<"fleetio", FleetioClient>
 export function fleetio(options: FleetioConnectorOptions): FleetioConnector {
   assertCredentialResolver(options.apiKey, "apiKey")
   assertCredentialResolver(options.accountToken, "accountToken")
+  requireInProduction("SixbFleetio", {
+    apiKey: options.apiKey,
+    accountToken: options.accountToken,
+  })
 
   const apiVersion = options.apiVersion ?? DEFAULT_API_VERSION
   if (!apiVersion.trim()) {

@@ -1,5 +1,6 @@
 import { ConfidentialClientApplication } from "@azure/msal-node"
 import type { RestClient } from "@sixb/connector-rest"
+import { requireInProduction } from "@sixb/core"
 import { MicrosoftAuthError, MicrosoftConfigurationError } from "../errors"
 import { isRecord } from "../guards"
 import { withSignal } from "../lifetime"
@@ -22,19 +23,31 @@ export function validateAuthOptions(auth: MicrosoftAuthOptions): void {
       throw new MicrosoftConfigurationError("auth.token must be a function.")
     return
   }
-  assertSpecificTenant(nonEmpty(auth.tenantId, "tenantId"))
+  if (auth.tenantId?.trim()) assertSpecificTenant(auth.tenantId)
   for (const field of ["clientId", "clientSecret"] as const) {
     if (auth[field] !== undefined && typeof auth[field] !== "string")
       throw new MicrosoftConfigurationError(`${field} must be a string.`)
   }
   const thumbprint = auth.clientCertificate?.thumbprintSha256
   if (thumbprint?.trim()) assertThumbprint(thumbprint)
+
+  requireInProduction("SixbMicrosoft", {
+    tenantId: auth.tenantId,
+    clientId: auth.clientId,
+    ...(auth.clientCertificate
+      ? {
+          "clientCertificate.thumbprintSha256": thumbprint,
+          "clientCertificate.privateKey": auth.clientCertificate.privateKey,
+        }
+      : { clientSecret: auth.clientSecret }),
+  })
 }
 
 /** Everything a token request needs, checked when connecting. */
 function validateAuth(auth: MicrosoftAuthOptions): void {
   if (auth.token !== undefined) return
 
+  assertSpecificTenant(nonEmpty(auth.tenantId, "tenantId"))
   nonEmpty(auth.clientId, "clientId")
   if (auth.clientCertificate) {
     assertThumbprint(auth.clientCertificate.thumbprintSha256)

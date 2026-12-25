@@ -11,6 +11,7 @@ import {
   defineWorkflowStep,
   events,
   prop,
+  requireInProduction,
   resolveWebhookVerification,
   type ScheduleDefinition,
   type SixbErrorContext,
@@ -26,7 +27,7 @@ import { isSixbError } from "../../src/errors/internal"
 import { InMemoryLakeStorage, type LakeMaintenance } from "../../src/lake-storage"
 import { SyncRunDispatcher } from "../../src/syncs/run-dispatch"
 import { createTestSixb } from "../../src/testing"
-import { rejectionOf } from "../connector-connections.fixture"
+import { createHarness, rejectionOf } from "../connector-connections.fixture"
 import { onBranch } from "../helpers/branchable"
 import { ON_BRANCH, ON_BRANCH_COPY } from "../helpers/on-branch"
 import { createTestRuntimeDeps, waitFor } from "../test-runtime-deps"
@@ -101,6 +102,36 @@ describe("connectors on a branch", () => {
     expectRefusal(error, "connector 'erp'")
     expect(connects).toBe(0)
   })
+
+  // The project's `preview` values hold no key a branch has no use for. Guard check: drop
+  // `hostBranch()` from `requireInProduction` (`branch-mode/required-settings.ts`).
+  test("load without their settings, though a branch runs as production does", () => {
+    const nodeEnv = process.env.NODE_ENV
+    process.env.NODE_ENV = "production"
+    try {
+      expect(() => requireInProduction("SixbAcme", { apiKey: undefined })).not.toThrow()
+    } finally {
+      process.env.NODE_ENV = nodeEnv
+    }
+  })
+
+  // The key seals the tokens of connected accounts, which a branch has none of. Guard check: drop
+  // the branch from `connectorCredentialProtector` (`connectors/credentials.ts`): a project with one
+  // OAuth connector does not start on a branch.
+  test("load without the key that seals OAuth connections", async () => {
+    const { connector } = createHarness()
+    const deps = createTestRuntimeDeps()
+    Object.defineProperty(deps.storage.connectorConnections, "durability", { value: "durable" })
+
+    for (const encryptionKey of [undefined, ""]) {
+      const host = await branchHost({
+        ...deps,
+        connectors: [connector],
+        ...(encryptionKey === undefined ? {} : { connectorConnections: { encryptionKey } }),
+      })
+      expect(host.definitions.connectors.getById(connector.id)).toBe(connector)
+    }
+  })
 })
 
 describe("webhooks on a branch", () => {
@@ -121,6 +152,11 @@ describe("webhooks on a branch", () => {
       warnUnverifiedWebhook(subject, verification)
 
       expect(verification).toEqual({ allowUnverified: true })
+      for (const password of ["", undefined, null]) {
+        expect(
+          resolveWebhookVerification(subject, { credential: { username: "ada", password } })
+        ).toEqual({ allowUnverified: true })
+      }
       expect(warn).not.toHaveBeenCalled()
     } finally {
       warn.mockRestore()

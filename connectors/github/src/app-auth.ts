@@ -1,4 +1,5 @@
 import { createPrivateKey, type KeyObject, sign } from "node:crypto"
+import { requireInProduction } from "@sixb/core"
 import type { GitHubAppAuthOptions } from "./types/options"
 
 const GITHUB_API_VERSION = "2022-11-28"
@@ -21,6 +22,8 @@ export function createAppJwtSigner(options: {
   const configuredKey = isAbsent(options.privateKey)
     ? undefined
     : parseAppPrivateKey(options.privateKey)
+
+  requireInProduction("SixbGitHub", { appId: options.appId, privateKey: options.privateKey })
 
   const credentials = () => ({
     appId: configuredId ?? parseAppId(options.appId),
@@ -238,8 +241,10 @@ export function createAppInstallations(
   apiBaseUrl: URL
 ): AppInstallations {
   const signer = createAppJwtSigner(options)
-  const configured =
-    options.installationId === undefined ? undefined : parseInstallationId(options.installationId)
+  requireInProduction("SixbGitHub", {}, { installationId: options.installationId })
+  const configured = isAbsent(options.installationId)
+    ? undefined
+    : parseInstallationId(options.installationId)
   const sources = new Map<string, AppInstallationTokenSource>()
   const lookups = new Map<string, InstallationLookup>()
 

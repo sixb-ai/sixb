@@ -1,4 +1,4 @@
-import type { ConnectorContext } from "@sixb/core"
+import { type ConnectorContext, requireInProduction } from "@sixb/core"
 import { isAbortError, restRetryDelayMs, shouldRetryRestRequest } from "./helpers"
 import type {
   RestClient,
@@ -21,12 +21,15 @@ const safeMethods = new Set(["GET", "HEAD", "OPTIONS"])
  * cleanup, body replay safety, and one-time 401 refresh.
  */
 export function rest(options: RestConnectorOptions): RestConnector {
-  assertNonEmpty(options.baseUrl, "baseUrl")
+  requireInProduction("SixbRest", { baseUrl: options.baseUrl })
 
   return {
     type: "rest",
     webhooks: options.webhooks,
     connect(context: ConnectorContext) {
+      // Here rather than above: a project loads without the address.
+      assertNonEmpty(options.baseUrl, "baseUrl")
+
       return createRestClient(options, context)
     },
   }
@@ -334,7 +337,7 @@ function assertMinDelay(minDelayMs: number): void {
 }
 
 function assertNonEmpty(value: string, field: string): void {
-  if (!value.trim()) {
+  if (!value?.trim()) {
     throw new Error(`[SixbRest] ${field} must not be empty.`)
   }
 }

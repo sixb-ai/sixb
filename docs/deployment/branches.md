@@ -101,12 +101,13 @@ git ignores. Production never hands out a variable.
 | Production's `DATABASE_URL`, without its user and password | `postgres://db.example.com:5432/shop`: the copy's login takes their place. The same goes for the lake's catalog |
 | A storage key of the branches' own | It reads `<basePath>/`, and reads, writes and lists `<basePath>-branches/`. Same for the lake's `<dataPath>/` and `<dataPath>-branches/` |
 | A model key | Give it a limit: what an agent does on a branch is paid for |
-| `connectorConnections.encryptionKey` and the like | Any key made for branches: a branch holds none of production's connections |
 
-Leave out what branches should do without, such as a payment provider's key or a webhook's secret:
-`sixb dev --branch` says so and starts, and only what needs that key fails. It never falls back on
-your `.env`, except for `SIXB_…` variables, which set Sixb itself. One storage key serves every
-branch, so one branch can read the files another one wrote.
+Leave out what a branch has no use for: the keys of your connectors, their webhooks and their OAuth
+connections, and your sign-in's, since people come in through production. `sixb dev --branch` names
+what is missing and starts, and only what needs it fails. It never falls back on your `.env`, except
+for `SIXB_…` variables, which set Sixb itself: what `preview` lacks is unset, and a default in your
+code applies, as in a deployed preview. One storage key serves every branch, so one branch can read
+the files another one wrote.
 
 ## Work on a branch
 

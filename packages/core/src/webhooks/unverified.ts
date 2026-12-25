@@ -60,8 +60,7 @@ export function resolveWebhookVerification<TCredential>(
   options: { readonly credential?: TCredential; readonly allowUnverified?: boolean }
 ): WebhookVerification<TCredential> {
   const { credential } = options
-  const blank = typeof credential === "string" && credential.trim() === ""
-  if (credential && !blank) return { credential }
+  if (credential && !isBlank(credential)) return { credential }
 
   if (!options.allowUnverified && !hostBranch()) {
     const allow = subject.allowOption ? `, or pass ${subject.allowOption} to accept that` : ""
@@ -73,6 +72,17 @@ export function resolveWebhookVerification<TCredential>(
   }
 
   return { allowUnverified: true }
+}
+
+/**
+ * Whether a credential was read from a variable that is unset or empty: the string itself, or a field
+ * of it, such as a basic-auth password. A route would check requests against a value anyone can guess.
+ */
+function isBlank(credential: unknown): boolean {
+  if (typeof credential === "string") return credential.trim() === ""
+  if (typeof credential !== "object" || credential === null) return false
+
+  return Object.values(credential).some((field) => field == null || isBlank(field))
 }
 
 /**
