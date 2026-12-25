@@ -169,7 +169,7 @@ export function BranchBar({
           onClick={() => toggle(false)}
           aria-label={show}
           className={cn(
-            "box-content flex h-7 w-full shrink-0 items-center justify-center gap-1.5 px-4 pt-[env(safe-area-inset-top,0px)] text-[0.6875rem] outline-none focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:ring-inset sm:hidden",
+            "flex h-[calc(1.75rem+env(safe-area-inset-top,0px))] w-full shrink-0 items-center justify-center gap-1.5 px-4 pt-[env(safe-area-inset-top,0px)] text-[0.6875rem] outline-none focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:ring-inset sm:hidden",
             BAR_COLORS
           )}
         >
@@ -209,8 +209,9 @@ export function BranchBar({
       ref={bar}
       aria-label={messages.region(branch.name)}
       className={cn(
-        // Under an installed app's status bar it takes the safe area: pages below it don't.
-        "relative z-50 box-content flex h-11 w-full shrink-0 items-center gap-2 pt-[env(safe-area-inset-top,0px)] pl-3 text-[0.75rem] sm:h-8 sm:px-4",
+        // Under an installed app's status bar it takes the safe area: pages below it don't. As wide as
+        // its content box allows: a set width would push its last button off the screen.
+        "relative z-50 box-content flex h-11 shrink-0 items-center gap-2 pt-[env(safe-area-inset-top,0px)] pl-3 text-[0.75rem] sm:h-8 sm:px-4",
         BAR_COLORS
       )}
     >
