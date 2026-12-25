@@ -33,6 +33,9 @@ const BRANCHES_TABLE = "sixb_branches"
 const DROP_LOCK_TIMEOUT = "2s"
 const DROP_ATTEMPTS = 5
 
+/** How long it leaves whoever reads the branch before it looks again. */
+const DROP_PAUSE_MS = 1_000
+
 /** PostgreSQL truncates identifiers past this many bytes. */
 const POSTGRES_IDENTIFIER_BYTES = 63
 
@@ -341,6 +344,15 @@ class PostgresBranchCatalogs implements BranchCatalogs {
     const schema = this.schemaOf(name)
 
     for (let attempt = 1; ; attempt += 1) {
+      const last = attempt === DROP_ATTEMPTS
+
+      // Asked first: a parallel `pg_dump` gives up as soon as a drop waits in line for its tables.
+      if (await this.isRead(schema)) {
+        if (last) throw schemaInUse(schema)
+        await Bun.sleep(DROP_PAUSE_MS)
+        continue
+      }
+
       try {
         return await this.transaction(async (runtime) => {
           const recorded = await this.hasBranchesTable(runtime)
@@ -356,7 +368,7 @@ class PostgresBranchCatalogs implements BranchCatalogs {
         })
       } catch (error) {
         if (!isLockTimeout(error)) throw error
-        if (attempt === DROP_ATTEMPTS) throw schemaBeingRead(schema, error)
+        if (last) throw schemaInUse(schema, error)
         await this.endLockHolders(schema)
       }
     }
@@ -421,7 +433,28 @@ class PostgresBranchCatalogs implements BranchCatalogs {
     )
   }
 
-  /** Ends the branch's own sessions holding a lock in the schema, and any that writes there. */
+  /** Whether a session that isn't the branch's has the schema's tables locked, only to read them. */
+  private async isRead(schema: string): Promise<boolean> {
+    const readers = await this.connections.withAttachedRuntime((runtime) =>
+      this.query(
+        runtime,
+        `SELECT l.pid FROM pg_locks l
+        JOIN pg_class c ON c.oid = l.relation
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        JOIN pg_stat_activity a ON a.pid = l.pid
+        WHERE n.nspname = ${quoteSqlString(schema)} AND l.granted AND l.pid <> pg_backend_pid()
+          AND a.usesysid IS DISTINCT FROM n.nspowner
+        GROUP BY l.pid HAVING bool_and(l.mode = 'AccessShareLock')
+        LIMIT 1`
+      )
+    )
+    return readers.length > 0
+  }
+
+  /**
+   * Ends the branch's own sessions holding a lock in the schema, and any that writes there, but for
+   * those main's login may not end: autovacuum's, which gives way by itself, or a superuser's.
+   */
   private async endLockHolders(schema: string): Promise<void> {
     await this.connections.withAttachedRuntime((runtime) =>
       this.query(
@@ -433,6 +466,7 @@ class PostgresBranchCatalogs implements BranchCatalogs {
           JOIN pg_stat_activity a ON a.pid = l.pid
           WHERE n.nspname = ${quoteSqlString(schema)} AND l.granted
             AND (a.usesysid = n.nspowner OR l.mode <> 'AccessShareLock')
+            AND pg_has_role(a.usesysid, 'USAGE')
         ) AS sessions
         WHERE pid <> pg_backend_pid()`
       )
@@ -829,8 +863,7 @@ function isLockTimeout(error: unknown): boolean {
   return error instanceof Error && error.message.includes("due to lock timeout")
 }
 
-/** What outlasts every attempt only reads, and is not the branch's: the rest was ended. */
-function schemaBeingRead(schema: string, cause: unknown): LakeStorageError {
+function schemaInUse(schema: string, cause?: unknown): LakeStorageError {
   return new LakeStorageError(
     `[SixbDuckLake] The catalog's schema '${schema}' is not dropped yet: another session still reads it, such as a backup. Drop the branch again once that is done.`,
     { cause }
