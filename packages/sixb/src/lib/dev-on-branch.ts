@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process"
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
 import {
+  branchRunnerHere,
   CliError,
   currentGitBranch,
   HERE_SIGN_IN_SECRET_HEADER,
@@ -115,6 +116,7 @@ export async function openDevBranch(input: OpenDevBranchInput): Promise<DevBranc
 
   input.report({ kind: "waiting", text: `Opening your copy of ${name}…` })
   const api = await untilAborted((input.api ?? productionBranches)(), input.signal)
+  await assertNotRunningHere(api.apiUrl, name)
 
   const opened = await openCopyWhenMade({
     api,
@@ -421,6 +423,21 @@ export function openInBrowser(url: string): Promise<boolean> {
     const child = spawn(command, args, { stdio: "ignore" })
     child.once("error", () => resolve(false))
     child.once("exit", (code) => resolve(code === 0))
+  })
+}
+
+/**
+ * Refuses a second run of the branch on this computer. Production would take it for the first one
+ * started again after a crash, and give it the copy: both would write on it until the first one's
+ * next word, which stops it.
+ */
+async function assertNotRunningHere(productionApiUrl: string, branch: string): Promise<void> {
+  const pid = await branchRunnerHere(productionApiUrl, branch)
+  if (pid === null) return
+
+  throw new SixbCliError(`[SixbDev] This computer runs ${branch} already (pid ${pid}).`, {
+    remediation:
+      "Open it with `sixb preview --local`, or stop that `sixb dev --branch` before you run it again.",
   })
 }
 

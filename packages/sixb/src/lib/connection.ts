@@ -39,6 +39,50 @@ export interface SignedOut {
   readonly message?: string
 }
 
+/** A client with a profile's credential: a sign-in is refreshed as it goes, a token sent as it is. */
+export function clientOf({
+  apiUrl,
+  profile,
+  token,
+  tokenSource,
+}: ResolvedProfile): Pick<Connection, "client" | "authorization"> {
+  if (tokenSource === "session" && profile !== undefined) {
+    const store = profileSessionStore(profile)
+    return {
+      client: createSixbClient({ baseUrl: apiUrl, auth: { kind: "session", store } }),
+      authorization: async () => {
+        const access = await getSixbSessionAccessToken({ baseUrl: apiUrl, store })
+        return access ? `Bearer ${access}` : ""
+      },
+    }
+  }
+
+  return {
+    client: createSixbClient({
+      baseUrl: apiUrl,
+      auth: token ? { kind: "bearer", token } : { kind: "none" },
+    }),
+    authorization: async () => (token ? `Bearer ${token}` : ""),
+  }
+}
+
+/**
+ * A client with the CLI's credential, a sign-in or a token. Nobody is asked who they are first, which
+ * only a sign-in answers: each route says whom it refuses.
+ */
+export async function signedInClient(
+  input: { readonly apiUrl?: string; readonly profile?: string; readonly token?: string },
+  signInFirst: (apiUrl: string, reason?: string) => Error
+): Promise<Pick<Connection, "apiUrl" | "client">> {
+  const resolved = await resolveProfile(input).catch((error: unknown) => {
+    if (!(error instanceof CliError)) throw error
+    throw signInFirst(input.apiUrl ?? "", error.message)
+  })
+  if (!resolved.token) throw signInFirst(resolved.source === "default" ? "" : resolved.apiUrl)
+
+  return { apiUrl: resolved.apiUrl, client: clientOf(resolved).client }
+}
+
 /** Connect as the CLI's current profile, as every `sixb` command does. */
 export async function connect(input: {
   readonly apiUrl?: string
@@ -60,24 +104,7 @@ export async function connect(input: {
   if (!resolved.apiUrl) return { apiUrl: "", reason: "signed-out" }
 
   const profile = resolved.profile
-  const viaSession = resolved.tokenSource === "session" && profile !== undefined
-  const client = createSixbClient({
-    baseUrl: resolved.apiUrl,
-    auth: viaSession
-      ? { kind: "session", store: profileSessionStore(profile) }
-      : resolved.token
-        ? { kind: "bearer", token: resolved.token }
-        : { kind: "none" },
-  })
-  const authorization = viaSession
-    ? async () => {
-        const token = await getSixbSessionAccessToken({
-          baseUrl: resolved.apiUrl,
-          store: profileSessionStore(profile),
-        })
-        return token ? `Bearer ${token}` : ""
-      }
-    : async () => (resolved.token ? `Bearer ${resolved.token}` : "")
+  const { client, authorization } = clientOf(resolved)
 
   try {
     const [project, session] = await Promise.all([
