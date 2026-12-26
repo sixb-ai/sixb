@@ -30,6 +30,35 @@ export interface DeployConfig {
    * Needs the web service with the app enabled.
    */
   readonly shares?: DeploySharesConfig
+  /**
+   * Runs the project's git branches beside production, each on its own copy of production's data:
+   * `sixb deploy --preview <branch>` ships one. Without it, branches run on people's computers only.
+   */
+  readonly previews?: DeployPreviewsConfig
+}
+
+export interface DeployPreviewsConfig {
+  /**
+   * Where previews run: an account of their own, on production's server or another one. A branch's
+   * code can read what its account can, so production's own account is refused.
+   */
+  readonly target: DeployTarget
+  /**
+   * Serves each preview at `<branch>.<domain>`. A domain apart from production's, such as
+   * `shop-previews.dev`: a browser would send production's cookies to a preview on the same site.
+   */
+  readonly domain: string
+  /** How many previews run at once. Each takes 18 database connections. Defaults to 3. */
+  readonly max?: number
+  /** What each preview may use of its machine. */
+  readonly limits?: DeployPreviewLimits
+}
+
+export interface DeployPreviewLimits {
+  /** Memory for the preview's processes together, such as `"2G"`, the default. */
+  readonly memory?: string
+  /** CPU cores, such as `1` or `0.5`. Without it, a preview shares the machine's. */
+  readonly cpu?: number
 }
 
 export interface DeploySharesConfig {
@@ -154,6 +183,13 @@ export interface DeployTarget {
    * exit code; rejects only when the target cannot run it.
    */
   run?(script: DeployScript, context: DeployOperationContext): Promise<number>
+  /**
+   * Takes a preview off the target: its processes, routes and files. Does nothing for one that is
+   * not there. A target without it runs no previews.
+   */
+  destroy?(context: DeployPreviewContext): Promise<void>
+  /** The deployment's previews on the target. */
+  previews?(context: Pick<DeployOperationContext, "name">): Promise<readonly DeployPreviewStatus[]>
 }
 
 export interface DeployCheck {
@@ -212,6 +248,24 @@ export interface DeployRelease {
   readonly services: readonly DeployReleaseService[]
   /** The share domain: its `/api` and `/ws` reach the API, everything else the app. */
   readonly shares?: DeploySharesConfig
+  /** Set when the release is a branch's preview, not the deployment itself. */
+  readonly preview?: DeployReleasePreview
+}
+
+export interface DeployReleasePreview extends DeployPreview {
+  /** How many previews the target may run at once, this one included. */
+  readonly max: number
+  /** Memory for the preview's processes together, such as `"2G"`. */
+  readonly memory: string
+  /** CPU cores the preview's processes may use together. */
+  readonly cpu?: number
+}
+
+/** A branch's preview, by its git branch and the name it takes in files, units and domains. */
+export interface DeployPreview {
+  readonly branch: string
+  /** Lowercase letters, digits and hyphens. */
+  readonly namespace: string
 }
 
 export interface DeployCommand {
@@ -265,6 +319,12 @@ export interface DeploySourceArchive {
 export interface DeployOperationContext {
   /** The deployment's `name`, which a target may run several of. */
   readonly name: string
+  /** The branch's preview to act on, in place of the deployment itself. */
+  readonly preview?: DeployPreview
+}
+
+export interface DeployPreviewContext extends DeployOperationContext {
+  readonly preview: DeployPreview
 }
 
 export interface DeployContext extends DeployOperationContext {
@@ -287,7 +347,14 @@ export interface DeployStatus {
   readonly processes: readonly DeployProcessStatus[]
 }
 
+export interface DeployPreviewStatus extends DeployPreview {
+  /** The release it runs. */
+  readonly release: DeployRecord
+}
+
 export interface DeployRecord {
+  /** The git branch, for a preview's release. */
+  readonly branch?: string
   readonly commit: string
   readonly ref: string
   readonly deployedAt: string

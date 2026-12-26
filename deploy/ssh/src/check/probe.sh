@@ -53,6 +53,20 @@ others="$(
 )"
 fact deployments.others "${others% }"
 
+# The deployment itself, which never shares its account with its previews
+fact deployments.own "$(yes_no test -e "$HOME/$SIXB_NAME/deploy/release.json")"
+
+# Previews: the ones that run a release here, and what systemd lets the account cap them with
+previews=""
+for record in "$HOME/$SIXB_NAME"/previews/*/deploy/release.json; do
+  [ -e "$record" ] || continue
+  preview="${record%/deploy/release.json}"
+  previews="$previews ${preview##*/}"
+done
+fact previews.deployed "${previews# }"
+user_manager="user.slice/user-$(id -u).slice/user@$(id -u).service"
+fact limits.controllers "$(cat "/sys/fs/cgroup/$user_manager/cgroup.controllers" 2> /dev/null)"
+
 # Settings: the token a deploy pulls .env with, or the .env kept on the server
 file_fact() {
   if [ -f "$2" ]; then fact "$1" "$(stat -c '%a %s' "$2")"; else fact "$1" missing; fi

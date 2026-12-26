@@ -19,6 +19,9 @@ import {
   BranchListResponseSchema,
   BranchNameBodySchema,
   BranchNameQuerySchema,
+  BranchPreviewClosedResponseSchema,
+  BranchPreviewDeployedBodySchema,
+  BranchPreviewOpenResponseSchema,
   BranchSchema,
   BranchSignInResponseSchema,
 } from "../schemas/branches"
@@ -342,6 +345,88 @@ export function registerHostedBranchRoutes(app: Elysia, host: SixbHostView) {
         },
       }
     )
+    .post(
+      "/api/branches/previews/open",
+      async (context) => {
+        try {
+          const result = await requireRequestSixb(context).branches.previews.open(context.body.name)
+          if (result.status === "waiting") {
+            context.set.status = 202
+            return { ...result, copy: serializeCopy(result.copy) }
+          }
+
+          // It carries the copy's login and the preview's key.
+          context.set.headers["cache-control"] = "no-store"
+          return {
+            status: result.status,
+            opened: { ...result.opened, takenAt: result.opened.takenAt.toISOString() },
+          }
+        } catch (error) {
+          return handleRouteError(error, context.set)
+        }
+      },
+      {
+        body: BranchNameBodySchema,
+        response: {
+          200: BranchPreviewOpenResponseSchema,
+          202: BranchCopyWaitingResponseSchema,
+          ...errors,
+        },
+        detail: {
+          summary: "Open a preview's copy of production, to deploy the preview on it",
+          description:
+            "What `sixb deploy --preview` runs the branch's code with. While production makes the copy, it answers 202 with how long to wait.",
+          tags: [OPENAPI_TAGS.branches.name],
+          operationId: "openBranchPreview",
+          security: accessTokenSecurityRequirement("openBranchPreview"),
+        },
+      }
+    )
+    .post(
+      "/api/branches/previews/deployed",
+      async (context) => {
+        try {
+          const { name, commit } = context.body
+          const { previews } = requireRequestSixb(context).branches
+          return serializeBranch(await previews.deployed(name, { commit }))
+        } catch (error) {
+          return handleRouteError(error, context.set)
+        }
+      },
+      {
+        body: BranchPreviewDeployedBodySchema,
+        response: { 200: BranchSchema, ...errors },
+        detail: {
+          summary: "Say a preview is deployed: production signs people into it from then on",
+          tags: [OPENAPI_TAGS.branches.name],
+          operationId: "reportBranchPreviewDeployed",
+          security: accessTokenSecurityRequirement("reportBranchPreviewDeployed"),
+        },
+      }
+    )
+    .delete(
+      "/api/branches/previews",
+      async (context) => {
+        try {
+          await requireRequestSixb(context).branches.previews.close(context.query.name)
+
+          context.set.status = 202
+          return { closed: true as const }
+        } catch (error) {
+          return handleRouteError(error, context.set)
+        }
+      },
+      {
+        query: BranchNameQuerySchema,
+        response: { 202: BranchPreviewClosedResponseSchema, ...errors },
+        detail: {
+          summary: "Drop the copy of a preview that was taken down",
+          tags: [OPENAPI_TAGS.branches.name],
+          operationId: "closeBranchPreview",
+          security: accessTokenSecurityRequirement("closeBranchPreview"),
+        },
+      }
+    )
     .delete(
       "/api/branches",
       async (context) => {
@@ -371,6 +456,10 @@ function serializeBranch(branch: BranchView) {
   return {
     ...branch,
     notices: branch.notices.map((notice) => ({ ...notice })),
+    deployment: branch.deployment && {
+      ...branch.deployment,
+      deployedAt: branch.deployment.deployedAt.toISOString(),
+    },
     copies: branch.copies.map(serializeCopy),
     openedAt: branch.openedAt.toISOString(),
     lastSeenAt: branch.lastSeenAt.toISOString(),

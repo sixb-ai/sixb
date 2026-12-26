@@ -195,6 +195,59 @@ describe("judging the host", () => {
   })
 })
 
+describe("judging a host for previews", () => {
+  const preview = { branch: "feature/churn", namespace: "churn", max: 2, memory: "2G" }
+  const ready = { "previews.deployed": "", "limits.controllers": "cpu memory pids" }
+
+  function previewStatus(id: string, overrides: Record<string, string>, cpu?: number) {
+    return statusOf(
+      id,
+      { ...ready, ...overrides },
+      { preview: { ...preview, ...(cpu === undefined ? {} : { cpu }) } }
+    )
+  }
+
+  test("takes an account that runs previews alone, whose limits systemd can hold", () => {
+    const judged = checks(ready, { preview })
+
+    expect(judged.filter((check) => check.status !== "ok")).toEqual([])
+    // They claim free ports on the server.
+    expect(judged.map((check) => check.id)).not.toContain("ports")
+  })
+
+  test("refuses the account of a deployment, whose values a branch's code would read", () => {
+    expect(previewStatus("deployments", { "deployments.others": "blog" })).toBe(
+      "fail: this account also runs blog, whose values a branch's code could read"
+    )
+    // Production's own, under another name in SSH config.
+    expect(previewStatus("deployments", { "deployments.own": "yes" })).toBe(
+      "fail: this account also runs shop, whose values a branch's code could read"
+    )
+    expect(previewStatus("deployments", { "deployments.others": "shop--a shop--b" })).toStartWith(
+      "ok"
+    )
+  })
+
+  test("refuses one more than `max`, and lets a deployed one update", () => {
+    expect(previewStatus("previews", { "previews.deployed": "a b" })).toBe(
+      "fail: 2 already run: a, b"
+    )
+    expect(previewStatus("previews", { "previews.deployed": "a churn" })).toStartWith("ok")
+  })
+
+  test("asks for the controllers its limits need, with the commands that hand them over", () => {
+    expect(previewStatus("limits", { "limits.controllers": "memory pids" })).toStartWith("ok")
+    expect(previewStatus("limits", { "limits.controllers": "memory pids" }, 0.5)).toStartWith(
+      "fail: systemd can't cap a preview's cpu"
+    )
+
+    const check = checks({ "limits.controllers": "" }, { preview }).find(
+      ({ id }) => id === "limits"
+    )
+    expect(check?.commands).toContain("systemctl restart user@1000.service")
+  })
+})
+
 describe("the probe", () => {
   // Reproduce: source /etc/os-release outside its subshell. On Linux its NAME replaces the
   // deployment's, and the settings facts then read another folder.
@@ -206,6 +259,11 @@ describe("the probe", () => {
     // A deployment from before releases, in a monorepo: its .env sits in the project's folder.
     await mkdir(join(home, "northline", "code", "apps", "northline"), { recursive: true })
     await writeFile(join(home, "northline", "code", "apps", "northline", ".env"), "A=1\n")
+    // Two previews, one of which never ran a release.
+    const previews = join(home, "northline", "previews")
+    await mkdir(join(previews, "churn", "deploy"), { recursive: true })
+    await writeFile(join(previews, "churn", "deploy", "release.json"), "{}")
+    await mkdir(join(previews, "failed", "deploy"), { recursive: true })
     const units = join(home, ".config", "systemd", "user")
     await mkdir(units, { recursive: true })
     for (const unit of ["sixb-northline@.service", "sixb-blog.service", "sixb-blog@.service"]) {
@@ -228,6 +286,9 @@ describe("the probe", () => {
     expect(facts.get("file.shared-env")).not.toBe("missing")
     expect(facts.get("file.legacy-env")).not.toBe("missing")
     expect(facts.get("deployments.others")).toBe("blog")
+    expect(facts.get("deployments.own")).toBe("no")
+    expect(facts.get("previews.deployed")).toBe("churn")
+    expect(facts.has("limits.controllers")).toBe(true)
     expect(facts.get("caddy.routes")).toBe("/etc/caddy/sixb.d/deploy")
     expect(facts.get("account.uid")).toMatch(/^\d+$/)
     expect(facts.get("account.home")).toBe(home)

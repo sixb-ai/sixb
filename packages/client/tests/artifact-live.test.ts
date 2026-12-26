@@ -143,7 +143,10 @@ describe("the live artifacts socket", () => {
     expect(FakeWebSocket.instances).toHaveLength(4)
   })
 
-  test("hands off within 150ms without reporting reconnecting on 1012 Service Restart", () => {
+  // 1001 is Caddy's, once a deploy, a preview's included, had it read its routes again.
+  test.each([
+    1012, 1001,
+  ])("hands off within 150ms without reporting reconnecting on a planned close, %d", (code) => {
     const connected: number[] = []
     const reconnectingStates: boolean[] = []
     socket = createArtifactLiveSocket({
@@ -154,7 +157,7 @@ describe("the live artifacts socket", () => {
     latest().accept()
 
     const close = latest().onclose as ((event: { code: number }) => void) | null
-    close?.({ code: 1012 })
+    close?.({ code })
     jest.advanceTimersByTime(150)
     expect(FakeWebSocket.instances).toHaveLength(2)
 

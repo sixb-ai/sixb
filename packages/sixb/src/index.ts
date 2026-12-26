@@ -303,6 +303,25 @@ async function main(): Promise<void> {
     }
 
     case "deploy": {
+      const branch = getFlag("preview")
+      const destroyed = getFlag("destroy-preview")
+      if (destroyed !== undefined) {
+        const { runDestroyPreview } = await import("./commands/deploy-preview")
+        await runDestroyPreview({ branch: destroyed, json: hasFlag("json") })
+        break
+      }
+      if (branch !== undefined) {
+        const { runDeployPreview } = await import("./commands/deploy-preview")
+        await runDeployPreview({
+          branch,
+          refresh: hasFlag("refresh"),
+          dryRun: hasFlag("dry-run"),
+          json: hasFlag("json"),
+          ref: getFlag("ref"),
+        })
+        break
+      }
+
       const { runDeploy } = await import("./commands/deploy")
       await runDeploy({
         dryRun: hasFlag("dry-run"),
@@ -314,7 +333,7 @@ async function main(): Promise<void> {
 
     case "deploy:status": {
       const { runDeployStatus } = await import("./commands/deploy")
-      await runDeployStatus({ json: hasFlag("json") })
+      await runDeployStatus({ json: hasFlag("json"), preview: getFlag("preview") })
       break
     }
 
@@ -324,6 +343,7 @@ async function main(): Promise<void> {
         service: positionals[0],
         follow: hasFlag("follow"),
         tail: getFlag("tail"),
+        preview: getFlag("preview"),
       })
       break
     }
@@ -341,6 +361,7 @@ async function main(): Promise<void> {
       await runDeployControl({
         action: parsed.id.slice("deploy:".length) as "restart" | "start" | "stop",
         service: positionals[0],
+        preview: getFlag("preview"),
       })
       break
     }

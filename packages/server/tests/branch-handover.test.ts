@@ -665,23 +665,25 @@ describe("a branch's preview host", () => {
 
 describe("a preview domain", () => {
   // A branch's pages on production's site would get its SameSite cookies, and could set its CSRF
-  // cookie. Guard check: return early from `assertPreviewSiteApart` (`branches/preview.ts`).
-  test("is refused on production's site: its cookies' domain, its API's or its app's", () => {
+  // cookie. Guard check: return early from `assertPreviewSiteApart` (`branches/preview.ts`); or
+  // leave either domain out of `assertPreviewDomainApart` (`server.ts`).
+  test.each([
+    [
+      "source.previewDomain",
+      (previewDomain: string) => ({ source: { repository: "acme/shop", previewDomain } }),
+    ],
+    ["SIXB_PREVIEW_DOMAIN", (previewDomain: string) => ({ previewDomain })],
+  ] as const)("from %s is refused on production's site: its cookies' domain, its API's or its app's", (setting, configured) => {
     const storage = new InMemoryStorage()
     const withPreview = (previewDomain: string, auth?: SixbHostOptions["auth"]) =>
-      new SixbHost(
-        options(storage, {
-          source: { repository: "acme/shop", previewDomain },
-          ...(auth ? { auth } : {}),
-        })
-      )
+      new SixbHost(options(storage, { ...configured(previewDomain), ...(auth ? { auth } : {}) }))
 
     expect(() =>
       withPreview("preview.shop.test", {
         strategy: { id: "test", kind: "dev" },
         cookies: { cookieDomain: "app.shop.test" },
       })
-    ).toThrow("same site as production's cookieDomain")
+    ).toThrow(`${setting} 'preview.shop.test' is on the same site as production's cookieDomain`)
 
     const production = withPreview("preview.shop.test")
     expect(

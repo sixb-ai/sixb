@@ -119,6 +119,7 @@ const PROJECT_COMMANDS_HELP = `Project commands, in a Sixb project:
   sixb run <script>                   Run a script against the project, here or in production
   sixb env init|pull|set|status       Keep the project's environment variables in one place
   sixb deploy                         Deploy the project described in sixb.deploy.ts
+  sixb deploy --preview <branch>      Deploy a git branch's preview, on a copy of production
   sixb deploy check|status|logs ...   Check, inspect and follow a deployment
   sixb deploy restart|start|stop ...  Control its services
   sixb serve <role>                   Run a production role: web, orchestrator, worker,

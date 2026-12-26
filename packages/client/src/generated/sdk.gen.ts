@@ -38,6 +38,9 @@ import type {
   CloseBranchCopyData,
   CloseBranchCopyErrors,
   CloseBranchCopyResponses,
+  CloseBranchPreviewData,
+  CloseBranchPreviewErrors,
+  CloseBranchPreviewResponses,
   CompleteFileUploadData,
   CompleteFileUploadErrors,
   CompleteFileUploadResponses,
@@ -567,6 +570,9 @@ import type {
   OpenBranchCopyData,
   OpenBranchCopyErrors,
   OpenBranchCopyResponses,
+  OpenBranchPreviewData,
+  OpenBranchPreviewErrors,
+  OpenBranchPreviewResponses,
   PostAgentThreadMessageData,
   PostAgentThreadMessageErrors,
   PostAgentThreadMessageResponses,
@@ -600,6 +606,9 @@ import type {
   RemoveAgentThreadParticipantData,
   RemoveAgentThreadParticipantErrors,
   RemoveAgentThreadParticipantResponses,
+  ReportBranchPreviewDeployedData,
+  ReportBranchPreviewDeployedErrors,
+  ReportBranchPreviewDeployedResponses,
   RequestActionData,
   RequestActionErrors,
   RequestActionResponses,
@@ -2459,6 +2468,76 @@ export const closeBranchCopy = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
+  })
+
+/**
+ * Open a preview's copy of production, to deploy the preview on it
+ *
+ * What `sixb deploy --preview` runs the branch's code with. While production makes the copy, it answers 202 with how long to wait.
+ */
+export const openBranchPreview = <ThrowOnError extends boolean = false>(
+  options: Options<OpenBranchPreviewData, ThrowOnError>
+) =>
+  (options.client ?? client).post<
+    OpenBranchPreviewResponses,
+    OpenBranchPreviewErrors,
+    ThrowOnError
+  >({
+    security: [
+      { name: "x-sixb-csrf", type: "apiKey" },
+      { scheme: "bearer", type: "http" },
+      { scheme: "bearer", type: "http" },
+    ],
+    url: "/api/branches/previews/open",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  })
+
+/**
+ * Say a preview is deployed: production signs people into it from then on
+ */
+export const reportBranchPreviewDeployed = <ThrowOnError extends boolean = false>(
+  options: Options<ReportBranchPreviewDeployedData, ThrowOnError>
+) =>
+  (options.client ?? client).post<
+    ReportBranchPreviewDeployedResponses,
+    ReportBranchPreviewDeployedErrors,
+    ThrowOnError
+  >({
+    security: [
+      { name: "x-sixb-csrf", type: "apiKey" },
+      { scheme: "bearer", type: "http" },
+      { scheme: "bearer", type: "http" },
+    ],
+    url: "/api/branches/previews/deployed",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  })
+
+/**
+ * Drop the copy of a preview that was taken down
+ */
+export const closeBranchPreview = <ThrowOnError extends boolean = false>(
+  options: Options<CloseBranchPreviewData, ThrowOnError>
+) =>
+  (options.client ?? client).delete<
+    CloseBranchPreviewResponses,
+    CloseBranchPreviewErrors,
+    ThrowOnError
+  >({
+    security: [
+      { name: "x-sixb-csrf", type: "apiKey" },
+      { scheme: "bearer", type: "http" },
+      { scheme: "bearer", type: "http" },
+    ],
+    url: "/api/branches/previews",
+    ...options,
   })
 
 /**

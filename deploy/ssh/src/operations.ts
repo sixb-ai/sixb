@@ -4,13 +4,20 @@ import type {
   DeployContext,
   DeployControlAction,
   DeployLogsOptions,
+  DeployPreviewContext,
+  DeployPreviewStatus,
+  DeployRecord,
   DeployRelease,
+  DeployReleasePreview,
   DeployScript,
   DeploySource,
   DeployStatus,
 } from "@sixb/core/deploy"
 import bootstrap from "./bootstrap.sh" with { type: "text" }
+import destroy from "./destroy.sh" with { type: "text" }
+import { type DeploymentRef, deploymentFolder, deploymentName } from "./layout"
 import { deriveReleaseId, parseEvent, type ReleasePlan, releaseStepLabels } from "./plan"
+import { previewLimits } from "./render"
 import { stripTerminalControl } from "./server/logs"
 import { shellQuote } from "./shell"
 import { RemoteScriptError, type RemoteShell } from "./transport"
@@ -27,18 +34,21 @@ export async function deployRelease(
   source: DeploySource,
   context: DeployContext
 ): Promise<void> {
-  const record = {
+  const record: DeployRecord = {
+    ...(release.preview ? { branch: release.preview.branch } : {}),
     commit: source.commit,
     ref: source.ref,
     deployedAt: new Date().toISOString(),
     deployedBy: context.deployedBy,
   }
   const releaseId = deriveReleaseId(record)
+  const folder = deploymentFolder(release)
   const [home, incoming] = await capture(
     shell,
     [
-      `root="$HOME"/${shellQuote(release.name)}`,
-      'mkdir -p "$root/deploy/incoming" "$root/deploy/runs"',
+      `root="$HOME"/${shellQuote(folder)}`,
+      // Previews share the lock of the deployment's own folder.
+      `mkdir -p "$root/deploy/incoming" "$root/deploy/runs" "$HOME"/${shellQuote(release.name)}/deploy`,
       // Run logs hold all the build and migration output: for the deploy account alone.
       'chmod 700 "$root/deploy/runs"',
       `incoming="$(mktemp -d "$root/deploy/incoming/${releaseId}.XXXXXX")"`,
@@ -60,7 +70,7 @@ export async function deployRelease(
       { stdin: archive.open() }
     )
   }
-  const runs = `${home}/${release.name}/deploy/runs`
+  const runs = `${home}/${folder}/deploy/runs`
   const plan: ReleasePlan = {
     version: 1,
     release,
@@ -76,17 +86,36 @@ export async function deployRelease(
   const log = `${runs}/${releaseId}.log`
   const args = [
     release.name,
+    folder,
     releaseId,
     source.projectPath,
     release.bunVersion,
     incoming,
     files.plan,
   ]
+  const command = ["bash", files.script, ...args].map(shellQuote).join(" ")
   const [pid] = await capture(
     shell,
-    `setsid nohup bash ${[files.script, ...args].map(shellQuote).join(" ")} > ${shellQuote(log)} 2>&1 < /dev/null & echo $!`
+    `setsid nohup ${release.preview ? `${capped(release.preview)} ` : ""}${command} > ${shellQuote(log)} 2>&1 < /dev/null & echo $!`
   )
   await follow(shell, { pid: pid ?? "", log, labels, context })
+}
+
+/**
+ * Runs a preview's deploy within the limits its slots have: installing and building a branch would
+ * otherwise take what production needs. `systemd-run` becomes the command, so its pid stays.
+ */
+function capped(preview: DeployReleasePreview): string {
+  const limits = previewLimits(preview).map((limit) => `--property=${limit}`)
+  return [
+    // `systemd-run` finds the account's systemd through this; SSH sessions usually set it.
+    "env XDG_RUNTIME_DIR=/run/user/$(id -u)",
+    "systemd-run --user --scope --quiet --collect",
+    // Past its memory, a build is killed alone, and the deploy undoes what it did. From 253 on,
+    // systemd stops the whole deploy unless told not to; before, it doesn't know the setting.
+    "$(systemctl --version | awk 'NR == 1 && $2 >= 253 { print \"--property=OOMPolicy=continue\" }')",
+    ...limits.map(shellQuote),
+  ].join(" ")
 }
 
 /** Reads the release's log as it grows, until the release ends, and reports its progress. */
@@ -140,8 +169,14 @@ async function upload(shell: RemoteShell, path: string, content: string): Promis
   })
 }
 
-export async function readStatus(shell: RemoteShell, name: string): Promise<DeployStatus> {
-  const lines = await capture(shell, ctlScript(name, ["status", "--json"], { allowMissing: true }))
+export async function readStatus(
+  shell: RemoteShell,
+  deployment: DeploymentRef
+): Promise<DeployStatus> {
+  const lines = await capture(
+    shell,
+    ctlScript(deployment, ["status", "--json"], { allowMissing: true })
+  )
   const report = lines.find((line) => line.startsWith("{"))
   if (lines.includes(NOT_DEPLOYED) || !report) {
     return { release: null, running: false, processes: [] }
@@ -151,7 +186,7 @@ export async function readStatus(shell: RemoteShell, name: string): Promise<Depl
 
 export async function streamLogs(
   shell: RemoteShell,
-  name: string,
+  deployment: DeploymentRef,
   options: DeployLogsOptions & { readonly terminal?: boolean }
 ): Promise<void> {
   const args = [
@@ -161,18 +196,51 @@ export async function streamLogs(
     String(options.tail),
     ...(options.follow ? ["--follow"] : []),
   ]
-  await shell.run(ctlScript(name, args), {
+  await shell.run(ctlScript(deployment, args), {
     ...(options.terminal ? { terminal: true } : { onLine: (line: string) => options.write(line) }),
   })
 }
 
 export async function controlServices(
   shell: RemoteShell,
-  name: string,
+  deployment: DeploymentRef,
   action: DeployControlAction,
   service: string | undefined
 ): Promise<void> {
-  await shell.run(ctlScript(name, [action, ...(service ? [service] : [])]))
+  await shell.run(ctlScript(deployment, [action, ...(service ? [service] : [])]))
+}
+
+/** Takes a preview off the server. A dropped connection may cut it short: running it again ends it. */
+export async function destroyPreview(
+  shell: RemoteShell,
+  context: DeployPreviewContext
+): Promise<void> {
+  const args = [context.name, context.preview.namespace].map(shellQuote).join(" ")
+  await shell.run(`bash -s ${args}`, { stdin: new Blob([destroy]).stream() })
+}
+
+/** The previews that run a release in the account, by their release records. */
+export async function readPreviews(
+  shell: RemoteShell,
+  name: string
+): Promise<readonly DeployPreviewStatus[]> {
+  const lines = await capture(
+    shell,
+    [
+      `for folder in "$HOME"/${shellQuote(name)}/previews/*; do`,
+      '  record="$folder/deploy/release.json"',
+      '  [ -e "$record" ] || continue',
+      `  printf '%s\t%s\n' "$(basename "$folder")" "$(cat "$record")"`,
+      "done",
+    ].join("\n")
+  )
+  return lines.flatMap((line) => {
+    const [namespace, record] = line.split("\t")
+    if (!namespace || !record) return []
+
+    const release = JSON.parse(record) as DeployRecord
+    return [{ namespace, branch: release.branch ?? namespace, release }]
+  })
 }
 
 /**
@@ -227,16 +295,16 @@ export async function runDeployScript(
 
 /** Runs the deployment's `ctl` with arguments; fails plainly when nothing is deployed yet. */
 function ctlScript(
-  name: string,
+  deployment: DeploymentRef,
   args: readonly string[],
   options: { readonly allowMissing?: boolean } = {}
 ): string {
   return [
-    `ctl="$HOME"/${shellQuote(name)}/deploy/ctl`,
+    `ctl="$HOME"/${shellQuote(deploymentFolder(deployment))}/deploy/ctl`,
     'if [ ! -x "$ctl" ]; then',
     options.allowMissing
       ? `  echo ${NOT_DEPLOYED}; exit 0`
-      : `  echo "Nothing named ${name} is deployed on this server yet." >&2; exit 1`,
+      : `  echo "Nothing named ${deploymentName(deployment)} is deployed on this server yet." >&2; exit 1`,
     "fi",
     `exec "$ctl" ${args.map(shellQuote).join(" ")}`,
   ].join("\n")

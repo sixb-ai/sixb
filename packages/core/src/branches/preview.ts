@@ -2,6 +2,14 @@ import { getDomain } from "tldts"
 import { RuntimeError } from "../runtime/errors"
 import type { HostedBranchRecord } from "../storage/branches"
 
+/** Where deployed previews are served, which `sixb deploy` tells production. */
+export const PREVIEW_DOMAIN_ENV = "SIXB_PREVIEW_DOMAIN"
+
+/** The origin a deployed preview is served at, `sixb deploy --preview`'s. */
+export function deployedPreviewOrigin(namespace: string, previewDomain: string): string {
+  return `https://${namespace}.${previewDomain}`
+}
+
 /**
  * Where people reach a branch production runs: an origin of its own, never production's, so the
  * branch's code never runs where it could call production's API with a viewer's cookies. Under
@@ -12,7 +20,7 @@ export function branchPreviewOrigin(
   branch: Pick<HostedBranchRecord, "namespace" | "url">,
   previewDomain: string | null
 ): string | null {
-  if (previewDomain) return `https://${branch.namespace}.${previewDomain}`
+  if (previewDomain) return deployedPreviewOrigin(branch.namespace, previewDomain)
   return branch.url ? new URL(branch.url).origin : null
 }
 
@@ -54,18 +62,23 @@ export function siteOf(hostname: string): string {
  * A preview domain production can serve branches under: a host name on a site of its own. A
  * branch's pages on production's site would be same-site with it: the browser would send them
  * production's `SameSite` cookies, and their scripts could set production's CSRF cookie, so a
- * branch could act as whoever opens it. `cookieDomain` is production's when it spans a domain.
+ * branch could act as whoever opens it. `cookieDomain` is production's when it spans a domain, and
+ * `setting` what the project set the domain with.
  */
-export function capturePreviewDomain(value: unknown, cookieDomain: string | undefined): string {
+export function capturePreviewDomain(
+  value: unknown,
+  cookieDomain: string | undefined,
+  setting: string
+): string {
   if (typeof value !== "string" || !HOSTNAME.test(value.toLowerCase())) {
     throw new RuntimeError(
-      "[Sixb] source.previewDomain must be a host name, such as `shop-preview.dev`: each branch is served at `<branch>.shop-preview.dev`."
+      `[Sixb] ${setting} must be a host name, such as \`shop-preview.dev\`: each branch is served at \`<branch>.shop-preview.dev\`.`
     )
   }
 
   const domain = value.toLowerCase()
   const cookies = cookieDomain?.toLowerCase().replace(/^\./, "")
-  if (cookies) assertPreviewSiteApart(domain, [{ what: "cookieDomain", host: cookies }])
+  if (cookies) assertPreviewSiteApart(domain, [{ what: "cookieDomain", host: cookies }], setting)
   return domain
 }
 
@@ -75,14 +88,15 @@ export function capturePreviewDomain(value: unknown, cookieDomain: string | unde
  */
 export function assertPreviewSiteApart(
   previewDomain: string,
-  production: readonly { readonly what: string; readonly host: string }[]
+  production: readonly { readonly what: string; readonly host: string }[],
+  setting: string
 ): void {
   const site = siteOf(`branch.${previewDomain}`)
   for (const { what, host } of production) {
     if (siteOf(host) !== site) continue
 
     throw new RuntimeError(
-      `[Sixb] source.previewDomain '${previewDomain}' is on the same site as production's ${what} ('${host}'): both are on '${site}', so a branch's pages would get production's cookies, and could set its CSRF cookie. Serve branches under a domain of their own, such as 'shop-preview.dev'. vercel.app is safe because it is on the Public Suffix List, which makes each of its subdomains a site of its own.`
+      `[Sixb] ${setting} '${previewDomain}' is on the same site as production's ${what} ('${host}'): both are on '${site}', so a branch's pages would get production's cookies, and could set its CSRF cookie. Serve branches under a domain of their own, such as 'shop-preview.dev'. vercel.app is safe because it is on the Public Suffix List, which makes each of its subdomains a site of its own.`
     )
   }
 }

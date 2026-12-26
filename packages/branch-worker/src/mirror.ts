@@ -1,5 +1,5 @@
 import { tmpdir } from "node:os"
-import type { SandboxRequestCredential, SixbHostView } from "@sixb/core"
+import type { AuthorizablePrincipal, SandboxRequestCredential, SixbHostView } from "@sixb/core"
 import { sourceGitUrl } from "@sixb/core/internal/branches"
 import type { SandboxSourceCredentials } from "@sixb/core/sandboxes"
 import type {
@@ -114,7 +114,7 @@ export class BranchMirror {
   /** The remote's heads: each branch's commit, by name. */
   private async remoteHeads(
     signal: AbortSignal,
-    reader: string
+    reader: AuthorizablePrincipal
   ): Promise<ReadonlyMap<string, string>> {
     const env = gitCredentialEnv((await this.authorize(signal, reader))?.requests ?? [])
     const result = await git(["ls-remote", "--", this.url(), "refs/heads/*"], {
@@ -137,18 +137,18 @@ export class BranchMirror {
    */
   private async authorize(
     signal: AbortSignal,
-    reader: string
+    reader: AuthorizablePrincipal
   ): Promise<SandboxSourceCredentials | null> {
     const current = this.credentials
     const fresh = current && current.expiresAt.getTime() - Date.now() > CREDENTIALS_MARGIN_MS
-    if (fresh && this.readsAs === reader) return current
+    if (fresh && this.readsAs === reader.id) return current
 
     this.credentials =
       (await authorizeSourceRead(this.host, {
         signal,
-        requestedBy: { type: "user", id: reader },
+        requestedBy: reader,
       })) ?? undefined
-    this.readsAs = reader
+    this.readsAs = reader.id
     await current?.revoke().catch(() => {})
     return this.credentials ?? null
   }
@@ -159,10 +159,16 @@ export class BranchMirror {
   }
 }
 
-/** Whose read the remote is read with: a waiting branch's creator first, as it waits on it. */
-function readerOf(rows: readonly HostedBranchRecord[]): string {
-  const waiting = rows.find((row) => row.wanted === "running" && row.remoteCommit === null)
-  return (waiting ?? (rows[0] as HostedBranchRecord)).createdBy
+/**
+ * Whose read the remote is read with: a waiting branch's creator first, as it waits on it, and a
+ * person before a service account, which connects no account of its own.
+ */
+function readerOf(rows: readonly HostedBranchRecord[]): AuthorizablePrincipal {
+  const reader =
+    rows.find((row) => row.wanted === "running" && row.remoteCommit === null) ??
+    rows.find((row) => row.createdBy.type === "user") ??
+    (rows[0] as HostedBranchRecord)
+  return reader.createdBy
 }
 
 /**

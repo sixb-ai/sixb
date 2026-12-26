@@ -17,7 +17,13 @@ import {
   type OpenAnswer,
   ProductionUnansweredError,
 } from "../src/lib/branch-api"
-import { closeCopy, keepCopyOpen, openCopyWhenMade } from "../src/lib/branch-copy"
+import {
+  closeCopy,
+  keepCopyOpen,
+  openCopyWhenMade,
+  UNANSWERED_LIMIT_MS,
+  waitingText,
+} from "../src/lib/branch-copy"
 import { BRANCH_HINT, BRANCH_HINT_TIMEOUT_MS, branchHint } from "../src/lib/branch-hint"
 import { branchOutput, HELD_OUTPUT_MS, type OutputStream } from "../src/lib/branch-output"
 import { parseCliArgs } from "../src/lib/command-line"
@@ -30,7 +36,6 @@ import {
   openDevBranch,
   PRODUCTION_SIGN_IN_ENV,
   signInDoor,
-  waitingText,
   withoutEnvFiles,
 } from "../src/lib/dev-on-branch"
 import { errorRemediation } from "../src/lib/errors"
@@ -59,12 +64,13 @@ function summary(overrides: Partial<BranchSummary> = {}): BranchSummary {
     name: "feature/churn",
     wanted: "stopped",
     state: "stopped",
-    createdBy: "usr_ada",
+    createdBy: { type: "user", id: "usr_ada" },
     generation: null,
     commit: null,
     error: null,
     remoteError: null,
     notices: [],
+    deployment: null,
     remoteCommit: "a".repeat(40),
     previewUrl: "https://feature-churn.preview.shop.dev",
     copies: [],
@@ -81,7 +87,7 @@ function copying(data: CopySummary["data"] = { state: "copying", startedAt: NOW.
     name: COPY,
     branch: "feature/churn",
     holder: { kind: "person", userId: "usr_ada" },
-    requestedBy: "usr_ada",
+    requestedBy: { type: "user", id: "usr_ada" },
     data,
     runtime: null,
     createdAt: NOW.toISOString(),
@@ -314,7 +320,7 @@ describe("opening your copy", () => {
     const error = await openOn(api).catch((caught: unknown) => caught)
 
     expect((error as Error).message).toBe(
-      "[SixbCLI] Your copy of 'feature/churn' was deleted as it was made."
+      "[SixbCLI] The copy for 'feature/churn' was deleted as it was made."
     )
     expect(errorRemediation(error)).toBe("Run this again to get another.")
   })
@@ -343,6 +349,24 @@ describe("opening your copy", () => {
     ])
   })
 
+  // Guard check: drop the limit from `asked` (`openWhenMade`): a deploy whose CI names a wrong
+  // address runs until CI kills it, without a word of why.
+  test("gives up on a production that never answers, and says why", async () => {
+    jest.useFakeTimers({ now: NOW })
+    const silent = async () => {
+      throw new ProductionUnansweredError("copy its data", "certificate has expired")
+    }
+    const { api } = production({ create: Array.from({ length: 100 }, () => silent), open: [] })
+
+    const opening = openOn(api).catch((caught: unknown) => caught)
+    for (let waited = 0; waited <= UNANSWERED_LIMIT_MS; waited += 3_000) {
+      await flush()
+      jest.advanceTimersByTime(3_000)
+    }
+
+    expect(String(await opening)).toContain("certificate has expired")
+  })
+
   test("stops waiting at once when sixb dev stops", async () => {
     const { api } = production({ open: [waiting(copying(), 60_000)] })
     const stopped = new AbortController()
@@ -354,13 +378,15 @@ describe("opening your copy", () => {
 
   // Nothing makes a copy until a branch worker takes it: production without one would read as a
   // copy that never ends. A worker takes one within seconds, so only a wait past a minute is said,
-  // with what to check. Guard checks: drop the unclaimed case from `waitingText`
-  // (`lib/dev-on-branch.ts`): the wait never names the worker; drop its minute: every new copy
+  // with what to check. Guard checks: drop the unclaimed case from `waitingFor`
+  // (`lib/branch-copy.ts`): the wait never names the worker; drop its minute: every new copy
   // starts by naming it.
   test("names production's branch worker once it hasn't taken the copy for a minute", () => {
-    expect(waitingText(unclaimed(), 3_000)).toBe("Copying production's data…")
-    expect(waitingText(copying(), 70_000)).toBe("Copying production's data… 70 s")
-    expect(waitingText(unclaimed(), 70_000)).toBe(
+    expect(waitingText({ copy: unclaimed(), elapsedMs: 3_000 })).toBe("Copying production's data…")
+    expect(waitingText({ copy: copying(), elapsedMs: 70_000 })).toBe(
+      "Copying production's data… 70 s"
+    )
+    expect(waitingText({ copy: unclaimed(), elapsedMs: 70_000 })).toBe(
       "Waiting for production's branch worker… 70 s Check that 'sixb serve worker branches' runs next to production."
     )
   })

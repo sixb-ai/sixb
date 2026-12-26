@@ -7,6 +7,7 @@ import {
   renderCtl,
   renderLauncher,
   renderProcessManifest,
+  renderSlotLimits,
   renderSlotUnit,
 } from "../src/render"
 import { release } from "./fixtures/release"
@@ -40,6 +41,7 @@ describe("deployment files", () => {
     expect(green).toEqual({
       slot: "green",
       unit: "sixb-northline@green.service",
+      limits: "/home/deploy/.config/systemd/user/sixb-northline@green.service.d/limits.conf",
       manifest: "/home/deploy/northline/deploy/green.json",
       launcher: "/home/deploy/northline/deploy/green",
       runDir: "/home/deploy/northline/run/green",
@@ -120,6 +122,31 @@ describe("deployment files", () => {
     expect(unit).toContain("WantedBy=default.target")
   })
 
+  test("cap a preview's processes together, where they read what they may use", () => {
+    const preview = { branch: "feature/churn", namespace: "churn", max: 3, memory: "2G" }
+    const own = deploymentLayout({
+      home: "/home/deploy",
+      user: "deploy",
+      name: "northline",
+      preview,
+    })
+    const unit = renderSlotUnit({ ...release, preview }, own)
+
+    expect(own.unitTemplate).toEndWith("/sixb-northline--churn@.service")
+    expect(own.caddySnippet).toBe("/etc/caddy/sixb.d/deploy/northline--churn.caddy")
+    // Its settings are the ones every preview of the project runs with.
+    expect(own.sharedEnv).toBe("/home/deploy/northline/shared/.env")
+    expect(unit).toContain("Description=Sixb deployment northline--churn, %i slot")
+    expect(unit).toContain("ExecStart=/home/deploy/northline/previews/churn/deploy/%i")
+
+    expect(slotLayout(own, "blue").limits).toEndWith(
+      "/sixb-northline--churn@blue.service.d/limits.conf"
+    )
+    const limits = renderSlotLimits({ ...preview, cpu: 0.5 })
+    expect(limits).toContain(`[Service]\nMemoryMax=${2 * 1024 ** 3}\nCPUQuota=50%\n`)
+    expect(renderSlotLimits(preview)).not.toContain("CPUQuota")
+  })
+
   test("run the release's own server half, with its Bun first on PATH", () => {
     expect(renderLauncher(next, green)).toContain(
       `exec '/home/deploy/.sixb/bun/1.4.2/bun' '${next.project}/node_modules/.bin/sixb-deploy-ssh' 'supervise' --manifest '${green.manifest}'`
@@ -181,7 +208,7 @@ describe("deployment files", () => {
   })
 
   // Reproduce: leave `stream_close_delay` out of the web site; Caddy's reload then closes every
-  // open WebSocket with 1001 before the retiring server can send 1012, and each page shows a drop.
+  // open WebSocket with 1001, before the retiring server is done with what it streams to them.
   test("keep WebSockets on the retiring release through Caddy's reload", () => {
     const web = release.services[0]
     if (!web) throw new Error("The fixture has a web service.")

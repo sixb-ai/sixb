@@ -189,6 +189,23 @@ describe("sixb env pull", () => {
     expect(await dotEnv(dir)).toContain("A='prod-value'")
   })
 
+  // Reproduce: drop the branch's case from `pullEnv`. A preview whose code adds a variable then never
+  // deploys, until someone changes production's values.
+  test("a branch's preview pulls prod too, and says what production lacks", async () => {
+    const dir = await project({ prod: { A: "prod-value" } }, { A: "required", NEW_KEY: "prod" })
+    const tokenFile = join(dir, "env-token")
+    await writeFile(tokenFile, "server-token\n")
+
+    const result = await runInProcess(() => {
+      process.env.SIXB_BRANCH = "feature/invoices"
+      return runEnvPull({ cwd: dir, env: "prod", tokenFile })
+    })
+
+    expect(result.error).toBeUndefined()
+    expect(result.output).toContain("Production has no value for NEW_KEY:")
+    expect(await dotEnv(dir)).toContain("A='prod-value'")
+  })
+
   // Reproduce: read the token file whatever the source says; a server that reads with its managed
   // identity then fails for a file it never uses.
   test("a server whose source reads with its own identity needs no token file", async () => {
@@ -272,6 +289,20 @@ describe("sixb env pull", () => {
       const { pull } = await server({ fail: "down" }, { NEW: "required" }, GENERATED_ENV)
 
       expect(await pull().catch((failure) => failure)).toBeInstanceOf(EnvSourceUnreachableError)
+    })
+
+    // Reproduce: drop the branch's case from `isCompleteGeneratedEnv`: while the source is down, a
+    // preview whose code adds a variable can't be deployed, though its .env has all production has.
+    test("keeps a preview's generated .env, whatever it lacks", async () => {
+      const { pull } = await server({ fail: "down" }, { NEW: "required" }, GENERATED_ENV)
+
+      const result = await runInProcess(() => {
+        process.env.SIXB_BRANCH = "feature/invoices"
+        return pull()
+      })
+
+      expect(result.error).toBeUndefined()
+      expect(result.output).toContain("Kept the current .env")
     })
 
     test("fails when the current .env is hand-written", async () => {

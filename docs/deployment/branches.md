@@ -88,8 +88,9 @@ sixb serve worker branches
 
 ## What a branch runs with
 
-**Production's values**: there is nothing to fill in for a branch. Whoever may push to the repository
-and holds the grant is trusted with them.
+**Production's values**: there is nothing to fill in for a branch. `sixb dev --branch` reads them from
+the project's source as you, and a deployed preview on its server, as production does. So whoever may
+push a branch or run one locally is trusted with them.
 
 | | On a branch |
 |---|---|
@@ -150,6 +151,30 @@ $ sixb dev --branch
 - Your project's own `fetch` calls and the agent's web tools go out from your computer.
 - Plain `sixb dev` stays on your local dev data, and says once when the git branch is also a
   branch next to production.
+
+## Deploy a preview
+
+A project [deployed to a server](servers.md#deploy-previews-of-git-branches) can deploy its previews
+too, from its own CI, rather than run them in a sandbox:
+
+```txt
+$ sixb deploy --preview feature/churn
+Copying production's data…
+Deploying the preview of feature/churn 4f1c2ab09d3e to ssh sixb-previews@203.0.113.10
+…
+Preview of feature/churn deployed
+  app  https://feature-churn-a3e71090.shop-previews.dev
+```
+
+- It runs like production: the same services, built and supervised the same way, until
+  `sixb deploy --destroy-preview <branch>`. It never sleeps, and never expires.
+- A push updates it only when something deploys it: put that in
+  [your CI](github-actions.md#previews-of-git-branches).
+- Nobody signs in at its address: **Open** in Console › Branches, or `sixb preview`, lets you in as
+  production has you.
+- Production needs no `source` and no sandbox provider for these. Its workers make the copies.
+- `sixb branches start`, `stop` and `refresh` are for previews in a sandbox: on a deployed one, they
+  say which `sixb deploy` command to run.
 
 ## Query a branch from the CLI
 

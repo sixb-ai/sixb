@@ -53,6 +53,7 @@ It lists every process with its command, address, and environment.
 | `services` | Turn services off or adjust them. |
 | `processes` | Long-running scripts of your own, supervised alongside the services. |
 | `shares` | `{ domain }`: a domain of its own where [shared links](../auth/shared-access.md#open-links-on-a-domain-of-their-own) open. Point it at the server too. |
+| `previews` | [Previews of git branches](#deploy-previews-of-git-branches), each on its own copy of production's data. |
 
 Every service gets `NODE_ENV=production` and the [public origin](overview.md#configure-public-origin), so you do not set those yourself.
 
@@ -63,7 +64,7 @@ Every service gets `NODE_ENV=production` and the [public origin](overview.md#con
 | `host` | The server's hostname or IP address, or a `Host` alias from your SSH config. Use an alias to reach SSH on a port other than 22. |
 | `user` | The account the deployment logs in and runs as, never `root`. Defaults to `"sixb"`. |
 
-A server runs one deployment.
+A server runs one deployment, with the previews of its branches beside it if you want them there.
 
 ### Services
 
@@ -161,6 +162,45 @@ If the database was away, `/ready` can't say either, and only the web server run
 
 Without a `web` service, nothing says whether the release still fits, so it stays stopped.
 
+## Deploy previews of git branches
+
+`sixb deploy --preview <branch>` runs a pushed branch at an address of its own, on a
+[copy of production's data](branches.md): what people do there never reaches production.
+
+```ts
+export default defineDeploy({
+  name: "shop",
+  domain: "example.com",
+  target: new SshTarget({ host: "203.0.113.10" }),
+  previews: {
+    target: new SshTarget({ host: "203.0.113.10", user: "sixb-previews" }),
+    domain: "shop-previews.dev",
+  },
+})
+```
+
+| Option | Purpose |
+| --- | --- |
+| `target` | Where previews run: production's server or another one, always under [an account of their own](host-requirements.md#an-account-for-previews). A branch's code can read what its account can, so production's account is refused. |
+| `domain` | Each preview opens at `<branch>.<domain>`. Register a domain apart from production's, and point `*.<domain>` at the previews' server. |
+| `max` | How many run at once (default 3). One more is refused, and names those that run. |
+| `limits` | What one preview may use of the machine: `memory` (default `"2G"`) and `cpu`, in cores. A push builds, and runs the old and the new release side by side, each within them. |
+
+Deploy production once with `previews` in the file, then:
+
+| Command | What happens |
+| --- | --- |
+| `sixb deploy --preview <branch>` | Production copies its data for the branch, the first time. The branch's last commit you have runs on the copy, and production signs people into it. The next deploys keep the copy, with what was written to it. |
+| `sixb deploy --preview <branch> --refresh` | Takes the preview down, then deploys it on a new copy. |
+| `sixb deploy --destroy-preview <branch>` | Takes the preview off the server and deletes its copy. |
+
+A preview runs the services of the file, one process each, without your own `processes` nor
+your workers' `concurrency`, with [production's values](branches.md#what-a-branch-runs-with). [Deploy previews from GitHub Actions](github-actions.md#previews-of-git-branches)
+on every push.
+
+Previews open connections on production's database: size it with
+[Database connections](overview.md#database-connections).
+
 ## Operate the deployment
 
 | Command | Purpose |
@@ -169,6 +209,8 @@ Without a `web` service, nothing says whether the release still fits, so it stay
 | `sixb deploy logs [service]` | Print recent log lines. `--follow` keeps printing; `--tail <lines>` sets how many (default 100). |
 | `sixb deploy restart [service]` | Restart one service, or all of them. `stop` and `start` work the same way. |
 | `sixb run --deployed <script>` | Run a one-off [script](../fundamentals/scripts.md) on the deployment, with its environment. |
+
+Add `--preview <branch>` to act on a preview. `sixb deploy status` lists those that run.
 
 A process that exits is restarted automatically, and the services start when the server boots, without anyone logging in.
 

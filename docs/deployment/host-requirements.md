@@ -12,7 +12,7 @@
 | Ports 80 and 443 open | Caddy answers on them, and Let's Encrypt checks them. |
 | For a project that uses Playwright: Chromium's system libraries (`npx playwright install-deps chromium`, as root) | Playwright downloads its own browser, but not the libraries it needs. |
 
-A server runs one deployment. Its web service listens on a loopback port, 3001 or 3011: each release starts on the one the live release doesn't use.
+An account runs one deployment. Its web service listens on a loopback port, 3001 or 3011: each release starts on the one the live release doesn't use.
 
 ## Caddy
 
@@ -33,6 +33,33 @@ Each account writes its routes in a folder of its own: `/etc/caddy/sixb.d/sixb.c
 # /etc/sudoers.d/sixb
 sixb ALL=(root) NOPASSWD: /usr/bin/systemctl reload caddy
 ```
+
+## An account for previews
+
+[Previews of git branches](servers.md#deploy-previews-of-git-branches) run as an account that runs
+nothing else, on production's server or another. It needs what the table above asks for, with its own
+Caddy folder and sudoers line, and:
+
+- **Production's values**: an env token of its own at `~/<name>/env-token`, or a `.env` at
+  `~/<name>/shared/.env`.
+- **The right to cap memory and CPU**: systemd hands an account's services over with
+
+  ```ini
+  # /etc/systemd/system/user@<uid>.service.d/sixb.conf
+  [Service]
+  Delegate=cpu memory pids
+  ```
+
+  then `systemctl daemon-reload` and `systemctl restart user@<uid>.service`.
+- **No way into production's account**: on one server, keep production's home closed to it
+  (`chmod 700 /home/sixb`).
+
+The account keeps a branch's code from production's files and processes, not from its values nor from
+the server: it writes and reloads Caddy routes, as production's does, and shares the machine. Whoever
+can push a branch that gets a preview runs code there, with production's values. When they must not
+be able to disturb production, give the previews a server of their own.
+
+`sixb deploy check` checks this account too, and prints the commands that set up what is missing.
 
 ## Example: cloud-init
 

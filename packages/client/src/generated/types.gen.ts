@@ -8478,7 +8478,10 @@ export type DeleteBranchResponses = {
     name: string
     wanted: "running" | "stopped" | "deleted"
     state: "stopped" | "starting" | "ready" | "failed"
-    createdBy: string
+    createdBy: {
+      type: "user" | "serviceAccount"
+      id: string
+    }
     generation: number | null
     commit: string | null
     error: {
@@ -8491,6 +8494,14 @@ export type DeleteBranchResponses = {
       message: string
     }>
     remoteCommit: string | null
+    deployment: {
+      commit: string
+      deployedAt: string
+      deployedBy: {
+        type: "user" | "serviceAccount"
+        id: string
+      }
+    } | null
     previewUrl: string | null
     copies: Array<{
       name: string
@@ -8507,7 +8518,10 @@ export type DeleteBranchResponses = {
             kind: "agent"
             threadId: string
           }
-      requestedBy: string
+      requestedBy: {
+        type: "user" | "serviceAccount"
+        id: string
+      }
       data:
         | {
             state: "copying"
@@ -8580,7 +8594,10 @@ export type ListBranchesResponses = {
       name: string
       wanted: "running" | "stopped" | "deleted"
       state: "stopped" | "starting" | "ready" | "failed"
-      createdBy: string
+      createdBy: {
+        type: "user" | "serviceAccount"
+        id: string
+      }
       generation: number | null
       commit: string | null
       error: {
@@ -8593,6 +8610,14 @@ export type ListBranchesResponses = {
         message: string
       }>
       remoteCommit: string | null
+      deployment: {
+        commit: string
+        deployedAt: string
+        deployedBy: {
+          type: "user" | "serviceAccount"
+          id: string
+        }
+      } | null
       previewUrl: string | null
       copies: Array<{
         name: string
@@ -8609,7 +8634,10 @@ export type ListBranchesResponses = {
               kind: "agent"
               threadId: string
             }
-        requestedBy: string
+        requestedBy: {
+          type: "user" | "serviceAccount"
+          id: string
+        }
         data:
           | {
               state: "copying"
@@ -8711,7 +8739,10 @@ export type CreateBranchResponses = {
     name: string
     wanted: "running" | "stopped" | "deleted"
     state: "stopped" | "starting" | "ready" | "failed"
-    createdBy: string
+    createdBy: {
+      type: "user" | "serviceAccount"
+      id: string
+    }
     generation: number | null
     commit: string | null
     error: {
@@ -8724,6 +8755,14 @@ export type CreateBranchResponses = {
       message: string
     }>
     remoteCommit: string | null
+    deployment: {
+      commit: string
+      deployedAt: string
+      deployedBy: {
+        type: "user" | "serviceAccount"
+        id: string
+      }
+    } | null
     previewUrl: string | null
     copies: Array<{
       name: string
@@ -8740,7 +8779,10 @@ export type CreateBranchResponses = {
             kind: "agent"
             threadId: string
           }
-      requestedBy: string
+      requestedBy: {
+        type: "user" | "serviceAccount"
+        id: string
+      }
       data:
         | {
             state: "copying"
@@ -8814,7 +8856,10 @@ export type StartBranchResponses = {
     name: string
     wanted: "running" | "stopped" | "deleted"
     state: "stopped" | "starting" | "ready" | "failed"
-    createdBy: string
+    createdBy: {
+      type: "user" | "serviceAccount"
+      id: string
+    }
     generation: number | null
     commit: string | null
     error: {
@@ -8827,6 +8872,14 @@ export type StartBranchResponses = {
       message: string
     }>
     remoteCommit: string | null
+    deployment: {
+      commit: string
+      deployedAt: string
+      deployedBy: {
+        type: "user" | "serviceAccount"
+        id: string
+      }
+    } | null
     previewUrl: string | null
     copies: Array<{
       name: string
@@ -8843,7 +8896,10 @@ export type StartBranchResponses = {
             kind: "agent"
             threadId: string
           }
-      requestedBy: string
+      requestedBy: {
+        type: "user" | "serviceAccount"
+        id: string
+      }
       data:
         | {
             state: "copying"
@@ -8917,7 +8973,10 @@ export type RefreshBranchResponses = {
     name: string
     wanted: "running" | "stopped" | "deleted"
     state: "stopped" | "starting" | "ready" | "failed"
-    createdBy: string
+    createdBy: {
+      type: "user" | "serviceAccount"
+      id: string
+    }
     generation: number | null
     commit: string | null
     error: {
@@ -8930,6 +8989,14 @@ export type RefreshBranchResponses = {
       message: string
     }>
     remoteCommit: string | null
+    deployment: {
+      commit: string
+      deployedAt: string
+      deployedBy: {
+        type: "user" | "serviceAccount"
+        id: string
+      }
+    } | null
     previewUrl: string | null
     copies: Array<{
       name: string
@@ -8946,7 +9013,10 @@ export type RefreshBranchResponses = {
             kind: "agent"
             threadId: string
           }
-      requestedBy: string
+      requestedBy: {
+        type: "user" | "serviceAccount"
+        id: string
+      }
       data:
         | {
             state: "copying"
@@ -9020,7 +9090,10 @@ export type StopBranchResponses = {
     name: string
     wanted: "running" | "stopped" | "deleted"
     state: "stopped" | "starting" | "ready" | "failed"
-    createdBy: string
+    createdBy: {
+      type: "user" | "serviceAccount"
+      id: string
+    }
     generation: number | null
     commit: string | null
     error: {
@@ -9033,6 +9106,14 @@ export type StopBranchResponses = {
       message: string
     }>
     remoteCommit: string | null
+    deployment: {
+      commit: string
+      deployedAt: string
+      deployedBy: {
+        type: "user" | "serviceAccount"
+        id: string
+      }
+    } | null
     previewUrl: string | null
     copies: Array<{
       name: string
@@ -9049,7 +9130,10 @@ export type StopBranchResponses = {
             kind: "agent"
             threadId: string
           }
-      requestedBy: string
+      requestedBy: {
+        type: "user" | "serviceAccount"
+        id: string
+      }
       data:
         | {
             state: "copying"
@@ -9271,7 +9355,10 @@ export type CreateBranchCopyResponses = {
           kind: "agent"
           threadId: string
         }
-    requestedBy: string
+    requestedBy: {
+      type: "user" | "serviceAccount"
+      id: string
+    }
     data:
       | {
           state: "copying"
@@ -9382,7 +9469,10 @@ export type OpenBranchCopyResponses = {
             kind: "agent"
             threadId: string
           }
-      requestedBy: string
+      requestedBy: {
+        type: "user" | "serviceAccount"
+        id: string
+      }
       data:
         | {
             state: "copying"
@@ -9506,6 +9596,275 @@ export type CloseBranchCopyResponses = {
 }
 
 export type CloseBranchCopyResponse = CloseBranchCopyResponses[keyof CloseBranchCopyResponses]
+
+export type OpenBranchPreviewData = {
+  body: {
+    name: string
+  }
+  path?: never
+  query?: never
+  url: "/api/branches/previews/open"
+}
+
+export type OpenBranchPreviewErrors = {
+  /**
+   * Response for status 400
+   */
+  400: {
+    error: string
+  }
+  /**
+   * Response for status 403
+   */
+  403: {
+    error: string
+  }
+  /**
+   * Response for status 409
+   */
+  409: {
+    error: string
+  }
+}
+
+export type OpenBranchPreviewError = OpenBranchPreviewErrors[keyof OpenBranchPreviewErrors]
+
+export type OpenBranchPreviewResponses = {
+  /**
+   * Response for status 200
+   */
+  200: {
+    status: "open"
+    opened: {
+      copy: string
+      branch: string
+      takenAt: string
+      login: {
+        user: string
+        password: string
+      } | null
+      key: string
+      url: string
+    }
+  }
+  /**
+   * Response for status 202
+   */
+  202: {
+    status: "waiting"
+    copy: {
+      name: string
+      branch: string
+      holder:
+        | {
+            kind: "preview"
+          }
+        | {
+            kind: "person"
+            userId: string
+          }
+        | {
+            kind: "agent"
+            threadId: string
+          }
+      requestedBy: {
+        type: "user" | "serviceAccount"
+        id: string
+      }
+      data:
+        | {
+            state: "copying"
+            startedAt: string | null
+          }
+        | {
+            state: "ready"
+            takenAt: string
+          }
+        | {
+            state: "failed"
+            error: string
+          }
+        | {
+            state: "deleting"
+            error: string | null
+          }
+      runtime: {
+        userId: string
+        machine: string
+        openedAt: string
+      } | null
+      createdAt: string
+      lastUsedAt: string
+    }
+    retryAfterMs: number
+  }
+}
+
+export type OpenBranchPreviewResponse = OpenBranchPreviewResponses[keyof OpenBranchPreviewResponses]
+
+export type ReportBranchPreviewDeployedData = {
+  body: {
+    name: string
+    commit: string
+  }
+  path?: never
+  query?: never
+  url: "/api/branches/previews/deployed"
+}
+
+export type ReportBranchPreviewDeployedErrors = {
+  /**
+   * Response for status 400
+   */
+  400: {
+    error: string
+  }
+  /**
+   * Response for status 403
+   */
+  403: {
+    error: string
+  }
+  /**
+   * Response for status 409
+   */
+  409: {
+    error: string
+  }
+}
+
+export type ReportBranchPreviewDeployedError =
+  ReportBranchPreviewDeployedErrors[keyof ReportBranchPreviewDeployedErrors]
+
+export type ReportBranchPreviewDeployedResponses = {
+  /**
+   * Response for status 200
+   */
+  200: {
+    name: string
+    wanted: "running" | "stopped" | "deleted"
+    state: "stopped" | "starting" | "ready" | "failed"
+    createdBy: {
+      type: "user" | "serviceAccount"
+      id: string
+    }
+    generation: number | null
+    commit: string | null
+    error: {
+      message: string
+      file?: string
+    } | null
+    remoteError: string | null
+    notices: Array<{
+      code: "machine-ended"
+      message: string
+    }>
+    remoteCommit: string | null
+    deployment: {
+      commit: string
+      deployedAt: string
+      deployedBy: {
+        type: "user" | "serviceAccount"
+        id: string
+      }
+    } | null
+    previewUrl: string | null
+    copies: Array<{
+      name: string
+      branch: string
+      holder:
+        | {
+            kind: "preview"
+          }
+        | {
+            kind: "person"
+            userId: string
+          }
+        | {
+            kind: "agent"
+            threadId: string
+          }
+      requestedBy: {
+        type: "user" | "serviceAccount"
+        id: string
+      }
+      data:
+        | {
+            state: "copying"
+            startedAt: string | null
+          }
+        | {
+            state: "ready"
+            takenAt: string
+          }
+        | {
+            state: "failed"
+            error: string
+          }
+        | {
+            state: "deleting"
+            error: string | null
+          }
+      runtime: {
+        userId: string
+        machine: string
+        openedAt: string
+      } | null
+      createdAt: string
+      lastUsedAt: string
+    }>
+    claimed: boolean
+    openedAt: string
+    lastSeenAt: string
+  }
+}
+
+export type ReportBranchPreviewDeployedResponse =
+  ReportBranchPreviewDeployedResponses[keyof ReportBranchPreviewDeployedResponses]
+
+export type CloseBranchPreviewData = {
+  body?: never
+  path?: never
+  query: {
+    name: string
+  }
+  url: "/api/branches/previews"
+}
+
+export type CloseBranchPreviewErrors = {
+  /**
+   * Response for status 400
+   */
+  400: {
+    error: string
+  }
+  /**
+   * Response for status 403
+   */
+  403: {
+    error: string
+  }
+  /**
+   * Response for status 409
+   */
+  409: {
+    error: string
+  }
+}
+
+export type CloseBranchPreviewError = CloseBranchPreviewErrors[keyof CloseBranchPreviewErrors]
+
+export type CloseBranchPreviewResponses = {
+  /**
+   * Response for status 202
+   */
+  202: {
+    closed: true
+  }
+}
+
+export type CloseBranchPreviewResponse =
+  CloseBranchPreviewResponses[keyof CloseBranchPreviewResponses]
 
 export type ListWorkflowsData = {
   body?: never

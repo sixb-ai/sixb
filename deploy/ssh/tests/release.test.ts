@@ -6,6 +6,7 @@ import {
   readFile,
   readlink,
   rm,
+  stat,
   symlink,
   writeFile,
 } from "node:fs/promises"
@@ -70,6 +71,12 @@ class FakeServer implements ReleaseHost {
   /** Units that keep running after `stop --no-block`, as a draining service does. */
   readonly drains = new Set<string>()
   routes: string | null = null
+  /** The preview this server runs, rather than the deployment itself. */
+  preview: { readonly namespace: string } | undefined
+  /** Loopback ports something else listens on. */
+  readonly takenPorts = new Set<number>()
+  /** Loopback ports another deployment's routes lead to, listening or not. */
+  readonly routed = new Set<number>()
   ready = true
   /** What `/ready` says when `ready` is false. */
   unready: Readiness = { status: "outdated" }
@@ -129,6 +136,14 @@ class FakeServer implements ReleaseHost {
     if (args[0] === "enable") this.enabled.add(unit)
     if (args[0] === "disable") this.enabled.delete(unit)
     return 0
+  }
+
+  async isPortFree(port: number) {
+    return !this.takenPorts.has(port)
+  }
+
+  async routedPorts() {
+    return this.routed
   }
 
   async isActive(unit: string) {
@@ -215,7 +230,12 @@ class FakeServer implements ReleaseHost {
   private async startSlot(unit: string) {
     const slot = unit.match(/@(blue|green)\.service$/)?.[1] as DeploySlot | undefined
     if (!slot) return
-    const layout = deploymentLayout({ home, user: "deploy", name: "northline" })
+    const layout = deploymentLayout({
+      home,
+      user: "deploy",
+      name: "northline",
+      ...(this.preview ? { preview: this.preview } : {}),
+    })
     const manifest = await loadProcessManifest(slotLayout(layout, slot).manifest)
     this.states.set(slotLayout(layout, slot).runDir, {
       version: 1,
@@ -1177,6 +1197,135 @@ describe("the first slot deploy on a server from before slots", () => {
     expect(server.calls.indexOf(`systemctl stop ${legacy.unit}`)).toBeLessThan(startGreen)
     expect(server.active.has(legacy.unit)).toBe(false)
     expect(await Bun.file(ports).exists()).toBe(false)
+  })
+})
+
+describe("a branch's preview", () => {
+  const CHURN = "feature-churn-1a2b3c4d"
+
+  function previewPlan(namespace: string, max = 3, memory = "2G"): ReleasePlan {
+    const preview = { branch: namespace, namespace, max, memory }
+    return plan({ release: { ...release, preview } })
+  }
+
+  function previewLayout(namespace: string) {
+    return deploymentLayout({ home, user: "deploy", name: "northline", preview: { namespace } })
+  }
+
+  /** Deploys a preview the way the bootstrap leaves it: its release unpacked, its settings beside. */
+  async function deployPreview(
+    namespace: string,
+    options: {
+      readonly max?: number
+      readonly memory?: string
+      readonly takenPorts?: readonly number[]
+      readonly routed?: readonly number[]
+    } = {}
+  ): Promise<FakeServer> {
+    const server = new FakeServer()
+    server.preview = { namespace }
+    for (const port of options.takenPorts ?? []) server.takenPorts.add(port)
+    for (const port of options.routed ?? []) server.routed.add(port)
+    const layout = previewLayout(namespace)
+    await mkdir(join(layout.releasesDir, "r2", PROJECT), { recursive: true })
+    await mkdir(layout.deployDir, { recursive: true })
+    const plan = previewPlan(namespace, options.max, options.memory)
+    await runRelease(plan, server, { home, user: "deploy" })
+    return server
+  }
+
+  async function portsOf(namespace: string) {
+    return JSON.parse(await readFile(previewLayout(namespace).portsFile, "utf8"))
+  }
+
+  test("runs in its own folder and units, on ports it claims", async () => {
+    const server = await deployPreview(CHURN)
+
+    const layout = previewLayout(CHURN)
+    expect(layout.root).toBe(join(home, "northline", "previews", CHURN))
+    expect(server.calls).toContain(`systemctl start sixb-northline--${CHURN}@blue.service`)
+    expect(server.calls).toContain("ready http://127.0.0.1:3100/ready")
+    expect(server.routedPort()).toBe("3100")
+    expect(await portsOf(CHURN)).toEqual({ blue: { web: 3100 }, green: { web: 3101 } })
+  })
+
+  // Reproduce: drop `mode` from `writeManifest` (`server/release.ts`); any account of the server
+  // then reads the login of the preview's copy, which is all of production's data.
+  test("keeps its manifest, which holds its copy's login, for its account alone", async () => {
+    await deployPreview(CHURN)
+
+    const { manifest } = slotLayout(previewLayout(CHURN), "blue")
+    expect((await stat(manifest)).mode & 0o777).toBe(0o600)
+  })
+
+  // Reproduce: write the limits in the template both slots share (`renderSlotUnit`): systemd applies
+  // a push's lower ones to the release that serves, and kills it before the new one is up.
+  test("gives a push its limits, and leaves the release that serves its own", async () => {
+    const layout = previewLayout(CHURN)
+    const limitsOf = (slot: "blue" | "green") => readFile(slotLayout(layout, slot).limits, "utf8")
+
+    await deployPreview(CHURN)
+    const serving = await limitsOf("blue")
+    expect(serving).toContain(`MemoryMax=${2 * 1024 ** 3}`)
+
+    await writeFile(layout.liveSlotFile, "blue\n")
+    await deployPreview(CHURN, { memory: "512M" })
+
+    expect(await limitsOf("green")).toContain(`MemoryMax=${512 * 1024 ** 2}`)
+    expect(await limitsOf("blue")).toBe(serving)
+    expect(await readFile(layout.unitTemplate, "utf8")).not.toContain("MemoryMax")
+  })
+
+  // Reproduce: drop the ports other previews claimed from `claimPreviewPorts` (`server/previews.ts`).
+  // One that is stopped, or between two slots, listens on nothing: the next preview takes its ports.
+  test("claims ports no other preview has, listening or not, and nothing else holds", async () => {
+    await deployPreview("a")
+    const server = await deployPreview("b", { takenPorts: [3102] })
+
+    expect(await portsOf("b")).toEqual({ blue: { web: 3103 }, green: { web: 3104 } })
+    expect(server.routedPort()).toBe("3103")
+  })
+
+  test("keeps the ports it claimed from one deploy to the next", async () => {
+    await deployPreview(CHURN)
+    const server = await deployPreview(CHURN, { takenPorts: [3100] })
+
+    expect(server.routedPort()).toBe("3101")
+    expect(await portsOf(CHURN)).toEqual({ blue: { web: 3100 }, green: { web: 3101 } })
+  })
+
+  // Two projects' previews on one server, each under its own account: neither reads what the other
+  // claimed, and nothing listens on the port of the slot that rests. Reproduce: return `own` whatever
+  // listens, in `claimPreviewPorts` (`server/previews.ts`): each push fails from then on.
+  test("starts on another port when one it kept is another account's by now", async () => {
+    await deployPreview(CHURN)
+    const server = await deployPreview(CHURN, { takenPorts: [3100, 3101, 3102] })
+
+    expect(server.routedPort()).toBe("3103")
+    expect(await portsOf(CHURN)).toEqual({ blue: { web: 3100 }, green: { web: 3103 } })
+  })
+
+  // Reproduce: ask `isPortFree` alone in `runRelease` (`server/release.ts`): the stopped preview's
+  // address then serves another project's.
+  test("leaves alone the port of another account's preview that is stopped", async () => {
+    const server = await deployPreview(CHURN, { routed: [3100] })
+
+    expect(server.routedPort()).toBe("3101")
+    expect(await portsOf(CHURN)).toEqual({ blue: { web: 3101 }, green: { web: 3102 } })
+  })
+
+  // Reproduce: count every folder in `deployedPreviews` (`server/previews.ts`): a first deploy that
+  // failed takes room for good.
+  test("counts the previews that run against `max`, its own aside", async () => {
+    await deployPreview("a", { max: 2 })
+    await mkdir(join(previewLayout("failed").releasesDir, "r1"), { recursive: true })
+    await deployPreview("b", { max: 2 })
+
+    const refused = await deployPreview("c", { max: 2 }).catch((error: unknown) => error)
+    expect(String(refused)).toContain("2 previews already run here, and previews.max is 2: a, b.")
+    expect(await Bun.file(previewLayout("c").portsFile).exists()).toBe(false)
+
+    await deployPreview("b", { max: 2 })
   })
 })
 

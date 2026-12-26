@@ -26,6 +26,7 @@ import {
   releaseLayout,
   SLOT_PORTS,
   type SlotLayout,
+  type SlotPorts,
   slotLayout,
 } from "../layout"
 import { commandLabel, event, type ReleasePlan } from "../plan"
@@ -35,6 +36,7 @@ import {
   renderCtl,
   renderLauncher,
   renderProcessManifest,
+  renderSlotLimits,
   renderSlotUnit,
 } from "../render"
 import { assertKeepsBrowserDomain } from "./browser-domain"
@@ -49,6 +51,7 @@ import {
   withEveryService,
   withWebOnly,
 } from "./manifest"
+import { assertRoomForPreview, claimPreviewPorts } from "./previews"
 import { optionOf, type Readiness, readyUrl, unreadyReason, waitUntilReady } from "./readiness"
 import { isMissing, isPidRunning, type ProcessState, writeFileAtomically } from "./state"
 import type { SupervisorCommand } from "./supervisor"
@@ -83,6 +86,10 @@ export interface ReleaseHost {
   /** The entry of the project's own `@sixb/sixb` package, which its services and release steps run on. */
   projectSixb(project: string): string
   sleep(ms: number): Promise<void>
+  /** Whether nothing listens on a loopback port. */
+  isPortFree(port: number): Promise<boolean>
+  /** The loopback ports Caddy sends people to but for `ownRoutes`, every account's deployments'. */
+  routedPorts(ownRoutes: string): Promise<ReadonlySet<number>>
   print(line: string): void
 }
 
@@ -118,7 +125,8 @@ export async function runRelease(
   account: { readonly home: string; readonly user: string }
 ) {
   const { release } = plan
-  const layout = deploymentLayout({ ...account, name: release.name })
+  const { name, preview } = release
+  const layout = deploymentLayout({ ...account, name, ...(preview ? { preview } : {}) })
   const next = releaseLayout(layout, {
     id: plan.releaseId,
     projectPath: plan.projectPath,
@@ -153,7 +161,9 @@ export async function runRelease(
   const live = await findLive(layout, host)
   // Before anything is built or stopped: the release has to keep answering where people go.
   if (live) assertKeepsBrowserDomain(live.manifest, release)
+  if (preview) await assertRoomForPreview(layout, preview)
 
+  let ports: SlotPorts = SLOT_PORTS
   let serving = live
   const slot = slotLayout(layout, live ? otherSlot(live.slot) : await idleSlot(layout))
   const undo: Undo[] = []
@@ -248,7 +258,17 @@ export async function runRelease(
       // An adopted service an earlier deploy left draining may hold this slot's ports. Retiring it
       // for good waits for the commit, so a release that fails here leaves it as it was.
       if (live?.kind !== "legacy") await stopDraining(legacyLayout(layout).unit, host)
-      await writeServiceFiles(layout, slot, next, release, holdExclusive, host)
+      // Only now: this slot's previous release may have been draining on them.
+      if (preview) {
+        // A stopped deployment listens on nothing, and its address still leads to its port.
+        const routed = await host.routedPorts(layout.caddySnippet)
+        ports = await claimPreviewPorts(
+          layout,
+          slot.slot,
+          async (port) => !routed.has(port) && (await host.isPortFree(port))
+        )
+      }
+      await writeServiceFiles({ layout, slot, next, release, ports, holdExclusive, host })
       await host.systemctl("daemon-reload")
       // A supervisor that was killed leaves its state and unanswered requests behind.
       await rm(statePath(slot), { force: true })
@@ -262,14 +282,14 @@ export async function runRelease(
 
     await step("Check services", async () => {
       const startedAt = Date.now()
-      await waitForReadiness(release, slot, host)
+      await waitForReadiness(release, slot, ports, host)
       const quiet = QUIET_MS - (Date.now() - startedAt)
       if (quiet > 0) await host.sleep(quiet)
       await assertHealthy(slot, host, holdExclusive)
     })
 
     await step("Update routes", async () => {
-      const routes = renderCaddySnippet(releaseForSlot(release, SLOT_PORTS[slot.slot]))
+      const routes = renderCaddySnippet(releaseForSlot(release, ports[slot.slot]))
       const previous = await switchRoutes(layout.caddySnippet, routes, host)
       undo.push(async () => {
         await host.writeRoutes(layout.caddySnippet, previous)
@@ -307,7 +327,7 @@ export async function runRelease(
     })
 
     await step("Retire previous release", async () => {
-      await makeLive({ layout, slot, next, release, plan, host, undo })
+      await makeLive({ layout, slot, next, release, ports, plan, host, undo })
       committed = true
       await cleanUp({ layout, slot, next, previous: live, host })
     })
@@ -453,15 +473,17 @@ async function retireLegacy(
   }
 }
 
-async function writeServiceFiles(
-  layout: DeploymentLayout,
-  slot: SlotLayout,
-  next: ReleaseLayout,
-  release: DeployRelease,
-  holdExclusive: boolean,
-  host: ReleaseHost
-): Promise<void> {
-  const manifest = renderProcessManifest(releaseForSlot(release, SLOT_PORTS[slot.slot]), {
+async function writeServiceFiles(input: {
+  readonly layout: DeploymentLayout
+  readonly slot: SlotLayout
+  readonly next: ReleaseLayout
+  readonly release: DeployRelease
+  readonly ports: SlotPorts
+  readonly holdExclusive: boolean
+  readonly host: ReleaseHost
+}): Promise<void> {
+  const { layout, slot, next, release, ports, holdExclusive, host } = input
+  const manifest = renderProcessManifest(releaseForSlot(release, ports[slot.slot]), {
     layout,
     slot,
     release: next,
@@ -471,24 +493,29 @@ async function writeServiceFiles(
   await mkdir(layout.unitDir, { recursive: true })
   await mkdir(layout.deployDir, { recursive: true })
   await mkdir(slot.logDir, { recursive: true })
-  await writeFileAtomically(slot.manifest, `${JSON.stringify(manifest, null, 2)}\n`)
+  await writeManifest(slot.manifest, manifest)
   await writeExecutable(slot.launcher, renderLauncher(next, slot))
   await writeFileAtomically(layout.unitTemplate, renderSlotUnit(release, layout))
+  if (release.preview) {
+    await mkdir(dirname(slot.limits), { recursive: true })
+    await writeFileAtomically(slot.limits, renderSlotLimits(release.preview))
+  }
 }
 
 async function waitForReadiness(
   release: DeployRelease,
   slot: SlotLayout,
+  ports: SlotPorts,
   host: ReleaseHost
 ): Promise<void> {
-  const api = releaseForSlot(release, SLOT_PORTS[slot.slot]).services.find(
+  const api = releaseForSlot(release, ports[slot.slot]).services.find(
     (service) => service.http?.readinessPath
   )?.http
   if (!api) return
   const url = `http://${api.host}:${api.port}${api.readinessPath}`
   if ((await waitUntilReady(url, READY_ATTEMPTS, host)).status === "ready") return
 
-  await printLogTail(slot, `${release.name}-api-0.log`, host)
+  await printLogTail(slot, `${release.name}-web-0.log`, host)
   throw new Error(`[SshTarget] The API did not answer ${url} within ${READY_ATTEMPTS} seconds.`)
 }
 
@@ -617,7 +644,12 @@ function writeLiveManifest(
 ): Promise<void> {
   const path =
     live.kind === "legacy" ? legacyLayout(layout).manifest : slotLayout(layout, live.slot).manifest
-  return writeFileAtomically(path, `${JSON.stringify(manifest, null, 2)}\n`)
+  return writeManifest(path, manifest)
+}
+
+/** For the deploy account alone: a preview's holds its copy's database login. */
+function writeManifest(path: string, manifest: ProcessManifest): Promise<void> {
+  return writeFileAtomically(path, `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 })
 }
 
 /**
@@ -677,21 +709,22 @@ async function makeLive(input: {
   readonly slot: SlotLayout
   readonly next: ReleaseLayout
   readonly release: DeployRelease
+  readonly ports: SlotPorts
   readonly plan: ReleasePlan
   readonly host: ReleaseHost
   readonly undo: Undo[]
 }): Promise<void> {
-  const { layout, slot, next, release, plan, host, undo } = input
+  const { layout, slot, next, release, ports, plan, host, undo } = input
 
   // Restarted by systemd, the slot runs everything: it is live now.
-  const manifest = renderProcessManifest(releaseForSlot(release, SLOT_PORTS[slot.slot]), {
+  const manifest = renderProcessManifest(releaseForSlot(release, ports[slot.slot]), {
     layout,
     slot,
     release: next,
     projectSixb: host.projectSixb(next.project),
     holdExclusive: false,
   })
-  await writeFileAtomically(slot.manifest, `${JSON.stringify(manifest, null, 2)}\n`)
+  await writeManifest(slot.manifest, manifest)
 
   // Anything else that starts at boot goes, live or not: a slot or service that had stopped would
   // otherwise come back at the next boot beside this one, with its own singletons.

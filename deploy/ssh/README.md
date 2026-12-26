@@ -58,6 +58,23 @@ the host requirements (`src/check/`) and ships releases.
 - **`deploy/ctl`** runs the live release's server half (`src/server/cli.ts`); `status`, `logs`,
   `restart`, `start`, `stop` and `run` go through it.
 
+### Previews
+
+A release with a `preview` is laid out the same way in `~/<name>/previews/<namespace>/`, its units
+and routes named `<name>--<namespace>`, in an account that runs nothing else (`src/layout.ts`):
+
+- `env-token`, `shared/.env` and the lock are those of `~/<name>/`: previews share
+  production's values, and deploy one at a time.
+- Its slots listen on two ports between 3100 and 3999 it claims at its first deploy, in
+  `deploy/ports.json` (`src/server/previews.ts`). A slot about to start takes another when its
+  own is no longer free: something listens on it, or another account's routes lead to it
+  (`/etc/caddy/sixb.d`), as a stopped preview's do. The runner refuses one more than `max`.
+- The slot's unit carries `MemoryMax` and `CPUQuota`, which take the controllers `user@<uid>.service`
+  delegates. Its processes read them as the machine they size themselves to.
+- Manifests and plans are mode 0600: they hold the login of the preview's copy.
+- `src/destroy.sh` takes one off under the same lock: routes, units, then files. Nothing it does is
+  kept, so its processes are killed. Running it again finishes one that was cut short.
+
 ### A deploy
 
 1. **Laptop** (`src/operations.ts`): `git archive` of the repository and each submodule, streamed

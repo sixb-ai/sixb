@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { renderCaddySnippet } from "../src/render"
 import { createReleaseHost } from "../src/server/release-host"
+import { release } from "./fixtures/release"
 
 let project: string
 
@@ -39,5 +41,28 @@ describe("the release host's project CLI", () => {
       `[SshTarget] ${project} has no @sixb/sixb installed, which runs its services. ` +
         "Add `@sixb/sixb` to the project's dependencies."
     )
+  })
+})
+
+describe("the ports other deployments' routes lead to", () => {
+  // Reproduce: read the routes of the deployment's own account alone, or its own file with the rest.
+  test("are read from every account's routes but the deployment's own", async () => {
+    const routes = async (account: string, name: string, port: number) => {
+      await mkdir(join(project, account), { recursive: true })
+      const site = renderCaddySnippet({
+        ...release,
+        services: release.services.map((service) =>
+          service.http ? { ...service, http: { ...service.http, port } } : service
+        ),
+      })
+      await writeFile(join(project, account, name), site)
+    }
+    await routes("ada", "shop--churn.caddy", 3100)
+    await routes("ada", "shop--pricing.caddy", 3102)
+    await routes("bo", "crm--leads.caddy", 3104)
+    await writeFile(join(project, "ada.caddy"), "import ada/*.caddy\n")
+
+    const ports = await createReleaseHost().routedPorts(join(project, "ada", "shop--churn.caddy"))
+    expect([...ports].sort()).toEqual([3102, 3104])
   })
 })

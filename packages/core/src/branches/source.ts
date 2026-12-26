@@ -54,7 +54,9 @@ export function captureProjectSource(source: unknown, cookieDomain?: string): Pr
     ...(path === undefined || path === "." ? {} : { path: path.replace(/\/+$/, "") }),
     ...(previewDomain === undefined
       ? {}
-      : { previewDomain: capturePreviewDomain(previewDomain, cookieDomain) }),
+      : {
+          previewDomain: capturePreviewDomain(previewDomain, cookieDomain, "source.previewDomain"),
+        }),
   })
 }
 

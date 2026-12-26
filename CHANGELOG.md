@@ -50,6 +50,9 @@ Sixb packages are versioned independently. Each release entry names the packages
   without them, now for every setting a connector reads from the environment, the addresses and ids
   included; a webhook's secret is needed in `sixb dev` too, as before. Your own adapters can do the
   same with `requireInProduction` from `@sixb/core`.
+- `sixb deploy --preview <branch>` deploys a git branch beside production, on its own copy of
+  production's data, at its own address: `previews` in `sixb.deploy.ts` says where. Your CI deploys
+  one on each push with a service account's token, and `--destroy-preview` takes it down.
 - `InMemoryBroker` no longer grows with the project: its records expire on time, streams nobody
   follows are forgotten, and it keeps at most 64 MB (`maxBytes`).
 - A broker that is down no longer fails a cancel, nor what the app shows of an agent run.

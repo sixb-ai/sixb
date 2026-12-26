@@ -1,6 +1,8 @@
 import { randomBytes } from "node:crypto"
+import type { AuthorizablePrincipal } from "../execution/types"
 import type { SixbRuntimeContext } from "../runtime/types"
 import type {
+  HostedBranchChanges,
   HostedBranchCopyChanges,
   HostedBranchCopyHolder,
   HostedBranchCopyRecord,
@@ -68,7 +70,11 @@ export function keptBranches(storage: Pick<Storage, "hostedBranches">): HostedBr
  */
 export async function branchRow(
   branches: HostedBranchStorage,
-  input: { readonly projectId: string; readonly name: string; readonly createdBy: string }
+  input: {
+    readonly projectId: string
+    readonly name: string
+    readonly createdBy: AuthorizablePrincipal
+  }
 ): Promise<HostedBranchRecord | null> {
   const { branch, created } = await branches.create(newBranch(input))
   if (created) return branch
@@ -78,16 +84,15 @@ export async function branchRow(
       `[Sixb] Branch '${input.name}' is being deleted. Create it again once it is gone.`
     )
   }
-  const { projectId, name, revision } = branch
-  return branches.update({ projectId, name, revision, at: new Date() }, {})
+  return writeBranch(branches, branch, {})
 }
 
 export interface AskForBranchCopyInput {
   readonly projectId: string
   readonly branch: string
   readonly holder: HostedBranchCopyHolder
-  /** The person asking, whose right to copy production the copy is taken with. */
-  readonly requestedBy: string
+  /** Who asks, whose right to copy production the copy is taken with. */
+  readonly requestedBy: AuthorizablePrincipal
   /** Takes a new copy even when there is one. */
   readonly refresh: boolean
   /** Called when a refresh finds a runtime on the copy: it throws to refuse. */
@@ -171,6 +176,16 @@ export async function dropBranchCopy(
   return dropped
 }
 
+/** Writes over the branch as read. Null when it moved on meanwhile. */
+export function writeBranch(
+  branches: HostedBranchStorage,
+  branch: HostedBranchRecord,
+  changes: HostedBranchChanges
+): Promise<HostedBranchRecord | null> {
+  const { projectId, name, revision } = branch
+  return branches.update({ projectId, name, revision, at: new Date() }, changes)
+}
+
 /** Writes over the copy as read. Null when it moved on meanwhile. */
 export function writeCopy(
   branches: HostedBranchStorage,
@@ -185,7 +200,7 @@ export function writeCopy(
 function newBranch(input: {
   readonly projectId: string
   readonly name: string
-  readonly createdBy: string
+  readonly createdBy: AuthorizablePrincipal
 }): Omit<HostedBranchRecord, "updatedAt" | "revision"> {
   const now = new Date()
   return {
@@ -205,6 +220,7 @@ function newBranch(input: {
     remoteCommit: null,
     remoteError: null,
     notices: [],
+    deployment: null,
     owner: null,
     leaseExpiresAt: null,
     createdAt: now,

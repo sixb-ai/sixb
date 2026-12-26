@@ -2,6 +2,7 @@ import { agentRunConversation } from "../agents/participants"
 import { AuthorizationError, assertAuthorized } from "../authorization"
 import type { ExecutionContext } from "../execution"
 import { resolveRuntimeAuthorization } from "../execution/authorization"
+import type { AuthorizablePrincipal } from "../execution/types"
 import type { SixbRuntimeContext } from "../runtime/types"
 import type { HostedBranchCopyHolder } from "../storage/branches"
 import type { Storage } from "../storage/types"
@@ -17,8 +18,8 @@ export function assertMayManageBranches(runtime: SixbRuntimeContext): void {
 }
 
 /**
- * The person creating, opening or managing a branch, themselves or through their agent: branches
- * are people's, so a service account's token does none of it.
+ * The person opening a copy of their own or managing a branch, themselves or through their agent: a
+ * service account's token does none of it, and only looks after previews ({@link previewRequester}).
  */
 export function branchPerson(execution: ExecutionContext, doing = "works on a branch"): string {
   const person = execution.requestedBy
@@ -29,6 +30,21 @@ export function branchPerson(execution: ExecutionContext, doing = "works on a br
     )
   }
   return person.id
+}
+
+/**
+ * Who creates, deploys or closes a branch's preview: a person, or the service account the project's
+ * CI deploys with.
+ */
+export function previewRequester(execution: ExecutionContext): AuthorizablePrincipal {
+  const requester = execution.requestedBy
+  if (!requester) {
+    throw new AuthorizationError(
+      "branch:preview",
+      "[Sixb] A person or a service account manages a branch's preview: sign in as one."
+    )
+  }
+  return { type: requester.type, id: requester.id }
 }
 
 /**

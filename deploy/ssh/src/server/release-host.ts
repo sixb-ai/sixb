@@ -1,10 +1,41 @@
-import { readFile, rm } from "node:fs/promises"
-import { join } from "node:path"
+import { readdir, readFile, rm } from "node:fs/promises"
+import { createServer } from "node:net"
+import { dirname, join } from "node:path"
 import { resolveProjectSixb } from "./project-sixb"
 import { askReadiness } from "./readiness"
 import type { ReleaseHost } from "./release"
 import { isMissing, readProcessState, writeFileAtomically } from "./state"
 import { sendSupervisorCommand } from "./supervisor"
+
+function isPortFree(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const server = createServer()
+    server.once("error", () => resolve(false))
+    server.listen(port, "127.0.0.1", () => server.close(() => resolve(true)))
+  })
+}
+
+/**
+ * Each account writes its deployments' routes in a folder of its own beside the others'
+ * (`/etc/caddy/sixb.d/<account>/<name>.caddy`), which every account may read unless it was closed.
+ */
+async function routedPorts(ownRoutes: string): Promise<ReadonlySet<number>> {
+  const accounts = dirname(dirname(ownRoutes))
+  const ports = new Set<number>()
+
+  for (const account of await readdir(accounts).catch(() => [])) {
+    for (const name of await readdir(join(accounts, account)).catch(() => [])) {
+      const path = join(accounts, account, name)
+      if (path === ownRoutes || !name.endsWith(".caddy")) continue
+
+      const routes = await readFile(path, "utf8").catch(() => "")
+      for (const [, port] of routes.matchAll(/\breverse_proxy 127\.0\.0\.1:(\d+)/g)) {
+        ports.add(Number(port))
+      }
+    }
+  }
+  return ports
+}
 
 /** The server itself: commands share the release's log, and systemd is the account's own. */
 export function createReleaseHost(): ReleaseHost {
@@ -75,6 +106,8 @@ export function createReleaseHost(): ReleaseHost {
     },
     readState: (runDir) => readProcessState(join(runDir, "state.json")),
     projectSixb: resolveProjectSixb,
+    isPortFree,
+    routedPorts,
     sleep: (ms) => Bun.sleep(ms),
     print: (line) => console.log(line),
   }

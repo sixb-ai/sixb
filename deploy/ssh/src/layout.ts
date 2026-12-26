@@ -1,5 +1,5 @@
 import { posix } from "node:path"
-import type { DeployHttpServiceName } from "@sixb/core/deploy"
+import type { DeployHttpServiceName, DeployPreview } from "@sixb/core/deploy"
 
 /** The read-only token a deploy pulls `.env` with, for a project with a source. */
 export const ENV_TOKEN_FILE = "env-token"
@@ -18,6 +18,11 @@ export const SLOT_PORTS = {
   green: { web: 3011 },
 } as const satisfies Record<DeploySlot, Record<DeployHttpServiceName, number>>
 
+/** The loopback ports a deployment's two slots listen on. */
+export type SlotPorts = Readonly<
+  Record<DeploySlot, Readonly<Record<DeployHttpServiceName, number>>>
+>
+
 export function otherSlot(slot: DeploySlot): DeploySlot {
   return slot === "blue" ? "green" : "blue"
 }
@@ -34,8 +39,12 @@ export function otherSlot(slot: DeploySlot): DeploySlot {
  *   ~/<name>/deploy/            lock, uploads, release record, live slot, slot launchers, ctl
  *   ~/<name>/run/<slot>/        each slot's supervisor state, control requests and logs
  *   ~/.sixb/bun/<version>/      Bun, shared by releases on the same version
+ *
+ * A branch's preview is laid out the same way in `~/<name>/previews/<namespace>/`. Previews share
+ * the settings and the lock of `~/<name>/`, in an account that holds no deployment.
  */
 export interface DeploymentLayout {
+  /** What its units and routes are named after: `<name>`, or `<name>--<namespace>` for a preview. */
   readonly name: string
   readonly home: string
   readonly root: string
@@ -51,6 +60,10 @@ export interface DeploymentLayout {
   readonly releaseRecord: string
   /** Names the live slot. */
   readonly liveSlotFile: string
+  /** Every preview's folder is here. */
+  readonly previewsDir: string
+  /** The ports a preview's slots listen on, once it has claimed them. */
+  readonly portsFile: string
   /** What `status`, `logs` and the other operations run: the live release's server half. */
   readonly ctl: string
   readonly unitDir: string
@@ -63,6 +76,11 @@ export interface DeploymentLayout {
 export interface SlotLayout {
   readonly slot: DeploySlot
   readonly unit: string
+  /**
+   * What the slot may use of the machine, for a preview. Each slot's own: the template is both
+   * slots', and systemd applies what changes there to the one that serves.
+   */
+  readonly limits: string
   readonly manifest: string
   /** What the slot's service runs: its release's supervisor, with its Bun. */
   readonly launcher: string
@@ -77,45 +95,65 @@ export interface LegacyLayout {
   readonly manifest: string
 }
 
-/** Where a deployment lives: under the home of the account it runs as, whichever that is. */
-export function deploymentLayout(input: {
-  readonly home: string
-  readonly user: string
+/** A deployment, or one of its previews, on the server. */
+export interface DeploymentRef {
   readonly name: string
-}) {
-  const root = posix.join(input.home, input.name)
+  readonly preview?: Pick<DeployPreview, "namespace">
+}
+
+/** Its folder, from the account's home. */
+export function deploymentFolder({ name, preview }: DeploymentRef): string {
+  return preview ? posix.join(name, "previews", preview.namespace) : name
+}
+
+/** What its units and routes are named after. */
+export function deploymentName({ name, preview }: DeploymentRef): string {
+  return preview ? `${name}--${preview.namespace}` : name
+}
+
+/** Where a deployment lives: under the home of the account it runs as, whichever that is. */
+export function deploymentLayout(
+  input: DeploymentRef & { readonly home: string; readonly user: string }
+) {
+  const name = deploymentName(input)
+  const shared = posix.join(input.home, input.name)
+  const root = posix.join(input.home, deploymentFolder(input))
   const deployDir = posix.join(root, "deploy")
   const unitDir = posix.join(input.home, ".config", "systemd", "user")
   // Each account writes routes only in its own folder, which the server's Caddyfile imports.
   const caddyDir = posix.join("/etc/caddy/sixb.d", input.user)
   return {
-    name: input.name,
+    name,
     home: input.home,
     root,
     releasesDir: posix.join(root, "releases"),
     currentLink: posix.join(root, "current"),
     code: posix.join(root, "code"),
-    sharedEnv: posix.join(root, "shared", ".env"),
-    envToken: posix.join(root, ENV_TOKEN_FILE),
+    sharedEnv: posix.join(shared, "shared", ".env"),
+    envToken: posix.join(shared, ENV_TOKEN_FILE),
     deployDir,
     incomingDir: posix.join(deployDir, "incoming"),
     runsDir: posix.join(deployDir, "runs"),
-    lock: posix.join(deployDir, "lock"),
+    lock: posix.join(shared, "deploy", "lock"),
     releaseRecord: posix.join(deployDir, "release.json"),
     liveSlotFile: posix.join(deployDir, "live-slot"),
+    previewsDir: posix.join(shared, "previews"),
+    portsFile: posix.join(deployDir, "ports.json"),
     ctl: posix.join(deployDir, "ctl"),
     unitDir,
-    unitTemplate: posix.join(unitDir, `sixb-${input.name}@.service`),
+    unitTemplate: posix.join(unitDir, `sixb-${name}@.service`),
     caddyDir,
-    caddySnippet: posix.join(caddyDir, `${input.name}.caddy`),
+    caddySnippet: posix.join(caddyDir, `${name}.caddy`),
   } satisfies DeploymentLayout
 }
 
 export function slotLayout(layout: DeploymentLayout, slot: DeploySlot): SlotLayout {
   const runDir = posix.join(layout.root, "run", slot)
+  const unit = `sixb-${layout.name}@${slot}.service`
   return {
     slot,
-    unit: `sixb-${layout.name}@${slot}.service`,
+    unit,
+    limits: posix.join(layout.unitDir, `${unit}.d`, "limits.conf"),
     manifest: posix.join(layout.deployDir, `${slot}.json`),
     launcher: posix.join(layout.deployDir, slot),
     runDir,

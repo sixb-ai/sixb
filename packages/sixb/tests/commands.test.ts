@@ -157,7 +157,7 @@ describe("sixb command line", () => {
       error: {
         code: "invalid_arguments",
         message: "Unknown option '--unknown-option' for 'deploy status'.",
-        hint: "sixb deploy status",
+        hint: "sixb deploy status [--preview <branch>] [--json]",
       },
     })
   })

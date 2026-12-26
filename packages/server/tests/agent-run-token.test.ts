@@ -2554,7 +2554,7 @@ describe("a run token and the project's branches", () => {
     expect(copy).toMatchObject({
       branch,
       holder: { kind: "agent", threadId: "thread-1" },
-      requestedBy: "usr_requester",
+      requestedBy: { type: "user", id: "usr_requester" },
       data: { state: "copying" },
     })
     expect((await post("/copies/open", { name: branch, machine })).status).toBe(202)

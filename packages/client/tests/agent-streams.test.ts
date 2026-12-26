@@ -298,7 +298,7 @@ describe("createAgentRunSocket", () => {
     socket.close()
   })
 
-  // Guard proof: drop the `SERVICE_RESTART_CLOSE_CODE` branch in `ws-socket.ts`; `reconnecting`
+  // Guard proof: empty `PLANNED_CLOSE_CODES` in `ws-socket.ts`; `reconnecting`
   // flips to true at once and the socket waits the full 1000ms reconnect delay.
   test("hands off silently on 1012 Service Restart and resumes from the latest cursor", () => {
     jest.useFakeTimers()

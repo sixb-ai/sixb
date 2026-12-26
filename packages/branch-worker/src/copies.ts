@@ -1,5 +1,9 @@
 import { randomUUID } from "node:crypto"
-import { resolveAuthorizationContext, type SixbHostView } from "@sixb/core"
+import {
+  type AuthorizablePrincipal,
+  resolveAuthorizationContext,
+  type SixbHostView,
+} from "@sixb/core"
 import { isAllowed } from "@sixb/core/internal/authorization"
 import {
   copyNeedsWork,
@@ -19,6 +23,7 @@ import {
   RetryLater,
 } from "@sixb/core/internal/workers"
 import type {
+  AuthStorage,
   HostedBranchCopyChanges,
   HostedBranchCopyRecord,
   HostedBranchStorage,
@@ -225,29 +230,57 @@ async function keepError(host: SixbHostView, job: CopyJob, reason: string): Prom
 }
 
 /**
- * Why production is not copied for this person as production knows them now, or null when it is: an
- * active member who may still manage the project's code.
+ * Why production is not copied for whoever asked, as production knows them now, or null when it is:
+ * an active member or service account that may still manage the project's code.
  */
-export async function copyRefusal(host: SixbHostView, userId: string): Promise<string | null> {
+export async function copyRefusal(
+  host: SixbHostView,
+  requestedBy: AuthorizablePrincipal
+): Promise<string | null> {
   const { auth } = host.storage
   if (!auth) {
     return "A copy of production needs storage.auth: it checks that whoever asked may still have one."
   }
 
-  const user = await auth.users.getById({ projectId: host.id, id: userId })
-  if (!user || user.status !== "active") {
-    return `'${userId}' is no longer an active member: production is not copied for them.`
+  const { type, id } = requestedBy
+  const groupIds = await activeGroupIds(auth, host.id, requestedBy)
+  if (!groupIds) {
+    const who = type === "user" ? "member" : "service account"
+    return `'${id}' is no longer an active ${who}: production is not copied for them.`
   }
 
-  const memberships = await auth.groupMemberships.listForUser({ projectId: host.id, userId })
   const context = resolveAuthorizationContext({
-    principal: { type: "user", id: userId },
-    groupIds: memberships.map((membership) => membership.groupId),
+    principal: requestedBy,
+    groupIds,
     roles: host.definitions.security.listResolvedRoles(),
   })
   return isAllowed(context, { kind: "source.manage" })
     ? null
-    : `'${userId}' may no longer manage the project's code: production is not copied for them.`
+    : `'${id}' may no longer manage the project's code: production is not copied for them.`
+}
+
+/** The groups they are in now, or null once they are active no longer. */
+async function activeGroupIds(
+  auth: AuthStorage,
+  projectId: string,
+  { type, id }: AuthorizablePrincipal
+): Promise<readonly string[] | null> {
+  if (type === "user") {
+    const user = await auth.users.getById({ projectId, id })
+    if (user?.status !== "active") return null
+
+    const memberships = await auth.groupMemberships.listForUser({ projectId, userId: id })
+    return memberships.map((membership) => membership.groupId)
+  }
+
+  const account = await auth.serviceAccounts.getById({ projectId, id })
+  if (account?.status !== "active") return null
+
+  const memberships = await auth.serviceAccountGroupMemberships.listForServiceAccount({
+    projectId,
+    serviceAccountId: id,
+  })
+  return memberships.map((membership) => membership.groupId)
 }
 
 function branchesOf(host: SixbHostView): HostedBranchStorage {

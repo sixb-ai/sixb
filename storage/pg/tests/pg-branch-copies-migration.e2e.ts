@@ -58,7 +58,7 @@ test("branch copies migration keeps each branch's copy as its preview's", async 
     ])
     expect(copies[0]).toMatchObject({
       holder: { kind: "preview" },
-      requestedBy: "usr_ada",
+      requestedBy: { type: "user", id: "usr_ada" },
       lastUsedAt: new Date(CREATED),
       revision: 1,
     })
@@ -66,7 +66,8 @@ test("branch copies migration keeps each branch's copy as its preview's", async 
     // The branch's own row keeps the rest, at the revision its worker knows.
     expect(await branches.get({ projectId: "p", name: "on-a-computer" })).toMatchObject({
       namespace: "on-a-computer",
-      createdBy: "usr_ada",
+      // Stored as an id alone, from when only people had branches.
+      createdBy: { type: "user", id: "usr_ada" },
       revision: 7,
     })
     const [left] = await sql`
@@ -106,7 +107,7 @@ test("branch copy logins migration has each copy made again, except one on its w
         name: `${branch}@1f0c9a3e`,
         branch,
         holder: { kind: "preview" },
-        requestedBy: "usr_ada",
+        requestedBy: { type: "user", id: "usr_ada" },
         wanted: "kept",
         attempt: null,
         takenAt: null,

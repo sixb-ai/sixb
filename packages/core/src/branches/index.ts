@@ -42,9 +42,11 @@ export { assertMayManageBranches } from "./people"
 export {
   assertPreviewSiteApart,
   branchPreviewOrigin,
+  PREVIEW_DOMAIN_ENV,
   previewNamespaceOf,
   siteOf,
 } from "./preview"
+export type { BranchPreviewOpened, BranchPreviewsRuntime } from "./previews"
 export {
   dropBranchCopy,
   inBranchTransaction,

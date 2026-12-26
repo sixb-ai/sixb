@@ -14,6 +14,7 @@ import {
 import { discoverOntologySources, discoverProjectDefinitions } from "../bootstrap/discovery"
 import { hostBranch, hostBranchLogin, openOnBranch } from "../branch-mode"
 import { branchHandoverAuth } from "../branches/handover"
+import { PREVIEW_DOMAIN_ENV } from "../branches/preview"
 import { attachBranchRuntime, branchRuntimeFromEnv } from "../branches/runtime"
 import type { ProjectSource } from "../branches/source"
 import type { Broker } from "../broker"
@@ -199,6 +200,8 @@ export async function createSixb<const TParams extends ParamsConfig = ParamsConf
     definitionFolders: { ...definitions.folders, objectTypes: discoveredOntology.folders },
     auth,
     source: options.source,
+    // Previews are production's to open, never another branch's.
+    previewDomain: branch ? undefined : process.env[PREVIEW_DOMAIN_ENV] || undefined,
   })
   if (runtime) attachBranchRuntime(host, runtime)
 

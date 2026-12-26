@@ -57,9 +57,13 @@ export async function writeProcessState(path: string, state: ProcessState): Prom
  * Writes through a rename, so a reader never sees half a file. The temporary name ends in
  * `.tmp`, which keeps it out of the supervisor's `*.json` control scan.
  */
-export async function writeFileAtomically(path: string, content: string): Promise<void> {
+export async function writeFileAtomically(
+  path: string,
+  content: string,
+  options: { readonly mode?: number } = {}
+): Promise<void> {
   const temporary = `${path}.${process.pid}.tmp`
-  await writeFile(temporary, content, "utf8")
+  await writeFile(temporary, content, { encoding: "utf8", ...options })
   await rename(temporary, path)
 }
 

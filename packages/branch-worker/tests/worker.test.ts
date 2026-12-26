@@ -94,6 +94,30 @@ describe("the branch worker", () => {
     expect(looked).toMatchObject({ wanted: "stopped", state: "stopped", owner: null })
   })
 
+  // It runs where the project's previews run, on a copy nothing else keeps: only its deploy says
+  // when it ends. Guard check: drop `branch.deployment` from `unused` in `settleStopped`.
+  test("keeps a deployed preview however long nobody opens it", async () => {
+    const { host, storage } = await setup({ started: false })
+    const deployment = {
+      commit: "9f2c1ab",
+      deployedAt: new Date(),
+      deployedBy: { type: "serviceAccount", id: "svc_ci" },
+    } as const
+
+    const worker = new BranchWorker(host, options)
+    await worker.start()
+    await copied(host)
+    const at = new Date()
+    await storage.hostedBranches.update({ projectId, name: NAME, at }, { deployment })
+
+    jest.setSystemTime(Date.now() + BRANCH_UNUSED_MS + 60_000)
+    await pass(BRANCH_TICK_MS * 3)
+    await settled(worker.stop())
+
+    expect(await row(host)()).toMatchObject({ wanted: "stopped", deployment })
+    expect((await copyOf(host)())?.wanted).toBe("kept")
+  })
+
   // A branch is its copies first: a worker that could run no sandbox makes them all the same.
   // Guard check: start `copies` only with a repository in `start` (`worker.ts`); or have `workOf`
   // hold a branch not wanted running, and the hold opens a sandbox it has no repository for.

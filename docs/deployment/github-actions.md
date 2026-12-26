@@ -51,6 +51,67 @@ Store two secrets in the repository's `production` environment:
 
 Pinning the host keys means the workflow deploys to your server and refuses anything else that answers at its address. To require an approval before each deploy, add required reviewers to the `production` environment.
 
+## Previews of git branches
+
+With [`previews`](servers.md#deploy-previews-of-git-branches) in `sixb.deploy.ts`, one workflow
+deploys a preview on each push to a branch, and takes it down when the branch is deleted:
+
+```yaml
+# .github/workflows/previews.yml
+name: Previews
+on:
+  push:
+    branches-ignore: [main]
+  delete:
+
+# One at a time per branch: the last push is the one that ends up deployed.
+concurrency:
+  group: preview-${{ github.event_name == 'delete' && github.event.ref || github.ref_name }}
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    if: github.event_name == 'push' || github.event.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    environment: previews
+    env:
+      BRANCH: ${{ github.event_name == 'delete' && github.event.ref || github.ref_name }}
+      SIXB_API_URL: https://shop.example.com
+      SIXB_API_TOKEN: ${{ secrets.SIXB_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Reach the server
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$PREVIEWS_SSH_KEY" > ~/.ssh/id_ed25519 && chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+        env:
+          PREVIEWS_SSH_KEY: ${{ secrets.PREVIEWS_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+      - if: github.event_name == 'push'
+        run: bun sixb deploy --preview "$BRANCH"
+      - if: github.event_name == 'delete'
+        run: bun sixb deploy --destroy-preview "$BRANCH"
+```
+
+| Secret of the `previews` environment | Value |
+| --- | --- |
+| `SIXB_API_TOKEN` | A [service account](../auth/members.md#service-accounts-and-tokens)'s token, whose group may `can.manage(project.source)` |
+| `PREVIEWS_SSH_KEY` | A key for the previews' account alone. Production's never belongs here: any branch can change what this workflow runs |
+| `DEPLOY_KNOWN_HOSTS` | As above |
+
+Whoever can push a branch can use these secrets, and its code reads
+[production's values](branches.md#what-a-branch-runs-with) and the copy of production's data it runs
+on: give push access to people trusted with them.
+
 ## Over Tailscale
 
 When the server is reachable only over a tailnet, the job joins it instead of holding a key, and `host` in `sixb.deploy.ts` is the server's Tailscale name. With [Tailscale SSH](https://tailscale.com/kb/1193/tailscale-ssh) allowing the job's tag to log in as the deploy account, replace the "Reach the server" step:
