@@ -15,6 +15,7 @@ import {
   BRANCH_UNUSED_MS,
   BRANCHES_POLL_MS,
   type Branch,
+  type BranchCopy,
   branchesPollInterval,
   branchNameProblem,
   branchStatus,
@@ -95,11 +96,9 @@ function branch(overrides: Partial<Branch> = {}): Branch {
     error: null,
     remoteError: null,
     remoteCommit: "a".repeat(40),
-    attachment: null,
-    revokedAttachment: null,
     previewUrl: null,
     notices: [],
-    data: { state: "ready", takenAt: ago(2 * 60 * 60_000) },
+    copies: [previewCopy()],
     // A worker holds a branch its sandbox runs.
     claimed: true,
     openedAt: ago(3 * 60 * 60_000),
@@ -108,13 +107,54 @@ function branch(overrides: Partial<Branch> = {}): Branch {
   }
 }
 
-function attachment(userId = ada.id): NonNullable<Branch["attachment"]> {
+/** The preview's copy of production, there since two hours unless it says. */
+function previewCopy(
+  data: BranchCopy["data"] = { state: "ready", takenAt: ago(2 * 60 * 60_000) },
+  overrides: Partial<BranchCopy> = {}
+): BranchCopy {
   return {
-    userId,
-    machine: "ada-macbook",
-    attachedAt: ago(20 * 60_000),
-    expiresAt: ago(-45_000),
+    name: "feature/route-planner@1a2b3c4d",
+    branch: "feature/route-planner",
+    holder: { kind: "preview" },
+    requestedBy: ada.id,
+    data,
+    runtime: null,
+    createdAt: ago(3 * 60 * 60_000),
+    lastUsedAt: ago(10_000),
+    ...overrides,
   }
+}
+
+/** A person's copy, or their agent's: Ada's own unless it says. */
+function copyOf(
+  userId: string = ada.id,
+  overrides: Partial<BranchCopy> & { readonly threadId?: string } = {}
+): BranchCopy {
+  const { threadId, ...rest } = overrides
+  return {
+    ...previewCopy(),
+    name: `feature/route-planner@${threadId ?? userId}`,
+    holder: threadId ? { kind: "agent", threadId } : { kind: "person", userId },
+    requestedBy: userId,
+    ...rest,
+  }
+}
+
+/** Where a copy runs now. */
+function runtimeOn(machine: string, userId: string = ada.id): BranchCopy["runtime"] {
+  return { userId, machine, openedAt: ago(20 * 60_000) }
+}
+
+/** The member directory's answer for Sam, and an empty list for anything else. */
+function directory(request: Request): Response {
+  return request.url.includes("usr_sam")
+    ? Response.json({
+        id: "usr_sam",
+        email: "sam@northline.test",
+        displayName: "Sam Ortiz",
+        status: "active",
+      })
+    : Response.json(listOf([]))
 }
 
 function answerWith(answer: (request: Request) => Response | Promise<Response>) {
@@ -139,7 +179,8 @@ function listOf(branches: readonly Branch[], overrides: Partial<BranchList> = {}
 function renderPage(
   list: BranchList | null,
   path = "/console/branches",
-  access: { readonly branches: boolean } = { branches: true }
+  access: { readonly branches: boolean } = { branches: true },
+  locale = "en"
 ) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { staleTime: Number.POSITIVE_INFINITY, retry: false } },
@@ -161,25 +202,30 @@ function renderPage(
   if (list) queryClient.setQueryData(listBranchesQueryKey(), list)
   const view = render(
     <QueryClientProvider client={queryClient}>
-      <SectionsProvider>
-        <MemoryRouter initialEntries={[path]}>
-          <Routes>
-            <Route path="*" element={<ConsoleBranchesPage />} />
-          </Routes>
-        </MemoryRouter>
-      </SectionsProvider>
+      <LocaleProvider locale={locale}>
+        <SectionsProvider>
+          <MemoryRouter initialEntries={[path]}>
+            <Routes>
+              <Route path="*" element={<ConsoleBranchesPage />} />
+            </Routes>
+          </MemoryRouter>
+        </SectionsProvider>
+      </LocaleProvider>
     </QueryClientProvider>
   )
   return { view, queryClient }
 }
 
-/** A branch's data on its way from production. */
-const COPYING = { state: "copying" } as const
+/** A copy on its way from production, which no worker took up yet. */
+const COPYING = { state: "copying", startedAt: null } as const
+
+/** A copy a worker is making. */
+const COPY_STARTED = { state: "copying", startedAt: ago(5_000) } as const
 
 /** What production lacks to run a branch's preview, as the list says it. */
 const SANDBOX_UNAVAILABLE = { code: "sandboxes", message: "a sandbox provider" } as const
 
-/** A branch's data production couldn't copy. */
+/** A copy production couldn't make. */
 const COPY_FAILED = {
   state: "failed",
   error: 'permission denied for schema "branch_feature_route_planner"',
@@ -202,61 +248,65 @@ describe("a branch's status", () => {
     expect(branchStatus(branch({ wanted: "deleted" }))).toBe("deleting")
   })
 
-  // A branch is its data first: a created branch copies production's whether or not its sandbox
-  // runs, and a copy no worker took up within a minute waits for one. Red checks: drop the
+  // A preview is its data first: a created one copies production's whether or not its sandbox runs,
+  // and a copy no worker took up within a minute waits for one. Red checks: drop the
   // `data.state === "copying"` case from `branchStatus`, and a copying branch reads starting or
-  // stopped; drop `!branch.claimed` from `unclaimed`, and a copy a worker holds reads waiting.
+  // stopped; drop `!taken` there, and a copy a worker makes reads waiting; read `openedAt` rather
+  // than the copy's `lastUsedAt`, and one just asked for again does.
   test("copies production's data, and waits a minute on for a worker to take the copy", () => {
-    const copying = (overrides: Partial<Branch>) => branch({ data: COPYING, ...overrides })
-
-    expect(branchStatus(copying({ state: "stopped", claimed: false, openedAt: ago(10_000) }))).toBe(
-      "copying"
-    )
-    expect(
+    const copying = (
+      data: BranchCopy["data"],
+      askedAt: string,
+      overrides: Partial<Branch> = { state: "stopped" }
+    ) =>
       branchStatus(
-        copying({ wanted: "stopped", state: "stopped", claimed: false, openedAt: ago(10_000) })
+        branch({
+          claimed: false,
+          openedAt: ago(5 * 60_000),
+          copies: [previewCopy(data, { lastUsedAt: askedAt })],
+          ...overrides,
+        })
       )
-    ).toBe("copying")
-    expect(
-      branchStatus(copying({ state: "stopped", claimed: false, openedAt: ago(WORKER_WAIT_MS + 1) }))
-    ).toBe("waiting")
+
+    expect(copying(COPYING, ago(10_000))).toBe("copying")
+    expect(copying(COPYING, ago(10_000), { wanted: "stopped", state: "stopped" })).toBe("copying")
+    expect(copying(COPYING, ago(WORKER_WAIT_MS + 1))).toBe("waiting")
     // A worker took it up: a long copy is still on its way.
-    expect(
-      branchStatus(copying({ state: "stopped", claimed: true, openedAt: ago(WORKER_WAIT_MS + 1) }))
-    ).toBe("copying")
+    expect(copying(COPY_STARTED, ago(WORKER_WAIT_MS + 1))).toBe("copying")
   })
 
   // A copy that failed stops nothing else, and nothing comes of it until someone tries again,
   // running or not. Red check: drop the `data.state === "failed"` case from `branchStatus`, and a
   // branch that isn't running reads Not running.
   test("needs attention when production's data couldn't be copied", () => {
-    expect(branchStatus(branch({ wanted: "stopped", state: "stopped", data: COPY_FAILED }))).toBe(
-      "attention"
+    const copies = [previewCopy(COPY_FAILED)]
+
+    expect(branchStatus(branch({ wanted: "stopped", state: "stopped", copies }))).toBe("attention")
+    expect(branchStatus(branch({ state: "stopped", copies }))).toBe("attention")
+  })
+
+  // People run the branch on copies of their own: nobody asked for its preview. Red check: read
+  // `branch.copies[0]` in `previewCopy` (`branches.tsx`), and a person's copy passes for it.
+  test("has no preview while only people and their agents hold copies of it", () => {
+    const stopped = { wanted: "stopped", state: "stopped" } as const
+
+    expect(branchStatus(branch({ ...stopped, copies: [copyOf()] }))).toBe("none")
+    expect(branchStatus(branch({ ...stopped, copies: [copyOf(ada.id, { data: COPYING })] }))).toBe(
+      "none"
     )
-    expect(branchStatus(branch({ state: "stopped", data: COPY_FAILED }))).toBe("attention")
+    expect(branchStatus(branch({ ...stopped, copies: [] }))).toBe("none")
+    expect(branchStatus(branch({ wanted: "deleted", copies: [copyOf()] }))).toBe("deleting")
   })
 
-  // `sixb dev --branch` holds a branch whose sandbox doesn't run: it once read Not running, with
-  // Start, while a computer ran it. Red check: ask for `wanted === "running"` again in the
-  // `attachment` case of `branchStatus`.
-  test("is on a computer while a machine holds it, whether its sandbox runs or not", () => {
-    const held = { state: "stopped", attachment: attachment() } as const
+  // Each runtime has a copy of its own: what happens to a person's is no news of the preview.
+  test("reads the preview's copy alone, whatever the others do", () => {
+    const others = [
+      copyOf(ada.id, { runtime: runtimeOn("ada-macbook") }),
+      copyOf("usr_sam", { data: COPY_FAILED }),
+      copyOf(ada.id, { threadId: "thr_1", data: COPYING }),
+    ]
 
-    expect(branchStatus(branch({ ...held }))).toBe("attached")
-    expect(branchStatus(branch({ ...held, wanted: "stopped" }))).toBe("attached")
-    expect(branchStatus(branch({ ...held, wanted: "stopped", data: COPYING }))).toBe("attached")
-  })
-
-  // A refresh revoked the lease of the computer that runs the branch: it runs it until its next
-  // renewal, and the new copy waits for it. A stop no longer revokes one, so a revoked lease is a
-  // refresh's, sandbox running or not. Red check: answer "stopping" for a revoked lease on a
-  // branch not wanted running in `branchStatus`, as before.
-  test("waits for the computer a refresh took the branch from", () => {
-    const revoked = { state: "stopped", data: COPYING, revokedAttachment: attachment() } as const
-
-    expect(branchStatus(branch({ ...revoked, openedAt: ago(10_000) }))).toBe("releasing")
-    expect(branchStatus(branch({ ...revoked, wanted: "stopped" }))).toBe("releasing")
-    expect(branchStatus(branch({ ...revoked, wanted: "deleted" }))).toBe("deleting")
+    expect(branchStatus(branch({ copies: [...others, previewCopy()] }))).toBe("ready")
   })
 
   // A branch whose sandbox doesn't run has its data, and no worker to wait for. Red check: drop
@@ -276,17 +326,18 @@ describe("a branch's status", () => {
     expect(branchStatus(branch({ claimed: false, openedAt: ago(5 * 60_000) }))).toBe("ready")
   })
 
-  // The steps are those of a sandbox on its way up: a branch only copying its data takes none.
+  // The steps are those of a sandbox on its way up: a preview only copying its data takes none.
   // Red checks: drop the `wanted !== "running"` line from `branchStep`, and a copy alone shows the
   // sandbox's steps; drop its `data.state === "copying"` case, and a copy reads as a machine
   // being prepared.
   test("walks the steps of a branch on its way up in its sandbox, and only then", () => {
-    expect(branchStep(branch({ state: "stopped", data: COPYING }))).toBe("copying")
+    const copies = [previewCopy(COPYING)]
+    expect(branchStep(branch({ state: "stopped", copies }))).toBe("copying")
     expect(branchStep(branch({ state: "stopped" }))).toBe("preparing")
     expect(branchStep(branch({ state: "starting" }))).toBe("starting")
     expect(branchStep(branch())).toBeNull()
 
-    expect(branchStep(branch({ wanted: "stopped", state: "stopped", data: COPYING }))).toBeNull()
+    expect(branchStep(branch({ wanted: "stopped", state: "stopped", copies }))).toBeNull()
   })
 
   test("names what is wrong with a branch name", () => {
@@ -297,22 +348,31 @@ describe("a branch's status", () => {
   })
 
   // Removal proof: return the settled interval always, and a starting branch waits 15 s a step.
-  test("is read again every 2 s while a branch moves, every 15 s otherwise", () => {
-    expect(branchesPollInterval([branch(), branch({ state: "starting" })])).toBe(
-      BRANCHES_POLL_MS.moving
-    )
-    expect(branchesPollInterval([branch({ wanted: "stopped", data: COPYING })])).toBe(
-      BRANCHES_POLL_MS.moving
-    )
-    expect(branchesPollInterval([branch(), branch({ state: "failed" })])).toBe(
-      BRANCHES_POLL_MS.settled
-    )
-    expect(branchesPollInterval([branch({ state: "stopped", attachment: attachment() })])).toBe(
-      BRANCHES_POLL_MS.settled
-    )
-    expect(branchesPollInterval([branch({ wanted: "stopped", state: "stopped" })])).toBe(
-      BRANCHES_POLL_MS.settled
-    )
+  // Drop `branch.copies.some(copyMoves)` from `branchesPollInterval`, and a person's copy does.
+  test("is read again every 2 s while a branch or any copy moves, every 15 s otherwise", () => {
+    const stopped = { wanted: "stopped", state: "stopped" } as const
+    const person = (data: BranchCopy["data"]) =>
+      branch({ ...stopped, copies: [previewCopy(), copyOf("usr_sam", { data })] })
+
+    for (const moving of [
+      branch({ state: "starting" }),
+      branch({ ...stopped, copies: [previewCopy(COPYING)] }),
+      person(COPYING),
+      person(COPY_STARTED),
+      person({ state: "deleting", error: null }),
+    ]) {
+      expect(branchesPollInterval([branch(), moving])).toBe(BRANCHES_POLL_MS.moving)
+    }
+
+    for (const settled of [
+      branch({ state: "failed" }),
+      branch(stopped),
+      person(COPY_FAILED),
+      branch({ ...stopped, copies: [copyOf(ada.id, { runtime: runtimeOn("ada-macbook") })] }),
+    ]) {
+      expect(branchesPollInterval([branch(), settled])).toBe(BRANCHES_POLL_MS.settled)
+    }
+    expect(branchesPollInterval(undefined)).toBe(BRANCHES_POLL_MS.settled)
   })
 })
 
@@ -424,7 +484,7 @@ describe("Console › Branches", () => {
     expect(failed.view.getByRole("button", { name: "Try again" })).toBeDefined()
   })
 
-  test("lists each branch with its status, data age and who opened it", () => {
+  test("lists each branch with its status, data age and who created it", () => {
     const { view } = renderPage(
       listOf([branch(), branch({ name: "fix/driver-hours", wanted: "stopped", state: "stopped" })])
     )
@@ -452,133 +512,227 @@ describe("Console › Branches", () => {
     expect(stopped.getByRole("button", { name: "Start" })).toBeDefined()
   })
 
-  // `sixb dev --branch` runs it on someone's computer: nothing to open here meanwhile.
-  // Red check: drop the `attached` case from `branchStatus`.
-  test("says whose computer runs a branch, and offers nothing to open meanwhile", async () => {
-    answerWith((request) =>
-      request.url.includes("usr_sam")
-        ? Response.json({
-            id: "usr_sam",
-            email: "sam@northline.test",
-            displayName: "Sam Ortiz",
-            status: "active",
-          })
-        : Response.json(listOf([]))
+  // People run a branch on copies of their own (`sixb dev --branch`), with no preview: the row says
+  // so, and Start makes one. Red check: drop `status === "none"` from the Start button's condition
+  // in `BranchRow`.
+  test("offers to start a preview on a branch only people hold copies of", async () => {
+    const started = branch({ state: "stopped", copies: [previewCopy(COPYING), copyOf()] })
+    const seen = answerWith((request) =>
+      request.method === "POST"
+        ? Response.json(started, { status: 202 })
+        : Response.json(listOf([started]))
     )
     const { view } = renderPage(
+      listOf([branch({ wanted: "stopped", state: "stopped", claimed: false, copies: [copyOf()] })])
+    )
+
+    const row = within(rowOf(view, "feature/route-planner"))
+    expect(row.getAllByText("No preview")).toHaveLength(2)
+    expect(row.queryByText(/It's deleted/)).toBeNull()
+
+    // There is no preview to refresh or stop.
+    await openMenu(view)
+    expect(view.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Delete…"])
+    fireEvent.keyDown(view.getByRole("menu"), { key: "Escape" })
+    await waitFor(() => expect(view.queryByRole("menu") === null).toBe(true))
+
+    fireEvent.click(row.getByRole("button", { name: "Start" }))
+    await waitFor(() => expect(asked(seen)).toEqual(["/api/branches/start"]))
+  })
+
+  // Red checks: list `branch.copies` whole in `BranchRow`, and the preview's is listed too; drop
+  // the `copy.runtime` pill from `CopyRow`, and nothing says where one runs.
+  test("lists each copy apart from the preview's: whose, how old and where it runs", async () => {
+    answerWith(directory)
+    const { view } = renderPage(
       listOf([
-        branch({ state: "stopped", attachment: attachment("usr_sam") }),
-        branch({ name: "fix/driver-hours", state: "stopped", attachment: attachment() }),
+        branch({
+          copies: [
+            previewCopy(),
+            copyOf(ada.id, { runtime: runtimeOn("ada-macbook") }),
+            copyOf(ada.id, { threadId: "thr_1", data: COPYING }),
+            copyOf("usr_sam", { data: { state: "ready", takenAt: ago(3 * 24 * 60 * 60_000) } }),
+            copyOf("usr_sam", { threadId: "thr_2", data: { state: "deleting", error: null } }),
+          ],
+        }),
       ])
     )
 
-    const sams = within(rowOf(view, "feature/route-planner"))
-    expect(await sams.findAllByText("On Sam Ortiz's computer")).toHaveLength(2)
-    expect(
-      sams.getByText(
-        "Sam Ortiz is running this branch on their computer. Its preview comes back when they stop."
-      )
-    ).toBeDefined()
-    expect(sams.queryByRole("button", { name: "Open" })).toBeNull()
-    expect(sams.queryByRole("button", { name: "Start" })).toBeNull()
+    const list = view.getByRole("list", { name: "Other copies on this branch" })
+    expect(await within(list).findByText("Sam Ortiz's copy")).toBeDefined()
+    expect(copyRows(list)).toEqual([
+      "Your copy · Production data from 2 hours ago · On ada-macbook",
+      "Your agent's copy (thr_1) · Copying production's data…",
+      "Sam Ortiz's copy · Production data from 3 days ago",
+      "Sam Ortiz's agent's copy (thr_2) · Deleting",
+    ])
 
-    const mine = within(rowOf(view, "fix/driver-hours"))
-    expect(mine.getAllByText("On your computer")).toHaveLength(2)
-    expect(
-      mine.getByText(
-        "You're running this branch on your computer (ada-macbook). Its preview comes back when you stop."
-      )
-    ).toBeDefined()
+    // The preview stays its own: ready, and open to anyone.
+    const row = within(rowOf(view, "feature/route-planner"))
+    expect(row.getAllByText("Ready")).toHaveLength(2)
+    expect(row.getByRole("button", { name: "Open" })).toBeDefined()
 
-    // The Console can't reach a computer: `sixb preview` signs its owner in there. Nobody else
-    // can reach it, so only the owner is told. Red check: drop `holder.mine` from the condition
-    // in `BranchRow`, and Sam's row offers Ada a command that opens nothing.
-    expect(mine.getByText("To open it, run this in the project on your computer:")).toBeDefined()
-    expect(mine.getByText("sixb preview fix/driver-hours")).toBeDefined()
-    expect(sams.queryByText(/sixb preview/)).toBeNull()
+    // One on its way out is not deleted twice.
+    const remove = (name: string) =>
+      within(list).getByRole("button", { name }).hasAttribute("disabled")
+    expect(remove("Delete “Your copy”")).toBe(false)
+    expect(remove("Delete “Sam Ortiz's agent's copy (thr_2)”")).toBe(true)
   })
 
-  // Managing branches doesn't take the member directory: someone who can't read Sam's name read
-  // their user id instead. Red check: fall back to `userId` in `useAttachedBy`.
-  test("names the machine where the directory gives no name for its person", async () => {
-    answerWith((request) =>
+  // Managing branches doesn't take the member directory: someone who can't read Sam's name once
+  // read their user id instead. Red check: fall back to `userId` for `name` in `useCopyName`.
+  test("names nobody where the directory gives no name for a copy's person", async () => {
+    const seen = answerWith((request) =>
       request.url.includes("usr_sam")
         ? Response.json({ error: "Forbidden" }, { status: 403 })
         : Response.json(listOf([]))
     )
     const { view } = renderPage(
       listOf([
-        branch({ state: "stopped", attachment: { ...attachment("usr_sam"), machine: "sam-mbp" } }),
+        branch({
+          copies: [
+            previewCopy(),
+            copyOf("usr_sam", { runtime: runtimeOn("sam-mbp", "usr_sam") }),
+            copyOf("usr_sam", { threadId: "thr_2" }),
+          ],
+        }),
       ])
     )
+    await waitFor(() => expect(seen.some((request) => request.url.includes("usr_sam"))).toBe(true))
+    await act(() => Bun.sleep(0))
 
-    const sams = within(rowOf(view, "feature/route-planner"))
-    expect(await sams.findAllByText("On sam-mbp")).toHaveLength(2)
-    expect(
-      sams.getByText("This branch is running on sam-mbp. Its preview comes back when they stop.")
-    ).toBeDefined()
-    expect(sams.queryByText(/usr_sam/)).toBeNull()
+    const list = view.getByRole("list", { name: "Other copies on this branch" })
+    expect(copyRows(list)).toEqual([
+      "Someone's copy · Production data from 2 hours ago · On sam-mbp",
+      "An agent's copy (thr_2) · Production data from 2 hours ago",
+    ])
+    expect(view.container.innerHTML).not.toContain("usr_sam")
   })
 
-  // Right after Refresh, the pill still named the computer: the click seemed to do nothing. Red
-  // check: read `holder.pill` for "releasing" too in `BranchRow`'s `label`. Or read
-  // `branch.attachment` alone for `lease`: the row names no one's computer.
-  test("says a refresh is pending, and whose computer it waits for", async () => {
-    answerWith((request) =>
-      request.url.includes("usr_sam")
-        ? Response.json({
-            id: "usr_sam",
-            email: "sam@northline.test",
-            displayName: "Sam Ortiz",
-            status: "active",
-          })
-        : Response.json(listOf([]))
+  // Its error is for whoever runs it, whose terminal says it too: the preview needs nothing.
+  test("says a person's copy failed on its own row, not on the preview", () => {
+    const { view } = renderPage(
+      listOf([branch({ copies: [previewCopy(), copyOf(ada.id, { data: COPY_FAILED })] })])
     )
-    const refreshed = { state: "stopped", data: COPYING, openedAt: ago(5_000) } as const
+
+    const list = view.getByRole("list", { name: "Other copies on this branch" })
+    expect(copyRows(list)).toEqual(["Your copy · No data yet · Needs attention · Details"])
+    expect(view.getAllByText("Ready")).toHaveLength(2)
+    expect(view.queryByText("Production's data couldn't be copied.")).toBeNull()
+
+    fireEvent.click(within(list).getByRole("button", { name: "Details" }))
+    expect(within(list).getByText(COPY_FAILED.error)).toBeDefined()
+  })
+
+  // Production tries again every two minutes, so a copy it can't drop reads "Deleting" for as long
+  // as that lasts. Red check: read the error of a failed copy alone in `CopyRow`.
+  test("says why a copy is still there after it was deleted", () => {
+    const data = { state: "deleting", error: "The lake is out of reach." } as const
+    const { view } = renderPage(
+      listOf([branch({ copies: [previewCopy(), copyOf(ada.id, { data })] })])
+    )
+
+    const list = view.getByRole("list", { name: "Other copies on this branch" })
+    expect(copyRows(list)).toEqual(["Your copy · Deleting · Needs attention · Details"])
+    fireEvent.click(within(list).getByRole("button", { name: "Details" }))
+    expect(within(list).getByText(data.error)).toBeDefined()
+  })
+
+  // Red check: drop `waiting` from `CopyRow`: it reads as being copied while nothing copies it.
+  test("says a copy no worker took up is waiting for one", () => {
+    const asked = { data: COPYING, lastUsedAt: ago(WORKER_WAIT_MS + 1_000) }
+    const { view } = renderPage(
+      listOf([branch({ copies: [previewCopy(), copyOf(ada.id, asked)] })])
+    )
+
+    const list = view.getByRole("list", { name: "Other copies on this branch" })
+    expect(copyRows(list)).toEqual(["Your copy · Waiting for a free worker"])
+  })
+
+  // What a copy holds goes with it, and a runtime on it stops: it asks first. Red checks: call
+  // `deleteCopyMutation` from `onDeleteCopy` at once; drop `stops` from `ConfirmDialog`'s
+  // description.
+  test("asks before deleting a copy, naming the machine it stops, and deletes that copy alone", async () => {
+    const seen = answerWith((request) =>
+      request.method === "DELETE"
+        ? Response.json({ deleted: true }, { status: 202 })
+        : directory(request)
+    )
+    const sams = copyOf("usr_sam", { runtime: runtimeOn("sam-mbp", "usr_sam") })
     const { view } = renderPage(
       listOf([
-        branch({ ...refreshed, revokedAttachment: attachment("usr_sam") }),
-        branch({ ...refreshed, name: "fix/driver-hours", revokedAttachment: attachment() }),
+        branch({
+          copies: [previewCopy(), copyOf(ada.id, { runtime: runtimeOn("ada-macbook") }), sams],
+        }),
       ])
     )
 
-    const sams = within(rowOf(view, "feature/route-planner"))
+    fireEvent.click(await view.findByRole("button", { name: "Delete “Sam Ortiz's copy”" }))
+    const dialog = within(await view.findByRole("alertdialog"))
+    expect(dialog.getByRole("heading").textContent).toBe(
+      "Delete “Sam Ortiz's copy” on feature/route-planner?"
+    )
     expect(
-      await sams.findByText(
-        "The refresh waits for Sam Ortiz's computer to stop running this branch, within a minute."
+      dialog.getByText(
+        "Changes made on this copy's data are lost. The preview and the other copies aren't touched. The branch stops running on sam-mbp."
       )
     ).toBeDefined()
-    expect(sams.getAllByText("Refresh pending")).toHaveLength(2)
-    expect(sams.queryByText("On Sam Ortiz's computer")).toBeNull()
-    expect(sams.queryByText("Not running")).toBeNull()
-    expect(sams.queryByRole("button", { name: "Start" })).toBeNull()
-    expect(sams.queryByRole("button", { name: "Open" })).toBeNull()
+    expect(deletes(seen)).toEqual([])
 
-    const mine = within(rowOf(view, "fix/driver-hours"))
-    expect(mine.getAllByText("Refresh pending")).toHaveLength(2)
-    expect(
-      mine.getByText(
-        "The refresh waits for your computer (ada-macbook) to stop running this branch, within a minute."
-      )
-    ).toBeDefined()
+    fireEvent.click(dialog.getByRole("button", { name: "Delete copy" }))
+    await waitFor(() => expect(deletes(seen)).toHaveLength(1))
+    const url = new URL(deletes(seen)[0] ?? "")
+    expect(url.pathname).toBe("/api/branches/copies")
+    expect(url.searchParams.get("copy")).toBe(sams.name)
+    expect(await view.findByText("Deleting the copy")).toBeDefined()
   })
 
-  // A stop asks the sandbox to stop, and leaves a computer that runs the branch alone: nothing is
-  // lost, so nothing asks first. Red check: open a dialog in `onStop` while `branch.attachment` is
-  // set, as before, and the stop never goes out.
-  test("stops a branch at once, even while a computer runs it", async () => {
+  // Deleting the branch takes everyone's copies: whoever is at work on one is named by machine.
+  test("asks before deleting a branch, naming every machine it stops", async () => {
+    const copies = [
+      previewCopy(undefined, { runtime: runtimeOn("preview-sandbox") }),
+      copyOf(ada.id, { runtime: runtimeOn("ada-macbook") }),
+      copyOf("usr_sam", { runtime: runtimeOn("sam-mbp", "usr_sam") }),
+      copyOf(ada.id, { threadId: "thr_1" }),
+    ]
+    const seen = answerWith((request) =>
+      request.method === "DELETE"
+        ? Response.json(branch({ wanted: "deleted", copies }), { status: 202 })
+        : directory(request)
+    )
+    const { view } = renderPage(listOf([branch({ copies })]))
+
+    await openMenu(view)
+    fireEvent.click(view.getByRole("menuitem", { name: "Delete…" }))
+    const dialog = within(await view.findByRole("alertdialog"))
+    expect(dialog.getByRole("heading").textContent).toBe("Delete feature/route-planner?")
+    expect(
+      dialog.getByText(
+        "Its preview and everyone's copies are deleted, with the changes made on their data. The git branch and its code aren't touched. The branch stops running on ada-macbook, sam-mbp."
+      )
+    ).toBeDefined()
+    expect(deletes(seen)).toEqual([])
+
+    fireEvent.click(dialog.getByRole("button", { name: "Delete branch" }))
+    await waitFor(() => expect(deletes(seen)).toHaveLength(1))
+    const url = new URL(deletes(seen)[0] ?? "")
+    expect(url.pathname).toBe("/api/branches")
+    expect(url.searchParams.get("name")).toBe("feature/route-planner")
+  })
+
+  // A stop keeps the preview's data and stops nobody's computer: nothing is lost, so nothing asks
+  // first.
+  test("stops a preview at once, whoever runs the branch elsewhere", async () => {
+    const copies = [previewCopy(), copyOf(ada.id, { runtime: runtimeOn("ada-macbook") })]
     const seen = answerWith((request) =>
       request.method === "POST"
-        ? Response.json(branch({ wanted: "stopped", attachment: attachment() }), { status: 202 })
+        ? Response.json(branch({ wanted: "stopped", copies }), { status: 202 })
         : Response.json(listOf([]))
     )
-    const { view } = renderPage(listOf([branch({ state: "stopped", attachment: attachment() })]))
+    const { view } = renderPage(listOf([branch({ copies })]))
 
-    fireEvent.pointerDown(view.getByRole("button", { name: "More for feature/route-planner" }), {
-      button: 0,
-      ctrlKey: false,
-    })
-    fireEvent.click(await view.findByRole("menuitem", { name: "Stop" }))
+    await openMenu(view)
+    fireEvent.click(view.getByRole("menuitem", { name: "Stop" }))
 
     await waitFor(() => expect(asked(seen)).toEqual(["/api/branches/stop"]))
     expect(await seen.find((request) => request.method === "POST")!.json()).toEqual({
@@ -587,11 +741,54 @@ describe("Console › Branches", () => {
     expect(view.queryByRole("alertdialog")).toBeNull()
   })
 
+  test("says whose copy is whose in French", async () => {
+    answerWith(directory)
+    const { view } = renderPage(
+      listOf([
+        branch({
+          wanted: "stopped",
+          state: "stopped",
+          copies: [
+            copyOf(ada.id, { runtime: runtimeOn("ada-macbook") }),
+            copyOf("usr_sam", { threadId: "thr_2" }),
+          ],
+        }),
+      ]),
+      "/console/branches",
+      { branches: true },
+      "fr"
+    )
+
+    const list = view.getByRole("list", { name: "Autres copies sur cette branche" })
+    expect(await within(list).findByText("Copie de l’agent de Sam Ortiz (thr_2)")).toBeDefined()
+    expect(copyRows(list)).toEqual([
+      "Votre copie · Données de production d’il y a 2 heures · Sur ada-macbook",
+      "Copie de l’agent de Sam Ortiz (thr_2) · Données de production d’il y a 2 heures",
+    ])
+    expect(view.getAllByText("Sans aperçu")).toHaveLength(2)
+
+    fireEvent.click(within(list).getByRole("button", { name: "Supprimer « Votre copie »" }))
+    const dialog = within(await view.findByRole("alertdialog"))
+    expect(dialog.getByRole("heading").textContent).toBe(
+      "Supprimer « Votre copie » sur feature/route-planner ?"
+    )
+    expect(
+      dialog.getByText(
+        "Les modifications faites sur les données de cette copie sont perdues. L’aperçu et les autres copies ne sont pas touchés. La branche s’arrêtera sur ada-macbook."
+      )
+    ).toBeDefined()
+  })
+
   test("shows the steps of a branch starting, the current one marked", () => {
     const { view } = renderPage(
       listOf([
-        branch({ state: "stopped", data: COPYING, openedAt: ago(10_000) }),
-        branch({ name: "fix/driver-hours", wanted: "stopped", state: "stopped", data: COPYING }),
+        branch({ state: "stopped", copies: [previewCopy(COPYING)] }),
+        branch({
+          name: "fix/driver-hours",
+          wanted: "stopped",
+          state: "stopped",
+          copies: [previewCopy(COPYING)],
+        }),
       ])
     )
 
@@ -622,7 +819,11 @@ describe("Console › Branches", () => {
   test("says a branch waits for a free worker, and what to check if it lasts", () => {
     const { view } = renderPage(
       listOf([
-        branch({ state: "stopped", data: COPYING, claimed: false, openedAt: ago(5 * 60_000) }),
+        branch({
+          state: "stopped",
+          claimed: false,
+          copies: [previewCopy(COPYING, { lastUsedAt: ago(5 * 60_000) })],
+        }),
       ])
     )
 
@@ -685,7 +886,12 @@ describe("Console › Branches", () => {
   // every waiting row (`workerHint` in `ConsoleBranchesPage`).
   test("says once, above the list, that several branches wait for a free worker", () => {
     const waiting = (name: string) =>
-      branch({ name, state: "stopped", data: COPYING, claimed: false, openedAt: ago(5 * 60_000) })
+      branch({
+        name,
+        state: "stopped",
+        claimed: false,
+        copies: [previewCopy(COPYING, { lastUsedAt: ago(5 * 60_000) })],
+      })
     const { view } = renderPage(listOf([waiting("feature/a"), waiting("feature/b")]))
 
     expect(view.getAllByText(/waiting for a free worker/)).toHaveLength(1)
@@ -712,13 +918,7 @@ describe("Console › Branches", () => {
     ).toBeDefined()
     expect(view.getByRole("button", { name: "Start" })).toBeDefined()
 
-    await act(async () => {
-      fireEvent.pointerDown(view.getByRole("button", { name: "More for feature/route-planner" }), {
-        button: 0,
-        ctrlKey: false,
-        pointerType: "mouse",
-      })
-    })
+    await openMenu(view)
     expect(view.getByRole("menuitem", { name: "Refresh from production…" })).toBeDefined()
   })
 
@@ -758,21 +958,26 @@ describe("Console › Branches", () => {
   test("asks before a refresh, saying what is lost, and refreshes once confirmed", async () => {
     const seen = answerWith((request) =>
       request.method === "POST"
-        ? Response.json(branch({ data: COPYING, openedAt: ago(0) }), { status: 202 })
+        ? Response.json(branch({ copies: [previewCopy(COPYING)] }), { status: 202 })
         : Response.json(listOf([branch()]))
     )
     const { view } = renderPage(
-      listOf([branch()]),
+      listOf([
+        // Ada's own run goes on: a refresh takes the preview's copy alone.
+        branch({
+          copies: [previewCopy(), copyOf(ada.id, { runtime: runtimeOn("ada-macbook") })],
+        }),
+      ]),
       "/console/branches?branch=feature%2Froute-planner&refresh=1"
     )
 
     const dialog = await view.findByRole("alertdialog")
     expect(within(dialog).getByRole("heading").textContent).toBe(
-      "Refresh feature/route-planner from production?"
+      "Refresh feature/route-planner's preview from production?"
     )
     expect(
       within(dialog).getByText(
-        "The branch gets production's data as it is now. Changes made on this branch's data are lost. The git branch and its code aren't touched."
+        "The preview gets production's data as it is now. Changes made on its data are lost. The other copies, the git branch and its code aren't touched."
       )
     ).toBeDefined()
 
@@ -808,12 +1013,17 @@ describe("Console › Branches", () => {
   // creating the branch again does, sandbox or not. Red check: drop the `data.state === "failed"`
   // button from `BranchRow`, and Try again starts the branch, which leaves its copy failed.
   test("says production's data couldn't be copied, and asks for the copy again", async () => {
-    const failed = branch({ wanted: "stopped", state: "stopped", data: COPY_FAILED })
+    const failed = branch({
+      wanted: "stopped",
+      state: "stopped",
+      copies: [previewCopy(COPY_FAILED)],
+    })
     const seen = answerWith((request) =>
       request.method === "POST"
-        ? Response.json(branch({ wanted: "stopped", state: "stopped", data: COPYING }), {
-            status: 202,
-          })
+        ? Response.json(
+            branch({ wanted: "stopped", state: "stopped", copies: [previewCopy(COPYING)] }),
+            { status: 202 }
+          )
         : Response.json(listOf([failed]))
     )
     const { view } = renderPage(listOf([failed]))
@@ -834,8 +1044,8 @@ describe("Console › Branches", () => {
   })
 
   // The worker deletes a branch nobody used for 14 days, data and all: counted from its last use,
-  // which may come long after it was last started. Red check: read `openedAt` rather than
-  // `lastSeenAt` in `useExpiry`.
+  // which may come long after it was last started, and on anyone's copy. Red checks: read `openedAt`
+  // rather than `lastSeenAt` in `useExpiry`; leave the copies' `lastUsedAt` out of it.
   test("says when a branch nobody uses is deleted", () => {
     const { view } = renderPage(
       listOf([
@@ -844,6 +1054,17 @@ describe("Console › Branches", () => {
           state: "stopped",
           openedAt: ago(20 * 24 * 60 * 60_000),
           lastSeenAt: ago(4 * 24 * 60 * 60_000),
+          copies: [previewCopy(undefined, { lastUsedAt: ago(20 * 24 * 60 * 60_000) })],
+        }),
+        branch({
+          name: "fix/loading-dock",
+          wanted: "stopped",
+          state: "stopped",
+          lastSeenAt: ago(13 * 24 * 60 * 60_000),
+          copies: [
+            previewCopy(undefined, { lastUsedAt: ago(13 * 24 * 60 * 60_000) }),
+            copyOf(ada.id, { lastUsedAt: ago(2 * 24 * 60 * 60_000) }),
+          ],
         }),
         branch({
           name: "fix/driver-hours",
@@ -851,6 +1072,7 @@ describe("Console › Branches", () => {
           state: "stopped",
           openedAt: ago(20 * 24 * 60 * 60_000),
           lastSeenAt: ago(BRANCH_UNUSED_MS),
+          copies: [previewCopy(undefined, { lastUsedAt: ago(BRANCH_UNUSED_MS) })],
         }),
         branch({ name: "feature/ready" }),
       ])
@@ -861,6 +1083,7 @@ describe("Console › Branches", () => {
         "It's deleted in 10 days unless someone uses it."
       )
     ).toBeDefined()
+    expect(rowOf(view, "fix/loading-dock").textContent).toContain("It's deleted in 12 days")
     expect(
       within(rowOf(view, "fix/driver-hours")).getByText("It's deleted soon unless someone uses it.")
     ).toBeDefined()
@@ -1091,7 +1314,7 @@ describe("the branch bar", () => {
         within(bar).getByRole("button", { name: "Refresh feature/route-planner from production" })
       )
     })
-    expect(await view.findByText("sixb branches refresh feature/route-planner")).toBeDefined()
+    expect(await view.findByText("sixb dev --branch feature/route-planner --refresh")).toBeDefined()
   })
 
   // A hosted branch whose deployment doesn't say where production is: no way there, and no
@@ -1177,8 +1400,9 @@ describe("a branch's app signed out", () => {
       </LocaleProvider>
     )
 
-  // Its supervisor's link signed one browser in, once: `sixb preview` hands another.
-  test("tells the developer on a computer's branch to run sixb preview", () => {
+  // Its supervisor's link signed one browser in, once: `sixb preview --local` hands another. Without
+  // `--local` the command opens the preview production runs: another copy, and the code last pushed.
+  test("tells the developer on a computer's branch to run sixb preview --local", () => {
     const view = signedOut({
       name: "feature/route-planner",
       onThisComputer: true,
@@ -1187,7 +1411,7 @@ describe("a branch's app signed out", () => {
 
     expect(view.getByRole("heading").textContent).toBe("You're signed out of feature/route-planner")
     expect(view.getByText(/You need a new sign-in link/)).toBeDefined()
-    expect(view.getByText("sixb preview feature/route-planner")).toBeDefined()
+    expect(view.getByText("sixb preview feature/route-planner --local")).toBeDefined()
     expect(view.getByRole("button", { name: "Copy" })).toBeDefined()
     expect(view.queryByRole("link")).toBeNull()
   })
@@ -1234,7 +1458,7 @@ describe("a branch's app signed out", () => {
 function created(request: Request): Response {
   if (request.method !== "POST") return Response.json(listOf([]))
 
-  const copying = { state: "stopped", data: COPYING } as const
+  const copying: Partial<Branch> = { state: "stopped", copies: [previewCopy(COPYING)] }
   return request.url.endsWith("/api/branches/start")
     ? Response.json(branch(copying), { status: 202 })
     : Response.json(branch({ ...copying, wanted: "stopped" }), { status: 202 })
@@ -1262,6 +1486,35 @@ async function createBranch(view: ReturnType<typeof render>) {
   fireEvent.click(within(dialog).getByRole("button", { name: "Create branch" }))
   await waitFor(() => expect(dialog.isConnected).toBe(false))
   await act(() => Bun.sleep(0))
+}
+
+/** Opens the menu of the branch every test names. */
+async function openMenu(view: ReturnType<typeof render>) {
+  await act(async () => {
+    fireEvent.pointerDown(view.getByRole("button", { name: "More for feature/route-planner" }), {
+      button: 0,
+      ctrlKey: false,
+      pointerType: "mouse",
+    })
+  })
+}
+
+/** Each copy's row as it reads: its facts, in order. */
+function copyRows(list: HTMLElement): string[] {
+  return within(list)
+    .getAllByRole("listitem")
+    .map((item) => textsOf(item).join(" · "))
+}
+
+/** The text of each node that holds some, in the order it is read. */
+function textsOf(node: Node): string[] {
+  if (node.nodeType === 3) return node.textContent ? [node.textContent] : []
+  return [...node.childNodes].flatMap(textsOf)
+}
+
+/** The URLs of what the page asked production to delete, in order. */
+function deletes(seen: readonly Request[]): string[] {
+  return seen.filter((request) => request.method === "DELETE").map((request) => request.url)
 }
 
 /** The paths of what the page asked production to do, in order. */

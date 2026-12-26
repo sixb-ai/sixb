@@ -1,17 +1,21 @@
-import type { BranchAttachment, BranchAttachmentView, BranchView, SixbHostView } from "@sixb/core"
+import type { BranchCopyOpened, BranchCopyView, BranchView, SixbHostView } from "@sixb/core"
 import { branchesUnavailable, branchSandboxUnavailable } from "@sixb/core/internal/branches"
 import type { Elysia } from "elysia"
 import { accessTokenSecurityRequirement } from "../auth/access-token-boundary"
 import { requireRequestSixb } from "../auth/scope"
 import { OPENAPI_TAGS } from "../openapi/tags"
 import {
-  BranchAttachBodySchema,
-  BranchAttachedResponseSchema,
-  BranchAttachmentBodySchema,
-  BranchAttachmentReleasedResponseSchema,
-  BranchAttachmentRenewedResponseSchema,
-  BranchAttachWaitingResponseSchema,
   BranchCliSignInResponseSchema,
+  BranchCopyClosedResponseSchema,
+  BranchCopyCreateBodySchema,
+  BranchCopyDeletedResponseSchema,
+  BranchCopyKeptOpenResponseSchema,
+  BranchCopyOpenBodySchema,
+  BranchCopyOpenResponseSchema,
+  BranchCopyQuerySchema,
+  BranchCopyRuntimeBodySchema,
+  BranchCopySchema,
+  BranchCopyWaitingResponseSchema,
   BranchListResponseSchema,
   BranchNameBodySchema,
   BranchNameQuerySchema,
@@ -27,10 +31,10 @@ const errors = {
   409: ErrorResponseSchema,
 }
 
-/** A machine's routes say why with a code: the CLI offers a takeover, or attaches again. */
-const attachmentErrors = {
+/** A runtime's routes say why with a code: the CLI stops, or opens its copy again. */
+const copyErrors = {
   ...errors,
-  409: codedErrorResponseSchema(["branch.attached", "branch.attachment_ended", "branch.refused"]),
+  409: codedErrorResponseSchema(["branch.copy_open", "branch.copy_closed", "branch.refused"]),
 }
 
 /**
@@ -80,9 +84,9 @@ export function registerHostedBranchRoutes(app: Elysia, host: SixbHostView) {
         body: BranchNameBodySchema,
         response: { 202: BranchSchema, ...errors },
         detail: {
-          summary: "Create a branch of production's data for a git branch",
+          summary: "Create a git branch's preview, on its own copy of production",
           description:
-            "Production branches its data, as it is now, in its own providers: the branch reads `copying` until it is done. A branch that exists stays as it is, except one whose copy failed, which is copied again. Nothing runs it yet: start it, or run it on a computer with `sixb dev --branch`.",
+            "Production copies its data, as it is now, in its own providers: the preview's copy reads `copying` until it is done. A preview that exists stays as it is, except one whose copy failed, which is copied again. Nothing runs yet: start it.",
           tags: [OPENAPI_TAGS.branches.name],
           operationId: "createBranch",
           security: accessTokenSecurityRequirement("createBranch"),
@@ -105,9 +109,9 @@ export function registerHostedBranchRoutes(app: Elysia, host: SixbHostView) {
         body: BranchNameBodySchema,
         response: { 202: BranchSchema, ...errors },
         detail: {
-          summary: "Run a branch's code in its sandbox, from its pushed git branch",
+          summary: "Run a branch's preview in its sandbox, from its pushed git branch",
           description:
-            "The branch runs once its data is copied, and stops after 20 minutes nobody reaches it. A branch whose copy failed waits for a create or a refresh.",
+            "It runs once its copy of production is made, which this asks for when there is none or it failed, and stops after 20 minutes nobody reaches it.",
           tags: [OPENAPI_TAGS.branches.name],
           operationId: "startBranch",
           security: accessTokenSecurityRequirement("startBranch"),
@@ -130,9 +134,9 @@ export function registerHostedBranchRoutes(app: Elysia, host: SixbHostView) {
         body: BranchNameBodySchema,
         response: { 202: BranchSchema, ...errors },
         detail: {
-          summary: "Branch a branch's data again from production, discarding what it wrote",
+          summary: "Copy production again for a branch's preview, discarding what it wrote",
           description:
-            "A computer running the branch stops at its next renewal, and the copy waits for it. A sandbox running it starts again on the new copy.",
+            "A running preview starts again on the new copy. The copies people run on their computers stay as they are.",
           tags: [OPENAPI_TAGS.branches.name],
           operationId: "refreshBranch",
           security: accessTokenSecurityRequirement("refreshBranch"),
@@ -155,7 +159,7 @@ export function registerHostedBranchRoutes(app: Elysia, host: SixbHostView) {
         body: BranchNameBodySchema,
         response: { 202: BranchSchema, ...errors },
         detail: {
-          summary: "Stop a branch's sandbox; its data stays, and a computer running it goes on",
+          summary: "Stop a branch's preview, which keeps its data",
           tags: [OPENAPI_TAGS.branches.name],
           operationId: "stopBranch",
           security: accessTokenSecurityRequirement("stopBranch"),
@@ -173,7 +177,7 @@ export function registerHostedBranchRoutes(app: Elysia, host: SixbHostView) {
       },
       {
         body: BranchNameBodySchema,
-        response: { 200: BranchSignInResponseSchema, ...attachmentErrors },
+        response: { 200: BranchSignInResponseSchema, ...errors },
         detail: {
           summary: "Sign into a running branch: a one-time URL on the branch's own origin",
           tags: [OPENAPI_TAGS.branches.name],
@@ -196,11 +200,11 @@ export function registerHostedBranchRoutes(app: Elysia, host: SixbHostView) {
       },
       {
         body: BranchNameBodySchema,
-        response: { 200: BranchCliSignInResponseSchema, ...attachmentErrors },
+        response: { 200: BranchCliSignInResponseSchema, ...errors },
         detail: {
           summary: "Sign a program into a running branch: a one-time code for a branch CLI token",
           description:
-            "The code is good once, within a minute: the program trades it on the branch's `origin`, `POST /api/branch-handover/token` with `{ code, clientName }`, for a bearer token of the branch's that lasts 4 hours at most. Refused with `branch.attached` while a computer runs the branch.",
+            "The code is good once, within a minute: the program trades it on the branch's `origin`, `POST /api/branch-handover/token` with `{ code, clientName }`, for a bearer token of the branch's that lasts 4 hours at most.",
           tags: [OPENAPI_TAGS.branches.name],
           operationId: "signIntoBranchFromCli",
           security: accessTokenSecurityRequirement("signIntoBranchFromCli"),
@@ -208,88 +212,131 @@ export function registerHostedBranchRoutes(app: Elysia, host: SixbHostView) {
       }
     )
     .post(
-      "/api/branches/attach",
+      "/api/branches/copies",
       async (context) => {
         try {
-          const { name, machine, takeOver } = context.body
-          const result = await requireRequestSixb(context).branches.attach(name, {
-            machine,
-            ...(takeOver === undefined ? {} : { takeOver }),
-          })
+          const { name, refresh = false } = context.body
+          const copy = await requireRequestSixb(context).branches.copies.create(name, { refresh })
+
+          context.set.status = 202
+          return serializeCopy(copy)
+        } catch (error) {
+          return handleRouteError(error, context.set)
+        }
+      },
+      {
+        body: BranchCopyCreateBodySchema,
+        response: { 202: BranchCopySchema, ...copyErrors },
+        detail: {
+          summary: "Ask for your own copy of production on a branch",
+          description:
+            "You have one per branch, which nobody else's runtime reaches; an agent's is its conversation's. One you have stays as it is, except one that failed, which is copied again. `refresh` takes a new one, refused with `branch.copy_open` while a runtime is on it.",
+          tags: [OPENAPI_TAGS.branches.name],
+          operationId: "createBranchCopy",
+          security: accessTokenSecurityRequirement("createBranchCopy"),
+        },
+      }
+    )
+    .post(
+      "/api/branches/copies/open",
+      async (context) => {
+        try {
+          const { name, machine } = context.body
+          const { copies } = requireRequestSixb(context).branches
+          const result = await copies.open(name, { machine })
 
           if (result.status === "waiting") {
             context.set.status = 202
-            return { ...result, branch: serializeBranch(result.branch) }
+            return { ...result, copy: serializeCopy(result.copy) }
           }
-          return { status: result.status, attachment: serializeAttachment(result.attachment) }
+          return { status: result.status, opened: serializeOpened(result.opened) }
         } catch (error) {
           return handleRouteError(error, context.set)
         }
       },
       {
-        body: BranchAttachBodySchema,
+        body: BranchCopyOpenBodySchema,
         response: {
-          200: BranchAttachedResponseSchema,
-          202: BranchAttachWaitingResponseSchema,
-          ...attachmentErrors,
+          200: BranchCopyOpenResponseSchema,
+          202: BranchCopyWaitingResponseSchema,
+          ...copyErrors,
         },
         detail: {
-          summary: "Run a branch on your machine: a lease on it",
+          summary: "Open your copy of production for a runtime on your machine",
           description:
-            "The branch must exist: create it first. While production copies its data, answers 202 with the branch: ask again after `retryAfterMs`, and stop once its data reads `failed`. Then takes a lease for this machine, which stops the branch's sandbox runtime while it lasts; renew it every `renewEveryMs`. The machine runs the branch with production's values, which it reads itself. Another machine's lease is refused with `branch.attached`, unless `takeOver`.",
+            "Create the copy first. While production makes it, answers 202 with the copy: ask again after `retryAfterMs`, and stop once its data reads `failed`. The runtime then says it is still there every `keepOpenEveryMs`: production takes it for gone after a minute without a word. A copy a runtime of another machine is on is refused with `branch.copy_open`.",
           tags: [OPENAPI_TAGS.branches.name],
-          operationId: "attachBranch",
-          security: accessTokenSecurityRequirement("attachBranch"),
+          operationId: "openBranchCopy",
+          security: accessTokenSecurityRequirement("openBranchCopy"),
         },
       }
     )
     .post(
-      "/api/branches/attachments/renew",
+      "/api/branches/copies/keep-open",
       async (context) => {
         try {
-          const { name, id, secret } = context.body
-          const renewal = await requireRequestSixb(context).branches.renewAttachment(name, {
-            id,
-            secret,
-          })
-          return { ...renewal, expiresAt: renewal.expiresAt.toISOString() }
+          await requireRequestSixb(context).branches.copies.keepOpen(context.body)
+          return { open: true as const }
         } catch (error) {
           return handleRouteError(error, context.set)
         }
       },
       {
-        body: BranchAttachmentBodySchema,
-        response: { 200: BranchAttachmentRenewedResponseSchema, ...attachmentErrors },
+        body: BranchCopyRuntimeBodySchema,
+        response: { 200: BranchCopyKeptOpenResponseSchema, ...copyErrors },
         detail: {
-          summary: "Keep a machine's lease on a branch another minute",
+          summary: "Say a runtime is still on its copy of production",
           description:
-            "Answers where the branch's remote stands too, and whether its sandbox runs it once the machine lets go: a push while the machine holds the branch reaches that sandbox's checkout, not the machine. Refused with `branch.attachment_ended` once the lease lapsed, was taken over, or the branch was refreshed or deleted, and with 403 once you may manage branches no more.",
+            "Refused with `branch.copy_closed` once the copy was refreshed, deleted or opened again elsewhere, and with 403 once you may manage branches no more: the runtime then stops.",
           tags: [OPENAPI_TAGS.branches.name],
-          operationId: "renewBranchAttachment",
-          security: accessTokenSecurityRequirement("renewBranchAttachment"),
+          operationId: "keepBranchCopyOpen",
+          security: accessTokenSecurityRequirement("keepBranchCopyOpen"),
         },
       }
     )
     .post(
-      "/api/branches/attachments/release",
+      "/api/branches/copies/close",
       async (context) => {
         try {
-          const { name, id, secret } = context.body
-          await requireRequestSixb(context).branches.releaseAttachment(name, { id, secret })
-          return { released: true as const }
+          await requireRequestSixb(context).branches.copies.close(context.body)
+          return { closed: true as const }
         } catch (error) {
           return handleRouteError(error, context.set)
         }
       },
       {
-        body: BranchAttachmentBodySchema,
-        response: { 200: BranchAttachmentReleasedResponseSchema, ...errors },
+        body: BranchCopyRuntimeBodySchema,
+        response: { 200: BranchCopyClosedResponseSchema, ...errors },
         detail: {
-          summary:
-            "End a machine's lease on a branch: its sandbox, when started, runs its last push",
+          summary: "Say a runtime left its copy of production, which keeps its data",
           tags: [OPENAPI_TAGS.branches.name],
-          operationId: "releaseBranchAttachment",
-          security: accessTokenSecurityRequirement("releaseBranchAttachment"),
+          operationId: "closeBranchCopy",
+          security: accessTokenSecurityRequirement("closeBranchCopy"),
+        },
+      }
+    )
+    .delete(
+      "/api/branches/copies",
+      async (context) => {
+        try {
+          await requireRequestSixb(context).branches.copies.delete(context.query.copy)
+
+          context.set.status = 202
+          return { deleted: true as const }
+        } catch (error) {
+          return handleRouteError(error, context.set)
+        }
+      },
+      {
+        query: BranchCopyQuerySchema,
+        response: { 202: BranchCopyDeletedResponseSchema, ...errors },
+        detail: {
+          summary: "Delete someone's copy of production on a branch",
+          description:
+            "A runtime on it stops within a minute, then production drops it. The preview's copy goes with its branch.",
+          tags: [OPENAPI_TAGS.branches.name],
+          operationId: "deleteBranchCopy",
+          security: accessTokenSecurityRequirement("deleteBranchCopy"),
         },
       }
     )
@@ -309,7 +356,7 @@ export function registerHostedBranchRoutes(app: Elysia, host: SixbHostView) {
         query: BranchNameQuerySchema,
         response: { 202: BranchSchema, ...errors },
         detail: {
-          summary: "Delete a branch: its sandbox and its data",
+          summary: "Delete a branch: its sandbox, and all of its copies of production",
           tags: [OPENAPI_TAGS.branches.name],
           operationId: "deleteBranch",
           security: accessTokenSecurityRequirement("deleteBranch"),
@@ -322,32 +369,38 @@ function serializeBranch(branch: BranchView) {
   return {
     ...branch,
     notices: branch.notices.map((notice) => ({ ...notice })),
-    attachment: branch.attachment && serializeLease(branch.attachment),
-    revokedAttachment: branch.revokedAttachment && serializeLease(branch.revokedAttachment),
-    data:
-      branch.data.state === "ready"
-        ? { state: "ready" as const, takenAt: branch.data.takenAt.toISOString() }
-        : branch.data,
+    copies: branch.copies.map(serializeCopy),
     openedAt: branch.openedAt.toISOString(),
     lastSeenAt: branch.lastSeenAt.toISOString(),
   }
 }
 
-/** A machine's lease as a branch shows it, its dates as text. */
-function serializeLease(lease: BranchAttachmentView) {
+function serializeCopy(copy: BranchCopyView) {
+  const { data, runtime } = copy
   return {
-    ...lease,
-    attachedAt: lease.attachedAt.toISOString(),
-    expiresAt: lease.expiresAt.toISOString(),
+    ...copy,
+    data: serializeCopyData(data),
+    runtime: runtime && { ...runtime, openedAt: runtime.openedAt.toISOString() },
+    createdAt: copy.createdAt.toISOString(),
+    lastUsedAt: copy.lastUsedAt.toISOString(),
   }
 }
 
-/** The lease, its dates as text. */
-function serializeAttachment(attachment: BranchAttachment) {
+function serializeCopyData(data: BranchCopyView["data"]) {
+  switch (data.state) {
+    case "copying":
+      return { state: data.state, startedAt: data.startedAt?.toISOString() ?? null }
+    case "ready":
+      return { state: data.state, takenAt: data.takenAt.toISOString() }
+    default:
+      return data
+  }
+}
+
+function serializeOpened(opened: BranchCopyOpened) {
   return {
-    ...attachment,
-    person: { ...attachment.person, groupIds: [...attachment.person.groupIds] },
-    expiresAt: attachment.expiresAt.toISOString(),
-    copy: { takenAt: attachment.copy.takenAt.toISOString() },
+    ...opened,
+    takenAt: opened.takenAt.toISOString(),
+    person: { ...opened.person, groupIds: [...opened.person.groupIds] },
   }
 }

@@ -468,8 +468,9 @@ A process counts its own commits only, so autovacuum still owns routine maintena
 
 ## Branches
 
-`storage.branches` implements core's `Branches` contract: a branch is production's data at one
-moment, in production's own database. The code is in `src/branches/`.
+`storage.branches` implements core's `Branches` contract: a branch here is one copy of production's
+data at one moment, in production's own database. A git branch has one for each of its runtimes
+(`packages/core/src/branches/README.md`), each apart from the others. The code is in `src/branches/`.
 
 **A schema and a role per branch.** Each branch is a schema, `<schema>_branch_<slug>_<hash>` (cut
 to PostgreSQL's 63 bytes), owned by a role of its own, `sixb_branch_<hash>`, which cannot log in. A

@@ -25,7 +25,11 @@ describe("a branch on a developer's computer", () => {
   test("serves only with the key `sixb dev --branch` gives it", () => {
     const refusal = (() => {
       try {
-        assertBranchServing({ hosted: null, topology: here, env: { SIXB_BRANCH: "feature/churn" } })
+        assertBranchServing({
+          hosted: null,
+          topology: here,
+          env: { SIXB_BRANCH: "feature/churn", SIXB_BRANCH_COPY: "feature/churn@1a2b3c4d" },
+        })
         return null
       } catch (error) {
         return error

@@ -13,16 +13,17 @@ import {
   type SixbHostOptions,
 } from "../src"
 import { InMemoryBlobStorage } from "../src/blob-storage"
-import { branchNamespaceName } from "../src/branches"
+import { branchNamespaceName, openingRuntime } from "../src/branches"
 import { InMemoryLakeStorage } from "../src/lake-storage"
-import { InMemoryStorage } from "../src/storage"
+import { type HostedBranchStorage, InMemoryStorage } from "../src/storage"
 import { createTestSixb } from "../src/testing"
 import { branchable } from "./helpers/branchable"
 import { groupsOf } from "./helpers/view-conditions"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
 
-// A shop: Bo manages orders; payroll is someone else's. What `sixb.branches` lets Bo ask for: a
-// branch worker does the work (`@sixb/branch-worker`), and `branch-data.test.ts` covers the copy.
+// A shop: Bo manages orders; payroll is someone else's. What `sixb.branches` lets Bo ask for, of a
+// branch and its preview: a branch worker does the work (`@sixb/branch-worker`), and
+// `branch-copies.test.ts` covers the copies people and their agents run a branch on.
 
 const projectId = "hosted-branches"
 const BRANCH = { name: "feature/invoices" } as const
@@ -107,10 +108,37 @@ function as(host: SixbHost, groupIds: readonly string[]) {
 const rowOf = (host: SixbHost) => host.storage.hostedBranches!.get({ projectId, name: BRANCH.name })
 
 /** Writes over the branch's row what its worker would. */
-const workerWrites = (
+const workerWrites = (host: SixbHost, changes: Parameters<HostedBranchStorage["update"]>[1]) =>
+  host.storage.hostedBranches!.update({ projectId, name: BRANCH.name, at: new Date() }, changes)
+
+/** The preview's copy, which is the only one here. */
+async function previewCopy(host: SixbHost) {
+  const copies = await host.storage.hostedBranches!.listCopies({ projectId })
+  expect(copies.map((copy) => copy.holder)).toEqual([{ kind: "preview" }])
+  return copies[0]!
+}
+
+/** Writes over the preview's copy what a worker would, once it made it or failed to. */
+async function copyWrites(
   host: SixbHost,
-  changes: Parameters<NonNullable<SixbHost["storage"]["hostedBranches"]>["update"]>[1]
-) => host.storage.hostedBranches!.update({ projectId, name: BRANCH.name, at: new Date() }, changes)
+  changes: Parameters<HostedBranchStorage["updateCopy"]>[1]
+) {
+  const { name } = await previewCopy(host)
+  return host.storage.hostedBranches!.updateCopy({ projectId, name, at: new Date() }, changes)
+}
+
+/** The worker's job for the preview's copy. */
+const copyJob = async (host: SixbHost) =>
+  host.storage.jobs.get({ projectId, kind: "branch.copy", key: (await previewCopy(host)).name })
+
+/** Takes the job out of the way, as a worker that did it: the next one was asked for again. */
+async function copyJobDone(host: SixbHost) {
+  const claimed = await host.storage.jobs.claimNext({ projectId, kinds: ["branch.copy"] })
+  if (!claimed) throw new Error("No worker was asked for the preview's copy.")
+
+  const { kind, key, execution } = claimed
+  await host.storage.jobs.complete({ projectId, kind, key, executionToken: execution.token })
+}
 
 describe("sixb.branches", () => {
   test("creates a branch once, with its own namespace and key, and keeps the key to production", async () => {
@@ -127,7 +155,16 @@ describe("sixb.branches", () => {
       wanted: "stopped",
       state: "stopped",
       createdBy: "usr_bo",
-      data: { state: "copying" },
+      copies: [
+        {
+          name: expect.stringMatching(/^feature\/invoices@[0-9a-f]{8}$/),
+          branch: BRANCH.name,
+          holder: { kind: "preview" },
+          requestedBy: "usr_bo",
+          data: { state: "copying", startedAt: null },
+          runtime: null,
+        },
+      ],
       claimed: false,
     })
     expect(created).not.toHaveProperty("key")
@@ -135,9 +172,9 @@ describe("sixb.branches", () => {
       namespace: branchNamespaceName(BRANCH.name),
       // Drawn by the worker, with the sandbox it serves in.
       port: null,
-      revision: 2,
     })
     expect(row?.key).toHaveLength(43)
+    expect(again.copies.map((copy) => copy.name)).toEqual(created.copies.map((copy) => copy.name))
     expect(again.openedAt.getTime()).toBeGreaterThanOrEqual(created.openedAt.getTime())
     expect((await branches.list()).map((branch) => branch.name)).toEqual([BRANCH.name])
   })
@@ -146,13 +183,15 @@ describe("sixb.branches", () => {
     setSystemTime(NOW)
     const host = await deploy()
     const branches = as(host, ["staff"]).branches
-    await branches.create(BRANCH.name)
-    await workerWrites(host, { data: { takenAt: new Date(NOW.getTime() + 1_000) } })
+    const [created] = (await branches.create(BRANCH.name)).copies
+    await copyWrites(host, { takenAt: new Date(NOW.getTime() + 1_000) })
     setSystemTime(new Date(NOW.getTime() + 60_000))
 
     expect((await branches.start(BRANCH.name)).wanted).toBe("running")
-    expect((await branches.refresh(BRANCH.name)).data).toEqual({ state: "copying" })
-    expect((await rowOf(host))?.copyRequestedAt).toEqual(new Date(NOW.getTime() + 60_000))
+    // The same copy, taken again: the preview runs on it already.
+    expect((await branches.refresh(BRANCH.name)).copies).toMatchObject([
+      { name: created?.name, data: { state: "copying", startedAt: null } },
+    ])
     expect((await branches.stop(BRANCH.name)).wanted).toBe("stopped")
     expect((await branches.delete(BRANCH.name)).wanted).toBe("deleted")
 
@@ -160,9 +199,58 @@ describe("sixb.branches", () => {
       const refused = await late(BRANCH.name).catch((error: unknown) => error)
       expect(String(refused)).toContain("is being deleted")
     }
-    expect(String(await branches.stop("missing").catch((error: unknown) => error))).toContain(
-      "There is no branch 'missing'. Create it first."
-    )
+    for (const missing of [branches.start, branches.refresh, branches.stop, branches.delete]) {
+      const refused = await missing("missing").catch((error: unknown) => error)
+      expect(String(refused)).toContain("There is no branch 'missing'. Create it first.")
+    }
+  })
+
+  // A copy waits for its job, so the two are written together. Guard check: drop
+  // `requestBranchCopyWork` from `askForBranchCopy` (`branches/rows.ts`): the preview waits for a
+  // copy nobody makes; run `inBranchTransaction` on `runtime.storage` without a transaction: the
+  // create that failed leaves its rows and its job behind.
+  test("asks a worker for the preview's copy, with the rows or not at all", async () => {
+    const host = await deploy()
+    const branches = as(host, ["staff"]).branches
+    const rows = host.storage.hostedBranches!
+
+    // Everything was written, and the transaction fails to commit.
+    const transaction = host.storage.transaction.bind(host.storage)
+    host.storage.transaction = (run, options) =>
+      transaction(async (tx) => {
+        await run(tx)
+        throw new Error("The database went away.")
+      }, options)
+    const lost = await branches.create(BRANCH.name).catch((error: unknown) => error)
+
+    expect(String(lost)).toContain("The database went away.")
+    expect(await rows.list({ projectId })).toEqual([])
+    expect(await host.storage.jobs.claimNext({ projectId, kinds: ["branch.copy"] })).toBeNull()
+
+    host.storage.transaction = transaction
+    await branches.create(BRANCH.name)
+    expect(await copyJob(host)).toMatchObject({
+      state: "waiting",
+      payload: { copy: (await previewCopy(host)).name },
+    })
+  })
+
+  // The preview's runtime is the worker's: it stops at its next word, with no one to ask. Guard
+  // check: drop `runtime: endedRuntime(...)` from `askForBranchCopy` (`branches/rows.ts`): the
+  // preview goes on over data being replaced.
+  test("ends the preview's runtime when it takes a new copy, without refusing", async () => {
+    setSystemTime(NOW)
+    const host = await deploy()
+    const branches = as(host, ["staff"]).branches
+    await branches.create(BRANCH.name)
+    const runtime = openingRuntime({ userId: "usr_bo", machine: "sandbox" }, NOW)
+    await copyWrites(host, { takenAt: NOW, runtime })
+
+    expect((await branches.refresh(BRANCH.name)).copies).toMatchObject([
+      { data: { state: "copying" }, runtime: null },
+    ])
+    // Kept on the row: a worker leaves the data alone while it may still run.
+    expect((await previewCopy(host)).runtime).toEqual({ ...runtime, endedAt: NOW })
   })
 
   // A branch is its data: it exists, and runs on a computer, with no repository and no sandbox.
@@ -174,7 +262,7 @@ describe("sixb.branches", () => {
     expect(await as(bare, ["staff"]).branches.create(BRANCH.name)).toMatchObject({
       name: BRANCH.name,
       wanted: "stopped",
-      data: { state: "copying" },
+      copies: [{ holder: { kind: "preview" }, data: { state: "copying" } }],
     })
 
     const unbranched = await deploy({ lakeStorage: new InMemoryLakeStorage() })
@@ -213,31 +301,34 @@ describe("sixb.branches", () => {
     expect(await host.storage.hostedBranches?.list({ projectId })).toEqual([])
   })
 
-  // A copy that failed waits for someone to ask again: creating the branch does, as a refresh
-  // does; starting it leaves it to them. `sixb dev --branch` creates its branch at every run,
-  // which leaves a copy that is there alone. Guard checks: drop the failed copy's changes from
-  // `create` (`branches/execution.ts`): the branch stays failed; write them whatever the copy:
-  // every run discards what the branch wrote.
+  // A copy that failed waits for someone to ask again: creating the branch does, and starting it,
+  // which needs one. Neither touches a copy that is there. Guard checks: drop `copy.error !== null`
+  // from what `askForBranchCopy` asks again for (`branches/rows.ts`): the copy stays failed; ask
+  // whatever the copy: a start discards what the preview wrote.
   test("asks again for a copy that failed, and leaves one that didn't", async () => {
     setSystemTime(NOW)
     const host = await deploy()
     const branches = as(host, ["staff"]).branches
     await branches.create(BRANCH.name)
+    await copyJobDone(host)
     const takenAt = new Date(NOW.getTime() + 1_000)
-    await workerWrites(host, { data: { takenAt } })
-    setSystemTime(new Date(NOW.getTime() + 60_000))
+    await copyWrites(host, { takenAt })
 
-    expect((await branches.create(BRANCH.name)).data).toEqual({ state: "ready", takenAt })
-    expect(await rowOf(host)).toMatchObject({ copyRequestedAt: NOW, copyError: null })
+    for (const ask of [branches.create, branches.start]) {
+      const [copy] = (await ask(BRANCH.name)).copies
+      expect(copy?.data).toEqual({ state: "ready", takenAt })
+    }
+    expect((await copyJob(host))?.state).toBe("done")
 
-    const failed = { state: "failed", error: "The lake could not be branched." } as const
-    await workerWrites(host, { data: null, copyError: failed.error })
-    expect((await branches.start(BRANCH.name)).data).toEqual(failed)
+    for (const ask of [branches.create, branches.start]) {
+      await copyWrites(host, { takenAt: null, error: "The lake could not be branched." })
 
-    const at = new Date(NOW.getTime() + 120_000)
-    setSystemTime(at)
-    expect((await branches.create(BRANCH.name)).data).toEqual({ state: "copying" })
-    expect(await rowOf(host)).toMatchObject({ copyRequestedAt: at, copyError: null })
+      expect((await ask(BRANCH.name)).copies).toMatchObject([
+        { data: { state: "copying", startedAt: null } },
+      ])
+      expect((await copyJob(host))?.state).toBe("waiting")
+      await copyJobDone(host)
+    }
   })
 
   // Its machine failed, so the worker stopped it as failed. Started again, it once kept that
@@ -274,82 +365,74 @@ describe("sixb.branches", () => {
     expect(await branches.start(BRANCH.name)).toMatchObject({ state: "failed", error: failure })
   })
 
-  // What the Console reads of a branch's copy, and of the worker it waits for. Guard checks: drop
-  // the failed case from `dataView` (`branches/execution.ts`): a failed copy reads as on its way
-  // for good; read `claimed` from `owner` alone in `toBranchView`: a lapsed claim reads as held.
+  // What the Console reads of a branch's copies, and of the worker it waits for. Guard checks: drop
+  // the failed case from `copyData` (`branches/copy-execution.ts`): a failed copy reads as on its
+  // way for good; read `claimed` from `owner` alone in `toBranchView` (`branches/execution.ts`): a
+  // lapsed claim reads as held.
   test("says where its copy is, and whether a worker holds it", async () => {
     setSystemTime(NOW)
     const host = await deploy()
     const branches = as(host, ["staff"]).branches
+    const dataOf = async () => (await branches.get(BRANCH.name))?.copies.map((copy) => copy.data)
     await branches.create(BRANCH.name)
-    const takenAt = new Date(NOW.getTime() + 1_000)
 
-    await workerWrites(host, {
-      data: { takenAt },
-      owner: "worker-1",
-      leaseExpiresAt: new Date(NOW.getTime() + 30_000),
-    })
-    expect(await branches.get(BRANCH.name)).toMatchObject({
-      data: { state: "ready", takenAt },
-      claimed: true,
-    })
+    const startedAt = new Date(NOW.getTime() + 1_000)
+    await copyWrites(host, { attempt: { id: "attempt-1", startedAt } })
+    expect(await dataOf()).toEqual([{ state: "copying", startedAt }])
+
+    const takenAt = new Date(NOW.getTime() + 2_000)
+    await copyWrites(host, { attempt: null, takenAt })
+    expect(await dataOf()).toEqual([{ state: "ready", takenAt }])
+
+    await copyWrites(host, { takenAt: null, error: "The lake could not be branched." })
+    expect(await dataOf()).toEqual([{ state: "failed", error: "The lake could not be branched." }])
+
+    // Dropped, and dropping it failed once.
+    await copyWrites(host, { wanted: "deleted", error: "The lake cannot drop." })
+    expect(await dataOf()).toEqual([{ state: "deleting", error: "The lake cannot drop." }])
 
     // Its worker died: its claim lapses, and nobody holds the branch.
+    const leaseExpiresAt = new Date(NOW.getTime() + 30_000)
+    await workerWrites(host, { owner: "worker-1", leaseExpiresAt })
+    expect((await branches.get(BRANCH.name))?.claimed).toBe(true)
+
     setSystemTime(new Date(NOW.getTime() + 31_000))
     expect((await branches.get(BRANCH.name))?.claimed).toBe(false)
+  })
 
-    expect((await branches.refresh(BRANCH.name)).data).toEqual({ state: "copying" })
+  // Guard check: hand `list` every copy without the `copy.branch === branch.name` filter
+  // (`branches/execution.ts`): each branch lists the other's.
+  test("lists each branch with its own copies", async () => {
+    const host = await deploy()
+    const { branches } = as(host, ["staff"])
+    await branches.create("feature/payroll")
+    await branches.create(BRANCH.name)
+    await branches.copies.create(BRANCH.name)
 
-    await workerWrites(host, { data: null, copyError: "The lake could not be branched." })
-    expect((await branches.get(BRANCH.name))?.data).toEqual({
-      state: "failed",
-      error: "The lake could not be branched.",
-    })
+    const listed = (await branches.list()).map(({ name, copies }) => ({
+      name,
+      holders: copies.map((copy) => copy.holder.kind).sort(),
+    }))
+
+    expect(listed).toEqual([
+      { name: BRANCH.name, holders: ["person", "preview"] },
+      { name: "feature/payroll", holders: ["preview"] },
+    ])
   })
 
   // A stop was just asked for: its sandbox still serves until its worker stops it, and nobody is
-  // signed into a runtime on its way out, whoever's computer runs the branch meanwhile; once
-  // started, the computer holding it is what stands in the way. Guard checks: drop the `wanted`
-  // refusal from `handOver` (`branches/execution.ts`): production asks the stopped branch for a
-  // code; check the lease before it, as `handOver` once did: the stopped branch a computer holds
-  // reads as theirs to give back, not as one to start.
-  test("signs nobody into a branch whose sandbox is not started", async () => {
+  // signed into a runtime on its way out. Guard check: drop the `wanted` refusal from `handOver`
+  // (`branches/execution.ts`): production asks the stopped preview for a code.
+  test("signs nobody into a preview that is not started", async () => {
     const host = await deploy()
     const branches = as(host, ["staff"]).branches
     await branches.create(BRANCH.name)
     await workerWrites(host, { state: "ready", url: "http://127.0.0.1:1" })
-    const signIns = [branches.signIn, branches.signInCli]
 
-    for (const signIn of signIns) {
+    for (const signIn of [branches.signIn, branches.signInCli]) {
       expect(String(await signIn(BRANCH.name).catch((error: unknown) => error))).toContain(
-        `Branch '${BRANCH.name}' does not run in its sandbox: start it first.`
+        `The preview of '${BRANCH.name}' does not run: start it first.`
       )
-    }
-
-    // Bo's computer runs it.
-    const at = new Date()
-    await workerWrites(host, {
-      attachment: {
-        id: "att_1",
-        secretHash: "s".repeat(64),
-        userId: "usr_bo",
-        machine: "bo-laptop",
-        attachedAt: at,
-        expiresAt: new Date(at.getTime() + 60_000),
-        revokedAt: null,
-      },
-    })
-    for (const signIn of signIns) {
-      expect(String(await signIn(BRANCH.name).catch((error: unknown) => error))).toContain(
-        "start it first."
-      )
-    }
-
-    await branches.start(BRANCH.name)
-    for (const signIn of signIns) {
-      expect(await signIn(BRANCH.name).catch((error: unknown) => error)).toMatchObject({
-        code: "branch.attached",
-      })
     }
   })
 
@@ -379,7 +462,7 @@ describe("sixb.branches", () => {
     expect((await rows.get({ projectId, name: BRANCH.name }))?.wanted).toBe("deleted")
   })
 
-  // Guard check: drop `assertMayManageBranches` from `store` in `branches/execution.ts`.
+  // Guard check: drop `assertMayManageBranches` from `managed` in `branches/execution.ts`.
   test("takes the console's grant", async () => {
     const host = await deploy()
 
@@ -400,7 +483,7 @@ describe("sixb.branches", () => {
           .branches.create("x")
           .catch((e: unknown) => e)
       )
-    ).toContain("A person creates a branch, not a service account")
+    ).toContain("A person manages branches, not a service account")
     expect(
       String(
         await as(host, ["staff"])

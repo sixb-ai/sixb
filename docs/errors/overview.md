@@ -45,8 +45,8 @@ To send failures to a monitoring service, configure [onError](../logging/overvie
 | `agent.step_limit_reached` | No | A sub-agent or a workflow agent step made as many model calls as its `maxSteps` allows before answering. | Narrow its task, or raise `maxSteps`. |
 | `ai.usage_limit_exceeded` | No | An applicable AI usage limit has no capacity for another model call. | Wait until `details.resetAt`, or raise or disable the applicable limit policy. |
 | `ai.usage_limit_unavailable` | Yes | Sixb could not evaluate an applicable AI usage limit safely. | Use a model Sixb can [estimate before the call](../models/usage-and-limits.md#set-a-monthly-limit), or restore the limit storage provider, then retry. If the request carries an image or another file, send it without. |
-| `branch.attached` | No | Another machine runs the branch (`sixb dev --branch`): `message` says whose. | Ask them to stop, or take it over, which ends theirs. |
-| `branch.attachment_ended` | No | This machine no longer runs the branch: its lease lapsed, someone took it over, or it was stopped, refreshed or deleted. `message` says which. | Attach again. |
+| `branch.copy_open` | No | You run your copy of the branch on another machine (`sixb dev --branch`): `message` says which. | Stop it there. One that crashed lets go within a minute. |
+| `branch.copy_closed` | No | This run is no longer on its copy: it was refreshed, deleted, or opened somewhere else. `message` says which. | Run `sixb dev --branch` again. |
 | `branch.refused` | No | A branch refused something that would reach outside it or act on production, such as a connector, a sync or a webhook. `message` says what, and what to do instead. | Test that part in production, once merged. |
 | `connector.adapter_invalid` | No | A connector adapter returned data that violates its Sixb contract. | Fix or upgrade the adapter before retrying. |
 | `connector.authorization_invalid` | No | An OAuth connection run or authorization transition is no longer valid. | Start a new connector connection run. |

@@ -3,7 +3,14 @@ import { createInterface } from "node:readline/promises"
 import type { ApiClient } from "../api-client"
 import { isHelp, parseCommandArgs, requestsHelp } from "../arguments"
 import { type BranchHere, branchRunningHere, signInHere } from "../branch-here"
-import { age, type BranchesApi, type BranchSummary, productionBranches } from "../branches"
+import {
+  age,
+  type BranchesApi,
+  type BranchSummary,
+  type CopySummary,
+  previewCopy,
+  productionBranches,
+} from "../branches"
 import { renderKeyValues, renderOutput, renderTable, style } from "../format"
 import { currentGitBranch } from "../git-branch"
 import { CliError, EXIT_API, fail, writeText } from "../output"
@@ -69,12 +76,13 @@ export async function preview(api: ApiClient, args: readonly string[]): Promise<
 
   const { positionals, options } = parseCommandArgs(
     args,
-    { "--json": "boolean" },
+    { "--local": "boolean", "--json": "boolean" },
     "preview",
     [0, 1]
   )
   return runPreview({
     ...(positionals[0] ? { name: positionals[0] } : {}),
+    local: options["--local"],
     json: options["--json"],
     api: () => productionBranches(api),
     here: (name) => branchRunningHere(api.baseUrl, name),
@@ -113,12 +121,18 @@ async function listBranches(api: BranchesApi, options: BranchesCommandOptions): 
 
   const now = Date.parse(listing.now) || Date.now()
   const rows = await Promise.all(
-    listing.branches.map(async (branch) => [
-      branch.name,
-      dataWords(branch, now),
-      await stateWords(api, branch),
-      branch.previewUrl ?? "—",
-    ])
+    listing.branches.flatMap((branch) =>
+      branch.copies.map(async (copy) => {
+        const isPreview = copy.holder.kind === "preview"
+        return [
+          branch.name,
+          await holderWords(api, copy),
+          dataWords(copy, now),
+          isPreview ? previewWords(branch) : runtimeWords(copy),
+          (isPreview && branch.previewUrl) || "—",
+        ]
+      })
+    )
   )
 
   // Without a sandbox, branches still run on a computer: said under the list, not in its place.
@@ -133,7 +147,7 @@ async function listBranches(api: BranchesApi, options: BranchesCommandOptions): 
     ...(options.json ? { json: true } : {}),
     renderText: () =>
       renderTable({
-        headers: ["Branch", "Production's data", "Runs", "Preview"],
+        headers: ["Branch", "Copy", "Production's data", "Runs", "Address"],
         rows,
         emptyMessage: listing.unavailable
           ? `Production can't branch its data: it needs ${listing.unavailable.message}.`
@@ -148,17 +162,18 @@ async function createBranch(
   options: BranchesCommandOptions
 ): Promise<void> {
   const branch = await api.create(name)
+  const copy = previewCopy(branch)
 
   renderOutput(branch, {
     ...(options.json ? { json: true } : {}),
     renderText: () =>
       renderKeyValues({
         title:
-          branch.data.state === "ready"
-            ? `${name} is next to production`
-            : `${name} gets a copy of production's data`,
-        items: [{ label: "Production's data", value: dataWords(branch) }],
-        note: "Run 'sixb dev --branch' to run it on this computer, or 'sixb branches start' to start its preview from the git branch you pushed.",
+          copy?.data.state === "ready"
+            ? `${name} has a preview next to production`
+            : `${name}'s preview gets a copy of production's data`,
+        items: [{ label: "Production's data", value: dataWords(copy) }],
+        note: "Run 'sixb branches start' to start it from the git branch you pushed. 'sixb dev --branch' runs your code on a copy of your own.",
       }),
   })
 }
@@ -169,6 +184,7 @@ async function startBranch(
   options: BranchesCommandOptions
 ): Promise<void> {
   const started = await api.start(branch.name)
+  const copying = previewCopy(started)?.data.state !== "ready"
 
   renderOutput(started, {
     ...(options.json ? { json: true } : {}),
@@ -176,10 +192,7 @@ async function startBranch(
       renderKeyValues({
         title: `${branch.name}'s preview starts`,
         items: [{ label: "Preview", value: started.previewUrl ?? "once it has started" }],
-        note:
-          started.data.state === "failed"
-            ? `Production's data couldn't be copied: ${started.data.error.replace(/\.?$/, ".")} It starts once a copy lands: 'sixb branches create ${branch.name}' asks for one.`
-            : "It runs your pushed git branch, once its data is copied: 'sixb branches' follows it, 'sixb preview' opens it.",
+        note: `It runs your pushed git branch${copying ? ", once production's data is copied" : ""}: 'sixb branches' follows it, 'sixb preview' opens it.`,
       }),
   })
 }
@@ -196,8 +209,8 @@ async function stopBranch(
     renderText: () =>
       renderKeyValues({
         title: `${branch.name}'s preview stops`,
-        items: [{ label: "Production's data", value: dataWords(stopped) }],
-        note: "Its data stays: 'sixb branches start' runs it again, 'sixb dev --branch' on your computer.",
+        items: [{ label: "Production's data", value: dataWords(previewCopy(stopped)) }],
+        note: "Its data stays: 'sixb branches start' runs it again.",
       }),
   })
 }
@@ -207,19 +220,16 @@ async function refreshBranch(
   branch: BranchSummary,
   options: BranchesCommandOptions
 ): Promise<void> {
+  const copy = previewCopy(branch)
   const since =
-    branch.data.state === "ready"
-      ? ` since it was branched (${age(Date.parse(branch.data.takenAt))})`
+    copy?.data.state === "ready"
+      ? ` since it was copied (${age(Date.parse(copy.data.takenAt))})`
       : ""
-  const holder = await holderWords(api, branch)
   const confirmed = await confirm({
-    question: `Refresh ${style.bold(branch.name)} from production?`,
+    question: `Refresh ${style.bold(branch.name)}'s preview from production?`,
     lost: [
-      `What the branch wrote${since} is discarded: its objects, its datasets and its schema in production's database.`,
-      "It gets production's data again, as it is now.",
-      ...(holder
-        ? [`${holder}'s 'sixb dev --branch' stops; started again, it runs on the new data.`]
-        : []),
+      `What the preview wrote${since} is discarded: its objects, its datasets and its files.`,
+      `It gets production's data again, as it is now. Nobody else's copy changes: 'sixb dev --branch ${branch.name} --refresh' refreshes yours.`,
     ],
     verb: "Refresh",
     yes: options.yes === true,
@@ -231,8 +241,8 @@ async function refreshBranch(
     ...(options.json ? { json: true } : {}),
     renderText: () =>
       renderKeyValues({
-        title: `${branch.name} gets production's data again`,
-        items: [{ label: "Production's data", value: dataWords(refreshed) }],
+        title: `${branch.name}'s preview gets production's data again`,
+        items: [{ label: "Production's data", value: dataWords(previewCopy(refreshed)) }],
         note:
           refreshed.wanted === "running"
             ? "Its preview restarts on the new data within minutes: 'sixb branches' follows it."
@@ -246,13 +256,14 @@ async function deleteBranch(
   branch: BranchSummary,
   options: BranchesCommandOptions
 ): Promise<void> {
-  const holder = await holderWords(api, branch)
+  const running = branch.copies.filter((copy) => copy.runtime && copy.holder.kind !== "preview")
+  const stopping = await Promise.all(running.map((copy) => runWords(api, copy)))
   const confirmed = await confirm({
     question: `Delete ${style.bold(branch.name)} next to production?`,
     lost: [
-      "Everything the branch holds is deleted: its data and what it wrote since (its schema in production's database, its datasets, its files) and its preview.",
-      ...(holder ? [`${holder} stops.`] : []),
-      "Your git branch and its commits stay: 'sixb branches create' or 'sixb dev --branch' creates it again, on production's data as it is then.",
+      "Its preview is deleted, and every copy of production on it, with what was written there: its objects, its datasets and its files.",
+      ...stopping.map((run) => `${run} stops.`),
+      `Your git branch and its commits stay: 'sixb branches create ${branch.name}' or 'sixb dev --branch ${branch.name}' creates it again, on production's data as it is then.`,
     ],
     verb: "Delete",
     yes: options.yes === true,
@@ -267,13 +278,15 @@ async function deleteBranch(
       renderKeyValues({
         title: `${branch.name} is being deleted`,
         items: [{ label: "Branch", value: branch.name }],
-        note: "Production drops its sandbox, its schema in production's database and its role within a minute.",
+        note: "Production drops its sandbox and its copies within a minute.",
       }),
   })
 }
 
 export interface PreviewCommandOptions {
   readonly name?: string
+  /** The branch as `sixb dev --branch` runs it on this computer, instead of its preview. */
+  readonly local?: boolean
   readonly json?: boolean
   readonly api: () => Promise<BranchesApi>
   readonly cwd?: string
@@ -284,26 +297,20 @@ export interface PreviewCommandOptions {
 }
 
 /**
- * Signs the developer into the branch, and opens it: through the `sixb dev --branch` that runs it
- * on this computer, else through production's handover, on its preview. A branch production does
- * not run in its sandbox is created if needed, started, and waited for: production copies its
- * data, then runs its pushed code. The link lets one browser in, once, within a minute: printed
- * only where no browser opens it.
+ * Signs the developer into the branch's preview through production's handover, and opens it. A
+ * preview that does not run is created if needed, started, and waited for: production copies its
+ * data, then runs its pushed code. With `local`, the `sixb dev --branch` that runs the branch on
+ * this computer signs the browser in instead: its first link went once, and the session it made
+ * ends at 4 h. A link lets one browser in, once, within a minute: printed only where no browser
+ * opens it.
  */
 export async function runPreview(options: PreviewCommandOptions): Promise<void> {
   const name = options.name ?? (await currentGitBranch(options.cwd ?? process.cwd()))
-
-  // This computer runs it: its `sixb dev --branch` signs the browser in, as production does for a
-  // branch it runs. Its first link went once, within a minute; the session it made ends at 4 h.
-  const here = await options.here?.(name)
-  if (here) return openSignedIn(name, await signInHere(here), options)
+  if (options.local) return openLocal(name, options)
 
   const api = await options.api()
   const listing = await api.list()
   const listed = listing.branches.find((candidate) => candidate.name === name)
-
-  // Paused while a computer runs it: say whose, before production refuses.
-  if (listed) await refuseAttached(api, listed)
 
   const serving = listed?.wanted === "running" && listed.state === "ready"
   // Without sandboxes, nothing would ever serve it: refused before production copies its data.
@@ -312,7 +319,7 @@ export async function runPreview(options: PreviewCommandOptions): Promise<void> 
       {
         code: "branch.unavailable",
         message: `Production can't run a branch's preview: it needs ${listing.sandboxUnavailable.message}.`,
-        hint: "Run 'sixb dev --branch' to run it on this computer.",
+        hint: `Run 'sixb dev --branch ${name}' to run it on this computer.`,
       },
       EXIT_API
     )
@@ -322,6 +329,20 @@ export async function runPreview(options: PreviewCommandOptions): Promise<void> 
 
   const { url } = await api.signIn(branch.name)
   return openSignedIn(branch.name, url, options)
+}
+
+async function openLocal(name: string, options: PreviewCommandOptions): Promise<void> {
+  const here = await options.here?.(name)
+  if (here) return openSignedIn(name, await signInHere(here), options)
+
+  throw new CliError(
+    {
+      code: "branch.here",
+      message: `${name} doesn't run on this computer.`,
+      hint: `Run 'sixb dev --branch ${name}' to run it here, or 'sixb preview ${name}' to open its preview.`,
+    },
+    EXIT_API
+  )
 }
 
 /** Opens the link that signs a browser into `name`, or prints it where no browser opens it. */
@@ -349,32 +370,10 @@ async function openSignedIn(
         ...(opened
           ? {}
           : {
-              note: "It signs one browser in, once, within a minute: run 'sixb preview' again for another.",
+              note: `It signs one browser in, once, within a minute: run 'sixb preview ${name}${options.local ? " --local" : ""}' again for another.`,
             }),
       }),
   })
-}
-
-/** Refuses a branch a computer runs: its preview is paused meanwhile. */
-async function refuseAttached(api: BranchesApi, branch: BranchSummary): Promise<void> {
-  const holder = branch.attachment
-  if (!holder) return
-
-  const yours = holder.userId === api.userId
-  const whose = yours
-    ? `your computer (${holder.machine})`
-    : `${(await api.personName(holder.userId)) ?? "someone"}'s computer (${holder.machine})`
-
-  throw new CliError(
-    {
-      code: "branch.attached",
-      message: `${branch.name} runs on ${whose}: its preview is paused meanwhile.`,
-      hint: yours
-        ? "Open the app 'sixb dev --branch' serves there, or stop it and run this again."
-        : "Run this again once they stop.",
-    },
-    EXIT_API
-  )
 }
 
 /** How often `sixb preview` reads a starting branch again. */
@@ -388,12 +387,12 @@ const PREVIEW_START_MS = 15 * 60_000
  * until it serves. Production copies its data first: a few minutes for a large project.
  */
 async function started(api: BranchesApi, name: string, json: boolean): Promise<BranchSummary> {
-  // Created when there is none, and a copy that failed is taken again: a start alone never does.
+  // A start takes a branch there is: it is created when there is none.
   await api.create(name)
   let branch: BranchSummary | undefined = await api.start(name)
 
   if (!json) {
-    const copying = branch.data.state !== "ready"
+    const copying = previewCopy(branch)?.data.state !== "ready"
     process.stderr.write(
       `${style.dim(`Starting ${name}: ${copying ? "production copies its data, then runs" : "production runs"} your pushed code…`)}\n`
     )
@@ -407,14 +406,13 @@ async function started(api: BranchesApi, name: string, json: boolean): Promise<B
         EXIT_API
       )
     }
-    await refuseAttached(api, branch)
-
     if (branch.wanted === "running" && branch.state === "ready") return branch
-    if (branch.data.state === "failed") {
+    const data = previewCopy(branch)?.data
+    if (data?.state === "failed") {
       throw new CliError(
         {
           code: "branch.failed",
-          message: `Production could not branch ${name}'s data: ${branch.data.error}`,
+          message: `Production could not copy its data for ${name}: ${data.error}`,
           hint: "Run 'sixb preview' again to try once more.",
         },
         EXIT_API
@@ -434,7 +432,7 @@ async function started(api: BranchesApi, name: string, json: boolean): Promise<B
       throw new CliError(
         {
           code: "timeout",
-          message: `${name} is still starting: production is ${branch.data.state === "copying" ? "branching its data" : "starting its code"}.`,
+          message: `${name} is still starting: production is ${data?.state === "copying" ? "copying its data" : "starting its code"}.`,
           hint: "Run 'sixb preview' again in a few minutes.",
         },
         EXIT_API
@@ -461,46 +459,61 @@ async function findBranch(api: BranchesApi, name: string): Promise<BranchSummary
   )
 }
 
-/** Its copy of production's data, in plain words. */
-function dataWords(branch: BranchSummary, now = Date.now()): string {
-  switch (branch.data.state) {
+/** Whose a copy is, in plain words. */
+async function holderWords(api: BranchesApi, copy: CopySummary): Promise<string> {
+  if (copy.holder.kind === "preview") return "Preview"
+
+  const theirs = copy.requestedBy === api.userId ? null : await personWords(api, copy.requestedBy)
+  if (copy.holder.kind === "agent") return theirs ? `${theirs}'s agent` : "Your agent"
+  return theirs ?? "Yours"
+}
+
+/** A person's name, or that it is someone's: the member directory takes its own grant. */
+async function personWords(api: BranchesApi, userId: string): Promise<string> {
+  return (await api.personName(userId)) ?? "Someone"
+}
+
+/** A copy's data, in plain words. */
+function dataWords(copy: CopySummary | null, now = Date.now()): string {
+  switch (copy?.data.state) {
     case "ready":
-      return `from ${age(Date.parse(branch.data.takenAt), now)}`
+      return `from ${age(Date.parse(copy.data.takenAt), now)}`
     case "copying":
       return "Copying"
-    default:
+    case "failed":
       return "Copy failed"
+    case "deleting":
+      return "Deleting"
+    default:
+      return "None"
   }
 }
 
-/** Where a branch runs, in plain words. */
-async function stateWords(api: BranchesApi, branch: BranchSummary): Promise<string> {
-  const holder = branch.attachment
-  if (holder) {
-    if (holder.userId === api.userId) return "On your computer"
+/** Where a person's or an agent's copy runs, in plain words. */
+function runtimeWords(copy: CopySummary): string {
+  return copy.runtime ? `On ${copy.runtime.machine}` : "Not running"
+}
 
-    // A name production won't give (the member directory takes its own grant): the machine's.
-    const person = await api.personName(holder.userId)
-    return person ? `On ${person}'s computer` : `On ${holder.machine}`
-  }
-
+/** How a branch's preview stands, in plain words. */
+function previewWords(branch: BranchSummary): string {
   if (branch.wanted === "deleted") return "Deleting"
   // A sandbox that failed stops with its failure: it says so until someone starts it again.
   if (branch.state === "failed") return "Needs attention"
   if (branch.wanted === "stopped") return "Not running"
   if (branch.state === "ready") return "Running"
-  if (branch.data.state === "copying") return "Waiting for its data"
+
   // Started, with no data to run: it starts once a copy someone asks for lands.
-  return branch.data.state === "failed" ? "Needs attention" : "Starting"
+  const data = previewCopy(branch)?.data.state
+  if (data === "copying") return "Waiting for its data"
+  return data === "failed" ? "Needs attention" : "Starting"
 }
 
-/** Who runs the branch on their computer, as a refresh or a delete names them, or null. */
-async function holderWords(api: BranchesApi, branch: BranchSummary): Promise<string | null> {
-  const holder = branch.attachment
-  if (!holder) return null
-  if (holder.userId === api.userId) return `Your run on ${holder.machine}`
+/** A run a delete stops, as it names it. */
+async function runWords(api: BranchesApi, copy: CopySummary): Promise<string> {
+  const machine = copy.runtime?.machine
+  if (copy.runtime?.userId === api.userId) return `Your run on ${machine}`
 
-  return `${(await api.personName(holder.userId)) ?? "Someone"}'s run on ${holder.machine}`
+  return `${await personWords(api, copy.requestedBy)}'s run on ${machine}`
 }
 
 /**

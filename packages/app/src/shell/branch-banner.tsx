@@ -31,7 +31,7 @@ const en = {
   /** A computer's branch refreshes from the project's terminal: what to run, and what follows. */
   refreshHere: {
     title: "Refresh from production",
-    hint: "Run this in your project. It stops the branch on this computer: start sixb dev --branch again afterwards.",
+    hint: "Stop sixb dev --branch, then run this in your project: it takes a new copy, and what you wrote on yours goes.",
   },
   back: "Back to production",
   hide: "Hide the branch bar",
@@ -49,7 +49,7 @@ const fr: Translation<typeof en> = {
   refreshLabel: (name: string) => `Actualiser ${name} depuis la production`,
   refreshHere: {
     title: "Actualiser depuis la production",
-    hint: "Lancez ceci dans votre projet. La branche s’arrête alors sur cet ordinateur : relancez ensuite sixb dev --branch.",
+    hint: "Arrêtez sixb dev --branch, puis lancez ceci dans votre projet : vous repartez d’une nouvelle copie, sans ce que vous aviez écrit.",
   },
   back: "Retour à la production",
   hide: "Masquer la barre de la branche",
@@ -298,14 +298,14 @@ function RefreshHere({ name }: { readonly name: string }) {
           {withCommand(messages.refreshHere.hint, DEV_ON_BRANCH)}
         </p>
         <div className="mt-3">
-          <Snippet value={`sixb branches refresh ${name}`} />
+          <Snippet value={`${DEV_ON_BRANCH} ${name} --refresh`} />
         </div>
       </PopoverContent>
     </Popover>
   )
 }
 
-/** What runs the branch on this computer again, once its refresh ended the run. */
+/** What runs the branch on this computer. */
 const DEV_ON_BRANCH = "sixb dev --branch"
 
 /** `text` with `command` in it set as code, kept on one line. */

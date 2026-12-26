@@ -106,31 +106,40 @@ function isSixbHost(value: unknown): value is LoadedSixbHost {
 }
 
 /**
- * Every command loads the project here. The branch it was started for, `SIXB_BRANCH`, is read
- * before the project's code runs, and the host must run as that branch: a project that changes the
- * variable, or hands back a host built otherwise, does not start.
+ * Every command loads the project here. The branch it was started for, `SIXB_BRANCH` and its copy
+ * of production, `SIXB_BRANCH_COPY`, are read before the project's code runs, and the host must run
+ * as that: a project that changes them, or hands back a host built otherwise, does not start.
  */
 export async function loadSixbFromEntry(entry: string): Promise<LoadedSixbHost> {
-  const branch = process.env.SIXB_BRANCH
+  const { SIXB_BRANCH: name, SIXB_BRANCH_COPY: copy } = process.env
+  if (name === undefined && copy !== undefined) {
+    throw new Error(
+      `[SixbCLI] SIXB_BRANCH_COPY names the copy "${copy}" of a branch, and SIXB_BRANCH names none. Unset it: \`sixb dev --branch\` sets both.`
+    )
+  }
 
-  return assertHostBranch(await importSixbHost(entry), branch)
+  return assertHostBranch(await importSixbHost(entry), { name, copy })
 }
 
 /** Refuse a host that does not run as the branch the command was started for. */
 export function assertHostBranch(
   host: LoadedSixbHost,
-  expected: string | undefined
+  expected: { readonly name: string | undefined; readonly copy: string | undefined }
 ): LoadedSixbHost {
-  const actual = host.branch?.name
-  if (actual === expected) return host
+  const actual = host.branch
+  if (actual?.name === expected.name && actual?.copy === expected.copy) return host
 
-  const wanted = expected === undefined ? "off any branch" : `on branch "${expected}"`
-  const found = actual === undefined ? "off any branch" : `on branch "${actual}"`
+  const wanted = expected.name === undefined ? "off any branch" : on(expected)
+  const found = actual === null ? "off any branch" : on(actual)
 
   throw new Error(
     `[SixbCLI] This command was started ${wanted}, but the project's host runs ${found}. ` +
       "Leave SIXB_BRANCH to the CLI, and export the host createSixb() returns."
   )
+}
+
+function on(branch: { readonly name: string | undefined; readonly copy: string | undefined }) {
+  return `on branch "${branch.name}" (copy "${branch.copy}")`
 }
 
 async function importSixbHost(entry: string): Promise<LoadedSixbHost> {

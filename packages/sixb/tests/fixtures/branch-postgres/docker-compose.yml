@@ -23,6 +23,8 @@ services:
         exec docker-entrypoint.sh postgres -c ssl=on \
           -c ssl_cert_file=/certs/server.crt -c ssl_key_file=/certs/server.key \
           -c fsync=off -c full_page_writes=off
+    tmpfs:
+      - /var/lib/postgresql/data
     ports:
       - "127.0.0.1::5432"
     healthcheck:

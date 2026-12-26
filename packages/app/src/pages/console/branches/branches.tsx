@@ -1,6 +1,7 @@
 import { isSixbApiError, type ListBranchesResponse } from "@sixb/client"
 import {
   createBranchMutation,
+  deleteBranchCopyMutation,
   deleteBranchMutation,
   listBranchesOptions,
   listBranchesQueryKey,
@@ -43,6 +44,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   ArrowUpRight,
   BookOpen,
+  Bot,
   Check,
   ChevronRight,
   CircleStop,
@@ -80,12 +82,13 @@ import { SkeletonBlock } from "../skeletons"
 import { type BranchesMessages, useBranchesMessages } from "./messages"
 
 export type Branch = ListBranchesResponse["branches"][number]
+export type BranchCopy = Branch["copies"][number]
 type Unavailable = NonNullable<ListBranchesResponse["unavailable"]>
 
-/** What a branch is doing, in the words a person reads on its pill. */
+/** What a branch's preview is doing, in the words a person reads on its pill. */
 export type BranchStatus = keyof BranchesMessages["status"]
 
-/** Where a branch on its way up in its sandbox is: the step it is on. */
+/** Where a preview on its way up in its sandbox is: the step it is on. */
 export type BranchStep = "copying" | "preparing" | "starting"
 
 const STEPS: readonly BranchStep[] = ["copying", "preparing", "starting"]
@@ -119,33 +122,48 @@ const WORKER_COMMAND = "sixb serve worker branches"
  */
 export const BRANCH_UNUSED_MS = 14 * 24 * 60 * 60_000
 
+/** The copy of production the branch's preview runs on, or null when it has no preview. */
+export function previewCopy(branch: Branch): BranchCopy | null {
+  return branch.copies.find((copy) => copy.holder.kind === "preview") ?? null
+}
+
 /**
- * The pill a branch shows: what a person can do with it now. `now` is production's time, which
- * the branch's own times were written in: a reader's clock ahead of it would make a branch wait.
+ * The pill a branch shows: what a person can do with its preview now. `now` is production's time,
+ * which the branch's own times were written in: a reader's clock ahead of it would make a branch
+ * wait.
  */
 export function branchStatus(branch: Branch, now = Date.now()): BranchStatus {
   if (branch.wanted === "deleted") return "deleting"
-  // Someone's machine runs it (`sixb dev --branch`): its sandbox waits for them.
-  if (branch.attachment) return "attached"
-  // A refresh ended their lease: their machine runs it until it learns, within a minute, and the
-  // new copy waits for it.
-  if (branch.revokedAttachment) return "releasing"
-  if (branch.data.state === "failed") return "attention"
-  if (branch.data.state === "copying") return unclaimed(branch, now) ? "waiting" : "copying"
+
+  // People run the branch on copies of their own: nobody asked for its preview.
+  const copy = previewCopy(branch)
+  if (!copy) return "none"
+
+  if (copy.data.state === "deleting") return "deleting"
+  if (copy.data.state === "failed") return "attention"
+  if (copy.data.state === "copying") {
+    return copyWaits(copy, now) ? "waiting" : "copying"
+  }
+
   if (branch.state === "failed") return "attention"
   if (branch.wanted === "stopped") return branch.state === "stopped" ? "stopped" : "stopping"
   // Production can't get it from the repository: nothing is on its way until someone acts.
   if (branch.state === "stopped" && branch.remoteError) return "attention"
   if (branch.state === "ready") return "ready"
-  return unclaimed(branch, now) ? "waiting" : "starting"
+  return !branch.claimed && waitsLong(branch.openedAt, now) ? "waiting" : "starting"
 }
 
 /**
- * No worker has taken the branch up a minute after it was last asked for. Its workers may be busy
- * with other branches, restarting or not running: the page can't tell which.
+ * No worker has taken it up a minute after it was last asked for. Its workers may be busy with
+ * other branches, restarting or not running: the page can't tell which.
  */
-function unclaimed(branch: Branch, now: number): boolean {
-  return !branch.claimed && now - Date.parse(branch.openedAt) > WORKER_WAIT_MS
+function waitsLong(askedAt: string, now: number): boolean {
+  return now - Date.parse(askedAt) > WORKER_WAIT_MS
+}
+
+/** Whether a copy asked for a while ago is still to be taken up by a worker. */
+function copyWaits(copy: BranchCopy, now: number): boolean {
+  return copy.data.state === "copying" && !copy.data.startedAt && waitsLong(copy.lastUsedAt, now)
 }
 
 /** The step a branch on its way up in its sandbox is on, or null when it isn't on its way. */
@@ -154,7 +172,7 @@ export function branchStep(branch: Branch, now = Date.now()): BranchStep | null 
 
   const status = branchStatus(branch, now)
   if (status !== "copying" && status !== "starting" && status !== "waiting") return null
-  if (branch.data.state === "copying") return "copying"
+  if (previewCopy(branch)?.data.state === "copying") return "copying"
   if (branch.state === "starting") return "starting"
   return "preparing"
 }
@@ -163,11 +181,14 @@ export function branchStep(branch: Branch, now = Date.now()): BranchStep | null 
 export function branchesPollInterval(branches: readonly Branch[] | undefined): number {
   const moving = branches?.some((branch) => {
     const status = branchStatus(branch)
-    return (
-      status !== "ready" && status !== "stopped" && status !== "attention" && status !== "attached"
-    )
+    return ON_THE_WAY.has(status) || LEAVING.has(status) || branch.copies.some(copyMoves)
   })
   return moving ? BRANCHES_POLL_MS.moving : BRANCHES_POLL_MS.settled
+}
+
+/** Whether a copy is on its way, or on its way out. */
+function copyMoves(copy: BranchCopy): boolean {
+  return copy.data.state === "copying" || copy.data.state === "deleting"
 }
 
 /** What needs attention first, then the branches opened last. */
@@ -188,12 +209,13 @@ function neverPushed(branch: Branch): boolean {
   return branch.state === "failed" && branch.wanted === "stopped" && branch.remoteCommit === null
 }
 
-/** When a branch nobody uses is deleted, as a sentence: 14 days after it was last used. */
-function useExpiry(): (branch: Pick<Branch, "lastSeenAt">) => string {
+/** When a branch nobody uses is deleted, as a sentence: 14 days after it, or a copy, was last used. */
+function useExpiry(): (branch: Pick<Branch, "lastSeenAt" | "copies">) => string {
   const messages = useBranchesMessages()
   const format = useFormat()
   return (branch) => {
-    const at = Date.parse(branch.lastSeenAt) + BRANCH_UNUSED_MS
+    const used = [branch.lastSeenAt, ...branch.copies.map((copy) => copy.lastUsedAt)]
+    const at = Math.max(...used.map(Date.parse)) + BRANCH_UNUSED_MS
     return at - Date.now() < 60 * 60_000
       ? messages.expiresSoon
       : messages.expires(format.relative(new Date(at).toISOString()))
@@ -201,12 +223,10 @@ function useExpiry(): (branch: Pick<Branch, "lastSeenAt">) => string {
 }
 
 /** Statuses on the way to Ready: one that reaches it says so. */
-const ON_THE_WAY: ReadonlySet<BranchStatus> = new Set([
-  "copying",
-  "starting",
-  "waiting",
-  "releasing",
-])
+const ON_THE_WAY: ReadonlySet<BranchStatus> = new Set(["copying", "starting", "waiting"])
+
+/** Statuses on the way out. */
+const LEAVING: ReadonlySet<BranchStatus> = new Set(["stopping", "deleting"])
 
 const statusTones: Record<BranchStatus, Tone> = {
   ready: "ok",
@@ -217,26 +237,26 @@ const statusTones: Record<BranchStatus, Tone> = {
   stopped: "muted",
   attention: "warn",
   deleting: "muted",
-  attached: "info",
-  releasing: "info",
+  none: "muted",
 }
 
+/** What a dialog asks about: a branch, or one person's or agent's copy on it. */
 type Confirm = {
-  readonly kind: "refresh" | "delete"
-  readonly name: string
-  /** Whose computer runs the branch now: each of these ends that. */
-  readonly attachedBy: Lease | null
+  readonly kind: "refresh" | "delete" | "delete-copy"
+  readonly branch: Branch
+  readonly copy: BranchCopy | null
 }
 
 /** What asking for `kind` on the branch confirms. */
-function confirmOf(kind: Confirm["kind"], branch: Branch): Confirm {
-  return { kind, name: branch.name, attachedBy: branch.attachment }
+function confirmOf(kind: "refresh" | "delete", branch: Branch): Confirm {
+  return { kind, branch, copy: null }
 }
 
 /**
- * Console › Branches: the git branches next to production, each on a copy of production's data.
- * Create one, run it in its sandbox and open it in a new tab, signed in through production;
- * refresh, stop or delete it.
+ * Console › Branches: the git branches next to production. Each has a preview, on a copy of
+ * production's data: create it, run it in its sandbox and open it in a new tab, signed in through
+ * production; refresh, stop or delete it. Under it, the copies people and their agents run the
+ * branch on, apart from the preview's.
  */
 export function ConsoleBranchesPage() {
   const messages = useBranchesMessages()
@@ -309,6 +329,12 @@ export function ConsoleBranchesPage() {
   const deleteMutation = useMutation({
     ...deleteBranchMutation(),
     onSuccess: (branch) => notify.success(messages.deleted(branch.name)),
+    onError: failed,
+    onSettled: settled,
+  })
+  const deleteCopyMutation = useMutation({
+    ...deleteBranchCopyMutation(),
+    onSuccess: () => notify.success(messages.copyDeleted),
     onError: failed,
     onSettled: settled,
   })
@@ -432,6 +458,7 @@ export function ConsoleBranchesPage() {
               onStop={() => stopMutation.mutate({ body: { name: branch.name } })}
               onRefresh={() => setConfirm(confirmOf("refresh", branch))}
               onDelete={() => setConfirm(confirmOf("delete", branch))}
+              onDeleteCopy={(copy) => setConfirm({ kind: "delete-copy", branch, copy })}
             />
           ))
         )}
@@ -441,8 +468,9 @@ export function ConsoleBranchesPage() {
         confirm={confirm}
         onClose={() => setConfirm(null)}
         onConfirm={(target) => {
-          const body = { name: target.name }
-          if (target.kind === "refresh") refreshMutation.mutate({ body })
+          const body = { name: target.branch.name }
+          if (target.copy) deleteCopyMutation.mutate({ query: { copy: target.copy.name } })
+          else if (target.kind === "refresh") refreshMutation.mutate({ body })
           else deleteMutation.mutate({ query: body })
           setConfirm(null)
         }}
@@ -580,6 +608,7 @@ function BranchRow({
   onStop,
   onRefresh,
   onDelete,
+  onDeleteCopy,
 }: {
   readonly branch: Branch
   /** Production's time, which the branch's own times are in. */
@@ -597,6 +626,7 @@ function BranchRow({
   readonly onStop: () => void
   readonly onRefresh: () => void
   readonly onDelete: () => void
+  readonly onDeleteCopy: (copy: BranchCopy) => void
 }) {
   const messages = useBranchesMessages()
   const expiry = useExpiry()
@@ -611,29 +641,25 @@ function BranchRow({
   const deleting = status === "deleting"
   const onTheWay = ON_THE_WAY.has(status)
   const running = branch.wanted === "running" && !deleting
-  // Whose computer runs it: one that holds it, or one a refresh is waiting for.
-  const lease = status === "releasing" ? branch.revokedAttachment : branch.attachment
-  const holder = useAttachedBy(lease)
-  const onComputer = status === "attached" || status === "releasing"
-  // A refresh that waits for the computer says so on the pill: the click did something.
-  const label = status === "attached" && holder ? holder.pill : messages.status[status]
+  const preview = previewCopy(branch)
+  const others = branch.copies.filter((copy) => copy !== preview)
   // A branch nobody uses goes 14 days after it was last used.
   const expires = status === "stopped" ? expiry(branch) : null
-  const pill = <Pill tone={statusTones[status]}>{label}</Pill>
+  const pill = <Pill tone={statusTones[status]}>{messages.status[status]}</Pill>
   // Each status has one thing to do, which the row's button does: Open a ready branch, Start a
-  // stopped one, Try again a copy or a sandbox that failed.
+  // stopped one or one with no preview yet, Try again a copy or a sandbox that failed.
   const primary =
     status === "ready" ? (
       <Button type="button" size="sm" onClick={onOpen} disabled={opening}>
         {opening ? <Loader2 className="motion-safe:animate-spin" /> : <ArrowUpRight />}
         {messages.actions.open}
       </Button>
-    ) : status === "stopped" && canStart ? (
+    ) : (status === "stopped" || status === "none") && canStart ? (
       <Button type="button" size="sm" variant="outline" onClick={onStart}>
         <Play />
         {messages.actions.start}
       </Button>
-    ) : status === "attention" && branch.data.state === "failed" ? (
+    ) : status === "attention" && preview?.data.state === "failed" ? (
       <Button type="button" size="sm" variant="outline" onClick={onCopyAgain}>
         <RefreshCw />
         {messages.actions.retry}
@@ -692,8 +718,8 @@ function BranchRow({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              {/* A branch on its way up already takes a copy, or waits for one. */}
-              {onTheWay ? null : (
+              {/* A preview on its way up already takes a copy, or waits for one. */}
+              {onTheWay || !preview ? null : (
                 <DropdownMenuItem onSelect={onRefresh}>
                   <RefreshCw />
                   {messages.actions.refresh}
@@ -705,7 +731,7 @@ function BranchRow({
                   {messages.actions.stop}
                 </DropdownMenuItem>
               ) : null}
-              {onTheWay && !running ? null : <DropdownMenuSeparator />}
+              {(onTheWay || !preview) && !running ? null : <DropdownMenuSeparator />}
               <DropdownMenuItem variant="destructive" onSelect={onDelete}>
                 <Trash2 />
                 {messages.actions.delete}
@@ -717,28 +743,11 @@ function BranchRow({
 
       {step ||
       status === "attention" ||
-      onComputer ||
       (status === "waiting" && workerHint) ||
       expires ||
       branch.notices.length > 0 ? (
         <div className="flex flex-col gap-2 sm:pl-[3.125rem]">
           {step ? <Progress step={step} waiting={status === "waiting"} /> : null}
-          {onComputer && holder && lease ? (
-            <Callout icon={Laptop}>
-              {status === "releasing" ? holder.waits(lease.machine) : holder.note(lease.machine)}
-              {/* Its preview pauses while a computer runs it, when it has one running. */}
-              {status === "attached" && branch.wanted === "running" ? ` ${holder.back}` : null}
-              {/* The Console can't reach a computer: `sixb preview` signs its owner in there. */}
-              {status === "attached" && holder.mine ? (
-                <>
-                  <span className="mt-1.5 block">{messages.attached.openYours}</span>
-                  <span className="mt-2 inline-flex max-w-full">
-                    <Snippet value={`sixb preview ${branch.name}`} />
-                  </span>
-                </>
-              ) : null}
-            </Callout>
-          ) : null}
           {status === "waiting" && workerHint ? <WaitingForWorker count={1} /> : null}
           {status === "attention" ? <NeedsAttention branch={branch} /> : null}
           {branch.notices.map((notice) => (
@@ -749,8 +758,128 @@ function BranchRow({
           {expires ? <Callout icon={Clock}>{expires}</Callout> : null}
         </div>
       ) : null}
+
+      {others.length > 0 ? (
+        <ul
+          aria-label={messages.copies.label}
+          className="divide-y divide-border rounded-lg border border-border sm:ml-[3.125rem]"
+        >
+          {others.map((copy) => (
+            <CopyRow
+              key={copy.name}
+              copy={copy}
+              now={now}
+              canDelete={!deleting}
+              onDelete={() => onDeleteCopy(copy)}
+            />
+          ))}
+        </ul>
+      ) : null}
     </div>
   )
+}
+
+/**
+ * A person's or an agent's copy: whose it is, how old its data is, where it runs, and why it could
+ * not be made or deleted.
+ */
+function CopyRow({
+  copy,
+  now,
+  canDelete,
+  onDelete,
+}: {
+  readonly copy: BranchCopy
+  readonly now: number
+  readonly canDelete: boolean
+  readonly onDelete: () => void
+}) {
+  const messages = useBranchesMessages()
+  const name = useCopyName(copy)
+  const data = useDataWords(copy)
+  const waiting = copyWaits(copy, now)
+  const error = "error" in copy.data ? copy.data.error : null
+  const Icon = copy.holder.kind === "agent" ? Bot : Laptop
+
+  return (
+    <li className="py-1.5 pr-1.5 pl-3 text-[0.8125rem]">
+      <div className="flex items-center gap-2.5">
+        <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        <div className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:gap-x-2">
+          <span className="truncate font-medium">{name}</span>
+          <span className="truncate text-muted-foreground">
+            {waiting ? messages.waitingForWorkerShort : data}
+          </span>
+        </div>
+        {error !== null ? <Pill tone="warn">{messages.status.attention}</Pill> : null}
+        {copy.runtime ? (
+          <Pill tone="info">
+            <span className="max-w-[9rem] truncate sm:max-w-[16rem]">
+              {messages.copies.on(copy.runtime.machine)}
+            </span>
+          </Pill>
+        ) : null}
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="shrink-0 text-muted-foreground max-sm:size-9"
+          aria-label={messages.copies.remove(name)}
+          disabled={!canDelete || copy.data.state === "deleting"}
+          onClick={onDelete}
+        >
+          <Trash2 />
+        </Button>
+      </div>
+      {error !== null ? (
+        <div className="pr-1.5 pb-1 pl-[1.625rem]">
+          <ErrorDetails message={error} />
+        </div>
+      ) : null}
+    </li>
+  )
+}
+
+/**
+ * Whose copy it is, in words: "your" for the reader, the person's name when the directory says. A
+ * person's agent has a copy for each conversation, told apart by the id that ends the copy's name.
+ */
+function useCopyName(copy: BranchCopy | null): string {
+  const { copies: messages } = useBranchesMessages()
+  const me = useCurrentUser()
+  const userId = copy?.requestedBy ?? ""
+  const mine = userId !== "" && me?.id === userId
+  const person = useUser(userId, { enabled: userId !== "" && !mine, retry: false }).data
+
+  // Reading people's names takes the directory, which managing branches doesn't.
+  const name = person?.displayName || person?.email || null
+  if (copy?.holder.kind === "agent") {
+    const agent = mine ? messages.yourAgent : name ? messages.agentOf(name) : messages.someonesAgent
+    return `${agent} (${copy.name.slice(copy.name.lastIndexOf("@") + 1)})`
+  }
+  if (mine) return messages.yours
+  return name ? messages.of(name) : messages.someones
+}
+
+/** How old a copy's data is, or where it is on its way. Null for no copy. */
+function useDataWords(copy: BranchCopy | null): string | null {
+  const messages = useBranchesMessages()
+  const format = useFormat()
+
+  switch (copy?.data.state) {
+    case "copying":
+      return messages.copyingData
+    case "failed":
+      return messages.noData
+    case "deleting":
+      return messages.status.deleting
+    case "ready":
+      return Date.now() - Date.parse(copy.data.takenAt) < 60_000
+        ? messages.dataJustNow
+        : messages.dataFrom(format.relative(copy.data.takenAt))
+    default:
+      return null
+  }
 }
 
 /**
@@ -762,14 +891,7 @@ function BranchMeta({ branch, pill }: { readonly branch: Branch; readonly pill: 
   const messages = useBranchesMessages()
   const format = useFormat()
   const startedBy = useStartedBy(branch.createdBy)
-  const data =
-    branch.data.state === "copying"
-      ? messages.copyingData
-      : branch.data.state === "failed"
-        ? messages.noData
-        : Date.now() - Date.parse(branch.data.takenAt) < 60_000
-          ? messages.dataJustNow
-          : messages.dataFrom(format.relative(branch.data.takenAt))
+  const data = useDataWords(previewCopy(branch))
   const lastOpened =
     branch.state === "ready" && branch.wanted === "running"
       ? messages.lastOpened(format.relative(branch.lastSeenAt))
@@ -783,12 +905,15 @@ function BranchMeta({ branch, pill }: { readonly branch: Branch; readonly pill: 
       className="mt-0.5 flex min-w-0 flex-col items-start gap-y-0.5 text-[0.8125rem] text-muted-foreground sm:h-5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-1.5 sm:overflow-hidden sm:whitespace-nowrap"
     >
       {pill}
-      <span className="shrink-0">{data}</span>
-      <span className="hidden shrink-0 items-center gap-x-1.5 sm:flex">
-        <MetaDot />
+      {data ? <span className="shrink-0">{data}</span> : null}
+      <span className="flex shrink-0 items-center gap-x-1.5">
+        {data ? (
+          <span className="hidden sm:inline">
+            <MetaDot />
+          </span>
+        ) : null}
         {startedBy}
       </span>
-      <span className="shrink-0 sm:hidden">{startedBy}</span>
       {lastOpened ? (
         <span className="hidden shrink-0 items-center gap-x-1.5 sm:flex">
           <MetaDot />
@@ -806,66 +931,6 @@ function useStartedBy(userId: string): string {
   const person = useUser(userId, { enabled: me?.id !== userId, retry: false }).data
   if (me?.id === userId) return messages.startedByYou
   return messages.startedBy(person?.displayName || person?.email || userId)
-}
-
-/** A computer's hold on a branch: whose, and which machine. */
-type Lease = Pick<NonNullable<Branch["attachment"]>, "userId" | "machine">
-
-/**
- * Who runs the branch on their computer, in the pill's words and the note under it: "your" for
- * the reader, their name when the directory says, else the machine's.
- */
-function useAttachedBy(lease: Lease | null): {
-  /** The reader's own computer runs it. */
-  readonly mine: boolean
-  readonly pill: string
-  readonly note: (machine: string) => string
-  /** What a refresh waiting for that computer to stop says. */
-  readonly waits: (machine: string) => string
-  /** That its preview comes back once that computer stops. */
-  readonly back: string
-  /** What ending the branch's run there says. */
-  readonly ends: string
-} | null {
-  const messages = useBranchesMessages()
-  const me = useCurrentUser()
-  const userId = lease?.userId ?? null
-  const mine = userId !== null && me?.id === userId
-  const person = useUser(userId ?? "", { enabled: userId !== null && !mine, retry: false }).data
-  if (lease === null) return null
-  if (mine) {
-    return {
-      mine: true,
-      pill: messages.attached.pillYours,
-      note: messages.attached.noteYours,
-      waits: messages.attached.waitsYours,
-      back: messages.attached.backYours,
-      ends: messages.attached.endsYours,
-    }
-  }
-
-  // Reading people's names takes the directory, which managing branches doesn't: without it, the
-  // machine says where the branch runs.
-  const name = person?.displayName || person?.email
-  if (!name) {
-    return {
-      mine: false,
-      pill: messages.attached.pillOn(lease.machine),
-      note: () => messages.attached.noteOn(lease.machine),
-      waits: () => messages.attached.waitsOn(lease.machine),
-      back: messages.attached.back,
-      ends: messages.attached.endsOn(lease.machine),
-    }
-  }
-
-  return {
-    mine: false,
-    pill: messages.attached.pill(name),
-    note: () => messages.attached.note(name),
-    waits: () => messages.attached.waits(name),
-    back: messages.attached.back,
-    ends: messages.attached.ends(name),
-  }
 }
 
 /** The steps a branch takes on its way up, the current one live, the rest done or waiting. */
@@ -947,10 +1012,11 @@ function NeedsAttention({ branch }: { readonly branch: Branch }) {
   // A runtime that fails to start keeps its branch wanted: the next push reloads it.
   const code = branch.wanted === "running" && branch.state === "failed"
   const file = error?.file
+  const data = previewCopy(branch)?.data
 
   const [title, hint, details] =
-    branch.data.state === "failed"
-      ? [messages.copyFailed.title, messages.copyFailed.hint, { message: branch.data.error }]
+    data?.state === "failed"
+      ? [messages.copyFailed.title, messages.copyFailed.hint, { message: data.error }]
       : branch.remoteError
         ? [messages.remote.title, messages.remote.hint, { message: branch.remoteError }]
         : neverPushed(branch)
@@ -1045,6 +1111,14 @@ function Callout({
   )
 }
 
+/** The machines a copy, or anyone's copy on a branch, runs on now. */
+function runningOn(target: BranchCopy | Branch): string[] {
+  const copies = "copies" in target ? target.copies : [target]
+  return copies.flatMap((copy) =>
+    copy.runtime && copy.holder.kind !== "preview" ? [copy.runtime.machine] : []
+  )
+}
+
 /** Refresh and Delete ask once, saying what is lost. */
 function ConfirmDialog({
   confirm,
@@ -1061,10 +1135,20 @@ function ConfirmDialog({
   useEffect(() => {
     if (confirm) setShown(confirm)
   }, [confirm])
-  const holder = useAttachedBy(shown?.attachedBy ?? null)
-  const name = shown?.name ?? ""
-  const text = shown?.kind === "delete" ? messages.remove : messages.refresh
-  const description = [text.description, holder?.ends].filter(Boolean).join(" ")
+  const name = shown?.branch.name ?? ""
+  const copy = useCopyName(shown?.copy ?? null)
+  const text = shown?.copy
+    ? {
+        ...messages.removeCopy,
+        title: (branch: string) => messages.removeCopy.title(copy, branch),
+      }
+    : shown?.kind === "delete"
+      ? messages.remove
+      : messages.refresh
+  // Whose run a delete stops, said by the machine: a refresh stops nobody's.
+  const machines = shown && shown.kind !== "refresh" ? runningOn(shown.copy ?? shown.branch) : []
+  const stops = machines.length > 0 ? messages.copies.stops(machines.join(", ")) : null
+  const description = [text.description, stops].filter(Boolean).join(" ")
 
   return (
     <AlertDialog open={confirm !== null} onOpenChange={(open) => (open ? undefined : onClose())}>
@@ -1078,7 +1162,7 @@ function ConfirmDialog({
         <AlertDialogFooter>
           <AlertDialogCancel>{messages.cancel}</AlertDialogCancel>
           <AlertDialogAction
-            variant={shown?.kind === "delete" ? "destructive" : "default"}
+            variant={shown?.kind === "refresh" ? "default" : "destructive"}
             onClick={() => (shown ? onConfirm(shown) : undefined)}
           >
             {text.confirm}

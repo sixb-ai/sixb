@@ -1,7 +1,11 @@
 import type {
-  HostedBranchAttachmentRecord,
   HostedBranchChanges,
-  HostedBranchData,
+  HostedBranchCopyAttempt,
+  HostedBranchCopyChanges,
+  HostedBranchCopyHolder,
+  HostedBranchCopyRecord,
+  HostedBranchCopyRuntime,
+  HostedBranchCopyWanted,
   HostedBranchError,
   HostedBranchNotice,
   HostedBranchRecord,
@@ -30,7 +34,7 @@ export function serializeBranch(branch: HostedBranchRecord): string {
   return JSON.stringify(stored)
 }
 
-/** Rebuilds a branch from a provider row: `record` arrives as text (SQLite) or parsed (jsonb). */
+/** Rebuilds a branch from a provider row. */
 export function parseBranchRow(row: {
   readonly project_id: unknown
   readonly name: unknown
@@ -38,14 +42,11 @@ export function parseBranchRow(row: {
   readonly record: unknown
 }): HostedBranchRecord {
   const name = String(row.name)
-  const stored: unknown = typeof row.record === "string" ? JSON.parse(row.record) : row.record
-  if (typeof stored !== "object" || stored === null) throw corrupt(name, "record is no object")
-
-  const value = stored as Record<string, unknown>
+  const value = storedRecord(row.record, (reason) => corrupt("branch", name, reason))
   const state = value.state as HostedBranchState
   const wanted = value.wanted as HostedBranchWanted
-  if (!STATES.includes(state)) throw corrupt(name, "state is unknown")
-  if (!WANTED.includes(wanted)) throw corrupt(name, "wanted is unknown")
+  if (!STATES.includes(state)) throw corrupt("branch", name, "state is unknown")
+  if (!WANTED.includes(wanted)) throw corrupt("branch", name, "wanted is unknown")
 
   return {
     projectId: String(row.project_id),
@@ -61,12 +62,8 @@ export function parseBranchRow(row: {
     generation: typeof value.generation === "number" ? value.generation : null,
     commit: nullableString(value.commit),
     error: parseError(value.error),
-    data: parseData(value.data),
-    copyRequestedAt: new Date(String(value.copyRequestedAt)),
-    copyError: nullableString(value.copyError),
     remoteCommit: nullableString(value.remoteCommit),
     remoteError: nullableString(value.remoteError),
-    attachment: parseAttachment(value.attachment),
     notices: parseNotices(value.notices),
     owner: nullableString(value.owner),
     leaseExpiresAt: nullableDate(value.leaseExpiresAt),
@@ -78,18 +75,102 @@ export function parseBranchRow(row: {
   }
 }
 
-function parseAttachment(value: unknown): HostedBranchAttachmentRecord | null {
+/** The copy with `changes` written over it, one revision on. */
+export function applyBranchCopyChanges(
+  copy: HostedBranchCopyRecord,
+  changes: HostedBranchCopyChanges,
+  at: Date
+): HostedBranchCopyRecord {
+  return { ...copy, ...changes, updatedAt: at, revision: copy.revision + 1 }
+}
+
+/** What tells a branch's copies apart, as providers keep it in a column: one copy per holder. */
+export function branchCopyHolderKey(holder: HostedBranchCopyHolder): string {
+  switch (holder.kind) {
+    case "preview":
+      return "preview"
+    case "person":
+      return `person:${holder.userId}`
+    case "agent":
+      return `agent:${holder.threadId}`
+  }
+}
+
+/** The stored form of everything but what providers keep as columns: `parseBranchCopyRow` reads it. */
+export function serializeBranchCopy(copy: HostedBranchCopyRecord): string {
+  const {
+    projectId: _projectId,
+    name: _name,
+    branch: _branch,
+    holder: _holder,
+    revision: _revision,
+    ...stored
+  } = copy
+  return JSON.stringify(stored)
+}
+
+/** Rebuilds a copy from a provider row, as `parseBranchRow` does a branch. */
+export function parseBranchCopyRow(row: {
+  readonly project_id: unknown
+  readonly name: unknown
+  readonly branch: unknown
+  readonly holder: unknown
+  readonly revision: unknown
+  readonly record: unknown
+}): HostedBranchCopyRecord {
+  const name = String(row.name)
+  const refuse = (reason: string) => corrupt("branch copy", name, reason)
+  const value = storedRecord(row.record, refuse)
+
+  const holder = parseHolder(String(row.holder))
+  if (!holder) throw refuse("holder is unknown")
+  const wanted = value.wanted as HostedBranchCopyWanted
+  if (wanted !== "kept" && wanted !== "deleted") throw refuse("wanted is unknown")
+
+  return {
+    projectId: String(row.project_id),
+    name,
+    branch: String(row.branch),
+    holder,
+    requestedBy: String(value.requestedBy),
+    wanted,
+    takenAt: nullableDate(value.takenAt),
+    attempt: parseAttempt(value.attempt),
+    error: nullableString(value.error),
+    runtime: parseRuntime(value.runtime),
+    createdAt: new Date(String(value.createdAt)),
+    updatedAt: new Date(String(value.updatedAt)),
+    lastUsedAt: new Date(String(value.lastUsedAt)),
+    revision: Number(row.revision),
+  }
+}
+
+function parseHolder(key: string): HostedBranchCopyHolder | null {
+  if (key === "preview") return { kind: "preview" }
+
+  const [, kind, id] = /^(person|agent):(.+)$/s.exec(key) ?? []
+  if (!id) return null
+  return kind === "person" ? { kind, userId: id } : { kind: "agent", threadId: id }
+}
+
+function parseAttempt(value: unknown): HostedBranchCopyAttempt | null {
   if (typeof value !== "object" || value === null) return null
 
-  const attachment = value as Record<string, unknown>
+  const attempt = value as Record<string, unknown>
+  return { id: String(attempt.id), startedAt: new Date(String(attempt.startedAt)) }
+}
+
+function parseRuntime(value: unknown): HostedBranchCopyRuntime | null {
+  if (typeof value !== "object" || value === null) return null
+
+  const runtime = value as Record<string, unknown>
   return {
-    id: String(attachment.id),
-    secretHash: String(attachment.secretHash),
-    userId: String(attachment.userId),
-    machine: String(attachment.machine),
-    attachedAt: new Date(String(attachment.attachedAt)),
-    expiresAt: new Date(String(attachment.expiresAt)),
-    revokedAt: nullableDate(attachment.revokedAt),
+    id: String(runtime.id),
+    userId: String(runtime.userId),
+    machine: String(runtime.machine),
+    openedAt: new Date(String(runtime.openedAt)),
+    lastSeenAt: new Date(String(runtime.lastSeenAt)),
+    endedAt: nullableDate(runtime.endedAt),
   }
 }
 
@@ -112,11 +193,11 @@ function parseNotices(value: unknown): readonly HostedBranchNotice[] {
   })
 }
 
-function parseData(value: unknown): HostedBranchData | null {
-  if (typeof value !== "object" || value === null) return null
-
-  const data = value as Record<string, unknown>
-  return { takenAt: new Date(String(data.takenAt)) }
+/** A row's record, as text (SQLite) or parsed (jsonb). */
+function storedRecord(record: unknown, refuse: (reason: string) => Error): Record<string, unknown> {
+  const stored: unknown = typeof record === "string" ? JSON.parse(record) : record
+  if (typeof stored !== "object" || stored === null) throw refuse("record is no object")
+  return stored as Record<string, unknown>
 }
 
 function nullableString(value: unknown): string | null {
@@ -127,6 +208,6 @@ function nullableDate(value: unknown): Date | null {
   return typeof value === "string" ? new Date(value) : null
 }
 
-function corrupt(name: string, reason: string): Error {
-  return new Error(`[Sixb] Stored branch '${name}' is invalid: ${reason}.`)
+function corrupt(what: "branch" | "branch copy", name: string, reason: string): Error {
+  return new Error(`[Sixb] Stored ${what} '${name}' is invalid: ${reason}.`)
 }

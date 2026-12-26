@@ -18,31 +18,33 @@ import { LocalSandboxFactory } from "@sixb/sandboxes-local"
 import { SixbServer } from "@sixb/server"
 
 // `sixb dev --branch`, for real: production on PostgreSQL behind TLS, with a DuckLake lake on a
-// PostgreSQL catalog, its branch worker running the git branch in a local sandbox; then the CLI
-// itself, as a developer signed in to production runs it in their checkout. The developer's
-// computer reads production's values from the project's env source, and opens production's own
-// storage on the branch: what it serves is read from its local API, what it wrote from production's
-// providers, on the branch and off it, and the hand-back from production's row and its sandbox.
+// PostgreSQL catalog, its branch worker making the copies and running the git branch in a local
+// sandbox; then the CLI itself, as developers signed in to production run it in their checkouts.
+// Each computer reads production's values from the project's env source, and opens production's own
+// storage on its person's copy: what it serves is read from its local API, what it wrote from
+// production's providers, on the copy and off it, and its end from production's rows.
 //
 // To see what a guard proves, remove it and run this file:
 // - `childEnv`'s blanked variables (`dev-on-branch.ts`): the dev process sees SIXB_PROFILE,
 //   SIXB_API_TOKEN and SIXB_TOKEN, and the first test fails. (SIXB_API_URL stays unproven: set,
 //   it would sign the supervisor itself in elsewhere.)
-// - `closeSession` in the supervisor's shutdown (`dev-supervisor.ts`): the lease stays until it
-//   lapses, and the first test fails at its hand-back.
-// - the `ended` handler in `openSession` (`dev-supervisor.ts`): a takeover leaves `sixb dev`
-//   running beside the computer that took the branch, and the second test fails.
+// - `closeSession` in the supervisor's shutdown (`dev-supervisor.ts`): the copy stays open for a
+//   minute, and the first test fails at its end.
+// - the holder in `copies.open` (core's `copy-execution.ts`), opening the branch's first copy
+//   whoever asks: Bo is sent to Ada's, which she runs, and the second test fails.
+// - `refresh` in `runDev` (`commands/dev.ts`): Ada's old writes are still there, and the third test
+//   fails.
+// - the `ended` handler in `openSession` (`dev-supervisor.ts`): a deleted copy leaves `sixb dev`
+//   running, and the fourth test fails.
 // - the hold in `branchOutput.write` (`branch-output.ts`): what the dev process says as it stops
-//   reaches the screen before the takeover's sentence, and the second test fails.
-// - `pushWatch` (`dev-on-branch.ts`) saying each commit once: the push is said at every renewal,
-//   and the first test fails.
+//   may reach the screen before the sentence that says why, and the fourth test fails.
 // - the `hint` given to the supervisor (`commands/dev.ts`), or asking it at every restart
-//   (`dev-supervisor.ts`): the third test fails. That a signed-out `sixb dev` asks production
+//   (`dev-supervisor.ts`): the fifth test fails. That a signed-out `sixb dev` asks production
 //   nothing is the unit test's (`dev-on-branch.test.ts`): production would refuse it anyway.
-// - `markBranchHere` in `openDevBranch` (`dev-on-branch.ts`): `sixb use` sends its commands to the
-//   preview, paused while this computer runs the branch, and the third test fails.
+// - `markBranchHere` in `openDevBranch` (`dev-on-branch.ts`), both calls: nothing says where the
+//   branch runs here, nor signs its person's programs in, and the first test fails.
 // - the 401 renewal in `ApiClient.fetch` (`cli/src/api-client.ts`): the token a refresh
-//   ended is sent as it is, and the third test fails after the refresh.
+//   ended is sent as it is, and the last test fails after the refresh.
 //
 // `sixb use` reaches the branch on its preview origin, `https://<namespace>.shop-preview.test`,
 // which resolves nowhere: the CLI goes through a proxy here, as a wildcard DNS record would send it,
@@ -64,14 +66,16 @@ const SALES = 40
 
 /** Docker, the clone, the copy and two starts of the project: minutes on a slow runner. */
 const SETUP_MS = 180_000
-/** The sandbox clones and starts before the laptop may attach. */
-const ATTACHED_MS = 180_000
+/** Production makes the copy, then the project starts on it: here, or in the sandbox. */
+const STARTED_MS = 180_000
 const STEP_MS = 60_000
 
 const cleanups: (() => unknown)[] = []
 
 let directory = ""
 let work = ""
+/** Bo's own checkout, on his computer. */
+let boWork = ""
 let lakeData = ""
 /** Production's values, as its env source gives them to Ada and its worker to the sandbox. */
 let productionValues: Record<string, string> = {}
@@ -79,6 +83,7 @@ let apiUrl = ""
 let storage: PostgresStorage
 let production: SixbHost
 let configHome = ""
+let boConfigHome = ""
 let definitions: Definitions
 
 /** Production's orders, as a trusted caller reads and writes them. */
@@ -163,6 +168,7 @@ if (env.SIXB_BRANCH && env.SIXB_E2E_SEEN) {
     env.SIXB_E2E_SEEN,
     JSON.stringify({
       branch: env.SIXB_BRANCH,
+      copy: env.SIXB_BRANCH_COPY ?? null,
       nodeEnv: env.NODE_ENV ?? null,
       databaseUrl: env.DATABASE_URL ?? null,
       argv: process.argv,
@@ -295,7 +301,8 @@ beforeAll(async () => {
   await writeFile(join(work, "sixb.config.ts"), CONFIG)
   await writeFile(join(work, "sixb.env.ts"), ENV_CONFIG)
   await writeFile(join(work, ".gitignore"), ".sixb/\n")
-  await symlink(await installDependencies(), join(work, "node_modules"))
+  const modules = await installDependencies()
+  await symlink(modules, join(work, "node_modules"))
   await git(work, "add", "-A")
   await git(work, "commit", "--quiet", "-m", "project")
   await git(work, "push", "--quiet", "origin", "main")
@@ -303,6 +310,13 @@ beforeAll(async () => {
   await writeFile(join(work, "sixb.config.ts"), `${CONFIG}\n// Churn comes next.\n`)
   await git(work, "commit", "--quiet", "-am", "churn")
   await git(work, "push", "--quiet", "origin", BRANCH)
+
+  boWork = join(directory, "bo-work")
+  await git(directory, "clone", "--quiet", "--branch", BRANCH, origin, boWork)
+  await symlink(modules, join(boWork, "node_modules")).catch((error: NodeJS.ErrnoException) => {
+    // Committed with the project: the clone brought it.
+    if (error.code !== "EEXIST") throw error
+  })
 
   // Production, on the same definitions.
   const project = (await import(join(work, "definitions.ts"))) as Record<string, never>
@@ -399,14 +413,20 @@ beforeAll(async () => {
   await worker.start()
   cleanups.push(() => worker.stop())
 
-  // Ada signed in with \`sixb login\`: her session, as the device flow leaves it.
+  configHome = await signedInHome("usr_ada")
+  boConfigHome = await signedInHome("usr_bo")
+}, SETUP_MS)
+
+/** The CLI's config of someone who signed in with `sixb login`, as the device flow leaves it. */
+async function signedInHome(userId: string): Promise<string> {
   const { session, tokens } = production.auth.prepareBearerSession({
-    userId: "usr_ada",
+    userId,
     clientName: "sixb CLI",
     now: new Date(),
   })
   await storage.auth.sessions.create(session)
-  configHome = join(directory, "config")
+
+  const home = join(directory, `config-${userId}`)
   await updateConfig(
     () => ({
       version: 1,
@@ -423,9 +443,10 @@ beforeAll(async () => {
         },
       },
     }),
-    { env: { XDG_CONFIG_HOME: configHome } }
+    { env: { XDG_CONFIG_HOME: home } }
   )
-}, SETUP_MS)
+  return home
+}
 
 afterAll(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
@@ -435,6 +456,8 @@ afterAll(async () => {
 
 interface DevProcess {
   readonly apiUrl: string
+  /** The CLI config it runs with, where it leaves its token for `sixb use`. */
+  readonly configHome: string
   /** Where its dev process writes down what reached it. */
   readonly seenFile: string
   readonly output: () => string
@@ -443,29 +466,45 @@ interface DevProcess {
   /** Sends `signal`, if any, then waits for the exit, at most `ms`: killed past it. */
   stop(signal: NodeJS.Signals | null, ms?: number): Promise<number>
   readonly exited: Promise<number>
-  /** The branch CLI token Ada's programs reach its local API with, once read. */
+  /** The branch CLI token its person's programs reach its local API with, once read. */
   token?: string
 }
 
-/** `sixb dev --branch` in Ada's checkout, signed in to production with her profile. */
-function devOnBranch(env: Record<string, string> = {}): Promise<DevProcess> {
-  return sixbDev(["--branch"], env)
+/** Whose computer a command runs on: their checkout, and the profile they signed in with. */
+interface Computer {
+  readonly work: string
+  readonly configHome: string
+}
+const adas = (): Computer => ({ work, configHome })
+const bos = (): Computer => ({ work: boWork, configHome: boConfigHome })
+
+/** `sixb dev --branch` in a developer's checkout, Ada's by default, once it serves. */
+async function devOnBranch(args: string[] = [], on = adas()): Promise<DevProcess> {
+  const dev = await sixbDev(["--branch", ...args], {}, on)
+  cleanups.push(() => dev.stop("SIGINT"))
+
+  await dev.line(/\[SixbDev\] Ready/, STARTED_MS)
+  return dev
 }
 
-/** `sixb dev` in Ada's checkout, with `args`, signed in to production with her profile. */
-async function sixbDev(args: string[], env: Record<string, string> = {}): Promise<DevProcess> {
+/** `sixb dev` in a developer's checkout, with `args`, signed in to production with their profile. */
+async function sixbDev(
+  args: string[],
+  env: Record<string, string> = {},
+  on = adas()
+): Promise<DevProcess> {
   // One web role serves the app and the API on this port.
   const port = await freePort()
   const seenFile = join(directory, `seen-${port}.json`)
   const lines: string[] = []
   const waiters = new Set<() => void>()
   const proc = Bun.spawn(["bun", cliEntry, "dev", ...args, "--port", String(port)], {
-    cwd: work,
+    cwd: on.work,
     env: {
       ...process.env,
       CI: "1",
       NO_COLOR: "1",
-      XDG_CONFIG_HOME: configHome,
+      XDG_CONFIG_HOME: on.configHome,
       SIXB_API_URL: "",
       // What must never reach a dev process: the profile it signs in with, and a token.
       SIXB_PROFILE: "shop",
@@ -479,7 +518,7 @@ async function sixbDev(args: string[], env: Record<string, string> = {}): Promis
     stderr: "pipe",
   })
   // Whatever happens to the test, the process goes with it.
-  const killTimer = setTimeout(() => proc.kill("SIGKILL"), ATTACHED_MS + 4 * STEP_MS)
+  const killTimer = setTimeout(() => proc.kill("SIGKILL"), STARTED_MS + 4 * STEP_MS)
   cleanups.push(() => {
     clearTimeout(killTimer)
     proc.kill("SIGKILL")
@@ -506,6 +545,7 @@ async function sixbDev(args: string[], env: Record<string, string> = {}): Promis
 
   return {
     apiUrl: `http://127.0.0.1:${port}`,
+    configHome: on.configHome,
     seenFile,
     output: () => lines.join("\n"),
     exited,
@@ -563,10 +603,31 @@ async function until<T>(read: () => Promise<T>, done: (value: T) => boolean, ms 
 
 const row = () => storage.hostedBranches.get({ projectId, name: BRANCH })
 
+/** The copy a person runs the branch on, or its preview's: null for none. */
+async function copyOf(holder: "usr_ada" | "usr_bo" | "preview") {
+  const copies = await storage.hostedBranches.listCopies({ projectId, branch: BRANCH })
+  return (
+    copies.find(({ holder: found }) =>
+      found.kind === "person" ? found.userId === holder : found.kind === holder
+    ) ?? null
+  )
+}
+
+/** Production's branches, as someone who manages the project's code asks for them. */
+const branchesAs = (userId: "usr_ada" | "usr_bo") =>
+  createTestSixb(production, {
+    authorization: resolveAuthorizationContext({
+      principal: { type: "user", id: userId },
+      groupIds: ["staff"],
+      roles: production.definitions.security.listResolvedRoles(),
+    }),
+  }).branches
+
 /** What reached a dev process of `dev`: its branch, its values, its argv. */
 async function seenBy(dev: DevProcess) {
   return JSON.parse(await readFile(dev.seenFile, "utf8")) as {
     branch: string
+    copy: string | null
     nodeEnv: string | null
     databaseUrl: string | null
     argv: string[]
@@ -575,13 +636,13 @@ async function seenBy(dev: DevProcess) {
 }
 
 /**
- * The branch CLI token `sixb dev --branch` signed Ada in with, through the branch's handover, and
- * left for `sixb use` beside her profile: how her own programs reach the branch's local API.
+ * The branch CLI token `sixb dev --branch` signed its person in with, through the branch's
+ * handover, and left for `sixb use` beside their profile: how their own programs reach its local API.
  */
 async function signedIn(dev: DevProcess): Promise<string> {
   if (dev.token) return dev.token
 
-  const directory = join(configHome, "sixb", "branches-here")
+  const directory = join(dev.configHome, "sixb", "branches-here")
   const port = new URL(dev.apiUrl).port
   const token = await until(
     async () => {
@@ -600,30 +661,58 @@ async function signedIn(dev: DevProcess): Promise<string> {
   return token ?? ""
 }
 
-/** `path` on the branch's local API, as Ada, signed in through the branch's handover. */
-async function local<T>(dev: DevProcess, path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(new URL(path, dev.apiUrl), {
+/** A runtime of the branch, as its person's programs reach it: a computer's, or the preview's. */
+interface Reached {
+  readonly apiUrl: string
+  readonly headers: () => Promise<Record<string, string>>
+}
+
+/** The runtime `dev` serves, as the person who runs it, signed in through its handover. */
+const here = (dev: DevProcess): Reached => ({
+  apiUrl: dev.apiUrl,
+  headers: async () => ({ authorization: `Bearer ${await signedIn(dev)}` }),
+})
+
+/** The branch's preview, on its own host at production's API, as Ada signs a program into it. */
+async function preview(): Promise<Reached> {
+  const { origin, code } = await branchesAs("usr_ada").signInCli(BRANCH)
+  const host = new URL(origin).host
+
+  const response = await fetch(new URL("/api/branch-handover/token", apiUrl), {
+    method: "POST",
+    headers: { host, "content-type": "application/json" },
+    body: JSON.stringify({ code, clientName: "e2e" }),
+  })
+  const { token } = (await response.json()) as { token: string }
+  return { apiUrl, headers: async () => ({ host, authorization: `Bearer ${token}` }) }
+}
+
+/** `path` on a runtime of the branch. */
+async function ask<T>(on: Reached, path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(new URL(path, on.apiUrl), {
     ...init,
-    headers: {
-      "content-type": "application/json",
-      authorization: `Bearer ${await signedIn(dev)}`,
-      ...init?.headers,
-    },
+    headers: { "content-type": "application/json", ...(await on.headers()) },
   })
   const body = await response.json()
   if (!response.ok) throw new Error(`${path}: ${response.status} ${JSON.stringify(body)}`)
   return body as T
 }
 
-const orders = async (dev: DevProcess) =>
+const orders = async (on: Reached) =>
   (
-    await local<{ objects: { primaryId: string; properties: { status?: string } }[] }>(
-      dev,
+    await ask<{ objects: { primaryId: string; properties: { status?: string } }[] }>(
+      on,
       "/api/objects?objectTypeId=order&limit=50"
     )
   ).objects
     .map((object) => `${object.primaryId}:${object.properties.status ?? "-"}`)
     .sort()
+
+const shipOrder = (on: Reached, primaryId: string) =>
+  ask(on, "/api/actions/ship", {
+    method: "POST",
+    body: JSON.stringify({ subject: { kind: "object", objectTypeId: "order", primaryId } }),
+  })
 
 // ─── The preview domain ──────────────────────────────────────────────────────
 
@@ -769,25 +858,29 @@ async function listedOrders(env: Record<string, string>) {
 
 describe("sixb dev --branch", () => {
   test(
-    "runs local code on production's providers opened on the branch, as Ada, on this computer only",
+    "runs local code on production's providers opened on Ada's own copy, as Ada, on this computer only",
     async () => {
       const dev = await devOnBranch()
-      cleanups.push(() => dev.stop("SIGINT"))
-      await dev.line(/\[SixbDev\] Ready/, ATTACHED_MS)
+      const ada = here(dev)
 
-      // What Ada reads in her terminal: `sixb dev --branch` created the branch, and nothing runs
-      // it in a sandbox, so there is no preview to speak of.
-      const { namespace, wanted } = (await row())!
-      const output = dev.output()
-      expect(wanted).toBe("stopped")
-      expect(output).toMatch(/▰ feature\/churn · production's data from (just now|\d+ min ago)/)
-      expect(output).not.toContain("[SixbDev] Preview:")
+      // What Ada reads in her terminal: her copy, and how old it is.
+      expect(dev.output()).toMatch(
+        /▰ feature\/churn · production's data from (just now|\d+ min ago)/
+      )
+
+      // `sixb dev --branch` made her a copy of her own, and nothing else: no preview.
+      const copy = await copyOf("usr_ada")
+      expect(copy?.name).toMatch(/^feature\/churn@[0-9a-f]{8}$/)
+      expect(copy?.runtime).toMatchObject({ userId: "usr_ada", endedAt: null })
+      expect((await row())?.wanted).toBe("stopped")
+      expect(await copyOf("preview")).toBeNull()
 
       // Its dev process runs the branch as production runs, with production's values read from the
       // env source in memory: none on its command line, none of production's sign-in.
       const seen = await seenBy(dev)
       expect(seen).toMatchObject({
         branch: BRANCH,
+        copy: copy?.name,
         nodeEnv: "production",
         databaseUrl: productionValues.DATABASE_URL,
       })
@@ -799,63 +892,34 @@ describe("sixb dev --branch", () => {
       // Nobody is let in without a session: Ada signs in through the branch's handover, as herself.
       const anonymous = await fetch(new URL("/api/objects?objectTypeId=order", dev.apiUrl))
       expect(anonymous.status).toBe(401)
-      expect(await local(dev, "/api/auth/session")).toMatchObject({
+      expect(await ask(ada, "/api/auth/session")).toMatchObject({
         authenticated: true,
         user: { id: "usr_ada" },
       })
 
-      // The branch's copy: production's orders, read from production's storage, on the branch.
-      expect(await orders(dev)).toEqual(["ord-1:-", "ord-2:-"])
+      // Her copy: production's orders, read from production's storage.
+      expect(await orders(ada)).toEqual(["ord-1:-", "ord-2:-"])
 
-      // A write lands on the branch, never on production's data.
-      await local(dev, "/api/actions/ship", {
-        method: "POST",
-        body: JSON.stringify({
-          subject: { kind: "object", objectTypeId: "order", primaryId: "ord-1" },
-        }),
-      })
-      expect(await orders(dev)).toEqual(["ord-1:shipped", "ord-2:-"])
+      // A write lands on it, never on production's data.
+      await shipOrder(ada, "ord-1")
+      expect(await orders(ada)).toEqual(["ord-1:shipped", "ord-2:-"])
       expect((await productionOrders().get("ord-1"))?.properties.status).toBeUndefined()
 
-      // A pipeline reads the branch's copy of production's dataset, and writes the branch's own.
-      const { runId } = await local<{ runId: string }>(dev, "/api/pipelines/totals/runs", {
+      // A pipeline reads the copy's dataset, and writes the copy's own.
+      const { runId } = await ask<{ runId: string }>(ada, "/api/pipelines/totals/runs", {
         method: "POST",
       })
       await until(
-        () => local<{ run: { status: string } }>(dev, `/api/pipeline-runs/${runId}`),
+        () => ask<{ run: { status: string } }>(ada, `/api/pipeline-runs/${runId}`),
         (body) => body.run.status === "succeeded" || body.run.status === "failed"
       ).then((body) => expect(body.run.status).toBe("succeeded"))
-      const rows = await local<{ rows: { id: string; total: number }[] }>(
-        dev,
+      const rows = await ask<{ rows: { id: string; total: number }[] }>(
+        ada,
         `/api/datasets/sales_doubled/rows?limit=${SALES * 2}`
       )
       expect(rows.rows).toHaveLength(SALES)
       expect(rows.rows.reduce((sum, sale) => sum + sale.total, 0)).toBe(SALES * (SALES + 1))
       expect(await production.lakeStorage.getLatestVersion("sales_doubled")).toBeNull()
-
-      // Ada starts its sandbox, paused while her computer holds the branch. She pushes: the
-      // sandbox's checkout takes it, and her terminal says so, once.
-      expect((await sixb(["branches", "start", BRANCH, "--json"], {})).code).toBe(0)
-      await writeFile(join(work, "notes.ts"), "export const notes = []\n")
-      await git(work, "add", "notes.ts")
-      await git(work, "commit", "--quiet", "-m", "notes")
-      await git(work, "push", "--quiet", "origin", BRANCH)
-      const head = (await git(work, "rev-parse", "--short=7", "HEAD")).trim()
-      expect(await dev.line(/Pushed /, 2 * STEP_MS)).toBe(
-        `[SixbDev] Pushed ${head} · the preview runs it when you stop.`
-      )
-      const renewedAt = (await row())?.attachment?.expiresAt.getTime()
-      await until(row, (current) => (current?.attachment?.expiresAt.getTime() ?? 0) > renewedAt!)
-      expect(dev.output().match(/Pushed /g)).toHaveLength(1)
-
-      // Its preview waits for Ada, and says so.
-      const preview = await fetch(`${apiUrl}/`, {
-        headers: { host: `${namespace}.${PREVIEW_DOMAIN}` },
-      })
-      expect(preview.status).toBe(503)
-      expect(await preview.text()).toBe(
-        "This branch is running on Ada's computer. It comes back here when they stop."
-      )
 
       // Nobody else may reach it: a name other than this computer's is refused, Ada's token or not.
       const elsewhere = await fetch(new URL("/api/objects?objectTypeId=order", dev.apiUrl), {
@@ -863,41 +927,105 @@ describe("sixb dev --branch", () => {
       })
       expect(elsewhere.status).toBe(403)
 
-      // Ada hands it back: production's sandbox runs her last push again.
+      // Ada stops: her copy is closed, and keeps its data.
       expect(await dev.stop("SIGINT")).toBe(0)
       expect(dev.output()).toContain(
-        "[SixbDev] Handed feature/churn back: its preview runs your last push again."
+        "[SixbDev] Your copy of feature/churn stays next to production: run `sixb dev --branch feature/churn` to go on with it."
       )
-      expect((await row())?.attachment).toBeNull()
-      await until(row, (current) => current?.state === "ready", ATTACHED_MS)
+      expect(await copyOf("usr_ada")).toMatchObject({ name: copy?.name, runtime: null })
     },
-    SETUP_MS + ATTACHED_MS * 2
+    SETUP_MS + STARTED_MS * 2
   )
 
   test(
-    "stops once another computer takes the branch",
+    "runs beside the branch's preview and Bo's own run, none of them seeing the others' writes",
     async () => {
+      // Three runtimes of one branch at once: Ada's computer, Bo's, and production's sandbox.
+      expect((await sixb(["branches", "start", BRANCH, "--json"], {})).code).toBe(0)
+      const [adasDev, bosDev] = await Promise.all([devOnBranch(), devOnBranch([], bos())])
+      await until(row, (current) => current?.state === "ready", STARTED_MS)
+
+      const [ada, bo, previewed] = [here(adasDev), here(bosDev), await preview()]
+      const names = await Promise.all(
+        (["usr_ada", "usr_bo", "preview"] as const).map(async (of) => (await copyOf(of))?.name)
+      )
+      expect(new Set(names).size).toBe(3)
+      expect([(await seenBy(adasDev)).copy, (await seenBy(bosDev)).copy]).toEqual([
+        names[0] ?? null,
+        names[1] ?? null,
+      ])
+
+      // Ada's copy kept what she wrote last time. The others are production's, not hers.
+      expect(await orders(ada)).toEqual(["ord-1:shipped", "ord-2:-"])
+      expect(await orders(bo)).toEqual(["ord-1:-", "ord-2:-"])
+      expect(await orders(previewed)).toEqual(["ord-1:-", "ord-2:-"])
+
+      // Each writes, the three still running, and reads its own writes only.
+      await shipOrder(bo, "ord-2")
+      await shipOrder(previewed, "ord-1")
+      await shipOrder(previewed, "ord-2")
+
+      expect(await orders(ada)).toEqual(["ord-1:shipped", "ord-2:-"])
+      expect(await orders(bo)).toEqual(["ord-1:-", "ord-2:shipped"])
+      expect(await orders(previewed)).toEqual(["ord-1:shipped", "ord-2:shipped"])
+      for (const id of ["ord-1", "ord-2"]) {
+        expect((await productionOrders().get(id))?.properties.status).toBeUndefined()
+      }
+
+      // Bo stops; Ada's run and the preview go on.
+      expect(await bosDev.stop("SIGINT")).toBe(0)
+      expect(await orders(ada)).toEqual(["ord-1:shipped", "ord-2:-"])
+      expect((await copyOf("usr_ada"))?.runtime?.endedAt).toBeNull()
+      expect((await row())?.state).toBe("ready")
+      expect(await adasDev.stop("SIGINT")).toBe(0)
+    },
+    STARTED_MS * 3 + STEP_MS
+  )
+
+  test(
+    "takes production's data again with --refresh, for its person alone",
+    async () => {
+      const before = await copyOf("usr_ada")
+      const bosCopy = await copyOf("usr_bo")
+
+      const dev = await devOnBranch(["--refresh"])
+
+      expect(await orders(here(dev))).toEqual(["ord-1:-", "ord-2:-"])
+      expect((await copyOf("usr_ada"))?.takenAt?.getTime()).toBeGreaterThan(
+        before?.takenAt?.getTime() ?? Number.POSITIVE_INFINITY
+      )
+      expect((await copyOf("usr_bo"))?.takenAt).toEqual(bosCopy?.takenAt)
+      expect(await dev.stop("SIGINT")).toBe(0)
+    },
+    STARTED_MS + STEP_MS
+  )
+
+  test(
+    "is refused while its copy is open on another computer, and stops once the copy is deleted",
+    async () => {
+      // Ada left it running on her other computer.
+      const elsewhere = await branchesAs("usr_ada").copies.open(BRANCH, { machine: "ada-studio" })
+      if (elsewhere.status !== "open") throw new Error("Ada's copy did not open.")
+
+      const refused = await sixbDev(["--branch"])
+      cleanups.push(() => refused.stop("SIGINT"))
+      expect(await refused.stop(null)).toBe(1)
+      expect(refused.output()).toMatch(
+        /Ada runs 'feature\/churn' on ada-studio, started just now\./
+      )
+      expect(refused.output()).toContain("Stop `sixb dev --branch` there, then run this again.")
+
+      const { copy, runtime } = elsewhere.opened
+      await branchesAs("usr_ada").copies.close({ copy, runtime })
+
       const dev = await devOnBranch()
-      cleanups.push(() => dev.stop("SIGINT"))
-      await dev.line(/\[SixbDev\] Ready/, ATTACHED_MS)
 
-      // What the branch wrote last time is still there.
-      expect(await orders(dev)).toEqual(["ord-1:shipped", "ord-2:-"])
+      // Bo, who manages branches too, deletes her copy.
+      await branchesAs("usr_bo").copies.delete(copy)
 
-      // Bo takes it over from his computer.
-      const bo = createTestSixb(production, {
-        authorization: resolveAuthorizationContext({
-          principal: { type: "user", id: "usr_bo" },
-          groupIds: ["staff"],
-          roles: production.definitions.security.listResolvedRoles(),
-        }),
-      }).branches
-      const taken = await bo.attach(BRANCH, { machine: "bo-mbp", takeOver: true })
-      expect(taken.status).toBe("attached")
-
-      // Within a renewal, Ada's `sixb dev` stops, and says who took it, and nothing else: not
-      // what its dev process said as it stopped.
-      await dev.line(/took it over/)
+      // At its next word, Ada's `sixb dev` stops, and says why, and nothing else: not what its dev
+      // process said as it stopped.
+      await dev.line(/no longer runs on its copy/)
       expect(await dev.stop(null)).toBe(1)
       const lines = dev.output().split("\n")
       const ready = lines.findIndex((line) => line.startsWith("[SixbDev] Ready"))
@@ -905,18 +1033,19 @@ describe("sixb dev --branch", () => {
       const noise = /^\s+at |error|unhandled|closed|exited/i
       expect(since.filter((line) => noise.test(line))).toEqual([])
       expect(since.slice(-2)).toEqual([
-        "[SixbDev] This machine no longer runs branch 'feature/churn': Bo took it over on bo-mbp.",
-        "[SixbDev] Run `sixb dev --branch feature/churn` again, with --take-over if another computer took it.",
+        "[SixbDev] This runtime no longer runs on its copy of production: it was deleted.",
+        "[SixbDev] Run `sixb dev --branch feature/churn` again to go on.",
       ])
 
-      if (taken.status === "attached") {
-        await bo.releaseAttachment(BRANCH, {
-          id: taken.attachment.id,
-          secret: taken.attachment.secret,
-        })
-      }
+      // It left, so production drops the copy at once. Bo's and the preview's stay.
+      await until(
+        () => copyOf("usr_ada"),
+        (left) => left === null
+      )
+      expect(await copyOf("usr_bo")).not.toBeNull()
+      expect((await row())?.state).toBe("ready")
     },
-    ATTACHED_MS + 2 * STEP_MS
+    STARTED_MS * 2 + 2 * STEP_MS
   )
 
   test(
@@ -928,7 +1057,7 @@ describe("sixb dev --branch", () => {
       cleanups.push(() => dev.stop("SIGINT"))
 
       expect(await dev.line(/is next to production too/)).toBe(
-        "[SixbDev] This git branch is next to production too: sixb dev --branch runs your code on its data."
+        "[SixbDev] This git branch is next to production too: sixb dev --branch runs your code on a copy of its data, yours alone."
       )
       await dev.line(/\[SixbDev\] Ready/)
 
@@ -966,11 +1095,11 @@ describe("sixb dev --branch", () => {
   test(
     "sends sixb objects to the branch's preview, or to this computer while it runs the branch, until sixb use production",
     async () => {
-      // Bo let the branch go: its preview runs the last push again.
-      await until(row, (current) => current?.state === "ready" && !current.attachment, ATTACHED_MS)
+      // Its preview runs since the second test, which shipped both orders there.
+      await until(row, (current) => current?.state === "ready", STARTED_MS)
       const { namespace } = (await row())!
       const env = await previewDomain()
-      const onBranch = ["ord-1:shipped", "ord-2:-"]
+      const onPreview = ["ord-1:shipped", "ord-2:shipped"]
       const onProduction = ["ord-1:-", "ord-2:-"]
 
       // On production until told otherwise.
@@ -989,66 +1118,45 @@ describe("sixb dev --branch", () => {
       const kept = JSON.parse(config).profiles.shop.branch
       expect(kept.token.value).toStartWith("sixb_at_")
 
-      // What the branch wrote, through its preview: the marker on stderr, the JSON untouched.
-      expect(await listedOrders(env)).toMatchObject({ orders: onBranch, went: `→ ${BRANCH}` })
+      // What the preview wrote: the marker on stderr, the JSON untouched.
+      expect(await listedOrders(env)).toMatchObject({ orders: onPreview, went: `→ ${BRANCH}` })
 
-      // Bo runs it on his computer: its preview is paused, and the command says so.
-      const bo = createTestSixb(production, {
-        authorization: resolveAuthorizationContext({
-          principal: { type: "user", id: "usr_bo" },
-          groupIds: ["staff"],
-          roles: production.definitions.security.listResolvedRoles(),
-        }),
-      }).branches
-      const taken = await bo.attach(BRANCH, { machine: "bo-mbp" })
-      if (taken.status !== "attached") throw new Error("Bo did not attach.")
-      // Production reads the branch's row anew within 2 s: until then it still forwards.
-      await until(
-        () => listedOrders(env),
-        (listed) => listed.stderr.includes("running on Bo's computer")
-      ).then((listed) =>
-        expect(JSON.parse(listed.stderr.split("\n")[1] ?? "{}")).toEqual({
-          error: {
-            code: "branch_unavailable",
-            status: 503,
-            message: "This branch is running on Bo's computer. It comes back here when they stop.",
-            hint: "Run 'sixb use production' to work on production meanwhile.",
-          },
-        })
-      )
-      await bo.releaseAttachment(BRANCH, {
-        id: taken.attachment.id,
-        secret: taken.attachment.secret,
-      })
-      await until(row, (current) => current?.state === "ready" && !current.attachment, ATTACHED_MS)
-
-      // Ada runs it here: the same command reaches her own runtime, its preview paused. Ready
-      // comes once `sixb use` is signed in here, so a command right after it gets in. Guard check:
-      // log Ready before `session.serving` settles (`dev-supervisor.ts`): this command gets a 401.
+      // Ada runs it here: the same command reaches her own runtime and her own copy, new since hers
+      // was deleted. Ready comes once `sixb use` is signed in here, so a command right after it
+      // gets in. Guard check: log Ready before `session.serving` settles (`dev-supervisor.ts`):
+      // this command gets a 401.
       const dev = await devOnBranch()
-      cleanups.push(() => dev.stop("SIGINT"))
-      await dev.line(/\[SixbDev\] Ready/, ATTACHED_MS)
       expect(JSON.parse((await sixb(["use", "--json"], env)).stdout)).toMatchObject({
         branch: BRANCH,
         reached: "here",
         url: dev.apiUrl,
       })
       expect(await listedOrders(env)).toMatchObject({
-        orders: onBranch,
+        orders: onProduction,
         went: `→ ${BRANCH} · this computer`,
       })
+
+      // `sixb preview` opens the one people share all the same. `--local` asks this computer's run,
+      // which has no app to open: the project has no `app/`.
+      const hosted = await sixb(["preview", BRANCH, "--json"], env)
+      expect(new URL(JSON.parse(hosted.stdout).url).host).toBe(`${namespace}.${PREVIEW_DOMAIN}`)
+      const locally = await sixb(["preview", BRANCH, "--local", "--json"], env)
+      expect(locally.stderr).toContain("no app of the branch serves on this computer yet")
+
+      // Stopped here, commands reach the preview again, which ran all along.
       expect(await dev.stop("SIGINT")).toBe(0)
-      await until(row, (current) => current?.state === "ready" && !current.attachment, ATTACHED_MS)
+      expect(await listedOrders(env)).toMatchObject({ orders: onPreview, went: `→ ${BRANCH}` })
 
       // A refresh: a new copy, the old token with it. The command signs in again on its own,
       // and reads the new copy.
-      const before = (await row())?.data?.takenAt.getTime() ?? 0
+      const before = (await copyOf("preview"))?.takenAt?.getTime() ?? 0
       expect((await sixb(["branches", "refresh", BRANCH, "--yes", "--json"], env)).code).toBe(0)
       await until(
-        row,
-        (current) => current?.state === "ready" && (current.data?.takenAt.getTime() ?? 0) > before,
-        ATTACHED_MS
+        () => copyOf("preview"),
+        (copy) => (copy?.takenAt?.getTime() ?? 0) > before,
+        STARTED_MS
       )
+      await until(row, (current) => current?.state === "ready", STARTED_MS)
       const refreshed = await listedOrders(env)
       expect(refreshed).toMatchObject({ orders: onProduction, went: `→ ${BRANCH}` })
       const renewed = JSON.parse(await readFile(join(configHome, "sixb", "config.json"), "utf8"))
@@ -1064,6 +1172,6 @@ describe("sixb dev --branch", () => {
         went: "",
       })
     },
-    SETUP_MS + ATTACHED_MS * 5
+    SETUP_MS + STARTED_MS * 5
   )
 })

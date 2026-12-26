@@ -8491,31 +8491,48 @@ export type DeleteBranchResponses = {
       message: string
     }>
     remoteCommit: string | null
-    attachment: {
-      userId: string
-      machine: string
-      attachedAt: string
-      expiresAt: string
-    } | null
-    revokedAttachment: {
-      userId: string
-      machine: string
-      attachedAt: string
-      expiresAt: string
-    } | null
     previewUrl: string | null
-    data:
-      | {
-          state: "copying"
-        }
-      | {
-          state: "ready"
-          takenAt: string
-        }
-      | {
-          state: "failed"
-          error: string
-        }
+    copies: Array<{
+      name: string
+      branch: string
+      holder:
+        | {
+            kind: "preview"
+          }
+        | {
+            kind: "person"
+            userId: string
+          }
+        | {
+            kind: "agent"
+            threadId: string
+          }
+      requestedBy: string
+      data:
+        | {
+            state: "copying"
+            startedAt: string | null
+          }
+        | {
+            state: "ready"
+            takenAt: string
+          }
+        | {
+            state: "failed"
+            error: string
+          }
+        | {
+            state: "deleting"
+            error: string | null
+          }
+      runtime: {
+        userId: string
+        machine: string
+        openedAt: string
+      } | null
+      createdAt: string
+      lastUsedAt: string
+    }>
     claimed: boolean
     openedAt: string
     lastSeenAt: string
@@ -8576,31 +8593,48 @@ export type ListBranchesResponses = {
         message: string
       }>
       remoteCommit: string | null
-      attachment: {
-        userId: string
-        machine: string
-        attachedAt: string
-        expiresAt: string
-      } | null
-      revokedAttachment: {
-        userId: string
-        machine: string
-        attachedAt: string
-        expiresAt: string
-      } | null
       previewUrl: string | null
-      data:
-        | {
-            state: "copying"
-          }
-        | {
-            state: "ready"
-            takenAt: string
-          }
-        | {
-            state: "failed"
-            error: string
-          }
+      copies: Array<{
+        name: string
+        branch: string
+        holder:
+          | {
+              kind: "preview"
+            }
+          | {
+              kind: "person"
+              userId: string
+            }
+          | {
+              kind: "agent"
+              threadId: string
+            }
+        requestedBy: string
+        data:
+          | {
+              state: "copying"
+              startedAt: string | null
+            }
+          | {
+              state: "ready"
+              takenAt: string
+            }
+          | {
+              state: "failed"
+              error: string
+            }
+          | {
+              state: "deleting"
+              error: string | null
+            }
+        runtime: {
+          userId: string
+          machine: string
+          openedAt: string
+        } | null
+        createdAt: string
+        lastUsedAt: string
+      }>
       claimed: boolean
       openedAt: string
       lastSeenAt: string
@@ -8690,31 +8724,48 @@ export type CreateBranchResponses = {
       message: string
     }>
     remoteCommit: string | null
-    attachment: {
-      userId: string
-      machine: string
-      attachedAt: string
-      expiresAt: string
-    } | null
-    revokedAttachment: {
-      userId: string
-      machine: string
-      attachedAt: string
-      expiresAt: string
-    } | null
     previewUrl: string | null
-    data:
-      | {
-          state: "copying"
-        }
-      | {
-          state: "ready"
-          takenAt: string
-        }
-      | {
-          state: "failed"
-          error: string
-        }
+    copies: Array<{
+      name: string
+      branch: string
+      holder:
+        | {
+            kind: "preview"
+          }
+        | {
+            kind: "person"
+            userId: string
+          }
+        | {
+            kind: "agent"
+            threadId: string
+          }
+      requestedBy: string
+      data:
+        | {
+            state: "copying"
+            startedAt: string | null
+          }
+        | {
+            state: "ready"
+            takenAt: string
+          }
+        | {
+            state: "failed"
+            error: string
+          }
+        | {
+            state: "deleting"
+            error: string | null
+          }
+      runtime: {
+        userId: string
+        machine: string
+        openedAt: string
+      } | null
+      createdAt: string
+      lastUsedAt: string
+    }>
     claimed: boolean
     openedAt: string
     lastSeenAt: string
@@ -8776,31 +8827,48 @@ export type StartBranchResponses = {
       message: string
     }>
     remoteCommit: string | null
-    attachment: {
-      userId: string
-      machine: string
-      attachedAt: string
-      expiresAt: string
-    } | null
-    revokedAttachment: {
-      userId: string
-      machine: string
-      attachedAt: string
-      expiresAt: string
-    } | null
     previewUrl: string | null
-    data:
-      | {
-          state: "copying"
-        }
-      | {
-          state: "ready"
-          takenAt: string
-        }
-      | {
-          state: "failed"
-          error: string
-        }
+    copies: Array<{
+      name: string
+      branch: string
+      holder:
+        | {
+            kind: "preview"
+          }
+        | {
+            kind: "person"
+            userId: string
+          }
+        | {
+            kind: "agent"
+            threadId: string
+          }
+      requestedBy: string
+      data:
+        | {
+            state: "copying"
+            startedAt: string | null
+          }
+        | {
+            state: "ready"
+            takenAt: string
+          }
+        | {
+            state: "failed"
+            error: string
+          }
+        | {
+            state: "deleting"
+            error: string | null
+          }
+      runtime: {
+        userId: string
+        machine: string
+        openedAt: string
+      } | null
+      createdAt: string
+      lastUsedAt: string
+    }>
     claimed: boolean
     openedAt: string
     lastSeenAt: string
@@ -8862,31 +8930,48 @@ export type RefreshBranchResponses = {
       message: string
     }>
     remoteCommit: string | null
-    attachment: {
-      userId: string
-      machine: string
-      attachedAt: string
-      expiresAt: string
-    } | null
-    revokedAttachment: {
-      userId: string
-      machine: string
-      attachedAt: string
-      expiresAt: string
-    } | null
     previewUrl: string | null
-    data:
-      | {
-          state: "copying"
-        }
-      | {
-          state: "ready"
-          takenAt: string
-        }
-      | {
-          state: "failed"
-          error: string
-        }
+    copies: Array<{
+      name: string
+      branch: string
+      holder:
+        | {
+            kind: "preview"
+          }
+        | {
+            kind: "person"
+            userId: string
+          }
+        | {
+            kind: "agent"
+            threadId: string
+          }
+      requestedBy: string
+      data:
+        | {
+            state: "copying"
+            startedAt: string | null
+          }
+        | {
+            state: "ready"
+            takenAt: string
+          }
+        | {
+            state: "failed"
+            error: string
+          }
+        | {
+            state: "deleting"
+            error: string | null
+          }
+      runtime: {
+        userId: string
+        machine: string
+        openedAt: string
+      } | null
+      createdAt: string
+      lastUsedAt: string
+    }>
     claimed: boolean
     openedAt: string
     lastSeenAt: string
@@ -8948,31 +9033,48 @@ export type StopBranchResponses = {
       message: string
     }>
     remoteCommit: string | null
-    attachment: {
-      userId: string
-      machine: string
-      attachedAt: string
-      expiresAt: string
-    } | null
-    revokedAttachment: {
-      userId: string
-      machine: string
-      attachedAt: string
-      expiresAt: string
-    } | null
     previewUrl: string | null
-    data:
-      | {
-          state: "copying"
-        }
-      | {
-          state: "ready"
-          takenAt: string
-        }
-      | {
-          state: "failed"
-          error: string
-        }
+    copies: Array<{
+      name: string
+      branch: string
+      holder:
+        | {
+            kind: "preview"
+          }
+        | {
+            kind: "person"
+            userId: string
+          }
+        | {
+            kind: "agent"
+            threadId: string
+          }
+      requestedBy: string
+      data:
+        | {
+            state: "copying"
+            startedAt: string | null
+          }
+        | {
+            state: "ready"
+            takenAt: string
+          }
+        | {
+            state: "failed"
+            error: string
+          }
+        | {
+            state: "deleting"
+            error: string | null
+          }
+      runtime: {
+        userId: string
+        machine: string
+        openedAt: string
+      } | null
+      createdAt: string
+      lastUsedAt: string
+    }>
     claimed: boolean
     openedAt: string
     lastSeenAt: string
@@ -9008,10 +9110,6 @@ export type SignIntoBranchErrors = {
    */
   409: {
     error: string
-    /**
-     * Stable machine-readable failure code for programmatic handling.
-     */
-    code: "branch.attached" | "branch.attachment_ended" | "branch.refused"
   }
 }
 
@@ -9055,10 +9153,6 @@ export type SignIntoBranchFromCliErrors = {
    */
   409: {
     error: string
-    /**
-     * Stable machine-readable failure code for programmatic handling.
-     */
-    code: "branch.attached" | "branch.attachment_ended" | "branch.refused"
   }
 }
 
@@ -9078,18 +9172,60 @@ export type SignIntoBranchFromCliResponses = {
 export type SignIntoBranchFromCliResponse =
   SignIntoBranchFromCliResponses[keyof SignIntoBranchFromCliResponses]
 
-export type AttachBranchData = {
+export type DeleteBranchCopyData = {
+  body?: never
+  path?: never
+  query: {
+    copy: string
+  }
+  url: "/api/branches/copies"
+}
+
+export type DeleteBranchCopyErrors = {
+  /**
+   * Response for status 400
+   */
+  400: {
+    error: string
+  }
+  /**
+   * Response for status 403
+   */
+  403: {
+    error: string
+  }
+  /**
+   * Response for status 409
+   */
+  409: {
+    error: string
+  }
+}
+
+export type DeleteBranchCopyError = DeleteBranchCopyErrors[keyof DeleteBranchCopyErrors]
+
+export type DeleteBranchCopyResponses = {
+  /**
+   * Response for status 202
+   */
+  202: {
+    deleted: true
+  }
+}
+
+export type DeleteBranchCopyResponse = DeleteBranchCopyResponses[keyof DeleteBranchCopyResponses]
+
+export type CreateBranchCopyData = {
   body: {
     name: string
-    machine: string
-    takeOver?: boolean
+    refresh?: boolean
   }
   path?: never
   query?: never
-  url: "/api/branches/attach"
+  url: "/api/branches/copies"
 }
 
-export type AttachBranchErrors = {
+export type CreateBranchCopyErrors = {
   /**
    * Response for status 400
    */
@@ -9110,33 +9246,115 @@ export type AttachBranchErrors = {
     /**
      * Stable machine-readable failure code for programmatic handling.
      */
-    code: "branch.attached" | "branch.attachment_ended" | "branch.refused"
+    code: "branch.copy_open" | "branch.copy_closed" | "branch.refused"
   }
 }
 
-export type AttachBranchError = AttachBranchErrors[keyof AttachBranchErrors]
+export type CreateBranchCopyError = CreateBranchCopyErrors[keyof CreateBranchCopyErrors]
 
-export type AttachBranchResponses = {
+export type CreateBranchCopyResponses = {
+  /**
+   * Response for status 202
+   */
+  202: {
+    name: string
+    branch: string
+    holder:
+      | {
+          kind: "preview"
+        }
+      | {
+          kind: "person"
+          userId: string
+        }
+      | {
+          kind: "agent"
+          threadId: string
+        }
+    requestedBy: string
+    data:
+      | {
+          state: "copying"
+          startedAt: string | null
+        }
+      | {
+          state: "ready"
+          takenAt: string
+        }
+      | {
+          state: "failed"
+          error: string
+        }
+      | {
+          state: "deleting"
+          error: string | null
+        }
+    runtime: {
+      userId: string
+      machine: string
+      openedAt: string
+    } | null
+    createdAt: string
+    lastUsedAt: string
+  }
+}
+
+export type CreateBranchCopyResponse = CreateBranchCopyResponses[keyof CreateBranchCopyResponses]
+
+export type OpenBranchCopyData = {
+  body: {
+    name: string
+    machine: string
+  }
+  path?: never
+  query?: never
+  url: "/api/branches/copies/open"
+}
+
+export type OpenBranchCopyErrors = {
+  /**
+   * Response for status 400
+   */
+  400: {
+    error: string
+  }
+  /**
+   * Response for status 403
+   */
+  403: {
+    error: string
+  }
+  /**
+   * Response for status 409
+   */
+  409: {
+    error: string
+    /**
+     * Stable machine-readable failure code for programmatic handling.
+     */
+    code: "branch.copy_open" | "branch.copy_closed" | "branch.refused"
+  }
+}
+
+export type OpenBranchCopyError = OpenBranchCopyErrors[keyof OpenBranchCopyErrors]
+
+export type OpenBranchCopyResponses = {
   /**
    * Response for status 200
    */
   200: {
-    status: "attached"
-    attachment: {
-      id: string
-      secret: string
+    status: "open"
+    opened: {
+      copy: string
       branch: string
-      userId: string
+      takenAt: string
+      runtime: string
+      keepOpenEveryMs: number
       person: {
         id: string
         email: string
         displayName: string | null
         groupIds: Array<string>
-      }
-      expiresAt: string
-      renewEveryMs: number
-      copy: {
-        takenAt: string
       }
     }
   }
@@ -9145,39 +9363,26 @@ export type AttachBranchResponses = {
    */
   202: {
     status: "waiting"
-    branch: {
+    copy: {
       name: string
-      wanted: "running" | "stopped" | "deleted"
-      state: "stopped" | "starting" | "ready" | "failed"
-      createdBy: string
-      generation: number | null
-      commit: string | null
-      error: {
-        message: string
-        file?: string
-      } | null
-      remoteError: string | null
-      notices: Array<{
-        code: "machine-ended"
-        message: string
-      }>
-      remoteCommit: string | null
-      attachment: {
-        userId: string
-        machine: string
-        attachedAt: string
-        expiresAt: string
-      } | null
-      revokedAttachment: {
-        userId: string
-        machine: string
-        attachedAt: string
-        expiresAt: string
-      } | null
-      previewUrl: string | null
+      branch: string
+      holder:
+        | {
+            kind: "preview"
+          }
+        | {
+            kind: "person"
+            userId: string
+          }
+        | {
+            kind: "agent"
+            threadId: string
+          }
+      requestedBy: string
       data:
         | {
             state: "copying"
+            startedAt: string | null
           }
         | {
             state: "ready"
@@ -9187,28 +9392,35 @@ export type AttachBranchResponses = {
             state: "failed"
             error: string
           }
-      claimed: boolean
-      openedAt: string
-      lastSeenAt: string
+        | {
+            state: "deleting"
+            error: string | null
+          }
+      runtime: {
+        userId: string
+        machine: string
+        openedAt: string
+      } | null
+      createdAt: string
+      lastUsedAt: string
     }
     retryAfterMs: number
   }
 }
 
-export type AttachBranchResponse = AttachBranchResponses[keyof AttachBranchResponses]
+export type OpenBranchCopyResponse = OpenBranchCopyResponses[keyof OpenBranchCopyResponses]
 
-export type RenewBranchAttachmentData = {
+export type KeepBranchCopyOpenData = {
   body: {
-    name: string
-    id: string
-    secret: string
+    copy: string
+    runtime: string
   }
   path?: never
   query?: never
-  url: "/api/branches/attachments/renew"
+  url: "/api/branches/copies/keep-open"
 }
 
-export type RenewBranchAttachmentErrors = {
+export type KeepBranchCopyOpenErrors = {
   /**
    * Response for status 400
    */
@@ -9229,39 +9441,35 @@ export type RenewBranchAttachmentErrors = {
     /**
      * Stable machine-readable failure code for programmatic handling.
      */
-    code: "branch.attached" | "branch.attachment_ended" | "branch.refused"
+    code: "branch.copy_open" | "branch.copy_closed" | "branch.refused"
   }
 }
 
-export type RenewBranchAttachmentError =
-  RenewBranchAttachmentErrors[keyof RenewBranchAttachmentErrors]
+export type KeepBranchCopyOpenError = KeepBranchCopyOpenErrors[keyof KeepBranchCopyOpenErrors]
 
-export type RenewBranchAttachmentResponses = {
+export type KeepBranchCopyOpenResponses = {
   /**
    * Response for status 200
    */
   200: {
-    expiresAt: string
-    remoteCommit: string | null
-    sandboxRuns: boolean
+    open: true
   }
 }
 
-export type RenewBranchAttachmentResponse =
-  RenewBranchAttachmentResponses[keyof RenewBranchAttachmentResponses]
+export type KeepBranchCopyOpenResponse =
+  KeepBranchCopyOpenResponses[keyof KeepBranchCopyOpenResponses]
 
-export type ReleaseBranchAttachmentData = {
+export type CloseBranchCopyData = {
   body: {
-    name: string
-    id: string
-    secret: string
+    copy: string
+    runtime: string
   }
   path?: never
   query?: never
-  url: "/api/branches/attachments/release"
+  url: "/api/branches/copies/close"
 }
 
-export type ReleaseBranchAttachmentErrors = {
+export type CloseBranchCopyErrors = {
   /**
    * Response for status 400
    */
@@ -9282,20 +9490,18 @@ export type ReleaseBranchAttachmentErrors = {
   }
 }
 
-export type ReleaseBranchAttachmentError =
-  ReleaseBranchAttachmentErrors[keyof ReleaseBranchAttachmentErrors]
+export type CloseBranchCopyError = CloseBranchCopyErrors[keyof CloseBranchCopyErrors]
 
-export type ReleaseBranchAttachmentResponses = {
+export type CloseBranchCopyResponses = {
   /**
    * Response for status 200
    */
   200: {
-    released: true
+    closed: true
   }
 }
 
-export type ReleaseBranchAttachmentResponse =
-  ReleaseBranchAttachmentResponses[keyof ReleaseBranchAttachmentResponses]
+export type CloseBranchCopyResponse = CloseBranchCopyResponses[keyof CloseBranchCopyResponses]
 
 export type ListWorkflowsData = {
   body?: never
@@ -10732,8 +10938,8 @@ export type GetWorkflowAgentNodeExecutionResponses = {
                     | "agent.step_limit_reached"
                     | "ai.usage_limit_exceeded"
                     | "ai.usage_limit_unavailable"
-                    | "branch.attached"
-                    | "branch.attachment_ended"
+                    | "branch.copy_open"
+                    | "branch.copy_closed"
                     | "branch.refused"
                     | "connector.adapter_invalid"
                     | "connector.authorization_invalid"
@@ -13627,8 +13833,8 @@ export type RequestActionErrors = {
       | "agent.step_limit_reached"
       | "ai.usage_limit_exceeded"
       | "ai.usage_limit_unavailable"
-      | "branch.attached"
-      | "branch.attachment_ended"
+      | "branch.copy_open"
+      | "branch.copy_closed"
       | "branch.refused"
       | "connector.adapter_invalid"
       | "connector.authorization_invalid"
@@ -16053,8 +16259,8 @@ export type ListAgentThreadMessagesResponses = {
                       | "agent.step_limit_reached"
                       | "ai.usage_limit_exceeded"
                       | "ai.usage_limit_unavailable"
-                      | "branch.attached"
-                      | "branch.attachment_ended"
+                      | "branch.copy_open"
+                      | "branch.copy_closed"
                       | "branch.refused"
                       | "connector.adapter_invalid"
                       | "connector.authorization_invalid"
@@ -16766,8 +16972,8 @@ export type PostAgentThreadMessageResponses = {
                       | "agent.step_limit_reached"
                       | "ai.usage_limit_exceeded"
                       | "ai.usage_limit_unavailable"
-                      | "branch.attached"
-                      | "branch.attachment_ended"
+                      | "branch.copy_open"
+                      | "branch.copy_closed"
                       | "branch.refused"
                       | "connector.adapter_invalid"
                       | "connector.authorization_invalid"
@@ -17325,8 +17531,8 @@ export type ListAgentThreadInboxResponses = {
                       | "agent.step_limit_reached"
                       | "ai.usage_limit_exceeded"
                       | "ai.usage_limit_unavailable"
-                      | "branch.attached"
-                      | "branch.attachment_ended"
+                      | "branch.copy_open"
+                      | "branch.copy_closed"
                       | "branch.refused"
                       | "connector.adapter_invalid"
                       | "connector.authorization_invalid"
@@ -17874,8 +18080,8 @@ export type UpdateAgentThreadInboxItemResponses = {
                       | "agent.step_limit_reached"
                       | "ai.usage_limit_exceeded"
                       | "ai.usage_limit_unavailable"
-                      | "branch.attached"
-                      | "branch.attachment_ended"
+                      | "branch.copy_open"
+                      | "branch.copy_closed"
                       | "branch.refused"
                       | "connector.adapter_invalid"
                       | "connector.authorization_invalid"
@@ -18574,8 +18780,8 @@ export type EditAgentThreadMessageResponses = {
                       | "agent.step_limit_reached"
                       | "ai.usage_limit_exceeded"
                       | "ai.usage_limit_unavailable"
-                      | "branch.attached"
-                      | "branch.attachment_ended"
+                      | "branch.copy_open"
+                      | "branch.copy_closed"
                       | "branch.refused"
                       | "connector.adapter_invalid"
                       | "connector.authorization_invalid"
@@ -21096,8 +21302,8 @@ export type ListAgentThreadApprovalsResponses = {
                 | "agent.step_limit_reached"
                 | "ai.usage_limit_exceeded"
                 | "ai.usage_limit_unavailable"
-                | "branch.attached"
-                | "branch.attachment_ended"
+                | "branch.copy_open"
+                | "branch.copy_closed"
                 | "branch.refused"
                 | "connector.adapter_invalid"
                 | "connector.authorization_invalid"
@@ -21363,8 +21569,8 @@ export type DecideAgentApprovalResponses = {
                 | "agent.step_limit_reached"
                 | "ai.usage_limit_exceeded"
                 | "ai.usage_limit_unavailable"
-                | "branch.attached"
-                | "branch.attachment_ended"
+                | "branch.copy_open"
+                | "branch.copy_closed"
                 | "branch.refused"
                 | "connector.adapter_invalid"
                 | "connector.authorization_invalid"
@@ -21743,8 +21949,8 @@ export type ListAgentApprovalsResponses = {
                 | "agent.step_limit_reached"
                 | "ai.usage_limit_exceeded"
                 | "ai.usage_limit_unavailable"
-                | "branch.attached"
-                | "branch.attachment_ended"
+                | "branch.copy_open"
+                | "branch.copy_closed"
                 | "branch.refused"
                 | "connector.adapter_invalid"
                 | "connector.authorization_invalid"
@@ -22130,8 +22336,8 @@ export type ListObservedAgentThreadMessagesResponses = {
                       | "agent.step_limit_reached"
                       | "ai.usage_limit_exceeded"
                       | "ai.usage_limit_unavailable"
-                      | "branch.attached"
-                      | "branch.attachment_ended"
+                      | "branch.copy_open"
+                      | "branch.copy_closed"
                       | "branch.refused"
                       | "connector.adapter_invalid"
                       | "connector.authorization_invalid"

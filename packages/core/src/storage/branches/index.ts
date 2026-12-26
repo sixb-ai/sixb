@@ -1,8 +1,12 @@
 export { InMemoryHostedBranchStorage } from "./in-memory"
 export type {
-  HostedBranchAttachmentRecord,
   HostedBranchChanges,
-  HostedBranchData,
+  HostedBranchCopyAttempt,
+  HostedBranchCopyChanges,
+  HostedBranchCopyHolder,
+  HostedBranchCopyRecord,
+  HostedBranchCopyRuntime,
+  HostedBranchCopyWanted,
   HostedBranchError,
   HostedBranchNotice,
   HostedBranchRecord,

@@ -2,20 +2,23 @@ import { afterEach, describe, expect, jest, test } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { PassThrough } from "node:stream"
 import { ApiClient } from "../src/api-client"
 import { type BranchHere, HERE_SIGN_IN_SECRET_HEADER } from "../src/branch-here"
 import {
   type BranchesApi,
   type BranchListing,
   type BranchSummary,
+  type CopySummary,
   productionBranches,
 } from "../src/branches"
 import { runBranches, runPreview } from "../src/commands/branches"
 import { currentGitBranch } from "../src/git-branch"
 import type { CliError } from "../src/output"
 
-// `sixb branches` against a production that answers as the test says. `sixb dev --branch`, which
-// attaches through the same routes, is the project's `sixb`'s to test.
+// `sixb branches` and `sixb preview` against a production that answers as the test says. `sixb dev
+// --branch`, which opens its person's copy through routes of its own, is the project's `sixb`'s to
+// test.
 
 const NOW = new Date("2026-11-30T12:00:00.000Z")
 const TAKEN_AT = new Date(NOW.getTime() - 2 * 60 * 60_000).toISOString()
@@ -25,15 +28,35 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 })
 
+const READY = { state: "ready" as const, takenAt: TAKEN_AT }
+const ADA = { kind: "person" as const, userId: "usr_ada" }
+const BO = { kind: "person" as const, userId: "usr_bo" }
+
+/** A copy of production, whoever's it is: on its way, and nothing on it. */
+function copy(
+  holder: CopySummary["holder"],
+  overrides: Partial<Omit<CopySummary, "holder">> = {}
+): CopySummary {
+  return {
+    holder,
+    requestedBy: holder.kind === "person" ? holder.userId : "usr_ada",
+    data: { state: "copying" },
+    runtime: null,
+    ...overrides,
+  }
+}
+
+/** The copy a branch's preview runs on. */
+const previews = (data: CopySummary["data"]) => [copy({ kind: "preview" }, { data })]
+
 function summary(overrides: Partial<BranchSummary> = {}): BranchSummary {
   return {
     name: "feature/churn",
     wanted: "running",
     state: "starting",
     createdBy: "usr_ada",
-    attachment: null,
     previewUrl: "https://feature-churn.preview.shop.dev",
-    data: { state: "copying" },
+    copies: previews({ state: "copying" }),
     error: null,
     ...overrides,
   }
@@ -82,9 +105,9 @@ function production(
       asked.calls.push(`stop ${name}`)
       return moved(name, { wanted: "stopped", state: "stopped" })
     },
-    refresh: async () => {
+    refresh: async (name) => {
       asked.refresh += 1
-      return summary()
+      return { ...(branches.find((branch) => branch.name === name) ?? summary()) }
     },
     delete: async () => {
       asked.delete += 1
@@ -116,6 +139,34 @@ async function printed(run: () => Promise<void>): Promise<string> {
   return Bun.stripANSI(output)
 }
 
+/**
+ * What `run` asks a person at a terminal before it goes ahead, answered with `answer`: its question,
+ * and what is lost.
+ */
+async function asksFirst(answer: string, run: () => Promise<void>): Promise<string> {
+  const { stdin, stderr } = process
+  const typed = new PassThrough()
+  const written = new PassThrough()
+  let output = ""
+  written.on("data", (chunk) => {
+    output += String(chunk)
+  })
+
+  Object.defineProperty(process, "stdin", {
+    configurable: true,
+    value: Object.assign(typed, { isTTY: true }),
+  })
+  Object.defineProperty(process, "stderr", { configurable: true, value: written })
+  try {
+    typed.write(`${answer}\n`)
+    await run()
+  } finally {
+    Object.defineProperty(process, "stdin", { configurable: true, value: stdin })
+    Object.defineProperty(process, "stderr", { configurable: true, value: stderr })
+  }
+  return Bun.stripANSI(output)
+}
+
 describe("the branch it acts on", () => {
   test("is the current git branch, and a detached HEAD says it has none", async () => {
     const repository = await mkdtemp(join(tmpdir(), "sixb-git-branch-"))
@@ -135,65 +186,73 @@ describe("the branch it acts on", () => {
 })
 
 describe("sixb branches", () => {
-  // A branch's data and its sandbox stand apart: data copied with nothing running, or running on
-  // a computer with no sandbox. A sandbox that failed stops, and says so until started again.
-  // Guard checks: go back to the single State column in `listBranches` (`commands/branches.ts`),
-  // from `stateWords` alone: the data column is gone. Or check `wanted === "stopped"` before
-  // `state === "failed"` in `stateWords`: a failed start reads "Not running". Or end it on
-  // "Starting" whatever the data: a running branch whose copy failed waits for nothing.
-  test("lists each branch's data and where it runs, in plain words", async () => {
-    const ready = { state: "ready" as const, takenAt: TAKEN_AT }
+  // A branch's data and its preview's sandbox stand apart: data copied with nothing running, or
+  // no sandbox at all. A sandbox that failed stops, and says so until started again. Guard checks:
+  // check `wanted === "stopped"` before `state === "failed"` in `previewWords`
+  // (`commands/branches.ts`): a failed start reads "Not running". Or end it on "Starting" whatever
+  // the data: a running branch whose copy failed waits for nothing.
+  test("lists each preview's data and where it stands, in plain words", async () => {
+    const failed = { state: "failed" as const, error: "The copy ran out of room." }
+    const stopped = { wanted: "stopped" as const, state: "stopped" as const }
     const { api } = production([
-      summary({
-        name: "feature/churn",
-        wanted: "stopped",
-        state: "stopped",
-        attachment: { userId: "usr_bo", machine: "bo-mbp" },
-        data: ready,
-      }),
-      summary({ name: "feature/invoices", state: "ready", data: ready, previewUrl: null }),
-      summary({
-        name: "feature/mine",
-        wanted: "stopped",
-        attachment: { userId: "usr_ada", machine: "ada-mbp" },
-        data: ready,
-      }),
-      summary({ name: "feature/quiet", wanted: "stopped", state: "stopped", data: ready }),
-      summary({ name: "feature/new", wanted: "stopped", state: "stopped" }),
+      summary({ name: "feature/invoices", state: "ready", copies: previews(READY) }),
+      summary({ name: "feature/quiet", ...stopped, copies: previews(READY), previewUrl: null }),
+      summary({ name: "feature/new", ...stopped }),
       summary({ name: "feature/waiting" }),
-      summary({
-        name: "feature/full",
-        wanted: "stopped",
-        state: "stopped",
-        data: { state: "failed", error: "The copy ran out of room." },
-      }),
+      summary({ name: "feature/full", ...stopped, copies: previews(failed) }),
       summary({
         name: "feature/broken",
         wanted: "stopped",
         state: "failed",
-        data: ready,
+        copies: previews(READY),
         error: { message: "There is no branch 'feature/broken' on the remote: push it." },
       }),
-      summary({
-        name: "feature/stuck",
-        state: "stopped",
-        data: { state: "failed", error: "The copy ran out of room." },
-      }),
+      summary({ name: "feature/stuck", state: "stopped", copies: previews(failed) }),
+      summary({ name: "feature/gone", wanted: "deleted", copies: previews({ state: "deleting" }) }),
     ])
 
     const text = await printed(() => runBranches({ action: "list", api: async () => api }))
     const row = (name: string) => text.split("\n").find((line) => line.includes(name)) ?? ""
 
-    expect(text).toMatch(/Branch\s+Production's data\s+Runs\s+Preview/)
-    expect(row("feature/churn")).toMatch(/from 2 h ago\s+On Bo's computer\s+https:\/\/feature-/)
-    expect(row("feature/invoices")).toMatch(/from 2 h ago\s+Running\s+—/)
-    expect(row("feature/mine")).toMatch(/from 2 h ago\s+On your computer/)
-    expect(row("feature/quiet")).toMatch(/from 2 h ago\s+Not running/)
+    expect(text).toMatch(/Branch\s+Copy\s+Production's data\s+Runs\s+Address/)
+    expect(row("feature/invoices")).toMatch(/Preview\s+from 2 h ago\s+Running\s+https:\/\/feature-/)
+    expect(row("feature/quiet")).toMatch(/Preview\s+from 2 h ago\s+Not running\s+—/)
     expect(row("feature/new")).toMatch(/Copying\s+Not running/)
     expect(row("feature/waiting")).toMatch(/Copying\s+Waiting for its data/)
     expect(row("feature/full")).toMatch(/Copy failed\s+Not running/)
     expect(row("feature/broken")).toMatch(/from 2 h ago\s+Needs attention/)
     expect(row("feature/stuck")).toMatch(/Copy failed\s+Needs attention/)
+    expect(row("feature/gone")).toMatch(/Deleting\s+Deleting/)
+  })
+
+  // One row per copy: the preview's, each person's and each conversation's, which never meet.
+  // Guard checks, in `listBranches`: list the preview's copy alone (Ada finds neither hers nor
+  // Bo's); or read `previewWords` for every copy (hers reads "Running" with nothing on it).
+  test("lists everyone's copies of a branch, whose each is and where it runs", async () => {
+    const on = (userId: string, machine: string) => ({ data: READY, runtime: { userId, machine } })
+    const agent = (threadId: string) => ({ kind: "agent" as const, threadId })
+    const { api } = production([
+      summary({
+        state: "ready",
+        copies: [
+          ...previews(READY),
+          copy(ADA, on("usr_ada", "ada-mbp")),
+          copy(BO, { data: READY }),
+          copy(agent("thr_1"), on("usr_ada", "agent-box")),
+          copy(agent("thr_2"), { requestedBy: "usr_bo" }),
+        ],
+      }),
+    ])
+
+    const text = await printed(() => runBranches({ action: "list", api: async () => api }))
+    const rows = text.split("\n").filter((line) => line.includes("feature/churn"))
+
+    expect(rows).toHaveLength(5)
+    expect(rows[0]).toMatch(/Preview\s+from 2 h ago\s+Running\s+https:/)
+    expect(rows[1]).toMatch(/Yours\s+from 2 h ago\s+On ada-mbp\s+—/)
+    expect(rows[2]).toMatch(/Bo\s+from 2 h ago\s+Not running\s+—/)
+    expect(rows[3]).toMatch(/Your agent\s+from 2 h ago\s+On agent-box\s+—/)
+    expect(rows[4]).toMatch(/Bo's agent\s+Copying\s+Not running\s+—/)
   })
 
   // Without a sandbox, production still copies its data, and a computer runs the branch: the
@@ -209,7 +268,7 @@ describe("sixb branches", () => {
 
     const text = await printed(() => runBranches({ action: "list", api: async () => api }))
 
-    expect(text).toMatch(/feature\/churn\s+Copying\s+Not running/)
+    expect(text).toMatch(/feature\/churn\s+Preview\s+Copying\s+Not running/)
     expect(text).toContain(
       "Production can't run a branch in a sandbox: it needs a sandbox factory: pass one to createSixb({ sandboxes }). 'sixb dev --branch' runs one on your computer."
     )
@@ -224,18 +283,19 @@ describe("sixb branches", () => {
     expect(empty).not.toContain("in a sandbox")
   })
 
-  // Guard check: name the machine as a person (`On ${machine}'s computer`): the list reads
-  // "On bo-mbp's computer".
-  test("names the machine alone when production gives no name for its person", async () => {
+  // Guard check: fall back on the user's id in `personWords`: the list reads "usr_bo".
+  test("says a copy is someone's when production gives no name for its person", async () => {
     const { api } = production([
-      summary({ state: "stopped", attachment: { userId: "usr_bo", machine: "bo-mbp" } }),
+      summary({
+        copies: [copy(BO, { data: READY, runtime: { userId: "usr_bo", machine: "bo-mbp" } })],
+      }),
     ])
     api.personName = async () => null
 
     const text = await printed(() => runBranches({ action: "list", api: async () => api }))
 
-    expect(text).toContain("On bo-mbp")
-    expect(text).not.toContain("bo-mbp's computer")
+    expect(text).toMatch(/feature\/churn\s+Someone\s+from 2 h ago\s+On bo-mbp/)
+    expect(text).not.toContain("usr_bo")
   })
 
   // Guard check: return true from `confirm` without a terminal: a script deletes a branch it
@@ -262,6 +322,46 @@ describe("sixb branches", () => {
       runBranches({ action: "delete", name: "feature/churn", yes: true, api: async () => api })
     )
     expect(asked.delete).toBe(1)
+  })
+
+  // A delete drops everyone's copies, a running one's under it: whoever deletes reads whose runs
+  // end. A refresh takes the preview's alone. Guard checks, in `commands/branches.ts`: drop
+  // `stopping` from `deleteBranch`: Bo's run ends with nobody told. Or keep the preview's own
+  // runtime in `running`: the preview reads as a person's run.
+  test("names the runs a delete stops, and says a refresh changes nobody else's copy", async () => {
+    const { api, asked } = production([
+      summary({
+        copies: [
+          copy(
+            { kind: "preview" },
+            { data: READY, runtime: { userId: "usr_ada", machine: "sandbox-1" } }
+          ),
+          copy(ADA, { data: READY, runtime: { userId: "usr_ada", machine: "ada-mbp" } }),
+          copy(BO, { data: READY, runtime: { userId: "usr_bo", machine: "bo-mbp" } }),
+          copy({ kind: "person", userId: "usr_cy" }, { data: READY }),
+        ],
+      }),
+    ])
+
+    const deleting = await asksFirst("n", () =>
+      runBranches({ action: "delete", name: "feature/churn", api: async () => api })
+    )
+    const refreshing = await asksFirst("n", () =>
+      runBranches({ action: "refresh", name: "feature/churn", api: async () => api })
+    )
+
+    expect(deleting).toContain("Delete feature/churn next to production?")
+    expect(deleting).toContain("every copy of production on it")
+    expect(deleting.match(/\S.* stops\./g)).toEqual([
+      "Your run on ada-mbp stops.",
+      "Bo's run on bo-mbp stops.",
+    ])
+    expect(refreshing).toContain("Refresh feature/churn's preview from production?")
+    expect(refreshing).toContain("Nobody else's copy changes")
+    expect(refreshing).not.toContain("stops.")
+
+    // Answered no: nothing was asked of production.
+    expect(asked).toMatchObject({ refresh: 0, delete: 0 })
   })
 
   // Production starts or stops only a branch it has. Guard check: go back to "No branch runs next
@@ -399,8 +499,8 @@ describe("sixb preview", () => {
     }
 
     // Production copies its data, then starts the branch's code.
-    const ready = { state: "ready" as const, takenAt: NOW.toISOString() }
-    const steps = [{}, { data: ready }, { data: ready, state: "ready" as const }]
+    const copied = { copies: previews(READY) }
+    const steps = [{}, copied, { ...copied, state: "ready" as const }]
     let polls = 0
     const text = await preview(api, () => {
       const step = steps[Math.min(polls++, steps.length - 1)]
@@ -417,15 +517,14 @@ describe("sixb preview", () => {
   // and leaves one that holds as it is. Guard check: create only a branch the listing lacks, in
   // `started`: a stopped branch is started without it.
   test("creates then starts a stopped branch, and leaves one that serves as it is", async () => {
-    const ready = { state: "ready" as const, takenAt: NOW.toISOString() }
-    const branches = [summary({ wanted: "stopped", state: "stopped", data: ready })]
+    const branches = [summary({ wanted: "stopped", state: "stopped", copies: previews(READY) })]
     const stopped = production(branches)
     await preview(stopped.api, () => {
       if (branches[0]?.wanted === "running") branches[0] = { ...branches[0], state: "ready" }
     })
     expect(stopped.asked.calls).toEqual(["create feature/churn", "start feature/churn"])
 
-    const serving = production([summary({ state: "ready", data: ready })])
+    const serving = production([summary({ state: "ready", copies: previews(READY) })])
     await preview(serving.api)
     expect(serving.asked.calls).toEqual([])
   })
@@ -446,7 +545,14 @@ describe("sixb preview", () => {
       if (branches[0]) {
         branches[0] = {
           ...branches[0],
-          data: { state: "failed", error: "The copy ran out of room on production's database." },
+          // Bo's own copy holds: only the preview's says whether it can start.
+          copies: [
+            copy(BO, { data: READY }),
+            ...previews({
+              state: "failed",
+              error: "The copy ran out of room on production's database.",
+            }),
+          ],
         }
       }
     })
@@ -454,7 +560,7 @@ describe("sixb preview", () => {
     expect((error as CliError).body).toMatchObject({
       code: "branch.failed",
       message:
-        "Production could not branch feature/churn's data: The copy ran out of room on production's database.",
+        "Production could not copy its data for feature/churn: The copy ran out of room on production's database.",
       hint: "Run 'sixb preview' again to try once more.",
     })
     // At its next look, not at its deadline.
@@ -477,16 +583,13 @@ describe("sixb preview", () => {
       code: "branch.unavailable",
       message:
         "Production can't run a branch's preview: it needs a sandbox provider in sixb.config.ts.",
-      hint: "Run 'sixb dev --branch' to run it on this computer.",
+      hint: "Run 'sixb dev --branch feature/churn' to run it on this computer.",
     })
     expect(asked.calls).toEqual([])
   })
 
-  // `sixb dev --branch` signed one browser in, once, within a minute; its sessions end at 4 h.
-  // Production refuses a branch a computer runs: the supervisor that runs it here hands out
-  // another link. Red check: drop the `here` case from `runPreview`: production is asked, and
-  // refuses, naming this computer.
-  test("asks the sixb dev --branch running it here for another link, never production", async () => {
+  /** This computer's `sixb dev --branch` on feature/churn, whose sign-in answers as `answer`. */
+  function runningHere(answer: () => Response) {
     const asked: { secret: string | null; path: string }[] = []
     const door = Bun.serve({
       hostname: "127.0.0.1",
@@ -496,16 +599,11 @@ describe("sixb preview", () => {
           secret: request.headers.get(HERE_SIGN_IN_SECRET_HEADER),
           path: new URL(request.url).pathname,
         })
-        return Response.json({ url: "http://localhost:4100/auth/branch-handover?code=2" })
+        return answer()
       },
     })
     cleanups.push(async () => door.stop(true))
-    const { api } = production([
-      summary({ state: "ready", attachment: { userId: "usr_ada", machine: "ada-mbp" } }),
-    ])
-    api.signIn = async () => {
-      throw new Error("Production signs nobody into a branch a computer runs.")
-    }
+
     const here: BranchHere = {
       branch: "feature/churn",
       productionApiUrl: "https://api.shop.test",
@@ -513,48 +611,80 @@ describe("sixb preview", () => {
       pid: process.pid,
       signIn: { url: `http://127.0.0.1:${door.port}/sign-in`, secret: "s3cret" },
     }
+    return { here: async (name: string) => (name === here.branch ? here : null), asked }
+  }
+
+  // `sixb dev --branch` signed one browser in, once, within a minute; its sessions end at 4 h. The
+  // supervisor that runs the branch here hands out another link, and production, which runs none
+  // of this, is asked nothing. Guard check: drop the `local` case from `runPreview`: the hosted
+  // preview opens, on data Ada didn't write.
+  test("opens the sixb dev --branch running here with --local, without asking production", async () => {
+    const { here, asked } = runningHere(() =>
+      Response.json({ url: "http://localhost:4100/auth/branch-handover?code=2" })
+    )
+    let production = 0
 
     const text = await printed(() =>
       runPreview({
         name: "feature/churn",
-        api: async () => api,
+        local: true,
+        api: async () => {
+          production += 1
+          throw new Error("Production has no part in this.")
+        },
         open: async () => false,
-        here: async (name) => (name === "feature/churn" ? here : null),
+        here,
       })
     )
 
     expect(asked).toEqual([{ secret: "s3cret", path: "/sign-in" }])
+    expect(production).toBe(0)
     expect(text).toContain("Open this link to sign into feature/churn")
     expect(text).toContain("http://localhost:4100/auth/branch-handover?code=2")
+    expect(text).toContain("run 'sixb preview feature/churn --local' again for another")
   })
 
-  test("says why the sixb dev --branch running it here did not sign you in", async () => {
-    const door = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch: () =>
-        Response.json(
-          { error: "no app of the branch serves on this computer yet." },
-          { status: 503 }
-        ),
-    })
-    cleanups.push(async () => door.stop(true))
-    const { api } = production([])
-
-    const error = await runPreview({
-      name: "feature/churn",
-      api: async () => api,
-      open: async () => false,
-      here: async () => ({
-        branch: "feature/churn",
-        productionApiUrl: "https://api.shop.test",
-        apiOrigin: "http://127.0.0.1:4101",
-        pid: process.pid,
-        signIn: { url: `http://127.0.0.1:${door.port}/sign-in`, secret: "s3cret" },
+  // The two run on two copies: `sixb preview` means the one people share, whatever runs here.
+  // Guard check: ask `here` whatever `local` says in `runPreview`, as when a branch had one copy.
+  test("opens the hosted preview without --local, even while the branch runs here", async () => {
+    const { here, asked } = runningHere(() => Response.json({ url: "http://localhost:4100/x" }))
+    const { api } = production([
+      summary({
+        state: "ready",
+        copies: [
+          ...previews(READY),
+          copy(ADA, { data: READY, runtime: { userId: "usr_ada", machine: "ada-mbp" } }),
+        ],
       }),
-    }).catch((caught: unknown) => caught)
+    ])
 
-    expect(String(error)).toContain(
+    const text = await printed(() =>
+      runPreview({ name: "feature/churn", api: async () => api, open: async () => false, here })
+    )
+
+    expect(text).toContain("https://feature-churn.preview.shop.dev/auth/x?code=1")
+    expect(text).toContain("run 'sixb preview feature/churn' again for another")
+    expect(asked).toEqual([])
+  })
+
+  test("says why --local opened nothing: no run here, or one that did not sign you in", async () => {
+    const { here } = runningHere(() =>
+      Response.json({ error: "no app of the branch serves on this computer yet." }, { status: 503 })
+    )
+    const local = (name: string) =>
+      runPreview({
+        name,
+        local: true,
+        api: async () => production([]).api,
+        open: async () => false,
+        here,
+      }).catch((caught: unknown) => caught)
+
+    expect(((await local("feature/quiet")) as CliError).body).toMatchObject({
+      message: "feature/quiet doesn't run on this computer.",
+      hint: "Run 'sixb dev --branch feature/quiet' to run it here, or 'sixb preview feature/quiet' to open its preview.",
+    })
+    expect(String(await local("feature/churn"))).toContain(
       "did not sign you in: no app of the branch serves on this computer yet."
     )
   })

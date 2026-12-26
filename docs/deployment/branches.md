@@ -1,22 +1,27 @@
 # Branches next to production
 
-Give a git branch of your project a copy of production's data, as it is when the branch is
-created, and run the branch's code on it: on your computer with `sixb dev --branch`, or in a
-sandbox next to production, with a preview people open. Production's data is never changed by the
-framework on a branch: the branch's data lives inside production's own storage, apart from
-production's, and what the branch writes stays there.
+Run a git branch of your project on a copy of production's data: on your computer with
+`sixb dev --branch`, or in a preview people open. Each gets **a copy of its own**, so your local
+work, a colleague's and the preview go on side by side and never meet. Sixb never changes
+production's data on a branch: the copies live inside production's own storage, apart from
+production's data, and what a branch writes stays in its copy.
 
-## What a branch holds
+| | Code | Data |
+|---|---|---|
+| Preview | What you pushed | The preview's copy |
+| `sixb dev --branch` | Your local files | Your own copy |
 
-All of production's data at one moment, not narrowed to the person who creates it: every object,
-marked properties included, every link and member, every dataset and uploaded file. Creating a
-branch takes `can.manage(project.source)`: grant it only to people trusted with all of it.
+## What a copy holds
 
-| Data | On a branch |
+All of production's data at one moment, not narrowed to the person who asks for it: every object,
+marked properties included, every link and member, every dataset and uploaded file. Asking for one
+takes `can.manage(project.source)`: grant it only to people trusted with all of it.
+
+| Data | In a copy |
 |---|---|
-| Objects (`@sixb/pg`) | Copied into a schema of production's database, owned by a role of the branch's own |
+| Objects (`@sixb/pg`) | Copied into a schema of production's database, owned by a role of its own |
 | Datasets (`@sixb/ducklake`) | A catalog of its own beside production's. It reads production's files in place and writes its own to a folder of its own |
-| Uploaded files | Read from production's storage in place; new ones go to a folder of the branch's own |
+| Uploaded files | Read from production's storage in place; new ones go to a folder of its own |
 | Sessions, access tokens, connections, agent threads, run history | Not taken: they stay in production |
 
 A branch runs with production's configuration and values: the same database login, the same
@@ -70,13 +75,13 @@ sixb serve worker branches
 
 | Needs | Why |
 |---|---|
-| `@sixb/pg`, PostgreSQL 16+, with a login that may `CREATEROLE` | Production creates and drops each branch's role. Managed admin users such as `doadmin` may |
+| `@sixb/pg`, PostgreSQL 16+, with a login that may `CREATEROLE` | Production creates and drops each copy's role. Managed admin users such as `doadmin` may |
 | `@sixb/ducklake` for datasets, and a blob storage that supports branches | They branch what they hold |
 | For previews: `source`, and `@sixb/sandboxes-vercel` or `@sixb/sandboxes-smolvm` | A branch's preview serves from it. smolvm also needs a [preview domain](#use-a-branch-in-the-browser). Production refuses `@sixb/sandboxes-local`, which would run branches on its own host |
 | The sandbox factory's `auth` for a private repository | `githubApp(...)`, or `githubOAuth(...)`, which clones as the branch's creator. smolvm cannot clone with it, so production refuses that pair |
 | Production's values on the worker | A branch gets the project's `.env` (`sixb env pull --env prod` writes one) and every variable `sixb.env.ts` declares that the worker's environment sets |
 | A sandbox recipe without `env` | A branch runs with production's values only |
-| Production's database and storage reachable from the sandbox | On Vercel, from Vercel's addresses. Use a direct connection: a pooler bound to one user (DigitalOcean's pools) refuses the branch's role |
+| Production's database and storage reachable from the sandbox | On Vercel, from Vercel's addresses. Use a direct connection: a pooler bound to one user (DigitalOcean's pools) refuses the copy's role |
 | Bun 1.4.2+ in the sandbox | Boot it from the [Sixb agent image](https://github.com/sixb-ai/sixb/tree/main/sandboxes/agent-image#use-with-a-sandbox-provider); otherwise the branch installs Bun first |
 | `SIXB_PUBLIC_ORIGIN` on the worker (optional) | Production's web origin, which every page of a branch links back to |
 
@@ -87,21 +92,21 @@ Signed in to production (`sixb login <production api url>`), from your project's
 | I want to… | I type |
 |---|---|
 | Code on my local dev data | `sixb dev`, unchanged |
-| Code on production's data, on a branch | `sixb dev --branch` (the current git branch), or `sixb dev --branch <name>`: creates the branch first when there is none |
-| A branch's data, nothing running | `sixb branches create [name]` |
-| Run it in its sandbox, from what I pushed | `sixb branches start [name]`; `sixb branches stop [name]` stops it there, its data stays |
-| See what I pushed | `git push`: a started preview reloads |
-| Open the preview, signed in | `sixb preview [name]`: creates and starts the branch when needed |
+| Code on production's data | `sixb dev --branch` (the current git branch), or `sixb dev --branch <name>` |
+| Take fresh data for it | `sixb dev --branch --refresh`: what you wrote to your copy goes |
+| A preview of what I pushed, signed in | `sixb preview [name]`: creates and starts it when needed |
+| Update the preview | `git push`: a started one reloads |
+| Create, start or stop a preview | `sixb branches create\|start\|stop [name]` |
+| Fresh data for the preview | `sixb branches refresh [name]`: what it wrote goes |
 | Query the branch from the CLI | `sixb use <branch>`, then `sixb objects list`…; back: `sixb use production` |
-| Fresh data | `sixb branches refresh [name]`: what the branch wrote goes |
-| List, delete | `sixb branches`, `sixb branches delete [name]` |
+| List branches and their copies, delete one | `sixb branches`, `sixb branches delete [name]`: everyone's copies go with it |
 
-## Run your code on a branch's data
+## Run your code on production's data
 
 ```txt
 $ sixb dev --branch
 [SixbDev] Reading production's values…
-[SixbDev] Attaching feature/churn to this computer…
+[SixbDev] Opening your copy of feature/churn…
 [SixbDev] Copying production's data…
 [SixbDev] ▰ feature/churn · production's data from just now
 
@@ -109,19 +114,11 @@ $ sixb dev --branch
   api      http://localhost:3000/api
 
 ^C
-[SixbDev] Handed feature/churn back: its data stays next to production.
+[SixbDev] Your copy of feature/churn stays next to production: run `sixb dev --branch feature/churn` to go on with it.
 ```
 
-When the branch's preview is started, `sixb dev --branch` also says where it is and each push it
-will run once you stop:
-
-```txt
-[SixbDev] Preview: https://feature-churn-a3e71090.shop-preview.dev · paused while you run here
-[SixbDev] Pushed 4975148 · the preview runs it when you stop.
-^C
-[SixbDev] Handed feature/churn back: its preview runs your last push again.
-```
-
+- The first run makes your copy, within minutes; the next ones open it again, with what you wrote.
+  Nobody else runs on it, and the branch's preview goes on beside it.
 - **Your computer connects to production's services itself**, with production's values read from
   the project's env source (`sixb.env.ts`) with your own sign-in to it, kept in memory. A project
   without an env source cannot run a branch locally.
@@ -129,15 +126,12 @@ will run once you stop:
   reaches it. The lake and the uploaded files must be on object storage, with a DuckLake catalog in
   PostgreSQL: a lake or files on production's own disk cannot be reached from your computer. When a
   host is out of reach, `sixb dev --branch` names it.
-- `sixb dev --branch` opens the app signed in as you, as production does on the preview: your
-  roles apply. The link works once; `sixb preview` hands you another while the branch runs on
-  your computer, and the page says so when you are signed out. `--desktop` does not open a branch.
-- It needs no push and no sandbox, and creates the branch when there is none. A started preview
-  pauses while your computer runs the branch, and `ctrl+c` hands it back, on your last push: push
-  before you stop.
-- Another computer running it is named; `--take-over` moves it to yours, and theirs stops within
-  20 seconds. A refresh, a delete or a takeover stops yours, and says why. Stopping the preview
-  doesn't.
+- It opens the app signed in as you, as production does on the preview: your roles apply. The link
+  works once; `sixb preview --local` hands you another, and the page says so when you are signed
+  out. `--desktop` does not open a branch.
+- It needs no push and no sandbox.
+- Your copy runs on one computer at a time: a second one is refused, naming the first. One that
+  crashed lets go within a minute.
 - Your project's own `fetch` calls and the agent's web tools go out from your computer.
 - Plain `sixb dev` stays on your local dev data, and says once when the git branch is also a
   branch next to production.
@@ -162,8 +156,8 @@ Commands go to shop again
 
 - Every command says where it goes on stderr while it isn't production; `--json` output stays the
   command's alone.
-- While `sixb dev --branch` runs the branch on this computer, commands go to it there. While
-  someone else's computer runs it, they say so and fail.
+- While `sixb dev --branch` runs the branch on this computer, commands go to your copy there. The
+  rest of the time they go to the preview, and say so when it doesn't run.
 - Production signs the CLI in for you; your production sign-in never reaches the branch. A
   personal access token limited to some of your groups is refused.
 - `--api-url`, `SIXB_API_URL` and `--token` always reach production.
@@ -171,11 +165,11 @@ Commands go to shop again
 ## From code
 
 ```ts
-await sixb.branches.create("feature/invoices")  // branch production's data
+await sixb.branches.create("feature/invoices")  // its preview gets a copy of production's data
 await sixb.branches.start("feature/invoices")   // run it in its sandbox, from what you pushed
-await sixb.branches.refresh("feature/invoices") // branch it again: what the branch wrote goes
+await sixb.branches.refresh("feature/invoices") // a new copy: what the preview wrote goes
 await sixb.branches.stop("feature/invoices")    // stop its sandbox: its data stays
-await sixb.branches.delete("feature/invoices")  // its sandbox and its data go
+await sixb.branches.delete("feature/invoices")  // its sandbox and everyone's copies go
 const { url } = await sixb.branches.signIn("feature/invoices") // open within a minute, signed in
 ```
 
@@ -183,22 +177,22 @@ The API has the same: `GET /api/branches`, `POST /api/branches` with `{ name }`,
 `POST /api/branches/start`, `/refresh`, `/stop`, `DELETE /api/branches?name=…` and
 `POST /api/branches/sign-in`. Each takes `can.manage(project.source)`.
 
-- A branch's data is ready within minutes: `data.state` reads `copying`, then `ready`, or
-  `failed` with why, until it is created or refreshed again. A started branch's preview runs once
-  its data is ready.
+- Each branch lists its `copies`. One is ready within minutes: its `data.state` reads `copying`,
+  then `ready`, or `failed` with why, until it is asked for again. A started preview runs once its
+  copy is ready.
 - Push the branch before you start it: a name the remote never had fails its preview, and says so.
-- A production process branches two at a time, one per person: the next one waits.
+- A branch worker makes two copies at a time, one per person: the next one waits.
 
 ## Use a branch in the browser
 
-**Console › Branches** lists the branches with their state, how old their data is and who created
-each. **New branch** creates one, and starts its preview unless you untick it. **Start** runs a
-branch in its sandbox, **Open** signs you into it in a new tab; the menu refreshes, stops or
-deletes it.
+**Console › Branches** lists each branch's preview with its state, how old its data is and who
+created it, then the copies people run it on. **New branch** creates one, and starts its
+preview unless you untick it. **Start** runs a preview in its sandbox, **Open** signs you into it in
+a new tab; the menu refreshes, stops or deletes it.
 Every page of a branch's app opens under a thin bar: the branch, how old its data is, and **Back to
 production**.
 
-You sign in from production only (**Open**, `sixb preview`, `sixb use`): the one-time link works
+You sign into a preview from production only (**Open**, `sixb preview`, `sixb use`): the one-time link works
 once, for you, within a minute, and lets you in as production has you now. A branch's session
 lasts 4 hours at most.
 
@@ -221,7 +215,7 @@ A branch starts on the shapes production's objects fit. Its own start, `sixb dev
 preview, checks its copy against its code as a deploy does, and runs the migrations its code adds
 ([Migrations](../ontology/migrations.md)):
 
-- They rewrite the branch's data only. Production's objects, and the migrations it has run, stay.
+- They rewrite its copy only. Production's objects, and the migrations it has run, stay.
 - A change no migration covers is a warning, as in `sixb dev`: the branch starts, and the migration
   runs once you add it.
 - A migration run production left open goes with the copy, and the branch finishes it on its own.
@@ -230,13 +224,18 @@ preview, checks its copy against its code as a deploy does, and runs the migrati
 
 ## Limits
 
+Each copy takes the room of production's objects in its database: datasets and uploaded files are
+read in place.
+
 | When | The branch |
 |---|---|
 | You push | Its started preview reloads the code within about 10 seconds, and installs again when `package.json` or a lockfile changed. Its data stays |
 | Nobody uses it for 20 minutes | Its preview stops. Its data stays |
 | A deploy drains its worker | Its preview stops, and starts again on the next worker |
-| Nobody uses it for 14 days | Is deleted, data and all |
-| Its git branch is deleted | Is deleted. A merge alone deletes nothing |
+| You don't run it for 7 days | Your copy is deleted |
+| Nobody uses it for 14 days | Is deleted, with all of its copies |
+| Its git branch is deleted | Is deleted, with all of its copies. A merge alone deletes nothing |
+| Someone loses `can.manage(project.source)` | Their copies are deleted |
 | Its preview's checkout fails | The preview fails with the step and its output (clone, install: 10 minutes each). Its data stays |
 | Vercel ends its session at your plan's limit | Its preview stops, and says so |
 | A request runs long | It has 30 s to start answering and 5 min to finish; a WebSocket lasts an hour |

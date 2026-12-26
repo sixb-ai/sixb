@@ -26,7 +26,7 @@ import { SyncRunDispatcher } from "../../src/syncs/run-dispatch"
 import { createTestSixb } from "../../src/testing"
 import { rejectionOf } from "../connector-connections.fixture"
 import { onBranch } from "../helpers/branchable"
-import { ON_BRANCH } from "../helpers/on-branch"
+import { ON_BRANCH, ON_BRANCH_COPY } from "../helpers/on-branch"
 import { createTestRuntimeDeps, waitFor } from "../test-runtime-deps"
 
 // What a branch refuses, in a process on the branch as production starts one (`SIXB_BRANCH` set
@@ -65,8 +65,9 @@ describe("a host on a branch", () => {
   test("is what the host and every execution read as `branch`", async () => {
     const host = await branchHost({ ontology: [Invoice] })
 
-    expect(host.branch).toEqual({ name: ON_BRANCH })
-    expect(createTestSixb(host).branch).toEqual({ name: ON_BRANCH })
+    const branch = { name: ON_BRANCH, copy: ON_BRANCH_COPY }
+    expect(host.branch).toEqual(branch)
+    expect(createTestSixb(host).branch).toEqual(branch)
   })
 
   // A provider `branches.open` returned has no `branches`: one that has them is production's own.

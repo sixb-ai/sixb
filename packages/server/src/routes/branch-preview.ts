@@ -1,5 +1,5 @@
 import type { SixbHostView } from "@sixb/core"
-import { BRANCH_KEY_HEADER, liveAttachment, previewNamespaceOf } from "@sixb/core/internal/branches"
+import { BRANCH_KEY_HEADER, previewNamespaceOf } from "@sixb/core/internal/branches"
 import {
   type ForwardedHandshake,
   type ForwardedSocket,
@@ -89,16 +89,11 @@ export class BranchPreview {
     const branch = await this.lookup(namespace)
     if (!branch || branch.wanted === "deleted") return noBranch()
 
-    // One runtime per branch: while someone's machine runs it, its preview has nothing to serve.
-    const attachment = liveAttachment(branch)
-    if (attachment) {
-      const name = await this.personName(attachment.userId)
-      return onTheirMachine(name, branch.wanted === "running")
-    }
     if (branch.wanted !== "running") return notRunning()
-    // Nothing starts without its data: it waits for someone to ask for another copy.
-    if (branch.copyError !== null) return copyFailed()
-    if (branch.state !== "ready" || !branch.url) return starting()
+    if (branch.state !== "ready" || !branch.url) {
+      // Nothing starts without its copy: a failed one waits for someone to ask for another.
+      return (await this.copyFailed(branch.name)) ? copyFailed() : starting()
+    }
 
     const release = this.acquire()
     if (!release) return busy()
@@ -161,12 +156,12 @@ export class BranchPreview {
     return branch
   }
 
-  /** How people know someone: their name, else their email. */
-  private async personName(userId: string): Promise<string | null> {
-    const user = await this.host.storage.auth?.users
-      .getById({ projectId: this.host.id, id: userId })
-      .catch(() => null)
-    return user?.displayName || user?.email || null
+  /** Whether production failed to copy its data for the preview. */
+  private async copyFailed(branch: string): Promise<boolean> {
+    const copies = await this.host.storage.hostedBranches
+      ?.listCopies({ projectId: this.host.id, branch })
+      .catch(() => [])
+    return copies?.some((copy) => copy.holder.kind === "preview" && copy.error !== null) ?? false
   }
 
   /** A slot for one request or socket, or null when branches hold them all. */
@@ -240,16 +235,6 @@ function copyFailed(): Response {
     "This branch's copy of production's data failed. Whoever works on it can try again from production.",
     { status: 503, headers: { "cache-control": "no-store" } }
   )
-}
-
-/** A started branch comes back here once that computer stops; one never started doesn't. */
-function onTheirMachine(name: string | null, started: boolean): Response {
-  const whose = name ? `${name}'s computer` : "someone's computer"
-  const back = started ? " It comes back here when they stop." : ""
-  return new Response(`This branch is running on ${whose}.${back}`, {
-    status: 503,
-    headers: { "cache-control": "no-store", "retry-after": "30" },
-  })
 }
 
 function busy(): Response {

@@ -14,12 +14,12 @@ import {
   addAgentThreadParticipants,
   addArtifactComment,
   addConnectorConnection,
-  attachBranch,
   cancelAgentRun,
   cancelAgentRunById,
   cancelWorkflowRun,
   captureActivity,
   clearArtifactState,
+  closeBranchCopy,
   completeFileUpload,
   countObjects,
   createAgentThread,
@@ -32,6 +32,7 @@ import {
   createAuthServiceAccount,
   createAuthServiceAccountAccessToken,
   createBranch,
+  createBranchCopy,
   createDeviceAuthorization,
   createFileUpload,
   decideAgentApproval,
@@ -41,6 +42,7 @@ import {
   deleteArtifactComment,
   deleteArtifactStateValue,
   deleteBranch,
+  deleteBranchCopy,
   disableAuthServiceAccount,
   disconnectConnectorConnection,
   editAgentThreadMessage,
@@ -129,6 +131,7 @@ import {
   getWorkflowRunFileContent,
   holdAgentComputerSession,
   issueSharedAccessGrant,
+  keepBranchCopyOpen,
   listActionRuns,
   listActions,
   listActivityConnections,
@@ -189,6 +192,7 @@ import {
   moveAgentThreadToCloud,
   moveAgentThreadToComputer,
   type Options,
+  openBranchCopy,
   postAgentThreadMessage,
   printArtifactPdf,
   queryObjectLinks,
@@ -199,9 +203,7 @@ import {
   refreshAuthSession,
   refreshBranch,
   releaseAgentComputerSession,
-  releaseBranchAttachment,
   removeAgentThreadParticipant,
-  renewBranchAttachment,
   requestAction,
   requestPipelineRun,
   requestSyncRun,
@@ -265,9 +267,6 @@ import type {
   AddConnectorConnectionData,
   AddConnectorConnectionError,
   AddConnectorConnectionResponse,
-  AttachBranchData,
-  AttachBranchError,
-  AttachBranchResponse,
   CancelAgentRunByIdData,
   CancelAgentRunByIdError,
   CancelAgentRunByIdResponse,
@@ -283,6 +282,9 @@ import type {
   ClearArtifactStateData,
   ClearArtifactStateError,
   ClearArtifactStateResponse,
+  CloseBranchCopyData,
+  CloseBranchCopyError,
+  CloseBranchCopyResponse,
   CompleteFileUploadData,
   CompleteFileUploadError,
   CompleteFileUploadResponse,
@@ -316,6 +318,9 @@ import type {
   CreateAuthServiceAccountData,
   CreateAuthServiceAccountError,
   CreateAuthServiceAccountResponse,
+  CreateBranchCopyData,
+  CreateBranchCopyError,
+  CreateBranchCopyResponse,
   CreateBranchData,
   CreateBranchError,
   CreateBranchResponse,
@@ -343,6 +348,9 @@ import type {
   DeleteArtifactStateValueData,
   DeleteArtifactStateValueError,
   DeleteArtifactStateValueResponse,
+  DeleteBranchCopyData,
+  DeleteBranchCopyError,
+  DeleteBranchCopyResponse,
   DeleteBranchData,
   DeleteBranchError,
   DeleteBranchResponse,
@@ -606,6 +614,9 @@ import type {
   IssueSharedAccessGrantData,
   IssueSharedAccessGrantError,
   IssueSharedAccessGrantResponse,
+  KeepBranchCopyOpenData,
+  KeepBranchCopyOpenError,
+  KeepBranchCopyOpenResponse,
   ListActionRunsData,
   ListActionRunsError,
   ListActionRunsResponse,
@@ -773,6 +784,9 @@ import type {
   MoveAgentThreadToComputerData,
   MoveAgentThreadToComputerError,
   MoveAgentThreadToComputerResponse,
+  OpenBranchCopyData,
+  OpenBranchCopyError,
+  OpenBranchCopyResponse,
   PostAgentThreadMessageData,
   PostAgentThreadMessageError,
   PostAgentThreadMessageResponse,
@@ -802,14 +816,8 @@ import type {
   RefreshBranchResponse,
   ReleaseAgentComputerSessionData,
   ReleaseAgentComputerSessionError,
-  ReleaseBranchAttachmentData,
-  ReleaseBranchAttachmentError,
-  ReleaseBranchAttachmentResponse,
   RemoveAgentThreadParticipantData,
   RemoveAgentThreadParticipantError,
-  RenewBranchAttachmentData,
-  RenewBranchAttachmentError,
-  RenewBranchAttachmentResponse,
   RequestActionData,
   RequestActionError,
   RequestActionResponse,
@@ -3343,7 +3351,7 @@ export const runScheduleMutation = (
 }
 
 /**
- * Delete a branch: its sandbox and its data
+ * Delete a branch: its sandbox, and all of its copies of production
  */
 export const deleteBranchMutation = (
   options?: Partial<Options<DeleteBranchData>>
@@ -3391,9 +3399,9 @@ export const listBranchesOptions = (options?: Options<ListBranchesData>) =>
   })
 
 /**
- * Create a branch of production's data for a git branch
+ * Create a git branch's preview, on its own copy of production
  *
- * Production branches its data, as it is now, in its own providers: the branch reads `copying` until it is done. A branch that exists stays as it is, except one whose copy failed, which is copied again. Nothing runs it yet: start it, or run it on a computer with `sixb dev --branch`.
+ * Production copies its data, as it is now, in its own providers: the preview's copy reads `copying` until it is done. A preview that exists stays as it is, except one whose copy failed, which is copied again. Nothing runs yet: start it.
  */
 export const createBranchMutation = (
   options?: Partial<Options<CreateBranchData>>
@@ -3416,9 +3424,9 @@ export const createBranchMutation = (
 }
 
 /**
- * Run a branch's code in its sandbox, from its pushed git branch
+ * Run a branch's preview in its sandbox, from its pushed git branch
  *
- * The branch runs once its data is copied, and stops after 20 minutes nobody reaches it. A branch whose copy failed waits for a create or a refresh.
+ * It runs once its copy of production is made, which this asks for when there is none or it failed, and stops after 20 minutes nobody reaches it.
  */
 export const startBranchMutation = (
   options?: Partial<Options<StartBranchData>>
@@ -3441,9 +3449,9 @@ export const startBranchMutation = (
 }
 
 /**
- * Branch a branch's data again from production, discarding what it wrote
+ * Copy production again for a branch's preview, discarding what it wrote
  *
- * A computer running the branch stops at its next renewal, and the copy waits for it. A sandbox running it starts again on the new copy.
+ * A running preview starts again on the new copy. The copies people run on their computers stay as they are.
  */
 export const refreshBranchMutation = (
   options?: Partial<Options<RefreshBranchData>>
@@ -3466,7 +3474,7 @@ export const refreshBranchMutation = (
 }
 
 /**
- * Stop a branch's sandbox; its data stays, and a computer running it goes on
+ * Stop a branch's preview, which keeps its data
  */
 export const stopBranchMutation = (
   options?: Partial<Options<StopBranchData>>
@@ -3514,7 +3522,7 @@ export const signIntoBranchMutation = (
 /**
  * Sign a program into a running branch: a one-time code for a branch CLI token
  *
- * The code is good once, within a minute: the program trades it on the branch's `origin`, `POST /api/branch-handover/token` with `{ code, clientName }`, for a bearer token of the branch's that lasts 4 hours at most. Refused with `branch.attached` while a computer runs the branch.
+ * The code is good once, within a minute: the program trades it on the branch's `origin`, `POST /api/branch-handover/token` with `{ code, clientName }`, for a bearer token of the branch's that lasts 4 hours at most.
  */
 export const signIntoBranchFromCliMutation = (
   options?: Partial<Options<SignIntoBranchFromCliData>>
@@ -3541,20 +3549,24 @@ export const signIntoBranchFromCliMutation = (
 }
 
 /**
- * Run a branch on your machine: a lease on it
+ * Delete someone's copy of production on a branch
  *
- * The branch must exist: create it first. While production copies its data, answers 202 with the branch: ask again after `retryAfterMs`, and stop once its data reads `failed`. Then takes a lease for this machine, which stops the branch's sandbox runtime while it lasts; renew it every `renewEveryMs`. The machine runs the branch with production's values, which it reads itself. Another machine's lease is refused with `branch.attached`, unless `takeOver`.
+ * A runtime on it stops within a minute, then production drops it. The preview's copy goes with its branch.
  */
-export const attachBranchMutation = (
-  options?: Partial<Options<AttachBranchData>>
-): UseMutationOptions<AttachBranchResponse, AttachBranchError, Options<AttachBranchData>> => {
+export const deleteBranchCopyMutation = (
+  options?: Partial<Options<DeleteBranchCopyData>>
+): UseMutationOptions<
+  DeleteBranchCopyResponse,
+  DeleteBranchCopyError,
+  Options<DeleteBranchCopyData>
+> => {
   const mutationOptions: UseMutationOptions<
-    AttachBranchResponse,
-    AttachBranchError,
-    Options<AttachBranchData>
+    DeleteBranchCopyResponse,
+    DeleteBranchCopyError,
+    Options<DeleteBranchCopyData>
   > = {
     mutationFn: async (fnOptions) => {
-      const { data } = await attachBranch({
+      const { data } = await deleteBranchCopy({
         ...options,
         ...fnOptions,
         throwOnError: true,
@@ -3566,24 +3578,24 @@ export const attachBranchMutation = (
 }
 
 /**
- * Keep a machine's lease on a branch another minute
+ * Ask for your own copy of production on a branch
  *
- * Answers where the branch's remote stands too, and whether its sandbox runs it once the machine lets go: a push while the machine holds the branch reaches that sandbox's checkout, not the machine. Refused with `branch.attachment_ended` once the lease lapsed, was taken over, or the branch was refreshed or deleted, and with 403 once you may manage branches no more.
+ * You have one per branch, which nobody else's runtime reaches; an agent's is its conversation's. One you have stays as it is, except one that failed, which is copied again. `refresh` takes a new one, refused with `branch.copy_open` while a runtime is on it.
  */
-export const renewBranchAttachmentMutation = (
-  options?: Partial<Options<RenewBranchAttachmentData>>
+export const createBranchCopyMutation = (
+  options?: Partial<Options<CreateBranchCopyData>>
 ): UseMutationOptions<
-  RenewBranchAttachmentResponse,
-  RenewBranchAttachmentError,
-  Options<RenewBranchAttachmentData>
+  CreateBranchCopyResponse,
+  CreateBranchCopyError,
+  Options<CreateBranchCopyData>
 > => {
   const mutationOptions: UseMutationOptions<
-    RenewBranchAttachmentResponse,
-    RenewBranchAttachmentError,
-    Options<RenewBranchAttachmentData>
+    CreateBranchCopyResponse,
+    CreateBranchCopyError,
+    Options<CreateBranchCopyData>
   > = {
     mutationFn: async (fnOptions) => {
-      const { data } = await renewBranchAttachment({
+      const { data } = await createBranchCopy({
         ...options,
         ...fnOptions,
         throwOnError: true,
@@ -3595,22 +3607,76 @@ export const renewBranchAttachmentMutation = (
 }
 
 /**
- * End a machine's lease on a branch: its sandbox, when started, runs its last push
+ * Open your copy of production for a runtime on your machine
+ *
+ * Create the copy first. While production makes it, answers 202 with the copy: ask again after `retryAfterMs`, and stop once its data reads `failed`. The runtime then says it is still there every `keepOpenEveryMs`: production takes it for gone after a minute without a word. A copy a runtime of another machine is on is refused with `branch.copy_open`.
  */
-export const releaseBranchAttachmentMutation = (
-  options?: Partial<Options<ReleaseBranchAttachmentData>>
-): UseMutationOptions<
-  ReleaseBranchAttachmentResponse,
-  ReleaseBranchAttachmentError,
-  Options<ReleaseBranchAttachmentData>
-> => {
+export const openBranchCopyMutation = (
+  options?: Partial<Options<OpenBranchCopyData>>
+): UseMutationOptions<OpenBranchCopyResponse, OpenBranchCopyError, Options<OpenBranchCopyData>> => {
   const mutationOptions: UseMutationOptions<
-    ReleaseBranchAttachmentResponse,
-    ReleaseBranchAttachmentError,
-    Options<ReleaseBranchAttachmentData>
+    OpenBranchCopyResponse,
+    OpenBranchCopyError,
+    Options<OpenBranchCopyData>
   > = {
     mutationFn: async (fnOptions) => {
-      const { data } = await releaseBranchAttachment({
+      const { data } = await openBranchCopy({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      })
+      return data
+    },
+  }
+  return mutationOptions
+}
+
+/**
+ * Say a runtime is still on its copy of production
+ *
+ * Refused with `branch.copy_closed` once the copy was refreshed, deleted or opened again elsewhere, and with 403 once you may manage branches no more: the runtime then stops.
+ */
+export const keepBranchCopyOpenMutation = (
+  options?: Partial<Options<KeepBranchCopyOpenData>>
+): UseMutationOptions<
+  KeepBranchCopyOpenResponse,
+  KeepBranchCopyOpenError,
+  Options<KeepBranchCopyOpenData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    KeepBranchCopyOpenResponse,
+    KeepBranchCopyOpenError,
+    Options<KeepBranchCopyOpenData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const { data } = await keepBranchCopyOpen({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      })
+      return data
+    },
+  }
+  return mutationOptions
+}
+
+/**
+ * Say a runtime left its copy of production, which keeps its data
+ */
+export const closeBranchCopyMutation = (
+  options?: Partial<Options<CloseBranchCopyData>>
+): UseMutationOptions<
+  CloseBranchCopyResponse,
+  CloseBranchCopyError,
+  Options<CloseBranchCopyData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    CloseBranchCopyResponse,
+    CloseBranchCopyError,
+    Options<CloseBranchCopyData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const { data } = await closeBranchCopy({
         ...options,
         ...fnOptions,
         throwOnError: true,
