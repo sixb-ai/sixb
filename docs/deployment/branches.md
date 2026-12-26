@@ -88,8 +88,9 @@ sixb serve worker branches
 
 ## What a branch runs with
 
-**Production's values**: there is nothing to fill in for a branch. Whoever may push to the repository
-and holds the grant is trusted with them.
+**Production's values**: there is nothing to fill in for a branch. `sixb dev --branch` reads them from
+the project's source as you, and a deployed preview on its server, as production does. So whoever may
+push a branch or run one locally is trusted with them.
 
 | | On a branch |
 |---|---|

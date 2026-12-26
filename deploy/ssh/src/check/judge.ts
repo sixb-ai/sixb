@@ -234,7 +234,7 @@ function caddy(facts: HostFacts, user: string | null): DeployCheck {
 
 function settings(
   facts: HostFacts,
-  { settings: source, preview }: JudgeInput,
+  { settings: source }: JudgeInput,
   root: string | null
 ): DeployCheck {
   const folder = root ?? "~/<name>"
@@ -245,7 +245,7 @@ function settings(
     const token = fileFact(facts.get("file.env-token"))
     if (!token || token.size === 0) {
       return fail("settings", "Settings", "no env token: the deploy can't pull .env", {
-        remedy: `Put a read-only token for the project's ${preview ? "preview" : "prod"} values at ${folder}/env-token, mode 600. See ${ENV_TOKEN_DOCS}.`,
+        remedy: `Put a read-only token for the project's prod values at ${folder}/env-token, mode 600. See ${ENV_TOKEN_DOCS}.`,
       })
     }
     return privateMode(token.mode)
@@ -259,7 +259,7 @@ function settings(
   const env = shared ?? fileFact(facts.get("file.legacy-env"))
   if (!env) {
     return fail("settings", "Settings", "no .env on the server", {
-      remedy: `Create ${folder}/shared/.env, mode 600, with the project's ${preview ? "values for previews" : "settings"}.`,
+      remedy: `Create ${folder}/shared/.env, mode 600, with the project's settings.`,
     })
   }
   return privateMode(env.mode)

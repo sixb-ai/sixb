@@ -122,6 +122,11 @@ export const CLI_OPTION_DEFINITIONS = {
     summary: "The file holding the current dev values",
     kind: "string",
   },
+  preview: {
+    syntax: "--preview <branch>",
+    summary: "The preview of this git branch, rather than production",
+    kind: "string",
+  },
   prod: {
     syntax: "--prod <file>",
     summary: "The file holding the current prod values",
@@ -216,14 +221,6 @@ interface CommandNode {
   readonly maximumPositionals?: number
   /** Everything after the first positional is a positional too, passed on untouched. */
   readonly passthrough?: boolean
-}
-
-/** `--preview` on a command that acts on a deployment. */
-const OF_A_PREVIEW: CommandNode["optionHelp"] = {
-  preview: {
-    syntax: "--preview <branch>",
-    summary: "The preview of this git branch, rather than production",
-  },
 }
 
 const commandTree: readonly CommandNode[] = [
@@ -398,13 +395,11 @@ const commandTree: readonly CommandNode[] = [
         path: ["deploy", "status"],
         usage: "sixb deploy status [--preview <branch>] [--json]",
         options: ["preview", "json"],
-        optionHelp: OF_A_PREVIEW,
       }),
       command("deploy:logs", "Print the deployment's logs", {
         path: ["deploy", "logs"],
         usage: "sixb deploy logs [service] [--preview <branch>] [--follow] [--tail <lines>]",
         options: ["preview", "follow", "tail"],
-        optionHelp: OF_A_PREVIEW,
         maximumPositionals: 1,
       }),
       ...(["restart", "start", "stop"] as const).map((action) =>
@@ -412,7 +407,6 @@ const commandTree: readonly CommandNode[] = [
           path: ["deploy", action],
           usage: `sixb deploy ${action} [service] [--preview <branch>]`,
           options: ["preview"],
-          optionHelp: OF_A_PREVIEW,
           maximumPositionals: 1,
         })
       ),

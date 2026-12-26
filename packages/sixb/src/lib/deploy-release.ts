@@ -71,8 +71,6 @@ export interface DeployReleaseOptions {
   readonly bunVersion: string
   /** Whether a deploy writes the target's `.env` from the project's source. */
   readonly envFromSource?: boolean
-  /** Which of the source's environments that is. Defaults to `prod`. */
-  readonly env?: "prod" | "preview"
 }
 
 export function buildDeployRelease(
@@ -101,9 +99,7 @@ export function buildDeployRelease(
     bunVersion: options.bunVersion,
     env,
     steps: {
-      ...(options.envFromSource
-        ? { env: sixb("env", "pull", "--env", options.env ?? "prod") }
-        : {}),
+      ...(options.envFromSource ? { env: sixb("env", "pull", "--env", "prod") } : {}),
       build: [sixb("build")],
       // One project load: migrate, then probe every provider, so a broker or queue the services
       // cannot reach fails the deploy instead of passing for healthy, then the lake's datasets.

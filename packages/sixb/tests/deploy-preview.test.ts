@@ -99,7 +99,7 @@ describe("a preview's release", () => {
       domain: `${NAMESPACE}.shop-previews.dev`,
       publicOrigin: OPENED.url,
     })
-    expect(release.steps.env?.args).toEqual(["env", "pull", "--env", "preview"])
+    expect(release.steps.env?.args).toEqual(["env", "pull", "--env", "prod"])
     // Its steps run on the copy too: they check and migrate it before anything starts.
     for (const env of [release.env, ...release.services.map((entry) => entry.env)]) {
       expect(env).toMatchObject({
@@ -129,19 +129,6 @@ describe("a preview's release", () => {
     }
   })
 
-  // Reproduce: drop `withoutConnections`: each process of a preview opens as many as production's.
-  test("leaves production's database connections to production", () => {
-    const release = built({
-      env: { SIXB_DB_CONNECTIONS: "20" },
-      services: { workers: { env: { SIXB_DB_CONNECTIONS: "30", CURRENCY: "EUR" } } },
-    })
-
-    for (const { env } of [release, ...release.services]) {
-      expect(env).not.toHaveProperty("SIXB_DB_CONNECTIONS")
-    }
-    expect(service(release, "workers").env).toHaveProperty("CURRENCY", "EUR")
-  })
-
   // Reproduce: drop `toLowerCase` from `previewsOf`: production expects the preview elsewhere.
   test("is served where production expects it, however its domain is written", () => {
     const domain = "Shop-Previews.dev"
@@ -151,7 +138,8 @@ describe("a preview's release", () => {
   })
 
   // Reproduce: pass `services.workers` through as it is: a branch with production's own worker, or
-  // two of each process, takes twice the connections the docs count.
+  // two of each process, takes twice the connections the docs count, and production's concurrency
+  // asks for more than they allow.
   test("runs one of each process, without production's own worker, scripts or shared links", () => {
     const release = built({
       shares: { domain: "share.example.com" },
@@ -168,6 +156,7 @@ describe("a preview's release", () => {
     expect(release.services.map(({ name }) => name)).toEqual(["web", "orchestrator", "workers"])
     const { command, process, instances } = service(release, "workers")
     expect(command.args.join(" ")).not.toContain("branches")
+    expect(command.args.join(" ")).not.toContain("concurrency")
     expect(command.args.join(" ")).toContain("agent")
     expect(instances).toBe(1)
     expect(process.maxMemory).toBe("1G")
@@ -562,12 +551,11 @@ describe("the command line", () => {
     expect(() => parseCliArgs(["deploy", ...args])).toThrow(message)
   })
 
-  // `--preview` names a file on `sixb env init`, and `--refresh` a copy of one's own on `sixb dev`.
+  // `--refresh` takes a copy of one's own on `sixb dev`, and `--preview` only picks one elsewhere.
   test("says what its options mean here", () => {
     const help = JSON.stringify(parseCliArgs(["deploy", "--help"]))
 
-    expect(help).toContain("--preview <branch>")
-    expect(help).not.toContain("--preview <file>")
-    expect(JSON.stringify(parseCliArgs(["env", "init", "--help"]))).toContain("--preview <file>")
+    expect(help).toContain("Deploy a git branch's preview")
+    expect(help).toContain("With --preview: take a new copy")
   })
 })

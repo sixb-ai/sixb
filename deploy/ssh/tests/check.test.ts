@@ -246,13 +246,6 @@ describe("judging a host for previews", () => {
     )
     expect(check?.commands).toContain("systemctl restart user@1000.service")
   })
-
-  test("asks for the project's preview values, never production's", () => {
-    const check = checks({ ...ready, "file.env-token": "missing" }, { preview }).find(
-      ({ id }) => id === "settings"
-    )
-    expect(check?.remedy).toContain("the project's preview values")
-  })
 })
 
 describe("the probe", () => {
