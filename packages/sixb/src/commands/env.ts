@@ -32,6 +32,7 @@ import {
   envStatusView,
 } from "../ui/env-screens"
 
+const ENV_NAMES: readonly EnvName[] = ["dev", "prod"]
 const DOPPLER_PACKAGE = "@sixb/env-doppler"
 const SOURCE_EXAMPLE = `Add one, such as \`source: doppler({ project: "shop" })\` from ${DOPPLER_PACKAGE}, or \`source: azureKeyVault({ vaults: { dev: "shop-dev", prod: "shop-prod" } })\` from @sixb/env-azure-key-vault.`
 
@@ -50,11 +51,6 @@ export async function runEnvPull(options: {
   if (env === "prod" && options.tokenFile === undefined) {
     throw new SixbCliError("[SixbEnv] Prod values stay on servers, so they can't be pulled here.", {
       remediation: "Read a value in your source's dashboard, or change one with `sixb env set`.",
-    })
-  }
-  if (env === "preview" && options.tokenFile === undefined) {
-    throw new SixbCliError("[SixbEnv] Preview values are for branches, and .env is `sixb dev`'s.", {
-      remediation: "`sixb dev --branch` reads them itself: there is nothing to pull.",
     })
   }
 
@@ -125,11 +121,9 @@ async function pullEnv(input: {
 
   const missing = missingEnvVars(config, values, env)
   if (missing.length > 0) {
-    const message = `[SixbEnv] ${env} is missing ${missing.join(", ")}.`
-    const remediation = missing.map((name) => `sixb env set ${name} --env ${env}`).join("\n")
-    // A branch runs without: only what needs one of them fails.
-    if (env !== "preview") throw new SixbCliError(message, { remediation })
-    console.warn(`${message}\n${remediation}`)
+    throw new SixbCliError(`[SixbEnv] ${env} is missing ${missing.join(", ")}.`, {
+      remediation: missing.map((name) => `sixb env set ${name} --env ${env}`).join("\n"),
+    })
   }
 
   if (!input.force) await refuseToLoseValues(path, values)
@@ -143,7 +137,6 @@ async function isCompleteGeneratedEnv(
   env: EnvName
 ): Promise<boolean> {
   if (!(await isGeneratedEnvFile(path))) return false
-  if (env === "preview") return true
   return missingEnvVars(config, await readEnvFile(path), env).length === 0
 }
 
@@ -256,38 +249,23 @@ export async function runEnvSet(options: {
 export async function runEnvStatus(options: { readonly cwd?: string } = {}): Promise<void> {
   const { config, source } = await requireSource(options.cwd ?? process.cwd())
 
-  const [dev, preview, prod] = await Promise.allSettled([
-    source.names("dev"),
-    source.names("preview"),
-    source.names("prod"),
-  ])
+  const [dev, prod] = await Promise.allSettled(ENV_NAMES.map((env) => source.names(env)))
   // Someone may only have access to dev. With neither, the failure is what to show.
-  if (dev.status === "rejected" && prod.status === "rejected") throw dev.reason
+  if (dev?.status === "rejected" && prod?.status === "rejected") throw dev.reason
 
-  const found = {
-    dev: dev.status === "fulfilled" ? new Set(dev.value) : null,
-    preview: preview.status === "fulfilled" ? new Set(preview.value) : null,
-    prod: prod.status === "fulfilled" ? new Set(prod.value) : null,
-  }
-  const names = new Set([
-    ...Object.keys(config.vars),
-    ...(found.dev ?? []),
-    ...(found.preview ?? []),
-    ...(found.prod ?? []),
-  ])
+  const devNames = dev?.status === "fulfilled" ? new Set(dev.value) : null
+  const prodNames = prod?.status === "fulfilled" ? new Set(prod.value) : null
+  const names = new Set([...Object.keys(config.vars), ...(devNames ?? []), ...(prodNames ?? [])])
 
-  const cell = (env: EnvName, name: string): EnvStatusCell => {
-    const set = found[env]
-    if (!set) return "unknown"
-    if (set.has(name)) return "set"
-    if (!envVarNeeded(config.vars[name] ?? "optional", env)) return "unneeded"
-    return env === "preview" ? "absent" : "missing"
+  const cell = (env: EnvName, found: ReadonlySet<string> | null, name: string): EnvStatusCell => {
+    if (!found) return "unknown"
+    if (found.has(name)) return "set"
+    return envVarNeeded(config.vars[name] ?? "optional", env) ? "missing" : "unneeded"
   }
   const rows = [...names].sort().map((name) => ({
     name,
-    dev: cell("dev", name),
-    preview: cell("preview", name),
-    prod: cell("prod", name),
+    dev: cell("dev", devNames, name),
+    prod: cell("prod", prodNames, name),
     declared: name in config.vars,
   }))
   const missing = rows.flatMap((row) => [row.dev, row.prod]).filter((c) => c === "missing").length
@@ -306,7 +284,6 @@ export async function runEnvStatus(options: { readonly cwd?: string } = {}): Pro
 export async function runEnvInit(options: {
   readonly project?: string
   readonly dev?: string
-  readonly preview?: string
   readonly prod?: string
   readonly cwd?: string
 }): Promise<void> {
@@ -322,7 +299,6 @@ export async function runEnvInit(options: {
 
   const files = [
     ["dev", options.dev],
-    ["preview", options.preview],
     ["prod", options.prod],
   ] as const
   const given = files.flatMap(([env, file]) => (file === undefined ? [] : [{ env, file }]))
@@ -513,8 +489,8 @@ async function loadDopplerSource(cwd: string, project: string): Promise<EnvSourc
 // ─── shared ──────────────────────────────────────────────────────────────────
 
 function parseEnvName(value: string | undefined): EnvName {
-  if (value === "dev" || value === "preview" || value === "prod") return value
-  throw new SixbCliError("[SixbEnv] Choose an environment: --env dev, --env preview or --env prod.")
+  if (value === "dev" || value === "prod") return value
+  throw new SixbCliError("[SixbEnv] Choose an environment: --env dev or --env prod.")
 }
 
 async function requireSource(

@@ -23,15 +23,8 @@ const VAULT_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9-]{1,22}[A-Za-z0-9]$/
 const SECRET_NAME_PATTERN = /^[A-Za-z0-9_]{1,127}$/
 
 export interface AzureKeyVaultOptions {
-  /**
-   * Each environment's vault, by name: `{ dev: "shop-dev", prod: "shop-prod" }`. `preview` holds
-   * what the project's branches run with; a project without branches leaves it out.
-   */
-  readonly vaults: {
-    readonly dev: string
-    readonly preview?: string
-    readonly prod: string
-  }
+  /** Each environment's vault, by name: `{ dev: "shop-dev", prod: "shop-prod" }`. */
+  readonly vaults: Readonly<Record<EnvName, string>>
   /** The Microsoft Entra tenant the vaults belong to, when it isn't `az`'s default. */
   readonly tenant?: string
   /**
@@ -64,9 +57,7 @@ export function azureKeyVault(options: AzureKeyVaultOptions): EnvSource {
   if (
     typeof vaults?.dev !== "string" ||
     typeof vaults.prod !== "string" ||
-    (vaults.preview !== undefined && typeof vaults.preview !== "string") ||
     !VAULT_NAME_PATTERN.test(vaults.dev) ||
-    !VAULT_NAME_PATTERN.test(vaults.preview ?? vaults.dev) ||
     !VAULT_NAME_PATTERN.test(vaults.prod)
   ) {
     throw new Error(
@@ -80,15 +71,6 @@ export function azureKeyVault(options: AzureKeyVaultOptions): EnvSource {
     throw new Error(
       '[AzureKeyVault] Set `server` to { identity: "managed" }, with a `clientId` for a user-assigned identity, or leave it out.'
     )
-  }
-  const vaultOf = (env: EnvName): string => {
-    const vault = vaults[env]
-    if (vault === undefined) {
-      throw new Error(
-        `[AzureKeyVault] \`vaults\` names no vault for ${env}. Add one: vaults: { ..., ${env}: "shop-${env}" }.`
-      )
-    }
-    return vault
   }
   const tenantArgs = tenant === undefined ? [] : ["--tenant", tenant]
 
@@ -149,7 +131,7 @@ export function azureKeyVault(options: AzureKeyVaultOptions): EnvSource {
     url: string,
     init: { readonly method?: "GET" | "PUT" | "POST"; readonly body?: unknown } = {}
   ): Promise<unknown> {
-    const vault = vaultOf(env)
+    const vault = vaults[env]
     let response: Response
     try {
       response = await fetch(url, {
@@ -208,7 +190,7 @@ export function azureKeyVault(options: AzureKeyVaultOptions): EnvSource {
    * or two after a delete, the name can't be used at all, so this waits that out.
    */
   async function setSecret(env: EnvName, token: string, name: string, value: string) {
-    const url = (path: string) => `${vaultOrigin(vaultOf(env))}${path}?api-version=${API_VERSION}`
+    const url = (path: string) => `${vaultOrigin(vaults[env])}${path}?api-version=${API_VERSION}`
     const secret = encodeURIComponent(secretName(name))
 
     for (let attempt = 1; ; attempt++) {
@@ -247,7 +229,7 @@ export function azureKeyVault(options: AzureKeyVaultOptions): EnvSource {
    * a managed one backs a certificate, so neither is a value of the project.
    */
   async function secretNames(env: EnvName, token: string): Promise<string[]> {
-    const origin = vaultOrigin(vaultOf(env))
+    const origin = vaultOrigin(vaults[env])
     const names: string[] = []
     let next: string | undefined = `${origin}/secrets?api-version=${API_VERSION}&maxresults=25`
 
@@ -257,13 +239,13 @@ export function azureKeyVault(options: AzureKeyVaultOptions): EnvSource {
         readonly nextLink?: unknown
       }
       if (!Array.isArray(page.value)) {
-        throw new Error(`[AzureKeyVault] Unexpected secret list from the vault ${vaultOf(env)}.`)
+        throw new Error(`[AzureKeyVault] Unexpected secret list from the vault ${vaults[env]}.`)
       }
       for (const item of page.value as readonly SecretItem[]) {
         if (item.managed === true || item.attributes?.enabled === false) continue
         const name = typeof item.id === "string" ? secretNameOf(item.id) : undefined
         if (!name) {
-          throw new Error(`[AzureKeyVault] Unexpected secret list from the vault ${vaultOf(env)}.`)
+          throw new Error(`[AzureKeyVault] Unexpected secret list from the vault ${vaults[env]}.`)
         }
         names.push(name)
       }
@@ -271,14 +253,14 @@ export function azureKeyVault(options: AzureKeyVaultOptions): EnvSource {
       next = typeof page.nextLink === "string" && page.nextLink ? page.nextLink : undefined
       // The next page gets the same bearer token, so it must come from the same vault.
       if (next && new URL(next).origin !== origin) {
-        throw new Error(`[AzureKeyVault] The vault ${vaultOf(env)} pointed outside itself.`)
+        throw new Error(`[AzureKeyVault] The vault ${vaults[env]} pointed outside itself.`)
       }
     }
     return names
   }
 
   async function readAll(env: EnvName, token: string): Promise<Record<string, string>> {
-    const origin = vaultOrigin(vaultOf(env))
+    const origin = vaultOrigin(vaults[env])
     const names = await secretNames(env, token)
 
     const values = await mapInParallel(names, async (name) => {
@@ -286,7 +268,7 @@ export function azureKeyVault(options: AzureKeyVaultOptions): EnvSource {
       const secret = (await call(env, token, url)) as { readonly value?: unknown }
       if (typeof secret.value !== "string") {
         throw new Error(
-          `[AzureKeyVault] ${variableName(name)} in the vault ${vaultOf(env)} has no value.`
+          `[AzureKeyVault] ${variableName(name)} in the vault ${vaults[env]} has no value.`
         )
       }
       return [variableName(name), secret.value] as const
@@ -320,7 +302,7 @@ export function azureKeyVault(options: AzureKeyVaultOptions): EnvSource {
         try {
           return await readAll(env, token)
         } catch (error) {
-          throw withGrant(error, vaultOf(env), token)
+          throw withGrant(error, vaults[env], token)
         }
       }
 

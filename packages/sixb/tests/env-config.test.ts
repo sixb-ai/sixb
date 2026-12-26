@@ -91,8 +91,8 @@ describe("commands that run the project", () => {
     expect(String(result.error)).toContain("Missing SIXB_ENV_TEST_PROD,")
   })
 
-  // Reproduce: drop the branch's case from assertDeclaredEnv. A preview without one of production's
-  // secrets then never deploys.
+  // Reproduce: drop the branch's case from assertDeclaredEnv. A branch whose code declares a variable
+  // production has no value for yet then never starts.
   test("assertDeclaredEnv only says what a branch lacks", async () => {
     const dir = await project(file)
     const result = await runInProcess(async () => {
@@ -103,7 +103,7 @@ describe("commands that run the project", () => {
 
     expect(result.error).toBeUndefined()
     expect(result.output).toContain(
-      "No preview value for SIXB_ENV_TEST_REQUIRED, SIXB_ENV_TEST_PROD:"
+      "Production has no value for SIXB_ENV_TEST_REQUIRED, SIXB_ENV_TEST_PROD:"
     )
   })
 

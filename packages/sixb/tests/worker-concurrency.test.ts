@@ -46,6 +46,23 @@ describe("worker concurrency configuration", () => {
     expect(resolveSingleWorkerConcurrency("agent", "8")).toEqual({ agent: 8 })
   })
 
+  // Reproduce: read the variable whatever the branch in `fromEnvironment`. A branch's pool runs one
+  // transaction at a time, and production's sixteen workflows give up waiting for it.
+  test("leaves production's numbers to production on a branch, but takes a flag", () => {
+    process.env.SIXB_WORKFLOW_WORKER_CONCURRENCY = "16"
+    process.env.SIXB_SUBAGENT_CONCURRENCY = "8"
+    process.env.SIXB_BRANCH = "feature/invoices"
+
+    try {
+      expect(resolveWorkerConcurrency()).toEqual({})
+      expect(resolveSingleWorkerConcurrency("workflow", undefined)).toEqual({})
+      expect(resolveSubagentConcurrency({ perWorker: undefined, perRun: undefined })).toEqual({})
+      expect(resolveWorkerConcurrency(["workflow=2"])).toEqual({ workflow: 2 })
+    } finally {
+      delete process.env.SIXB_BRANCH
+    }
+  })
+
   test("does not validate an environment value replaced by a typed CLI override", () => {
     process.env.SIXB_AGENT_WORKER_CONCURRENCY = "invalid"
 

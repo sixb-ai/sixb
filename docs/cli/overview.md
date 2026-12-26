@@ -84,7 +84,7 @@ Run these from your project root:
 | --- | --- |
 | `bun create sixb my-app` | Create a new project. |
 | `sixb dev` | Start the local API, app, and workers. |
-| `sixb dev --branch [name]` | Run your local code on [your own copy of production's data](../deployment/branches.md#work-on-a-branch), for a git branch (default: the current one), with the project's [`preview` values](../deployment/branches.md#give-branches-their-values). Your computer must reach production's database and storage. `--refresh` takes a new copy first. |
+| `sixb dev --branch [name]` | Run your local code on [your own copy of production's data](../deployment/branches.md#work-on-a-branch), for a git branch (default: the current one), with production's values read from the project's env source. Your computer must reach production's database and storage. `--refresh` takes a new copy first. |
 | `sixb branches` | List the branches next to production with their copies: whose each is, its data's age, and where it runs. `create [name]` copies production's data for a preview, `start [name]` runs it in its sandbox from what you pushed, `stop [name]` stops it. `refresh [name]` gives it production's data again, `delete [name]` deletes the branch with everyone's copies; both ask first unless `--yes`. |
 | `sixb preview [name]` | Open a branch's preview in your browser, signed in, creating and starting it when needed. `--local` opens the one `sixb dev --branch` runs on this computer. |
 | `sixb use <branch>` | Send the [instance commands](#query-and-operate) to a branch instead of production, until `sixb use production`; `sixb use` alone says where they go. [More](../deployment/branches.md#query-a-branch-from-the-cli). |
@@ -175,7 +175,7 @@ Keep a project's values in one place. See [Environment variables](../deployment/
 | --- | --- |
 | `sixb env init [project]` | Upload `--dev <file>` and `--prod <file>` to the source. Given a Doppler project, it writes `sixb.env.ts`; without one, it uses the source `sixb.env.ts` names and fills in its empty `vars: {}`. |
 | `sixb env pull` | Write `.env` from the source. |
-| `sixb env set <name> --env <dev\|preview\|prod>` | Set one value, from a hidden prompt or standard input. |
+| `sixb env set <name> --env <dev\|prod>` | Set one value, from a hidden prompt or standard input. |
 | `sixb env status` | Show which variables have values, without showing them. |
 
 ## Deploy commands

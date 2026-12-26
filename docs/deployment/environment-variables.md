@@ -33,8 +33,6 @@ Missing RESEND_API_KEY, which sixb.env.ts requires.
 Pull from dev now? (Y/n)
 ```
 
-A third environment, `preview`, holds what [branches of production's data](branches.md#give-branches-their-values) run with. Nothing is required there: a branch says which `required` and `prod` values it lacks, and starts.
-
 `source` is optional. Without it you keep your own `.env`, and still get these checks. A project without `sixb.env.ts` runs without them.
 
 ## Move a project over
@@ -46,7 +44,7 @@ bun add @sixb/env-doppler
 bun sixb env init client-a --dev .env --prod .env.prod
 ```
 
-This uploads the values and writes `sixb.env.ts` with a first guess at each rule. Add `--preview .env.preview` when you have values for branches. Check the rules, commit the file, and delete `.env.prod`. It stops without changing anything if Doppler already has a different value for a name.
+This uploads the values and writes `sixb.env.ts` with a first guess at each rule. Check the rules, commit the file, and delete `.env.prod`. It stops without changing anything if Doppler already has a different value for a name.
 
 ## Work with the values
 
@@ -54,7 +52,7 @@ This uploads the values and writes `sixb.env.ts` with a first guess at each rule
 | --- | --- |
 | Start on a project | `bun sixb env pull`. The first time, it signs you in to Doppler |
 | Get a teammate's change | `bun sixb env pull` |
-| Add or change a value | `bun sixb env set <NAME> --env <dev\|preview\|prod>`, or Doppler's dashboard |
+| Add or change a value | `bun sixb env set <NAME> --env <dev\|prod>`, or Doppler's dashboard |
 | See what's set | `bun sixb env status`, which never shows values |
 | Add or remove a teammate | Doppler's dashboard. When someone leaves, rotate what they could read |
 
@@ -72,7 +70,7 @@ A pull stops, leaving `.env` as it was, when a variable `sixb.env.ts` requires i
 
 ### Production values
 
-`sixb env pull` writes `dev`, and refuses `prod` on your computer so production values stay on your servers. It refuses `preview` too: `sixb dev --branch` reads those itself, and writes them nowhere. To read one, use Doppler's dashboard. Deploying doesn't need your computer to hold them: [the server pulls for itself](#deploy).
+`sixb env pull` writes `dev`, and refuses `prod` on your computer so production values stay on your servers. Only [`sixb dev --branch`](branches.md#what-a-branch-runs-with) reads them there, in memory, and writes them nowhere. To read one, use Doppler's dashboard. Deploying doesn't need your computer to hold them: [the server pulls for itself](#deploy).
 
 ## Deploy
 
@@ -121,8 +119,6 @@ export default defineEnv({
   vars: { DATABASE_URL: "required" },
 })
 ```
-
-Branches read theirs from a third vault: add `preview: "client-a-preview"` once the project has some.
 
 Install the package and the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli), and sign in with `az login`. If the vaults are in a tenant other than your default, add `tenant: "<tenant ID or domain>"`.
 

@@ -102,7 +102,7 @@ file. The grant is the boundary: a branch's code reads all of its copy.
 | All or nothing | `createBranchData` creates objects, then the lake, then blobs: no object is ahead of the lake, and the branch's projections catch up on what the lake holds more. Once one fails, the worker drops what the others made: a failed copy holds no room in production's storage, and its attempt goes on until it is gone |
 | Each provider branches what it holds | `unbranchedProvider` refuses a production whose storage, lake or blob storage has no `branches`, naming it: no branch is created, the worker never starts, and the Console says what to use |
 | A login that reaches that copy only | The storage makes it with the copy (`Branches.create` returns a `BranchLogin`), the lake gives it its catalog, and the copy's row keeps it. `open` gives it to the runtime, no list or view shows it. A refresh makes another, so the runtime before it is cut off; so does a delete |
-| Nothing else goes through the framework | Production answers an `open` with the login, never with an address, a storage key or a variable: the project's own `preview` environment has those (`docs/deployment/branches.md`) |
+| Nothing else goes through the framework | Production answers an `open` with the login, never with an address, a storage key or a variable: a branch reads production's values where the project keeps them (`docs/deployment/branches.md`) |
 | Who runs on it | Everyone signs in through production's handover, which checks the grant, on a hosted branch and on a computer alike; requests run under the project's own roles and markings |
 
 ## Lifecycle of a preview
@@ -181,11 +181,11 @@ min; one that never answers within 3 min fails the branch.
 
 `sixb dev --branch` runs local code on the developer's own copy: it needs no sandbox, no repository
 and no push, and the branch's preview goes on beside it. Its supervisor, signed in as the
-developer, reads the project's `preview` values (CLI `preview-values.ts`: its env source's, with the
-developer's own sign-in to it, or `.env.preview`), opens the copy, keeps it open across every reload
+developer, reads production's values from the project's source (CLI `branch-values.ts`, with the
+developer's own sign-in to it), opens the copy, keeps it open across every reload
 of the code and closes it on exit. It hands each dev process, in memory, those values, branch mode's
 variables with the copy's login, `NODE_ENV=production` and when the data was taken. A variable
-the project gives branches no value for is left out, and neither the dev process nor what it starts
+production has no value for is left out, and neither the dev process nor what it starts
 loads the project's `.env` files (`BUN_OPTIONS=--no-env-file`): the code reads what a deployed
 preview reads. Production's sign-in variables are left out too (the developer's profile stays in
 their `sixb` config, which code running as them can read).

@@ -108,18 +108,13 @@ export const CLI_OPTION_DEFINITIONS = {
   },
   follow: { syntax: "--follow", summary: "Keep printing new log lines", kind: "boolean" },
   env: {
-    syntax: "--env <dev|preview|prod>",
+    syntax: "--env <dev|prod>",
     summary: "Environment (default for pull: dev)",
     kind: "string",
   },
   dev: {
     syntax: "--dev <file>",
     summary: "The file holding the current dev values",
-    kind: "string",
-  },
-  preview: {
-    syntax: "--preview <file>",
-    summary: "The file holding the values branches run with",
     kind: "string",
   },
   prod: {
@@ -393,8 +388,8 @@ const commandTree: readonly CommandNode[] = [
     children: [
       command("env:init", "Move a project's values to its source and write sixb.env.ts", {
         path: ["env", "init"],
-        usage: "sixb env init [doppler-project] [--dev <file>] [--preview <file>] [--prod <file>]",
-        options: ["dev", "preview", "prod"],
+        usage: "sixb env init [doppler-project] [--dev <file>] [--prod <file>]",
+        options: ["dev", "prod"],
         maximumPositionals: 1,
       }),
       command("env:pull", "Write .env from the project's source", {
@@ -403,7 +398,7 @@ const commandTree: readonly CommandNode[] = [
       }),
       command("env:set", "Set one value in the project's source", {
         path: ["env", "set"],
-        usage: "sixb env set <name> --env <dev|preview|prod>",
+        usage: "sixb env set <name> --env <dev|prod>",
         options: ["env"],
         minimumPositionals: 1,
         maximumPositionals: 1,

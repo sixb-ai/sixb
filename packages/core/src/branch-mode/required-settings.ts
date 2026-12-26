@@ -6,8 +6,8 @@ import { hostBranch } from "./mode"
  * rather than the first call weeks later.
  *
  * A branch and `sixb dev` load without them. A branch signs people in through production and calls
- * no connector, so the project's `preview` values need not hold their keys; a developer may have
- * only those of what they work on. Whatever uses one then says which is missing.
+ * no connector, and its code may add one production has no key for yet; a developer may have only the
+ * keys of what they work on. Whatever uses one then says which is missing.
  *
  * `owner` is the package as its messages name it, such as `SixbStripe`; each setting goes by its
  * option's name. One left out or blank is missing; of the `optional` ones, only one passed blank is.

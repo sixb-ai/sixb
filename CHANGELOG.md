@@ -43,9 +43,8 @@ Sixb packages are versioned independently. Each release entry names the packages
   from a colleague. `sixb dev --branch --refresh` takes fresh data for yours, and `sixb branches` and
   the Console list whose copies there are. `sixb dev --branch` takes a personal access token too.
 - Each copy of production on a branch has a database login of its own, which reaches that copy and
-  nothing of production's. `sixb dev --branch` no longer needs production's values: the project keeps
-  what its branches run with in a `preview` environment of its own, in Doppler, Azure Key Vault or
-  `.env.preview`. `sixb env` reads and writes it beside `dev` and `prod`.
+  nothing of production's, whatever user production's values name. The branch says which variables
+  its code declares that production has no value for yet, and starts.
 - `sixb dev` and branches start without the keys of the project's connectors, of Azure AI Foundry
   and of its OIDC sign-in: what uses one fails, naming the option. Production still refuses to start
   without them, now for every setting a connector reads from the environment, the addresses and ids
@@ -124,9 +123,9 @@ Sixb packages are versioned independently. Each release entry names the packages
 - What was written on a branch before the upgrade is lost: a copy now has a database login, made with
   it. `sixb branches refresh` copies production again for a preview, and the next
   `sixb dev --branch` makes your own copy.
-- Fill the project's `preview` environment before you run `sixb dev --branch`: production's
-  `DATABASE_URL` without its user, a storage key for branches, and the keys branches may use
-  ([Branches](docs/deployment/branches.md#give-branches-their-values)).
+- `SIXB_DB_CONNECTIONS` and the `SIXB_…_CONCURRENCY` variables no longer apply on a branch, as they
+  size production's processes: one takes 6 connections there, unless your `PostgresStorage` sets its
+  own `max`.
 - A DuckLake catalog in PostgreSQL must be on the same server as the project's database to branch.
 - A database made before PostgreSQL 15 needs `REVOKE CREATE ON SCHEMA public FROM PUBLIC` once, to
   branch.

@@ -1,13 +1,9 @@
-/**
- * The environments a project keeps values for. `preview` is what the project's branches run with,
- * on a server or on a developer's computer: a project without branches has none.
- */
-export type EnvName = "dev" | "preview" | "prod"
+/** The environments a project keeps values for. */
+export type EnvName = "dev" | "prod"
 
 /**
  * When a variable must have a value. `required`: in every environment. `prod`: in `prod` only.
- * `optional`: never, though the name is still known. A branch runs without one `preview` lacks,
- * and says so: what needs it fails, and nothing else.
+ * `optional`: never, though the name is still known.
  */
 export type EnvVarRule = "required" | "prod" | "optional"
 

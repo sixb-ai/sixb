@@ -115,7 +115,8 @@ export class PgAdmission {
   }
 }
 
-const MORE_CONNECTIONS = "SIXB_DB_CONNECTIONS gives the process more"
+const MORE_CONNECTIONS =
+  "SIXB_DB_CONNECTIONS gives the process more, or PostgresStorage's max on a branch"
 
 /** How the error of a wait that lasted too long names each work, and what lets more of it run. */
 const LIMITED: Readonly<Record<LastingWork, { readonly what: string; readonly more: string }>> = {
