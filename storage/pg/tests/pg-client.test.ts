@@ -46,7 +46,7 @@ describe("createPgClient application name", () => {
   const options = { connectionString: "postgres://u:p@127.0.0.1:1/db", schemaName: "s", max: 1 }
   const nameOf = (sql: ReturnType<typeof createPgClient>) => sql.options.connection.application_name
 
-  test("names the connections, unless the connection string or a branch does", () => {
+  test("names the connections, unless the connection string does", () => {
     expect(nameOf(createPgClient({ ...options, applicationName: "sixb web" }))).toBe("sixb web")
     expect(
       nameOf(
@@ -57,15 +57,29 @@ describe("createPgClient application name", () => {
         })
       )
     ).toBe("shop")
-    // Dropping a branch ends the sessions its role's name finds.
-    expect(
-      nameOf(
-        createPgClient({
-          ...options,
-          applicationName: "sixb web",
-          branch: { role: "sixb_branch_role", lockScope: "sixb_branch" },
-        })
-      )
-    ).toBe("sixb_branch_role")
+  })
+})
+
+// Red check: spread `user` and `password` before the connection string's own, or read them from
+// `options` alone: a branch then connects as production.
+describe("createPgClient on a branch", () => {
+  const branch = {
+    login: { user: "sixb_branch_ab12", password: "drawn-for-it" },
+    lockScope: "app_branch_churn",
+  }
+  const target = { schemaName: "app_branch_churn", max: 1, branch }
+
+  test.each([
+    { ...target, connectionString: "postgres://prod:secret@db.test:5432/shop" },
+    { ...target, host: "db.test", database: "shop", user: "prod", password: "secret" },
+  ])("connects with the branch's login, wherever the project's is", (options) => {
+    const { user, pass, host, database } = createPgClient(options).options
+
+    expect({ user, pass, host, database }).toEqual({
+      user: "sixb_branch_ab12",
+      pass: "drawn-for-it",
+      host: ["db.test"],
+      database: "shop",
+    })
   })
 })

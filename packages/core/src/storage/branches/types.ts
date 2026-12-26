@@ -1,3 +1,5 @@
+import type { BranchLogin } from "../../provider-branches"
+
 /**
  * A git branch of the project next to production. Its code runs on copies of production's data,
  * one per runtime ({@link HostedBranchCopyRecord}): the preview's, which a branch worker runs in a
@@ -112,6 +114,11 @@ export interface HostedBranchCopyRecord {
   readonly wanted: HostedBranchCopyWanted
   /** When production took it; null while it is being made, or made again. */
   readonly takenAt: Date | null
+  /**
+   * Its own login on the database production's providers keep it in, given to the runtime that opens
+   * it: null while it is being made, and for providers that keep it in none.
+   */
+  readonly login: BranchLogin | null
   /**
    * The attempt making it now: another one replaces it, and it then stops. One that failed goes on
    * until production's providers dropped what it made.

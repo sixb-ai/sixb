@@ -1,6 +1,6 @@
 import type { BlobStorage } from "../blob-storage/types"
 import type { LakeStorage } from "../lake-storage/types"
-import type { Branches } from "../provider-branches"
+import type { Branches, BranchLogin } from "../provider-branches"
 import { RuntimeError } from "../runtime/errors"
 import type { Storage } from "../storage/types"
 import type { SixbBranch } from "./mode"
@@ -17,15 +17,22 @@ export interface BranchedProviders {
  * provider itself (`branches.open`): what a host on the branch runs on. A provider that cannot be
  * branched, or does not hold the copy, is refused, naming it: a branch never runs on production's own
  * storage, lake or files.
+ *
+ * `login` is the copy's own, which the database it is kept in lets in there and nowhere else: the
+ * project's configuration says where that database is, and needs no credentials for it.
  */
 export async function openOnBranch(
   branch: SixbBranch,
-  providers: BranchedProviders
+  providers: BranchedProviders,
+  login: BranchLogin | null
 ): Promise<BranchedProviders> {
+  const open = <T extends object>(what: string, provider: Branched<T>) =>
+    openProvider({ branch, login, what, provider })
+
   return {
-    storage: await openProvider(branch, "storage", providers.storage),
-    lakeStorage: await openProvider(branch, "lake storage", providers.lakeStorage),
-    blobStorage: await openProvider(branch, "blob storage", providers.blobStorage),
+    storage: await open("storage", providers.storage),
+    lakeStorage: await open("lake storage", providers.lakeStorage),
+    blobStorage: await open("blob storage", providers.blobStorage),
   }
 }
 
@@ -45,11 +52,15 @@ export function unopenedProviders(providers: BranchedProviders): readonly string
     .map(([what]) => what)
 }
 
-async function openProvider<T extends object>(
-  branch: SixbBranch,
-  what: string,
-  provider: T & { readonly branches?: Branches<T> }
-): Promise<T> {
+type Branched<T> = T & { readonly branches?: Branches<T> }
+
+async function openProvider<T extends object>(input: {
+  readonly branch: SixbBranch
+  readonly login: BranchLogin | null
+  readonly what: string
+  readonly provider: Branched<T>
+}): Promise<T> {
+  const { branch, login, what, provider } = input
   const named = providerName(provider)
   const branches = provider.branches
   if (!branches) {
@@ -61,25 +72,11 @@ async function openProvider<T extends object>(
   }
 
   try {
-    return await branches.open(branch.copy)
+    return await branches.open(branch.copy, login ?? undefined)
   } catch (error) {
-    // Told apart only now: a provider that holds the copy says why it could not open it.
-    const held = await branches.list().then(
-      (names) => names.includes(branch.copy),
-      () => true
-    )
-    if (held) {
-      throw new RuntimeError(
-        `[Sixb] Branch "${branch.name}" could not be opened on the project's ${what}${named}: ` +
-          `${error instanceof Error ? error.message : String(error)}`,
-        { cause: error }
-      )
-    }
-
     throw new RuntimeError(
-      `[Sixb] Branch "${branch.name}": the project's ${what}${named} holds no copy ` +
-        `"${branch.copy}". Production makes one when the branch is opened, from the Console, ` +
-        "`sixb preview` or `sixb dev --branch`, and drops one that is deleted or unused.",
+      `[Sixb] Branch "${branch.name}" could not be opened on the project's ${what}${named}: ` +
+        `${error instanceof Error ? error.message : String(error)}`,
       { cause: error }
     )
   }

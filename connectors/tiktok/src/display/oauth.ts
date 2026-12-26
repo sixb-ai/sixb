@@ -4,7 +4,7 @@ import {
   type ConnectorOAuthCredentials,
   ConnectorOAuthError,
 } from "@sixb/core"
-import { assertNonEmpty } from "../http"
+import { assertClient, assertNonEmpty } from "../http"
 import type { TiktokDisplayConnectorOptions } from "../types/options"
 import { TIKTOK_DISPLAY_API_BASE_URL } from "./http"
 
@@ -20,6 +20,7 @@ export function createDisplayAuthentication(
     type: "oauth2",
     pkce: "disabled",
     authorizationUrl(context, input) {
+      assertClient(options)
       const url = new URL(DISPLAY_AUTHORIZATION_URL)
       url.searchParams.set("client_key", options.clientKey)
       url.searchParams.set("response_type", "code")
@@ -128,6 +129,8 @@ async function displayOAuthRequest(
   operation: OAuthOperation,
   allowEmptySuccess = false
 ): Promise<unknown> {
+  assertClient(options)
+
   let response: Response
   try {
     const signal = options.timeoutMs

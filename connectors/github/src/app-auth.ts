@@ -1,4 +1,5 @@
 import { createPrivateKey, type KeyObject, sign } from "node:crypto"
+import { requireInProduction } from "@sixb/core"
 import type { GitHubAppAuthOptions } from "./types/options"
 
 const GITHUB_API_VERSION = "2022-11-28"
@@ -7,6 +8,8 @@ const REFRESH_SKEW_MS = 60_000
 
 export interface AppJwtSigner {
   readonly appId: string
+  /** Throws when the App ID or private key is absent. */
+  assertCredentials(): void
   signJwt(): string
 }
 
@@ -14,11 +17,28 @@ export function createAppJwtSigner(options: {
   readonly appId: string
   readonly privateKey: string
 }): AppJwtSigner {
-  const appId = parseAppId(options.appId)
-  const key = parseAppPrivateKey(options.privateKey)
+  // Malformed credentials fail here; absent ones fail on use, so a project loads without them.
+  const configuredId = isAbsent(options.appId) ? undefined : parseAppId(options.appId)
+  const configuredKey = isAbsent(options.privateKey)
+    ? undefined
+    : parseAppPrivateKey(options.privateKey)
+
+  requireInProduction("SixbGitHub", { appId: options.appId, privateKey: options.privateKey })
+
+  const credentials = () => ({
+    appId: configuredId ?? parseAppId(options.appId),
+    key: configuredKey ?? parseAppPrivateKey(options.privateKey),
+  })
+
   return {
-    appId,
+    get appId() {
+      return credentials().appId
+    },
+    assertCredentials() {
+      credentials()
+    },
     signJwt() {
+      const { appId, key } = credentials()
       const now = Math.floor(Date.now() / 1000)
       const input = [
         Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT" })).toString("base64url"),
@@ -29,6 +49,11 @@ export function createAppJwtSigner(options: {
       return `${input}.${sign("RSA-SHA256", Buffer.from(input), key).toString("base64url")}`
     },
   }
+}
+
+/** Unset, or set to nothing, as opposed to malformed. */
+export function isAbsent(value: unknown): boolean {
+  return value === undefined || (typeof value === "string" && !value.trim())
 }
 
 export function parseAppId(appId: unknown): string {
@@ -216,8 +241,10 @@ export function createAppInstallations(
   apiBaseUrl: URL
 ): AppInstallations {
   const signer = createAppJwtSigner(options)
-  const configured =
-    options.installationId === undefined ? undefined : parseInstallationId(options.installationId)
+  requireInProduction("SixbGitHub", {}, { installationId: options.installationId })
+  const configured = isAbsent(options.installationId)
+    ? undefined
+    : parseInstallationId(options.installationId)
   const sources = new Map<string, AppInstallationTokenSource>()
   const lookups = new Map<string, InstallationLookup>()
 

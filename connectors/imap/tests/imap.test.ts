@@ -29,16 +29,36 @@ const CONNECTION: ImapConnection = {
 
 describe("imap connector", () => {
   test("validates connection settings before creating the adapter", () => {
-    expect(() => imap({ ...CONNECTION, host: " " })).toThrow("host must not be empty")
-    expect(() => imap({ ...CONNECTION, auth: { user: "", pass: "secret" } })).toThrow(
-      "auth.user must not be empty"
-    )
     expect(() => imap({ ...CONNECTION, port: 70_000 })).toThrow(
       "port must be an integer between 1 and 65535"
     )
     expect(() => imap({ ...CONNECTION, connectTimeoutMs: 0 })).toThrow(
       "connectTimeoutMs must be a positive integer"
     )
+  })
+
+  test("loads with an absent server or login, which connecting names", async () => {
+    for (const field of ["host", "auth.user", "auth.pass"] as const) {
+      for (const absent of [undefined, ""] as string[]) {
+        const adapter = imap(
+          field === "host"
+            ? { ...CONNECTION, host: absent as string }
+            : { ...CONNECTION, auth: { ...CONNECTION.auth, [field.slice("auth.".length)]: absent } }
+        )
+        const error = await Promise.resolve()
+          .then(() =>
+            adapter.connect({
+              projectId: "demo",
+              connectorId: "mail",
+              signal: new AbortController().signal,
+            })
+          )
+          .catch((cause: unknown) => cause)
+
+        expect(error).toBeInstanceOf(ImapConnectorError)
+        expect(String(error)).toContain(`${field} must not be empty`)
+      }
+    }
   })
 
   test("returns a read-only gateway and rejects an already-aborted runtime", async () => {

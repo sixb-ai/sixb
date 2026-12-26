@@ -4,15 +4,18 @@ import {
   type ConnectorOAuth2Authentication,
   type ConnectorOAuthCredentials,
   ConnectorOAuthError,
+  requireInProduction,
 } from "@sixb/core"
 import { assertNonEmpty } from "./http"
 import {
   accessTokenOf,
+  assertAppOptions,
   graphRequest,
   isRecord,
   type MetaOAuthEndpoints,
   nextCursor,
   nonEmptyString,
+  requireApp,
 } from "./oauth"
 import type { MetaInstagramOAuthConnectorOptions } from "./types/options"
 
@@ -41,9 +44,8 @@ export function createMetaInstagramAuthentication(
   options: UnifiedLoginOptions,
   endpoints: MetaOAuthEndpoints
 ): ConnectorOAuth2Authentication {
-  assertNonEmpty(options.appId, "appId")
-  assertNonEmpty(options.appSecret, "appSecret")
-  assertNonEmpty(options.configId, "configId")
+  assertAppOptions(options)
+  requireInProduction("SixbMeta", { configId: options.configId })
 
   return {
     type: "oauth2",
@@ -51,6 +53,9 @@ export function createMetaInstagramAuthentication(
     pkce: "disabled",
 
     authorizationUrl(context, input) {
+      requireApp(options)
+      assertNonEmpty(options.configId, "configId")
+
       const url = new URL(`${FACEBOOK_DIALOG_HOST}/${endpoints.graphVersion}/dialog/oauth`)
       url.searchParams.set("client_id", options.appId)
       url.searchParams.set("redirect_uri", context.redirectUri)
@@ -61,6 +66,7 @@ export function createMetaInstagramAuthentication(
     },
 
     async exchangeCode(context, input) {
+      requireApp(options)
       const exchanged = await graphRequest(context, options, endpoints, "code exchange", {
         method: "POST",
         path: "oauth/access_token",

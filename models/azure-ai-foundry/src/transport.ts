@@ -1,3 +1,4 @@
+import { requireInProduction } from "@sixb/core"
 import { ModelProviderError } from "@sixb/core/models"
 import { addMessagesBetas } from "@sixb/model-protocols/messages"
 import { contextWindowRejection } from "@sixb/model-protocols/responses"
@@ -118,11 +119,12 @@ export class FoundryTransport {
         throw new TypeError(
           `${PREFIX} credential must have a getToken method, such as DefaultAzureCredential from @azure/identity.`
         )
-    } else if (
-      typeof options.apiKey !== "function" &&
-      (typeof options.apiKey !== "string" || !options.apiKey.trim())
-    )
-      throw new TypeError(`${PREFIX} apiKey or credential is required.`)
+    } else {
+      // Left out or blank, the first call reports it: a project loads without the key.
+      if (options.apiKey !== undefined && !["function", "string"].includes(typeof options.apiKey))
+        throw new TypeError(`${PREFIX} apiKey or credential is required.`)
+      requireInProduction("SixbAzureAIFoundry", { apiKey: options.apiKey })
+    }
     if (
       options.maxRetries !== undefined &&
       (!Number.isSafeInteger(options.maxRetries) || options.maxRetries < 0)

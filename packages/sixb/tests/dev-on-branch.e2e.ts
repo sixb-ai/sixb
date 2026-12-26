@@ -25,9 +25,11 @@ import { SixbServer } from "@sixb/server"
 // production's providers, on the copy and off it, and its end from production's rows.
 //
 // To see what a guard proves, remove it and run this file:
-// - `childEnv`'s blanked variables (`dev-on-branch.ts`): the dev process sees SIXB_PROFILE,
+// - `childEnv`'s undefined variables (`dev-on-branch.ts`): the dev process sees SIXB_PROFILE,
 //   SIXB_API_TOKEN and SIXB_TOKEN, and the first test fails. (SIXB_API_URL stays unproven: set,
 //   it would sign the supervisor itself in elsewhere.)
+// - `--no-env-file` in `childEnv` (`dev-on-branch.ts`), or `unset` in `readBranchValues`
+//   (`branch-values.ts`): the dev process reads `.env.local`, and the first test fails.
 // - `closeSession` in the supervisor's shutdown (`dev-supervisor.ts`): the copy stays open for a
 //   minute, and the first test fails at its end.
 // - the holder in `copies.open` (core's `copy-execution.ts`), opening the branch's first copy
@@ -77,7 +79,7 @@ let work = ""
 /** Bo's own checkout, on his computer. */
 let boWork = ""
 let lakeData = ""
-/** Production's values, as its env source gives them to Ada and its worker to the sandbox. */
+/** Production's values, as its worker gives them to the sandbox. */
 let productionValues: Record<string, string> = {}
 let apiUrl = ""
 let storage: PostgresStorage
@@ -171,10 +173,15 @@ if (env.SIXB_BRANCH && env.SIXB_E2E_SEEN) {
       copy: env.SIXB_BRANCH_COPY ?? null,
       nodeEnv: env.NODE_ENV ?? null,
       databaseUrl: env.DATABASE_URL ?? null,
+      user: env.SIXB_BRANCH_USER ?? null,
       argv: process.argv,
       signIn: ["SIXB_API_URL", "SIXB_API_TOKEN", "SIXB_TOKEN", "SIXB_PROFILE"].map(
         (name) => env[name] ?? null
       ),
+      model: env.SHOP_MODEL ?? "the code's own",
+      modelInAnother: Bun.spawnSync(["bun", "-p", "process.env.SHOP_MODEL ?? null"])
+        .stdout.toString()
+        .trim(),
     })
   )
 }
@@ -216,18 +223,20 @@ export default createSixb({
 `
 
 /**
- * The project's env source: production's values, as a secrets manager gives them to whoever may
- * read them. Here, a file the test writes.
+ * The project's env source: production's values, as a secrets manager gives them to whoever may read
+ * them. Here, a file the test writes.
  */
 const ENV_CONFIG = `import { readFileSync } from "node:fs"
 
 export default {
-  vars: { DATABASE_URL: "prod" },
+  vars: { DATABASE_URL: "prod", LAKE_CATALOG_PASSWORD: "prod" },
   source: {
     names: async () => [],
     write: async () => {},
-    read: async (env) =>
-      env === "prod" ? JSON.parse(readFileSync(process.env.SIXB_E2E_PROD_VALUES, "utf8")) : {},
+    read: async (env) => {
+      if (env !== "prod") throw new Error("A branch reads production's values.")
+      return JSON.parse(readFileSync(process.env.SIXB_E2E_PRODUCTION_VALUES, "utf8"))
+    },
   },
 }
 `
@@ -300,7 +309,8 @@ beforeAll(async () => {
   await writeFile(join(work, "definitions.ts"), DEFINITIONS)
   await writeFile(join(work, "sixb.config.ts"), CONFIG)
   await writeFile(join(work, "sixb.env.ts"), ENV_CONFIG)
-  await writeFile(join(work, ".gitignore"), ".sixb/\n")
+  await writeFile(join(work, ".env.local"), "SHOP_MODEL=her dev model\n")
+  await writeFile(join(work, ".gitignore"), ".sixb/\n.env.local\n")
   const modules = await installDependencies()
   await symlink(modules, join(work, "node_modules"))
   await git(work, "add", "-A")
@@ -332,8 +342,10 @@ beforeAll(async () => {
     LAKE_CATALOG_PASSWORD: "test",
     LAKE_DATA: lakeData,
     FILES_PATH: join(directory, "files"),
+    // As a server of its own says it: no branch is served there.
+    SIXB_PUBLIC_ORIGIN: "https://shop.example.com",
   }
-  await writeFile(join(directory, "prod-values.json"), JSON.stringify(productionValues))
+  await writeFile(join(directory, "production-values.json"), JSON.stringify(productionValues))
 
   const apiPort = await freePort()
   apiUrl = `http://127.0.0.1:${apiPort}`
@@ -511,7 +523,7 @@ async function sixbDev(
       SIXB_API_TOKEN: "sixb_pat_must_not_reach_the_branch",
       SIXB_TOKEN: "sixb_pat_nor_this_one",
       SIXB_E2E_SEEN: seenFile,
-      SIXB_E2E_PROD_VALUES: join(directory, "prod-values.json"),
+      SIXB_E2E_PRODUCTION_VALUES: join(directory, "production-values.json"),
       ...env,
     },
     stdout: "pipe",
@@ -632,6 +644,8 @@ async function seenBy(dev: DevProcess) {
     databaseUrl: string | null
     argv: string[]
     signIn: (string | null)[]
+    model: string
+    modelInAnother: string
   }
 }
 
@@ -875,16 +889,20 @@ describe("sixb dev --branch", () => {
       expect((await row())?.wanted).toBe("stopped")
       expect(await copyOf("preview")).toBeNull()
 
-      // Its dev process runs the branch as production runs, with production's values read from the
-      // env source in memory: none on its command line, none of production's sign-in.
+      // Its dev process runs the branch as production runs, with production's values in memory and
+      // its copy's own login: none on its command line, none of production's sign-in.
       const seen = await seenBy(dev)
       expect(seen).toMatchObject({
         branch: BRANCH,
         copy: copy?.name,
         nodeEnv: "production",
         databaseUrl: productionValues.DATABASE_URL,
+        user: copy?.login?.user,
       })
-      expect(seen.signIn).toEqual(["", "", "", ""])
+      expect(seen.signIn).toEqual([null, null, null, null])
+      // Her `.env.local` is `sixb dev`'s: the branch runs without what only it sets, as a deployed
+      // preview does, and so does what it starts.
+      expect(seen).toMatchObject({ model: "the code's own", modelInAnother: "null" })
       expect(seen.argv.join(" ")).not.toContain("sixb_")
       expect(seen.argv.join(" ")).not.toContain("postgres://")
       expect(await readdir(work)).not.toContain(".env")

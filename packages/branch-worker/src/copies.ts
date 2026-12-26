@@ -136,10 +136,10 @@ async function makeCopy(
 
     await dropBranchData(host, copy.name, fence)
     const takenAt = new Date()
-    await createBranchData(host, copy.name, fence)
+    const login = await createBranchData(host, copy.name, fence)
 
     // The time it took counts as use: it is unused from here.
-    await settle({ takenAt, lastUsedAt: new Date() })
+    await settle({ takenAt, login, lastUsedAt: new Date() })
     console.info(`[SixbBranchWorker] Copied production to '${copy.name}'.`)
   } catch (error) {
     // Superseded, or the worker is stopping: the copy is still wanted, and nothing failed.

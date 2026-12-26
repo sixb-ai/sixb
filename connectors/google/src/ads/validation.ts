@@ -13,7 +13,7 @@ export function assertGoogleAdsScope(auth: GoogleAuthOptions): void {
 
 /** Accept the hyphenated UI form, but always send Google's required 10 digits. */
 export function normalizeCustomerId(value: string, field: string): string {
-  const trimmed = value.trim()
+  const trimmed = value?.trim() ?? ""
   const withoutResourcePrefix = trimmed.startsWith("customers/")
     ? trimmed.slice("customers/".length)
     : trimmed
@@ -27,7 +27,7 @@ export function normalizeCustomerId(value: string, field: string): string {
 }
 
 export function assertNonEmpty(value: string, field: string): void {
-  if (!value.trim()) {
+  if (!value?.trim()) {
     throw new GoogleAdsConfigurationError(`${field} must not be empty.`)
   }
 }

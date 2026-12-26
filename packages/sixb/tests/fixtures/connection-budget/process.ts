@@ -8,12 +8,13 @@
  * It prints `ready` once the load runs, and exits once it has run for LOAD_MS.
  *
  * On a branch, as a branch's runtime: BUDGET_STEP=branch first creates the branch's copy, from a
- * process of production's. Then, with SIXB_BRANCH and SIXB_BRANCH_COPY as `sixb dev --branch` sets
- * them, the process opens production's providers on that copy as `createSixb` does, prints
- * `opened`, and waits for a line on its input before the load, which runs on the copy.
+ * process of production's, and prints the copy's login. Then, with SIXB_BRANCH and SIXB_BRANCH_COPY
+ * as `sixb dev --branch` sets them, and that login in BUDGET_BRANCH_LOGIN, the process opens
+ * production's providers on that copy as `createSixb` does, prints `opened`, and waits for a line
+ * on its input before the load, which runs on the copy.
  */
 import { col, defineDataset, migrateStorage } from "@sixb/core"
-import type { ProjectionRunClaim } from "@sixb/core/storage"
+import type { Branches, BranchLogin, ProjectionRunClaim } from "@sixb/core/storage"
 import { startTestProjectionRun } from "@sixb/core/testing"
 import { DuckLakeStorage } from "@sixb/ducklake"
 import { PostgresStorage } from "@sixb/pg"
@@ -53,9 +54,10 @@ if (!process.env.SIXB_BRANCH) {
 }
 
 if (process.env.BUDGET_STEP === "branch") {
-  await production.branches?.create(COPY)
-  await productionLake.branches?.create(COPY)
+  const login = await requireBranches(production.branches).create(COPY)
+  await requireBranches(productionLake.branches).create(COPY, login)
   await Promise.all([productionLake.close(), production.close()])
+  console.log(JSON.stringify(login))
   process.exit(0)
 }
 
@@ -91,9 +93,10 @@ if (process.env.SIXB_BRANCH) await Promise.all([productionLake.close(), producti
 /** As `createSixb` opens a branch's providers, then waits for the test to start the load. */
 async function openOnTheBranch(): Promise<{ storage: PostgresStorage; lake: DuckLakeStorage }> {
   const copy = requireEnv("SIXB_BRANCH_COPY")
+  const login = JSON.parse(requireEnv("BUDGET_BRANCH_LOGIN")) as BranchLogin
   const opened = {
-    storage: await requireBranches(production.branches).open(copy),
-    lake: await requireBranches(productionLake.branches).open(copy),
+    storage: await requireBranches(production.branches).open(copy, login),
+    lake: await requireBranches(productionLake.branches).open(copy, login),
   }
   console.log("opened")
 
@@ -101,7 +104,7 @@ async function openOnTheBranch(): Promise<{ storage: PostgresStorage; lake: Duck
   return opened
 }
 
-function requireBranches<T>(branches: { open(name: string): Promise<T> } | undefined) {
+function requireBranches<T>(branches: Branches<T> | undefined): Branches<T> {
   if (!branches) throw new Error("[Test] Production's providers hold branches.")
   return branches
 }

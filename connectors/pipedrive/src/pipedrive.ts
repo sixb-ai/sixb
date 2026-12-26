@@ -1,5 +1,5 @@
 import { rest } from "@sixb/connector-rest"
-import { type ConnectorAdapter, resolveWebhookVerification } from "@sixb/core"
+import { type ConnectorAdapter, requireInProduction, resolveWebhookVerification } from "@sixb/core"
 import { createPipedriveClient } from "./client"
 import { createPipedriveHttp } from "./http"
 import type { PipedriveClient, PipedriveConnectorOptions, PipedriveTokenResolver } from "./types"
@@ -12,6 +12,7 @@ export type PipedriveConnector = ConnectorAdapter<"pipedrive", PipedriveClient>
 
 export function pipedrive(options: PipedriveConnectorOptions): PipedriveConnector {
   assertTokenResolver(options.apiToken)
+  requireInProduction("SixbPipedrive", { apiToken: options.apiToken })
 
   const commonRestOptions = {
     headers: async () => ({
@@ -49,6 +50,9 @@ export function pipedrive(options: PipedriveConnectorOptions): PipedriveConnecto
         ]
       : undefined,
     async connect(context) {
+      // Checked before any request: the transport would retry one whose headers cannot be built.
+      if (typeof options.apiToken !== "function") await resolveToken(options.apiToken)
+
       const [v1Client, v2Client] = await Promise.all([v1.connect(context), v2.connect(context)])
       return createPipedriveClient(createPipedriveHttp({ v1: v1Client, v2: v2Client }))
     },
@@ -60,18 +64,15 @@ function normalizeBaseUrl(baseUrl: string): string {
 }
 
 function assertTokenResolver(token: PipedriveTokenResolver): void {
-  if (typeof token === "string" && !token.trim()) {
-    throw new Error("[SixbPipedrive] apiToken must not be empty.")
-  }
-
-  if (typeof token !== "string" && typeof token !== "function") {
+  // Left out or blank, the first call reports it: a project loads without the token.
+  if (token !== undefined && typeof token !== "string" && typeof token !== "function") {
     throw new Error("[SixbPipedrive] apiToken must be a string or a function.")
   }
 }
 
 async function resolveToken(token: PipedriveTokenResolver): Promise<string> {
   const value = typeof token === "function" ? await token() : token
-  if (!value.trim()) {
+  if (!value?.trim()) {
     throw new Error("[SixbPipedrive] apiToken must not be empty.")
   }
 

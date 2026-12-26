@@ -5,6 +5,7 @@ import {
   type ConnectorOAuthCredentials,
   ConnectorOAuthError,
   type OAuthConnectorAuthorizationContext,
+  requireInProduction,
 } from "@sixb/core"
 import { assertNonEmpty, isThrottlingError, parseMetaBody, parseMetaGraphError } from "./http"
 import type { MetaAdAccountOAuthConnectorOptions, MetaOAuthConnectorOptions } from "./types/options"
@@ -52,8 +53,7 @@ export function createMetaAuthentication(
   options: FacebookLoginOptions,
   endpoints: MetaOAuthEndpoints
 ): ConnectorOAuth2Authentication {
-  assertNonEmpty(options.appId, "appId")
-  assertNonEmpty(options.appSecret, "appSecret")
+  assertAppOptions(options)
   const login = loginParameter(options)
 
   return {
@@ -62,6 +62,9 @@ export function createMetaAuthentication(
     pkce: "disabled",
 
     authorizationUrl(context, input) {
+      requireApp(options)
+      if (login.name === "config_id") assertNonEmpty(login.value, "configId")
+
       const url = new URL(`${FACEBOOK_DIALOG_HOST}/${endpoints.graphVersion}/dialog/oauth`)
       url.searchParams.set("client_id", options.appId)
       url.searchParams.set("redirect_uri", context.redirectUri)
@@ -112,6 +115,7 @@ export function createMetaAuthentication(
     },
 
     async revoke(context, credentials) {
+      requireApp(options)
       // The user token is usually expired by the time a grant is revoked, so revoke as the app.
       const userId = credentials.authorizationContext?.userId
       if (!nonEmptyString(userId)) {
@@ -132,6 +136,27 @@ export function createMetaAuthentication(
         throw error
       }
     },
+  }
+}
+
+type AppCredentials = Pick<MetaOAuthConnectorOptions, "appId" | "appSecret">
+
+/** Left out or blank, `requireApp` reports it at sign-in: a project loads without them. */
+export function assertAppOptions(options: AppCredentials): void {
+  for (const field of ["appId", "appSecret"] as const) {
+    if (options[field] !== undefined && typeof options[field] !== "string") {
+      throw new Error(`[SixbMeta] ${field} must be a string.`)
+    }
+  }
+  requireInProduction("SixbMeta", { appId: options.appId, appSecret: options.appSecret })
+}
+
+/** Retryable: an absent app leaves every grant intact, so none needs reauthorization. */
+export function requireApp(options: AppCredentials): void {
+  for (const field of ["appId", "appSecret"] as const) {
+    if (!options[field]?.trim()) {
+      throw new ConnectorOAuthError("retryable", `[SixbMeta] ${field} must not be empty.`)
+    }
   }
 }
 
@@ -158,6 +183,7 @@ export async function exchangeFacebookLoginCode(
   endpoints: MetaOAuthEndpoints,
   code: string
 ): Promise<{ readonly accessToken: string; readonly userId: string; readonly expiresIn?: number }> {
+  requireApp(options)
   const exchanged = await graphRequest(context, options, endpoints, "code exchange", {
     method: "POST",
     path: "oauth/access_token",
@@ -204,12 +230,14 @@ function loginParameter(options: FacebookLoginOptions): {
   readonly value: string
 } {
   const { configId, scopes } = options
-  if ((configId === undefined) === (scopes === undefined)) {
+  // A `configId` passed but unset still asks for it: its absence is reported at sign-in.
+  const configured = configId !== undefined || ("configId" in options && scopes === undefined)
+  if (configured === (scopes !== undefined)) {
     throw new Error("[SixbMeta] Pass exactly one of configId or scopes.")
   }
-  if (configId !== undefined) {
-    assertNonEmpty(configId, "configId")
-    return { name: "config_id", value: configId }
+  if (configured) {
+    requireInProduction("SixbMeta", { configId })
+    return { name: "config_id", value: configId ?? "" }
   }
   if (!Array.isArray(scopes) || scopes.length === 0) {
     throw new Error("[SixbMeta] scopes must contain at least one permission.")

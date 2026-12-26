@@ -67,10 +67,28 @@ async function connect(overrides?: Partial<GoogleAdsConnectorOptions>): Promise<
 afterEach(restoreFetch)
 
 describe("googleAds configuration", () => {
-  test("validates developer token, manager ID, major version, and OAuth scope eagerly", () => {
-    expect(() => googleAds(options({ developerToken: "  " }))).toThrow(
-      "developerToken must not be empty"
-    )
+  test("loads with an absent credential, which connecting names before any request", async () => {
+    const requests = recorder([])
+    const serviceAccountKey = { client_email: "", private_key: "" }
+
+    for (const [absent, message] of [
+      [{ developerToken: undefined }, "developerToken must not be empty"],
+      [{ developerToken: "  " }, "developerToken must not be empty"],
+      [{ loginCustomerId: undefined }, "loginCustomerId must be a 10-digit"],
+      [{ loginCustomerId: "" }, "loginCustomerId must be a 10-digit"],
+      [{ auth: { serviceAccountKey, scopes: [GOOGLE_ADS_SCOPE] } }, "serviceAccountKey must"],
+    ] as [Partial<GoogleAdsConnectorOptions>, string][]) {
+      const adapter = googleAds(options(absent))
+      const error = await Promise.resolve()
+        .then(() => adapter.connect(CONTEXT))
+        .catch((caught: unknown) => caught)
+
+      expect(String(error)).toContain(message)
+    }
+    expect(requests).toHaveLength(0)
+  })
+
+  test("validates manager ID, major version, and OAuth scope eagerly", () => {
     expect(() => googleAds(options({ loginCustomerId: "123" }))).toThrow(
       "10-digit Google Ads customer ID"
     )

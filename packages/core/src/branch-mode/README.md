@@ -11,9 +11,10 @@ section).
 
 The host says so, as it says `NODE_ENV`: `SIXB_BRANCH=<git branch>` makes a runtime a branch, and
 `SIXB_BRANCH_COPY` names the copy of production it runs on, which no other runtime does. Neither
-starts without the other. Whatever starts a branch sets both (production does, for each preview;
-`sixb dev --branch` does, for each dev process); a project never does. `NODE_ENV` stays what the
-project runs with: a branch runs with production's values, `NODE_ENV=production` included.
+starts without the other. `SIXB_BRANCH_USER` and `SIXB_BRANCH_PASSWORD` are the copy's own database
+login, when a provider keeps it in one. Whatever starts a branch sets them (production does, for each
+preview; `sixb dev --branch` does, for each dev process); a project never does. A branch runs with
+`NODE_ENV=production`.
 
 `mode.ts` captures them once, when core is first evaluated. Core is imported before the
 body of `sixb.config.ts` runs, so a project that deletes or changes one afterwards changes nothing.
@@ -33,11 +34,12 @@ agree without passing anything.
 
 ## Opened on the copy
 
-The project's own providers hold production's data. On a branch, `createSixb()` opens each of
-them on the runtime's copy first thing, through the provider itself (`branches.open(copy)`, `openOnBranch`
-in `opened.ts`), and builds the host on what they return: the host, and everything that runs on
-it, never holds production's. A provider without `branches`, or that does not hold the copy, is
-refused, naming it.
+The project's own providers say where production's data is. On a branch, `createSixb()` opens each of
+them on the runtime's copy first thing, through the provider itself (`branches.open(copy, login)`,
+`openOnBranch` in `opened.ts`), and builds the host on what they return: the host, and everything that
+runs on it, never holds production's. The login replaces the user the configuration names, so the
+configuration needs none. A provider without `branches`, or that does not hold the copy, is refused,
+naming it. A broker that lives in the project's storage moves to the copy's (`Broker.withStorage`).
 
 `SixbHost` checks it again (`resolveHostBranch`): in a process on a branch, a host built on a
 provider that can still be branched (one with `branches`), such as one a project builds itself with
@@ -67,6 +69,7 @@ to do instead (`refusals.ts`). Nothing turned off is a silent no-op. The HTTP AP
 | Cron schedules off, with a startup notice; `sixb schedules run <id>` (`POST /api/schedules/:scheduleId/runs`, `sixb.schedules.run`) runs one now, and refuses one that starts a sync | `SixbHost.startMaintenance`, `SchedulesRuntime.run` | Nothing starts on its own clock. A sync's dispatch would refuse it only after the run was accepted, out of the caller's sight |
 | Event schedules on | Orchestrator routes, untouched | Rule → workflow chains stay testable, inside the branch |
 | Syncs off: a trigger's dispatch and a requested run are refused | `SyncRunDispatcher.dispatch`, `requestSyncRun` | Production's data reaches the branch through the copy. The orchestrator reports a refused trigger to `onError` once and drops it |
+| A connector's settings and the sign-in's not asked for as the project loads, nor the key that seals OAuth connections; production refuses to start without them | `requireInProduction` (`required-settings.ts`), `resolveWebhookVerification`, `connectorCredentialProtector` | A branch uses none of them, and its code may add one production has no key for yet |
 | Inbound webhooks refused before a run is admitted | `registerWebhookRoutes` (server) | Providers call production |
 | Directory checks off, and refused when called | `SixbHost.directoryPasses`, `AuthRuntime.checkDirectory` | They suspend people |
 | No invitation and no sign-in link emailed | `withoutEmails` in `auth/runtime.ts` | A branch's members are production's people |
@@ -87,8 +90,8 @@ to do instead (`refusals.ts`). Nothing turned off is a silent no-op. The HTTP AP
 ## What core cannot see
 
 - Code that reaches outside without a connector, such as `fetch` or an SDK built from an
-  environment variable, is invisible to core. A branch runs with production's values, so such code
-  reaches what production's does.
+  environment variable, is invisible to core. A branch runs with production's values, so such
+  code reaches what production's does.
 - The Agent's `web_search` and `web_fetch` reach the web ungated on a branch. They read, through
   the AI Gateway, but a fetched URL can still carry what the Agent puts in it.
 

@@ -1,5 +1,6 @@
 import { createSixbError } from "../errors/internal"
 import type { ExecutionContext } from "../execution"
+import type { BranchLogin } from "../provider-branches"
 import type { SixbRuntimeContext } from "../runtime/types"
 import type {
   HostedBranchCopyHolder,
@@ -88,6 +89,11 @@ export interface BranchCopyOpened {
   readonly branch: string
   /** Its data is production's as of then. */
   readonly takenAt: Date
+  /**
+   * The copy's own login on the database production keeps it in, which reads nothing of
+   * production's there: null when production keeps its copies in no database.
+   */
+  readonly login: BranchLogin | null
   /** Names this runtime to `keepOpen` and `close`. */
   readonly runtime: string
   /** How often it says it is still there. */
@@ -199,6 +205,7 @@ export function createBranchCopiesRuntime(
             copy: copy.name,
             branch: copy.branch,
             takenAt: copy.takenAt,
+            login: copy.login,
             runtime: opening.id,
             keepOpenEveryMs: BRANCH_RUNTIME_BEAT_MS,
             person: signingIn,

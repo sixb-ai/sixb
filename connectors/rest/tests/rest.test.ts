@@ -40,6 +40,23 @@ describe("rest connector", () => {
     expect(adapter.webhooks).toEqual([webhook])
   })
 
+  test("loads with an absent baseUrl, which connecting names", async () => {
+    for (const baseUrl of [undefined, " "] as string[]) {
+      const adapter = rest({ baseUrl })
+      const error = await Promise.resolve()
+        .then(() =>
+          adapter.connect({
+            projectId: "demo",
+            connectorId: "erp",
+            signal: new AbortController().signal,
+          })
+        )
+        .catch((caught: unknown) => caught)
+
+      expect(String(error)).toContain("[SixbRest] baseUrl must not be empty.")
+    }
+  })
+
   test("resolves relative paths against baseUrl and sends async resolver headers", async () => {
     let requestUrl = ""
     let authHeader = ""

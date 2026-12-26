@@ -5,7 +5,7 @@ import {
   ConnectorOAuthError,
 } from "@sixb/core"
 import { createDisplayAuthentication } from "./display/oauth"
-import { assertNonEmpty, TIKTOK_API_BASE_URL } from "./http"
+import { assertClient, assertNonEmpty, TIKTOK_API_BASE_URL } from "./http"
 import type {
   TiktokAdsConnectorOptions,
   TiktokConnectorOptions,
@@ -53,6 +53,8 @@ function createOrganicAuthentication(
     type: "oauth2",
     pkce: "disabled",
     authorizationUrl(context, input) {
+      assertClient(options)
+      assertNonEmpty(options.authorizationUrl, "authorizationUrl")
       const url = new URL(options.authorizationUrl)
       if (url.protocol !== "https:") {
         throw new Error("[SixbTikTok] authorizationUrl must use HTTPS.")
@@ -116,6 +118,7 @@ function createMarketingAuthentication(
     type: "oauth2",
     pkce: "disabled",
     authorizationUrl(context, input) {
+      assertClient(options)
       const url = new URL(MARKETING_AUTHORIZATION_URL)
       url.searchParams.set("app_id", options.appId)
       url.searchParams.set("state", input.state)
@@ -212,6 +215,8 @@ async function oauthRequest(
   operation: OAuthOperation,
   extraHeaders?: HeadersInit
 ): Promise<unknown> {
+  assertClient(options)
+
   let response: Response
   try {
     const signal = options.timeoutMs

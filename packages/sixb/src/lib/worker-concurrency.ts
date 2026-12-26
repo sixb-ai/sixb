@@ -1,3 +1,4 @@
+import { BRANCH_NAME_ENV } from "@sixb/core/internal/runtime"
 import { WORKER_TYPES, type WorkerConcurrency, type WorkerType } from "./worker-registry"
 
 /** The environment variable that sets each worker type's concurrency. */
@@ -18,7 +19,7 @@ export function resolveSingleWorkerConcurrency(
   value: string | undefined
 ): WorkerConcurrency {
   const environmentVariable = ENVIRONMENT_VARIABLES[workerType]
-  const configured = value?.trim() ?? nonblank(process.env[environmentVariable])
+  const configured = value?.trim() ?? fromEnvironment(environmentVariable)
   if (configured === undefined) return {}
 
   return { [workerType]: parseConcurrency(configured, `--concurrency or ${environmentVariable}`) }
@@ -37,7 +38,7 @@ export function resolveWorkerConcurrency(values: readonly string[] = []): Worker
     if (overriddenWorkerTypes.has(workerType)) continue
 
     const environmentVariable = ENVIRONMENT_VARIABLES[workerType]
-    const configured = nonblank(process.env[environmentVariable])
+    const configured = fromEnvironment(environmentVariable)
     if (configured !== undefined) {
       resolved[workerType] = parseConcurrency(configured, environmentVariable)
     }
@@ -58,8 +59,8 @@ export function resolveSubagentConcurrency(input: {
   readonly perWorker: string | undefined
   readonly perRun: string | undefined
 }): { readonly subagentConcurrency?: number; readonly subagentConcurrencyPerRun?: number } {
-  const perWorker = input.perWorker?.trim() ?? nonblank(process.env.SIXB_SUBAGENT_CONCURRENCY)
-  const perRun = input.perRun?.trim() ?? nonblank(process.env.SIXB_SUBAGENT_CONCURRENCY_PER_RUN)
+  const perWorker = input.perWorker?.trim() ?? fromEnvironment("SIXB_SUBAGENT_CONCURRENCY")
+  const perRun = input.perRun?.trim() ?? fromEnvironment("SIXB_SUBAGENT_CONCURRENCY_PER_RUN")
 
   return {
     ...(perWorker === undefined
@@ -116,8 +117,14 @@ function parseConcurrency(value: string, source: string): number {
   return concurrency
 }
 
-function nonblank(value: string | undefined): string | undefined {
-  return value?.trim() || undefined
+/**
+ * What the environment sets, but on a branch: production's values size production's processes, and a
+ * branch's has fewer connections (`readConnectionBudget` in core).
+ */
+function fromEnvironment(variable: string): string | undefined {
+  if (process.env[BRANCH_NAME_ENV]) return undefined
+
+  return process.env[variable]?.trim() || undefined
 }
 
 function isWorkerType(value: string): value is WorkerType {

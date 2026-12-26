@@ -195,6 +195,7 @@ const SHIPPED_MIGRATIONS = [
   "156-run-logs",
   "157-broker",
   "158-hosted-branch-copies",
+  "159-branch-copy-logins",
 ]
 
 const steps = postgresStorageMigrations.steps

@@ -200,7 +200,6 @@ describe("a branch's handover", () => {
     expect(started).toEqual([])
 
     // Nor does a request run as the branch's creator, as on a laptop: it takes a session here.
-    // Guard check: drop `runtime.hosted` from `branchPersonContext` (`server.ts`).
     const anonymous = await app.fetch(
       new Request("http://branch.localhost/api/objects?objectTypeId=order")
     )

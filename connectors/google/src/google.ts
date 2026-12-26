@@ -10,7 +10,7 @@ import type {
   ConnectorContext,
   OAuthConnectorAdapter,
 } from "@sixb/core"
-import { createTokenSource } from "./auth"
+import { assertCredentials, createTokenSource } from "./auth"
 import { createGoogleOAuth } from "./auth/oauth"
 import { createGoogleClient, type GoogleClient } from "./client"
 import { createGoogleHttp, type GoogleHttpClients, type GoogleSurface } from "./http"
@@ -66,7 +66,11 @@ export function google(
   }
   return {
     type: "google",
-    connect: (context) => connectGoogle(context, auth, options),
+    async connect(context) {
+      assertCredentials(options.auth)
+
+      return connectGoogle(context, auth, options)
+    },
   }
 }
 

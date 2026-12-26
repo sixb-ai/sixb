@@ -1,6 +1,7 @@
 import { type RestRetryContext, type RestRetryPolicy, rest } from "@sixb/connector-rest"
 import {
   type ConnectorAdapter,
+  requireInProduction,
   resolveWebhookVerification,
   type WebhookDefinition,
 } from "@sixb/core"
@@ -22,34 +23,37 @@ const DEFAULT_MAX_RETRIES = 2
 
 /** Unipile v1 connector for messaging and LinkedIn outreach. */
 export function unipile(options: UnipileConnectorOptions): UnipileConnector {
-  const { apiBaseUrl, dsn } = normalizeDsn(options.dsn)
+  // Left out or blank, connecting reports it: a project loads without the DSN.
+  if (options.dsn?.trim()) normalizeDsn(options.dsn)
   assertTokenResolver(options.accessToken)
+  requireInProduction(
+    "SixbUnipile",
+    { dsn: options.dsn, accessToken: options.accessToken },
+    { webhookSecret: options.webhookSecret }
+  )
   assertOptionalPositive(options.timeoutMs, "timeoutMs")
   assertOptionalNonNegative(options.minDelayMs, "minDelayMs")
-  if (options.webhookSecret !== undefined) {
-    assertNonEmpty(options.webhookSecret, "webhookSecret")
-  }
-
-  const restAdapter = rest({
-    baseUrl: apiBaseUrl,
-    headers: async () => ({
-      "X-API-KEY": await resolveToken(options.accessToken),
-      Accept: "application/json",
-    }),
-    timeoutMs: options.timeoutMs,
-    minDelayMs: options.minDelayMs,
-    retry: toRestRetryPolicy(options.retry),
-  })
 
   return {
     type: "unipile",
     webhooks: collectWebhooks(options),
     async connect(context) {
       assertRetryPolicy(options.retry)
-      const restClient = await restAdapter.connect(context)
+      const { apiBaseUrl, dsn } = normalizeDsn(options.dsn)
+
+      const restClient = await rest({
+        baseUrl: apiBaseUrl,
+        headers: async () => ({
+          "X-API-KEY": await resolveToken(options.accessToken),
+          Accept: "application/json",
+        }),
+        timeoutMs: options.timeoutMs,
+        minDelayMs: options.minDelayMs,
+        retry: toRestRetryPolicy(options.retry),
+      }).connect(context)
       return createUnipileClient(createUnipileHttp(restClient), {
         dsn,
-        webhookSecret: options.webhookSecret,
+        webhookSecret: options.webhookSecret?.trim() ? options.webhookSecret : undefined,
       })
     },
   }
@@ -143,11 +147,8 @@ function normalizeDsn(value: string): { dsn: string; apiBaseUrl: string } {
 }
 
 function assertTokenResolver(token: UnipileAccessTokenResolver): void {
-  if (typeof token === "string") {
-    assertNonEmpty(token, "accessToken")
-    return
-  }
-  if (typeof token !== "function") {
+  // Left out or blank, the first call reports it: a project loads without the token.
+  if (token !== undefined && typeof token !== "string" && typeof token !== "function") {
     throw new Error("[SixbUnipile] accessToken must be a string or a function.")
   }
 }
@@ -159,7 +160,7 @@ async function resolveToken(token: UnipileAccessTokenResolver): Promise<string> 
 }
 
 function assertNonEmpty(value: string, field: string): void {
-  if (!value.trim()) {
+  if (!value?.trim()) {
     throw new Error(`[SixbUnipile] ${field} must not be empty.`)
   }
 }

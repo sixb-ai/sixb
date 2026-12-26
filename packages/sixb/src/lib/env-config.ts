@@ -1,6 +1,7 @@
 import { resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import type { EnvConfig, EnvName, EnvVarRule } from "@sixb/core/env"
+import { BRANCH_NAME_ENV } from "@sixb/core/internal/runtime"
 import { SixbCliError } from "./errors"
 
 export const ENV_CONFIG_FILE = "sixb.env.ts"
@@ -74,14 +75,33 @@ export function missingEnvSentence(names: readonly string[]): string {
   return `Missing ${names.join(", ")}, which ${ENV_CONFIG_FILE} requires.`
 }
 
-/** Stops a command that is about to run the project without a variable it declares. */
+/**
+ * Stops a command that is about to run the project without a variable it declares. On a branch it
+ * only says so: what needs the variable fails, and the rest of the branch runs.
+ */
 export async function assertDeclaredEnv(cwd: string): Promise<void> {
   const config = await loadEnvConfig(cwd)
   if (!config) return
 
   const env = process.env.NODE_ENV === "production" ? "prod" : "dev"
   const missing = missingEnvVars(config, process.env, env)
-  if (missing.length > 0) throw missingEnvError(config, missing)
+  stopWithout(missing, () => missingEnvError(config, missing))
+}
+
+/**
+ * Stops for variables without a value, with `failure`. A branch only says so: its code may declare
+ * one production has no value for yet, and what doesn't need it runs.
+ */
+export function stopWithout(missing: readonly string[], failure: () => SixbCliError): void {
+  if (missing.length === 0) return
+  if (!process.env[BRANCH_NAME_ENV]) throw failure()
+
+  console.warn(`[SixbEnv] ${absentOnBranch(missing)}`)
+}
+
+/** What a branch says of the variables production has no value for. */
+export function absentOnBranch(names: readonly string[]): string {
+  return `Production has no value for ${names.join(", ")}: what needs ${names.length > 1 ? "them" : "it"} fails on this branch, and the rest runs.`
 }
 
 /** The failure for a project about to run without these variables, and what fixes it. */

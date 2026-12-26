@@ -329,12 +329,32 @@ test("errors never show the bearer token", async () => {
   expect(String(error)).not.toContain("secret-token")
 })
 
-test("takes apiKey or credential, not both, and refuses a blank key", () => {
+test("loads with an absent key, which the first call names before any request", async () => {
+  let requests = 0
+  for (const apiKey of [undefined, "   "]) {
+    const foundry = createAzureAIFoundry({
+      endpoint,
+      apiKey,
+      fetch: async () => {
+        requests += 1
+        return Response.json({})
+      },
+    })
+    const error = await foundry("production")
+      .stream(hello)
+      .catch((failure: unknown) => failure)
+
+    expect(String((error as Error).cause)).toContain("apiKey must resolve to a nonempty string")
+  }
+  expect(requests).toBe(0)
+})
+
+test("takes apiKey or credential, not both", () => {
   const credential = { getToken: async () => ({ token: "token" }) }
   expect(() => createAzureAIFoundry({ endpoint, apiKey: "key", credential })).toThrow(
     "either apiKey or credential"
   )
-  expect(() => createAzureAIFoundry({ endpoint, apiKey: "   " })).toThrow(
+  expect(() => createAzureAIFoundry({ endpoint, apiKey: 42 as unknown as string })).toThrow(
     "apiKey or credential is required"
   )
   // @ts-expect-error A credential needs getToken.

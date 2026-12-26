@@ -40,7 +40,7 @@ export type {
   TypeShapeEffect,
 } from "../ontology/type-shapes"
 export type { UniqueValueKind } from "../ontology/unique-values"
-export { assertBranchName, type Branches } from "../provider-branches"
+export { assertBranchName, type Branches, type BranchLogin } from "../provider-branches"
 export type { RedactionReason, Redactions } from "../security/types"
 export type {
   ShareAccessPlan,

@@ -91,6 +91,22 @@ describe("commands that run the project", () => {
     expect(String(result.error)).toContain("Missing SIXB_ENV_TEST_PROD,")
   })
 
+  // Reproduce: drop the branch's case from assertDeclaredEnv. A branch whose code declares a variable
+  // production has no value for yet then never starts.
+  test("assertDeclaredEnv only says what a branch lacks", async () => {
+    const dir = await project(file)
+    const result = await runInProcess(async () => {
+      process.env.SIXB_BRANCH = "feature/invoices"
+      process.env.NODE_ENV = "production"
+      await assertDeclaredEnv(dir)
+    })
+
+    expect(result.error).toBeUndefined()
+    expect(result.output).toContain(
+      "Production has no value for SIXB_ENV_TEST_REQUIRED, SIXB_ENV_TEST_PROD:"
+    )
+  })
+
   test("assertDeclaredEnv passes without sixb.env.ts", async () => {
     expect(await assertDeclaredEnv(await project())).toBeUndefined()
   })

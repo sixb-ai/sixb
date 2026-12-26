@@ -1,5 +1,10 @@
 import { rest } from "@sixb/connector-rest"
-import type { ConnectorAdapter, ConnectorContext, OAuthConnectorAdapter } from "@sixb/core"
+import {
+  type ConnectorAdapter,
+  type ConnectorContext,
+  type OAuthConnectorAdapter,
+  requireInProduction,
+} from "@sixb/core"
 import { createMetaAdAccountAuthentication, discoverMetaAdAccounts } from "./ad-account-login"
 import { type MetaAccessTokenSource, withAccessToken } from "./auth"
 import { createMetaClient } from "./client"
@@ -39,6 +44,11 @@ import type { MetaInstagramAccount } from "./types/pages"
 const GRAPH_API_HOST = "https://graph.facebook.com"
 const INSTAGRAM_GRAPH_API_HOST = "https://graph.instagram.com"
 const DEFAULT_GRAPH_VERSION = "v23.0"
+
+type MetaAnyOAuthConnectorOptions =
+  | MetaOAuthConnectorOptions
+  | MetaInstagramOAuthConnectorOptions
+  | MetaAdAccountOAuthConnectorOptions
 
 export type MetaConnector = ConnectorAdapter<"meta", MetaClient>
 export type MetaOAuthConnector = OAuthConnectorAdapter<"meta", MetaPageClient>
@@ -86,23 +96,38 @@ export function meta(
     | MetaInstagramOAuthConnectorOptions
     | MetaAdAccountOAuthConnectorOptions
 ): MetaConnector | MetaOAuthConnector | MetaInstagramOAuthConnector | MetaAdAccountOAuthConnector {
-  if (options.appId !== undefined && options.accounts === "ads") return metaAdAccountOAuth(options)
-  if (options.appId !== undefined && options.accounts === "instagram")
-    return options.login === "instagram"
-      ? metaInstagramLoginOAuth(options)
-      : metaInstagramOAuth(options)
-  if (options.appId !== undefined) return metaOAuth(options as MetaOAuthConnectorOptions)
+  if (isOAuthOptions(options)) {
+    if (options.accounts === "ads") return metaAdAccountOAuth(options)
+    if (options.accounts === "instagram")
+      return options.login === "instagram"
+        ? metaInstagramLoginOAuth(options)
+        : metaInstagramOAuth(options)
+    return metaOAuth(options)
+  }
 
   const { accessToken } = options
-  assertNonEmpty(accessToken, "accessToken")
+  if (accessToken !== undefined && typeof accessToken !== "string") {
+    throw new Error("[SixbMeta] accessToken must be a string.")
+  }
+  requireInProduction("SixbMeta", { accessToken })
   const transport = createMetaTransport(options)
 
   return {
     type: "meta",
     async connect(context) {
+      // Here rather than above: a project loads without the token.
+      assertNonEmpty(accessToken, "accessToken")
+
       return createMetaClient(await transport.connect(context, accessToken))
     },
   }
+}
+
+/** An `appId` passed but unset still asks for sign-in: its absence is reported there. */
+function isOAuthOptions(
+  options: MetaConnectorOptions | MetaAnyOAuthConnectorOptions
+): options is MetaAnyOAuthConnectorOptions {
+  return options.appId !== undefined || ("appId" in options && options.accessToken === undefined)
 }
 
 function metaOAuth(options: MetaOAuthConnectorOptions): MetaOAuthConnector {

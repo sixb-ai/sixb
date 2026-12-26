@@ -4,13 +4,14 @@ import {
   type ConnectorOAuthCredentials,
   ConnectorOAuthError,
 } from "@sixb/core"
-import { assertNonEmpty } from "./http"
 import {
   accessTokenOf,
+  assertAppOptions,
   graphRequest,
   isRecord,
   type MetaOAuthEndpoints,
   nonEmptyString,
+  requireApp,
 } from "./oauth"
 import type { MetaInstagramOAuthConnectorOptions } from "./types/options"
 
@@ -49,8 +50,7 @@ export function createMetaInstagramLoginAuthentication(
   options: InstagramLoginOptions,
   endpoints: Pick<MetaOAuthEndpoints, "graphVersion">
 ): ConnectorOAuth2Authentication {
-  assertNonEmpty(options.appId, "appId")
-  assertNonEmpty(options.appSecret, "appSecret")
+  assertAppOptions(options)
   const scopes = options.scopes ?? DEFAULT_SCOPES
   if (scopes.length === 0) throw new Error("[SixbMeta] scopes must not be empty.")
   const instagram: MetaOAuthEndpoints = {
@@ -65,6 +65,7 @@ export function createMetaInstagramLoginAuthentication(
     pkce: "disabled",
 
     authorizationUrl(context, input) {
+      requireApp(options)
       const url = new URL(AUTHORIZE_URL)
       url.searchParams.set("client_id", options.appId)
       url.searchParams.set("redirect_uri", context.redirectUri)
@@ -76,6 +77,7 @@ export function createMetaInstagramLoginAuthentication(
     },
 
     async exchangeCode(context, input) {
+      requireApp(options)
       const exchanged = firstGrant(
         await graphRequest(context, options, instagram, "code exchange", {
           method: "POST",

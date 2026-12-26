@@ -37,8 +37,18 @@ describe("authentication", () => {
     expect(calls).toHaveLength(0)
   })
 
-  test("refuses an empty token when the connector is defined", () => {
-    expect(() => samsara({ token: "  " })).toThrow("token must not be empty")
+  test("loads with an absent token, which the first call names before any request", async () => {
+    const calls = recordFetch(() => page([]))
+
+    for (const token of [undefined, "  "] as string[]) {
+      const client = await connect({ token })
+      const error = await rejection(client.tags.list())
+
+      expect(String(error)).toContain("[SixbSamsara] token must not be empty.")
+    }
+    expect(calls).toHaveLength(0)
+
+    expect(() => samsara({ token: 42 as unknown as string })).toThrow("token")
   })
 })
 

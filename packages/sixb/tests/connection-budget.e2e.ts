@@ -3,13 +3,14 @@ import { randomUUID } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import type { BranchLogin } from "@sixb/core/storage"
 import { $, SQL } from "bun"
 
 // A process stays within its database connection budget, whatever it does at once: the pool, the
 // listener for queued work, lease renewals and the lake's catalog together.
 //
-// Its connections log in as a role of their own, which `pg_stat_activity` counts apart from this
-// test's. Its own PostgreSQL, on a port Docker picks, so it runs beside the packages' suites.
+// Its connections log in as roles this test doesn't use, which `pg_stat_activity` counts apart.
+// Its own PostgreSQL, on a port Docker picks, so it runs beside the packages' suites.
 
 const PROCESS = join(import.meta.dir, "fixtures/connection-budget/process.ts")
 const WORKER_GROUP_CONNECTIONS = 12
@@ -17,8 +18,9 @@ const BRANCH_CONNECTIONS = 6
 
 const CONTAINER_BUDGET_MS = 90_000
 const PROCESS_BUDGET_MS = 60_000
-/** Production's storage lets its connection go a second after its last query, on a branch. */
-const PRODUCTION_LETS_GO_MS = 10_000
+
+/** Production's own login. */
+const PRODUCTION_LOGIN = "budget_process"
 
 const container = `sixb-connection-budget-${randomUUID()}`
 let admin: SQL
@@ -65,12 +67,11 @@ test("a worker group's connections never pass its budget, and carry its name", a
 }, 120_000)
 
 // A branch's runtime connects to production's database, where its copy is a schema, and holds
-// production's storage and lake beside the branch's: they only open it.
+// production's storage and lake beside the branch's: they only open it, with the copy's login.
 //
 // Reproduce: drop the branch's default from `readConnectionBudget` (core), and the process opens
-// more than 6. Drop `opensTheBranchOnly` from `PostgresStorage`, and production's connection stays.
-// Drop `releaseConnections` from `DuckLakeBranches.open`, and production's lake keeps one beside
-// the branch's 6.
+// more than 6. Have `PgStorageBranches` read the branch's state on `this.#host.sql` as it opens it,
+// and production's login has a connection.
 test("a branch's process, production's providers included, never passes a branch's budget", async () => {
   const database = await newDatabase("budget_branch")
   const dataDir = await mkdtemp(join(tmpdir(), "sixb-connection-budget-branch-"))
@@ -78,31 +79,28 @@ test("a branch's process, production's providers included, never passes a branch
 
   try {
     const created = spawn({ ...env, BUDGET_STEP: "branch" })
+    await untilPrinted(created, "\n")
     expect(await created.proc.exited, await created.stderr).toBe(0)
 
     const branch = spawn({
       ...env,
       SIXB_BRANCH: "feature/budget",
       SIXB_BRANCH_COPY: "feature/budget@1a2b3c4d",
+      BUDGET_BRANCH_LOGIN: created.printed.trim(),
     })
     await untilPrinted(branch, "opened")
 
-    // What production's storage opened the branch with, it lets go before the load starts.
-    const deadline = Date.now() + PRODUCTION_LETS_GO_MS
-    while ((await openConnections()).includes("sixb")) {
-      if (Date.now() > deadline) throw new Error("[Test] Production's storage kept its connection.")
-      await Bun.sleep(50)
-    }
+    expect(await usersConnected()).not.toContain(PRODUCTION_LOGIN)
     branch.proc.stdin.write("go\n")
     await branch.proc.stdin.flush()
 
-    const { peak, names } = await measure(branch)
+    const { peak, names, users } = await measure(branch)
 
     expect(peak).toBeLessThanOrEqual(BRANCH_CONNECTIONS)
     expect(peak).toBeGreaterThanOrEqual(BRANCH_CONNECTIONS - 1)
-    // The branch's storage connects as the branch's role, its lake under the process's name.
-    expect(names.has("sixb")).toBe(false)
-    expect(names.has("sixb lake")).toBe(true)
+    expect([...names].sort()).toEqual(["sixb", "sixb lake"])
+    // The copy's login alone, for its storage and its lake.
+    expect([...users]).toEqual([(JSON.parse(created.printed) as BranchLogin).user])
   } finally {
     await rm(dataDir, { recursive: true, force: true })
   }
@@ -134,23 +132,29 @@ function spawn(env: Record<string, string>): Spawned {
   }
 }
 
-/** The most connections the process had open at once from its `ready` on, and their names. */
-async function measure(spawned: Spawned): Promise<{ peak: number; names: Set<string> }> {
+/** The most connections the process had open at once from its `ready` on, their names and users. */
+async function measure(
+  spawned: Spawned
+): Promise<{ peak: number; names: Set<string>; users: Set<string> }> {
   await untilPrinted(spawned, "ready")
 
   let peak = 0
   const names = new Set<string>()
+  const users = new Set<string>()
   let exited = false
   void spawned.proc.exited.then(() => (exited = true))
   while (!exited) {
     const open = await openConnections()
     peak = Math.max(peak, open.length)
-    for (const name of open) names.add(name)
+    for (const { name, user } of open) {
+      names.add(name)
+      users.add(user)
+    }
     await Bun.sleep(5)
   }
 
   expect(await spawned.proc.exited, await spawned.stderr).toBe(0)
-  return { peak, names }
+  return { peak, names, users }
 }
 
 async function newDatabase(name: string): Promise<string> {
@@ -158,12 +162,16 @@ async function newDatabase(name: string): Promise<string> {
   return `postgres://budget_process:budget@127.0.0.1:${port}/${name}`
 }
 
-/** The name of each connection the process has open. */
-async function openConnections(): Promise<string[]> {
-  const rows = await admin<{ application_name: string }[]>`
-    SELECT application_name FROM pg_stat_activity WHERE usename = 'budget_process'
+/** Each connection the process has open: the name it gives itself, and its login. */
+async function openConnections(): Promise<{ name: string; user: string }[]> {
+  return admin<{ name: string; user: string }[]>`
+    SELECT application_name AS name, usename AS user FROM pg_stat_activity
+    WHERE usename <> 'postgres'
   `
-  return rows.map((row) => row.application_name)
+}
+
+async function usersConnected(): Promise<string[]> {
+  return (await openConnections()).map(({ user }) => user)
 }
 
 async function untilPrinted(spawned: Spawned, line: string): Promise<void> {

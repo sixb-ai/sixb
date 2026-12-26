@@ -1,11 +1,6 @@
 import { timingSafeEqual } from "node:crypto"
 import type { WebhookDefinition, WebhookVerification, WebhookVerificationSubject } from "@sixb/core"
-import {
-  defineWebhook,
-  resolveWebhookVerification,
-  UnverifiedWebhookError,
-  warnUnverifiedWebhook,
-} from "@sixb/core"
+import { defineWebhook, resolveWebhookVerification, warnUnverifiedWebhook } from "@sixb/core"
 import type { CtmCall, CtmClient, CtmEvent, CtmEventHandler, CtmWebhookBasicAuth } from "./types"
 import { isRecord } from "./validation"
 
@@ -51,21 +46,14 @@ export function createCtmEventsWebhook(
   subject: WebhookVerificationSubject
 ): WebhookDefinition<CtmCall, CtmClient> {
   const verification = resolveWebhookVerification(subject, options)
+  const { credential } = verification
   warnUnverifiedWebhook(subject, verification)
-
-  if (verification.credential) {
-    assertUsableBasicAuth(verification.credential, subject)
-  }
 
   return defineWebhook("events")
     .post()
     .json({ parse: parseActivity })
     .verify(({ request }) => {
-      if (!options.credential) {
-        return
-      }
-
-      verifyBasicAuth(options.credential, request.headers.get("authorization"))
+      if (credential) verifyBasicAuth(credential, request.headers.get("authorization"))
     })
     .handle<CtmClient>(async ({ body, request, sixb, logger, client }) => {
       const trigger = new URL(request.url).searchParams.get("trigger")
@@ -88,27 +76,6 @@ function parseActivity(value: unknown): CtmEvent["activity"] {
   return value as unknown as CtmCall
 }
 
-/**
- * A credential object is truthy whatever it holds, so the union alone lets an unset environment
- * variable through: `{ username: process.env.USER!, password: process.env.PASSWORD! }` reaches
- * here as `undefined:undefined`, and the route then verifies against a credential anyone can
- * guess. Only the field values answer whether this webhook can actually be verified.
- */
-function assertUsableBasicAuth(
-  auth: CtmWebhookBasicAuth,
-  subject: WebhookVerificationSubject
-): void {
-  if (isFilled(auth.username) && isFilled(auth.password)) {
-    return
-  }
-
-  throw new UnverifiedWebhookError(
-    `[${subject.connector}] ${subject.credentialOption} needs a non-empty username and password. ` +
-      `An unset or empty value would leave this route accepting a credential anyone can guess, ` +
-      `so pass ${subject.allowOption} if that is what you want.`
-  )
-}
-
 function verifyBasicAuth(auth: CtmWebhookBasicAuth, header: string | null): void {
   if (!header?.startsWith("Basic ")) {
     throw new Error("[SixbCtm] Missing webhook basic auth.")
@@ -121,8 +88,4 @@ function verifyBasicAuth(auth: CtmWebhookBasicAuth, header: string | null): void
   if (received.length !== computed.length || !timingSafeEqual(received, computed)) {
     throw new Error("[SixbCtm] Invalid webhook basic auth.")
   }
-}
-
-function isFilled(value: unknown): boolean {
-  return typeof value === "string" && value.trim().length > 0
 }

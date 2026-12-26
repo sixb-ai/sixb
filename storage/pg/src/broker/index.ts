@@ -12,7 +12,7 @@ import {
   type BrokerSubscribeOptions,
 } from "@sixb/core/broker"
 import { startStorageSubscription } from "@sixb/core/internal/storage"
-import { StorageCursorExpiredError } from "@sixb/core/storage"
+import { type Storage, StorageCursorExpiredError } from "@sixb/core/storage"
 import type { PostgresStorage } from "../index"
 import type { PgNotifications } from "../notifications"
 import type { SQL } from "../pg-client"
@@ -170,6 +170,11 @@ export class PostgresBroker implements Broker {
       this.subscriptions.delete(stop)
       stop()
     }
+  }
+
+  /** This broker on another PostgreSQL storage, such as a branch's; refused on any other storage. */
+  withStorage(storage: Storage): PostgresBroker {
+    return new PostgresBroker(storage as PostgresStorage)
   }
 
   /** Stops its subscriptions. The connections are the storage's to close. */

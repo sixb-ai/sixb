@@ -9348,6 +9348,10 @@ export type OpenBranchCopyResponses = {
       copy: string
       branch: string
       takenAt: string
+      login: {
+        user: string
+        password: string
+      } | null
       runtime: string
       keepOpenEveryMs: number
       person: {

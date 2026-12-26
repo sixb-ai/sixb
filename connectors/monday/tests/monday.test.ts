@@ -256,8 +256,17 @@ describe("Monday transport", () => {
     mock(() => Response.json(body))
     await expect((await client()).items.get("123")).rejects.toThrow("[SixbMonday]")
   })
+  test("loads with an absent token, which the first call names before any request", async () => {
+    mock(() => response({ items: [] }))
+    for (const token of [undefined, " \n"] as string[]) {
+      const api = await client({ token })
+      const error = await api.items.get("123").catch((caught: unknown) => caught)
+      expect(String(error)).toContain("[SixbMonday] token must be a non-empty")
+    }
+    expect(calls).toHaveLength(0)
+  })
   test("rejects invalid configuration and resolved credentials", async () => {
-    for (const token of ["", " \n", "a\nb"]) expect(() => monday({ token })).toThrow("token")
+    expect(() => monday({ token: "a\nb" })).toThrow("token")
     for (const endpoint of [
       "file:///tmp/x",
       "https://u:p@example.com",

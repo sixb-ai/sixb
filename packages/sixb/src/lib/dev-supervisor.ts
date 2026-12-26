@@ -5,7 +5,7 @@ import { type BranchOutput, branchOutput } from "./branch-output"
 import { DESKTOP_RUNNER_ENTRY, loadDesktop } from "./desktop"
 import { startBranchFront } from "./dev-branch"
 import { branchTitle, closedLine, type DevBranchEvent, type DevChildMessage } from "./dev-messages"
-import { type DevBranchSession, openInBrowser } from "./dev-on-branch"
+import { type DevBranchSession, openInBrowser, withoutEnvFiles } from "./dev-on-branch"
 import { watchDevSource } from "./dev-watch"
 import { errorMessage } from "./errors"
 import { type HostedBranchRuntime, hostedBranchRuntime } from "./hosted-branch"
@@ -190,7 +190,8 @@ export async function runDevSupervisor(
         front?.listener.starting()
         // A branch's dev process is piped through its gate; the others print to the terminal.
         const output = childOutput ? "pipe" : "inherit"
-        const proc = spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)], {
+        const bunOptions = session ? withoutEnvFiles(process.execArgv) : process.execArgv
+        const proc = spawn(process.execPath, [...bunOptions, ...process.argv.slice(1)], {
           env: {
             ...process.env,
             ...session?.env,

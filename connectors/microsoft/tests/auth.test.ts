@@ -4,6 +4,7 @@ import { MicrosoftAuthError, MicrosoftConfigurationError, microsoft } from "../s
 import {
   apiError,
   CLIENT_ID,
+  CONTEXT,
   connect,
   discovery,
   json,
@@ -184,16 +185,42 @@ describe("Microsoft application authentication", () => {
     expect((await other).id).toBe("site")
   })
 
-  test("rejects invalid tenant, fingerprint, secret and resolver tokens", async () => {
+  test.each([
+    ["no tenant ID", { ...auth, tenantId: undefined }, "tenantId must not be empty"],
+    ["no client ID", { ...auth, clientId: undefined }, "clientId must not be empty"],
+    ["no client secret", { ...auth, clientSecret: undefined }, "clientSecret must not be empty"],
+    ["a blank client secret", { ...auth, clientSecret: " " }, "clientSecret must not be empty"],
+    [
+      "a blank certificate key",
+      {
+        tenantId: TENANT,
+        clientId: CLIENT_ID,
+        clientCertificate: { privateKey: " ", thumbprintSha256: "a".repeat(64) },
+      },
+      "clientCertificate.privateKey must not be empty",
+    ],
+  ])("loads with %s, which connecting names before any request", async (_name, absent, message) => {
+    const requests = mockFetch(() => json({}))
+    const adapter = microsoft({ auth: absent as typeof auth, webhookSecret: " " })
+    const error = await Promise.resolve()
+      .then(() => adapter.connect(CONTEXT))
+      .catch((caught: unknown) => caught)
+
+    expect(error).toBeInstanceOf(MicrosoftConfigurationError)
+    expect(String(error)).toContain(message)
+    expect(requests).toHaveLength(0)
+  })
+
+  test("rejects invalid tenant, fingerprint, mode and resolver tokens", async () => {
     expect(() => microsoft({ auth: { ...auth, tenantId: "common" } })).toThrow(
       MicrosoftConfigurationError
     )
     expect(() => microsoft({ auth: { ...auth, tenantId: "../other" } })).toThrow(
       MicrosoftConfigurationError
     )
-    expect(() => microsoft({ auth: { ...auth, clientSecret: "" } })).toThrow(
-      MicrosoftConfigurationError
-    )
+    expect(() =>
+      microsoft({ auth: { tenantId: TENANT, clientId: CLIENT_ID } as unknown as typeof auth })
+    ).toThrow("Select exactly one auth mode")
     expect(() =>
       microsoft({
         auth: {

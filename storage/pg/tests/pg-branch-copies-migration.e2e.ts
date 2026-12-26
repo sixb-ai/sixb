@@ -80,6 +80,73 @@ test("branch copies migration keeps each branch's copy as its preview's", async 
   }
 })
 
+// Removal proofs: drop the `error` and a copy nobody can open reads as on its way for good; drop the
+// WHERE and one being deleted says it failed.
+test("branch copy logins migration has each copy made again, except one on its way out", async () => {
+  const { steps } = postgresStorageMigrations
+  const migration = steps.findIndex((step) => step.id === "159-branch-copy-logins")
+  expect(migration).toBeGreaterThan(-1)
+
+  const created = await createTestStorage({ migrateThrough: migration })
+  const sql = createPgClient({
+    connectionString: created.connectionString,
+    schemaName: created.schemaName,
+    max: 1,
+  })
+  try {
+    const branches = new PgHostedBranchStorage(sql)
+    const at = new Date(CREATED)
+    const add = async (branch: string, changes: Record<string, unknown>) => {
+      await sql`
+        INSERT INTO hosted_branches (project_id, name, revision, record)
+        VALUES ('p', ${branch}, 1, ${JSON.stringify(before(branch))}::text::jsonb)
+      `
+      await branches.createCopy({
+        projectId: "p",
+        name: `${branch}@1f0c9a3e`,
+        branch,
+        holder: { kind: "preview" },
+        requestedBy: "usr_ada",
+        wanted: "kept",
+        attempt: null,
+        takenAt: null,
+        login: null,
+        error: null,
+        runtime: null,
+        createdAt: at,
+        lastUsedAt: at,
+        ...changes,
+      })
+    }
+    await add("copied", { takenAt: new Date(TAKEN) })
+    await add("failed", { error: "The lake could not be copied." })
+    await add("leaving", { wanted: "deleted", takenAt: new Date(TAKEN) })
+
+    await steps[migration]!.up({
+      exec: async (text: string) => {
+        await sql.unsafe(text)
+      },
+    })
+
+    const copies = await branches.listCopies({ projectId: "p" })
+    expect(
+      copies.map(({ branch, takenAt, error, login }) => ({ branch, takenAt, error, login }))
+    ).toEqual([
+      {
+        branch: "copied",
+        takenAt: null,
+        error: expect.stringContaining("ask for it again"),
+        login: null,
+      },
+      { branch: "failed", takenAt: null, error: "The lake could not be copied.", login: null },
+      { branch: "leaving", takenAt: new Date(TAKEN), error: null, login: null },
+    ])
+  } finally {
+    await sql.end()
+    await disposeTestStorage(created.storage)
+  }
+})
+
 /** A branch's record as it was stored when a branch had one copy. */
 function before(name: string): Record<string, unknown> {
   return {

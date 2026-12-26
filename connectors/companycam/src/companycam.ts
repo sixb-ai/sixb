@@ -1,5 +1,5 @@
 import { rest } from "@sixb/connector-rest"
-import { type ConnectorAdapter, resolveWebhookVerification } from "@sixb/core"
+import { type ConnectorAdapter, requireInProduction, resolveWebhookVerification } from "@sixb/core"
 import type { CompanyCamClient, CompanyCamConnectorOptions } from "./client"
 import { createCompanyCamClient } from "./client"
 import { COMPANYCAM_CONNECTOR_WEBHOOK, createCompanyCamEventsWebhook } from "./events"
@@ -23,7 +23,7 @@ export type CompanyCamConnector = ConnectorAdapter<"companycam", CompanyCamClien
  * ```
  */
 export function companycam(options: CompanyCamConnectorOptions): CompanyCamConnector {
-  assertNonEmpty(options.token, "token")
+  requireInProduction("SixbCompanyCam", { token: options.token })
 
   const restAdapter = rest({
     baseUrl: normalizeBaseUrl(options.baseUrl ?? DEFAULT_BASE_URL),
@@ -53,6 +53,9 @@ export function companycam(options: CompanyCamConnectorOptions): CompanyCamConne
         ]
       : undefined,
     async connect(context) {
+      // Here rather than above: a project loads without the token.
+      assertNonEmpty(options.token, "token")
+
       const http = createHttp(await restAdapter.connect(context))
       return createCompanyCamClient(http, options.webhookSecret)
     },

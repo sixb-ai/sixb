@@ -65,10 +65,23 @@ describe("requests", () => {
     )
   })
 
-  test("reject empty credentials and account IDs before any request", () => {
-    expect(() => ctm({ accessKey: " ", secretKey: "secret" })).toThrow(CtmConfigurationError)
-    expect(() => ctm({ accessKey: "key", secretKey: "" })).toThrow("secretKey")
-    expect(() => ctm({ accessKey: "key", secretKey: "secret", accountId: Number.NaN })).toThrow(
+  test("name an absent credential, with which the connector still loads", async () => {
+    const calls = recorder([])
+
+    for (const field of ["accessKey", "secretKey"] as const) {
+      for (const absent of [undefined, " "] as string[]) {
+        const client = await createTestClient({ [field]: absent })
+        const error = await client.calls.list().catch((caught: unknown) => caught)
+
+        expect(error).toBeInstanceOf(CtmConfigurationError)
+        expect(String(error)).toContain(`${field} must not be empty`)
+      }
+    }
+    expect(calls).toHaveLength(0)
+  })
+
+  test("reject invalid account IDs before any request", () => {
+    expect(() => ctm({ accessKey: "key", secretKey: "secret", accountId: -1 })).toThrow(
       CtmConfigurationError
     )
   })

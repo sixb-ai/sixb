@@ -70,7 +70,7 @@ A pull stops, leaving `.env` as it was, when a variable `sixb.env.ts` requires i
 
 ### Production values
 
-`sixb env pull` writes `dev`, and refuses `prod` on your computer so production values stay on your servers. To read one, use Doppler's dashboard. Deploying doesn't need your computer to hold them: [the server pulls for itself](#deploy).
+`sixb env pull` writes `dev`, and refuses `prod` on your computer so production values stay on your servers. Only [`sixb dev --branch`](branches.md#what-a-branch-runs-with) reads them there, in memory, and writes them nowhere. To read one, use Doppler's dashboard. Deploying doesn't need your computer to hold them: [the server pulls for itself](#deploy).
 
 ## Deploy
 

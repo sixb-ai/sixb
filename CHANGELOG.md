@@ -41,7 +41,15 @@ Sixb packages are versioned independently. Each release entry names the packages
 - Each run of a branch has a copy of production's data of its own: the preview's, and one for each
   person who runs `sixb dev --branch`. Local work no longer pauses the preview, nor takes the branch
   from a colleague. `sixb dev --branch --refresh` takes fresh data for yours, and `sixb branches` and
-  the Console list whose copies there are. It takes a personal access token too.
+  the Console list whose copies there are. `sixb dev --branch` takes a personal access token too.
+- Each copy of production on a branch has a database login of its own, which reaches that copy and
+  nothing of production's, whatever user production's values name. The branch says which variables
+  its code declares that production has no value for yet, and starts.
+- `sixb dev` and branches start without the keys of the project's connectors, of Azure AI Foundry
+  and of its OIDC sign-in: what uses one fails, naming the option. Production still refuses to start
+  without them, now for every setting a connector reads from the environment, the addresses and ids
+  included; a webhook's secret is needed in `sixb dev` too, as before. Your own adapters can do the
+  same with `requireInProduction` from `@sixb/core`.
 - `InMemoryBroker` no longer grows with the project: its records expire on time, streams nobody
   follows are forgotten, and it keeps at most 64 MB (`maxBytes`).
 - A broker that is down no longer fails a cancel, nor what the app shows of an agent run.
@@ -112,9 +120,17 @@ Sixb packages are versioned independently. Each release entry names the packages
 - `onError` contexts lose a few fields. `event.delivery.failed` no longer has `attempts` and
   `eventIds`: `eventTypes` names what was lost, and nothing tries again. `orchestrator.events.missed`
   has `target`, such as `pipeline:daily-sales`, instead of `eventType`.
-- A branch from before the upgrade keeps its data as its preview's copy. The next `sixb dev --branch`
-  makes a copy of your own, from production: what you wrote on the branch until then stays in the
-  preview's.
+- What was written on a branch before the upgrade is lost: a copy now has a database login, made with
+  it. `sixb branches refresh` copies production again for a preview, and the next
+  `sixb dev --branch` makes your own copy.
+- `SIXB_DB_CONNECTIONS` and the `SIXB_…_CONCURRENCY` variables no longer apply on a branch, as they
+  size production's processes: one takes 6 connections there, unless your `PostgresStorage` sets its
+  own `max`.
+- A DuckLake catalog in PostgreSQL must be on the same server as the project's database to branch.
+- A database made before PostgreSQL 15 needs `REVOKE CREATE ON SCHEMA public FROM PUBLIC` once, to
+  branch.
+- A provider that implements `Branches<T>` takes the copy's login in `create` and `open`, and the
+  storage's `create` may return one.
 - `sixb dev --branch --take-over` is gone: your copy is yours. `sixb preview` always opens the hosted
   preview; add `--local` to open the branch `sixb dev --branch` runs on this computer.
 - `sixb.branches` lists each branch's `copies` instead of `data` and `attachment`, and

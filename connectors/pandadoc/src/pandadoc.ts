@@ -1,5 +1,5 @@
 import { rest } from "@sixb/connector-rest"
-import { type ConnectorAdapter, resolveWebhookVerification } from "@sixb/core"
+import { type ConnectorAdapter, requireInProduction, resolveWebhookVerification } from "@sixb/core"
 import { createPandaDocClient } from "./client"
 import { createPandaDocHttp } from "./http"
 import type { PandaDocClient, PandaDocConnectorOptions, PandaDocKeyResolver } from "./types"
@@ -11,7 +11,12 @@ export type PandaDocConnector = ConnectorAdapter<"pandadoc", PandaDocClient>
 
 export function pandadoc(options: PandaDocConnectorOptions): PandaDocConnector {
   assertKeyResolver(options.apiKey, "apiKey")
-  assertOptionalKeyResolver(options.webhookSharedKey, "webhookSharedKey")
+  assertKeyResolver(options.webhookSharedKey, "webhookSharedKey")
+  requireInProduction(
+    "SixbPandaDoc",
+    { apiKey: options.apiKey },
+    { webhookSharedKey: options.webhookSharedKey }
+  )
 
   const restAdapter = rest({
     baseUrl: normalizeBaseUrl(options.baseUrl ?? DEFAULT_BASE_URL),
@@ -41,6 +46,9 @@ export function pandadoc(options: PandaDocConnectorOptions): PandaDocConnector {
         ]
       : undefined,
     async connect(context) {
+      // Checked before any request: the transport would retry one whose headers cannot be built.
+      if (typeof options.apiKey !== "function") await resolveKey(options.apiKey, "apiKey")
+
       return createPandaDocClient(createPandaDocHttp(await restAdapter.connect(context)))
     },
   }
@@ -50,28 +58,16 @@ function normalizeBaseUrl(baseUrl: string): string {
   return baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`
 }
 
-function assertOptionalKeyResolver(
-  key: PandaDocKeyResolver | undefined,
-  field: string
-): asserts key is PandaDocKeyResolver | undefined {
-  if (key !== undefined) {
-    assertKeyResolver(key, field)
-  }
-}
-
-function assertKeyResolver(key: PandaDocKeyResolver, field: string): void {
-  if (typeof key === "string" && !key.trim()) {
-    throw new Error(`[SixbPandaDoc] ${field} must not be empty.`)
-  }
-
-  if (typeof key !== "string" && typeof key !== "function") {
+function assertKeyResolver(key: PandaDocKeyResolver | undefined, field: string): void {
+  // Left out or blank, the first call reports it: a project loads without the key.
+  if (key !== undefined && typeof key !== "string" && typeof key !== "function") {
     throw new Error(`[SixbPandaDoc] ${field} must be a string or a function.`)
   }
 }
 
 async function resolveKey(key: PandaDocKeyResolver, field: string): Promise<string> {
   const value = typeof key === "function" ? await key() : key
-  if (!value.trim()) {
+  if (!value?.trim()) {
     throw new Error(`[SixbPandaDoc] ${field} must not be empty.`)
   }
 

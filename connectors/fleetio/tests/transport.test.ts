@@ -40,11 +40,22 @@ describe("requests", () => {
     expect(calls[1]?.headers.get("x-api-version")).toBe("2024-06-30")
   })
 
-  test("reject empty credentials before any request", async () => {
-    expect(() => fleetio({ apiKey: " ", accountToken: "account" })).toThrow(
-      FleetioConfigurationError
-    )
-    expect(() => fleetio({ apiKey: "key", accountToken: "" })).toThrow("accountToken")
+  test("name an absent credential, with which the connector still loads", async () => {
+    const calls = recorder([])
+
+    for (const field of ["apiKey", "accountToken"] as const) {
+      for (const absent of [undefined, " "] as string[]) {
+        const fl = await createTestClient({ [field]: absent })
+        const error = await fl.workOrders.list().catch((caught: unknown) => caught)
+
+        expect(error).toBeInstanceOf(FleetioConfigurationError)
+        expect(String(error)).toContain(`${field} must not be empty`)
+      }
+    }
+    expect(calls).toHaveLength(0)
+  })
+
+  test("reject an empty API version at definition", () => {
     expect(() => fleetio({ apiKey: "key", accountToken: "a", apiVersion: " " })).toThrow(
       "apiVersion"
     )

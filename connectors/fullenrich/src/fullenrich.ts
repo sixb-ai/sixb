@@ -4,6 +4,7 @@ import {
   rest,
   shouldRetryRestRequest,
 } from "@sixb/connector-rest"
+import { requireInProduction } from "@sixb/core"
 import { assertApiKeyResolver, resolveApiKey } from "./api-key"
 import { createFullEnrichClient } from "./client"
 import { createFullEnrichHttp } from "./http"
@@ -32,6 +33,8 @@ export function fullenrich(options: FullEnrichConnectorOptions): FullEnrichConne
     throw new Error("[SixbFullEnrich] options must be an object.")
   }
   assertApiKeyResolver(options.apiKey)
+  requireInProduction("SixbFullEnrich", { apiKey: options.apiKey })
+
   const timeoutMs = options.timeoutMs ?? 30_000
   assertInteger(timeoutMs, "timeoutMs", 1, MAX_TIMER_MS)
   const minDelayMs = options.minDelayMs ?? 0
@@ -52,6 +55,9 @@ export function fullenrich(options: FullEnrichConnectorOptions): FullEnrichConne
     type: "fullenrich",
     ...(webhooks.length > 0 ? { webhooks } : {}),
     async connect(context) {
+      // Checked before any request: the transport would retry one whose headers cannot be built.
+      if (typeof options.apiKey !== "function") await resolveApiKey(options.apiKey)
+
       return createFullEnrichClient(
         createFullEnrichHttp(await transport.connect(context), context.signal)
       )

@@ -39,7 +39,7 @@ import {
   registerConnectorConnectionCallbackProcess,
   registerSandboxConnectionTokenAccess,
 } from "../connectors/connections/capability"
-import { createConnectorCredentialProtectorFromKey } from "../connectors/credentials"
+import { connectorCredentialProtector } from "../connectors/credentials"
 import { assertPersonalConnectionRequester } from "../connectors/execution"
 import { ConnectorService } from "../connectors/service"
 import {
@@ -345,10 +345,9 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
     validateAuthStrategySecurityReferences(this.auth.getStrategy(), definitions.security)
     const connectors = definitions.connectors.list()
     const hasOAuthConnectors = connectors.some(isOAuthConnectorDefinition)
-    const credentialProtector =
-      hasOAuthConnectors && options.connectorConnections?.encryptionKey !== undefined
-        ? createConnectorCredentialProtectorFromKey(options.connectorConnections.encryptionKey)
-        : undefined
+    const credentialProtector = hasOAuthConnectors
+      ? connectorCredentialProtector(options.connectorConnections?.encryptionKey, this.branch)
+      : undefined
     this.connectorService = new ConnectorService(this.projectId, connectors, {
       storage: this.storage,
       credentialProtector,

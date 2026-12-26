@@ -12,20 +12,38 @@
  * `.lock`. Each provider refuses any other name, and derives its own identifiers from them.
  */
 export interface Branches<T> {
-  /** Branches what this provider holds, as it is now. Refuses a name that already exists. */
-  create(name: string): Promise<void>
+  /**
+   * Branches what this provider holds, as it is now. Refuses a name that already exists.
+   *
+   * A provider that keeps a branch in a database gives it a login of its own, which reaches the
+   * branch and nothing else there, and returns it. Without one `create` returns nothing, and whoever
+   * opens the branch does so with the project's credentials.
+   *
+   * `login` is one another provider made for the same branch: what this provider keeps in that
+   * database becomes its too.
+   */
+  create(name: string, login?: BranchLogin): Promise<BranchLogin | undefined>
 
   /**
    * The provider on the branch: a normal `T`, whose reads and writes stay on the branch. The
    * provider `open` returns has no `branches`: a branch is not branched.
+   *
+   * `login` is the one `create` returned, or was given. A provider that takes it connects with
+   * nothing else: the process that opens the branch needs no credentials for the rest.
    */
-  open(name: string): Promise<T>
+  open(name: string, login?: BranchLogin): Promise<T>
 
   /** The names of the branches this provider holds, sorted. */
   list(): Promise<readonly string[]>
 
   /** Deletes the branch and everything it owns. Dropping a branch that does not exist does nothing. */
   drop(name: string): Promise<void>
+}
+
+/** A branch's own database login: it owns what the branch holds there, and can read nothing else. */
+export interface BranchLogin {
+  readonly user: string
+  readonly password: string
 }
 
 /** The longest branch name, in UTF-8 bytes: what git and most file systems take as one name. */

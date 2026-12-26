@@ -88,6 +88,12 @@ function quoteLiteral(value: string): string {
   return `'${value.replaceAll("'", "''")}'`
 }
 
+/** Creates the branch, then opens it as its runtime does: with its own login alone. */
+async function createAndOpen(storage: PostgresStorage, name: string): Promise<PostgresStorage> {
+  const login = await storage.branches!.create(name)
+  return storage.branches!.open(name, login)
+}
+
 async function errorOf(run: () => Promise<unknown>): Promise<unknown> {
   return run().then(
     () => undefined,
@@ -124,13 +130,54 @@ describe("PostgresStorage branches", () => {
     }
   })
 
+  // The process that opens a branch holds its login and the database's address, nothing of
+  // production's. Red checks: in `open`, read the branch's state or the server's version through
+  // `this.#host.sql`, and the opening fails; drop `username` from `createPgClient`, and so do the
+  // branch's own connections.
   test(
-    "a branch's sessions act as its role: production's schema refuses them, whatever they name",
+    "a branch opens with its login alone, which reaches nothing once the branch is dropped",
+    async () => {
+      const { storage, connectionString } = await createTestStorage()
+      const url = new URL(connectionString)
+      url.username = "nobody"
+      url.password = "wrong"
+      const project = new PostgresStorage({
+        connectionString: url.toString(),
+        schemaName: "sixb_test",
+      })
+      try {
+        const login = await storage.branches!.create("feature/churn")
+        const branch = await project.branches!.open("feature/churn", login)
+        await branch.auth.users.create({ projectId: "p", id: "u1", email: "u1@example.com" })
+        expect(await branch.auth.users.getById({ projectId: "p", id: "u1" })).toMatchObject({
+          email: "u1@example.com",
+        })
+        expect(await storage.auth.users.getById({ projectId: "p", id: "u1" })).toBeNull()
+
+        expect(String(await errorOf(() => project.branches!.open("feature/churn")))).toContain(
+          "opens with the login its creation returned"
+        )
+
+        // Every connection it holds is ended, and none opens again.
+        await storage.branches!.drop("feature/churn")
+        expect(await errorOf(() => branch.ping())).toBeInstanceOf(Error)
+        expect(
+          String(await errorOf(() => project.branches!.open("feature/churn", login)))
+        ).toContain("its copy was made again or deleted since")
+      } finally {
+        await project.close()
+        await dispose(storage)
+      }
+    },
+    TIMEOUT_MS
+  )
+
+  test(
+    "a branch's sessions are its role's: production's schema refuses them, whatever they name",
     async () => {
       const { storage } = await createTestStorage()
       try {
-        await storage.branches!.create("feature/churn")
-        const branch = await storage.branches!.open("feature/churn")
+        const branch = await createAndOpen(storage, "feature/churn")
         const sql = sqlOf(branch)
 
         const schema = branchSchemaName("sixb_test", "feature/churn")
@@ -156,8 +203,8 @@ describe("PostgresStorage branches", () => {
           transaction: (await serverVersion(sql)) >= 17 ? "30min" : null,
         })
 
-        // A statement naming production's tables, as a forgotten qualification would. Without the
-        // startup `role` in `createPgClient`, the session acts as production's login and reads it.
+        // A statement naming production's tables, as a forgotten qualification would. With the
+        // options' own user in `createPgClient`, the session is production's login and reads it.
         for (const statement of [
           "SELECT count(*) FROM sixb_test.objects",
           "INSERT INTO sixb_test.auth_users (project_id, id, email, created_at, updated_at) VALUES ('p', 'u', 'u@example.com', now(), now())",
@@ -177,7 +224,7 @@ describe("PostgresStorage branches", () => {
         )
         expect(pointed).toMatchObject({ code: "42P01" })
 
-        // Resetting the role comes back to the branch's, the session's own default.
+        // There is no other role to come back to.
         const [reset] = await sql.begin(async (tx) => {
           await tx.unsafe("RESET ROLE")
           return tx<{ role: string }[]>`SELECT current_user AS role`
@@ -197,8 +244,7 @@ describe("PostgresStorage branches", () => {
       try {
         // The role cannot create schemas in the database: with an unconditional
         // `CREATE SCHEMA IF NOT EXISTS` in the migrator, the copy's migrations fail.
-        await storage.branches!.create("feature/churn")
-        const branch = await storage.branches!.open("feature/churn")
+        const branch = await createAndOpen(storage, "feature/churn")
         for (const migrator of branch.migrators) await migrator.migrate()
         for (const migrator of branch.migrators) {
           expect(await migrator.status()).toMatchObject({ state: "current" })
@@ -222,8 +268,7 @@ describe("PostgresStorage branches", () => {
     async () => {
       const { storage } = await createTestStorage()
       try {
-        await storage.branches!.create("feature/churn")
-        const branch = await storage.branches!.open("feature/churn")
+        const branch = await createAndOpen(storage, "feature/churn")
         const key = "auth:sessions:project:usr_alice"
 
         const holder = await sqlOf(storage).reserve()
@@ -276,20 +321,19 @@ describe("PostgresStorage branches", () => {
     async () => {
       const { storage } = await createTestStorage()
       try {
-        await storage.branches!.create("feature/churn")
+        const login = await storage.branches!.create("feature/churn")
         const schema = branchSchemaName("sixb_test", "feature/churn")
         await sqlOf(storage).unsafe(
           `COMMENT ON SCHEMA ${quoteIdent(schema)} IS '{"branch":"feature/churn","state":"loading"}'`
         )
 
         expect(await storage.branches!.list()).toEqual([])
-        expect(String(await errorOf(() => storage.branches!.open("feature/churn")))).toContain(
-          "being created"
-        )
+        const refused = await errorOf(() => storage.branches!.open("feature/churn", login))
+        expect(String(refused)).toContain("being created")
 
-        await storage.branches!.create("feature/churn")
+        const branch = await createAndOpen(storage, "feature/churn")
         expect(await storage.branches!.list()).toEqual(["feature/churn"])
-        await (await storage.branches!.open("feature/churn")).ping()
+        await branch.ping()
       } finally {
         await dispose(storage)
       }
@@ -340,18 +384,16 @@ describe("PostgresStorage branches", () => {
       const { storage, connectionString } = await createTestStorage()
       let session: SQL | undefined
       try {
-        await storage.branches!.create("feature/churn")
+        const login = await storage.branches!.create("feature/churn")
         const schema = branchSchemaName("sixb_test", "feature/churn")
-        const [{ database }] = await sqlOf(storage)<{ database: string }[]>`
-          SELECT current_database() AS database`
 
         // A branch runtime of another process, in the middle of a transaction. Without
-        // `#endSessions` in `drop`, its lock outlasts every attempt and the drop fails.
+        // `#endLogin` in `drop`, its connection is still there after it.
         session = createPgClient({
           connectionString,
           schemaName: schema,
           max: 1,
-          branch: { role: branchRoleName(database, schema), lockScope: schema },
+          branch: { login: login!, lockScope: schema },
         })
         const reserved = await session.reserve()
         await reserved.unsafe("BEGIN")
@@ -360,13 +402,159 @@ describe("PostgresStorage branches", () => {
         await storage.branches!.drop("feature/churn")
         expect(await storage.branches!.list()).toEqual([])
 
-        const role = branchRoleName(database, schema)
         const [left] = await sqlOf(storage)<{ sessions: number }[]>`
-          SELECT count(*)::int AS sessions FROM pg_stat_activity WHERE application_name = ${role}
+          SELECT count(*)::int AS sessions FROM pg_stat_activity WHERE usename = ${login!.user}
         `
         expect(left).toEqual({ sessions: 0 })
       } finally {
         await session?.end({ timeout: 1 }).catch(() => undefined)
+        await dispose(storage)
+      }
+    },
+    TIMEOUT_MS
+  )
+
+  // `pg_dump` reads every schema of the database under one transaction: a copy that expired during
+  // the night's backup once ended it, and one that waits in line for its tables makes a parallel dump
+  // give up. Red check: drop `#isRead` from `#dropSchemaAndRole`: the backup finds the drop waiting.
+  test(
+    "drop waits for another time while a backup reads the branch, and ends what writes there",
+    async () => {
+      const { storage } = await createTestStorage()
+      const backup = await sqlOf(storage).reserve()
+      const writer = await sqlOf(storage).reserve()
+      try {
+        await storage.branches!.create("feature/churn")
+        const objects = `${branchSchemaName("sixb_test", "feature/churn")}.objects`
+        await backup.unsafe(`BEGIN; LOCK TABLE ${objects} IN ACCESS SHARE MODE`)
+        await writer.unsafe(`BEGIN; LOCK TABLE ${objects} IN ROW EXCLUSIVE MODE`)
+
+        let dropping = true
+        const refused = errorOf(() => storage.branches!.drop("feature/churn")).finally(() => {
+          dropping = false
+        })
+        while (dropping) {
+          const [waiting] = await backup<{ drops: number }[]>`
+            SELECT count(*)::int AS drops FROM pg_locks
+            WHERE NOT granted AND relation = to_regclass(${objects})`
+          expect(waiting?.drops).toBe(0)
+          await Bun.sleep(50)
+        }
+        expect(String(await refused)).toContain("another session still reads it, such as a backup")
+
+        await backup.unsafe("COMMIT")
+        await storage.branches!.drop("feature/churn")
+        expect(await storage.branches!.list()).toEqual([])
+        expect(await errorOf(() => writer`SELECT 1`)).toBeInstanceOf(Error)
+      } finally {
+        backup.release()
+        writer.release()
+        await dispose(storage)
+      }
+    },
+    TIMEOUT_MS
+  )
+
+  // A copy that fills production's disk fails, and dropping its schema then writes to a catalog that has
+  // no room either. The trigger refuses as the disk did until the copy's largest table is gone. Red
+  // check: drop `#makeRoom` from `#dropSchemaAndRole`: the copy keeps the disk full.
+  test(
+    "drop gives a full disk its room back, the largest table first",
+    async () => {
+      const { storage } = await createTestStorage()
+      const sql = sqlOf(storage)
+      try {
+        await storage.branches!.create("feature/churn")
+        const schema = branchSchemaName("sixb_test", "feature/churn")
+        await sql.unsafe(
+          `CREATE TABLE ${schema}.largest AS SELECT repeat(md5(i::text), 32) AS text FROM generate_series(1, 20000) AS i`
+        )
+        await sql.unsafe(`
+          CREATE FUNCTION public.no_room() RETURNS event_trigger LANGUAGE plpgsql AS $$
+          BEGIN
+            IF to_regclass('${schema}.largest') IS NOT NULL THEN
+              RAISE EXCEPTION 'No space left on device' USING ERRCODE = 'disk_full';
+            END IF;
+          END $$;
+          CREATE EVENT TRIGGER no_room ON ddl_command_start WHEN TAG IN ('DROP SCHEMA')
+            EXECUTE FUNCTION public.no_room();`)
+
+        await storage.branches!.drop("feature/churn")
+        expect(await storage.branches!.list()).toEqual([])
+      } finally {
+        await sql.unsafe("DROP EVENT TRIGGER IF EXISTS no_room")
+        await dispose(storage)
+      }
+    },
+    TIMEOUT_MS
+  )
+
+  // A server that keeps its databases apart takes CONNECT from every login. Red check: drop
+  // `#letConnect`: the copy fails, its login refused.
+  test(
+    "a branch's login connects to a database only some may connect to",
+    async () => {
+      const { storage } = await createTestStorage()
+      const sql = sqlOf(storage)
+      const [{ database }] = await sql<{ database: string }[]>`
+        SELECT current_database() AS database`
+      try {
+        await sql.unsafe(`REVOKE CONNECT ON DATABASE ${quoteIdent(database)} FROM PUBLIC`)
+        const login = await storage.branches!.create("feature/churn")
+        const branch = await storage.branches!.open("feature/churn", login!)
+        await branch.close()
+
+        // Its right to connect goes with it: a role that still holds one could not be dropped.
+        await storage.branches!.drop("feature/churn")
+        const roles = await sql`SELECT 1 FROM pg_roles WHERE rolname = ${login!.user}`
+        expect(roles).toHaveLength(0)
+      } finally {
+        await dispose(storage)
+      }
+    },
+    TIMEOUT_MS
+  )
+
+  // Red checks: drop the `catch` in `#sessionOn`, or `CONNECTION LIMIT` from the role.
+  test(
+    "a login is for one copy, not the next of that name, and holds a share of the connections",
+    async () => {
+      const { storage } = await createTestStorage()
+      const branches = storage.branches!
+      try {
+        const first = await branches.create("feature/churn")
+        const [role] = await sqlOf(storage)<{ limit: number }[]>`
+          SELECT rolconnlimit AS limit FROM pg_roles WHERE rolname = ${first!.user}`
+        expect(role?.limit).toBe(40)
+
+        await branches.drop("feature/churn")
+        await branches.create("feature/churn")
+        const again = await errorOf(() => branches.open("feature/churn", first!))
+        expect(String(again)).toContain("its copy was made again or deleted since")
+        // The server's own words: a refusal may also be its `pg_hba.conf`'s.
+        expect(String(again)).toContain("password authentication failed")
+      } finally {
+        await dispose(storage)
+      }
+    },
+    TIMEOUT_MS
+  )
+
+  // What `public` allows in a database made before PostgreSQL 15. Red check: drop
+  // `#assertNoOpenSchema` from `create`.
+  test(
+    "a database where any login may create functions takes no branch",
+    async () => {
+      const { storage } = await createTestStorage()
+      const sql = sqlOf(storage)
+      const open = `open_${crypto.randomUUID().replaceAll("-", "")}`
+      try {
+        await sql.unsafe(`CREATE SCHEMA ${open}; GRANT CREATE ON SCHEMA ${open} TO PUBLIC`)
+
+        const refused = await errorOf(() => storage.branches!.create("feature/churn"))
+        expect(String(refused)).toContain(`REVOKE CREATE ON SCHEMA "${open}" FROM PUBLIC`)
+      } finally {
+        await sql.unsafe(`DROP SCHEMA IF EXISTS ${open}`)
         await dispose(storage)
       }
     },
@@ -401,8 +589,7 @@ describe("PostgresStorage branches", () => {
         await sql.unsafe(`ALTER ROLE ${login} CREATEROLE`)
 
         await production.auth.users.create({ projectId: "p", id: "u1", email: "u1@example.com" })
-        await production.branches!.create("feature/churn")
-        const branch = await production.branches!.open("feature/churn")
+        const branch = await createAndOpen(production, "feature/churn")
         expect(await branch.auth.users.getById({ projectId: "p", id: "u1" })).toMatchObject({
           email: "u1@example.com",
         })
@@ -471,9 +658,7 @@ describe("PostgresStorage branches", () => {
         await moveIntoPartition(mover, "Late")
         await mover.unsafe("COMMIT")
         await gate.unsafe("ROLLBACK")
-        await created
-
-        const branch = await storage.branches!.open("feature/churn")
+        const branch = await storage.branches!.open("feature/churn", await created)
         const objects = await sqlOf(branch)<{ type: string; id: string }[]>`
           SELECT object_type_id AS type, primary_id AS id FROM objects ORDER BY primary_id
         `
@@ -561,8 +746,7 @@ describe("PostgresStorage branches", () => {
           "CREATE POLICY slow ON app.auth_users USING ((SELECT true FROM pg_sleep(4)))"
         )
 
-        await production.branches!.create("feature/churn")
-        const branch = await production.branches!.open("feature/churn")
+        const branch = await createAndOpen(production, "feature/churn")
         expect(await branch.auth.users.getById({ projectId: "p", id: "u1" })).toMatchObject({
           email: "u1@example.com",
         })

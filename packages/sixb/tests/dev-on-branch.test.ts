@@ -29,9 +29,9 @@ import {
   handOver,
   openDevBranch,
   PRODUCTION_SIGN_IN_ENV,
-  readProductionValues,
   signInDoor,
   waitingText,
+  withoutEnvFiles,
 } from "../src/lib/dev-on-branch"
 import { errorRemediation } from "../src/lib/errors"
 
@@ -41,6 +41,8 @@ import { errorRemediation } from "../src/lib/errors"
 
 const NOW = new Date("2026-11-30T12:00:00.000Z")
 const COPY = "feature/churn@1a2b3c4d"
+/** The copy's own database login. */
+const LOGIN = { user: "sixb_branch_1a2b", password: "drawn-for-it" }
 const SUPERVISOR = resolve(import.meta.dir, "../src/lib/dev-supervisor.ts")
 const cleanups: (() => Promise<unknown>)[] = []
 
@@ -100,6 +102,7 @@ function opened(): CopyOpened {
     copy: COPY,
     branch: "feature/churn",
     takenAt: new Date(NOW.getTime() - 2 * 60 * 60_000).toISOString(),
+    login: LOGIN,
     runtime: "run_1",
     keepOpenEveryMs: 20_000,
     person: { id: "usr_ada", email: "ada@shop.test", displayName: "Ada", groupIds: ["developers"] },
@@ -828,11 +831,11 @@ describe("the hint on plain sixb dev", () => {
 })
 
 describe("what reaches the dev process", () => {
-  // Guard check: drop the blanked variables from `childEnv`: a dev process signs in to
+  // Guard check: drop the undefined variables from `childEnv`: a dev process signs in to
   // production as the developer with SIXB_PROFILE or SIXB_API_TOKEN. Spread `values` last: a
-  // value named SIXB_BRANCH, SIXB_BRANCH_COPY or NODE_ENV in production's source changes what the
+  // value named SIXB_BRANCH, SIXB_BRANCH_COPY or NODE_ENV in the project's source changes what the
   // branch runs as, and on whose data. Drop the copy's name: core refuses the branch.
-  test("production's values, the branch and its copy with its key, never production's sign-in", () => {
+  test("production's values, the branch, its copy with its login and key, never production's sign-in", () => {
     const env = childEnv(
       opened(),
       {
@@ -841,6 +844,7 @@ describe("what reaches the dev process", () => {
         NODE_ENV: "staging",
         SIXB_BRANCH: "main",
         SIXB_BRANCH_COPY: "main@00000000",
+        SIXB_BRANCH_USER: "postgres",
         SIXB_BRANCH_KEY: "production's own",
         SIXB_API_TOKEN: "sixb_live_token",
       },
@@ -852,6 +856,8 @@ describe("what reaches the dev process", () => {
       STRIPE_KEY: "sk_live_shop",
       SIXB_BRANCH: "feature/churn",
       SIXB_BRANCH_COPY: COPY,
+      SIXB_BRANCH_USER: LOGIN.user,
+      SIXB_BRANCH_PASSWORD: LOGIN.password,
       NODE_ENV: "production",
       SIXB_BRANCH_KEY: "k".repeat(43),
       SIXB_BRANCH_COPIED_AT: opened().takenAt,
@@ -859,8 +865,37 @@ describe("what reaches the dev process", () => {
     expect(env).not.toHaveProperty("SIXB_BRANCH_PERSON")
     for (const variable of ["SIXB_API_URL", "SIXB_API_TOKEN", "SIXB_TOKEN", "SIXB_PROFILE"]) {
       expect(PRODUCTION_SIGN_IN_ENV).toContain(variable as never)
-      expect(env[variable]).toBe("")
+      expect(env).toHaveProperty(variable, undefined)
     }
+  })
+
+  // Left out, not unset: what the developer set of these reaches the dev process. Guard check: spread
+  // `values` whole in `childEnv`: a project that names production's address in its values has every
+  // `sixb dev --branch` refused, for serving beyond this computer.
+  test("none of where production is served", () => {
+    const env = childEnv(
+      opened(),
+      {
+        SIXB_PUBLIC_ORIGIN: "https://shop.example.com",
+        SIXB_ALLOWED_ORIGINS: "https://partner.example.com",
+        SIXB_SHARE_PUBLIC_ORIGIN: undefined,
+        SIXB_APP_FRAME_ORIGINS: "https://maps.example.com",
+      },
+      "k".repeat(43)
+    )
+
+    for (const name of ["SIXB_PUBLIC_ORIGIN", "SIXB_ALLOWED_ORIGINS", "SIXB_SHARE_PUBLIC_ORIGIN"]) {
+      expect(env).not.toHaveProperty(name)
+    }
+    expect(env.SIXB_APP_FRAME_ORIGINS).toBe("https://maps.example.com")
+  })
+
+  // A file named on the command line, or in BUN_OPTIONS, wins over --no-env-file. Guard check: return
+  // `options` as they are from `withoutEnvFiles`.
+  test("none of the .env files Bun was told to read", () => {
+    expect(
+      withoutEnvFiles(["--smol", "--env-file=.env.work", "--env-file", ".env.mine", "--hot"])
+    ).toEqual(["--smol", "--hot"])
   })
 
   // The supervisor plays production's part in the handover: the dev process lets in only who it
@@ -898,56 +933,27 @@ describe("what reaches the dev process", () => {
     }
   })
 
-  // Guard check: drop the `!source` refusal from `readProductionValues`: a project without a
-  // source fails later, in the dev process, on a value nothing gave it.
-  test("is refused before any copy when the project has no env source", async () => {
+  // Guard check: open the copy before reading the values in `openDevBranch`: production makes one
+  // the branch then can't run on.
+  test("is refused before any copy when the project has no source to read them from", async () => {
     const root = await mkdtemp(join(tmpdir(), "sixb-dev-branch-"))
     cleanups.push(() => rm(root, { recursive: true, force: true }))
     const { api, asked } = production({ open: [open()] })
-    const start = () =>
-      openDevBranch({
-        root,
-        options: {},
-        branch: "feature/churn",
-        refresh: false,
-        signal: new AbortController().signal,
-        report: () => {},
-        warn: () => {},
-        api: async () => api,
-      }).catch((caught: unknown) => caught)
 
-    expect(String(await start())).toContain("sixb.env.ts names none")
-
-    await Bun.write(
-      join(root, "sixb.env.ts"),
-      'export default { vars: { DATABASE_URL: "required" } }\n'
-    )
-    const error = await start()
+    const error = await openDevBranch({
+      root,
+      options: {},
+      branch: "feature/churn",
+      refresh: false,
+      signal: new AbortController().signal,
+      report: () => {},
+      warn: () => {},
+      api: async () => api,
+    }).catch((caught: unknown) => caught)
 
     expect(String(error)).toContain("sixb.env.ts names none")
     expect(errorRemediation(error)).toContain("source: doppler(")
     expect(asked.calls).toEqual([])
-  })
-
-  test("reads production's values with the source's own sign-in, for prod", async () => {
-    const root = await mkdtemp(join(tmpdir(), "sixb-dev-branch-"))
-    cleanups.push(() => rm(root, { recursive: true, force: true }))
-    await Bun.write(
-      join(root, "sixb.env.ts"),
-      `export default {
-  vars: { DATABASE_URL: "required" },
-  source: {
-    names: async () => [],
-    write: async () => {},
-    read: async (env) => ({ DATABASE_URL: \`postgres://\${env}.shop.test/shop\` }),
-  },
-}
-`
-    )
-
-    expect(await readProductionValues(root)).toEqual({
-      DATABASE_URL: "postgres://prod.shop.test/shop",
-    })
   })
 
   // Guard check: drop `assertLoopbackOnly` from `openDevBranch`: the branch opens and serves
@@ -973,7 +979,7 @@ describe("what reaches the dev process", () => {
       report: () => {},
       warn: () => {},
       api: async () => api,
-      productionValues: async () => ({}),
+      values: async () => ({ values: {}, absent: [] }),
     }).catch((caught: unknown) => caught)
 
     expect(String(error)).toContain("0.0.0.0 would let others reach it")
@@ -1002,7 +1008,7 @@ describe("what reaches the dev process", () => {
       report: () => {},
       warn: () => {},
       api: async () => api,
-      productionValues: async () => ({}),
+      values: async () => ({ values: {}, absent: [] }),
     }).catch((caught: unknown) => caught)
 
     expect((error as Error).name).toBe("AbortError")
@@ -1012,7 +1018,10 @@ describe("what reaches the dev process", () => {
 
 describe("a session on the copy", () => {
   /** `sixb dev --branch` on `api`, as the supervisor opens it, with what it reports and warns. */
-  async function session(api: BranchesApi, overrides: { refresh?: boolean } = {}) {
+  async function session(
+    api: BranchesApi,
+    overrides: { refresh?: boolean; absent?: readonly string[] } = {}
+  ) {
     await isolatedConfig()
     const events: DevBranchEvent[] = []
     const warnings: string[] = []
@@ -1026,7 +1035,10 @@ describe("a session on the copy", () => {
       report: (event) => events.push(event),
       warn: (text) => warnings.push(text),
       api: async () => api,
-      productionValues: async () => ({ DATABASE_URL: "postgres://shop" }),
+      values: async () => ({
+        values: { DATABASE_URL: "postgres://db.shop.test/shop" },
+        absent: overrides.absent ?? [],
+      }),
       ...overrides,
     })
     return { held, events, warnings }
@@ -1047,9 +1059,11 @@ describe("a session on the copy", () => {
       { kind: "opened", view: { name: "feature/churn", takenAt: opened().takenAt } },
     ])
     expect(held.env).toMatchObject({
-      DATABASE_URL: "postgres://shop",
+      DATABASE_URL: "postgres://db.shop.test/shop",
       SIXB_BRANCH: "feature/churn",
       SIXB_BRANCH_COPY: COPY,
+      SIXB_BRANCH_USER: LOGIN.user,
+      SIXB_BRANCH_PASSWORD: LOGIN.password,
     })
     expect(await hereFile()).toMatchObject({ branch: "feature/churn" })
 
@@ -1090,6 +1104,16 @@ describe("a session on the copy", () => {
     })
 
     await (await openAgain(api)).close()
+  })
+
+  // Guard check: drop `absentOnBranch` from `openDevBranch`: a feature that needs the key fails, and
+  // nothing said why.
+  test("names what production has no value for, and opens all the same", async () => {
+    const { api } = production({ open: [open()] })
+    const { held, warnings } = await session(api, { absent: ["MAPS_KEY"] })
+
+    expect(warnings).toEqual([expect.stringContaining("Production has no value for MAPS_KEY:")])
+    await held.close()
   })
 
   // Guard check: settle `ended` without the remediation in `openDevBranch`: the developer reads
@@ -1221,7 +1245,7 @@ describe("signing in again while this computer runs the branch", () => {
       report: () => {},
       warn: () => {},
       api: async () => api,
-      productionValues: async () => ({}),
+      values: async () => ({ values: {}, absent: [] }),
     })
     cleanups.push(() => session.close())
 
@@ -1261,7 +1285,7 @@ function openAgain(api: BranchesApi) {
     report: () => {},
     warn: () => {},
     api: async () => api,
-    productionValues: async () => ({}),
+    values: async () => ({ values: {}, absent: [] }),
   })
 }
 

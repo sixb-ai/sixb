@@ -19,13 +19,14 @@ takes `can.manage(project.source)`: grant it only to people trusted with all of 
 
 | Data | In a copy |
 |---|---|
-| Objects (`@sixb/pg`) | Copied into a schema of production's database, owned by a role of its own |
+| Objects (`@sixb/pg`) | Copied into a schema of production's database, owned by a database login of its own |
 | Datasets (`@sixb/ducklake`) | A catalog of its own beside production's. It reads production's files in place and writes its own to a folder of its own |
 | Uploaded files | Read from production's storage in place; new ones go to a folder of its own |
 | Sessions, access tokens, connections, agent threads, run history | Not taken: they stay in production |
 
-A branch runs with production's configuration and values: the same database login, the same
-storage keys. Whoever may push to the repository and holds the grant is trusted with them.
+Production gives each copy a **database login of its own**, which reads and writes that copy and
+nothing of production's. The runtime that opens the copy gets it. Refreshing the copy changes its
+password, deleting it ends it.
 
 ## What is off on a branch
 
@@ -75,15 +76,27 @@ sixb serve worker branches
 
 | Needs | Why |
 |---|---|
-| `@sixb/pg`, PostgreSQL 16+, with a login that may `CREATEROLE` | Production creates and drops each copy's role. Managed admin users such as `doadmin` may |
-| `@sixb/ducklake` for datasets, and a blob storage that supports branches | They branch what they hold |
+| `@sixb/pg`, PostgreSQL 16+, with a login that may `CREATEROLE` | Production creates and drops each copy's login. Managed admin users such as `doadmin` may. A database made before PostgreSQL 15 also needs `REVOKE CREATE ON SCHEMA public FROM PUBLIC`, once |
+| `@sixb/ducklake` for datasets, and a blob storage that supports branches | They branch what they hold. A PostgreSQL catalog must be on the same server as the project's database: a copy has one login for both |
 | For previews: `source`, and `@sixb/sandboxes-vercel` or `@sixb/sandboxes-smolvm` | A branch's preview serves from it. smolvm also needs a [preview domain](#use-a-branch-in-the-browser). Production refuses `@sixb/sandboxes-local`, which would run branches on its own host |
 | The sandbox factory's `auth` for a private repository | `githubApp(...)`, or `githubOAuth(...)`, which clones as the branch's creator. smolvm cannot clone with it, so production refuses that pair |
 | Production's values on the worker | A branch gets the project's `.env` (`sixb env pull --env prod` writes one) and every variable `sixb.env.ts` declares that the worker's environment sets |
 | A sandbox recipe without `env` | A branch runs with production's values only |
-| Production's database and storage reachable from the sandbox | On Vercel, from Vercel's addresses. Use a direct connection: a pooler bound to one user (DigitalOcean's pools) refuses the copy's role |
+| Production's database and storage reachable from the sandbox | On Vercel, from Vercel's addresses. Use a direct connection: a pooler bound to one user (DigitalOcean's pools) refuses the copy's login |
 | Bun 1.4.2+ in the sandbox | Boot it from the [Sixb agent image](https://github.com/sixb-ai/sixb/tree/main/sandboxes/agent-image#use-with-a-sandbox-provider); otherwise the branch installs Bun first |
 | `SIXB_PUBLIC_ORIGIN` on the worker (optional) | Production's web origin, which every page of a branch links back to |
+
+## What a branch runs with
+
+**Production's values**: there is nothing to fill in for a branch. Whoever may push to the repository
+and holds the grant is trusted with them.
+
+| | On a branch |
+|---|---|
+| Database, and a lake's catalog in PostgreSQL | At production's address, with the copy's own login: the user your values name is never used |
+| Uploaded files and the lake's | With production's storage key. Sixb writes in `<basePath>-branches/` and `<dataPath>-branches/` only |
+| Models | With production's key: what an agent does on a branch is paid for |
+| A variable your branch adds | Production has no value for it yet: the branch names it and starts, and only what needs it fails. Set it with `sixb env set <NAME> --env prod` |
 
 ## Work on a branch
 
@@ -119,9 +132,11 @@ $ sixb dev --branch
 
 - The first run makes your copy, within minutes; the next ones open it again, with what you wrote.
   Nobody else runs on it, and the branch's preview goes on beside it.
-- **Your computer connects to production's services itself**, with production's values read from
-  the project's env source (`sixb.env.ts`) with your own sign-in to it, kept in memory. A project
-  without an env source cannot run a branch locally.
+- **Your computer connects to production's services itself**, with
+  [production's values](#what-a-branch-runs-with), read from the source
+  [`sixb.env.ts`](environment-variables.md) names with your own sign-in to it, and kept in memory: you
+  need access to `prod` there. A project without a source cannot run a branch locally. Your `.env`
+  stays `sixb dev`'s, except for the `SIXB_…` variables, which set Sixb itself.
 - **Reaching them is yours to set up**: an address production's database allows, or the VPN that
   reaches it. The lake and the uploaded files must be on object storage, with a DuckLake catalog in
   PostgreSQL: a lake or files on production's own disk cannot be reached from your computer. When a
@@ -225,7 +240,9 @@ preview, checks its copy against its code as a deploy does, and runs the migrati
 ## Limits
 
 Each copy takes the room of production's objects in its database: datasets and uploaded files are
-read in place.
+read in place. Its login opens 40 connections at most: a process takes 6, unless your
+`PostgresStorage` sets its own `max`. `SIXB_DB_CONNECTIONS` and the `SIXB_…_CONCURRENCY` variables
+size production's processes: a branch ignores them.
 
 | When | The branch |
 |---|---|
@@ -239,5 +256,8 @@ read in place.
 | Its preview's checkout fails | The preview fails with the step and its output (clone, install: 10 minutes each). Its data stays |
 | Vercel ends its session at your plan's limit | Its preview stops, and says so |
 | A request runs long | It has 30 s to start answering and 5 min to finish; a WebSocket lasts an hour |
+
+A `pg_dump` of production's database takes the copies with it: leave them out with
+`-N '*_branch_*'`. A copy a backup is reading is deleted once the backup is done.
 
 Not on a branch yet: syncs and connectors, PostgreSQL connection pooling.

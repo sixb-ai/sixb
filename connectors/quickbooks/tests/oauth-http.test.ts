@@ -208,11 +208,33 @@ test("cancellation stops accounting and OAuth requests before fetch", async () =
   expect(calls).toBe(0)
 })
 
+test("loads with an absent client, which signing in and refreshing name", async () => {
+  let calls = 0
+  mock(() => {
+    calls++
+    return json(tokenResponse)
+  })
+  for (const field of ["clientId", "clientSecret"] as const) {
+    for (const absent of [undefined, " "] as string[]) {
+      const { authentication } = quickbooks({ ...options, [field]: absent })
+      expect(() => authentication.authorizationUrl(context, { state: "state" })).toThrow(field)
+      // Any kind but retryable would mark the grant as needing a new sign-in.
+      const error = await Promise.resolve(authentication.refresh(context, credentials)).catch(
+        (caught: unknown) => caught
+      )
+      expect(error).toMatchObject({
+        kind: "retryable",
+        message: `[SixbQuickBooks] ${field} must be a non-empty string.`,
+      })
+    }
+  }
+  expect(calls).toBe(0)
+})
+
 test("invalid options and missing callback context fail before provider calls", async () => {
   expect(() => quickbooks({ ...options, minorVersion: 74 })).toThrow("minorVersion")
   expect(() => quickbooks({ ...options, timeoutMs: 0 })).toThrow("timeoutMs")
   expect(() => quickbooks({ ...options, minDelayMs: -1 })).toThrow("minDelayMs")
-  expect(() => quickbooks({ ...options, clientSecret: "" })).toThrow("clientSecret")
   let calls = 0
   mock(() => {
     calls++

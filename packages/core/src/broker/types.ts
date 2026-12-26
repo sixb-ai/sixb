@@ -1,5 +1,6 @@
 import type { JsonValue } from "../json"
 import type { ProviderScope } from "../provider-scope"
+import type { Storage } from "../storage/types"
 
 /**
  * Opaque broker cursor.
@@ -163,6 +164,13 @@ export interface Broker {
    * process boundary: a worker role publishes none, and the app reads a run from storage.
    */
   readonly scope: ProviderScope
+
+  /**
+   * The same broker kept in another storage, for one that lives in the project's own, such as
+   * `PostgresBroker`: on a branch, that storage is opened on the runtime's copy, and its broker goes
+   * with it. A broker of its own omits it: a branch's streams are then named apart on it.
+   */
+  withStorage?(storage: Storage): Broker
 
   /**
    * Release external resources. Optional: a provider that owns none omits it.

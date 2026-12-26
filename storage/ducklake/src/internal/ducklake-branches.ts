@@ -1,13 +1,12 @@
 import { createHash, randomBytes } from "node:crypto"
 import { link, readdir, rm } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
-import { readConnectionBudget } from "@sixb/core/internal/machine"
-import type { Branches } from "@sixb/core/lake-storage"
+import type { Branches, BranchLogin } from "@sixb/core/lake-storage"
 import { assertBranchName as assertCoreBranchName, LakeStorageError } from "@sixb/core/lake-storage"
 import type { DuckLakeCatalogOptions, DuckLakeStorageOptions } from "../types"
 import { getBigIntLike, getOptionalString, getString } from "./duckdb-row"
 import type { DuckDbQueryRuntime } from "./duckdb-runtime"
-import type { DuckLakeConnectionManager } from "./ducklake-connection-manager"
+import { DuckLakeConnectionManager } from "./ducklake-connection-manager"
 import { catalogDataPath, deleteFilesUnder, siblingRoot, withTrailingSlash } from "./lake-files"
 import {
   duckLakeMetadataCatalog,
@@ -15,6 +14,7 @@ import {
   duckLakeMetadataTableName,
   quoteIdentifier,
   quoteSqlString,
+  withoutCatalogSecrets,
 } from "./sql"
 
 /** The key of a branch catalog's `ducklake_metadata` row holding the branch's name. */
@@ -22,6 +22,19 @@ const BRANCH_NAME_KEY = "sixb_branch"
 
 /** Hex characters of the name's hash in a branch's identifiers: names that slug alike differ. */
 const HASH_LENGTH = 10
+
+/**
+ * Main's own record of its PostgreSQL branches, in its metadata schema: each with the files of main's
+ * it lists, data and deletes alike, which DuckLake numbers from one counter.
+ */
+const BRANCHES_TABLE = "sixb_branches"
+
+/** How long dropping a branch waits for a lock, before it ends the sessions holding it. */
+const DROP_LOCK_TIMEOUT = "2s"
+const DROP_ATTEMPTS = 5
+
+/** How long it leaves whoever reads the branch before it looks again. */
+const DROP_PAUSE_MS = 1_000
 
 /** PostgreSQL truncates identifiers past this many bytes. */
 const POSTGRES_IDENTIFIER_BYTES = 63
@@ -73,20 +86,25 @@ interface FoundBranch {
 interface BranchCatalogs {
   /** Copies main's catalog into the branch's, rewritten, whole or not at all. */
   copy(input: CopyInput): Promise<void>
-  /** The branch's catalog, or null when the lake has no branch of that name. */
-  find(name: string): Promise<FoundBranch | null>
+  /**
+   * The branch's catalog, or null when the lake has no branch of that name. Main's catalog is never
+   * attached for it when the branch has a login of its own.
+   */
+  find(name: string, login?: BranchLogin): Promise<FoundBranch | null>
   list(): Promise<readonly string[]>
   /** Drops the branch's catalog. Dropping one that is not there does nothing. */
   drop(name: string): Promise<void>
   /**
-   * Restarts the deletion schedule of every file of main that a branch catalog lists, so that no
-   * pass deletes it while it stays listed. Runs on main's attached runtime.
+   * Restarts the deletion schedule of every file of main that a branch may read, so that no pass
+   * deletes it meanwhile. Runs on main's attached runtime.
    */
   hold(runtime: DuckDbQueryRuntime, mainDataPath: string, now: Date): Promise<void>
 }
 
 interface CopyInput {
   readonly name: string
+  /** Whom the branch's catalog belongs to: main's own login when none. */
+  readonly login?: BranchLogin
   /** The branch's own data path, ending with "/". */
   readonly dataPath: (mainDataPath: string) => string
 }
@@ -112,13 +130,15 @@ export class DuckLakeBranches<TLake> implements Branches<TLake> {
         : new DuckDbBranchCatalogs(options, connections)
   }
 
-  async create(name: string): Promise<void> {
+  /** On a PostgreSQL catalog, the branch belongs to `login`, a role of the same server. */
+  async create(name: string, login?: BranchLogin): Promise<undefined> {
     assertBranchName(name)
     this.assertWritable()
 
     try {
       await this.catalogs.copy({
         name,
+        login,
         dataPath: (mainDataPath) => branchDataPath(mainDataPath, name),
       })
     } catch (error) {
@@ -130,15 +150,10 @@ export class DuckLakeBranches<TLake> implements Branches<TLake> {
     }
   }
 
-  async open(name: string): Promise<TLake> {
+  async open(name: string, login?: BranchLogin): Promise<TLake> {
     assertBranchName(name)
 
-    const found = await this.catalogs.find(name)
-
-    // In a process on a branch, main's lake only opens it (`createSixb`), and finding the branch
-    // attached main's catalog: let its connections go, as the branch's lake takes the budget.
-    if (readConnectionBudget().onBranch) await this.connections.releaseConnections()
-
+    const found = await this.catalogs.find(name, login)
     if (found === null) {
       throw new LakeStorageError(
         `[SixbDuckLake] This lake has no branch '${name}'. Create it first: lakeStorage.branches.create(${JSON.stringify(name)}).`
@@ -197,7 +212,12 @@ export class DuckLakeBranches<TLake> implements Branches<TLake> {
 
 /**
  * Branches of a PostgreSQL catalog: each a schema beside main's, `<schema>_branch_<slug>_<hash>`,
- * in the same database and owned by the same login.
+ * in the same database. It belongs to the branch's login, which then reads and writes its catalog
+ * and none of main's, or to main's own when the branch has none.
+ *
+ * Main's login never reads what belongs to a branch's: its owner could put a view there, and the
+ * functions a view calls run as whoever reads it. What main needs of a branch it wrote itself, with
+ * the copy (`BRANCHES_TABLE`).
  */
 class PostgresBranchCatalogs implements BranchCatalogs {
   private readonly catalog: PostgresCatalog
@@ -206,7 +226,7 @@ class PostgresBranchCatalogs implements BranchCatalogs {
   private readonly metadataCatalog: string
 
   constructor(
-    options: DuckLakeStorageOptions,
+    private readonly options: DuckLakeStorageOptions,
     private readonly connections: DuckLakeConnectionManager
   ) {
     if (options.catalog.type !== "postgres") {
@@ -226,160 +246,253 @@ class PostgresBranchCatalogs implements BranchCatalogs {
    */
   async copy(input: CopyInput): Promise<void> {
     const schema = this.schemaOf(input.name)
+    const owner = input.login ? quoteIdentifier(input.login.user) : null
 
-    await this.connections.withDedicatedConnection(async (runtime) => {
-      await runtime.run("BEGIN TRANSACTION")
-      try {
-        const tables = await this.catalogTables(runtime)
-        assertUnderstood(tables)
+    await this.createBranchesTable()
+    await this.transaction(async (runtime) => {
+      if (input.login) await this.assertCanScope(runtime, input.login.user)
 
-        if ((await this.schemaHolding(runtime, schema)) !== null) {
-          throw alreadyExists(input.name)
-        }
+      const tables = await this.catalogTables(runtime)
+      assertUnderstood(tables)
 
-        const [row] = await this.query(
-          runtime,
-          `SELECT value FROM ${this.mainTable("ducklake_metadata")} WHERE key = 'data_path' AND scope IS NULL`
-        )
-        const mainDataPath = withTrailingSlash(getString(row ?? {}, "value"))
-        const branchTable = (table: string) =>
-          `${quoteIdentifier(schema)}.${quoteIdentifier(table)}`
+      if (await this.schemaExists(runtime, schema)) throw alreadyExists(input.name)
 
-        await this.execute(runtime, [
-          `CREATE SCHEMA ${quoteIdentifier(schema)}`,
-          ...tables.flatMap(({ name }) => [
-            `CREATE TABLE ${branchTable(name)} (LIKE ${this.mainTable(name)} INCLUDING ALL)`,
-            `INSERT INTO ${branchTable(name)} SELECT * FROM ${this.mainTable(name)}`,
-          ]),
-          ...rewriteStatements(branchTable, {
-            name: input.name,
-            mainDataPath,
-            branchDataPath: input.dataPath(mainDataPath),
-          }),
-        ])
-        assertRewritten(await this.query(runtime, rewriteCheckSql(branchTable)))
+      const [row] = await this.query(
+        runtime,
+        `SELECT value FROM ${this.mainTable("ducklake_metadata")} WHERE key = 'data_path' AND scope IS NULL`
+      )
+      const mainDataPath = withTrailingSlash(getString(row ?? {}, "value"))
+      const branchTable = (table: string) => `${quoteIdentifier(schema)}.${quoteIdentifier(table)}`
 
-        await runtime.run("COMMIT")
-      } catch (error) {
-        await runtime.run("ROLLBACK").catch(() => undefined)
-
-        // Another create of the same name committed first.
-        if (isDuplicateSchema(error)) throw alreadyExists(input.name)
-        throw error
-      }
+      await this.execute(runtime, [
+        `CREATE SCHEMA ${quoteIdentifier(schema)}${owner ? ` AUTHORIZATION ${owner}` : ""}`,
+        ...tables.flatMap(({ name }) => [
+          `CREATE TABLE ${branchTable(name)} (LIKE ${this.mainTable(name)} INCLUDING ALL)`,
+          `INSERT INTO ${branchTable(name)} SELECT * FROM ${this.mainTable(name)}`,
+        ]),
+        ...rewriteStatements(branchTable, {
+          name: input.name,
+          mainDataPath,
+          branchDataPath: input.dataPath(mainDataPath),
+        }),
+        `INSERT INTO ${this.mainTable(BRANCHES_TABLE)} (branch, file_ids) VALUES (${quoteSqlString(input.name)}, ARRAY(
+          SELECT data_file_id FROM ${this.mainTable("ducklake_data_file")}
+          UNION ALL SELECT delete_file_id FROM ${this.mainTable("ducklake_delete_file")}
+        ))`,
+        ...(owner
+          ? tables.map(({ name }) => `ALTER TABLE ${branchTable(name)} OWNER TO ${owner}`)
+          : []),
+      ])
+      assertRewritten(await this.query(runtime, rewriteCheckSql(branchTable)))
+    }).catch((error: unknown) => {
+      // Another create of the same name committed first.
+      throw isDuplicateSchema(error) ? alreadyExists(input.name) : error
     })
   }
 
-  async find(name: string): Promise<FoundBranch | null> {
+  /** Attaches the branch's catalog alone, for as long as reading what it holds takes. */
+  async find(name: string, login?: BranchLogin): Promise<FoundBranch | null> {
     const schema = this.schemaOf(name)
-    const held = await this.connections.withAttachedRuntime((runtime) =>
-      this.schemaHolding(runtime, schema)
-    )
-    if (held?.name !== name || held.dataPath === undefined) return null
+    const catalog: PostgresCatalog = { ...this.catalog, ...login, metadataSchema: schema }
+    const branch = new DuckLakeConnectionManager({
+      ...this.options,
+      catalog,
+      dataPath: undefined,
+      createIfNotExists: false,
+      duckdb: { ...this.options.duckdb, path: ":memory:" },
+    })
 
-    return {
-      catalog: { ...this.catalog, metadataSchema: schema },
-      dataPath: held.dataPath,
+    try {
+      const held = await branch.withAttachedRuntime(async (runtime) =>
+        heldBy(
+          await this.query(
+            runtime,
+            heldBranchSql(`${quoteIdentifier(schema)}.${quoteIdentifier("ducklake_metadata")}`)
+          )
+        )
+      )
+      if (held.name !== name || held.dataPath === undefined) return null
+      return { catalog, dataPath: held.dataPath }
+    } catch (error) {
+      if (isMissingCatalog(error)) return null
+
+      // Not as the cause: DuckDB's own error quotes the connection string, password included.
+      const reason = error instanceof Error ? error.message : String(error)
+      throw new LakeStorageError(
+        `[SixbDuckLake] Branch '${name}' could not be opened: ${withoutCatalogSecrets(reason, catalog)}`
+      )
+    } finally {
+      await branch.close()
     }
   }
 
   async list(): Promise<readonly string[]> {
     return this.connections.withAttachedRuntime(async (runtime) => {
-      const branches = await this.branchSchemas(runtime)
-      return branches.flatMap(({ name }) => (name === undefined ? [] : [name]))
+      if (!(await this.hasBranchesTable(runtime))) return []
+
+      const rows = await this.query(runtime, `SELECT branch FROM ${this.mainTable(BRANCHES_TABLE)}`)
+      return rows.map((row) => getString(row, "branch"))
     })
   }
 
+  /**
+   * What still runs on the branch, or writes there, may hold a lock on its catalog: past a short wait
+   * its session is ended, and the drop tried again. Anyone else who only reads it, such as a backup,
+   * stays: the drop then fails. Dropping what does not exist does nothing.
+   */
   async drop(name: string): Promise<void> {
     const schema = this.schemaOf(name)
 
-    await this.connections.withAttachedRuntime(async (runtime) => {
-      const held = await this.schemaHolding(runtime, schema)
-      if (held === null) return
-      if (held.name !== name) throw notThisBranch(name, schema)
+    for (let attempt = 1; ; attempt += 1) {
+      const last = attempt === DROP_ATTEMPTS
 
-      await this.execute(runtime, [`DROP SCHEMA IF EXISTS ${quoteIdentifier(schema)} CASCADE`])
-    })
+      // Asked first: a parallel `pg_dump` gives up as soon as a drop waits in line for its tables.
+      if (await this.isRead(schema)) {
+        if (last) throw schemaInUse(schema)
+        await Bun.sleep(DROP_PAUSE_MS)
+        continue
+      }
+
+      try {
+        return await this.transaction(async (runtime) => {
+          const recorded = await this.hasBranchesTable(runtime)
+          await this.execute(runtime, [
+            `SET LOCAL lock_timeout = ${quoteSqlString(DROP_LOCK_TIMEOUT)}`,
+            `DROP SCHEMA IF EXISTS ${quoteIdentifier(schema)} CASCADE`,
+            ...(recorded
+              ? [
+                  `DELETE FROM ${this.mainTable(BRANCHES_TABLE)} WHERE branch = ${quoteSqlString(name)}`,
+                ]
+              : []),
+          ])
+        })
+      } catch (error) {
+        if (!isLockTimeout(error)) throw error
+        if (last) throw schemaInUse(schema, error)
+        await this.endLockHolders(schema)
+      }
+    }
   }
 
-  async hold(runtime: DuckDbQueryRuntime, mainDataPath: string, now: Date): Promise<void> {
-    const branches = await this.branchSchemas(runtime)
-    if (branches.length === 0) return
+  async hold(runtime: DuckDbQueryRuntime, _mainDataPath: string, now: Date): Promise<void> {
+    if (!(await this.hasBranchesTable(runtime))) return
 
-    const listed = branches.flatMap(({ schema }) =>
-      ["ducklake_data_file", "ducklake_delete_file"].map(
-        (table) =>
-          `SELECT path FROM ${quoteIdentifier(schema)}.${quoteIdentifier(table)} WHERE NOT path_is_relative`
-      )
-    )
     await this.execute(runtime, [
-      `UPDATE ${this.mainTable("ducklake_files_scheduled_for_deletion")} SET schedule_start = ${quoteSqlString(now.toISOString())}::timestamptz WHERE ${resolvedScheduledPath(mainDataPath)} IN (${listed.join(" UNION ALL ")})`,
+      `UPDATE ${this.mainTable("ducklake_files_scheduled_for_deletion")} SET schedule_start = ${quoteSqlString(now.toISOString())}::timestamptz
+      WHERE data_file_id IN (SELECT unnest(file_ids) FROM ${this.mainTable(BRANCHES_TABLE)})`,
     ])
   }
 
-  /** The branch catalogs beside main's, with the name each one holds. */
-  private async branchSchemas(
-    runtime: DuckDbQueryRuntime
-  ): Promise<readonly { readonly schema: string; readonly name?: string }[]> {
-    const schemas = (
-      await this.query(
-        runtime,
-        `SELECT table_schema::text AS schema_name FROM information_schema.tables WHERE table_name = 'ducklake_metadata' AND starts_with(table_schema::text, ${quoteSqlString(this.prefix)})`
-      )
-    ).map((row) => getString(row, "schema_name"))
-    if (schemas.length === 0) return []
+  /** Apart from the copy: a transaction that waits for another to create it fails once it has. */
+  private async createBranchesTable(): Promise<void> {
+    await this.connections.withAttachedRuntime(async (runtime) => {
+      if (await this.hasBranchesTable(runtime)) return
 
-    const names = await this.query(
-      runtime,
-      schemas
-        .map(
-          (schema) =>
-            `SELECT ${quoteSqlString(schema)}::text AS schema_name, value FROM ${quoteIdentifier(schema)}.ducklake_metadata WHERE key = ${quoteSqlString(BRANCH_NAME_KEY)} AND scope IS NULL`
-        )
-        .join(" UNION ALL ")
-    )
-    const nameBySchema = new Map(
-      names.map((row) => [getString(row, "schema_name"), getOptionalString(row, "value")])
-    )
-
-    return schemas.map((schema) => {
-      const name = nameBySchema.get(schema)
-      return name === undefined ? { schema } : { schema, name }
+      await this.execute(runtime, [
+        `CREATE TABLE IF NOT EXISTS ${this.mainTable(BRANCHES_TABLE)} (branch text PRIMARY KEY, file_ids bigint[] NOT NULL)`,
+      ]).catch(async (error: unknown) => {
+        if (!(await this.hasBranchesTable(runtime))) throw error
+      })
     })
   }
 
-  /** The branch name and data path a schema's catalog holds; null when it holds no catalog. */
-  private async schemaHolding(
-    runtime: DuckDbQueryRuntime,
-    schema: string
-  ): Promise<{ readonly name?: string; readonly dataPath?: string } | null> {
-    const [exists] = await this.query(
+  private async hasBranchesTable(runtime: DuckDbQueryRuntime): Promise<boolean> {
+    const [row] = await this.query(
       runtime,
-      `SELECT count(*) AS tables FROM information_schema.tables WHERE table_schema = ${quoteSqlString(schema)} AND table_name = 'ducklake_metadata'`
+      `SELECT count(*) AS tables FROM pg_tables WHERE schemaname = ${quoteSqlString(this.mainSchema)} AND tablename = ${quoteSqlString(BRANCHES_TABLE)}`
     )
-    if (getBigIntLike(exists ?? {}, "tables") === 0n) {
-      const [namespace] = await this.query(
-        runtime,
-        `SELECT count(*) AS schemas FROM pg_namespace WHERE nspname = ${quoteSqlString(schema)}`
+    return getBigIntLike(row ?? {}, "tables") > 0n
+  }
+
+  /**
+   * Checks what keeps a branch's login to its own catalog. It is a role of the server that holds the
+   * project's storage: this catalog has to be there too, and its own login one that acts for the
+   * role, as the one that made it does. And no schema of the database may take a function from it:
+   * main's queries, DuckLake's included, would find it on their search path, and run it as main.
+   */
+  private async assertCanScope(runtime: DuckDbQueryRuntime, role: string): Promise<void> {
+    const [row] = await this.query(
+      runtime,
+      `SELECT count(*) AS roles FROM pg_roles WHERE rolname = ${quoteSqlString(role)} AND pg_has_role(current_user, oid, 'MEMBER')`
+    )
+    if (getBigIntLike(row ?? {}, "roles") !== 1n) {
+      throw new LakeStorageError(
+        "[SixbDuckLake] A branch's catalog belongs to the login that the project's PostgreSQL storage made for it, and this catalog can't give it one. Keep the catalog on the same PostgreSQL server as the storage, reached with the same user."
       )
-      return getBigIntLike(namespace ?? {}, "schemas") === 0n ? null : {}
     }
 
-    const rows = await this.query(
+    const [open] = await this.query(
       runtime,
-      `SELECT key, value FROM ${quoteIdentifier(schema)}.ducklake_metadata WHERE key IN (${quoteSqlString(BRANCH_NAME_KEY)}, 'data_path') AND scope IS NULL`
+      "SELECT quote_ident(nspname) AS name FROM pg_namespace WHERE has_schema_privilege('public', oid, 'CREATE') AND nspname !~ '^pg_' LIMIT 1"
     )
-    const value = (key: string) => {
-      const row = rows.find((candidate) => getString(candidate, "key") === key)
-      return row === undefined ? undefined : getOptionalString(row, "value")
-    }
+    if (!open) return
 
-    const name = value(BRANCH_NAME_KEY)
-    const dataPath = value("data_path")
-    return {
-      ...(name === undefined ? {} : { name }),
-      ...(dataPath === undefined ? {} : { dataPath: withTrailingSlash(dataPath) }),
-    }
+    const schema = getString(open, "name")
+    throw new LakeStorageError(
+      `[SixbDuckLake] Every login of the catalog's database may create functions in its schema ${schema}, and main's queries could run a branch's. Run there: REVOKE CREATE ON SCHEMA ${schema} FROM PUBLIC`
+    )
+  }
+
+  /** Whether a session that isn't the branch's has the schema's tables locked, only to read them. */
+  private async isRead(schema: string): Promise<boolean> {
+    const readers = await this.connections.withAttachedRuntime((runtime) =>
+      this.query(
+        runtime,
+        `SELECT l.pid FROM pg_locks l
+        JOIN pg_class c ON c.oid = l.relation
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        JOIN pg_stat_activity a ON a.pid = l.pid
+        WHERE n.nspname = ${quoteSqlString(schema)} AND l.granted AND l.pid <> pg_backend_pid()
+          AND a.usesysid IS DISTINCT FROM n.nspowner
+        GROUP BY l.pid HAVING bool_and(l.mode = 'AccessShareLock')
+        LIMIT 1`
+      )
+    )
+    return readers.length > 0
+  }
+
+  /**
+   * Ends the branch's own sessions holding a lock in the schema, and any that writes there, but for
+   * those main's login may not end: autovacuum's, which gives way by itself, or a superuser's.
+   */
+  private async endLockHolders(schema: string): Promise<void> {
+    await this.connections.withAttachedRuntime((runtime) =>
+      this.query(
+        runtime,
+        `SELECT pg_terminate_backend(pid) AS ended FROM (
+          SELECT DISTINCT l.pid FROM pg_locks l
+          JOIN pg_class c ON c.oid = l.relation
+          JOIN pg_namespace n ON n.oid = c.relnamespace
+          JOIN pg_stat_activity a ON a.pid = l.pid
+          WHERE n.nspname = ${quoteSqlString(schema)} AND l.granted
+            AND (a.usesysid = n.nspowner OR l.mode <> 'AccessShareLock')
+            AND pg_has_role(a.usesysid, 'USAGE')
+        ) AS sessions
+        WHERE pid <> pg_backend_pid()`
+      )
+    )
+  }
+
+  /** One transaction where the catalog lives, on a connection of its own. */
+  private async transaction(run: (runtime: DuckDbQueryRuntime) => Promise<void>): Promise<void> {
+    await this.connections.withDedicatedConnection(async (runtime) => {
+      await runtime.run("BEGIN TRANSACTION")
+      try {
+        await run(runtime)
+        await runtime.run("COMMIT")
+      } catch (error) {
+        await runtime.run("ROLLBACK").catch(() => undefined)
+        throw error
+      }
+    })
+  }
+
+  private async schemaExists(runtime: DuckDbQueryRuntime, schema: string): Promise<boolean> {
+    const [row] = await this.query(
+      runtime,
+      `SELECT count(*) AS schemas FROM pg_namespace WHERE nspname = ${quoteSqlString(schema)}`
+    )
+    return getBigIntLike(row ?? {}, "schemas") > 0n
   }
 
   /** Main's catalog tables: DuckLake's own, inlined rows included, and none of anyone else's. */
@@ -542,27 +655,13 @@ class DuckDbBranchCatalogs implements BranchCatalogs {
   }
 
   /** The branch name and data path a branch file holds. */
-  private async fileHolding(
-    file: string
-  ): Promise<{ readonly name?: string; readonly dataPath?: string }> {
+  private async fileHolding(file: string): Promise<HeldBranch> {
     const runtime = await this.connections.runtime()
 
     return runtime.withConnection((connection) =>
       this.withBranchFile(connection, file, async (alias) => {
-        const rows = await connection.query(
-          `SELECT key, value FROM ${alias}.main.ducklake_metadata WHERE key IN (${quoteSqlString(BRANCH_NAME_KEY)}, 'data_path') AND scope IS NULL`
-        )
-        const value = (key: string) => {
-          const row = rows.find((candidate) => getString(candidate, "key") === key)
-          return row === undefined ? undefined : getOptionalString(row, "value")
-        }
-
-        const name = value(BRANCH_NAME_KEY)
-        const dataPath = value("data_path")
-        return {
-          ...(name === undefined ? {} : { name }),
-          ...(dataPath === undefined ? {} : { dataPath: withTrailingSlash(dataPath) }),
-        }
+        const rows = await connection.query(heldBranchSql(`${alias}.main.ducklake_metadata`))
+        return heldBy(rows)
       })
     )
   }
@@ -611,6 +710,30 @@ class DuckDbBranchCatalogs implements BranchCatalogs {
 
   private fileOf(name: string): string {
     return `${this.path}.branch-${branchId(name, FILE_ID_LENGTH)}.ducklake`
+  }
+}
+
+/** The branch a catalog says it is, and where it writes its files. */
+interface HeldBranch {
+  readonly name?: string
+  readonly dataPath?: string
+}
+
+function heldBranchSql(metadata: string): string {
+  return `SELECT key, value FROM ${metadata} WHERE key IN (${quoteSqlString(BRANCH_NAME_KEY)}, 'data_path') AND scope IS NULL`
+}
+
+function heldBy(rows: readonly Record<string, unknown>[]): HeldBranch {
+  const value = (key: string) => {
+    const row = rows.find((candidate) => getString(candidate, "key") === key)
+    return row === undefined ? undefined : getOptionalString(row, "value")
+  }
+
+  const name = value(BRANCH_NAME_KEY)
+  const dataPath = value("data_path")
+  return {
+    ...(name === undefined ? {} : { name }),
+    ...(dataPath === undefined ? {} : { dataPath: withTrailingSlash(dataPath) }),
   }
 }
 
@@ -733,6 +856,23 @@ function notThisBranch(name: string, place: string): LakeStorageError {
 
 function isDuplicateSchema(error: unknown): boolean {
   return error instanceof Error && /schema ".*" already exists/.test(error.message)
+}
+
+/** PostgreSQL's own words, which reach here inside a DuckDB error. */
+function isLockTimeout(error: unknown): boolean {
+  return error instanceof Error && error.message.includes("due to lock timeout")
+}
+
+function schemaInUse(schema: string, cause?: unknown): LakeStorageError {
+  return new LakeStorageError(
+    `[SixbDuckLake] The catalog's schema '${schema}' is not dropped yet: another session still reads it, such as a backup. Drop the branch again once that is done.`,
+    { cause }
+  )
+}
+
+/** DuckLake's own words for a schema that holds no catalog, attached without creating one. */
+function isMissingCatalog(error: unknown): boolean {
+  return error instanceof Error && /Existing DuckLake at .* does not exist/.test(error.message)
 }
 
 function isFileExists(error: unknown): boolean {

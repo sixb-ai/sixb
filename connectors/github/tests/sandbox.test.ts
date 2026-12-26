@@ -87,6 +87,27 @@ function fixture(
 }
 
 describe("GitHub App workspace auth", () => {
+  test("loads with an absent App credential, which the first run names before any request", async () => {
+    const f = fixture()
+
+    for (const absent of [undefined, " "] as string[]) {
+      for (const [app, message] of [
+        [{ appId: absent, privateKey: pem }, "App ID must be"],
+        [{ appId: "123", privateKey: absent }, "App private key must be"],
+      ] as const) {
+        const error = await githubApp(app)
+          .authorize({
+            source: { type: "git", url: "https://github.com/acme/website.git" },
+            signal: new AbortController().signal,
+          })
+          .catch((caught: unknown) => caught)
+
+        expect(String(error)).toContain(message)
+      }
+    }
+    expect(f.calls).toHaveLength(0)
+  })
+
   test("signs App JWTs, scopes the token, and exposes only exact Git read requests", async () => {
     // Regression proof: remove repositories from the token request; the body assertion fails.
     const f = fixture()

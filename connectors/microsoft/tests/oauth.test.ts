@@ -69,13 +69,34 @@ describe("Microsoft delegated OAuth — configuration", () => {
     expect("authentication" in app).toBe(false)
   })
 
+  test("loads with an absent client, which signing in and refreshing name", async () => {
+    const forms = tokenEndpoint(() => json({}))
+
+    for (const field of ["tenantId", "clientId", "clientSecret"] as const) {
+      for (const absent of [undefined, " "] as string[]) {
+        const { authentication } = connector({ [field]: absent })
+
+        expect(() =>
+          authentication.authorizationUrl(AUTHORIZATION_CONTEXT, { state: "state" })
+        ).toThrow(`oauth.${field} must not be empty`)
+
+        // Any kind but retryable would mark the grant as needing a new sign-in.
+        const refreshed = authentication.refresh(CONTEXT, {
+          accessToken: "access",
+          refreshToken: "refresh",
+        })
+        expect(await kindOf(refreshed)).toBe("retryable")
+      }
+    }
+    expect(forms).toHaveLength(0)
+  })
+
   test("refuses shared authorities, missing scopes and .default", () => {
     for (const oauth of [
       { tenantId: "common" },
       { tenantId: "organizations" },
       { scopes: [] },
       { scopes: ["https://graph.microsoft.com/.default"] },
-      { clientSecret: " " },
     ]) {
       expect(() => connector(oauth)).toThrow(MicrosoftConfigurationError)
     }

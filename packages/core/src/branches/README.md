@@ -47,7 +47,7 @@ sixb serve worker branches
 | Each provider | What its `branches` does with what it holds: its own README (`@sixb/pg`, `@sixb/ducklake`, the blob storages) |
 | CLI `dev-branch.ts` | The runtime's front |
 | CLI `branch-runtime.ts` | A dev process of a branch: what it needs before it serves, and what it says of a connection it could not make |
-| CLI `dev-on-branch.ts`, `branch-copy.ts` | `sixb dev --branch`: the copy its supervisor opens and keeps open, and production's values it hands its dev processes |
+| CLI `dev-on-branch.ts`, `branch-copy.ts` | `sixb dev --branch`: the copy its supervisor opens and keeps open, and what it hands its dev processes |
 
 ## Copies
 
@@ -81,7 +81,7 @@ own protocol: the public docs leave them out. Each takes `can.manage(project.sou
 | It is refreshed or deleted while a runtime is on it | A person's own refresh is refused until they stop it. Any other ends the runtime, whose next word gets `branch.copy_closed`: the worker leaves the data alone until the runtime closed it or went silent, so none ever meets a new copy |
 | Its person loses the grant | The next word is refused, and the worker drops the copy within a minute |
 
-One runtime at a time is an agreement: nothing cuts one off, as it runs with production's values.
+One runtime at a time is an agreement: nothing cuts one off a copy that stays as it is.
 
 A `branch.copy` job makes or drops a copy, as its row says when the job runs. A row's write and its
 job are one transaction, and one job per copy keeps two workers off it. The worker writes an attempt
@@ -94,15 +94,15 @@ waits for someone to ask; a drop that fails is tried again every 2 minutes.
 Asking for a copy takes `can.manage(project.source)`, which trusts its holder with all of
 production's data, so a copy is not narrowed to what they read: every object of every type,
 marked properties included, every link, every member and group, every dataset and every uploaded
-file. The grant is the boundary: a branch's code reads all of its copy, and runs with production's
-values, the database login and storage keys included.
+file. The grant is the boundary: a branch's code reads all of its copy.
 
 | Holds | How |
 |---|---|
 | Who took it | The worker refuses whoever asked once they are no longer an active member holding the grant |
 | All or nothing | `createBranchData` creates objects, then the lake, then blobs: no object is ahead of the lake, and the branch's projections catch up on what the lake holds more. Once one fails, the worker drops what the others made: a failed copy holds no room in production's storage, and its attempt goes on until it is gone |
 | Each provider branches what it holds | `unbranchedProvider` refuses a production whose storage, lake or blob storage has no `branches`, naming it: no branch is created, the worker never starts, and the Console says what to use |
-| Nothing goes through the framework | No provider contract takes a URL, a token or a production endpoint. A branch's runtime opens the project's own providers, with production's values, on its copy |
+| A login that reaches that copy only | The storage makes it with the copy (`Branches.create` returns a `BranchLogin`), the lake gives it its catalog, and the copy's row keeps it. `open` gives it to the runtime, no list or view shows it. A refresh makes another, so the runtime before it is cut off; so does a delete |
+| Nothing else goes through the framework | Production answers an `open` with the login, never with an address, a storage key or a variable: a branch reads production's values where the project keeps them (`docs/deployment/branches.md`) |
 | Who runs on it | Everyone signs in through production's handover, which checks the grant, on a hosted branch and on a computer alike; requests run under the project's own roles and markings |
 
 ## Lifecycle of a preview
@@ -152,7 +152,7 @@ creator's for the read of every branch.
 `sixb dev` in the sandbox, started with production's values (the worker's `productionEnv`: the
 project's `.env` production started from, and every variable `sixb.env.ts` declares that its
 environment sets, read again at each start), then branch mode's variables over them:
-`SIXB_BRANCH`, `SIXB_BRANCH_COPY`, `NODE_ENV=production`, the front's key and port
+`SIXB_BRANCH`, `SIXB_BRANCH_COPY`, the copy's login, `NODE_ENV=production`, the front's key and port
 (`SIXB_BRANCH_KEY`, `SIXB_BRANCH_PORT`), plus:
 
 | Variable | Read by |
@@ -162,7 +162,7 @@ environment sets, read again at each start), then branch mode's variables over t
 | `SIXB_BRANCH_COPIED_AT` | The runtime, which says how old its data is |
 
 `createSixb()` reads `SIXB_BRANCH_COPY` and opens the project's storage, lake and blob storage on
-the copy before anything sees them (`branch-mode/README.md`). The worker refuses a sandbox recipe that
+the copy, with its login, before anything sees them (`branch-mode/README.md`). The worker refuses a sandbox recipe that
 sets `env`, which its provider would give every sandbox: a branch runs with production's values
 only.
 
@@ -181,12 +181,14 @@ min; one that never answers within 3 min fails the branch.
 
 `sixb dev --branch` runs local code on the developer's own copy: it needs no sandbox, no repository
 and no push, and the branch's preview goes on beside it. Its supervisor, signed in as the
-developer, reads production's values from the project's env source (`source.read("prod")`, with the
-developer's own sign-in to it), opens the copy, keeps it open across every reload of the code and
-closes it on exit. It hands each dev process, in memory, production's values, `SIXB_BRANCH`,
-`SIXB_BRANCH_COPY`, `NODE_ENV=production` and when the data was taken, with production's sign-in
-variables blanked (the developer's profile stays in their `sixb` config, which code running as them
-can read).
+developer, reads production's values from the project's source (CLI `branch-values.ts`, with the
+developer's own sign-in to it), opens the copy, keeps it open across every reload
+of the code and closes it on exit. It hands each dev process, in memory, those values, branch mode's
+variables with the copy's login, `NODE_ENV=production` and when the data was taken. A variable
+production has no value for is left out, and neither the dev process nor what it starts
+loads the project's `.env` files (`BUN_OPTIONS=--no-env-file`): the code reads what a deployed
+preview reads. Production's sign-in variables are left out too (the developer's profile stays in
+their `sixb` config, which code running as them can read).
 
 The developer signs in as on a preview: the supervisor plays production's part in the handover
 ("Signing in" below). It mints the runtime's key, hands it to the dev process, asks the branch's API

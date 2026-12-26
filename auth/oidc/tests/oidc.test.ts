@@ -121,6 +121,38 @@ async function signIn(input: Parameters<typeof startSignIn>[0] & { readonly sess
   })
 }
 
+describe("oidc options", () => {
+  // A branch signs people in through production, so its project loads without the provider's
+  // registration. Guard check: read the options in the constructor rather than in `appOf`.
+  test("load with an absent registration, which signing in names", async () => {
+    const registration = {
+      issuer: "https://idp.example",
+      clientId: "client-id",
+      clientSecret: "client-secret",
+    }
+
+    for (const field of ["issuer", "clientId", "clientSecret"] as const) {
+      for (const absent of [undefined, " "] as string[]) {
+        const strategy = oidc({
+          ...registration,
+          [field]: absent,
+          clientAdapter: new FakeOidcClient(),
+        })
+        const started = await strategy
+          .startOidcSignIn({
+            projectId,
+            authStorage: new InMemoryAuthStorage(),
+            returnTo: "/",
+            requestOrigin: "http://localhost",
+          })
+          .catch((error: unknown) => error)
+
+        expect(String(started)).toContain(`OIDC ${field} is required.`)
+      }
+    }
+  })
+})
+
 // What Microsoft Entra sends for a user without a mailbox: no `email`, no `email_verified`, and the
 // sign-in name in `preferred_username`. Its UserInfo adds only a Graph photo URL.
 const entraClaims = {

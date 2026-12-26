@@ -8,7 +8,7 @@ export type {
 } from "../datasets"
 export { assertDatasetDefinition } from "../datasets/validation"
 export type { JsonValue } from "../json"
-export { assertBranchName, type Branches } from "../provider-branches"
+export { assertBranchName, type Branches, type BranchLogin } from "../provider-branches"
 export { resolveDatasetChangeColumns } from "./changes"
 export type {
   DatasetDefinitionUpdatePlan,

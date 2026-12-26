@@ -4,7 +4,7 @@ import {
   rest,
   shouldRetryRestRequest,
 } from "@sixb/connector-rest"
-import type { ConnectorAdapter } from "@sixb/core"
+import { type ConnectorAdapter, requireInProduction } from "@sixb/core"
 import { createAceIotClient } from "./client"
 import { AceIotConfigurationError } from "./errors"
 import { createAceIotHttp } from "./http"
@@ -24,6 +24,7 @@ export type AceIotConnector = ConnectorAdapter<"ace-iot", AceIotClient>
 
 export function aceIot(options: AceIotConnectorOptions): AceIotConnector {
   assertApiKeyResolver(options.apiKey)
+  requireInProduction("SixbAceIot", { apiKey: options.apiKey })
 
   const restAdapter = rest({
     baseUrl: normalizeBaseUrl(options.baseUrl ?? DEFAULT_BASE_URL),
@@ -104,17 +105,15 @@ function normalizeBaseUrl(baseUrl: string): string {
 }
 
 function assertApiKeyResolver(apiKey: AceIotApiKeyResolver): void {
-  if (typeof apiKey === "string" && !apiKey.trim()) {
-    throw new AceIotConfigurationError("[SixbAceIot] apiKey must not be empty.")
-  }
-  if (typeof apiKey !== "string" && typeof apiKey !== "function") {
+  // Left out or blank, the first call reports it: a project loads without the key.
+  if (apiKey !== undefined && typeof apiKey !== "string" && typeof apiKey !== "function") {
     throw new AceIotConfigurationError("[SixbAceIot] apiKey must be a string or a function.")
   }
 }
 
 async function resolveApiKey(apiKey: AceIotApiKeyResolver): Promise<string> {
   const value = typeof apiKey === "function" ? await apiKey() : apiKey
-  if (!value.trim()) {
+  if (!value?.trim()) {
     throw new AceIotConfigurationError("[SixbAceIot] apiKey must not be empty.")
   }
 

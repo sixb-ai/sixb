@@ -225,9 +225,24 @@ test("minDelayMs spaces request starts", async () => {
   expect(starts).toBe(2)
 })
 
-test("an empty or non-string key is rejected before any request", () => {
-  expect(() => aceIot({ apiKey: "   " })).toThrow(AceIotConfigurationError)
-  expect(() => aceIot({ apiKey: "   " })).toThrow("[SixbAceIot] apiKey must not be empty.")
+test("loads with an absent key, which the first call names before any request", async () => {
+  let attempts = 0
+  mockFetch(async () => {
+    attempts += 1
+    return json(page([]))
+  })
+
+  for (const apiKey of [undefined, "   "] as string[]) {
+    const ace = await aceIot({ apiKey }).connect(CONTEXT)
+    const error = await ace.sites.list().catch((caught: unknown) => caught)
+
+    expect(error).toBeInstanceOf(AceIotConfigurationError)
+    expect(String(error)).toContain("[SixbAceIot] apiKey must not be empty.")
+  }
+  expect(attempts).toBe(0)
+})
+
+test("a non-string key is rejected at definition", () => {
   expect(() => aceIot({ apiKey: 42 as unknown as string })).toThrow(
     "[SixbAceIot] apiKey must be a string or a function."
   )

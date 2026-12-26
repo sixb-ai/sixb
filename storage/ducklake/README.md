@@ -60,9 +60,8 @@ A budget gives the lake 4 operations at most, from `SIXB_DB_CONNECTIONS=18` on: 
 the storage's pool with its own `max`; the process then holds that pool, the 2 connections beside
 it, and 2 for each operation.
 
-In a process on a branch, production's lake only opens the branch's copy: finding it attaches production's
-catalog, and `branches.open` closes production's runtime after, so only the branch's lake holds
-catalog connections.
+In a process on a branch, the project's own lake only opens the branch's copy, and never attaches
+main's catalog: only the branch's lake holds catalog connections.
 
 `postgresPool` tunes the PostgreSQL extension's pool for the catalog. What the process holds there
 is 2 connections for each operation in progress, as above.
@@ -858,6 +857,20 @@ SQLite, Quack and in-memory catalogs have no `branches`. `<slug>_<hash>` keeps n
 (`feature/a`, `feature-a`) apart, and fits PostgreSQL's 63-byte identifiers; the name itself is
 stored in the branch's `ducklake_metadata` (`sixb_branch`).
 
+**A login of its own.** `create(name, login)` gives a PostgreSQL branch's catalog to the login the
+project's database made for the copy (`BranchLogin`): it owns that schema and reads nothing of
+main's. `open(name, login)` connects as it, in place of the catalog's own user, and touches the
+branch's catalog only. Main's user must be able to act as the login, which it can on the server
+where it made it: a catalog on another server is refused at `create`. A DuckDB catalog has no
+logins, and ignores it.
+
+Main's user never reads what belongs to a branch's login: its owner could put a view there whose
+functions run as whoever reads it. Main writes what it needs of a PostgreSQL branch in a table of its
+own, `sixb_branches` in its metadata schema: the branch's name, and the files of main's it lists.
+`list` and main's maintenance read that table, and `drop` finds the schema by the branch's name. A
+database where every login may create in a schema, as in `public` before PostgreSQL 15, is refused at
+`create`: main's queries could run a function a branch puts there.
+
 **Create** copies every `ducklake_*` table, inlined rows included, as of one moment: on PostgreSQL
 one REPEATABLE READ transaction of `INSERT … SELECT` beside main's (main's reads and writes go on),
 on DuckDB one `COPY FROM DATABASE` into a staging file linked to the branch's name. In the copy:
@@ -868,7 +881,7 @@ on DuckDB one `COPY FROM DATABASE` into a staging file linked to the branch's na
 - A catalog table with a `path` column this provider does not know is refused, so that a newer
   DuckLake build cannot hand a branch main's files to delete. A failure keeps nothing.
 
-**Open** attaches the branch's catalog with main's options and secrets, its stored data path and
+**Open** attaches the branch's catalog with main's options, its stored data path and
 an in-memory DuckDB. Snapshot ids, so version ids, continue main's: a version main wrote reads
 `ducklake:<n>` on both sides, and a branch's projections see that they already hold it.
 
@@ -877,13 +890,15 @@ an in-memory DuckDB. Snapshot ids, so version ids, continue main's: a version ma
 - A branch deletes only files under its own data path. Before each deletion, its maintenance takes
   every other path out of its schedule; main deletes those once it no longer needs them. Compaction
   and orphan deletion run as on main: orphan search lists only the branch's data path.
-- Main keeps every file a branch catalog still lists. Before each deletion its maintenance restarts
-  the schedule of those files, so no pass reaches them while a branch lists them. A branch created
-  meanwhile lists only files main still read when it was copied, which main deletes an hour after
-  scheduling them at the earliest. Main's orphan search never reaches a branch's directory, beside
-  its data path, nor a held file, which its schedule still names.
+- Main keeps every file a branch may read. Before each deletion its maintenance restarts the
+  schedule of those files, so no pass reaches them meanwhile. On DuckDB they are the files the
+  branch still lists. On PostgreSQL they are the ones it listed when it was made, until it is
+  dropped. A branch created meanwhile lists only files main still read when it was copied, which main
+  deletes an hour after scheduling them at the earliest. Main's orphan search never reaches a
+  branch's directory, beside its data path, nor a held file, which its schedule still names.
 
-**Drop** removes the catalog first, so main stops keeping the files only the branch read, then
+**Drop** removes the catalog first, so main stops keeping files for the branch, and ends the
+sessions that hold a lock on it past 2 seconds. Then it deletes
 every file under the branch's data path (local, or S3, R2 and GCS with the lake's secrets). Run
 again, it finishes a drop that stopped midway.
 

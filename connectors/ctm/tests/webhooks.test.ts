@@ -60,7 +60,7 @@ describe("ctm events webhook", () => {
   test("refuses credentials with an empty field, as an unset variable would give", () => {
     const options = { onEvent: () => {}, credential: { username: "ctm", password: "" } }
 
-    expect(() => ctmEventsWebhook(options)).toThrow("non-empty username and password")
+    expect(() => ctmEventsWebhook(options)).toThrow("This webhook has no credential")
   })
 
   test("accepts the basic auth set on the webhook in CTM", async () => {

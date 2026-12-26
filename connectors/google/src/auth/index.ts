@@ -4,6 +4,7 @@ import {
   createApplicationDefaultTokenSource,
 } from "./application-default"
 import {
+  assertServiceAccountKey,
   createServiceAccountTokenSource,
   type ServiceAccountTokenSourceDeps,
 } from "./service-account"
@@ -41,8 +42,17 @@ export function createTokenSource(
   return createServiceAccountTokenSource(auth.serviceAccountKey, auth.scopes, auth.subject, deps)
 }
 
+/** Checked when connecting: the transport would retry a request whose token cannot be minted. */
+export function assertCredentials(auth: GoogleAuthOptions): void {
+  if ("serviceAccountKey" in auth) assertServiceAccountKey(auth.serviceAccountKey)
+}
+
 function createResolverTokenSource(resolve: () => string | Promise<string>): TokenSource {
-  const get = (): Promise<string> => Promise.resolve(resolve())
+  const get = async (): Promise<string> => {
+    const token = await resolve()
+    if (!token?.trim()) throw new GoogleAuthError("auth.token must not resolve to an empty value.")
+    return token
+  }
   return {
     get,
     async getRequestHeaders() {

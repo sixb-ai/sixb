@@ -187,10 +187,56 @@ describe("Meta OAuth authorization", () => {
     [{ ...options, scopes: ["pages_show_list"] }, "exactly one of configId or scopes"],
     [{ appId: "app-id", appSecret: "app-secret", scopes: [] }, "at least one permission"],
     [{ appId: "app-id", appSecret: "app-secret", scopes: ["a b"] }, "single permission"],
-    [{ ...options, appSecret: " " }, "appSecret must not be empty"],
-    [{ ...options, configId: "" }, "configId must not be empty"],
   ])("rejects invalid login options %#", (invalid, message) => {
     expect(() => meta(invalid as MetaOAuthConnectorOptions)).toThrow(message)
+  })
+
+  test.each([
+    ["Pages", {}],
+    ["ad accounts", { accounts: "ads" }],
+    ["Instagram", { accounts: "instagram" }],
+    ["Instagram Login", { accounts: "instagram", login: "instagram", configId: undefined }],
+  ])("loads %s sign-in with an absent app, which signing in names", async (_label, login) => {
+    route(() => json({}))
+
+    for (const field of ["appId", "appSecret"] as const) {
+      for (const absent of [undefined, " "]) {
+        const { authentication } = meta({
+          ...options,
+          ...login,
+          [field]: absent,
+        } as MetaOAuthConnectorOptions)
+        const authorization = { ...context, redirectUri }
+
+        expect(() => authentication.authorizationUrl(authorization, { state: "s" })).toThrow(field)
+
+        const error = await Promise.resolve(
+          authentication.exchangeCode(authorization, { code: "code-1" })
+        ).catch((caught: unknown) => caught)
+        expect(error).toMatchObject({
+          kind: "retryable",
+          message: `[SixbMeta] ${field} must not be empty.`,
+        })
+      }
+    }
+    expect(calls).toHaveLength(0)
+  })
+
+  test.each([
+    ["Pages", {}],
+    ["Instagram", { accounts: "instagram" }],
+  ])("loads %s sign-in with an absent configId, which signing in names", (_label, login) => {
+    for (const configId of [undefined, ""]) {
+      const { authentication } = meta({
+        ...options,
+        ...login,
+        configId,
+      } as unknown as MetaOAuthConnectorOptions)
+
+      expect(() =>
+        authentication.authorizationUrl({ ...context, redirectUri }, { state: "state-1" })
+      ).toThrow("configId must not be empty")
+    }
   })
 
   test("exchanges the code for a long-lived grant holding every granted Page token", async () => {
