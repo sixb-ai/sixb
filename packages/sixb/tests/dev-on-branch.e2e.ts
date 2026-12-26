@@ -17,11 +17,14 @@ import {
   BRANCH_PUBLIC_ORIGIN_ENV,
   branchNamespaceName,
 } from "@sixb/core/internal/branches"
+import { ProjectionRunDispatcher } from "@sixb/core/internal/projections"
 import { branchModeEnv } from "@sixb/core/internal/runtime"
 import { createTestSixb } from "@sixb/core/testing"
 import { DuckLakeStorage } from "@sixb/ducklake"
 import { PostgresStorage } from "@sixb/pg"
+import { ProjectionWorker } from "@sixb/projection-worker"
 import { SixbServer } from "@sixb/server"
+import { SyncWorker } from "@sixb/sync-worker"
 
 // `sixb dev --branch`, for real: production on PostgreSQL behind TLS, with a DuckLake lake on a
 // PostgreSQL catalog, and its branch worker making the copies; then the CLI itself, as developers
@@ -79,6 +82,10 @@ const SETUP_MS = 180_000
 const STARTED_MS = 180_000
 const STEP_MS = 60_000
 
+/** What the shop's till asks for, and the tickets it issued so far. */
+const TILL_KEY = "till-key"
+const issuedTickets = [1, 2, 3]
+
 const cleanups: (() => unknown)[] = []
 
 let directory = ""
@@ -112,8 +119,8 @@ interface Definitions {
 
 /** What the project defines: production and the branch both run it. */
 const DEFINITIONS = `import {
-  can, col, defineAction, defineDataset, defineGroup, defineObjectType, definePipeline,
-  definePipelineStep, defineRole, project, prop,
+  can, col, defineAction, defineConnector, defineDataset, defineGroup, defineObjectType,
+  definePipeline, definePipelineStep, defineProjection, defineRole, defineSync, project, prop,
 } from "@sixb/core"
 
 export const Order = defineObjectType({
@@ -143,6 +150,49 @@ const double = definePipelineStep("double")
   .sql(({ sales }) => \`SELECT id, total * 2 AS total FROM \${sales}\`)
 export const totals = definePipeline("totals").then(double)
 
+// The shop's till, read over HTTP with a key: each run appends the tickets issued since the last.
+export const till = defineConnector("till", {
+  type: "rest",
+  connect: () => ({
+    since: async (last: number): Promise<{ id: number }[]> => {
+      const response = await fetch(\`\${process.env.TILL_URL}/tickets?since=\${last}\`, {
+        headers: { authorization: \`Bearer \${process.env.TILL_KEY}\` },
+      })
+      if (!response.ok) throw new Error(\`The till answered \${response.status}.\`)
+      return response.json()
+    },
+    shops: () => [{ id: "lyon", brand: "Acme", legal_name: "Acme SARL" }],
+  }),
+})
+
+// The shops, which a projection makes objects of. The branch's code names them another way.
+export const Shop = defineObjectType({
+  id: "shop",
+  name: "Shop",
+  properties: [prop("id", "string", { required: true, primary: true }), prop("name", "string")],
+})
+export const shops = defineDataset("shops", {
+  schema: [col("id", "string"), col("brand", "string"), col("legal_name", "string")],
+})
+export const importShops = defineSync("import-shops")
+  .from(till)
+  .read((client) => client.shops())
+  .intoDataset(shops)
+export const shopObjects = defineProjection("shop-objects", Shop)
+  .fromDataset(shops)
+  .properties({ id: "id", name: process.env.SIXB_BRANCH ? "legal_name" : "brand" })
+export const tickets = defineDataset("tickets", { schema: [col("id", "int64")] })
+export const importTickets = defineSync("import-tickets", { mode: "append" })
+  .checkpoint<{ last: number }>()
+  .from(till)
+  .read(async (client, { checkpoint, setCheckpoint }) => {
+    const last = checkpoint?.last ?? 0
+    const issued = await client.since(last)
+    setCheckpoint({ last: issued.at(-1)?.id ?? last })
+    return issued
+  })
+  .intoDataset(tickets)
+
 export const staff = defineGroup("staff")
 export const roles = [
   defineRole("staff", {
@@ -153,6 +203,11 @@ export const roles = [
       can.view(sales),
       can.view(doubled),
       can.run(totals),
+      can.view(tickets),
+      can.run(importTickets),
+      can.view(Shop),
+      can.view(shops),
+      can.run(importShops),
       can.manage(project.source),
     ],
   }),
@@ -169,7 +224,10 @@ import { LocalBlobStorage } from "@sixb/blob-local"
 import { createSixb, InMemoryBlobStorage, InMemoryBroker, InMemoryStorage } from "@sixb/core"
 import { DuckLakeStorage } from "@sixb/ducklake"
 import { PostgresStorage } from "@sixb/pg"
-import { doubled, Order, roles, sales, ship, staff, totals } from "./definitions"
+import {
+  doubled, importShops, importTickets, Order, roles, sales, ship, Shop, shopObjects, shops, staff,
+  tickets, till, totals,
+} from "./definitions"
 
 const env = process.env
 if (env.SIXB_BRANCH && env.SIXB_E2E_SEEN) {
@@ -195,9 +253,12 @@ if (env.SIXB_BRANCH && env.SIXB_E2E_SEEN) {
 
 export default createSixb({
   id: "shop",
-  ontologies: [Order],
+  ontologies: [Order, Shop],
   actions: [ship],
-  datasets: [sales, doubled],
+  connectors: [till],
+  datasets: [sales, doubled, tickets, shops],
+  syncs: [importTickets, importShops],
+  projections: [shopObjects],
   pipelines: [totals],
   groups: [staff],
   roles,
@@ -247,6 +308,80 @@ export default {
   },
 }
 `
+
+// ─── The till ────────────────────────────────────────────────────────────────
+
+/** The outside system production's sync reads: only with its key, the tickets after `since`. */
+function openTill(): string {
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      if (request.headers.get("authorization") !== `Bearer ${TILL_KEY}`) {
+        return new Response(null, { status: 401 })
+      }
+      const since = Number(new URL(request.url).searchParams.get("since"))
+      return Response.json(issuedTickets.filter((id) => id > since).map((id) => ({ id })))
+    },
+  })
+  cleanups.push(() => server.stop(true))
+  return server.url.origin
+}
+
+const syncProductionTickets = () => syncProduction("import-tickets")
+
+/** Production's own run of a sync, as its sync worker does it. */
+async function syncProduction(syncId: string): Promise<void> {
+  Object.assign(process.env, { TILL_URL: productionValues.TILL_URL, TILL_KEY })
+
+  const worker = new SyncWorker(production)
+  await worker.start()
+  try {
+    const sixb = createTestSixb(production)
+    const { runs } = await sixb.syncs.request({ syncId })
+    const run = await until(
+      () => sixb.syncs.runs.getById(runs[0]!.runId),
+      (current) => current?.finishedAt !== undefined
+    )
+    expect(run?.status).toBe("succeeded")
+  } finally {
+    await worker.stop()
+  }
+}
+
+/** Production's projection of its shops, as its orchestrator asks for it and its worker does it. */
+async function projectProductionShops(): Promise<void> {
+  const version = await production.lakeStorage.getLatestVersion("shops")
+  if (!version) throw new Error("Production has no shops.")
+
+  const { runId } = await new ProjectionRunDispatcher(production).dispatch({
+    projectionId: "shop-objects",
+    datasetVersion: {
+      datasetId: version.datasetId,
+      versionId: version.versionId,
+      createdAt: version.createdAt.toISOString(),
+    },
+  })
+  const worker = new ProjectionWorker(production)
+  await worker.start()
+  try {
+    const run = await until(
+      async () => storage.projectionRuns.getById({ projectId, id: runId }),
+      (current) => current?.finishedAt !== undefined
+    )
+    expect(run?.status).toBe("succeeded")
+  } finally {
+    await worker.stop()
+  }
+}
+
+async function productionTickets(): Promise<number[]> {
+  const ids: number[] = []
+  for await (const row of production.lakeStorage.readRows({ datasetId: "tickets" })) {
+    ids.push(Number(row.id))
+  }
+  return ids.sort((left, right) => left - right)
+}
 
 // ─── Setup ───────────────────────────────────────────────────────────────────
 
@@ -351,6 +486,8 @@ beforeAll(async () => {
     FILES_PATH: join(directory, "files"),
     // As a server of its own says it: no branch is served there.
     SIXB_PUBLIC_ORIGIN: "https://shop.example.com",
+    TILL_URL: openTill(),
+    TILL_KEY,
   }
   await writeFile(join(directory, "production-values.json"), JSON.stringify(productionValues))
 
@@ -358,9 +495,12 @@ beforeAll(async () => {
   apiUrl = `http://127.0.0.1:${apiPort}`
   production = new SixbHost({
     id: projectId,
-    ontology: [project.Order],
+    ontology: [project.Order, project.Shop],
     actions: [project.ship],
-    datasets: [project.sales, project.doubled],
+    connectors: [project.till],
+    datasets: [project.sales, project.doubled, project.tickets, project.shops],
+    syncs: [project.importTickets, project.importShops],
+    projections: [project.shopObjects],
     pipelines: [project.totals],
     groups: [project.staff],
     roles: project.roles,
@@ -417,6 +557,11 @@ beforeAll(async () => {
     Array.from({ length: SALES }, (_, index) => ({ id: `s-${index + 1}`, total: index + 1 }))
   )
   await write.commit()
+  // The last run finds nothing new, as most do.
+  await syncProductionTickets()
+  await syncProductionTickets()
+  await syncProduction("import-shops")
+  await projectProductionShops()
 
   const server = new SixbServer({
     host: production,
@@ -1089,6 +1234,79 @@ describe("sixb dev --branch", () => {
       expect(await adasDev.stop("SIGINT")).toBe(0)
     },
     STARTED_MS * 3 + STEP_MS
+  )
+
+  // The projection reads what production's sync wrote. Reproduce: drop `isCopied` from
+  // `findProducerExecution` (core, `projections/run-dispatch.ts`): the shop keeps the name
+  // production's projection gave it, and only the logs say why.
+  test(
+    "runs a projection its code changes again, on production's dataset",
+    async () => {
+      const dev = await devOnBranch()
+      const nameOnBranch = async () =>
+        (
+          await ask<{ objects: { properties: { name?: string } }[] }>(
+            here(dev),
+            "/api/objects?objectTypeId=shop&limit=5"
+          )
+        ).objects[0]?.properties.name
+
+      expect(await until(nameOnBranch, (name) => name === "Acme SARL")).toBe("Acme SARL")
+
+      const inProduction = await storage.objects.getByPrimaryId({
+        projectId,
+        objectTypeId: "shop",
+        primaryId: "lyon",
+      })
+      expect(inProduction?.properties.name).toBe("Acme")
+      expect(await dev.stop("SIGINT")).toBe(0)
+    },
+    STARTED_MS + STEP_MS * 2
+  )
+
+  // Reproduce: leave `sync_runs` out of the copy (`copySyncRuns`, `storage/pg/src/branches/copy.ts`),
+  // and the branch reads tickets 1 to 3 again.
+  test(
+    "runs a sync by hand, which reads its source on from where production stopped",
+    async () => {
+      const dev = await devOnBranch()
+      const ada = here(dev)
+      const tickets = async () =>
+        (await ask<{ rows: { id: number }[] }>(ada, "/api/datasets/tickets/rows?limit=50")).rows
+          .map((row) => Number(row.id))
+          .sort((left, right) => left - right)
+      const syncTickets = async () => {
+        const { runs } = await ask<{ runs: { runId: string }[] }>(
+          ada,
+          "/api/syncs/import-tickets/runs",
+          { method: "POST", body: "{}" }
+        )
+        const history = await until(
+          () =>
+            ask<{ runs: { id: string; status: string; rowsRead?: number }[] }>(
+              ada,
+              "/api/sync-runs?syncId=import-tickets"
+            ),
+          ({ runs: [last] }) =>
+            last?.id === runs[0]!.runId && (last.status === "succeeded" || last.status === "failed")
+        )
+        return history.runs[0]
+      }
+      expect(await tickets()).toEqual([1, 2, 3])
+
+      // The till issues two more: the branch reads those alone, then nothing more.
+      issuedTickets.push(4, 5)
+      expect(await syncTickets()).toMatchObject({ status: "succeeded", rowsRead: 2 })
+      expect(await syncTickets()).toMatchObject({ status: "succeeded", rowsRead: 0 })
+      expect(await tickets()).toEqual([1, 2, 3, 4, 5])
+
+      // Production has not run since, and reads them itself.
+      expect(await productionTickets()).toEqual([1, 2, 3])
+      await syncProductionTickets()
+      expect(await productionTickets()).toEqual([1, 2, 3, 4, 5])
+      expect(await dev.stop("SIGINT")).toBe(0)
+    },
+    STARTED_MS + STEP_MS * 3
   )
 
   test(

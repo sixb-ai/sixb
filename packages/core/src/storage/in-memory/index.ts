@@ -65,9 +65,8 @@ import { InMemoryWebhookRunStorage, type WebhookRunStorage } from "../webhook-ru
 import { announceReadyWork, InProcessWakeups, type WorkWakeups } from "../work-wakeups"
 import { InMemoryWorkflowRunStorage, type WorkflowRunStorage } from "../workflow-runs"
 import {
-  branchCopyExecution,
+  branchCopyExecutions,
   branchSnapshot,
-  committedProjects,
   InMemoryStorageBranches,
   newCopyExecutionId,
 } from "./branches"
@@ -345,11 +344,10 @@ export class InMemoryStorage implements Storage {
 
     const executionId = newCopyExecutionId()
     const production = await this.withStorageOperation(() => this.snapshot())
-    branch.restore(branchSnapshot(production, branch.snapshot(), executionId))
+    const copied = branchSnapshot(production, branch.snapshot(), executionId)
+    branch.restore(copied)
 
-    for (const projectId of committedProjects(production)) {
-      await branch.executions.create(branchCopyExecution(projectId, executionId))
-    }
+    await branch.executions.createMany(branchCopyExecutions(copied, executionId))
     return branch
   }
 

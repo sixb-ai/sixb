@@ -326,7 +326,7 @@ async function resolveProducerExecution(
     const run = await storage.syncRuns?.getById({ projectId, id: producer.runId })
     if (!run) return null
     assertProducerId(producer, run.syncId)
-    return requireProducerExecution({
+    return findProducerExecution({
       executions: storage.executions,
       projectId,
       executionId: run.executionId,
@@ -337,7 +337,7 @@ async function resolveProducerExecution(
   const run = await storage.pipelineRuns?.getById({ projectId, id: producer.runId })
   if (!run) return null
   assertProducerId(producer, run.pipelineId)
-  return requireProducerExecution({
+  return findProducerExecution({
     executions: storage.executions,
     projectId,
     executionId: run.executionId,
@@ -345,24 +345,39 @@ async function resolveProducerExecution(
   })
 }
 
-async function requireProducerExecution(input: {
+/**
+ * The execution behind the producer's run, or null for a run a branch's copy brought: it keeps a
+ * sync's last run, for where it stopped reading, and what ran it stayed in production.
+ */
+async function findProducerExecution(input: {
   readonly executions: Storage["executions"]
   readonly projectId: string
   readonly executionId: string
   readonly primitive:
     | { readonly kind: "sync"; readonly id: string; readonly runId: string }
     | { readonly kind: "pipeline"; readonly id: string; readonly runId: string }
-}): Promise<ExecutionRecord> {
+}): Promise<ExecutionRecord | null> {
+  const { executions, projectId, executionId } = input
   const execution = await findPrimitiveRunExecution({
-    executions: input.executions,
-    projectId: input.projectId,
-    executionId: input.executionId,
+    executions,
+    projectId,
+    executionId,
     primitive: input.primitive,
     sourceTypes: ["execution", "schedule", "event", "datasetVersion"],
   })
   if (execution) return execution
+  if (isCopied(await executions.getById({ projectId, id: executionId }))) return null
+
   throw new ProjectionValidationError(
     `[Sixb] Dataset producer run '${input.primitive.runId}' references an invalid execution.`
+  )
+}
+
+/** The execution a branch's copy gives what it brings (`Storage.branches`). */
+function isCopied(execution: ExecutionRecord | null): boolean {
+  return (
+    execution?.executor.type === "kernel" &&
+    execution.executor.operation.type === "storage.createBranch"
   )
 }
 

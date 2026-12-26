@@ -45,7 +45,7 @@ export type SyncRunDispatchPort = RunDispatcher<
 
 export interface SyncRunDispatcherDependencies {
   readonly id: string
-  /** On a branch, no sync runs: a trigger's dispatch is refused, and the orchestrator reports it. */
+  /** On a branch, a sync of connected accounts is refused, and the orchestrator reports it. */
   readonly branch: SixbBranch | null
   readonly definitions: Pick<SixbDefinitions, "syncs">
   readonly storage: Storage
@@ -74,11 +74,11 @@ export class SyncRunDispatcher implements SyncRunDispatchPort {
     assertAutomaticDispatchInput(input)
     const sync = this.dependencies.definitions.syncs.getById(input.syncId)
     if (!sync) throw new SyncValidationError(`[Sixb] Unknown sync '${input.syncId}'`)
-    if (this.dependencies.branch) throw branchRefusals.sync(this.dependencies.branch, sync.id)
 
     if (!isOAuthConnectorDefinition(sync.connector)) {
       return [await this.dispatchRun(sync, input, input.runId)]
     }
+    if (this.dependencies.branch) throw branchRefusals.accountSync(this.dependencies.branch, sync)
 
     const connectionIds =
       input.connection?.connectorId === sync.connector.id

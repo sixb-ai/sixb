@@ -3,7 +3,11 @@ import { createHash } from "node:crypto"
 import { runStorageBranchesContractSuite } from "@sixb/core/testing"
 import { PostgresStorage } from "../src"
 import { branchRoleName, branchSchemaName } from "../src/branches/names"
-import { PG_BRANCH_COPIED_TABLES, PG_BRANCH_EMPTY_TABLES } from "../src/branches/tables"
+import {
+  PG_BRANCH_COPIED_TABLES,
+  PG_BRANCH_EMPTY_TABLES,
+  PG_BRANCH_SYNC_RUNS,
+} from "../src/branches/tables"
 import { quoteIdent } from "../src/migrations"
 import { ensureObjectPartition, objectPartitionName } from "../src/objects/partitions"
 import { createPgClient, type ReservedSQL, type SQL } from "../src/pg-client"
@@ -118,6 +122,7 @@ describe("PostgresStorage branches", () => {
       `
       const classified = new Set([
         ...PG_BRANCH_COPIED_TABLES.map((table) => table.name),
+        PG_BRANCH_SYNC_RUNS.name,
         ...PG_BRANCH_EMPTY_TABLES,
       ])
 

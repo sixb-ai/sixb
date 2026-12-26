@@ -1,4 +1,4 @@
-import type { LakeStorage, SixbDefinitions, SixbFailure, Storage } from "@sixb/core"
+import type { LakeStorage, SixbBranch, SixbDefinitions, SixbFailure, Storage } from "@sixb/core"
 import { reportRunFailure } from "@sixb/core/internal/error-reporting"
 import type { LoggingService } from "@sixb/core/internal/logging"
 import {
@@ -12,6 +12,7 @@ import { runSyncJob } from "./run-sync-job"
 import type { SyncWorkerContext } from "./types"
 
 export interface SyncWorkerHost extends PrimitiveExecutionHost {
+  readonly branch: SixbBranch | null
   readonly logging?: LoggingService
   readonly lakeStorage: LakeStorage
   readonly storage: Storage
@@ -98,6 +99,7 @@ function buildSyncContext(
 ): SyncWorkerContext {
   return {
     id: host.id,
+    branch: host.branch,
     storage: host.storage,
     syncRunsStorage: requireSyncRuns(host),
     lakeStorage: host.lakeStorage,

@@ -230,33 +230,55 @@ describe("actions on a branch", () => {
 
 describe("syncs on a branch", () => {
   const erp = defineConnector("erp", { type: "sql", connect: () => ({}) })
+  const { connector: social } = createHarness()
   const rawInvoices = defineDataset("raw.invoices", { schema: [col("id", "string")] })
+  const rawPosts = defineDataset("raw.posts", {
+    schema: [col("id", "string")],
+    primaryKey: "id",
+  })
   const syncInvoices = defineSync("sync-invoices")
     .from(erp)
     .read(() => [])
     .intoDataset(rawInvoices)
+  const syncPosts = defineSync("sync-posts", { mode: "merge" })
+    .from(social)
+    .read(() => [])
+    .intoDataset(rawPosts)
+
   const syncHost = () =>
     branchHost({
       ontology: [Invoice],
-      connectors: [erp],
-      datasets: [rawInvoices],
-      syncs: [syncInvoices],
+      connectors: [erp, social],
+      datasets: [rawInvoices, rawPosts],
+      syncs: [syncInvoices, syncPosts],
     })
+  const triggerOf = (syncId: string) => ({
+    syncId,
+    runId: "sync-run-1",
+    source: { type: "event" as const, eventId: "evt-1" },
+    correlationId: "correlation-1",
+  })
 
-  // The error is coded and not retryable, which the orchestrator's dispatch reports once and drops
+  // What the run then reads and writes: `packages/sync-worker/tests/on-branch/worker.branch.ts`.
+  test("queue a run someone requests, and a trigger's", async () => {
+    const host = await syncHost()
+
+    const requested = await createTestSixb(host).syncs.request({ syncId: syncInvoices.id })
+    expect(requested.runs).toMatchObject([{ syncId: syncInvoices.id, created: true }])
+
+    const triggered = await new SyncRunDispatcher(host).dispatch(triggerOf(syncInvoices.id))
+    expect(triggered).toMatchObject([{ syncId: syncInvoices.id }])
+  })
+
+  // The branch holds no connected account: let through, the sync would succeed on nothing. The error
+  // is coded and not retryable, which the orchestrator's dispatch reports once and drops
   // (`isPermanentDispatchFailure`, `packages/orchestrator/src/job-dispatch.ts`). Guard check:
   // remove the branch check from `SyncRunDispatcher.dispatch` (`syncs/run-dispatch.ts`).
-  test("refuse a trigger's run with a permanent error, and queue nothing", async () => {
+  test("refuse a trigger's run on connected accounts with a permanent error, and queue nothing", async () => {
     const host = await syncHost()
-    const trigger = {
-      syncId: syncInvoices.id,
-      runId: "sync-run-1",
-      source: { type: "event" as const, eventId: "evt-1" },
-      correlationId: "correlation-1",
-    }
 
-    const error = await rejectionOf(new SyncRunDispatcher(host).dispatch(trigger))
-    expectRefusal(error, "sync 'sync-invoices'")
+    const error = await rejectionOf(new SyncRunDispatcher(host).dispatch(triggerOf(syncPosts.id)))
+    expectRefusal(error, "sync 'sync-posts'", `'${social.id}'`)
     expect(isSixbError(error) && error.retryable).toBe(false)
     expect(
       await host.storage.syncRuns?.getById({ projectId: PROJECT_ID, id: "sync-run-1" })
@@ -264,17 +286,18 @@ describe("syncs on a branch", () => {
   })
 
   // Guard check: remove the branch check from `requestSyncRun` (`syncs/request.ts`).
-  test("refuse a run someone requests", async () => {
+  test("refuse a run on connected accounts someone requests", async () => {
     const host = await syncHost()
 
-    const error = await rejectionOf(createTestSixb(host).syncs.request({ syncId: syncInvoices.id }))
-    expectRefusal(error, "sync 'sync-invoices'")
+    const error = await rejectionOf(createTestSixb(host).syncs.request({ syncId: syncPosts.id }))
+    expectRefusal(error, "sync 'sync-posts'", `'${social.id}'`)
   })
 })
 
 describe("upkeep on a branch", () => {
   const daily = defineSchedule("daily-reminders").cron("0 8 * * *")
   const nightlyImport = defineSchedule("nightly-import").cron("0 2 * * *")
+  const nightlyPosts = defineSchedule("nightly-posts").cron("0 3 * * *")
   const onInvoice = defineSchedule("invoice-created").on(events.object(Invoice).created())
   const rawInvoices = defineDataset("raw.invoices", { schema: [col("id", "string")] })
   const erp = defineConnector("erp", { type: "sql", connect: () => ({}) })
@@ -283,6 +306,16 @@ describe("upkeep on a branch", () => {
     .from(erp)
     .read(() => [])
     .intoDataset(rawInvoices)
+  const { connector: social } = createHarness()
+  const rawPosts = defineDataset("raw.posts", {
+    schema: [col("id", "string")],
+    primaryKey: "id",
+  })
+  const importPosts = defineSync("import-posts", { mode: "merge" })
+    .when(nightlyPosts)
+    .from(social)
+    .read(() => [])
+    .intoDataset(rawPosts)
   const sendReminders = defineWorkflow("send-reminders")
     .input({})
     .when(daily)
@@ -336,11 +369,11 @@ describe("upkeep on a branch", () => {
     return branchHost({
       lakeStorage: retentionLake(),
       ontology: [Invoice],
-      connectors: [erp],
-      datasets: [rawInvoices],
-      syncs: [importInvoices],
+      connectors: [erp, social],
+      datasets: [rawInvoices, rawPosts],
+      syncs: [importInvoices, importPosts],
       workflows: [sendReminders],
-      schedules: [daily, nightlyImport, onInvoice, ...schedules],
+      schedules: [daily, nightlyImport, nightlyPosts, onInvoice, ...schedules],
       auth: directory,
     })
   }
@@ -368,9 +401,9 @@ describe("upkeep on a branch", () => {
   // `this.cron` back unconditionally in `startMaintenance`, return the directory pass whatever the
   // branch in `directoryPasses` (`runtime/host.ts`). Lake retention runs: on a branch's lake it
   // never deletes production's files (`storage/ducklake` README, Branches), and its finished jobs
-  // are purged with the rest of the branch's. The agent passes repair the branch's own turns. The notice leaves out
-  // 'nightly-import', which starts a sync: drop the sync filter from `announceBranchMaintenance`
-  // and it names it.
+  // are purged with the rest of the branch's. The agent passes repair the branch's own turns. The notice
+  // leaves out 'nightly-posts', which starts a sync of connected accounts: drop the filter from
+  // `announceBranchMaintenance` and it names it.
   test("runs no cron schedule and no directory check", async () => {
     const notice = spyOn(console, "info").mockImplementation(() => {})
 
@@ -384,25 +417,24 @@ describe("upkeep on a branch", () => {
       ])
       expect(notice).toHaveBeenCalledTimes(1)
       expect(String(notice.mock.calls[0]?.[0])).toContain(
-        "cron schedules do not run on their own clock on a branch ('daily-reminders')"
+        "cron schedules do not run on their own clock on a branch ('daily-reminders', 'nightly-import')"
       )
-      expect(String(notice.mock.calls[0]?.[0])).not.toContain("nightly-import")
     } finally {
       notice.mockRestore()
     }
   })
 
   // Who may run one now is `sixb.schedules.run`'s own test (`schedules.test.ts`).
-  test("still runs a cron schedule now", async () => {
+  test.each([daily, nightlyImport])("still runs cron schedule $id now", async (schedule) => {
     const idle = defineSchedule("idle").cron("0 9 * * *")
     const host = await upkeepHost([idle])
     const sixb = createTestSixb(host)
 
-    const run = await sixb.schedules.run(daily.id)
+    const run = await sixb.schedules.run(schedule.id)
 
     expect((await scheduleTriggers(host)).map((event) => event.payload)).toEqual([
       {
-        scheduleId: daily.id,
+        scheduleId: schedule.id,
         occurrenceAt: run.triggeredAt,
         triggeredAt: run.triggeredAt,
         occurrenceKey: run.occurrenceKey,
@@ -421,12 +453,12 @@ describe("upkeep on a branch", () => {
   // A sync's dispatch refuses it on a branch too, but only once the run was accepted, where the
   // caller never sees it. Guard check: drop the sync check from `SchedulesRuntime.run`
   // (`schedules/execution.ts`): the schedule fires.
-  test("refuses running now a schedule that starts a sync, before it fires", async () => {
+  test("refuses running now a schedule that starts a sync of connected accounts, before it fires", async () => {
     const host = await upkeepHost()
 
-    const error = await rejectionOf(createTestSixb(host).schedules.run(nightlyImport.id))
+    const error = await rejectionOf(createTestSixb(host).schedules.run(nightlyPosts.id))
 
-    expectRefusal(error, "schedule 'nightly-import' starts sync 'import-invoices'")
+    expectRefusal(error, "schedule 'nightly-posts' starts sync 'import-posts'")
     expect(await scheduleTriggers(host)).toEqual([])
   })
 

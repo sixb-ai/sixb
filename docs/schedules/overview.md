@@ -68,8 +68,8 @@ It starts the same runs as the schedule's clock would, not runs as you: a sync o
 reads every member's account, and a workflow starts with no requester. So it takes managing the
 project's source, besides the run grants.
 
-An event schedule, or one attached to nothing, is refused. On a branch, so is a schedule that starts
-a sync: syncs do not run there.
+An event schedule, or one attached to nothing, is refused. On a [branch](../deployment/branches.md),
+so is a schedule that starts a sync of connected accounts: they stay in production.
 
 ## Triggers while a run waits
 

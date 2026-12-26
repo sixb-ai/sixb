@@ -110,7 +110,7 @@ import {
 } from "../sandboxes/configuration"
 import { SandboxError } from "../sandboxes/errors"
 import type { ScheduleDefinition } from "../schedules"
-import { isSyncRun, runsStartedBy } from "../schedules/execution"
+import { accountSyncStartedBy } from "../schedules/execution"
 import type {
   GroupDefinition,
   MarkingDefinition,
@@ -665,14 +665,14 @@ export type SixbHostView = Omit<SixbHost, "withScope"> & {
 
 /**
  * A branch starts no cron schedule on its own clock. Say so once, with how to run one, rather than
- * leave a schedule that never fires to be found by surprise. One that starts a sync is left out:
- * syncs do not run on a branch, so running it now is refused.
+ * leave a schedule that never fires to be found by surprise. One that starts a sync of connected
+ * accounts is left out: a branch has none, so running it now is refused.
  */
 function announceBranchMaintenance(branch: SixbBranch, definitions: SixbDefinitions): void {
   const runnable = definitions.schedules
     .list()
     .filter((schedule) => schedule.trigger.type === "cron")
-    .filter((schedule) => !runsStartedBy(definitions, schedule.id).some(isSyncRun))
+    .filter((schedule) => !accountSyncStartedBy(definitions, schedule.id))
   if (runnable.length === 0) return
 
   console.info(

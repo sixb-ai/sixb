@@ -15,7 +15,8 @@ import {
   getProjectionDispatchDescriptors,
   ProjectionRunDispatcher,
 } from "@sixb/core/internal/projections"
-import type { DatasetVersion, ReadDatasetRowsInput } from "@sixb/core/lake-storage"
+import type { DatasetProducer, DatasetVersion, ReadDatasetRowsInput } from "@sixb/core/lake-storage"
+import { startTestSyncRun } from "@sixb/core/testing"
 import { LakeChangeFeed } from "../../core/src/maintenance/passes/lake-change-feed"
 import { projectionsPass } from "../../core/src/maintenance/passes/projections-pass"
 import { ProjectionWorker } from "../src"
@@ -70,13 +71,41 @@ function hostOn(
   })
 }
 
-async function commit(lake: InMemoryLakeStorage, name: string, count = 1) {
+async function commit(
+  lake: InMemoryLakeStorage,
+  name: string,
+  count = 1,
+  producer?: DatasetProducer
+) {
   await lake.createDataset(rooms)
-  const write = await lake.beginWrite({ dataset: rooms, mode: "snapshot" })
+  const write = await lake.beginWrite({
+    dataset: rooms,
+    mode: "snapshot",
+    ...(producer ? { producer } : {}),
+  })
   await write.writeRows(
     Array.from({ length: count }, (_, i) => ({ room_id: `r${i + 1}`, room_name: name }))
   )
   return write.commit()
+}
+
+/** Production's sync writes the rooms, and its run ends, as its sync worker does it. */
+async function syncRooms(host: SixbHost, lake: InMemoryLakeStorage, name: string) {
+  const run = { projectId: host.id, id: "sync-run-1" }
+  await startTestSyncRun(host.storage, {
+    ...run,
+    syncId: "import-rooms",
+    datasetId: rooms.id,
+    mode: "snapshot",
+  })
+  const version = await commit(lake, name, 1, { kind: "sync", id: "import-rooms", runId: run.id })
+  await host.storage.syncRuns!.finish({
+    ...run,
+    status: "succeeded",
+    rowsRead: 1,
+    output: { datasetId: rooms.id, versionId: version.versionId },
+  })
+  return version
 }
 
 /** Adds a reading of room r1 to the dataset of readings. */
@@ -179,6 +208,28 @@ test("a branch's first pass projects nothing production applied, then one run pe
   await pass.run(signal)
 
   expect(await runs()).toEqual([next.versionId])
+})
+
+// The copy holds the sync's last run, for where it stopped, on an execution of the copy's: the one
+// that ran it stayed in production. Red check: drop `isCopied` from `findProducerExecution`
+// (`projections/run-dispatch.ts`): the dispatch refuses the run's execution, and the branch keeps
+// showing what production's projection made.
+test("a projection the branch changes runs again, on what production's sync wrote", async () => {
+  const lake = new InMemoryLakeStorage()
+  const production = hostOn(new InMemoryStorage(), lake)
+
+  const version = await syncRooms(production, lake, "Kitchen")
+  const applied = await dispatch(production, version)
+  await work(production, async () => (await runStatus(production, applied.runId)) === "succeeded")
+  expect((await room(production, "r1"))?.properties.name).toBe("Kitchen")
+
+  const branch = hostOn(await branchCopy(production), lake, numberedProjection)
+  const { runId, created } = await dispatch(branch, version)
+  expect(created).toBe(true)
+  await work(branch, async () => (await runStatus(branch, runId)) === "succeeded")
+
+  expect((await room(branch, "r1"))?.properties.name).toBe("r1")
+  expect((await room(production, "r1"))?.properties.name).toBe("Kitchen")
 })
 
 // Production's commits come with the copy, its runs do not: a run of a definition production already

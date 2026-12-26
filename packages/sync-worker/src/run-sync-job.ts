@@ -25,6 +25,7 @@ import {
   SYNC_RUN_FAILURE_CODES,
   type SyncRunRecord,
 } from "@sixb/core/storage"
+import { assertCopyHoldsPosition } from "./copied-position"
 import { throwIfAborted } from "./normalize"
 import {
   readSyncValues,
@@ -107,7 +108,8 @@ function translateSyncExecutionError(
     isSixbError(error) &&
     (error.code === "internal.unexpected" ||
       error.code === "sync.execution_failed" ||
-      error.code === "connector.authorization_required")
+      error.code === "connector.authorization_required" ||
+      error.code === "branch.refused")
   ) {
     return error
   }
@@ -237,7 +239,10 @@ async function commitRun(execution: SyncExecution, logger: Logger): Promise<Sync
   const dataset = requireDataset(runtime, sync, run)
 
   const source = await resolveSyncRunSource(runtime, sync, run)
-  const previousCheckpoint = await readPreviousCheckpoint(runtime, sync, run)
+  const previousRun = await readPreviousRun(runtime, sync, run)
+  await assertCopyHoldsPosition(runtime, sync, previousRun)
+
+  const previousCheckpoint = previousRun?.checkpoint
   execution.nextCheckpoint = cloneCheckpoint(previousCheckpoint)
 
   const { outcome, version } = await writeDataset({
@@ -509,16 +514,16 @@ function cloneCheckpoint(checkpoint: JsonValue | undefined): JsonValue | undefin
 }
 
 /**
- * The checkpoint of the last succeeded run of this sync, and of this run's connection. A
- * connection's first run of its own starts from the last succeeded run that read no single
+ * The last succeeded run of this sync, and of this run's connection, whose checkpoint this run reads
+ * from. A connection's first run of its own starts from the last succeeded run that read no single
  * connection: the one that read every connection holds an entry for each, and a run that read no
  * account carries that checkpoint forward.
  */
-async function readPreviousCheckpoint(
+async function readPreviousRun(
   runtime: RunSyncJobInput["runtime"],
   sync: SyncDefinition,
   run: SyncRunRecord
-): Promise<JsonValue | undefined> {
+): Promise<SyncRunRecord | undefined> {
   const latest = (connectionId: string | null) =>
     runtime.syncRunsStorage
       .list({
@@ -531,11 +536,9 @@ async function readPreviousCheckpoint(
       })
       .then(({ runs }) => runs[0])
 
-  if (run.connectionId === undefined) return (await latest(null))?.checkpoint
+  const own = run.connectionId === undefined ? undefined : await latest(run.connectionId)
 
-  const own = await latest(run.connectionId)
-  if (own) return own.checkpoint
-  return (await latest(null))?.checkpoint
+  return own ?? latest(null)
 }
 
 function requireDataset(

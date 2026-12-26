@@ -53,6 +53,10 @@ Sixb packages are versioned independently. Each release entry names the packages
 - `sixb deploy --preview <branch>` deploys a git branch beside production, on its own copy of
   production's data, at its own address: `previews` in `sixb.deploy.ts` says where. Your CI deploys
   one on each push with a service account's token, and `--destroy-preview` takes it down.
+- Syncs run on a branch when you run them: `sixb syncs run <id>`, or a schedule with
+  `sixb schedules run <id>`. An incremental one reads on from where production stopped, into the
+  branch's copy. A sync whose `read` writes to its source does so from a branch too. Those of
+  connected accounts, and connectors anywhere else, stay off ([Run a sync](docs/deployment/branches.md#run-a-sync)).
 - Previews no longer run in a sandbox: production runs no branch code. It makes the copies, says who
   may open one, and signs people into what is deployed.
 - `InMemoryBroker` no longer grows with the project: its records expire on time, streams nobody

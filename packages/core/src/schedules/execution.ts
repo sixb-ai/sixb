@@ -1,10 +1,12 @@
 import { type AuthzRequest, assertAuthorized } from "../authorization"
 import { branchRefusals } from "../branch-mode/refusals"
+import { isOAuthConnectorDefinition } from "../connectors"
 import { resolveRuntimeAuthorizationForProject } from "../execution/authorization"
 import { isCronSchedule, triggerScheduleNow } from "../maintenance/passes/cron-pass"
 import type { DefinitionCatalog, SixbDefinitions } from "../runtime/definitions"
 import type { SixbRuntimeContext } from "../runtime/types"
 import { SchedulerValidationError } from "../scheduler/errors"
+import type { SyncDefinition } from "../syncs/types"
 import type { ScheduleDefinition } from "./types"
 
 /** A cron schedule run now: the occurrence it appended. */
@@ -21,7 +23,7 @@ export interface SchedulesRuntime extends DefinitionCatalog<ScheduleDefinition> 
    * occurrence, not as the caller. So it takes `can.manage(project.source)`, as changing the
    * schedule in code would, and the run grant of every sync, pipeline and workflow it starts. This
    * is how a cron schedule runs on a branch, where none runs on its own clock, and where one that
-   * starts a sync is refused: syncs do not run there.
+   * starts a sync of connected accounts is refused: those stay in production.
    */
   run(scheduleId: string): Promise<ScheduleRunResult>
 }
@@ -85,9 +87,9 @@ export function createSchedulesRuntime(
 
       // Refused here rather than by the sync's dispatch, which would answer after the run was
       // accepted, where the caller never sees it.
-      const sync = starts.find(isSyncRun)
+      const sync = accountSyncStartedBy(definitions, schedule.id)
       if (runtime.branch && sync) {
-        throw branchRefusals.scheduledSync(runtime.branch, schedule.id, sync.syncId)
+        throw branchRefusals.scheduledAccountSync(runtime.branch, schedule.id, sync)
       }
 
       return triggerScheduleNow(runtime.events, schedule)
@@ -98,12 +100,11 @@ export function createSchedulesRuntime(
 type ScheduleStart = Extract<AuthzRequest, { kind: "sync.run" | "pipeline.run" | "workflow.run" }>
 
 /** The run grant of each sync, pipeline and workflow the schedule starts. */
-export function runsStartedBy(
+function runsStartedBy(
   definitions: Pick<SixbDefinitions, "syncs" | "pipelines" | "workflows">,
   scheduleId: string
 ): readonly ScheduleStart[] {
-  const startedBy = (triggers: readonly { readonly scheduleId: string }[]) =>
-    triggers.some((trigger) => trigger.scheduleId === scheduleId)
+  const startedBy = (triggers: readonly ScheduleTriggerRef[]) => isStartedBy(triggers, scheduleId)
 
   return [
     ...definitions.syncs
@@ -121,8 +122,22 @@ export function runsStartedBy(
   ]
 }
 
-export function isSyncRun(
-  start: ScheduleStart
-): start is Extract<ScheduleStart, { kind: "sync.run" }> {
-  return start.kind === "sync.run"
+/** A sync the schedule starts that reads connected accounts: what a branch has none of. */
+export function accountSyncStartedBy(
+  definitions: Pick<SixbDefinitions, "syncs">,
+  scheduleId: string
+): SyncDefinition | undefined {
+  return definitions.syncs
+    .list()
+    .find(
+      (sync) => isStartedBy(sync.triggers, scheduleId) && isOAuthConnectorDefinition(sync.connector)
+    )
+}
+
+interface ScheduleTriggerRef {
+  readonly scheduleId: string
+}
+
+function isStartedBy(triggers: readonly ScheduleTriggerRef[], scheduleId: string): boolean {
+  return triggers.some((trigger) => trigger.scheduleId === scheduleId)
 }

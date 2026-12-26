@@ -5,9 +5,9 @@ import { hostBranch } from "./mode"
  * project's environment: its keys, and the ids and addresses that go with them. The deploy fails,
  * rather than the first call weeks later.
  *
- * A branch and `sixb dev` load without them. A branch signs people in through production and calls
- * no connector, and its code may add one production has no key for yet; a developer may have only the
- * keys of what they work on. Whatever uses one then says which is missing.
+ * A branch and `sixb dev` load without them. A branch signs people in through production, and its
+ * code may add a connector production has no key for yet; a developer may have only the keys of what
+ * they work on. Whatever uses one then says which is missing.
  *
  * `owner` is the package as its messages name it, such as `SixbStripe`; each setting goes by its
  * option's name. One left out or blank is missing; of the `optional` ones, only one passed blank is.

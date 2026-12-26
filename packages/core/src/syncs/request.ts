@@ -73,7 +73,9 @@ export async function requestSyncRun(
     authorization: runtime.runtimeAuthorization,
   })
   assertAuthorized(runtime, { kind: "sync.run", syncId: sync.id })
-  if (runtime.branch) throw branchRefusals.sync(runtime.branch, sync.id)
+  if (runtime.branch && isOAuthConnectorDefinition(sync.connector)) {
+    throw branchRefusals.accountSync(runtime.branch, sync)
+  }
 
   if (!runtime.storage.syncRuns) {
     throw new SyncValidationError("[Sixb] Sync run storage is not configured.")

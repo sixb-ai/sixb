@@ -1,5 +1,6 @@
 import { withFailureMessage } from "../errors/failure-message"
 import { createSixbError, type SixbCodedError } from "../errors/internal"
+import type { SyncDefinition } from "../syncs/types"
 import type { SixbBranch } from "./mode"
 
 /**
@@ -10,10 +11,10 @@ export const branchRefusals = {
   connector: (branch: SixbBranch, connectorId: string) =>
     branchRefusal(
       branch,
-      `connector '${connectorId}' is not called on a branch: connectors do not declare what ` +
-        "they read and write in the systems they reach, so a call from a branch could change " +
-        "production's own records there. Production's data reaches the branch through what " +
-        "production ingested. Test code that calls this connector in production, once it is merged."
+      `connector '${connectorId}' is not called on a branch, but by a sync: connectors do not ` +
+        "declare what they read and write in the systems they reach, so a call from a branch could " +
+        "change production's own records there. Test code that calls this connector in " +
+        "production, once it is merged."
     ),
 
   connection: (branch: SixbBranch, connectorId?: string) =>
@@ -24,19 +25,27 @@ export const branchRefusals = {
         "production. Manage them in production."
     ),
 
-  sync: (branch: SixbBranch, syncId: string) =>
+  accountSync: (branch: SixbBranch, sync: SyncDefinition) =>
     branchRefusal(
       branch,
-      `sync '${syncId}' does not run on a branch: a branch reads production's data as of when it ` +
-        "was copied, never the source. A new or changed sync is tested in production, once merged."
+      `sync '${sync.id}' does not run on a branch: it reads the accounts connected to ` +
+        `'${sync.connector.id}', and those stay in production. Test it there, once merged.`
     ),
 
-  scheduledSync: (branch: SixbBranch, scheduleId: string, syncId: string) =>
+  scheduledAccountSync: (branch: SixbBranch, scheduleId: string, sync: SyncDefinition) =>
     branchRefusal(
       branch,
-      `schedule '${scheduleId}' starts sync '${syncId}', which does not run on a branch: a ` +
-        "branch reads production's data as of when it was copied, never the source. Start what " +
-        "else it runs on its own, or test the schedule in production, once merged."
+      `schedule '${scheduleId}' starts sync '${sync.id}', which does not run on a branch: it reads ` +
+        `the accounts connected to '${sync.connector.id}', and those stay in production. Start ` +
+        "what else it runs on its own, or test the schedule in production, once merged."
+    ),
+
+  syncPosition: (branch: SixbBranch, syncId: string) =>
+    branchRefusal(
+      branch,
+      `production ran sync '${syncId}' while its data was copied: the branch holds the rows of that ` +
+        "run, not where it stopped reading, so this run would add them twice. Take fresh data with " +
+        "`--refresh`, then run the sync again."
     ),
 
   webhook: (branch: SixbBranch, connectorId: string, webhookId: string) =>
