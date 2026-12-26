@@ -134,10 +134,26 @@ export class ProjectionRunDispatcher implements ProjectionRunDispatchPort {
     for (let number = 1; ; number++) {
       const id = createProjectionRunId(projectId, identity, number)
       const run = await projectionRuns.getById({ projectId, id })
-      if (!run) return { existing, nextRunId: id }
+      if (!run) {
+        if (await this.isSpent(id)) continue
+        return { existing, nextRunId: id }
+      }
       if (!last || !hasEnded(run)) return { existing: run, nextRunId: id }
       existing = run
     }
+  }
+
+  /**
+   * Whether a run that is not here ended under this id. A branch's copy holds the commits of
+   * production's runs, not the runs: another one under the same id would find its work done, by an
+   * execution that isn't its own. One production had not finished is not spent, and goes on.
+   */
+  private async isSpent(projectionRunId: string): Promise<boolean> {
+    const last = await this.dependencies.storage.ontology.commits.getByOrigin({
+      projectId: this.dependencies.id,
+      origin: { kind: "projection", projectionRunId },
+    })
+    return last !== null
   }
 }
 
