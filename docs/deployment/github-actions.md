@@ -108,8 +108,9 @@ jobs:
 | `PREVIEWS_SSH_KEY` | A key for the previews' account alone. Production's never belongs here: any branch can change what this workflow runs |
 | `DEPLOY_KNOWN_HOSTS` | As above |
 
-Whoever can push a branch can use these secrets, and reads the copy of production's data the branch
-runs on: give push access to people trusted with it.
+Whoever can push a branch can use these secrets, and its code reads
+[production's values](branches.md#what-a-branch-runs-with) and the copy of production's data it runs
+on: give push access to people trusted with them.
 
 ## Over Tailscale
 

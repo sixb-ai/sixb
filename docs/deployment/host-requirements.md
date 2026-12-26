@@ -40,8 +40,8 @@ sixb ALL=(root) NOPASSWD: /usr/bin/systemctl reload caddy
 nothing else, on production's server or another. It needs what the table above asks for, with its own
 Caddy folder and sudoers line, and:
 
-- **The project's `preview` values**: an env token that reads `preview` alone at
-  `~/<name>/env-token`, or a `.env` at `~/<name>/shared/.env`. Never production's.
+- **Production's values**: an env token of its own at `~/<name>/env-token`, or a `.env` at
+  `~/<name>/shared/.env`.
 - **The right to cap memory and CPU**: systemd hands an account's services over with
 
   ```ini
@@ -54,10 +54,10 @@ Caddy folder and sudoers line, and:
 - **No way into production's account**: on one server, keep production's home closed to it
   (`chmod 700 /home/sixb`).
 
-The account keeps a branch's code from production's files and secrets, not from the server: it
-writes and reloads Caddy routes, as production's does, and shares the machine. Whoever can push a
-branch that gets a preview runs code there. When they must not be able to disturb production, give
-the previews a server of their own.
+The account keeps a branch's code from production's files and processes, not from its values nor from
+the server: it writes and reloads Caddy routes, as production's does, and shares the machine. Whoever
+can push a branch that gets a preview runs code there, with production's values. When they must not
+be able to disturb production, give the previews a server of their own.
 
 `sixb deploy check` checks this account too, and prints the commands that set up what is missing.
 

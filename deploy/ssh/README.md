@@ -63,8 +63,8 @@ the host requirements (`src/check/`) and ships releases.
 A release with a `preview` is laid out the same way in `~/<name>/previews/<namespace>/`, its units
 and routes named `<name>--<namespace>`, in an account that runs nothing else (`src/layout.ts`):
 
-- `env-token`, `shared/.env` and the lock are those of `~/<name>/`: previews share the project's
-  `preview` values, and deploy one at a time.
+- `env-token`, `shared/.env` and the lock are those of `~/<name>/`: previews share
+  production's values, and deploy one at a time.
 - Its slots listen on two ports between 3100 and 3999 it claims at its first deploy, in
   `deploy/ports.json` (`src/server/previews.ts`). A slot about to start takes another when its
   own is no longer free: something listens on it, or another account's routes lead to it

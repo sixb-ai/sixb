@@ -9,6 +9,7 @@ import {
   EnvSourceUnreachableError,
   type EnvVarRule,
 } from "@sixb/core/env"
+import { BRANCH_NAME_ENV } from "@sixb/core/internal/runtime"
 import {
   ENV_CONFIG_FILE,
   envVarNeeded,
@@ -16,6 +17,7 @@ import {
   missingEnvError,
   missingEnvSentence,
   missingEnvVars,
+  stopWithout,
   VAR_NAME_PATTERN,
 } from "../lib/env-config"
 import { isGeneratedEnvFile, readEnvFile, writeEnvFile } from "../lib/env-file"
@@ -120,11 +122,13 @@ async function pullEnv(input: {
   }
 
   const missing = missingEnvVars(config, values, env)
-  if (missing.length > 0) {
-    throw new SixbCliError(`[SixbEnv] ${env} is missing ${missing.join(", ")}.`, {
-      remediation: missing.map((name) => `sixb env set ${name} --env ${env}`).join("\n"),
-    })
-  }
+  stopWithout(
+    missing,
+    () =>
+      new SixbCliError(`[SixbEnv] ${env} is missing ${missing.join(", ")}.`, {
+        remediation: missing.map((name) => `sixb env set ${name} --env ${env}`).join("\n"),
+      })
+  )
 
   if (!input.force) await refuseToLoseValues(path, values)
   await writeEnvFile(path, values, env)
@@ -137,6 +141,7 @@ async function isCompleteGeneratedEnv(
   env: EnvName
 ): Promise<boolean> {
   if (!(await isGeneratedEnvFile(path))) return false
+  if (process.env[BRANCH_NAME_ENV]) return true
   return missingEnvVars(config, await readEnvFile(path), env).length === 0
 }
 

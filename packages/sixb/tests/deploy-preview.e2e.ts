@@ -19,15 +19,16 @@ import { SixbServer } from "@sixb/server"
 
 // `sixb deploy --preview`, for real: production on PostgreSQL behind TLS with a DuckLake lake, its
 // branch worker making the copy, and the CLI run as the project's CI runs it, with a service
-// account's token and a secrets manager that gives it the project's `preview` values alone. The
-// target is this machine: it runs the release's steps, then each of its services as a process, as
+// account's token, and a secrets manager that gives the server production's values. The target is
+// this machine: it runs the release's steps, then each of its services as a process, as
 // `deploy/ssh` does with systemd. So every production role runs on the copy: `check` migrates it,
 // `web` serves it, `orchestrator` starts a pipeline on its event, and `worker-group` runs that.
 //
 // To see what a guard proves, remove it and run this file:
 // - the branch's variables on `release.env` (`preview-release.ts`): `sixb check --migrate` runs with
 //   no login, and the first test fails at its deploy.
-// - `--env preview` on the pull (`deploy-release.ts`): the env source refuses production's values.
+// - the branch's login in `createPgClient` (`storage/pg/src/pg-client.ts`): the preview connects
+//   as production's own user, and the first test fails.
 // - `production.close` in `takeDown` (`commands/deploy-preview.ts`): the copy stays, and the last
 //   test fails.
 
@@ -149,7 +150,7 @@ export default createSixb({
 })
 `
 
-/** The project's secrets manager: its CI may read the \`preview\` values, and never production's. */
+/** The project's secrets manager, which gives the previews' server production's values. */
 const ENV_CONFIG = `import { readFileSync } from "node:fs"
 
 export default {
@@ -159,8 +160,8 @@ export default {
     names: async () => [],
     write: async () => {},
     read: async (env) => {
-      if (env !== "preview") throw new Error("CI may not read production's values.")
-      return JSON.parse(readFileSync(process.env.SIXB_E2E_PREVIEW_VALUES, "utf8"))
+      if (env !== "prod") throw new Error("A preview runs with production's values.")
+      return JSON.parse(readFileSync(process.env.SIXB_E2E_PRODUCTION_VALUES, "utf8"))
     },
   },
 }
@@ -215,7 +216,7 @@ const target = (location) => ({
       TMPDIR: process.env.TMPDIR ?? "/tmp",
       CI: "1",
       NO_COLOR: "1",
-      SIXB_E2E_PREVIEW_VALUES: process.env.SIXB_E2E_PREVIEW_VALUES,
+      SIXB_E2E_PRODUCTION_VALUES: process.env.SIXB_E2E_PRODUCTION_VALUES,
     }
     // Its web server serves the API alone, which no build comes before.
     const pull = [...release.steps.env.args, "--token-file", join(root, "env-token")]
@@ -356,12 +357,12 @@ beforeAll(async () => {
     },
     dataPath: lakeData,
   })
-  // Where production's data is, and no login to it: the copy's own comes from production.
   await writeFile(
-    join(directory, "preview-values.json"),
+    join(directory, "production-values.json"),
     JSON.stringify({
-      DATABASE_URL: `postgres://127.0.0.1:${port}/shop?sslmode=require`,
+      DATABASE_URL: connection,
       LAKE_CATALOG_PORT: String(port),
+      LAKE_CATALOG_PASSWORD: "test",
       LAKE_DATA: lakeData,
       FILES_PATH: join(directory, "files"),
     })
@@ -483,7 +484,7 @@ async function ci(...args: string[]): Promise<{ code: number; output: string }> 
       SIXB_E2E_MODULES: join(directory, "deps", "node_modules"),
       SIXB_E2E_PORT: String(previewPort),
       SIXB_E2E_PREVIEWS: join(directory, "previews"),
-      SIXB_E2E_PREVIEW_VALUES: join(directory, "preview-values.json"),
+      SIXB_E2E_PRODUCTION_VALUES: join(directory, "production-values.json"),
     },
     stdout: "pipe",
     stderr: "pipe",
@@ -622,12 +623,14 @@ describe("sixb deploy --preview", () => {
       expect((await productionOrders().get("ord-1"))?.properties.status).toBeUndefined()
       expect(await hasRows(lake, definitions.doubled)).toBe(false)
 
-      // Three processes, as the copy's login alone, within the connections the docs count.
-      const [held] = (await database`
-        SELECT count(*)::int AS count FROM pg_stat_activity WHERE usename = ${login.user}
-      `) as { count: number }[]
-      expect(held?.count).toBeGreaterThan(0)
-      expect(held?.count).toBeLessThanOrEqual(18)
+      // Three processes, within the connections the docs count. The values they run with name
+      // production's own user: every connection is the copy's login all the same.
+      const held = (await database`
+        SELECT usename AS user, count(*)::int AS count FROM pg_stat_activity
+        WHERE application_name ~ '^sixb (web|orchestrator|workers)' GROUP BY usename
+      `) as { user: string; count: number }[]
+      expect(held.map(({ user }) => user)).toEqual([login.user])
+      expect(held[0]?.count).toBeLessThanOrEqual(18)
     },
     DEPLOY_MS + 2 * STEP_MS
   )

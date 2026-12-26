@@ -194,9 +194,8 @@ Deploy production once with `previews` in the file, then:
 | `sixb deploy --preview <branch> --refresh` | Takes the preview down, then deploys it on a new copy. |
 | `sixb deploy --destroy-preview <branch>` | Takes the preview off the server and deletes its copy. |
 
-A preview runs the services of the file, one process each, without your own `processes`. Its
-settings are the project's [`preview` values](branches.md#give-branches-their-values), which its
-account reads like production's reads `prod`. [Deploy previews from GitHub Actions](github-actions.md#previews-of-git-branches)
+A preview runs the services of the file, one process each, without your own `processes` nor
+your workers' `concurrency`, with [production's values](branches.md#what-a-branch-runs-with). [Deploy previews from GitHub Actions](github-actions.md#previews-of-git-branches)
 on every push.
 
 Previews open connections on production's database: size it with

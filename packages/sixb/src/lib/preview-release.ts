@@ -81,10 +81,7 @@ export function buildPreviewRelease(
   { preview, opened, ...options }: PreviewReleaseOptions
 ): DeployRelease {
   const previews = previewsOf(config)
-  const release = buildDeployRelease(previewConfig(config, previews, preview), {
-    ...options,
-    env: "preview",
-  })
+  const release = buildDeployRelease(previewConfig(config, previews, preview), options)
 
   // Over what the project sets, for every service and step: what makes them run as this branch.
   const branch: DeployEnv = {
@@ -95,10 +92,10 @@ export function buildPreviewRelease(
 
   return {
     ...release,
-    env: { ...withoutConnections(release.env), ...branch },
+    env: { ...release.env, ...branch },
     services: release.services.map((service) => ({
       ...service,
-      env: { ...withoutConnections(service.env), ...branch },
+      env: { ...service.env, ...branch },
     })),
     preview: {
       ...preview,
@@ -139,26 +136,22 @@ function previewConfig(
   }
 }
 
-/** Without the database connections production's processes take: a branch's have a budget of their own. */
-function withoutConnections({ SIXB_DB_CONNECTIONS: _production, ...env }: DeployEnv): DeployEnv {
-  return env
-}
-
-/** One group of workers, without production's own: a branch runs no branches. */
+/**
+ * One group of workers, without production's own, as a branch runs no branches, nor production's
+ * `concurrency`: a branch's process has fewer connections, and sizes itself to them.
+ */
 function previewWorkers(
   workers: boolean | DeployWorkersConfig | undefined
 ): boolean | DeployWorkersConfig {
   if (typeof workers !== "object") return workers ?? true
 
-  const { types, concurrency, process, ...rest } = workers
-  const { branches: _branches, ...kept } = concurrency ?? {}
+  const { types, concurrency: _production, process, ...rest } = workers
   const own = typeof types === "object" ? types.filter((type) => type !== "branches") : types
   if (own?.length === 0) return false
 
   return {
     ...rest,
     ...(own ? { types: own } : {}),
-    concurrency: kept,
     ...(process ? { process: { ...process, instances: 1 } } : {}),
   }
 }
