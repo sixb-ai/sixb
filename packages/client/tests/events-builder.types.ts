@@ -291,6 +291,7 @@ events
   .subscribe((event) => {
     if (event.type === "sync.run.finished" && event.payload.error) {
       const code:
+        | "branch.refused"
         | "internal.unexpected"
         | "runtime.cancelled"
         | "queue.enqueue_failed"

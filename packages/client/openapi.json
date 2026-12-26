@@ -22422,7 +22422,8 @@
                                   "runtime.cancelled",
                                   "queue.enqueue_failed",
                                   "sync.execution_failed",
-                                  "connector.authorization_required"
+                                  "connector.authorization_required",
+                                  "branch.refused"
                                 ]
                               },
                               "message": {
@@ -22753,7 +22754,8 @@
                                 "runtime.cancelled",
                                 "queue.enqueue_failed",
                                 "sync.execution_failed",
-                                "connector.authorization_required"
+                                "connector.authorization_required",
+                                "branch.refused"
                               ]
                             },
                             "message": {
@@ -23038,7 +23040,8 @@
                                         "runtime.cancelled",
                                         "queue.enqueue_failed",
                                         "sync.execution_failed",
-                                        "connector.authorization_required"
+                                        "connector.authorization_required",
+                                        "branch.refused"
                                       ]
                                     },
                                     "message": {
@@ -23227,7 +23230,8 @@
                                   "runtime.cancelled",
                                   "queue.enqueue_failed",
                                   "sync.execution_failed",
-                                  "connector.authorization_required"
+                                  "connector.authorization_required",
+                                  "branch.refused"
                                 ]
                               },
                               "message": {
@@ -23474,7 +23478,8 @@
                                   "runtime.cancelled",
                                   "queue.enqueue_failed",
                                   "sync.execution_failed",
-                                  "connector.authorization_required"
+                                  "connector.authorization_required",
+                                  "branch.refused"
                                 ]
                               },
                               "message": {

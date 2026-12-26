@@ -1,6 +1,7 @@
 import type {
   BlobStorage,
   LakeStorage,
+  SixbBranch,
   SixbDefinitions,
   SixbFailure,
   Storage,
@@ -14,6 +15,8 @@ import type { SyncRunFailureCode, SyncRunRecord, SyncRunStorage } from "@sixb/co
 
 export interface SyncWorkerContext {
   readonly id: string
+  /** The branch the worker runs on, on a copy of production's data. */
+  readonly branch: SixbBranch | null
   readonly storage: Pick<Storage, "transaction" | "events">
   readonly syncRunsStorage: SyncRunStorage
   readonly lakeStorage: LakeStorage

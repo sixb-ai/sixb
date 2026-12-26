@@ -514,6 +514,10 @@ source: only its runs say which rows it applied. They are copied with their exec
 commits go on naming, so the branch applies no version twice, and finishes a run still open on its
 copy once production's lease on it expires.
 
+So is each sync's last run that succeeded (`PG_BRANCH_SYNC_RUNS`): it holds the checkpoint the next
+run reads from. It takes an execution of the copy's, as the one that ran it may name a caller the
+branch does not hold. The runs of connected accounts stay behind with their connections.
+
 **How `create` copies.**
 
 1. As the role: this package's migrations on the new schema, the partitions of `objects`
@@ -526,6 +530,8 @@ copy once production's lease on it expires.
    its rows go through the branch's `objects`.
 3. Identity sequences continue from production's; indexes are built again, then foreign keys,
    which check every copied row; then `ANALYZE`.
+4. The last run of each sync, on its own: the lake is copied right after, and rows a sync adds there
+   once its run is copied would be read again. The sync worker refuses to append in that case.
 
 A copy holds 2 connections a lane: one as production's login, one as the branch's. The schema's comment says
 `loading` until the copy finished: `list` leaves it out, `open` refuses it, and the next `create`

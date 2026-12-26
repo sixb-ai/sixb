@@ -19,7 +19,10 @@ import type {
 import { isOAuthConnectorDefinition } from "./types"
 
 export interface ConnectorServiceOptions extends ConnectorConnectionServiceOptions {
-  /** On a branch, every client and every connection change is refused: see `branch-mode/README.md`. */
+  /**
+   * On a branch, every client but a sync's and every connection change is refused: see
+   * `branch-mode/README.md`.
+   */
   readonly branch: SixbBranch | null
 }
 
@@ -33,9 +36,9 @@ type StaticConnectorConnectionState = {
  *
  * Every connector client is made here, whoever asks: an action's writeback or effects, a sync, a
  * workflow step, a webhook handler, an agent tool, a sandbox's source token from a connection.
- * That makes it the one place a branch refuses them all. A sandbox source auth that calls its
- * provider itself, such as `githubApp`, makes none here: on a branch it grants what it grants in
- * production (`branch-mode/README.md`, "A sandbox's source access").
+ * That makes it the one place a branch refuses them all but a sync's, which reads. A sandbox source
+ * auth that calls its provider itself, such as `githubApp`, makes none here: on a branch it grants
+ * what it grants in production (`branch-mode/README.md`, "A sandbox's source access").
  */
 export class ConnectorService {
   private readonly definitionsById: ReadonlyMap<string, ConnectorDefinition>
@@ -69,6 +72,21 @@ export class ConnectorService {
     this.assertRegistered(definition)
     this.refuseOnBranch(definition)
 
+    return this.staticClient(definition)
+  }
+
+  /** The client a sync reads with: the only one a branch makes. */
+  async connectForSync<TAdapter extends ConnectorAdapter>(
+    definition: ConnectorDefinition<string, TAdapter>
+  ): Promise<ConnectorClient<TAdapter>> {
+    this.assertRegistered(definition)
+
+    return this.staticClient(definition)
+  }
+
+  private async staticClient<TAdapter extends ConnectorAdapter>(
+    definition: ConnectorDefinition<string, TAdapter>
+  ): Promise<ConnectorClient<TAdapter>> {
     let state = this.staticConnectionStates.get(definition)
     if (!state) {
       const controller = new AbortController()

@@ -29,9 +29,9 @@ export interface SqliteBranchHost<TStorage> {
 
 /**
  * The tables a branch keeps as production held them: its data, the shapes its objects fit and the
- * migrations run on them, members, projection state, and the artifacts objects hold with what
- * readers keep in them and what Sixb derived from them. Every table in neither list fails a test,
- * so each new one is a decision.
+ * migrations run on them, members, projection state, where each sync stopped reading, and the
+ * artifacts objects hold with what readers keep in them and what Sixb derived from them. Every table
+ * in neither list fails a test, so each new one is a decision.
  */
 export const SQLITE_BRANCH_KEPT_TABLES = [
   "objects",
@@ -46,6 +46,7 @@ export const SQLITE_BRANCH_KEPT_TABLES = [
   "ontology_links_pending",
   "projection_runs",
   "executions",
+  "sync_runs",
   "ontology_type_shapes",
   "ontology_migration_runs",
   "ontology_migration_run_lanes",
@@ -134,7 +135,6 @@ export const SQLITE_BRANCH_EMPTIED_TABLES = [
   "pipeline_runs",
   "pipeline_run_joins",
   "pipeline_step_runs",
-  "sync_runs",
   "sync_run_joins",
   "webhook_runs",
   "workflow_runs",
@@ -309,6 +309,21 @@ function prepareBranchDatabase(db: Database, executionId: string): void {
         `UPDATE ontology_commits SET execution_id = ? WHERE (project_id, execution_id) NOT IN (${kept})`,
         [executionId]
       )
+
+      // Where each sync stopped reading: the last of its runs that succeeded, with its checkpoint.
+      // The branch's first run reads on from there, where it would otherwise append every row again.
+      // The runs of connected accounts stay behind with their connections.
+      db.run(`DELETE FROM sync_runs WHERE (project_id, id) NOT IN (
+        SELECT project_id, id FROM (
+          SELECT project_id, id, ROW_NUMBER() OVER (
+            PARTITION BY project_id, sync_id
+            ORDER BY COALESCE(started_at, queued_at) DESC, id DESC
+          ) AS place
+          FROM sync_runs WHERE status = 'succeeded' AND connection_id IS NULL
+        ) WHERE place = 1
+      )`)
+      db.run("UPDATE sync_runs SET execution_id = ? || ':' || id", [executionId])
+
       db.run("UPDATE ontology_migration_runs SET execution_id = ?", [executionId])
       db.run("UPDATE auth_service_accounts SET created_by_session_id = NULL")
     })()
@@ -317,7 +332,7 @@ function prepareBranchDatabase(db: Database, executionId: string): void {
   }
 }
 
-/** The execution the copied commits name, in each project that has one. */
+/** The executions the copy names: one in each project with commits, and one for each sync run. */
 async function createCopyExecutions(
   db: Database,
   executionId: string,
@@ -326,9 +341,16 @@ async function createCopyExecutions(
   const projects = db
     .query<{ project_id: string }, []>("SELECT DISTINCT project_id FROM ontology_commits")
     .all()
-  for (const { project_id: projectId } of projects) {
-    await executions.create(branchCopyExecution(projectId, executionId))
-  }
+  const runs = db
+    .query<{ project_id: string; execution_id: string }, []>(
+      "SELECT project_id, execution_id FROM sync_runs"
+    )
+    .all()
+
+  await executions.createMany([
+    ...projects.map((project) => branchCopyExecution(project.project_id, executionId)),
+    ...runs.map((run) => branchCopyExecution(run.project_id, run.execution_id)),
+  ])
 }
 
 function assertForeignKeys(db: Database): void {

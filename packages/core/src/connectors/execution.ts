@@ -85,10 +85,13 @@ export function createConnectorRuntime(
       if (!isOAuthConnectorDefinition(definition)) {
         return [
           {
-            connect: (_signal) =>
-              connector(definition as ConnectorDefinition<string, ConnectorAdapter>) as Promise<
-                ConnectorClient<TAdapter>
-              >,
+            // Only a sync asks for a static connector's source.
+            connect: (_signal) => {
+              assertProviderAccess(runtime, execution, "connector.connect")
+              return service.connectForSync(
+                definition as ConnectorDefinition<string, ConnectorAdapter>
+              ) as Promise<ConnectorClient<TAdapter>>
+            },
           },
         ]
       }

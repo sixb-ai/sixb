@@ -61,6 +61,7 @@ export function createFixture(
     lakeStorage,
     runtime: {
       id: "project-1",
+      branch: null,
       storage,
       syncRunsStorage: storage.syncRuns,
       lakeStorage,
