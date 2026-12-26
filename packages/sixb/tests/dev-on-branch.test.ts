@@ -2,7 +2,7 @@ import { afterEach, describe, expect, jest, test } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
-import { updateConfig } from "@sixb/cli"
+import { markBranchHere, updateConfig } from "@sixb/cli"
 import { createSixbClient } from "@sixb/client"
 import { runDev } from "../src/commands/dev"
 import {
@@ -178,8 +178,6 @@ function served(answer: (request: Request) => Response | Promise<Response>): Bra
   return branchesOf({
     apiUrl,
     client: createSixbClient({ baseUrl: apiUrl, auth: { kind: "bearer", token: "t" } }),
-    project: { id: "shop" },
-    authorization: async () => "Bearer t",
   })
 }
 
@@ -1063,6 +1061,37 @@ describe("a session on the copy", () => {
     expect(await hereFile()).toBeNull()
   })
 
+  // Guard check: drop `assertNotRunningHere` from `openDevBranch`: production gives the copy to the
+  // second run, and the first stops at its next word.
+  test("is refused while this computer runs the branch already, until that one stops", async () => {
+    const { api, asked } = production({ open: [open(), open()] })
+    const { held } = await session(api)
+
+    const again = () => openAgain(api)
+    const refused = await again().catch((caught: unknown) => caught)
+    expect(String(refused)).toContain(`runs feature/churn already (pid ${process.pid})`)
+    expect(errorRemediation(refused)).toContain("sixb preview --local")
+    expect(asked.calls.filter((call) => call === "open")).toHaveLength(1)
+
+    await held.close()
+    await (await again()).close()
+  })
+
+  // What a crash leaves names a process that may be another's by now. Guard check: answer the pid
+  // without asking its sign-in, in `branchRunnerHere` (`@sixb/cli`).
+  test("runs again after a crash, whatever took its process number since", async () => {
+    await isolatedConfig()
+    const { api } = production({ open: [open()] })
+    await markBranchHere({
+      productionApiUrl: api.apiUrl,
+      branch: "feature/churn",
+      apiOrigin: "http://localhost:3000",
+      signIn: { url: `http://127.0.0.1:${await freePort()}/sign-in`, secret: "gone" },
+    })
+
+    await (await openAgain(api)).close()
+  })
+
   // Guard check: settle `ended` without the remediation in `openDevBranch`: the developer reads
   // that the copy closed, and not how to go on.
   test("ends, saying why and how to go on, once production refuses to keep it open", async () => {
@@ -1221,6 +1250,29 @@ async function turns(count: number): Promise<void> {
 }
 
 /** A CLI config of the test's own, where `sixb dev --branch` leaves its here-file. */
+/** `sixb dev --branch` on `api`, with the CLI's config as it is. */
+function openAgain(api: BranchesApi) {
+  return openDevBranch({
+    root: process.cwd(),
+    options: {},
+    branch: "feature/churn",
+    refresh: false,
+    signal: new AbortController().signal,
+    report: () => {},
+    warn: () => {},
+    api: async () => api,
+    productionValues: async () => ({}),
+  })
+}
+
+/** A port nothing listens on. */
+async function freePort(): Promise<number> {
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() })
+  const { port } = server
+  await server.stop(true)
+  return port!
+}
+
 async function isolatedConfig(): Promise<void> {
   const config = await mkdtemp(join(tmpdir(), "sixb-dev-branch-config-"))
   const previous = process.env.XDG_CONFIG_HOME

@@ -1,4 +1,4 @@
-export { HERE_SIGN_IN_SECRET_HEADER, markBranchHere } from "./branch-here"
+export { branchRunnerHere, HERE_SIGN_IN_SECRET_HEADER, markBranchHere } from "./branch-here"
 export { age, machineName } from "./branches"
 export { runApiCommand } from "./cli"
 export type { AgentCliCatalogOptions } from "./commands/metadata"

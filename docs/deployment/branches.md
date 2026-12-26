@@ -10,7 +10,6 @@ production's data, and what a branch writes stays in its copy.
 |---|---|---|
 | Preview | What you pushed | The preview's copy |
 | `sixb dev --branch` | Your local files | Your own copy |
-| An agent working on the branch | Its conversation's files | Its conversation's copy |
 
 ## What a copy holds
 
@@ -187,7 +186,7 @@ The API has the same: `GET /api/branches`, `POST /api/branches` with `{ name }`,
 ## Use a branch in the browser
 
 **Console › Branches** lists each branch's preview with its state, how old its data is and who
-created it, then the copies people and agents run it on. **New branch** creates one, and starts its
+created it, then the copies people run it on. **New branch** creates one, and starts its
 preview unless you untick it. **Start** runs a preview in its sandbox, **Open** signs you into it in
 a new tab; the menu refreshes, stops or deletes it.
 Every page of a branch's app opens under a thin bar: the branch, how old its data is, and **Back to
@@ -233,7 +232,7 @@ read in place.
 | You push | Its started preview reloads the code within about 10 seconds, and installs again when `package.json` or a lockfile changed. Its data stays |
 | Nobody uses it for 20 minutes | Its preview stops. Its data stays |
 | A deploy drains its worker | Its preview stops, and starts again on the next worker |
-| You don't run it for 7 days | Your copy is deleted. An agent's goes after 2 days |
+| You don't run it for 7 days | Your copy is deleted |
 | Nobody uses it for 14 days | Is deleted, with all of its copies |
 | Its git branch is deleted | Is deleted, with all of its copies. A merge alone deletes nothing |
 | Someone loses `can.manage(project.source)` | Their copies are deleted |

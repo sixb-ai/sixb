@@ -9,7 +9,7 @@ import {
   type OpenBranchCopyResponses,
   openBranchCopy,
 } from "@sixb/client"
-import { type Connection, connect } from "./connection"
+import { type Connection, signedInClient } from "./connection"
 import { SixbCliError } from "./errors"
 
 // Production's branch routes, as `sixb dev --branch` calls them with the developer's own sign-in:
@@ -82,29 +82,26 @@ export interface BranchesApi {
 }
 
 /**
- * Production's branches, signed in as the CLI's profile: `sixb login <production api url>` first.
+ * Production's branches, as the CLI's profile or a personal access token:
+ * `sixb login <production api url>` first.
  */
 export async function productionBranches(
   input: { readonly apiUrl?: string; readonly profile?: string; readonly token?: string } = {}
 ): Promise<BranchesApi> {
-  const connection = await connect(input)
-  if (!("client" in connection)) {
-    const where = connection.apiUrl || "production's API"
-    throw new SixbCliError(
-      `[SixbCLI] Branches run next to production, as you: sign in to ${where} first.`,
-      {
-        remediation: `Run \`sixb login ${connection.apiUrl || "<production api url>"}\`.${
-          connection.message ? ` (${connection.message})` : ""
-        }`,
-      }
-    )
-  }
+  return branchesOf(await signedInClient(input, signInFirst))
+}
 
-  return branchesOf(connection)
+function signInFirst(apiUrl: string, reason?: string): SixbCliError {
+  return new SixbCliError(
+    `[SixbCLI] Branches run next to production, as you: sign in to ${apiUrl || "production's API"} first.`,
+    {
+      remediation: `Run \`sixb login ${apiUrl || "<production api url>"}\`.${reason ? ` (${reason})` : ""}`,
+    }
+  )
 }
 
 /** The branch routes on a connection: its client refreshes the sign-in as it goes. */
-export function branchesOf(connection: Connection): BranchesApi {
+export function branchesOf(connection: Pick<Connection, "apiUrl" | "client">): BranchesApi {
   const { client } = connection
 
   return {

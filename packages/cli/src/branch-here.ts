@@ -84,6 +84,29 @@ export async function branchRunningHere(
 }
 
 /**
+ * The process of the `sixb dev --branch` that runs `branch` on this computer, or null when none does.
+ * Its own sign-in answers for as long as it runs: the number a crash left behind may be another
+ * process's by now.
+ */
+export async function branchRunnerHere(
+  productionApiUrl: string,
+  branch: string,
+  options: ProfileStoreOptions = {}
+): Promise<number | null> {
+  const here = await readHere(hereFile(productionApiUrl, branch, options))
+  if (!here?.signIn || !isRunning(here.pid)) return null
+
+  const answers = await fetch(here.signIn.url, {
+    redirect: "error",
+    signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+  }).then(
+    () => true,
+    () => false
+  )
+  return answers ? here.pid : null
+}
+
+/**
  * The branch the local API says it runs, null for none, or undefined when it doesn't answer or
  * doesn't say: it tells only who signed in, and `sixb dev --branch` signs `sixb use` in once it
  * serves.

@@ -1,12 +1,12 @@
 # Hosted branches
 
 A git branch of the project next to production, on production's data at one moment. Its code runs
-in several places at once: its preview, in a sandbox; each person's computer (`sixb dev --branch`);
-each conversation whose agent works on it. Each runs on **a copy of its own**: each of
-production's providers branches what it holds (`Branches<T>`, `provider-branches.ts`), and
-production only says which copy, and when. A runtime opens every provider on its copy before
-anything uses them. Branch mode (`branch-mode/README.md`) holds it to its gates: production's data
-is never changed by the framework on a branch.
+in several places at once: its preview, in a sandbox, and each person's computer
+(`sixb dev --branch`). Each runs on **a copy of its own**: each of production's providers branches
+what it holds (`Branches<T>`, `provider-branches.ts`), and production only says which copy, and when.
+A runtime opens every provider on its copy before anything uses them. Branch mode
+(`branch-mode/README.md`) holds it to its gates: production's data is never changed by the framework
+on a branch.
 
 ```txt
 sixb.branches.create(name)        the branch's row, and its preview's copy: nothing runs
@@ -58,7 +58,7 @@ wanted; production's providers hold it under its own name, `<branch>@<8 hex>`.
 |---|---|---|
 | `preview` | `branches.create`, `start`, `refresh` | With its branch |
 | `person` | Their `copies.create`, which `sixb dev --branch` calls | Unused for 7 days, once they may no longer manage the source, by anyone who manages branches, or with its branch |
-| `agent`, one conversation | Its agent's `copies.create` | As a person's, after 2 days |
+| `agent`, one conversation | Its agent's `copies.create`. No agent runs a branch yet: its sandbox has none of production's values, and its token ends with the turn | As a person's, after 2 days |
 
 ```ts
 await sixb.branches.copies.create(branch, { refresh? }) // yours: one you have stays as it is
