@@ -162,6 +162,7 @@ export function createPgClient(options: CreatePgClientOptions): SQL {
     // Over a connection string's own as well.
     ...(user !== undefined ? { username: user } : {}),
     ...(password !== undefined ? { password } : {}),
+    ...(options.branch ? { database: productionDatabase(options) } : {}),
   }
 
   if (options.connectionString) {
@@ -174,6 +175,23 @@ export function createPgClient(options: CreatePgClientOptions): SQL {
     port: options.port ?? 5432,
     ...(options.database !== undefined ? { database: options.database } : {}),
   })
+}
+
+/**
+ * The database the project's options name. Without one PostgreSQL takes the user's name, which must
+ * stay production's: a branch's login has no database of its own.
+ */
+function productionDatabase(options: CreatePgClientOptions): string | undefined {
+  const { connectionString, database, user } = options
+  const named = {
+    max: 1,
+    ...(database !== undefined ? { database } : {}),
+    ...(user !== undefined ? { user } : {}),
+  }
+  // Reads the options as the pool would, and opens nothing.
+  const production = connectionString ? postgres(connectionString, named) : postgres(named)
+
+  return production.options.database ?? undefined
 }
 
 /**

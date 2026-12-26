@@ -25,6 +25,7 @@ import {
   productionBranches,
 } from "./branch-api"
 import { closeCopy, keepCopyOpen, openCopyWhenMade } from "./branch-copy"
+import { type BranchValues, readBranchValues } from "./branch-values"
 import {
   assertServedHereOnly,
   type BrowserTopology,
@@ -33,13 +34,12 @@ import {
 import type { DevBranchEvent } from "./dev-messages"
 import { absentOnBranch } from "./env-config"
 import { errorRemediation, plainMessage, SixbCliError } from "./errors"
-import { type PreviewValues, readPreviewValues } from "./preview-values"
 
 // `sixb dev --branch`, its supervisor's side: signed in to production as the developer, it opens
 // their own copy of production's data on the branch, and keeps it open for as long as it runs,
 // across every restart of the dev process. Production gives it the copy's name and login, and no
-// variable: it reads the project's `preview` values itself, as the developer, and hands them to each
-// dev process in memory. Nothing of them is written to disk.
+// variable: it reads production's values from the project's source, as the developer, and hands them
+// to each dev process in memory. Nothing of them is written to disk.
 //
 // It plays production's part in the handover too: it draws the key the dev processes let people
 // in with, and signs the developer in through it, as production does for a branch it runs.
@@ -51,6 +51,17 @@ export const PRODUCTION_SIGN_IN_ENV = [
   "SIXB_TOKEN",
   "SIXB_PROFILE",
 ] as const
+
+/**
+ * Where production is served, and by whom. The branch is served here, as this computer sets these:
+ * production's never reach it.
+ */
+const PRODUCTION_ADDRESS_ENV: ReadonlySet<string> = new Set([
+  "SIXB_PUBLIC_ORIGIN",
+  "SIXB_ALLOWED_ORIGINS",
+  "SIXB_SHARE_PUBLIC_ORIGIN",
+  "SIXB_TRUSTED_PROXIES",
+])
 
 /** What the supervisor holds while `sixb dev --branch` runs. */
 export interface DevBranchSession {
@@ -96,12 +107,12 @@ export interface OpenDevBranchInput {
   readonly warn: (text: string) => void
   /** Production's branches; signed in as the CLI's profile by default. */
   readonly api?: () => Promise<BranchesApi>
-  /** What the branch runs with, read as the developer; the project's `preview` values by default. */
-  readonly previewValues?: (root: string) => Promise<PreviewValues>
+  /** What the branch runs with, read as the developer; production's values by default. */
+  readonly values?: (root: string) => Promise<BranchValues>
 }
 
 /**
- * Opens the developer's copy on the branch, with the preview values read first: everything a dev
+ * Opens the developer's copy on the branch, with production's values read first: everything a dev
  * process needs to run on it. Every check that needs no production runs first, so a mistake costs
  * no copy.
  */
@@ -109,9 +120,9 @@ export async function openDevBranch(input: OpenDevBranchInput): Promise<DevBranc
   const name = input.branch === true ? await gitBranch(input.root) : input.branch
   assertLoopbackOnly(input.options)
 
-  input.report({ kind: "waiting", text: "Reading the project's preview values…" })
+  input.report({ kind: "waiting", text: "Reading production's values…" })
   const { values, absent } = await untilAborted(
-    (input.previewValues ?? readPreviewValues)(input.root),
+    (input.values ?? readBranchValues)(input.root),
     input.signal
   )
   if (absent.length > 0) input.warn(absentOnBranch(absent))
@@ -231,18 +242,20 @@ export async function openDevBranch(input: OpenDevBranchInput): Promise<DevBranc
 }
 
 /**
- * Variables a dev process of the branch starts with: the preview values, then branch mode, as
+ * Variables a dev process of the branch starts with: production's values, then branch mode, as
  * production runs (`NODE_ENV=production`) and the key it lets people in with, but not
- * production's sign-in. The project's `.env*` files are `sixb dev`'s: neither the dev process nor
- * what it starts loads them, or they would fill what the branch runs without.
+ * production's sign-in nor its address. The project's `.env*` files are `sixb dev`'s: neither the
+ * dev process nor what it starts loads them, or they would fill what the branch runs without.
  */
 export function childEnv(
   opened: Pick<CopyOpened, "branch" | "copy" | "login" | "takenAt">,
-  values: PreviewValues["values"],
+  values: BranchValues["values"],
   key: string
 ): Record<string, string | undefined> {
+  const elsewhere = Object.entries(values).filter(([name]) => !PRODUCTION_ADDRESS_ENV.has(name))
+
   return {
-    ...values,
+    ...Object.fromEntries(elsewhere),
     ...branchModeEnv({
       branch: { name: opened.branch, copy: opened.copy },
       login: opened.login,

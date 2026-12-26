@@ -121,8 +121,8 @@ Call `close()` on shutdown.
 
 A process stays within a number of connections to its database, its budget, which the storage and
 the lake divide between them: `readConnectionBudget` in `@sixb/core/internal/machine`. The budget is
-`SIXB_DB_CONNECTIONS`, else the role `sixb serve` sets in `SIXB_ROLE` before it loads the project
-(web 8, orchestrator 6, workers 12), else 20.
+6 on a branch, else `SIXB_DB_CONNECTIONS`, else the role `sixb serve` sets in `SIXB_ROLE` before it
+loads the project (web 8, orchestrator 6, workers 12), else 20.
 
 ```txt
 budget = 1 listener + 1 lease connection + 2 x lake operations + pool

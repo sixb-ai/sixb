@@ -103,7 +103,7 @@ describe("connectors on a branch", () => {
     expect(connects).toBe(0)
   })
 
-  // The project's `preview` values hold no key a branch has no use for. Guard check: drop
+  // A branch's code may add a connector production has no key for yet. Guard check: drop
   // `hostBranch()` from `requireInProduction` (`branch-mode/required-settings.ts`).
   test("load without their settings, though a branch runs as production does", () => {
     const nodeEnv = process.env.NODE_ENV

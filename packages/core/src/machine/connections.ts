@@ -65,6 +65,9 @@ const DEFAULT_CONNECTIONS = 20
  * a developer's computer. Both reach production's database, where the branch is a schema, so each
  * running branch counts beside production's own processes. The project's own storage and lake only
  * open the copy there: they connect to nothing.
+ *
+ * `SIXB_DB_CONNECTIONS` does not move it: a branch runs with production's values, and that one is
+ * sized for production's processes. A copy's login opens few connections, whoever runs on it.
  */
 const BRANCH_CONNECTIONS = 6
 
@@ -79,20 +82,11 @@ const APPLICATION_NAMES: Readonly<Record<ProcessRole, string>> = {
 type Env = Readonly<Record<string, string | undefined>>
 
 /**
- * This process's connection budget: `SIXB_DB_CONNECTIONS`, else a branch's, else its role's, else
+ * This process's connection budget: a branch's, else `SIXB_DB_CONNECTIONS`, else its role's, else
  * the default. Providers read it as they are constructed, so a budget that cannot divide stops the
  * process as it starts.
  */
 export function readConnectionBudget(env: Env = process.env): ConnectionBudget {
-  const stated = statedConnections(env)
-  if (stated !== undefined) {
-    return {
-      ...splitConnections(stated),
-      stated: true,
-      source: `SIXB_DB_CONNECTIONS=${stated}`,
-    }
-  }
-
   // Not stated: a project's own max still wins on a branch, as it does in production.
   // `SIXB_BRANCH` is the variable branch mode reads (`branch-mode/mode.ts`).
   if (env.SIXB_BRANCH) {
@@ -100,6 +94,15 @@ export function readConnectionBudget(env: Env = process.env): ConnectionBudget {
       ...splitConnections(BRANCH_CONNECTIONS),
       stated: false,
       source: "a branch's default",
+    }
+  }
+
+  const stated = statedConnections(env)
+  if (stated !== undefined) {
+    return {
+      ...splitConnections(stated),
+      stated: true,
+      source: `SIXB_DB_CONNECTIONS=${stated}`,
     }
   }
 

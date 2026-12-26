@@ -65,9 +65,9 @@ export function missingEnvVars(
     .map(([name]) => name)
 }
 
-/** Whether a variable with this rule must have a value in `env`. A branch runs as production does. */
+/** Whether a variable with this rule must have a value in `env`. */
 export function envVarNeeded(rule: EnvVarRule, env: EnvName): boolean {
-  return rule === "required" || (rule === "prod" && env !== "dev")
+  return rule === "required" || (rule === "prod" && env === "prod")
 }
 
 /** The sentence every command uses to name what is missing. */
@@ -83,20 +83,25 @@ export async function assertDeclaredEnv(cwd: string): Promise<void> {
   const config = await loadEnvConfig(cwd)
   if (!config) return
 
-  if (process.env[BRANCH_NAME_ENV]) {
-    const absent = missingEnvVars(config, process.env, "preview")
-    if (absent.length > 0) console.warn(`[SixbEnv] ${absentOnBranch(absent)}`)
-    return
-  }
-
   const env = process.env.NODE_ENV === "production" ? "prod" : "dev"
   const missing = missingEnvVars(config, process.env, env)
-  if (missing.length > 0) throw missingEnvError(config, missing)
+  stopWithout(missing, () => missingEnvError(config, missing))
 }
 
-/** What a branch says of the variables `preview` has no value for. */
+/**
+ * Stops for variables without a value, with `failure`. A branch only says so: its code may declare
+ * one production has no value for yet, and what doesn't need it runs.
+ */
+export function stopWithout(missing: readonly string[], failure: () => SixbCliError): void {
+  if (missing.length === 0) return
+  if (!process.env[BRANCH_NAME_ENV]) throw failure()
+
+  console.warn(`[SixbEnv] ${absentOnBranch(missing)}`)
+}
+
+/** What a branch says of the variables production has no value for. */
 export function absentOnBranch(names: readonly string[]): string {
-  return `No preview value for ${names.join(", ")}: what needs ${names.length > 1 ? "them" : "it"} fails on this branch, and the rest runs.`
+  return `Production has no value for ${names.join(", ")}: what needs ${names.length > 1 ? "them" : "it"} fails on this branch, and the rest runs.`
 }
 
 /** The failure for a project about to run without these variables, and what fixes it. */

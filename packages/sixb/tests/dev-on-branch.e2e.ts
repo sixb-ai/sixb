@@ -28,8 +28,8 @@ import { SixbServer } from "@sixb/server"
 // - `childEnv`'s undefined variables (`dev-on-branch.ts`): the dev process sees SIXB_PROFILE,
 //   SIXB_API_TOKEN and SIXB_TOKEN, and the first test fails. (SIXB_API_URL stays unproven: set,
 //   it would sign the supervisor itself in elsewhere.)
-// - `--no-env-file` in `childEnv` (`dev-on-branch.ts`), or `unset` in `readPreviewValues`
-//   (`preview-values.ts`): the dev process reads `.env.local`, and the first test fails.
+// - `--no-env-file` in `childEnv` (`dev-on-branch.ts`), or `unset` in `readBranchValues`
+//   (`branch-values.ts`): the dev process reads `.env.local`, and the first test fails.
 // - `closeSession` in the supervisor's shutdown (`dev-supervisor.ts`): the copy stays open for a
 //   minute, and the first test fails at its end.
 // - the holder in `copies.open` (core's `copy-execution.ts`), opening the branch's first copy
@@ -81,8 +81,6 @@ let boWork = ""
 let lakeData = ""
 /** Production's values, as its worker gives them to the sandbox. */
 let productionValues: Record<string, string> = {}
-/** The project's `preview` values: where production's data is, and no login to it. */
-let previewValues: Record<string, string> = {}
 let apiUrl = ""
 let storage: PostgresStorage
 let production: SixbHost
@@ -225,8 +223,8 @@ export default createSixb({
 `
 
 /**
- * The project's env source: its `preview` values, as a secrets manager gives them to whoever may
- * read them, and no one production's. Here, a file the test writes.
+ * The project's env source: production's values, as a secrets manager gives them to whoever may read
+ * them. Here, a file the test writes.
  */
 const ENV_CONFIG = `import { readFileSync } from "node:fs"
 
@@ -236,8 +234,8 @@ export default {
     names: async () => [],
     write: async () => {},
     read: async (env) => {
-      if (env === "prod") throw new Error("Ada may not read production's values.")
-      return JSON.parse(readFileSync(process.env.SIXB_E2E_PREVIEW_VALUES, "utf8"))
+      if (env !== "prod") throw new Error("A branch reads production's values.")
+      return JSON.parse(readFileSync(process.env.SIXB_E2E_PRODUCTION_VALUES, "utf8"))
     },
   },
 }
@@ -344,14 +342,10 @@ beforeAll(async () => {
     LAKE_CATALOG_PASSWORD: "test",
     LAKE_DATA: lakeData,
     FILES_PATH: join(directory, "files"),
+    // As a server of its own says it: no branch is served there.
+    SIXB_PUBLIC_ORIGIN: "https://shop.example.com",
   }
-  previewValues = {
-    DATABASE_URL: `postgres://127.0.0.1:${port}/shop?sslmode=require`,
-    LAKE_CATALOG_PORT: String(port),
-    LAKE_DATA: lakeData,
-    FILES_PATH: join(directory, "files"),
-  }
-  await writeFile(join(directory, "preview-values.json"), JSON.stringify(previewValues))
+  await writeFile(join(directory, "production-values.json"), JSON.stringify(productionValues))
 
   const apiPort = await freePort()
   apiUrl = `http://127.0.0.1:${apiPort}`
@@ -529,7 +523,7 @@ async function sixbDev(
       SIXB_API_TOKEN: "sixb_pat_must_not_reach_the_branch",
       SIXB_TOKEN: "sixb_pat_nor_this_one",
       SIXB_E2E_SEEN: seenFile,
-      SIXB_E2E_PREVIEW_VALUES: join(directory, "preview-values.json"),
+      SIXB_E2E_PRODUCTION_VALUES: join(directory, "production-values.json"),
       ...env,
     },
     stdout: "pipe",
@@ -895,14 +889,14 @@ describe("sixb dev --branch", () => {
       expect((await row())?.wanted).toBe("stopped")
       expect(await copyOf("preview")).toBeNull()
 
-      // Its dev process runs the branch as production runs, with the project's preview values in
-      // memory and its copy's own login: none on its command line, none of production's sign-in.
+      // Its dev process runs the branch as production runs, with production's values in memory and
+      // its copy's own login: none on its command line, none of production's sign-in.
       const seen = await seenBy(dev)
       expect(seen).toMatchObject({
         branch: BRANCH,
         copy: copy?.name,
         nodeEnv: "production",
-        databaseUrl: previewValues.DATABASE_URL,
+        databaseUrl: productionValues.DATABASE_URL,
         user: copy?.login?.user,
       })
       expect(seen.signIn).toEqual([null, null, null, null])

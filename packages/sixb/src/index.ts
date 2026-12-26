@@ -269,12 +269,10 @@ async function main(): Promise<void> {
     case "env:init": {
       const { runEnvInit } = await import("./commands/env")
       const dev = getFlag("dev")
-      const preview = getFlag("preview")
       const prod = getFlag("prod")
       await runEnvInit({
         ...(positionals[0] === undefined ? {} : { project: positionals[0] }),
         ...(dev === undefined ? {} : { dev }),
-        ...(preview === undefined ? {} : { preview }),
         ...(prod === undefined ? {} : { prod }),
       })
       break

@@ -1,11 +1,7 @@
 import { type EnvName, type EnvSource, EnvSourceUnreachableError } from "@sixb/core/env"
 
 const API_ORIGIN = "https://api.doppler.com"
-const CONFIGS: Readonly<Record<EnvName, string>> = {
-  dev: "dev",
-  preview: "preview",
-  prod: "prd",
-}
+const CONFIGS: Readonly<Record<EnvName, string>> = { dev: "dev", prod: "prd" }
 const REQUEST_TIMEOUT_MS = 15_000
 const CLI_TIMEOUT_MS = 10_000
 const INSTALL_URL = "https://docs.doppler.com/docs/install-cli"
