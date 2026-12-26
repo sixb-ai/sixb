@@ -15,13 +15,15 @@ afterEach(() => {
 // the timer in `startupDeadline` (`lib/dev-supervisor.ts`): nothing ever expires.
 test("gives a dev process a minute to say it is ready", () => {
   jest.useFakeTimers()
-  const expired: string[] = []
-  startupDeadline((timeout) => expired.push(timeout.message))
+  let expired = 0
+  startupDeadline(() => {
+    expired += 1
+  })
 
   jest.advanceTimersByTime(DEV_STARTUP_TIMEOUT_MS - 1)
-  expect(expired).toEqual([])
+  expect(expired).toBe(0)
   jest.advanceTimersByTime(1)
-  expect(expired).toEqual(["Startup timed out."])
+  expect(expired).toBe(1)
 })
 
 test("stops counting once the dev process is ready", () => {

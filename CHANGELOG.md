@@ -53,6 +53,8 @@ Sixb packages are versioned independently. Each release entry names the packages
 - `sixb deploy --preview <branch>` deploys a git branch beside production, on its own copy of
   production's data, at its own address: `previews` in `sixb.deploy.ts` says where. Your CI deploys
   one on each push with a service account's token, and `--destroy-preview` takes it down.
+- Previews no longer run in a sandbox: production runs no branch code. It makes the copies, says who
+  may open one, and signs people into what is deployed.
 - `InMemoryBroker` no longer grows with the project: its records expire on time, streams nobody
   follows are forgotten, and it keeps at most 64 MB (`maxBytes`).
 - A broker that is down no longer fails a cancel, nor what the app shows of an agent run.
@@ -80,9 +82,9 @@ Sixb packages are versioned independently. Each release entry names the packages
   answers: people can read, but saving a change fails, and queued work waits. Fix the release and
   deploy again.
 - Each process keeps its PostgreSQL connections within a budget: 8 for `serve web`, 6 for
-  `serve orchestrator`, 12 for workers, 6 for a running branch, which reaches production's
-  database, and 20 elsewhere. The storage's pool and the lake's operations default to what it
-  leaves, so a deployment's three services take 26, and 46 during a deploy. Set
+  `serve orchestrator`, 12 for workers, 6 for each process on a branch, which reaches
+  production's database, and 20 elsewhere. The storage's pool and the lake's operations default to
+  what it leaves, so a deployment's three services take 26, and 46 during a deploy. Set
   `SIXB_DB_CONNECTIONS` to give a process more; options that don't fit it stop the process at
   startup. See [Database connections](docs/deployment/overview.md#database-connections).
 - PostgreSQL 14 is the oldest version supported.
@@ -124,8 +126,19 @@ Sixb packages are versioned independently. Each release entry names the packages
   `eventIds`: `eventTypes` names what was lost, and nothing tries again. `orchestrator.events.missed`
   has `target`, such as `pipeline:daily-sales`, instead of `eventType`.
 - What was written on a branch before the upgrade is lost: a copy now has a database login, made with
-  it. `sixb branches refresh` copies production again for a preview, and the next
-  `sixb dev --branch` makes your own copy.
+  it. The next `sixb dev --branch` makes your own copy, and `sixb deploy --preview` the preview's.
+- Previews that run in a sandbox are gone, and `sixb deploy --preview` takes their place
+  ([Deploy previews](docs/deployment/servers.md#deploy-previews-of-git-branches)). Delete your
+  branches before you upgrade (`sixb branches delete <name>`): a sandbox your provider kept for one
+  is no longer deleted by Sixb.
+  - `sixb branches create`, `start`, `stop` and `refresh` are gone, with `sixb.branches.create`,
+    `start`, `stop`, `refresh`, and `POST /api/branches`, `/start`, `/stop` and `/refresh`.
+    `sixb preview` opens what is deployed.
+  - `source` takes `repository` alone: remove `path`, and set `previewDomain` as `previews.domain`
+    in `sixb.deploy.ts`. Its wildcard DNS record now points at the previews' server.
+  - `BranchWorker` takes `concurrency` alone.
+  - A sandbox provider no longer implements `ports`, `start`, `url`, `keepAlive`, `sharesHost`,
+    `runsBranches`, `servesOnLoopback`, `forwardsRequestCredentials` and `destroy`.
 - `SIXB_DB_CONNECTIONS` and the `SIXB_…_CONCURRENCY` variables no longer apply on a branch, as they
   size production's processes: one takes 6 connections there, unless your `PostgresStorage` sets its
   own `max`.
@@ -134,9 +147,9 @@ Sixb packages are versioned independently. Each release entry names the packages
   branch.
 - A provider that implements `Branches<T>` takes the copy's login in `create` and `open`, and the
   storage's `create` may return one.
-- `sixb dev --branch --take-over` is gone: your copy is yours. `sixb preview` always opens the hosted
-  preview; add `--local` to open the branch `sixb dev --branch` runs on this computer.
-- `sixb.branches` lists each branch's `copies` instead of `data` and `attachment`, and
+- `sixb dev --branch --take-over` is gone: your copy is yours. `sixb preview` always opens the
+  deployed preview; add `--local` to open the branch `sixb dev --branch` runs on this computer.
+- `sixb.branches` lists each branch's `copies` instead of its state, `data` and `attachment`, and
   `POST /api/branches/attach` gives way to `/api/branches/copies`. A branch runs with the `sixb` of
   its own code: deploy production first, then bring the branches still open up to date with it.
 - Remove `ontologyMaintenance.publishedOutboxRetentionMs` from `createSixb`: it is gone.

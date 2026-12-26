@@ -219,8 +219,8 @@ export interface SixbLakeRetentionFailedContext
 }
 
 /**
- * A git branch production runs failed: its checkout, its copy or its runtime. It stays failed,
- * and says why in the Console, until someone opens it again.
+ * Production's data could not be copied for a git branch. The copy stays failed, and says why in the
+ * Console, until someone asks for it again.
  */
 export interface SixbBranchFailedContext extends SixbFailureContext<"branch.failed"> {
   readonly failure: SixbFailure<"internal.unexpected">

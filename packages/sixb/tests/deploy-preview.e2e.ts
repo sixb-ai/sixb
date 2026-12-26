@@ -407,7 +407,7 @@ beforeAll(async () => {
   })
   await server.start()
   cleanups.push(() => server.stop({ timeoutMs: 0 }))
-  const worker = new BranchWorker(production, { productionEnv: async () => ({}) })
+  const worker = new BranchWorker(production)
   await worker.start()
   cleanups.push(() => worker.stop())
 }, SETUP_MS)

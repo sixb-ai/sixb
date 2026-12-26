@@ -38,6 +38,8 @@ export const BranchCopySchema = z.object({
     z.object({ state: z.literal("failed"), error: z.string() }),
     z.object({ state: z.literal("deleting"), error: z.string().nullable() }),
   ]),
+  /** What it adds to production's database, in bytes: null while it isn't ready, or not known. */
+  sizeBytes: z.number().nullable(),
   /** The runtime on it now. */
   runtime: z.object({ userId: z.string(), machine: z.string(), openedAt: z.string() }).nullable(),
   createdAt: z.string(),
@@ -47,73 +49,42 @@ export const BranchCopySchema = z.object({
 
 export const BranchSchema = z.object({
   name: z.string(),
-  /** Whether its sandbox runs it, or whether it is being deleted. */
-  wanted: z.enum(["running", "stopped", "deleted"]),
-  /** Where its sandbox's runtime is. */
-  state: z.enum(["stopped", "starting", "ready", "failed"]),
-  /** Who created it. */
+  /** Who first asked for one of its copies. */
   createdBy: RequesterSchema,
-  generation: z.number().nullable(),
-  commit: z.string().nullable(),
-  /** Why its sandbox's runtime isn't serving. */
-  error: z.object({ message: z.string(), file: z.string().optional() }).nullable(),
-  /** Why production could not read the repository's branches, while the branch waits for it. */
-  remoteError: z.string().nullable(),
-  /** What its creator should know: its machine reached its provider's time limit. */
-  notices: z.array(z.object({ code: z.enum(["machine-ended"]), message: z.string() })),
-  /** The git branch's head when production last read the remote, or null before: a push moves it. */
+  /**
+   * The git branch's head when production last read the remote: a push moves it. Null while the
+   * remote has no such branch, or production knows no repository.
+   */
   remoteCommit: z.string().nullable(),
   /** The preview `sixb deploy --preview` runs for it, or null. */
   deployment: z
     .object({ commit: z.string(), deployedAt: z.string(), deployedBy: RequesterSchema })
     .nullable(),
-  /** Where people open it: its own origin, or null until it has one. */
+  /** Where people open its preview: its own origin, or null while none is deployed. */
   previewUrl: z.string().nullable(),
   /** Its copies of production, by name: its preview's, each person's, each conversation's. */
   copies: z.array(BranchCopySchema),
-  /** Whether a branch worker runs its sandbox now: what is wanted of it waits for one otherwise. */
-  claimed: z.boolean(),
-  /** When someone last created, started or refreshed its preview. */
-  openedAt: z.string(),
-  /** When someone last used its preview, whose sandbox stops 20 minutes after. */
-  lastSeenAt: z.string(),
-})
-
-const UnavailableSchema = z.object({
-  code: z.enum([
-    "storage",
-    "lake-storage",
-    "blob-storage",
-    "source",
-    "sandboxes",
-    "sandbox-provider",
-    "sandbox-shares-host",
-    "preview-domain",
-    "sandbox-env",
-  ]),
-  message: z.string(),
 })
 
 export const BranchListResponseSchema = z.object({
   branches: z.array(BranchSchema),
   /** What production lacks to branch its data, or null when it can. */
-  unavailable: UnavailableSchema.nullable(),
-  /**
-   * What production lacks to run a branch in a sandbox, or null when it can. Branches still run
-   * on a computer without it (`sixb dev --branch`).
-   */
-  sandboxUnavailable: UnavailableSchema.nullable(),
+  unavailable: z
+    .object({ code: z.enum(["storage", "lake-storage", "blob-storage"]), message: z.string() })
+    .nullable(),
   /** Production's time as it answered: how long a branch has waited, whatever the reader's clock. */
   now: z.string(),
 })
 
+export const BranchDeletedResponseSchema = z.object({ deleted: z.literal(true) })
+
 export const BranchSignInResponseSchema = z.object({
-  /** On the branch's own origin: open it within a minute, once. */
+  /** On the preview's own origin: open it within a minute, once. */
   url: z.string(),
 })
 
 export const BranchCliSignInResponseSchema = z.object({
-  /** The branch's own origin, where the code is traded and the CLI then sends its requests. */
+  /** The preview's own origin, where the code is traded and the CLI then sends its requests. */
   origin: z.string(),
   /** Good once, within a minute: `POST <origin>/api/branch-handover/token` trades it. */
   code: z.string(),

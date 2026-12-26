@@ -69,7 +69,6 @@ import { registerHttpRoutes } from "./registerRoutes"
 import { agentRunSessionHandler } from "./routes/agent-runners"
 import { registerAuthRoutes } from "./routes/auth"
 import { registerBranchHandoverRoutes } from "./routes/branch-handover"
-import { BranchPreview, PreviewSocket } from "./routes/branch-preview"
 import { registerWebhookRoutes } from "./routes/webhooks"
 import { registerWebSocketRoutes } from "./routes/ws"
 import { ObjectQueryOpenApiSchemas } from "./schemas/objects"
@@ -320,7 +319,6 @@ export class SixbServer {
         port: this.port,
         resolveClientAddress: this.resolveClientAddress,
         timing: this.timing,
-        preview: new BranchPreview(this.hostRuntime),
         webApp: this.webApp,
         servesThisComputerOnly: servesThisComputerOnly(this.hostRuntime),
       })
@@ -767,8 +765,6 @@ async function startApiServer(
     readonly port: number
     readonly resolveClientAddress: ClientAddressResolver
     readonly timing: SixbRequestTimingOptions
-    /** Answers a branch's preview host, the branch's and never production's. */
-    readonly preview: BranchPreview
     readonly webApp?: SixbWebAppMount
     readonly servesThisComputerOnly: boolean
   }
@@ -780,7 +776,7 @@ async function startApiServer(
   }
 
   const openSockets = new Set<ServerWebSocket<unknown>>()
-  const websocket = getElysiaWsHandler(app, openSockets, options.preview)
+  const websocket = getElysiaWsHandler(app, openSockets)
   const buildServeOptions = (): Parameters<typeof Bun.serve>[0] =>
     ({
       port: options.port,
@@ -792,10 +788,6 @@ async function startApiServer(
       // `limitRequestBody` as it streams.
       maxRequestBodySize: MAX_FILE_UPLOAD_BYTES,
       fetch: (incoming: Request, server: Server<unknown>) => {
-        // A branch's preview host is the branch's, never production's: it goes to the branch whole.
-        const preview = options.preview.fetch(incoming, server)
-        if (preview !== null) return preview
-
         if (options.webApp && !isSixbServerPath(new URL(incoming.url).pathname)) {
           // The API refuses the same in `onRequest`.
           if (options.servesThisComputerOnly && !isLoopbackHost(incoming)) {
@@ -891,11 +883,7 @@ function serverInternalOrigin(host: string, port: number): string {
   return `http://${urlHost}:${port}`
 }
 
-function getElysiaWsHandler(
-  app: SixbApp,
-  openSockets: Set<ServerWebSocket<unknown>>,
-  preview: BranchPreview
-) {
+function getElysiaWsHandler(app: SixbApp, openSockets: Set<ServerWebSocket<unknown>>) {
   const cfg = (app as unknown as { config?: { websocket?: Record<string, unknown> } }).config
   const base = {
     ...elysiaWebSocket,
@@ -906,22 +894,13 @@ function getElysiaWsHandler(
     maxPayloadLength: MAX_WEBSOCKET_MESSAGE_BYTES,
     open(ws: ServerWebSocket<unknown>) {
       openSockets.add(ws)
-      if (ws.data instanceof PreviewSocket) {
-        return preview.websocket.open(ws as ServerWebSocket<PreviewSocket>)
-      }
       return base.open?.(ws)
     },
     message(ws: ServerWebSocket<unknown>, message: string | Buffer<ArrayBuffer>) {
-      if (ws.data instanceof PreviewSocket) {
-        return preview.websocket.message(ws as ServerWebSocket<PreviewSocket>, message)
-      }
       return base.message?.(ws, message)
     },
     close(ws: ServerWebSocket<unknown>, code: number, reason: string) {
       openSockets.delete(ws)
-      if (ws.data instanceof PreviewSocket) {
-        return preview.websocket.close(ws as ServerWebSocket<PreviewSocket>, code, reason)
-      }
       return base.close?.(ws, code, reason)
     },
   } as Parameters<typeof Bun.serve>[0]["websocket"]
@@ -1066,7 +1045,7 @@ function ownOriginOnBranch(
 
 /** Production refuses to serve branches on its own site: `assertPreviewSiteApart` says why. */
 function assertPreviewDomainApart(host: SixbHostView, policy: ResolvedSixbApiBrowserPolicy): void {
-  if (host.branch) return
+  if (!host.previewDomain) return
 
   const origins = [
     ...(policy.publicOrigin ? [{ what: "API", origin: policy.publicOrigin }] : []),
@@ -1077,13 +1056,7 @@ function assertPreviewDomainApart(host: SixbHostView, policy: ResolvedSixbApiBro
     return host ? [{ what, host }] : []
   })
 
-  const domains = [
-    { setting: "source.previewDomain", domain: host.source?.previewDomain },
-    { setting: PREVIEW_DOMAIN_ENV, domain: host.previewDomain },
-  ]
-  for (const { setting, domain } of domains) {
-    if (domain) assertPreviewSiteApart(domain, production, setting)
-  }
+  assertPreviewSiteApart(host.previewDomain, production, PREVIEW_DOMAIN_ENV)
 }
 
 function hostnameOf(origin: string): string | null {

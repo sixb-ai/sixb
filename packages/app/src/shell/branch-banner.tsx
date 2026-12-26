@@ -28,10 +28,12 @@ const en = {
   onThisComputer: "On this computer",
   refresh: "Refresh…",
   refreshLabel: (name: string) => `Refresh ${name} from production`,
-  /** A computer's branch refreshes from the project's terminal: what to run, and what follows. */
-  refreshHere: {
+  /** A branch refreshes from the project: what to run, and what follows. */
+  refreshing: {
     title: "Refresh from production",
-    hint: "Stop sixb dev --branch, then run this in your project: it takes a new copy, and what you wrote on yours goes.",
+    here: "Stop sixb dev --branch, then run this in your project: it takes a new copy, and what you wrote on yours goes.",
+    preview:
+      "Run this in your project: it takes the preview down, then deploys it on a new copy. What was written on this one goes.",
   },
   back: "Back to production",
   hide: "Hide the branch bar",
@@ -47,9 +49,11 @@ const fr: Translation<typeof en> = {
   onThisComputer: "Sur cet ordinateur",
   refresh: "Actualiser…",
   refreshLabel: (name: string) => `Actualiser ${name} depuis la production`,
-  refreshHere: {
+  refreshing: {
     title: "Actualiser depuis la production",
-    hint: "Arrêtez sixb dev --branch, puis lancez ceci dans votre projet : vous repartez d’une nouvelle copie, sans ce que vous aviez écrit.",
+    here: "Arrêtez sixb dev --branch, puis lancez ceci dans votre projet : vous repartez d’une nouvelle copie, sans ce que vous aviez écrit.",
+    preview:
+      "Lancez ceci dans votre projet : l’aperçu est retiré, puis déployé sur une nouvelle copie, sans ce qui avait été écrit sur celle-ci.",
   },
   back: "Retour à la production",
   hide: "Masquer la barre de la branche",
@@ -62,9 +66,9 @@ const useBannerMessages = defineMessages<typeof en>({ en, fr }).useMessages
 export interface BannerBranch {
   readonly name: string
   readonly dataTakenAt: string | null
-  /** Production's app, on a branch production runs that knows it. */
+  /** Production's app, on a deployed preview that knows it. */
   readonly productionUrl: string | null
-  /** `sixb dev --branch` runs it on this computer: production's Console can't refresh it here. */
+  /** `sixb dev --branch` runs it on this computer. */
   readonly onThisComputer: boolean
 }
 
@@ -76,10 +80,9 @@ const BAR_COLORS = "bg-slate-800 text-slate-50 dark:bg-slate-700"
 
 /**
  * The thin bar on top of every page of a branch's app, so nobody mistakes it for production: the
- * branch, how old its copy of production's data is, and, on a branch production runs, a way back
- * to production and, for those who may, to refresh it there. On a computer, it says so, and how
- * to refresh it from the project. The framework draws it; the
- * project's code has no say. In production, and in a plain `sixb dev`, it draws nothing.
+ * branch, how old its copy of production's data is, how to refresh it, for those who may, and on a
+ * deployed preview the way back to production. The framework draws it; the project's code has no
+ * say. In production, and in a plain `sixb dev`, it draws nothing.
  */
 export function BranchBanner() {
   const { data: project } = useQuery({
@@ -106,7 +109,7 @@ export function BranchBar({
   canRefresh,
 }: {
   readonly branch: BannerBranch
-  /** Whether this person may refresh the branch in production: can.manage(project.source). */
+  /** Whether this person may refresh the branch: can.manage(project.source). */
   readonly canRefresh: boolean
 }) {
   const messages = useBannerMessages()
@@ -151,10 +154,6 @@ export function BranchBar({
       : messages.dataFrom(format.relative(branch.dataTakenAt))
     : null
   const production = branch.productionUrl
-  const refreshUrl =
-    production && canRefresh
-      ? `${production}/console/branches?${new URLSearchParams({ branch: branch.name, refresh: "1" })}`
-      : null
 
   // Folded on a phone, a slim strip naming the branch stays above the page, which starts below it:
   // a phone has no room the page doesn't use. On a wide screen, a hairline in the bar's color with
@@ -170,7 +169,7 @@ export function BranchBar({
           onClick={() => toggle(false)}
           aria-label={show}
           className={cn(
-            "box-content flex h-7 w-full shrink-0 items-center justify-center gap-1.5 px-4 pt-[env(safe-area-inset-top,0px)] text-[0.6875rem] outline-none focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:ring-inset sm:hidden",
+            "flex h-[calc(1.75rem+env(safe-area-inset-top,0px))] w-full shrink-0 items-center justify-center gap-1.5 px-4 pt-[env(safe-area-inset-top,0px)] text-[0.6875rem] outline-none focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:ring-inset sm:hidden",
             BAR_COLORS
           )}
         >
@@ -210,8 +209,9 @@ export function BranchBar({
       ref={bar}
       aria-label={messages.region(branch.name)}
       className={cn(
-        // Under an installed app's status bar it takes the safe area: pages below it don't.
-        "relative z-50 box-content flex h-11 w-full shrink-0 items-center gap-2 pt-[env(safe-area-inset-top,0px)] pl-3 text-[0.75rem] sm:h-8 sm:px-4",
+        // Under an installed app's status bar it takes the safe area: pages below it don't. As wide as
+        // its content box allows: a set width would push its last button off the screen.
+        "relative z-50 box-content flex h-11 shrink-0 items-center gap-2 pt-[env(safe-area-inset-top,0px)] pl-3 text-[0.75rem] sm:h-8 sm:px-4",
         BAR_COLORS
       )}
     >
@@ -255,14 +255,7 @@ export function BranchBar({
       <span className="flex-1" />
       {/* A phone's finger-sized actions sit side by side; their icons keep them apart. */}
       <span className="flex shrink-0 items-center sm:gap-2">
-        {refreshUrl ? (
-          <BarAction href={refreshUrl} label={messages.refreshLabel(branch.name)} newTab>
-            <RefreshCw aria-hidden className="size-3.5" />
-            <span className="hidden sm:inline">{messages.refresh}</span>
-          </BarAction>
-        ) : branch.onThisComputer && canRefresh ? (
-          <RefreshHere name={branch.name} />
-        ) : null}
+        {canRefresh ? <Refresh branch={branch} /> : null}
         {production ? (
           <BarAction href={production} label={messages.back}>
             <ArrowUpRight aria-hidden className="size-3.5" />
@@ -277,13 +270,13 @@ export function BranchBar({
   )
 }
 
-/**
- * Refresh, on a branch a computer runs: it knows no production app to link to, so the bar hands
- * over the command that refreshes it from the project.
- */
-function RefreshHere({ name }: { readonly name: string }) {
+/** The command that refreshes the branch, which its project runs: nothing here can. */
+function Refresh({ branch }: { readonly branch: BannerBranch }) {
   const messages = useBannerMessages()
-  const label = messages.refreshLabel(name)
+  const label = messages.refreshLabel(branch.name)
+  const command = branch.onThisComputer
+    ? `${DEV_ON_BRANCH} ${branch.name} --refresh`
+    : `sixb deploy --preview ${branch.name} --refresh`
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -292,13 +285,19 @@ function RefreshHere({ name }: { readonly name: string }) {
           <span className="hidden sm:inline">{messages.refresh}</span>
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-[min(24rem,calc(100vw-1.5rem))] text-left">
-        <p className="text-sm font-medium">{messages.refreshHere.title}</p>
+      <PopoverContent
+        align="end"
+        collisionPadding={12}
+        className="w-[min(24rem,calc(100vw-1.5rem))] text-left"
+      >
+        <p className="text-sm font-medium">{messages.refreshing.title}</p>
         <p className="mt-1 text-[0.8125rem] leading-5 text-muted-foreground">
-          {withCommand(messages.refreshHere.hint, DEV_ON_BRANCH)}
+          {branch.onThisComputer
+            ? withCommand(messages.refreshing.here, DEV_ON_BRANCH)
+            : messages.refreshing.preview}
         </p>
         <div className="mt-3">
-          <Snippet value={`${DEV_ON_BRANCH} ${name} --refresh`} />
+          <Snippet value={command} />
         </div>
       </PopoverContent>
     </Popover>
@@ -331,25 +330,17 @@ const BAR_ACTION =
 function BarAction({
   href,
   label,
-  newTab = false,
   onClick,
   children,
 }: {
   readonly href?: string
   readonly label: string
-  readonly newTab?: boolean
   readonly onClick?: () => void
   readonly children: ReactNode
 }) {
   const className = BAR_ACTION
   return href ? (
-    <a
-      href={href}
-      aria-label={label}
-      title={label}
-      {...(newTab ? { target: "_blank", rel: "noopener noreferrer" } : {})}
-      className={className}
-    >
+    <a href={href} aria-label={label} title={label} className={className}>
       {children}
     </a>
   ) : (

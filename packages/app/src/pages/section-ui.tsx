@@ -746,7 +746,7 @@ export function CopyButton({
  */
 export function Snippet({ value }: { readonly value: string }) {
   return (
-    <div className="flex max-w-full items-center gap-1 rounded-lg border border-border bg-muted/40 py-1 pr-1 pl-3.5 text-left">
+    <div className="flex max-w-full items-center justify-between gap-1 rounded-lg border border-border bg-muted/40 py-1 pr-1 pl-3.5 text-left">
       <code className="min-w-0 py-1.5 font-mono text-xs leading-5 whitespace-pre-wrap [overflow-wrap:anywhere]">
         {value}
       </code>

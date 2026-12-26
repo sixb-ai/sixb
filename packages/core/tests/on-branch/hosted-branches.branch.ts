@@ -37,7 +37,6 @@ test("branches are managed in production, not from another branch", async () => 
       ontology: [Order],
       groups: groupsOf(roles),
       roles,
-      source: { repository: "acme/shop" },
       ...createTestRuntimeDeps(),
     })
   )
@@ -49,7 +48,7 @@ test("branches are managed in production, not from another branch", async () => 
 
   const { branches } = createTestSixb(host, { authorization })
 
-  for (const asked of [branches.create("other"), branches.copies.create("other")]) {
+  for (const asked of [branches.previews.create("other"), branches.copies.create("other")]) {
     const refused = await asked.catch((e: unknown) => e)
 
     expect(String(refused)).toContain(`Branch "${ON_BRANCH}": branches are managed in production`)

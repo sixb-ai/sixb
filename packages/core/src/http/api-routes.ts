@@ -1227,40 +1227,11 @@ export const SIXB_API_ROUTES: readonly SixbApiRoute[] = [
     agentApi: false,
   },
   // `sixb branches` and `sixb preview` manage branches as their person, with `sixb login`'s session
-  // or a personal access token. A service account's token only creates a branch, to deploy its
-  // preview.
+  // or a personal access token.
   {
     operationId: "listBranches",
     method: "GET",
     path: "/api/branches",
-    accessToken: true,
-    agentApi: false,
-  },
-  {
-    operationId: "createBranch",
-    method: "POST",
-    path: "/api/branches",
-    accessToken: true,
-    agentApi: false,
-  },
-  {
-    operationId: "startBranch",
-    method: "POST",
-    path: "/api/branches/start",
-    accessToken: true,
-    agentApi: false,
-  },
-  {
-    operationId: "refreshBranch",
-    method: "POST",
-    path: "/api/branches/refresh",
-    accessToken: true,
-    agentApi: false,
-  },
-  {
-    operationId: "stopBranch",
-    method: "POST",
-    path: "/api/branches/stop",
     accessToken: true,
     agentApi: false,
   },
@@ -1321,7 +1292,14 @@ export const SIXB_API_ROUTES: readonly SixbApiRoute[] = [
     agentApi: false,
   },
   // `sixb deploy --preview` runs a branch where the project's previews run: a person's, or the
-  // service account the project's CI deploys with, which `createBranch` answers too.
+  // service account the project's CI deploys with.
+  {
+    operationId: "createBranchPreview",
+    method: "POST",
+    path: "/api/branches/previews",
+    accessToken: true,
+    agentApi: false,
+  },
   {
     operationId: "openBranchPreview",
     method: "POST",

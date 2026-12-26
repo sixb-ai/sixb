@@ -26,7 +26,6 @@ describe("a branch on a developer's computer", () => {
     const refusal = (() => {
       try {
         assertBranchServing({
-          hosted: null,
           topology: here,
           env: { SIXB_BRANCH: "feature/churn", SIXB_BRANCH_COPY: "feature/churn@1a2b3c4d" },
         })
@@ -39,7 +38,7 @@ describe("a branch on a developer's computer", () => {
     expect(String(refusal)).toContain("nothing gave this computer the key")
     expect(errorRemediation(refusal)).toContain("Run `sixb dev --branch`")
     expect(() =>
-      assertBranchServing({ hosted: null, topology: here, env: { SIXB_BRANCH_KEY: KEY } })
+      assertBranchServing({ topology: here, env: { SIXB_BRANCH_KEY: KEY } })
     ).not.toThrow()
   })
 
@@ -48,7 +47,6 @@ describe("a branch on a developer's computer", () => {
   test("answers this computer only", () => {
     expect(() =>
       assertBranchServing({
-        hosted: null,
         topology: resolveBrowserTopology({ role: "dev", host: "0.0.0.0" }),
         env: { SIXB_BRANCH_KEY: KEY },
       })

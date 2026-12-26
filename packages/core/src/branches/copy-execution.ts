@@ -45,6 +45,11 @@ export interface BranchCopyView {
   /** Who last asked for it: a service account may, for a preview. */
   readonly requestedBy: AuthorizablePrincipal
   readonly data: BranchCopyData
+  /**
+   * What it adds to production's database, in bytes, as `sixb.branches.list` and `get` measure it:
+   * null from any other call, while it is not ready, and when the storage does not say.
+   */
+  readonly sizeBytes: number | null
   /** The runtime on it now, or null. */
   readonly runtime: BranchCopyRuntimeView | null
   readonly createdAt: Date
@@ -125,7 +130,10 @@ export interface BranchCopiesRuntime {
   keepOpen(runtime: BranchCopyRuntimeRef): Promise<void>
   /** Leaves the copy, which keeps its data. */
   close(runtime: BranchCopyRuntimeRef): Promise<void>
-  /** Drops a copy, yours or anyone's: a runtime on it stops. A preview's goes with its branch. */
+  /**
+   * Drops a copy, yours or anyone's: a runtime on it stops. A preview's goes with its preview, or its
+   * branch.
+   */
   delete(copy: string): Promise<void>
 }
 
@@ -268,7 +276,7 @@ export function createBranchCopiesRuntime(
           if (!copy) throw new Error(`[Sixb] There is no copy '${name}'.`)
           if (copy.holder.kind === "preview") {
             throw new Error(
-              `[Sixb] '${name}' is the copy the preview of '${copy.branch}' runs on: delete the branch.`
+              `[Sixb] '${name}' is the copy the preview of '${copy.branch}' runs on: take the preview down with \`sixb deploy --destroy-preview ${copy.branch}\`, or delete the branch.`
             )
           }
           return dropBranchCopy(tx, branches, copy)
@@ -278,7 +286,10 @@ export function createBranchCopiesRuntime(
   }
 }
 
-export function toBranchCopyView(copy: HostedBranchCopyRecord): BranchCopyView {
+export function toBranchCopyView(
+  copy: HostedBranchCopyRecord,
+  sizeBytes: number | null = null
+): BranchCopyView {
   const open = runtimeOnCopy(copy)
   return {
     name: copy.name,
@@ -286,6 +297,7 @@ export function toBranchCopyView(copy: HostedBranchCopyRecord): BranchCopyView {
     holder: copy.holder,
     requestedBy: copy.requestedBy,
     data: copyData(copy),
+    sizeBytes,
     runtime: open ? { userId: open.userId, machine: open.machine, openedAt: open.openedAt } : null,
     createdAt: copy.createdAt,
     lastUsedAt: copy.lastUsedAt,

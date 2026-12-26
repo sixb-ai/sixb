@@ -47,8 +47,8 @@ test("the Agent reaches no approval decision or mode route", () => {
   }
 })
 
-// Guard proof: declare `deleteBranchCopy` or `startBranch` with `agentApi: true`; the Agent could
-// drop anyone's copy, or work on the preview everyone sees.
+// Guard proof: declare `deleteBranchCopy` or `createBranchPreview` with `agentApi: true`; the Agent
+// could drop anyone's copy, or work on the preview everyone sees.
 test("the Agent works on its conversation's copy of a branch, and on nothing else of branches", () => {
   for (const path of ["", "/open", "/keep-open", "/close"]) {
     expect(findAgentApiRoute("POST", `/api/branches/copies${path}`)?.effect).toBe("branch")
@@ -57,11 +57,11 @@ test("the Agent works on its conversation's copy of a branch, and on nothing els
   for (const [method, path] of [
     ["DELETE", "/api/branches/copies"],
     ["GET", "/api/branches"],
-    ["POST", "/api/branches"],
     ["DELETE", "/api/branches"],
-    ["POST", "/api/branches/start"],
-    ["POST", "/api/branches/refresh"],
-    ["POST", "/api/branches/stop"],
+    ["POST", "/api/branches/previews"],
+    ["POST", "/api/branches/previews/open"],
+    ["POST", "/api/branches/previews/deployed"],
+    ["DELETE", "/api/branches/previews"],
     ["POST", "/api/branches/sign-in"],
     ["POST", "/api/branches/cli-sign-in"],
   ] as const) {

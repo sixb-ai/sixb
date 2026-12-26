@@ -639,7 +639,6 @@ export type {
   SandboxFileRecord,
   SandboxNetworkPolicy,
   SandboxNetworkTarget,
-  SandboxProcess,
   SandboxRequestCredential,
   SandboxRequestMethod,
   SandboxSessionOptions,
@@ -1072,7 +1071,6 @@ export type {
   BranchCliSignIn,
   BranchesRuntime,
   BranchView,
-  BranchViewNotice,
 } from "./branches/execution"
 export type { ProjectSource } from "./branches/source"
 export type { ConnectorRuntime } from "./connectors/execution"

@@ -17,7 +17,7 @@ export interface BranchStorageContractSuiteOptions<
 const projectId = "branch-contract"
 const createdAt = new Date("2026-11-24T12:00:00.000Z")
 
-/** Provider-neutral persistence contract for the rows of hosted branches and of their copies. */
+/** Provider-neutral persistence contract for the rows of branches and of their copies. */
 export function runHostedBranchStorageContractSuite<TStorage extends HostedBranchStorage>(
   label: string,
   options: BranchStorageContractSuiteOptions<TStorage>
@@ -35,7 +35,7 @@ export function runHostedBranchStorageContractSuite<TStorage extends HostedBranc
     test("adds a branch once, at revision 1", async () => {
       await withStorage(async (storage) => {
         const first = await storage.create(branch("feature/invoices"))
-        const again = await storage.create({ ...branch("feature/invoices"), port: 20_000 })
+        const again = await storage.create({ ...branch("feature/invoices"), key: "other" })
 
         expect(first).toEqual({
           created: true,
@@ -49,26 +49,14 @@ export function runHostedBranchStorageContractSuite<TStorage extends HostedBranc
       await withStorage(async (storage) => {
         const full: Omit<HostedBranchRecord, "updatedAt" | "revision"> = {
           ...branch("feature/b"),
-          wanted: "deleted",
-          state: "failed",
-          sandbox: "sixb-branch-b",
-          url: "http://127.0.0.1:4000",
-          generation: 3,
-          commit: "a".repeat(40),
-          error: { message: "The project failed to start.", file: "ontology/invoice.ts" },
-          port: 20_000,
+          createdBy: { type: "serviceAccount", id: "svc_ci" },
           remoteCommit: "b".repeat(40),
-          remoteError: "git ls-remote failed: could not read Username",
-          // Guard check: drop a code from `NOTICES` in `storage/branches/record.ts`: its notice
-          // is then lost on the way back.
-          notices: [{ code: "machine-ended", message: "Its sandbox reached its time limit." }],
+          remoteUrl: "https://github.com/acme/shop.git",
           deployment: {
             commit: "9f2c1ab",
             deployedAt: new Date("2026-11-24T12:04:00.000Z"),
             deployedBy: { type: "serviceAccount", id: "svc_ci" },
           },
-          owner: "branch-worker-1",
-          leaseExpiresAt: new Date("2026-11-24T12:05:00.000Z"),
         }
         await storage.create(full)
         await storage.create(branch("feature/a"))
@@ -93,40 +81,28 @@ export function runHostedBranchStorageContractSuite<TStorage extends HostedBranc
         const at = new Date("2026-11-24T12:10:00.000Z")
         const ref = { projectId, name: "feature/invoices" }
 
-        const claimed = await storage.update(
-          { ...ref, revision: 1, at },
-          { owner: "worker-a", leaseExpiresAt: at }
-        )
-        const stale = await storage.update({ ...ref, revision: 1, at }, { owner: "worker-b" })
-        const forced = await storage.update({ ...ref, at }, { lastSeenAt: at })
+        const written = await storage.update({ ...ref, revision: 1, at }, { remoteCommit: "aaa" })
+        const stale = await storage.update({ ...ref, revision: 1, at }, { remoteCommit: "bbb" })
+        const forced = await storage.update({ ...ref, at }, {})
 
-        expect(claimed).toMatchObject({ owner: "worker-a", revision: 2, updatedAt: at })
+        expect(written).toMatchObject({ remoteCommit: "aaa", revision: 2, updatedAt: at })
         expect(stale).toBeNull()
-        expect(forced).toMatchObject({ owner: "worker-a", lastSeenAt: at, revision: 3 })
+        expect(forced).toMatchObject({ remoteCommit: "aaa", revision: 3 })
         expect(await storage.update({ projectId, name: "missing", at }, {})).toBeNull()
       })
     })
 
-    test("finds a branch by its namespace, in its project only", async () => {
+    test("removes a row at the revision it read", async () => {
       await withStorage(async (storage) => {
-        await storage.create(branch("feature/invoices"))
-        await storage.create(branch("feature/payroll"))
-        await storage.create({ ...branch("feature/invoices"), projectId: "other" })
+        const ref = { projectId, name: "feature/invoices" }
+        await storage.create(branch(ref.name))
+        await storage.update({ ...ref, at: createdAt }, {})
 
-        const found = await storage.getByNamespace({ projectId, namespace: "feature-invoices" })
-        expect(found?.name).toBe("feature/invoices")
-        expect(found?.projectId).toBe(projectId)
-        expect(await storage.getByNamespace({ projectId, namespace: "feature" })).toBeNull()
-      })
-    })
-
-    test("removes a row", async () => {
-      await withStorage(async (storage) => {
-        await storage.create(branch("feature/invoices"))
-
-        expect(await storage.delete({ projectId, name: "feature/invoices" })).toBe(true)
-        expect(await storage.delete({ projectId, name: "feature/invoices" })).toBe(false)
-        expect(await storage.get({ projectId, name: "feature/invoices" })).toBeNull()
+        // Written meanwhile, by whoever asks for a copy: it stays.
+        expect(await storage.delete({ ...ref, revision: 1 })).toBe(false)
+        expect(await storage.delete({ ...ref, revision: 2 })).toBe(true)
+        expect(await storage.delete({ ...ref, revision: 2 })).toBe(false)
+        expect(await storage.get(ref)).toBeNull()
       })
     })
 
@@ -233,7 +209,7 @@ export function runHostedBranchStorageContractSuite<TStorage extends HostedBranc
 
     test("keeps a branch while it has copies", async () => {
       await withStorage(async (storage) => {
-        const ref = { projectId, name: "feature/invoices" }
+        const ref = { projectId, name: "feature/invoices", revision: 1 }
         await storage.create(branch(ref.name))
         const asked = copy(ref.name, { kind: "preview" })
         await storage.createCopy(asked)
@@ -257,25 +233,12 @@ function branch(name: string): Omit<HostedBranchRecord, "updatedAt" | "revision"
     projectId,
     name,
     namespace: name.replace(/[^a-z0-9]+/g, "-"),
-    wanted: "stopped",
-    state: "stopped",
     createdBy: { type: "user", id: "usr_ada" },
     key: "k".repeat(43),
-    port: null,
-    sandbox: null,
-    url: null,
-    generation: null,
-    commit: null,
-    error: null,
     remoteCommit: null,
-    remoteError: null,
-    notices: [],
+    remoteUrl: null,
     deployment: null,
-    owner: null,
-    leaseExpiresAt: null,
     createdAt,
-    openedAt: createdAt,
-    lastSeenAt: createdAt,
   }
 }
 

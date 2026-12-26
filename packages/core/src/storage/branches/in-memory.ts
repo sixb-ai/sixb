@@ -17,17 +17,6 @@ export class InMemoryHostedBranchStorage implements HostedBranchStorage {
     return row ? structuredClone(row) : null
   }
 
-  async getByNamespace(input: {
-    readonly projectId: string
-    readonly namespace: string
-  }): Promise<HostedBranchRecord | null> {
-    const row = [...this.rows.values()].find(
-      (candidate) =>
-        candidate.projectId === input.projectId && candidate.namespace === input.namespace
-    )
-    return row ? structuredClone(row) : null
-  }
-
   async list(input: { readonly projectId: string }): Promise<readonly HostedBranchRecord[]> {
     return structuredClone(
       [...this.rows.values()].filter((row) => row.projectId === input.projectId).sort(byName)
@@ -58,7 +47,9 @@ export class InMemoryHostedBranchStorage implements HostedBranchStorage {
     return structuredClone(branch)
   }
 
-  async delete(input: HostedBranchRef): Promise<boolean> {
+  async delete(input: HostedBranchRef & { readonly revision: number }): Promise<boolean> {
+    if (this.rows.get(key(input))?.revision !== input.revision) return false
+
     const copies = this.copiesOf({ projectId: input.projectId, branch: input.name })
     return copies.length === 0 && this.rows.delete(key(input))
   }

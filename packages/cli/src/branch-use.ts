@@ -11,7 +11,7 @@ import {
 } from "./profiles"
 import { createInstanceApiClient } from "./run"
 
-// `sixb use <branch>`: the CLI's instance commands go to a branch production runs instead of
+// `sixb use <branch>`: the CLI's instance commands go to a branch's deployed preview instead of
 // production, until `sixb use production`. The choice is the profile's, never git's. The branch
 // is reached on its own origin with a branch CLI token, which production hands over for the person
 // signed in, and which the CLI asks for again once it expires or the branch refuses it; or, while
@@ -119,15 +119,13 @@ export async function instanceTarget(
 }
 
 /**
- * A branch's failure in words about the branch: its preview's own answer while it starts
- * or is stopped, a branch gone, or the `sixb dev --branch` here not answering yet.
+ * A branch's failure in words about the branch: its preview not answering, or the
+ * `sixb dev --branch` here not answering yet.
  */
 export function branchFailure(error: unknown, target: InstanceTarget): unknown {
   if (target.kind === "production" || !(error instanceof CliError)) return error
 
   const { body } = error
-  const back = "Run 'sixb use production' to work on production meanwhile."
-
   if (target.kind === "here" && body.code === "api_unreachable") {
     return new CliError(
       {
@@ -149,46 +147,21 @@ export function branchFailure(error: unknown, target: InstanceTarget): unknown {
       EXIT_API
     )
   }
-  if (target.kind !== "branch" || body.code !== "http_error") return error
+  if (target.kind !== "branch") return error
 
-  // Production's answers on the preview host (`branch-preview.ts`), in words about the branch.
-  const again = "Try again in a moment: 'sixb branches' says how it stands."
-  const said = (message: string, hint: string) =>
-    new CliError(
-      {
-        code: "branch_unavailable",
-        ...(body.status ? { status: body.status } : {}),
-        message,
-        hint,
-      },
-      EXIT_API
-    )
+  // Its web server is down, or nothing serves its address any more.
+  const down = body.status === 502 || body.status === 504 || body.code === "api_unreachable"
+  if (!down) return error
 
-  if (body.status === 404 && body.message === "No branch runs here.") {
-    return said(
-      `${target.branch} is no longer next to production.`,
-      `Run 'sixb branches create ${target.branch}' to create it again. ${back}`
-    )
-  }
-  if (body.status === 503 && body.message.startsWith("This branch isn't running")) {
-    return said(
-      `${target.branch} isn't running in its sandbox.`,
-      `Run 'sixb branches start ${target.branch}' to start it. ${back}`
-    )
-  }
-  if (body.status === 503 && body.message.startsWith("This branch's copy")) {
-    return said(
-      `Production could not copy its data for ${target.branch}'s preview.`,
-      `Run 'sixb branches start ${target.branch}' to have it copied again. ${back}`
-    )
-  }
-  if (body.status === 503 && body.message.startsWith("The branch is starting")) {
-    return said(`${target.branch} is starting in production.`, again)
-  }
-  if (body.status === 502 || body.status === 504) {
-    return said(`${target.branch} did not answer.`, again)
-  }
-  return error
+  return new CliError(
+    {
+      code: "branch_unavailable",
+      ...(body.status ? { status: body.status } : {}),
+      message: `${target.branch}'s preview did not answer at ${target.baseUrl}.`,
+      hint: `Run 'sixb branches' to see whether it is still deployed. Run 'sixb use production' to work on production meanwhile.`,
+    },
+    EXIT_API
+  )
 }
 
 /** What `sixb use` answers. */
@@ -425,8 +398,8 @@ export async function exchangeCode(input: {
   const text = await response.text()
   const answer = parseJson(text) as { token?: unknown; expiresAt?: unknown; error?: unknown }
   if (!response.ok || typeof answer.token !== "string" || typeof answer.expiresAt !== "string") {
-    // The preview's own words, when it gave some: "The branch is starting. Reload in a moment."
-    // Never an answer that went through: it may hold a token.
+    // The preview's own words, when it gave some. Never an answer that went through: it may hold a
+    // token.
     const words = response.ok ? "" : text.trim().slice(0, 300)
     const reason = typeof answer.error === "string" ? answer.error : words
     throw new CliError(

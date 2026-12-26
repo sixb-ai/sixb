@@ -15,16 +15,13 @@ export interface Requester {
 /** A branch as production lists it: what these commands read of it. */
 export interface BranchSummary {
   readonly name: string
-  /** Whether its sandbox runs it, or whether it is being deleted. */
-  readonly wanted: "running" | "stopped" | "deleted"
-  /** Where its sandbox's runtime is. */
-  readonly state: "stopped" | "starting" | "ready" | "failed"
-  readonly createdBy: Requester
+  /** The git branch's last push, as production read it; null while it knows of none. */
+  readonly remoteCommit: string | null
+  /** The commit its deployed preview runs, or null while none is deployed. */
+  readonly deployment: { readonly commit: string } | null
   readonly previewUrl: string | null
   /** Its copies of production: its preview's, each person's, each conversation's. */
   readonly copies: readonly CopySummary[]
-  /** Why its sandbox's runtime isn't serving, while it is failed. */
-  readonly error: { readonly message: string } | null
 }
 
 /** One runtime's copy of production on a branch. */
@@ -41,20 +38,16 @@ export interface CopySummary {
     | { readonly state: "ready"; readonly takenAt: string }
     | { readonly state: "failed"; readonly error: string }
     | { readonly state: "deleting" }
+  /** What it adds to production's database, in bytes: null while it isn't known. */
+  readonly sizeBytes: number | null
   /** The runtime on it now. */
   readonly runtime: { readonly userId: string; readonly machine: string } | null
 }
 
-/** The copy the branch's preview runs on, or null when it has no preview. */
-export function previewCopy(branch: BranchSummary): CopySummary | null {
-  return branch.copies.find((copy) => copy.holder.kind === "preview") ?? null
-}
-
-/** Production's branches, and what it lacks to branch its data or to run one in a sandbox. */
+/** Production's branches, and what it lacks to branch its data. */
 export interface BranchListing {
   readonly branches: readonly BranchSummary[]
   readonly unavailable: { readonly message: string } | null
-  readonly sandboxUnavailable: { readonly message: string } | null
   readonly now: string
 }
 
@@ -63,16 +56,8 @@ export interface BranchesApi {
   /** Who is signed in. */
   readonly userId: string | null
   list(): Promise<BranchListing>
-  /** Creates the branch's preview: production copies its data. One that exists stays as it is. */
-  create(name: string): Promise<BranchSummary>
-  /** Starts the branch's preview: its sandbox runs its pushed git branch. */
-  start(name: string): Promise<BranchSummary>
-  /** Stops its preview: its data stays. */
-  stop(name: string): Promise<BranchSummary>
-  /** Gives its preview a new copy of production's data. */
-  refresh(name: string): Promise<BranchSummary>
-  /** Deletes the branch, with all of its copies. */
-  delete(name: string): Promise<BranchSummary>
+  /** Deletes the branch: all of its copies, everyone's. */
+  delete(name: string): Promise<void>
   signIn(name: string): Promise<{ readonly url: string }>
   /** A one-time code for a branch CLI token, and the branch's origin to trade it on. */
   signInCli(name: string): Promise<{ readonly origin: string; readonly code: string }>
@@ -93,39 +78,8 @@ export async function productionBranches(api: ApiClient): Promise<BranchesApi> {
       return (await answer(api.get("/api/branches"), "list the branches")) as BranchListing
     },
 
-    async create(name) {
-      return (await answer(
-        api.post("/api/branches", { name }),
-        "create the branch"
-      )) as BranchSummary
-    },
-
-    async start(name) {
-      return (await answer(
-        api.post("/api/branches/start", { name }),
-        "start the branch"
-      )) as BranchSummary
-    },
-
-    async stop(name) {
-      return (await answer(
-        api.post("/api/branches/stop", { name }),
-        "stop the branch"
-      )) as BranchSummary
-    },
-
-    async refresh(name) {
-      return (await answer(
-        api.post("/api/branches/refresh", { name }),
-        "refresh the branch"
-      )) as BranchSummary
-    },
-
     async delete(name) {
-      return (await answer(
-        api.delete("/api/branches", { name }),
-        "delete the branch"
-      )) as BranchSummary
+      await answer(api.delete("/api/branches", { name }), "delete the branch")
     },
 
     async signIn(name) {
@@ -221,9 +175,6 @@ function refusal(doing: string, error: CliError): CliError {
       code,
       status,
       message: `Production would not ${doing}: ${plain(reason)}`,
-      ...(reason.includes("start it first")
-        ? { hint: "Run 'sixb branches start', or run the branch here with 'sixb dev --branch'." }
-        : {}),
     },
     EXIT_API
   )

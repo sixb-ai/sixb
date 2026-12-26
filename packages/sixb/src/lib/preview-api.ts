@@ -1,6 +1,6 @@
 import {
   closeBranchPreview,
-  createBranch,
+  createBranchPreview,
   type OpenBranchPreviewResponses,
   openBranchPreview,
   reportBranchPreviewDeployed,
@@ -36,7 +36,11 @@ export async function productionPreviews(): Promise<PreviewsApi> {
 
   return {
     async create(name, signal) {
-      const result = await createBranch({ client, body: { name }, ...(signal ? { signal } : {}) })
+      const result = await createBranchPreview({
+        client,
+        body: { name },
+        ...(signal ? { signal } : {}),
+      })
       answer(result, "copy its data")
     },
 

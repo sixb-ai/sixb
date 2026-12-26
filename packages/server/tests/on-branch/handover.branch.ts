@@ -172,7 +172,7 @@ describe("a branch's handover", () => {
 
   // The branch is signed into by the handover alone: its project's own strategy signs nobody in.
   // The project signs people in through its identity provider; on the branch, nobody is sent
-  // there. Keeping the project's strategy on a hosted branch (`runtime/host.ts`) turns this red.
+  // there. Keeping the project's strategy on a branch (`runtime/host.ts`) turns this red.
   test("signs nobody in any other way", async () => {
     const started: unknown[] = []
     const strategy: OidcAuthStrategy = {

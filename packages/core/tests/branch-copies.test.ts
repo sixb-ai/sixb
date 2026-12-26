@@ -205,19 +205,20 @@ describe("whose copy it is", () => {
   // (`branches/people.ts`): the three share one, and each writes over the others' data.
   test("a branch's preview, and each person on it, have one each", async () => {
     const { host, storage } = await deploy()
-    const [preview] = (await as(host).create(NAME)).copies
+    const preview = await as(host).previews.create(NAME)
 
     const bo = await as(host).copies.create(NAME)
     const ada = await as(host, "usr_ada").copies.create(NAME)
     const boAgain = await as(host).copies.create(NAME)
 
-    expect(preview?.holder).toEqual({ kind: "preview" })
+    expect(preview.holder).toEqual({ kind: "preview" })
     expect(bo).toEqual({
       name: expect.stringMatching(/^feature\/invoices@[0-9a-f]{8}$/),
       branch: NAME,
       holder: { kind: "person", userId: "usr_bo" },
       requestedBy: { type: "user", id: "usr_bo" },
       data: { state: "copying", startedAt: null },
+      sizeBytes: null,
       runtime: null,
       createdAt: NOW,
       lastUsedAt: NOW,
@@ -226,7 +227,37 @@ describe("whose copy it is", () => {
     expect(boAgain.name).toBe(bo.name)
 
     const names = (await storage.hostedBranches.listCopies({ projectId })).map(({ name }) => name)
-    expect(names).toEqual([preview!.name, bo.name, ada.name].sort())
+    expect(names).toEqual([preview.name, bo.name, ada.name].sort())
+  })
+
+  // A copy that is being made or dropped has its tables locked, and no size worth saying. Guard check:
+  // ask `sizes` for every copy in `sizesOf` (`branches/execution.ts`).
+  test("is listed with what each ready copy adds to production's database", async () => {
+    const { host, storage } = await deploy()
+    const bo = await as(host).copies.create(NAME)
+    const ada = await as(host, "usr_ada").copies.create(NAME)
+    await storage.hostedBranches.updateCopy(
+      { projectId, name: bo.name, at: NOW },
+      { takenAt: NOW, attempt: null }
+    )
+
+    const measured: (readonly string[])[] = []
+    Object.assign(storage.branches!, {
+      sizes: async (names: readonly string[]) => {
+        measured.push(names)
+        return new Map(names.map((name) => [name, 8_000_000]))
+      },
+    })
+
+    const [branch] = await as(host).list()
+    const sizes = branch?.copies.map((copy) => [copy.name, copy.sizeBytes])
+    expect(sizes?.sort()).toEqual(
+      [
+        [bo.name, 8_000_000],
+        [ada.name, null],
+      ].sort()
+    )
+    expect(measured).toEqual([[bo.name]])
   })
 
   // The person and their agent work side by side: neither meets what the other writes. Guard check:
@@ -324,8 +355,7 @@ describe("asking for a copy", () => {
     expect(await storage.jobs.claimNext({ projectId, kinds: ["branch.copy"] })).toBeNull()
 
     const { name } = await as(host).copies.create(NAME)
-    // Nothing runs a branch someone only works on.
-    expect(await as(host).get(NAME)).toMatchObject({ wanted: "stopped", state: "stopped" })
+    expect((await as(host).get(NAME))?.copies).toMatchObject([{ name }])
     expect(await copyJob(storage, name)).toMatchObject({
       state: "waiting",
       payload: { copy: name },
@@ -432,23 +462,17 @@ describe("asking for a copy", () => {
     expect(await storage.hostedBranches.list({ projectId })).toEqual([])
   })
 
-  test("is refused for a branch being deleted, a name git refuses and one too long to copy", async () => {
+  test("is refused for a name git refuses, and one too long to copy", async () => {
     const { host, storage } = await deploy()
-    const branches = as(host)
-    await branches.create(NAME)
-    await branches.delete(NAME)
 
     for (const [branch, why] of [
-      [NAME, `Branch '${NAME}' is being deleted. Create it again once it is gone.`],
       ["my branch", 'Invalid branch name "my branch"'],
       // A branch name of its own, and not once its copy's id follows.
       ["x".repeat(250), "is too long to copy production for: shorten it."],
     ] as const) {
-      expect(String(await refusalOf(branches.copies.create(branch)))).toContain(why)
+      expect(String(await refusalOf(as(host).copies.create(branch)))).toContain(why)
     }
-    expect((await storage.hostedBranches.list({ projectId })).map(({ name }) => name)).toEqual([
-      NAME,
-    ])
+    expect(await storage.hostedBranches.list({ projectId })).toEqual([])
   })
 })
 
@@ -667,23 +691,6 @@ describe("refreshing a copy", () => {
     expect((await copyJob(storage, name))?.state).toBe("waiting")
     expect((await copies.open(NAME, { machine: "bo-laptop" })).status).toBe("waiting")
   })
-
-  // Two runtimes of a branch never share a copy, so what one is asked never reaches the other.
-  // Guard check: ask for every copy of the branch in `wantPreview` (`branches/execution.ts`).
-  test("of the preview, or stopping it, leaves a person's as it is", async () => {
-    const { host, storage } = await deploy()
-    await as(host, "usr_ada").create(NAME)
-    await workerDoesJob(storage)
-    const name = await madeCopy(host, storage)
-    const runtime = opened(await as(host).copies.open(NAME, { machine: "bo-laptop" }))
-    const before = await copyRow(storage, name)
-
-    await as(host, "usr_ada").refresh(NAME)
-    await as(host, "usr_ada").stop(NAME)
-
-    expect(await copyRow(storage, name)).toEqual(before)
-    await as(host).copies.keepOpen(runtime)
-  })
 })
 
 describe("closing a copy", () => {
@@ -789,11 +796,11 @@ describe("deleting a copy", () => {
   // (`branches/copy-execution.ts`): the preview's data goes, and its branch waits for none.
   test("refuses the preview's, and one there is not", async () => {
     const { host } = await deploy()
-    const [preview] = (await as(host).create(NAME)).copies
+    const preview = await as(host).previews.create(NAME)
 
-    const refused = await refusalOf(as(host).copies.delete(preview!.name))
+    const refused = await refusalOf(as(host).copies.delete(preview.name))
     expect(String(refused)).toContain(
-      `'${preview!.name}' is the copy the preview of '${NAME}' runs on: delete the branch.`
+      `'${preview.name}' is the copy the preview of '${NAME}' runs on: take the preview down with \`sixb deploy --destroy-preview ${NAME}\`, or delete the branch.`
     )
     expect((await as(host).get(NAME))?.copies[0]?.data.state).toBe("copying")
 

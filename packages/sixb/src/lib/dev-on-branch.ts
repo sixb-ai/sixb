@@ -62,11 +62,6 @@ const PRODUCTION_ADDRESS_ENV: ReadonlySet<string> = new Set([
 export interface DevBranchSession {
   /** The git branch this computer runs. */
   readonly name: string
-  /**
-   * Whether this computer still has its copy, as production says now: asked when the dev process
-   * starts failing, which may be the copy going away.
-   */
-  confirm(): Promise<boolean>
   /** Variables every dev process starts with, over the supervisor's own: undefined for without. */
   readonly env: Readonly<Record<string, string | undefined>>
   /**
@@ -216,7 +211,6 @@ export async function openDevBranch(input: OpenDevBranchInput): Promise<DevBranc
 
     return {
       name,
-      confirm: () => kept.confirm(),
       env: childEnv(opened, values, key),
       signIn: (apiOrigin) => handOver({ apiOrigin, key, person: opened.person }),
       serving: async (apiOrigin) => {

@@ -144,7 +144,7 @@ branch's login, and connects to nothing itself.
 
 What the budget leaves out: a branch copy's lanes, each a connection as production's login and one
 as the branch's own. `copyLanesFor` sizes them from the pool, so that the two copies a process
-runs at once open no more than it holds: 1 lane on a worker, 4 from a pool of 16. The first lane's
+runs at once by default open no more than it holds: 1 lane on a worker, 4 from a pool of 16. The first lane's
 login connection also holds the lock that keeps the branch to one creation, so a copy takes nothing
 from the pool for as long as it lasts. The lake's copy holds up to 2 catalog connections beside them.
 
@@ -526,6 +526,9 @@ A copy holds 2 connections a lane: one as production's login, one as the branch'
 `loading` until the copy finished: `list` leaves it out, `open` refuses it, and the next `create`
 drops it and starts again. A copy that fails drops the schema and the role. A session advisory lock
 keeps two processes from creating the same branch at once.
+
+**Sizes.** `sizes` sums `pg_total_relation_size` over a branch's tables. It takes each table's lock, so
+it gives up after 500 ms, and says no size rather than wait for a branch's migration.
 
 **Dropping** closes the storages `open` returned here, then ends the login, so nothing connects
 again, and the sessions it still has elsewhere, and drops the schema and the role. Another session

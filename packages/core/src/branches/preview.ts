@@ -1,48 +1,15 @@
 import { getDomain } from "tldts"
 import { RuntimeError } from "../runtime/errors"
-import type { HostedBranchRecord } from "../storage/branches"
 
 /** Where deployed previews are served, which `sixb deploy` tells production. */
 export const PREVIEW_DOMAIN_ENV = "SIXB_PREVIEW_DOMAIN"
 
-/** The origin a deployed preview is served at, `sixb deploy --preview`'s. */
+/**
+ * Where a branch's preview is served: an origin of its own, never production's, so the branch's
+ * code never runs where it could call production's API with a viewer's cookies.
+ */
 export function deployedPreviewOrigin(namespace: string, previewDomain: string): string {
   return `https://${namespace}.${previewDomain}`
-}
-
-/**
- * Where people reach a branch production runs: an origin of its own, never production's, so the
- * branch's code never runs where it could call production's API with a viewer's cookies. Under
- * the deployment's preview domain when it has one (`<namespace>.<preview domain>`, which
- * production's server forwards to the branch), else at its sandbox's own URL.
- */
-export function branchPreviewOrigin(
-  branch: Pick<HostedBranchRecord, "namespace" | "url">,
-  previewDomain: string | null
-): string | null {
-  if (previewDomain) return deployedPreviewOrigin(branch.namespace, previewDomain)
-  return branch.url ? new URL(branch.url).origin : null
-}
-
-/**
- * What a request's host is under the preview domain: a branch's namespace for `<namespace>.<preview
- * domain>`, `"other"` for any other host there (the bare domain, nested labels), or null for a
- * host outside it, which is production's. A trailing dot and a port change nothing.
- */
-export function previewNamespaceOf(
-  host: string | null,
-  previewDomain: string | null
-): string | "other" | null {
-  if (!host || !previewDomain) return null
-
-  const name = host.toLowerCase().replace(/:\d+$/, "").replace(/\.$/, "")
-  if (name === previewDomain) return "other"
-
-  const suffix = `.${previewDomain}`
-  if (!name.endsWith(suffix)) return null
-
-  const label = name.slice(0, -suffix.length)
-  return /^[a-z0-9-]+$/.test(label) ? label : "other"
 }
 
 const HOSTNAME =

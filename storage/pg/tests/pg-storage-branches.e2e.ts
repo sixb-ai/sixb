@@ -414,6 +414,36 @@ describe("PostgresStorage branches", () => {
     TIMEOUT_MS
   )
 
+  // Red check: drop the lock timeout from `sizes`: the list of branches waits for the migration.
+  test(
+    "sizes says what each branch adds to the database, and waits for no lock",
+    async () => {
+      const { storage } = await createTestStorage()
+      const migration = await sqlOf(storage).reserve()
+      try {
+        const [first, second] = ["feature/churn", "feature/invoices"]
+        await storage.branches!.create(first!)
+        await storage.branches!.create(second!)
+        const schema = branchSchemaName("sixb_test", second!)
+        await migration.unsafe(
+          `CREATE TABLE ${schema}.filler AS SELECT repeat(md5(i::text), 32) AS text FROM generate_series(1, 2000) AS i`
+        )
+
+        const sizes = await storage.branches!.sizes!([first!, second!, "feature/none"])
+        expect([...sizes.keys()].sort()).toEqual([first!, second!])
+        expect(sizes.get(second!)! - sizes.get(first!)!).toBeGreaterThan(2_000_000)
+
+        await migration.unsafe(`BEGIN; LOCK TABLE ${schema}.objects IN ACCESS EXCLUSIVE MODE`)
+        expect((await storage.branches!.sizes!([first!, second!])).size).toBe(0)
+        await migration.unsafe("ROLLBACK")
+      } finally {
+        migration.release()
+        await dispose(storage)
+      }
+    },
+    TIMEOUT_MS
+  )
+
   // `pg_dump` reads every schema of the database under one transaction: a copy that expired during
   // the night's backup once ended it, and one that waits in line for its tables makes a parallel dump
   // give up. Red check: drop `#isRead` from `#dropSchemaAndRole`: the backup finds the drop waiting.

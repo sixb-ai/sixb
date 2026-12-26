@@ -61,9 +61,9 @@ const ROLE_CONNECTIONS: Readonly<Record<ProcessRole, number>> = {
 const DEFAULT_CONNECTIONS = 20
 
 /**
- * A process on a branch, whatever its role: a hosted branch's `sixb dev`, or `sixb dev --branch` on
- * a developer's computer. Both reach production's database, where the branch is a schema, so each
- * running branch counts beside production's own processes. The project's own storage and lake only
+ * A process on a branch, whatever its role: each of a deployed preview's, or `sixb dev --branch` on a
+ * developer's computer. Both reach production's database, where the branch's copy is a schema, so
+ * each counts beside production's own processes. The project's own storage and lake only
  * open the copy there: they connect to nothing.
  *
  * `SIXB_DB_CONNECTIONS` does not move it: a branch runs with production's values, and that one is
