@@ -84,8 +84,8 @@ to do instead (`refusals.ts`). Nothing turned off is a silent no-op. The HTTP AP
   branch or another runtime of this one, no subscriber reads what the runtime publishes. Storage and events keep the project id: the branch's
   providers hold its data apart already, and its work waits in its own storage's rows.
 - Projection run ids are production's (`createProjectionRunId`): the copy holds production's applied
-  sources, so a branch dispatching a version production applied finds the run done
-  (`ProjectionRunDispatcher.dispatch`) and projects nothing again.
+  sources and the runs of its telemetry projections, so a branch dispatching a version production
+  applied finds it done (`ProjectionRunDispatcher.dispatch`) and projects nothing again.
 
 ## What core cannot see
 
