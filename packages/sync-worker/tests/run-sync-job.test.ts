@@ -6,6 +6,7 @@ import type {
   FileRef,
   JsonValue,
   LakeStorage,
+  SixbBranch,
   SyncDefinition,
 } from "@sixb/core"
 import {
@@ -86,6 +87,7 @@ function createRuntime(options: {
   blobStorage?: BlobStorage
   client?: unknown
   onConnect?: () => Promise<void> | void
+  branch?: SixbBranch
 }): TestRuntime {
   const storage = options.storage ?? new InMemoryStorage()
   const lakeStorage = options.lakeStorage ?? new InMemoryLakeStorage()
@@ -107,6 +109,7 @@ function createRuntime(options: {
 
   return {
     id: "project-1",
+    branch: options.branch ?? null,
     storage,
     syncRunsStorage: storage.syncRuns,
     lakeStorage,
@@ -549,6 +552,138 @@ describe("runSyncJob", () => {
     })
     expect(seenCheckpoint).toEqual({ cursor: "cursor-1" })
     expect(run?.checkpoint).toEqual(storedErpCheckpoint({ cursor: "cursor-2" }))
+  })
+
+  describe("an append sync on a branch", () => {
+    /** Tickets read from a till that issued `issued`, by a sync that remembers the last one it read. */
+    function tillSync(issued: number[], mode: "append" | "snapshot" = "append") {
+      return defineSync("sync-tickets", { mode })
+        .checkpoint<{ last: number }>()
+        .from(erpDb)
+        .read(async (_client, { checkpoint, setCheckpoint }) => {
+          const found = issued.filter((ticket) => ticket > (checkpoint?.last ?? 0))
+          if (found.length > 0) setCheckpoint({ last: found.at(-1)! })
+          return found.map((ticket) => ({ orderId: String(ticket) }))
+        })
+        .intoDataset(rawSingleDataset)
+    }
+
+    /** Production's runs up to the copy of its storage, then those up to the copy of its lake. */
+    async function branched(runs: {
+      readonly before: number[][]
+      readonly between: number[][]
+      readonly mode?: "append" | "snapshot"
+    }) {
+      const issued: number[] = []
+      const sync = tillSync(issued, runs.mode)
+      const production = createRuntime({ sync })
+      let ran = 0
+      // Each write at a time of its own: the lake lists versions by it.
+      let minute = 0
+      const tick = () => {
+        minute += 1
+        setSystemTime(new Date(Date.UTC(2026, 11, 26, 10, minute)))
+      }
+      const run = async (runtime: TestRuntime, tickets: readonly number[]) => {
+        issued.push(...tickets)
+        ran += 1
+        tick()
+        await runSyncJob({ runtime, job: { id: `run-${ran}`, syncId: sync.id } }).catch(() => {})
+        return runtime.syncRunsStorage.getById({ projectId: runtime.id, id: `run-${ran}` })
+      }
+
+      for (const tickets of runs.before) await run(production, tickets)
+      await production.storage.branches!.create("feature/tickets")
+      for (const tickets of runs.between) await run(production, tickets)
+
+      const branch = createRuntime({
+        sync,
+        branch: { name: "feature/tickets", copy: "feature/tickets@1a2b3c4d" },
+        storage: await production.storage.branches!.open("feature/tickets"),
+        lakeStorage: production.lakeStorage,
+      })
+      const held = async () =>
+        (await collectRows(branch.lakeStorage.readRows({ datasetId: rawSingleDataset.id })))
+          .map((row) => Number(row.orderId))
+          .sort()
+      return {
+        run: (tickets: readonly number[]) => run(branch, tickets),
+        held,
+        /** Another writer of the dataset adds `count` versions, each a ticket of its own. */
+        async othersWrite(count: number) {
+          for (let ticket = 1_001; ticket <= 1_000 + count; ticket += 1) {
+            tick()
+            const write = await branch.lakeStorage.beginWrite({
+              dataset: rawSingleDataset,
+              mode: "append",
+              producer: { kind: "sync", id: "sync-refunds", runId: `refunds-${ticket}` },
+            })
+            await write.writeRows([{ orderId: String(ticket) }])
+            await write.commit()
+          }
+        },
+      }
+    }
+
+    // Guard check: compare with the run that wrote the newest version instead of the version the copied
+    // run ended on, in `assertCopyHoldsPosition`: the copy knows production's last run alone, which wrote
+    // nothing, and the branch is refused.
+    test.each([
+      ["wrote rows", [[1, 2]]],
+      ["found nothing new", [[1, 2], [], []]],
+    ])("goes on from production's last run when it %s", async (_case, before) => {
+      const { run, held } = await branched({ before, between: [] })
+
+      expect(await run([3])).toMatchObject({ status: "succeeded", rowsRead: 1 })
+      expect(await run([])).toMatchObject({ status: "succeeded", rowsRead: 0 })
+      expect(await run([4])).toMatchObject({ status: "succeeded", rowsRead: 1 })
+      expect(await held()).toEqual([1, 2, 3, 4])
+    })
+
+    // Guard check: take any producer for the sync's own in `assertCopyHoldsPosition`: a dataset several
+    // syncs write is refused on every branch.
+    test("goes on when only others wrote the dataset since", async () => {
+      const { run, othersWrite } = await branched({ before: [[1]], between: [] })
+      await othersWrite(2)
+
+      expect(await run([2])).toMatchObject({ status: "succeeded", rowsRead: 1 })
+    })
+
+    // Guard check: read the 200 newest versions alone in `newestVersions` (core,
+    // `datasets/produced-version.ts`): production's run is past them, and its ticket is added twice.
+    test("is refused however many versions others added since", async () => {
+      const { run, othersWrite } = await branched({ before: [[1]], between: [[2]] })
+      await othersWrite(250)
+
+      expect(await run([3])).toMatchObject({ status: "failed", error: { code: "branch.refused" } })
+    })
+
+    // Guard check: drop the mode from `assertCopyHoldsPosition`: a sync that replaces the rows it reads
+    // again is refused for nothing.
+    test("is the only one refused: a snapshot runs all the same", async () => {
+      const { run } = await branched({ before: [[1]], between: [[2]], mode: "snapshot" })
+
+      expect(await run([3])).toMatchObject({ status: "succeeded" })
+    })
+
+    // Guard check: drop `assertCopyHoldsPosition` from `commitRun`: the branch reads from the older
+    // position, and the dataset holds the last ticket twice.
+    test.each([
+      ["had a checkpoint", [[1]]],
+      ["had read nothing yet", [[]]],
+      ["had never run", []],
+    ])("is refused when production added rows as its data was copied, and %s", async (_case, before) => {
+      const { run, held } = await branched({ before, between: [[2]] })
+      const rows = await held()
+
+      const refused = await run([3])
+
+      expect(refused).toMatchObject({ status: "failed", error: { code: "branch.refused" } })
+      expect(refused?.error?.message).toContain(
+        "production ran sync 'sync-tickets' while its data was copied"
+      )
+      expect(await held()).toEqual(rows)
+    })
   })
 
   test("streams ordered merge changes and stores the successful checkpoint", async () => {

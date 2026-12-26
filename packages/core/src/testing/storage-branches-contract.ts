@@ -16,6 +16,7 @@ import {
 } from ".."
 import { InMemoryBlobStorage } from "../blob-storage"
 import { InMemoryBroker } from "../broker"
+import { captureSixbFailure } from "../errors/internal"
 import { restoreTrustedPrimitiveExecutionScope } from "../execution/durable"
 import { InMemoryLakeStorage } from "../lake-storage"
 import { createOntologyMaterializer, ProjectionRegistry } from "../materializer"
@@ -23,10 +24,12 @@ import type { Branches } from "../provider-branches"
 import { migrateStorage } from "../storage/migrations"
 import type { OntologyMigrationStorage } from "../storage/ontology/migrations"
 import type { ProjectionRunClaim } from "../storage/projection-runs"
+import { SYNC_RUN_FAILURE_CODES } from "../storage/sync-runs"
 import type { Storage } from "../storage/types"
 import { withBranchLogins } from "./branch-logins"
 import { createTestSixb } from "./execution"
 import { reclaimTestProjectionRun, startTestProjectionRun } from "./projection-execution"
+import { startTestSyncRun } from "./sync-execution"
 
 export interface StorageBranchesContractSuiteOptions<TStorage extends Storage> {
   /** Production's storage for one test: migrated, holding no project yet, with `branches`. */
@@ -481,6 +484,48 @@ export function runStorageBranchesContractSuite<TStorage extends Storage>(
       timeout
     )
 
+    // Reproduce, in the provider's copy: leave the sync runs behind, and the branch's first run reads
+    // its source from the start. Copy them all, and it goes on from a connected account's position,
+    // or holds a run production still works on.
+    test(
+      "a sync goes on from its last run that succeeded, and brings none of the others",
+      async () => {
+        await withStorage(async (production, branches) => {
+          await seed(production)
+          await endSync(production, "tickets-1", { status: "succeeded", cursor: "a" })
+          await endSync(production, "tickets-2", { status: "succeeded", cursor: "b" })
+          await endSync(production, "tickets-3", { status: "failed" })
+          await endSync(production, "posts-1", { status: "succeeded", cursor: "c", account: "ada" })
+          await startSync(production, "tickets-4")
+
+          await branches.create("feature/churn")
+          const branch = await branches.open("feature/churn")
+
+          const { runs } = await branch.syncRuns!.list({ projectId: PROJECT })
+          expect(runs).toMatchObject([
+            {
+              id: "tickets-2",
+              syncId: "tickets",
+              status: "succeeded",
+              checkpoint: { cursor: "b" },
+            },
+          ])
+
+          // The run is production's, its execution the copy's own.
+          expect(
+            await branch.executions.getById({ projectId: PROJECT, id: runs[0]!.executionId })
+          ).toMatchObject({ executor: { type: "kernel" } })
+
+          // The branch's next run is its own: production's stays where it was.
+          await endSync(branch, "tickets-4", { status: "succeeded", cursor: "branch" })
+          expect(
+            await production.syncRuns!.getById({ projectId: PROJECT, id: "tickets-4" })
+          ).toMatchObject({ status: "running" })
+        })
+      },
+      timeout
+    )
+
     // Reproduce: copy a migration run's `execution_id` as production's. The branch's batches then
     // cite an execution the branch doesn't hold, which PostgreSQL and SQLite refuse.
     test(
@@ -523,6 +568,52 @@ export function runStorageBranchesContractSuite<TStorage extends Storage>(
       timeout
     )
   })
+}
+
+/** Starts a run of the sync its id names, such as `tickets-1`. */
+function startSync(storage: Storage, id: string, account?: string) {
+  const [syncId] = id.split("-") as [string]
+  return startTestSyncRun(storage, {
+    projectId: PROJECT,
+    id,
+    syncId,
+    datasetId: `branch.${syncId}`,
+    mode: "append",
+    ...(account === undefined ? {} : { connectionId: account }),
+  })
+}
+
+async function endSync(
+  storage: Storage,
+  id: string,
+  end: {
+    readonly status: "succeeded" | "failed"
+    readonly cursor?: string
+    readonly account?: string
+  }
+): Promise<void> {
+  await startSync(storage, id, end.account)
+
+  await storage.syncRuns!.finish(
+    end.status === "failed"
+      ? {
+          projectId: PROJECT,
+          id,
+          status: "failed",
+          error: captureSixbFailure(new Error("The till is closed."), {
+            allowedCodes: SYNC_RUN_FAILURE_CODES,
+            defaultCode: "sync.execution_failed",
+          }),
+        }
+      : {
+          projectId: PROJECT,
+          id,
+          status: "succeeded",
+          rowsRead: 1,
+          output: { datasetId: `branch.${id.split("-")[0]}`, versionId: id },
+          checkpoint: { cursor: end.cursor! },
+        }
+  )
 }
 
 const meterOntology = new OntologyRegistry({ sources: [Customer, Invoice, Meter] })

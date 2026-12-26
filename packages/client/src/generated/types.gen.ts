@@ -7395,6 +7395,7 @@ export type ListSyncsResponses = {
           | "queue.enqueue_failed"
           | "sync.execution_failed"
           | "connector.authorization_required"
+          | "branch.refused"
         message: string
         retryable: boolean
         at: string
@@ -7519,6 +7520,7 @@ export type GetSyncResponses = {
           | "queue.enqueue_failed"
           | "sync.execution_failed"
           | "connector.authorization_required"
+          | "branch.refused"
         message: string
         retryable: boolean
         at: string
@@ -7609,6 +7611,7 @@ export type ListConnectorAccountsResponses = {
             | "queue.enqueue_failed"
             | "sync.execution_failed"
             | "connector.authorization_required"
+            | "branch.refused"
           message: string
           retryable: boolean
           at: string
@@ -7677,6 +7680,7 @@ export type ListConnectorConnectionSyncRunsResponses = {
           | "queue.enqueue_failed"
           | "sync.execution_failed"
           | "connector.authorization_required"
+          | "branch.refused"
         message: string
         retryable: boolean
         at: string
@@ -7768,6 +7772,7 @@ export type ListSyncRunsResponses = {
           | "queue.enqueue_failed"
           | "sync.execution_failed"
           | "connector.authorization_required"
+          | "branch.refused"
         message: string
         retryable: boolean
         at: string

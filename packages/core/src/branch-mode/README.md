@@ -2,10 +2,10 @@
 
 A branch runs a git branch's code on a copy of all of production's data, taken by someone holding
 `can.manage(project.source)`. It may hold anything production holds, and it reaches nothing
-outside it through Sixb: connectors, writebacks, effects, syncs, webhooks, emails and directory
-checks are refused here, in core, and cron runs only by hand; the project's configuration cannot
-turn that off. What the project's code reaches on its own is out of core's sight (see the last
-section).
+outside it through Sixb but what a sync reads: connectors elsewhere, writebacks, effects, webhooks,
+emails and directory checks are refused here, in core, and cron runs only by hand; the project's
+configuration cannot turn that off. What the project's code reaches on its own is out of core's
+sight (see the last section).
 
 ## Entering it
 
@@ -62,14 +62,15 @@ to do instead (`refusals.ts`). Nothing turned off is a silent no-op. The HTTP AP
 
 | On a branch | Where | Why |
 |---|---|---|
-| Every connector client refused: static clients, OAuth connection clients, their tokens and token refreshes | `ConnectorService` (`connectors/service.ts`) | Every client is made there, whoever asks: an action's writeback or effects, a sync, a workflow step, a webhook handler, an agent tool, a sandbox's source token from a connection. One place refuses them all. A source auth that calls its provider itself makes no client here (below) |
+| Every connector client but a sync's refused: static clients, OAuth connection clients, their tokens and token refreshes | `ConnectorService` (`connectors/service.ts`) | Every client is made there, whoever asks: an action's writeback or effects, a workflow step, a webhook handler, an agent tool, a sandbox's source token from a connection. One place refuses them all. A sync asks for its own (`connectForSync`): it is there to read, and keeping its `read` from writing is the project's job. A source auth that calls its provider itself makes no client here (below) |
 | Connecting, reauthorizing, disconnecting and revoking OAuth connections refused; listing stays | `refuseConnectionChanges` in `connectors/service.ts` | Connections belong to production |
 | An action's writeback never runs: its `.simulate()` answers in its place, or, without one, no reply, recorded as a `simulated` writeback | `runWritebackPhase` (`actions/run/writeback.ts`) | The writeback writes outside Sixb. Edits that read its reply cannot be declared without `.simulate()`: the builder's types require it after a writeback that returns a value. A simulated reply counts as a completed writeback: edits replay on it, past the run's deadline, as in production |
 | Action effects skipped, recorded as `skipped` on the run | `runActionEffects` (`actions/run/effects.ts`) | Effects notify people; a branch sends nothing |
-| Cron schedules off, with a startup notice; `sixb schedules run <id>` (`POST /api/schedules/:scheduleId/runs`, `sixb.schedules.run`) runs one now, and refuses one that starts a sync | `SixbHost.startMaintenance`, `SchedulesRuntime.run` | Nothing starts on its own clock. A sync's dispatch would refuse it only after the run was accepted, out of the caller's sight |
+| Cron schedules off, with a startup notice; `sixb schedules run <id>` (`POST /api/schedules/:scheduleId/runs`, `sixb.schedules.run`) runs one now, and refuses one that starts a sync of connected accounts | `SixbHost.startMaintenance`, `SchedulesRuntime.run` | Nothing starts on its own clock. That sync's dispatch would refuse it only after the run was accepted, out of the caller's sight |
 | Event schedules on | Orchestrator routes, untouched | Rule → workflow chains stay testable, inside the branch |
-| Syncs off: a trigger's dispatch and a requested run are refused | `SyncRunDispatcher.dispatch`, `requestSyncRun` | Production's data reaches the branch through the copy. The orchestrator reports a refused trigger to `onError` once and drops it |
-| A connector's settings and the sign-in's not asked for as the project loads, nor the key that seals OAuth connections; production refuses to start without them | `requireInProduction` (`required-settings.ts`), `resolveWebhookVerification`, `connectorCredentialProtector` | A branch uses none of them, and its code may add one production has no key for yet |
+| Syncs on, from the position the copy holds. One of connected accounts is refused, a trigger's dispatch and a requested run | `SyncRunDispatcher.dispatch`, `requestSyncRun` | A branch holds no connection: the run would succeed on nothing. The orchestrator reports a refused trigger to `onError` once and drops it |
+| An `append` sync refused when the copy holds rows past its position | `assertCopyHoldsPosition` (`packages/sync-worker/src/copied-position.ts`) | The lake is copied after the sync runs: rows production added in between would be added twice |
+| A connector's settings and the sign-in's not asked for as the project loads, nor the key that seals OAuth connections; production refuses to start without them | `requireInProduction` (`required-settings.ts`), `resolveWebhookVerification`, `connectorCredentialProtector` | A branch uses none of them but the keys of the syncs it runs, and its code may add one production has no key for yet |
 | Inbound webhooks refused before a run is admitted | `registerWebhookRoutes` (server) | Providers call production |
 | Directory checks off, and refused when called | `SixbHost.directoryPasses`, `AuthRuntime.checkDirectory` | They suspend people |
 | No invitation and no sign-in link emailed | `withoutEmails` in `auth/runtime.ts` | A branch's members are production's people |

@@ -23,7 +23,7 @@ takes `can.manage(project.source)`: grant it only to people trusted with all of 
 | Datasets (`@sixb/ducklake`) | A catalog of its own beside production's. It reads production's files in place and writes its own to a folder of its own |
 | Uploaded files | Read from production's storage in place; new ones go to a folder of its own |
 | Sessions, access tokens, connections, agent threads | Not taken: they stay in production |
-| Run history | Not taken, except for telemetry projections: their runs say which rows are already applied |
+| Run history | Not taken, except what goes on from it: the runs of telemetry projections, which say which rows are applied, and each sync's last one, which says where it stopped reading |
 
 Production gives each copy a **database login of its own**, which reads and writes that copy and
 nothing of production's. The runtime that opens the copy gets it. Refreshing the copy changes its
@@ -36,10 +36,11 @@ these refuses with a message that says why:
 
 | Off | Why |
 |---|---|
-| Connectors and syncs | A connector would first have to declare what it reads and writes. A branch reads what production ingested |
+| Connectors, outside a [sync](#run-a-sync) | A connector would first have to declare what it reads and writes |
+| Syncs of [connected accounts](../syncs/overview.md#sync-connected-accounts) | The accounts stay in production |
 | Action effects, emails | They reach a system outside the project |
 | Inbound webhooks | Providers call production |
-| Cron schedules | They run only when you run one: `sixb schedules run <id>` |
+| Cron schedules | They run only when you run one: `sixb schedules run <id>`. What it starts, syncs included, runs |
 | Access tokens and share links | A branch lets people in only through production's sign-in |
 
 An action's writeback is never called on a branch either: the action
@@ -135,6 +136,23 @@ $ sixb dev --branch
 - Your project's own `fetch` calls and the agent's web tools go out from your computer.
 - Plain `sixb dev` stays on your local dev data, and says once when the git branch is also a
   branch next to production.
+
+## Run a sync
+
+A sync reads its source on a branch as it does in production, when you run it:
+
+```bash
+sixb syncs run import-invoices   # after `sixb use feature/churn`
+```
+
+- [An event schedule](../schedules/overview.md) starts its syncs too, after an event of the branch's
+  own. Only the clock is off.
+- An [incremental sync](../syncs/incremental.md) reads on from where production stopped, so you get
+  what is new since the copy. Its rows and its checkpoint stay in your copy.
+- The run reads the real source, with production's key. **A sync whose `read` also writes there, such
+  as one that marks messages as read, does so from the branch too.**
+- An `"append"` sync says to take fresh data when production ran it at the moment your copy was made:
+  it would add those rows twice.
 
 ## Deploy a preview
 
@@ -245,4 +263,4 @@ nothing in production's storage.
 A `pg_dump` of production's database takes the copies with it: leave them out with
 `-N '*_branch_*'`. A copy a backup is reading is deleted once the backup is done.
 
-Not on a branch yet: syncs and connectors, PostgreSQL connection pooling.
+Not on a branch yet: connectors outside a sync, connected accounts, PostgreSQL connection pooling.

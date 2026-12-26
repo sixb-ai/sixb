@@ -19,10 +19,29 @@ export interface FindProducedVersionInput {
 }
 
 /**
+ * A dataset's versions, newest first, for as long as the caller asks: the window widens until it gets
+ * there. An answer of "no" that hadn't read that far could write the same data twice. One committed
+ * meanwhile may give a version twice, never leave one out.
+ */
+export async function* newestVersions(
+  lakeStorage: Pick<LakeStorage, "listVersions">,
+  datasetId: string
+): AsyncGenerator<DatasetVersion, void> {
+  let read = 0
+
+  for (let limit = LOOKUP_VERSIONS; ; limit *= 4) {
+    const versions = await lakeStorage.listVersions(datasetId, limit)
+    yield* versions.slice(read)
+
+    if (versions.length < limit) return
+    read = versions.length
+  }
+}
+
+/**
  * Whether a producer's commit landed, for one that cannot remember: a lake commit and the record
  * of it are not one transaction, so whoever takes over after a crash asks the lake. Reads the
- * dataset's newest versions back to `since`, widening the window until it gets there: an answer
- * of "no" that hadn't read that far could write the same data twice.
+ * dataset's versions back to `since`.
  */
 export async function findProducedVersion(
   input: FindProducedVersionInput
@@ -30,17 +49,12 @@ export async function findProducedVersion(
   const { datasetId, producer } = input
   const oldestPossible = input.since.getTime() - LOOKUP_CLOCK_SKEW_MS
 
-  for (let limit = LOOKUP_VERSIONS; ; limit *= 4) {
-    const versions = await input.lakeStorage.listVersions(datasetId, limit)
+  for await (const version of newestVersions(input.lakeStorage, datasetId)) {
+    if (isProducedBy(version, producer)) return version
 
-    for (const version of versions) {
-      if (isProducedBy(version, producer)) return version
-
-      if (version.createdAt.getTime() < oldestPossible) return null
-    }
-
-    if (versions.length < limit) return null
+    if (version.createdAt.getTime() < oldestPossible) return null
   }
+  return null
 }
 
 function isProducedBy(

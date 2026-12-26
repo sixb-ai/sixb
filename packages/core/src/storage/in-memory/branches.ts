@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto"
 import { assertBranchName, type Branches } from "../../provider-branches"
 import type { CreateExecutionInput } from "../executions/types"
+import { compareStartedAt } from "../run-listing"
+import type { SyncRunRecord } from "../sync-runs"
 import type { InMemoryStorage, InMemoryStorageSnapshot } from "."
 
 /**
@@ -53,7 +55,8 @@ export class InMemoryStorageBranches implements Branches<InMemoryStorage> {
  * Sixb derived from them. Every other store starts empty on purpose: a branch missing data is
  * visible, a branch holding a session or a credential is not.
  *
- * Run history goes with it, but for the telemetry projections' runs. Each other commit names the
+ * Run history stays behind, but for the telemetry projections' runs and each sync's last success,
+ * which says where the branch's first run reads on (`lastSyncRuns`). Each other commit names the
  * one execution `create` records instead of the one that made it, and so does a migration run
  * production left open, which the branch finishes on its copy.
  *
@@ -175,7 +178,7 @@ export function branchSnapshot(
     aiCosts: empty.aiCosts,
     aiLimits: empty.aiLimits,
     actionRuns: empty.actionRuns,
-    syncRuns: empty.syncRuns,
+    syncRuns: { ...empty.syncRuns, runs: lastSyncRuns(production, copyExecutionId) },
     pipelineRuns: empty.pipelineRuns,
     workflowRuns: empty.workflowRuns,
     webhookRuns: empty.webhookRuns,
@@ -194,16 +197,56 @@ export function branchSnapshot(
   }
 }
 
-/** The projects whose commits a snapshot holds: each gets the copy's execution. */
-export function committedProjects(snapshot: InMemoryStorageSnapshot): readonly string[] {
-  return [...new Set([...snapshot.ontology.commitsById.values()].map((commit) => commit.projectId))]
+/**
+ * The last run of each sync that succeeded: it holds the checkpoint the sync's next run reads from.
+ * Without it, a branch's first run would read its source from the start, and append every row the
+ * copy already holds. Each names an execution of the copy's. The runs of connected accounts stay
+ * behind with their connections.
+ */
+function lastSyncRuns(
+  production: InMemoryStorageSnapshot,
+  copyExecutionId: string
+): Map<string, SyncRunRecord> {
+  const last = new Map<string, [key: string, run: SyncRunRecord]>()
+
+  for (const [key, run] of production.syncRuns.runs) {
+    if (run.status !== "succeeded" || run.connectionId !== undefined) continue
+
+    const sync = JSON.stringify([run.projectId, run.syncId])
+    const kept = last.get(sync)
+    if (!kept || compareStartedAt(run, kept[1], "desc") < 0) last.set(sync, [key, run])
+  }
+
+  return new Map(
+    [...last.values()].map(([key, run]) => [
+      key,
+      { ...run, executionId: `${copyExecutionId}:${run.id}` },
+    ])
+  )
+}
+
+/** The executions the copy records: one in each project with commits, and one for each sync run. */
+export function branchCopyExecutions(
+  copied: InMemoryStorageSnapshot,
+  copyExecutionId: string
+): readonly CreateExecutionInput[] {
+  const projects = new Set(
+    [...copied.ontology.commitsById.values()].map((commit) => commit.projectId)
+  )
+
+  return [
+    ...[...projects].map((projectId) => branchCopyExecution(projectId, copyExecutionId)),
+    ...[...copied.syncRuns.runs.values()].map((run) =>
+      branchCopyExecution(run.projectId, run.executionId)
+    ),
+  ]
 }
 
 /**
  * The execution a branch's copied commits name: the kernel operation that loads a branch's data.
  * The executions that made them are run history, which a branch starts without.
  */
-export function branchCopyExecution(projectId: string, executionId: string): CreateExecutionInput {
+function branchCopyExecution(projectId: string, executionId: string): CreateExecutionInput {
   const operation = { type: "storage.createBranch", copyId: executionId } as const
   return {
     id: executionId,

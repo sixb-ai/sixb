@@ -1,12 +1,19 @@
 import type { ExecutionStorage } from "@sixb/core/storage"
 import { createPostgresMigrator, postgresStorageMigrations, quoteIdent } from "../migrations"
 import { ensureObjectPartition } from "../objects/partitions"
+import { literal } from "../objects/sql-text"
 import type { ReservedSQL, SQL } from "../pg-client"
-import { withReservedPgConnection } from "../transactions"
-import { PG_BRANCH_COPIED_TABLES, type PgBranchReplacement, telemetryExecutions } from "./tables"
+import { runPgTransactionOn, withReservedPgConnection } from "../transactions"
+import {
+  PG_BRANCH_COPIED_TABLES,
+  PG_BRANCH_SYNC_RUNS,
+  type PgBranchCopiedTable,
+  type PgBranchReplacement,
+  telemetryExecutions,
+} from "./tables"
 
 /**
- * Copies production's data into a branch's schema, in four steps:
+ * Copies production's data into a branch's schema, in five steps:
  *
  * 1. As the branch's role: this storage's migrations, so the schema is production's at this code
  *    version, and the partitions of `objects` production has. Then the copied tables lose their
@@ -19,6 +26,7 @@ import { PG_BRANCH_COPIED_TABLES, type PgBranchReplacement, telemetryExecutions 
  * 3. As production's login: identity sequences continue from production's.
  * 4. As the branch's role, on parallel lanes: the indexes again, then the foreign keys, which
  *    check every copied row, then `ANALYZE`.
+ * 5. As production's login: where each sync stopped reading, as of then (`copySyncRuns`).
  *
  * Production's own query indexes are not copied: the branch's runtime prepares its own.
  */
@@ -109,6 +117,45 @@ export async function copyIntoBranch(input: PgBranchCopyInput): Promise<void> {
       await connection.unsafe(`ANALYZE ${table}`)
     })
   )
+
+  await copySyncRuns(input, production, branch)
+}
+
+/**
+ * Where each sync stopped reading, once everything else is copied. The rest takes minutes on a
+ * large database, and the lake is copied next: a sync that ran in production meanwhile would leave
+ * its rows in the lake's copy and an older checkpoint here, and the branch would read them again.
+ */
+async function copySyncRuns(
+  input: PgBranchCopyInput,
+  production: (table: string) => string,
+  branch: (table: string) => string
+): Promise<void> {
+  const { login } = input
+  const unit = tableUnit(PG_BRANCH_SYNC_RUNS, production, branch)
+  // A run has an execution to itself.
+  const copyExecution = `${literal(`${input.executionId}:`)} || id`
+
+  // Production may hold a long run history: the search takes the time it needs.
+  const runs = await runPgTransactionOn(login, async () => {
+    await login.unsafe("SET LOCAL statement_timeout = 0")
+    return login.unsafe<{ project_id: string; id: string; execution_id: string }[]>(
+      `SELECT project_id, id, ${copyExecution} AS execution_id FROM ${unit.source} WHERE ${unit.rows}`
+    )
+  })
+  if (runs.length === 0) return
+
+  await input
+    .executionsOn(input.asBranch)
+    .createMany(runs.map((run) => branchCopyExecution(run.project_id, run.execution_id)))
+
+  // The runs found, by name: production's syncs go on meanwhile, and one that ended never changes.
+  const found = runs.map((run) => `(${literal(run.project_id)}, ${literal(run.id)})`).join(", ")
+  await copyUnit(
+    login,
+    { ...unit, rows: `(project_id, id) IN (${found})` },
+    { copyExecution, null: "NULL" }
+  )
 }
 
 /**
@@ -153,12 +200,7 @@ async function copyUnits(
   }))
   for (const table of PG_BRANCH_COPIED_TABLES) {
     if (table.name === "objects") continue
-    units.push({
-      source: production(table.name),
-      target: branch(table.name),
-      replace: table.replace ?? {},
-      rows: table.rows?.(production) ?? "true",
-    })
+    units.push(tableUnit(table, production, branch))
   }
 
   const sizes = await lane<{ source: string; bytes: string }[]>`
@@ -169,6 +211,19 @@ async function copyUnits(
   return units
     .map((unit) => ({ ...unit, bytes: bytes.get(unit.source) ?? 0 }))
     .sort((a, b) => b.bytes - a.bytes)
+}
+
+function tableUnit(
+  table: PgBranchCopiedTable,
+  production: (table: string) => string,
+  branch: (table: string) => string
+): Omit<CopyUnit, "bytes"> {
+  return {
+    source: production(table.name),
+    target: branch(table.name),
+    replace: table.replace ?? {},
+    rows: table.rows?.(production) ?? "true",
+  }
 }
 
 /** The partitions of a partitioned table, as the caller's snapshot sees them. */
@@ -288,7 +343,7 @@ async function copyRows(
         ${telemetryExecutions(production)}
           AND project_id = copied.project_id AND execution_id = copied.execution_id
       ) THEN execution_id
-      ELSE '${input.executionId.replaceAll("'", "''")}'
+      ELSE ${literal(input.executionId)}
     END`
 
     const units = await copyUnits(first, production, branch)
@@ -322,7 +377,7 @@ async function copyRows(
 /** One `INSERT … SELECT` of the columns both sides hold, generated ones aside. */
 async function copyUnit(
   lane: ReservedSQL,
-  unit: CopyUnit,
+  unit: Omit<CopyUnit, "bytes">,
   replacements: Readonly<Record<PgBranchReplacement, string>>
 ): Promise<void> {
   const columns = await lane<{ name: string; identity: string }[]>`

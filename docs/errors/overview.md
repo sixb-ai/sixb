@@ -47,7 +47,7 @@ To send failures to a monitoring service, configure [onError](../logging/overvie
 | `ai.usage_limit_unavailable` | Yes | Sixb could not evaluate an applicable AI usage limit safely. | Use a model Sixb can [estimate before the call](../models/usage-and-limits.md#set-a-monthly-limit), or restore the limit storage provider, then retry. If the request carries an image or another file, send it without. |
 | `branch.copy_open` | No | You run your copy of the branch on another machine (`sixb dev --branch`): `message` says which. | Stop it there. One that crashed lets go within a minute. |
 | `branch.copy_closed` | No | This run is no longer on its copy: it was refreshed, deleted, or opened somewhere else. `message` says which. | Run `sixb dev --branch` again. |
-| `branch.refused` | No | A branch refused something that would reach outside it or act on production, such as a connector, a sync or a webhook. `message` says what, and what to do instead. | Test that part in production, once merged. |
+| `branch.refused` | No | A branch refused something that would reach outside it or act on production, such as a connector outside a sync, or a webhook. `message` says what, and what to do instead. | Test that part in production, once merged. |
 | `connector.adapter_invalid` | No | A connector adapter returned data that violates its Sixb contract. | Fix or upgrade the adapter before retrying. |
 | `connector.authorization_invalid` | No | An OAuth connection run or authorization transition is no longer valid. | Start a new connector connection run. |
 | `connector.authorization_required` | No | The connection cannot provide credentials in its current state. | Reauthorize the connector and select an account when requested. |

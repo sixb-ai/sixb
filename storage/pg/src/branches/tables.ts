@@ -1,8 +1,8 @@
 /**
- * What a branch copies of production's tables. Only the tables in `PG_BRANCH_COPIED_TABLES` are
- * copied; every other table starts empty on purpose: a branch missing data is visible, a branch
- * holding a production session, credential or pending delivery is not. A test fails when a
- * migration adds a table that is in neither list, so each new table is a decision.
+ * What a branch copies of production's tables. Only the tables in `PG_BRANCH_COPIED_TABLES`, and
+ * `PG_BRANCH_SYNC_RUNS`, are copied; every other table starts empty on purpose: a branch missing
+ * data is visible, a branch holding a production session, credential or pending delivery is not. A
+ * test fails when a migration adds a table that is in none of them, so each new table is a decision.
  */
 export interface PgBranchCopiedTable {
   readonly name: string
@@ -92,6 +92,22 @@ export const PG_BRANCH_COPIED_TABLES: readonly PgBranchCopiedTable[] = [
   { name: "artifact_video_renders" },
 ]
 
+/**
+ * Where each sync stopped reading: the last of its runs that succeeded, with its checkpoint. The
+ * branch's first run reads on from there, where it would otherwise append every row again. The runs
+ * of connected accounts stay behind with their connections. Copied after the other tables
+ * (`copySyncRuns`), each run on an execution of the copy's.
+ */
+export const PG_BRANCH_SYNC_RUNS = {
+  name: "sync_runs",
+  replace: { execution_id: "copyExecution" },
+  rows: (production) => `(project_id, id) IN (
+    SELECT DISTINCT ON (project_id, sync_id) project_id, id FROM ${production("sync_runs")}
+    WHERE status = 'succeeded' AND connection_id IS NULL
+    ORDER BY project_id, sync_id, COALESCE(started_at, queued_at) DESC, id DESC
+  )`,
+} satisfies PgBranchCopiedTable
+
 /** The tables a branch starts without. */
 export const PG_BRANCH_EMPTY_TABLES: readonly string[] = [
   // The branch's migrations write their own history.
@@ -167,7 +183,6 @@ export const PG_BRANCH_EMPTY_TABLES: readonly string[] = [
   "pipeline_runs",
   "pipeline_run_joins",
   "pipeline_step_runs",
-  "sync_runs",
   "sync_run_joins",
   "webhook_runs",
   "workflow_runs",

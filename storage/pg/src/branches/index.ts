@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto"
 import type { Branches, BranchLogin, ExecutionStorage } from "@sixb/core/storage"
 import { quoteIdent } from "../migrations"
+import { literal } from "../objects/sql-text"
 import type { ReservedSQL, SQL, SQLClient } from "../pg-client"
 import { pgErrorCode } from "../storage-errors"
 import { runPgTransactionOn, undoOnFailure, withReservedPgConnection } from "../transactions"
@@ -568,10 +569,6 @@ async function readFacts(sql: SQL): Promise<ServerFacts> {
 /** `transaction_timeout` came with PostgreSQL 17, which refuses a connection that names it before. */
 function hasTransactionTimeout(version: number): boolean {
   return version >= 170000
-}
-
-function literal(value: string): string {
-  return `'${value.replaceAll("'", "''")}'`
 }
 
 function branchExists(name: string): Error {
