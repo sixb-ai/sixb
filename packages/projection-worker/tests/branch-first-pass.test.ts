@@ -46,9 +46,18 @@ const readingProjection = defineProjection("reading-proj", Room.p.temperature)
   .fromDataset(readings)
   .points({ objectId: "room_id", at: "at", value: "value" })
 
+/** The same projection as the branch's code changes it: a room goes by its number. */
+const numberedProjection = defineProjection("room-proj", Room)
+  .fromDataset(rooms)
+  .properties({ id: "room_id", name: "room_id" })
+
 const signal = new AbortController().signal
 
-function hostOn(storage: InMemoryStorage, lakeStorage: InMemoryLakeStorage) {
+function hostOn(
+  storage: InMemoryStorage,
+  lakeStorage: InMemoryLakeStorage,
+  projection = roomProjection
+) {
   return new SixbHost({
     id: "branch-first-pass",
     ontology: [Room],
@@ -57,7 +66,7 @@ function hostOn(storage: InMemoryStorage, lakeStorage: InMemoryLakeStorage) {
     storage,
     lakeStorage,
     datasets: [rooms, readings],
-    projections: [roomProjection, readingProjection],
+    projections: [projection, readingProjection],
   })
 }
 
@@ -90,6 +99,13 @@ function dispatch(host: SixbHost, version: DatasetVersion, projectionId = roomPr
   })
 }
 
+/** Applies this version, as a start of the project does when the code changed. */
+async function project(host: SixbHost, version: DatasetVersion) {
+  const { runId } = await dispatch(host, version)
+  await work(host, async () => (await runStatus(host, runId)) === "succeeded")
+  expect(await runStatus(host, runId)).toBe("succeeded")
+}
+
 /** Runs a projection worker until `done`. */
 async function work(host: SixbHost, done: () => Promise<boolean>) {
   const worker = new ProjectionWorker(host)
@@ -108,11 +124,19 @@ async function runStatus(host: SixbHost, runId: string) {
   return run?.status
 }
 
+function room(host: SixbHost, primaryId: string) {
+  return host.storage.objects.getByPrimaryId({
+    projectId: host.id,
+    objectTypeId: Room.id,
+    primaryId,
+  })
+}
+
 /** Production's storage as a branch gets it. */
-async function branchCopy(production: SixbHost): Promise<InMemoryStorage> {
+async function branchCopy(production: SixbHost, name = "feature/rooms"): Promise<InMemoryStorage> {
   const { branches } = production.storage as InMemoryStorage
-  await branches!.create("feature/rooms")
-  return branches!.open("feature/rooms")
+  await branches!.create(name)
+  return branches!.open(name)
 }
 
 // Red check: in ProjectionRunDispatcher.dispatch (`projections/run-dispatch.ts`), drop the return
@@ -155,6 +179,38 @@ test("a branch's first pass projects nothing production applied, then one run pe
   await pass.run(signal)
 
   expect(await runs()).toEqual([next.versionId])
+})
+
+// Production's commits come with the copy, its runs do not: a run of a definition production already
+// applied would take the id of the one that did, and find its last commit made by another. Red
+// check: in `findRun` (`projections/run-dispatch.ts`), drop `isSpent`: both runs fail over and over,
+// and the objects keep the names they had.
+test("a branch goes back to a definition production applied before", async () => {
+  const lake = new InMemoryLakeStorage()
+  const storage = new InMemoryStorage()
+  const production = hostOn(storage, lake)
+  const deployed = hostOn(storage, lake, numberedProjection)
+
+  const version = await commit(lake, "Kitchen")
+  await project(production, version)
+
+  // A change made on the branch, then undone.
+  const copy = await branchCopy(production)
+  await project(hostOn(copy, lake, numberedProjection), version)
+  const undone = hostOn(copy, lake)
+  expect((await room(undone, "r1"))?.properties.name).toBe("r1")
+  await project(undone, version)
+  expect((await room(undone, "r1"))?.properties.name).toBe("Kitchen")
+
+  // A git branch from before production's last deploy.
+  await project(deployed, version)
+  const older = hostOn(await branchCopy(deployed, "older"), lake)
+  expect((await room(older, "r1"))?.properties.name).toBe("r1")
+  await project(older, version)
+  expect((await room(older, "r1"))?.properties.name).toBe("Kitchen")
+
+  // Asked again, it is the same run.
+  expect(await dispatch(older, version)).toMatchObject({ created: false })
 })
 
 // Red check: leave the telemetry runs behind in `branchSnapshot` (core, `storage/in-memory`): the
@@ -214,9 +270,6 @@ test("a branch copied in the middle of a run applies the rest of its version", a
   const source = { projectionId: roomProjection.id }
   const activeOn = (host: SixbHost) =>
     host.storage.ontology.sources.getActive({ projectId: host.id, source })
-  const room = (host: SixbHost, primaryId: string) =>
-    host.storage.objects.getByPrimaryId({ projectId: host.id, objectTypeId: Room.id, primaryId })
-
   try {
     const version = await commit(lake, "Kitchen", 1_200)
     await dispatch(production, version)
