@@ -56,9 +56,6 @@ export function FrameworkStack({
       </Stage>
       <g className="stack-return">
         <path className="stack-thread" d={threads.writeBack} />
-        {phase === "publishing" && (
-          <Carrier along={threads.writeBack} duration={2000} delay={1000} />
-        )}
         <text
           className="stack-step-name stack-step-name-on-thread"
           textAnchor="middle"
@@ -67,6 +64,10 @@ export function FrameworkStack({
         >
           action
         </text>
+        {/* After the word, so the block passes in front of it. */}
+        {phase === "publishing" && (
+          <Carrier along={threads.writeBack} duration={2000} delay={1000} />
+        )}
       </g>
     </svg>
   )
