@@ -9,18 +9,24 @@ export type ScenarioPhase =
   | "publishing"
   | "created"
 
-// The illustration is a local demonstration; no source-system action is invoked here.
-export const scenarioTransitions: Record<
-  Exclude<ScenarioPhase, "idle">,
-  { next: ScenarioPhase; duration: number }
-> = {
-  ingest: { next: "prepare", duration: 1100 },
-  prepare: { next: "model", duration: 1200 },
-  model: { next: "ready", duration: 1100 },
-  ready: { next: "publishing", duration: 1600 },
-  publishing: { next: "created", duration: 3200 },
-  created: { next: "ingest", duration: 2200 },
+interface ScenarioStep {
+  next: ScenarioPhase
+  duration: number
+  /** When the block on this step's thread sets off, and how long it takes. */
+  carrier: { duration: number; delay?: number }
 }
+
+// The illustration is a local demonstration; no source-system action is invoked here.
+export const scenario = {
+  // The page has just opened: the finished picture, still settling into place.
+  idle: { next: "ready", duration: 1500, carrier: { duration: 0 } },
+  ingest: { next: "prepare", duration: 1500, carrier: { duration: 1500 } },
+  prepare: { next: "model", duration: 1300, carrier: { duration: 1300 } },
+  model: { next: "ready", duration: 1950, carrier: { duration: 900 } },
+  ready: { next: "publishing", duration: 2200, carrier: { duration: 700 } },
+  publishing: { next: "created", duration: 3000, carrier: { duration: 1000 } },
+  created: { next: "ingest", duration: 2600, carrier: { duration: 0 } },
+} satisfies Record<ScenarioPhase, ScenarioStep>
 
 export function useStackScenario() {
   const visual = useRef<HTMLDivElement>(null)
@@ -61,12 +67,9 @@ export function useStackScenario() {
   const playing = inView && tabVisible && !reducedMotion
   useEffect(() => {
     if (!playing) return
-    if (phase === "idle") {
-      setPhase("ingest")
-      return
-    }
-    const transition = scenarioTransitions[phase]
-    // Preserve elapsed time when scrolling away or switching tabs, just as CSS pauses its pulse.
+    const transition = scenario[phase]
+    // Preserve elapsed time when scrolling away or switching tabs, just as CSS pauses the block on
+    // the thread.
     const started = performance.now()
     const timer = setTimeout(
       () => {
@@ -83,16 +86,13 @@ export function useStackScenario() {
     }
   }, [phase, playing])
 
+  // The page opens on the finished picture: the quote is one approval away from being sent.
+  const approvable = phase === "ready" || phase === "idle"
   function approve() {
-    if (phase !== "ready") return
+    if (!approvable) return
     remaining.current = null
     setPhase(reducedMotion ? "created" : "publishing")
   }
 
-  function replay() {
-    remaining.current = null
-    setPhase(reducedMotion ? "ready" : "ingest")
-  }
-
-  return { visual, phase, playing, approve, replay }
+  return { visual, phase, playing, approvable, approve }
 }
