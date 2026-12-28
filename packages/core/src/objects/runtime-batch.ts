@@ -15,8 +15,8 @@ import { OntologyValidationError } from "../ontology/errors"
 import type { BatchItemResult } from "../runtime/types"
 import {
   commitRuntimeBatch,
-  type RuntimeMaterializerContext,
   requireItemOutcomes,
+  type RuntimeMaterializerContext,
   toItemError,
 } from "./materializer-adapter"
 

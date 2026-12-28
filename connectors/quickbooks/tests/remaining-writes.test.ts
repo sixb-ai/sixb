@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { type QuickBooksClient, quickbooks } from "../src"
+import { quickbooks, type QuickBooksClient } from "../src"
 
 const originalFetch = globalThis.fetch
 afterEach(() => {

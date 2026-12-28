@@ -361,7 +361,7 @@ function translateProjectionExecutionError(input: HeldProjectionJob, error: unkn
 /** The violation behind `error`, however many layers wrapped it as their cause. */
 function findUniqueValueViolation(error: unknown): UniqueValueViolationError | undefined {
   const seen = new Set<unknown>()
-  for (let current = error; current instanceof Error && !seen.has(current); ) {
+  for (let current = error; current instanceof Error && !seen.has(current);) {
     if (current instanceof UniqueValueViolationError) return current
     seen.add(current)
     current = current.cause

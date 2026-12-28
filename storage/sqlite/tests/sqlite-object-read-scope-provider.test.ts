@@ -5,9 +5,9 @@ import {
   compileConditionalObjectReadScope,
   compileSelectedObjectReadScope,
   linkBatchKey,
+  objectBatchKey,
   type ObjectReadExecutionLimits,
   type ObjectReadStorage,
-  objectBatchKey,
   type SelectedObjectReadScope,
 } from "@sixb/core/storage"
 import { SqliteStorage } from "../src"
@@ -583,12 +583,14 @@ function insertObject(
   properties: Readonly<Record<string, unknown>>,
   rowProjectId = projectId
 ): void {
-  db.query(`
+  db.query(
+    `
     INSERT INTO objects (
       project_id, object_type_id, primary_id, properties,
       created_at, updated_at, version, last_commit_id
     ) VALUES (?, ?, ?, json(?), ?, ?, 1, ?)
-  `).run(
+  `
+  ).run(
     rowProjectId,
     objectTypeId,
     primaryId,
@@ -607,12 +609,14 @@ function insertLink(
   properties?: Readonly<Record<string, unknown>>,
   rowProjectId = projectId
 ): void {
-  db.query(`
+  db.query(
+    `
     INSERT INTO links (
       project_id, source_type_id, source_id, link_id, target_type_id, target_id,
       properties, created_at, updated_at, last_commit_id
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
+  `
+  ).run(
     rowProjectId,
     RootType,
     sourceId,

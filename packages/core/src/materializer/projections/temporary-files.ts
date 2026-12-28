@@ -92,7 +92,7 @@ function reserveTemporaryFile(bytes: number, holding: string): number {
     unlinkSync(path)
 
     const zeros = Buffer.alloc(Math.min(bytes, RESERVATION_WRITE_BYTES))
-    for (let done = 0; done < bytes; ) {
+    for (let done = 0; done < bytes;) {
       done += writeSync(fd, zeros, 0, Math.min(zeros.byteLength, bytes - done), done)
     }
     return fd

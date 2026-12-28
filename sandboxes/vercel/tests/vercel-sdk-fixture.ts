@@ -13,13 +13,7 @@ export interface RecordedRequest {
 /** Exercise the installed SDK over a fake transport, not a fake auto-resume implementation. */
 export function fixture(setup?: readonly string[]) {
   type Status =
-    | "pending"
-    | "running"
-    | "stopping"
-    | "snapshotting"
-    | "stopped"
-    | "failed"
-    | "aborted"
+    "pending" | "running" | "stopping" | "snapshotting" | "stopped" | "failed" | "aborted"
   const requests: RecordedRequest[] = []
   let status: Status = "running"
   let generation = 1
@@ -39,8 +33,7 @@ export function fixture(setup?: readonly string[]) {
   let sessionTimeout = 60_000
   const files = new Map<string, Uint8Array>()
   let commandResult:
-    | { readonly exitCode: number; readonly stdout: string; readonly stderr: string }
-    | undefined
+    { readonly exitCode: number; readonly stdout: string; readonly stderr: string } | undefined
   const session = () => ({
     id: `session-${generation}`,
     status,
@@ -249,7 +242,7 @@ function untar(gzipped: Uint8Array): Map<string, Uint8Array> {
       .replace(/\0.*$/s, "")
 
   const files = new Map<string, Uint8Array>()
-  for (let at = 0; at + 512 <= tar.length; ) {
+  for (let at = 0; at + 512 <= tar.length;) {
     const name = text(at, 100)
     if (!name) break
 

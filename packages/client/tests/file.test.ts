@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test"
 import { computeBlobDigest } from "@sixb/core/blob-storage/server"
 import {
   createSixbClient,
-  type FileUploadProgress,
   fileDigest,
+  type FileUploadProgress,
   SixbFileUploadError,
   uploadFile,
 } from "../src"

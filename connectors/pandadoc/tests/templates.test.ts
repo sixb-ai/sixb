@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { pandadoc } from "../src"
-import { CONTEXT, collect, json, mockFetch } from "./helpers"
+import { collect, CONTEXT, json, mockFetch } from "./helpers"
 
 describe("pandadoc templates", () => {
   const originalFetch = globalThis.fetch

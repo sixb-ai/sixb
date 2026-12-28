@@ -21,8 +21,8 @@ import type {
 import {
   applyStagedCredentials,
   assertPositiveDuration,
-  ConnectorConnectionOperations,
   canClaimMutation,
+  ConnectorConnectionOperations,
   disconnectConnectionRecord,
   leaseExpiry,
   matchesMutation,

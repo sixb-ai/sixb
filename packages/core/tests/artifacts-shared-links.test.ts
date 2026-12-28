@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import {
-  ArtifactRequestError,
   artifactRef,
+  ArtifactRequestError,
   can,
   defineGroup,
   defineObjectType,

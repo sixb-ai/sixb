@@ -59,15 +59,7 @@ export function queryScalarKindForSchema(schema: Schema): QueryScalarKind | unde
 
 /** Predicate operators a property may use in an object query. */
 export type PropertyQueryOperator =
-  | "eq"
-  | "neq"
-  | "lt"
-  | "lte"
-  | "gt"
-  | "gte"
-  | "in"
-  | "exists"
-  | "contains"
+  "eq" | "neq" | "lt" | "lte" | "gt" | "gte" | "in" | "exists" | "contains"
 
 /** What an object query can do with one property, resolved from its schema and `query` flags. */
 export interface PropertyQueryCapabilities {

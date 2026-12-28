@@ -7,12 +7,7 @@ export type GitHubRepositoryVisibilityFilter = "all" | "public" | "private"
 export type GitHubRepositoryAffiliation = "owner" | "collaborator" | "organization_member"
 export type GitHubUserRepositoryType = "all" | "owner" | "public" | "private" | "member"
 export type GitHubOrganizationRepositoryType =
-  | "all"
-  | "public"
-  | "private"
-  | "forks"
-  | "sources"
-  | "member"
+  "all" | "public" | "private" | "forks" | "sources" | "member"
 
 interface ListRepositoriesBaseOptions extends GitHubPaginationOptions {
   readonly sort?: GitHubRepositorySort

@@ -188,7 +188,7 @@ export class DuckLakeRowReader {
   ): Promise<DuckDbRows | null> {
     const { fitted } = rows
     const within = fitted !== undefined && rows.pages.nextRow < fitted.until
-    for (let pageRows = within ? Math.min(maxRows, fitted.rows) : maxRows; ; ) {
+    for (let pageRows = within ? Math.min(maxRows, fitted.rows) : maxRows; ;) {
       const rowsBefore = rows.pages.nextRow
       const rewind = rows.pages.mark()
       const page = await rows.pages.next(pageRows, (range) =>

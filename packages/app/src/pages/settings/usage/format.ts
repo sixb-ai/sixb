@@ -21,12 +21,7 @@ export type LimitQuantity =
 
 /** Why a typed limit amount was refused; the form says it in the reader's language. */
 type LimitAmountError =
-  | "separators"
-  | "wholeTokens"
-  | "tooManyTokens"
-  | "currency"
-  | "costFormat"
-  | "costTooLarge"
+  "separators" | "wholeTokens" | "tooManyTokens" | "currency" | "costFormat" | "costTooLarge"
 
 type LimitAmountParse =
   | { readonly ok: true; readonly quantity: LimitQuantity }

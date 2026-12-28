@@ -1,9 +1,9 @@
 import { AuthorizationError } from "../authorization/errors"
 import type { OntologyDefinitionCatalog } from "../ontology/registry"
 import {
+  appliedLinkKey,
   type AppliedMarkingsSnapshot,
   type AppliedSeal,
-  appliedLinkKey,
   NO_APPLIED_MARKINGS,
 } from "../security/applied-markings-snapshot"
 import { missingClearanceRedactions } from "../security/redactions"

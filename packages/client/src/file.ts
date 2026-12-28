@@ -74,13 +74,7 @@ export function withSharedAccess(url: string, client: SixbClient = sharedClient)
 }
 
 export type SixbFileUploadStage =
-  | "hash"
-  | "create"
-  | "server-put"
-  | "direct-put"
-  | "multipart"
-  | "complete"
-  | "abort"
+  "hash" | "create" | "server-put" | "direct-put" | "multipart" | "complete" | "abort"
 
 export class SixbFileUploadError extends Error {
   readonly stage: SixbFileUploadStage

@@ -288,15 +288,18 @@ describe("OAuth provider callback parameters and authorization context", () => {
         throw new Error("account missing from grant")
       },
     ],
-  ] as const)("reports %s from the account token hook as an adapter failure", async (_case, derive) => {
-    const harness = createHarness({
-      exchange: () => ({ accessToken: "user-token" }),
-      accountAccessToken: derive,
-    })
-    await connectAccount(harness)
-    const client = await harness.service.connectConnection(harness.connector, selector)
-    expectSixbError(await rejectionOf(client.token()), "connector.adapter_invalid")
-  })
+  ] as const)(
+    "reports %s from the account token hook as an adapter failure",
+    async (_case, derive) => {
+      const harness = createHarness({
+        exchange: () => ({ accessToken: "user-token" }),
+        accountAccessToken: derive,
+      })
+      await connectAccount(harness)
+      const client = await harness.service.connectConnection(harness.connector, selector)
+      expectSixbError(await rejectionOf(client.token()), "connector.adapter_invalid")
+    }
+  )
 
   test("validates JSON context without lossy coercion and detaches mutable adapter data", () => {
     const circular: Record<string, unknown> = {}

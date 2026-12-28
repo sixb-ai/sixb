@@ -7,7 +7,7 @@ import {
   type WebhookRunRecord,
 } from "../src/storage/webhook-runs"
 import { holdWebhookRun } from "../src/webhooks/delivery-lease"
-import { type AdmitWebhookRunInput, admitWebhookRun } from "../src/webhooks/run-admission"
+import { admitWebhookRun, type AdmitWebhookRunInput } from "../src/webhooks/run-admission"
 
 describe("Webhook run admission", () => {
   afterEach(() => {

@@ -83,8 +83,7 @@ export interface PipedrivePersonFieldVisibilityInput extends PipedriveFieldVisib
   readonly show_in_add_deal_dialog?: PipedriveFieldDialogVisibilityInput
 }
 
-export interface PipedriveOrganizationFieldVisibilityInput
-  extends PipedrivePersonFieldVisibilityInput {
+export interface PipedriveOrganizationFieldVisibilityInput extends PipedrivePersonFieldVisibilityInput {
   readonly show_in_add_person_dialog?: PipedriveFieldDialogVisibilityInput
 }
 

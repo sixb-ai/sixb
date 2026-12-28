@@ -93,7 +93,9 @@ export default function ContractsPage() {
             {renewalRisks > 0 ? (
               <>
                 {" "}
-                <span className="font-medium text-foreground tabular-nums">{renewalRisks}</span>{" "}
+                <span className="font-medium text-foreground tabular-nums">
+                  {renewalRisks}
+                </span>{" "}
                 {renewalRisks === 1 ? "needs" : "need"} renewal attention.
               </>
             ) : null}

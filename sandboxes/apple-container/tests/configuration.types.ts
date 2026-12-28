@@ -1,6 +1,6 @@
 import {
-  type CreateSixbOptions,
   createSixb,
+  type CreateSixbOptions,
   type ExecutionScope,
   optional,
   param,

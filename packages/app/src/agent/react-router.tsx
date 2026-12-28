@@ -16,15 +16,14 @@ import { useRegisteredAgentContext } from "./agent-context-provider"
 import { AgentThreads } from "./components/agent-threads"
 import { threadQueryOptions } from "./hooks/thread-queries"
 import { useAgentMessages } from "./i18n"
-import { agentThreadTitle, THREADS_PATH, threadPath } from "./thread-navigation"
+import { agentThreadTitle, threadPath, THREADS_PATH } from "./thread-navigation"
 
 export type { AgentFileRef } from "./types"
 
-export interface AgentChatPageProps
-  extends Omit<
-    AgentChatProps,
-    "threadId" | "onNavigateHome" | "onNavigateThread" | "artifactTarget" | "onArtifactTargetChange"
-  > {
+export interface AgentChatPageProps extends Omit<
+  AgentChatProps,
+  "threadId" | "onNavigateHome" | "onNavigateThread" | "artifactTarget" | "onArtifactTargetChange"
+> {
   readonly routeBase?: string
 }
 

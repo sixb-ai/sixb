@@ -21,10 +21,13 @@ test.each([
   ["names none", { connectionString: "postgres://shop:secret@db.example.com:5432" }, "shop"],
   ["is spelled out", { host: "db.example.com", database: "orders", user: "shop" }, "orders"],
   ["is spelled out without one", { host: "db.example.com", user: "shop" }, "shop"],
-])("a branch opens production's database as its own login, when the address %s", (_case, options, database) => {
-  expect(target(options)).toEqual({
-    database,
-    user: branch.login.user,
-    pass: branch.login.password,
-  })
-})
+])(
+  "a branch opens production's database as its own login, when the address %s",
+  (_case, options, database) => {
+    expect(target(options)).toEqual({
+      database,
+      user: branch.login.user,
+      pass: branch.login.password,
+    })
+  }
+)

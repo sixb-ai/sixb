@@ -10,8 +10,8 @@ import type { ArtifactFrameTarget, ArtifactVideoRenderLack } from "@sixb/core/st
 import type { RenderHost } from "./host"
 import {
   downloadIntoSandbox,
-  type RenderDownloadHost,
   readBlob,
+  type RenderDownloadHost,
   runScript,
   scriptFiles,
 } from "./sandbox"

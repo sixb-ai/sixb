@@ -8,8 +8,8 @@ import {
 } from "../src/agent/components/conversation-panel"
 import type { TranscriptProps } from "../src/agent/components/transcript"
 import {
-  type ConversationMessagesInput,
   conversationMessages,
+  type ConversationMessagesInput,
   conversationTurn,
   READ_ONLY_TURN,
 } from "../src/agent/conversation"

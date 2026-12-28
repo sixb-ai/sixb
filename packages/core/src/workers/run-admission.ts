@@ -56,13 +56,9 @@ export interface RunAdmissionPrimitive<TRun extends QueuedRun> {
   matches(run: TRun): boolean
 
   /** Says a run record cannot serve this request. */
-  readonly RunError: new (
-    message: string
-  ) => Error
+  readonly RunError: new (message: string) => Error
   /** Says the request itself is malformed. */
-  readonly RequestError: new (
-    message: string
-  ) => Error
+  readonly RequestError: new (message: string) => Error
 }
 
 export interface AdmitRunInput<TRun extends QueuedRun> {

@@ -20,8 +20,8 @@ import type { ActivityTimelineEntry } from "../src/activity/timeline"
 import type { AiCostSummary, CreateExecutionInput, ExecutionRecord, Storage } from "../src/storage"
 import { claimTestWorkflowRun, createTestAgentExecution, createTestSixb } from "../src/testing"
 import {
-  Customer,
   createAppliedProject,
+  Customer,
   Invoice as MarkedInvoice,
 } from "./applied-markings-fixture"
 

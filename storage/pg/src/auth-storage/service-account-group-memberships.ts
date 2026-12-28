@@ -10,9 +10,7 @@ import type { PgAuthServiceAccountGroupMembershipRow, PgAuthServiceAccountRow } 
 import { rowToServiceAccountGroupMembershipRecord } from "./rows"
 import { assertNonEmpty, dateOrNow } from "./shared"
 
-export class PgAuthServiceAccountGroupMembershipStore
-  implements AuthServiceAccountGroupMembershipStore
-{
+export class PgAuthServiceAccountGroupMembershipStore implements AuthServiceAccountGroupMembershipStore {
   constructor(private readonly sql: PgStoreClient) {}
 
   async upsert(

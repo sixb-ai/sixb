@@ -26,7 +26,7 @@ import {
 } from "./node-views"
 import { documentSchema } from "./schema"
 import { SelectionToolbar } from "./selection-toolbar"
-import { SlashMenu, SlashMenuStore, slashCommand } from "./slash-menu"
+import { slashCommand, SlashMenu, SlashMenuStore } from "./slash-menu"
 import { useTouchTyping } from "./touch-typing"
 
 // A Markdown document edited as a page of notes: click anywhere and type; on a touch screen, tap

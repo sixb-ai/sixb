@@ -1,7 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test"
 import {
-  ArtifactRequestError,
   artifactRef,
+  ArtifactRequestError,
   can,
   col,
   type DatasetDefinition,

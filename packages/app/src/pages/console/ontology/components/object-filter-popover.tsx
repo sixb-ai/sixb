@@ -93,8 +93,8 @@ export function ObjectFilterPopover({
     : []
   const quickValuesOnly = Boolean(
     valueSchema &&
-      (enumValues(valueSchema) || isBooleanSchema(valueSchema) || isGroupSchema(valueSchema)) &&
-      quickValues.length > 0
+    (enumValues(valueSchema) || isBooleanSchema(valueSchema) || isGroupSchema(valueSchema)) &&
+    quickValues.length > 0
   )
   const canAdd = Boolean(
     selectedProperty && (!requiresValue || (rawValue.trim().length > 0 && parsedValue.ok))

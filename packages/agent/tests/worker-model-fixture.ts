@@ -16,14 +16,12 @@ export type WorkerTestStreamEvent =
   | { readonly type: "stream-start"; readonly warnings: readonly unknown[] }
 
 type WorkerTestStream =
-  | LanguageModelStream
-  | { readonly stream: ReadableStream<WorkerTestStreamEvent> }
+  LanguageModelStream | { readonly stream: ReadableStream<WorkerTestStreamEvent> }
 
 interface WorkerTestGeneration {
   readonly content: readonly Extract<ModelAssistantPart, { type: "text" | "tool-call" }>[]
   readonly finishReason:
-    | ModelFinishReason
-    | { readonly unified: ModelFinishReason; readonly raw?: string }
+    ModelFinishReason | { readonly unified: ModelFinishReason; readonly raw?: string }
   readonly usage: ModelUsage
   readonly warnings?: readonly unknown[]
 }

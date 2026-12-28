@@ -54,21 +54,24 @@ test.each<[string, unknown, string]>([
     { token: () => undefined },
     "auth.token must not resolve to an empty value",
   ],
-])("loads with %s, which the first token names before any request", async (_name, auth, message) => {
-  let requests = 0
-  mockFetch(async () => {
-    requests += 1
-    return json({})
-  })
+])(
+  "loads with %s, which the first token names before any request",
+  async (_name, auth, message) => {
+    let requests = 0
+    mockFetch(async () => {
+      requests += 1
+      return json({})
+    })
 
-  const error = await createTokenSource(auth as GoogleAuthOptions)
-    .get()
-    .catch((caught: unknown) => caught)
+    const error = await createTokenSource(auth as GoogleAuthOptions)
+      .get()
+      .catch((caught: unknown) => caught)
 
-  expect(error).toBeInstanceOf(GoogleAuthError)
-  expect(String(error)).toContain(message)
-  expect(requests).toBe(0)
-})
+    expect(error).toBeInstanceOf(GoogleAuthError)
+    expect(String(error)).toContain(message)
+    expect(requests).toBe(0)
+  }
+)
 
 test("google() names an absent service-account key when connecting, not after retries", async () => {
   const adapter = google({ auth: { serviceAccountKey: "", scopes: ["s"] } })

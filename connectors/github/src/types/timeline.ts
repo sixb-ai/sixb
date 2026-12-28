@@ -3,9 +3,7 @@ import type { GitHubPaginationOptions, GitHubRequestOptions, GitHubUser } from "
 import type { GitHubIssue } from "./issues"
 
 export interface ListIssueTimelineOptions
-  extends GitHubPaginationOptions,
-    GitHubRequestOptions,
-    GitHubBodyFormatOptions {}
+  extends GitHubPaginationOptions, GitHubRequestOptions, GitHubBodyFormatOptions {}
 
 /** The fields GitHub's issue events share: who did it, when, and the commit behind it if any. */
 interface GitHubIssueEventFields {

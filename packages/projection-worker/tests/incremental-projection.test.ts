@@ -13,8 +13,8 @@ import {
   link,
   type ObjectTypeWithPropertyTokens,
   type ProjectionDefinition,
-  type Property,
   prop,
+  type Property,
   SixbHost,
 } from "@sixb/core"
 import { bindDurablePrimitiveExecution } from "@sixb/core/internal/primitive-execution"

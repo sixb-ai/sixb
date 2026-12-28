@@ -18,16 +18,16 @@ import { dirname, join, posix, relative } from "node:path"
 import type { DeployCommand, DeployRelease } from "@sixb/core/deploy"
 import {
   type DeploymentLayout,
-  type DeploySlot,
   deploymentLayout,
+  type DeploySlot,
   legacyLayout,
   otherSlot,
   type ReleaseLayout,
   releaseLayout,
   SLOT_PORTS,
   type SlotLayout,
-  type SlotPorts,
   slotLayout,
+  type SlotPorts,
 } from "../layout"
 import { commandLabel, event, type ReleasePlan } from "../plan"
 import {

@@ -2,9 +2,9 @@ import { parseSixbFailure } from "../../errors/internal"
 import type { SixbFailure } from "../../errors/types"
 import type { ExecutionStorage } from "../executions"
 import {
+  cancelLostRun,
   type CancelLostRunInput,
   type ClaimNextRunInput,
-  cancelLostRun,
   type HandBackRunInput,
   handedBackRun,
   holdsRun,
@@ -12,8 +12,8 @@ import {
   mayFinishRun,
   newRunExecution,
   planRunClaim,
-  type RenewRunInput,
   renewedRun,
+  type RenewRunInput,
   selectClaimCandidates,
   selectLostRuns,
   type TakenRun,

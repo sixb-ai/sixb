@@ -7,8 +7,8 @@ import { PROJECT_COMMANDS as CLI_PROJECT_COMMANDS } from "../../cli/src/project"
 import {
   type CliHelp,
   CliUsageError,
-  PROJECT_COMMANDS,
   parseCliArgs,
+  PROJECT_COMMANDS,
   showsUsageHelp,
 } from "../src/lib/command-line"
 import { builtAppOutdir, hasBuiltApp, resolveProductionPaths } from "../src/lib/production"

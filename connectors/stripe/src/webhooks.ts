@@ -2,10 +2,10 @@ import type { Logger, Sixb } from "@sixb/core"
 import {
   defineWebhook,
   resolveWebhookVerification,
+  warnUnverifiedWebhook,
   type WebhookDefinition,
   type WebhookVerification,
   type WebhookVerificationSubject,
-  warnUnverifiedWebhook,
 } from "@sixb/core"
 import Stripe from "stripe"
 import type { StripeClient } from "./client"

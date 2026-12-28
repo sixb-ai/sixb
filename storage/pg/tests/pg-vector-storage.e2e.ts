@@ -251,7 +251,8 @@ describe("PostgreSQL vector storage", () => {
       const beforeObject = await f.seed()
       await f.handle.index()
       const beforeVectors = await f.sql`SELECT * FROM object_vectors`
-      await f.sql.unsafe(`CREATE FUNCTION fail_vector_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+      await f.sql
+        .unsafe(`CREATE FUNCTION fail_vector_commit() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN RAISE EXCEPTION 'injected finalization failure'; END $$;
         CREATE TRIGGER fail_vector_commit BEFORE INSERT ON ontology_commits
         FOR EACH ROW EXECUTE FUNCTION fail_vector_commit();`)

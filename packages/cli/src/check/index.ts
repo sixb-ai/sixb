@@ -13,8 +13,8 @@ import videoScript from "./hyperframes.cjs" with { type: "text" }
 import {
   type CheckWarning,
   type PagesLayout,
-  type PagesReport,
   pagesLook,
+  type PagesReport,
   pagesWarnings,
 } from "./layout"
 import { layoutProbe } from "./layout-probe"
@@ -23,10 +23,10 @@ import pagesScript from "./pages.cjs" with { type: "text" }
 import {
   mediaInstants,
   playingAt,
-  type VideoReport,
   videoCheckWarnings,
   videoInstants,
   videoLook,
+  type VideoReport,
 } from "./video"
 
 // `sixb artifacts check`, which a publish runs too: opens a version as its reader sees it in a

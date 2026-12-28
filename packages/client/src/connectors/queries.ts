@@ -1,8 +1,8 @@
 import {
   queryOptions,
+  useQuery,
   type UseQueryOptions,
   type UseQueryResult,
-  useQuery,
 } from "@tanstack/react-query"
 import { useSixbProviderClient } from "../client-provider"
 import {
@@ -22,16 +22,15 @@ export type ConnectorConnectionRun = GetConnectorConnectionRunResponse
 
 export type ConnectorConnectionsQueryKey = ReturnType<typeof listConnectorConnectionsQueryKey>
 
-export interface ConnectorConnectionsOptions
-  extends Omit<
-    UseQueryOptions<
-      ListConnectorConnectionsResponse,
-      Error,
-      ListConnectorConnectionsResponse,
-      ConnectorConnectionsQueryKey
-    >,
-    "queryKey" | "queryFn"
-  > {
+export interface ConnectorConnectionsOptions extends Omit<
+  UseQueryOptions<
+    ListConnectorConnectionsResponse,
+    Error,
+    ListConnectorConnectionsResponse,
+    ConnectorConnectionsQueryKey
+  >,
+  "queryKey" | "queryFn"
+> {
   readonly connectorId: string
   /** Only the project's connections, or only the signed-in user's own. Omitted, all the caller sees. */
   readonly owner?: "project" | "me"
@@ -79,16 +78,15 @@ export function useConnectorConnections(
 
 export type ConnectorConnectionRunQueryKey = ReturnType<typeof getConnectorConnectionRunQueryKey>
 
-export interface ConnectorConnectionRunOptions
-  extends Omit<
-    UseQueryOptions<
-      GetConnectorConnectionRunResponse,
-      Error,
-      GetConnectorConnectionRunResponse,
-      ConnectorConnectionRunQueryKey
-    >,
-    "queryKey" | "queryFn"
-  > {
+export interface ConnectorConnectionRunOptions extends Omit<
+  UseQueryOptions<
+    GetConnectorConnectionRunResponse,
+    Error,
+    GetConnectorConnectionRunResponse,
+    ConnectorConnectionRunQueryKey
+  >,
+  "queryKey" | "queryFn"
+> {
   readonly connectorId: string
   /** A missing callback query parameter disables the query. */
   readonly runId: string | null | undefined

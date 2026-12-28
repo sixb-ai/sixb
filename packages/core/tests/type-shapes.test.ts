@@ -7,8 +7,8 @@ import {
   link,
   OntologyRegistry,
   type OntologySource,
-  type Property,
   prop,
+  type Property,
   stringEnum,
   valueTypeRef,
 } from "../src"
@@ -17,8 +17,8 @@ import {
   diffTypeShapes,
   schemaWidens,
   type TypeShape,
-  type TypeShapeChange,
   typeShape,
+  type TypeShapeChange,
   withoutRemovedTargets,
 } from "../src/ontology/type-shapes"
 import type { ObjectLink, ValueType } from "../src/ontology/types"

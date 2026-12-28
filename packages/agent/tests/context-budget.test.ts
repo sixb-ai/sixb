@@ -460,32 +460,32 @@ describe("agent context budget resolution", () => {
   })
 
   // Regression proof: let remote resolution errors bypass offline recovery, or remove the warning.
-  test.each([
-    false,
-    true,
-  ])("starts and warns once per model (catalog unavailable: %s)", async (unavailable) => {
-    const warning = spyOn(console, "warn").mockImplementation(() => {})
-    const base = selection()
-    try {
-      const modes: (boolean | undefined)[] = []
-      const model = Object.assign(base.model, {
-        resolve: async (options?: { offline?: boolean }) => {
-          modes.push(options?.offline)
-          if (unavailable && !options?.offline) throw new ModelCatalogUnavailableError("offline")
-          return base.model
-        },
-      })
-      const prepared = await pinAndPrepare({ ...base, model })
-      expect(prepared.budget.source).toBe("fallback")
-      expect(prepared.model.definition.maxOutputTokens).toBe(16_384)
-      expect(modes).toEqual(unavailable ? [false, true] : [false])
-      expect(warning).toHaveBeenCalledTimes(1)
-      expect(warning.mock.calls[0]?.[0]).toContain("128,000")
-      expect(warning.mock.calls[0]?.[0]).toContain("mock/model")
-    } finally {
-      warning.mockRestore()
+  test.each([false, true])(
+    "starts and warns once per model (catalog unavailable: %s)",
+    async (unavailable) => {
+      const warning = spyOn(console, "warn").mockImplementation(() => {})
+      const base = selection()
+      try {
+        const modes: (boolean | undefined)[] = []
+        const model = Object.assign(base.model, {
+          resolve: async (options?: { offline?: boolean }) => {
+            modes.push(options?.offline)
+            if (unavailable && !options?.offline) throw new ModelCatalogUnavailableError("offline")
+            return base.model
+          },
+        })
+        const prepared = await pinAndPrepare({ ...base, model })
+        expect(prepared.budget.source).toBe("fallback")
+        expect(prepared.model.definition.maxOutputTokens).toBe(16_384)
+        expect(modes).toEqual(unavailable ? [false, true] : [false])
+        expect(warning).toHaveBeenCalledTimes(1)
+        expect(warning.mock.calls[0]?.[0]).toContain("128,000")
+        expect(warning.mock.calls[0]?.[0]).toContain("mock/model")
+      } finally {
+        warning.mockRestore()
+      }
     }
-  })
+  )
 
   test("rejects invalid definitions, arbitrary resolver failures, and mismatched identities", async () => {
     const base = selection()

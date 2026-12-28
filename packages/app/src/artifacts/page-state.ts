@@ -1,8 +1,8 @@
 import {
   clearArtifactState,
   deleteArtifactStateValue,
-  type GetAuthSessionResponse,
   getArtifactState,
+  type GetAuthSessionResponse,
   isSixbApiError,
   setArtifactState,
 } from "@sixb/client"

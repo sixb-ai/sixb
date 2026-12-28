@@ -26,7 +26,7 @@ import {
 } from "lucide-react"
 import { lazy, type ReactNode, Suspense, useMemo, useState } from "react"
 import { Link, useParams, useSearchParams } from "react-router-dom"
-import { FolderContents, folderBack, noItems, useFolderBrowser } from "../../folders"
+import { folderBack, FolderContents, noItems, useFolderBrowser } from "../../folders"
 import {
   DetailFallback,
   notify,

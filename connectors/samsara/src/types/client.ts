@@ -57,15 +57,19 @@ export interface SamsaraOrganizationResource {
 }
 
 /** `GET /fleet/vehicles`, 512 a page by default. */
-export interface SamsaraVehiclesResource
-  extends SamsaraOptionalListMethods<SamsaraVehicle, SamsaraVehicleListOptions> {
+export interface SamsaraVehiclesResource extends SamsaraOptionalListMethods<
+  SamsaraVehicle,
+  SamsaraVehicleListOptions
+> {
   /** `GET /fleet/vehicles/{id}`. Takes a Samsara id or an external id, such as `samsara.vin:…`. */
   get(id: string): Promise<SamsaraVehicle>
 }
 
 /** `GET /fleet/drivers`, 512 a page by default. Active drivers unless `driverActivationStatus` says otherwise. */
-export interface SamsaraDriversResource
-  extends SamsaraOptionalListMethods<SamsaraDriver, SamsaraDriverListOptions> {
+export interface SamsaraDriversResource extends SamsaraOptionalListMethods<
+  SamsaraDriver,
+  SamsaraDriverListOptions
+> {
   /** `GET /fleet/drivers/{id}`. Takes a Samsara id or an external id. */
   get(id: string): Promise<SamsaraDriver>
 }
@@ -74,8 +78,10 @@ export interface SamsaraDriversResource
 export type SamsaraTagsResource = SamsaraOptionalListMethods<SamsaraTag, SamsaraLimitedPageOptions>
 
 /** `GET /addresses`, 512 a page by default. */
-export interface SamsaraAddressesResource
-  extends SamsaraOptionalListMethods<SamsaraAddress, SamsaraAddressListOptions> {
+export interface SamsaraAddressesResource extends SamsaraOptionalListMethods<
+  SamsaraAddress,
+  SamsaraAddressListOptions
+> {
   /** `GET /addresses/{id}` */
   get(id: SamsaraId): Promise<SamsaraAddress>
 }

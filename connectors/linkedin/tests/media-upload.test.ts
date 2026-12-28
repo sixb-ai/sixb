@@ -13,8 +13,8 @@ import {
   json,
   mockFetch,
   recorder,
-  TOKEN,
   testTokenSource,
+  TOKEN,
 } from "./helpers"
 
 const originalFetch = globalThis.fetch

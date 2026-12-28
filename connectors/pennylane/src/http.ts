@@ -1,4 +1,4 @@
-import { type RestClient, readResponseBody, withQuery } from "@sixb/connector-rest"
+import { readResponseBody, type RestClient, withQuery } from "@sixb/connector-rest"
 import { PennylaneApiError } from "./errors"
 import type { PennylaneRequestMethod, QueryParams } from "./types"
 

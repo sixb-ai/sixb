@@ -329,20 +329,20 @@ describe("language generation", () => {
     })
   })
 
-  test.each([
-    "not JSON",
-    '{"count":"wrong"}',
-    "{}",
-    '{"count":2,"extra":true}',
-  ])("accounts for invalid structured output: %s", async (text) => {
-    const { model, requests } = fakeModel({ text })
-    const { sixb, storage, identity } = setup([model])
-    await expect(
-      sixb.models.language.generate({ prompt: "Extract", output: { count: "integer" } })
-    ).rejects.toBeInstanceOf(StructuredOutputError)
-    expect(requests).toHaveLength(1)
-    expect(await storage.aiUsage.summarizeExecution(identity)).toMatchObject({ modelCallCount: 1 })
-  })
+  test.each(["not JSON", '{"count":"wrong"}', "{}", '{"count":2,"extra":true}'])(
+    "accounts for invalid structured output: %s",
+    async (text) => {
+      const { model, requests } = fakeModel({ text })
+      const { sixb, storage, identity } = setup([model])
+      await expect(
+        sixb.models.language.generate({ prompt: "Extract", output: { count: "integer" } })
+      ).rejects.toBeInstanceOf(StructuredOutputError)
+      expect(requests).toHaveLength(1)
+      expect(await storage.aiUsage.summarizeExecution(identity)).toMatchObject({
+        modelCallCount: 1,
+      })
+    }
+  )
 
   test("preserves output fields whose names also exist on Object.prototype", async () => {
     // Removal proof: build output with output[key] = value on {}; __proto__ disappears.

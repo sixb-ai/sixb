@@ -31,9 +31,9 @@ import {
   queryObjects,
 } from "./generated/sdk.gen"
 import type {
+  ObjectQuery as WireObjectQuery,
   ObjectQueryIssue,
   ObjectQueryObject,
-  ObjectQuery as WireObjectQuery,
 } from "./generated/types.gen"
 import { rememberObjectQueryReads } from "./object-query-reads"
 

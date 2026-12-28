@@ -15,8 +15,8 @@ import { MODELS_DEV_URL } from "@sixb/model-protocols/models-dev"
 import { agentTraceFromModelSteps } from "../../../packages/agent/src/model-adapters"
 import { READ_TOOL_SPEC } from "../../../packages/agent/src/tools/read"
 import {
-  type AnthropicOptions,
   anthropic,
+  type AnthropicOptions,
   createAnthropic as createAnthropicProvider,
 } from "../src"
 import { anthropicOutputSchema } from "../src/structured-output"
@@ -131,55 +131,55 @@ describe("Anthropic provider", () => {
     expect(provider("claude-opus-5").providerToolNames).toBeUndefined()
   })
 
-  test.each([
-    "$defs",
-    "definitions",
-  ])("preserves referenced %s in native output and strict tool schemas", async (definitionsKey) => {
-    // Regression proof: restore sanitizeSchema's early return for $ref.
-    const definition = {
-      type: "object",
-      properties: { answer: { type: "string", minLength: 1 } },
-      required: ["answer"],
-      additionalProperties: false,
-    }
-    const schema = {
-      $ref: `#/${definitionsKey}/Answer`,
-      [definitionsKey]: { Answer: definition },
-    }
-    const expectedSchema = {
-      $ref: schema.$ref,
-      [definitionsKey]: {
-        Answer: {
-          ...definition,
-          properties: { answer: { type: "string", description: "min length: 1." } },
+  test.each(["$defs", "definitions"])(
+    "preserves referenced %s in native output and strict tool schemas",
+    async (definitionsKey) => {
+      // Regression proof: restore sanitizeSchema's early return for $ref.
+      const definition = {
+        type: "object",
+        properties: { answer: { type: "string", minLength: 1 } },
+        required: ["answer"],
+        additionalProperties: false,
+      }
+      const schema = {
+        $ref: `#/${definitionsKey}/Answer`,
+        [definitionsKey]: { Answer: definition },
+      }
+      const expectedSchema = {
+        $ref: schema.$ref,
+        [definitionsKey]: {
+          Answer: {
+            ...definition,
+            properties: { answer: { type: "string", description: "min length: 1." } },
+          },
         },
-      },
+      }
+      let body: Record<string, unknown> | undefined
+      const provider = createAnthropic({
+        fetch: async (_url, init) => {
+          body = JSON.parse(String(init?.body))
+          return sseResponse([])
+        },
+      })
+      await provider("claude-sonnet-5", { capabilities: { nativeStructuredOutput: true } }).stream(
+        request({
+          tools: [{ name: "answer", description: "Answer", inputSchema: schema, strict: true }],
+          responseFormat: { type: "json", name: "answer", schema },
+        })
+      )
+      expect(body).toMatchObject({
+        output_config: { format: { type: "json_schema", schema: expectedSchema } },
+        tools: [{ name: "answer", strict: true, input_schema: expectedSchema }],
+      })
+      expect(definition.properties.answer.minLength).toBe(1)
+      expect(
+        anthropicOutputSchema({
+          $ref: `#/${definitionsKey}/Open`,
+          [definitionsKey]: { Open: { type: "object", additionalProperties: true } },
+        })
+      ).toBeUndefined()
     }
-    let body: Record<string, unknown> | undefined
-    const provider = createAnthropic({
-      fetch: async (_url, init) => {
-        body = JSON.parse(String(init?.body))
-        return sseResponse([])
-      },
-    })
-    await provider("claude-sonnet-5", { capabilities: { nativeStructuredOutput: true } }).stream(
-      request({
-        tools: [{ name: "answer", description: "Answer", inputSchema: schema, strict: true }],
-        responseFormat: { type: "json", name: "answer", schema },
-      })
-    )
-    expect(body).toMatchObject({
-      output_config: { format: { type: "json_schema", schema: expectedSchema } },
-      tools: [{ name: "answer", strict: true, input_schema: expectedSchema }],
-    })
-    expect(definition.properties.answer.minLength).toBe(1)
-    expect(
-      anthropicOutputSchema({
-        $ref: `#/${definitionsKey}/Open`,
-        [definitionsKey]: { Open: { type: "object", additionalProperties: true } },
-      })
-    ).toBeUndefined()
-  })
+  )
 
   test.each([
     "claude-fable-5",
@@ -411,129 +411,128 @@ describe("Anthropic provider", () => {
     ])
   })
 
-  test.each([
-    false,
-    true,
-  ])("replays durable Anthropic tool outcomes (error: %s)", async (failTool) => {
-    // Regression proof: copy the call's providerMetadata onto toolResultModelPart again.
-    const bodies: Record<string, unknown>[] = []
-    const provider = createAnthropic({
-      fetch: async (_url, init) => {
-        bodies.push(JSON.parse(String(init?.body)))
-        const toolCall = bodies.length === 1
-        return sseResponse([
-          { type: "message_start", message: { id: `msg-${bodies.length}`, usage: {} } },
-          {
-            type: "content_block_start",
-            index: 0,
-            content_block: toolCall
-              ? { type: "tool_use", id: "toolu-1", name: "lookup", input: {} }
-              : { type: "text", text: "Done." },
-          },
-          { type: "content_block_stop", index: 0 },
-          { type: "message_delta", delta: { stop_reason: toolCall ? "tool_use" : "end_turn" } },
-          { type: "message_stop" },
-        ])
-      },
-    })
-    const model = provider("claude-sonnet-5")
-    const initial = request()
-    const first = await runModelLoop({
-      model,
-      messages: initial.messages,
-      signal: initial.signal,
-      maxSteps: 2,
-      tools: [
-        {
-          name: "lookup",
-          description: "Look up a value.",
-          inputSchema: { type: "object", properties: {}, additionalProperties: false },
-          parseInput: (value) => value,
-          execute: async () => {
-            if (failTool) throw new Error("lookup failed")
-            return "sunny"
-          },
-          errorText: () => "lookup failed",
+  test.each([false, true])(
+    "replays durable Anthropic tool outcomes (error: %s)",
+    async (failTool) => {
+      // Regression proof: copy the call's providerMetadata onto toolResultModelPart again.
+      const bodies: Record<string, unknown>[] = []
+      const provider = createAnthropic({
+        fetch: async (_url, init) => {
+          bodies.push(JSON.parse(String(init?.body)))
+          const toolCall = bodies.length === 1
+          return sseResponse([
+            { type: "message_start", message: { id: `msg-${bodies.length}`, usage: {} } },
+            {
+              type: "content_block_start",
+              index: 0,
+              content_block: toolCall
+                ? { type: "tool_use", id: "toolu-1", name: "lookup", input: {} }
+                : { type: "text", text: "Done." },
+            },
+            { type: "content_block_stop", index: 0 },
+            { type: "message_delta", delta: { stop_reason: toolCall ? "tool_use" : "end_turn" } },
+            { type: "message_stop" },
+          ])
         },
-      ],
-    })
-    const parts = agentTraceFromModelSteps(first.steps)
-    const replay = toModelMessages([{ role: "assistant", parts }])
-    const second = await runModelLoop({
-      model,
-      messages: [
-        ...initial.messages,
-        ...replay,
-        { role: "user", content: [{ type: "text", text: "Continue." }] },
-      ],
-      signal: initial.signal,
-      maxSteps: 1,
-    })
-    expect(second.status).toBe("completed")
-    expect(bodies[2]?.messages).toEqual([
-      ...initial.messages,
-      {
-        role: "assistant",
-        content: [{ type: "tool_use", id: "toolu-1", name: "lookup", input: {} }],
-      },
-      {
-        role: "user",
-        content: [
+      })
+      const model = provider("claude-sonnet-5")
+      const initial = request()
+      const first = await runModelLoop({
+        model,
+        messages: initial.messages,
+        signal: initial.signal,
+        maxSteps: 2,
+        tools: [
           {
-            type: "tool_result",
-            tool_use_id: "toolu-1",
-            content: failTool ? "lookup failed" : "sunny",
-            ...(failTool ? { is_error: true } : {}),
+            name: "lookup",
+            description: "Look up a value.",
+            inputSchema: { type: "object", properties: {}, additionalProperties: false },
+            parseInput: (value) => value,
+            execute: async () => {
+              if (failTool) throw new Error("lookup failed")
+              return "sunny"
+            },
+            errorText: () => "lookup failed",
           },
         ],
-      },
-      { role: "assistant", content: [{ type: "text", text: "Done." }] },
-      { role: "user", content: [{ type: "text", text: "Continue." }] },
-    ])
-  })
-
-  test.each([
-    "claude-sonnet-4-6",
-    "claude-opus-4-7",
-    "claude-opus-4-6-20260205",
-  ])("activates adaptive thinking for named effort on %s", async (modelId) => {
-    // Regression proof: return only { effort: reasoning } in anthropicReasoningRequest.
-    const bodies: Record<string, unknown>[] = []
-    const provider = createAnthropic({
-      models: [
+      })
+      const parts = agentTraceFromModelSteps(first.steps)
+      const replay = toModelMessages([{ role: "assistant", parts }])
+      const second = await runModelLoop({
+        model,
+        messages: [
+          ...initial.messages,
+          ...replay,
+          { role: "user", content: [{ type: "text", text: "Continue." }] },
+        ],
+        signal: initial.signal,
+        maxSteps: 1,
+      })
+      expect(second.status).toBe("completed")
+      expect(bodies[2]?.messages).toEqual([
+        ...initial.messages,
         {
-          kind: "language",
-          providerId: "anthropic",
-          modelId,
-          capabilities: { reasoning: { canDisable: true, efforts: ["low", "medium", "high"] } },
+          role: "assistant",
+          content: [{ type: "tool_use", id: "toolu-1", name: "lookup", input: {} }],
         },
-      ],
-      fetch: async (_url, init) => {
-        bodies.push(JSON.parse(String(init?.body)))
-        return sseResponse([])
-      },
-    })
-    const model = await provider(modelId).resolve!({ offline: true })
-    for (const reasoning of ["low", "medium", "high", "none", "provider-default"] as const) {
-      await model.stream(request({ reasoning }))
+        {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "toolu-1",
+              content: failTool ? "lookup failed" : "sunny",
+              ...(failTool ? { is_error: true } : {}),
+            },
+          ],
+        },
+        { role: "assistant", content: [{ type: "text", text: "Done." }] },
+        { role: "user", content: [{ type: "text", text: "Continue." }] },
+      ])
     }
-    await model.stream(request())
-    // Claude 4.7 hides thinking text unless asked; 4.6 summarizes by default.
-    const adaptive =
-      modelId === "claude-opus-4-7"
-        ? { type: "adaptive", display: "summarized" }
-        : { type: "adaptive" }
-    expect(
-      bodies.map((body) => ({ thinking: body.thinking, output_config: body.output_config }))
-    ).toEqual([
-      { thinking: adaptive, output_config: { effort: "low" } },
-      { thinking: adaptive, output_config: { effort: "medium" } },
-      { thinking: adaptive, output_config: { effort: "high" } },
-      { thinking: { type: "disabled" }, output_config: undefined },
-      { thinking: undefined, output_config: undefined },
-      { thinking: undefined, output_config: undefined },
-    ])
-  })
+  )
+
+  test.each(["claude-sonnet-4-6", "claude-opus-4-7", "claude-opus-4-6-20260205"])(
+    "activates adaptive thinking for named effort on %s",
+    async (modelId) => {
+      // Regression proof: return only { effort: reasoning } in anthropicReasoningRequest.
+      const bodies: Record<string, unknown>[] = []
+      const provider = createAnthropic({
+        models: [
+          {
+            kind: "language",
+            providerId: "anthropic",
+            modelId,
+            capabilities: { reasoning: { canDisable: true, efforts: ["low", "medium", "high"] } },
+          },
+        ],
+        fetch: async (_url, init) => {
+          bodies.push(JSON.parse(String(init?.body)))
+          return sseResponse([])
+        },
+      })
+      const model = await provider(modelId).resolve!({ offline: true })
+      for (const reasoning of ["low", "medium", "high", "none", "provider-default"] as const) {
+        await model.stream(request({ reasoning }))
+      }
+      await model.stream(request())
+      // Claude 4.7 hides thinking text unless asked; 4.6 summarizes by default.
+      const adaptive =
+        modelId === "claude-opus-4-7"
+          ? { type: "adaptive", display: "summarized" }
+          : { type: "adaptive" }
+      expect(
+        bodies.map((body) => ({ thinking: body.thinking, output_config: body.output_config }))
+      ).toEqual([
+        { thinking: adaptive, output_config: { effort: "low" } },
+        { thinking: adaptive, output_config: { effort: "medium" } },
+        { thinking: adaptive, output_config: { effort: "high" } },
+        { thinking: { type: "disabled" }, output_config: undefined },
+        { thinking: undefined, output_config: undefined },
+        { thinking: undefined, output_config: undefined },
+      ])
+    }
+  )
 
   /** Claude 5.5 and later: see messagesPreservedThinking. */
   const dropsStale = {
@@ -548,27 +547,30 @@ describe("Anthropic provider", () => {
     ["claude-opus-5", "none", { type: "disabled" }],
     ["claude-opus-4-8", undefined, undefined],
     ["claude-sonnet-4-6", "high", { type: "adaptive" }],
-  ] as const)("asks %s for summarized thinking wherever it would hide it (reasoning %s)", async (modelId, reasoning, thinking) => {
-    // Regression proof: send reasoning.thinking unchanged; Claude 5 thinking text comes back empty.
-    const bodies: Record<string, unknown>[] = []
-    const provider = createAnthropic({
-      models: [
-        {
-          kind: "language",
-          providerId: "anthropic",
-          modelId,
-          capabilities: { reasoning: { canDisable: true, efforts: ["low", "medium", "high"] } },
+  ] as const)(
+    "asks %s for summarized thinking wherever it would hide it (reasoning %s)",
+    async (modelId, reasoning, thinking) => {
+      // Regression proof: send reasoning.thinking unchanged; Claude 5 thinking text comes back empty.
+      const bodies: Record<string, unknown>[] = []
+      const provider = createAnthropic({
+        models: [
+          {
+            kind: "language",
+            providerId: "anthropic",
+            modelId,
+            capabilities: { reasoning: { canDisable: true, efforts: ["low", "medium", "high"] } },
+          },
+        ],
+        fetch: async (_url, init) => {
+          bodies.push(JSON.parse(String(init?.body)))
+          return sseResponse([])
         },
-      ],
-      fetch: async (_url, init) => {
-        bodies.push(JSON.parse(String(init?.body)))
-        return sseResponse([])
-      },
-    })
-    const model = await provider(modelId).resolve!({ offline: true })
-    await model.stream(request({ reasoning }))
-    expect(bodies[0]?.thinking).toEqual(thinking)
-  })
+      })
+      const model = await provider(modelId).resolve!({ offline: true })
+      await model.stream(request({ reasoning }))
+      expect(bodies[0]?.thinking).toEqual(thinking)
+    }
+  )
 
   test.each([
     ["claude-sonnet-5-5", { type: "between_tools" }],
@@ -1164,32 +1166,32 @@ describe("Anthropic provider", () => {
   })
 
   // Regression proof: restore the JSON-tool fallback in prepareRequest.
-  test.each([
-    false,
-    true,
-  ])("rejects unsupported structured output before inference (native: %s)", async (nativeStructuredOutput) => {
-    let requests = 0
-    const model = createAnthropic({
-      fetch: async () => {
-        requests += 1
-        return sseResponse([])
-      },
-    })("claude-sonnet-4-6", { capabilities: { nativeStructuredOutput } })
-    await expect(
-      model.stream(
-        request({
-          responseFormat: {
-            type: "json",
-            name: "answer",
-            schema: nativeStructuredOutput
-              ? { ...answerOutput().schema, additionalProperties: true }
-              : answerOutput().schema,
-          },
-        })
-      )
-    ).rejects.toBeInstanceOf(UnsupportedModelFeatureError)
-    expect(requests).toBe(0)
-  })
+  test.each([false, true])(
+    "rejects unsupported structured output before inference (native: %s)",
+    async (nativeStructuredOutput) => {
+      let requests = 0
+      const model = createAnthropic({
+        fetch: async () => {
+          requests += 1
+          return sseResponse([])
+        },
+      })("claude-sonnet-4-6", { capabilities: { nativeStructuredOutput } })
+      await expect(
+        model.stream(
+          request({
+            responseFormat: {
+              type: "json",
+              name: "answer",
+              schema: nativeStructuredOutput
+                ? { ...answerOutput().schema, additionalProperties: true }
+                : answerOutput().schema,
+            },
+          })
+        )
+      ).rejects.toBeInstanceOf(UnsupportedModelFeatureError)
+      expect(requests).toBe(0)
+    }
+  )
 
   test("preserves manual thinking with native structured output", async () => {
     let body: unknown

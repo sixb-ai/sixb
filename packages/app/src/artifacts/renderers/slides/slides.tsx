@@ -230,7 +230,7 @@ export function SlidesRenderer({
  */
 function inertAround(element: HTMLElement): () => void {
   const made: HTMLElement[] = []
-  for (let node = element; node !== document.body; ) {
+  for (let node = element; node !== document.body;) {
     const parent = node.parentElement
     if (!parent) break
     for (const sibling of Array.from(parent.children)) {

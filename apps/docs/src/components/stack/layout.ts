@@ -1,4 +1,4 @@
-import { axis, type Point, planes, project, round } from "./camera"
+import { axis, planes, type Point, project, round } from "./camera"
 
 // One thread runs through the whole stack: it strings the connectors together, rises into the raw
 // dataset, crosses the pipeline, rises from the finished row to the quote it becomes, rises again

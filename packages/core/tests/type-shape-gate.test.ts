@@ -7,8 +7,8 @@ import {
   link,
   migrateStorage,
   OntologyRegistry,
-  type Property,
   prop,
+  type Property,
   type Storage,
   stringEnum,
 } from "../src"

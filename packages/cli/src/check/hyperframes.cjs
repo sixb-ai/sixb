@@ -79,10 +79,13 @@ function run(command, args, ms) {
     child.stdout.on("data", (chunk) => (stdout += chunk))
     child.stderr.on("data", (chunk) => (stderr += chunk))
 
-    const timer = setTimeout(() => {
-      timedOut = true
-      stopCommand()
-    }, Math.max(1_000, ms))
+    const timer = setTimeout(
+      () => {
+        timedOut = true
+        stopCommand()
+      },
+      Math.max(1_000, ms)
+    )
     child.on("error", (error) => {
       clearTimeout(timer)
       resolve({ code: -1, stdout, stderr: String(error.message), timedOut })
@@ -114,7 +117,8 @@ function json(stdout) {
  * this script, for this check alone.
  */
 function hyperframesCache() {
-  const cache = process.env.HYPERFRAMES_CACHE_DIR || path.join(os.homedir(), ".cache", "hyperframes")
+  const cache =
+    process.env.HYPERFRAMES_CACHE_DIR || path.join(os.homedir(), ".cache", "hyperframes")
   // A sandbox may deny what the file's mode allows: only a write says.
   const written = path.join(cache, `.sixb-${process.pid}`)
   try {

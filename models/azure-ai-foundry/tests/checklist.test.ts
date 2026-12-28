@@ -148,33 +148,34 @@ test("rejects unsupported media and aggregate byte overflow before inference", a
   expect(calls).toBe(0)
 })
 
-test.each([
-  401, 408, 429, 500,
-])("classifies HTTP %i and retains bounded diagnostics", async (status) => {
-  let calls = 0
-  const transport = new FoundryTransport({
-    endpoint,
-    apiKey: "test",
-    maxRetries: 0,
-    fetch: async () => {
-      calls++
-      return Response.json(
-        { error: { code: "service_code", message: "Service diagnostic" } },
-        { status, headers: { "request-id": "trace", "retry-after": "2" } }
-      )
-    },
-  })
-  await expect(
-    transport.post("{}", new AbortController().signal, "provider", "deployment")
-  ).rejects.toMatchObject({
-    status,
-    code: "service_code",
-    requestId: "trace",
-    retryAfterMs: 2000,
-    retryable: status === 408 || status === 429 || status >= 500,
-  })
-  expect(calls).toBe(1)
-})
+test.each([401, 408, 429, 500])(
+  "classifies HTTP %i and retains bounded diagnostics",
+  async (status) => {
+    let calls = 0
+    const transport = new FoundryTransport({
+      endpoint,
+      apiKey: "test",
+      maxRetries: 0,
+      fetch: async () => {
+        calls++
+        return Response.json(
+          { error: { code: "service_code", message: "Service diagnostic" } },
+          { status, headers: { "request-id": "trace", "retry-after": "2" } }
+        )
+      },
+    })
+    await expect(
+      transport.post("{}", new AbortController().signal, "provider", "deployment")
+    ).rejects.toMatchObject({
+      status,
+      code: "service_code",
+      requestId: "trace",
+      retryAfterMs: 2000,
+      retryable: status === 408 || status === 429 || status >= 500,
+    })
+    expect(calls).toBe(1)
+  }
+)
 
 test("honors Retry-After HTTP dates and retries only eligible HTTP responses", async () => {
   const retryDate = "Thu, 01 Jan 2099 00:00:00 GMT"

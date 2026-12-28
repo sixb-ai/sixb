@@ -269,12 +269,7 @@ export type {
   GitHubTimelineSubIssueEvent,
   ListIssueTimelineOptions,
 } from "./timeline"
-export type {
-  GitHubUserPlan,
-  GitHubUserProfile,
-  GitHubUsersApi,
-  ListUsersOptions,
-} from "./users"
+export type { GitHubUserPlan, GitHubUserProfile, GitHubUsersApi, ListUsersOptions } from "./users"
 export type {
   GitHubEventContext,
   GitHubEventHandler,

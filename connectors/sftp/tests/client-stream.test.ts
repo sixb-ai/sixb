@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { Readable } from "node:stream"
-import type { SFTPWrapper, ReadStream as Ssh2ReadStream } from "ssh2"
+import type { ReadStream as Ssh2ReadStream, SFTPWrapper } from "ssh2"
 import { createSftpClient } from "../src/client"
 
 function fixture(closeError?: Error) {

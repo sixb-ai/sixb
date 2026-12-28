@@ -10,9 +10,9 @@ import { NorthlineMark } from "./_components/northline-mark"
 import { formatTime } from "./_components/ui"
 import { threadPath } from "./_lib/agent-threads"
 import {
-  type CaseView,
   caseClock,
   casePriority,
+  type CaseView,
   inCaseView,
   openServiceCases,
   openWorkOrders,

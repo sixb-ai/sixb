@@ -15,6 +15,7 @@ import { dirname, join } from "node:path"
 import { type ChildRunner, ComputerRunner, runApiCredential } from "@sixb/agent"
 import { agentMemoryFileHash } from "@sixb/cli"
 import {
+  agent,
   AgentDefinitionError,
   type AgentMessagePart,
   type AgentOptions,
@@ -26,13 +27,12 @@ import {
   type AgentToolResult,
   type AgentToolRunInfo,
   AuthorizationError,
-  agent,
   type BlobStorage,
   type Broker,
+  can,
   type CommandResult,
   type ConnectorDefinition,
   type CreateSandboxOptions,
-  can,
   defineAgentStep,
   defineAgentTool,
   defineConnector,
@@ -115,10 +115,10 @@ import { ModelProviderError, UnsupportedModelFeatureError } from "@sixb/core/mod
 import {
   exec,
   initializeSandboxEnvironment,
+  sandboxConfig,
   SandboxNotRunningError,
   SandboxRequestRefusedError,
   SandboxStateUnavailableError,
-  sandboxConfig,
 } from "@sixb/core/sandboxes"
 import {
   type AgentMemoryChange,
@@ -175,7 +175,7 @@ import { TOOL_OUTPUTS_DIRECTORY } from "../../agent/src/tools/tool-outputs"
 import { createAgentTurnRuntime } from "../../agent/src/turn-runtime"
 import type { AgentRunFiles } from "../../agent/src/types"
 import { commandScript, commandText } from "../../agent/tests/command-script"
-import { waitFor as pollFor, runTurnInSession } from "../../agent/tests/helpers"
+import { runTurnInSession, waitFor as pollFor } from "../../agent/tests/helpers"
 import {
   testStream,
   WorkerTestModel,
@@ -202,7 +202,7 @@ import { WorkspaceRunFilesConflictError } from "../src/workspace-files"
 import { repairAgentsOnce, startAgentRepairs } from "./agent-repairs"
 import { realLoopTurn, settleUnderFakeTime, underFakeTime } from "./fake-time"
 import { expectReplayedPrefix, withJsonbKeyOrder } from "./replay-bytes"
-import { STATUS_SCRIPT, sandboxStatus } from "./sandbox-status"
+import { sandboxStatus, STATUS_SCRIPT } from "./sandbox-status"
 
 const PROJECT_ID = "agent-worker-tests"
 const TEST_AGENT_API_BASE_URL = "http://localhost:3002/api/"
@@ -2890,105 +2890,105 @@ function hangingModel(onStart?: () => void): WorkerTestModel {
 }
 
 describe("AgentWorker", () => {
-  test.each([
-    "preflight",
-    "model",
-  ] as const)("interrupts %s when environment authentication renewal fails", async (phase) => {
-    // Regression proof: omit the environment failure signal from preflight or runAgentTurn.
-    let authorizations = 0
-    let revocations = 0
-    let interruption: unknown
-    let reached = false
-    const waitForFailure = (signal: AbortSignal) =>
-      new Promise<never>((_, reject) => {
-        reached = true
-        const abort = () => {
-          interruption = signal.reason
-          reject(signal.reason)
-        }
-        if (signal.aborted) abort()
-        else signal.addEventListener("abort", abort, { once: true })
+  test.each(["preflight", "model"] as const)(
+    "interrupts %s when environment authentication renewal fails",
+    async (phase) => {
+      // Regression proof: omit the environment failure signal from preflight or runAgentTurn.
+      let authorizations = 0
+      let revocations = 0
+      let interruption: unknown
+      let reached = false
+      const waitForFailure = (signal: AbortSignal) =>
+        new Promise<never>((_, reject) => {
+          reached = true
+          const abort = () => {
+            interruption = signal.reason
+            reject(signal.reason)
+          }
+          if (signal.aborted) abort()
+          else signal.addEventListener("abort", abort, { once: true })
+        })
+      const sandbox = Object.assign(new RecordingSandbox("auth-failure"), {
+        setRequestCredentials: async () => {},
       })
-    const sandbox = Object.assign(new RecordingSandbox("auth-failure"), {
-      setRequestCredentials: async () => {},
-    })
-    const model = new WorkerTestModel({
-      modelId: "mock-model",
-      stream: async (options) => waitForFailure(options.signal),
-    })
-    const host = buildSixb(
-      model,
-      new InMemoryBroker(),
-      {
-        supportsRequestCredentials: true,
-        create: async () => sandbox,
-        resume: async () => sandbox,
-      },
-      {
-        sandboxConfig: {
-          source: { type: "git", url: "https://example.com/repo.git" },
-          auth: {
-            authorize: async () => {
-              if (++authorizations > 1) throw new Error("private renewal detail")
-              return {
-                requests: [
-                  {
-                    origin: "https://example.com",
-                    path: "/repo.git/info/refs",
-                    method: "GET",
-                    headers: { Authorization: "test-token" },
+      const model = new WorkerTestModel({
+        modelId: "mock-model",
+        stream: async (options) => waitForFailure(options.signal),
+      })
+      const host = buildSixb(
+        model,
+        new InMemoryBroker(),
+        {
+          supportsRequestCredentials: true,
+          create: async () => sandbox,
+          resume: async () => sandbox,
+        },
+        {
+          sandboxConfig: {
+            source: { type: "git", url: "https://example.com/repo.git" },
+            auth: {
+              authorize: async () => {
+                if (++authorizations > 1) throw new Error("private renewal detail")
+                return {
+                  requests: [
+                    {
+                      origin: "https://example.com",
+                      path: "/repo.git/info/refs",
+                      method: "GET",
+                      headers: { Authorization: "test-token" },
+                    },
+                  ],
+                  expiresAt: new Date(Date.now() + 61_000),
+                  revoke: async () => {
+                    revocations++
                   },
-                ],
-                expiresAt: new Date(Date.now() + 61_000),
-                revoke: async () => {
-                  revocations++
-                },
-              }
+                }
+              },
             },
           },
-        },
+        }
+      )
+      attachSixbErrorReporter(host, () => {}, null)
+      const prepare = conversationPreparation.prepareAgentConversationContext
+      const preflight = spyOn(
+        conversationPreparation,
+        "prepareAgentConversationContext"
+      ).mockImplementation((input) =>
+        phase === "preflight" ? waitForFailure(input.runtime.signal) : prepare(input)
+      )
+      const sdk = createTestSixb(host)
+      const thread = await sdk.agent.threads.create({ sandbox: {} })
+      const requested = await requestAgent(host, { threadId: thread.id, text: "Work" })
+      const completion = observeHeldWork()
+      // The grant's renewal is due one second after it is issued: drive that with fake time.
+      jest.useFakeTimers()
+      const worker = new AgentWorker(host, workerOptions())
+      try {
+        await worker.start()
+        await underFakeTime(() => reached, `${phase} started`, 0)
+        jest.advanceTimersByTime(1_000)
+        await underFakeTime(completion.settled, "held work ended", 0)
+        const run = await agentStorageOf(host).runs.getById({
+          projectId: PROJECT_ID,
+          id: requested.run.id,
+        })
+        expect(run?.status).toBe("failed")
+        expect(JSON.stringify(run)).not.toContain("private renewal detail")
+        expect(interruption).toMatchObject({
+          message: "[SixbAgentWorker] Workspace authentication could not be confirmed.",
+        })
+        expect(authorizations).toBe(2)
+        expect(revocations).toBe(1)
+        expect((await sdk.agent.threads.getById(thread.id))?.sandboxState?.status).toBe("blocked")
+        expect(sandbox.status).toBe("stopped")
+      } finally {
+        await stopUnderFakeTime(worker)
+        jest.useRealTimers()
+        completion.restore()
+        preflight.mockRestore()
       }
-    )
-    attachSixbErrorReporter(host, () => {}, null)
-    const prepare = conversationPreparation.prepareAgentConversationContext
-    const preflight = spyOn(
-      conversationPreparation,
-      "prepareAgentConversationContext"
-    ).mockImplementation((input) =>
-      phase === "preflight" ? waitForFailure(input.runtime.signal) : prepare(input)
-    )
-    const sdk = createTestSixb(host)
-    const thread = await sdk.agent.threads.create({ sandbox: {} })
-    const requested = await requestAgent(host, { threadId: thread.id, text: "Work" })
-    const completion = observeHeldWork()
-    // The grant's renewal is due one second after it is issued: drive that with fake time.
-    jest.useFakeTimers()
-    const worker = new AgentWorker(host, workerOptions())
-    try {
-      await worker.start()
-      await underFakeTime(() => reached, `${phase} started`, 0)
-      jest.advanceTimersByTime(1_000)
-      await underFakeTime(completion.settled, "held work ended", 0)
-      const run = await agentStorageOf(host).runs.getById({
-        projectId: PROJECT_ID,
-        id: requested.run.id,
-      })
-      expect(run?.status).toBe("failed")
-      expect(JSON.stringify(run)).not.toContain("private renewal detail")
-      expect(interruption).toMatchObject({
-        message: "[SixbAgentWorker] Workspace authentication could not be confirmed.",
-      })
-      expect(authorizations).toBe(2)
-      expect(revocations).toBe(1)
-      expect((await sdk.agent.threads.getById(thread.id))?.sandboxState?.status).toBe("blocked")
-      expect(sandbox.status).toBe("stopped")
-    } finally {
-      await stopUnderFakeTime(worker)
-      jest.useRealTimers()
-      completion.restore()
-      preflight.mockRestore()
     }
-  })
+  )
 
   test("reports the integration's authentication error to onError, not to the run", async () => {
     // Regression proof: throw authError() without the caught error in WorkspaceAuthSession;
@@ -3098,78 +3098,78 @@ describe("AgentWorker", () => {
     }
   })
 
-  test.each([
-    "preflight",
-    "materialization",
-  ] as const)("preserves or quarantines the sandbox before terminalizing a failed %s", async (phase) => {
-    // Regression proof: remove the save in createConversationAgentEnvironment's catch.
-    let acquired = false
-    let modelCalls = 0
-    const sandbox = new RecordingSandbox("preparation-failure")
-    if (phase === "materialization") {
-      sandbox.writeFiles = async () => {
-        throw new Error("file transport failed")
+  test.each(["preflight", "materialization"] as const)(
+    "preserves or quarantines the sandbox before terminalizing a failed %s",
+    async (phase) => {
+      // Regression proof: remove the save in createConversationAgentEnvironment's catch.
+      let acquired = false
+      let modelCalls = 0
+      const sandbox = new RecordingSandbox("preparation-failure")
+      if (phase === "materialization") {
+        sandbox.writeFiles = async () => {
+          throw new Error("file transport failed")
+        }
+      }
+      const host = buildSixb(
+        answerModel(() => {
+          modelCalls++
+        }),
+        new InMemoryBroker(),
+        {
+          supportsRequestCredentials: true,
+          create: async () => {
+            acquired = true
+            return sandbox
+          },
+          resume: async () => sandbox,
+        },
+        { sandboxConfig: { setup: [] } }
+      )
+      attachSixbErrorReporter(host, () => {}, null)
+      const sdk = createTestSixb(host)
+      const thread = await sdk.agent.threads.create({ sandbox: {} })
+      const requested = await requestAgent(host, { threadId: thread.id, text: "Work" })
+      const agents = agentStorageOf(host)
+      const prepare = conversationPreparation.prepareAgentConversationContext
+      const history = spyOn(
+        conversationPreparation,
+        "prepareAgentConversationContext"
+      ).mockImplementation(async (input) => {
+        if (phase === "preflight" && acquired) throw new Error("history unavailable")
+        return prepare(input)
+      })
+      const stop = sandbox.stop.bind(sandbox)
+      // Recorded, not asserted here: the worker would swallow a failed expectation thrown by stop().
+      const runStatusAtSave: (string | undefined)[] = []
+      const preservation = spyOn(sandbox, "stop").mockImplementation(async () => {
+        runStatusAtSave.push(
+          (await agents.runs.getById({ projectId: PROJECT_ID, id: requested.run.id }))?.status
+        )
+        await stop()
+      })
+      const completion = observeHeldWork()
+      const worker = new AgentWorker(host, workerOptions())
+      await worker.start()
+      try {
+        await completion.wait()
+        expect(
+          await agents.runs.getById({ projectId: PROJECT_ID, id: requested.run.id })
+        ).toMatchObject({ status: "failed" })
+        expect(await sdk.agent.threads.getById(thread.id)).toMatchObject({
+          activeRunId: null,
+          sandboxState: { status: phase === "preflight" ? "ready" : "blocked" },
+        })
+        expect(runStatusAtSave).toEqual(["running"])
+        expect(modelCalls).toBe(0)
+        expect(sandbox.destroyed).toBe(false)
+      } finally {
+        await worker.stop()
+        completion.restore()
+        history.mockRestore()
+        preservation.mockRestore()
       }
     }
-    const host = buildSixb(
-      answerModel(() => {
-        modelCalls++
-      }),
-      new InMemoryBroker(),
-      {
-        supportsRequestCredentials: true,
-        create: async () => {
-          acquired = true
-          return sandbox
-        },
-        resume: async () => sandbox,
-      },
-      { sandboxConfig: { setup: [] } }
-    )
-    attachSixbErrorReporter(host, () => {}, null)
-    const sdk = createTestSixb(host)
-    const thread = await sdk.agent.threads.create({ sandbox: {} })
-    const requested = await requestAgent(host, { threadId: thread.id, text: "Work" })
-    const agents = agentStorageOf(host)
-    const prepare = conversationPreparation.prepareAgentConversationContext
-    const history = spyOn(
-      conversationPreparation,
-      "prepareAgentConversationContext"
-    ).mockImplementation(async (input) => {
-      if (phase === "preflight" && acquired) throw new Error("history unavailable")
-      return prepare(input)
-    })
-    const stop = sandbox.stop.bind(sandbox)
-    // Recorded, not asserted here: the worker would swallow a failed expectation thrown by stop().
-    const runStatusAtSave: (string | undefined)[] = []
-    const preservation = spyOn(sandbox, "stop").mockImplementation(async () => {
-      runStatusAtSave.push(
-        (await agents.runs.getById({ projectId: PROJECT_ID, id: requested.run.id }))?.status
-      )
-      await stop()
-    })
-    const completion = observeHeldWork()
-    const worker = new AgentWorker(host, workerOptions())
-    await worker.start()
-    try {
-      await completion.wait()
-      expect(
-        await agents.runs.getById({ projectId: PROJECT_ID, id: requested.run.id })
-      ).toMatchObject({ status: "failed" })
-      expect(await sdk.agent.threads.getById(thread.id)).toMatchObject({
-        activeRunId: null,
-        sandboxState: { status: phase === "preflight" ? "ready" : "blocked" },
-      })
-      expect(runStatusAtSave).toEqual(["running"])
-      expect(modelCalls).toBe(0)
-      expect(sandbox.destroyed).toBe(false)
-    } finally {
-      await worker.stop()
-      completion.restore()
-      history.mockRestore()
-      preservation.mockRestore()
-    }
-  })
+  )
 
   test("rejects a none network policy before acquiring state or compute", async () => {
     // Regression proof: treat none like an empty restricted policy in workspaceNetwork; provider
@@ -3272,134 +3272,401 @@ describe("AgentWorker", () => {
     }
   })
 
-  test.each([
-    true,
-    false,
-  ])("saves before finalizing and resumes without rerunning setup (Git source: %s)", async (withSource) => {
-    // Regression proof: remove beforeFinalize in runAgentTurn; the stop count fails on the first run.
-    const authEvents: string[] = []
-    const withAuth = withSource
-    const prompts: string[] = []
-    let grants = 0
-    const sandbox = Object.assign(new RecordingSandbox("persistent"), {
-      setRequestCredentials: async (
-        credentials: readonly { headers: Readonly<Record<string, string>> }[]
-      ) => {
-        authEvents.push(credentials.length ? "inject" : "clear")
-      },
-    })
-    const auth: SandboxSourceAuth = {
-      authorize: async () => {
-        grants++
-        authEvents.push("issue")
-        return {
-          expiresAt: new Date(Date.now() + 3_600_000),
-          requests: [
-            {
-              origin: "https://example.com",
-              path: "/repository.git/info/refs",
-              method: "GET",
-              headers: { Authorization: "workspace-secret" },
-            },
-          ],
-          revoke: async () => {
-            authEvents.push("revoke")
-          },
-        }
-      },
-    }
-    let creates = 0
-    let resumes = 0
-    let resolutions = 0
-    let sourceUrl = "https://example.com/repository.git"
-    const names: string[] = []
-    const policies: CreateSandboxOptions["network"][] = []
-    const factory: SandboxFactory = {
-      supportsRequestCredentials: true,
-      async create(options) {
-        // Regression proof: omit persistence from workspace creation; the first run must fail.
-        if (!options?.persistence) throw new Error("No ephemeral fallback")
-        expect(this).toBe(factory)
-        creates++
-        policies.push(options.network)
-        names.push(options.persistence.name)
-        if (options.requestCredentials)
-          await sandbox.setRequestCredentials(options.requestCredentials)
-        return sandbox
-      },
-      async resume(name, options) {
-        // Class-based providers require their receiver, not a detached resume function.
-        expect(this).toBe(factory)
-        expect(options).not.toHaveProperty("persistence")
-        // Even source-free recipes explicitly confirm current auth requirements on resume.
-        expect(options?.requestCredentials).toBeDefined()
-        // Without a source, only the run's own credential for the Sixb API.
-        if (!withSource) {
-          expect(options?.requestCredentials?.map((credential) => credential.origin)).toEqual([
-            new URL(TEST_AGENT_API_BASE_URL).origin,
-          ])
-        }
-        resumes++
-        policies.push(options?.network)
-        names.push(name)
-        sandbox.status = "running"
-        if (options?.requestCredentials)
-          await sandbox.setRequestCredentials(options.requestCredentials)
-        return sandbox
-      },
-    }
-    const model = new WorkerTestModel({
-      modelId: "mock-model",
-      stream: async (options) => {
-        prompts.push(JSON.stringify(options.messages))
-        return stream([
-          { type: "stream-start", warnings: [] },
-          { type: "text-start", id: "answer" },
-          { type: "text-delta", id: "answer", delta: "Done" },
-          { type: "text-end", id: "answer" },
-          finish("stop"),
-        ])
-      },
-    })
-    const host = buildSixb(model, new InMemoryBroker(), factory, {
-      sandboxConfig: {
-        params: {},
-        auth,
-        resolve: async () => {
-          resolutions++
+  test.each([true, false])(
+    "saves before finalizing and resumes without rerunning setup (Git source: %s)",
+    async (withSource) => {
+      // Regression proof: remove beforeFinalize in runAgentTurn; the stop count fails on the first run.
+      const authEvents: string[] = []
+      const withAuth = withSource
+      const prompts: string[] = []
+      let grants = 0
+      const sandbox = Object.assign(new RecordingSandbox("persistent"), {
+        setRequestCredentials: async (
+          credentials: readonly { headers: Readonly<Record<string, string>> }[]
+        ) => {
+          authEvents.push(credentials.length ? "inject" : "clear")
+        },
+      })
+      const auth: SandboxSourceAuth = {
+        authorize: async () => {
+          grants++
+          authEvents.push("issue")
           return {
-            ...(withSource ? { source: { type: "git" as const, url: sourceUrl } } : {}),
-            setup: ["setup-once"],
-            network: {
-              mode: "restricted",
-              allow: [
-                { name: "sixb-api", origin: new URL(TEST_AGENT_API_BASE_URL).origin },
-                { name: "workspace-repository", origin: new URL(sourceUrl).origin },
-                ...(resolutions === 1
-                  ? [{ name: "npm", origin: "https://registry.npmjs.org" }]
-                  : []),
-              ],
+            expiresAt: new Date(Date.now() + 3_600_000),
+            requests: [
+              {
+                origin: "https://example.com",
+                path: "/repository.git/info/refs",
+                method: "GET",
+                headers: { Authorization: "workspace-secret" },
+              },
+            ],
+            revoke: async () => {
+              authEvents.push("revoke")
             },
           }
         },
-      },
-    })
-    const sdk = createTestSixb(host)
-    const thread = await sdk.agent.threads.create({ sandbox: {} })
-    const runs = agentStorageOf(host).runs
-    attachSixbErrorReporter(host, () => {}, null)
-    const stopSession = sandbox.stop.bind(sandbox)
-    const observer = spyOn(sandbox, "stop").mockImplementation(async () => {
-      const current = await agentStorageOf(host).threads.getById({
-        projectId: PROJECT_ID,
-        id: thread.id,
+      }
+      let creates = 0
+      let resumes = 0
+      let resolutions = 0
+      let sourceUrl = "https://example.com/repository.git"
+      const names: string[] = []
+      const policies: CreateSandboxOptions["network"][] = []
+      const factory: SandboxFactory = {
+        supportsRequestCredentials: true,
+        async create(options) {
+          // Regression proof: omit persistence from workspace creation; the first run must fail.
+          if (!options?.persistence) throw new Error("No ephemeral fallback")
+          expect(this).toBe(factory)
+          creates++
+          policies.push(options.network)
+          names.push(options.persistence.name)
+          if (options.requestCredentials)
+            await sandbox.setRequestCredentials(options.requestCredentials)
+          return sandbox
+        },
+        async resume(name, options) {
+          // Class-based providers require their receiver, not a detached resume function.
+          expect(this).toBe(factory)
+          expect(options).not.toHaveProperty("persistence")
+          // Even source-free recipes explicitly confirm current auth requirements on resume.
+          expect(options?.requestCredentials).toBeDefined()
+          // Without a source, only the run's own credential for the Sixb API.
+          if (!withSource) {
+            expect(options?.requestCredentials?.map((credential) => credential.origin)).toEqual([
+              new URL(TEST_AGENT_API_BASE_URL).origin,
+            ])
+          }
+          resumes++
+          policies.push(options?.network)
+          names.push(name)
+          sandbox.status = "running"
+          if (options?.requestCredentials)
+            await sandbox.setRequestCredentials(options.requestCredentials)
+          return sandbox
+        },
+      }
+      const model = new WorkerTestModel({
+        modelId: "mock-model",
+        stream: async (options) => {
+          prompts.push(JSON.stringify(options.messages))
+          return stream([
+            { type: "stream-start", warnings: [] },
+            { type: "text-start", id: "answer" },
+            { type: "text-delta", id: "answer", delta: "Done" },
+            { type: "text-end", id: "answer" },
+            finish("stop"),
+          ])
+        },
       })
-      expect(current?.activeRunId).not.toBeNull()
-      expect(current?.sandboxState?.status).toBe("busy")
-      if (withAuth) expect(authEvents.slice(-2)).toEqual(["clear", "revoke"])
-      await stopSession()
-    })
-    try {
+      const host = buildSixb(model, new InMemoryBroker(), factory, {
+        sandboxConfig: {
+          params: {},
+          auth,
+          resolve: async () => {
+            resolutions++
+            return {
+              ...(withSource ? { source: { type: "git" as const, url: sourceUrl } } : {}),
+              setup: ["setup-once"],
+              network: {
+                mode: "restricted",
+                allow: [
+                  { name: "sixb-api", origin: new URL(TEST_AGENT_API_BASE_URL).origin },
+                  { name: "workspace-repository", origin: new URL(sourceUrl).origin },
+                  ...(resolutions === 1
+                    ? [{ name: "npm", origin: "https://registry.npmjs.org" }]
+                    : []),
+                ],
+              },
+            }
+          },
+        },
+      })
+      const sdk = createTestSixb(host)
+      const thread = await sdk.agent.threads.create({ sandbox: {} })
+      const runs = agentStorageOf(host).runs
+      attachSixbErrorReporter(host, () => {}, null)
+      const stopSession = sandbox.stop.bind(sandbox)
+      const observer = spyOn(sandbox, "stop").mockImplementation(async () => {
+        const current = await agentStorageOf(host).threads.getById({
+          projectId: PROJECT_ID,
+          id: thread.id,
+        })
+        expect(current?.activeRunId).not.toBeNull()
+        expect(current?.sandboxState?.status).toBe("busy")
+        if (withAuth) expect(authEvents.slice(-2)).toEqual(["clear", "revoke"])
+        await stopSession()
+      })
+      try {
+        for (let i = 0; i < 2; i++) {
+          const requested = await requestAgent(host, { threadId: thread.id, text: "Continue" })
+          const completion = observeHeldWork()
+          const worker = new AgentWorker(host, workerOptions())
+          await worker.start()
+          try {
+            await completion.wait()
+            expect(
+              await runs.getById({ projectId: PROJECT_ID, id: requested.run.id })
+            ).toMatchObject({ status: "succeeded" })
+            expect(observer).toHaveBeenCalledTimes(i + 1)
+            expect(sandbox.status).toBe("stopped")
+            // The stored identity is the exact provider name, not an input to another derivation.
+            expect((await sdk.agent.threads.getById(thread.id))?.sandboxState?.name).toBe(names[i])
+          } finally {
+            await worker.stop()
+            completion.restore()
+          }
+        }
+        expect(creates).toBe(1)
+        expect(resumes).toBe(1)
+        expect(resolutions).toBe(2)
+        expect(grants).toBe(withAuth ? 2 : 0)
+        // Regression proof: omit workspace in renderAgentSystemPrompt's call; these fail.
+        expect(prompts).toHaveLength(2)
+        for (const prompt of prompts) {
+          expect(prompt).toContain("Working directory:")
+          expect(prompt).toContain(
+            withSource ? `${sandbox.workingDirectory}/repository` : sandbox.workingDirectory
+          )
+          if (withSource) expect(prompt).toContain(sourceUrl)
+          else expect(prompt).not.toContain("Source (git)")
+          expect(prompt).not.toContain("workspace-secret")
+          if (withAuth) expect(prompt).toContain("Authenticated access: read.")
+          else expect(prompt).not.toContain("Authenticated access:")
+        }
+        expect(JSON.stringify(sandbox.commands)).not.toContain("workspace-secret")
+        expect(JSON.stringify(sandbox.writtenFiles)).not.toContain("workspace-secret")
+        if (withAuth)
+          expect(authEvents).toEqual([
+            "issue",
+            "inject",
+            "clear",
+            "revoke",
+            "issue",
+            "inject",
+            "clear",
+            "revoke",
+          ])
+        // Regression proof: omit recipe.network on acquisition; the first assertion fails.
+        expect(policies[0]).toMatchObject({
+          mode: "restricted",
+          allow: expect.arrayContaining([{ name: "npm", origin: "https://registry.npmjs.org" }]),
+        })
+        expect(policies[1]).toMatchObject({
+          mode: "restricted",
+          allow: [
+            { name: "sixb-api", origin: expect.any(String) },
+            { name: "workspace-repository", origin: "https://example.com" },
+          ],
+        })
+        expect(names[0]).toBe(names[1])
+        expect(sandbox.destroyed).toBe(false)
+        expect(
+          sandbox.commands.filter((call) => call.command === "git" && call.args[0] === "clone")
+        ).toHaveLength(withSource ? 1 : 0)
+        expect(sandbox.commands.filter((call) => call.args.includes("setup-once"))).toHaveLength(1)
+        if (!withSource) {
+          expect(sandbox.commands.some((call) => call.command === "git")).toBe(false)
+          return
+        }
+        {
+          sourceUrl = "https://example.com/other.git"
+          const requested = await requestAgent(host, { threadId: thread.id, text: "Continue" })
+          const completion = observeHeldWork()
+          const worker = new AgentWorker(host, workerOptions())
+          await worker.start()
+          try {
+            await completion.wait()
+            expect(
+              await runs.getById({ projectId: PROJECT_ID, id: requested.run.id })
+            ).toMatchObject({ status: "failed" })
+            expect(resumes).toBe(1)
+            expect(creates).toBe(1)
+            expect((await sdk.agent.threads.getById(thread.id))?.sandboxState?.status).toBe("ready")
+          } finally {
+            await worker.stop()
+            completion.restore()
+          }
+        }
+      } finally {
+        observer.mockRestore()
+      }
+    }
+  )
+
+  test.each([true, false])(
+    "recreates confirmed lost state and retains reset context (Git source: %s)",
+    async (withSource) => {
+      // Regression proof: disable the unavailable-state branch in createOrResume; run 2 fails.
+      const sessions: RecordingSandbox[] = []
+      const names: string[] = []
+      const prompts: string[] = []
+      let resumes = 0
+      let resolutions = 0
+      let issued = 0
+      let revoked = 0
+      const model = new WorkerTestModel({
+        modelId: "mock-model",
+        stream: async (options) => {
+          prompts.push(JSON.stringify(options.messages))
+          return stream([
+            { type: "stream-start", warnings: [] },
+            { type: "text-start", id: "answer" },
+            { type: "text-delta", id: "answer", delta: "Done" },
+            { type: "text-end", id: "answer" },
+            finish("stop"),
+          ])
+        },
+      })
+      const host = buildSixb(
+        model,
+        new InMemoryBroker(),
+        {
+          supportsRequestCredentials: true,
+          async create(options) {
+            names.push(options!.persistence!.name)
+            if (withSource)
+              expect(options?.requestCredentials?.at(-1)?.headers.Authorization).toBe(
+                `token-${issued}`
+              )
+            const session = Object.assign(new RecordingSandbox(`replacement-${sessions.length}`), {
+              setRequestCredentials: async () => {},
+            })
+            sessions.push(session)
+            return session
+          },
+          async resume(name, options) {
+            if (withSource)
+              expect(options?.requestCredentials?.at(-1)?.headers.Authorization).toBe(
+                `token-${issued}`
+              )
+            resumes++
+            if (resumes === 1) throw new SandboxStateUnavailableError("expired")
+            expect(name).toBe(names[1])
+            sessions[1]!.status = "running"
+            return sessions[1]!
+          },
+        },
+        {
+          sandboxConfig: {
+            auth: {
+              authorize: async () => {
+                issued++
+                return {
+                  requests: [
+                    {
+                      origin: "https://example.com",
+                      path: "/repo.git/info/refs",
+                      method: "GET",
+                      headers: { Authorization: `token-${issued}` },
+                    },
+                  ],
+                  expiresAt: new Date(Date.now() + 3_600_000),
+                  revoke: async () => {
+                    revoked++
+                  },
+                }
+              },
+            },
+            params: {},
+            resolve: () => {
+              resolutions++
+              return {
+                ...(withSource
+                  ? { source: { type: "git" as const, url: "https://example.com/repo.git" } }
+                  : {}),
+                setup: ["prepare-environment"],
+              }
+            },
+          },
+        }
+      )
+      const sdk = createTestSixb(host)
+      const thread = await sdk.agent.threads.create({ sandbox: {} })
+      let resetAt: string | undefined
+      for (let i = 0; i < 3; i++) {
+        const requested = await requestAgent(host, { threadId: thread.id, text: "Continue" })
+        const completion = observeHeldWork()
+        const worker = new AgentWorker(host, workerOptions())
+        await worker.start()
+        try {
+          await completion.wait()
+          expect(
+            await agentStorageOf(host).runs.getById({ projectId: PROJECT_ID, id: requested.run.id })
+          ).toMatchObject({ status: "succeeded" })
+          const state = (
+            await agentStorageOf(host).threads.getById({ projectId: PROJECT_ID, id: thread.id })
+          )?.sandboxState
+          expect(state?.status).toBe("ready")
+          if (i === 0) {
+            expect(state?.resetAt).toBeUndefined()
+            expect(prompts[i]).not.toContain("sandbox was reset")
+          } else {
+            expect(state?.resetAt).toEqual(expect.any(String))
+            if (i === 1) resetAt = state?.resetAt
+            expect(state?.resetAt).toBe(resetAt)
+            expect(prompts[i]).toContain("The sandbox was reset at")
+            expect(prompts[i]).toContain("from before that time are not in it")
+          }
+        } finally {
+          await worker.stop()
+          completion.restore()
+        }
+      }
+      expect(resolutions).toBe(3)
+      expect(issued).toBe(withSource ? 3 : 0)
+      expect(revoked).toBe(issued)
+      expect(sessions).toHaveLength(2)
+      expect(names[0]).not.toBe(names[1])
+      for (const session of sessions) {
+        expect(session.destroyed).toBe(false)
+        expect(
+          session.commands.filter((call) => call.args.includes("prepare-environment"))
+        ).toHaveLength(1)
+        expect(
+          session.commands.filter((call) => call.command === "git" && call.args[0] === "clone")
+        ).toHaveLength(withSource ? 1 : 0)
+      }
+    }
+  )
+
+  test.each(["transport", "replacement-failed"] as const)(
+    "does not silently bypass %s during recovery",
+    async (failure) => {
+      // Regression proof: recreate on every resume error; counts fail.
+      let creates = 0
+      let calls = 0
+      const names: string[] = []
+      const sandbox = new RecordingSandbox("recovery-failure")
+      const host = buildSixb(
+        answerModel(() => {
+          calls++
+        }),
+        new InMemoryBroker(),
+        {
+          supportsRequestCredentials: true,
+          async create(options) {
+            creates++
+            names.push(options!.persistence!.name)
+            if (creates > 1) throw new Error("creation outcome unknown")
+            return sandbox
+          },
+          async resume() {
+            if (failure === "transport") throw new Error("connection lost")
+            throw new SandboxStateUnavailableError("expired")
+          },
+        },
+        {
+          sandboxConfig: {
+            params: {},
+            resolve: () => ({ source: { type: "git", url: "https://example.com/repo.git" } }),
+          },
+        }
+      )
+      attachSixbErrorReporter(host, () => {}, null)
+      const sdk = createTestSixb(host)
+      const thread = await sdk.agent.threads.create({ sandbox: {} })
       for (let i = 0; i < 2; i++) {
         const requested = await requestAgent(host, { threadId: thread.id, text: "Continue" })
         const completion = observeHeldWork()
@@ -3407,378 +3674,110 @@ describe("AgentWorker", () => {
         await worker.start()
         try {
           await completion.wait()
-          expect(await runs.getById({ projectId: PROJECT_ID, id: requested.run.id })).toMatchObject(
-            { status: "succeeded" }
-          )
-          expect(observer).toHaveBeenCalledTimes(i + 1)
-          expect(sandbox.status).toBe("stopped")
-          // The stored identity is the exact provider name, not an input to another derivation.
-          expect((await sdk.agent.threads.getById(thread.id))?.sandboxState?.name).toBe(names[i])
+          expect(
+            await agentStorageOf(host).runs.getById({ projectId: PROJECT_ID, id: requested.run.id })
+          ).toMatchObject({ status: i === 0 ? "succeeded" : "failed" })
         } finally {
           await worker.stop()
           completion.restore()
         }
       }
-      expect(creates).toBe(1)
-      expect(resumes).toBe(1)
-      expect(resolutions).toBe(2)
-      expect(grants).toBe(withAuth ? 2 : 0)
-      // Regression proof: omit workspace in renderAgentSystemPrompt's call; these fail.
-      expect(prompts).toHaveLength(2)
-      for (const prompt of prompts) {
-        expect(prompt).toContain("Working directory:")
-        expect(prompt).toContain(
-          withSource ? `${sandbox.workingDirectory}/repository` : sandbox.workingDirectory
-        )
-        if (withSource) expect(prompt).toContain(sourceUrl)
-        else expect(prompt).not.toContain("Source (git)")
-        expect(prompt).not.toContain("workspace-secret")
-        if (withAuth) expect(prompt).toContain("Authenticated access: read.")
-        else expect(prompt).not.toContain("Authenticated access:")
-      }
-      expect(JSON.stringify(sandbox.commands)).not.toContain("workspace-secret")
-      expect(JSON.stringify(sandbox.writtenFiles)).not.toContain("workspace-secret")
-      if (withAuth)
-        expect(authEvents).toEqual([
-          "issue",
-          "inject",
-          "clear",
-          "revoke",
-          "issue",
-          "inject",
-          "clear",
-          "revoke",
-        ])
-      // Regression proof: omit recipe.network on acquisition; the first assertion fails.
-      expect(policies[0]).toMatchObject({
-        mode: "restricted",
-        allow: expect.arrayContaining([{ name: "npm", origin: "https://registry.npmjs.org" }]),
-      })
-      expect(policies[1]).toMatchObject({
-        mode: "restricted",
-        allow: [
-          { name: "sixb-api", origin: expect.any(String) },
-          { name: "workspace-repository", origin: "https://example.com" },
-        ],
-      })
-      expect(names[0]).toBe(names[1])
+      expect(calls).toBe(1)
+      expect(creates).toBe(failure === "replacement-failed" ? 2 : 1)
+      if (names.length > 1) expect(names[0]).not.toBe(names[1])
       expect(sandbox.destroyed).toBe(false)
-      expect(
-        sandbox.commands.filter((call) => call.command === "git" && call.args[0] === "clone")
-      ).toHaveLength(withSource ? 1 : 0)
-      expect(sandbox.commands.filter((call) => call.args.includes("setup-once"))).toHaveLength(1)
-      if (!withSource) {
-        expect(sandbox.commands.some((call) => call.command === "git")).toBe(false)
-        return
-      }
-      {
-        sourceUrl = "https://example.com/other.git"
-        const requested = await requestAgent(host, { threadId: thread.id, text: "Continue" })
-        const completion = observeHeldWork()
-        const worker = new AgentWorker(host, workerOptions())
-        await worker.start()
-        try {
-          await completion.wait()
-          expect(await runs.getById({ projectId: PROJECT_ID, id: requested.run.id })).toMatchObject(
-            { status: "failed" }
-          )
-          expect(resumes).toBe(1)
-          expect(creates).toBe(1)
-          expect((await sdk.agent.threads.getById(thread.id))?.sandboxState?.status).toBe("ready")
-        } finally {
-          await worker.stop()
-          completion.restore()
-        }
-      }
-    } finally {
-      observer.mockRestore()
-    }
-  })
-
-  test.each([
-    true,
-    false,
-  ])("recreates confirmed lost state and retains reset context (Git source: %s)", async (withSource) => {
-    // Regression proof: disable the unavailable-state branch in createOrResume; run 2 fails.
-    const sessions: RecordingSandbox[] = []
-    const names: string[] = []
-    const prompts: string[] = []
-    let resumes = 0
-    let resolutions = 0
-    let issued = 0
-    let revoked = 0
-    const model = new WorkerTestModel({
-      modelId: "mock-model",
-      stream: async (options) => {
-        prompts.push(JSON.stringify(options.messages))
-        return stream([
-          { type: "stream-start", warnings: [] },
-          { type: "text-start", id: "answer" },
-          { type: "text-delta", id: "answer", delta: "Done" },
-          { type: "text-end", id: "answer" },
-          finish("stop"),
-        ])
-      },
-    })
-    const host = buildSixb(
-      model,
-      new InMemoryBroker(),
-      {
-        supportsRequestCredentials: true,
-        async create(options) {
-          names.push(options!.persistence!.name)
-          if (withSource)
-            expect(options?.requestCredentials?.at(-1)?.headers.Authorization).toBe(
-              `token-${issued}`
-            )
-          const session = Object.assign(new RecordingSandbox(`replacement-${sessions.length}`), {
-            setRequestCredentials: async () => {},
-          })
-          sessions.push(session)
-          return session
-        },
-        async resume(name, options) {
-          if (withSource)
-            expect(options?.requestCredentials?.at(-1)?.headers.Authorization).toBe(
-              `token-${issued}`
-            )
-          resumes++
-          if (resumes === 1) throw new SandboxStateUnavailableError("expired")
-          expect(name).toBe(names[1])
-          sessions[1]!.status = "running"
-          return sessions[1]!
-        },
-      },
-      {
-        sandboxConfig: {
-          auth: {
-            authorize: async () => {
-              issued++
-              return {
-                requests: [
-                  {
-                    origin: "https://example.com",
-                    path: "/repo.git/info/refs",
-                    method: "GET",
-                    headers: { Authorization: `token-${issued}` },
-                  },
-                ],
-                expiresAt: new Date(Date.now() + 3_600_000),
-                revoke: async () => {
-                  revoked++
-                },
-              }
-            },
-          },
-          params: {},
-          resolve: () => {
-            resolutions++
-            return {
-              ...(withSource
-                ? { source: { type: "git" as const, url: "https://example.com/repo.git" } }
-                : {}),
-              setup: ["prepare-environment"],
-            }
-          },
-        },
-      }
-    )
-    const sdk = createTestSixb(host)
-    const thread = await sdk.agent.threads.create({ sandbox: {} })
-    let resetAt: string | undefined
-    for (let i = 0; i < 3; i++) {
-      const requested = await requestAgent(host, { threadId: thread.id, text: "Continue" })
-      const completion = observeHeldWork()
-      const worker = new AgentWorker(host, workerOptions())
-      await worker.start()
-      try {
-        await completion.wait()
-        expect(
-          await agentStorageOf(host).runs.getById({ projectId: PROJECT_ID, id: requested.run.id })
-        ).toMatchObject({ status: "succeeded" })
-        const state = (
-          await agentStorageOf(host).threads.getById({ projectId: PROJECT_ID, id: thread.id })
-        )?.sandboxState
-        expect(state?.status).toBe("ready")
-        if (i === 0) {
-          expect(state?.resetAt).toBeUndefined()
-          expect(prompts[i]).not.toContain("sandbox was reset")
-        } else {
-          expect(state?.resetAt).toEqual(expect.any(String))
-          if (i === 1) resetAt = state?.resetAt
-          expect(state?.resetAt).toBe(resetAt)
-          expect(prompts[i]).toContain("The sandbox was reset at")
-          expect(prompts[i]).toContain("from before that time are not in it")
-        }
-      } finally {
-        await worker.stop()
-        completion.restore()
-      }
-    }
-    expect(resolutions).toBe(3)
-    expect(issued).toBe(withSource ? 3 : 0)
-    expect(revoked).toBe(issued)
-    expect(sessions).toHaveLength(2)
-    expect(names[0]).not.toBe(names[1])
-    for (const session of sessions) {
-      expect(session.destroyed).toBe(false)
-      expect(
-        session.commands.filter((call) => call.args.includes("prepare-environment"))
-      ).toHaveLength(1)
-      expect(
-        session.commands.filter((call) => call.command === "git" && call.args[0] === "clone")
-      ).toHaveLength(withSource ? 1 : 0)
-    }
-  })
-
-  test.each([
-    "transport",
-    "replacement-failed",
-  ] as const)("does not silently bypass %s during recovery", async (failure) => {
-    // Regression proof: recreate on every resume error; counts fail.
-    let creates = 0
-    let calls = 0
-    const names: string[] = []
-    const sandbox = new RecordingSandbox("recovery-failure")
-    const host = buildSixb(
-      answerModel(() => {
-        calls++
-      }),
-      new InMemoryBroker(),
-      {
-        supportsRequestCredentials: true,
-        async create(options) {
-          creates++
-          names.push(options!.persistence!.name)
-          if (creates > 1) throw new Error("creation outcome unknown")
-          return sandbox
-        },
-        async resume() {
-          if (failure === "transport") throw new Error("connection lost")
-          throw new SandboxStateUnavailableError("expired")
-        },
-      },
-      {
-        sandboxConfig: {
-          params: {},
-          resolve: () => ({ source: { type: "git", url: "https://example.com/repo.git" } }),
-        },
-      }
-    )
-    attachSixbErrorReporter(host, () => {}, null)
-    const sdk = createTestSixb(host)
-    const thread = await sdk.agent.threads.create({ sandbox: {} })
-    for (let i = 0; i < 2; i++) {
-      const requested = await requestAgent(host, { threadId: thread.id, text: "Continue" })
-      const completion = observeHeldWork()
-      const worker = new AgentWorker(host, workerOptions())
-      await worker.start()
-      try {
-        await completion.wait()
-        expect(
-          await agentStorageOf(host).runs.getById({ projectId: PROJECT_ID, id: requested.run.id })
-        ).toMatchObject({ status: i === 0 ? "succeeded" : "failed" })
-      } finally {
-        await worker.stop()
-        completion.restore()
-      }
-    }
-    expect(calls).toBe(1)
-    expect(creates).toBe(failure === "replacement-failed" ? 2 : 1)
-    if (names.length > 1) expect(names[0]).not.toBe(names[1])
-    expect(sandbox.destroyed).toBe(false)
-    expect((await sdk.agent.threads.getById(thread.id))?.sandboxState?.status).toBe("blocked")
-  })
-
-  test.each([
-    "snapshot",
-    "cleanup",
-    "credential-revocation",
-  ] as const)("blocks the workspace after %s failure", async (failure) => {
-    const sandbox = Object.assign(new RecordingSandbox("save-failure"), {
-      setRequestCredentials: async () => {},
-    })
-    if (failure === "snapshot") {
-      sandbox.stop = async () => {
-        throw new Error("snapshot failed")
-      }
-    } else if (failure === "cleanup") {
-      const runCommand = sandbox.runCommand.bind(sandbox)
-      let cleanups = 0
-      sandbox.runCommand = async (command, args = [], options) => {
-        if (args.some((arg) => arg.includes("rm -rf -- .sixb/agent")) && ++cleanups === 2) {
-          return { exitCode: 1, stdout: "", stderr: "cleanup failed", durationMs: 1 }
-        }
-        return runCommand(command, args, options)
-      }
-    }
-    const host = buildSixb(
-      answerModel(),
-      new InMemoryBroker(),
-      {
-        supportsRequestCredentials: true,
-        create: async (options) => {
-          if (!options?.persistence) throw new Error("No ephemeral fallback")
-          return sandbox
-        },
-        resume: async () => sandbox,
-      },
-      {
-        sandboxConfig: {
-          params: {},
-          ...(failure === "credential-revocation"
-            ? {
-                auth: {
-                  authorize: async () => ({
-                    requests: [
-                      {
-                        origin: "https://example.com",
-                        path: "/repository.git/info/refs",
-                        method: "GET" as const,
-                        headers: { Authorization: "private" },
-                      },
-                    ],
-                    expiresAt: new Date(Date.now() + 3_600_000),
-                    revoke: async () => {
-                      throw new Error("provider secret must not escape")
-                    },
-                  }),
-                },
-              }
-            : {}),
-          resolve: () => ({
-            source: { type: "git", url: "https://example.com/repository.git" },
-          }),
-        },
-      }
-    )
-    attachSixbErrorReporter(host, () => {}, null)
-    const sdk = createTestSixb(host)
-    const thread = await sdk.agent.threads.create({ sandbox: {} })
-    const requested = await requestAgent(host, { threadId: thread.id, text: "Work" })
-    const completion = observeHeldWork()
-    const worker = new AgentWorker(host, workerOptions())
-    await worker.start()
-    try {
-      await completion.wait()
-      // The answer finished: it stands, and says its workspace waits for recovery.
-      expect(
-        await agentStorageOf(host).runs.getById({ projectId: PROJECT_ID, id: requested.run.id })
-      ).toMatchObject({
-        status: "succeeded",
-        diagnostics: [expect.objectContaining({ code: "workspace_not_saved" })],
-      })
       expect((await sdk.agent.threads.getById(thread.id))?.sandboxState?.status).toBe("blocked")
-      await expect(
-        requestAgent(host, { threadId: thread.id, text: "Again" })
-      ).rejects.toMatchObject({ code: "sandbox_execution_unavailable" })
-      expect(sandbox.destroyed).toBe(false)
-      if (failure !== "snapshot") expect(sandbox.status).toBe("stopped")
-    } finally {
-      await worker.stop()
-      completion.restore()
     }
-  })
+  )
+
+  test.each(["snapshot", "cleanup", "credential-revocation"] as const)(
+    "blocks the workspace after %s failure",
+    async (failure) => {
+      const sandbox = Object.assign(new RecordingSandbox("save-failure"), {
+        setRequestCredentials: async () => {},
+      })
+      if (failure === "snapshot") {
+        sandbox.stop = async () => {
+          throw new Error("snapshot failed")
+        }
+      } else if (failure === "cleanup") {
+        const runCommand = sandbox.runCommand.bind(sandbox)
+        let cleanups = 0
+        sandbox.runCommand = async (command, args = [], options) => {
+          if (args.some((arg) => arg.includes("rm -rf -- .sixb/agent")) && ++cleanups === 2) {
+            return { exitCode: 1, stdout: "", stderr: "cleanup failed", durationMs: 1 }
+          }
+          return runCommand(command, args, options)
+        }
+      }
+      const host = buildSixb(
+        answerModel(),
+        new InMemoryBroker(),
+        {
+          supportsRequestCredentials: true,
+          create: async (options) => {
+            if (!options?.persistence) throw new Error("No ephemeral fallback")
+            return sandbox
+          },
+          resume: async () => sandbox,
+        },
+        {
+          sandboxConfig: {
+            params: {},
+            ...(failure === "credential-revocation"
+              ? {
+                  auth: {
+                    authorize: async () => ({
+                      requests: [
+                        {
+                          origin: "https://example.com",
+                          path: "/repository.git/info/refs",
+                          method: "GET" as const,
+                          headers: { Authorization: "private" },
+                        },
+                      ],
+                      expiresAt: new Date(Date.now() + 3_600_000),
+                      revoke: async () => {
+                        throw new Error("provider secret must not escape")
+                      },
+                    }),
+                  },
+                }
+              : {}),
+            resolve: () => ({
+              source: { type: "git", url: "https://example.com/repository.git" },
+            }),
+          },
+        }
+      )
+      attachSixbErrorReporter(host, () => {}, null)
+      const sdk = createTestSixb(host)
+      const thread = await sdk.agent.threads.create({ sandbox: {} })
+      const requested = await requestAgent(host, { threadId: thread.id, text: "Work" })
+      const completion = observeHeldWork()
+      const worker = new AgentWorker(host, workerOptions())
+      await worker.start()
+      try {
+        await completion.wait()
+        // The answer finished: it stands, and says its workspace waits for recovery.
+        expect(
+          await agentStorageOf(host).runs.getById({ projectId: PROJECT_ID, id: requested.run.id })
+        ).toMatchObject({
+          status: "succeeded",
+          diagnostics: [expect.objectContaining({ code: "workspace_not_saved" })],
+        })
+        expect((await sdk.agent.threads.getById(thread.id))?.sandboxState?.status).toBe("blocked")
+        await expect(
+          requestAgent(host, { threadId: thread.id, text: "Again" })
+        ).rejects.toMatchObject({ code: "sandbox_execution_unavailable" })
+        expect(sandbox.destroyed).toBe(false)
+        if (failure !== "snapshot") expect(sandbox.status).toBe("stopped")
+      } finally {
+        await worker.stop()
+        completion.restore()
+      }
+    }
+  )
 
   // The provider ended the VM's session mid-turn, at its time limit: the save's cleanup command
   // fails and the stop is refused, as the VM stopped already. Removal proof: let a refused stop
@@ -4294,57 +4293,57 @@ describe("AgentWorker", () => {
       }
     }
 
-    test.each([
-      "foreground",
-      "background",
-    ] as const)("saves the workspace after a %s command names a directory that does not exist", async (mode) => {
-      // Regression proof: pass the bash tool's cwd to runCommand again; the provider refuses the
-      // command, the operation stays unconfirmed, the run fails and the thread is blocked.
-      const missing = "/workspace/repository</volume>"
-      const notFound = `cd: ${missing}: No such file or directory`
-      const sandbox = new RecordingSandbox("missing-directory")
-      const runCommand = sandbox.runCommand.bind(sandbox)
-      sandbox.runCommand = async (command, args = [], options = {}) => {
-        // As Vercel answers: HTTP 400, before any process starts.
-        if (options.cwd === missing) {
-          sandbox.commands.push({ command, args, options })
-          throw new Error(`failed to start process: chdir ${missing}: no such file or directory`)
+    test.each(["foreground", "background"] as const)(
+      "saves the workspace after a %s command names a directory that does not exist",
+      async (mode) => {
+        // Regression proof: pass the bash tool's cwd to runCommand again; the provider refuses the
+        // command, the operation stays unconfirmed, the run fails and the thread is blocked.
+        const missing = "/workspace/repository</volume>"
+        const notFound = `cd: ${missing}: No such file or directory`
+        const sandbox = new RecordingSandbox("missing-directory")
+        const runCommand = sandbox.runCommand.bind(sandbox)
+        sandbox.runCommand = async (command, args = [], options = {}) => {
+          // As Vercel answers: HTTP 400, before any process starts.
+          if (options.cwd === missing) {
+            sandbox.commands.push({ command, args, options })
+            throw new Error(`failed to start process: chdir ${missing}: no such file or directory`)
+          }
+
+          // As bash answers a cd into it.
+          if (args.includes(missing)) {
+            sandbox.commands.push({ command, args, options })
+            return { exitCode: 1, stdout: "", stderr: `bash: line 1: ${notFound}\n`, durationMs: 1 }
+          }
+
+          return runCommand(command, args, options)
         }
 
-        // As bash answers a cd into it.
-        if (args.includes(missing)) {
-          sandbox.commands.push({ command, args, options })
-          return { exitCode: 1, stdout: "", stderr: `bash: line 1: ${notFound}\n`, durationMs: 1 }
-        }
+        const { run, workspace, toolOutput } = await runPwd(sandbox, mode, missing)
 
-        return runCommand(command, args, options)
+        expect(sandbox.commands.filter((call) => call.options.cwd === missing)).toEqual([])
+        expect(run).toMatchObject({ status: "succeeded" })
+        expect(workspace?.status).toBe("ready")
+        if (mode === "foreground") expect(toolOutput).toContain(notFound)
       }
+    )
 
-      const { run, workspace, toolOutput } = await runPwd(sandbox, mode, missing)
+    test.each(["foreground", "background"] as const)(
+      "runs a %s command's relative cwd inside the checkout",
+      async (mode) => {
+        // Regression proof: pass the bash tool's cwd to runCommand again; the provider resolves it
+        // against its own working directory, beside the checkout.
+        const sandbox = new RecordingSandbox("relative-directory")
 
-      expect(sandbox.commands.filter((call) => call.options.cwd === missing)).toEqual([])
-      expect(run).toMatchObject({ status: "succeeded" })
-      expect(workspace?.status).toBe("ready")
-      if (mode === "foreground") expect(toolOutput).toContain(notFound)
-    })
+        const { run } = await runPwd(sandbox, mode, "packages/api")
 
-    test.each([
-      "foreground",
-      "background",
-    ] as const)("runs a %s command's relative cwd inside the checkout", async (mode) => {
-      // Regression proof: pass the bash tool's cwd to runCommand again; the provider resolves it
-      // against its own working directory, beside the checkout.
-      const sandbox = new RecordingSandbox("relative-directory")
-
-      const { run } = await runPwd(sandbox, mode, "packages/api")
-
-      expect(run).toMatchObject({ status: "succeeded" })
-      const call = sandbox.commands.find(
-        (record) => commandScript(record.args, record.options) === "pwd"
-      )
-      // Both shell scripts take the directory last.
-      expect(call?.args.at(-1)).toBe(join(sandbox.workingDirectory, "repository", "packages/api"))
-    })
+        expect(run).toMatchObject({ status: "succeeded" })
+        const call = sandbox.commands.find(
+          (record) => commandScript(record.args, record.options) === "pwd"
+        )
+        // Both shell scripts take the directory last.
+        expect(call?.args.at(-1)).toBe(join(sandbox.workingDirectory, "repository", "packages/api"))
+      }
+    )
   })
 
   // Vercel answers a request it will not run with HTTP 400, in about 20 ms, before any process
@@ -4593,133 +4592,138 @@ describe("AgentWorker", () => {
     }
   })
 
-  test.each([
-    "omitted",
-    "restricted",
-    "all",
-  ] as const)("opens every authentication origin when the network policy is %s", async (mode) => {
-    // Regression proof: drop credentialOrigins from workspaceNetwork's required targets; the
-    // omitted and restricted policies fail. Return a restricted policy unchanged; it fails too.
-    const api = new URL(TEST_AGENT_API_BASE_URL).origin
-    const repository = "https://example.com"
-    const graphql = "https://api.example.com"
-    const registry = { name: "npm", origin: "https://registry.npmjs.org" }
-    const network =
-      mode === "omitted"
-        ? undefined
-        : mode === "all"
-          ? { mode: "all" as const }
-          : { mode: "restricted" as const, allow: [registry] }
-    const injections: (readonly SandboxRequestCredential[])[] = []
-    let issued = 0
-    let created: CreateSandboxOptions | undefined
-    let renewed!: () => void
-    const renewal = new Promise<void>((resolve) => {
-      renewed = resolve
-    })
-    const sandbox = Object.assign(new RecordingSandbox("credential-network"), {
-      setRequestCredentials: async (credentials: readonly SandboxRequestCredential[]) => {
-        injections.push(credentials)
-        if (credentials.length) renewed()
-      },
-    })
-
-    // Hold the run open until the first grant has been renewed.
-    let modelStarted = false
-    const model = new WorkerTestModel({
-      modelId: "mock-model",
-      stream: async () => {
-        modelStarted = true
-        await renewal
-        return stream([
-          { type: "stream-start", warnings: [] },
-          { type: "text-start", id: "answer" },
-          { type: "text-delta", id: "answer", delta: "Done" },
-          { type: "text-end", id: "answer" },
-          finish("stop"),
-        ])
-      },
-    })
-    const host = buildSixb(
-      model,
-      new InMemoryBroker(),
-      {
-        supportsRequestCredentials: true,
-        create: async (options) => {
-          created = options
-          return sandbox
+  test.each(["omitted", "restricted", "all"] as const)(
+    "opens every authentication origin when the network policy is %s",
+    async (mode) => {
+      // Regression proof: drop credentialOrigins from workspaceNetwork's required targets; the
+      // omitted and restricted policies fail. Return a restricted policy unchanged; it fails too.
+      const api = new URL(TEST_AGENT_API_BASE_URL).origin
+      const repository = "https://example.com"
+      const graphql = "https://api.example.com"
+      const registry = { name: "npm", origin: "https://registry.npmjs.org" }
+      const network =
+        mode === "omitted"
+          ? undefined
+          : mode === "all"
+            ? { mode: "all" as const }
+            : { mode: "restricted" as const, allow: [registry] }
+      const injections: (readonly SandboxRequestCredential[])[] = []
+      let issued = 0
+      let created: CreateSandboxOptions | undefined
+      let renewed!: () => void
+      const renewal = new Promise<void>((resolve) => {
+        renewed = resolve
+      })
+      const sandbox = Object.assign(new RecordingSandbox("credential-network"), {
+        setRequestCredentials: async (credentials: readonly SandboxRequestCredential[]) => {
+          injections.push(credentials)
+          if (credentials.length) renewed()
         },
-        resume: async () => sandbox,
-      },
-      {
-        sandboxConfig: {
-          source: { type: "git", url: `${repository}/repository.git` },
-          ...(network ? { network } : {}),
-          auth: {
-            authorize: async () => {
-              const token = `token-${++issued}`
-              return {
-                requests: [
-                  { origin: repository, path: "/repository.git/info/refs", method: "GET" as const },
-                  { origin: graphql, path: "/graphql", method: "POST" as const },
-                ].map((target) => ({ ...target, headers: { Authorization: token } })),
-                // The first grant is renewed one second after issuance.
-                expiresAt: new Date(Date.now() + (issued === 1 ? 61_000 : 3_600_000)),
-                revoke: async () => {},
-              }
+      })
+
+      // Hold the run open until the first grant has been renewed.
+      let modelStarted = false
+      const model = new WorkerTestModel({
+        modelId: "mock-model",
+        stream: async () => {
+          modelStarted = true
+          await renewal
+          return stream([
+            { type: "stream-start", warnings: [] },
+            { type: "text-start", id: "answer" },
+            { type: "text-delta", id: "answer", delta: "Done" },
+            { type: "text-end", id: "answer" },
+            finish("stop"),
+          ])
+        },
+      })
+      const host = buildSixb(
+        model,
+        new InMemoryBroker(),
+        {
+          supportsRequestCredentials: true,
+          create: async (options) => {
+            created = options
+            return sandbox
+          },
+          resume: async () => sandbox,
+        },
+        {
+          sandboxConfig: {
+            source: { type: "git", url: `${repository}/repository.git` },
+            ...(network ? { network } : {}),
+            auth: {
+              authorize: async () => {
+                const token = `token-${++issued}`
+                return {
+                  requests: [
+                    {
+                      origin: repository,
+                      path: "/repository.git/info/refs",
+                      method: "GET" as const,
+                    },
+                    { origin: graphql, path: "/graphql", method: "POST" as const },
+                  ].map((target) => ({ ...target, headers: { Authorization: token } })),
+                  // The first grant is renewed one second after issuance.
+                  expiresAt: new Date(Date.now() + (issued === 1 ? 61_000 : 3_600_000)),
+                  revoke: async () => {},
+                }
+              },
             },
           },
-        },
+        }
+      )
+      const sdk = createTestSixb(host)
+      const thread = await sdk.agent.threads.create({ sandbox: {} })
+      const requested = await requestAgent(host, { threadId: thread.id, text: "Work" })
+      const completion = observeHeldWork()
+      // The renewal is due one second after the first grant is issued: drive that with fake time.
+      jest.useFakeTimers()
+      const worker = new AgentWorker(host, workerOptions())
+      try {
+        await worker.start()
+        await underFakeTime(() => modelStarted, "model held for the renewal", 0)
+        jest.advanceTimersByTime(1_000)
+        await underFakeTime(completion.settled, "held work ended", 0)
+        expect(
+          await agentStorageOf(host).runs.getById({ projectId: PROJECT_ID, id: requested.run.id })
+        ).toMatchObject({ status: "succeeded" })
+      } finally {
+        await stopUnderFakeTime(worker)
+        jest.useRealTimers()
+        completion.restore()
       }
-    )
-    const sdk = createTestSixb(host)
-    const thread = await sdk.agent.threads.create({ sandbox: {} })
-    const requested = await requestAgent(host, { threadId: thread.id, text: "Work" })
-    const completion = observeHeldWork()
-    // The renewal is due one second after the first grant is issued: drive that with fake time.
-    jest.useFakeTimers()
-    const worker = new AgentWorker(host, workerOptions())
-    try {
-      await worker.start()
-      await underFakeTime(() => modelStarted, "model held for the renewal", 0)
-      jest.advanceTimersByTime(1_000)
-      await underFakeTime(completion.settled, "held work ended", 0)
-      expect(
-        await agentStorageOf(host).runs.getById({ projectId: PROJECT_ID, id: requested.run.id })
-      ).toMatchObject({ status: "succeeded" })
-    } finally {
-      await stopUnderFakeTime(worker)
-      jest.useRealTimers()
-      completion.restore()
+
+      const required = [
+        { name: "sixb-api", origin: api },
+        { name: "workspace-repository", origin: repository },
+        { name: "workspace-auth", origin: graphql },
+      ]
+      expect(created?.network).toEqual(
+        mode === "all"
+          ? { mode: "all" }
+          : {
+              mode: "restricted",
+              allow:
+                mode === "restricted"
+                  ? [registry, ...required]
+                  : [...required, ...FRAME_CDN_TARGETS],
+            }
+      )
+
+      // Every request reaches the provider, at creation and on renewal.
+      const targets = (credentials: readonly SandboxRequestCredential[] | undefined) =>
+        credentials?.map((credential) => [credential.origin, credential.headers.Authorization])
+      // The run's own credential for the Sixb API comes first, and every renewal keeps it.
+      const run = [api, expect.stringMatching(/^Bearer sixb_run_v1_/)]
+      expect(targets(created?.requestCredentials)).toEqual([
+        run,
+        [repository, "token-1"],
+        [graphql, "token-1"],
+      ])
+      expect(targets(injections[0])).toEqual([run, [repository, "token-2"], [graphql, "token-2"]])
     }
-
-    const required = [
-      { name: "sixb-api", origin: api },
-      { name: "workspace-repository", origin: repository },
-      { name: "workspace-auth", origin: graphql },
-    ]
-    expect(created?.network).toEqual(
-      mode === "all"
-        ? { mode: "all" }
-        : {
-            mode: "restricted",
-            allow:
-              mode === "restricted" ? [registry, ...required] : [...required, ...FRAME_CDN_TARGETS],
-          }
-    )
-
-    // Every request reaches the provider, at creation and on renewal.
-    const targets = (credentials: readonly SandboxRequestCredential[] | undefined) =>
-      credentials?.map((credential) => [credential.origin, credential.headers.Authorization])
-    // The run's own credential for the Sixb API comes first, and every renewal keeps it.
-    const run = [api, expect.stringMatching(/^Bearer sixb_run_v1_/)]
-    expect(targets(created?.requestCredentials)).toEqual([
-      run,
-      [repository, "token-1"],
-      [graphql, "token-1"],
-    ])
-    expect(targets(injections[0])).toEqual([run, [repository, "token-2"], [graphql, "token-2"]])
-  })
+  )
 
   test("reports a repository that claims the run-file directory when a thread acquires it", async () => {
     // Regression proof: drop the WorkspaceRunFilesConflictError pass-through from
@@ -6430,161 +6434,171 @@ describe("AgentWorker", () => {
   test.each([
     ["its window", { contextWindow: 32_768 }],
     ["its input limit", { contextWindow: 128_000, maxInputTokens: 20_000 }],
-  ] as const)("summarizes a history past a smaller model's %s, cut to what it reads", async (_limit, limits) => {
-    // Reproduce: return undefined from planSummary instead of shrunkStep; the switch then fails
-    // the turn with agent.context_limit_exceeded although the new request fits.
-    const summaryPrompts: LanguageModelRequest["messages"][] = []
-    const large = answerModel()
-    const smallAnswer = compactingAnswerModel({
-      provider: "mock",
-      modelId: "small",
-      captureSummaryPrompt: (prompt) => summaryPrompts.push(prompt),
-      captureAnswerPrompt: () => {},
-    })
-    const small: LanguageModel = {
-      providerId: "mock",
-      modelId: "small",
-      definition: {
-        kind: "language",
+  ] as const)(
+    "summarizes a history past a smaller model's %s, cut to what it reads",
+    async (_limit, limits) => {
+      // Reproduce: return undefined from planSummary instead of shrunkStep; the switch then fails
+      // the turn with agent.context_limit_exceeded although the new request fits.
+      const summaryPrompts: LanguageModelRequest["messages"][] = []
+      const large = answerModel()
+      const smallAnswer = compactingAnswerModel({
+        provider: "mock",
+        modelId: "small",
+        captureSummaryPrompt: (prompt) => summaryPrompts.push(prompt),
+        captureAnswerPrompt: () => {},
+      })
+      const small: LanguageModel = {
         providerId: "mock",
         modelId: "small",
-        capabilities: {},
-        ...limits,
-      },
-      stream: (request) => smallAnswer.stream(request),
-    }
-    const sixb = buildSixb(large, new InMemoryBroker(), new RecordingSandboxFactory(), {
-      models: { language: [large, small] },
-    })
-    const storage = agentStorageOf(sixb)
-    const worker = new AgentWorker(sixb, workerOptions())
-    await worker.start()
-    try {
-      const first = await requestAgent(sixb, {
-        text: `Long historical input. ${"x".repeat(160_000)}`,
+        definition: {
+          kind: "language",
+          providerId: "mock",
+          modelId: "small",
+          capabilities: {},
+          ...limits,
+        },
+        stream: (request) => smallAnswer.stream(request),
+      }
+      const sixb = buildSixb(large, new InMemoryBroker(), new RecordingSandboxFactory(), {
+        models: { language: [large, small] },
       })
-      expect((await waitForTerminalRun(storage, first.run.id)).status).toBe("succeeded")
+      const storage = agentStorageOf(sixb)
+      const worker = new AgentWorker(sixb, workerOptions())
+      await worker.start()
+      try {
+        const first = await requestAgent(sixb, {
+          text: `Long historical input. ${"x".repeat(160_000)}`,
+        })
+        expect((await waitForTerminalRun(storage, first.run.id)).status).toBe("succeeded")
 
-      const next = await requestAgent(sixb, {
-        threadId: first.run.threadId,
-        text: "Continue.",
-        model: { provider: small.providerId, modelId: small.modelId },
-      })
-      expect((await waitForTerminalRun(storage, next.run.id)).status).toBe("succeeded")
-      expect(
-        await storage.checkpoints.getLatest({ projectId: PROJECT_ID, threadId: first.run.threadId })
-      ).toMatchObject({ createdByRunId: next.run.id, summaryModelId: "small" })
+        const next = await requestAgent(sixb, {
+          threadId: first.run.threadId,
+          text: "Continue.",
+          model: { provider: small.providerId, modelId: small.modelId },
+        })
+        expect((await waitForTerminalRun(storage, next.run.id)).status).toBe("succeeded")
+        expect(
+          await storage.checkpoints.getLatest({
+            projectId: PROJECT_ID,
+            threadId: first.run.threadId,
+          })
+        ).toMatchObject({ createdByRunId: next.run.id, summaryModelId: "small" })
 
-      // The first turn read whole would not fit: the summary read its start and where the rest is.
-      const read = JSON.stringify(summaryPrompts)
-      expect(summaryPrompts).toHaveLength(1)
-      expect(read).toContain("Long historical input.")
-      expect(read).not.toContain("x".repeat(100_000))
-      expect(read).toContain("prints it whole")
-    } finally {
-      await worker.stop()
+        // The first turn read whole would not fit: the summary read its start and where the rest is.
+        const read = JSON.stringify(summaryPrompts)
+        expect(summaryPrompts).toHaveLength(1)
+        expect(read).toContain("Long historical input.")
+        expect(read).not.toContain("x".repeat(100_000))
+        expect(read).toContain("prints it whole")
+      } finally {
+        await worker.stop()
+      }
     }
-  })
+  )
 
   // Regression proof: remove the pre-billing continuation check; the smaller model gets called.
-  test.each([
-    ["retained turn and tools", { contextWindow: 32_768 }, "x".repeat(160_000)],
-  ] as const)("rejects an unsafe model switch exceeding %s", async (reason, limits, continuation) => {
-    const large = answerModel()
-    let smallCalls = 0
-    const small: LanguageModel = {
-      providerId: "mock",
-      modelId: "small",
-      definition: {
-        kind: "language",
+  test.each([["retained turn and tools", { contextWindow: 32_768 }, "x".repeat(160_000)]] as const)(
+    "rejects an unsafe model switch exceeding %s",
+    async (reason, limits, continuation) => {
+      const large = answerModel()
+      let smallCalls = 0
+      const small: LanguageModel = {
         providerId: "mock",
         modelId: "small",
-        capabilities: {},
-        ...limits,
-      },
-      stream: async () => {
-        smallCalls += 1
-        throw new Error("An over-budget summary must not reach the provider")
-      },
-    }
-    const sixb = buildSixb(large, new InMemoryBroker(), new RecordingSandboxFactory(), {
-      models: { language: [large, small] },
-    })
-    const reportedErrors: Error[] = []
-    const reporter = attachSixbErrorReporter(
-      sixb,
-      (error) => {
-        reportedErrors.push(error)
-      },
-      null
-    )
-    const storage = agentStorageOf(sixb)
-    const worker = new AgentWorker(sixb, workerOptions())
-    await worker.start()
-    try {
-      const first = await requestAgent(sixb, {
-        text: `Long historical input. ${"x".repeat(160_000)}`,
-      })
-      await waitFor(
-        async () =>
-          (
-            await storage.runs.getById({
-              projectId: PROJECT_ID,
-              id: first.run.id,
-            })
-          )?.status === "succeeded",
-        { label: "large-model turn" }
-      )
-      const before = await listMessages(storage, first.run.threadId)
-      const next = await requestAgent(sixb, {
-        threadId: first.run.threadId,
-        text: continuation,
-        model: { provider: small.providerId, modelId: small.modelId },
-      })
-      const failed = await waitFor(
-        async () => {
-          const current = await storage.runs.getById({ projectId: PROJECT_ID, id: next.run.id })
-          return current?.status === "failed" ? current : null
+        definition: {
+          kind: "language",
+          providerId: "mock",
+          modelId: "small",
+          capabilities: {},
+          ...limits,
         },
-        { label: "incompatible model switch" }
-      )
-      expect(failed.spec?.model).toEqual({ provider: small.providerId, modelId: small.modelId })
-      expect(smallCalls).toBe(0)
-      // Reproduce: drop the context_limit_exceeded case from translateAgentExecutionError; the
-      // run then fails as "Agent execution failed.", which a retry repeats as it is.
-      expect(failed.error).toMatchObject({
-        code: "agent.context_limit_exceeded",
-        message:
-          "This conversation is too long for the model's context window. Start a new conversation, or switch to a model with a larger context window.",
-        retryable: false,
+        stream: async () => {
+          smallCalls += 1
+          throw new Error("An over-budget summary must not reach the provider")
+        },
+      }
+      const sixb = buildSixb(large, new InMemoryBroker(), new RecordingSandboxFactory(), {
+        models: { language: [large, small] },
       })
-      await reporter.flush()
-      expect(reportedErrors).toHaveLength(1)
-      expect(reportedErrors[0]?.message).toContain(reason)
-      expect(
-        await storage.checkpoints.getLatest({ projectId: PROJECT_ID, threadId: first.run.threadId })
-      ).toBeNull()
-      expect((await listMessages(storage, first.run.threadId)).slice(0, before.length)).toEqual([
-        ...before,
-      ])
-      expect(
-        await storage.threads.getById({ projectId: PROJECT_ID, id: first.run.threadId })
-      ).toMatchObject({ activeRunId: null })
-      expect(
-        (await listRunStreamRecords(sixb.broker, failed.id)).find(
-          (record) => record.name === "agent.compaction.failed"
-        )?.payload
-      ).toMatchObject({ errorCode: "context_limit_exceeded" })
-      expect(
-        await aiUsageStorageOf(sixb).summarizeExecution({
-          projectId: PROJECT_ID,
-          executionId: failed.executionId,
+      const reportedErrors: Error[] = []
+      const reporter = attachSixbErrorReporter(
+        sixb,
+        (error) => {
+          reportedErrors.push(error)
+        },
+        null
+      )
+      const storage = agentStorageOf(sixb)
+      const worker = new AgentWorker(sixb, workerOptions())
+      await worker.start()
+      try {
+        const first = await requestAgent(sixb, {
+          text: `Long historical input. ${"x".repeat(160_000)}`,
         })
-      ).toMatchObject({ modelCallCount: 0 })
-    } finally {
-      await worker.stop()
+        await waitFor(
+          async () =>
+            (
+              await storage.runs.getById({
+                projectId: PROJECT_ID,
+                id: first.run.id,
+              })
+            )?.status === "succeeded",
+          { label: "large-model turn" }
+        )
+        const before = await listMessages(storage, first.run.threadId)
+        const next = await requestAgent(sixb, {
+          threadId: first.run.threadId,
+          text: continuation,
+          model: { provider: small.providerId, modelId: small.modelId },
+        })
+        const failed = await waitFor(
+          async () => {
+            const current = await storage.runs.getById({ projectId: PROJECT_ID, id: next.run.id })
+            return current?.status === "failed" ? current : null
+          },
+          { label: "incompatible model switch" }
+        )
+        expect(failed.spec?.model).toEqual({ provider: small.providerId, modelId: small.modelId })
+        expect(smallCalls).toBe(0)
+        // Reproduce: drop the context_limit_exceeded case from translateAgentExecutionError; the
+        // run then fails as "Agent execution failed.", which a retry repeats as it is.
+        expect(failed.error).toMatchObject({
+          code: "agent.context_limit_exceeded",
+          message:
+            "This conversation is too long for the model's context window. Start a new conversation, or switch to a model with a larger context window.",
+          retryable: false,
+        })
+        await reporter.flush()
+        expect(reportedErrors).toHaveLength(1)
+        expect(reportedErrors[0]?.message).toContain(reason)
+        expect(
+          await storage.checkpoints.getLatest({
+            projectId: PROJECT_ID,
+            threadId: first.run.threadId,
+          })
+        ).toBeNull()
+        expect((await listMessages(storage, first.run.threadId)).slice(0, before.length)).toEqual([
+          ...before,
+        ])
+        expect(
+          await storage.threads.getById({ projectId: PROJECT_ID, id: first.run.threadId })
+        ).toMatchObject({ activeRunId: null })
+        expect(
+          (await listRunStreamRecords(sixb.broker, failed.id)).find(
+            (record) => record.name === "agent.compaction.failed"
+          )?.payload
+        ).toMatchObject({ errorCode: "context_limit_exceeded" })
+        expect(
+          await aiUsageStorageOf(sixb).summarizeExecution({
+            projectId: PROJECT_ID,
+            executionId: failed.executionId,
+          })
+        ).toMatchObject({ modelCallCount: 0 })
+      } finally {
+        await worker.stop()
+      }
     }
-  })
+  )
 
   test("checkpoints one oversized completed turn before a short follow-up", async () => {
     const summaryPrompts: LanguageModelRequest["messages"][] = []
@@ -8252,160 +8266,162 @@ describe("AgentWorker", () => {
   })
 
   // Regression proof: prepare the model before reserveWorkflowAgentNode; the task stays queued.
-  test.each([
-    "queued",
-    "taken-over",
-    "invalid-budget",
-    "removed-definition",
-  ] as const)("durably handles workflow model preparation failure from %s", async (state) => {
-    const model = trackedStructuredAnswerModel(() => {})
-    let takeoverToken: string | undefined
-    const { sixb, runs, nodeRunId } = await queueWorkflowAgentNode({
-      model,
-      runId: `workflow-preparation-${state}`,
-    })
-    attachSixbErrorReporter(sixb, () => {}, null)
-    const failingModel: LanguageModel = {
-      ...model,
-      providerId: model.providerId,
-      modelId: model.modelId,
-      definition: model.definition,
-      stream: () => {
-        throw new Error("The model must not be called")
-      },
-      resolve: async () => {
-        if (state === "invalid-budget") {
-          return { ...failingModel, definition: { ...model.definition, contextWindow: 1 } }
-        }
-        if (state === "taken-over") takeoverToken = await takeOverAgentNode(runs, nodeRunId)
-        throw createSixbError("internal.unexpected", "Invalid model preparation.")
-      },
-    }
-    // Workflow-only models are prepared per task, not by the project language-catalog preflight.
-    const definition = sixb.definitions.workflows.list()[0]!
-    const definitionNode = definition.nodes[0]!
-    if (definitionNode.type !== "agent") throw new Error("Expected an agent step")
-    const lookup = spyOn(sixb.definitions.workflows, "getById").mockReturnValue(
-      state === "removed-definition"
-        ? null
-        : {
-            ...definition,
-            nodes: [
-              {
-                ...definitionNode,
-                agentStep: { ...definitionNode.agentStep, model: failingModel },
-              },
-            ],
-          }
-    )
-    const worker = new AgentWorker(sixb, workerOptions())
-    const completion = observeHeldWork()
-    await worker.start()
-    try {
-      await waitFor(
-        async () => {
-          const current = await runs.agentNodes.getByNodeRunId({ projectId: PROJECT_ID, nodeRunId })
-          return state === "taken-over" ? takeoverToken : current?.status === "failed"
-        },
-        { label: "workflow preparation failure" }
-      )
-      await completion.wait()
-      const task = await runs.agentNodes.getByNodeRunId({ projectId: PROJECT_ID, nodeRunId })
-      const node = await runs.nodes.getById({ projectId: PROJECT_ID, id: nodeRunId })
-      const workflow = await runs.getById({
-        projectId: PROJECT_ID,
-        id: `workflow-preparation-${state}`,
+  test.each(["queued", "taken-over", "invalid-budget", "removed-definition"] as const)(
+    "durably handles workflow model preparation failure from %s",
+    async (state) => {
+      const model = trackedStructuredAnswerModel(() => {})
+      let takeoverToken: string | undefined
+      const { sixb, runs, nodeRunId } = await queueWorkflowAgentNode({
+        model,
+        runId: `workflow-preparation-${state}`,
       })
-      if (state === "taken-over") {
-        expect(task).toMatchObject({ status: "running", execution: { token: takeoverToken } })
-        expect(node?.status).toBe("waiting")
-        expect(workflow?.status).toBe("waiting")
-      } else {
-        expect(task).toMatchObject({ status: "failed", attempt: 1 })
-        expect(task?.execution).toBeUndefined()
-        expect(node).toMatchObject({ status: "failed", error: { code: "workflow.node_failed" } })
-        expect(workflow).toMatchObject({ status: "failed", error: node?.error })
+      attachSixbErrorReporter(sixb, () => {}, null)
+      const failingModel: LanguageModel = {
+        ...model,
+        providerId: model.providerId,
+        modelId: model.modelId,
+        definition: model.definition,
+        stream: () => {
+          throw new Error("The model must not be called")
+        },
+        resolve: async () => {
+          if (state === "invalid-budget") {
+            return { ...failingModel, definition: { ...model.definition, contextWindow: 1 } }
+          }
+          if (state === "taken-over") takeoverToken = await takeOverAgentNode(runs, nodeRunId)
+          throw createSixbError("internal.unexpected", "Invalid model preparation.")
+        },
       }
-    } finally {
-      await worker.stop()
-      lookup.mockRestore()
-      completion.restore()
+      // Workflow-only models are prepared per task, not by the project language-catalog preflight.
+      const definition = sixb.definitions.workflows.list()[0]!
+      const definitionNode = definition.nodes[0]!
+      if (definitionNode.type !== "agent") throw new Error("Expected an agent step")
+      const lookup = spyOn(sixb.definitions.workflows, "getById").mockReturnValue(
+        state === "removed-definition"
+          ? null
+          : {
+              ...definition,
+              nodes: [
+                {
+                  ...definitionNode,
+                  agentStep: { ...definitionNode.agentStep, model: failingModel },
+                },
+              ],
+            }
+      )
+      const worker = new AgentWorker(sixb, workerOptions())
+      const completion = observeHeldWork()
+      await worker.start()
+      try {
+        await waitFor(
+          async () => {
+            const current = await runs.agentNodes.getByNodeRunId({
+              projectId: PROJECT_ID,
+              nodeRunId,
+            })
+            return state === "taken-over" ? takeoverToken : current?.status === "failed"
+          },
+          { label: "workflow preparation failure" }
+        )
+        await completion.wait()
+        const task = await runs.agentNodes.getByNodeRunId({ projectId: PROJECT_ID, nodeRunId })
+        const node = await runs.nodes.getById({ projectId: PROJECT_ID, id: nodeRunId })
+        const workflow = await runs.getById({
+          projectId: PROJECT_ID,
+          id: `workflow-preparation-${state}`,
+        })
+        if (state === "taken-over") {
+          expect(task).toMatchObject({ status: "running", execution: { token: takeoverToken } })
+          expect(node?.status).toBe("waiting")
+          expect(workflow?.status).toBe("waiting")
+        } else {
+          expect(task).toMatchObject({ status: "failed", attempt: 1 })
+          expect(task?.execution).toBeUndefined()
+          expect(node).toMatchObject({ status: "failed", error: { code: "workflow.node_failed" } })
+          expect(workflow).toMatchObject({ status: "failed", error: node?.error })
+        }
+      } finally {
+        await worker.stop()
+        lookup.mockRestore()
+        completion.restore()
+      }
     }
-  })
+  )
 
   // Regression proof: remove monitorSandboxReadiness from runWorkflowAgentNode.
-  test.each([
-    1, 2,
-  ])("fails a workflow when its sandbox rejects during model call %s", async (failedCall) => {
-    const failure = new Error("sandbox provisioning unavailable")
-    const sandbox = Promise.withResolvers<Sandbox>()
-    const signals: AbortSignal[] = []
-    const model = new WorkerTestModel({
-      stream: async (request) => {
-        signals.push(request.signal)
-        const call = signals.length
-        return {
-          events: (async function* (): AsyncIterable<LanguageModelStreamEvent> {
-            yield { type: "stream-start" }
-            if (call === failedCall) {
-              sandbox.reject(failure)
-              await Bun.sleep(0)
-              request.signal.throwIfAborted()
-            }
-            yield { type: "text-start", id: "answer" }
-            yield {
-              type: "text-delta",
-              id: "answer",
-              delta: '{"answer":"Project Alpha","confidence":0.96}',
-            }
-            yield { type: "text-end", id: "answer" }
-            yield { type: "finish", finishReason: "stop", usage: USAGE }
-          })(),
-        }
-      },
-    })
-    const runId = `workflow-sandbox-failure-${failedCall}`
-    const { sixb, runs, nodeRunId, agentExecutionId } = await queueWorkflowAgentNode({
-      model,
-      runId,
-      sandboxes: { supportsRequestCredentials: true, create: () => sandbox.promise },
-    })
-    const errors: unknown[] = []
-    const reporter = attachSixbErrorReporter(
-      sixb,
-      (error) => {
-        errors.push(error)
-      },
-      null
-    )
-    const worker = new AgentWorker(sixb, workerOptions())
-    await worker.start()
-    try {
-      const execution = await waitFor(() => terminalAgentNode(runs, nodeRunId), {
-        label: "workflow sandbox failure",
+  test.each([1, 2])(
+    "fails a workflow when its sandbox rejects during model call %s",
+    async (failedCall) => {
+      const failure = new Error("sandbox provisioning unavailable")
+      const sandbox = Promise.withResolvers<Sandbox>()
+      const signals: AbortSignal[] = []
+      const model = new WorkerTestModel({
+        stream: async (request) => {
+          signals.push(request.signal)
+          const call = signals.length
+          return {
+            events: (async function* (): AsyncIterable<LanguageModelStreamEvent> {
+              yield { type: "stream-start" }
+              if (call === failedCall) {
+                sandbox.reject(failure)
+                await Bun.sleep(0)
+                request.signal.throwIfAborted()
+              }
+              yield { type: "text-start", id: "answer" }
+              yield {
+                type: "text-delta",
+                id: "answer",
+                delta: '{"answer":"Project Alpha","confidence":0.96}',
+              }
+              yield { type: "text-end", id: "answer" }
+              yield { type: "finish", finishReason: "stop", usage: USAGE }
+            })(),
+          }
+        },
       })
-      expect(execution.status).toBe("failed")
-      expect(signals).toHaveLength(failedCall)
-      expect(signals.at(-1)?.aborted).toBe(true)
-      await expect(
-        runs.nodes.getById({ projectId: PROJECT_ID, id: nodeRunId })
-      ).resolves.toMatchObject({ status: "failed" })
-      await expect(runs.getById({ projectId: PROJECT_ID, id: runId })).resolves.toMatchObject({
-        status: "failed",
+      const runId = `workflow-sandbox-failure-${failedCall}`
+      const { sixb, runs, nodeRunId, agentExecutionId } = await queueWorkflowAgentNode({
+        model,
+        runId,
+        sandboxes: { supportsRequestCredentials: true, create: () => sandbox.promise },
       })
-      await expect(
-        aiUsageStorageOf(sixb).summarizeExecution({
-          projectId: PROJECT_ID,
-          executionId: agentExecutionId,
+      const errors: unknown[] = []
+      const reporter = attachSixbErrorReporter(
+        sixb,
+        (error) => {
+          errors.push(error)
+        },
+        null
+      )
+      const worker = new AgentWorker(sixb, workerOptions())
+      await worker.start()
+      try {
+        const execution = await waitFor(() => terminalAgentNode(runs, nodeRunId), {
+          label: "workflow sandbox failure",
         })
-      ).resolves.toMatchObject({ modelCallCount: failedCall })
-      await reporter.flush()
-      expect(errors).toEqual([failure])
-    } finally {
-      sandbox.reject(failure)
-      await worker.stop()
+        expect(execution.status).toBe("failed")
+        expect(signals).toHaveLength(failedCall)
+        expect(signals.at(-1)?.aborted).toBe(true)
+        await expect(
+          runs.nodes.getById({ projectId: PROJECT_ID, id: nodeRunId })
+        ).resolves.toMatchObject({ status: "failed" })
+        await expect(runs.getById({ projectId: PROJECT_ID, id: runId })).resolves.toMatchObject({
+          status: "failed",
+        })
+        await expect(
+          aiUsageStorageOf(sixb).summarizeExecution({
+            projectId: PROJECT_ID,
+            executionId: agentExecutionId,
+          })
+        ).resolves.toMatchObject({ modelCallCount: failedCall })
+        await reporter.flush()
+        expect(errors).toEqual([failure])
+      } finally {
+        sandbox.reject(failure)
+        await worker.stop()
+      }
     }
-  })
+  )
 
   // Regression proof: restore Gateway's unknown-as-unsupported gate; research/finalization fails.
   test("finalizes workflow output through Gateway with missing capability metadata", async () => {
@@ -8469,135 +8485,139 @@ describe("AgentWorker", () => {
   })
 
   // Regression proof: remove output preflight or failure identity propagation; calls/phase differ.
-  test.each([
-    "unsupported-model",
-    "unsupported-schema",
-    "provider-rejection",
-  ] as const)("persists safe workflow output failure %s at the correct phase", async (reason) => {
-    const calls: string[] = []
-    const base = trackedStructuredAnswerModel((call) => calls.push(call))
-    const preflight = reason !== "provider-rejection"
-    const model: LanguageModel = {
-      providerId: base.providerId,
-      modelId: base.modelId,
-      definition: {
-        ...base.definition,
-        capabilities: reason === "unsupported-model" ? { nativeStructuredOutput: false } : {},
-      },
-      validateResponseFormat: (format) => {
-        expect(format.schema).toMatchObject({ type: "object" })
-        if (reason === "unsupported-schema") {
-          throw new UnsupportedModelFeatureError("private schema details secret=123", { reason })
-        }
-      },
-      stream: (request) => {
-        if (request.responseFormat && !preflight) {
-          throw new ModelProviderError("private request secret=123", "test", base.modelId, {
-            status: 400,
-          })
-        }
-        return base.stream(request)
-      },
-    }
-    const runId = `workflow-output-failure-${reason}`
-    const { sixb, runs, nodeRunId, agentExecutionId } = await queueWorkflowAgentNode({
-      model,
-      runId,
-    })
-    attachSixbErrorReporter(sixb, () => {}, null)
-    const worker = new AgentWorker(sixb, workerOptions())
-    await worker.start()
-    try {
-      await waitFor(
-        async () => {
-          const current = await runs.getById({ projectId: PROJECT_ID, id: runId })
-          return current?.status === "failed" ? current : null
+  test.each(["unsupported-model", "unsupported-schema", "provider-rejection"] as const)(
+    "persists safe workflow output failure %s at the correct phase",
+    async (reason) => {
+      const calls: string[] = []
+      const base = trackedStructuredAnswerModel((call) => calls.push(call))
+      const preflight = reason !== "provider-rejection"
+      const model: LanguageModel = {
+        providerId: base.providerId,
+        modelId: base.modelId,
+        definition: {
+          ...base.definition,
+          capabilities: reason === "unsupported-model" ? { nativeStructuredOutput: false } : {},
         },
-        { label: "workflow output failure" }
-      )
-      const node = await runs.nodes.getById({ projectId: PROJECT_ID, id: nodeRunId })
-      const run = await runs.getById({ projectId: PROJECT_ID, id: runId })
-      expect(node?.error).toMatchObject({
-        code: "workflow.node_failed",
-        details: {
-          failurePhase: preflight ? "output-preflight" : "structured-finalizer",
-          modelId: model.modelId,
-          modelFailure: { reason, message: expect.any(String) },
+        validateResponseFormat: (format) => {
+          expect(format.schema).toMatchObject({ type: "object" })
+          if (reason === "unsupported-schema") {
+            throw new UnsupportedModelFeatureError("private schema details secret=123", { reason })
+          }
         },
+        stream: (request) => {
+          if (request.responseFormat && !preflight) {
+            throw new ModelProviderError("private request secret=123", "test", base.modelId, {
+              status: 400,
+            })
+          }
+          return base.stream(request)
+        },
+      }
+      const runId = `workflow-output-failure-${reason}`
+      const { sixb, runs, nodeRunId, agentExecutionId } = await queueWorkflowAgentNode({
+        model,
+        runId,
       })
-      expect(run?.error).toEqual(node?.error)
-      expect(JSON.stringify(node?.error)).not.toContain("secret=123")
-      expect(calls).toEqual(preflight ? [] : ["research"])
-      await expect(
-        aiUsageStorageOf(sixb).summarizeExecution({
-          projectId: PROJECT_ID,
-          executionId: agentExecutionId,
+      attachSixbErrorReporter(sixb, () => {}, null)
+      const worker = new AgentWorker(sixb, workerOptions())
+      await worker.start()
+      try {
+        await waitFor(
+          async () => {
+            const current = await runs.getById({ projectId: PROJECT_ID, id: runId })
+            return current?.status === "failed" ? current : null
+          },
+          { label: "workflow output failure" }
+        )
+        const node = await runs.nodes.getById({ projectId: PROJECT_ID, id: nodeRunId })
+        const run = await runs.getById({ projectId: PROJECT_ID, id: runId })
+        expect(node?.error).toMatchObject({
+          code: "workflow.node_failed",
+          details: {
+            failurePhase: preflight ? "output-preflight" : "structured-finalizer",
+            modelId: model.modelId,
+            modelFailure: { reason, message: expect.any(String) },
+          },
         })
-        // The refused call is recorded beside the one that answered, and adds nothing to its usage.
-      ).resolves.toMatchObject(
-        preflight ? { modelCallCount: 0 } : { modelCallCount: 2, usage: { totalTokens: 17 } }
-      )
-    } finally {
-      await worker.stop()
+        expect(run?.error).toEqual(node?.error)
+        expect(JSON.stringify(node?.error)).not.toContain("secret=123")
+        expect(calls).toEqual(preflight ? [] : ["research"])
+        await expect(
+          aiUsageStorageOf(sixb).summarizeExecution({
+            projectId: PROJECT_ID,
+            executionId: agentExecutionId,
+          })
+          // The refused call is recorded beside the one that answered, and adds nothing to its usage.
+        ).resolves.toMatchObject(
+          preflight ? { modelCallCount: 0 } : { modelCallCount: 2, usage: { totalTokens: 17 } }
+        )
+      } finally {
+        await worker.stop()
+      }
     }
-  })
+  )
 
-  test.each([
-    "",
-    "Partial",
-  ])("fails a workflow agent step the output limit cut short (text: '%s')", async (text) => {
-    // Removal proof: drop the `finishReason === "length"` check from runWorkflowAgentNode; the
-    // partial answer is structured as if complete, or the failure no longer names the cause.
-    const calls: string[] = []
-    const model = new WorkerTestModel({
-      generate: async (request) => {
-        calls.push(request.responseFormat ? "finalize" : "research")
-        return {
-          content: request.responseFormat
-            ? [{ type: "text", text: JSON.stringify({ answer: "Partial", confidence: 0.5 }) }]
-            : text
-              ? [{ type: "text", text }]
-              : [],
-          finishReason: request.responseFormat ? "stop" : "length",
-          usage: USAGE,
-        }
-      },
-    })
-    const { sixb, runs, nodeRunId } = await queueWorkflowAgentNode({
-      model,
-      runId: `workflow-output-limit-${text || "empty"}`,
-    })
-    attachSixbErrorReporter(sixb, () => {}, null)
-    const worker = new AgentWorker(sixb, workerOptions())
-    await worker.start()
-    try {
-      const execution = await waitFor(
-        async () => {
-          const record = await runs.agentNodes.getByNodeRunId({ projectId: PROJECT_ID, nodeRunId })
-          return record && record.status !== "queued" && record.status !== "running" ? record : null
-        },
-        { label: "cut-short workflow agent step" }
-      )
-      expect(execution).toMatchObject({
-        status: "failed",
-        finishReason: "length",
-        error: {
-          code: "agent.execution_failed",
-          message:
-            "Agent execution failed. The model reached its output limit before finishing its answer. Lower the step's reasoning, or raise maxOutputTokens on the model binding if it sets one.",
+  test.each(["", "Partial"])(
+    "fails a workflow agent step the output limit cut short (text: '%s')",
+    async (text) => {
+      // Removal proof: drop the `finishReason === "length"` check from runWorkflowAgentNode; the
+      // partial answer is structured as if complete, or the failure no longer names the cause.
+      const calls: string[] = []
+      const model = new WorkerTestModel({
+        generate: async (request) => {
+          calls.push(request.responseFormat ? "finalize" : "research")
+          return {
+            content: request.responseFormat
+              ? [{ type: "text", text: JSON.stringify({ answer: "Partial", confidence: 0.5 }) }]
+              : text
+                ? [{ type: "text", text }]
+                : [],
+            finishReason: request.responseFormat ? "stop" : "length",
+            usage: USAGE,
+          }
         },
       })
-      expect(calls).toEqual(["research"])
-      expect(
-        (await runs.nodes.getById({ projectId: PROJECT_ID, id: nodeRunId }))?.error
-      ).toMatchObject({
-        code: "workflow.node_failed",
-        message: expect.stringContaining("The model reached its output limit"),
+      const { sixb, runs, nodeRunId } = await queueWorkflowAgentNode({
+        model,
+        runId: `workflow-output-limit-${text || "empty"}`,
       })
-    } finally {
-      await worker.stop()
+      attachSixbErrorReporter(sixb, () => {}, null)
+      const worker = new AgentWorker(sixb, workerOptions())
+      await worker.start()
+      try {
+        const execution = await waitFor(
+          async () => {
+            const record = await runs.agentNodes.getByNodeRunId({
+              projectId: PROJECT_ID,
+              nodeRunId,
+            })
+            return record && record.status !== "queued" && record.status !== "running"
+              ? record
+              : null
+          },
+          { label: "cut-short workflow agent step" }
+        )
+        expect(execution).toMatchObject({
+          status: "failed",
+          finishReason: "length",
+          error: {
+            code: "agent.execution_failed",
+            message:
+              "Agent execution failed. The model reached its output limit before finishing its answer. Lower the step's reasoning, or raise maxOutputTokens on the model binding if it sets one.",
+          },
+        })
+        expect(calls).toEqual(["research"])
+        expect(
+          (await runs.nodes.getById({ projectId: PROJECT_ID, id: nodeRunId }))?.error
+        ).toMatchObject({
+          code: "workflow.node_failed",
+          message: expect.stringContaining("The model reached its output limit"),
+        })
+      } finally {
+        await worker.stop()
+      }
     }
-  })
+  )
 
   test("fails a workflow agent step that reached its maxSteps before answering", async () => {
     // Removal proof: drop the `stepLimitReached` check from runWorkflowAgentNode; the step's last
@@ -11531,245 +11551,246 @@ describe("AgentWorker", () => {
     }
   })
 
-  test.each([
-    true,
-    false,
-  ])("ends a child its runner left running once its lease lapsed (parent ended: %s)", async (parentEnded) => {
-    // Removal proof: drop endLapsedAgentRuns from repairAgentLiveness, and the child is only sent a
-    // cancel no runner hears: it never ends.
-    const model = answerModel()
-    const sixb = buildSixb(model)
-    const storage = agentStorageOf(sixb)
-    const worker = new AgentWorker(sixb, workerOptions())
-    const modelCalls = spyOn(model, "stream")
-    let stopRepairs = async () => {}
+  test.each([true, false])(
+    "ends a child its runner left running once its lease lapsed (parent ended: %s)",
+    async (parentEnded) => {
+      // Removal proof: drop endLapsedAgentRuns from repairAgentLiveness, and the child is only sent a
+      // cancel no runner hears: it never ends.
+      const model = answerModel()
+      const sixb = buildSixb(model)
+      const storage = agentStorageOf(sixb)
+      const worker = new AgentWorker(sixb, workerOptions())
+      const modelCalls = spyOn(model, "stream")
+      let stopRepairs = async () => {}
 
-    jest.useFakeTimers()
-    try {
-      const {
-        parent,
-        children: [spawned],
-      } = await spawnChildOfRunningTurn(sixb, { text: "Delegate." })
-      if (!spawned) throw new Error("Expected the child.")
-      // A runner started the child, then died. Its parent's turn has ended, or still runs elsewhere.
-      const leaseExpiresAt = new Date(Date.now() + 30_000)
-      await storage.runs.start({
-        projectId: PROJECT_ID,
-        id: spawned.runId,
-        execution: { token: createAgentRunExecutionToken(), leaseExpiresAt },
-      })
-      if (parentEnded) {
-        await storage.runs.finish({
+      jest.useFakeTimers()
+      try {
+        const {
+          parent,
+          children: [spawned],
+        } = await spawnChildOfRunningTurn(sixb, { text: "Delegate." })
+        if (!spawned) throw new Error("Expected the child.")
+        // A runner started the child, then died. Its parent's turn has ended, or still runs elsewhere.
+        const leaseExpiresAt = new Date(Date.now() + 30_000)
+        await storage.runs.start({
           projectId: PROJECT_ID,
-          id: parent.id,
-          executionToken: parent.execution?.token ?? "",
-          status: "succeeded",
+          id: spawned.runId,
+          execution: { token: createAgentRunExecutionToken(), leaseExpiresAt },
         })
+        if (parentEnded) {
+          await storage.runs.finish({
+            projectId: PROJECT_ID,
+            id: parent.id,
+            executionToken: parent.execution?.token ?? "",
+            status: "succeeded",
+          })
+        }
+
+        await worker.start()
+        stopRepairs = startAgentRepairs(sixb)
+        const child = await underFakeTime(
+          () => terminalRun(storage, spawned.runId),
+          "orphaned child terminal"
+        )
+
+        expect(child).toMatchObject({
+          status: "cancelled",
+          finishReason: "interrupted",
+          attempt: 2,
+          error: {
+            message: expect.stringContaining(
+              "Spawn it again with a new key if its answer is still needed"
+            ),
+          },
+        })
+        expect(child.completedAt?.getTime()).toBeGreaterThanOrEqual(leaseExpiresAt.getTime())
+        expect(modelCalls).not.toHaveBeenCalled()
+      } finally {
+        await stopRepairs()
+        await stopUnderFakeTime(worker)
+        jest.useRealTimers()
+        modelCalls.mockRestore()
       }
-
-      await worker.start()
-      stopRepairs = startAgentRepairs(sixb)
-      const child = await underFakeTime(
-        () => terminalRun(storage, spawned.runId),
-        "orphaned child terminal"
-      )
-
-      expect(child).toMatchObject({
-        status: "cancelled",
-        finishReason: "interrupted",
-        attempt: 2,
-        error: {
-          message: expect.stringContaining(
-            "Spawn it again with a new key if its answer is still needed"
-          ),
-        },
-      })
-      expect(child.completedAt?.getTime()).toBeGreaterThanOrEqual(leaseExpiresAt.getTime())
-      expect(modelCalls).not.toHaveBeenCalled()
-    } finally {
-      await stopRepairs()
-      await stopUnderFakeTime(worker)
-      jest.useRealTimers()
-      modelCalls.mockRestore()
     }
-  })
+  )
 
   // A child whose inherited session was revoked fails before its model. A delivery that took the
   // child over during that check keeps it: the failing delivery writes nothing with a stale token.
-  test.each([
-    false,
-    true,
-  ])("fences a revoked child's delivery (concurrent takeover: %s)", async (takeover) => {
-    const model = answerModel()
-    const sixb = buildSixb(model)
-    attachSixbErrorReporter(sixb, () => {}, null)
-    const storage = agentStorageOf(sixb)
-    const auth = authStorageOf(sixb)
-    const requested = await requestAgentAs(sixb, REQUESTER, { text: "Delegate a task." })
-    // The parent is already running elsewhere; only its child runs in this test.
-    const parent = requireConversationRun(
-      await storage.runs.start({
-        projectId: PROJECT_ID,
-        id: requested.run.id,
-        execution: freshTestExecution(),
-      })
-    )
-    const execution = await sixb.storage.executions.getById({
-      projectId: PROJECT_ID,
-      id: parent.executionId,
-    })
-    if (
-      !execution ||
-      execution.authorizationRef.type !== "principal" ||
-      execution.authorizationRef.credential?.type !== "session"
-    )
-      throw new Error("Expected inherited session")
-    const coordinator = await coordinatorFor(sixb, parent)
-    const child = await coordinator.spawn(
-      { key: "review", task: "Review the result." },
-      new AbortController().signal
-    )
-    await auth.sessions.revoke({
-      projectId: PROJECT_ID,
-      id: execution.authorizationRef.credential.id,
-      revokedAt: new Date(),
-    })
-    let takeoverToken: string | undefined
-    const getSession = auth.sessions.getById.bind(auth.sessions)
-    const workerHost = withStorage(
-      sixb,
-      new Proxy(sixb.storage, {
-        get: (target, property, receiver) =>
-          property === "auth"
-            ? {
-                ...auth,
-                sessions: {
-                  ...auth.sessions,
-                  getById: async (params: Parameters<typeof getSession>[0]) => {
-                    if (takeover && !takeoverToken) {
-                      const nextExecution = freshTestExecution()
-                      takeoverToken = nextExecution.token
-                      await storage.runs.reclaim({
-                        projectId: PROJECT_ID,
-                        id: child.runId,
-                        execution: nextExecution,
-                      })
-                    }
-                    return getSession(params)
-                  },
-                },
-              }
-            : Reflect.get(target, property, receiver),
-      })
-    )
-    const modelCalls = spyOn(model, "stream")
-    try {
-      await runChildren(workerHost, [child.runId])
-      const run = await storage.runs.getById({ projectId: PROJECT_ID, id: child.runId })
-      expect(run).toMatchObject(
-        takeover
-          ? { status: "running", execution: { token: takeoverToken } }
-          : { status: "failed", attempt: 1 }
+  test.each([false, true])(
+    "fences a revoked child's delivery (concurrent takeover: %s)",
+    async (takeover) => {
+      const model = answerModel()
+      const sixb = buildSixb(model)
+      attachSixbErrorReporter(sixb, () => {}, null)
+      const storage = agentStorageOf(sixb)
+      const auth = authStorageOf(sixb)
+      const requested = await requestAgentAs(sixb, REQUESTER, { text: "Delegate a task." })
+      // The parent is already running elsewhere; only its child runs in this test.
+      const parent = requireConversationRun(
+        await storage.runs.start({
+          projectId: PROJECT_ID,
+          id: requested.run.id,
+          execution: freshTestExecution(),
+        })
       )
-      expect(modelCalls).not.toHaveBeenCalled()
-      expect(await storage.runs.getById({ projectId: PROJECT_ID, id: parent.id })).toMatchObject({
-        status: "running",
+      const execution = await sixb.storage.executions.getById({
+        projectId: PROJECT_ID,
+        id: parent.executionId,
       })
-    } finally {
-      modelCalls.mockRestore()
+      if (
+        !execution ||
+        execution.authorizationRef.type !== "principal" ||
+        execution.authorizationRef.credential?.type !== "session"
+      )
+        throw new Error("Expected inherited session")
+      const coordinator = await coordinatorFor(sixb, parent)
+      const child = await coordinator.spawn(
+        { key: "review", task: "Review the result." },
+        new AbortController().signal
+      )
+      await auth.sessions.revoke({
+        projectId: PROJECT_ID,
+        id: execution.authorizationRef.credential.id,
+        revokedAt: new Date(),
+      })
+      let takeoverToken: string | undefined
+      const getSession = auth.sessions.getById.bind(auth.sessions)
+      const workerHost = withStorage(
+        sixb,
+        new Proxy(sixb.storage, {
+          get: (target, property, receiver) =>
+            property === "auth"
+              ? {
+                  ...auth,
+                  sessions: {
+                    ...auth.sessions,
+                    getById: async (params: Parameters<typeof getSession>[0]) => {
+                      if (takeover && !takeoverToken) {
+                        const nextExecution = freshTestExecution()
+                        takeoverToken = nextExecution.token
+                        await storage.runs.reclaim({
+                          projectId: PROJECT_ID,
+                          id: child.runId,
+                          execution: nextExecution,
+                        })
+                      }
+                      return getSession(params)
+                    },
+                  },
+                }
+              : Reflect.get(target, property, receiver),
+        })
+      )
+      const modelCalls = spyOn(model, "stream")
+      try {
+        await runChildren(workerHost, [child.runId])
+        const run = await storage.runs.getById({ projectId: PROJECT_ID, id: child.runId })
+        expect(run).toMatchObject(
+          takeover
+            ? { status: "running", execution: { token: takeoverToken } }
+            : { status: "failed", attempt: 1 }
+        )
+        expect(modelCalls).not.toHaveBeenCalled()
+        expect(await storage.runs.getById({ projectId: PROJECT_ID, id: parent.id })).toMatchObject({
+          status: "running",
+        })
+      } finally {
+        modelCalls.mockRestore()
+      }
     }
-  })
+  )
 
   // Regression proof: omit wrapModel (project) or requestedBy (user); the child reaches the provider.
-  test.each([
-    "project",
-    "user",
-  ] as const)("enforces %s quotas for child model calls", async (subjectType) => {
-    const model = answerModel()
-    const sixb = buildSixb(model, new InMemoryBroker(), new RecordingSandboxFactory(), {
-      models: { language: [model] },
-    })
-    const auth = authStorageOf(sixb)
-    const sessionId = "session-agent"
-    await auth.users.create({
-      id: REQUESTER.id,
-      projectId: PROJECT_ID,
-      email: "requester@example.com",
-    })
-    await auth.sessions.create({
-      id: sessionId,
-      projectId: PROJECT_ID,
-      userId: REQUESTER.id,
-      strategyId: "test",
-      tokenHash: "not-used-after-admission",
-      createdAt: new Date(),
-      expiresAt: new Date(Date.now() + 60_000),
-    })
-    const grants = { ...emptyGrantIndex(), "run:agent": true }
-    const scoped = bindRequestExecution(sixb, {
-      request: new Request("https://sixb.test/api/agent-threads/thread-1/messages"),
-      authorization: {
-        type: "principal",
-        context: {
-          principal: REQUESTER,
-          sessionId,
-          groupIds: [],
-          roleIds: [],
-          grants,
-        },
-        credential: { type: "session", id: sessionId },
-      },
-    })
-    const requested = await scoped.agent.runs.request({
-      text: "Delegate a task.",
-    })
-    attachSixbErrorReporter(sixb, () => {}, null)
-    const storage = agentStorageOf(sixb)
-    // The parent is already running elsewhere; only its child runs in this test.
-    const parent = requireConversationRun(
-      await storage.runs.start({
+  test.each(["project", "user"] as const)(
+    "enforces %s quotas for child model calls",
+    async (subjectType) => {
+      const model = answerModel()
+      const sixb = buildSixb(model, new InMemoryBroker(), new RecordingSandboxFactory(), {
+        models: { language: [model] },
+      })
+      const auth = authStorageOf(sixb)
+      const sessionId = "session-agent"
+      await auth.users.create({
+        id: REQUESTER.id,
         projectId: PROJECT_ID,
-        id: requested.run.id,
-        execution: freshTestExecution(),
+        email: "requester@example.com",
       })
-    )
-    const execution = await sixb.storage.executions.getById({
-      projectId: PROJECT_ID,
-      id: parent.executionId,
-    })
-    if (
-      !execution ||
-      execution.authorizationRef.type !== "principal" ||
-      execution.authorizationRef.credential?.type !== "session"
-    )
-      throw new Error("Expected inherited session")
-    const coordinator = await coordinatorFor(sixb, parent)
-    const child = await coordinator.spawn(
-      { key: "review", task: "Review the result." },
-      new AbortController().signal
-    )
-    await sixb.storage.aiLimits!.createPolicy({
-      id: "child-exhausted-quota",
-      projectId: PROJECT_ID,
-      subject: subjectType === "project" ? { type: "project" } : { type: "user", id: REQUESTER.id },
-      limit: { meter: "tokens.total", amount: 0 },
-    })
-    const modelCalls = spyOn(model, "stream")
-    try {
-      await runChildren(sixb, [child.runId])
-      const result = await storage.runs.getById({ projectId: PROJECT_ID, id: child.runId })
-      expect(result).toMatchObject({
-        status: "failed",
-        error: { code: "ai.usage_limit_exceeded" },
+      await auth.sessions.create({
+        id: sessionId,
+        projectId: PROJECT_ID,
+        userId: REQUESTER.id,
+        strategyId: "test",
+        tokenHash: "not-used-after-admission",
+        createdAt: new Date(),
+        expiresAt: new Date(Date.now() + 60_000),
       })
-      expect(modelCalls).not.toHaveBeenCalled()
-      expect(await storage.runs.getById({ projectId: PROJECT_ID, id: parent.id })).toMatchObject({
-        status: "running",
+      const grants = { ...emptyGrantIndex(), "run:agent": true }
+      const scoped = bindRequestExecution(sixb, {
+        request: new Request("https://sixb.test/api/agent-threads/thread-1/messages"),
+        authorization: {
+          type: "principal",
+          context: {
+            principal: REQUESTER,
+            sessionId,
+            groupIds: [],
+            roleIds: [],
+            grants,
+          },
+          credential: { type: "session", id: sessionId },
+        },
       })
-    } finally {
-      modelCalls.mockRestore()
+      const requested = await scoped.agent.runs.request({
+        text: "Delegate a task.",
+      })
+      attachSixbErrorReporter(sixb, () => {}, null)
+      const storage = agentStorageOf(sixb)
+      // The parent is already running elsewhere; only its child runs in this test.
+      const parent = requireConversationRun(
+        await storage.runs.start({
+          projectId: PROJECT_ID,
+          id: requested.run.id,
+          execution: freshTestExecution(),
+        })
+      )
+      const execution = await sixb.storage.executions.getById({
+        projectId: PROJECT_ID,
+        id: parent.executionId,
+      })
+      if (
+        !execution ||
+        execution.authorizationRef.type !== "principal" ||
+        execution.authorizationRef.credential?.type !== "session"
+      )
+        throw new Error("Expected inherited session")
+      const coordinator = await coordinatorFor(sixb, parent)
+      const child = await coordinator.spawn(
+        { key: "review", task: "Review the result." },
+        new AbortController().signal
+      )
+      await sixb.storage.aiLimits!.createPolicy({
+        id: "child-exhausted-quota",
+        projectId: PROJECT_ID,
+        subject:
+          subjectType === "project" ? { type: "project" } : { type: "user", id: REQUESTER.id },
+        limit: { meter: "tokens.total", amount: 0 },
+      })
+      const modelCalls = spyOn(model, "stream")
+      try {
+        await runChildren(sixb, [child.runId])
+        const result = await storage.runs.getById({ projectId: PROJECT_ID, id: child.runId })
+        expect(result).toMatchObject({
+          status: "failed",
+          error: { code: "ai.usage_limit_exceeded" },
+        })
+        expect(modelCalls).not.toHaveBeenCalled()
+        expect(await storage.runs.getById({ projectId: PROJECT_ID, id: parent.id })).toMatchObject({
+          status: "running",
+        })
+      } finally {
+        modelCalls.mockRestore()
+      }
     }
-  })
+  )
 
   test("tells the parent a subagent's answer was cut short instead of passing it on", async () => {
     // Removal proof: drop the `finishReason === "length"` check from runSubagent; the child
@@ -12161,127 +12182,126 @@ describe("AgentWorker", () => {
   })
 
   // Regression proof: resolve authority before reserving the run; a revoked run stays queued.
-  test.each([
-    "active",
-    "revoked-before-start",
-    "revoked-after-takeover",
-  ] as const)("revalidates a user's session before running the project Agent: %s", async (scenario) => {
-    const model = answerModel()
-    const sixb = buildSixb(model, new InMemoryBroker(), new RecordingSandboxFactory(), {
-      models: { language: [model] },
-    })
-    const auth = authStorageOf(sixb)
-    const sessionId = "session-agent"
-    await auth.users.create({
-      id: REQUESTER.id,
-      projectId: PROJECT_ID,
-      email: "requester@example.com",
-    })
-    await auth.sessions.create({
-      id: sessionId,
-      projectId: PROJECT_ID,
-      userId: REQUESTER.id,
-      strategyId: "test",
-      tokenHash: "not-used-after-admission",
-      createdAt: new Date(),
-      expiresAt: new Date(Date.now() + 60_000),
-    })
-    const grants = { ...emptyGrantIndex(), "run:agent": true }
-    const scoped = bindRequestExecution(sixb, {
-      request: new Request("https://sixb.test/api/agent-threads/thread-1/messages"),
-      authorization: {
-        type: "principal",
-        context: {
-          principal: REQUESTER,
-          sessionId,
-          groupIds: [],
-          roleIds: [],
-          grants,
-        },
-        credential: { type: "session", id: sessionId },
-      },
-    })
-    const requested = await scoped.agent.runs.request({ text: "hello" })
-    const storage = agentStorageOf(sixb)
-    const modelCalls = spyOn(model, "stream")
-    const currentSession = auth.sessions.getById.bind(auth.sessions)
-    let takeoverToken: string | undefined
-    if (scenario !== "active") {
-      await auth.sessions.revoke({ projectId: PROJECT_ID, id: sessionId, revokedAt: new Date() })
-    }
-    const sessionLookup: typeof currentSession = async (params) => {
-      if (scenario === "revoked-after-takeover" && !takeoverToken) {
-        // Another delivery takes over while this worker is still resolving the revoked session.
-        const execution = freshTestExecution()
-        takeoverToken = execution.token
-        await storage.runs.reclaim({ projectId: PROJECT_ID, id: requested.run.id, execution })
-      }
-      return currentSession(params)
-    }
-    const workerHost = withStorage(
-      sixb,
-      new Proxy(sixb.storage, {
-        get: (target, property, receiver) =>
-          property === "auth"
-            ? { ...auth, sessions: { ...auth.sessions, getById: sessionLookup } }
-            : Reflect.get(target, property, receiver),
+  test.each(["active", "revoked-before-start", "revoked-after-takeover"] as const)(
+    "revalidates a user's session before running the project Agent: %s",
+    async (scenario) => {
+      const model = answerModel()
+      const sixb = buildSixb(model, new InMemoryBroker(), new RecordingSandboxFactory(), {
+        models: { language: [model] },
       })
-    )
-    const worker = new AgentWorker(workerHost, workerOptions())
-
-    const completion = observeHeldWork()
-    await worker.start()
-    try {
-      const run = await waitFor(
-        async () => {
-          const current = await agentStorageOf(sixb).runs.getById({
-            projectId: PROJECT_ID,
-            id: requested.run.id,
-          })
-          return current &&
-            (scenario === "revoked-after-takeover"
-              ? current.execution?.token === takeoverToken && takeoverToken !== undefined
-              : current.status !== "queued" && current.status !== "running")
-            ? current
-            : null
-        },
-        { label: "authenticated conversation Agent run terminal" }
-      )
-      await completion.wait()
-      if (scenario === "active") {
-        expect(run.status).toBe("succeeded")
-      } else if (scenario === "revoked-before-start") {
-        expect(run).toMatchObject({ status: "failed", attempt: 1 })
-        expect(run.execution).toBeUndefined()
-        expect(modelCalls).not.toHaveBeenCalled()
-        expect(
-          await storage.threads.getById({ projectId: PROJECT_ID, id: requested.run.threadId })
-        ).toMatchObject({ activeRunId: null })
-      } else {
-        await worker.stop()
-        expect(
-          await storage.runs.getById({ projectId: PROJECT_ID, id: requested.run.id })
-        ).toMatchObject({ status: "running", execution: { token: takeoverToken } })
-        expect(
-          await storage.threads.getById({ projectId: PROJECT_ID, id: requested.run.threadId })
-        ).toMatchObject({ activeRunId: requested.run.id })
-        expect(modelCalls).not.toHaveBeenCalled()
-      }
-      const execution = await sixb.storage.executions.getById({
+      const auth = authStorageOf(sixb)
+      const sessionId = "session-agent"
+      await auth.users.create({
+        id: REQUESTER.id,
         projectId: PROJECT_ID,
-        id: run.executionId,
+        email: "requester@example.com",
       })
-      expect(execution?.authorizationRef).toEqual({
-        type: "principal",
-        principal: REQUESTER,
-        credential: { type: "session", id: sessionId },
+      await auth.sessions.create({
+        id: sessionId,
+        projectId: PROJECT_ID,
+        userId: REQUESTER.id,
+        strategyId: "test",
+        tokenHash: "not-used-after-admission",
+        createdAt: new Date(),
+        expiresAt: new Date(Date.now() + 60_000),
       })
-    } finally {
-      await worker.stop()
-      modelCalls.mockRestore()
-      completion.restore()
+      const grants = { ...emptyGrantIndex(), "run:agent": true }
+      const scoped = bindRequestExecution(sixb, {
+        request: new Request("https://sixb.test/api/agent-threads/thread-1/messages"),
+        authorization: {
+          type: "principal",
+          context: {
+            principal: REQUESTER,
+            sessionId,
+            groupIds: [],
+            roleIds: [],
+            grants,
+          },
+          credential: { type: "session", id: sessionId },
+        },
+      })
+      const requested = await scoped.agent.runs.request({ text: "hello" })
+      const storage = agentStorageOf(sixb)
+      const modelCalls = spyOn(model, "stream")
+      const currentSession = auth.sessions.getById.bind(auth.sessions)
+      let takeoverToken: string | undefined
+      if (scenario !== "active") {
+        await auth.sessions.revoke({ projectId: PROJECT_ID, id: sessionId, revokedAt: new Date() })
+      }
+      const sessionLookup: typeof currentSession = async (params) => {
+        if (scenario === "revoked-after-takeover" && !takeoverToken) {
+          // Another delivery takes over while this worker is still resolving the revoked session.
+          const execution = freshTestExecution()
+          takeoverToken = execution.token
+          await storage.runs.reclaim({ projectId: PROJECT_ID, id: requested.run.id, execution })
+        }
+        return currentSession(params)
+      }
+      const workerHost = withStorage(
+        sixb,
+        new Proxy(sixb.storage, {
+          get: (target, property, receiver) =>
+            property === "auth"
+              ? { ...auth, sessions: { ...auth.sessions, getById: sessionLookup } }
+              : Reflect.get(target, property, receiver),
+        })
+      )
+      const worker = new AgentWorker(workerHost, workerOptions())
+
+      const completion = observeHeldWork()
+      await worker.start()
+      try {
+        const run = await waitFor(
+          async () => {
+            const current = await agentStorageOf(sixb).runs.getById({
+              projectId: PROJECT_ID,
+              id: requested.run.id,
+            })
+            return current &&
+              (scenario === "revoked-after-takeover"
+                ? current.execution?.token === takeoverToken && takeoverToken !== undefined
+                : current.status !== "queued" && current.status !== "running")
+              ? current
+              : null
+          },
+          { label: "authenticated conversation Agent run terminal" }
+        )
+        await completion.wait()
+        if (scenario === "active") {
+          expect(run.status).toBe("succeeded")
+        } else if (scenario === "revoked-before-start") {
+          expect(run).toMatchObject({ status: "failed", attempt: 1 })
+          expect(run.execution).toBeUndefined()
+          expect(modelCalls).not.toHaveBeenCalled()
+          expect(
+            await storage.threads.getById({ projectId: PROJECT_ID, id: requested.run.threadId })
+          ).toMatchObject({ activeRunId: null })
+        } else {
+          await worker.stop()
+          expect(
+            await storage.runs.getById({ projectId: PROJECT_ID, id: requested.run.id })
+          ).toMatchObject({ status: "running", execution: { token: takeoverToken } })
+          expect(
+            await storage.threads.getById({ projectId: PROJECT_ID, id: requested.run.threadId })
+          ).toMatchObject({ activeRunId: requested.run.id })
+          expect(modelCalls).not.toHaveBeenCalled()
+        }
+        const execution = await sixb.storage.executions.getById({
+          projectId: PROJECT_ID,
+          id: run.executionId,
+        })
+        expect(execution?.authorizationRef).toEqual({
+          type: "principal",
+          principal: REQUESTER,
+          credential: { type: "session", id: sessionId },
+        })
+      } finally {
+        await worker.stop()
+        modelCalls.mockRestore()
+        completion.restore()
+      }
     }
-  })
+  )
 
   test("keeps completed-call usage when durable response projection fails", async () => {
     const sixb = buildSixb(invalidMetadataAnswerModel())
@@ -12667,102 +12687,105 @@ describe("AgentWorker", () => {
       ],
       replayed: ["system", "user", "reasoning", "assistant", "user"],
     },
-  ])("keeps an answer the output limit cut short ($name) and replays it safely", async ({
-    cutShort,
-    replayed,
-  }) => {
-    const requests: {
-      readonly input: readonly { readonly role?: string; readonly type?: string }[]
-    }[] = []
-    const gateway = createVercelGateway({
-      fetch: async (url, init) => {
-        if (String(url).endsWith("/models")) {
-          return Response.json({
-            data: [{ id: "zai/glm-5.3-flash", type: "language", context_window: 64_000 }],
-          })
-        }
-        requests.push(JSON.parse(String(init?.body)))
-        const events =
-          requests.length === 1
-            ? [
-                {
-                  type: "response.output_item.done",
-                  item: {
-                    type: "reasoning",
-                    id: "rs",
-                    summary: [{ type: "summary_text", text: "Thinking" }],
-                    encrypted_content: "opaque",
+  ])(
+    "keeps an answer the output limit cut short ($name) and replays it safely",
+    async ({ cutShort, replayed }) => {
+      const requests: {
+        readonly input: readonly { readonly role?: string; readonly type?: string }[]
+      }[] = []
+      const gateway = createVercelGateway({
+        fetch: async (url, init) => {
+          if (String(url).endsWith("/models")) {
+            return Response.json({
+              data: [{ id: "zai/glm-5.3-flash", type: "language", context_window: 64_000 }],
+            })
+          }
+          requests.push(JSON.parse(String(init?.body)))
+          const events =
+            requests.length === 1
+              ? [
+                  {
+                    type: "response.output_item.done",
+                    item: {
+                      type: "reasoning",
+                      id: "rs",
+                      summary: [{ type: "summary_text", text: "Thinking" }],
+                      encrypted_content: "opaque",
+                    },
                   },
-                },
-                ...cutShort,
-                {
-                  type: "response.incomplete",
-                  response: {
-                    status: "incomplete",
-                    incomplete_details: { reason: "max_output_tokens" },
-                    usage: { input_tokens: 10, output_tokens: 7 },
+                  ...cutShort,
+                  {
+                    type: "response.incomplete",
+                    response: {
+                      status: "incomplete",
+                      incomplete_details: { reason: "max_output_tokens" },
+                      usage: { input_tokens: 10, output_tokens: 7 },
+                    },
                   },
-                },
-              ]
-            : [
-                { type: "response.output_text.done", item_id: "answer", text: "Done" },
-                {
-                  type: "response.completed",
-                  response: { status: "completed", usage: { input_tokens: 10, output_tokens: 1 } },
-                },
-              ]
-        return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""))
-      },
-    })
-    let executed = 0
-    const echo = defineAgentTool("echo")
-      .description("Echo a value back.")
-      .input({ value: "string" })
-      .run(({ input }) => {
-        executed += 1
-        return { echoed: input.value }
+                ]
+              : [
+                  { type: "response.output_text.done", item_id: "answer", text: "Done" },
+                  {
+                    type: "response.completed",
+                    response: {
+                      status: "completed",
+                      usage: { input_tokens: 10, output_tokens: 1 },
+                    },
+                  },
+                ]
+          return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""))
+        },
       })
-    const sixb = buildSixb(gateway("zai/glm-5.3-flash"), new InMemoryBroker(), undefined, {
-      agentTools: [echo],
-    })
-    const storage = agentStorageOf(sixb)
-    const worker = new AgentWorker(sixb, workerOptions())
-    await worker.start()
-    try {
-      const first = await requestAgent(sixb, { text: "Think hard" })
-      const finished = (id: string) =>
-        waitFor(
-          async () => {
-            const run = await storage.runs.getById({ projectId: PROJECT_ID, id })
-            return run && run.status !== "queued" && run.status !== "running" ? run : null
-          },
-          { label: "cut-short run terminal" }
-        )
-      expect(await finished(first.run.id)).toMatchObject({
-        status: "succeeded",
-        finishReason: "length",
-        diagnostics: [
-          {
-            code: "output_limit_reached",
-            severity: "warning",
-            scope: "run",
-            message: "The model reached its output limit before finishing the answer.",
-          },
-        ],
+      let executed = 0
+      const echo = defineAgentTool("echo")
+        .description("Echo a value back.")
+        .input({ value: "string" })
+        .run(({ input }) => {
+          executed += 1
+          return { echoed: input.value }
+        })
+      const sixb = buildSixb(gateway("zai/glm-5.3-flash"), new InMemoryBroker(), undefined, {
+        agentTools: [echo],
       })
-      expect(executed).toBe(0)
-      const [, assistant] = await listMessages(storage, first.run.threadId)
-      expect(assistant?.parts.some((part) => part.type === "tool-call")).toBe(false)
+      const storage = agentStorageOf(sixb)
+      const worker = new AgentWorker(sixb, workerOptions())
+      await worker.start()
+      try {
+        const first = await requestAgent(sixb, { text: "Think hard" })
+        const finished = (id: string) =>
+          waitFor(
+            async () => {
+              const run = await storage.runs.getById({ projectId: PROJECT_ID, id })
+              return run && run.status !== "queued" && run.status !== "running" ? run : null
+            },
+            { label: "cut-short run terminal" }
+          )
+        expect(await finished(first.run.id)).toMatchObject({
+          status: "succeeded",
+          finishReason: "length",
+          diagnostics: [
+            {
+              code: "output_limit_reached",
+              severity: "warning",
+              scope: "run",
+              message: "The model reached its output limit before finishing the answer.",
+            },
+          ],
+        })
+        expect(executed).toBe(0)
+        const [, assistant] = await listMessages(storage, first.run.threadId)
+        expect(assistant?.parts.some((part) => part.type === "tool-call")).toBe(false)
 
-      const next = await requestAgent(sixb, { threadId: first.run.threadId, text: "Again" })
-      const answered = await finished(next.run.id)
-      expect(answered).toMatchObject({ status: "succeeded", finishReason: "stop" })
-      expect(answered.diagnostics).toBeUndefined()
-      expect(requests[1]?.input.map((item) => item.role ?? item.type)).toEqual([...replayed])
-    } finally {
-      await worker.stop()
+        const next = await requestAgent(sixb, { threadId: first.run.threadId, text: "Again" })
+        const answered = await finished(next.run.id)
+        expect(answered).toMatchObject({ status: "succeeded", finishReason: "stop" })
+        expect(answered.diagnostics).toBeUndefined()
+        expect(requests[1]?.input.map((item) => item.role ?? item.type)).toEqual([...replayed])
+      } finally {
+        await worker.stop()
+      }
     }
-  })
+  )
 
   test("ends a turn at the project's maxSteps with its work and a step-limit diagnostic", async () => {
     // Removal proof: drop `stepLimitDiagnostic` from runAgentTurn; the turn ends without saying
@@ -17269,73 +17292,76 @@ describe("context of a child and of a workflow step", () => {
       text: "",
       kept: "The summary could not be written.",
     },
-  ])("a child that comes back idle and large compacts its thread first, its summary $summary", async (input) => {
-    const ANSWER = "The second edition."
-    const parentCalls: LanguageModelRequest[] = []
-    const childRequests: LanguageModelRequest[] = []
-    // A 383,616-token limit, so that 225,000 tokens fit well.
-    const childModel = scriptedWindowModel({
-      ...{ providerId: CHILD.provider, modelId: CHILD.modelId },
-      contextWindow: 400_000,
-      summary: input.text,
-      requests: childRequests,
-      script: (request) =>
-        JSON.stringify(request.messages).includes(ANSWER)
-          ? textEvents("Read the second edition.")
-          : readChapters(9, () => [
-              toolCallEvent("ask", "ask", { questions: [{ question: "Which edition?" }] }),
-            ])(request),
-    })
-    const parentModel = relayingParent(parentCalls, spawnReader, [ANSWER])
-    const sixb = buildSixb(
-      parentModel,
-      new InMemoryBroker(),
-      new ToolOutputWritesFailingSandboxFactory(),
-      {
-        models: { language: [parentModel, childModel] },
-        projectTools: [chapterTool(75_000)],
+  ])(
+    "a child that comes back idle and large compacts its thread first, its summary $summary",
+    async (input) => {
+      const ANSWER = "The second edition."
+      const parentCalls: LanguageModelRequest[] = []
+      const childRequests: LanguageModelRequest[] = []
+      // A 383,616-token limit, so that 225,000 tokens fit well.
+      const childModel = scriptedWindowModel({
+        ...{ providerId: CHILD.provider, modelId: CHILD.modelId },
+        contextWindow: 400_000,
+        summary: input.text,
+        requests: childRequests,
+        script: (request) =>
+          JSON.stringify(request.messages).includes(ANSWER)
+            ? textEvents("Read the second edition.")
+            : readChapters(9, () => [
+                toolCallEvent("ask", "ask", { questions: [{ question: "Which edition?" }] }),
+              ])(request),
+      })
+      const parentModel = relayingParent(parentCalls, spawnReader, [ANSWER])
+      const sixb = buildSixb(
+        parentModel,
+        new InMemoryBroker(),
+        new ToolOutputWritesFailingSandboxFactory(),
+        {
+          models: { language: [parentModel, childModel] },
+          projectTools: [chapterTool(75_000)],
+        }
+      )
+      const storage = agentStorageOf(sixb)
+      const worker = new AgentWorker(sixb, workerOptions())
+      const childRunOf = (runId: string) => createSubagentRunId(runId, spawnReader.key)
+
+      jest.useFakeTimers()
+      try {
+        await worker.start()
+        const first = await parentTurn(sixb, "Have the book read.", undefined, childRunOf)
+        expect(first.child).toMatchObject({ status: "succeeded", finishReason: "awaiting_answer" })
+        expect(childRequests.splice(0).some(isSummaryRequest)).toBe(false)
+
+        // Its calls can wait on its parent, so they asked for the hour-long cache: it went cold.
+        jest.setSystemTime(new Date(Date.now() + 61 * 60_000))
+        const second = await parentTurn(sixb, ANSWER, first.run.threadId, childRunOf)
+
+        expect(second.child).toMatchObject({
+          status: "succeeded",
+          result: { text: "Read the second edition." },
+        })
+        expect(childRequests[0] && isSummaryRequest(childRequests[0])).toBe(true)
+        // Its cache has gone cold: the summary writes none for a history no call reads again.
+        // Reproduce: pass `coldCache: false` from preflightSubagentContext.
+        expect(childRequests[0]?.caching).toBe("off")
+        const checkpoint = await storage.checkpoints.getLatest({
+          projectId: PROJECT_ID,
+          threadId: second.child.threadId,
+        })
+        expect(checkpoint).toMatchObject({ createdByRunId: second.child.id, reason: "threshold" })
+        expect(checkpoint?.estimatedInputTokensBefore).toBeGreaterThanOrEqual(200_000)
+        expect(checkpoint?.estimatedInputTokensBefore).toBeLessThan(383_616)
+
+        // It goes on from what its summary kept, which sends it nowhere it cannot read.
+        const resumed = JSON.stringify(childRequests[1]?.messages)
+        expect(resumed).toContain(input.kept)
+        expect(resumed).not.toContain("sixb threads messages")
+      } finally {
+        await stopUnderFakeTime(worker)
+        setSystemTime()
       }
-    )
-    const storage = agentStorageOf(sixb)
-    const worker = new AgentWorker(sixb, workerOptions())
-    const childRunOf = (runId: string) => createSubagentRunId(runId, spawnReader.key)
-
-    jest.useFakeTimers()
-    try {
-      await worker.start()
-      const first = await parentTurn(sixb, "Have the book read.", undefined, childRunOf)
-      expect(first.child).toMatchObject({ status: "succeeded", finishReason: "awaiting_answer" })
-      expect(childRequests.splice(0).some(isSummaryRequest)).toBe(false)
-
-      // Its calls can wait on its parent, so they asked for the hour-long cache: it went cold.
-      jest.setSystemTime(new Date(Date.now() + 61 * 60_000))
-      const second = await parentTurn(sixb, ANSWER, first.run.threadId, childRunOf)
-
-      expect(second.child).toMatchObject({
-        status: "succeeded",
-        result: { text: "Read the second edition." },
-      })
-      expect(childRequests[0] && isSummaryRequest(childRequests[0])).toBe(true)
-      // Its cache has gone cold: the summary writes none for a history no call reads again.
-      // Reproduce: pass `coldCache: false` from preflightSubagentContext.
-      expect(childRequests[0]?.caching).toBe("off")
-      const checkpoint = await storage.checkpoints.getLatest({
-        projectId: PROJECT_ID,
-        threadId: second.child.threadId,
-      })
-      expect(checkpoint).toMatchObject({ createdByRunId: second.child.id, reason: "threshold" })
-      expect(checkpoint?.estimatedInputTokensBefore).toBeGreaterThanOrEqual(200_000)
-      expect(checkpoint?.estimatedInputTokensBefore).toBeLessThan(383_616)
-
-      // It goes on from what its summary kept, which sends it nowhere it cannot read.
-      const resumed = JSON.stringify(childRequests[1]?.messages)
-      expect(resumed).toContain(input.kept)
-      expect(resumed).not.toContain("sixb threads messages")
-    } finally {
-      await stopUnderFakeTime(worker)
-      setSystemTime()
     }
-  })
+  )
 
   test("a child weighs its continuation by what it replays after its run cleared results", async () => {
     // Reproduce: drop the markReducedSteps call from subagentWorkMessages; the continuation then

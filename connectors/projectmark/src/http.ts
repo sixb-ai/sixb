@@ -1,9 +1,9 @@
 import {
   parseRetryAfter,
-  type RestQueryParams,
-  type RestRetryContext,
   readResponseBody,
   rest,
+  type RestQueryParams,
+  type RestRetryContext,
   shouldRetryRestRequest,
   withQuery,
 } from "@sixb/connector-rest"

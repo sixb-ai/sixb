@@ -30156,14 +30156,7 @@ export type ListModelsResponses = {
         "provider-default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
       >
       defaultReasoning?:
-        | "provider-default"
-        | "none"
-        | "minimal"
-        | "low"
-        | "medium"
-        | "high"
-        | "xhigh"
-        | "max"
+        "provider-default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
       /**
        * USD. Token and character prices are per million; images per image; audio and video per second.
        */
@@ -32220,13 +32213,7 @@ export type GetActivityVisitTimelineResponses = {
           workflowId: string
           runId: string
           status:
-            | "queued"
-            | "running"
-            | "waiting"
-            | "succeeded"
-            | "failed"
-            | "cancelled"
-            | "incomplete"
+            "queued" | "running" | "waiting" | "succeeded" | "failed" | "cancelled" | "incomplete"
           /**
            * Whether the viewer may read the run itself.
            */

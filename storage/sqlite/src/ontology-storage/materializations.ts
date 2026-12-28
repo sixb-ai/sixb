@@ -52,8 +52,8 @@ import type {
 import { runDeferredReadTransaction, yieldSqliteEventLoop } from "../transactions"
 import { listSqliteIncidentLinks } from "./incident-links"
 import {
-  type SqliteMaterializationSessionState,
   SqliteMaterializationSessions,
+  type SqliteMaterializationSessionState,
   type SqliteOntologyTransactionContext,
 } from "./materialization-session"
 import { SqliteMaterializationStateReader } from "./materialization-state"

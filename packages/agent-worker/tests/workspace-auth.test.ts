@@ -96,11 +96,10 @@ describe("workspace auth lifecycle", () => {
       await originalRevoke()
       renewed()
     }
-    const f = fixture(
-      async (): Promise<SandboxSourceCredentials> =>
-        ++calls === 1
-          ? { ...old.value, env: { GIT_AUTHOR_NAME: "Integration" } }
-          : { ...fresh.value, env: { "INVALID=KEY": "ignored" } }
+    const f = fixture(async (): Promise<SandboxSourceCredentials> =>
+      ++calls === 1
+        ? { ...old.value, env: { GIT_AUTHOR_NAME: "Integration" } }
+        : { ...fresh.value, env: { "INVALID=KEY": "ignored" } }
     )
     try {
       await f.start()
@@ -244,24 +243,22 @@ describe("workspace auth lifecycle", () => {
     expect(token.revocations()).toBe(1)
   })
 
-  test.each([
-    "https://*",
-    "https://*.github.com",
-    "https://github.com/acme",
-    "http://github.com",
-  ])("rejects a request origin that is not one exact host, and revokes its grant: %p", async (origin) => {
-    // Regression proof: drop the isSingleHostOrigin check in refresh(); prepare resolves and
-    // the run's network opens the origin as issued.
-    const token = grant("wildcard")
-    const [request] = token.value.requests
-    const f = fixture(async () => ({ ...token.value, requests: [{ ...request!, origin }] }))
+  test.each(["https://*", "https://*.github.com", "https://github.com/acme", "http://github.com"])(
+    "rejects a request origin that is not one exact host, and revokes its grant: %p",
+    async (origin) => {
+      // Regression proof: drop the isSingleHostOrigin check in refresh(); prepare resolves and
+      // the run's network opens the origin as issued.
+      const token = grant("wildcard")
+      const [request] = token.value.requests
+      const f = fixture(async () => ({ ...token.value, requests: [{ ...request!, origin }] }))
 
-    await expect(f.auth.prepare()).rejects.toThrow("authentication could not be confirmed")
-    await expect(f.auth.close()).rejects.toThrow("authentication could not be confirmed")
+      await expect(f.auth.prepare()).rejects.toThrow("authentication could not be confirmed")
+      await expect(f.auth.close()).rejects.toThrow("authentication could not be confirmed")
 
-    expect(f.updates).toEqual([])
-    expect(token.revocations()).toBe(1)
-  })
+      expect(f.updates).toEqual([])
+      expect(token.revocations()).toBe(1)
+    }
+  )
 
   test("keeps the integration's error as the cause behind the generic message", async () => {
     // Regression proof: catch without binding in refresh() and throw authError(); no cause remains.

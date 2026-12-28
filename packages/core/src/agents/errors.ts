@@ -80,10 +80,7 @@ export class AgentRequestError extends Error {
 }
 
 export type AgentMemoryErrorCode =
-  | "invalid_repo"
-  | "invalid_save"
-  | "not_allowed"
-  | "storage_unavailable"
+  "invalid_repo" | "invalid_save" | "not_allowed" | "storage_unavailable"
 
 /**
  * Raised by `sixb.agent.memory`. Callers branch on `code`; the message says what to change, so the

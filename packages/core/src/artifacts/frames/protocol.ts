@@ -199,8 +199,7 @@ export interface FramePan {
 
 /** How the reader zoomed: by a gesture, or by a key. */
 export type FrameZoom =
-  | { readonly factor: number; readonly at: FramePoint }
-  | { readonly step: FrameZoomStep }
+  { readonly factor: number; readonly at: FramePoint } | { readonly step: FrameZoomStep }
 
 /** ⌘ or Ctrl with +, − or 0: in, out, or the page at its own size. */
 export type FrameZoomStep = "in" | "out" | "actual"

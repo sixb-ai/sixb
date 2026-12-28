@@ -6,8 +6,8 @@ import { type DatasetTableRef, resolveDatasetTableRef } from "./ducklake-dataset
 import {
   type DuckLakeTableStorage,
   partitionWarnings,
-  REWRITE_DELETED_SHARE,
   readTableStorage,
+  REWRITE_DELETED_SHARE,
   SMALL_FILE_BYTES,
   tableRowCount,
 } from "./ducklake-storage-stats"

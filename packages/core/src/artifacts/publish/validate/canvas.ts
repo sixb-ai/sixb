@@ -1,12 +1,12 @@
 import { posix } from "node:path"
 import type { ArtifactFile } from "../../../storage/artifacts/types"
-import { CANVAS_FILE, type Canvas, parseCanvas } from "../../canvas"
+import { type Canvas, CANVAS_FILE, parseCanvas } from "../../canvas"
 import {
-  type CanvasBox,
-  type CanvasPoint,
   canvasArrowLine,
+  type CanvasBox,
   canvasEndBox,
   canvasItemBox,
+  type CanvasPoint,
 } from "../../canvas-display"
 import { ARTIFACT_LIMITS } from "../../limits"
 import type { CanvasOutline, CanvasOutlineItem } from "../../outline"

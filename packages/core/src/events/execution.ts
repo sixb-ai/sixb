@@ -1,5 +1,5 @@
 import { createRuntimeArtifactAccessRule } from "../artifacts/execution"
-import { type AuthorizationContext, assertPrivileged, canViewEvent } from "../authorization"
+import { assertPrivileged, type AuthorizationContext, canViewEvent } from "../authorization"
 import { resolveRuntimeAuthorizationForProject } from "../execution/authorization"
 import { readerClearance, readerViewConditions } from "../execution/authorized-object-reader"
 import { redactDomainEvent } from "../objects/clearance-redaction"

@@ -1,13 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 
 export type ScenarioPhase =
-  | "idle"
-  | "ingest"
-  | "prepare"
-  | "model"
-  | "ready"
-  | "publishing"
-  | "created"
+  "idle" | "ingest" | "prepare" | "model" | "ready" | "publishing" | "created"
 
 interface ScenarioStep {
   next: ScenarioPhase

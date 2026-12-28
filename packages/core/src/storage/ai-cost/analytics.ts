@@ -1,4 +1,4 @@
-import { calendarPeriodStart, calendarPeriods, canonicalTimeZone } from "../../calendar"
+import { calendarPeriods, calendarPeriodStart, canonicalTimeZone } from "../../calendar"
 import { MODEL_KINDS, type ModelKind } from "../../models/definitions"
 import { DEFAULT_PROJECT_TIME_ZONE } from "../../runtime/locale"
 import { type AiModelCallUsageRecord, normalizeAiModelCallUsage } from "../ai-usage"
@@ -61,14 +61,7 @@ interface AiAccountingUsageMeterFragment {
 /** One SQL-aggregated currency fragment; providers merge fragments without loading model calls. */
 export interface AiAccountingAggregateFragment {
   readonly dimension:
-    | "totals"
-    | "series"
-    | "modelSeries"
-    | "model"
-    | "kind"
-    | "person"
-    | "agent"
-    | "workflow"
+    "totals" | "series" | "modelSeries" | "model" | "kind" | "person" | "agent" | "workflow"
   readonly start?: Date
   /** The `person` dimension's key; both absent for calls nobody requested. */
   readonly requesterType?: AiAccountingRequester["type"]

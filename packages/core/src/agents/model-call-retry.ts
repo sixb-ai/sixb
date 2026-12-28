@@ -1,5 +1,5 @@
 import { ModelProviderError } from "../models/errors"
-import { type BackoffPolicy, backoffDelay } from "../shared/backoff"
+import { backoffDelay, type BackoffPolicy } from "../shared/backoff"
 
 /**
  * How a step asks again an interrupted call (see {@link modelCallInterrupted}): at most `retries` more

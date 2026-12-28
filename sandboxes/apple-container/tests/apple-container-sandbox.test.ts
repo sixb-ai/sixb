@@ -57,36 +57,36 @@ afterEach(async () => {
 })
 
 describe("AppleContainerSandbox lifecycle", () => {
-  test.each([
-    undefined,
-    { setup: ["touch override-marker"] },
-  ])("factory applies only the selected setup: %j", async (environment) => {
-    // Regression proof: initialize only options.environment; the default-marker case fails.
-    const cli = await fakeCli()
-    const probe = spyOn(preflight, "probeAppleContainer").mockReturnValue({
-      ok: true,
-      message: "Fake CLI",
-    })
-    try {
-      const factory = new AppleContainerSandboxFactory({
-        bin: cli.bin,
-        setup: ["touch default-marker"],
+  test.each([undefined, { setup: ["touch override-marker"] }])(
+    "factory applies only the selected setup: %j",
+    async (environment) => {
+      // Regression proof: initialize only options.environment; the default-marker case fails.
+      const cli = await fakeCli()
+      const probe = spyOn(preflight, "probeAppleContainer").mockReturnValue({
+        ok: true,
+        message: "Fake CLI",
       })
-      const sandbox = await factory.create({ workingDirectory: dir, environment })
       try {
-        expect((await sandbox.runCommand("test", ["-f", "default-marker"])).exitCode).toBe(
-          environment === undefined ? 0 : 1
-        )
-        expect((await sandbox.runCommand("test", ["-f", "override-marker"])).exitCode).toBe(
-          environment?.setup ? 0 : 1
-        )
+        const factory = new AppleContainerSandboxFactory({
+          bin: cli.bin,
+          setup: ["touch default-marker"],
+        })
+        const sandbox = await factory.create({ workingDirectory: dir, environment })
+        try {
+          expect((await sandbox.runCommand("test", ["-f", "default-marker"])).exitCode).toBe(
+            environment === undefined ? 0 : 1
+          )
+          expect((await sandbox.runCommand("test", ["-f", "override-marker"])).exitCode).toBe(
+            environment?.setup ? 0 : 1
+          )
+        } finally {
+          await sandbox.destroy()
+        }
       } finally {
-        await sandbox.destroy()
+        probe.mockRestore()
       }
-    } finally {
-      probe.mockRestore()
     }
-  })
+  )
 
   // Regression check: restore `options.cwd ?? this.workingDirectory` in runCommand;
   // the relative-path cases then fail to read the workspace files.

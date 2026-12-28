@@ -1,10 +1,10 @@
 import {
+  videoChapters,
   type VideoClip,
   type VideoComposition,
   type VideoFileTimeline,
   type VideoScene,
   type VideoTarget,
-  videoChapters,
   videoTarget,
 } from "@sixb/core/artifacts/live"
 import { cn } from "@sixb/ui/lib/utils"

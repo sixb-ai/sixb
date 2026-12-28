@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto"
 import {
   type EffectiveObjectSnapshot,
-  type OntologyObjectRef,
   objectRefKey,
+  type OntologyObjectRef,
 } from "@sixb/core/internal/materialization"
 import {
   type LockMaterializationInput,

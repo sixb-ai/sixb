@@ -6,7 +6,7 @@ import {
   type ConnectorOAuthErrorKind,
   defineConnector,
 } from "@sixb/core"
-import { MicrosoftConfigurationError, type MicrosoftOAuthOptions, microsoft } from "../src"
+import { microsoft, MicrosoftConfigurationError, type MicrosoftOAuthOptions } from "../src"
 import { CLIENT_ID, CONTEXT, json, mockFetch, restoreFetch, TENANT } from "./helpers"
 
 afterEach(restoreFetch)

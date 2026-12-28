@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test"
 import { mkdir, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { type SftpClient, type SftpOptions, sftp } from "../src"
+import { sftp, type SftpClient, type SftpOptions } from "../src"
 import { startTestSftpServer } from "./testServer"
 
 describe("sftp connector", () => {

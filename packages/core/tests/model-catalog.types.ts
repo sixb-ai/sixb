@@ -30,8 +30,7 @@ const optionalCatalog = createModelCatalog(optional)
 optionalCatalog.decision.default
 
 declare const either:
-  | { language: readonly LanguageModel[] }
-  | { decision: readonly DecisionModel[] }
+  { language: readonly LanguageModel[] } | { decision: readonly DecisionModel[] }
 const eitherCatalog = createModelCatalog(either)
 // @ts-expect-error A union of configurations does not guarantee either catalog individually.
 eitherCatalog.language.default

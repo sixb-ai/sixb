@@ -3,9 +3,9 @@ import { createSixbError, withFailureMessage } from "@sixb/core/internal/errors"
 import {
   hashForEachItems,
   MAX_FOR_EACH_ITEMS,
+  workflowChildRunId,
   type WorkflowForEachNodeDefinition,
   type WorkflowIOSnapshot,
-  workflowChildRunId,
 } from "@sixb/core/internal/workflows"
 import type { WorkflowNodeRunRecord, WorkflowRunRecord } from "@sixb/core/storage"
 import { childFailed, runChildren } from "../execution/children"

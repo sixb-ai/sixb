@@ -11,15 +11,9 @@ export type SheetsDateTimeRenderOption = "SERIAL_NUMBER" | "FORMATTED_STRING"
 export type SheetsValueInputOption = "INPUT_VALUE_OPTION_UNSPECIFIED" | "RAW" | "USER_ENTERED"
 export type SheetsInsertDataOption = "OVERWRITE" | "INSERT_ROWS"
 export type SheetsDeveloperMetadataVisibility =
-  | "DEVELOPER_METADATA_VISIBILITY_UNSPECIFIED"
-  | "DOCUMENT"
-  | "PROJECT"
+  "DEVELOPER_METADATA_VISIBILITY_UNSPECIFIED" | "DOCUMENT" | "PROJECT"
 export type SheetsDeveloperMetadataLocationType =
-  | "DEVELOPER_METADATA_LOCATION_TYPE_UNSPECIFIED"
-  | "ROW"
-  | "COLUMN"
-  | "SHEET"
-  | "SPREADSHEET"
+  "DEVELOPER_METADATA_LOCATION_TYPE_UNSPECIFIED" | "ROW" | "COLUMN" | "SHEET" | "SPREADSHEET"
 export type SheetsDeveloperMetadataLocationMatchingStrategy =
   | "DEVELOPER_METADATA_LOCATION_MATCHING_STRATEGY_UNSPECIFIED"
   | "EXACT_LOCATION"
@@ -360,8 +354,10 @@ export interface SheetsBatchUpdateValuesResponse {
   readonly responses?: readonly SheetsUpdateValuesResponse[]
 }
 
-export interface SheetsBatchUpdateValuesByDataFilterResponse
-  extends Omit<SheetsBatchUpdateValuesResponse, "responses"> {
+export interface SheetsBatchUpdateValuesByDataFilterResponse extends Omit<
+  SheetsBatchUpdateValuesResponse,
+  "responses"
+> {
   readonly responses?: readonly SheetsUpdateValuesByDataFilterResponse[]
 }
 

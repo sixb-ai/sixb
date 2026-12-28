@@ -111,16 +111,19 @@ describe("runPgTransaction", () => {
     ["refused", pgError("ECONNREFUSED")],
     ["timed out", pgError("CONNECT_TIMEOUT")],
     ["unresolved", pgError("ENOTFOUND")],
-  ])("reports a connection that could not be opened as unavailable storage: %s", async (_, cause) => {
-    const pool = fakePool({ connectError: cause })
+  ])(
+    "reports a connection that could not be opened as unavailable storage: %s",
+    async (_, cause) => {
+      const pool = fakePool({ connectError: cause })
 
-    const error = await runPgTransaction(pool.sql, async () => "ok").catch(
-      (caught: unknown) => caught
-    )
+      const error = await runPgTransaction(pool.sql, async () => "ok").catch(
+        (caught: unknown) => caught
+      )
 
-    expectStorageUnavailable(error, cause)
-    expect(pool.statements).toEqual([])
-  })
+      expectStorageUnavailable(error, cause)
+      expect(pool.statements).toEqual([])
+    }
+  )
 
   // Reproduce: await `sql.reserve()` directly in `withReservedPgConnection`; the transaction stays
   // pending past the timeout.

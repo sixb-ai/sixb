@@ -294,7 +294,7 @@ function slideList(slides: number[]): string {
 function numberedList(noun: string, numbers: number[]): string {
   const sorted = [...numbers].sort((a, b) => a - b)
   const runs: string[] = []
-  for (let index = 0; index < sorted.length; ) {
+  for (let index = 0; index < sorted.length;) {
     let end = index
     while (end + 1 < sorted.length && sorted[end + 1] === (sorted[end] ?? 0) + 1) end++
     runs.push(end > index ? `${sorted[index]}–${sorted[end]}` : String(sorted[index]))

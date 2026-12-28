@@ -1,6 +1,6 @@
 import { posix } from "node:path"
 import { Readable } from "node:stream"
-import type { Callback, InputAttributes, SFTPWrapper, ReadStream as Ssh2ReadStream } from "ssh2"
+import type { Callback, InputAttributes, ReadStream as Ssh2ReadStream, SFTPWrapper } from "ssh2"
 import { openSftpReadAheadStream } from "./read-ahead"
 import type {
   SftpClient,

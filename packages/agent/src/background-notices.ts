@@ -1,6 +1,6 @@
 import { type AgentMessage, stableJsonStringify } from "@sixb/core"
 import type { ModelTool } from "@sixb/core/models"
-import type { BackgroundCommandState, BackgroundCommands } from "./background-commands"
+import type { BackgroundCommands, BackgroundCommandState } from "./background-commands"
 import { reportedCommands } from "./tools/background"
 
 /** A command's displayed form in a notice: its first line, cut. */

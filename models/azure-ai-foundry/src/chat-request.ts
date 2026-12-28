@@ -10,7 +10,7 @@ import { promptCaching } from "./caching"
 import type { AzureAIFoundryDeployment } from "./discovery"
 import { foundryStrictTool, prepareRequest } from "./request"
 import { foundryOutputSchema } from "./structured-output"
-import { PREFIX, positiveInteger } from "./util"
+import { positiveInteger, PREFIX } from "./util"
 
 export interface ChatRequestOptions {
   readonly maxOutputTokens?: number

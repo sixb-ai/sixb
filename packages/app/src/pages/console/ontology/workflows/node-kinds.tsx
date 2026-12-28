@@ -12,14 +12,7 @@ import {
 
 /** A node of a workflow, or its start: what the canvas and the run page both draw. */
 export type WorkflowNodeKind =
-  | "start"
-  | "step"
-  | "action"
-  | "agent"
-  | "sleep"
-  | "end"
-  | "workflow"
-  | "forEach"
+  "start" | "step" | "action" | "agent" | "sleep" | "end" | "workflow" | "forEach"
 
 /** One icon per kind, wherever a node is drawn: the canvas, its panels and the run page. */
 export const NODE_KIND_ICONS: Record<WorkflowNodeKind, LucideIcon> = {

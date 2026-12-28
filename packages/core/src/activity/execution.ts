@@ -1,4 +1,4 @@
-import { AuthorizationError, assertAuthorized } from "../authorization"
+import { assertAuthorized, AuthorizationError } from "../authorization"
 import { getAuthorizationRef } from "../execution/authorization"
 import type { SixbRuntimeContext } from "../runtime/types"
 import type { ActivityEventInput, ActivitySummary, ActivityUser } from "../storage/activity/types"

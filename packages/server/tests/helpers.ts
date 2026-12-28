@@ -2,8 +2,8 @@ import { createServer } from "node:net"
 import { SixbHost, type SixbHostOptions } from "@sixb/core"
 import {
   attachBranchRuntime,
-  type BranchRuntime,
   branchHandoverAuth,
+  type BranchRuntime,
 } from "@sixb/core/internal/branches"
 import { openHere } from "../../core/tests/helpers/branchable"
 import type { SixbApiBrowserPolicy } from "../src"

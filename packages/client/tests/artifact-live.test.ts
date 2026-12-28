@@ -144,27 +144,28 @@ describe("the live artifacts socket", () => {
   })
 
   // 1001 is Caddy's, once a deploy, a preview's included, had it read its routes again.
-  test.each([
-    1012, 1001,
-  ])("hands off within 150ms without reporting reconnecting on a planned close, %d", (code) => {
-    const connected: number[] = []
-    const reconnectingStates: boolean[] = []
-    socket = createArtifactLiveSocket({
-      onConnected: () => connected.push(FakeWebSocket.instances.length),
-      onMessage: () => {},
-      onStateChange: (state) => reconnectingStates.push(state.reconnecting),
-    })
-    latest().accept()
+  test.each([1012, 1001])(
+    "hands off within 150ms without reporting reconnecting on a planned close, %d",
+    (code) => {
+      const connected: number[] = []
+      const reconnectingStates: boolean[] = []
+      socket = createArtifactLiveSocket({
+        onConnected: () => connected.push(FakeWebSocket.instances.length),
+        onMessage: () => {},
+        onStateChange: (state) => reconnectingStates.push(state.reconnecting),
+      })
+      latest().accept()
 
-    const close = latest().onclose as ((event: { code: number }) => void) | null
-    close?.({ code })
-    jest.advanceTimersByTime(150)
-    expect(FakeWebSocket.instances).toHaveLength(2)
+      const close = latest().onclose as ((event: { code: number }) => void) | null
+      close?.({ code })
+      jest.advanceTimersByTime(150)
+      expect(FakeWebSocket.instances).toHaveLength(2)
 
-    latest().accept()
-    expect(connected).toEqual([1, 2])
-    expect(reconnectingStates.some(Boolean)).toBe(false)
-  })
+      latest().accept()
+      expect(connected).toEqual([1, 2])
+      expect(reconnectingStates.some(Boolean)).toBe(false)
+    }
+  )
 })
 
 /** The packages a module's runtime imports reach, following the repo's own files. */

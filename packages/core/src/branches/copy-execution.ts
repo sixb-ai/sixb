@@ -19,8 +19,8 @@ import type { BranchHandoverPerson } from "./handover"
 import {
   branchPerson,
   callingHolder,
-  type ProjectMembers,
   personName,
+  type ProjectMembers,
   signingInPerson,
 } from "./people"
 import {

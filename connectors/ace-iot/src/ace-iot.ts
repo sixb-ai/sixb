@@ -1,7 +1,7 @@
 import {
+  rest,
   type RestRetryContext,
   type RestRetryPolicy,
-  rest,
   shouldRetryRestRequest,
 } from "@sixb/connector-rest"
 import { type ConnectorAdapter, requireInProduction } from "@sixb/core"

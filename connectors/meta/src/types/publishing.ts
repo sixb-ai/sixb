@@ -80,12 +80,7 @@ export interface MetaInstagramContainerCreated extends MetaCreatedObject {
 
 export interface MetaInstagramContainer extends MetaCreatedObject {
   readonly status_code?:
-    | "IN_PROGRESS"
-    | "FINISHED"
-    | "ERROR"
-    | "EXPIRED"
-    | "PUBLISHED"
-    | (string & {})
+    "IN_PROGRESS" | "FINISHED" | "ERROR" | "EXPIRED" | "PUBLISHED" | (string & {})
   readonly status?: string
   readonly copyright_check_status?: {
     readonly status?: string

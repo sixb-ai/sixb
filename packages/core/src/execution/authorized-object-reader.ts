@@ -21,12 +21,12 @@ import {
   type ExecuteObjectExistsResult,
   type ExecuteObjectFacetsInput,
   type ExecuteObjectFacetsResult,
+  executeObjectQuery,
   type ExecuteObjectQueryInput,
+  executeObjectQueryLinks,
   type ExecuteObjectQueryLinksInput,
   type ExecuteObjectQueryLinksResult,
   type ExecuteObjectQueryResult,
-  executeObjectQuery,
-  executeObjectQueryLinks,
   existsObjects,
   facetObjects,
 } from "../objects/query"
@@ -63,7 +63,7 @@ import type {
   ObjectStorage,
 } from "../storage"
 import { assertObjectReadOutputWithinLimit, MAX_OBJECT_READ_FACETS } from "../storage"
-import { type CurrentUser, createCurrentUser } from "../users/current-user"
+import { createCurrentUser, type CurrentUser } from "../users/current-user"
 import { toUserProfile } from "../users/execution"
 import { captureExecutionScope, resolveExecutionScopeAuthorization } from "./authorization"
 import type { Clearance } from "./object-reader-clearance"

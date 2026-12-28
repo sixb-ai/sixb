@@ -12,9 +12,9 @@ import {
   planWorkflowRunResume,
   RUN_LEASE_MS,
   STALE_RUN_AFTER_MS,
+  withEarlierError,
   WORKFLOW_NODE_EARLIER_ERRORS_LIMIT,
   WORKFLOW_WAIT_REASONS,
-  withEarlierError,
 } from "@sixb/core/internal/storage"
 import {
   assertMayRetryRun,
@@ -31,8 +31,8 @@ import {
 } from "@sixb/core/internal/workflow-run-storage-provider"
 import type { WorkflowIOSnapshot } from "@sixb/core/internal/workflows"
 import type {
-  CancelLostWorkflowRunInput,
   CancelledWorkflowRun,
+  CancelLostWorkflowRunInput,
   CancelQueuedWorkflowChildRunsInput,
   CancelWorkflowAgentNodeRunInput,
   CancelWorkflowRunInput,
@@ -103,8 +103,8 @@ import {
   renewSqliteRun,
   requireSqliteRun,
   type SqliteRunExecutionColumns,
-  type SqliteRunTable,
   sqliteRunExecutionFields,
+  type SqliteRunTable,
   takeSqliteRun,
 } from "./run-claim-sql"
 import {
@@ -1691,11 +1691,13 @@ export class SqliteWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunSt
 
     try {
       this.db
-        .query(`
+        .query(
+          `
           INSERT INTO workflow_agent_node_runs (
             project_id, node_run_id, execution_id, actor_id, status, prompt, attempt, created_at
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        `)
+        `
+        )
         .run(
           input.projectId,
           input.nodeRunId,
@@ -1739,13 +1741,15 @@ export class SqliteWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunSt
 
         const execution = newRunExecution(now)
         this.db
-          .query(`
+          .query(
+            `
           UPDATE workflow_agent_node_runs SET
             status = 'running', attempt = attempt + 1, execution_token = ?,
             execution_lease_expires_at = ?, available_at = NULL,
             started_at = COALESCE(started_at, ?)
           WHERE project_id = ? AND node_run_id = ?
-        `)
+        `
+          )
           .run(
             execution.token,
             execution.leaseExpiresAt.toISOString(),
@@ -1764,11 +1768,13 @@ export class SqliteWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunSt
   async renew(input: RenewWorkflowAgentNodeRunInput): Promise<boolean> {
     const now = Date.now()
     const { changes } = this.db
-      .query(`
+      .query(
+        `
         UPDATE workflow_agent_node_runs SET execution_lease_expires_at = ?
         WHERE project_id = ? AND node_run_id = ? AND status = 'running' AND execution_token = ?
           AND execution_lease_expires_at > ?
-      `)
+      `
+      )
       .run(
         new Date(now + RUN_LEASE_MS).toISOString(),
         input.projectId,
@@ -1782,11 +1788,13 @@ export class SqliteWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunSt
   async handBack(input: HandBackWorkflowAgentNodeRunInput): Promise<boolean> {
     const now = Date.now()
     const { changes } = this.db
-      .query(`
+      .query(
+        `
         UPDATE workflow_agent_node_runs
         SET execution_lease_expires_at = ?, available_at = ?, attempt = attempt - ?
         WHERE project_id = ? AND node_run_id = ? AND status = 'running' AND execution_token = ?
-      `)
+      `
+      )
       .run(
         new Date(now).toISOString(),
         new Date(now + (input.retryAfterMs ?? 0)).toISOString(),
@@ -1804,13 +1812,15 @@ export class SqliteWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunSt
         const row = this.requireStatus(input.projectId, input.nodeRunId, "running")
         assertSqliteWorkflowAgentNodeOwnership(row, input.executionToken)
         this.db
-          .query(`
+          .query(
+            `
         UPDATE workflow_agent_node_runs SET
           status = ?, model_id = COALESCE(?, model_id), finish_reason = ?, trace = ?,
           diagnostics = ?, error = ?, execution_token = NULL,
           execution_lease_expires_at = NULL, available_at = NULL, completed_at = ?
         WHERE project_id = ? AND node_run_id = ?
-      `)
+      `
+          )
           .run(
             input.status,
             input.modelId ?? null,

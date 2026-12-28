@@ -1,11 +1,11 @@
 import type { Database, SQLQueryBindings } from "bun:sqlite"
 import {
+  connectorConnectionOwnerColumns as ownerColumns,
+  connectorConnectionOwnerFromColumns,
   type ConnectorConnectionPersistence,
   type ConnectorConnectionPersistenceBackend,
   type ConnectorConnectionPersistenceScope,
-  connectorConnectionOwnerFromColumns,
   DurableConnectorConnectionStorage,
-  connectorConnectionOwnerColumns as ownerColumns,
 } from "@sixb/core/internal/connector-connection-storage-provider"
 import type {
   ConnectorAuthorizationAttemptRecord,
@@ -152,9 +152,11 @@ class SqliteConnectorConnectionPersistence implements ConnectorConnectionPersist
   async listPendingConnectionRuns(): Promise<readonly ConnectorConnectionRunRecord[]> {
     if (!this.scope.connectorId) return []
     const rows = this.db
-      .query(`SELECT * FROM connector_connection_runs
+      .query(
+        `SELECT * FROM connector_connection_runs
       WHERE project_id = ? AND connector_id = ?
-      AND (status = 'running' OR (status = 'waiting' AND waiting_for = 'account_selection'))`)
+      AND (status = 'running' OR (status = 'waiting' AND waiting_for = 'account_selection'))`
+      )
       .all(this.scope.projectId, this.scope.connectorId) as SqliteConnectionRunRow[]
     return rows.map(connectionRunFromRow)
   }

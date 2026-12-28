@@ -1,4 +1,3 @@
-import type { FileRef } from "../../blob-storage"
 import type {
   ArraySchema,
   ComplexSchema,
@@ -12,6 +11,7 @@ import type {
   ValueType,
   ValueTypeRefSchema,
 } from ".."
+import type { FileRef } from "../../blob-storage"
 import type { ArtifactRef } from "../artifact-ref"
 import type { DecimalValue } from "../decimal"
 import type { GroupRef } from "../group-ref"
@@ -206,13 +206,17 @@ export type InferObjectProperties<
       // these types in deep contexts such as `rows.map(...)` callbacks.
       Simplify<
         {
-          [TProp in TObjectType["properties"][number] as TProp extends { required: true }
-            ? TProp["id"]
-            : never]: InferPropertyValue<TProp, TValueTypes>
+          [
+            TProp in TObjectType["properties"][number] as TProp extends { required: true }
+              ? TProp["id"]
+              : never
+          ]: InferPropertyValue<TProp, TValueTypes>
         } & {
-          [TProp in TObjectType["properties"][number] as TProp extends { required: true }
-            ? never
-            : TProp["id"]]?: InferPropertyValue<TProp, TValueTypes>
+          [
+            TProp in TObjectType["properties"][number] as TProp extends { required: true }
+              ? never
+              : TProp["id"]
+          ]?: InferPropertyValue<TProp, TValueTypes>
         }
       >
 
@@ -252,17 +256,21 @@ export type InferObjectReadProperties<
   ? Record<string, unknown>
   : Simplify<
       {
-        [TProp in TObjectType["properties"][number] as TProp extends { required: true }
-          ? TProp extends { markings: readonly string[] }
-            ? never
-            : TProp["id"]
-          : never]: InferPropertyValue<TProp, TValueTypes>
-      } & {
-        [TProp in TObjectType["properties"][number] as TProp extends { required: true }
-          ? TProp extends { markings: readonly string[] }
-            ? TProp["id"]
+        [
+          TProp in TObjectType["properties"][number] as TProp extends { required: true }
+            ? TProp extends { markings: readonly string[] }
+              ? never
+              : TProp["id"]
             : never
-          : TProp["id"]]?: InferPropertyValue<TProp, TValueTypes>
+        ]: InferPropertyValue<TProp, TValueTypes>
+      } & {
+        [
+          TProp in TObjectType["properties"][number] as TProp extends { required: true }
+            ? TProp extends { markings: readonly string[] }
+              ? TProp["id"]
+              : never
+            : TProp["id"]
+        ]?: InferPropertyValue<TProp, TValueTypes>
       }
     >
 

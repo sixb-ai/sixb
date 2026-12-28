@@ -1,4 +1,4 @@
-import { type AuthorizationContext, assertAuthorized } from "../../authorization"
+import { assertAuthorized, type AuthorizationContext } from "../../authorization"
 import type { RuntimeAuthorization } from "../../execution/types"
 import type { EmbeddingModelCatalog, RerankingModelCatalog } from "../../models/catalog"
 import type { OntologyRegistry } from "../../ontology"
@@ -54,16 +54,15 @@ import {
   validateObjectQueryWithAdmission,
 } from "./validate"
 
-export interface QueryExecutorOptions
-  extends Omit<
-    ObjectQueryPlanningOptions,
-    | "capabilities"
-    | "operation"
-    | "hasQueryObjects"
-    | "hasCountObjects"
-    | "hasExistsObjects"
-    | "hasFacetObjects"
-  > {
+export interface QueryExecutorOptions extends Omit<
+  ObjectQueryPlanningOptions,
+  | "capabilities"
+  | "operation"
+  | "hasQueryObjects"
+  | "hasCountObjects"
+  | "hasExistsObjects"
+  | "hasFacetObjects"
+> {
   ontology: OntologyRegistry
   embeddingModels?: EmbeddingModelCatalog
   rerankingModels?: RerankingModelCatalog

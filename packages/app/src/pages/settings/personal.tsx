@@ -18,9 +18,9 @@ import { APPROVAL_MODE_ICONS } from "../../agent/components/approval-mode-icons"
 import { useAgentMessages } from "../../agent/i18n"
 import {
   playRunSound,
+  readRunSound,
   RUN_SOUND_CHOICES,
   type RunSoundChoice,
-  readRunSound,
   writeRunSound,
 } from "../../agent/run-sounds"
 import { moveRadioFocus } from "../../agent/utils/radio-group"

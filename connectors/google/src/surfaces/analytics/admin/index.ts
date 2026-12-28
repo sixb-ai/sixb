@@ -1,9 +1,9 @@
 import type { GoogleHttp } from "../../../http"
+import { type AnalyticsAccountsResource, analyticsAccountsResource } from "./accounts"
 import {
   type AnalyticsAccountSummariesResource,
   analyticsAccountSummariesResource,
 } from "./accountSummaries"
-import { type AnalyticsAccountsResource, analyticsAccountsResource } from "./accounts"
 import {
   type AnalyticsAdminPropertiesResource,
   analyticsAdminPropertiesResource,

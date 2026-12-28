@@ -230,29 +230,30 @@ function loads(container: Element): string[] {
 }
 
 describe("an artifact's preview on a page of the project's", () => {
-  test.each(
-    Object.entries(SHOWN)
-  )("shows a %s from its id alone, as a picture", async (name, shown) => {
-    const { asked } = signedIn()
-    const { artifactId } = SAMPLES[name as keyof typeof SAMPLES].version
-    const { container } = mount(artifactId)
+  test.each(Object.entries(SHOWN))(
+    "shows a %s from its id alone, as a picture",
+    async (name, shown) => {
+      const { asked } = signedIn()
+      const { artifactId } = SAMPLES[name as keyof typeof SAMPLES].version
+      const { container } = mount(artifactId)
 
-    await waitFor(() => {
-      const there =
-        "text" in shown
-          ? container.textContent?.includes(shown.text)
-          : loads(container).some((address) => address.includes(shown.loads))
-      expect(there).toBe(true)
-    })
-    expect(asked[0]?.path).toBe(`/api/artifacts/${artifactId}/versions/latest`)
+      await waitFor(() => {
+        const there =
+          "text" in shown
+            ? container.textContent?.includes(shown.text)
+            : loads(container).some((address) => address.includes(shown.loads))
+        expect(there).toBe(true)
+      })
+      expect(asked[0]?.path).toBe(`/api/artifacts/${artifactId}/versions/latest`)
 
-    // The project's own link and title are around it: it is not read out, clicked or focused.
-    const picture = container.firstElementChild
-    expect(picture?.getAttribute("aria-hidden")).toBe("true")
-    expect(picture?.classList.contains("pointer-events-none")).toBe(true)
-    expect(container.querySelectorAll("a, button, input, [tabindex='0']")).toHaveLength(0)
-    expect([...container.querySelectorAll("iframe")].every((frame) => frame.inert)).toBe(true)
-  })
+      // The project's own link and title are around it: it is not read out, clicked or focused.
+      const picture = container.firstElementChild
+      expect(picture?.getAttribute("aria-hidden")).toBe("true")
+      expect(picture?.classList.contains("pointer-events-none")).toBe(true)
+      expect(container.querySelectorAll("a, button, input, [tabindex='0']")).toHaveLength(0)
+      expect([...container.querySelectorAll("iframe")].every((frame) => frame.inert)).toBe(true)
+    }
+  )
 
   // Reproduce by reading at once, without `useNearScreen`: both are read as they mount.
   test("reads nothing until it nears the screen, and an artifact shown twice once", async () => {

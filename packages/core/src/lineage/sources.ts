@@ -8,10 +8,10 @@ import {
   attributeCommits,
   type CommitAttribution,
   commitsById,
-  type EditCommitRecord,
-  type EditedChange,
   editCommitFor,
+  type EditCommitRecord,
   editCommitsAt,
+  type EditedChange,
   editSource,
   telemetrySource,
 } from "./commits"

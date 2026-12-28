@@ -1,8 +1,8 @@
 import {
   checkFormula,
   columnFormulaType,
-  type FormulaType,
   formulaFitsColumn,
+  type FormulaType,
   NUMERIC_COLUMN_TYPES,
   parseFormula,
   SHEET_COLUMN_TYPES,

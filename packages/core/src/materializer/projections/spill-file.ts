@@ -30,7 +30,7 @@ export class SpillFile {
     const { handle } = await this.opening
 
     const record = Buffer.allocUnsafe(length)
-    for (let done = 0; done < length; ) {
+    for (let done = 0; done < length;) {
       const { bytesRead } = await handle.read(record, done, length - done, at + done)
       if (bytesRead === 0) throw new Error("[Sixb] The spill file is shorter than what it holds.")
       done += bytesRead
@@ -61,7 +61,7 @@ async function openUnnamed(directory: string) {
 }
 
 async function writeWhole(handle: FileHandle, bytes: Buffer, at: number): Promise<void> {
-  for (let done = 0; done < bytes.byteLength; ) {
+  for (let done = 0; done < bytes.byteLength;) {
     const { bytesWritten } = await handle.write(bytes, done, bytes.byteLength - done, at + done)
     done += bytesWritten
   }

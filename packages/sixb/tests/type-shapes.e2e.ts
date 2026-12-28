@@ -69,13 +69,7 @@ async function dockerCompose(args: readonly string[]): Promise<void> {
 }
 
 type Release =
-  | "first"
-  | "withNote"
-  | "withoutGate"
-  | "retypedGate"
-  | "uniqueGate"
-  | "renamed"
-  | "hourly"
+  "first" | "withNote" | "withoutGate" | "retypedGate" | "uniqueGate" | "renamed" | "hourly"
 
 /** One CLI run of `release`, on the test's schema. */
 function sixb(

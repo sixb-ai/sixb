@@ -15,13 +15,13 @@ import {
   type InviteDeliveryResult,
   isMagicLinkAuthStrategy,
   isOidcAuthStrategy,
-  MAX_AVATAR_UPLOAD_BYTES,
   type MagicLinkAuthStrategy,
+  MAX_AVATAR_UPLOAD_BYTES,
   type MemberSummary,
   type OidcStartSignInResult,
   type OwnProfile,
-  SignInRefusedError,
   shouldUseSecureCookies,
+  SignInRefusedError,
   verifyCsrfToken,
   verifyDoubleSubmitCsrf,
 } from "@sixb/core/internal/auth"
@@ -110,7 +110,7 @@ import {
 } from "../schemas/auth"
 import { ErrorResponseSchema } from "../schemas/common"
 import { parseDate, parseOptionalInt, toIsoString } from "../utils/http"
-import { RequestBodyTooLargeError, readRequestBodyWithLimit } from "../utils/request-body"
+import { readRequestBodyWithLimit, RequestBodyTooLargeError } from "../utils/request-body"
 
 type ResolvedCookieOptions = Parameters<typeof createCsrfCookieHeader>[0]["options"]
 type AuthenticatedAuthSessionResponse = {
@@ -512,13 +512,11 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
             response.headers.append("set-cookie", clearCookie)
             return response
           } catch (error) {
-            if (
-              !(
-                error instanceof AuthStorageError &&
-                (error.code === "invalid_device_authorization" ||
-                  error.code === "missing_device_authorization")
-              )
-            ) {
+            if (!(
+              error instanceof AuthStorageError &&
+              (error.code === "invalid_device_authorization" ||
+                error.code === "missing_device_authorization")
+            )) {
               throw error
             }
             // Expired or removed since the approval; answer with the expired page below.

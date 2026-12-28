@@ -72,8 +72,7 @@ type SequenceColumnNameOf<TColumns extends readonly DatasetColumnDefinition[]> =
     ? string
     : {
         [TName in ColumnNameOf<TColumns>]: ColumnDefinitionOf<TColumns, TName>["type"] extends
-          | "timestamp"
-          | "int64"
+          "timestamp" | "int64"
           ? ColumnDefinitionOf<TColumns, TName> extends { readonly nullable: true }
             ? never
             : TName

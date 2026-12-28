@@ -10,8 +10,8 @@ import {
   type ObjectTypeWithPropertyTokens,
   OntologyRegistry,
   ProjectionValidationError,
-  type Property,
   prop,
+  type Property,
   type ValueType,
   valueTypeRef,
 } from "../src"

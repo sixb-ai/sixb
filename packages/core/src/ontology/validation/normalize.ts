@@ -1,5 +1,5 @@
-import { assertJsonValue, cloneJsonValue, type JsonValue } from "../../json"
 import type { ObjectFieldSchema, Property, Schema, ValueType } from ".."
+import { assertJsonValue, cloneJsonValue, type JsonValue } from "../../json"
 import { isArtifactRef } from "../artifact-ref"
 import { normalizeDecimalValue } from "../decimal"
 import { OntologyValidationError } from "../errors"

@@ -1,8 +1,4 @@
-export {
-  formatLanguageModelTiers,
-  isLanguageModelTier,
-  selectLanguageModel,
-} from "../catalog"
+export { formatLanguageModelTiers, isLanguageModelTier, selectLanguageModel } from "../catalog"
 export { reportModelCalls } from "../language-call"
 export { modelCacheLifetimeMs } from "../language-model"
 export { resolveLanguageModel } from "../resolve"

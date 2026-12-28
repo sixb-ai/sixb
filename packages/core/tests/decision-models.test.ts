@@ -213,24 +213,27 @@ describe("decision evaluation", () => {
       "connection lost",
       undefined,
     ],
-  ] as const)("records %s once without retrying", async (_case, fail, errorType, message, totalTokens) => {
-    let calls = 0
-    const { sixb, storage, identity } = setup(
-      modelWith(async () => {
-        calls++
-        return fail()
-      })
-    )
-    const error = await sixb.models.decision
-      .evaluate({ input: "x", questions })
-      .catch((error: unknown) => error)
-    expect(error).toBeInstanceOf(errorType)
-    expect(error).toMatchObject({ message: expect.stringContaining(message) })
-    expect(calls).toBe(1)
-    const recorded = await storage.aiUsage.getLatestForExecution(identity)
-    expect(recorded).not.toBeNull()
-    expect(recorded?.usage.totalTokens).toBe(totalTokens)
-  })
+  ] as const)(
+    "records %s once without retrying",
+    async (_case, fail, errorType, message, totalTokens) => {
+      let calls = 0
+      const { sixb, storage, identity } = setup(
+        modelWith(async () => {
+          calls++
+          return fail()
+        })
+      )
+      const error = await sixb.models.decision
+        .evaluate({ input: "x", questions })
+        .catch((error: unknown) => error)
+      expect(error).toBeInstanceOf(errorType)
+      expect(error).toMatchObject({ message: expect.stringContaining(message) })
+      expect(calls).toBe(1)
+      const recorded = await storage.aiUsage.getLatestForExecution(identity)
+      expect(recorded).not.toBeNull()
+      expect(recorded?.usage.totalTokens).toBe(totalTokens)
+    }
+  )
 
   test("combines caller and execution cancellation and records late billable replies", async () => {
     let complete!: (result: DecisionModelResult) => void

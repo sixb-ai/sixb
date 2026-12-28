@@ -24,9 +24,9 @@ import {
   assertNonblank,
   assertPositiveInteger,
   assertTimestamp,
+  sourceRecord,
   type SqliteOntologySourceRow,
   type SqliteRootOperation,
-  sourceRecord,
 } from "./shared"
 import {
   createdObjectIds,

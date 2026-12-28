@@ -29,8 +29,8 @@ import type {
 } from "../materializations"
 import {
   appendScopeSnapshot,
-  type FoundIncidentLink,
   finishScopeAccumulator,
+  type FoundIncidentLink,
   type IncidentLinkEnd,
   incidentLinkEnds,
   incidentLinkPage,

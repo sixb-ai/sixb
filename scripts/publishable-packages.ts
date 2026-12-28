@@ -23,10 +23,7 @@ export type PackageJson = {
 }
 
 export type DependencyField =
-  | "dependencies"
-  | "devDependencies"
-  | "peerDependencies"
-  | "optionalDependencies"
+  "dependencies" | "devDependencies" | "peerDependencies" | "optionalDependencies"
 
 /**
  * The fields a published package carries with it. `devDependencies` is not one: it never ships,

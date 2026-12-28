@@ -1,4 +1,4 @@
-import { type GetArtifactMediaResponse, getArtifactMedia } from "@sixb/client"
+import { getArtifactMedia, type GetArtifactMediaResponse } from "@sixb/client"
 import { useQueries, useQuery } from "@tanstack/react-query"
 import { apiFileUrl } from "../../../file-source"
 import type { ArtifactVersion } from "../../../queries"

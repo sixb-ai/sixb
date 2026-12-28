@@ -11,8 +11,8 @@ import {
   type PropertyShape,
   sameShape,
   type TypeShape,
-  type TypeShapeChange,
   typeShape,
+  type TypeShapeChange,
   withoutRemovedTargets,
 } from "../../ontology/type-shapes"
 import type { ObjectType, Property, ValueType } from "../../ontology/types"

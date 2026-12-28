@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { PlaudApiError, plaud } from "../src"
+import { plaud, PlaudApiError } from "../src"
 import { block, contentHost, context, details, json, mockFetch, recording } from "./helpers"
 
 const originalFetch = globalThis.fetch

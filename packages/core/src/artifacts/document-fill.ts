@@ -5,10 +5,10 @@ import {
   serialize,
 } from "parse5"
 import {
+  documentData,
   type DocumentMark,
   type DocumentSources,
   type DocumentTree,
-  documentData,
 } from "./frames/document-data"
 
 // A designed document's live data on the server, over parse5: the fields and repeated elements of

@@ -36,13 +36,13 @@ import {
   personName,
   samePrincipal,
   type ThreadAccess,
-  type ThreadPerson,
   threadOwner,
   threadParticipants,
+  type ThreadPerson,
   userPrincipal,
 } from "../sharing"
 import type { AgentThread } from "../types"
-import { type ParticipantChoice, ParticipantInput, participantChoiceKey } from "./participant-input"
+import { type ParticipantChoice, participantChoiceKey, ParticipantInput } from "./participant-input"
 
 export interface ThreadPeopleProps {
   readonly thread: AgentThread

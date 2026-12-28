@@ -56,34 +56,34 @@ const CLAIMS = {
 // read back while the run is queued. Reproduce: stamp the claim with `now()`, when the transaction
 // began, instead of `clock_timestamp()`. The run is then recorded as started before it was queued,
 // and a limit of one run at a time as broken.
-test.each([
-  "workflow_runs",
-  "sync_runs",
-] as const)("%s: a run never starts before what its claim saw", async (table) => {
-  const { storage, connectionString, schemaName } = await createTestStorage()
-  const sql = createPgClient({ connectionString, schemaName, max: 1 })
-  const { columns, values, claim } = CLAIMS[table]
+test.each(["workflow_runs", "sync_runs"] as const)(
+  "%s: a run never starts before what its claim saw",
+  async (table) => {
+    const { storage, connectionString, schemaName } = await createTestStorage()
+    const sql = createPgClient({ connectionString, schemaName, max: 1 })
+    const { columns, values, claim } = CLAIMS[table]
 
-  try {
-    // The row only: its execution is left out, which no claim reads.
-    await sql.unsafe("SET session_replication_role = replica")
-    await sql.unsafe("BEGIN")
-    await sql.unsafe(`LOCK TABLE ${table} IN ACCESS EXCLUSIVE MODE`)
-    const claiming = claim(storage)
-    await waitForLockWait(connectionString, claiming)
+    try {
+      // The row only: its execution is left out, which no claim reads.
+      await sql.unsafe("SET session_replication_role = replica")
+      await sql.unsafe("BEGIN")
+      await sql.unsafe(`LOCK TABLE ${table} IN ACCESS EXCLUSIVE MODE`)
+      const claiming = claim(storage)
+      await waitForLockWait(connectionString, claiming)
 
-    const [queued] = await sql.unsafe<{ queued_at: Date }[]>(
-      `INSERT INTO ${table} (project_id, id, execution_id, status, attempt, queued_at, ${columns})
+      const [queued] = await sql.unsafe<{ queued_at: Date }[]>(
+        `INSERT INTO ${table} (project_id, id, execution_id, status, attempt, queued_at, ${columns})
          VALUES ('inbox', 'run-1', 'execution-1', 'queued', 0, clock_timestamp(), ${values})
          RETURNING queued_at`
-    )
-    await sql.unsafe("COMMIT")
+      )
+      await sql.unsafe("COMMIT")
 
-    const taken = await claiming
-    expect(taken?.run.id).toBe("run-1")
-    expect(Number(taken?.run.startedAt)).toBeGreaterThanOrEqual(Number(queued?.queued_at))
-  } finally {
-    await sql.end()
-    await disposeTestStorage(storage)
+      const taken = await claiming
+      expect(taken?.run.id).toBe("run-1")
+      expect(Number(taken?.run.startedAt)).toBeGreaterThanOrEqual(Number(queued?.queued_at))
+    } finally {
+      await sql.end()
+      await disposeTestStorage(storage)
+    }
   }
-})
+)

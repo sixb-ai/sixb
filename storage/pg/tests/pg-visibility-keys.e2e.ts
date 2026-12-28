@@ -13,8 +13,8 @@ import {
 } from "@sixb/core"
 import { validateObjectQuery } from "@sixb/core/internal/query"
 import {
-  type CompiledConditionalObjectReadScope,
   compileConditionalObjectReadScope,
+  type CompiledConditionalObjectReadScope,
   type ObjectVisibilityKeys,
 } from "@sixb/core/storage"
 import type { PostgresStorage } from "../src"

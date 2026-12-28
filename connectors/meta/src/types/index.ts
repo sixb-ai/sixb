@@ -76,10 +76,5 @@ export type {
   MetaOAuthConnectorOptions,
   MetaTransportOptions,
 } from "./options"
-export type {
-  MetaFacebookPage,
-  MetaInstagramAccount,
-  PagesApi,
-  PagesListOptions,
-} from "./pages"
+export type { MetaFacebookPage, MetaInstagramAccount, PagesApi, PagesListOptions } from "./pages"
 export type * from "./publishing"

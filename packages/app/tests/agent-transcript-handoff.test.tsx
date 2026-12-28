@@ -4,8 +4,8 @@ import { render } from "@testing-library/react"
 import { MemoryRouter } from "react-router-dom"
 import { Transcript } from "../src/agent/components/transcript"
 import {
-  type ConversationMessagesInput,
   conversationMessages,
+  type ConversationMessagesInput,
   conversationTurn,
   READ_ONLY_TURN,
 } from "../src/agent/conversation"

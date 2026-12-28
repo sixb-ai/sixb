@@ -9,7 +9,7 @@ import { runRelease } from "./release"
 import { createReleaseHost } from "./release-host"
 import { runScript } from "./run"
 import { isMissing, isPidRunning, readProcessState } from "./state"
-import { runSupervisor, type SupervisorCommand, sendSupervisorCommand } from "./supervisor"
+import { runSupervisor, sendSupervisorCommand, type SupervisorCommand } from "./supervisor"
 
 /**
  * The server half of `@sixb/deploy-ssh`. Each deployment runs it through its `deploy/ctl`

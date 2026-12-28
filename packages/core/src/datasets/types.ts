@@ -1,13 +1,5 @@
 export type DatasetColumnType =
-  | "string"
-  | "boolean"
-  | "int64"
-  | "float64"
-  | "decimal"
-  | "date"
-  | "timestamp"
-  | "json"
-  | "fileRef"
+  "string" | "boolean" | "int64" | "float64" | "decimal" | "date" | "timestamp" | "json" | "fileRef"
 
 export interface DatasetColumnDefinition<
   TName extends string = string,
@@ -27,8 +19,7 @@ export interface DatasetSchema<
 }
 
 export type DatasetPrimaryKey<TColumnName extends string = string> =
-  | TColumnName
-  | readonly [TColumnName, TColumnName, ...TColumnName[]]
+  TColumnName | readonly [TColumnName, TColumnName, ...TColumnName[]]
 
 export interface DatasetDefinition<
   TId extends string = string,

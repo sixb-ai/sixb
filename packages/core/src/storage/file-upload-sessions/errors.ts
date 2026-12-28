@@ -4,10 +4,7 @@
  * boundary that surfaces it, not of core.
  */
 export type FileUploadSessionErrorReason =
-  | "not_found"
-  | "expired"
-  | "already_completed"
-  | "already_aborted"
+  "not_found" | "expired" | "already_completed" | "already_aborted"
 
 /**
  * Error for file upload session invariants and invalid state transitions.

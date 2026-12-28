@@ -14,8 +14,8 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import type { DeployRelease } from "@sixb/core/deploy"
 import {
-  type DeploySlot,
   deploymentLayout,
+  type DeploySlot,
   legacyLayout,
   releaseLayout,
   SLOT_PORTS,

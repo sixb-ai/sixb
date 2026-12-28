@@ -36,7 +36,4 @@ export type {
   TelemetryProjectionPropertyMapping,
 } from "./types"
 // ── Validation ───────────────────────────────────────────────
-export {
-  validateProjectionsAtStartup,
-  validateTelemetryProjectionFieldMapping,
-} from "./validation"
+export { validateProjectionsAtStartup, validateTelemetryProjectionFieldMapping } from "./validation"

@@ -86,25 +86,24 @@ async function seededStorage() {
 }
 
 describe("AiModelCallRecorder", () => {
-  test.each([
-    "aiUsage",
-    "aiCosts",
-    "aiLimits",
-  ] as const)("requires %s before inference can start", (missing) => {
-    // Removal proof: remove requireAccountingCapabilities from the recorder constructor.
-    const storage = new InMemoryStorage()
-    const incomplete = {
-      aiUsage: storage.aiUsage,
-      aiCosts: storage.aiCosts,
-      aiLimits: storage.aiLimits,
-      transaction: storage.transaction.bind(storage),
-      [missing]: undefined,
+  test.each(["aiUsage", "aiCosts", "aiLimits"] as const)(
+    "requires %s before inference can start",
+    (missing) => {
+      // Removal proof: remove requireAccountingCapabilities from the recorder constructor.
+      const storage = new InMemoryStorage()
+      const incomplete = {
+        aiUsage: storage.aiUsage,
+        aiCosts: storage.aiCosts,
+        aiLimits: storage.aiLimits,
+        transaction: storage.transaction.bind(storage),
+        [missing]: undefined,
+      }
+      // Model a JavaScript caller whose storage violates the required internal contract.
+      expect(() => recorder(incomplete as ModelCallAccountingStorage)).toThrow(
+        "AI model-call accounting requires storage.aiUsage, storage.aiCosts, and storage.aiLimits."
+      )
     }
-    // Model a JavaScript caller whose storage violates the required internal contract.
-    expect(() => recorder(incomplete as ModelCallAccountingStorage)).toThrow(
-      "AI model-call accounting requires storage.aiUsage, storage.aiCosts, and storage.aiLimits."
-    )
-  })
+  )
 
   // Reproduce: record `this.now()` as is in onModelCallEnd; both calls then end at the same
   // instant, and the latest call is the one whose id sorts last, the first here.
@@ -364,69 +363,69 @@ describe("AiModelCallRecorder", () => {
     expect(() => usage.assertHealthy()).toThrow(ModelUsageRecordingError)
   })
 
-  test.each([
-    false,
-    true,
-  ])("accounts for in-flight calls after another call fails (second fails too: %s)", async (secondFails) => {
-    // Removal proof: restore the early recordingError throw in onModelCallEnd.
-    // Also fails if a later error overwrites the execution's first accounting failure.
-    const storage = await seededStorage()
-    const attempts: string[] = []
-    const usage = recorder(storage, {
-      now: () => occurredAt,
-      retryDelaysMs: [],
-      recordAccounting: async (input) => {
-        attempts.push(input.usage.callId)
-        if (input.usage.callId === "first" || secondFails) {
-          throw new Error("storage unavailable")
-        }
-        await recordAiModelCallAccounting({ storage, ...input })
-      },
-    })
-    let providerCalls = 0
-    const model = usage.wrapModel({
-      providerId: "gateway",
-      modelId: "openai/gpt-5",
-      definition: {
-        kind: "language",
+  test.each([false, true])(
+    "accounts for in-flight calls after another call fails (second fails too: %s)",
+    async (secondFails) => {
+      // Removal proof: restore the early recordingError throw in onModelCallEnd.
+      // Also fails if a later error overwrites the execution's first accounting failure.
+      const storage = await seededStorage()
+      const attempts: string[] = []
+      const usage = recorder(storage, {
+        now: () => occurredAt,
+        retryDelaysMs: [],
+        recordAccounting: async (input) => {
+          attempts.push(input.usage.callId)
+          if (input.usage.callId === "first" || secondFails) {
+            throw new Error("storage unavailable")
+          }
+          await recordAiModelCallAccounting({ storage, ...input })
+        },
+      })
+      let providerCalls = 0
+      const model = usage.wrapModel({
         providerId: "gateway",
         modelId: "openai/gpt-5",
-        capabilities: {},
-      },
-      async stream() {
-        providerCalls += 1
-        return { events: (async function* () {})() }
-      },
-    })
-    const start = (callId: string) =>
-      model.stream({
-        callId,
-        messages: [],
-        tools: [],
-        signal: new AbortController().signal,
+        definition: {
+          kind: "language",
+          providerId: "gateway",
+          modelId: "openai/gpt-5",
+          capabilities: {},
+        },
+        async stream() {
+          providerCalls += 1
+          return { events: (async function* () {})() }
+        },
       })
-    // Both requests have reached the provider before either completes.
-    await Promise.all([start("first"), start("second")])
-    await expect(
-      usage.onModelCallEnd({ ...callEndEvent(), callId: "first" })
-    ).rejects.toMatchObject({ name: "ModelUsageRecordingError", callId: "first" })
-
-    const second = usage.onModelCallEnd({ ...callEndEvent(), callId: "second" })
-    if (secondFails) {
-      await expect(second).rejects.toMatchObject({
-        name: "ModelUsageRecordingError",
-        callId: "second",
-      })
-    } else {
-      await second
+      const start = (callId: string) =>
+        model.stream({
+          callId,
+          messages: [],
+          tools: [],
+          signal: new AbortController().signal,
+        })
+      // Both requests have reached the provider before either completes.
+      await Promise.all([start("first"), start("second")])
       await expect(
-        storage.aiUsage.summarizeExecution({ projectId: "project_1", executionId })
-      ).resolves.toMatchObject({ modelCallCount: 1 })
+        usage.onModelCallEnd({ ...callEndEvent(), callId: "first" })
+      ).rejects.toMatchObject({ name: "ModelUsageRecordingError", callId: "first" })
+
+      const second = usage.onModelCallEnd({ ...callEndEvent(), callId: "second" })
+      if (secondFails) {
+        await expect(second).rejects.toMatchObject({
+          name: "ModelUsageRecordingError",
+          callId: "second",
+        })
+      } else {
+        await second
+        await expect(
+          storage.aiUsage.summarizeExecution({ projectId: "project_1", executionId })
+        ).resolves.toMatchObject({ modelCallCount: 1 })
+      }
+      expect(attempts).toEqual(["first", "second"])
+      await expect(start("third")).rejects.toMatchObject({ callId: "first" })
+      expect(providerCalls).toBe(2)
     }
-    expect(attempts).toEqual(["first", "second"])
-    await expect(start("third")).rejects.toMatchObject({ callId: "first" })
-    expect(providerCalls).toBe(2)
-  })
+  )
 
   test("retains failures raised while constructing the accounting record", async () => {
     let records = 0

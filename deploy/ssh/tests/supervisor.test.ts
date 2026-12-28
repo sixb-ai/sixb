@@ -10,7 +10,7 @@ import {
   type ProcessServiceKind,
   type ProcessServiceManifest,
 } from "../src/server/manifest"
-import { type SupervisorCommand, sendSupervisorCommand } from "../src/server/supervisor"
+import { sendSupervisorCommand, type SupervisorCommand } from "../src/server/supervisor"
 
 const helper = resolve(import.meta.dir, "../src/server/cli.ts")
 const cleanups: (() => Promise<void>)[] = []
@@ -46,7 +46,7 @@ async function killSupervisor(supervisor: Supervisor | undefined): Promise<void>
     if (pid > 0) children.set(ppid, [...(children.get(ppid) ?? []), pid])
   }
   const tree: number[] = []
-  for (const queue = [supervisor.pid]; queue.length > 0; ) {
+  for (const queue = [supervisor.pid]; queue.length > 0;) {
     const pid = queue.shift() as number
     tree.push(pid)
     queue.push(...(children.get(pid) ?? []))

@@ -1,4 +1,4 @@
-import { type AgentContextInput, agentContextIdentity } from "@sixb/core/agents/context"
+import { agentContextIdentity, type AgentContextInput } from "@sixb/core/agents/context"
 import { Spinner } from "@sixb/ui/components"
 import { cn } from "@sixb/ui/lib/utils"
 import { Search } from "lucide-react"

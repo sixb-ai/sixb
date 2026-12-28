@@ -1,11 +1,11 @@
 import type { LakeStorage } from "../../lake-storage"
 import type { MaintenancePass } from "../loop"
-import { type IngestPassInput, ingestPass } from "./ingest-pass"
+import { ingestPass, type IngestPassInput } from "./ingest-pass"
 import { LakeChangeFeed } from "./lake-change-feed"
-import { type ProjectionsPassInput, projectionsPass } from "./projections-pass"
+import { projectionsPass, type ProjectionsPassInput } from "./projections-pass"
 import { RECOVERY_INTERVAL_MS } from "./recovery-pass"
-import { type RunsPassInput, runsPass } from "./runs-pass"
-import { type TriggersPassInput, triggersPass } from "./triggers-pass"
+import { runsPass, type RunsPassInput } from "./runs-pass"
+import { triggersPass, type TriggersPassInput } from "./triggers-pass"
 
 type WithoutShared<T> = Omit<T, "projectId" | "feed" | "lakeStorage">
 

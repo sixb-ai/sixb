@@ -26,12 +26,7 @@ export interface PandaDocConnectorOptions {
 }
 
 export type PandaDocJsonValue =
-  | string
-  | number
-  | boolean
-  | null
-  | PandaDocJsonObject
-  | readonly PandaDocJsonValue[]
+  string | number | boolean | null | PandaDocJsonObject | readonly PandaDocJsonValue[]
 
 export interface PandaDocJsonObject {
   readonly [key: string]: PandaDocJsonValue | undefined

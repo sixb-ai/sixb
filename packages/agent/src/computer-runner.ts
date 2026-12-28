@@ -13,8 +13,8 @@ import type { ConversationAgentRunRecord } from "@sixb/core/storage"
 import { delay } from "./abort"
 import {
   BACKGROUND_DIRECTORY,
-  type BackgroundCommandStatus,
   BackgroundCommands,
+  type BackgroundCommandStatus,
   stopLeftRunning,
 } from "./background-commands"
 import { ChildRunner, holdChildLeases } from "./run-child"
@@ -223,17 +223,15 @@ export class ComputerRunner {
    */
   backgroundCommands(): readonly ComputerBackgroundCommand[] {
     const all = [...this.background].flatMap(([threadId, commands]) =>
-      commands.list().map(
-        (command): ComputerBackgroundCommand => ({
-          threadId,
-          id: command.id,
-          command: reportedCommand(command.command),
-          status: command.status,
-          ...(command.exitCode === undefined ? {} : { exitCode: command.exitCode }),
-          startedAt: command.startedAt,
-          ...(command.endedAt === undefined ? {} : { endedAt: command.endedAt }),
-        })
-      )
+      commands.list().map((command): ComputerBackgroundCommand => ({
+        threadId,
+        id: command.id,
+        command: reportedCommand(command.command),
+        status: command.status,
+        ...(command.exitCode === undefined ? {} : { exitCode: command.exitCode }),
+        startedAt: command.startedAt,
+        ...(command.endedAt === undefined ? {} : { endedAt: command.endedAt }),
+      }))
     )
     const running = all.filter((command) => command.status === "running")
     const ended = all

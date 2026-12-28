@@ -9,10 +9,10 @@ import {
 } from "@sixb/core"
 import { createSixbApi, SixbServer } from "../../../packages/server/src/server"
 import {
+  microsoft,
   type MicrosoftEventContext,
   type MicrosoftEventHandler,
   type MicrosoftWebhookEvent,
-  microsoft,
 } from "../src"
 
 const URL = "http://localhost/api/webhooks/microsoft/events"

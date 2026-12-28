@@ -1,5 +1,5 @@
 import { summarizeErrorMessage, withFailureMessage } from "../errors/internal"
-import { type BackoffPolicy, backoffDelay, waitUnlessAborted } from "../shared/backoff"
+import { backoffDelay, type BackoffPolicy, waitUnlessAborted } from "../shared/backoff"
 import type {
   ClaimNextRunInput,
   ExecutionRecord,

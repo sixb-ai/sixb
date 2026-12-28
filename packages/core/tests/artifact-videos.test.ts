@@ -925,17 +925,16 @@ describe("publishing a video", () => {
       { "scenes/intro.html": scene("intro", "x".repeat(ARTIFACT_LIMITS.maxSceneBytes)) },
       `each of a video's HTML files holds at most ${ARTIFACT_LIMITS.maxSceneBytes}`,
     ],
-  ] satisfies [
-    string,
-    Record<string, string | null>,
-    string,
-  ][])("refuses %s", async (_, changes, message) => {
-    const { publish } = setup()
-    const files = Object.entries({ ...LAUNCH, ...changes }).flatMap(([path, text]) =>
-      text === null ? [] : [[path, text] as const]
-    )
-    expect(await refusal(publish(Object.fromEntries(files)))).toContain(message)
-  })
+  ] satisfies [string, Record<string, string | null>, string][])(
+    "refuses %s",
+    async (_, changes, message) => {
+      const { publish } = setup()
+      const files = Object.entries({ ...LAUNCH, ...changes }).flatMap(([path, text]) =>
+        text === null ? [] : [[path, text] as const]
+      )
+      expect(await refusal(publish(Object.fromEntries(files)))).toContain(message)
+    }
+  )
 
   test(`refuses more than ${ARTIFACT_LIMITS.maxVideoMediaFiles} video and sound files`, async () => {
     const { publish } = setup()

@@ -1,5 +1,5 @@
 import type { LogEntry, LoggerProvider, LogLevel } from "@sixb/core"
-import { type LoggerOptions, type Logger as Pino, pino } from "pino"
+import { type Logger as Pino, type LoggerOptions, pino } from "pino"
 
 /** Options for {@link PinoLogger}. */
 export interface PinoLoggerOptions {

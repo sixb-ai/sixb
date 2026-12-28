@@ -13,8 +13,8 @@ import {
   attachmentKey,
   modelSupportsInlineImages,
   type PendingAttachmentImage,
-  type PreparedAgentAttachmentContext,
   prepareAgentToolFileProjection,
+  type PreparedAgentAttachmentContext,
   settleAttachmentImages,
 } from "../attachments"
 import { fileContentKey } from "../file-ref"

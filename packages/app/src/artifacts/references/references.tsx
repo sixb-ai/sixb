@@ -5,8 +5,8 @@ import {
   type CellRange,
   isArtifactAddress,
   parseArtifactAddress,
-  type ResolvedArtifactPart,
   resolveArtifactAddress,
+  type ResolvedArtifactPart,
 } from "@sixb/core/artifacts"
 import { Markdown, type MarkdownProps } from "@sixb/ui/components"
 import { useLocale } from "@sixb/ui/lib/i18n"
@@ -18,8 +18,8 @@ import {
   type ComponentType,
   createContext,
   lazy,
-  type MouseEvent,
   memo,
+  type MouseEvent,
   type ReactNode,
   Suspense,
   useCallback,

@@ -212,19 +212,17 @@ describe("a model's learned rate", () => {
     const request = {
       messages: [
         { role: "system", content: text(Math.round(40_000 * 4.54)) },
-        ...replayed.map(
-          (bytes, index): ModelMessage => ({
-            role: "assistant",
-            content: [
-              {
-                type: "provider-state",
-                providerId: "openai",
-                data: { item: { type: "reasoning", encrypted_content: "g".repeat(bytes) } },
-                tokens: reasoningTokens[index] ?? 0,
-              },
-            ],
-          })
-        ),
+        ...replayed.map((bytes, index): ModelMessage => ({
+          role: "assistant",
+          content: [
+            {
+              type: "provider-state",
+              providerId: "openai",
+              data: { item: { type: "reasoning", encrypted_content: "g".repeat(bytes) } },
+              tokens: reasoningTokens[index] ?? 0,
+            },
+          ],
+        })),
       ] satisfies ModelMessage[],
       tools: [],
     }

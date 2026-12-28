@@ -48,9 +48,9 @@ export async function storeVectorBatch(
       await commitPreparedVectors(materializer, scope, writes)
       return
     } catch (error) {
-      if (
-        !(error instanceof MaterializationConflictError || isStorageSerializationFailure(error))
-      ) {
+      if (!(
+        error instanceof MaterializationConflictError || isStorageSerializationFailure(error)
+      )) {
         throw error
       }
     }

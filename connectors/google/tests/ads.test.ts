@@ -2,11 +2,11 @@ import { afterEach, describe, expect, test } from "bun:test"
 import type { ConnectorContext } from "@sixb/core"
 import {
   GOOGLE_ADS_SCOPE,
+  googleAds,
   GoogleAdsApiError,
   type GoogleAdsClient,
   type GoogleAdsConnectorOptions,
   GoogleAdsProtocolError,
-  googleAds,
 } from "../src"
 import { collect, restoreFetch } from "./helpers"
 

@@ -5,6 +5,7 @@ import {
   ModelProviderError,
   type ModelRateCard,
   type ModelUsage,
+  rateModelCall,
   type RerankingModel,
   type RerankingModelDefinition,
   type RerankingModelRequest,
@@ -12,7 +13,6 @@ import {
   type RerankingModelResponseMetadata,
   type RerankingModelResult,
   type RerankingResult,
-  rateModelCall,
 } from "@sixb/core/models"
 import {
   type AzureAIFoundryDeployment,
@@ -24,7 +24,7 @@ import { assertDeploymentKind } from "./kinds"
 import type { AzureAIFoundryModelMetadata } from "./provider"
 import { azurePublisher } from "./publisher"
 import { abortable, type FoundryTransport, readJson, requestId } from "./transport"
-import { counter, object, PREFIX, positiveInteger } from "./util"
+import { counter, object, positiveInteger, PREFIX } from "./util"
 
 export interface AzureAIFoundryRerankingOptions {
   /** Deadline for one reranking, response included. Default: 30,000 ms. */

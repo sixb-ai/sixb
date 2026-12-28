@@ -171,38 +171,41 @@ test.each([
   [["[]", '""'], '[]""'],
   [["{}", '"unexpected"'], '{}"unexpected"'],
   [['{"broken":', '""'], '{"broken":""'],
-] as const)("only ignores empty-string terminators after complete objects (%j)", async (deltas, input) => {
-  const result = await events([
-    chunk({
-      tool_calls: [
-        { index: 0, id: "t", type: "function", function: { name: "lookup", arguments: "" } },
-      ],
-    }),
-    ...deltas.map((arguments_) =>
-      chunk({ tool_calls: [{ index: 0, function: { arguments: arguments_ } }] })
-    ),
-    chunk({}, "tool_calls"),
-    "[DONE]",
-  ])
-  expect(result.find((event) => event.type === "tool-call")).toMatchObject({ input })
-})
+] as const)(
+  "only ignores empty-string terminators after complete objects (%j)",
+  async (deltas, input) => {
+    const result = await events([
+      chunk({
+        tool_calls: [
+          { index: 0, id: "t", type: "function", function: { name: "lookup", arguments: "" } },
+        ],
+      }),
+      ...deltas.map((arguments_) =>
+        chunk({ tool_calls: [{ index: 0, function: { arguments: arguments_ } }] })
+      ),
+      chunk({}, "tool_calls"),
+      "[DONE]",
+    ])
+    expect(result.find((event) => event.type === "tool-call")).toMatchObject({ input })
+  }
+)
 
-test.each([
-  "length",
-  "content_filter",
-])("does not execute truncated or filtered tool calls (%s)", async (reason) => {
-  const result = await events([
-    chunk({ tool_calls: [{ index: 0, function: { name: "half", arguments: "{" } }] }),
-    chunk({}, reason),
-    { choices: [], usage: { completion_tokens: 4 } },
-    "[DONE]",
-  ])
-  expect(result.some((event) => event.type === "tool-call")).toBe(false)
-  expect(result.at(-1)).toMatchObject({
-    finishReason: reason === "length" ? "length" : "content-filter",
-    usage: { raw: { completion_tokens: 4 } },
-  })
-})
+test.each(["length", "content_filter"])(
+  "does not execute truncated or filtered tool calls (%s)",
+  async (reason) => {
+    const result = await events([
+      chunk({ tool_calls: [{ index: 0, function: { name: "half", arguments: "{" } }] }),
+      chunk({}, reason),
+      { choices: [], usage: { completion_tokens: 4 } },
+      "[DONE]",
+    ])
+    expect(result.some((event) => event.type === "tool-call")).toBe(false)
+    expect(result.at(-1)).toMatchObject({
+      finishReason: reason === "length" ? "length" : "content-filter",
+      usage: { raw: { completion_tokens: 4 } },
+    })
+  }
+)
 
 test("preserves refusal metadata without emitting it as ordinary answer text", async () => {
   const result = await events([chunk({ refusal: "No." }), chunk({}, "stop"), "[DONE]"])

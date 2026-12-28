@@ -1,6 +1,6 @@
 import { type InternalNode, useStore, ViewportPortal } from "@xyflow/react"
 import { memo, type ReactNode, useCallback } from "react"
-import { CommentPin, cardPlace, DraftCard } from "../../comments/composer"
+import { cardPlace, CommentPin, DraftCard } from "../../comments/composer"
 import { useArtifactMessages } from "../../messages"
 
 // Where a canvas's comments sit: a pin on its board, at the point its author clicked, and the card

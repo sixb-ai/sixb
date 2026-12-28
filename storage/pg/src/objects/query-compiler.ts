@@ -18,8 +18,8 @@ import {
 } from "@sixb/core/internal/query"
 import type { PgSortIndexRead } from "./query-indexes"
 import {
-  type PgVectorIndexKey,
   pgVectorIndexExpression,
+  type PgVectorIndexKey,
   pgVectorIndexPredicate,
 } from "./vector-indexes"
 

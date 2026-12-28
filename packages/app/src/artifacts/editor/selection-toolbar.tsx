@@ -31,7 +31,7 @@ import {
 import type { Editor } from "./core/editor"
 import type { MarkType, NodeType } from "./core/model"
 import { type EditorState, NodeSelection, TextSelection } from "./core/state"
-import { type FloatingRect, floatingPosition } from "./floating"
+import { floatingPosition, type FloatingRect } from "./floating"
 import type { EditorMessages } from "./messages"
 import { documentSchema, isAllowedUri } from "./schema"
 

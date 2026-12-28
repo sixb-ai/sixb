@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, render } from "@testing-library/react"
 import * as awarenessProtocol from "y-protocols/awareness"
 import * as Y from "yjs"
-import { LiveAvatars, LiveSaveStatus, liveSaveLabel } from "../src/artifacts/live/header"
+import { LiveAvatars, liveSaveLabel, LiveSaveStatus } from "../src/artifacts/live/header"
 import { LiveArtifact, type LiveArtifactState } from "../src/artifacts/live/session"
 import { installDom } from "./helpers/dom"
 

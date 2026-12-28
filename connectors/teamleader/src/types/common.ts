@@ -41,12 +41,7 @@ export interface TeamleaderPaginationMeta {
 export type TeamleaderIncluded = Readonly<Record<string, readonly TeamleaderJsonObject[]>>
 
 export type TeamleaderJsonValue =
-  | string
-  | number
-  | boolean
-  | null
-  | TeamleaderJsonObject
-  | readonly TeamleaderJsonValue[]
+  string | number | boolean | null | TeamleaderJsonObject | readonly TeamleaderJsonValue[]
 
 export interface TeamleaderJsonObject {
   readonly [key: string]: TeamleaderJsonValue

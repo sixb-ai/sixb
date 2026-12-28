@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import {
-  type ConversationMessagesInput,
   conversationMessages,
+  type ConversationMessagesInput,
   normalizedParts,
   type PendingUserMessage,
 } from "../src/agent/conversation"

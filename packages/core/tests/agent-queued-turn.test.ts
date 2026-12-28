@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import { agent, can, defineGroup, defineRole, SixbHost } from "../src"
 import {
-  type AgentRunSessionHost,
   afterAgentRunFinished,
+  type AgentRunSessionHost,
   claimAgentRun,
   claimNextAgentRun,
   repairAgentInboxes,

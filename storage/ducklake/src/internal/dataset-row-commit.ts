@@ -13,8 +13,7 @@ import { datasetSchemaColumnNamesSql } from "./schema"
 import { qualifiedTableName, quoteIdentifier } from "./sql"
 
 export type CommitRowCount =
-  | { readonly kind: "exact"; readonly value: number }
-  | { readonly kind: "unknown" }
+  { readonly kind: "exact"; readonly value: number } | { readonly kind: "unknown" }
 
 export interface ApplyDatasetRowsResult {
   readonly dataChangeExpected: boolean

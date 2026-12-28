@@ -1,4 +1,4 @@
-import { test as bunTest, describe, expect } from "bun:test"
+import { describe, expect, test as bunTest } from "bun:test"
 import { col, defineDataset } from "../datasets"
 import { change } from "../datasets/changes"
 import type { DatasetDefinition } from "../datasets/types"

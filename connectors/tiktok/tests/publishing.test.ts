@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import {
+  tiktok,
   TiktokApiError,
   type TiktokPublishPhotosInput,
   type TiktokPublishVideoInput,
-  tiktok,
 } from "../src"
 
 const originalFetch = globalThis.fetch
@@ -138,44 +138,42 @@ describe("TikTok Business publishing", () => {
 
   // Regression check: set idempotent/retryable to true in TiktokHttp to make the
   // network/503/429 cases fail; restore unconditional auth continue for the token case.
-  test.each([
-    "network",
-    "503",
-    "429",
-    "token",
-  ])("never replays a publication after %s", async (failure) => {
-    for (const media of ["video", "photos"] as const) {
-      let calls = 0
-      let invalidations = 0
-      globalThis.fetch = Object.assign(
-        async () => {
-          calls++
-          // A second attempt succeeds so accidental retries fail fast instead of sleeping.
-          if (calls > 1) return json({ share_id: "duplicate" })
-          if (failure === "network") throw new TypeError("Connection lost")
-          if (failure === "token")
-            return Response.json({
-              code: 40001,
-              message: "Invalid access token",
-              request_id: "rejected",
+  test.each(["network", "503", "429", "token"])(
+    "never replays a publication after %s",
+    async (failure) => {
+      for (const media of ["video", "photos"] as const) {
+        let calls = 0
+        let invalidations = 0
+        globalThis.fetch = Object.assign(
+          async () => {
+            calls++
+            // A second attempt succeeds so accidental retries fail fast instead of sleeping.
+            if (calls > 1) return json({ share_id: "duplicate" })
+            if (failure === "network") throw new TypeError("Connection lost")
+            if (failure === "token")
+              return Response.json({
+                code: 40001,
+                message: "Invalid access token",
+                request_id: "rejected",
+              })
+            return new Response("temporary error", {
+              status: Number(failure),
+              headers: { "retry-after": "0" },
             })
-          return new Response("temporary error", {
-            status: Number(failure),
-            headers: { "retry-after": "0" },
-          })
-        },
-        { preconnect: originalFetch.preconnect }
-      )
-      const { publishing } = await client(() => {
-        invalidations++
-      })
-      await expect(
-        media === "video" ? publishing.publishVideo(video) : publishing.publishPhotos(photos)
-      ).rejects.toThrow()
-      expect(calls).toBe(1)
-      expect(invalidations).toBe(failure === "token" ? 1 : 0)
+          },
+          { preconnect: originalFetch.preconnect }
+        )
+        const { publishing } = await client(() => {
+          invalidations++
+        })
+        await expect(
+          media === "video" ? publishing.publishVideo(video) : publishing.publishPhotos(photos)
+        ).rejects.toThrow()
+        expect(calls).toBe(1)
+        expect(invalidations).toBe(failure === "token" ? 1 : 0)
+      }
     }
-  })
+  )
 
   // Regression check: require `data` again in parseEnvelope; the provider-code assertion fails.
   test("preserves provider errors and rejects missing task IDs", async () => {

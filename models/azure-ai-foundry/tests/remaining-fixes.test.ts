@@ -54,52 +54,50 @@ test("zero cache partitions need no price; positive missing cache rates remain u
 
 // Removal proof: bypass transport diagnostic redaction; the synthetic credential
 // appears in HTTP and streamed errors, including code/requestId and serialized stack.
-test.each([
-  "http",
-  "chat",
-  "responses",
-  "messages",
-] as const)("redacts credentials from %s diagnostics", async (kind) => {
-  const secret = "sentinel-credential-739"
-  const custom = "sentinel-custom-482"
-  const provider = createAzureAIFoundry({
-    endpoint: "https://example.test/api/projects/test",
-    apiKey: secret,
-    headers: { "x-custom-credential": custom },
-    maxRetries: 0,
-    fetch: async () =>
-      kind === "http"
-        ? Response.json(
-            { error: { message: `Rejected ${secret} ${custom}`, code: secret } },
-            { status: 401, headers: { "request-id": custom } }
-          )
-        : new Response(
-            `data: ${JSON.stringify({ type: "error", error: { message: `Rejected ${secret} ${custom}`, code: secret, type: secret } })}\n\n`,
-            { headers: { "request-id": custom } }
-          ),
-  })
-  const model = provider[kind === "http" ? "chat" : kind]("model")
-  let caught: unknown
-  try {
-    for await (const event of (
-      await model.stream({
-        callId: "audit",
-        messages: [],
-        tools: [],
-        maxOutputTokens: 16,
-        signal: AbortSignal.timeout(1000),
-      })
-    ).events)
-      if (event.type === "error") throw event.error
-  } catch (error) {
-    caught = error
+test.each(["http", "chat", "responses", "messages"] as const)(
+  "redacts credentials from %s diagnostics",
+  async (kind) => {
+    const secret = "sentinel-credential-739"
+    const custom = "sentinel-custom-482"
+    const provider = createAzureAIFoundry({
+      endpoint: "https://example.test/api/projects/test",
+      apiKey: secret,
+      headers: { "x-custom-credential": custom },
+      maxRetries: 0,
+      fetch: async () =>
+        kind === "http"
+          ? Response.json(
+              { error: { message: `Rejected ${secret} ${custom}`, code: secret } },
+              { status: 401, headers: { "request-id": custom } }
+            )
+          : new Response(
+              `data: ${JSON.stringify({ type: "error", error: { message: `Rejected ${secret} ${custom}`, code: secret, type: secret } })}\n\n`,
+              { headers: { "request-id": custom } }
+            ),
+    })
+    const model = provider[kind === "http" ? "chat" : kind]("model")
+    let caught: unknown
+    try {
+      for await (const event of (
+        await model.stream({
+          callId: "audit",
+          messages: [],
+          tools: [],
+          maxOutputTokens: 16,
+          signal: AbortSignal.timeout(1000),
+        })
+      ).events)
+        if (event.type === "error") throw event.error
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toBeInstanceOf(Error)
+    const serialized = JSON.stringify(caught, Object.getOwnPropertyNames(caught))
+    expect(serialized).not.toContain(secret)
+    expect(serialized).not.toContain(custom)
+    expect(serialized).toContain("[REDACTED]")
   }
-  expect(caught).toBeInstanceOf(Error)
-  const serialized = JSON.stringify(caught, Object.getOwnPropertyNames(caught))
-  expect(serialized).not.toContain(secret)
-  expect(serialized).not.toContain(custom)
-  expect(serialized).toContain("[REDACTED]")
-})
+)
 
 test("redaction follows refreshed credentials and isolates concurrent streams", async () => {
   let tokens = 0

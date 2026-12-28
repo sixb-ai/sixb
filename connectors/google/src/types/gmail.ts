@@ -13,11 +13,7 @@ export type GmailThreadFormat = Exclude<GmailMessageFormat, "raw">
 export type GmailInternalDateSource = "receivedTime" | "dateHeader"
 export type GmailHistoryType = "messageAdded" | "messageDeleted" | "labelAdded" | "labelRemoved"
 export type GmailDisposition =
-  | "dispositionUnspecified"
-  | "leaveInInbox"
-  | "archive"
-  | "trash"
-  | "markRead"
+  "dispositionUnspecified" | "leaveInInbox" | "archive" | "trash" | "markRead"
 export type GmailVerificationStatus = "verificationStatusUnspecified" | "accepted" | "pending"
 
 export interface ClassificationLabelFieldValue {

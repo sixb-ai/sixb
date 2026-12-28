@@ -21,18 +21,18 @@ import {
   infiniteQueryOptions,
   type QueryClient,
   queryOptions,
-  type UseMutationOptions,
-  type UseMutationResult,
-  type UseQueryResult,
   useInfiniteQuery,
   useMutation,
+  type UseMutationOptions,
+  type UseMutationResult,
   useQuery,
   useQueryClient,
+  type UseQueryResult,
 } from "@tanstack/react-query"
 import { useMemo } from "react"
 import { type ActionRunDetail, ActionRunFailedError, isFailedActionRun } from "./actions"
 import { SixbProvider, useSixbProviderClient } from "./client-provider"
-import { type SixbFileUploadError, type UploadFileInput, uploadFile } from "./file"
+import { type SixbFileUploadError, uploadFile, type UploadFileInput } from "./file"
 import {
   getActionRunQueryKey,
   listActionRunsInfiniteQueryKey,
@@ -335,8 +335,10 @@ export type ActionRunMutationRequest = Omit<Options<RequestActionData>, "body"> 
   readonly body: ActionRunMutationRequestBody
 }
 
-export interface ActionRunMutationBaseOptions<TVariables, TContext>
-  extends Omit<UseMutationOptions<ActionRunDetail, Error, TVariables, TContext>, "mutationFn"> {
+export interface ActionRunMutationBaseOptions<TVariables, TContext> extends Omit<
+  UseMutationOptions<ActionRunDetail, Error, TVariables, TContext>,
+  "mutationFn"
+> {
   /** hey-api client override. Defaults to the nearest SixbProvider client, then the global client. */
   readonly client?: Client
   /** Invalidate action-run caches, and object-query caches when the run committed its edits. */
@@ -356,8 +358,9 @@ export interface ConfiguredActionRunMutationOptions<
   readonly simulate?: ActionRunMutationSimulation
 }
 
-export interface DynamicActionRunMutationOptions<TContext = unknown>
-  extends ActionRunMutationBaseOptions<ActionRunMutationRequest, TContext> {
+export interface DynamicActionRunMutationOptions<
+  TContext = unknown,
+> extends ActionRunMutationBaseOptions<ActionRunMutationRequest, TContext> {
   readonly actionId?: never
   readonly subject?: never
   readonly runId?: never
@@ -639,8 +642,8 @@ export type TelemetryHistoryHookOptions<
 
 export interface BulkTelemetryHistoryQueryOptions<
   TObjectType extends ObjectTypeWithPropertyTokens,
-  TProperties extends
-    readonly TelemetryPropertyToken<TObjectType>[] = readonly TelemetryPropertyToken<TObjectType>[],
+  TProperties extends readonly TelemetryPropertyToken<TObjectType>[] =
+    readonly TelemetryPropertyToken<TObjectType>[],
 > extends Omit<Options<GetBulkTelemetryHistoryData>, "path" | "body"> {
   readonly objectType: TObjectType
   readonly objectIds: readonly string[]
@@ -653,8 +656,8 @@ export interface BulkTelemetryHistoryQueryOptions<
 
 export type BulkTelemetryHistoryHookOptions<
   TObjectType extends ObjectTypeWithPropertyTokens,
-  TProperties extends
-    readonly TelemetryPropertyToken<TObjectType>[] = readonly TelemetryPropertyToken<TObjectType>[],
+  TProperties extends readonly TelemetryPropertyToken<TObjectType>[] =
+    readonly TelemetryPropertyToken<TObjectType>[],
 > = BulkTelemetryHistoryQueryOptions<TObjectType, TProperties> & QueryHookExtras
 
 function telemetryHistoryPath<

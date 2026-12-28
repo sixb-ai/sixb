@@ -2,7 +2,7 @@ import { basename } from "node:path"
 import type { ApiClient } from "../api-client"
 import { isHelp, parseCommandArgs, requestsHelp, requireExact } from "../arguments"
 import { fail, statusLine, writeJson, writeText } from "../output"
-import { type UploadProgress, uploadFile } from "../upload"
+import { uploadFile, type UploadProgress } from "../upload"
 import { GROUP_HELP } from "./metadata"
 import { idSegment } from "./shared"
 

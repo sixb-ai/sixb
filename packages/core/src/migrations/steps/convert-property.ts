@@ -2,8 +2,8 @@ import { schemaWidens } from "../../ontology/type-shapes"
 import type { OntologyMigrationStep } from "../types"
 import {
   quoted,
-  type StepKind,
   sameValueTarget,
+  type StepKind,
   valueTargetGone,
   valueTargetRefused,
   withProperty,

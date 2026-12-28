@@ -3,8 +3,8 @@ import type { OntologyObjectRef } from "../../../materialization/model"
 import { linkScopeSortKey, projectionEntityKey } from "../../../materialization/refs"
 import {
   activeSourceVersions,
-  assertTimestamp as assertCanonicalTimestamp,
   assertSourceProject as assertProjectAndSource,
+  assertTimestamp as assertCanonicalTimestamp,
 } from "../provider"
 import { assertPositiveInteger } from "../provider-validation"
 import type {

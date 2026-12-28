@@ -6,9 +6,9 @@ import { pathToFileURL } from "node:url"
 import {
   type ActionDefinition,
   agent,
-  type ConnectorDefinition,
   can,
   col,
+  type ConnectorDefinition,
   createSixb,
   currentUser,
   type DatasetDefinition,
@@ -31,8 +31,8 @@ import {
   type PipelineDefinition,
   project,
   prop,
-  type RoleDefinition,
   ref,
+  type RoleDefinition,
   SecurityValidationError,
   SixbHost,
   type SyncDefinition,
@@ -725,25 +725,28 @@ describe("role definitions", () => {
     ["run", "sync", "unknown sync 'missing'"],
     ["run", "pipeline", "unknown pipeline 'missing'"],
     ["manage", "connector", "unknown connector 'missing'"],
-  ] as const)("runtime registration rejects a %s grant on an unknown %s", (capability, target, message) => {
-    const role = {
-      kind: "role",
-      id: "unknown.target",
-      grantedToGroupIds: ["commercial"],
-      grants: [
-        {
-          kind: "grant",
-          capability,
-          ...(target === null ? {} : { target }),
-          selection: { all: false, ids: ["missing"] },
-        },
-      ],
-    } as unknown as RoleDefinition
+  ] as const)(
+    "runtime registration rejects a %s grant on an unknown %s",
+    (capability, target, message) => {
+      const role = {
+        kind: "role",
+        id: "unknown.target",
+        grantedToGroupIds: ["commercial"],
+        grants: [
+          {
+            kind: "grant",
+            capability,
+            ...(target === null ? {} : { target }),
+            selection: { all: false, ids: ["missing"] },
+          },
+        ],
+      } as unknown as RoleDefinition
 
-    expect(() =>
-      createRuntime({ groups: [commercial], roles: [role], connectors: [sourceConnector] })
-    ).toThrow(message)
-  })
+      expect(() =>
+        createRuntime({ groups: [commercial], roles: [role], connectors: [sourceConnector] })
+      ).toThrow(message)
+    }
+  )
 
   test("an unregistered capability is named in the error, and the list is derived", () => {
     // The list used to be a hand-written `capability !== "access" && …` chain, so a new capability

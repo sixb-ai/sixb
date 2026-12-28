@@ -15,8 +15,8 @@ import { ARTIFACT_KINDS, MERGED_KINDS } from "../src/commands/artifact-publish"
 import { CliError } from "../src/output"
 import {
   type ArtifactInstance,
-  startArtifactInstance,
   folderOf as writeFolder,
+  startArtifactInstance,
 } from "./artifact-instance"
 
 // The commands against the real API, over HTTP: what they send is what it takes, and a folder

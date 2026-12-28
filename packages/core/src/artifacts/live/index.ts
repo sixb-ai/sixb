@@ -60,12 +60,7 @@ export {
   videoChains,
   videoChapters,
 } from "../video/timeline"
-export {
-  type BlockMark,
-  type BlockNode,
-  blocksToMarkdown,
-  markdownToBlocks,
-} from "./blocks"
+export { type BlockMark, type BlockNode, blocksToMarkdown, markdownToBlocks } from "./blocks"
 export {
   annotateBoard,
   applyBoardEditToText,

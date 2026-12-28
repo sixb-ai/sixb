@@ -65,7 +65,7 @@ export function editText(
 /** Where `needle` starts in `text`, without overlaps, left to right. */
 function occurrences(text: string, needle: string): number[] {
   const starts: number[] = []
-  for (let index = text.indexOf(needle); index !== -1; ) {
+  for (let index = text.indexOf(needle); index !== -1;) {
     starts.push(index)
     index = text.indexOf(needle, index + needle.length)
   }

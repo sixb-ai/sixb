@@ -2,8 +2,8 @@ import { describe, expect, mock, test } from "bun:test"
 import { fireEvent, render as mount } from "@testing-library/react"
 import type { AgentConversationMessage } from "../src/agent/conversation"
 import {
-  type AskedQuestion,
   answerText,
+  type AskedQuestion,
   askedQuestions,
   openQuestion,
 } from "../src/agent/questions/interpret"

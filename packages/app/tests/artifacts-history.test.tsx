@@ -11,8 +11,8 @@ import { LiveHubProvider } from "../src/artifacts/live/hooks"
 import { LiveHub } from "../src/artifacts/live/session"
 import { artifactChanged } from "../src/artifacts/queries"
 import {
-  type ArtifactTarget,
   artifactLink,
+  type ArtifactTarget,
   artifactTargetFromSearch,
   type ViewerTarget,
   withArtifactTarget,

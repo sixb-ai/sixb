@@ -478,22 +478,22 @@ describe("auth invitation routes", () => {
     await expect(storage.auth.invitations.list({ projectId })).resolves.toMatchObject({ total: 0 })
   })
 
-  test.each(invitationOptionCases)("returns invitation options $name", async ({
-    runtime,
-    expected,
-  }) => {
-    const { app, storage } = createRuntime(runtime)
-    const admin = await seedAdminSession(storage)
+  test.each(invitationOptionCases)(
+    "returns invitation options $name",
+    async ({ runtime, expected }) => {
+      const { app, storage } = createRuntime(runtime)
+      const admin = await seedAdminSession(storage)
 
-    const response = await app.fetch(
-      new Request("http://localhost/api/auth/invitation-options", {
-        headers: { cookie: admin.cookie },
-      })
-    )
+      const response = await app.fetch(
+        new Request("http://localhost/api/auth/invitation-options", {
+          headers: { cookie: admin.cookie },
+        })
+      )
 
-    expect(response.status).toBe(200)
-    expect(await response.json()).toEqual(expected)
-  })
+      expect(response.status).toBe(200)
+      expect(await response.json()).toEqual(expected)
+    }
+  )
 
   test("lists and revokes invitations by membership policy scope", async () => {
     const { app, storage } = createRuntime()

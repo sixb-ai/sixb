@@ -1,14 +1,14 @@
 import {
   findVideoTarget,
   VIDEO_ENTRY,
+  videoChains,
   type VideoClip,
   type VideoComposition,
   type VideoFileTimeline,
   type VideoScene,
   type VideoTarget,
-  type VideoText,
-  videoChains,
   videoTarget,
+  type VideoText,
 } from "@sixb/core/artifacts/live"
 import type { LiveVideoState } from "../../../live/video"
 import { clipKey, type LaidClip, layClips, onRows } from "./model"

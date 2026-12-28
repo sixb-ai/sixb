@@ -38,8 +38,7 @@ export type LinkPathSelection<
 }
 
 export type LinkPathSelectionInput<TSourceObjectTypeId extends string = string> =
-  | LinkToken<TSourceObjectTypeId>
-  | LinkPathSelection<TSourceObjectTypeId>
+  LinkToken<TSourceObjectTypeId> | LinkPathSelection<TSourceObjectTypeId>
 
 export interface LinkPathSelectionBuilder<
   TSourceObjectTypeId extends string,
@@ -51,7 +50,9 @@ export interface LinkPathSelectionBuilder<
     const TLinks extends readonly LinkPathSelectionInput<
       LinkTargetObjectTypeId<TTargetObjectTypeId>
     >[],
-  >(links: TLinks): LinkPathSelection<TSourceObjectTypeId, TLinkId, TTargetObjectTypeId>
+  >(
+    links: TLinks
+  ): LinkPathSelection<TSourceObjectTypeId, TLinkId, TTargetObjectTypeId>
 }
 
 /** @internal Snapshot a token/path into the portable ids-only representation. */

@@ -8,7 +8,7 @@
  * Reads only. Nothing here creates, updates, or deletes anything; the write surface is covered by
  * the unit tests against mocks.
  */
-import { FleetioApiError, fleetio } from "../src"
+import { fleetio, FleetioApiError } from "../src"
 
 const apiKey = process.env.FLEETIO_API_KEY
 const accountToken = process.env.FLEETIO_ACCOUNT_TOKEN

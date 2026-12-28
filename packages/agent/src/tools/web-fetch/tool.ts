@@ -18,7 +18,7 @@ import { agentToolErrorText } from "../../model-adapters"
 import type { ToolOutputFiles } from "../tool-outputs"
 import { type CachedWebPage, WebFetchCache, type WebPageKind } from "./cache"
 import { htmlToMarkdown } from "./html-markdown"
-import { type GuardedPage, guardedFetch, WebFetchError, type WebFetchNetwork } from "./network"
+import { guardedFetch, type GuardedPage, WebFetchError, type WebFetchNetwork } from "./network"
 
 /** The most a page's body is read to: past it, it is cut (`truncated`). */
 const MAX_PAGE_BYTES = 10 * 1024 * 1024
@@ -394,8 +394,7 @@ async function save(
 }
 
 type Answered =
-  | { readonly answer: string; readonly answerTruncated?: true }
-  | { readonly answerError: string }
+  { readonly answer: string; readonly answerTruncated?: true } | { readonly answerError: string }
 
 /**
  * Ask the run's own model the question, about the page alone: one call, uncached, without tools,

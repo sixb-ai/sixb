@@ -1,4 +1,4 @@
-import { ARTIFACT_LIMITS, type CanvasBox, canvasArrowLine } from "@sixb/core/artifacts"
+import { ARTIFACT_LIMITS, canvasArrowLine, type CanvasBox } from "@sixb/core/artifacts"
 import {
   EdgeLabelRenderer,
   type EdgeProps,

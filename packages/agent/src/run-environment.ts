@@ -33,19 +33,19 @@ import {
 import { assertAgentRuntimeProfile } from "./agent-runtime/preflight"
 import {
   modelSupportsInlineImages,
-  type PreparedAgentAttachmentContext,
   prepareAgentAttachments,
+  type PreparedAgentAttachmentContext,
 } from "./attachments"
 import { BackgroundCommands } from "./background-commands"
-import { BackgroundNotices, backgroundCommandsLeftRunning } from "./background-notices"
+import { backgroundCommandsLeftRunning, BackgroundNotices } from "./background-notices"
 import { prepareHandedFiles } from "./child-files"
 import {
   type AgentThreadCompactionInput,
   type BuildConversationRequest,
-  type ConversationRequest,
   compactAgentConversationInTurn,
   compactAgentThreadInRun,
   contextEstimateTools,
+  type ConversationRequest,
   type LoadConversationMemory,
   prepareAgentConversationContext,
 } from "./context-compaction"
@@ -54,7 +54,7 @@ import { conversationModelMessages } from "./conversation-messages"
 import { AgentEnvironmentSaveError, isLostExecution } from "./errors"
 import type { ResolvedAgentExecutionPlan } from "./execution-plan"
 import { InlineImageBudget } from "./inline-images"
-import { type ConversationReaders, conversationAuthors } from "./message-authors"
+import { conversationAuthors, type ConversationReaders } from "./message-authors"
 import { type AgentErrorDetails, type AgentToolCaller, projectModelTools } from "./model-adapters"
 import {
   type AcquiredRunSandbox,
@@ -65,17 +65,17 @@ import {
   sandboxStoppedError,
 } from "./run-sandbox"
 import {
-  type PrepareAgentSandboxApiContextInput,
   prepareAgentSandboxApiContext,
+  type PrepareAgentSandboxApiContextInput,
 } from "./sandbox-api-context"
 import { AgentSandboxFileRegistry } from "./sandbox-file-registry"
 import type { AgentSandboxHandle } from "./sandbox-handle"
 import { MEMORY_SKILL, MODELS_SKILL } from "./skills/built-in"
 import {
   preflightSubagentContext,
-  type SubagentThreadContext,
   subagentModelMessages,
   subagentPromptCaching,
+  type SubagentThreadContext,
   subagentThreadContext,
 } from "./subagent-context"
 import type { SubagentHistory } from "./subagent-continuation"
@@ -808,8 +808,10 @@ export async function createWorkflowAgentNodeEnvironment(
   }
 }
 
-interface AgentEnvironmentSetup
-  extends Omit<CreateAgentEnvironmentInput, "signal" | "openSandbox"> {
+interface AgentEnvironmentSetup extends Omit<
+  CreateAgentEnvironmentInput,
+  "signal" | "openSandbox"
+> {
   readonly sandbox: RunSandbox
   /** The network `web_fetch` follows, when not the sandbox's own: a child's parent's. */
   readonly networkPolicy?: SandboxNetworkPolicy

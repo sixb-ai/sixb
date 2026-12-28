@@ -1,8 +1,8 @@
 import { describe, expect, spyOn, test } from "bun:test"
 import {
+  oidc,
   type OidcClientAdapter,
   type OidcTokenResponse,
-  oidc,
   type SendOidcInvitationInput,
 } from "@sixb/auth-oidc"
 import {

@@ -247,28 +247,31 @@ describe("RunClaimWorker", () => {
     [1, 1_000, "attempt 2 at 2026-12-17T10:00:01.000Z"],
     [3, 4_000, "attempt 4 at 2026-12-17T10:00:04.000Z"],
     [5, 16_000, "the next claim gives it up"],
-  ])("hands back attempt %i of a run that failed, to wait %i ms, and says so in one line", async (attempt, retryAfterMs, next) => {
-    jest.useFakeTimers({ now: new Date("2026-12-17T10:00:00.000Z") })
-    const logged = spyOn(console, "warn").mockImplementation(() => {})
+  ])(
+    "hands back attempt %i of a run that failed, to wait %i ms, and says so in one line",
+    async (attempt, retryAfterMs, next) => {
+      jest.useFakeTimers({ now: new Date("2026-12-17T10:00:00.000Z") })
+      const logged = spyOn(console, "warn").mockImplementation(() => {})
 
-    try {
-      const worker = await startHolding(new TestRuns(attempt))
-      worker.fail(new Error("source unavailable\n    at read (source.ts:1:1)"))
-      await waitForTurns()
-      await worker.stop()
+      try {
+        const worker = await startHolding(new TestRuns(attempt))
+        worker.fail(new Error("source unavailable\n    at read (source.ts:1:1)"))
+        await waitForTurns()
+        await worker.stop()
 
-      expect(worker.store.handBacks).toEqual([
-        { projectId, id: "run-1", executionToken: "token-1", spentAttempt: true, retryAfterMs },
-      ])
-      expect(logged.mock.calls).toEqual([
-        [
-          `[SixbWorker] Pipeline run 'run-1' failed attempt ${attempt}; ${next}. Reason: source unavailable at read (source.ts:1:1)`,
-        ],
-      ])
-    } finally {
-      logged.mockRestore()
+        expect(worker.store.handBacks).toEqual([
+          { projectId, id: "run-1", executionToken: "token-1", spentAttempt: true, retryAfterMs },
+        ])
+        expect(logged.mock.calls).toEqual([
+          [
+            `[SixbWorker] Pipeline run 'run-1' failed attempt ${attempt}; ${next}. Reason: source unavailable at read (source.ts:1:1)`,
+          ],
+        ])
+      } finally {
+        logged.mockRestore()
+      }
     }
-  })
+  )
 
   // Return from `holdClaim` on a lost lease without `explainLostLease` to watch the run go back to the
   // queue in silence, as a commit that outlived its lease did.

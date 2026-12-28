@@ -144,8 +144,9 @@ export interface AzureAIFoundryChatOptions extends ChatRequestOptions, LanguageM
   readonly reasoningUsage?: "reported" | "unknown"
 }
 
-export interface AzureAIFoundryModel<Protocol extends FoundryProtocol = FoundryProtocol>
-  extends LanguageModel {
+export interface AzureAIFoundryModel<
+  Protocol extends FoundryProtocol = FoundryProtocol,
+> extends LanguageModel {
   readonly protocol: Protocol
   readonly metadata: AzureAIFoundryModelMetadata
   readonly costEstimator: ModelCostEstimator

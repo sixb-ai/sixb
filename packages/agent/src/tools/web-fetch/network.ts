@@ -42,12 +42,7 @@ export interface GuardedRedirect {
 export type GuardedResponse = GuardedPage | GuardedRedirect
 
 export type WebFetchErrorCode =
-  | "unsupported-url"
-  | "blocked"
-  | "unresolved"
-  | "unreachable"
-  | "too-many-redirects"
-  | "timeout"
+  "unsupported-url" | "blocked" | "unresolved" | "unreachable" | "too-many-redirects" | "timeout"
 
 /** Why a page could not be fetched, worded for the model. */
 export class WebFetchError extends AgentToolPublicError {

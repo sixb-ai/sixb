@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { ConnectorOAuthError } from "@sixb/core"
-import { TiktokApiError, tiktok } from "../src"
+import { tiktok, TiktokApiError } from "../src"
 
 const originalFetch = globalThis.fetch
 const signal = new AbortController().signal
@@ -194,7 +194,9 @@ describe("TikTok Display resources", () => {
       return displayJson({ videos: [{ id: "video-1", comment_count: 3 }] })
     })
 
-    const videos = await (await displayClient()).videos.query({
+    const videos = await (
+      await displayClient()
+    ).videos.query({
       videoIds: ["video-1"],
       fields: ["id", "comment_count"],
     })

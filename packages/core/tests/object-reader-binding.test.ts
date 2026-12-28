@@ -3,8 +3,8 @@ import { emptyGrantIndex } from "../src/authorization"
 import { AuthorizationError } from "../src/authorization/errors"
 import { resolveRuntimeAuthorization } from "../src/execution/authorization"
 import {
-  type AuthorizedObjectReader,
   assertAuthorizedObjectReaderBinding,
+  type AuthorizedObjectReader,
   createAuthorizedObjectReader,
 } from "../src/execution/authorized-object-reader"
 import {
@@ -27,13 +27,13 @@ import { defineObjectType, link, OntologyRegistry, prop } from "../src/ontology"
 import {
   linkBatchKey,
   MAX_OBJECT_READ_FACETS,
+  objectBatchKey,
   type ObjectLinkRow,
   type ObjectQueryCapabilities,
   type ObjectReadExecutionLimits,
   type ObjectReadStorage,
   type ObjectRow,
   type ObjectStorage,
-  objectBatchKey,
 } from "../src/storage"
 
 const projectId = "authorized-object-reader"

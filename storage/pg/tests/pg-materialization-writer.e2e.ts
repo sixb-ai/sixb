@@ -304,18 +304,16 @@ describe("PostgreSQL set-based plan writes", () => {
 
   test("writes staged rows and logs the events materializationEvent describes, in order", async () => {
     const id = "writes-everything"
-    const events = ["d", "e"].map(
-      (primaryId, index): MaterializationWorkRecord => ({
-        kind: "event",
-        recordKey: `event:0:6${index}`,
-        eventKindRank: 0,
-        sortKey: `6${index}`,
-        draft: {
-          type: "object.created",
-          payload: { objectTypeId: "Device", primaryId, changes: {} },
-        },
-      })
-    )
+    const events = ["d", "e"].map((primaryId, index): MaterializationWorkRecord => ({
+      kind: "event",
+      recordKey: `event:0:6${index}`,
+      eventKindRank: 0,
+      sortKey: `6${index}`,
+      draft: {
+        type: "object.created",
+        payload: { objectTypeId: "Device", primaryId, changes: {} },
+      },
+    }))
     const created = ["d", "e"].map((primaryId, index) =>
       plan(
         {

@@ -11,13 +11,7 @@ export type AppSectionId = "console" | "settings"
 
 /** What the session's `access` says whether this person may open. */
 export type SectionAccess =
-  | "console"
-  | "logs"
-  | "members"
-  | "serviceAccounts"
-  | "usage"
-  | "activity"
-  | "branches"
+  "console" | "logs" | "members" | "serviceAccounts" | "usage" | "activity" | "branches"
 
 export interface SectionPageDefinition {
   readonly id: string

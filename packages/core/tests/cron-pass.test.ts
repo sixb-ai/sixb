@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test"
 import type { StoredScheduleTriggeredEvent } from "../src/events"
 import { DomainEventService } from "../src/events"
 import { type MaintenanceFailure, MaintenanceLoop } from "../src/maintenance/loop"
-import { type CronPassInput, cronPass } from "../src/maintenance/passes/cron-pass"
+import { cronPass, type CronPassInput } from "../src/maintenance/passes/cron-pass"
 import { defineSchedule } from "../src/schedules"
 import { InMemoryStorage } from "../src/storage"
 

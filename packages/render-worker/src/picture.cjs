@@ -26,7 +26,11 @@ const MAX_HEIGHT = 4000
 /** How a small picture's WebP is encoded: as sharp as text needs at its size, by eye. */
 const SMALL_QUALITY = 0.85
 const PROTOCOL = "sixb-frame/1"
-const PAGE_OPTIONS = { viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1, reducedMotion: "reduce" }
+const PAGE_OPTIONS = {
+  viewport: { width: 1280, height: 720 },
+  deviceScaleFactor: 1,
+  reducedMotion: "reduce",
+}
 
 const found = { pictures: [], unpictured: [], stalls: [] }
 
@@ -66,7 +70,8 @@ function encoder(browser) {
             if (blob?.type !== "image/webp") throw new Error("this browser does not encode WebP")
             const bytes = new Uint8Array(await blob.arrayBuffer())
             let binary = ""
-            for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000))
+            for (let at = 0; at < bytes.length; at += 0x8000)
+              binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000))
             return btoa(binary)
           },
           { data: png.toString("base64"), width, quality: SMALL_QUALITY }
@@ -99,26 +104,37 @@ async function pictureBoard(tab, board, port, themes, encode) {
   await within(
     step(),
     page.addStyleTag({
-      content: "*, *::before, *::after { transition-duration: 0s !important; transition-delay: 0s !important; }",
+      content:
+        "*, *::before, *::after { transition-duration: 0s !important; transition-delay: 0s !important; }",
     }),
     STEP_MS
   ).catch(() => {})
-  await within(step("fonts"), page.evaluate(() => document.fonts?.ready), STEP_MS).catch(() => {})
+  await within(
+    step("fonts"),
+    page.evaluate(() => document.fonts?.ready),
+    STEP_MS
+  ).catch(() => {})
 
   const pictures = []
   for (const [name, theme] of Object.entries(themes)) {
     const at = step(`in ${name} mode`)
     await within(
       at,
-      page.evaluate(({ protocol, params }) => window.postMessage({ protocol, id: 0, method: "theme", params }, "*"), {
-        protocol: PROTOCOL,
-        params: theme,
-      }),
+      page.evaluate(
+        ({ protocol, params }) =>
+          window.postMessage({ protocol, id: 0, method: "theme", params }, "*"),
+        {
+          protocol: PROTOCOL,
+          params: theme,
+        }
+      ),
       STEP_MS
     )
     await within(
       at,
-      page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))),
+      page.evaluate(
+        () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+      ),
       STEP_MS
     )
     const full = path.join(out, "boards", `${board.id}.${name}.png`)

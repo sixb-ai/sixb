@@ -108,8 +108,7 @@ export interface SixbRuntimeContext extends SixbHostContext {
  * so callers (e.g. projection executors) can map failures to per-row issues.
  */
 export type BatchItemResult<T> =
-  | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly error: Error }
+  { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error }
 
 // Re-export for backward compatibility — canonical definitions live in ontology/registry.ts
 export type { OntologyDocumentInput, OntologySource }
@@ -299,11 +298,10 @@ type PropertyPredicate<
 
 type PropertyWhereClause<TObjectType extends ObjectTypeWithPropertyTokens> =
   HasKnownPropertyIds<TObjectType> extends false
-    ?
-        | ObjectQueryPredicateComparison
-        | ObjectQueryPredicateIn
-        | ObjectQueryPredicateExists
-        | ObjectQueryPredicateContains
+    ? | ObjectQueryPredicateComparison
+      | ObjectQueryPredicateIn
+      | ObjectQueryPredicateExists
+      | ObjectQueryPredicateContains
     : {
         [TPropertyId in TObjectType["properties"][number]["id"]]:
           | PropertyWhereEqualityClause<TObjectType, TPropertyId>
@@ -956,8 +954,9 @@ export interface ObjectReader {
   ): ObjectReadSet<TObjectType>
 }
 
-export interface ObjectByIdHandle<TObjectType extends ObjectTypeWithPropertyTokens>
-  extends ObjectReadByIdHandle<TObjectType> {
+export interface ObjectByIdHandle<
+  TObjectType extends ObjectTypeWithPropertyTokens,
+> extends ObjectReadByIdHandle<TObjectType> {
   vector(profile: VectorProfileName<TObjectType>): ObjectVectorHandle
 
   /** Create or update a link from the current object to a target object. */
@@ -1022,8 +1021,9 @@ export interface ObjectByIdHandle<TObjectType extends ObjectTypeWithPropertyToke
   ): TelemetryChannel<TToken>
 }
 
-export interface ObjectSet<TObjectType extends ObjectTypeWithPropertyTokens>
-  extends ObjectReadSet<TObjectType> {
+export interface ObjectSet<
+  TObjectType extends ObjectTypeWithPropertyTokens,
+> extends ObjectReadSet<TObjectType> {
   /** Upsert object state facts (latest projection). */
   upsert(input: {
     properties: ObjectTypeWriteProperties<TObjectType>

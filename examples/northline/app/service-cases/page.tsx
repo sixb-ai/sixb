@@ -10,9 +10,9 @@ import { SearchField, ViewPills } from "../_components/list-controls"
 import { CaseClockText, PageHeader, QueryState, Section, StatusBadge } from "../_components/ui"
 import type { QueryRow } from "../_lib/query-types"
 import {
-  type CaseView,
   casePath,
   casePriority,
+  type CaseView,
   caseViews,
   inCaseView,
   isCaseOpen,

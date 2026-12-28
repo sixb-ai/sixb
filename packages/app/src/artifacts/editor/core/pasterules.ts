@@ -77,42 +77,40 @@ export function pasteRules(rules: readonly PasteRule[]): EditorPlugin[] {
   let dragSource: HTMLElement | null = null
   let pastedFromEditor = false
   let droppedFromEditor = false
-  return rules.map(
-    (rule): EditorPlugin => ({
-      view: (editor) => {
-        const view = editor.view
-        const dragstart = (event: DragEvent) => {
-          const parent = view.dom.parentElement
-          dragSource = parent?.contains(event.target as globalThis.Node | null) ? parent : null
-        }
-        view.window.addEventListener("dragstart", dragstart)
-        return { destroy: () => view.window.removeEventListener("dragstart", dragstart) }
+  return rules.map((rule): EditorPlugin => ({
+    view: (editor) => {
+      const view = editor.view
+      const dragstart = (event: DragEvent) => {
+        const parent = view.dom.parentElement
+        dragSource = parent?.contains(event.target as globalThis.Node | null) ? parent : null
+      }
+      view.window.addEventListener("dragstart", dragstart)
+      return { destroy: () => view.window.removeEventListener("dragstart", dragstart) }
+    },
+    handleDOMEvents: {
+      drop: (view) => {
+        droppedFromEditor = dragSource === view.dom.parentElement
+        return false
       },
-      handleDOMEvents: {
-        drop: (view) => {
-          droppedFromEditor = dragSource === view.dom.parentElement
-          return false
-        },
-        paste: (_view, event) => {
-          const html = (event as ClipboardEvent).clipboardData?.getData("text/html")
-          pastedFromEditor = !!html?.includes("data-pm-slice")
-          return false
-        },
+      paste: (_view, event) => {
+        const html = (event as ClipboardEvent).clipboardData?.getData("text/html")
+        pastedFromEditor = !!html?.includes("data-pm-slice")
+        return false
       },
-      appendTransaction: (transactions, before, after) => {
-        const first = transactions[0] as Transaction
-        const isPaste = first.getMeta("uiEvent") === "paste" && !pastedFromEditor
-        const isDrop = first.getMeta("uiEvent") === "drop" && !droppedFromEditor
-        if (!isPaste && !isDrop) return null
-        const from = before.doc.content.findDiffStart(after.doc.content)
-        const to = before.doc.content.findDiffEnd(after.doc.content)
-        if (typeof from !== "number" || !to || from === to.b) return null
-        const tr = after.tr
-        if (!run(tr, Math.max(from - 1, 0), to.b - 1, rule) || !tr.steps.length) return null
-        return tr
-      },
-    })
-  )
+    },
+    appendTransaction: (transactions, before, after) => {
+      const first = transactions[0] as Transaction
+      const isPaste = first.getMeta("uiEvent") === "paste" && !pastedFromEditor
+      const isDrop = first.getMeta("uiEvent") === "drop" && !droppedFromEditor
+      if (!isPaste && !isDrop) return null
+      const from = before.doc.content.findDiffStart(after.doc.content)
+      const to = before.doc.content.findDiffEnd(after.doc.content)
+      if (typeof from !== "number" || !to || from === to.b) return null
+      const tr = after.tr
+      if (!run(tr, Math.max(from - 1, 0), to.b - 1, rule) || !tr.steps.length) return null
+      return tr
+    },
+  }))
 }
 
 /** Runs `rule` over the words between `from` and `to`; false when a match refused it. */

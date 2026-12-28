@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test"
 import { createHmac } from "node:crypto"
 import { noopLogger } from "@sixb/core"
 import type { PandaDocWebhookEventContext } from "../src"
-import { pandaDocEventsWebhook, pandadoc } from "../src"
-import { CONTEXT, collect, json, mockFetch } from "./helpers"
+import { pandadoc, pandaDocEventsWebhook } from "../src"
+import { collect, CONTEXT, json, mockFetch } from "./helpers"
 
 type VerifyCtx = Parameters<NonNullable<ReturnType<typeof pandaDocEventsWebhook>["verify"]>>[0]
 type HandleCtx = Parameters<ReturnType<typeof pandaDocEventsWebhook>["handle"]>[0]

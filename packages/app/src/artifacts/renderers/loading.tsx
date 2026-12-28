@@ -1,6 +1,6 @@
 import {
-  type CSSProperties,
   createContext,
+  type CSSProperties,
   type ReactNode,
   useContext,
   useLayoutEffect,

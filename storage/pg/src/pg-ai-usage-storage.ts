@@ -12,6 +12,7 @@ import {
 import { isModelReasoning, normalizeModelProviderIds } from "@sixb/core/models"
 import type { ReadonlyJsonObject, ReadonlyJsonValue } from "@sixb/core/storage"
 import {
+  aggregateAiModelCallUsage,
   type AiModelCallFilesRecord,
   type AiModelCallOperationRecord,
   type AiModelCallUsageInput,
@@ -19,7 +20,6 @@ import {
   type AiUsageExecutionSummary,
   type AiUsageStorage,
   AiUsageStorageError,
-  aggregateAiModelCallUsage,
   type CreateAiModelCallOperationInput,
   type GetAiModelCallFilesInput,
   type GetLatestAiModelCallForExecutionInput,

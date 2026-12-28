@@ -118,11 +118,13 @@ export class SqliteAuthStorage implements AuthStorage {
       assertCompletableDeviceAuthorization(authorization, input)
       const session = createSession(this.db, input.session)
       this.db
-        .query(`
+        .query(
+          `
         UPDATE auth_device_authorizations
         SET status = 'consumed', consumed_at = ?
         WHERE project_id = ? AND id = ? AND status = 'approved'
-      `)
+      `
+        )
         .run(toIso(input.completedAt), input.projectId, input.id)
       return {
         authorization: {

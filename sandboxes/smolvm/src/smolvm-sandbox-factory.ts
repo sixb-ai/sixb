@@ -19,8 +19,9 @@ import { DOCKER_HUB_REGISTRY_HOSTS } from "./network"
 import { probeSmolvm, type SmolvmProbe } from "./preflight"
 import { SmolvmSandbox } from "./smolvm-sandbox"
 
-export interface SmolvmSandboxFactoryOptions<in out TParams extends ParamsConfig = ParamsConfig>
-  extends SandboxConfig<TParams> {
+export interface SmolvmSandboxFactoryOptions<
+  in out TParams extends ParamsConfig = ParamsConfig,
+> extends SandboxConfig<TParams> {
   /**
    * Image the VM boots from: a local `docker save` archive (`.tar`, boots offline), a registry
    * reference (pulled at boot; add its hosts to `registryHosts`), or `null` for a bare machine
@@ -56,9 +57,9 @@ const DEFAULT_BIN = "smolvm"
  * and call create(options) for each run. Host availability is probed once,
  * lazily, on the first create.
  */
-export class SmolvmSandboxFactory<const TParams extends ParamsConfig = Record<never, never>>
-  implements SandboxFactory<TParams>
-{
+export class SmolvmSandboxFactory<
+  const TParams extends ParamsConfig = Record<never, never>,
+> implements SandboxFactory<TParams> {
   /** A root forwarder in the guest adds them; commands run unprivileged. Needs Bun or Node. */
   readonly supportsRequestCredentials = true
   readonly configuration: SandboxConfig<TParams>

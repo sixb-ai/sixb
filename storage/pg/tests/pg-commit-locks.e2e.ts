@@ -189,49 +189,49 @@ test("runs again a commit PostgreSQL ended to break a deadlock", async () => {
 // The delete leaves the source of the link unlocked, so the link itself has to hold it back: the
 // commit would go on, for what it reads next, from an expectation that no longer holds. Removal
 // proof: drop `FOR KEY SHARE` from `effectiveLinkLastCommits`, or from `readEffectiveLinkScopes`.
-test.each([
-  "link",
-  "scope",
-] as const)("holds the %s a commit expects from the delete of its target", async (expects) => {
-  await writer(storage, "seed").commit([create("a"), create("b")])
-  await writer(storage, "link").commit([linkTo("a", "b")])
-  const ref = { source: deviceRef("a"), linkId: "peers", target: deviceRef("b") }
-  const scope = { source: ref.source, linkId: ref.linkId }
-  const { links, linkScopes } = await storage.ontology.materializations.readState({
-    projectId: PROJECT,
-    objects: [],
-    links: [ref],
-    linkScopes: [scope],
-  })
-  const { lastCommitId } = links[0]!.effective!
-  const { fingerprint } = linkScopes[0]!
-
-  const paused = pauseBefore(storage, "finalize")
-  const expecting = writer(paused.storage, "expecting").materializer.edits.commit({
-    mode: "atomic",
-    source: { kind: "runtime", requestId: "expecting" },
-    operations: [rename("a", "expecting")],
-    expectedObjects: [],
-    expectedLinks: expects === "link" ? [{ ref, exists: true, lastCommitId }] : [],
-    expectedLinkScopes: expects === "scope" ? [{ ...scope, fingerprint }] : [],
-  })
-  await paused.reached
-
-  let deleted = false
-  const deleting = writer(storage, "deleting")
-    .commit([remove("b")])
-    .then(() => {
-      deleted = true
+test.each(["link", "scope"] as const)(
+  "holds the %s a commit expects from the delete of its target",
+  async (expects) => {
+    await writer(storage, "seed").commit([create("a"), create("b")])
+    await writer(storage, "link").commit([linkTo("a", "b")])
+    const ref = { source: deviceRef("a"), linkId: "peers", target: deviceRef("b") }
+    const scope = { source: ref.source, linkId: ref.linkId }
+    const { links, linkScopes } = await storage.ontology.materializations.readState({
+      projectId: PROJECT,
+      objects: [],
+      links: [ref],
+      linkScopes: [scope],
     })
-  await waitForLockWait(test_.connectionString, deleting)
-  expect(deleted).toBe(false)
+    const { lastCommitId } = links[0]!.effective!
+    const { fingerprint } = linkScopes[0]!
 
-  paused.release()
-  await expect(expecting).resolves.toMatchObject({ created: true })
-  await deleting
-  expect(await names()).toEqual({ a: "expecting" })
-  expect(await sql`SELECT 1 FROM links`).toHaveLength(0)
-})
+    const paused = pauseBefore(storage, "finalize")
+    const expecting = writer(paused.storage, "expecting").materializer.edits.commit({
+      mode: "atomic",
+      source: { kind: "runtime", requestId: "expecting" },
+      operations: [rename("a", "expecting")],
+      expectedObjects: [],
+      expectedLinks: expects === "link" ? [{ ref, exists: true, lastCommitId }] : [],
+      expectedLinkScopes: expects === "scope" ? [{ ...scope, fingerprint }] : [],
+    })
+    await paused.reached
+
+    let deleted = false
+    const deleting = writer(storage, "deleting")
+      .commit([remove("b")])
+      .then(() => {
+        deleted = true
+      })
+    await waitForLockWait(test_.connectionString, deleting)
+    expect(deleted).toBe(false)
+
+    paused.release()
+    await expect(expecting).resolves.toMatchObject({ created: true })
+    await deleting
+    expect(await names()).toEqual({ a: "expecting" })
+    expect(await sql`SELECT 1 FROM links`).toHaveLength(0)
+  }
+)
 
 // The first commit finds no `a` to lock, then another creates it: unlocked, `a` could go while the
 // first commit links it. Removal proof: drop `assertStillAbsent` from `streamState`, and the delete

@@ -18,8 +18,8 @@ import { nonEmpty, resource } from "../../validation"
 import {
   accepted,
   folderPath,
-  mailBytes,
   mailboxPath,
+  mailBytes,
   mailHeaders,
   mailPages,
   mailQuery,

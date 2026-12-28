@@ -1,14 +1,14 @@
 import {
   MAX_VOLUME,
+  videoChapters,
   type VideoClip,
   type VideoComposition,
   type VideoFileTimeline,
   type VideoScene,
-  type VideoTarget,
-  type VideoText,
-  videoChapters,
   videoSceneLength,
+  type VideoTarget,
   videoTarget,
+  type VideoText,
 } from "@sixb/core/artifacts/live"
 import { Button, Slider, Switch } from "@sixb/ui/components"
 import { cn } from "@sixb/ui/lib/utils"

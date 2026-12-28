@@ -25,8 +25,8 @@ import {
 import type { DuckLakeStorageOptions } from "../types"
 import { localCatalogCoordinationKey } from "./catalog-key"
 import {
-  type ApplyDatasetRowsResult,
   applyDatasetRowsFromRelation,
+  type ApplyDatasetRowsResult,
   assertDatasetWriteMode,
   type CommitRowCount,
   LARGE_TABLE_ROWS,
@@ -73,8 +73,10 @@ export interface DuckLakeCommitDatasetVersionInput {
   ): Promise<ApplyDatasetRowsResult>
 }
 
-interface DuckLakeCommitVersionOutcomeInput
-  extends Omit<DuckLakeCommitDatasetVersionInput, "expectedLatestVersionId" | "mode"> {
+interface DuckLakeCommitVersionOutcomeInput extends Omit<
+  DuckLakeCommitDatasetVersionInput,
+  "expectedLatestVersionId" | "mode"
+> {
   readonly mode: DatasetWriteMode | "merge"
   readonly expectedLatestVersionId?: string | null
   readonly allowInitialNoOp?: boolean

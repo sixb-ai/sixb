@@ -1,7 +1,6 @@
 import { describe, expect, setSystemTime, test } from "bun:test"
 import {
   col,
-  type DomainEventLog,
   defineAction,
   defineConnector,
   defineDataset,
@@ -13,6 +12,7 @@ import {
   defineWebhook,
   defineWorkflow,
   defineWorkflowStep,
+  type DomainEventLog,
   events,
   InMemoryBlobStorage,
   InMemoryBroker,

@@ -18,108 +18,52 @@ import workflowRunOutputSql from "./migrations/002-workflow-run-output.sql" with
 import mergeSyncRunsSql from "./migrations/003-merge-sync-runs.sql" with { type: "text" }
 import executionsSql from "./migrations/004-executions.sql" with { type: "text" }
 import workflowExecutionsSql from "./migrations/005-workflow-executions.sql" with { type: "text" }
-import narrowOntologySourceRootIndexSql from "./migrations/006-narrow-ontology-source-root-index.sql" with {
-  type: "text",
-}
+import narrowOntologySourceRootIndexSql from "./migrations/006-narrow-ontology-source-root-index.sql" with { type: "text" }
 import splitOverridesSql from "./migrations/007-split-overrides.sql" with { type: "text" }
 import actionExecutionsSql from "./migrations/008-action-executions.sql" with { type: "text" }
 import agentExecutionsSql from "./migrations/009-agent-executions.sql" with { type: "text" }
-import aiUsageAccountingFoundationSql from "./migrations/010-ai-usage-accounting-foundation.sql" with {
-  type: "text",
-}
+import aiUsageAccountingFoundationSql from "./migrations/010-ai-usage-accounting-foundation.sql" with { type: "text" }
 import syncFailureRecordSql from "./migrations/011-sync-failure-record.sql" with { type: "text" }
-import pipelineFailureRecordSql from "./migrations/012-pipeline-failure-record.sql" with {
-  type: "text",
-}
-import workflowFailureRecordSql from "./migrations/013-workflow-failure-record.sql" with {
-  type: "text",
-}
+import pipelineFailureRecordSql from "./migrations/012-pipeline-failure-record.sql" with { type: "text" }
+import workflowFailureRecordSql from "./migrations/013-workflow-failure-record.sql" with { type: "text" }
 import agentFailureRecordSql from "./migrations/014-agent-failure-record.sql" with { type: "text" }
-import projectionFailureRecordSql from "./migrations/015-projection-failure-record.sql" with {
-  type: "text",
-}
-import webhookRunFailureRecordSql from "./migrations/016-webhook-run-failure-record.sql" with {
-  type: "text",
-}
-import actionFailureRecordSql from "./migrations/017-action-failure-record.sql" with {
-  type: "text",
-}
-import ontologyOutboxFailureRecordSql from "./migrations/018-ontology-outbox-failure-record.sql" with {
-  type: "text",
-}
-import webhookDeliveryFailureRecordSql from "./migrations/019-webhook-delivery-failure-record.sql" with {
-  type: "text",
-}
-import dropRunUsageProjectionsSql from "./migrations/020-drop-run-usage-projections.sql" with {
-  type: "text",
-}
-import syncPipelineExecutionsSql from "./migrations/021-sync-pipeline-executions.sql" with {
-  type: "text",
-}
-import projectionExecutionsSql from "./migrations/022-projection-executions.sql" with {
-  type: "text",
-}
+import projectionFailureRecordSql from "./migrations/015-projection-failure-record.sql" with { type: "text" }
+import webhookRunFailureRecordSql from "./migrations/016-webhook-run-failure-record.sql" with { type: "text" }
+import actionFailureRecordSql from "./migrations/017-action-failure-record.sql" with { type: "text" }
+import ontologyOutboxFailureRecordSql from "./migrations/018-ontology-outbox-failure-record.sql" with { type: "text" }
+import webhookDeliveryFailureRecordSql from "./migrations/019-webhook-delivery-failure-record.sql" with { type: "text" }
+import dropRunUsageProjectionsSql from "./migrations/020-drop-run-usage-projections.sql" with { type: "text" }
+import syncPipelineExecutionsSql from "./migrations/021-sync-pipeline-executions.sql" with { type: "text" }
+import projectionExecutionsSql from "./migrations/022-projection-executions.sql" with { type: "text" }
 import webhookExecutionsSql from "./migrations/023-webhook-executions.sql" with { type: "text" }
-import ontologyCommitExecutionsSql from "./migrations/024-ontology-commit-executions.sql" with {
-  type: "text",
-}
-import connectorConnectionsSql from "./migrations/025-connector-connections.sql" with {
-  type: "text",
-}
+import ontologyCommitExecutionsSql from "./migrations/024-ontology-commit-executions.sql" with { type: "text" }
+import connectorConnectionsSql from "./migrations/025-connector-connections.sql" with { type: "text" }
 import aiCostAccountingSql from "./migrations/026-ai-cost-accounting.sql" with { type: "text" }
-import agentContextCheckpointsSql from "./migrations/027-agent-context-checkpoints.sql" with {
-  type: "text",
-}
-import objectOverrideEditTimesSql from "./migrations/028-object-override-edit-times.sql" with {
-  type: "text",
-}
+import agentContextCheckpointsSql from "./migrations/027-agent-context-checkpoints.sql" with { type: "text" }
+import objectOverrideEditTimesSql from "./migrations/028-object-override-edit-times.sql" with { type: "text" }
 import modelAccountingSql from "./migrations/029-model-accounting.sql" with { type: "text" }
 import aiUsageLimitsSql from "./migrations/030-ai-usage-limits.sql" with { type: "text" }
 import subagentRunsSql from "./migrations/031-subagent-runs.sql" with { type: "text" }
-import conversationRunSpecSql from "./migrations/032-conversation-run-spec.sql" with {
-  type: "text",
-}
-import retireAgentDefinitionsSql from "./migrations/033-retire-agent-definitions.sql" with {
-  type: "text",
-}
-import deviceAuthorizationsSql from "./migrations/034-device-authorizations.sql" with {
-  type: "text",
-}
+import conversationRunSpecSql from "./migrations/032-conversation-run-spec.sql" with { type: "text" }
+import retireAgentDefinitionsSql from "./migrations/033-retire-agent-definitions.sql" with { type: "text" }
+import deviceAuthorizationsSql from "./migrations/034-device-authorizations.sql" with { type: "text" }
 import shareGrantsSql from "./migrations/035-share-grants.sql" with { type: "text" }
 import shareSessionsSql from "./migrations/036-share-sessions.sql" with { type: "text" }
-import projectionSourceRootsSql from "./migrations/039-projection-source-roots.sql" with {
-  type: "text",
-}
-import agentThreadWorkspacesSql from "./migrations/041-agent-thread-workspaces.sql" with {
-  type: "text",
-}
+import projectionSourceRootsSql from "./migrations/039-projection-source-roots.sql" with { type: "text" }
+import agentThreadWorkspacesSql from "./migrations/041-agent-thread-workspaces.sql" with { type: "text" }
 import vectorProfilesSql from "./migrations/042-vector-profiles.sql" with { type: "text" }
 import vectorIndexingSql from "./migrations/043-vector-indexing.sql" with { type: "text" }
 import vectorBatchingSql from "./migrations/044-vector-batching.sql" with { type: "text" }
-import agentThreadSandboxStateSql from "./migrations/045-agent-thread-sandbox-state.sql" with {
-  type: "text",
-}
-import workflowInterventionPrincipalsSql from "./migrations/046-workflow-intervention-principals.sql" with {
-  type: "text",
-}
-import ontologyCommitAttributionSql from "./migrations/047-ontology-commit-attribution.sql" with {
-  type: "text",
-}
+import agentThreadSandboxStateSql from "./migrations/045-agent-thread-sandbox-state.sql" with { type: "text" }
+import workflowInterventionPrincipalsSql from "./migrations/046-workflow-intervention-principals.sql" with { type: "text" }
+import ontologyCommitAttributionSql from "./migrations/047-ontology-commit-attribution.sql" with { type: "text" }
 import nativeSessionsSql from "./migrations/049-native-sessions.sql" with { type: "text" }
-import directoryGroupMembershipsSql from "./migrations/050-directory-group-memberships.sql" with {
-  type: "text",
-}
-import projectionRunSupersessionSql from "./migrations/051-projection-run-supersession.sql" with {
-  type: "text",
-}
-import compactSourceStorageSql from "./migrations/052-compact-source-storage.sql" with {
-  type: "text",
-}
+import directoryGroupMembershipsSql from "./migrations/050-directory-group-memberships.sql" with { type: "text" }
+import projectionRunSupersessionSql from "./migrations/051-projection-run-supersession.sql" with { type: "text" }
+import compactSourceStorageSql from "./migrations/052-compact-source-storage.sql" with { type: "text" }
 import replacementPlansSql from "./migrations/053-replacement-plans.sql" with { type: "text" }
 import slimOntologyOutboxSql from "./migrations/054-slim-ontology-outbox.sql" with { type: "text" }
-import objectQueryPreparationSql from "./migrations/055-object-query-preparation.sql" with {
-  type: "text",
-}
+import objectQueryPreparationSql from "./migrations/055-object-query-preparation.sql" with { type: "text" }
 import commitTouchesSql from "./migrations/056-commit-touches.sql" with { type: "text" }
 import audioTranscriptionSql from "./migrations/057-audio-transcription.sql" with { type: "text" }
 import rerankingModelKindSql from "./migrations/058-reranking-model-kind.sql" with { type: "text" }
@@ -584,95 +528,55 @@ interface PostgresMigrationRow {
   readonly finished_at: Date | string | null
 }
 
-import executionRequesterGroupsSql from "./migrations/037-execution-requester-groups.sql" with {
-  type: "text",
-}
-import outboxPublicationOrderSql from "./migrations/038-outbox-publication-order.sql" with {
-  type: "text",
-}
+import executionRequesterGroupsSql from "./migrations/037-execution-requester-groups.sql" with { type: "text" }
+import outboxPublicationOrderSql from "./migrations/038-outbox-publication-order.sql" with { type: "text" }
 
-import connectorOptionalPkceSql from "./migrations/040-connector-optional-pkce.sql" with {
-  type: "text",
-}
+import connectorOptionalPkceSql from "./migrations/040-connector-optional-pkce.sql" with { type: "text" }
 import fileUploadSessionsSql from "./migrations/048-file-upload-sessions.sql" with { type: "text" }
 import fileDownloadGrantsSql from "./migrations/059-file-download-grants.sql" with { type: "text" }
-import drainedSourceVersionsSql from "./migrations/060-drained-source-versions.sql" with {
-  type: "text",
-}
+import drainedSourceVersionsSql from "./migrations/060-drained-source-versions.sql" with { type: "text" }
 import terminalActionRunsSql from "./migrations/061-terminal-action-runs.sql" with { type: "text" }
 import dropAuthAudienceSql from "./migrations/062-drop-auth-audience.sql" with { type: "text" }
 import artifactsSql from "./migrations/063-artifacts.sql" with { type: "text" }
-import dropOutputDiagnosticsSql from "./migrations/064-drop-output-diagnostics.sql" with {
-  type: "text",
-}
-import planWorkPayloadStatisticsSql from "./migrations/065-plan-work-payload-statistics.sql" with {
-  type: "text",
-}
+import dropOutputDiagnosticsSql from "./migrations/064-drop-output-diagnostics.sql" with { type: "text" }
+import planWorkPayloadStatisticsSql from "./migrations/065-plan-work-payload-statistics.sql" with { type: "text" }
 import activitySql from "./migrations/066-activity.sql" with { type: "text" }
 import activityTimelineSql from "./migrations/067-activity-timeline.sql" with { type: "text" }
-import activityInteractionsSql from "./migrations/068-activity-interactions.sql" with {
-  type: "text",
-}
+import activityInteractionsSql from "./migrations/068-activity-interactions.sql" with { type: "text" }
 import artifactKindsSql from "./migrations/069-artifact-kinds.sql" with { type: "text" }
 import artifactStateSql from "./migrations/070-artifact-state.sql" with { type: "text" }
-import agentThreadParticipantsSql from "./migrations/071-agent-thread-participants.sql" with {
-  type: "text",
-}
-import forkedContextCheckpointsSql from "./migrations/072-forked-context-checkpoints.sql" with {
-  type: "text",
-}
+import agentThreadParticipantsSql from "./migrations/071-agent-thread-participants.sql" with { type: "text" }
+import forkedContextCheckpointsSql from "./migrations/072-forked-context-checkpoints.sql" with { type: "text" }
 import uniqueValuesSql from "./migrations/073-unique-values.sql" with { type: "text" }
-import generatedMediaUsageSql from "./migrations/074-generated-media-usage.sql" with {
-  type: "text",
-}
+import generatedMediaUsageSql from "./migrations/074-generated-media-usage.sql" with { type: "text" }
 import modelCallFilesSql from "./migrations/075-model-call-files.sql" with { type: "text" }
 import agentMemorySql from "./migrations/076-agent-memory.sql" with { type: "text" }
 import artifactThreadsSql from "./migrations/077-artifact-threads.sql" with { type: "text" }
 import agentApprovalsSql from "./migrations/078-agent-approvals.sql" with { type: "text" }
-import agentApprovalResumeSql from "./migrations/079-agent-approval-resume.sql" with {
-  type: "text",
-}
+import agentApprovalResumeSql from "./migrations/079-agent-approval-resume.sql" with { type: "text" }
 import subagentThreadsSql from "./migrations/080-subagent-threads.sql" with { type: "text" }
 import subagentQuestionsSql from "./migrations/081-subagent-questions.sql" with { type: "text" }
-import agentRunCancelRequestsSql from "./migrations/082-agent-run-cancel-requests.sql" with {
-  type: "text",
-}
+import agentRunCancelRequestsSql from "./migrations/082-agent-run-cancel-requests.sql" with { type: "text" }
 import agentThreadRunsOnSql from "./migrations/083-agent-thread-runs-on.sql" with { type: "text" }
 import agentTokenRatesSql from "./migrations/084-agent-token-rates.sql" with { type: "text" }
-import agentComputerSessionsSql from "./migrations/085-agent-computer-sessions.sql" with {
-  type: "text",
-}
+import agentComputerSessionsSql from "./migrations/085-agent-computer-sessions.sql" with { type: "text" }
 import partitionObjectsSql from "./migrations/086-partition-objects.sql" with { type: "text" }
-import agentComputerBackgroundCommandsSql from "./migrations/087-agent-computer-background-commands.sql" with {
-  type: "text",
-}
+import agentComputerBackgroundCommandsSql from "./migrations/087-agent-computer-background-commands.sql" with { type: "text" }
 import webSearchModelKindSql from "./migrations/088-web-search-model-kind.sql" with { type: "text" }
-import maintenanceHeartbeatsSql from "./migrations/089-maintenance-heartbeats.sql" with {
-  type: "text",
-}
+import maintenanceHeartbeatsSql from "./migrations/089-maintenance-heartbeats.sql" with { type: "text" }
 import lakeRetentionRunsSql from "./migrations/090-lake-retention-runs.sql" with { type: "text" }
 import datasetIngestInboxSql from "./migrations/091-dataset-ingest-inbox.sql" with { type: "text" }
 import runRecoverySql from "./migrations/092-run-recovery.sql" with { type: "text" }
-import webhookAndProjectionLeasesSql from "./migrations/093-webhook-and-projection-leases.sql" with {
-  type: "text",
-}
-import artifactBoardPreviewsSql from "./migrations/094-artifact-board-previews.sql" with {
-  type: "text",
-}
-import artifactOpenVersionsSql from "./migrations/095-artifact-open-versions.sql" with {
-  type: "text",
-}
+import webhookAndProjectionLeasesSql from "./migrations/093-webhook-and-projection-leases.sql" with { type: "text" }
+import artifactBoardPreviewsSql from "./migrations/094-artifact-board-previews.sql" with { type: "text" }
+import artifactOpenVersionsSql from "./migrations/095-artifact-open-versions.sql" with { type: "text" }
 import artifactDocumentsSql from "./migrations/096-artifact-documents.sql" with { type: "text" }
 import artifactFrameFilesSql from "./migrations/097-artifact-frame-files.sql" with { type: "text" }
 import artifactCommentsSql from "./migrations/098-artifact-comments.sql" with { type: "text" }
 import objectArtifactRefsSql from "./migrations/099-object-artifact-refs.sql" with { type: "text" }
 import sharedLinkGuestsSql from "./migrations/100-shared-link-guests.sql" with { type: "text" }
-import connectorConnectionOwnersSql from "./migrations/101-connector-connection-owners.sql" with {
-  type: "text",
-}
-import userSuspensionSourceSql from "./migrations/102-user-suspension-source.sql" with {
-  type: "text",
-}
+import connectorConnectionOwnersSql from "./migrations/101-connector-connection-owners.sql" with { type: "text" }
+import userSuspensionSourceSql from "./migrations/102-user-suspension-source.sql" with { type: "text" }
 import scriptExecutionsSql from "./migrations/103-script-executions.sql" with { type: "text" }
 import artifactPdfsSql from "./migrations/104-artifact-pdfs.sql" with { type: "text" }
 import guestCommentLinksSql from "./migrations/105-guest-comment-links.sql" with { type: "text" }
@@ -682,110 +586,56 @@ import agentThreadReadsSql from "./migrations/108-agent-thread-reads.sql" with {
 import syncRunConnectionsSql from "./migrations/109-sync-run-connections.sql" with { type: "text" }
 import videoArtifactsSql from "./migrations/110-video-artifacts.sql" with { type: "text" }
 import artifactMediaSql from "./migrations/111-artifact-media.sql" with { type: "text" }
-import artifactVideoRendersSql from "./migrations/112-artifact-video-renders.sql" with {
-  type: "text",
-}
+import artifactVideoRendersSql from "./migrations/112-artifact-video-renders.sql" with { type: "text" }
 import videoGenerationSql from "./migrations/113-video-generation.sql" with { type: "text" }
-import artifactVideoExportAsksSql from "./migrations/114-artifact-video-export-asks.sql" with {
-  type: "text",
-}
-import agentMessageArtifactContextSql from "./migrations/115-agent-message-artifact-context.sql" with {
-  type: "text",
-}
+import artifactVideoExportAsksSql from "./migrations/114-artifact-video-export-asks.sql" with { type: "text" }
+import agentMessageArtifactContextSql from "./migrations/115-agent-message-artifact-context.sql" with { type: "text" }
 import agentTurnVectorsSql from "./migrations/116-agent-turn-vectors.sql" with { type: "text" }
-import branchCopyExecutionsSql from "./migrations/117-branch-copy-executions.sql" with {
-  type: "text",
-}
-import skippedActionEffectsSql from "./migrations/118-skipped-action-effects.sql" with {
-  type: "text",
-}
+import branchCopyExecutionsSql from "./migrations/117-branch-copy-executions.sql" with { type: "text" }
+import skippedActionEffectsSql from "./migrations/118-skipped-action-effects.sql" with { type: "text" }
 import hostedBranchesSql from "./migrations/119-hosted-branches.sql" with { type: "text" }
-import hostedBranchNamespacesSql from "./migrations/120-hosted-branch-namespaces.sql" with {
-  type: "text",
-}
+import hostedBranchNamespacesSql from "./migrations/120-hosted-branch-namespaces.sql" with { type: "text" }
 import ontologyTypeShapesSql from "./migrations/121-ontology-type-shapes.sql" with { type: "text" }
-import ontologyMigrateExecutionsSql from "./migrations/122-ontology-migrate-executions.sql" with {
-  type: "text",
-}
-import ontologyMigrationRunsSql from "./migrations/123-ontology-migration-runs.sql" with {
-  type: "text",
-}
-import ontologyMigrationStagedValuesSql from "./migrations/124-ontology-migration-staged-values.sql" with {
-  type: "text",
-}
-import compactReplacementPlansSql from "./migrations/125-compact-replacement-plans.sql" with {
-  type: "text",
-}
+import ontologyMigrateExecutionsSql from "./migrations/122-ontology-migrate-executions.sql" with { type: "text" }
+import ontologyMigrationRunsSql from "./migrations/123-ontology-migration-runs.sql" with { type: "text" }
+import ontologyMigrationStagedValuesSql from "./migrations/124-ontology-migration-staged-values.sql" with { type: "text" }
+import compactReplacementPlansSql from "./migrations/125-compact-replacement-plans.sql" with { type: "text" }
 import dropRuleStatesSql from "./migrations/126-drop-rule-states.sql" with { type: "text" }
-import dropWorkflowInterventionsSql from "./migrations/127-drop-workflow-interventions.sql" with {
-  type: "text",
-}
+import dropWorkflowInterventionsSql from "./migrations/127-drop-workflow-interventions.sql" with { type: "text" }
 import artifactAccessSql from "./migrations/128-artifact-access.sql" with { type: "text" }
 import artifactLinksSql from "./migrations/129-artifact-links.sql" with { type: "text" }
 import workflowRunWaitsSql from "./migrations/130-workflow-run-waits.sql" with { type: "text" }
 import workflowDefinitionsSql from "./migrations/131-workflow-definitions.sql" with { type: "text" }
-import workflowNodeAttemptsSql from "./migrations/132-workflow-node-attempts.sql" with {
-  type: "text",
-}
-import workflowConcurrencyKeysSql from "./migrations/133-workflow-concurrency-keys.sql" with {
-  type: "text",
-}
-import workflowNodeConditionsSql from "./migrations/134-workflow-node-conditions.sql" with {
-  type: "text",
-}
+import workflowNodeAttemptsSql from "./migrations/132-workflow-node-attempts.sql" with { type: "text" }
+import workflowConcurrencyKeysSql from "./migrations/133-workflow-concurrency-keys.sql" with { type: "text" }
+import workflowNodeConditionsSql from "./migrations/134-workflow-node-conditions.sql" with { type: "text" }
 import workflowChildrenSql from "./migrations/135-workflow-children.sql" with { type: "text" }
 import workflowRunRetriesSql from "./migrations/136-workflow-run-retries.sql" with { type: "text" }
-import syncPipelineRunJoinsSql from "./migrations/137-sync-pipeline-run-joins.sql" with {
-  type: "text",
-}
-import linksFullKeyIndexesSql from "./migrations/138-links-full-key-indexes.sql" with {
-  type: "text",
-}
+import syncPipelineRunJoinsSql from "./migrations/137-sync-pipeline-run-joins.sql" with { type: "text" }
+import linksFullKeyIndexesSql from "./migrations/138-links-full-key-indexes.sql" with { type: "text" }
 import runClaimsSql from "./migrations/139-run-claims.sql" with { type: "text" }
 import jobsSql from "./migrations/140-jobs.sql" with { type: "text" }
-import simulatedActionWritebacksSql from "./migrations/141-simulated-action-writebacks.sql" with {
-  type: "text",
-}
-import actionRunSimulationsSql from "./migrations/142-action-run-simulations.sql" with {
-  type: "text",
-}
-import workflowRunSimulationsSql from "./migrations/143-workflow-run-simulations.sql" with {
-  type: "text",
-}
-import projectionRunsOneAtATimeSql from "./migrations/144-projection-runs-one-at-a-time.sql" with {
-  type: "text",
-}
-import sourceAssertionRevisionsSql from "./migrations/145-source-assertion-revisions.sql" with {
-  type: "text",
-}
+import simulatedActionWritebacksSql from "./migrations/141-simulated-action-writebacks.sql" with { type: "text" }
+import actionRunSimulationsSql from "./migrations/142-action-run-simulations.sql" with { type: "text" }
+import workflowRunSimulationsSql from "./migrations/143-workflow-run-simulations.sql" with { type: "text" }
+import projectionRunsOneAtATimeSql from "./migrations/144-projection-runs-one-at-a-time.sql" with { type: "text" }
+import sourceAssertionRevisionsSql from "./migrations/145-source-assertion-revisions.sql" with { type: "text" }
 import sourceRootHashesSql from "./migrations/146-source-root-hashes.sql" with { type: "text" }
 import runClaimKeysSql from "./migrations/147-run-claim-keys.sql" with { type: "text" }
 import workWakeupsSql from "./migrations/148-work-wakeups.sql" with { type: "text" }
 import sourceApplicationsSql from "./migrations/149-source-applications.sql" with { type: "text" }
-import projectionChunkCommitsSql from "./migrations/150-projection-chunk-commits.sql" with {
-  type: "text",
-}
-import dropReplacementPlansSql from "./migrations/151-drop-replacement-plans.sql" with {
-  type: "text",
-}
+import projectionChunkCommitsSql from "./migrations/150-projection-chunk-commits.sql" with { type: "text" }
+import dropReplacementPlansSql from "./migrations/151-drop-replacement-plans.sql" with { type: "text" }
 import telemetryWritersSql from "./migrations/152-telemetry-writers.sql" with { type: "text" }
-import linkSourceRowIndexesSql from "./migrations/153-link-source-row-indexes.sql" with {
-  type: "text",
-}
+import linkSourceRowIndexesSql from "./migrations/153-link-source-row-indexes.sql" with { type: "text" }
 import eventLogSql from "./migrations/154-event-log.sql" with { type: "text" }
 import eventLogUpgradeSql from "./migrations/155-event-log-upgrade.sql" with { type: "text" }
 import runLogsSql from "./migrations/156-run-logs.sql" with { type: "text" }
 import brokerSql from "./migrations/157-broker.sql" with { type: "text" }
 import hostedBranchCopiesSql from "./migrations/158-hosted-branch-copies.sql" with { type: "text" }
 import branchCopyLoginsSql from "./migrations/159-branch-copy-logins.sql" with { type: "text" }
-import branchesWithoutSandboxesSql from "./migrations/160-branches-without-sandboxes.sql" with {
-  type: "text",
-}
-import linkOverrideIndexesSql from "./migrations/161-link-override-indexes.sql" with {
-  type: "text",
-}
-import artifactCommentEditsSql from "./migrations/162-artifact-comment-edits.sql" with {
-  type: "text",
-}
+import branchesWithoutSandboxesSql from "./migrations/160-branches-without-sandboxes.sql" with { type: "text" }
+import linkOverrideIndexesSql from "./migrations/161-link-override-indexes.sql" with { type: "text" }
+import artifactCommentEditsSql from "./migrations/162-artifact-comment-edits.sql" with { type: "text" }
 import agentRunUploadsSql from "./migrations/163-agent-run-uploads.sql" with { type: "text" }
 import artifactHistorySql from "./migrations/164-artifact-history.sql" with { type: "text" }

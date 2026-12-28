@@ -11,11 +11,11 @@ import {
   OntologyNotFoundError,
   OntologyValidationError,
 } from "./errors"
-import { type ComputedPropertyEvaluator, compileComputedProperties } from "./formulas/evaluate"
+import { compileComputedProperties, type ComputedPropertyEvaluator } from "./formulas/evaluate"
 import type { ObjectTypeWithPropertyTokens } from "./tokens"
 import { createLinkTokenMap, createPropertyTokenMap } from "./tokens"
 import type { ObjectType, Property, Schema, ValueType } from "./types"
-import { type UniquePropertyDefinition, uniquePropertiesOf } from "./unique-values"
+import { uniquePropertiesOf, type UniquePropertyDefinition } from "./unique-values"
 import {
   findPrimitiveSchema,
   validatePrimaryProperties,

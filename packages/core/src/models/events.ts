@@ -36,14 +36,7 @@ export function normalizeModelProviderIds(value: unknown): ModelProviderIds {
 }
 
 export type ModelFinishReason =
-  | "stop"
-  | "length"
-  | "content-filter"
-  | "tool-calls"
-  | "pause"
-  | "error"
-  | "other"
-  | "unknown"
+  "stop" | "length" | "content-filter" | "tool-calls" | "pause" | "error" | "other" | "unknown"
 
 export interface ModelUsage {
   /** Audio content duration in milliseconds, rounded to the nearest millisecond. Not billed duration. */

@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test"
 import {
   col,
-  type DomainEvent,
   defineConnector,
   defineDataset,
   definePipeline,
   defineSync,
+  type DomainEvent,
   events,
 } from "../src"
 import { buildEventSelectorPredicate, eventSelectorSpec } from "../src/events"

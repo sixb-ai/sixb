@@ -688,14 +688,16 @@ describe("claiming from a backlog", () => {
       // Rows only: each run's execution is left out, which no claim reads.
       db.exec("PRAGMA foreign_keys = OFF")
       const queuedAt = new Date(Date.now() - 60_000).toISOString()
-      db.query(`
+      db.query(
+        `
         WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < 4000)
         INSERT INTO workflow_runs (project_id, id, execution_id, workflow_id, status, input,
           queued_at, started_at, attempt, concurrency_key)
         SELECT 'inbox', printf('change-%05d', n), 'execution-' || n, 'classify-thread', 'queued',
           '{}', ?1, ?1, 0, 'thread-' || n
         FROM numbers
-      `).run(queuedAt)
+      `
+      ).run(queuedAt)
 
       const claimed: (string | undefined)[] = []
       for (let claim = 0; claim < 3; claim += 1) {

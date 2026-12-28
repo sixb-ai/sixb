@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { type Contact, type ContactsSurface, MicrosoftApiError, microsoft } from "../src"
+import { type Contact, type ContactsSurface, microsoft, MicrosoftApiError } from "../src"
 
 // Explicit opt-in against a dedicated test mailbox. The test writes uniquely named folders and
 // contacts, verifies the paths this connector relies on beyond Graph's examples (the default

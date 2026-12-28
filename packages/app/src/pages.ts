@@ -3,20 +3,13 @@
  * open their sections and carry the project's `toolViews` to every chat. Imported only by the
  * generated app; app code never imports them.
  */
-export {
-  AgentThreadRedirect,
-  ThreadPage,
-  ThreadsPage,
-} from "./agent/thread-pages"
+export { AgentThreadRedirect, ThreadPage, ThreadsPage } from "./agent/thread-pages"
 export { AgentToolViewsProvider } from "./agent/tool-views/registry"
 export { ArtifactPage } from "./artifacts/artifact-page"
 export { ArtifactsPage } from "./artifacts/gallery"
 export { ConsoleActionRunPage } from "./pages/console/action-run"
 export { ConsoleBranchesPage } from "./pages/console/branches/branches"
-export {
-  ConsoleConnectorPage,
-  ConsoleConnectorsPage,
-} from "./pages/console/data/connectors"
+export { ConsoleConnectorPage, ConsoleConnectorsPage } from "./pages/console/data/connectors"
 export { ConsoleDatasetPage, ConsoleDatasetsPage } from "./pages/console/data/datasets"
 export { ConsoleLakeHealthPage } from "./pages/console/data/lake-health"
 export { ConsolePipelinePage, ConsolePipelinesPage } from "./pages/console/data/pipelines"

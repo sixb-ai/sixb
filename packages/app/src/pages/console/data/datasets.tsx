@@ -4,7 +4,7 @@ import {
   listDatasetsOptions,
   listDatasetVersionsOptions,
 } from "@sixb/client/hooks"
-import { type FileRef, fileNameFor, isFileRef } from "@sixb/core/blob-storage"
+import { fileNameFor, type FileRef, isFileRef } from "@sixb/core/blob-storage"
 import {
   Button,
   DataTable,
@@ -39,7 +39,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { ChevronLeft, ChevronRight, Columns3, Database, Info, Search } from "lucide-react"
 import { type ReactNode, useMemo, useState } from "react"
 import { Link, useParams, useSearchParams } from "react-router-dom"
-import { FolderContents, folderBack, noItems, useFolderBrowser } from "../../folders"
+import { folderBack, FolderContents, noItems, useFolderBrowser } from "../../folders"
 import { DetailFallback, SectionPage, SectionWorkspace, WorkspaceHeader } from "../../section-page"
 import {
   apiErrorMessage,

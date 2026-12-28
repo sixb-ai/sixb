@@ -19,8 +19,8 @@ import {
 import { branchModeEnv } from "@sixb/core/internal/runtime"
 import {
   buildDeployRelease,
-  type DeployReleaseOptions,
   deployPublicOrigins,
+  type DeployReleaseOptions,
 } from "./deploy-release"
 import { SixbCliError } from "./errors"
 import type { PreviewOpened } from "./preview-api"

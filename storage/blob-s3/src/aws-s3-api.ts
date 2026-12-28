@@ -8,8 +8,8 @@ import {
   GetObjectCommand,
   HeadObjectCommand,
   type ObjectCannedACL,
-  PutObjectCommand,
   paginateListObjectsV2,
+  PutObjectCommand,
   S3Client,
   UploadPartCommand,
 } from "@aws-sdk/client-s3"
@@ -64,18 +64,17 @@ export interface S3Api extends S3UploadApi {
   deleteObjects(keys: readonly string[]): Promise<void>
 }
 
-interface AwsS3ApiOptions
-  extends Pick<
-    S3BlobStorageOptions,
-    | "bucket"
-    | "region"
-    | "endpoint"
-    | "accessKeyId"
-    | "secretAccessKey"
-    | "sessionToken"
-    | "acl"
-    | "pathStyle"
-  > {
+interface AwsS3ApiOptions extends Pick<
+  S3BlobStorageOptions,
+  | "bucket"
+  | "region"
+  | "endpoint"
+  | "accessKeyId"
+  | "secretAccessKey"
+  | "sessionToken"
+  | "acl"
+  | "pathStyle"
+> {
   readonly retries: number
 }
 

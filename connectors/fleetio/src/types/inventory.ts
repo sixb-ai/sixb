@@ -165,8 +165,7 @@ export interface FleetioInventoryAdjustmentByCurrentQuantity {
 
 /** Adjust by a quantity change, or state the quantity now on hand. */
 export type FleetioInventoryJournalEntryCreateInput =
-  | FleetioInventoryAdjustmentByQuantityChange
-  | FleetioInventoryAdjustmentByCurrentQuantity
+  FleetioInventoryAdjustmentByQuantityChange | FleetioInventoryAdjustmentByCurrentQuantity
 
 /** An InventoryAdjustmentReason */
 export interface FleetioInventoryJournalEntryCreated {
@@ -194,12 +193,7 @@ export interface FleetioInventoryJournalEntryCreated {
   readonly comments_count: number
   /** The type of adjustment that triggered the entry. */
   readonly adjustment_type:
-    | "initial"
-    | "manual"
-    | "work_order"
-    | "purchase_order"
-    | "bulk_update"
-    | "transfer"
+    "initial" | "manual" | "work_order" | "purchase_order" | "bulk_update" | "transfer"
   /** The ID of the `Part Location` that the `Part` was transferred to. */
   readonly transfer_part_location_id: number | null
   /** The ID of the `Purchase Order Line Item` associated with the entry. */

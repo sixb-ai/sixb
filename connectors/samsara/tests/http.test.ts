@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { SamsaraApiError, type SamsaraClient, samsara } from "../src"
-import { CONTEXT, connect, json, page, recordFetch, rejection } from "./helpers"
+import { samsara, SamsaraApiError, type SamsaraClient } from "../src"
+import { connect, CONTEXT, json, page, recordFetch, rejection } from "./helpers"
 
 /** Retries wait for `Retry-After` when there is one, so these tests never sleep. */
 const NOW = { "retry-after": "0" }

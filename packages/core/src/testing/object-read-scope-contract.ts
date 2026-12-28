@@ -6,10 +6,10 @@ import {
   compileSelectedObjectReadScope,
   linkBatchKey,
   MAX_OBJECT_READ_FACETS,
+  objectBatchKey,
   type ObjectReadExecutionLimits,
   type ObjectReadScopeFactory,
   type ObjectReadStorage,
-  objectBatchKey,
   type SelectedObjectReadScope,
 } from "../storage/objects"
 import type { Storage } from "../storage/types"
@@ -28,8 +28,7 @@ export interface ObjectReadScopeContractHarness<TStorage extends Storage> {
 
 export interface ObjectReadScopeContractSuiteOptions<TStorage extends Storage> {
   readonly createHarness: () =>
-    | ObjectReadScopeContractHarness<TStorage>
-    | Promise<ObjectReadScopeContractHarness<TStorage>>
+    ObjectReadScopeContractHarness<TStorage> | Promise<ObjectReadScopeContractHarness<TStorage>>
   readonly teardown?: (harness: ObjectReadScopeContractHarness<TStorage>) => void | Promise<void>
 }
 

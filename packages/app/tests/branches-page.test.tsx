@@ -12,9 +12,9 @@ import { useLayoutEffect } from "react"
 import { MemoryRouter, Route, Routes } from "react-router-dom"
 import { BranchBanner, BranchSignedOut, ConsoleBranchesPage, SectionsProvider } from "../src/pages"
 import {
-  BRANCHES_POLL_MS,
   type Branch,
   type BranchCopy,
+  BRANCHES_POLL_MS,
   branchesPollInterval,
   COPY_UNUSED_MS,
   copyExpiry,

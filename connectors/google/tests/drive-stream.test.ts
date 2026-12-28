@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { GoogleApiError, google } from "../src/index"
+import { google, GoogleApiError } from "../src/index"
 import { CONTEXT, json, mockFetch, restoreFetch } from "./helpers"
 
 const nativeFetch = globalThis.fetch
@@ -71,7 +71,9 @@ describe("drive.files.downloadStream", () => {
       expect(new Headers(init?.headers).get("range")).toBe("bytes=5-")
       return new Response("full file")
     })
-    const response = await (await connect()).drive.files.downloadStream("video", {
+    const response = await (
+      await connect()
+    ).drive.files.downloadStream("video", {
       range: { start: 5 },
     })
     expect(response.status).toBe(200)
@@ -185,43 +187,44 @@ describe("drive.files.downloadStream", () => {
     expect(signals.every((signal) => signal?.aborted)).toBe(true)
   })
 
-  test.each([
-    "request",
-    "context",
-  ] as const)("aborting the %s signal interrupts a real HTTP body after headers", async (source) => {
-    const abort = new AbortController()
-    const server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch() {
-        return new Response(
-          new ReadableStream<Uint8Array>({
-            start(controller) {
-              controller.enqueue(new Uint8Array([42]))
-            },
-          })
-        )
-      },
-    })
-    try {
-      mockFetch(async (_input, init) => nativeFetch(server.url, init))
-      const client = await google({ auth: { token: () => "test" } }).connect({
-        ...CONTEXT,
-        signal: source === "context" ? abort.signal : CONTEXT.signal,
+  test.each(["request", "context"] as const)(
+    "aborting the %s signal interrupts a real HTTP body after headers",
+    async (source) => {
+      const abort = new AbortController()
+      const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch() {
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(new Uint8Array([42]))
+              },
+            })
+          )
+        },
       })
-      const response = await client.drive.files.downloadStream("video", {
-        signal: source === "request" ? abort.signal : undefined,
-      })
-      const reader = response.body!.getReader()
-      expect((await reader.read()).value).toEqual(new Uint8Array([42]))
-      const next = reader.read()
-      abort.abort()
-      await expect(next).rejects.toThrow()
-    } finally {
-      abort.abort()
-      await server.stop(true)
-    }
-  }, 3000)
+      try {
+        mockFetch(async (_input, init) => nativeFetch(server.url, init))
+        const client = await google({ auth: { token: () => "test" } }).connect({
+          ...CONTEXT,
+          signal: source === "context" ? abort.signal : CONTEXT.signal,
+        })
+        const response = await client.drive.files.downloadStream("video", {
+          signal: source === "request" ? abort.signal : undefined,
+        })
+        const reader = response.body!.getReader()
+        expect((await reader.read()).value).toEqual(new Uint8Array([42]))
+        const next = reader.read()
+        abort.abort()
+        await expect(next).rejects.toThrow()
+      } finally {
+        abort.abort()
+        await server.stop(true)
+      }
+    },
+    3000
+  )
 
   test("an already aborted request never fetches", async () => {
     let calls = 0

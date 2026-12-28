@@ -1,9 +1,9 @@
 import type { SixbHostView } from "@sixb/core"
 import {
   AGENT_RUN_HEADER,
+  agentRunConversationShared,
   type AgentRunExecutionScope,
   AgentRunScopeError,
-  agentRunConversationShared,
   agentRunTokenRunId,
   findAgentApiRoute,
   isAgentRunToken,
@@ -259,8 +259,7 @@ type RunState = {
   readonly agentExecution: NonNullable<RequestAuthState["agentExecution"]>
   readonly agentRun?: ConversationAgentRunRecord
 } & (
-  | { readonly authority: "inherited" }
-  | { readonly authority: "managed"; readonly actorId: string }
+  { readonly authority: "inherited" } | { readonly authority: "managed"; readonly actorId: string }
 )
 
 function toRunState(

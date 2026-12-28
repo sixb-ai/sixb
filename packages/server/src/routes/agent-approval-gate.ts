@@ -19,7 +19,7 @@ import {
   AgentStorageError,
   type WorkflowAgentNodeRunRecord,
 } from "@sixb/core/storage"
-import { ZodError, type z } from "zod"
+import { type z, ZodError } from "zod"
 import type { AgentRunRequestExecution, RequestAuthState } from "../auth/scope"
 import { RequestActionBodySchema } from "../schemas/actions"
 import { RequestWorkflowRunBodySchema } from "../schemas/workflows"
@@ -28,8 +28,7 @@ import { RequestBodyTooLargeError } from "../utils/request-body"
 
 /** What happens to an Agent's call: it goes on to its route, or is answered here. */
 export type AgentApiGate =
-  | { readonly kind: "pass" }
-  | { readonly kind: "answer"; readonly response: Response }
+  { readonly kind: "pass" } | { readonly kind: "answer"; readonly response: Response }
 
 export interface AgentApiGateInput {
   readonly host: SixbHostView

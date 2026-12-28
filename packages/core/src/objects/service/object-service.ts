@@ -7,8 +7,8 @@ import type { BatchItemResult, SixbRuntimeContext } from "../../runtime/types"
 import type { ObjectRow } from "../../storage"
 import { resolveObjectContext } from "../context"
 import {
-  upsertObjectBatch as upsertObjectBatchLeaf,
   upsertObject as upsertObjectLeaf,
+  upsertObjectBatch as upsertObjectBatchLeaf,
 } from "../object"
 
 export async function upsertObject(

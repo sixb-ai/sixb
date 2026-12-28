@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { isPrivateAddress, renderProbe } from "../src/check"
-import { type JudgeInput, judge, parseFacts } from "../src/check/judge"
+import { judge, type JudgeInput, parseFacts } from "../src/check/judge"
 import { LocalShell } from "../src/transport"
 
 const tempDirs: string[] = []

@@ -11,8 +11,8 @@ import { BackgroundToolRow } from "./background-tool-row"
 import { useBackgroundCards } from "./context"
 import {
   type BackgroundCardState,
-  type BackgroundStart,
   backgroundCardState,
+  type BackgroundStart,
   backgroundStartOf,
 } from "./interpret"
 

@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto"
 import { posix } from "node:path"
 import {
-  type CommandResult,
   cappedCommandTimeout,
+  type CommandResult,
   GUEST_CREDENTIAL_PATHS,
   GUEST_FORWARDER_NOT_RUNNING,
   guestCredentialedUrl,

@@ -3,7 +3,7 @@ import { cn } from "@sixb/ui/lib/utils"
 import { ChevronRight } from "lucide-react"
 import type { PropsWithChildren, ReactNode } from "react"
 import { Link } from "react-router-dom"
-import { type CaseClockFields, caseClock } from "../_lib/service-cases"
+import { caseClock, type CaseClockFields } from "../_lib/service-cases"
 
 const critical = new Set([
   "critical",

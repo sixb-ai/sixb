@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test"
 import {
   type ActionDefinition,
+  agent,
   type AuthorizationContext,
   AuthorizationError,
-  agent,
   can,
   col,
   defineAction,
@@ -21,8 +21,8 @@ import {
   every,
   link,
   type ObjectLineage,
-  type PipelineDefinition,
   param,
+  type PipelineDefinition,
   prop,
   ref,
   resolveAuthorizationContext,
@@ -782,22 +782,25 @@ describe("bound Sixb operational access", () => {
     ["workflows", "operations", ["renew-contract", "agent-review-contract"], null, "commercial"],
     ["syncs", "operations", ["sync-contracts"], "sync-invoices", "commercial"],
     ["pipelines", "operations", ["contract-pipeline"], "invoice-pipeline", "commercial"],
-  ] as const)("the %s catalog narrows to the principal's grants", (name, granted, ids, hidden, other) => {
-    type Catalog = {
-      list(): readonly { readonly id: string }[]
-      getById(id: string): { readonly id: string } | null
+  ] as const)(
+    "the %s catalog narrows to the principal's grants",
+    (name, granted, ids, hidden, other) => {
+      type Catalog = {
+        list(): readonly { readonly id: string }[]
+        getById(id: string): { readonly id: string } | null
+      }
+      const host = createRuntime()
+      const catalog: Catalog = bindPrincipal(host, contextFor(host, [granted]))[name]
+
+      expect(catalog.list().map((entry) => entry.id)).toEqual([...ids])
+      expect(catalog.getById(ids[0])?.id).toBe(ids[0])
+      if (hidden) expect(catalog.getById(hidden)).toBeNull()
+
+      const ungranted: Catalog = bindPrincipal(host, contextFor(host, [other]))[name]
+      expect(ungranted.list()).toEqual([])
+      expect(ungranted.getById(ids[0])).toBeNull()
     }
-    const host = createRuntime()
-    const catalog: Catalog = bindPrincipal(host, contextFor(host, [granted]))[name]
-
-    expect(catalog.list().map((entry) => entry.id)).toEqual([...ids])
-    expect(catalog.getById(ids[0])?.id).toBe(ids[0])
-    if (hidden) expect(catalog.getById(hidden)).toBeNull()
-
-    const ungranted: Catalog = bindPrincipal(host, contextFor(host, [other]))[name]
-    expect(ungranted.list()).toEqual([])
-    expect(ungranted.getById(ids[0])).toBeNull()
-  })
+  )
 
   test("workflow runs require can.run and snapshot all durable requester groups", async () => {
     const host = createRuntime()

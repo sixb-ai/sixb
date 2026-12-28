@@ -110,8 +110,7 @@ export interface SixbActionPhaseFailedContext extends SixbFailureContext<"action
  * Every event is a potential trigger edge — an event schedule, a workflow's wait node — so a lost
  * batch is a handler that silently never runs.
  */
-export interface SixbEventDeliveryFailedContext
-  extends SixbFailureContext<"event.delivery.failed"> {
+export interface SixbEventDeliveryFailedContext extends SixbFailureContext<"event.delivery.failed"> {
   readonly failure: SixbFailure<"event.delivery_failed">
   /** The types of the lost events. Payloads are never included. */
   readonly eventTypes: readonly string[]
@@ -122,8 +121,7 @@ export interface SixbEventDeliveryFailedContext
  * it back, or storage refused it with nobody left who may write it. Until then a failed write-back
  * is only logged: the server keeps the changes and tries again while it runs.
  */
-export interface SixbArtifactLiveWriteFailedContext
-  extends SixbFailureContext<"artifact.live_write.failed"> {
+export interface SixbArtifactLiveWriteFailedContext extends SixbFailureContext<"artifact.live_write.failed"> {
   /** The last write-back's failure. */
   readonly failure: SixbFailure<"storage.unavailable" | "internal.unexpected">
   readonly artifactId: string
@@ -137,8 +135,7 @@ export interface SixbArtifactLiveWriteFailedContext
  * A terminal automatic-indexing failure, correlated with its persisted request and profile. Objects
  * embedded in one call fail together and report once: the context names the first of them.
  */
-export interface SixbVectorIndexingFailedContext
-  extends SixbFailureContext<"vector.indexing.failed"> {
+export interface SixbVectorIndexingFailedContext extends SixbFailureContext<"vector.indexing.failed"> {
   readonly failure: SixbFailure<VectorIndexingFailureCode>
   readonly indexingId: string
   readonly objectTypeId: string
@@ -154,8 +151,7 @@ export interface SixbVectorIndexingFailedContext
  * for that thread until a message is added or taken, or the embedding configuration changes, so a
  * thread reports once for each state that fails.
  */
-export interface SixbAgentTurnIndexingFailedContext
-  extends SixbFailureContext<"agent.turn_indexing.failed"> {
+export interface SixbAgentTurnIndexingFailedContext extends SixbFailureContext<"agent.turn_indexing.failed"> {
   readonly failure: SixbFailure<VectorIndexingFailureCode>
   readonly threadId: string
   /** The thread's message revision indexing stopped at. */
@@ -167,8 +163,7 @@ export interface SixbAgentTurnIndexingFailedContext
  * due, so one report is a blip; `consecutiveFailures` is the field to alert on. `heartbeat` as
  * `passId` means the loop could not write its heartbeat.
  */
-export interface SixbMaintenancePassFailedContext
-  extends SixbFailureContext<"maintenance.pass.failed"> {
+export interface SixbMaintenancePassFailedContext extends SixbFailureContext<"maintenance.pass.failed"> {
   readonly failure: SixbFailure<"internal.unexpected">
   readonly passId: string
   readonly consecutiveFailures: number
@@ -181,8 +176,7 @@ export interface SixbMaintenancePassFailedContext
  * this trigger is gone. False: the job has failed for minutes and keeps retrying. An outage reads
  * like this. So does a defect that no retry will fix, so a job that stays here wants a look.
  */
-export interface SixbOrchestratorDispatchFailedContext
-  extends SixbFailureContext<"orchestrator.dispatch.failed"> {
+export interface SixbOrchestratorDispatchFailedContext extends SixbFailureContext<"orchestrator.dispatch.failed"> {
   readonly failure: SixbFailure<"internal.unexpected">
   readonly eventId: string
   readonly eventType: string
@@ -198,8 +192,7 @@ export interface SixbOrchestratorDispatchFailedContext
  * stopped for longer than the log's age limit causes this, or a backlog larger than its byte limit
  * for unread events.
  */
-export interface SixbOrchestratorEventsMissedContext
-  extends SixbFailureContext<"orchestrator.events.missed"> {
+export interface SixbOrchestratorEventsMissedContext extends SixbFailureContext<"orchestrator.events.missed"> {
   readonly failure: SixbFailure<"internal.unexpected">
   /** What misses them, such as `pipeline:daily-sales`. */
   readonly target: string
@@ -211,8 +204,7 @@ export interface SixbOrchestratorEventsMissedContext
  * One automatic lake retention run failed. The lake keeps what that run would have removed; the
  * next interval's run tries again.
  */
-export interface SixbLakeRetentionFailedContext
-  extends SixbFailureContext<"lake.retention.failed"> {
+export interface SixbLakeRetentionFailedContext extends SixbFailureContext<"lake.retention.failed"> {
   readonly failure: SixbFailure<"internal.unexpected" | "runtime.cancelled">
   /** The start of the interval the run was for. */
   readonly intervalStart: string
@@ -232,8 +224,7 @@ export interface SixbBranchFailedContext extends SixbFailureContext<"branch.fail
  * A dataset's ingested changes have waited too long: its flushes failed this many times in a row,
  * or none ran at all. The changes stay in the inbox, and flushes go on trying.
  */
-export interface SixbDatasetIngestFlushFailedContext
-  extends SixbFailureContext<"dataset.ingest.flush.failed"> {
+export interface SixbDatasetIngestFlushFailedContext extends SixbFailureContext<"dataset.ingest.flush.failed"> {
   readonly failure: SixbFailure<"internal.unexpected" | "runtime.cancelled">
   readonly datasetId: string
   /** Flush attempts that failed in a row. 0 when no flush ran. */
@@ -247,8 +238,7 @@ export interface SixbDatasetIngestFlushFailedContext
  * for example a source sequence another delivery holds with other content. The delivery is
  * dropped and the rest of its batch committed. The context names what to send again.
  */
-export interface SixbDatasetIngestRejectedContext
-  extends SixbFailureContext<"dataset.ingest.rejected"> {
+export interface SixbDatasetIngestRejectedContext extends SixbFailureContext<"dataset.ingest.rejected"> {
   readonly failure: SixbFailure<"dataset.change_refused">
   readonly datasetId: string
   readonly deliveryId: string

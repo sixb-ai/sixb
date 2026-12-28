@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import {
-  type ConnectorOAuthCredentials,
   can,
+  type ConnectorOAuthCredentials,
   defineConnector,
   defineGroup,
   defineRole,

@@ -40,9 +40,9 @@ import { isCurrentItem, type NavEntry, type NavItem } from "../shell/nav-items"
 import {
   type AppSectionId,
   type SectionAccess,
+  sectionCatalog,
   type SectionDefinition,
   type SectionPageDefinition,
-  sectionCatalog,
 } from "./catalog"
 
 /** A built-in section with the pages this person may open, for drawing navigation. */

@@ -258,11 +258,13 @@ export class SqliteAgentMessageStore implements AgentMessageStore {
   ): void {
     const firstDeleted = Math.min(...deleted.map((row) => row.seq))
     this.db
-      .query(`
+      .query(
+        `
         UPDATE agent_thread_index_state
         SET stale_from_seq = MIN(COALESCE(stale_from_seq, ?1), ?1)
         WHERE project_id = ?2 AND thread_id = ?3
-      `)
+      `
+      )
       .run(firstDeleted, projectId, threadId)
   }
 
@@ -273,7 +275,8 @@ export class SqliteAgentMessageStore implements AgentMessageStore {
    */
   private clampReadsToHead(projectId: string, threadId: string): void {
     this.db
-      .query(`
+      .query(
+        `
         UPDATE agent_thread_reads
         SET through_seq = (
           SELECT COALESCE(MAX(seq), 0) FROM agent_messages
@@ -284,7 +287,8 @@ export class SqliteAgentMessageStore implements AgentMessageStore {
             SELECT COALESCE(MAX(seq), 0) FROM agent_messages
             WHERE project_id = ?1 AND thread_id = ?2
           )
-      `)
+      `
+      )
       .run(projectId, threadId)
   }
 
@@ -349,25 +353,29 @@ export class SqliteAgentMessageStore implements AgentMessageStore {
 
     if (!input.reader) {
       const rows = this.db
-        .query(`
+        .query(
+          `
           SELECT DISTINCT message.thread_id FROM agent_messages AS message
           WHERE ${carries}
           ORDER BY message.thread_id
-        `)
+        `
+        )
         .all(input.projectId, input.artifactId) as { thread_id: string }[]
       return rows.map((row) => row.thread_id)
     }
 
     // A reader's: their conversations first, each looked into through the same index.
     const rows = this.db
-      .query(`
+      .query(
+        `
         SELECT readable.thread_id FROM (${READER_CONVERSATIONS}) AS readable
         WHERE EXISTS (
           SELECT 1 FROM agent_messages AS message
           WHERE message.thread_id = readable.thread_id AND ${carries}
         )
         ORDER BY readable.thread_id
-      `)
+      `
+      )
       .all(input.projectId, input.artifactId, input.reader.type, input.reader.id) as {
       thread_id: string
     }[]

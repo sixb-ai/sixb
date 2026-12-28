@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test"
 import { defineWebhook } from "@sixb/core"
-import { parseRetryAfter, type RestClient, readResponseBody, rest, withQuery } from "../src"
+import { parseRetryAfter, readResponseBody, rest, type RestClient, withQuery } from "../src"
 
 function mockFetch(
   implementation: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>

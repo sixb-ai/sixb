@@ -1,4 +1,4 @@
-import { SectionNav, UserMenu, useCurrentSection, useSharedGuest } from "@sixb/app"
+import { SectionNav, useCurrentSection, UserMenu, useSharedGuest } from "@sixb/app"
 import { events, objectQueryKeys, useInvalidateOnEvent, useObjectsCount } from "@sixb/client/hooks"
 import { objects } from "@sixb/client/query"
 import { SidebarContent, SidebarFooter, SidebarHeader, SidebarInset } from "@sixb/ui/components"

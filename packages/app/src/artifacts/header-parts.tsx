@@ -28,7 +28,7 @@ import { LiveAvatars, LiveSaveStatus } from "./live/header"
 import type { LiveView } from "./live/view"
 import { useArtifactMessages } from "./messages"
 import { type ArtifactDetail, type ArtifactVersion, useVersionQueries } from "./queries"
-import { type ArtifactTarget, artifactLink } from "./target"
+import { artifactLink, type ArtifactTarget } from "./target"
 import { useWhen } from "./use-when"
 
 // What an artifact's header on its page and a tab's actions in the panel's row are both made of.

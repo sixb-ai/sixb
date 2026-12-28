@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { type CalendarEvent, type CalendarSurface, MicrosoftApiError, microsoft } from "../src"
+import { type CalendarEvent, type CalendarSurface, microsoft, MicrosoftApiError } from "../src"
 
 // Explicit opt-in. Both participating mailboxes must be dedicated, consenting test accounts:
 // this test sends an invitation, an acceptance and a cancellation, then removes its own data.

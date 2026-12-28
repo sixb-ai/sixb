@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { QuickBooksApiError, QuickBooksWriteError, quickbooks } from "../src"
+import { quickbooks, QuickBooksApiError, QuickBooksWriteError } from "../src"
 
 const originalFetch = globalThis.fetch
 afterEach(() => {

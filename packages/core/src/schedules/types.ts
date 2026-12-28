@@ -30,8 +30,7 @@ export interface EventScheduleTriggerDefinition<
 }
 
 export type ScheduleTriggerDefinition =
-  | CronScheduleTriggerDefinition
-  | EventScheduleTriggerDefinition
+  CronScheduleTriggerDefinition | EventScheduleTriggerDefinition
 
 /** Internal reference stored by definitions that run from a named schedule. */
 export interface ScheduleReference {
@@ -91,8 +90,7 @@ export interface EventScheduleBuilder<TId extends string = string> {
 }
 
 export interface ScheduleBuilder<TId extends string = string>
-  extends CronScheduleBuilder<TId>,
-    EventScheduleBuilder<TId> {}
+  extends CronScheduleBuilder<TId>, EventScheduleBuilder<TId> {}
 
 export type EventScheduleSourceBuilder<
   TId extends string,

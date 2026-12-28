@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
-import { PipedriveApiError, pipedrive } from "../src"
-import { CONTEXT, collect, json, mockFetch } from "./helpers"
+import { pipedrive, PipedriveApiError } from "../src"
+import { collect, CONTEXT, json, mockFetch } from "./helpers"
 
 describe("pipedrive deals", () => {
   const originalFetch = globalThis.fetch

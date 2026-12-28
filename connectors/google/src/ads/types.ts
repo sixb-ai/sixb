@@ -20,12 +20,7 @@ export interface GoogleAdsConnectorOptions {
 }
 
 export type GoogleAdsCustomerStatus =
-  | "UNSPECIFIED"
-  | "UNKNOWN"
-  | "ENABLED"
-  | "CANCELED"
-  | "SUSPENDED"
-  | "CLOSED"
+  "UNSPECIFIED" | "UNKNOWN" | "ENABLED" | "CANCELED" | "SUSPENDED" | "CLOSED"
 
 /** The `customer_client` resource selected from a manager account. */
 export interface GoogleAdsCustomerClient {
@@ -121,11 +116,7 @@ export interface GoogleAdsSearchRequest {
 }
 
 export type GoogleAdsSummaryRowSetting =
-  | "UNSPECIFIED"
-  | "UNKNOWN"
-  | "NO_SUMMARY_ROW"
-  | "SUMMARY_ROW_WITH_RESULTS"
-  | "SUMMARY_ROW_ONLY"
+  "UNSPECIFIED" | "UNKNOWN" | "NO_SUMMARY_ROW" | "SUMMARY_ROW_WITH_RESULTS" | "SUMMARY_ROW_ONLY"
 
 export interface GoogleAdsSearchStreamRequest {
   readonly query: string

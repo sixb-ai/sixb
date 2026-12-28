@@ -1,4 +1,4 @@
-import { type AgentContextInput, agentContextIdentity } from "@sixb/core/agents/context"
+import { agentContextIdentity, type AgentContextInput } from "@sixb/core/agents/context"
 
 /** An object the reader picked with `@`, offered again before they type. */
 export interface RecentContext {

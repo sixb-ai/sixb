@@ -235,41 +235,41 @@ describe("runtime authorization capabilities", () => {
 describe("execution scopes", () => {
   // Regression check: bypass executionMatchesBinding in resolveExecutionScopeAuthorization;
   // changing only the parent source or correlation must then make these rejection checks fail.
-  test.each([
-    "principal",
-    "disabled",
-  ] as const)("pins inherited %s Agent authority to its exact execution provenance", (type) => {
-    const execution: ExecutionContext = {
-      id: "execution-conversation",
-      projectId: "project-1",
-      ...(type === "principal" ? { requestedBy: { type: "user" as const, id: "user-1" } } : {}),
-      executor: { type: "agent", runId: "run-conversation" },
-      source: { type: "execution", executionId: "execution-parent" },
-      correlationId: "correlation-original",
-    }
-    const authorization = createAgentRuntimeAuthorization({
-      execution,
-      authority:
-        type === "principal"
-          ? {
-              type: "principal",
-              context: authorizationContext({ type: "user", id: "user-1" }, "session-1"),
-              credential: { type: "session", id: "session-1" },
-            }
-          : { type: "disabled" },
-    })
-    expect(() =>
-      resolveExecutionScopeAuthorization("project-1", { execution, authorization })
-    ).not.toThrow()
-    for (const changed of [
-      { ...execution, correlationId: "correlation-other" },
-      { ...execution, source: { type: "execution" as const, executionId: "other-parent" } },
-    ]) {
+  test.each(["principal", "disabled"] as const)(
+    "pins inherited %s Agent authority to its exact execution provenance",
+    (type) => {
+      const execution: ExecutionContext = {
+        id: "execution-conversation",
+        projectId: "project-1",
+        ...(type === "principal" ? { requestedBy: { type: "user" as const, id: "user-1" } } : {}),
+        executor: { type: "agent", runId: "run-conversation" },
+        source: { type: "execution", executionId: "execution-parent" },
+        correlationId: "correlation-original",
+      }
+      const authorization = createAgentRuntimeAuthorization({
+        execution,
+        authority:
+          type === "principal"
+            ? {
+                type: "principal",
+                context: authorizationContext({ type: "user", id: "user-1" }, "session-1"),
+                credential: { type: "session", id: "session-1" },
+              }
+            : { type: "disabled" },
+      })
       expect(() =>
-        resolveExecutionScopeAuthorization("project-1", { execution: changed, authorization })
-      ).toThrow("authority is bound to different execution provenance")
+        resolveExecutionScopeAuthorization("project-1", { execution, authorization })
+      ).not.toThrow()
+      for (const changed of [
+        { ...execution, correlationId: "correlation-other" },
+        { ...execution, source: { type: "execution" as const, executionId: "other-parent" } },
+      ]) {
+        expect(() =>
+          resolveExecutionScopeAuthorization("project-1", { execution: changed, authorization })
+        ).toThrow("authority is bound to different execution provenance")
+      }
     }
-  })
+  )
 
   test("compiles and freezes process-local delegated object-read authority once", () => {
     const propertyIds = ["id"]

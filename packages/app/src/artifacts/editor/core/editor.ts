@@ -7,7 +7,7 @@
 import type { Awareness } from "y-protocols/awareness"
 import * as Y from "yjs"
 import { type Command, run } from "./commands"
-import { type KeyHandler, type Keymap, keydownHandler } from "./keymap"
+import { keydownHandler, type KeyHandler, type Keymap } from "./keymap"
 import {
   type Fragment,
   type Node,
@@ -497,7 +497,7 @@ function scrollRectIntoView(
   const margin = 5
   const doc = view.document
   let rect = given
-  for (let parent: globalThis.Node | null = start; parent; ) {
+  for (let parent: globalThis.Node | null = start; parent;) {
     if (parent.nodeType !== 1) {
       parent = parentOf(parent)
       continue

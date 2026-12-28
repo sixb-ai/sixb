@@ -12,9 +12,9 @@ import {
   type VideoSources,
 } from "../src/artifacts/video/edit"
 import {
-  type VideoExportSource,
   videoExportKeys,
   videoExportPlan,
+  type VideoExportSource,
 } from "../src/artifacts/video/export"
 import {
   videoPosterMs,

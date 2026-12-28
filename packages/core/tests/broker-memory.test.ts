@@ -111,9 +111,8 @@ describe("InMemoryBroker memory", () => {
       await write(restarted, "run", { records: 2 })
       for (const operation of ["read", "subscribe"] as const) {
         const input = { projectId, streamId: "run", afterCursor: first!.cursor }
-        const failure = await (operation === "read"
-          ? restarted.read(input)
-          : restarted.subscribe(input, () => undefined)
+        const failure = await (
+          operation === "read" ? restarted.read(input) : restarted.subscribe(input, () => undefined)
         ).catch((error: unknown) => error)
         expect(failure).toBeInstanceOf(BrokerCursorExpiredError)
       }

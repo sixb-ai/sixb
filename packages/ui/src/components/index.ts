@@ -2,10 +2,7 @@
 
 export { toast } from "sonner"
 // Sixb address lookup
-export {
-  AddressAutocomplete,
-  type AddressAutocompleteProps,
-} from "./address/address-autocomplete"
+export { AddressAutocomplete, type AddressAutocompleteProps } from "./address/address-autocomplete"
 export { AddressFields, type AddressFieldsProps } from "./address/address-fields"
 // Sixb data-viz primitives
 export { MiniSparkline } from "./charts/MiniSparkline"
@@ -283,12 +280,7 @@ export {
   PaginationNext,
   PaginationPrevious,
 } from "./ui/pagination"
-export {
-  Popover,
-  PopoverAnchor,
-  PopoverContent,
-  PopoverTrigger,
-} from "./ui/popover"
+export { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "./ui/popover"
 export { Progress } from "./ui/progress"
 export { RadioGroup, RadioGroupItem } from "./ui/radio-group"
 export { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "./ui/resizable"

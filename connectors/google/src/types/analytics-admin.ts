@@ -14,9 +14,7 @@ export type AnalyticsPropertyType =
   | "PROPERTY_TYPE_ROLLUP"
 
 export type AnalyticsServiceLevel =
-  | "SERVICE_LEVEL_UNSPECIFIED"
-  | "GOOGLE_ANALYTICS_STANDARD"
-  | "GOOGLE_ANALYTICS_360"
+  "SERVICE_LEVEL_UNSPECIFIED" | "GOOGLE_ANALYTICS_STANDARD" | "GOOGLE_ANALYTICS_360"
 
 export type AnalyticsIndustryCategory =
   | "INDUSTRY_CATEGORY_UNSPECIFIED"
@@ -157,10 +155,7 @@ export interface AnalyticsDataStream {
 }
 
 export type AnalyticsCustomDimensionScope =
-  | "DIMENSION_SCOPE_UNSPECIFIED"
-  | "EVENT"
-  | "USER"
-  | "ITEM"
+  "DIMENSION_SCOPE_UNSPECIFIED" | "EVENT" | "USER" | "ITEM"
 
 export interface AnalyticsCustomDimension {
   readonly name?: string
@@ -186,9 +181,7 @@ export type AnalyticsMeasurementUnit =
   | "MINUTES"
   | "HOURS"
 export type AnalyticsRestrictedMetricType =
-  | "RESTRICTED_METRIC_TYPE_UNSPECIFIED"
-  | "COST_DATA"
-  | "REVENUE_DATA"
+  "RESTRICTED_METRIC_TYPE_UNSPECIFIED" | "COST_DATA" | "REVENUE_DATA"
 
 export interface AnalyticsCustomMetric {
   readonly name?: string
@@ -227,9 +220,7 @@ export interface AnalyticsGoogleAdsLink {
 }
 
 export type AnalyticsKeyEventCountingMethod =
-  | "COUNTING_METHOD_UNSPECIFIED"
-  | "ONCE_PER_EVENT"
-  | "ONCE_PER_SESSION"
+  "COUNTING_METHOD_UNSPECIFIED" | "ONCE_PER_EVENT" | "ONCE_PER_SESSION"
 
 export interface AnalyticsKeyEventDefaultValue {
   readonly numericValue?: number
@@ -374,10 +365,7 @@ export interface AnalyticsAccessOrderBy {
   readonly dimension?: {
     readonly dimensionName?: string
     readonly orderType?:
-      | "ORDER_TYPE_UNSPECIFIED"
-      | "ALPHANUMERIC"
-      | "CASE_INSENSITIVE_ALPHANUMERIC"
-      | "NUMERIC"
+      "ORDER_TYPE_UNSPECIFIED" | "ALPHANUMERIC" | "CASE_INSENSITIVE_ALPHANUMERIC" | "NUMERIC"
   }
 }
 

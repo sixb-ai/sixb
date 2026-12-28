@@ -129,32 +129,34 @@ describe("a worker killed on production infrastructure", () => {
 })
 
 describe("a rolling deploy", () => {
-  test.each([
-    "sync",
-    "pipeline",
-  ])("a new worker leaves an old worker's %s run alone", async (primitive) => {
-    const env = await createEnvironment()
+  test.each(["sync", "pipeline"])(
+    "a new worker leaves an old worker's %s run alone",
+    async (primitive) => {
+      const env = await createEnvironment()
 
-    const result = await runProcess(env, primitive, "old-worker")
-    expect(result.exitCode, result.stderr).toBe(0)
+      const result = await runProcess(env, primitive, "old-worker")
+      expect(result.exitCode, result.stderr).toBe(0)
 
-    const { whileHeld, finished } = parseReport(result.stdout)
-    expect(whileHeld).toMatchObject({ status: "running", attempt: 1 })
-    expect(whileHeld.execution).toBeUndefined()
-    expect(finished).toMatchObject({ status: "succeeded" })
-  }, 150_000)
+      const { whileHeld, finished } = parseReport(result.stdout)
+      expect(whileHeld).toMatchObject({ status: "running", attempt: 1 })
+      expect(whileHeld.execution).toBeUndefined()
+      expect(finished).toMatchObject({ status: "succeeded" })
+    },
+    150_000
+  )
 
-  test.each([
-    "sync",
-    "pipeline",
-  ])("an old worker's %s run that outlived any deploy ends cancelled", async (primitive) => {
-    const env = await createEnvironment()
+  test.each(["sync", "pipeline"])(
+    "an old worker's %s run that outlived any deploy ends cancelled",
+    async (primitive) => {
+      const env = await createEnvironment()
 
-    const result = await runProcess(env, primitive, "orphan")
-    expect(result.exitCode, result.stderr).toBe(0)
+      const result = await runProcess(env, primitive, "orphan")
+      expect(result.exitCode, result.stderr).toBe(0)
 
-    const { result: pass, run } = parseReport(result.stdout)
-    expect(pass).toEqual({ ended: 1 })
-    expect(run).toMatchObject({ status: "cancelled", error: { code: "runtime.cancelled" } })
-  }, 150_000)
+      const { result: pass, run } = parseReport(result.stdout)
+      expect(pass).toEqual({ ended: 1 })
+      expect(run).toMatchObject({ status: "cancelled", error: { code: "runtime.cancelled" } })
+    },
+    150_000
+  )
 })

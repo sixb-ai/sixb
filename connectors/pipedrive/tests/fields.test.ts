@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { PipedriveApiError, pipedrive } from "../src"
+import { pipedrive, PipedriveApiError } from "../src"
 import { CONTEXT, json, mockFetch } from "./helpers"
 
 interface RecordedCall {
@@ -31,63 +31,61 @@ describe("pipedrive fields", () => {
     globalThis.fetch = originalFetch
   })
 
-  test.each([
-    "personFields",
-    "organizationFields",
-    "dealFields",
-    "productFields",
-  ] as const)("%s field and option calls hit exact v2 paths, methods and bodies", async (resource) => {
-    const calls = recordCalls()
-    const client = await pipedrive({ apiToken: "pd-token" }).connect(CONTEXT)
-    const fields = client[resource]
+  test.each(["personFields", "organizationFields", "dealFields", "productFields"] as const)(
+    "%s field and option calls hit exact v2 paths, methods and bodies",
+    async (resource) => {
+      const calls = recordCalls()
+      const client = await pipedrive({ apiToken: "pd-token" }).connect(CONTEXT)
+      const fields = client[resource]
 
-    await fields.create({
-      field_name: "Tier",
-      field_type: "enum",
-      options: [{ label: "Gold" }],
-    })
-    await fields.update("abc", { field_name: "Level" })
-    await fields.delete("abc")
-    await fields.addOptions("abc", [{ label: "Silver" }])
-    await fields.updateOptions("abc", [{ id: 3, label: "Bronze" }])
-    await fields.deleteOptions("abc", [{ id: 3 }, { id: 4 }])
+      await fields.create({
+        field_name: "Tier",
+        field_type: "enum",
+        options: [{ label: "Gold" }],
+      })
+      await fields.update("abc", { field_name: "Level" })
+      await fields.delete("abc")
+      await fields.addOptions("abc", [{ label: "Silver" }])
+      await fields.updateOptions("abc", [{ id: 3, label: "Bronze" }])
+      await fields.deleteOptions("abc", [{ id: 3 }, { id: 4 }])
 
-    const jsonType = "application/json"
-    const path = `/api/v2/${resource}`
-    expect(calls).toEqual([
-      {
-        method: "POST",
-        path,
-        contentType: jsonType,
-        body: { field_name: "Tier", field_type: "enum", options: [{ label: "Gold" }] },
-      },
-      {
-        method: "PATCH",
-        path: `${path}/abc`,
-        contentType: jsonType,
-        body: { field_name: "Level" },
-      },
-      { method: "DELETE", path: `${path}/abc`, contentType: null, body: undefined },
-      {
-        method: "POST",
-        path: `${path}/abc/options`,
-        contentType: jsonType,
-        body: [{ label: "Silver" }],
-      },
-      {
-        method: "PATCH",
-        path: `${path}/abc/options`,
-        contentType: jsonType,
-        body: [{ id: 3, label: "Bronze" }],
-      },
-      {
-        method: "DELETE",
-        path: `${path}/abc/options`,
-        contentType: jsonType,
-        body: [{ id: 3 }, { id: 4 }],
-      },
-    ])
-  })
+      const jsonType = "application/json"
+      const path = `/api/v2/${resource}`
+      expect(calls).toEqual([
+        {
+          method: "POST",
+          path,
+          contentType: jsonType,
+          body: { field_name: "Tier", field_type: "enum", options: [{ label: "Gold" }] },
+        },
+        {
+          method: "PATCH",
+          path: `${path}/abc`,
+          contentType: jsonType,
+          body: { field_name: "Level" },
+        },
+        { method: "DELETE", path: `${path}/abc`, contentType: null, body: undefined },
+        {
+          method: "POST",
+          path: `${path}/abc/options`,
+          contentType: jsonType,
+          body: [{ label: "Silver" }],
+        },
+        {
+          method: "PATCH",
+          path: `${path}/abc/options`,
+          contentType: jsonType,
+          body: [{ id: 3, label: "Bronze" }],
+        },
+        {
+          method: "DELETE",
+          path: `${path}/abc/options`,
+          contentType: jsonType,
+          body: [{ id: 3 }, { id: 4 }],
+        },
+      ])
+    }
+  )
 
   test("the built-in label field goes through the same option calls", async () => {
     const calls = recordCalls(() =>

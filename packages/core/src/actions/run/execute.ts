@@ -2,8 +2,8 @@ import type { ArtifactsRuntime } from "../../artifacts/execution"
 import type { SixbBranch } from "../../branch-mode"
 import { createSixbError } from "../../errors/internal"
 import {
-  type BoundPrimitiveExecution,
   bindDurablePrimitiveExecution,
+  type BoundPrimitiveExecution,
   type PrimitiveExecutionHost,
 } from "../../execution/primitive"
 import type { RequestClient } from "../../execution/request-client"

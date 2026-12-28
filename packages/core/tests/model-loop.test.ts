@@ -133,44 +133,42 @@ describe("runModelLoop, with replayed reasoning", () => {
 describe("runModelLoop", () => {
   // Removal proof: remove the unsuccessful-finish guard before executeToolCall.
   // Complete, valid JSON must not make an interrupted response executable.
-  test.each([
-    "content-filter",
-    "error",
-    "other",
-    "unknown",
-  ] as const)("does not execute tools after %s, but retains call accounting", async (finishReason) => {
-    let executed = 0
-    const accounting: ModelCallEndEvent[] = []
-    const model = modelFromCalls([
-      [
-        { type: "stream-start" },
-        { type: "tool-call", toolCallId: "call", toolName: "echo", input: '{"value":"ok"}' },
-        { type: "finish", finishReason, usage: USAGE },
-      ],
-    ])
-    await expect(
-      runModelLoop({
-        model: reportModelCalls(model, (event) => {
-          accounting.push(event)
-        }),
-        messages: [],
-        maxSteps: 1,
-        signal: new AbortController().signal,
-        tools: [
-          {
-            ...echo,
-            execute: async () => {
-              executed++
-              return "executed"
-            },
-          },
+  test.each(["content-filter", "error", "other", "unknown"] as const)(
+    "does not execute tools after %s, but retains call accounting",
+    async (finishReason) => {
+      let executed = 0
+      const accounting: ModelCallEndEvent[] = []
+      const model = modelFromCalls([
+        [
+          { type: "stream-start" },
+          { type: "tool-call", toolCallId: "call", toolName: "echo", input: '{"value":"ok"}' },
+          { type: "finish", finishReason, usage: USAGE },
         ],
-      })
-    ).rejects.toThrow("Cannot execute local tools")
-    expect(executed).toBe(0)
-    expect(accounting).toHaveLength(1)
-    expect(accounting[0]?.usage).toEqual(USAGE)
-  })
+      ])
+      await expect(
+        runModelLoop({
+          model: reportModelCalls(model, (event) => {
+            accounting.push(event)
+          }),
+          messages: [],
+          maxSteps: 1,
+          signal: new AbortController().signal,
+          tools: [
+            {
+              ...echo,
+              execute: async () => {
+                executed++
+                return "executed"
+              },
+            },
+          ],
+        })
+      ).rejects.toThrow("Cannot execute local tools")
+      expect(executed).toBe(0)
+      expect(accounting).toHaveLength(1)
+      expect(accounting[0]?.usage).toEqual(USAGE)
+    }
+  )
 
   // Removal proof: drop the `withoutLocalToolCalls` branch; the loop throws instead of completing.
   test("ends on 'length' with what was produced, dropping its tool calls unexecuted", async () => {
@@ -460,57 +458,57 @@ describe("runModelLoop", () => {
     { stage: "projection", failure: "throws" },
     { stage: "execute", failure: "returns non-JSON" },
     { stage: "projection", failure: "returns non-JSON" },
-  ] as const)("keeps a tool $stage that $failure recoverable with exactly one outcome", async ({
-    stage,
-    failure,
-  }) => {
-    const thrown = new Error(`${stage} failed`)
-    const invalid = { absent: undefined } as never
-    const chunks: ModelUiChunk[] = []
-    const result = await runModelLoop({
-      model: modelFromCalls([
-        [
-          { type: "stream-start" },
-          { type: "tool-call", toolCallId: "echo-1", toolName: "echo", input: '{"value":"ok"}' },
-          finish("tool-calls"),
+  ] as const)(
+    "keeps a tool $stage that $failure recoverable with exactly one outcome",
+    async ({ stage, failure }) => {
+      const thrown = new Error(`${stage} failed`)
+      const invalid = { absent: undefined } as never
+      const chunks: ModelUiChunk[] = []
+      const result = await runModelLoop({
+        model: modelFromCalls([
+          [
+            { type: "stream-start" },
+            { type: "tool-call", toolCallId: "echo-1", toolName: "echo", input: '{"value":"ok"}' },
+            finish("tool-calls"),
+          ],
+          [{ type: "stream-start" }, finish()],
+        ]),
+        messages: [],
+        tools: [
+          {
+            ...echo,
+            async execute(input: { value: string }, context) {
+              if (stage !== "execute") return echo.execute(input, context)
+              if (failure === "throws") throw thrown
+              return invalid
+            },
+            toModelOutput() {
+              if (stage !== "projection") return { type: "text", value: "valid" }
+              if (failure === "throws") throw thrown
+              return { type: "json", value: invalid }
+            },
+            errorText: (error) => (error === thrown ? thrown.message : "Invalid tool output"),
+          },
         ],
-        [{ type: "stream-start" }, finish()],
-      ]),
-      messages: [],
-      tools: [
-        {
-          ...echo,
-          async execute(input: { value: string }, context) {
-            if (stage !== "execute") return echo.execute(input, context)
-            if (failure === "throws") throw thrown
-            return invalid
-          },
-          toModelOutput() {
-            if (stage !== "projection") return { type: "text", value: "valid" }
-            if (failure === "throws") throw thrown
-            return { type: "json", value: invalid }
-          },
-          errorText: (error) => (error === thrown ? thrown.message : "Invalid tool output"),
+        maxSteps: 2,
+        signal: new AbortController().signal,
+        onEvent(chunk) {
+          chunks.push(chunk)
         },
-      ],
-      maxSteps: 2,
-      signal: new AbortController().signal,
-      onEvent(chunk) {
-        chunks.push(chunk)
-      },
-    })
-    const errorText = failure === "throws" ? thrown.message : "Invalid tool output"
-    expect(result.status).toBe("completed")
-    expect(result.steps[0]?.content[1]).toStrictEqual({
-      type: "tool-result",
-      toolCallId: "echo-1",
-      toolName: "echo",
-      output: { type: "error-text", value: errorText },
-    })
-    expect(chunks.filter((chunk) => chunk.type.startsWith("tool-output-"))).toEqual([
-      { type: "tool-output-error", toolCallId: "echo-1", toolName: "echo", errorText },
-    ])
-  })
+      })
+      const errorText = failure === "throws" ? thrown.message : "Invalid tool output"
+      expect(result.status).toBe("completed")
+      expect(result.steps[0]?.content[1]).toStrictEqual({
+        type: "tool-result",
+        toolCallId: "echo-1",
+        toolName: "echo",
+        output: { type: "error-text", value: errorText },
+      })
+      expect(chunks.filter((chunk) => chunk.type.startsWith("tool-output-"))).toEqual([
+        { type: "tool-output-error", toolCallId: "echo-1", toolName: "echo", errorText },
+      ])
+    }
+  )
 
   // Removal proof: drop the warning from executeToolCall in model-loop.ts.
   test("logs a tool failure that is not worded for the model, and not one that is", async () => {
@@ -551,47 +549,45 @@ describe("runModelLoop", () => {
   })
 
   // Regression proof: remove the finishReason guard before structured-output parsing.
-  test.each([
-    "length",
-    "content-filter",
-    "other",
-    "unknown",
-  ] as const)("rejects incomplete structured output even when JSON is valid (%s)", async (finishReason) => {
-    const calls: ModelCallEndEvent[] = []
-    let validations = 0
-    await expect(
-      runModelLoop({
-        model: reportModelCalls(
-          modelFromCalls([
-            [
-              { type: "stream-start" },
-              { type: "text-start", id: "text-1" },
-              { type: "text-delta", id: "text-1", delta: '{"answer":"yes"}' },
-              { type: "text-end", id: "text-1" },
-              { type: "finish", finishReason, usage: USAGE },
-            ],
-          ]),
-          (event) => {
-            calls.push(event)
-          }
-        ),
-        messages: [],
-        maxSteps: 1,
-        signal: new AbortController().signal,
-        output: {
-          name: "answer",
-          schema: { type: "object" },
-          validate(value) {
-            validations += 1
-            return value
+  test.each(["length", "content-filter", "other", "unknown"] as const)(
+    "rejects incomplete structured output even when JSON is valid (%s)",
+    async (finishReason) => {
+      const calls: ModelCallEndEvent[] = []
+      let validations = 0
+      await expect(
+        runModelLoop({
+          model: reportModelCalls(
+            modelFromCalls([
+              [
+                { type: "stream-start" },
+                { type: "text-start", id: "text-1" },
+                { type: "text-delta", id: "text-1", delta: '{"answer":"yes"}' },
+                { type: "text-end", id: "text-1" },
+                { type: "finish", finishReason, usage: USAGE },
+              ],
+            ]),
+            (event) => {
+              calls.push(event)
+            }
+          ),
+          messages: [],
+          maxSteps: 1,
+          signal: new AbortController().signal,
+          output: {
+            name: "answer",
+            schema: { type: "object" },
+            validate(value) {
+              validations += 1
+              return value
+            },
           },
-        },
-      })
-    ).rejects.toBeInstanceOf(StructuredOutputError)
-    expect(validations).toBe(0)
-    expect(calls).toHaveLength(1)
-    expect(calls[0]).toMatchObject({ usage: USAGE })
-  })
+        })
+      ).rejects.toBeInstanceOf(StructuredOutputError)
+      expect(validations).toBe(0)
+      expect(calls).toHaveLength(1)
+      expect(calls[0]).toMatchObject({ usage: USAGE })
+    }
+  )
 
   // Regression proof: put output publication back inside the tool-error catch.
   test("propagates output publication failure before another model call", async () => {
@@ -675,39 +671,39 @@ describe("runModelLoop", () => {
       },
       expected: { status: "unpriceable" },
     },
-  ])("retains $name alongside completed usage and an inline report", async ({
-    estimate,
-    expected,
-  }) => {
-    const calls: ModelCallEndEvent[] = []
-    const model = Object.assign(
-      modelFromCalls([
-        [
-          { type: "stream-start" },
-          {
-            type: "finish",
-            finishReason: "stop",
-            usage: USAGE,
-            reportedCost: { money: { currency: "USD", amountNanos: "12" } },
-          },
-        ],
-      ]),
-      { costEstimator: { estimate } }
-    )
-    await runModelLoop({
-      model: reportModelCalls(model, (event) => {
-        calls.push(event)
-      }),
-      messages: [],
-      maxSteps: 1,
-      signal: new AbortController().signal,
-    })
-    expect(calls[0]).toMatchObject({
-      usage: USAGE,
-      cost: { status: "reported", money: { amountNanos: "12" } },
-      estimate: expected,
-    })
-  })
+  ])(
+    "retains $name alongside completed usage and an inline report",
+    async ({ estimate, expected }) => {
+      const calls: ModelCallEndEvent[] = []
+      const model = Object.assign(
+        modelFromCalls([
+          [
+            { type: "stream-start" },
+            {
+              type: "finish",
+              finishReason: "stop",
+              usage: USAGE,
+              reportedCost: { money: { currency: "USD", amountNanos: "12" } },
+            },
+          ],
+        ]),
+        { costEstimator: { estimate } }
+      )
+      await runModelLoop({
+        model: reportModelCalls(model, (event) => {
+          calls.push(event)
+        }),
+        messages: [],
+        maxSteps: 1,
+        signal: new AbortController().signal,
+      })
+      expect(calls[0]).toMatchObject({
+        usage: USAGE,
+        cost: { status: "reported", money: { amountNanos: "12" } },
+        estimate: expected,
+      })
+    }
+  )
 
   test("forwards and validates per-call output limits", async () => {
     // Regression proof: remove maxOutputTokens from the model.stream request or its validation.
@@ -894,98 +890,98 @@ describe("runModelLoop", () => {
   })
 
   // Regression proof: append continuations to the original messages instead of requestMessages.
-  test.each([
-    "tool-calls",
-    "pause",
-  ] as const)("retains prepared images across %s continuations", async (continuation) => {
-    const requests: ModelMessage[][] = []
-    const image: ModelMessage = {
-      role: "user",
-      content: [
-        { type: "file", data: new URL("data:image/png;base64,aW1hZ2U="), mediaType: "image/png" },
-      ],
-    }
-    const model = new MockLanguageModel({
-      stream: async (request) => {
-        const stepIndex = requests.length
-        requests.push([...request.messages])
-        return streamFromArray([
-          { type: "stream-start" },
-          ...(stepIndex === 0 || (stepIndex === 1 && continuation === "tool-calls")
-            ? [
-                {
-                  type: "tool-call" as const,
-                  toolCallId: `echo-${stepIndex}`,
-                  toolName: "echo",
-                  input: '{"value":"ok"}',
-                },
-              ]
-            : []),
-          finish(stepIndex === 0 ? "tool-calls" : stepIndex === 1 ? continuation : "stop"),
-        ])
-      },
-    })
-    const result = await runModelLoop({
-      model,
-      messages: [{ role: "user", content: [{ type: "text", text: "Inspect this file." }] }],
-      tools: [echo],
-      maxSteps: 3,
-      signal: new AbortController().signal,
-      prepareStep: ({ stepIndex, messages }) =>
-        stepIndex === 1 ? { messages: [...messages, image] } : undefined,
-    })
+  test.each(["tool-calls", "pause"] as const)(
+    "retains prepared images across %s continuations",
+    async (continuation) => {
+      const requests: ModelMessage[][] = []
+      const image: ModelMessage = {
+        role: "user",
+        content: [
+          { type: "file", data: new URL("data:image/png;base64,aW1hZ2U="), mediaType: "image/png" },
+        ],
+      }
+      const model = new MockLanguageModel({
+        stream: async (request) => {
+          const stepIndex = requests.length
+          requests.push([...request.messages])
+          return streamFromArray([
+            { type: "stream-start" },
+            ...(stepIndex === 0 || (stepIndex === 1 && continuation === "tool-calls")
+              ? [
+                  {
+                    type: "tool-call" as const,
+                    toolCallId: `echo-${stepIndex}`,
+                    toolName: "echo",
+                    input: '{"value":"ok"}',
+                  },
+                ]
+              : []),
+            finish(stepIndex === 0 ? "tool-calls" : stepIndex === 1 ? continuation : "stop"),
+          ])
+        },
+      })
+      const result = await runModelLoop({
+        model,
+        messages: [{ role: "user", content: [{ type: "text", text: "Inspect this file." }] }],
+        tools: [echo],
+        maxSteps: 3,
+        signal: new AbortController().signal,
+        prepareStep: ({ stepIndex, messages }) =>
+          stepIndex === 1 ? { messages: [...messages, image] } : undefined,
+      })
 
-    expect(result.status).toBe("completed")
-    expect(requests).toHaveLength(3)
-    expect(requests[1]?.at(-1)).toEqual(image)
-    expect(requests[2]?.slice(0, requests[1]?.length)).toEqual(requests[1])
-    expect(requests[2]?.filter((message) => message === image)).toHaveLength(1)
-  })
+      expect(result.status).toBe("completed")
+      expect(requests).toHaveLength(3)
+      expect(requests[1]?.at(-1)).toEqual(image)
+      expect(requests[2]?.slice(0, requests[1]?.length)).toEqual(requests[1])
+      expect(requests[2]?.filter((message) => message === image)).toHaveLength(1)
+    }
+  )
 
   // Regression proof: move prepareStep outside the abort boundary, or omit its post-await check.
-  test.each([
-    "throw",
-    "return",
-  ] as const)("retains completed steps when aborted during preparation (%s)", async (outcome) => {
-    const abort = new AbortController()
-    const calls: ModelCallEndEvent[] = []
-    let requests = 0
-    const model = new MockLanguageModel({
-      stream: async () => {
-        requests += 1
-        return streamFromArray([
-          { type: "stream-start" },
-          { type: "tool-call", toolCallId: "echo-1", toolName: "echo", input: '{"value":"ok"}' },
-          finish("tool-calls"),
-        ])
-      },
-    })
-    const result = await runModelLoop({
-      model: reportModelCalls(model, (event) => {
-        calls.push(event)
-      }),
-      messages: [],
-      tools: [echo],
-      maxSteps: 3,
-      signal: abort.signal,
-      prepareStep: async ({ stepIndex, signal }): Promise<undefined> => {
-        if (stepIndex !== 1) return
-        abort.abort(new Error("cancelled during projection"))
-        if (outcome === "throw") signal.throwIfAborted()
-      },
-    })
+  test.each(["throw", "return"] as const)(
+    "retains completed steps when aborted during preparation (%s)",
+    async (outcome) => {
+      const abort = new AbortController()
+      const calls: ModelCallEndEvent[] = []
+      let requests = 0
+      const model = new MockLanguageModel({
+        stream: async () => {
+          requests += 1
+          return streamFromArray([
+            { type: "stream-start" },
+            { type: "tool-call", toolCallId: "echo-1", toolName: "echo", input: '{"value":"ok"}' },
+            finish("tool-calls"),
+          ])
+        },
+      })
+      const result = await runModelLoop({
+        model: reportModelCalls(model, (event) => {
+          calls.push(event)
+        }),
+        messages: [],
+        tools: [echo],
+        maxSteps: 3,
+        signal: abort.signal,
+        prepareStep: async ({ stepIndex, signal }): Promise<undefined> => {
+          if (stepIndex !== 1) return
+          abort.abort(new Error("cancelled during projection"))
+          if (outcome === "throw") signal.throwIfAborted()
+        },
+      })
 
-    expect(result).toMatchObject({ status: "aborted", partialContent: [] })
-    expect(result.steps).toHaveLength(1)
-    expect(result.steps[0]?.content).toContainEqual({
-      type: "tool-result",
-      toolCallId: "echo-1",
-      toolName: "echo",
-      output: { type: "json", value: { echoed: "ok" } },
-    })
-    expect(requests).toBe(1)
-    expect(calls).toHaveLength(1)
-  })
+      expect(result).toMatchObject({ status: "aborted", partialContent: [] })
+      expect(result.steps).toHaveLength(1)
+      expect(result.steps[0]?.content).toContainEqual({
+        type: "tool-result",
+        toolCallId: "echo-1",
+        toolName: "echo",
+        output: { type: "json", value: { echoed: "ok" } },
+      })
+      expect(requests).toBe(1)
+      expect(calls).toHaveLength(1)
+    }
+  )
 
   test("propagates preparation errors without starting a model call", async () => {
     const failure = new Error("projection unavailable")
@@ -1469,56 +1465,56 @@ describe("runModelLoop", () => {
     expect(calls[0]?.usage).toEqual(USAGE)
   })
 
-  test.each([
-    true,
-    false,
-  ])("sends the same semantic response format when nativeStructuredOutput is %p", async (nativeStructuredOutput) => {
-    let toolNames: readonly string[] = []
-    let responseFormat: unknown
-    const schema = {
-      type: "object",
-      properties: { answer: { type: "string" } },
-      required: ["answer"],
-    }
-    const model = new MockLanguageModel({
-      capabilities: { ...MOCK_DEFINITION.capabilities, nativeStructuredOutput },
-      stream: async (request) => {
-        toolNames = request.tools.map((tool) => tool.name)
-        responseFormat = request.responseFormat
-        return streamFromArray([
-          { type: "stream-start" },
-          { type: "text-start", id: "json" },
-          { type: "text-delta", id: "json", delta: '{"answer":"yes"}' },
-          { type: "text-end", id: "json" },
-          finish(),
-        ])
-      },
-    })
-    const result = await runModelLoop({
-      model,
-      messages: [],
-      output: {
-        name: "answer",
-        schema,
-        validate(value) {
-          if (
-            typeof value !== "object" ||
-            value === null ||
-            typeof (value as { answer?: unknown }).answer !== "string"
-          ) {
-            throw new TypeError("answer must be a string")
-          }
-          return value as { answer: string }
+  test.each([true, false])(
+    "sends the same semantic response format when nativeStructuredOutput is %p",
+    async (nativeStructuredOutput) => {
+      let toolNames: readonly string[] = []
+      let responseFormat: unknown
+      const schema = {
+        type: "object",
+        properties: { answer: { type: "string" } },
+        required: ["answer"],
+      }
+      const model = new MockLanguageModel({
+        capabilities: { ...MOCK_DEFINITION.capabilities, nativeStructuredOutput },
+        stream: async (request) => {
+          toolNames = request.tools.map((tool) => tool.name)
+          responseFormat = request.responseFormat
+          return streamFromArray([
+            { type: "stream-start" },
+            { type: "text-start", id: "json" },
+            { type: "text-delta", id: "json", delta: '{"answer":"yes"}' },
+            { type: "text-end", id: "json" },
+            finish(),
+          ])
         },
-      },
-      maxSteps: 1,
-      signal: new AbortController().signal,
-    })
+      })
+      const result = await runModelLoop({
+        model,
+        messages: [],
+        output: {
+          name: "answer",
+          schema,
+          validate(value) {
+            if (
+              typeof value !== "object" ||
+              value === null ||
+              typeof (value as { answer?: unknown }).answer !== "string"
+            ) {
+              throw new TypeError("answer must be a string")
+            }
+            return value as { answer: string }
+          },
+        },
+        maxSteps: 1,
+        signal: new AbortController().signal,
+      })
 
-    expect(toolNames).toEqual([])
-    expect(responseFormat).toEqual({ type: "json", name: "answer", schema })
-    expect(result).toMatchObject({ status: "completed", output: { answer: "yes" } })
-  })
+      expect(toolNames).toEqual([])
+      expect(responseFormat).toEqual({ type: "json", name: "answer", schema })
+      expect(result).toMatchObject({ status: "completed", output: { answer: "yes" } })
+    }
+  )
 
   test("rejects incomplete streams and invalid structured output", async () => {
     await expect(
@@ -2076,40 +2072,43 @@ describe("an interrupted model call", () => {
         cause: Object.assign(new Error("other side closed"), { code: "UND_ERR_SOCKET" }),
       }),
     ],
-  ])("asks again, as a new call, a call that lost its connection before it answered (%s)", async (_, lost) => {
-    const time = pauses()
-    const callIds: string[] = []
-    const model = new MockLanguageModel({
-      stream: async ({ callId }) => {
-        callIds.push(callId)
-        if (callIds.length === 1) throw lost
-        return streamFromArray(answer("Done."))
-      },
-    })
-    const chunks: ModelUiChunk[] = []
-    let generated = 0
-
-    const result = await time.outlast(
-      runModelLoop({
-        model,
-        messages: [],
-        signal: new AbortController().signal,
-        onEvent: (chunk) => {
-          chunks.push(chunk)
+  ])(
+    "asks again, as a new call, a call that lost its connection before it answered (%s)",
+    async (_, lost) => {
+      const time = pauses()
+      const callIds: string[] = []
+      const model = new MockLanguageModel({
+        stream: async ({ callId }) => {
+          callIds.push(callId)
+          if (callIds.length === 1) throw lost
+          return streamFromArray(answer("Done."))
         },
-        generateCallId: () => `call-${++generated}`,
       })
-    )
+      const chunks: ModelUiChunk[] = []
+      let generated = 0
 
-    expect(result).toMatchObject({ status: "completed", output: "Done." })
-    expect(callIds).toEqual(["call-1", "call-2"])
-    // Nothing streamed, so the reader has nothing to drop.
-    expect(chunks.some((chunk) => chunk.type === "start-step" && chunk.retry)).toBe(false)
-    expect(console.warn).toHaveBeenCalledWith(
-      expect.stringMatching(/^\[SixbModels\] Model call 'call-1' was interrupted/),
-      lost
-    )
-  })
+      const result = await time.outlast(
+        runModelLoop({
+          model,
+          messages: [],
+          signal: new AbortController().signal,
+          onEvent: (chunk) => {
+            chunks.push(chunk)
+          },
+          generateCallId: () => `call-${++generated}`,
+        })
+      )
+
+      expect(result).toMatchObject({ status: "completed", output: "Done." })
+      expect(callIds).toEqual(["call-1", "call-2"])
+      // Nothing streamed, so the reader has nothing to drop.
+      expect(chunks.some((chunk) => chunk.type === "start-step" && chunk.retry)).toBe(false)
+      expect(console.warn).toHaveBeenCalledWith(
+        expect.stringMatching(/^\[SixbModels\] Model call 'call-1' was interrupted/),
+        lost
+      )
+    }
+  )
 
   // Reproduce: leave out the start-step retry chunk on a lost connection in runModelLoop; the
   // reader then keeps the lost call's text above the answer.
@@ -2209,35 +2208,38 @@ describe("an interrupted model call", () => {
         })(),
       }),
     ],
-  ])("asks again a call its provider interrupted with %s, its text dropped", async (_, interrupt) => {
-    const time = pauses()
-    let calls = 0
-    const model = new MockLanguageModel({
-      stream: async () => {
-        calls += 1
-        return calls === 1
-          ? interrupt(answer("Half").slice(0, 3))
-          : streamFromArray(answer("Whole."))
-      },
-    })
-    const chunks: ModelUiChunk[] = []
-
-    const result = await time.outlast(
-      runModelLoop({
-        model,
-        messages: [],
-        signal: new AbortController().signal,
-        onEvent: (chunk) => {
-          chunks.push(chunk)
+  ])(
+    "asks again a call its provider interrupted with %s, its text dropped",
+    async (_, interrupt) => {
+      const time = pauses()
+      let calls = 0
+      const model = new MockLanguageModel({
+        stream: async () => {
+          calls += 1
+          return calls === 1
+            ? interrupt(answer("Half").slice(0, 3))
+            : streamFromArray(answer("Whole."))
         },
       })
-    )
+      const chunks: ModelUiChunk[] = []
 
-    expect(result).toMatchObject({ status: "completed", output: "Whole." })
-    expect(calls).toBe(2)
-    const retry = chunks.findIndex((chunk) => chunk.type === "start-step" && chunk.retry)
-    expect(retry).toBeGreaterThan(chunks.findIndex((chunk) => chunk.type === "text-delta"))
-  })
+      const result = await time.outlast(
+        runModelLoop({
+          model,
+          messages: [],
+          signal: new AbortController().signal,
+          onEvent: (chunk) => {
+            chunks.push(chunk)
+          },
+        })
+      )
+
+      expect(result).toMatchObject({ status: "completed", output: "Whole." })
+      expect(calls).toBe(2)
+      const retry = chunks.findIndex((chunk) => chunk.type === "start-step" && chunk.retry)
+      expect(retry).toBeGreaterThan(chunks.findIndex((chunk) => chunk.type === "text-delta"))
+    }
+  )
 
   // Reproduce: drop the MODEL_CALL_RETRY.retries bound in runModelLoop; the sixth call then
   // answers, and the loop completes.

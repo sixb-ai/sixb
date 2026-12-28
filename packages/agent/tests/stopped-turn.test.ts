@@ -13,8 +13,8 @@ import {
   claimAgentRunForRunner,
   createHttpAgentRunSession,
   requestAgentRunCancel,
-  SILENT_STREAM_SINK,
   serveAgentRunSession,
+  SILENT_STREAM_SINK,
 } from "@sixb/core/internal/agents"
 import type { LanguageModelStreamEvent } from "@sixb/core/models"
 import { createModelCatalog } from "@sixb/core/models"

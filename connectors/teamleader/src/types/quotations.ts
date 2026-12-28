@@ -44,8 +44,10 @@ export interface TeamleaderQuotationCreateRequest {
   readonly expiry?: TeamleaderQuotationExpiryRequest
 }
 
-export interface TeamleaderQuotationUpdateRequest
-  extends Omit<TeamleaderQuotationCreateRequest, "deal_id" | "text"> {
+export interface TeamleaderQuotationUpdateRequest extends Omit<
+  TeamleaderQuotationCreateRequest,
+  "deal_id" | "text"
+> {
   readonly id: string
   readonly text?: string | null
 }

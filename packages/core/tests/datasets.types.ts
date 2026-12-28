@@ -10,8 +10,8 @@ import type {
 } from "../src"
 import { change, col, defineDataset } from "../src"
 import type {
-  MergeChange as DatasetSurfaceMergeChange,
   DatasetPrimaryKey as DatasetSurfacePrimaryKey,
+  MergeChange as DatasetSurfaceMergeChange,
 } from "../src/datasets"
 import type { DatasetPrimaryKey as LakeStorageSurfacePrimaryKey } from "../src/lake-storage"
 

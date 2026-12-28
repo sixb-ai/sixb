@@ -17,8 +17,8 @@ import type { DuckDbQueryRuntime } from "./duckdb-runtime"
 import type { DuckLakeConnectionManager } from "./ducklake-connection-manager"
 import type { DuckLakeDatasetCatalog } from "./ducklake-dataset-catalog"
 import {
-  type DatasetTableRef,
   datasetTableIds,
+  type DatasetTableRef,
   resolveDatasetTableRef,
   resolveDatasetTableRefAtCurrentSnapshot,
 } from "./ducklake-dataset-table-ref"

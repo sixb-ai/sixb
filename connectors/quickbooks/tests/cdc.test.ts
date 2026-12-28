@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { QuickBooksCdcLimitError, type QuickBooksCdcOptions, quickbooks } from "../src"
+import { quickbooks, QuickBooksCdcLimitError, type QuickBooksCdcOptions } from "../src"
 
 const originalFetch = globalThis.fetch
 afterEach(() => {

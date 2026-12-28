@@ -47,8 +47,8 @@ import { Link } from "react-router-dom"
 import {
   type GroupChoice,
   type ParticipantChoice,
-  ParticipantInput,
   participantChoiceKey,
+  ParticipantInput,
 } from "../agent/components/participant-input"
 import { threadPath } from "../agent/thread-navigation"
 import { objectHref } from "../pages/routes"

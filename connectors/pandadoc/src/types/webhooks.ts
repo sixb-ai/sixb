@@ -17,12 +17,7 @@ export type PandaDocWebhookTrigger =
   | (string & {})
 
 export type PandaDocWebhookPayloadField =
-  | "fields"
-  | "products"
-  | "pricing"
-  | "tokens"
-  | "metadata"
-  | (string & {})
+  "fields" | "products" | "pricing" | "tokens" | "metadata" | (string & {})
 
 export interface PandaDocWebhookSubscription extends PandaDocJsonObject {
   readonly uuid: string

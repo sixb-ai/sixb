@@ -4,11 +4,13 @@ import type { InferPropertyValue, WithoutComputed } from "../ontology/inference"
 import type { LinkToken, ObjectTypeWithPropertyTokens } from "../ontology/tokens"
 import type { ComputedPropertyDefinition } from "../ontology/types"
 
-export interface EditObjectRef<TObjectTypeId extends string = string>
-  extends ObjectRef<TObjectTypeId> {}
+export interface EditObjectRef<
+  TObjectTypeId extends string = string,
+> extends ObjectRef<TObjectTypeId> {}
 
-export interface TypedEditObjectRef<TObjectType extends ObjectType = ObjectType>
-  extends EditObjectRef<TObjectType["id"]> {}
+export interface TypedEditObjectRef<
+  TObjectType extends ObjectType = ObjectType,
+> extends EditObjectRef<TObjectType["id"]> {}
 
 /** Authored property values, already normalized to JSON by the recorder. */
 export type EditObjectProperties = Readonly<Record<string, JsonValue>>
@@ -120,9 +122,11 @@ type StaticPropertyMap<
   ? Record<string, unknown>
   : WithoutComputed<
       Simplify<{
-        [TProp in TProperties[number] as TMode extends "create"
-          ? CreatablePropertyId<TProp>
-          : SettablePropertyId<TProp>]?: InferPropertyValue<TProp>
+        [
+          TProp in TProperties[number] as TMode extends "create"
+            ? CreatablePropertyId<TProp>
+            : SettablePropertyId<TProp>
+        ]?: InferPropertyValue<TProp>
       }>,
       TProperties[number]
     >
@@ -155,11 +159,15 @@ type EditLinkProperties<TLink extends { properties?: readonly Property[] }> =
     ? Record<string, unknown>
     : Simplify<
         {
-          [TProp in LinkProperties<TLink>[number] as RequiredLinkPropertyId<TProp>]: InferPropertyValue<TProp>
+          [
+            TProp in LinkProperties<TLink>[number] as RequiredLinkPropertyId<TProp>
+          ]: InferPropertyValue<TProp>
         } & {
-          [TProp in LinkProperties<TLink>[number] as TProp extends { required: true }
-            ? never
-            : LinkPropertyId<TProp>]?: InferPropertyValue<TProp>
+          [
+            TProp in LinkProperties<TLink>[number] as TProp extends { required: true }
+              ? never
+              : LinkPropertyId<TProp>
+          ]?: InferPropertyValue<TProp>
         }
       >
 
@@ -231,8 +239,9 @@ export interface EditObjectSetRecorder<TObjectType extends ObjectType> {
   create(properties: EditCreateProperties<TObjectType>): EditObjectHandle<TObjectType>
 }
 
-export interface EditObjectHandle<TObjectType extends ObjectType = ObjectType>
-  extends TypedEditObjectRef<TObjectType> {
+export interface EditObjectHandle<
+  TObjectType extends ObjectType = ObjectType,
+> extends TypedEditObjectRef<TObjectType> {
   update(properties: EditUpdateProperties<TObjectType>): void
 
   /** Clears managed values, leaving the property absent from managed authority. */
@@ -259,5 +268,8 @@ export interface EditObjectHandle<TObjectType extends ObjectType = ObjectType>
   /** Drops managed link authority so source link authority becomes visible again. */
   resetLink<
     const TLinkToken extends LinkToken<TObjectType["id"], string, string | readonly string[]>,
-  >(link: TLinkToken, target: EditLinkTargetRef<TLinkToken>): void
+  >(
+    link: TLinkToken,
+    target: EditLinkTargetRef<TLinkToken>
+  ): void
 }

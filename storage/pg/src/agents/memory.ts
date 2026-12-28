@@ -147,18 +147,16 @@ export class PgAgentMemoryStore implements AgentMemoryStore {
                 ORDER BY path
               `
         const total = counted?.total ?? 0
-        const revisions = rows.map(
-          (row): AgentMemoryRevisionRecord => ({
-            revision: row.revision,
-            message: row.message,
-            author: { type: row.author_principal_type, id: row.author_principal_id },
-            ...(row.source === null ? {} : { source: row.source }),
-            changes: changes
-              .filter((change) => change.revision === row.revision)
-              .map((change) => ({ path: change.path, deleted: change.deleted })),
-            createdAt: new Date(row.created_at),
-          })
-        )
+        const revisions = rows.map((row): AgentMemoryRevisionRecord => ({
+          revision: row.revision,
+          message: row.message,
+          author: { type: row.author_principal_type, id: row.author_principal_id },
+          ...(row.source === null ? {} : { source: row.source }),
+          changes: changes
+            .filter((change) => change.revision === row.revision)
+            .map((change) => ({ path: change.path, deleted: change.deleted })),
+          createdAt: new Date(row.created_at),
+        }))
         return { revisions, hasMore: offset + rows.length < total, total }
       },
       { isolation: "repeatableRead", work: "scan" }

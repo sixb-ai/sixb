@@ -1,9 +1,9 @@
 import {
+  rest,
   type RestClient,
   type RestConnectorOptions,
   type RestRequestContext,
   type RestRetryContext,
-  rest,
   shouldRetryRestRequest,
 } from "@sixb/connector-rest"
 import {

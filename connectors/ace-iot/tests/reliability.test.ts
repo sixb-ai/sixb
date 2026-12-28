@@ -1,6 +1,6 @@
 import { afterEach, expect, jest, test } from "bun:test"
 import type { AceIotClient } from "../src"
-import { AceIotApiError, AceIotConfigurationError, aceIot } from "../src"
+import { aceIot, AceIotApiError, AceIotConfigurationError } from "../src"
 import { API_KEY, CONTEXT, createTestClient, json, mockFetch, page } from "./helpers"
 
 const originalFetch = globalThis.fetch
@@ -86,21 +86,24 @@ test.each([
     { "retry-after": "2" },
     { message: "[SixbAceIot] ACE API request failed with 429: Slow down", retryAfterMs: 2000 },
   ],
-] as const)("%s throws AceIotApiError carrying status, body, and detail", async (_name, status, body, headers, expected) => {
-  mockFetch(async () => json(body, { status, headers }))
-  const ace = await createTestClient({ retry: { maxRetries: 0 } })
+] as const)(
+  "%s throws AceIotApiError carrying status, body, and detail",
+  async (_name, status, body, headers, expected) => {
+    mockFetch(async () => json(body, { status, headers }))
+    const ace = await createTestClient({ retry: { maxRetries: 0 } })
 
-  const error = await ace.sites.list().catch((caught: unknown) => caught)
+    const error = await ace.sites.list().catch((caught: unknown) => caught)
 
-  expect(error).toBeInstanceOf(AceIotApiError)
-  expect(error).toMatchObject({
-    status,
-    responseBody: body,
-    message: expected.message,
-    retryAfterMs: "retryAfterMs" in expected ? expected.retryAfterMs : null,
-    validationErrors: "validationErrors" in expected ? expected.validationErrors : null,
-  })
-})
+    expect(error).toBeInstanceOf(AceIotApiError)
+    expect(error).toMatchObject({
+      status,
+      responseBody: body,
+      message: expected.message,
+      retryAfterMs: "retryAfterMs" in expected ? expected.retryAfterMs : null,
+      validationErrors: "validationErrors" in expected ? expected.validationErrors : null,
+    })
+  }
+)
 
 test("a 429 on a read is retried after the Retry-After delay", async () => {
   let attempts = 0

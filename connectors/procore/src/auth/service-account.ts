@@ -3,8 +3,8 @@ import type { ResolvedProcoreOptions } from "../options"
 import { nonEmpty } from "../validation"
 import {
   connectTokenEndpoint,
-  type IssuedToken,
   isSuccess,
+  type IssuedToken,
   issuedToken,
   oauthFailure,
 } from "./token-endpoint"

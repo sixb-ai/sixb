@@ -1,4 +1,4 @@
-import { type AuthzRequest, assertAuthorized } from "../authorization"
+import { assertAuthorized, type AuthzRequest } from "../authorization"
 import { branchRefusals } from "../branch-mode/refusals"
 import { isOAuthConnectorDefinition } from "../connectors"
 import { resolveRuntimeAuthorizationForProject } from "../execution/authorization"

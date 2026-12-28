@@ -33,14 +33,16 @@ export interface ToSixbFailureOptions {
   readonly at?: Date
 }
 
-export interface ToScopedSixbFailureOptions<TCodes extends SixbErrorCodeTuple>
-  extends ToSixbFailureOptions {
+export interface ToScopedSixbFailureOptions<
+  TCodes extends SixbErrorCodeTuple,
+> extends ToSixbFailureOptions {
   /** Codes this boundary is allowed to expose. */
   readonly allowedCodes: TCodes
 }
 
-export interface CaptureSixbFailureOptions<TCodes extends SixbErrorCodeTuple>
-  extends ToScopedSixbFailureOptions<TCodes> {
+export interface CaptureSixbFailureOptions<
+  TCodes extends SixbErrorCodeTuple,
+> extends ToScopedSixbFailureOptions<TCodes> {
   /** Code assigned when the captured value is uncoded or outside this boundary's contract. */
   readonly defaultCode: TCodes[number]
   /** Context attached only to the boundary error created for such a captured value. */

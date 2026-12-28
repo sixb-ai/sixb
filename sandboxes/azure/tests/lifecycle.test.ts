@@ -96,37 +96,37 @@ test("factory validates unsupported persistence and network before provisioning"
   expect(fetchSpy).not.toHaveBeenCalled()
 })
 
-test.each([
-  undefined,
-  { setup: ["override"] },
-])("factory prepares only the selected environment: %j", async (environment) => {
-  transport((method, path, body) => {
-    if (method === "PUT" && path.endsWith("/files")) return new Response(null, { status: 204 })
-    if (method === "PUT") return Response.json({ id: "sandbox", state: "Running" })
-    const { command } = body as { command: string }
-    return Response.json({
-      exitCode: 0,
-      stdout: command.includes(" init ") ? '{"state":"ready"}' : "",
-      stderr: "",
+test.each([undefined, { setup: ["override"] }])(
+  "factory prepares only the selected environment: %j",
+  async (environment) => {
+    transport((method, path, body) => {
+      if (method === "PUT" && path.endsWith("/files")) return new Response(null, { status: 204 })
+      if (method === "PUT") return Response.json({ id: "sandbox", state: "Running" })
+      const { command } = body as { command: string }
+      return Response.json({
+        exitCode: 0,
+        stdout: command.includes(" init ") ? '{"state":"ready"}' : "",
+        stderr: "",
+      })
     })
-  })
-  const run = spyOn(AzureSandbox.prototype, "runCommand").mockResolvedValue({
-    exitCode: 0,
-    stdout: "",
-    stderr: "",
-    durationMs: 0,
-  })
-  try {
-    const factory = new AzureSandboxFactory({ ...config, setup: ["default"] })
-    await factory.create({ environment })
-    const expected = environment === undefined ? "default" : environment.setup?.[0]
-    expect(run.mock.calls.map(([command, args]) => [command, args])).toEqual(
-      expected ? [["bash", ["-lc", expected]]] : []
-    )
-  } finally {
-    run.mockRestore()
+    const run = spyOn(AzureSandbox.prototype, "runCommand").mockResolvedValue({
+      exitCode: 0,
+      stdout: "",
+      stderr: "",
+      durationMs: 0,
+    })
+    try {
+      const factory = new AzureSandboxFactory({ ...config, setup: ["default"] })
+      await factory.create({ environment })
+      const expected = environment === undefined ? "default" : environment.setup?.[0]
+      expect(run.mock.calls.map(([command, args]) => [command, args])).toEqual(
+        expected ? [["bash", ["-lc", expected]]] : []
+      )
+    } finally {
+      run.mockRestore()
+    }
   }
-})
+)
 
 test("creation waits through transient absence, installs supervisor and snapshots defaults", async () => {
   let reads = 0

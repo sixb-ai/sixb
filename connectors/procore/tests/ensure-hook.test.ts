@@ -124,7 +124,9 @@ describe("ensureHook", () => {
   test("creates the namespace's hook and its triggers", async () => {
     const procore = procoreWebhooks()
 
-    const result = await (await webhooks()).ensureHook({
+    const result = await (
+      await webhooks()
+    ).ensureHook({
       namespace: "acme-sync",
       destination_url: URL_A,
       secret: "secret",
@@ -187,7 +189,9 @@ describe("ensureHook", () => {
       }
     )
 
-    const result = await (await webhooks()).ensureHook({
+    const result = await (
+      await webhooks()
+    ).ensureHook({
       namespace: "acme-sync",
       destination_url: URL_A,
       secret: null,
@@ -211,7 +215,9 @@ describe("ensureHook", () => {
     }
     const procore = procoreWebhooks([{ ...other }])
 
-    const result = await (await webhooks()).ensureHook({
+    const result = await (
+      await webhooks()
+    ).ensureHook({
       namespace: "acme-sync",
       destination_url: URL_A,
       secret: "secret",
@@ -234,7 +240,9 @@ describe("ensureHook", () => {
     })
     const procore = procoreWebhooks([hook("h9", "2026-12-02"), hook("h8", "2026-12-01")])
 
-    const result = await (await webhooks()).ensureHook({
+    const result = await (
+      await webhooks()
+    ).ensureHook({
       namespace: "acme-sync",
       destination_url: "https://APP.test:443/api/webhooks/procore/events",
       secret: "secret",
@@ -266,7 +274,9 @@ describe("ensureHook", () => {
       }
     )
 
-    const result = await (await webhooks()).ensureHook({
+    const result = await (
+      await webhooks()
+    ).ensureHook({
       namespace: "acme-sync",
       destination_url: URL_A,
       secret: null,

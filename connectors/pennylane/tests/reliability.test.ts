@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { PennylaneApiError, pennylane } from "../src"
-import { CONTEXT, collect, createTestClient, json, mockFetch } from "./helpers"
+import { pennylane, PennylaneApiError } from "../src"
+import { collect, CONTEXT, createTestClient, json, mockFetch } from "./helpers"
 
 const originalFetch = globalThis.fetch
 

@@ -603,7 +603,8 @@ export class SqliteAgentRunStore implements AgentRunStore {
     if (input.threadIds.length === 0) return []
 
     const rows = this.db
-      .query(`
+      .query(
+        `
         SELECT * FROM (
           SELECT *, ROW_NUMBER() OVER (
             PARTITION BY thread_id
@@ -613,7 +614,8 @@ export class SqliteAgentRunStore implements AgentRunStore {
           WHERE project_id = ? AND thread_id IN (SELECT value FROM json_each(?))
         )
         WHERE thread_rank = 1
-      `)
+      `
+      )
       .all(input.projectId, JSON.stringify(input.threadIds)) as AgentRunRow[]
 
     return rows.map(rowToRunRecord)

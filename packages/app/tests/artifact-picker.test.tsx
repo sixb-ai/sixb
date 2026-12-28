@@ -4,9 +4,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { fireEvent, render, waitFor } from "@testing-library/react"
 import type { ReactNode } from "react"
 import {
+  artifactIdIn,
   ArtifactPicker,
   ArtifactPickerList,
-  artifactIdIn,
   titleMatches,
 } from "../src/pages/console/ontology/components/artifact-picker"
 import { installDom } from "./helpers/dom"

@@ -32,9 +32,7 @@ export type ObjectQueryExecutorRow = {
 
 export type ObjectQueryExecutorLinks = Record<string, ObjectQueryExecutorLinkValue>
 export type ObjectQueryExecutorLinkValue =
-  | ObjectQueryExecutorExpandedRow
-  | readonly ObjectQueryExecutorExpandedRow[]
-  | null
+  ObjectQueryExecutorExpandedRow | readonly ObjectQueryExecutorExpandedRow[] | null
 export type ObjectQueryExecutorExpandedRow = ObjectQueryExecutorRow & {
   linkProperties?: Record<string, unknown>
 }

@@ -7,11 +7,7 @@ export {
   snapshotObjectReadExecutionLimits,
 } from "./execution-limits"
 export type { LinkBatchKey, ObjectBatchKey } from "./keys"
-export {
-  linkBatchKey,
-  objectBatchKey,
-  objectLinkCursor,
-} from "./keys"
+export { linkBatchKey, objectBatchKey, objectLinkCursor } from "./keys"
 export {
   assertObjectReaderProject,
   compileConditionalObjectReadScope,

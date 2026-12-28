@@ -257,111 +257,109 @@ describe("S3BlobStorage", () => {
   test.each([
     { tampering: "body", status: 400, code: "BadDigest" },
     { tampering: "signature", status: 403, code: "SignatureDoesNotMatch" },
-  ] as const)("rejects a direct upload with a tampered $tampering", async ({
-    tampering,
-    status,
-    code,
-  }) => {
-    const storage = createStorage()
-    const uploadId = `upload_${randomUUID().replaceAll("-", "")}`
-    const body = "staged s3"
-    const digest = computeBlobDigest(encoder.encode(body))
-    const upload = await storage.createUpload({
-      uploadId,
-      sizeBytes: body.length,
-      expectedDigest: digest,
-      expiresAt: new Date(Date.now() + 60_000),
-    })
-    if (upload.strategy !== "direct-put") {
-      throw new Error("Expected direct-put upload strategy.")
-    }
-
-    const url = new URL(upload.url)
-    if (tampering === "signature") {
-      url.searchParams.set("X-Amz-Signature", "0".repeat(64))
-    }
-    // Negative control: removing the signature/body mutation must make this test fail.
-    // Keep the body length unchanged to test checksum verification, not Content-Length.
-    const response = await fetch(url, {
-      method: upload.method,
-      headers: upload.headers,
-      body: tampering === "body" ? "altered!!" : body,
-    })
-    expect(response.status).toBe(status)
-    expect(await response.text()).toContain(`<Code>${code}</Code>`)
-    await expect(
-      storage.completeUpload({
+  ] as const)(
+    "rejects a direct upload with a tampered $tampering",
+    async ({ tampering, status, code }) => {
+      const storage = createStorage()
+      const uploadId = `upload_${randomUUID().replaceAll("-", "")}`
+      const body = "staged s3"
+      const digest = computeBlobDigest(encoder.encode(body))
+      const upload = await storage.createUpload({
         uploadId,
-        stagingKey: upload.stagingKey,
-        expectedSizeBytes: body.length,
+        sizeBytes: body.length,
         expectedDigest: digest,
+        expiresAt: new Date(Date.now() + 60_000),
       })
-    ).rejects.toBeInstanceOf(BlobStorageError)
-    await expect(storage.stat(`blob_${digest.slice("sha256:".length)}`)).resolves.toBeNull()
-  })
+      if (upload.strategy !== "direct-put") {
+        throw new Error("Expected direct-put upload strategy.")
+      }
 
-  test.each([
-    0,
-    16,
-    10 * 1024 * 1024,
-  ])("verifies %s bytes without backend checksum metadata", async (sizeBytes) => {
-    const storage = createStorage()
-    const uploadId = `upload_${randomUUID().replaceAll("-", "")}`
-    const body = new Uint8Array(sizeBytes).fill(42)
-    const digest = computeBlobDigest(body)
-    const upload = await storage.createUpload({
-      uploadId,
-      sizeBytes: body.byteLength,
-      expectedDigest: digest,
-      expiresAt: new Date(Date.now() + 60_000),
-    })
-    if (upload.strategy !== "direct-put") {
-      throw new Error("Expected direct-put upload strategy.")
-    }
-
-    // Stage the bytes with a plain PUT (no x-amz-checksum-sha256), so the backend stores no
-    // verified checksum. Completion must hash the snapshot bytes rather than trust the digest.
-    await rawS3Client().send(
-      new PutObjectCommand({
-        Bucket: process.env.SIXB_S3_BUCKET,
-        Key: upload.stagingKey,
-        Body: body,
-        ContentLength: body.byteLength,
+      const url = new URL(upload.url)
+      if (tampering === "signature") {
+        url.searchParams.set("X-Amz-Signature", "0".repeat(64))
+      }
+      // Negative control: removing the signature/body mutation must make this test fail.
+      // Keep the body length unchanged to test checksum verification, not Content-Length.
+      const response = await fetch(url, {
+        method: upload.method,
+        headers: upload.headers,
+        body: tampering === "body" ? "altered!!" : body,
       })
-    )
-
-    const send = spyOn(S3Client.prototype, "send")
-    try {
-      // A wrong declared digest must still be rejected, even without backend checksum metadata.
+      expect(response.status).toBe(status)
+      expect(await response.text()).toContain(`<Code>${code}</Code>`)
       await expect(
         storage.completeUpload({
           uploadId,
           stagingKey: upload.stagingKey,
-          expectedSizeBytes: body.byteLength,
-          expectedDigest: `sha256:${"0".repeat(64)}`,
+          expectedSizeBytes: body.length,
+          expectedDigest: digest,
         })
-      ).rejects.toThrow("checksum mismatch")
-
-      const ref = await storage.completeUpload({
-        uploadId,
-        stagingKey: upload.stagingKey,
-        expectedSizeBytes: body.byteLength,
-        expectedDigest: digest,
-      })
-      expect(ref.digest).toBe(digest)
-      expect(await new Response(await storage.open(ref.blobId)).bytes()).toEqual(body)
-      // Prove this real-backend case exercised the streaming fallback, not just a checksum that
-      // the backend happened to add during COPY. Both rejected and accepted attempts read snapshots.
-      expect(
-        send.mock.calls.filter(
-          ([command]) =>
-            command instanceof GetObjectCommand && command.input.Key?.includes("/uploads/verify_")
-        )
-      ).toHaveLength(2)
-    } finally {
-      send.mockRestore()
+      ).rejects.toBeInstanceOf(BlobStorageError)
+      await expect(storage.stat(`blob_${digest.slice("sha256:".length)}`)).resolves.toBeNull()
     }
-  })
+  )
+
+  test.each([0, 16, 10 * 1024 * 1024])(
+    "verifies %s bytes without backend checksum metadata",
+    async (sizeBytes) => {
+      const storage = createStorage()
+      const uploadId = `upload_${randomUUID().replaceAll("-", "")}`
+      const body = new Uint8Array(sizeBytes).fill(42)
+      const digest = computeBlobDigest(body)
+      const upload = await storage.createUpload({
+        uploadId,
+        sizeBytes: body.byteLength,
+        expectedDigest: digest,
+        expiresAt: new Date(Date.now() + 60_000),
+      })
+      if (upload.strategy !== "direct-put") {
+        throw new Error("Expected direct-put upload strategy.")
+      }
+
+      // Stage the bytes with a plain PUT (no x-amz-checksum-sha256), so the backend stores no
+      // verified checksum. Completion must hash the snapshot bytes rather than trust the digest.
+      await rawS3Client().send(
+        new PutObjectCommand({
+          Bucket: process.env.SIXB_S3_BUCKET,
+          Key: upload.stagingKey,
+          Body: body,
+          ContentLength: body.byteLength,
+        })
+      )
+
+      const send = spyOn(S3Client.prototype, "send")
+      try {
+        // A wrong declared digest must still be rejected, even without backend checksum metadata.
+        await expect(
+          storage.completeUpload({
+            uploadId,
+            stagingKey: upload.stagingKey,
+            expectedSizeBytes: body.byteLength,
+            expectedDigest: `sha256:${"0".repeat(64)}`,
+          })
+        ).rejects.toThrow("checksum mismatch")
+
+        const ref = await storage.completeUpload({
+          uploadId,
+          stagingKey: upload.stagingKey,
+          expectedSizeBytes: body.byteLength,
+          expectedDigest: digest,
+        })
+        expect(ref.digest).toBe(digest)
+        expect(await new Response(await storage.open(ref.blobId)).bytes()).toEqual(body)
+        // Prove this real-backend case exercised the streaming fallback, not just a checksum that
+        // the backend happened to add during COPY. Both rejected and accepted attempts read snapshots.
+        expect(
+          send.mock.calls.filter(
+            ([command]) =>
+              command instanceof GetObjectCommand && command.input.Key?.includes("/uploads/verify_")
+          )
+        ).toHaveLength(2)
+      } finally {
+        send.mockRestore()
+      }
+    }
+  )
 
   // The operator script configures itself from S3_* and reports failure through its exit code;
   // importing it runs the same top-level checks without a cold process. It moves 2 x 10 MiB.

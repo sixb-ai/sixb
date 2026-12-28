@@ -13,12 +13,7 @@ export {
 export type { GoogleAdsCustomersResource } from "./ads/resources/customers"
 export type { GoogleAdsReportsResource } from "./ads/resources/reports"
 export type * from "./ads/types"
-export type {
-  GoogleAuthOptions,
-  GoogleOAuthOptions,
-  ServiceAccountKey,
-  TokenSource,
-} from "./auth"
+export type { GoogleAuthOptions, GoogleOAuthOptions, ServiceAccountKey, TokenSource } from "./auth"
 export { createTokenSource } from "./auth"
 export type {
   AnalyticsSurface,
@@ -67,10 +62,7 @@ export type { GmailDraftsResource } from "./surfaces/gmail/drafts"
 export type { GmailHistoryResource } from "./surfaces/gmail/history"
 export type { GmailLabelsResource } from "./surfaces/gmail/labels"
 export type { GmailMessagesResource } from "./surfaces/gmail/messages"
-export type {
-  GmailCseResource,
-  GmailSettingsResource,
-} from "./surfaces/gmail/settings"
+export type { GmailCseResource, GmailSettingsResource } from "./surfaces/gmail/settings"
 export type { GmailCseIdentitiesResource } from "./surfaces/gmail/settings/cseIdentities"
 export type { GmailCseKeyPairsResource } from "./surfaces/gmail/settings/cseKeyPairs"
 export type { GmailDelegatesResource } from "./surfaces/gmail/settings/delegates"

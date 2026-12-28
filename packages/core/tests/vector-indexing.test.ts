@@ -25,13 +25,11 @@ import { createTestRuntimeDeps, waitFor } from "./test-runtime-deps"
 function fixture(resolve?: EmbeddingModel["resolve"]) {
   const deps = createTestRuntimeDeps()
   const failures: SixbErrorContext[] = []
-  const embed = mock(
-    async (): Promise<EmbeddingModelResult> => ({
-      vectors: [[1, 0]],
-      usage: { inputTokens: 10 },
-      reportedCost: { money: { currency: "USD", amountNanos: "100" } },
-    })
-  )
+  const embed = mock(async (): Promise<EmbeddingModelResult> => ({
+    vectors: [[1, 0]],
+    usage: { inputTokens: 10 },
+    reportedCost: { money: { currency: "USD", amountNanos: "100" } },
+  }))
   const model: EmbeddingModel = {
     providerId: "test",
     modelId: "embedding",
@@ -266,50 +264,48 @@ describe("automatic vector indexing", () => {
     )
   })
 
-  test.each([
-    "count",
-    "dimensions",
-    "values",
-    "provider",
-  ] as const)("invalid %s response remains accounted and is not retried", async (kind) => {
-    // Removal proof: remove response-error classification; the persisted/notification code fails.
-    const f = fixture()
-    await f.write("source")
-    const [work] = await f.due()
-    f.embed.mockImplementationOnce(async () => {
-      if (kind === "provider") {
-        throw new EmbeddingModelResponseError("invalid", "test", "embedding", {
+  test.each(["count", "dimensions", "values", "provider"] as const)(
+    "invalid %s response remains accounted and is not retried",
+    async (kind) => {
+      // Removal proof: remove response-error classification; the persisted/notification code fails.
+      const f = fixture()
+      await f.write("source")
+      const [work] = await f.due()
+      f.embed.mockImplementationOnce(async () => {
+        if (kind === "provider") {
+          throw new EmbeddingModelResponseError("invalid", "test", "embedding", {
+            usage: { inputTokens: 10 },
+          })
+        }
+        return {
+          vectors: kind === "count" ? [] : kind === "dimensions" ? [[1]] : [[0, 0]],
           usage: { inputTokens: 10 },
+        }
+      })
+      await f.process(work!.id)
+      const failed = await f.indexing.get({ projectId: f.host.id, id: work!.id })
+      expect(failed).toMatchObject({
+        status: "failed",
+        error: { code: "vector.response_invalid", retryable: false },
+      })
+      expect(f.failures).toContainEqual(
+        expect.objectContaining({
+          type: "vector.indexing.failed",
+          indexingId: work!.id,
+          failure: failed!.error,
         })
-      }
-      return {
-        vectors: kind === "count" ? [] : kind === "dimensions" ? [[1]] : [[0, 0]],
-        usage: { inputTokens: 10 },
-      }
-    })
-    await f.process(work!.id)
-    const failed = await f.indexing.get({ projectId: f.host.id, id: work!.id })
-    expect(failed).toMatchObject({
-      status: "failed",
-      error: { code: "vector.response_invalid", retryable: false },
-    })
-    expect(f.failures).toContainEqual(
-      expect.objectContaining({
-        type: "vector.indexing.failed",
-        indexingId: work!.id,
-        failure: failed!.error,
-      })
-    )
-    expect(
-      await f.storage.aiUsage.summarizeExecution({
-        projectId: f.host.id,
-        executionId: `exec_vector_${work!.id}`,
-      })
-    ).toMatchObject({ modelCallCount: 1, usage: { inputTokens: 10 } })
-    await f.process(work!.id)
-    expect(f.embed).toHaveBeenCalledTimes(1)
-    expect(await f.vectors()).toHaveLength(0)
-  })
+      )
+      expect(
+        await f.storage.aiUsage.summarizeExecution({
+          projectId: f.host.id,
+          executionId: `exec_vector_${work!.id}`,
+        })
+      ).toMatchObject({ modelCallCount: 1, usage: { inputTokens: 10 } })
+      await f.process(work!.id)
+      expect(f.embed).toHaveBeenCalledTimes(1)
+      expect(await f.vectors()).toHaveLength(0)
+    }
+  )
 
   test("a persisted result resumes storage without repeating inference", async () => {
     const f = fixture()

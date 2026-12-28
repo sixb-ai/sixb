@@ -1,5 +1,5 @@
 import type { ReactNode } from "react"
-import { type ScenarioPhase, scenario } from "../useStackScenario"
+import { scenario, type ScenarioPhase } from "../useStackScenario"
 import { matrix, path, planes, project, route } from "./camera"
 import { APPROVE, ROW, SCREEN, SLAB, STEP, stepNames, threads } from "./layout"
 import { Disc, EdgeLabel, FILTERS, Ground, Shadow, Sheet, Slab } from "./solids"

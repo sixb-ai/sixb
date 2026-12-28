@@ -18,8 +18,8 @@ import {
 } from "../errors"
 import type { ConnectorAccountCandidate } from "../types"
 import {
-  type ConnectorDisconnectedReason,
   connectedEvents,
+  type ConnectorDisconnectedReason,
   disconnectedEvents,
   type WriteConnectorConnections,
 } from "./events"

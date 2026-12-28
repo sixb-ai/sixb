@@ -8,8 +8,8 @@ import { ProviderLogo } from "../components/provider-logo"
 import { useAgentMessages } from "../i18n"
 import type { AgentMessages } from "../i18n/en"
 import {
-  type AgentChild,
   activeRun,
+  type AgentChild,
   type ChildState,
   formatWorked,
   isActive,

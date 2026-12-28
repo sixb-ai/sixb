@@ -25,10 +25,7 @@ export type CalendarColor =
   | "lightRed"
   | "maxColor"
 export type CalendarOnlineMeetingProvider =
-  | "unknown"
-  | "skypeForBusiness"
-  | "skypeForConsumer"
-  | "teamsForBusiness"
+  "unknown" | "skypeForBusiness" | "skypeForConsumer" | "teamsForBusiness"
 export interface CalendarEmailAddress {
   readonly address?: string | null
   readonly name?: string | null
@@ -41,21 +38,10 @@ export interface CalendarDateTime {
   readonly timeZone: string
 }
 export type CalendarDay =
-  | "sunday"
-  | "monday"
-  | "tuesday"
-  | "wednesday"
-  | "thursday"
-  | "friday"
-  | "saturday"
+  "sunday" | "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday"
 export interface CalendarRecurrencePattern {
   readonly type:
-    | "daily"
-    | "weekly"
-    | "absoluteMonthly"
-    | "relativeMonthly"
-    | "absoluteYearly"
-    | "relativeYearly"
+    "daily" | "weekly" | "absoluteMonthly" | "relativeMonthly" | "absoluteYearly" | "relativeYearly"
   readonly interval: number
   readonly month?: number
   readonly dayOfMonth?: number
@@ -108,12 +94,7 @@ export interface CalendarLocation {
 }
 export interface CalendarResponseStatus {
   readonly response?:
-    | "none"
-    | "organizer"
-    | "tentativelyAccepted"
-    | "accepted"
-    | "declined"
-    | "notResponded"
+    "none" | "organizer" | "tentativelyAccepted" | "accepted" | "declined" | "notResponded"
   readonly time?: string
 }
 export interface CalendarAttendee extends CalendarRecipient {
@@ -147,12 +128,7 @@ export interface Calendar {
   readonly defaultOnlineMeetingProvider?: CalendarOnlineMeetingProvider | null
 }
 export type CalendarAvailability =
-  | "free"
-  | "tentative"
-  | "busy"
-  | "oof"
-  | "workingElsewhere"
-  | "unknown"
+  "free" | "tentative" | "busy" | "oof" | "workingElsewhere" | "unknown"
 export interface CalendarEventUpdate {
   readonly subject?: string
   /** PATCH replaces the body. Preserve the existing Teams meeting HTML when editing it. */
@@ -253,13 +229,12 @@ export type CalendarDeltaOptions = CalendarRequestOptions & { readonly pageSize?
     | { readonly startDateTime: string; readonly endDateTime: string; readonly cursor?: never }
     | { readonly cursor: string; readonly startDateTime?: never; readonly endDateTime?: never }
   )
-export interface CalendarDeltaPage
-  extends GraphPage<
-    CalendarEvent & {
-      /** Removal from this view; not proof of deletion from the mailbox. */
-      readonly "@removed"?: { readonly reason?: string }
-    }
-  > {
+export interface CalendarDeltaPage extends GraphPage<
+  CalendarEvent & {
+    /** Removal from this view; not proof of deletion from the mailbox. */
+    readonly "@removed"?: { readonly reason?: string }
+  }
+> {
   readonly "@odata.deltaLink"?: string
 }
 export interface CalendarResponseInput {

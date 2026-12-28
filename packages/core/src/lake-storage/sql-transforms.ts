@@ -14,8 +14,9 @@ export const SQL_DIALECT = {
 export const SQL_DIALECTS = Object.values(SQL_DIALECT)
 export type SqlDialect = (typeof SQL_DIALECT)[keyof typeof SQL_DIALECT]
 
-export interface LakeStorageWithSql<TSqlDialect extends SqlDialect = SqlDialect>
-  extends LakeStorage {
+export interface LakeStorageWithSql<
+  TSqlDialect extends SqlDialect = SqlDialect,
+> extends LakeStorage {
   readonly sql: LakeSqlExecutor<TSqlDialect>
 }
 

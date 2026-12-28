@@ -86,41 +86,40 @@ test("refuses already staged runtime files without removing them", async () => {
   )
 })
 
-test.each([
-  "!/.sixb/agent/\n",
-  "!/.sixb/agent/\n/.sixb/agent/context/\n",
-])("refuses repository rules that override the directory exclusion: %s", async (rules) => {
-  // Regression proof: drop the reserved exit status from the check-ignore result in
-  // workspaceRunFilesScript; the generic command failure replaces the actionable error.
-  const sandbox = await repository()
-  await sandbox.writeFiles([{ path: ".gitignore", contents: rules }])
-  await expect(prepareWorkspaceRunFiles(sandbox, true)).rejects.toThrow(
-    new WorkspaceRunFilesConflictError()
-  )
-})
-
-test.each([
-  ".sixb",
-  ".git/info",
-  ".git/info/exclude",
-])("refuses redirected %s without changing its target", async (path) => {
-  const sandbox = await repository()
-  await sandbox.writeFiles([{ path: "preserved/marker", contents: "untouched" }])
-  // Only remove Git's empty default metadata in this disposable test repository.
-  if (path === ".git/info") {
-    expect((await sandbox.runCommand("rm", [".git/info/exclude"])).exitCode).toBe(0)
-    expect((await sandbox.runCommand("rmdir", [".git/info"])).exitCode).toBe(0)
-  } else if (path === ".git/info/exclude") {
-    expect((await sandbox.runCommand("rm", [path])).exitCode).toBe(0)
+test.each(["!/.sixb/agent/\n", "!/.sixb/agent/\n/.sixb/agent/context/\n"])(
+  "refuses repository rules that override the directory exclusion: %s",
+  async (rules) => {
+    // Regression proof: drop the reserved exit status from the check-ignore result in
+    // workspaceRunFilesScript; the generic command failure replaces the actionable error.
+    const sandbox = await repository()
+    await sandbox.writeFiles([{ path: ".gitignore", contents: rules }])
+    await expect(prepareWorkspaceRunFiles(sandbox, true)).rejects.toThrow(
+      new WorkspaceRunFilesConflictError()
+    )
   }
-  const target = `${sandbox.workingDirectory}/preserved${path.endsWith("exclude") ? "/marker" : ""}`
-  expect((await sandbox.runCommand("ln", ["-s", target, path])).exitCode).toBe(0)
-  // Redirected metadata is not a repository claiming the directory: it keeps the generic error.
-  await expect(prepareWorkspaceRunFiles(sandbox, true)).rejects.toThrow(
-    "[SixbAgentWorker] Sandbox command failed."
-  )
-  expect((await sandbox.runCommand("cat", ["preserved/marker"])).stdout).toBe("untouched")
-})
+)
+
+test.each([".sixb", ".git/info", ".git/info/exclude"])(
+  "refuses redirected %s without changing its target",
+  async (path) => {
+    const sandbox = await repository()
+    await sandbox.writeFiles([{ path: "preserved/marker", contents: "untouched" }])
+    // Only remove Git's empty default metadata in this disposable test repository.
+    if (path === ".git/info") {
+      expect((await sandbox.runCommand("rm", [".git/info/exclude"])).exitCode).toBe(0)
+      expect((await sandbox.runCommand("rmdir", [".git/info"])).exitCode).toBe(0)
+    } else if (path === ".git/info/exclude") {
+      expect((await sandbox.runCommand("rm", [path])).exitCode).toBe(0)
+    }
+    const target = `${sandbox.workingDirectory}/preserved${path.endsWith("exclude") ? "/marker" : ""}`
+    expect((await sandbox.runCommand("ln", ["-s", target, path])).exitCode).toBe(0)
+    // Redirected metadata is not a repository claiming the directory: it keeps the generic error.
+    await expect(prepareWorkspaceRunFiles(sandbox, true)).rejects.toThrow(
+      "[SixbAgentWorker] Sandbox command failed."
+    )
+    expect((await sandbox.runCommand("cat", ["preserved/marker"])).stdout).toBe("untouched")
+  }
+)
 
 test("source-free cleanup does not require Git metadata", async () => {
   const sandbox = await new LocalSandboxFactory({ isolation: "none" }).create()

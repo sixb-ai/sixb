@@ -1,10 +1,10 @@
 import {
+  connectorConnectionOwnerColumns as ownerColumns,
+  connectorConnectionOwnerFromColumns,
   type ConnectorConnectionPersistence,
   type ConnectorConnectionPersistenceBackend,
   type ConnectorConnectionPersistenceScope,
-  connectorConnectionOwnerFromColumns,
   DurableConnectorConnectionStorage,
-  connectorConnectionOwnerColumns as ownerColumns,
 } from "@sixb/core/internal/connector-connection-storage-provider"
 import type {
   ConnectorAuthorizationAttemptRecord,

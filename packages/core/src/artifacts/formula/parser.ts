@@ -22,18 +22,7 @@ export type FormulaNode =
   | { readonly kind: "call"; readonly name: string; readonly args: readonly FormulaNode[] }
 
 export type FormulaOperator =
-  | "+"
-  | "-"
-  | "*"
-  | "/"
-  | "^"
-  | "&"
-  | "="
-  | "<>"
-  | "<"
-  | "<="
-  | ">"
-  | ">="
+  "+" | "-" | "*" | "/" | "^" | "&" | "=" | "<>" | "<" | "<=" | ">" | ">="
 
 /** A formula that does not parse, with what is wrong where, from the first character as 1. */
 export class FormulaSyntaxError extends Error {

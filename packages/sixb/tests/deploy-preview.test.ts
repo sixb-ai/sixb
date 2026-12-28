@@ -11,8 +11,8 @@ import { errorRemediation } from "../src/lib/errors"
 import {
   assertPreviewsApart,
   buildPreviewRelease,
-  type PreviewReleaseOptions,
   previewOf,
+  type PreviewReleaseOptions,
 } from "../src/lib/preview-release"
 import { runInProcess } from "./shared/in-process"
 

@@ -1,7 +1,7 @@
 import {
-  type AgentContextInput,
   agentContextFingerprint,
   agentContextIdentity,
+  type AgentContextInput,
 } from "@sixb/core/agents/context"
 import {
   createContext,

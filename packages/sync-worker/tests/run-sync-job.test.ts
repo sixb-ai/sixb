@@ -672,18 +672,21 @@ describe("runSyncJob", () => {
       ["had a checkpoint", [[1]]],
       ["had read nothing yet", [[]]],
       ["had never run", []],
-    ])("is refused when production added rows as its data was copied, and %s", async (_case, before) => {
-      const { run, held } = await branched({ before, between: [[2]] })
-      const rows = await held()
+    ])(
+      "is refused when production added rows as its data was copied, and %s",
+      async (_case, before) => {
+        const { run, held } = await branched({ before, between: [[2]] })
+        const rows = await held()
 
-      const refused = await run([3])
+        const refused = await run([3])
 
-      expect(refused).toMatchObject({ status: "failed", error: { code: "branch.refused" } })
-      expect(refused?.error?.message).toContain(
-        "production ran sync 'sync-tickets' while its data was copied"
-      )
-      expect(await held()).toEqual(rows)
-    })
+        expect(refused).toMatchObject({ status: "failed", error: { code: "branch.refused" } })
+        expect(refused?.error?.message).toContain(
+          "production ran sync 'sync-tickets' while its data was copied"
+        )
+        expect(await held()).toEqual(rows)
+      }
+    )
   })
 
   test("streams ordered merge changes and stores the successful checkpoint", async () => {
@@ -1181,16 +1184,15 @@ describe("runSyncJob", () => {
 
   // Removal proof: log the events in `finishRun` once its transaction committed, or say
   // `sync.run.started` only for a claim that starts the run.
-  test.each([
-    "sync.run.started",
-    "dataset.version.committed",
-    "sync.run.finished",
-  ])("says all that happened once, whoever dies logging %s", async (type) => {
-    const undisturbed = await history()
-    expect(undisturbed).toContain(type)
+  test.each(["sync.run.started", "dataset.version.committed", "sync.run.finished"])(
+    "says all that happened once, whoever dies logging %s",
+    async (type) => {
+      const undisturbed = await history()
+      expect(undisturbed).toContain(type)
 
-    expect(await history(type)).toEqual(undisturbed)
-  })
+      expect(await history(type)).toEqual(undisturbed)
+    }
+  )
 
   test("surfaces bookkeeping failures after the lake commit clearly", async () => {
     const storage = new InMemoryStorage()

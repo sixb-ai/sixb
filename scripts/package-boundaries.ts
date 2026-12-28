@@ -5,8 +5,8 @@ import { preProcessFile } from "typescript"
 import {
   type ExportTarget,
   internalDependencies,
-  type PublishablePackage,
   packageName,
+  type PublishablePackage,
 } from "./publishable-packages"
 
 /**

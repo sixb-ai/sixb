@@ -12,8 +12,8 @@ import {
   getArtifactQueryKey,
   listAgentThreadMessagesQueryKey,
   listAgentThreadRunsQueryKey,
-  SixbProvider,
   searchObjectsQueryKey,
+  SixbProvider,
 } from "../../client/src/hooks"
 import { AgentSurface } from "../src/agent/agent-surface"
 import { ArtifactPanelRoot, useArtifactPanel } from "../src/agent/artifact-panel"

@@ -201,7 +201,7 @@ export async function readSandboxFiles(
 
   // As many pieces to a command as its output holds.
   const batches: (typeof pieces)[] = []
-  for (let at = 0; at < pieces.length; ) {
+  for (let at = 0; at < pieces.length;) {
     const batch: typeof pieces = []
     for (let size = 0; at < pieces.length; at += 1) {
       const piece = pieces[at] as (typeof pieces)[number]

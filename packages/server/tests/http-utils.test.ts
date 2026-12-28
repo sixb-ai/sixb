@@ -20,12 +20,18 @@ describe("handleRouteError", () => {
     ["dataset.not_found", "No dataset matches this request", 404],
     // An uncategorized coded exception is an internal failure.
     ["internal.unexpected", "Commit failed", 500],
-  ] as const)("derives the status of %s from its code, not its wording", (code, message, status) => {
-    const set: { status?: number | string } = {}
+  ] as const)(
+    "derives the status of %s from its code, not its wording",
+    (code, message, status) => {
+      const set: { status?: number | string } = {}
 
-    expect(handleRouteError(createSixbError(code, message), set)).toEqual({ error: message, code })
-    expect(set.status).toBe(status)
-  })
+      expect(handleRouteError(createSixbError(code, message), set)).toEqual({
+        error: message,
+        code,
+      })
+      expect(set.status).toBe(status)
+    }
+  )
 
   test("exposes structured details only for declared AI limit errors", () => {
     const hidden = handleRouteError(

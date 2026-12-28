@@ -19,8 +19,8 @@ import type {
 } from "../storage/workflow-runs"
 import { WorkflowValidationError } from "./errors"
 import {
-  type RequestWorkflowRunInput,
   requestWorkflowRun,
+  type RequestWorkflowRunInput,
   type WorkflowRunRequestOptions,
   type WorkflowRunRequestResult,
 } from "./request"
@@ -80,8 +80,10 @@ export type ListWorkflowRunNodesInput = Omit<
 >
 
 /** Execution-facing Agent node view derived from its run row and model-call ledger. */
-export interface WorkflowAgentNodeRunView
-  extends Omit<WorkflowAgentNodeRunRecord, "execution" | "actorId"> {
+export interface WorkflowAgentNodeRunView extends Omit<
+  WorkflowAgentNodeRunRecord,
+  "execution" | "actorId"
+> {
   readonly usage?: AiModelCallUsage
   /** Preferred valuation; omitted when there are no calls or cost storage is unavailable. */
   readonly cost?: AiCostSummary

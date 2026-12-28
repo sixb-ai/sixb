@@ -1,6 +1,6 @@
+import type { ObjectLink, ObjectType, PrimitiveSchema, Property, Schema, ValueType } from ".."
 import { withFailureMessage } from "../../errors/failure-message"
 import { stableJsonStringify } from "../../json"
-import type { ObjectLink, ObjectType, PrimitiveSchema, Property, Schema, ValueType } from ".."
 import { OntologyValidationError } from "../errors"
 import { FormulaError, typeOfFormula } from "../formulas/typing"
 import { primitiveTraits } from "../primitives"

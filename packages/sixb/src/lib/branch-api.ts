@@ -4,10 +4,10 @@ import {
   createBranchCopy,
   isSixbApiError,
   keepBranchCopyOpen,
-  type ListBranchesResponses,
   listBranches,
-  type OpenBranchCopyResponses,
+  type ListBranchesResponses,
   openBranchCopy,
+  type OpenBranchCopyResponses,
 } from "@sixb/client"
 import { type Connection, signedInClient } from "./connection"
 import { SixbCliError } from "./errors"

@@ -1,8 +1,8 @@
 import {
+  getArtifactQuery,
   type GetArtifactQueryResponse,
   type GetArtifactResponse,
   type GetArtifactVersionResponse,
-  getArtifactQuery,
   isSixbApiError,
 } from "@sixb/client"
 import {
@@ -14,9 +14,9 @@ import {
 } from "@sixb/client/hooks"
 import {
   ARTIFACT_THEME_FILE,
+  artifactQueryName,
   type ArtifactTheme,
   type ArtifactVersionRef,
-  artifactQueryName,
   parseArtifactTheme,
 } from "@sixb/core/artifacts"
 import {

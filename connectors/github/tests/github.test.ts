@@ -7,7 +7,7 @@ import type {
   GitHubIssueEvent,
   GitHubRepositoryScope,
 } from "../src"
-import { GitHubApiError, github, githubEventsWebhook } from "../src"
+import { github, GitHubApiError, githubEventsWebhook } from "../src"
 
 const CONTEXT = {
   projectId: "demo",
@@ -388,17 +388,20 @@ describe("github connector", () => {
       "/repos/acme/web/commits",
       {},
     ],
-  ] as const)("%s maps its filters and returns GitHub's items", async (_name, list, path, query) => {
-    const calls = record(() => json(listItems))
-    const client = await connect()
+  ] as const)(
+    "%s maps its filters and returns GitHub's items",
+    async (_name, list, path, query) => {
+      const calls = record(() => json(listItems))
+      const client = await connect()
 
-    const page = await list(client)
+      const page = await list(client)
 
-    expect(calls).toHaveLength(1)
-    expect(calls[0]?.url.pathname).toBe(path)
-    expect(Object.fromEntries(calls[0]?.url.searchParams ?? [])).toEqual(query)
-    expect(page.items).toEqual(listItems as never)
-  })
+      expect(calls).toHaveLength(1)
+      expect(calls[0]?.url.pathname).toBe(path)
+      expect(Object.fromEntries(calls[0]?.url.searchParams ?? [])).toEqual(query)
+      expect(page.items).toEqual(listItems as never)
+    }
+  )
 
   type RequestCase = readonly [
     name: string,
@@ -1690,22 +1693,25 @@ describe("GitHub Actions", () => {
       (c: GitHubClient) => c.repo(webRepo).actions.artifacts.download(3),
       "/actions/artifacts/3/zip",
     ],
-  ] as const)("downloads %s from GitHub's storage redirect without the token", async (_label, download, path) => {
-    const storage = "https://pipelines.actions.githubusercontent.com/logs?sig=abc"
-    const calls = record((_, index) =>
-      index === 1
-        ? new Response(null, { status: 302, headers: { location: storage } })
-        : new Response("2026-11-15T00:00:00Z Run bun test")
-    )
+  ] as const)(
+    "downloads %s from GitHub's storage redirect without the token",
+    async (_label, download, path) => {
+      const storage = "https://pipelines.actions.githubusercontent.com/logs?sig=abc"
+      const calls = record((_, index) =>
+        index === 1
+          ? new Response(null, { status: 302, headers: { location: storage } })
+          : new Response("2026-11-15T00:00:00Z Run bun test")
+      )
 
-    const response = await download(await connect())
+      const response = await download(await connect())
 
-    expect(calls[0]?.url.pathname).toBe(`/repos/acme/web${path}`)
-    expect(calls[0]?.headers.get("authorization")).toBe("Bearer t")
-    expect(calls[1]?.url.href).toBe(storage)
-    expect(calls[1]?.headers.get("authorization")).toBeNull()
-    expect(await response.text()).toBe("2026-11-15T00:00:00Z Run bun test")
-  })
+      expect(calls[0]?.url.pathname).toBe(`/repos/acme/web${path}`)
+      expect(calls[0]?.headers.get("authorization")).toBe("Bearer t")
+      expect(calls[1]?.url.href).toBe(storage)
+      expect(calls[1]?.headers.get("authorization")).toBeNull()
+      expect(await response.text()).toBe("2026-11-15T00:00:00Z Run bun test")
+    }
+  )
 
   // GitHub answers a dispatch with 204 and no run, so the caller reads it back from runs.list().
   test("starts a workflow on a branch or tag with its inputs", async () => {
@@ -2319,7 +2325,9 @@ describe("reading a file at a ref", () => {
       json({ type: "file", encoding: "base64", content: "aGVsbG8=", path: "src/login.ts" })
     )
 
-    const file = await (await connect())
+    const file = await (
+      await connect()
+    )
       .repo(webRepo)
       .contents.get("src/login.ts", { ref: "feature/login" })
 
@@ -2351,7 +2359,9 @@ describe("reading a file at a ref", () => {
   test("reads a file's raw bytes, asking GitHub for them without its JSON", async () => {
     const calls = record(() => new Response("const a = 1\n"))
 
-    const response = await (await connect())
+    const response = await (
+      await connect()
+    )
       .repo(webRepo)
       .contents.raw("src/login.ts", { ref: "abc" })
 

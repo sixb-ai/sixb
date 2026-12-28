@@ -2,9 +2,9 @@ import { AuthorizationError } from "../../authorization"
 import type { ConnectorConnectionRecord } from "../../storage"
 import { createConnectorCodedError } from "../errors"
 import {
+  connectorConnectionOwners,
   type ConnectorConnectionSelector,
   type ConnectorDefinition,
-  connectorConnectionOwners,
 } from "../types"
 import type { ConnectorConnectionCommandActor } from "./command-context"
 import type { ConnectorConnectionCommandContext } from "./contracts"

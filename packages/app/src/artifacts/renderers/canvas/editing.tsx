@@ -2,8 +2,8 @@ import { ARTIFACT_LIMITS } from "@sixb/core/artifacts"
 import { cn } from "@sixb/ui/lib/utils"
 import { Handle, NodeResizer, Position } from "@xyflow/react"
 import {
-  type CSSProperties,
   createContext,
+  type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
   useContext,

@@ -39,10 +39,7 @@ export interface TelemetryEventOrigin {
 
 /** Public provenance carried by stored events. Ontology facts use the full union. */
 export type EventOrigin =
-  | ActionEventOrigin
-  | RuntimeMutationEventOrigin
-  | ProjectionEventOrigin
-  | TelemetryEventOrigin
+  ActionEventOrigin | RuntimeMutationEventOrigin | ProjectionEventOrigin | TelemetryEventOrigin
 
 export interface EventEnvelope {
   id: string

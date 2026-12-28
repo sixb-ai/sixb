@@ -26,10 +26,7 @@ export type {
   ProjectionRunDispatchPort,
   ProjectionRunDispatchResult,
 } from "./run-dispatch"
-export {
-  PROJECTION_TELEMETRY_BATCH_SIZE,
-  ProjectionRunDispatcher,
-} from "./run-dispatch"
+export { PROJECTION_TELEMETRY_BATCH_SIZE, ProjectionRunDispatcher } from "./run-dispatch"
 export { createProjectionRunId, isProjectionRunId } from "./run-id"
 export { parseDatasetTimestamp } from "./timestamp"
 export { validateTelemetryProjectionFieldMapping } from "./validation"

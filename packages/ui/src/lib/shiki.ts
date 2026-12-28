@@ -179,7 +179,7 @@ export function badgeLabel(lang: string): string {
 
 // Shiki (grammars + highlighting engine) is heavy, so load it lazily — code-free conversations and
 // docs builds without code blocks never pull it in.
-type CodeToHtml = typeof import("shiki")["codeToHtml"]
+type CodeToHtml = (typeof import("shiki"))["codeToHtml"]
 let codeToHtmlPromise: Promise<CodeToHtml> | null = null
 
 async function getCodeToHtml(): Promise<CodeToHtml> {

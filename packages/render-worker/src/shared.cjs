@@ -53,7 +53,10 @@ function within(what, promise, ms) {
   return Promise.race([
     promise,
     new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Stalled(`${what} did not respond within ${ms / 1000} seconds`)), ms)
+      timer = setTimeout(
+        () => reject(new Stalled(`${what} did not respond within ${ms / 1000} seconds`)),
+        ms
+      )
     }),
   ]).finally(() => clearTimeout(timer))
 }
@@ -92,7 +95,9 @@ async function launch(args = []) {
  */
 function serve(root) {
   const statusesFile = path.join(root, "__sixb", "queries.json")
-  const statuses = fs.existsSync(statusesFile) ? JSON.parse(fs.readFileSync(statusesFile, "utf8")) : {}
+  const statuses = fs.existsSync(statusesFile)
+    ? JSON.parse(fs.readFileSync(statusesFile, "utf8"))
+    : {}
   const server = http.createServer((request, response) => {
     const pathname = decodeURIComponent(new URL(request.url, "http://render").pathname)
     if (pathname === "/favicon.ico") {
@@ -100,7 +105,11 @@ function serve(root) {
       return
     }
     const file = path.resolve(root, `.${pathname}`)
-    if (!file.startsWith(`${root}${path.sep}`) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
+    if (
+      !file.startsWith(`${root}${path.sep}`) ||
+      !fs.existsSync(file) ||
+      !fs.statSync(file).isFile()
+    ) {
       response.writeHead(404).end()
       return
     }

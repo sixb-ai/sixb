@@ -9,13 +9,7 @@ import type { EnumSchema, Property, Schema } from "../types"
  * a uuid or a string enum is text. `any` is a value only checked for presence.
  */
 export type FormulaValueType =
-  | "number"
-  | "decimal"
-  | "text"
-  | "boolean"
-  | "date"
-  | "timestamp"
-  | "any"
+  "number" | "decimal" | "text" | "boolean" | "date" | "timestamp" | "any"
 
 /**
  * A formula as plain data. It names the facts it reads and how, so it is evaluated, compared
@@ -115,8 +109,7 @@ interface OrderedFormula<S extends FormulaSchema> {
  * `or`. Integers and doubles mix; decimals only with decimals.
  */
 interface NumericFormula<S extends NumericSchema, M extends boolean>
-  extends ValueFormula<S, M>,
-    OrderedFormula<S> {
+  extends ValueFormula<S, M>, OrderedFormula<S> {
   plus<const T extends NumericOperand<S>>(other: T): MathResult<S, M, T>
   minus<const T extends NumericOperand<S>>(other: T): MathResult<S, M, T>
   times<const T extends NumericOperand<S>>(other: T): MathResult<S, M, T>
@@ -143,8 +136,7 @@ interface DecimalFormula<M extends boolean> extends NumericFormula<"decimal", M>
 }
 
 interface InstantFormula<S extends InstantSchema, M extends boolean>
-  extends ValueFormula<S, M>,
-    OrderedFormula<S> {}
+  extends ValueFormula<S, M>, OrderedFormula<S> {}
 
 /** A value computed from an object's properties, with the operations its schema allows. */
 export type Formula<
@@ -321,9 +313,9 @@ type PropertyFormula<P extends Property> = [ReadSchema<P["schema"]>] extends [ne
 
 /** Each property a formula may read, by id: every one but telemetry. */
 export type PropertyFormulas<TProperties extends readonly Property[]> = {
-  readonly [P in TProperties[number] as P extends { mode: "telemetry" }
-    ? never
-    : P["id"]]: PropertyFormula<P>
+  readonly [
+    P in TProperties[number] as P extends { mode: "telemetry" } ? never : P["id"]
+  ]: PropertyFormula<P>
 }
 
 export interface FormulaContext<TProperties extends readonly Property[]> {

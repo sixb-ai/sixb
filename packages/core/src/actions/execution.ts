@@ -14,7 +14,7 @@ import type {
 } from "../storage/action-runs"
 import { assertObjectReadOutputWithinLimit } from "../storage/objects/execution-limits"
 import { type ActionDescriptor, snapshotActionDescriptor } from "./descriptor"
-import { type RequestActionInput, requestAction } from "./request"
+import { requestAction, type RequestActionInput } from "./request"
 import {
   canDelegationAccessActionRun,
   canReadActionRunSubject,

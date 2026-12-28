@@ -56,8 +56,10 @@ type ValueOf<
  * A migration of `T`, and the chain that adds its steps. Each call returns a new definition: the
  * value exported after the last call is the one discovered.
  */
-export interface MigrationBuilder<TId extends string, T extends ObjectTypeWithPropertyTokens>
-  extends MigrationDefinition<TId, T["id"]> {
+export interface MigrationBuilder<
+  TId extends string,
+  T extends ObjectTypeWithPropertyTokens,
+> extends MigrationDefinition<TId, T["id"]> {
   /** Deletes a property the type no longer declares, or now computes: what was written under it. */
   removeProperty(propertyId: string): MigrationBuilder<TId, T>
 

@@ -127,10 +127,7 @@ export interface LinkedinOrganizationShareStatistic {
 }
 
 export type LinkedinOrganizationVideoMetric =
-  | "VIDEO_VIEW"
-  | "VIEWER"
-  | "TIME_WATCHED"
-  | "TIME_WATCHED_FOR_VIDEO_VIEWS"
+  "VIDEO_VIEW" | "VIEWER" | "TIME_WATCHED" | "TIME_WATCHED_FOR_VIDEO_VIEWS"
 
 export type LinkedinOrganizationVideoAggregation = "DAY" | "WEEK" | "ALL"
 
@@ -208,8 +205,7 @@ export interface LinkedinMemberVideoAnalyticsQuery {
 export interface LinkedinMemberVideoStatistic {
   readonly count: number
   readonly metricType:
-    | LinkedinMemberVideoMetric
-    | Readonly<Record<string, LinkedinMemberVideoMetric>>
+    LinkedinMemberVideoMetric | Readonly<Record<string, LinkedinMemberVideoMetric>>
   readonly targetEntity: { readonly share: LinkedinPostUrn } | { readonly ugc: LinkedinPostUrn }
   readonly dateRange?: LinkedinDateRange
   [field: string]: unknown

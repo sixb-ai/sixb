@@ -586,25 +586,28 @@ describe("an approval card", () => {
       false,
       "Its writeback is simulated on this branch: the real system isn't called",
     ],
-  ])("on a branch, says the writeback stays on it (%p, simulates: %p)", async (call, simulate, text) => {
-    const { view } = renderChat(
-      "dana",
-      {
-        approvals: [approval({ call: { ...payCall, ...call } })],
-        action: {
-          id: "payInvoice",
-          name: "Pay invoice",
-          params: [],
-          phases: { writeback: true, effects: false, simulate },
+  ])(
+    "on a branch, says the writeback stays on it (%p, simulates: %p)",
+    async (call, simulate, text) => {
+      const { view } = renderChat(
+        "dana",
+        {
+          approvals: [approval({ call: { ...payCall, ...call } })],
+          action: {
+            id: "payInvoice",
+            name: "Pay invoice",
+            params: [],
+            phases: { writeback: true, effects: false, simulate },
+          },
         },
-      },
-      { branch: "feature/invoices" }
-    )
+        { branch: "feature/invoices" }
+      )
 
-    const found = within(await card(view))
-    expect(await found.findByText(text)).toBeDefined()
-    expect(found.queryByText("Also updates the system this record comes from")).toBeNull()
-  })
+      const found = within(await card(view))
+      expect(await found.findByText(text)).toBeDefined()
+      expect(found.queryByText("Also updates the system this record comes from")).toBeNull()
+    }
+  )
 
   // Removal proof: drop `setPendingSend` from `decide`; the resumed turn is not followed.
   test("approving runs the call, says how it ended, and follows the turn it resumes", async () => {

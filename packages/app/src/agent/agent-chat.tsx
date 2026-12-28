@@ -13,8 +13,8 @@ import { SharedThreadNotice } from "./components/shared-thread-notice"
 import { ThreadArtifactsMenu } from "./components/thread-artifacts-menu"
 import { ThreadPeople } from "./components/thread-people"
 import {
-  type UseAgentConversationInput,
   useAgentConversation,
+  type UseAgentConversationInput,
 } from "./hooks/use-agent-conversation"
 import { useThreadSharing } from "./hooks/use-thread-sharing"
 import { useAgentMessages } from "./i18n"

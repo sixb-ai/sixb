@@ -5,7 +5,7 @@ import {
   MicrosoftUploadError,
   type UploadSession,
 } from "../src"
-import { apiError, CONTEXT, connect, GRAPH, json, mockFetch, restoreFetch } from "./helpers"
+import { apiError, connect, CONTEXT, GRAPH, json, mockFetch, restoreFetch } from "./helpers"
 
 afterEach(restoreFetch)
 const Q = 320 * 1024

@@ -409,14 +409,17 @@ describe("VercelSandbox", () => {
     ["nested", "/workspace/custom-run", "nested", "/workspace/custom-run/nested"],
     ["normalized", undefined, "./nested/../other", "/vercel/sandbox/other"],
     ["absolute", "/workspace/custom-run", "/tmp", "/tmp"],
-  ] as const)("runCommand resolves %s cwd against the working directory", async (_label, workingDirectory, cwd, expected) => {
-    const client = new FakeVercelClient()
-    const sandbox = new VercelSandbox({ client, workingDirectory })
+  ] as const)(
+    "runCommand resolves %s cwd against the working directory",
+    async (_label, workingDirectory, cwd, expected) => {
+      const client = new FakeVercelClient()
+      const sandbox = new VercelSandbox({ client, workingDirectory })
 
-    await sandbox.runCommand("pwd", [], { cwd })
+      await sandbox.runCommand("pwd", [], { cwd })
 
-    expect(client.commands[0].cwd).toBe(expected)
-  })
+      expect(client.commands[0].cwd).toBe(expected)
+    }
+  )
 
   test("runCommand forwards cwd/env/timeout and maps output", async () => {
     const client = new FakeVercelClient()
@@ -713,24 +716,27 @@ describe("VercelSandbox", () => {
   test.each([
     ["ephemeral", undefined],
     ["persistent", { name: "workspace-1" }],
-  ] as const)("readFile reads a file in one request on %s sandboxes", async (_label, persistence) => {
-    const f = fixture()
-    const bytes = new Uint8Array([0, 1, 2, 254, 255])
-    f.setFile("/vercel/sandbox/bin/out.bin", bytes)
-    const sandbox = await f.factory.create(persistence ? { persistence } : {})
-    const before = f.requests.length
+  ] as const)(
+    "readFile reads a file in one request on %s sandboxes",
+    async (_label, persistence) => {
+      const f = fixture()
+      const bytes = new Uint8Array([0, 1, 2, 254, 255])
+      f.setFile("/vercel/sandbox/bin/out.bin", bytes)
+      const sandbox = await f.factory.create(persistence ? { persistence } : {})
+      const before = f.requests.length
 
-    const stream = await sandbox.readFile?.("bin/out.bin")
-    expect(new Uint8Array(await new Response(stream).arrayBuffer())).toEqual(bytes)
+      const stream = await sandbox.readFile?.("bin/out.bin")
+      expect(new Uint8Array(await new Response(stream).arrayBuffer())).toEqual(bytes)
 
-    const requests = f.requests
-      .slice(before)
-      .filter((request) => !request.path.includes("/extend-timeout"))
-    expect(requests.map((request) => `${request.method} ${request.path.split("?")[0]}`)).toEqual([
-      "POST /v2/sandboxes/sessions/session-1/fs/read",
-    ])
-    await sandbox.destroy()
-  })
+      const requests = f.requests
+        .slice(before)
+        .filter((request) => !request.path.includes("/extend-timeout"))
+      expect(requests.map((request) => `${request.method} ${request.path.split("?")[0]}`)).toEqual([
+        "POST /v2/sandboxes/sessions/session-1/fs/read",
+      ])
+      await sandbox.destroy()
+    }
+  )
 
   test("stop and destroy are idempotent and reject further work", async () => {
     const client = new FakeVercelClient()
@@ -785,19 +791,19 @@ describe("VercelSandboxFactory", () => {
     await sandbox.destroy()
   })
 
-  test.each([
-    true,
-    false,
-  ])("rejects the legacy persistent flag (%s) with migration guidance", (persistent) => {
-    // Regression proof: remove assertNoLegacyPersistence; the old configuration is silently accepted.
-    expect(
-      () =>
-        new VercelSandboxFactory({
-          // @ts-expect-error Removed even when false: callers must migrate explicitly.
-          persistent,
-        })
-    ).toThrow("Use create({ persistence: { name } })")
-  })
+  test.each([true, false])(
+    "rejects the legacy persistent flag (%s) with migration guidance",
+    (persistent) => {
+      // Regression proof: remove assertNoLegacyPersistence; the old configuration is silently accepted.
+      expect(
+        () =>
+          new VercelSandboxFactory({
+            // @ts-expect-error Removed even when false: callers must migrate explicitly.
+            persistent,
+          })
+      ).toThrow("Use create({ persistence: { name } })")
+    }
+  )
 
   test("rejects a legacy per-call persistent flag without provisioning", async () => {
     let calls = 0

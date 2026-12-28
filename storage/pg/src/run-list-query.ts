@@ -15,9 +15,7 @@ type PgRunListTable =
 /** Column projection — `sync_runs` needs the derived `checkpoint_present` flag. */
 type PgRunListSelectList = "*" | "*, checkpoint IS NOT NULL AS checkpoint_present"
 type StartedAtExpression =
-  | "started_at"
-  | "COALESCE(started_at, created_at)"
-  | "COALESCE(started_at, queued_at)"
+  "started_at" | "COALESCE(started_at, created_at)" | "COALESCE(started_at, queued_at)"
 
 export function hasEmptyStatuses(input: { readonly statuses?: readonly unknown[] }): boolean {
   return input.statuses !== undefined && input.statuses.length === 0

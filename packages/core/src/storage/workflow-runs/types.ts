@@ -28,22 +28,11 @@ export type {
 export type { WorkflowIOSnapshot } from "../../workflows/types"
 
 export type WorkflowRunStatus =
-  | "queued"
-  | "running"
-  | "waiting"
-  | "succeeded"
-  | "failed"
-  | "cancelled"
+  "queued" | "running" | "waiting" | "succeeded" | "failed" | "cancelled"
 /** A node whose condition was false is recorded `skipped`, finished as it is recorded. */
 export type WorkflowNodeRunStatus = Exclude<WorkflowRunStatus, "queued"> | "skipped"
 export type WorkflowNodeRunType =
-  | "step"
-  | "action"
-  | "agent"
-  | "sleep"
-  | "end"
-  | "workflow"
-  | "forEach"
+  "step" | "action" | "agent" | "sleep" | "end" | "workflow" | "forEach"
 
 /** What a waiting run waits for. */
 export const WORKFLOW_WAIT_REASONS = ["agent", "sleep", "retry", "children"] as const

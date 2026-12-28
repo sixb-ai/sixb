@@ -19,8 +19,8 @@ import {
   ImapAbortedError,
   ImapConnectorError,
   ImapDownloadTooLargeError,
-  ImapPartUnavailableError,
   imapOperationError,
+  ImapPartUnavailableError,
 } from "./errors"
 import type {
   ImapAddress,

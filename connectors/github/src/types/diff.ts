@@ -1,12 +1,6 @@
 /** How a file changed between two commits. */
 export type GitHubDiffStatus =
-  | "added"
-  | "removed"
-  | "modified"
-  | "renamed"
-  | "copied"
-  | "changed"
-  | "unchanged"
+  "added" | "removed" | "modified" | "renamed" | "copied" | "changed" | "unchanged"
 
 /**
  * One file a diff changes, as GitHub describes it to a pull request and to a comparison.

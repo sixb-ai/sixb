@@ -4,7 +4,7 @@ import { isIP } from "node:net"
 import type { DeployCheck, DeployRelease } from "@sixb/core/deploy"
 import { shellQuote } from "../shell"
 import type { RemoteShell } from "../transport"
-import { type JudgeInput, judge, parseFacts } from "./judge"
+import { judge, type JudgeInput, parseFacts } from "./judge"
 import probe from "./probe.sh" with { type: "text" }
 
 export { HOST_REQUIREMENTS } from "./judge"

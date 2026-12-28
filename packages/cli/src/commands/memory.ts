@@ -6,10 +6,10 @@ import {
   AGENT_MEMORY_ENTRY,
   AGENT_MEMORY_MANIFEST,
   AGENT_MEMORY_STARTER,
+  agentMemoryFileHash,
   type AgentMemoryManifest,
   type AgentMemoryManifestRepo,
   type AgentMemoryRepo,
-  agentMemoryFileHash,
 } from "../memory"
 import { CliError, EXIT_API, fail, writeJson, writeText } from "../output"
 import { GROUP_HELP } from "./metadata"

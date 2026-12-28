@@ -2,7 +2,7 @@ import { afterEach, describe, expect, jest, test } from "bun:test"
 import { mkdtemp, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { DesktopRunner, type RunnerProcess, runnerEnvironment } from "../src/shell/runner"
+import { DesktopRunner, runnerEnvironment, type RunnerProcess } from "../src/shell/runner"
 
 const cleanups: (() => Promise<unknown>)[] = []
 

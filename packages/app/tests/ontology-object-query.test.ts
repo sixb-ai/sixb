@@ -37,11 +37,14 @@ describe("object query properties", () => {
       ["eq", "neq", "lt", "lte", "gt", "gte", "in", "exists"],
       ["eq", "neq", "lt", "lte", "gt", "gte", "exists", "missing"],
     ],
-  ] as const)("of schema %o offer the resolved operators, in display order", (schema, operators, expected) => {
-    expect(getOperatorsForProperty(property(schema, { operators: [...operators] }))).toEqual([
-      ...expected,
-    ])
-  })
+  ] as const)(
+    "of schema %o offer the resolved operators, in display order",
+    (schema, operators, expected) => {
+      expect(getOperatorsForProperty(property(schema, { operators: [...operators] }))).toEqual([
+        ...expected,
+      ])
+    }
+  )
 
   test("filter, sort and facet as the server reports, and hide what it reports no capability for", () => {
     const reading = property(

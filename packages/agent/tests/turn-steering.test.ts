@@ -13,8 +13,8 @@ import {
   claimAgentRunForRunner,
   createHttpAgentRunSession,
   readAgentTurnHistory,
-  SILENT_STREAM_SINK,
   serveAgentRunSession,
+  SILENT_STREAM_SINK,
 } from "@sixb/core/internal/agents"
 import {
   createModelCatalog,
@@ -206,91 +206,91 @@ function answer(text: string): LanguageModelStreamEvent[] {
 }
 
 describe("a turn's mid-run steers", () => {
-  test.each([
-    "in-process",
-    "http",
-  ] as const)("are read after the running step and replay byte-identically (%s)", async (mode) => {
-    const requests: LanguageModelRequest[] = []
-    const model = new WorkerTestModel({
-      stream: async (request) => {
-        requests.push(request)
-        const firstCall = requests.length === 1
-        return {
-          events: (async function* (): AsyncGenerator<LanguageModelStreamEvent> {
-            for (const event of firstCall
-              ? [
-                  { type: "stream-start" } as const,
-                  {
-                    type: "tool-call" as const,
-                    toolCallId: "call_1",
-                    toolName: "check_folder",
-                    input: "{}",
-                  },
-                  {
-                    type: "finish" as const,
-                    finishReason: "tool-calls" as const,
-                    usage: { inputTokens: 20, outputTokens: 8 },
-                  },
-                ]
-              : answer("Checked src/v2 as asked.")) {
-              yield event
-            }
-          })(),
-        }
-      },
-    })
-
-    const { storage, host } = createHost(model)
-    const run = await seedTurn(storage, "run_1")
-    const tool = testTool("check_folder", async () => {
-      // Ava steers while the tool runs: her message waits for the step to finish.
-      await storage.agents.inbox.enqueue({
-        id: "inb_1",
-        projectId,
-        threadId,
-        messageId: "msg_steer_1",
-        authorPrincipal: ava,
-        mode: "steer",
-        parts: [{ type: "text", text: "Check src/v2 instead." }],
-        timeZone: "America/New_York",
-        locale: "en-US",
-        createdAt: new Date("2026-11-14T16:01:30.000Z"),
+  test.each(["in-process", "http"] as const)(
+    "are read after the running step and replay byte-identically (%s)",
+    async (mode) => {
+      const requests: LanguageModelRequest[] = []
+      const model = new WorkerTestModel({
+        stream: async (request) => {
+          requests.push(request)
+          const firstCall = requests.length === 1
+          return {
+            events: (async function* (): AsyncGenerator<LanguageModelStreamEvent> {
+              for (const event of firstCall
+                ? [
+                    { type: "stream-start" } as const,
+                    {
+                      type: "tool-call" as const,
+                      toolCallId: "call_1",
+                      toolName: "check_folder",
+                      input: "{}",
+                    },
+                    {
+                      type: "finish" as const,
+                      finishReason: "tool-calls" as const,
+                      usage: { inputTokens: 20, outputTokens: 8 },
+                    },
+                  ]
+                : answer("Checked src/v2 as asked.")) {
+                yield event
+              }
+            })(),
+          }
+        },
       })
-      return "src/v1 has 3 files."
-    })
 
-    const session = await openSession(mode, host, run)
-    const finished = await runTurn(session, [tool])
+      const { storage, host } = createHost(model)
+      const run = await seedTurn(storage, "run_1")
+      const tool = testTool("check_folder", async () => {
+        // Ava steers while the tool runs: her message waits for the step to finish.
+        await storage.agents.inbox.enqueue({
+          id: "inb_1",
+          projectId,
+          threadId,
+          messageId: "msg_steer_1",
+          authorPrincipal: ava,
+          mode: "steer",
+          parts: [{ type: "text", text: "Check src/v2 instead." }],
+          timeZone: "America/New_York",
+          locale: "en-US",
+          createdAt: new Date("2026-11-14T16:01:30.000Z"),
+        })
+        return "src/v1 has 3 files."
+      })
 
-    expect(finished.status).toBe("succeeded")
-    expect(requests).toHaveLength(2)
-    // The step after the tool read the steer, so the thread's inbox is empty.
-    expect(await storage.agents.inbox.list({ projectId, threadId })).toEqual([])
+      const session = await openSession(mode, host, run)
+      const finished = await runTurn(session, [tool])
 
-    const { messages } = await storage.agents.messages.list({ projectId, threadId, order: "asc" })
-    expect(messages.map((message) => ({ role: message.role, runId: message.runId }))).toEqual([
-      { role: "user", runId: null },
-      { role: "assistant", runId: "run_1" },
-      { role: "user", runId: null },
-      { role: "assistant", runId: "run_1" },
-    ])
-    const steer = messages[2]
-    expect(steer?.id).toBe("msg_steer_1")
-    expect(steer?.authorPrincipal).toEqual(ava)
-    expect(steer?.parts).toEqual([{ type: "text", text: "Check src/v2 instead." }])
-    expect(steer?.metadata).toEqual({ timeZone: "America/New_York", locale: "en-US" })
+      expect(finished.status).toBe("succeeded")
+      expect(requests).toHaveLength(2)
+      // The step after the tool read the steer, so the thread's inbox is empty.
+      expect(await storage.agents.inbox.list({ projectId, threadId })).toEqual([])
 
-    // The next turn's request starts with the bytes the steered request sent, its steer too: only
-    // the answer that followed it is new.
-    const replayed = conversationModelMessages({
-      threadContext: agentThreadModelContext(
-        await readAgentTurnHistory({ projectId, storage }, threadId)
-      ),
-      project: { timeZone: "UTC", locale: "en-US" },
-    })
-    const steered = requests[1]!.messages.slice(1)
-    expect(replayed.slice(0, steered.length)).toEqual(steered)
-  })
+      const { messages } = await storage.agents.messages.list({ projectId, threadId, order: "asc" })
+      expect(messages.map((message) => ({ role: message.role, runId: message.runId }))).toEqual([
+        { role: "user", runId: null },
+        { role: "assistant", runId: "run_1" },
+        { role: "user", runId: null },
+        { role: "assistant", runId: "run_1" },
+      ])
+      const steer = messages[2]
+      expect(steer?.id).toBe("msg_steer_1")
+      expect(steer?.authorPrincipal).toEqual(ava)
+      expect(steer?.parts).toEqual([{ type: "text", text: "Check src/v2 instead." }])
+      expect(steer?.metadata).toEqual({ timeZone: "America/New_York", locale: "en-US" })
+
+      // The next turn's request starts with the bytes the steered request sent, its steer too: only
+      // the answer that followed it is new.
+      const replayed = conversationModelMessages({
+        threadContext: agentThreadModelContext(
+          await readAgentTurnHistory({ projectId, storage }, threadId)
+        ),
+        project: { timeZone: "UTC", locale: "en-US" },
+      })
+      const steered = requests[1]!.messages.slice(1)
+      expect(replayed.slice(0, steered.length)).toEqual(steered)
+    }
+  )
 
   test("are read before the turn ends when they come as the model answers", async () => {
     const requests: LanguageModelRequest[] = []
@@ -465,55 +465,55 @@ describe("a turn's mid-run steers", () => {
 
   // A turn runs as its requester. Guard proof: drop the author filter from the store's takeSteers;
   // Theo's turn then reads Ava's steer at its first step and answers it with his rights.
-  test.each([
-    "in-process",
-    "http",
-  ] as const)("wait for a turn of their author when another person's turn runs (%s)", async (mode) => {
-    const requests: LanguageModelRequest[] = []
-    const model = new WorkerTestModel({
-      stream: async (request) => {
-        requests.push(request)
-        return {
-          events: (async function* () {
-            yield* answer("The build passes.")
-          })(),
-        }
-      },
-    })
+  test.each(["in-process", "http"] as const)(
+    "wait for a turn of their author when another person's turn runs (%s)",
+    async (mode) => {
+      const requests: LanguageModelRequest[] = []
+      const model = new WorkerTestModel({
+        stream: async (request) => {
+          requests.push(request)
+          return {
+            events: (async function* () {
+              yield* answer("The build passes.")
+            })(),
+          }
+        },
+      })
 
-    // Ava's turn read her steer and stopped before answering it: the steer waits again.
-    const { storage, host } = createHost(model)
-    const stopped = await seedTurn(storage, "run_ava")
-    await storage.agents.inbox.enqueue({
-      id: "inb_ava",
-      projectId,
-      threadId,
-      messageId: "msg_steer_ava",
-      authorPrincipal: ava,
-      mode: "steer",
-      parts: [{ type: "text", text: "Delete the test invoices." }],
-      createdAt: new Date("2026-11-14T16:02:00.000Z"),
-    })
-    const avaSession = await openSession("in-process", host, stopped)
-    expect((await avaSession.inbox.takeSteers({ stepIndex: 1 })).map((item) => item.id)).toEqual([
-      "inb_ava",
-    ])
-    await avaSession.finish({ status: "cancelled" })
-    await avaSession.close()
+      // Ava's turn read her steer and stopped before answering it: the steer waits again.
+      const { storage, host } = createHost(model)
+      const stopped = await seedTurn(storage, "run_ava")
+      await storage.agents.inbox.enqueue({
+        id: "inb_ava",
+        projectId,
+        threadId,
+        messageId: "msg_steer_ava",
+        authorPrincipal: ava,
+        mode: "steer",
+        parts: [{ type: "text", text: "Delete the test invoices." }],
+        createdAt: new Date("2026-11-14T16:02:00.000Z"),
+      })
+      const avaSession = await openSession("in-process", host, stopped)
+      expect((await avaSession.inbox.takeSteers({ stepIndex: 1 })).map((item) => item.id)).toEqual([
+        "inb_ava",
+      ])
+      await avaSession.finish({ status: "cancelled" })
+      await avaSession.close()
 
-    // Theo asks next: his turn answers him alone.
-    const run = await seedTurn(storage, "run_theo", theo)
-    const finished = await runTurn(await openSession(mode, host, run), [])
+      // Theo asks next: his turn answers him alone.
+      const run = await seedTurn(storage, "run_theo", theo)
+      const finished = await runTurn(await openSession(mode, host, run), [])
 
-    expect(finished.status).toBe("succeeded")
-    expect(requests).toHaveLength(1)
-    const pending = await storage.agents.inbox.list({ projectId, threadId })
-    expect(pending.map((item) => ({ id: item.id, claimed: item.claimedBy !== undefined }))).toEqual(
-      [{ id: "inb_ava", claimed: false }]
-    )
-    const { messages } = await storage.agents.messages.list({ projectId, threadId, order: "asc" })
-    expect(messages.map((message) => message.id)).not.toContain("msg_steer_ava")
-  })
+      expect(finished.status).toBe("succeeded")
+      expect(requests).toHaveLength(1)
+      const pending = await storage.agents.inbox.list({ projectId, threadId })
+      expect(
+        pending.map((item) => ({ id: item.id, claimed: item.claimedBy !== undefined }))
+      ).toEqual([{ id: "inb_ava", claimed: false }])
+      const { messages } = await storage.agents.messages.list({ projectId, threadId, order: "asc" })
+      expect(messages.map((message) => message.id)).not.toContain("msg_steer_ava")
+    }
+  )
 
   test("cannot carry a file, which a mid-turn read cannot prepare", async () => {
     const { storage } = createHost(new WorkerTestModel({}))
@@ -562,64 +562,64 @@ describe("a turn's mid-run steers", () => {
 describe("a sub-agent's question", () => {
   // Removal proofs: push `delivery.questions` before the steers in turnWorkMessages, or leave them
   // out; the replay then differs from the request the turn sent.
-  test.each([
-    "in-process",
-    "http",
-  ] as const)("replays byte-identically after a steer read with it (%s)", async (mode) => {
-    const requests: LanguageModelRequest[] = []
-    let storage: InMemoryStorage | undefined
-    const model = new WorkerTestModel({
-      stream: async (request) => {
-        requests.push(request)
-        // Ava steers as the model answers, so the turn reads her message and the question at once.
-        if (requests.length === 1) {
-          await storage!.agents.inbox.enqueue({
-            id: "inb_1",
-            projectId,
-            threadId,
-            messageId: "msg_steer_1",
-            authorPrincipal: ava,
-            mode: "steer",
-            parts: [{ type: "text", text: "Check the west too." }],
-            createdAt: new Date("2026-11-14T16:01:30.000Z"),
-          })
-        }
-        const text = requests.length === 1 ? "The build passes." : "West uses the calendar year."
-        return {
-          events: (async function* () {
-            yield* answer(text)
-          })(),
-        }
-      },
-    })
-    const fixture = createHost(model)
-    storage = fixture.storage
-    const run = await seedTurn(storage, "run_1")
+  test.each(["in-process", "http"] as const)(
+    "replays byte-identically after a steer read with it (%s)",
+    async (mode) => {
+      const requests: LanguageModelRequest[] = []
+      let storage: InMemoryStorage | undefined
+      const model = new WorkerTestModel({
+        stream: async (request) => {
+          requests.push(request)
+          // Ava steers as the model answers, so the turn reads her message and the question at once.
+          if (requests.length === 1) {
+            await storage!.agents.inbox.enqueue({
+              id: "inb_1",
+              projectId,
+              threadId,
+              messageId: "msg_steer_1",
+              authorPrincipal: ava,
+              mode: "steer",
+              parts: [{ type: "text", text: "Check the west too." }],
+              createdAt: new Date("2026-11-14T16:01:30.000Z"),
+            })
+          }
+          const text = requests.length === 1 ? "The build passes." : "West uses the calendar year."
+          return {
+            events: (async function* () {
+              yield* answer(text)
+            })(),
+          }
+        },
+      })
+      const fixture = createHost(model)
+      storage = fixture.storage
+      const run = await seedTurn(storage, "run_1")
 
-    let asks = [westQuestion]
-    const children = turnChildren({
-      unread: async () => {
-        const unread = asks
-        asks = []
-        return unread
-      },
-    })
-    const finished = await runTurn(await openSession(mode, fixture.host, run), [], { children })
+      let asks = [westQuestion]
+      const children = turnChildren({
+        unread: async () => {
+          const unread = asks
+          asks = []
+          return unread
+        },
+      })
+      const finished = await runTurn(await openSession(mode, fixture.host, run), [], { children })
 
-    expect(finished.status).toBe("succeeded")
-    expect(requests).toHaveLength(2)
-    const last = requests[1]!.messages
-    expect(last.slice(-3).map((message) => message.role)).toEqual(["assistant", "user", "user"])
-    expect(JSON.stringify(last.at(-1))).toContain("- west asks: Which fiscal year?")
+      expect(finished.status).toBe("succeeded")
+      expect(requests).toHaveLength(2)
+      const last = requests[1]!.messages
+      expect(last.slice(-3).map((message) => message.role)).toEqual(["assistant", "user", "user"])
+      expect(JSON.stringify(last.at(-1))).toContain("- west asks: Which fiscal year?")
 
-    const replayed = conversationModelMessages({
-      threadContext: agentThreadModelContext(
-        await readAgentTurnHistory({ projectId, storage }, threadId)
-      ),
-      project: { timeZone: "UTC", locale: "en-US" },
-    })
-    expect(replayed.slice(0, last.length - 1)).toEqual(last.slice(1))
-  })
+      const replayed = conversationModelMessages({
+        threadContext: agentThreadModelContext(
+          await readAgentTurnHistory({ projectId, storage }, threadId)
+        ),
+        project: { timeZone: "UTC", locale: "en-US" },
+      })
+      expect(replayed.slice(0, last.length - 1)).toEqual(last.slice(1))
+    }
+  )
 
   // Removal proof: drop the `answered` check from turnWorkMessages; the stopped turn keeps a
   // question the model never answered, and the next one is not told.

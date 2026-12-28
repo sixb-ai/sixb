@@ -5,7 +5,7 @@ import {
   SandboxStateUnavailableError,
   SandboxStillRunningError,
 } from "@sixb/core/sandboxes"
-import { APIError, type Session, Sandbox as VercelSdkSandbox } from "@vercel/sandbox"
+import { APIError, Sandbox as VercelSdkSandbox, type Session } from "@vercel/sandbox"
 import { withRequestCredentials } from "./network"
 import { KEEP_ALIVE_IDLE_MS, VercelSandbox, type VercelSandboxClient } from "./vercel-sandbox"
 import { sessionExpiry, sessionRunCommand } from "./vercel-session"

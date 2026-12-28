@@ -1,4 +1,4 @@
-import { type ProjectMarkConnectorOptions, projectmark } from "../src"
+import { projectmark, type ProjectMarkConnectorOptions } from "../src"
 
 export const BASE_URL = "https://app.projectmark.com/api/v2/"
 

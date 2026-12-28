@@ -10,7 +10,7 @@ import { cn } from "@sixb/ui/lib/utils"
 import { Check, Proportions, RotateCcw } from "lucide-react"
 import { useRef } from "react"
 import { useArtifactMessages } from "../../messages"
-import { type PageSize, SCREENS, type SizeName, type SizeSuggestions, sameSize } from "./page-size"
+import { type PageSize, sameSize, SCREENS, type SizeName, type SizeSuggestions } from "./page-size"
 
 /** The sizes the menu offers: the board's, the full page, and the common screens. */
 const MENU: readonly SizeName[] = ["board", "full", "phone", "tablet", "desktop"]

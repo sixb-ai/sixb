@@ -1,4 +1,4 @@
-import { type RestRetryContext, type RestRetryPolicy, rest } from "@sixb/connector-rest"
+import { rest, type RestRetryContext, type RestRetryPolicy } from "@sixb/connector-rest"
 import {
   type ConnectorAdapter,
   requireInProduction,

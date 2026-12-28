@@ -14,7 +14,7 @@ export function compileEditExecutionUnits(input: {
   )
   const units: EditExecutionUnit[] = []
 
-  for (let index = 0; index < input.operations.length; ) {
+  for (let index = 0; index < input.operations.length;) {
     const operation = input.operations[index]!
     const groupIds = groupByFirstId.get(operation.id)
     if (!groupIds) {

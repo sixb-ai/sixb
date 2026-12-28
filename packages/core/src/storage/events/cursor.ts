@@ -1,4 +1,4 @@
-import { CursorFormat, comparePlaces } from "../cursor"
+import { comparePlaces, CursorFormat } from "../cursor"
 import type { EventCursor } from "./types"
 
 /** A storage decides how many numbers place an event: one is enough when it writes one at a time. */

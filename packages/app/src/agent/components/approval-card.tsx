@@ -26,7 +26,7 @@ import {
 } from "lucide-react"
 import { Fragment, useId, useMemo, useRef, useState } from "react"
 import { humanizeIdentifier } from "../../pages/console/ontology/lib/labels"
-import { ObjectRefLinksContext, useValueTypes, ValueTree, valueSchema } from "../../pages/values"
+import { ObjectRefLinksContext, useValueTypes, valueSchema, ValueTree } from "../../pages/values"
 import {
   type AgentApproval,
   type AgentApprovalDecision,

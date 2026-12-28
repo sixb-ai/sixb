@@ -75,28 +75,28 @@ describe("branch mode", () => {
 
   // Guard check: read `process.env` in `resolveHostBranch` instead of the values `mode.ts` captured
   // when it loaded (`branch-mode/mode.ts`): the tampered config runs off the branch.
-  test.each([
-    "delete",
-    "rename",
-  ])("holds when the project's code tampers with the variables (%s)", async (tamper) => {
-    const child = Bun.spawn(
-      [process.execPath, `${import.meta.dir}/fixtures/branch-config.ts`, tamper],
-      {
-        env: { ...process.env, ...BRANCH_ENV },
-        stdout: "pipe",
-        stderr: "pipe",
-      }
-    )
-    const kill = setTimeout(() => child.kill("SIGKILL"), 10_000)
-    const [exitCode, stdout, stderr] = await Promise.all([
-      child.exited,
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-    ]).finally(() => clearTimeout(kill))
+  test.each(["delete", "rename"])(
+    "holds when the project's code tampers with the variables (%s)",
+    async (tamper) => {
+      const child = Bun.spawn(
+        [process.execPath, `${import.meta.dir}/fixtures/branch-config.ts`, tamper],
+        {
+          env: { ...process.env, ...BRANCH_ENV },
+          stdout: "pipe",
+          stderr: "pipe",
+        }
+      )
+      const kill = setTimeout(() => child.kill("SIGKILL"), 10_000)
+      const [exitCode, stdout, stderr] = await Promise.all([
+        child.exited,
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+      ]).finally(() => clearTimeout(kill))
 
-    expect(exitCode, stderr).toBe(0)
-    expect(JSON.parse(stdout)).toEqual(BRANCH)
-  })
+      expect(exitCode, stderr).toBe(0)
+      expect(JSON.parse(stdout)).toEqual(BRANCH)
+    }
+  )
 
   // The project's providers hold production's data: on a branch, createSixb() opens each of them
   // on the branch before anything uses it, and a host built straight on them is refused before

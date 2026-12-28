@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import type { JsonValue } from "../../json"
-import { type BackoffPolicy, backoffDelay } from "../../shared/backoff"
+import { backoffDelay, type BackoffPolicy } from "../../shared/backoff"
 import { RUN_LEASE_MS } from "../run-claim"
 import type { ClaimedJob, JobRecord, JobRef, PutJobInput } from "./types"
 

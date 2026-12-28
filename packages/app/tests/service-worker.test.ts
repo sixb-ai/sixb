@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { SIXB_SERVER_ROOTS } from "@sixb/core/internal/http"
 import { startupChunks } from "../src/build"
-import { RESERVED_PATH_PREFIXES, renderServiceWorker } from "../src/service-worker"
+import { renderServiceWorker, RESERVED_PATH_PREFIXES } from "../src/service-worker"
 
 const ORIGIN = "https://app.example.com"
 

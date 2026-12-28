@@ -8,8 +8,8 @@ import type { ResolvedLinkBatchItem } from "../context"
 import { requireLinkDefinition, resolveLinkContext, resolveObjectContext } from "../context"
 import {
   removeLink as removeLinkLeaf,
-  upsertLinkBatch as upsertLinkBatchLeaf,
   upsertLink as upsertLinkLeaf,
+  upsertLinkBatch as upsertLinkBatchLeaf,
 } from "../link"
 
 export async function upsertLink(

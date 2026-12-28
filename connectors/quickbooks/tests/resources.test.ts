@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { type QuickBooksCustomerListOptions, quickbooks } from "../src"
+import { quickbooks, type QuickBooksCustomerListOptions } from "../src"
 import customerPage from "./fixtures/customer-query.json"
 
 const originalFetch = globalThis.fetch

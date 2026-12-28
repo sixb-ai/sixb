@@ -90,8 +90,10 @@ export interface LinkedinCreatedEntity<TId extends string = string> {
   readonly id: TId
 }
 
-export interface LinkedinCreatedResource<TResource, TId extends string = string>
-  extends LinkedinCreatedEntity<TId> {
+export interface LinkedinCreatedResource<
+  TResource,
+  TId extends string = string,
+> extends LinkedinCreatedEntity<TId> {
   /** Parsed response body returned alongside the Rest.li identifier. */
   readonly data: TResource
 }

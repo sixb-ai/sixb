@@ -152,7 +152,8 @@ export class SqliteAuthSessionStore implements AuthSessionStore {
 
       const expiresAt = toIso(params.next.expiresAt)
       this.db
-        .query(`
+        .query(
+          `
           UPDATE auth_sessions
           SET token_hash = ?,
               access_expires_at = ?,
@@ -162,7 +163,8 @@ export class SqliteAuthSessionStore implements AuthSessionStore {
               last_seen_at = ?,
               expires_at = MAX(expires_at, MIN(?, COALESCE(absolute_expires_at, ?)))
           WHERE project_id = ? AND id = ?
-        `)
+        `
+        )
         .run(
           params.next.tokenHash,
           toIso(params.next.accessExpiresAt),

@@ -31,8 +31,8 @@ import {
   createInitialWorkflowInputFormValues,
   type WorkflowInputFormErrors,
   type WorkflowInputFormValues,
-  WorkflowRunInputFields,
   workflowInputPathKey,
+  WorkflowRunInputFields,
 } from "./run-input-form"
 import type { WorkflowDetail } from "./utils"
 

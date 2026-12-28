@@ -462,8 +462,10 @@ describe("SQLite vector storage", () => {
     const f = await fixture(false)
     try {
       f.db
-        .query(`INSERT INTO objects (project_id, object_type_id, primary_id, properties, version, last_commit_id, created_at, updated_at)
-        VALUES (?, ?, 'a', '{"id":"a","title":"Title","embedding":[1,0,0]}', 1, 'legacy', '2026-01-01', '2026-01-01')`)
+        .query(
+          `INSERT INTO objects (project_id, object_type_id, primary_id, properties, version, last_commit_id, created_at, updated_at)
+        VALUES (?, ?, 'a', '{"id":"a","title":"Title","embedding":[1,0,0]}', 1, 'legacy', '2026-01-01', '2026-01-01')`
+        )
         .run(projectId, Product.id)
       const before = f.db.query("SELECT * FROM objects").all()
       await migrateStorage(f.storage)

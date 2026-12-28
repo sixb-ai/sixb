@@ -2071,15 +2071,13 @@ class InMemoryAgentMemoryStore implements AgentMemoryStore {
     const repo = this.state.memory.get(key(input.projectId, input.repoId))
     const newestFirst = [...(repo?.revisions ?? [])].reverse()
     const { page, hasMore, total } = applyWindow(newestFirst, input.offset, input.limit)
-    const revisions = page.map(
-      (entry): AgentMemoryRevisionRecord => ({
-        ...clone(entry),
-        changes: (repo?.files ?? [])
-          .filter((file) => file.revision === entry.revision)
-          .map((file) => ({ path: file.path, deleted: file.contents === null }))
-          .sort((left, right) => compareAgentMemoryPaths(left.path, right.path)),
-      })
-    )
+    const revisions = page.map((entry): AgentMemoryRevisionRecord => ({
+      ...clone(entry),
+      changes: (repo?.files ?? [])
+        .filter((file) => file.revision === entry.revision)
+        .map((file) => ({ path: file.path, deleted: file.contents === null }))
+        .sort((left, right) => compareAgentMemoryPaths(left.path, right.path)),
+    }))
     return { revisions, hasMore, total }
   }
 

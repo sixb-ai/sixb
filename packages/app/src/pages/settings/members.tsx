@@ -88,8 +88,8 @@ import {
   CopyField,
   FormError,
   GroupChips,
-  GroupPicker,
   groupLabel,
+  GroupPicker,
   PersonAvatar,
 } from "./controls"
 import { type SettingsMessages, useSettingsMessages } from "./messages"

@@ -126,21 +126,22 @@ describe("a run whose process was killed", () => {
     expect(after.published).toHaveLength(2)
   }, 120_000)
 
-  test.each([
-    "after-commit",
-    "after-sql-commit",
-  ])("a pipeline killed %s writes nothing twice", async (crashPoint) => {
-    const after = await crashThenResume("pipeline", crashPoint)
+  test.each(["after-commit", "after-sql-commit"])(
+    "a pipeline killed %s writes nothing twice",
+    async (crashPoint) => {
+      const after = await crashThenResume("pipeline", crashPoint)
 
-    expect(after.run).toMatchObject({ status: "succeeded", attempt: 2 })
-    expect(after.orders).toHaveLength(2)
-    expect(after.published).toHaveLength(2)
-    expect(after.events).toMatchObject({ "dataset.version.committed": 2 })
-    expect(after.steps.map((step: { status: string }) => step.status)).toEqual([
-      "succeeded",
-      "succeeded",
-    ])
-  }, 120_000)
+      expect(after.run).toMatchObject({ status: "succeeded", attempt: 2 })
+      expect(after.orders).toHaveLength(2)
+      expect(after.published).toHaveLength(2)
+      expect(after.events).toMatchObject({ "dataset.version.committed": 2 })
+      expect(after.steps.map((step: { status: string }) => step.status)).toEqual([
+        "succeeded",
+        "succeeded",
+      ])
+    },
+    120_000
+  )
 
   test.each([
     ["sync" as const, { "sync.run.finished": 1, "dataset.version.committed": 1 }],

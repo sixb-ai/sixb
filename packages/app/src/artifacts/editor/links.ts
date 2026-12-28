@@ -11,7 +11,7 @@ const ENCODED_UNICODE_TLDS =
 function decode(encoded: string): string[] {
   const words: string[] = []
   const stack: string[] = []
-  for (let index = 0; index < encoded.length; ) {
+  for (let index = 0; index < encoded.length;) {
     const digits = /^\d+/.exec(encoded.slice(index))?.[0]
     if (digits) {
       words.push(stack.join(""))
@@ -105,7 +105,7 @@ function linkAt(text: string, start: number): FoundLink | null {
 /** The addresses in `text`, in order. */
 export function findLinks(text: string): FoundLink[] {
   const found: FoundLink[] = []
-  for (let index = 0; index < text.length; ) {
+  for (let index = 0; index < text.length;) {
     const atWordStart = index === 0 || /[\s([{<"']/.test(text[index - 1] as string)
     const link = atWordStart ? linkAt(text, index) : null
     if (link && link.end > link.start) {

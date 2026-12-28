@@ -26,11 +26,11 @@ import { cappedCommandTimeout } from "@sixb/core/sandboxes"
 import { LocalSandboxFactory } from "@sixb/sandboxes-local"
 import {
   type BackgroundCommandOutput,
-  type BackgroundCommandState,
   BackgroundCommands,
+  type BackgroundCommandState,
   stopLeftRunning,
 } from "../src/background-commands"
-import { BackgroundNotices, backgroundCommandsLeftRunning } from "../src/background-notices"
+import { backgroundCommandsLeftRunning, BackgroundNotices } from "../src/background-notices"
 import { ComputerRunner, emptyDirectory } from "../src/computer-runner"
 import { agentTraceFromModelSteps } from "../src/model-adapters"
 import type { OpenRunSandbox } from "../src/run-environment"

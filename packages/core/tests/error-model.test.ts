@@ -7,8 +7,8 @@ import {
   createSixbError,
   isSixbError,
   parseSixbFailure,
-  SIXB_FAILURE_MAX_SERIALIZED_BYTES,
   serializeSixbFailure,
+  SIXB_FAILURE_MAX_SERIALIZED_BYTES,
   summarizeErrorMessage,
   toSixbFailure,
 } from "../src/errors/internal"

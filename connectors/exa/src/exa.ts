@@ -1,4 +1,4 @@
-import { type RestConnector, rest } from "@sixb/connector-rest"
+import { rest, type RestConnector } from "@sixb/connector-rest"
 import { requireInProduction } from "@sixb/core"
 import { assertApiKeyResolver, createExaClient } from "./client"
 import type { ExaConnector, ExaConnectorOptions } from "./types"

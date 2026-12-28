@@ -10,12 +10,7 @@ import type {
 } from "./common"
 
 export type MercuryTransactionStatus =
-  | "pending"
-  | "sent"
-  | "cancelled"
-  | "failed"
-  | "reversed"
-  | "blocked"
+  "pending" | "sent" | "cancelled" | "failed" | "reversed" | "blocked"
 
 export type MercuryTransactionKind =
   | "externalTransfer"
@@ -126,10 +121,7 @@ export interface MercuryCurrencyExchangeInfo {
 }
 
 export type MercuryElectronicAccountType =
-  | "businessChecking"
-  | "businessSavings"
-  | "personalChecking"
-  | "personalSavings"
+  "businessChecking" | "businessSavings" | "personalChecking" | "personalSavings"
 
 export interface MercuryElectronicRoutingInfo {
   readonly accountNumber: string

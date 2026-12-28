@@ -3,8 +3,8 @@ import { defineObjectType, prop, stringEnum } from "@sixb/core"
 import { QueryClient } from "@tanstack/react-query"
 import { type ActionRunDetail, ActionRunFailedError } from "../src/actions"
 import {
-  getObjectQueryKey as generatedGetObjectQueryKey,
   getActionRunQueryKey,
+  getObjectQueryKey as generatedGetObjectQueryKey,
   listActionRunsInfiniteQueryKey,
   listActionRunsQueryKey,
 } from "../src/generated/@tanstack/react-query.gen"

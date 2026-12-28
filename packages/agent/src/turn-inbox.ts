@@ -22,7 +22,7 @@ import type {
   Principal,
 } from "@sixb/core/storage"
 import { renderCurrentTime, type SentSettings } from "./agent-prompt"
-import { type ConversationReaders, conversationAuthors } from "./message-authors"
+import { conversationAuthors, type ConversationReaders } from "./message-authors"
 import {
   type AgentToolOutputFileOf,
   agentTraceFromModelSteps,

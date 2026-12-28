@@ -26,12 +26,7 @@ import type {
 } from "./shared"
 
 export type FleetioVehicleOwnership =
-  | "owned"
-  | "leased"
-  | "rented"
-  | "customer"
-  | "financed"
-  | "rent_to_own"
+  "owned" | "leased" | "rented" | "customer" | "financed" | "rent_to_own"
 
 export interface FleetioVehicleJobAssignment {
   /** The ID of the job assignment. */

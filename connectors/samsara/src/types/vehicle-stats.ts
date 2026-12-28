@@ -11,11 +11,7 @@ import type {
  * gateway reports without an add-on license.
  */
 export type SamsaraVehicleStatType =
-  | "gps"
-  | "obdOdometerMeters"
-  | "gpsOdometerMeters"
-  | "obdEngineSeconds"
-  | "faultCodes"
+  "gps" | "obdOdometerMeters" | "gpsOdometerMeters" | "obdEngineSeconds" | "faultCodes"
 
 /** A numeric reading at a time. */
 export interface SamsaraStatValue {

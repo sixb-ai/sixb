@@ -1,9 +1,9 @@
 import {
+  readResponseBody,
+  rest,
   type RestClient,
   type RestQueryParams,
   type RestRequestInit,
-  readResponseBody,
-  rest,
   withQuery,
 } from "@sixb/connector-rest"
 import type { ConnectorContext, ConnectorTokenSource } from "@sixb/core"

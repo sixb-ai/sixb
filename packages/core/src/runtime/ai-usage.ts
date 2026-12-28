@@ -1,7 +1,7 @@
 import type { AiModelCallUsage, AiModelCallUsageInput, AiUsageStorage } from "../storage/ai-usage"
 import {
-  AI_USAGE_FIELDS,
   aggregateAiModelCallUsage,
+  AI_USAGE_FIELDS,
   normalizeAiModelCallUsage,
 } from "../storage/ai-usage/usage"
 

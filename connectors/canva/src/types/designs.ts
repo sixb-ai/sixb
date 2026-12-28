@@ -8,13 +8,7 @@ import type {
 
 /** The list may grow; `unknown` stands for types Canva has not named yet. */
 export type CanvaDesignTypeName =
-  | "doc"
-  | "email"
-  | "presentation"
-  | "sheet"
-  | "whiteboard"
-  | "custom"
-  | "unknown"
+  "doc" | "email" | "presentation" | "sheet" | "whiteboard" | "custom" | "unknown"
 
 export type CanvaPresetDesignTypeName = "doc" | "email" | "presentation" | "whiteboard"
 
@@ -102,16 +96,7 @@ export interface CanvaDesignPage {
 }
 
 export type CanvaExportFormatType =
-  | "pdf"
-  | "jpg"
-  | "png"
-  | "svg"
-  | "pptx"
-  | "gif"
-  | "mp4"
-  | "html_bundle"
-  | "html_standalone"
-  | "csv"
+  "pdf" | "jpg" | "png" | "svg" | "pptx" | "gif" | "mp4" | "html_bundle" | "html_standalone" | "csv"
 
 /**
  * The formats a design exports to. A format lists `page_numbers` only when some pages do not

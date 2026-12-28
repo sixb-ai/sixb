@@ -1,4 +1,4 @@
-import { type DocumentMark, type DocumentPath, documentData } from "../frames/document-data"
+import { documentData, type DocumentMark, type DocumentPath } from "../frames/document-data"
 import type { DocumentHolder } from "../outline"
 import type { ArtifactQueryProperty, CheckedArtifactQuery } from "../queries"
 import type { ArtifactWarning } from "../warnings"

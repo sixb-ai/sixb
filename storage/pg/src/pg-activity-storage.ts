@@ -1,12 +1,12 @@
 import {
   ACTIVITY_MAX_VISIT_MS,
-  type ActivitySourceState,
   activityActor,
   activityCalendarDays,
+  type ActivitySourceState,
   parseActivityAttribution,
   planActivityAppend,
-  type StoredActivityEvent,
   serializeActivityAttribution,
+  type StoredActivityEvent,
   validateActivityAppend,
 } from "@sixb/core/internal/storage"
 import type {

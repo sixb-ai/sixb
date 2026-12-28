@@ -15,8 +15,8 @@ import {
 import { createInstanceApiClient } from "../run"
 import {
   normalizeApiUrl,
-  type SixbSessionTokens,
   signOutSession,
+  type SixbSessionTokens,
   startDeviceLogin,
 } from "../session"
 

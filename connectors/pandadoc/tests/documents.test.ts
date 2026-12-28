@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
-import { PandaDocApiError, pandadoc } from "../src"
-import { CONTEXT, collect, json, mockFetch } from "./helpers"
+import { pandadoc, PandaDocApiError } from "../src"
+import { collect, CONTEXT, json, mockFetch } from "./helpers"
 
 describe("pandadoc documents", () => {
   const originalFetch = globalThis.fetch

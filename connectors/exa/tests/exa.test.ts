@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import {
+  exa,
   ExaApiError,
   type ExaConnectorOptions,
   type ExaContentsRequest,
   type ExaSearchRequest,
-  exa,
 } from "../src"
 
 const originalFetch = globalThis.fetch
@@ -115,9 +115,10 @@ describe("Exa connector", () => {
     })
     const client = await connect({ apiKey: "test-key" })
 
-    const error = await (operation === "search"
-      ? client.search({ query: "sixb" })
-      : client.getContents({ urls: ["https://sixb.ai/docs"] })
+    const error = await (
+      operation === "search"
+        ? client.search({ query: "sixb" })
+        : client.getContents({ urls: ["https://sixb.ai/docs"] })
     ).catch((caught) => caught)
 
     expect(error).toBeInstanceOf(ExaApiError)
@@ -130,36 +131,36 @@ describe("Exa connector", () => {
     expect(attempts).toBe(1)
   })
 
-  test.each([
-    "caller",
-    "connector lifecycle",
-  ] as const)("passes %s cancellation to the active request", async (source) => {
-    const started = Promise.withResolvers<void>()
-    let receivedSignal: AbortSignal | undefined
-    mockFetch((_, init) => {
-      receivedSignal = init?.signal ?? undefined
-      started.resolve()
-      return new Promise((_, reject) => {
-        const abort = (): void => reject(receivedSignal?.reason)
-        if (receivedSignal?.aborted) abort()
-        else receivedSignal?.addEventListener("abort", abort, { once: true })
+  test.each(["caller", "connector lifecycle"] as const)(
+    "passes %s cancellation to the active request",
+    async (source) => {
+      const started = Promise.withResolvers<void>()
+      let receivedSignal: AbortSignal | undefined
+      mockFetch((_, init) => {
+        receivedSignal = init?.signal ?? undefined
+        started.resolve()
+        return new Promise((_, reject) => {
+          const abort = (): void => reject(receivedSignal?.reason)
+          if (receivedSignal?.aborted) abort()
+          else receivedSignal?.addEventListener("abort", abort, { once: true })
+        })
       })
-    })
-    const caller = new AbortController()
-    const lifecycle = new AbortController()
-    const client = await connect({ apiKey: "test-key" }, lifecycle.signal)
-    const cancellation = new Error(`${source} cancelled`)
-    const request = client.search(
-      { query: "sixb" },
-      source === "caller" ? { signal: caller.signal } : undefined
-    )
-    await started.promise
+      const caller = new AbortController()
+      const lifecycle = new AbortController()
+      const client = await connect({ apiKey: "test-key" }, lifecycle.signal)
+      const cancellation = new Error(`${source} cancelled`)
+      const request = client.search(
+        { query: "sixb" },
+        source === "caller" ? { signal: caller.signal } : undefined
+      )
+      await started.promise
 
-    ;(source === "caller" ? caller : lifecycle).abort(cancellation)
+      ;(source === "caller" ? caller : lifecycle).abort(cancellation)
 
-    expect(await request.catch((caught) => caught)).toBe(cancellation)
-    expect(receivedSignal?.aborted).toBe(true)
-  })
+      expect(await request.catch((caught) => caught)).toBe(cancellation)
+      expect(receivedSignal?.aborted).toBe(true)
+    }
+  )
 
   test("honors caller cancellation while resolving credentials", async () => {
     const resolverStarted = Promise.withResolvers<void>()

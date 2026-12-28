@@ -1,8 +1,8 @@
 import {
   compilePattern,
   expandBraces,
-  PatternError,
   pathPatternSource,
+  PatternError,
   segmentSource,
 } from "./pattern"
 

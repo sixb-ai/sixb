@@ -4,8 +4,8 @@ import type { RoleDefinition, Selection } from "../security"
 import {
   emptyGrantSets,
   GRANT_KINDS,
-  type GrantUniverse,
   grantKindOf,
+  type GrantUniverse,
   isSingletonGrantKind,
   SINGLETON_GRANT_KIND_KEYS,
   TARGETED_GRANT_KIND_KEYS,

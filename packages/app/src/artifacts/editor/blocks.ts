@@ -117,18 +117,16 @@ export function blockTypes(
         !active(editor, "blockquote") &&
         !active(editor, "callout"),
     },
-    ...([1, 2, 3] as const).map(
-      (level): BlockType => ({
-        id: `heading${level}`,
-        icon: [Heading1, Heading2, Heading3][level - 1] as LucideIcon,
-        ...messages[`heading${level}`],
-        keywords: ["title", "heading", `h${level}`],
-        shortcut: `${"#".repeat(level)} `,
-        turnsInto: true,
-        make: (editor, range) => make(editor, range, setNode(nodes.heading as NodeType, { level })),
-        isActive: (editor) => active(editor, "heading", { level }),
-      })
-    ),
+    ...([1, 2, 3] as const).map((level): BlockType => ({
+      id: `heading${level}`,
+      icon: [Heading1, Heading2, Heading3][level - 1] as LucideIcon,
+      ...messages[`heading${level}`],
+      keywords: ["title", "heading", `h${level}`],
+      shortcut: `${"#".repeat(level)} `,
+      turnsInto: true,
+      make: (editor, range) => make(editor, range, setNode(nodes.heading as NodeType, { level })),
+      isActive: (editor) => active(editor, "heading", { level }),
+    })),
     {
       id: "bulletList",
       icon: List,

@@ -106,8 +106,8 @@ import type { SandboxFactory } from "../sandboxes"
 import {
   createSandboxDefinition,
   type InferSandboxParams,
-  type SandboxDefinition,
   sandboxCredentialIssue,
+  type SandboxDefinition,
 } from "../sandboxes/configuration"
 import { SandboxError } from "../sandboxes/errors"
 import type { ScheduleDefinition } from "../schedules"

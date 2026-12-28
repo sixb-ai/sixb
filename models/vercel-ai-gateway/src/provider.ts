@@ -28,14 +28,14 @@ import {
   type ModelRateCard,
   type ModelReasoningCapabilities,
   type ModelReasoningLevel,
+  modelReasoningSupportIssue,
   type ModelReportedCost,
   type ModelResponseFormat,
   type ModelTokenPrice,
   type ModelToolSpecification,
   type ModelUsage,
-  modelReasoningSupportIssue,
-  type RerankingModel,
   rateModelCall,
+  type RerankingModel,
   type SpeechCostEstimator,
   type SpeechModel,
   type TranscriptionModel,
@@ -53,9 +53,9 @@ import {
 } from "@sixb/model-protocols/responses"
 import {
   createGatewayDecision,
-  type GatewayDecisionResolution,
   gatewayDecisionDefinition,
   gatewayDecisionQuestions,
+  type GatewayDecisionResolution,
   type VercelGatewayDecisionOptions,
 } from "./decision"
 import { createGatewayEmbedding, type VercelGatewayEmbeddingOptions } from "./embedding"

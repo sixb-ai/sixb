@@ -265,78 +265,78 @@ test("uses one fresh catalog snapshot per list, get and refresh when caching is 
 
 // Regression proof: drop cacheWriteInput1h from the Messages rate card in catalog.ts rates().
 // One-hour writes, which Sixb asks for on conversations, become unpriceable.
-test.each([
-  false,
-  true,
-])("Messages reference cache writes are priced for each TTL with tiers=%s", async (tiered) => {
-  const base = { input: 3, output: 15, cache_read: 0.3, cache_write: 3.75 }
-  const high = { input: 6, output: 30, cache_read: 0.6, cache_write: 7.5 }
-  const raw = {
-    ...record(),
-    provider: { npm: "@ai-sdk/anthropic" },
-    cost: {
-      ...base,
-      ...(tiered
-        ? {
-            tiers: [{ ...high, tier: { type: "context", size: 200000 } }],
-            context_over_200k: high,
-          }
-        : {}),
-    },
-  }
-  const provider = createAzureAIFoundry({
-    endpoint,
-    apiKey: "key",
-    catalog: { fetch: async () => page(raw) },
-  })
-  // Five minutes at models.dev's write rate, an hour at twice the input rate, as Anthropic bills.
-  const writes = {
-    "5m": tiered ? "7500000000" : "3750000000",
-    "1h": tiered ? "12000000000" : "6000000000",
-  }
-  for (const ttl of ["5m", "1h"] as const) {
-    const model = await provider
+test.each([false, true])(
+  "Messages reference cache writes are priced for each TTL with tiers=%s",
+  async (tiered) => {
+    const base = { input: 3, output: 15, cache_read: 0.3, cache_write: 3.75 }
+    const high = { input: 6, output: 30, cache_read: 0.6, cache_write: 7.5 }
+    const raw = {
+      ...record(),
+      provider: { npm: "@ai-sdk/anthropic" },
+      cost: {
+        ...base,
+        ...(tiered
+          ? {
+              tiers: [{ ...high, tier: { type: "context", size: 200000 } }],
+              context_over_200k: high,
+            }
+          : {}),
+      },
+    }
+    const provider = createAzureAIFoundry({
+      endpoint,
+      apiKey: "key",
+      catalog: { fetch: async () => page(raw) },
+    })
+    // Five minutes at models.dev's write rate, an hour at twice the input rate, as Anthropic bills.
+    const writes = {
+      "5m": tiered ? "7500000000" : "3750000000",
+      "1h": tiered ? "12000000000" : "6000000000",
+    }
+    for (const ttl of ["5m", "1h"] as const) {
+      const model = await provider
+        .messages("production", {
+          request: { cache_control: { type: "ephemeral", ttl } },
+        })
+        .resolve()
+      const estimate = model.costEstimator.estimate({
+        usage: foundryMessagesUsage({
+          input_tokens: 0,
+          output_tokens: 0,
+          cache_read_input_tokens: 0,
+          cache_creation_input_tokens: 1000000,
+          cache_creation: {
+            ephemeral_5m_input_tokens: ttl === "5m" ? 1000000 : 0,
+            ephemeral_1h_input_tokens: ttl === "1h" ? 1000000 : 0,
+          },
+        }),
+      })
+      expect(estimate).toMatchObject({
+        status: "rated",
+        money: { currency: "USD", amountNanos: writes[ttl] },
+      })
+      // A reservation holds the highest input rate, the one-hour write.
+      expect(
+        model.costEstimator.estimateReservation?.({ inputTokens: 1000000, outputTokens: 0 })
+      ).toEqual({ currency: "USD", amountNanos: writes["1h"] })
+    }
+    const explicit = await provider
       .messages("production", {
-        request: { cache_control: { type: "ephemeral", ttl } },
+        request: { cache_control: { type: "ephemeral", ttl: "1h" } },
+        rateCard: {
+          currency: "USD",
+          input: "3",
+          output: "15",
+          cacheWriteInput5m: "3.75",
+          cacheWriteInput1h: "6",
+        },
       })
       .resolve()
-    const estimate = model.costEstimator.estimate({
-      usage: foundryMessagesUsage({
-        input_tokens: 0,
-        output_tokens: 0,
-        cache_read_input_tokens: 0,
-        cache_creation_input_tokens: 1000000,
-        cache_creation: {
-          ephemeral_5m_input_tokens: ttl === "5m" ? 1000000 : 0,
-          ephemeral_1h_input_tokens: ttl === "1h" ? 1000000 : 0,
-        },
-      }),
-    })
-    expect(estimate).toMatchObject({
-      status: "rated",
-      money: { currency: "USD", amountNanos: writes[ttl] },
-    })
-    // A reservation holds the highest input rate, the one-hour write.
     expect(
-      model.costEstimator.estimateReservation?.({ inputTokens: 1000000, outputTokens: 0 })
-    ).toEqual({ currency: "USD", amountNanos: writes["1h"] })
+      explicit.costEstimator.estimateReservation?.({ inputTokens: 1000000, outputTokens: 0 })
+    ).toEqual({ currency: "USD", amountNanos: "6000000000" })
   }
-  const explicit = await provider
-    .messages("production", {
-      request: { cache_control: { type: "ephemeral", ttl: "1h" } },
-      rateCard: {
-        currency: "USD",
-        input: "3",
-        output: "15",
-        cacheWriteInput5m: "3.75",
-        cacheWriteInput1h: "6",
-      },
-    })
-    .resolve()
-  expect(
-    explicit.costEstimator.estimateReservation?.({ inputTokens: 1000000, outputTokens: 0 })
-  ).toEqual({ currency: "USD", amountNanos: "6000000000" })
-})
+)
 
 // Regression proof: remove the FW fallback in RemoteModelsDevCatalog.get; these bindings lose
 // their capabilities and prices. Fictional versions ensure this isn't a curated model table.
@@ -623,32 +623,32 @@ test("derives Messages thinking controls from metadata, not model names", async 
   expect(body).toMatchObject({ thinking: { type: "enabled", budget_tokens: 1024 } })
 })
 
-test.each([
-  "fetch",
-  "body",
-])("bounds a stalled catalog %s independently of transport cancellation support", async (stage) => {
-  jest.useFakeTimers()
-  const stalled = Promise.withResolvers<void>()
-  const provider = createAzureAIFoundry({
-    endpoint,
-    apiKey: "key",
-    catalog: {
-      timeoutMs: 10,
-      fetch: async () => {
-        if (stage === "fetch") {
-          stalled.resolve()
-          return new Promise<Response>(() => {})
-        }
-        return new Response(
-          new ReadableStream({ pull: () => stalled.resolve() }, { highWaterMark: 0 })
-        )
+test.each(["fetch", "body"])(
+  "bounds a stalled catalog %s independently of transport cancellation support",
+  async (stage) => {
+    jest.useFakeTimers()
+    const stalled = Promise.withResolvers<void>()
+    const provider = createAzureAIFoundry({
+      endpoint,
+      apiKey: "key",
+      catalog: {
+        timeoutMs: 10,
+        fetch: async () => {
+          if (stage === "fetch") {
+            stalled.resolve()
+            return new Promise<Response>(() => {})
+          }
+          return new Response(
+            new ReadableStream({ pull: () => stalled.resolve() }, { highWaterMark: 0 })
+          )
+        },
       },
-    },
-  })
-  const resolution = provider("deployment")
-    .resolve()
-    .catch((error: unknown) => error)
-  await stalled.promise
-  jest.advanceTimersByTime(10)
-  expect(await resolution).toBeInstanceOf(ModelCatalogUnavailableError)
-})
+    })
+    const resolution = provider("deployment")
+      .resolve()
+      .catch((error: unknown) => error)
+    await stalled.promise
+    jest.advanceTimersByTime(10)
+    expect(await resolution).toBeInstanceOf(ModelCatalogUnavailableError)
+  }
+)

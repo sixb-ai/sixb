@@ -11,23 +11,14 @@ import {
   dateSerial,
   evaluateFormula,
   type FormulaErrorCode,
-  type FormulaValue,
   formulaText,
+  type FormulaValue,
   serialDate,
 } from "./evaluate"
-import { type FormulaNode, formulaDependencies, parseFormula } from "./parser"
+import { formulaDependencies, type FormulaNode, parseFormula } from "./parser"
 
-export {
-  AGGREGATE_FUNCTIONS,
-  checkFormula,
-  FORMULA_FUNCTIONS,
-  type FormulaType,
-} from "./check"
-export {
-  FORMULA_ERRORS,
-  type FormulaErrorCode,
-  type FormulaValue,
-} from "./evaluate"
+export { AGGREGATE_FUNCTIONS, checkFormula, FORMULA_FUNCTIONS, type FormulaType } from "./check"
+export { FORMULA_ERRORS, type FormulaErrorCode, type FormulaValue } from "./evaluate"
 export {
   type FormulaNode,
   type FormulaOperator,

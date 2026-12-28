@@ -8,8 +8,8 @@ import { createTestingScope } from "../execution/scopes"
 import {
   type DatasetMergeCommitResult,
   type DatasetRow,
-  DatasetSequenceConflictError,
   datasetSequenceChange,
+  DatasetSequenceConflictError,
   type LakeStorage,
 } from "../lake-storage"
 import { SixbHost } from "../runtime/host"

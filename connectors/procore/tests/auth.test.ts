@@ -2,9 +2,9 @@ import { afterEach, describe, expect, jest, setSystemTime, test } from "bun:test
 import { ConnectorOAuthError } from "@sixb/core"
 import { procore } from "../src"
 import {
+  connectServiceAccount,
   CONTEXT,
   CREDENTIALS,
-  connectServiceAccount,
   form,
   json,
   recordFetch,

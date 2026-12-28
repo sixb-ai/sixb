@@ -2,7 +2,7 @@ import type { ConnectorContext, ConnectorTokenSource } from "@sixb/core"
 import { createCanvaClient } from "./client"
 import { createCanvaHttp } from "./http"
 import { accountId, createCanvaOAuth, grantUser } from "./oauth"
-import { type ResolvedCanvaOptions, resolveCanvaOptions } from "./options"
+import { resolveCanvaOptions, type ResolvedCanvaOptions } from "./options"
 import type { CanvaClient, CanvaConnector, CanvaConnectorOptions } from "./types"
 
 /** The Canva REST API on behalf of a Canva user, with the authorization lifecycle owned by Sixb. */

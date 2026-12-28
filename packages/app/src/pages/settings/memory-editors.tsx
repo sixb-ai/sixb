@@ -20,7 +20,7 @@ import { type FormEvent, type ReactNode, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { notify } from "../section-page"
 import { apiErrorMessage, Field } from "../section-ui"
-import { type MemoryRepo, type MemoryRepoView, memoryPageHref, refreshMemory } from "./memory-files"
+import { memoryPageHref, type MemoryRepo, type MemoryRepoView, refreshMemory } from "./memory-files"
 import { useSettingsMessages } from "./messages"
 
 // ---------------------------------------------------------------------------

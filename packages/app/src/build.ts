@@ -4,8 +4,8 @@ import { basename, dirname, join, resolve } from "node:path"
 import { promisify } from "node:util"
 import {
   brotliCompress as brotliCompressCallback,
-  gzip as gzipCallback,
   constants as zlibConstants,
+  gzip as gzipCallback,
 } from "node:zlib"
 import { renderServiceWorker, SERVICE_WORKER_PATH } from "./service-worker"
 import { LAUNCH_ICON_SIZE } from "./shell/phone/launch"

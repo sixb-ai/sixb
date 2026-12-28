@@ -1,4 +1,4 @@
-import { type RestConnectorOptions, type RestRequestContext, rest } from "@sixb/connector-rest"
+import { rest, type RestConnectorOptions, type RestRequestContext } from "@sixb/connector-rest"
 import {
   type ConnectorAccessToken,
   type ConnectorAdapter,

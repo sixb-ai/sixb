@@ -4,12 +4,7 @@ import type { createMondayClient } from "./client"
 /** IDs stay strings, including IDs larger than JavaScript's safe integer range. */
 export type MondayId = string
 export type MondayJson =
-  | null
-  | boolean
-  | number
-  | string
-  | readonly MondayJson[]
-  | { readonly [key: string]: MondayJson }
+  null | boolean | number | string | readonly MondayJson[] | { readonly [key: string]: MondayJson }
 export type MondayTokenResolver = string | (() => string | Promise<string>)
 export interface MondayConnectorOptions {
   readonly token: MondayTokenResolver

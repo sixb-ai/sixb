@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test"
 import { latestWorkLabel } from "../src/agent/activity-label"
 import {
-  type BackgroundSource,
-  type BackgroundStart,
   backgroundCardState,
   backgroundKey,
+  type BackgroundSource,
+  type BackgroundStart,
   backgroundStartOf,
   type LiveBackgroundCommand,
   readThreadBackground,

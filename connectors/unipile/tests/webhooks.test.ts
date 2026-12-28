@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { noopLogger } from "@sixb/core"
 import type { UnipileEventContext, UnipileWebhookEvent } from "../src"
-import { UNIPILE_WEBHOOK_SECRET_HEADER, unipile, unipileEventsWebhook } from "../src"
+import { unipile, UNIPILE_WEBHOOK_SECRET_HEADER, unipileEventsWebhook } from "../src"
 import { createTestClient, DSN, json, jsonBody, originalFetch, recorder, TOKEN } from "./helpers"
 
 type VerifyContext = Parameters<NonNullable<ReturnType<typeof unipileEventsWebhook>["verify"]>>[0]

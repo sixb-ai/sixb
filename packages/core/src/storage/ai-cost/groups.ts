@@ -187,14 +187,12 @@ export function buildAiModelCallGroupsFromFragments(
       for (const fragment of groupFragments)
         append(executions, fragment.execution.executionId, fragment)
       const summaries = [...executions.values()]
-        .map(
-          (items): AiModelCallExecutionSummary => ({
-            ...items[0]!.execution,
-            ...summarize(items),
-            ...timeRange(items),
-            models: modelSummaries(items),
-          })
-        )
+        .map((items): AiModelCallExecutionSummary => ({
+          ...items[0]!.execution,
+          ...summarize(items),
+          ...timeRange(items),
+          models: modelSummaries(items),
+        }))
         .sort(
           (a, b) =>
             a.firstCallAt.getTime() - b.firstCallAt.getTime() ||
@@ -257,34 +255,32 @@ export function buildAiModelCallGroups(
         (query.valuationStatus === undefined ||
           (item.cost?.status ?? "unvalued") === query.valuationStatus)
     )
-    .map(
-      (item): AiModelCallGroupFragment => ({
-        group: aiModelCallGroupKey(item.root),
-        // A conversation's sub-agents run for whoever started it.
-        root: item.requester ? { ...item.root, requester: item.requester } : item.root,
-        execution: { executionId: item.usage.executionId, attribution: item.attribution },
-        model: { providerId: item.usage.providerId, modelId: item.usage.requestedModelId },
-        firstCallAt: item.usage.occurredAt,
-        lastCallAt: item.usage.occurredAt,
-        callCount: "1",
-        tokenCount: item.usage.usage.totalTokens === undefined ? "0" : "1",
-        tokenlessCount:
-          item.usage.usage.totalTokens === undefined &&
-          item.usage.modelKind !== undefined &&
-          TOKENLESS_MODEL_KINDS.includes(item.usage.modelKind)
-            ? "1"
-            : "0",
-        totalTokens: item.usage.usage.totalTokens?.toString() ?? null,
-        inputTokens: item.usage.usage.inputTokens?.toString() ?? null,
-        cacheReadInputTokens: item.usage.usage.cacheReadInputTokens?.toString() ?? null,
-        outputImages: item.usage.usage.outputImages?.toString() ?? null,
-        inputCharacters: item.usage.usage.inputCharacters?.toString() ?? null,
-        audioDurationMs: item.usage.usage.audioDurationMs?.toString() ?? null,
-        outputVideoMs: item.usage.usage.outputVideoMs?.toString() ?? null,
-        valuationStatus: item.cost?.status ?? "unvalued",
-        ...(item.cost && item.cost.status !== "unpriceable" ? { money: item.cost.money } : {}),
-      })
-    )
+    .map((item): AiModelCallGroupFragment => ({
+      group: aiModelCallGroupKey(item.root),
+      // A conversation's sub-agents run for whoever started it.
+      root: item.requester ? { ...item.root, requester: item.requester } : item.root,
+      execution: { executionId: item.usage.executionId, attribution: item.attribution },
+      model: { providerId: item.usage.providerId, modelId: item.usage.requestedModelId },
+      firstCallAt: item.usage.occurredAt,
+      lastCallAt: item.usage.occurredAt,
+      callCount: "1",
+      tokenCount: item.usage.usage.totalTokens === undefined ? "0" : "1",
+      tokenlessCount:
+        item.usage.usage.totalTokens === undefined &&
+        item.usage.modelKind !== undefined &&
+        TOKENLESS_MODEL_KINDS.includes(item.usage.modelKind)
+          ? "1"
+          : "0",
+      totalTokens: item.usage.usage.totalTokens?.toString() ?? null,
+      inputTokens: item.usage.usage.inputTokens?.toString() ?? null,
+      cacheReadInputTokens: item.usage.usage.cacheReadInputTokens?.toString() ?? null,
+      outputImages: item.usage.usage.outputImages?.toString() ?? null,
+      inputCharacters: item.usage.usage.inputCharacters?.toString() ?? null,
+      audioDurationMs: item.usage.usage.audioDurationMs?.toString() ?? null,
+      outputVideoMs: item.usage.usage.outputVideoMs?.toString() ?? null,
+      valuationStatus: item.cost?.status ?? "unvalued",
+      ...(item.cost && item.cost.status !== "unpriceable" ? { money: item.cost.money } : {}),
+    }))
   const groups = buildAiModelCallGroupsFromFragments(fragments, sort)
   const items = groups.slice(query.offset, query.offset + query.limit)
   return structuredClone({

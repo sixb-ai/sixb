@@ -17,10 +17,10 @@ import {
   compileConditionalObjectReadScope,
   type ExpandedLinkValue,
   linkBatchKey,
+  objectBatchKey,
   type ObjectReadCondition,
   type ObjectReadScopeFactory,
   type ObjectReadStorage,
-  objectBatchKey,
 } from "../storage/objects"
 import type { Storage } from "../storage/types"
 import {

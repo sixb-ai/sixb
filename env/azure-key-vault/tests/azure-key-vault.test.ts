@@ -446,17 +446,18 @@ describe("azureKeyVault", () => {
     })
 
     // Reproduce: treat 401 as unreachable. A revoked credential then deploys on stale values.
-    test.each([
-      401, 403, 404,
-    ])("a %i from the vault is a refusal, with its reason", async (status) => {
-      const message = "Denied.\nCaller: appid=app-1;oid=o-1\nAction: 'getSecret'"
-      fakeAzure(afterLogin(() => json({ error: { code: "Forbidden", message } }, status)))
+    test.each([401, 403, 404])(
+      "a %i from the vault is a refusal, with its reason",
+      async (status) => {
+        const message = "Denied.\nCaller: appid=app-1;oid=o-1\nAction: 'getSecret'"
+        fakeAzure(afterLogin(() => json({ error: { code: "Forbidden", message } }, status)))
 
-      const error = await read()
+        const error = await read()
 
-      expect(error).not.toBeInstanceOf(EnvSourceUnreachableError)
-      expect(String(error)).toContain(`shop-prod: Denied. (HTTP ${status})`)
-    })
+        expect(error).not.toBeInstanceOf(EnvSourceUnreachableError)
+        expect(String(error)).toContain(`shop-prod: Denied. (HTTP ${status})`)
+      }
+    )
 
     test("an expired secret is a refusal, naming Entra's error and not the secret", async () => {
       fakeAzure(() =>
@@ -625,17 +626,18 @@ describe("azureKeyVault", () => {
       expect(error.message).toContain("no Azure instance metadata service here")
     })
 
-    test.each([
-      410, 429, 503,
-    ])("a %i from the metadata service means it's unreachable", async (status) => {
-      fakeAzure(metadataService(vault("shop-prod", {}), () => json({ error: "busy" }, status)))
+    test.each([410, 429, 503])(
+      "a %i from the metadata service means it's unreachable",
+      async (status) => {
+        fakeAzure(metadataService(vault("shop-prod", {}), () => json({ error: "busy" }, status)))
 
-      expect(
-        await managed()
-          .read("prod", { token: managedServerToken })
-          .catch((e) => e)
-      ).toBeInstanceOf(EnvSourceUnreachableError)
-    })
+        expect(
+          await managed()
+            .read("prod", { token: managedServerToken })
+            .catch((e) => e)
+        ).toBeInstanceOf(EnvSourceUnreachableError)
+      }
+    )
 
     const refusedWith = (innerCode: string) =>
       metadataService(() =>

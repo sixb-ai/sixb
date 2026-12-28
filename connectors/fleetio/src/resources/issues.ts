@@ -19,12 +19,7 @@ import {
 } from "./crud"
 
 export type FleetioIssueInclude =
-  | "asset"
-  | "comments"
-  | "custom_fields"
-  | "documents"
-  | "images"
-  | "labels"
+  "asset" | "comments" | "custom_fields" | "documents" | "images" | "labels"
 
 export interface FleetioIssueGetOptions {
   /** Additional attributes to return with the issue. */

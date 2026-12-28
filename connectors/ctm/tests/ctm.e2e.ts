@@ -15,7 +15,7 @@
  * the accounts the key reaches. It prints no other value, so it can be shared without exposing
  * callers or credentials.
  */
-import { CtmApiError, ctm } from "../src"
+import { ctm, CtmApiError } from "../src"
 
 const accessKey = process.env.CTM_ACCESS_KEY
 const secretKey = process.env.CTM_SECRET_KEY

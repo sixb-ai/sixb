@@ -145,7 +145,7 @@ export class PgLogStorage implements LogStorage {
     )
     if (!oldest?.position) return 0
 
-    for (let removed = 0; ; ) {
+    for (let removed = 0; ;) {
       const trimmed = await this.trimSome(input.projectId, oldest.position)
       if (trimmed === 0) return removed
       removed += trimmed

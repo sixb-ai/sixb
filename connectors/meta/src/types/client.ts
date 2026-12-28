@@ -52,8 +52,10 @@ export interface MetaConnectedInstagramAccount {
  * Client for one Instagram account connected through Unified Login. Every request defaults to
  * the grant's token. Pages and ads are absent: the account needs none, and the token reaches none.
  */
-export interface MetaInstagramAccountClient
-  extends Omit<MetaClient, "ads" | "pages" | "facebook" | "facebookVideo"> {
+export interface MetaInstagramAccountClient extends Omit<
+  MetaClient,
+  "ads" | "pages" | "facebook" | "facebookVideo"
+> {
   readonly account: MetaConnectedInstagramAccount
 }
 

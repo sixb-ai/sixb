@@ -4,8 +4,8 @@ import type { NormalizedPart, NormalizedTool } from "../parts"
 import {
   isArtifactKind,
   type PrintedPublishes,
-  type PublishedArtifact,
   printedPublishes,
+  type PublishedArtifact,
   readWarnings,
 } from "./printed"
 

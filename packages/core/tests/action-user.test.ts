@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import {
   type AuthorizablePrincipal,
-  type CurrentUser,
   can,
+  type CurrentUser,
   defineAction,
   defineGroup,
   defineObjectType,

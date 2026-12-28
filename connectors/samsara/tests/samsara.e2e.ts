@@ -8,7 +8,7 @@
  * Reads only, as the connector does. The token needs the read scopes the README lists; a route
  * the organization's plan does not include answers 403 and is reported, not failed.
  */
-import { SamsaraApiError, samsara } from "../src"
+import { samsara, SamsaraApiError } from "../src"
 
 const token = process.env.SAMSARA_API_TOKEN
 if (!token) {

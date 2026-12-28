@@ -186,17 +186,20 @@ describe("generated desktop app", () => {
     ["darwin", "inset"],
     ["linux", undefined],
     ["win32", undefined],
-  ] as const)("offers the page its platform on %s, running under the sandbox's rules", async (platform, mark) => {
-    const projectRoot = await createProject({ name: "orders", version: "1.0.0" })
-    const appUrl = serveApp({ name: "Orders", icons: [] })
-    const app = await writeDesktopApp({ projectRoot, appUrl, apiOrigin: appUrl })
+  ] as const)(
+    "offers the page its platform on %s, running under the sandbox's rules",
+    async (platform, mark) => {
+      const projectRoot = await createProject({ name: "orders", version: "1.0.0" })
+      const appUrl = serveApp({ name: "Orders", icons: [] })
+      const app = await writeDesktopApp({ projectRoot, appUrl, apiOrigin: appUrl })
 
-    const page = runPreload(await readFile(join(app.dir, "preload.js"), "utf-8"), platform)
+      const page = runPreload(await readFile(join(app.dir, "preload.js"), "utf-8"), platform)
 
-    expect(page.exposed.sixbDesktop).toMatchObject({ platform })
-    expect(page.mark).toBe(mark)
-    expect(page.dragHandles).toBe(mark ? 1 : 0)
-  })
+      expect(page.exposed.sixbDesktop).toMatchObject({ platform })
+      expect(page.mark).toBe(mark)
+      expect(page.dragHandles).toBe(mark ? 1 : 0)
+    }
+  )
 
   // Guard proof: take the folder's path from the page in pickFolder, or add a method that runs a
   // command; a remote page reaches the computer on its own say-so. Each method here is a channel

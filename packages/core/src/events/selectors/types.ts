@@ -73,11 +73,7 @@ export type PipelineEventSelectorContext<
 }
 
 export type UserEventSelectorOperation =
-  | "joined"
-  | "suspended"
-  | "reactivated"
-  | "invited"
-  | "profileUpdated"
+  "joined" | "suspended" | "reactivated" | "invited" | "profileUpdated"
 
 export type UserEventSelectorContext<
   TOperation extends UserEventSelectorOperation = UserEventSelectorOperation,

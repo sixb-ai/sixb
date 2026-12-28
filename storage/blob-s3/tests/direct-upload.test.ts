@@ -143,44 +143,44 @@ function fixture(
 }
 
 describe("S3 direct upload verification", () => {
-  test.each([
-    undefined,
-    "valid",
-  ] as const)("completes and reads identical PDF bytes with checksum %s", async (checksum) => {
-    const f = fixture({ checksum })
-    try {
-      const input = await f.stage()
-      const ref = await f.storage.completeUpload(input)
-      expect(ref).toEqual({
-        blobId: `blob_${digest.slice("sha256:".length)}`,
-        digest,
-        sizeBytes: bytes.length,
-        fileName: input.fileName,
-        mediaType: input.mediaType,
-        logicalPath: input.logicalPath,
-      })
-      expect(f.requests.filter((r) => r.method === "GET").length).toBe(checksum ? 0 : 1)
-      expect(await new Response(await f.storage.open(ref.blobId)).bytes()).toEqual(bytes)
-      expect([...f.objects.keys()]).toEqual([finalKey])
-    } finally {
-      f.close()
+  test.each([undefined, "valid"] as const)(
+    "completes and reads identical PDF bytes with checksum %s",
+    async (checksum) => {
+      const f = fixture({ checksum })
+      try {
+        const input = await f.stage()
+        const ref = await f.storage.completeUpload(input)
+        expect(ref).toEqual({
+          blobId: `blob_${digest.slice("sha256:".length)}`,
+          digest,
+          sizeBytes: bytes.length,
+          fileName: input.fileName,
+          mediaType: input.mediaType,
+          logicalPath: input.logicalPath,
+        })
+        expect(f.requests.filter((r) => r.method === "GET").length).toBe(checksum ? 0 : 1)
+        expect(await new Response(await f.storage.open(ref.blobId)).bytes()).toEqual(bytes)
+        expect([...f.objects.keys()]).toEqual([finalKey])
+      } finally {
+        f.close()
+      }
     }
-  })
+  )
 
-  test.each([
-    "after-head",
-    "after-get",
-  ] as const)("promotes verified snapshot despite upload overwrite %s", async (overwrite) => {
-    const f = fixture({ overwrite })
-    try {
-      await f.storage.completeUpload(await f.stage())
-      expect(f.objects.get(finalKey)).toEqual(bytes)
-      const promotion = f.requests.find((r) => r.key === finalKey && r.method === "PUT")
-      expect(promotion?.source).toContain("/uploads/verify_")
-    } finally {
-      f.close()
+  test.each(["after-head", "after-get"] as const)(
+    "promotes verified snapshot despite upload overwrite %s",
+    async (overwrite) => {
+      const f = fixture({ overwrite })
+      try {
+        await f.storage.completeUpload(await f.stage())
+        expect(f.objects.get(finalKey)).toEqual(bytes)
+        const promotion = f.requests.find((r) => r.key === finalKey && r.method === "PUT")
+        expect(promotion?.source).toContain("/uploads/verify_")
+      } finally {
+        f.close()
+      }
     }
-  })
+  )
 
   test("also isolates the backend-checksum path from a later browser overwrite", async () => {
     const f = fixture({ checksum: "valid", overwrite: "after-head" })
@@ -230,24 +230,23 @@ describe("S3 direct upload verification", () => {
     }
   })
 
-  test.each([
-    "head",
-    "read",
-    "promote",
-  ] as const)("preserves a %s failure and allows a retry", async (failure) => {
-    const f = fixture({ failure })
-    try {
-      const input = await f.stage()
-      await expect(f.storage.completeUpload(input)).rejects.toThrow()
-      expect([...f.objects.keys()]).toEqual([input.stagingKey])
-      f.recover()
-      const ref = await f.storage.completeUpload(input)
-      expect(ref.digest).toBe(digest)
-      expect([...f.objects.keys()]).toEqual([finalKey])
-    } finally {
-      f.close()
+  test.each(["head", "read", "promote"] as const)(
+    "preserves a %s failure and allows a retry",
+    async (failure) => {
+      const f = fixture({ failure })
+      try {
+        const input = await f.stage()
+        await expect(f.storage.completeUpload(input)).rejects.toThrow()
+        expect([...f.objects.keys()]).toEqual([input.stagingKey])
+        f.recover()
+        const ref = await f.storage.completeUpload(input)
+        expect(ref.digest).toBe(digest)
+        expect([...f.objects.keys()]).toEqual([finalKey])
+      } finally {
+        f.close()
+      }
     }
-  })
+  )
 
   test("cleanup failure does not misreport a successfully saved upload", async () => {
     const f = fixture({ failure: "cleanup" })

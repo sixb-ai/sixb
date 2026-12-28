@@ -2,7 +2,7 @@ import { cn } from "@sixb/ui/lib/utils"
 import { ArrowUp, Check, ChevronLeft, X } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { useAgentMessages } from "../i18n"
-import { type AskedQuestion, answerText } from "./interpret"
+import { answerText, type AskedQuestion } from "./interpret"
 
 export interface QuestionComposerProps {
   readonly questions: readonly AskedQuestion[]

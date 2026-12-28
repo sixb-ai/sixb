@@ -41,5 +41,4 @@ export interface AceIotDerEventListOptions extends AceIotPageOptions {
 }
 
 export interface AceIotDerEventListAllOptions
-  extends AceIotDerEventListOptions,
-    AceIotListAllOptions {}
+  extends AceIotDerEventListOptions, AceIotListAllOptions {}

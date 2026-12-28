@@ -10,8 +10,8 @@ import {
 } from "../../objects/in-memory"
 import type { OntologyCommitRecord } from "../commits"
 import {
-  type ApplyOntologyMigrationBatchInput,
   addMigrationCounts,
+  type ApplyOntologyMigrationBatchInput,
   type CompiledMigrationSteps,
   compileMigrationSteps,
   migrationBatchConflict,
@@ -42,8 +42,8 @@ import {
 import {
   commitKey,
   commitOriginKey,
-  type InMemoryOntologyState,
   idempotencyKey,
+  type InMemoryOntologyState,
   ontologyCommitOriginSelector,
 } from "./shared-state"
 import { typeShapeKey } from "./type-shapes"

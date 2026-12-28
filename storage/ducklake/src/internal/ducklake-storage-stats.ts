@@ -5,7 +5,7 @@ import { type DuckDbRow, getBigIntLike, getString } from "./duckdb-row"
 import type { DuckDbQueryRuntime } from "./duckdb-runtime"
 import type { DuckLakeConnectionManager } from "./ducklake-connection-manager"
 import type { DuckLakeDatasetCatalog } from "./ducklake-dataset-catalog"
-import { type DatasetTableRef, datasetTableIds } from "./ducklake-dataset-table-ref"
+import { datasetTableIds, type DatasetTableRef } from "./ducklake-dataset-table-ref"
 import type { DuckLakeSnapshotReader } from "./ducklake-snapshot-reader"
 import {
   buildDuckLakeMetadataQuery,

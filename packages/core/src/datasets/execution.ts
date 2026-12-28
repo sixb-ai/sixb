@@ -20,8 +20,8 @@ import type { DatasetIngestRuntime } from "./ingest-flush"
 import { datasetDefinitionHash, tryPutIngestFlush } from "./ingest-flush-job"
 import {
   type DatasetLineage,
-  type DatasetLineageInput,
   datasetLineageDepth,
+  type DatasetLineageInput,
   visibleProducer,
   walkDatasetLineage,
 } from "./lineage"

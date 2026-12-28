@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test"
 import {
-  type DomainEvent,
   defineWorkflow,
   defineWorkflowStep,
+  type DomainEvent,
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
@@ -66,12 +66,12 @@ describe("a run's events", () => {
     expect(await history(remind, type)).toEqual(undisturbed)
   })
 
-  test.each([
-    "workflow.run.node.finished",
-    "workflow.run.finished",
-  ])("say a failed run failed once, whoever dies logging %s", async (type) => {
-    expect(await history(reject, type)).toEqual(await history(reject))
-  })
+  test.each(["workflow.run.node.finished", "workflow.run.finished"])(
+    "say a failed run failed once, whoever dies logging %s",
+    async (type) => {
+      expect(await history(reject, type)).toEqual(await history(reject))
+    }
+  )
 
   // Removal proof: log the event in `retryWorkflowRun` once its transaction has committed.
   test("say a run was retried if it was, when the process dies logging it", async () => {

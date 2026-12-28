@@ -10,8 +10,8 @@ import {
   type AgentThreadParticipantRecord,
   type AgentThreadRecord,
   type AgentThreadSandboxState,
-  type ConversationAgentRunSpec,
   coerceAgentRunFinishReason,
+  type ConversationAgentRunSpec,
   type SubagentRunResult,
   type SubagentRunSpec,
 } from "@sixb/core/storage"

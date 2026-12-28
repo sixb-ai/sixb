@@ -1,8 +1,8 @@
 import { AuthorizationError } from "../authorization"
 import type { ResolvedRuntimeAuthorization } from "../execution/authorization"
 import {
-  type AuthorizedObjectReader,
   assertAuthorizedObjectReaderBinding,
+  type AuthorizedObjectReader,
 } from "../execution/authorized-object-reader"
 import type { ExecutionContext, RuntimeAuthorization } from "../execution/types"
 import type { ActionDefinition, ActionObjectSubject, ActionSubject } from "./types"

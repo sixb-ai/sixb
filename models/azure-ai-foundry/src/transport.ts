@@ -3,20 +3,14 @@ import { ModelProviderError } from "@sixb/core/models"
 import { addMessagesBetas } from "@sixb/model-protocols/messages"
 import { contextWindowRejection } from "@sixb/model-protocols/responses"
 import { RequestDiagnostics } from "./diagnostics"
-import { object, PREFIX, positiveInteger } from "./util"
+import { object, positiveInteger, PREFIX } from "./util"
 
 export type ValueSource<T> = T | ((signal: AbortSignal) => T | Promise<T>)
 export type FoundryProtocol = "responses" | "messages" | "chat"
 type FoundryRoute = FoundryProtocol | OneShotRoute
 /** Routes that answer in one body. A failure is never replayed: the call may have been billed. */
 type OneShotRoute =
-  | "embeddings"
-  | "decision"
-  | "transcription"
-  | "reranking"
-  | "speech"
-  | "image"
-  | "image-edit"
+  "embeddings" | "decision" | "transcription" | "reranking" | "speech" | "image" | "image-edit"
 const ONE_SHOT: ReadonlySet<FoundryRoute> = new Set<OneShotRoute>([
   "embeddings",
   "decision",

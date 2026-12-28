@@ -16,8 +16,8 @@ import { captureSixbFailure, createSixbError, toSixbFailure } from "@sixb/core/i
 import { bindDurablePrimitiveExecution } from "@sixb/core/internal/primitive-execution"
 import { branchRefusals } from "@sixb/core/internal/runtime"
 import {
-  type AdmitWebhookRunResult,
   admitWebhookRun,
+  type AdmitWebhookRunResult,
   createWebhookConnections,
   holdWebhookRun,
   isStaticConnectorDefinition,
@@ -29,7 +29,7 @@ import type {
 } from "@sixb/core/storage"
 import { WEBHOOK_RUN_FAILURE_CODES, WebhookRunError } from "@sixb/core/storage"
 import type { Elysia } from "elysia"
-import { RequestBodyTooLargeError, readRequestBodyWithLimit } from "../utils/request-body"
+import { readRequestBodyWithLimit, RequestBodyTooLargeError } from "../utils/request-body"
 
 const DEFAULT_WEBHOOK_BODY_LIMIT_BYTES = 1024 * 1024
 
@@ -58,8 +58,7 @@ type PreparedWebhookResult =
   | { readonly status: "responded"; readonly response: unknown }
 
 type WebhookAdmissionResult =
-  | AdmitWebhookRunResult
-  | { readonly status: "responded"; readonly response: unknown }
+  AdmitWebhookRunResult | { readonly status: "responded"; readonly response: unknown }
 
 type WebhookRunFailure = SixbFailure<WebhookRunFailureCode>
 

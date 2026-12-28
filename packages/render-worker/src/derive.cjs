@@ -50,7 +50,11 @@ const PLAYABLE_SOUNDS = [
 
 const [original, out, budget, maxDuration, proxyBudget, wanted] = process.argv.slice(2)
 const deadline = Date.now() + Number(budget) - MARGIN_MS
-const parts = new Set(String(wanted ?? "").split(",").filter(Boolean))
+const parts = new Set(
+  String(wanted ?? "")
+    .split(",")
+    .filter(Boolean)
+)
 
 report(async () => {
   if (!(await available("ffprobe")) || !(await available("ffmpeg"))) return { skipped: "no_ffmpeg" }
@@ -136,7 +140,7 @@ function picture(stream) {
   const matrix = (stream.side_data_list ?? []).map(turned).find((value) => value !== undefined)
   // The display matrix turns counterclockwise; the older tag says clockwise.
   const clockwise = matrix !== undefined ? -Number(matrix) : Number(stream.tags?.rotate ?? 0)
-  const rotation = (((Math.round(clockwise) % 360) + 360) % 360) || 0
+  const rotation = ((Math.round(clockwise) % 360) + 360) % 360 || 0
   const sideways = rotation === 90 || rotation === 270
   const fps = rate(stream.avg_frame_rate) ?? rate(stream.r_frame_rate)
   return {
@@ -160,7 +164,9 @@ function sound(stream) {
 
 /** `30000/1001` as 29.97; undefined for FFmpeg's `0/0`. */
 function rate(value) {
-  const [numerator, denominator] = String(value ?? "").split("/").map(Number)
+  const [numerator, denominator] = String(value ?? "")
+    .split("/")
+    .map(Number)
   const fps = denominator ? numerator / denominator : numerator
   return fps > 0 && Number.isFinite(fps) ? Math.round(fps * 1000) / 1000 : undefined
 }
@@ -337,7 +343,8 @@ async function cuts(source, durationMs) {
     ],
     { timeoutMs: 60_000 + durationMs / 2, level: "info" }
   )
-  if (run.failed) return { status: "failed", reason: "The cuts could not be found.", detail: run.failed }
+  if (run.failed)
+    return { status: "failed", reason: "The cuts could not be found.", detail: run.failed }
 
   const atMs = []
   for (const match of run.stderr.matchAll(/Parsed_showinfo.*?pts_time:\s*([\d.]+)/g)) {
@@ -383,7 +390,8 @@ async function waveform(durationMs) {
       },
     }
   )
-  if (run.failed) return { status: "failed", reason: "Its sound could not be read.", detail: run.failed }
+  if (run.failed)
+    return { status: "failed", reason: "Its sound could not be read.", detail: run.failed }
   if (filled > 0) peaks.push(Math.min(100, Math.round((peak / 32768) * 100)))
 
   fs.writeFileSync(file, JSON.stringify({ peaksPerSecond: PEAKS_PER_SECOND, peaks }))
@@ -398,18 +406,34 @@ async function waveform(durationMs) {
 /** The sound, small, as transcription models take it: mono, 16 kHz, MP3. */
 async function speech(durationMs) {
   const file = path.join(out, "audio.mp3")
-  const args = ["-i", original, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "libmp3lame", "-b:a", "32k"]
-  return made(
-    await execute("ffmpeg", [...args, file], { timeoutMs: 60_000 + durationMs / 5 }),
-    { path: file, mediaType: "audio/mpeg" }
-  )
+  const args = [
+    "-i",
+    original,
+    "-vn",
+    "-ac",
+    "1",
+    "-ar",
+    "16000",
+    "-c:a",
+    "libmp3lame",
+    "-b:a",
+    "32k",
+  ]
+  return made(await execute("ffmpeg", [...args, file], { timeoutMs: 60_000 + durationMs / 5 }), {
+    path: file,
+    mediaType: "audio/mpeg",
+  })
 }
 
 /** A part ready with the file a run wrote, or failed with why. */
 function made(run, ready) {
   const bytes = !run.failed && fs.existsSync(ready.path) ? fs.statSync(ready.path).size : 0
   if (bytes > 0) return { status: "ready", ...ready, bytes }
-  return { status: "failed", reason: "FFmpeg could not make it.", detail: run.failed ?? "it wrote nothing" }
+  return {
+    status: "failed",
+    reason: "FFmpeg could not make it.",
+    detail: run.failed ?? "it wrote nothing",
+  }
 }
 
 function seconds(ms) {
@@ -430,7 +454,8 @@ function execute(tool, args, options) {
   const timeoutMs = Math.min(options.timeoutMs, deadline - Date.now())
   if (timeoutMs <= 0) return Promise.resolve({ failed: "it ran out of time", stderr: "" })
 
-  const level = tool === "ffmpeg" ? ["-hide_banner", "-nostdin", "-y", "-v", options.level ?? "error"] : []
+  const level =
+    tool === "ffmpeg" ? ["-hide_banner", "-nostdin", "-y", "-v", options.level ?? "error"] : []
   return new Promise((resolve) => {
     const child = spawn(tool, [...level, ...args], { stdio: ["ignore", "pipe", "pipe"] })
     const stdout = []

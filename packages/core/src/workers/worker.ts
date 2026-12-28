@@ -1,4 +1,4 @@
-import { type BackoffPolicy, backoffDelay, waitUnlessAborted } from "../shared/backoff"
+import { backoffDelay, type BackoffPolicy, waitUnlessAborted } from "../shared/backoff"
 import { WorkerUnhealthyError } from "./errors"
 
 // The budget rides out ~80s of continuous failure (0.1s -> 30s backoffs) before the worker is

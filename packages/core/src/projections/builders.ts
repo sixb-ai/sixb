@@ -105,15 +105,10 @@ type ResolvedProjectionSchema<TSchema extends Schema> = TSchema extends {
     : TSchema
 
 type StringCompatibleProjectionSchema =
-  | "string"
-  | "uuid"
-  | { type: "enum"; values: readonly string[] }
+  "string" | "uuid" | { type: "enum"; values: readonly string[] }
 
 type IntegerCompatibleProjectionSchema =
-  | "integer"
-  | "double"
-  | "decimal"
-  | { type: "enum"; values: readonly number[] }
+  "integer" | "double" | "decimal" | { type: "enum"; values: readonly number[] }
 
 type JsonCompatibleProjectionSchema = { type: "object" | "array" | "map" | "enum" }
 
@@ -247,9 +242,8 @@ type ProjectionPropertySource<
 > = TProperty["schema"] extends "userRef"
   ? TProperty extends { readonly required: true }
     ? never
-    :
-        | UserEmailColumn<StringDatasetColumnNameOf<TDataset>>
-        | UserIdColumn<StringDatasetColumnNameOf<TDataset>>
+    : | UserEmailColumn<StringDatasetColumnNameOf<TDataset>>
+      | UserIdColumn<StringDatasetColumnNameOf<TDataset>>
   : TProperty["schema"] extends "groupRef"
     ? GroupIdColumn<StringDatasetColumnNameOf<TDataset>>
     : TProperty["schema"] extends { readonly type: "array"; readonly items: "groupRef" }
@@ -364,8 +358,7 @@ type ForeignKeyFromSourceField<TSourceField extends string = string> = Omit<
 }
 
 type ProjectionForeignKeyDescriptor<TDataset extends DatasetDefinition> =
-  | ForeignKeyFromSourceProperty
-  | ForeignKeyFromSourceField<StringDatasetColumnNameOf<TDataset>>
+  ForeignKeyFromSourceProperty | ForeignKeyFromSourceField<StringDatasetColumnNameOf<TDataset>>
 
 type ProjectionForeignKeyTokenInput<
   TObjectType extends ObjectType,
@@ -407,11 +400,12 @@ export type ProjectionForeignKeyInput<
   | ProjectionForeignKeyDescriptor<TDataset>
   | ProjectionForeignKeyTokenInput<TObjectType, TDataset, TLinkId>
 
-function lowerForeignKeyMapping<TObjectType extends ObjectType, TDataset extends DatasetDefinition>(
-  mapping: {
-    [K in LinkIdOf<TObjectType>]?: ProjectionForeignKeyInput<TObjectType, TDataset, K>
-  }
-): Record<string, ForeignKeyDescriptor> {
+function lowerForeignKeyMapping<
+  TObjectType extends ObjectType,
+  TDataset extends DatasetDefinition,
+>(mapping: {
+  [K in LinkIdOf<TObjectType>]?: ProjectionForeignKeyInput<TObjectType, TDataset, K>
+}): Record<string, ForeignKeyDescriptor> {
   const lowered: Record<string, ForeignKeyDescriptor> = {}
   for (const [linkId, descriptor] of Object.entries(mapping)) {
     if (!descriptor) continue
@@ -458,9 +452,9 @@ export interface ObjectProjectionBuilder<
   TDataset extends DatasetDefinition,
 > extends ObjectProjectionDefinition {
   readonly conflictResolution: SourceEditConflictResolution
-  withLinks(
-    mapping: { [K in LinkIdOf<TObjectType>]?: ProjectionForeignKeyInput<TObjectType, TDataset, K> }
-  ): ObjectProjectionBuilder<TObjectType, TDataset>
+  withLinks(mapping: {
+    [K in LinkIdOf<TObjectType>]?: ProjectionForeignKeyInput<TObjectType, TDataset, K>
+  }): ObjectProjectionBuilder<TObjectType, TDataset>
   resolveConflicts(
     resolution: ObjectProjectionConflictResolution<TDataset>
   ): ObjectProjectionBuilder<TObjectType, TDataset>
@@ -638,11 +632,9 @@ function objectProjectionBuilder<
   }
 
   return Object.assign(definition, {
-    withLinks(
-      linkMapping: {
-        [K in LinkIdOf<TObjectType>]?: ProjectionForeignKeyInput<TObjectType, TDataset, K>
-      }
-    ): ObjectProjectionBuilder<TObjectType, TDataset> {
+    withLinks(linkMapping: {
+      [K in LinkIdOf<TObjectType>]?: ProjectionForeignKeyInput<TObjectType, TDataset, K>
+    }): ObjectProjectionBuilder<TObjectType, TDataset> {
       const loweredLinkMapping = lowerForeignKeyMapping(linkMapping)
       const validatedLinks = validateAndLowerLinkMapping(
         input.objectType,

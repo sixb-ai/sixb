@@ -703,67 +703,70 @@ test("cancels an active SSE body and does not restart generation", async () => {
   expect(calls).toBe(1)
 })
 
-test.each([
-  "valid",
-  "invalid",
-])("preserves billable usage through structured output (%s)", async (mode) => {
-  const model = createAzureAIFoundry({
-    endpoint,
-    apiKey: "key",
-    fetch: async () =>
-      sse([
-        {
-          type: "response.output_text.done",
-          item_id: "message",
-          text: mode === "invalid" ? '{"answer":123}' : '{"answer":"yes"}',
-        },
-        {
-          type: "response.completed",
-          response: {
-            status: "completed",
-            usage: {
-              input_tokens: 10,
-              output_tokens: 5,
-              input_tokens_details: { cached_tokens: 2 },
+test.each(["valid", "invalid"])(
+  "preserves billable usage through structured output (%s)",
+  async (mode) => {
+    const model = createAzureAIFoundry({
+      endpoint,
+      apiKey: "key",
+      fetch: async () =>
+        sse([
+          {
+            type: "response.output_text.done",
+            item_id: "message",
+            text: mode === "invalid" ? '{"answer":123}' : '{"answer":"yes"}',
+          },
+          {
+            type: "response.completed",
+            response: {
+              status: "completed",
+              usage: {
+                input_tokens: 10,
+                output_tokens: 5,
+                input_tokens_details: { cached_tokens: 2 },
+              },
             },
           },
+        ]),
+    })("deployment", { definition, rateCard })
+    const usage: ModelUsage[] = []
+    const result = runModelLoop({
+      model: reportModelCalls(model, (event) => {
+        usage.push(event.usage)
+      }),
+      messages: request().messages,
+      signal: request().signal,
+      maxSteps: 1,
+      output: {
+        name: "answer",
+        schema,
+        validate: (value: unknown) => {
+          if (
+            typeof value !== "object" ||
+            value === null ||
+            !("answer" in value) ||
+            value.answer !== "yes"
+          )
+            throw new TypeError("invalid answer")
+          return { answer: "yes" }
         },
-      ]),
-  })("deployment", { definition, rateCard })
-  const usage: ModelUsage[] = []
-  const result = runModelLoop({
-    model: reportModelCalls(model, (event) => {
-      usage.push(event.usage)
-    }),
-    messages: request().messages,
-    signal: request().signal,
-    maxSteps: 1,
-    output: {
-      name: "answer",
-      schema,
-      validate: (value: unknown) => {
-        if (
-          typeof value !== "object" ||
-          value === null ||
-          !("answer" in value) ||
-          value.answer !== "yes"
-        )
-          throw new TypeError("invalid answer")
-        return { answer: "yes" }
       },
-    },
-  })
-  if (mode === "valid")
-    await expect(result).resolves.toMatchObject({ status: "completed", output: { answer: "yes" } })
-  else
-    await expect(result).rejects.toMatchObject({
-      name: "StructuredOutputError",
-      usage: { inputTokens: 10, outputTokens: 5 },
-      cost: { status: "rated" },
     })
-  expect(usage).toHaveLength(1)
-  expect(usage[0]).toMatchObject({ inputTokens: 10, outputTokens: 5, cacheReadInputTokens: 2 })
-})
+    if (mode === "valid")
+      await expect(result).resolves.toMatchObject({
+        status: "completed",
+        output: { answer: "yes" },
+      })
+    else
+      await expect(result).rejects.toMatchObject({
+        name: "StructuredOutputError",
+        usage: { inputTokens: 10, outputTokens: 5 },
+        cost: { status: "rated" },
+      })
+    expect(usage).toHaveLength(1)
+    expect(usage[0]).toMatchObject({ inputTokens: 10, outputTokens: 5, cacheReadInputTokens: 2 })
+  }
+)
 
 test("does not normalize the documented non-OpenAI zero reasoning counter into a text partition", async () => {
   const model = createAzureAIFoundry({

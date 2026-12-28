@@ -4,8 +4,8 @@ import { dirname, join } from "node:path"
 import { type ComputerBackgroundCommandRef, ComputerRunner } from "@sixb/agent"
 import { resolveConfigPath } from "@sixb/cli"
 import {
-  type GetAgentThreadResponses,
   getAgentRun,
+  type GetAgentThreadResponses,
   holdAgentComputerSession,
   isSixbApiError,
   releaseAgentComputerSession,

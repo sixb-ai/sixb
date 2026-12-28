@@ -1,4 +1,4 @@
-import { compilePattern, PatternError, pathPatternSource, segmentSource } from "./pattern"
+import { compilePattern, pathPatternSource, PatternError, segmentSource } from "./pattern"
 
 /** One line of a `.gitignore`. */
 export interface IgnoreRule {

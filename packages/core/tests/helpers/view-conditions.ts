@@ -2,8 +2,8 @@ import {
   type AuthorizationContext,
   defineGroup,
   type GroupDefinition,
-  type RoleDefinition,
   resolveAuthorizationContext,
+  type RoleDefinition,
   type SixbHost,
 } from "../../src"
 

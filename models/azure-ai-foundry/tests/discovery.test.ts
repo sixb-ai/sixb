@@ -493,17 +493,18 @@ const malformed: JsonObject[] = [
   { sku: { name: "sku", capacity: -1 } },
   { name: "" },
 ]
-test.each(
-  malformed
-)("rejects malformed metadata without treating it as an outage (%j)", async (override) => {
-  const provider = providerFixture({
-    endpoint,
-    apiKey: () => "token",
-    discovery: {},
-    fetch: async () => page([{ ...deployment(), ...override }]),
-  })
-  await expect(provider("production").resolve()).rejects.toBeInstanceOf(ModelProviderError)
-})
+test.each(malformed)(
+  "rejects malformed metadata without treating it as an outage (%j)",
+  async (override) => {
+    const provider = providerFixture({
+      endpoint,
+      apiKey: () => "token",
+      discovery: {},
+      fetch: async () => page([{ ...deployment(), ...override }]),
+    })
+    await expect(provider("production").resolve()).rejects.toBeInstanceOf(ModelProviderError)
+  }
+)
 
 test("classifies transport/access failures, retries later, and retains the last complete offline snapshot", async () => {
   let mode = "ok"
@@ -554,49 +555,48 @@ test("classifies transport/access failures, retries later, and retains the last 
 })
 
 // Each stage waits on the discovery deadline, driven by fake timers once the stage stalls.
-test.each([
-  "credential",
-  "fetch",
-  "body",
-])("bounds a stalled %s with one discovery deadline", async (stage) => {
-  jest.useFakeTimers()
-  const stalled = Promise.withResolvers<void>()
-  let cancelled = false
-  let signal: AbortSignal | undefined
-  const provider = providerFixture({
-    endpoint,
-    apiKey: (current) => {
-      signal = current
-      if (stage !== "credential") return "token"
-      stalled.resolve()
-      return new Promise<string>(() => {})
-    },
-    discovery: { timeoutMs: 20 },
-    fetch: async () => {
-      if (stage === "fetch") {
+test.each(["credential", "fetch", "body"])(
+  "bounds a stalled %s with one discovery deadline",
+  async (stage) => {
+    jest.useFakeTimers()
+    const stalled = Promise.withResolvers<void>()
+    let cancelled = false
+    let signal: AbortSignal | undefined
+    const provider = providerFixture({
+      endpoint,
+      apiKey: (current) => {
+        signal = current
+        if (stage !== "credential") return "token"
         stalled.resolve()
-        return new Promise<Response>(() => {})
-      }
-      return new Response(
-        new ReadableStream(
-          {
-            pull: () => stalled.resolve(),
-            cancel() {
-              cancelled = true
+        return new Promise<string>(() => {})
+      },
+      discovery: { timeoutMs: 20 },
+      fetch: async () => {
+        if (stage === "fetch") {
+          stalled.resolve()
+          return new Promise<Response>(() => {})
+        }
+        return new Response(
+          new ReadableStream(
+            {
+              pull: () => stalled.resolve(),
+              cancel() {
+                cancelled = true
+              },
             },
-          },
-          { highWaterMark: 0 }
+            { highWaterMark: 0 }
+          )
         )
-      )
-    },
-  })
-  const listing = provider.catalog.list().catch((error: unknown) => error)
-  await stalled.promise
-  jest.advanceTimersByTime(20)
-  expect(await listing).toBeInstanceOf(ModelCatalogUnavailableError)
-  expect(signal?.aborted).toBe(true)
-  if (stage === "body") expect(cancelled).toBe(true)
-})
+      },
+    })
+    const listing = provider.catalog.list().catch((error: unknown) => error)
+    await stalled.promise
+    jest.advanceTimersByTime(20)
+    expect(await listing).toBeInstanceOf(ModelCatalogUnavailableError)
+    expect(signal?.aborted).toBe(true)
+    if (stage === "body") expect(cancelled).toBe(true)
+  }
+)
 
 test("validates discovery bounds", () => {
   for (const discovery of [{ maxPages: 0 }, { ttlMs: -1 }, { timeoutMs: Number.NaN }])

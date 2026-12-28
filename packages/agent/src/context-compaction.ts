@@ -3,6 +3,7 @@ import {
   AGENT_CONTEXT_COMPACTED_SHARE,
   AGENT_IDLE_COMPACTION_TOKENS,
   type AgentContextBudget,
+  agentContextCheckpointId,
   type AgentContextCompactionBoundary,
   type AgentContextEstimateTool,
   AgentExecutionLostError,
@@ -11,7 +12,6 @@ import {
   type AgentThreadModelContextMessage,
   type AgentToolSpec,
   type AgentTurnHistory,
-  agentContextCheckpointId,
   contextSummaryOutputTokens,
   estimateAgentContextMessagesTokens,
   estimateAgentContextRequestTokens,
@@ -42,9 +42,9 @@ import { conversationModelSettings } from "./conversation-messages"
 import { AgentContextCompactionError } from "./errors"
 import type { ResolvedAgentExecutionPlan } from "./execution-plan"
 import {
-  type ConversationReaders,
   conversationAuthors,
   conversationAuthorsText,
+  type ConversationReaders,
 } from "./message-authors"
 import { agentThreadModelContext, type LoadedAgentThreadModelContext } from "./thread-context"
 import { agentModelToolSpecs } from "./tools/model-spec"
@@ -149,8 +149,10 @@ export interface AgentThreadCompactionInput {
 }
 
 /** What a conversation's compaction reads and writes through, before its turn or during it. */
-interface ConversationCompactionInput
-  extends Omit<AgentThreadCompactionInput, "context" | "run" | "estimateShape" | "caching"> {
+interface ConversationCompactionInput extends Omit<
+  AgentThreadCompactionInput,
+  "context" | "run" | "estimateShape" | "caching"
+> {
   readonly context: AgentExecutionContext
   readonly run: ConversationAgentRunRecord
   /** The ontology files listed in the conversation's prompt. */

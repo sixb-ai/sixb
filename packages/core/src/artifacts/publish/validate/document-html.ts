@@ -202,13 +202,11 @@ export async function validateHtmlDocument(
   }
   const paper = readDocumentPaper(stylesheets)
 
-  const outlined = headings.map(
-    ({ depth, text }, index): DocumentHeading => ({
-      depth,
-      text: plainText(text),
-      slug: slugs[index] ?? "",
-    })
-  )
+  const outlined = headings.map(({ depth, text }, index): DocumentHeading => ({
+    depth,
+    text: plainText(text),
+    slug: slugs[index] ?? "",
+  }))
   return {
     entry: DOCUMENT_HTML_ENTRY,
     outline: {

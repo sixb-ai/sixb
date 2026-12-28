@@ -2,7 +2,7 @@ import { getAgentOptions } from "@sixb/client/hooks"
 import { useQuery } from "@tanstack/react-query"
 import { useLocation, useNavigate } from "react-router-dom"
 import { AgentSurface } from "../agent/agent-surface"
-import { THREADS_PATH, threadPath } from "../agent/thread-navigation"
+import { threadPath, THREADS_PATH } from "../agent/thread-navigation"
 import { useAppMessages } from "../locale"
 import { useSectionsEnabled } from "../sections/sections"
 

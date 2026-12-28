@@ -2,122 +2,52 @@
 import type { AgentSkillDefinition } from "@sixb/core"
 import canvasGuide from "./sixb-artifacts/canvas.md" with { type: "text" }
 import documentGuide from "./sixb-artifacts/document.md" with { type: "text" }
-import onboardingFirstJob from "./sixb-artifacts/examples/canvas/onboarding-flow/boards/first-job.html" with {
-  type: "text",
-}
-import onboardingRegion from "./sixb-artifacts/examples/canvas/onboarding-flow/boards/region.html" with {
-  type: "text",
-}
-import onboardingShared from "./sixb-artifacts/examples/canvas/onboarding-flow/boards/shared.css" with {
-  type: "text",
-}
-import onboardingWelcome from "./sixb-artifacts/examples/canvas/onboarding-flow/boards/welcome.html" with {
-  type: "text",
-}
-import onboardingCanvas from "./sixb-artifacts/examples/canvas/onboarding-flow/canvas.json" with {
-  type: "text",
-}
+import onboardingFirstJob from "./sixb-artifacts/examples/canvas/onboarding-flow/boards/first-job.html" with { type: "text" }
+import onboardingRegion from "./sixb-artifacts/examples/canvas/onboarding-flow/boards/region.html" with { type: "text" }
+import onboardingWelcome from "./sixb-artifacts/examples/canvas/onboarding-flow/boards/welcome.html" with { type: "text" }
+import onboardingCanvas from "./sixb-artifacts/examples/canvas/onboarding-flow/canvas.json" with { type: "text" }
 import retroCanvas from "./sixb-artifacts/examples/canvas/retro/canvas.json" with { type: "text" }
-import incidentReport from "./sixb-artifacts/examples/document/incident-report/document.md" with {
-  type: "text",
-}
-import operationsReview from "./sixb-artifacts/examples/document/operations-review/document.md" with {
-  type: "text",
-}
-import restorationsFigure from "./sixb-artifacts/examples/document/operations-review/figures/restorations.svg" with {
-  type: "text",
-}
-import proposalDesign from "./sixb-artifacts/examples/document/service-proposal/design.css" with {
-  type: "text",
-}
-import proposalDocument from "./sixb-artifacts/examples/document/service-proposal/document.html" with {
-  type: "text",
-}
-import proposalLogo from "./sixb-artifacts/examples/document/service-proposal/images/fieldwise.svg" with {
-  type: "text",
-}
-import proposalClientLogo from "./sixb-artifacts/examples/document/service-proposal/images/harbor-pine.svg" with {
-  type: "text",
-}
-import collectionsDeskPage from "./sixb-artifacts/examples/page/collections-desk/index.html" with {
-  type: "text",
-}
-import collectionsDeskQuery from "./sixb-artifacts/examples/page/collections-desk/queries/overdue.json" with {
-  type: "text",
-}
-import dispatchBoardData from "./sixb-artifacts/examples/page/dispatch-board/data/dispatch.json" with {
-  type: "text",
-}
-import dispatchBoardPage from "./sixb-artifacts/examples/page/dispatch-board/index.html" with {
-  type: "text",
-}
-import fleetPlannerData from "./sixb-artifacts/examples/page/fleet-planner/data/plan.json" with {
-  type: "text",
-}
-import fleetPlannerPage from "./sixb-artifacts/examples/page/fleet-planner/index.html" with {
-  type: "text",
-}
-import serviceExplorerData from "./sixb-artifacts/examples/page/service-explorer/data/service.json" with {
-  type: "text",
-}
-import serviceExplorerPage from "./sixb-artifacts/examples/page/service-explorer/index.html" with {
-  type: "text",
-}
-import overdueQuery from "./sixb-artifacts/examples/sheet/overdue-invoices/queries/overdue.json" with {
-  type: "text",
-}
-import overdueWorkbook from "./sixb-artifacts/examples/sheet/overdue-invoices/workbook.json" with {
-  type: "text",
-}
-import partsInventory from "./sixb-artifacts/examples/sheet/parts-inventory/sheets/Inventory.csv" with {
-  type: "text",
-}
-import partsSpend from "./sixb-artifacts/examples/sheet/parts-inventory/sheets/Spend.csv" with {
-  type: "text",
-}
-import partsWorkbook from "./sixb-artifacts/examples/sheet/parts-inventory/workbook.json" with {
-  type: "text",
-}
-import serviceQuarters from "./sixb-artifacts/examples/sheet/service-metrics/sheets/Quarters.csv" with {
-  type: "text",
-}
-import serviceRegions from "./sixb-artifacts/examples/sheet/service-metrics/sheets/Regions.csv" with {
-  type: "text",
-}
-import serviceWorkbook from "./sixb-artifacts/examples/sheet/service-metrics/workbook.json" with {
-  type: "text",
-}
-import launchPlanDeck from "./sixb-artifacts/examples/slides/launch-plan/index.html" with {
-  type: "text",
-}
-import q3ReviewDeck from "./sixb-artifacts/examples/slides/q3-review/index.html" with {
-  type: "text",
-}
-import launchTeaserIndex from "./sixb-artifacts/examples/video/launch-teaser/index.html" with {
-  type: "text",
-}
-import launchTeaserDemo from "./sixb-artifacts/examples/video/launch-teaser/scenes/demo.html" with {
-  type: "text",
-}
-import launchTeaserHook from "./sixb-artifacts/examples/video/launch-teaser/scenes/hook.html" with {
-  type: "text",
-}
-import launchTeaserOutro from "./sixb-artifacts/examples/video/launch-teaser/scenes/outro.html" with {
-  type: "text",
-}
-import launchTeaserStyles from "./sixb-artifacts/examples/video/launch-teaser/styles.css" with {
-  type: "text",
-}
+import incidentReport from "./sixb-artifacts/examples/document/incident-report/document.md" with { type: "text" }
+import operationsReview from "./sixb-artifacts/examples/document/operations-review/document.md" with { type: "text" }
+import restorationsFigure from "./sixb-artifacts/examples/document/operations-review/figures/restorations.svg" with { type: "text" }
+import proposalDocument from "./sixb-artifacts/examples/document/service-proposal/document.html" with { type: "text" }
+import proposalLogo from "./sixb-artifacts/examples/document/service-proposal/images/fieldwise.svg" with { type: "text" }
+import proposalClientLogo from "./sixb-artifacts/examples/document/service-proposal/images/harbor-pine.svg" with { type: "text" }
+import collectionsDeskPage from "./sixb-artifacts/examples/page/collections-desk/index.html" with { type: "text" }
+import collectionsDeskQuery from "./sixb-artifacts/examples/page/collections-desk/queries/overdue.json" with { type: "text" }
+import dispatchBoardData from "./sixb-artifacts/examples/page/dispatch-board/data/dispatch.json" with { type: "text" }
+import dispatchBoardPage from "./sixb-artifacts/examples/page/dispatch-board/index.html" with { type: "text" }
+import fleetPlannerData from "./sixb-artifacts/examples/page/fleet-planner/data/plan.json" with { type: "text" }
+import fleetPlannerPage from "./sixb-artifacts/examples/page/fleet-planner/index.html" with { type: "text" }
+import serviceExplorerData from "./sixb-artifacts/examples/page/service-explorer/data/service.json" with { type: "text" }
+import serviceExplorerPage from "./sixb-artifacts/examples/page/service-explorer/index.html" with { type: "text" }
+import overdueQuery from "./sixb-artifacts/examples/sheet/overdue-invoices/queries/overdue.json" with { type: "text" }
+import overdueWorkbook from "./sixb-artifacts/examples/sheet/overdue-invoices/workbook.json" with { type: "text" }
+import partsInventory from "./sixb-artifacts/examples/sheet/parts-inventory/sheets/Inventory.csv" with { type: "text" }
+import partsSpend from "./sixb-artifacts/examples/sheet/parts-inventory/sheets/Spend.csv" with { type: "text" }
+import partsWorkbook from "./sixb-artifacts/examples/sheet/parts-inventory/workbook.json" with { type: "text" }
+import serviceQuarters from "./sixb-artifacts/examples/sheet/service-metrics/sheets/Quarters.csv" with { type: "text" }
+import serviceRegions from "./sixb-artifacts/examples/sheet/service-metrics/sheets/Regions.csv" with { type: "text" }
+import serviceWorkbook from "./sixb-artifacts/examples/sheet/service-metrics/workbook.json" with { type: "text" }
+import launchPlanDeck from "./sixb-artifacts/examples/slides/launch-plan/index.html" with { type: "text" }
+import q3ReviewDeck from "./sixb-artifacts/examples/slides/q3-review/index.html" with { type: "text" }
+import launchTeaserIndex from "./sixb-artifacts/examples/video/launch-teaser/index.html" with { type: "text" }
+import launchTeaserDemo from "./sixb-artifacts/examples/video/launch-teaser/scenes/demo.html" with { type: "text" }
+import launchTeaserHook from "./sixb-artifacts/examples/video/launch-teaser/scenes/hook.html" with { type: "text" }
+import launchTeaserOutro from "./sixb-artifacts/examples/video/launch-teaser/scenes/outro.html" with { type: "text" }
 import fileGuide from "./sixb-artifacts/file.md" with { type: "text" }
 import pageGuide from "./sixb-artifacts/page.md" with { type: "text" }
 import queriesGuide from "./sixb-artifacts/queries.md" with { type: "text" }
 import referencesGuide from "./sixb-artifacts/references.md" with { type: "text" }
-import skillMarkdown from "./sixb-artifacts/SKILL.md" with { type: "text" }
 import sheetGuide from "./sixb-artifacts/sheet.md" with { type: "text" }
+import skillMarkdown from "./sixb-artifacts/SKILL.md" with { type: "text" }
 import slidesGuide from "./sixb-artifacts/slides.md" with { type: "text" }
 import videoGuide from "./sixb-artifacts/video.md" with { type: "text" }
 import memorySkillMarkdown from "./sixb-memory/SKILL.md" with { type: "text" }
 import modelsSkillMarkdown from "./sixb-models/SKILL.md" with { type: "text" }
+import onboardingShared from "./sixb-artifacts/examples/canvas/onboarding-flow/boards/shared.css" with { type: "text" }
+import proposalDesign from "./sixb-artifacts/examples/document/service-proposal/design.css" with { type: "text" }
+import launchTeaserStyles from "./sixb-artifacts/examples/video/launch-teaser/styles.css" with { type: "text" }
 
 /**
  * Skills the worker ships, in every conversation's catalog. They describe formats the publisher

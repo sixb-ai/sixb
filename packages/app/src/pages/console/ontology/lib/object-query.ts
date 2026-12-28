@@ -19,15 +19,7 @@ export type QueryObjectType = ListObjectTypesResponse[number]
 export type QueryProperty = QueryObjectType["properties"][number]
 
 export type QueryFilterOperator =
-  | "eq"
-  | "neq"
-  | "lt"
-  | "lte"
-  | "gt"
-  | "gte"
-  | "contains"
-  | "exists"
-  | "missing"
+  "eq" | "neq" | "lt" | "lte" | "gt" | "gte" | "contains" | "exists" | "missing"
 
 export type QueryMatchMode = "all" | "any"
 

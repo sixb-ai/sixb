@@ -20,7 +20,7 @@ import { assertDeploymentKind } from "./kinds"
 import type { AzureAIFoundryModelMetadata } from "./provider"
 import { azurePublisher } from "./publisher"
 import { abortable, type FoundryTransport, readJson, requestId } from "./transport"
-import { PREFIX, positiveInteger } from "./util"
+import { positiveInteger, PREFIX } from "./util"
 
 export interface AzureAIFoundryDecisionOptions {
   /** Deadline for one evaluation, body included. Default: 30,000 ms. */

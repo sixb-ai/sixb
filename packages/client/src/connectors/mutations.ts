@@ -1,8 +1,8 @@
 import {
   type QueryClient,
+  useMutation,
   type UseMutationOptions,
   type UseMutationResult,
-  useMutation,
   useQueryClient,
 } from "@tanstack/react-query"
 import { useSixbProviderClient } from "../client-provider"
@@ -29,11 +29,10 @@ import type {
   StartConnectorConnectionRunResponse,
 } from "../generated/types.gen"
 
-export interface AddConnectorConnectionOptions<TContext = unknown>
-  extends Omit<
-    UseMutationOptions<AddConnectorConnectionResponse, Error, void, TContext>,
-    "mutationFn"
-  > {
+export interface AddConnectorConnectionOptions<TContext = unknown> extends Omit<
+  UseMutationOptions<AddConnectorConnectionResponse, Error, void, TContext>,
+  "mutationFn"
+> {
   readonly connectorId: string
   readonly fromConnectionId: string
   /** `"me"` adds the account as the signed-in user's own connection. Defaults to `"project"`. */
@@ -101,11 +100,10 @@ export function useAddConnectorConnection<TContext = unknown>(
   )
 }
 
-export interface ConnectConnectorOptions<TContext = unknown>
-  extends Omit<
-    UseMutationOptions<StartConnectorConnectionRunResponse, Error, void, TContext>,
-    "mutationFn"
-  > {
+export interface ConnectConnectorOptions<TContext = unknown> extends Omit<
+  UseMutationOptions<StartConnectorConnectionRunResponse, Error, void, TContext>,
+  "mutationFn"
+> {
   readonly connectorId: string
   /** `"me"` connects the signed-in user's own account. Defaults to `"project"`. */
   readonly owner?: "project" | "me"
@@ -157,16 +155,15 @@ export interface SelectConnectorAccountInput {
   readonly replace?: boolean
 }
 
-export interface SelectConnectorAccountOptions<TContext = unknown>
-  extends Omit<
-    UseMutationOptions<
-      SelectConnectorConnectionRunAccountResponse,
-      Error,
-      SelectConnectorAccountInput,
-      TContext
-    >,
-    "mutationFn"
-  > {
+export interface SelectConnectorAccountOptions<TContext = unknown> extends Omit<
+  UseMutationOptions<
+    SelectConnectorConnectionRunAccountResponse,
+    Error,
+    SelectConnectorAccountInput,
+    TContext
+  >,
+  "mutationFn"
+> {
   readonly connectorId: string
   readonly runId: string
   /** hey-api client override. Defaults to the nearest SixbProvider client, then the global client. */
@@ -233,8 +230,10 @@ export function useSelectConnectorAccount<TContext = unknown>(
   )
 }
 
-interface ConnectorConnectionMutationOptions<TResponse, TContext>
-  extends Omit<UseMutationOptions<TResponse, Error, void, TContext>, "mutationFn"> {
+interface ConnectorConnectionMutationOptions<TResponse, TContext> extends Omit<
+  UseMutationOptions<TResponse, Error, void, TContext>,
+  "mutationFn"
+> {
   readonly connectorId: string
   readonly connectionId: string
   /** hey-api client override. Defaults to the nearest SixbProvider client, then the global client. */
@@ -337,11 +336,10 @@ export function useRevokeConnector<TContext = unknown>(
   )
 }
 
-export interface ReauthorizeConnectorOptions<TContext = unknown>
-  extends Omit<
-    UseMutationOptions<ReauthorizeConnectorConnectionResponse, Error, void, TContext>,
-    "mutationFn"
-  > {
+export interface ReauthorizeConnectorOptions<TContext = unknown> extends Omit<
+  UseMutationOptions<ReauthorizeConnectorConnectionResponse, Error, void, TContext>,
+  "mutationFn"
+> {
   readonly connectorId: string
   readonly connectionId: string
   readonly returnTo: string

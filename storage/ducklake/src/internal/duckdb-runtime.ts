@@ -1,10 +1,10 @@
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import {
+  type DuckDBAppender as NodeDuckDBAppender,
   type DuckDBConnection,
   DuckDBInstance,
   type DuckDBValue,
-  type DuckDBAppender as NodeDuckDBAppender,
 } from "@duckdb/node-api"
 import { LakeStorageError } from "@sixb/core/lake-storage"
 import type { DuckDbRuntimeOptions, DuckLakeStorageOptions } from "../types"

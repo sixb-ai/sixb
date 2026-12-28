@@ -13,8 +13,8 @@ import type {
 import { PipelineError } from "./errors"
 import {
   type PipelineRunRequestResult,
-  type RequestPipelineRunInput,
   requestPipelineRun,
+  type RequestPipelineRunInput,
 } from "./request"
 import type { PipelineDefinition } from "./types"
 

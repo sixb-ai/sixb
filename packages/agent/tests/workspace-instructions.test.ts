@@ -51,30 +51,30 @@ describe("workspace instructions", () => {
     expect(await read(root)).toEqual([{ path: "AGENTS.md", text: "From AGENTS.md\n" }])
   })
 
-  test.each([
-    "directory",
-    "file",
-  ] as const)("are each folder's from the repository's root down, whose .git is a %s", async (kind) => {
-    // Regression proof: drop the reverse in parseRecords; the working directory's file then comes
-    // first, and the root's, which it refines, last.
-    const outside = await tempRoot()
-    const repository = join(outside, "acme")
-    const workingDirectory = join(repository, "packages", "web")
-    await mkdir(workingDirectory, { recursive: true })
-    // A worktree's .git is a file that names its repository.
-    if (kind === "directory") await mkdir(join(repository, ".git"))
-    else await writeFile(join(repository, ".git"), "gitdir: /elsewhere/.git/worktrees/acme\n")
-    await writeFile(join(outside, "AGENTS.md"), "Outside the repository.\n")
-    await writeFile(join(repository, "AGENTS.md"), "The repository's.\n")
-    await writeFile(join(repository, "packages", "CLAUDE.md"), "The packages'.\n")
-    await writeFile(join(workingDirectory, "AGENTS.md"), "The web app's.\n")
+  test.each(["directory", "file"] as const)(
+    "are each folder's from the repository's root down, whose .git is a %s",
+    async (kind) => {
+      // Regression proof: drop the reverse in parseRecords; the working directory's file then comes
+      // first, and the root's, which it refines, last.
+      const outside = await tempRoot()
+      const repository = join(outside, "acme")
+      const workingDirectory = join(repository, "packages", "web")
+      await mkdir(workingDirectory, { recursive: true })
+      // A worktree's .git is a file that names its repository.
+      if (kind === "directory") await mkdir(join(repository, ".git"))
+      else await writeFile(join(repository, ".git"), "gitdir: /elsewhere/.git/worktrees/acme\n")
+      await writeFile(join(outside, "AGENTS.md"), "Outside the repository.\n")
+      await writeFile(join(repository, "AGENTS.md"), "The repository's.\n")
+      await writeFile(join(repository, "packages", "CLAUDE.md"), "The packages'.\n")
+      await writeFile(join(workingDirectory, "AGENTS.md"), "The web app's.\n")
 
-    expect(await read(workingDirectory)).toEqual([
-      { path: "../../AGENTS.md", text: "The repository's.\n" },
-      { path: "../CLAUDE.md", text: "The packages'.\n" },
-      { path: "AGENTS.md", text: "The web app's.\n" },
-    ])
-  })
+      expect(await read(workingDirectory)).toEqual([
+        { path: "../../AGENTS.md", text: "The repository's.\n" },
+        { path: "../CLAUDE.md", text: "The packages'.\n" },
+        { path: "AGENTS.md", text: "The web app's.\n" },
+      ])
+    }
+  )
 
   test("are the working directory's alone outside a repository", async () => {
     // Regression proof: start the script's root at / rather than the working directory; with no

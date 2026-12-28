@@ -297,23 +297,26 @@ describe("object file content routes", () => {
   test.each([
     ["GET", "bytes=0-3", "bytes 0-3/9", "%PDF"],
     ["HEAD", "bytes=5-", "bytes 5-8/9", ""],
-  ])("streams a %s byte range %s of object-bound FileRef content", async (method, range, contentRange, body) => {
-    const { app } = await createObjectFileApi()
+  ])(
+    "streams a %s byte range %s of object-bound FileRef content",
+    async (method, range, contentRange, body) => {
+      const { app } = await createObjectFileApi()
 
-    const response = await app.fetch(
-      contentRequest("/api/objects/document/doc-1/files/content?path=/properties/pdf", {
-        method,
-        headers: { range },
-      })
-    )
+      const response = await app.fetch(
+        contentRequest("/api/objects/document/doc-1/files/content?path=/properties/pdf", {
+          method,
+          headers: { range },
+        })
+      )
 
-    expect(response.status).toBe(206)
-    expect(response.headers.get("content-type")).toBe("application/pdf")
-    expect(response.headers.get("content-length")).toBe("4")
-    expect(response.headers.get("content-range")).toBe(contentRange)
-    expect(response.headers.get("accept-ranges")).toBe("bytes")
-    expect(await response.text()).toBe(body)
-  })
+      expect(response.status).toBe(206)
+      expect(response.headers.get("content-type")).toBe("application/pdf")
+      expect(response.headers.get("content-length")).toBe("4")
+      expect(response.headers.get("content-range")).toBe(contentRange)
+      expect(response.headers.get("accept-ranges")).toBe("bytes")
+      expect(await response.text()).toBe(body)
+    }
+  )
 
   test("rejects invalid object file content ranges", async () => {
     const { app } = await createObjectFileApi()

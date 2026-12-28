@@ -28,7 +28,7 @@ import {
   useRef,
   useState,
 } from "react"
-import { CommentPin, cardPlace, DraftCard } from "../../comments/composer"
+import { cardPlace, CommentPin, DraftCard } from "../../comments/composer"
 import { formatFileSize } from "../../file-size"
 import { ArtifactFrame } from "../../frame"
 import { useLiveStoredFiles } from "../../live/boards"

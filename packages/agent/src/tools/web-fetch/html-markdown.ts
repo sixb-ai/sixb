@@ -4,7 +4,7 @@ import { toMdast } from "hast-util-to-mdast"
 import type { Nodes as MdastNodes } from "mdast"
 import { gfmToMarkdown } from "mdast-util-gfm"
 import { toMarkdown } from "mdast-util-to-markdown"
-import { type DefaultTreeAdapterMap, defaultTreeAdapter, parse, type TreeAdapter } from "parse5"
+import { defaultTreeAdapter, type DefaultTreeAdapterMap, parse, type TreeAdapter } from "parse5"
 
 /** A fetched HTML page, as the network returned it. */
 export interface HtmlPage {

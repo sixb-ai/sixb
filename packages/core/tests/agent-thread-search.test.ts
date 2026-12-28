@@ -313,7 +313,9 @@ describe("sixb.agent.threads.search", () => {
 
   test("says what it needs when it cannot search", async () => {
     const withoutModel = setup({ embedding: [] })
-    const unavailable = await (await signedIn(withoutModel.host, alice.id)).agent.threads
+    const unavailable = await (
+      await signedIn(withoutModel.host, alice.id)
+    ).agent.threads
       .search({ text: "unpaid invoices" })
       .catch((error: unknown) => error)
     expect(unavailable).toMatchObject({
@@ -324,7 +326,9 @@ describe("sixb.agent.threads.search", () => {
     // Guard proof: drop the searchAvailable check; the search runs on storage that cannot.
     const { host, storage } = setup()
     storage.agents.turnVectors.searchAvailable = async () => false
-    const refused = await (await signedIn(host, alice.id)).agent.threads
+    const refused = await (
+      await signedIn(host, alice.id)
+    ).agent.threads
       .search({ text: "unpaid invoices" })
       .catch((error: unknown) => error)
     expect(refused).toMatchObject({

@@ -7,7 +7,7 @@ import { startStorageSubscription } from "../storage/subscription"
 import { EVENT_DEFINITIONS, EVENT_TYPES } from "./definitions"
 import { EventsError } from "./errors"
 import { EventFeed, type EventFeedPage, SUBSCRIPTION_PAGE_EVENTS } from "./feed"
-import { type EventsAppendInput, eventLogInput, storedDomainEvent } from "./log-entries"
+import { eventLogInput, type EventsAppendInput, storedDomainEvent } from "./log-entries"
 import {
   type EventReader,
   EventReaderPlaces,
@@ -181,7 +181,7 @@ export class DomainEventService implements DomainEventLog, ObjectEventHistory {
     await this.upgradeOutbox()
 
     const events: StoredDomainEvent[] = []
-    for (let after = input.afterCursor; ; ) {
+    for (let after = input.afterCursor; ;) {
       const page = await this.page({
         ...(after === undefined ? {} : { after }),
         types,

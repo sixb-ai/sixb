@@ -62,8 +62,8 @@ import {
   turnResumeReadiness,
 } from "./approvals"
 import { cancelAgentRun } from "./cancel"
-import type { AgentContextEntryInput } from "./context/entries"
 import { resolveAgentContextParts } from "./context-resolution"
+import type { AgentContextEntryInput } from "./context/entries"
 import { AgentRequestError } from "./errors"
 import {
   createAgentInboxItemId,
@@ -850,7 +850,7 @@ async function listRewoundConversationRuns(
     tail.flatMap((message) => (message.runId === null ? [] : [message.runId]))
   )
   const found: ConversationAgentRunRecord[] = []
-  for (let offset = 0; ; ) {
+  for (let offset = 0; ;) {
     const page = await agents.runs.list({
       projectId,
       threadId,
@@ -885,7 +885,7 @@ async function latestRetainedConversationRun(
 ): Promise<ConversationAgentRunRecord | undefined> {
   const notRetained = new Set(tail.map((message) => message.id))
 
-  for (let offset = 0; ; ) {
+  for (let offset = 0; ;) {
     const page = await agents.runs.list({
       projectId,
       threadId,
@@ -1033,8 +1033,10 @@ export type AgentTurnResume =
 export const AGENT_MESSAGE_DELIVERIES = ["auto", "steer", "queue", "send_now"] as const
 export type AgentMessageDelivery = (typeof AGENT_MESSAGE_DELIVERIES)[number]
 
-export interface SendAgentMessageInput
-  extends Omit<RequestAgentRunInput, "principal" | "continue"> {
+export interface SendAgentMessageInput extends Omit<
+  RequestAgentRunInput,
+  "principal" | "continue"
+> {
   readonly threadId: string
   /**
    * `auto` (the default) starts a turn, and refuses while another one runs. `steer` reaches the

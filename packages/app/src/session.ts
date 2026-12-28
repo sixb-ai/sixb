@@ -1,6 +1,6 @@
 import { type GetAuthSessionResponse, signOut } from "@sixb/client"
 import { getAuthSessionOptions } from "@sixb/client/hooks"
-import { type CurrentUser, createCurrentUser } from "@sixb/core/current-user"
+import { createCurrentUser, type CurrentUser } from "@sixb/core/current-user"
 import { useQuery } from "@tanstack/react-query"
 import { useCallback, useMemo } from "react"
 import { forgetStoredPanels } from "./agent/panel-storage"

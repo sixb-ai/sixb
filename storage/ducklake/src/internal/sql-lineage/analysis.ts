@@ -14,7 +14,7 @@ import {
   renderSourceRelation,
 } from "../sql-transform-relations"
 import { parseSerializerOutput } from "./plan-json"
-import { type PlanSourceTables, planLineage } from "./plan-walker"
+import { planLineage, type PlanSourceTables } from "./plan-walker"
 import { rejectPlanFormat } from "./rejection"
 import { assertSingleSelect, readsOnlySources } from "./statement-gate"
 

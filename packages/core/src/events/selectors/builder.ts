@@ -35,8 +35,9 @@ type LinkPropertyTokens<TLink extends LinkToken> =
       }
     : Record<never, never>
 
-export interface ObjectEventSelectorBuilder<TObjectType extends ObjectTypeWithTokens>
-  extends EventSelectorSpec<ObjectEventSelectorContext<TObjectType>> {
+export interface ObjectEventSelectorBuilder<
+  TObjectType extends ObjectTypeWithTokens,
+> extends EventSelectorSpec<ObjectEventSelectorContext<TObjectType>> {
   readonly p: EventPropertySelectorMap<TObjectType["p"], ObjectEventSelectorContext<TObjectType>>
 
   /** Scope to a single object instance. */
@@ -72,20 +73,23 @@ export interface EventPropertySelector<TContext = unknown> extends EventSelector
   cleared(): EventSelectorSpec<TContext>
 }
 
-export interface DatasetEventSelectorBuilder<TDataset extends DatasetEventToken>
-  extends EventSelectorSpec<DatasetEventSelectorContext<TDataset>> {
+export interface DatasetEventSelectorBuilder<
+  TDataset extends DatasetEventToken,
+> extends EventSelectorSpec<DatasetEventSelectorContext<TDataset>> {
   updated(): EventSelectorSpec<DatasetEventSelectorContext<TDataset>>
 }
 
-export interface SyncEventSelectorBuilder<TSync extends SyncEventToken>
-  extends EventSelectorSpec<SyncEventSelectorContext<TSync>> {
+export interface SyncEventSelectorBuilder<TSync extends SyncEventToken> extends EventSelectorSpec<
+  SyncEventSelectorContext<TSync>
+> {
   succeeded(): EventSelectorSpec<SyncEventSelectorContext<TSync, "succeeded">>
   failed(): EventSelectorSpec<SyncEventSelectorContext<TSync, "failed">>
   cancelled(): EventSelectorSpec<SyncEventSelectorContext<TSync, "cancelled">>
 }
 
-export interface PipelineEventSelectorBuilder<TPipeline extends PipelineEventToken>
-  extends EventSelectorSpec<PipelineEventSelectorContext<TPipeline>> {
+export interface PipelineEventSelectorBuilder<
+  TPipeline extends PipelineEventToken,
+> extends EventSelectorSpec<PipelineEventSelectorContext<TPipeline>> {
   succeeded(): EventSelectorSpec<PipelineEventSelectorContext<TPipeline, "succeeded">>
   failed(): EventSelectorSpec<PipelineEventSelectorContext<TPipeline, "failed">>
   cancelled(): EventSelectorSpec<PipelineEventSelectorContext<TPipeline, "cancelled">>
@@ -103,8 +107,9 @@ export interface UserEventSelectorBuilder extends EventSelectorSpec<UserEventSel
 }
 
 /** Connection events of one OAuth connector: people connecting, reconnecting and leaving. */
-export interface ConnectorEventSelectorBuilder<TConnector extends ConnectorEventToken>
-  extends EventSelectorSpec<ConnectorEventSelectorContext<TConnector>> {
+export interface ConnectorEventSelectorBuilder<
+  TConnector extends ConnectorEventToken,
+> extends EventSelectorSpec<ConnectorEventSelectorContext<TConnector>> {
   /** A connection became usable: connected, its slot's account replaced, or reconnected. */
   connected(): EventSelectorSpec<ConnectorEventSelectorContext<TConnector, "connected">>
   /** Sixb can no longer use a connection: disconnected, revoked, or its owner suspended. */
@@ -242,9 +247,9 @@ class ObjectEventSelectorBuilderImpl<TObjectType extends ObjectTypeWithTokens>
 }
 
 class LinkEventSelectorBuilderImpl<
-    TObjectType extends ObjectTypeWithTokens,
-    TLink extends LinkToken<TObjectType["id"]>,
-  >
+  TObjectType extends ObjectTypeWithTokens,
+  TLink extends LinkToken<TObjectType["id"]>,
+>
   extends EventSelectorSpecView<LinkEventSelectorContext<TObjectType, TLink>>
   implements LinkEventSelectorBuilder<TObjectType, TLink>
 {

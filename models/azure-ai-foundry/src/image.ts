@@ -26,7 +26,7 @@ import { assertDeploymentKind } from "./kinds"
 import type { AzureAIFoundryModelMetadata } from "./provider"
 import { azurePublisher } from "./publisher"
 import { abortable, type FoundryTransport, readJson, requestId } from "./transport"
-import { counter, object, PREFIX, positiveInteger } from "./util"
+import { counter, object, positiveInteger, PREFIX } from "./util"
 
 export interface AzureAIFoundryImageOptions {
   /** When to pick this model, for people and the agent. */

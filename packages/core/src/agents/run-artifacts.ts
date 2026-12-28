@@ -12,8 +12,8 @@ import { firstArtifactDocument } from "../artifacts/live/state"
 import { withMergedWrite } from "../artifacts/publish/merge"
 import {
   artifactVersionWarnings,
-  type PublishedArtifact,
   prepareArtifactVersion,
+  type PublishedArtifact,
   storeArtifactVersion,
 } from "../artifacts/publish/publish"
 import { type Principal, principalsEqual } from "../auth/types"

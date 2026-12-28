@@ -6,8 +6,8 @@ import {
   ranOnNewerRelease,
   startedNodesChange,
   validateWorkflowStepInput,
-  WorkflowValidationError,
   workflowDefinitionChanged,
+  WorkflowValidationError,
 } from "@sixb/core/internal/workflows"
 import type {
   WorkflowNodeRunRecord,

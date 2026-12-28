@@ -79,8 +79,7 @@ export type ActionObjectSubject<TObjectType extends ObjectType = ObjectType> = {
 }
 
 export type ActionBinding<TObjectType extends ObjectType = ObjectType> =
-  | { readonly kind: "global" }
-  | { readonly kind: "object"; readonly objectType: TObjectType }
+  { readonly kind: "global" } | { readonly kind: "object"; readonly objectType: TObjectType }
 
 export interface ActionRunPhaseInfo {
   readonly id: string
@@ -107,8 +106,8 @@ export type ActionTelemetryHistorySeriesInput<
 }
 
 export interface ActionTelemetryHistoryBatchInput<
-  TSeries extends
-    readonly ActionTelemetryHistorySeriesInput[] = readonly ActionTelemetryHistorySeriesInput[],
+  TSeries extends readonly ActionTelemetryHistorySeriesInput[] =
+    readonly ActionTelemetryHistorySeriesInput[],
 > {
   /** Series are returned in this exact order, including duplicate entries. */
   readonly series: TSeries
@@ -124,8 +123,8 @@ export interface ActionTelemetryHistoryBatchInput<
  * One batch result per requested series, preserving tuple positions and property-specific types.
  */
 export type ActionTelemetryHistoryBatchResult<
-  TSeries extends
-    readonly ActionTelemetryHistorySeriesInput[] = readonly ActionTelemetryHistorySeriesInput[],
+  TSeries extends readonly ActionTelemetryHistorySeriesInput[] =
+    readonly ActionTelemetryHistorySeriesInput[],
 > = {
   readonly [TIndex in keyof TSeries]: TSeries[TIndex] extends ActionTelemetryHistorySeriesInput<
     infer TProperty
@@ -255,8 +254,9 @@ export interface BaseActionPhaseContext<TParams extends Record<string, unknown>>
   readonly logger: Logger
 }
 
-export interface GlobalActionValidationContext<TParams extends Record<string, unknown>>
-  extends BaseActionPhaseContext<TParams> {}
+export interface GlobalActionValidationContext<
+  TParams extends Record<string, unknown>,
+> extends BaseActionPhaseContext<TParams> {}
 
 export interface ActionValidationContext<
   TObjectType extends ObjectTypeWithPropertyTokens,
@@ -265,8 +265,9 @@ export interface ActionValidationContext<
   readonly target: ActionTargetObject<TObjectType>
 }
 
-export interface GlobalActionWritebackContext<TParams extends Record<string, unknown>>
-  extends BaseActionPhaseContext<TParams> {
+export interface GlobalActionWritebackContext<
+  TParams extends Record<string, unknown>,
+> extends BaseActionPhaseContext<TParams> {
   readonly sixb: ActionRuntimeFacade
   readonly read: ActionReadFacade
 }
@@ -293,8 +294,9 @@ export interface ActionSimulationTools {
   id(prefix: string): string
 }
 
-export interface GlobalActionSimulateContext<TParams extends Record<string, unknown>>
-  extends BaseActionPhaseContext<TParams> {
+export interface GlobalActionSimulateContext<
+  TParams extends Record<string, unknown>,
+> extends BaseActionPhaseContext<TParams> {
   readonly read: ActionReadFacade
   readonly simulated: ActionSimulationTools
 }
@@ -308,8 +310,10 @@ export interface ActionSimulateContext<
   readonly simulated: ActionSimulationTools
 }
 
-export interface GlobalActionEditsContext<TParams extends Record<string, unknown>, TWriteback>
-  extends BaseActionPhaseContext<TParams> {
+export interface GlobalActionEditsContext<
+  TParams extends Record<string, unknown>,
+  TWriteback,
+> extends BaseActionPhaseContext<TParams> {
   readonly objects: RecordEditsContext["objects"]
   readonly read: ActionReadFacade
   readonly writeback: TWriteback
@@ -326,8 +330,10 @@ export interface ActionEditsContext<
   readonly writeback: TWriteback
 }
 
-export interface GlobalActionEffectsContext<TParams extends Record<string, unknown>, TWriteback>
-  extends BaseActionPhaseContext<TParams> {
+export interface GlobalActionEffectsContext<
+  TParams extends Record<string, unknown>,
+  TWriteback,
+> extends BaseActionPhaseContext<TParams> {
   readonly sixb: ActionRuntimeFacade
   readonly commit: ActionPhaseCommit
   readonly writeback: TWriteback

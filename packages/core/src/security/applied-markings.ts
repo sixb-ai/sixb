@@ -4,12 +4,12 @@ import type { PipelineDefinition } from "../pipelines/types"
 import type { ProjectionDefinitionCatalog } from "../projections/registry"
 import type { OntologySourceStorage } from "../storage/ontology"
 import {
-  type AppliedVersionRead,
   appliedContribution,
+  type AppliedVersionRead,
   errorMessage,
   producingPipelines,
-  type SourceProjection,
   sentence,
+  type SourceProjection,
   unnamedVersionsContribution,
 } from "./applied-markings-contribution"
 import {

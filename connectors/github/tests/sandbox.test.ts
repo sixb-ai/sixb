@@ -211,20 +211,20 @@ describe("GitHub App workspace auth", () => {
   test.each([
     { access: "read" as const, label: "Contents: read" },
     { access: "write" as const, label: "Contents and Pull requests: write" },
-  ])("explains missing $access permissions without the provider response", async ({
-    access,
-    label,
-  }) => {
-    // Regression proof: drop the 422 entry from the token request; the generic HTTP 422 remains.
-    const f = fixture({ access, tokenStatus: 422 })
-    const failure = await f.authorize().catch((error: unknown) => error)
+  ])(
+    "explains missing $access permissions without the provider response",
+    async ({ access, label }) => {
+      // Regression proof: drop the 422 entry from the token request; the generic HTTP 422 remains.
+      const f = fixture({ access, tokenStatus: 422 })
+      const failure = await f.authorize().catch((error: unknown) => error)
 
-    expect(failure).toBeInstanceOf(Error)
-    expect(String(failure)).toContain(
-      `[SixbGitHub] The App installation does not grant the permissions this workspace needs (${label}). Update the App's permissions and approve them on the installation.`
-    )
-    expect(String(failure)).not.toContain("not granted to this installation")
-  })
+      expect(failure).toBeInstanceOf(Error)
+      expect(String(failure)).toContain(
+        `[SixbGitHub] The App installation does not grant the permissions this workspace needs (${label}). Update the App's permissions and approve them on the installation.`
+      )
+      expect(String(failure)).not.toContain("not granted to this installation")
+    }
+  )
 
   test("looks the bot identity up once per App and retries a failed lookup", async () => {
     // Regression proof: drop the lookup reset on failure; the second authorize keeps failing.
@@ -684,13 +684,16 @@ describe("GitHub OAuth workspace auth", () => {
       422,
       "[SixbGitHub] The GitHub App or connected account does not grant the permissions this workspace needs (Contents and Pull requests: write).",
     ],
-  ])("maps status %i to an actionable error without leaking provider details", async (status, message) => {
-    const f = oauthFixture({ access: "write", scopedStatuses: [status] })
-    const error = await f.authorize().catch((caught: unknown) => caught)
-    expect(error).toBeInstanceOf(Error)
-    expect((error as Error).message).toBe(message)
-    expect((error as Error).message).not.toContain("provider detail")
-  })
+  ])(
+    "maps status %i to an actionable error without leaking provider details",
+    async (status, message) => {
+      const f = oauthFixture({ access: "write", scopedStatuses: [status] })
+      const error = await f.authorize().catch((caught: unknown) => caught)
+      expect(error).toBeInstanceOf(Error)
+      expect((error as Error).message).toBe(message)
+      expect((error as Error).message).not.toContain("provider detail")
+    }
+  )
 
   test.each([
     { expires_at: null },

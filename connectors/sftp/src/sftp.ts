@@ -1,5 +1,5 @@
 import { requireInProduction } from "@sixb/core"
-import type { SFTPWrapper, Client as SshClient } from "ssh2"
+import type { Client as SshClient, SFTPWrapper } from "ssh2"
 import { createSftpClient } from "./client"
 import { createSshClient } from "./ssh"
 import type { SftpClient, SftpConnection, SftpConnector, SftpOptions } from "./types"

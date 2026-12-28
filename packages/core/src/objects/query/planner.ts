@@ -5,10 +5,7 @@ import { findQueryReranking } from "./reranking-query"
 
 export type ObjectQueryPlanMode = "pushdown" | "fallback" | "pipeline" | "rejected"
 export type ObjectQueryProviderOperation =
-  | "queryObjects"
-  | "countObjects"
-  | "existsObjects"
-  | "facetObjects"
+  "queryObjects" | "countObjects" | "existsObjects" | "facetObjects"
 
 export interface ObjectQueryPlan {
   mode: ObjectQueryPlanMode

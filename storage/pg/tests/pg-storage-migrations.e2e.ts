@@ -2189,19 +2189,22 @@ describe("Postgres storage migrations", () => {
        )`,
       ["ontology_commits"],
     ],
-  ] as const)("rejects a legacy %s instead of inventing its execution authority (%s)", async (_record, migration, legacy, unchanged) => {
-    const index = indexOf(migration)
-    await withDatabase({ migrateThrough: index }, async ({ sql, context }) => {
-      await sql.unsafe(legacy)
+  ] as const)(
+    "rejects a legacy %s instead of inventing its execution authority (%s)",
+    async (_record, migration, legacy, unchanged) => {
+      const index = indexOf(migration)
+      await withDatabase({ migrateThrough: index }, async ({ sql, context }) => {
+        await sql.unsafe(legacy)
 
-      await expect(steps[index]!.up(context)).rejects.toThrow()
-      for (const table of unchanged) {
-        const columns = await readTableColumns(sql, table)
-        expect(columns.length).toBeGreaterThan(0)
-        expect(columns).not.toContain("execution_id")
-      }
-    })
-  })
+        await expect(steps[index]!.up(context)).rejects.toThrow()
+        for (const table of unchanged) {
+          const columns = await readTableColumns(sql, table)
+          expect(columns.length).toBeGreaterThan(0)
+          expect(columns).not.toContain("execution_id")
+        }
+      })
+    }
+  )
 
   test("untracked existing schema collides and rolls back without conversion", async () => {
     await withDatabase({}, async ({ storage, sql }) => {

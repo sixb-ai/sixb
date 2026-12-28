@@ -1,6 +1,6 @@
 import type { CommandResult, Sandbox } from "@sixb/core"
 import type { JsonObject, JsonValue, ModelTool } from "@sixb/core/models"
-import type { BackgroundCommandState, BackgroundCommands } from "../background-commands"
+import type { BackgroundCommands, BackgroundCommandState } from "../background-commands"
 import { commandDirectory, loginShell } from "../login-shell"
 import { agentToolErrorText } from "../model-adapters"
 import type { AgentSandboxHandle } from "../sandbox-handle"

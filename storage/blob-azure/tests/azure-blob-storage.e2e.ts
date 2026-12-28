@@ -2,8 +2,8 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { randomUUID } from "node:crypto"
 import { BlobServiceClient, BlockBlobClient } from "@azure/storage-blob"
 import {
-  BlobStorageError,
   blobIdFromDigest,
+  BlobStorageError,
   computeBlobDigest,
   supportsDirectUpload,
 } from "@sixb/core/blob-storage/server"

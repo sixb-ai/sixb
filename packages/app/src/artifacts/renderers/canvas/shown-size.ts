@@ -3,10 +3,10 @@ import {
   clampSize,
   isScreen,
   type PageSize,
-  type SizeName,
-  type SnappedSize,
   sameSize,
+  type SizeName,
   sizeSuggestions,
+  type SnappedSize,
 } from "./page-size"
 
 /** A common screen's width the reader chose, and whether each board shows its full page at it. */

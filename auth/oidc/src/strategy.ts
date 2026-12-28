@@ -16,9 +16,9 @@ import type {
   ProfileField,
 } from "@sixb/core/auth/strategy"
 import {
-  SignInRefusedError,
   signInAvatarUrl,
   signInDisplayName,
+  SignInRefusedError,
   type UserIdentityRecord,
 } from "@sixb/core/auth/strategy"
 import { type AuthStorage, AuthStorageError } from "@sixb/core/storage"

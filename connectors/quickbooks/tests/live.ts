@@ -1,5 +1,5 @@
 import { writeFile } from "node:fs/promises"
-import { QuickBooksApiError, type QuickBooksRevision, quickbooks } from "../src"
+import { quickbooks, QuickBooksApiError, type QuickBooksRevision } from "../src"
 
 const mode = process.env.QUICKBOOKS_LIVE
 if (
