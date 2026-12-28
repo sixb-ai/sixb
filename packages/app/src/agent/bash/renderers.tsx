@@ -1,6 +1,7 @@
 import { MiniSparkline } from "@sixb/ui/components"
 import { useLocale } from "@sixb/ui/lib/i18n"
 import { cn } from "@sixb/ui/lib/utils"
+import { groupRefId, projectGroupLabel, useProjectGroups } from "../../pages/project-groups"
 import { formatRelativeTime } from "../format"
 import { useAgentMessages } from "../i18n"
 import { useThreadNavigation } from "../thread-navigation"
@@ -144,13 +145,18 @@ export function FacetsView({ parsed }: CommandViewProps) {
   const messages = useAgentMessages()
   const facets =
     isRecord(parsed.json) && Array.isArray(parsed.json.facets) ? parsed.json.facets : null
-  if (!facets) return <StructuredDataView parsed={parsed} />
-
-  const populated = facets.filter(
+  const populated = (facets ?? []).filter(
     (facet): facet is Record<string, unknown> =>
       isRecord(facet) && Array.isArray(facet.buckets) && facet.buckets.length > 0
   )
+  const { byId: groups } = useProjectGroups(populated.some(countsGroups))
+  if (!facets) return <StructuredDataView parsed={parsed} />
   if (populated.length === 0) return <Empty message={messages.results.noBreakdown} />
+
+  const valueLabel = (value: unknown) => {
+    const group = groups.get(groupRefId(value) ?? "")
+    return group ? projectGroupLabel(group) : formatValue(value, messages.bash)
+  }
 
   return (
     <div className="space-y-3">
@@ -168,7 +174,7 @@ export function FacetsView({ parsed }: CommandViewProps) {
                 return (
                   <div key={bucketIndex} className="flex items-center gap-2">
                     <span className="w-28 shrink-0 truncate text-foreground">
-                      {formatValue(bucket.value, messages.bash)}
+                      {valueLabel(bucket.value)}
                     </span>
                     <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
                       <span
@@ -188,6 +194,11 @@ export function FacetsView({ parsed }: CommandViewProps) {
       })}
     </div>
   )
+}
+
+function countsGroups(facet: Record<string, unknown>): boolean {
+  const buckets = Array.isArray(facet.buckets) ? facet.buckets : []
+  return buckets.some((bucket) => isRecord(bucket) && groupRefId(bucket.value) !== null)
 }
 
 /** `sixb telemetry history` — latest value plus a clean sparkline. */

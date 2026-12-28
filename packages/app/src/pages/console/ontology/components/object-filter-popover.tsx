@@ -14,6 +14,7 @@ import {
 import { cn } from "@sixb/ui/lib/utils"
 import { Check, Plus } from "lucide-react"
 import { useEffect, useState } from "react"
+import { useProjectGroups } from "../../../project-groups"
 import { formatCount, formatValue } from "../lib/format-value"
 import {
   arrayItemSchema,
@@ -25,7 +26,9 @@ import {
   getQuickFilterValues,
   isBooleanSchema,
   isDateSchema,
+  isGroupSchema,
   isNumberSchema,
+  namesGroups,
   operatorLabels,
   operatorRequiresValue,
   parseValueForSchema,
@@ -47,6 +50,7 @@ export function ObjectFilterPopover({
   onAddFilter: (filter: QueryFilter) => void
 }) {
   const [open, setOpen] = useState(false)
+  const { groups } = useProjectGroups(properties.some(namesGroups))
   const [propertyId, setPropertyId] = useState(properties[0]?.id ?? "")
   const selectedProperty = properties.find((property) => property.id === propertyId)
   const operatorOptions = selectedProperty ? getOperatorsForProperty(selectedProperty) : []
@@ -83,13 +87,13 @@ export function ObjectFilterPopover({
     ? parseValueForSchema(valueSchema, rawValue)
     : ({ ok: true, value: undefined } as const)
   const quickValues = selectedProperty
-    ? getQuickFilterValues(selectedProperty, valueSchema, facetResults).filter(
+    ? getQuickFilterValues(selectedProperty, valueSchema, facetResults, groups).filter(
         (option) => !filterHasValue(filters, selectedProperty.id, option.value)
       )
     : []
   const quickValuesOnly = Boolean(
     valueSchema &&
-      (enumValues(valueSchema) || isBooleanSchema(valueSchema)) &&
+      (enumValues(valueSchema) || isBooleanSchema(valueSchema) || isGroupSchema(valueSchema)) &&
       quickValues.length > 0
   )
   const canAdd = Boolean(
@@ -202,7 +206,7 @@ export function ObjectFilterPopover({
                 <div className="flex flex-wrap gap-1.5">
                   {quickValues.map((option) => (
                     <button
-                      key={String(option.value)}
+                      key={formatValue(option.value)}
                       type="button"
                       className="inline-flex h-8 items-center gap-1.5 rounded-full bg-muted px-3 text-sm text-foreground transition-colors hover:bg-foreground hover:text-background"
                       onClick={() => addFilter({ value: option.value })}

@@ -148,6 +148,37 @@ describe("action params", () => {
     })
   })
 
+  // Regression proof: drop the `groupRefs` case from describeActionParamInput and a list of groups
+  // is a JSON field, sent as bare ids.
+  test("sends one group id, or a list of them, as group references", () => {
+    const group = (id: string) => ({ type: "group", id })
+    const one = actionWithParam({ id: "team", name: "Team", schema: "groupRef", required: true })
+    const many = actionWithParam({
+      id: "teams",
+      name: "Teams",
+      schema: { type: "array", items: "groupRef" },
+      required: true,
+    })
+
+    expect(buildActionParams(one, { team: " support " }).params).toEqual({ team: group("support") })
+    expect(buildActionParams(many, { teams: '["support","field"]' })).toEqual({
+      params: { teams: [group("support"), group("field")] },
+      errors: {},
+    })
+    // Emptied on purpose is an empty list; left alone, a required field is missing.
+    expect(buildActionParams(many, { teams: "[]" }).params).toEqual({ teams: [] })
+    expect(buildActionParams(many, { teams: "" }).errors).toEqual({ teams: "Required." })
+
+    const share: ObjectAction = {
+      id: "share",
+      params: { team: { type: "groupRef" }, teams: { type: "groupRefs", required: true } },
+    }
+    expect(buildObjectActionParams(share, { team: "field", teams: '["support"]' }).params).toEqual({
+      team: group("field"),
+      teams: [group("support")],
+    })
+  })
+
   // Regression proof: drop the `artifactRef` case from describeActionParamInput and the id is sent
   // as a plain string, which the action refuses.
   test("sends an artifact id as an artifact reference", () => {

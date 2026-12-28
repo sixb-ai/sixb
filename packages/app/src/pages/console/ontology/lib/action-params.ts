@@ -5,6 +5,7 @@ import type {
 } from "@sixb/client"
 import { isFileRef } from "@sixb/core/blob-storage"
 import { normalizeDecimalValue } from "@sixb/core/ontology"
+import { groupRefsFromFormValue } from "./group-ids"
 
 type ActionCatalogItem = ListActionsResponse[number]
 type ActionParam = ActionCatalogItem["params"][number]
@@ -28,6 +29,8 @@ export type ActionParamInputDescriptor =
   | { kind: "boolean" }
   | { kind: "fileRef" }
   | { kind: "userRef" }
+  | { kind: "groupRef" }
+  | { kind: "groupRefs" }
   | { kind: "artifactRef" }
   | { kind: "json" }
   | { kind: "enum"; values: readonly unknown[]; valueType: "string" | "integer" }
@@ -120,6 +123,7 @@ export function describeActionParamInput(schema: unknown): ActionParamInputDescr
     return { kind: "fileRef" }
   }
   if (resolved === "userRef") return { kind: "userRef" }
+  if (resolved === "groupRef") return { kind: "groupRef" }
   if (resolved === "artifactRef") return { kind: "artifactRef" }
   if (isRecord(resolved)) {
     if (resolved.type === "objectRef" && typeof resolved.objectTypeId === "string") {
@@ -131,6 +135,9 @@ export function describeActionParamInput(schema: unknown): ActionParamInputDescr
         values: resolved.values,
         valueType: resolved.valueType === "integer" ? "integer" : "string",
       }
+    }
+    if (resolved.type === "array" && resolveSchemaForForm(resolved.items) === "groupRef") {
+      return { kind: "groupRefs" }
     }
     if (resolved.type === "valueTypeRef") {
       return { kind: "json" }
@@ -159,6 +166,8 @@ function parseObjectActionParamValue(param: ObjectActionParam, rawValue: string)
     return fileRef
   }
   if (param.type === "userRef") return userRefFromId(rawValue)
+  if (param.type === "groupRef") return groupRefFromId(rawValue)
+  if (param.type === "groupRefs") return groupRefsFromFormValue(rawValue)
   if (param.type === "artifactRef") return artifactRefFromId(rawValue)
   return rawValue
 }
@@ -201,6 +210,10 @@ function parseActionParamValue(param: ActionParam, rawValue: string): unknown {
       return { objectTypeId: input.objectTypeId, primaryId: rawValue }
     case "userRef":
       return userRefFromId(rawValue)
+    case "groupRef":
+      return groupRefFromId(rawValue)
+    case "groupRefs":
+      return groupRefsFromFormValue(rawValue)
     case "artifactRef":
       return artifactRefFromId(rawValue)
     case "text":
@@ -211,6 +224,11 @@ function parseActionParamValue(param: ActionParam, rawValue: string): unknown {
 /** The form holds a user id; the request carries the reference. */
 function userRefFromId(id: string): { type: "user"; id: string } {
   return { type: "user", id }
+}
+
+/** The form holds a group id; the request carries the reference. */
+function groupRefFromId(id: string): { type: "group"; id: string } {
+  return { type: "group", id }
 }
 
 /** The form holds an artifact id, as the picker chose it; the request carries the reference. */

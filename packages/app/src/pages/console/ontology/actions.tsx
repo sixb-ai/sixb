@@ -67,6 +67,7 @@ import {
   parseFileRefFormValue,
   stringifyFileRefFormValue,
 } from "./components/file-ref-upload-field"
+import { GroupField } from "./components/group-picker"
 import { UserPicker } from "./components/user-picker"
 import { useAppBranch, WritebackNotice } from "./components/writeback-notice"
 import {
@@ -756,6 +757,17 @@ function ActionParamFields({
                 id={fieldId}
                 value={value}
                 onChange={(artifactId) => onChange(param.id, artifactId)}
+                required={fieldRequired}
+                disabled={fieldDisabled}
+                aria-describedby={errors[param.id] ? `${fieldId}-error` : undefined}
+              />
+            ) : input.kind === "groupRef" || input.kind === "groupRefs" ? (
+              <GroupField
+                many={input.kind === "groupRefs"}
+                aria-label={param.name}
+                id={fieldId}
+                value={value}
+                onChange={(groups) => onChange(param.id, groups)}
                 required={fieldRequired}
                 disabled={fieldDisabled}
                 aria-describedby={errors[param.id] ? `${fieldId}-error` : undefined}

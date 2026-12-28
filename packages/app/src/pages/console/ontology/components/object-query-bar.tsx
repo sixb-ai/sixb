@@ -15,6 +15,7 @@ import {
   type QueryMatchMode,
   type QueryProperty,
 } from "../lib/object-query"
+import { useValueLabel } from "../lib/use-value-label"
 
 export function ObjectQueryBar({
   filters,
@@ -37,6 +38,8 @@ export function ObjectQueryBar({
   onRemoveFilter: (filterId: string) => void
   onMatchModeChange: (mode: QueryMatchMode) => void
 }) {
+  const valueLabel = useValueLabel(propertiesById)
+
   return (
     <div className="mt-3 space-y-3">
       {filters.length > 0 ? (
@@ -75,10 +78,10 @@ export function ObjectQueryBar({
 
           {filters.map((filter) => (
             <Badge key={filter.id} variant="secondary" className="gap-1 rounded-full px-2.5 py-1">
-              <span>{describeFilter(filter, propertiesById)}</span>
+              <span>{describeFilter(filter, propertiesById, valueLabel)}</span>
               <button
                 type="button"
-                aria-label={`Remove ${describeFilter(filter, propertiesById)}`}
+                aria-label={`Remove ${describeFilter(filter, propertiesById, valueLabel)}`}
                 className="rounded-full text-muted-foreground hover:text-foreground"
                 onClick={() => onRemoveFilter(filter.id)}
               >
@@ -115,6 +118,7 @@ function FacetSuggestions({
   loading: boolean
   onAddFilter: (filter: QueryFilter) => void
 }) {
+  const valueLabel = useValueLabel(propertiesById)
   const suggestions = facetResults
     .flatMap((facet) => {
       const property = propertiesById.get(facet.propertyId)
@@ -160,7 +164,7 @@ function FacetSuggestions({
             }
           >
             <span>
-              {getPropertyLabel(property)}: {formatValue(bucket.value)}
+              {getPropertyLabel(property)}: {valueLabel(bucket.value)}
             </span>
             <span className="tabular-nums text-muted-foreground">{formatCount(bucket.count)}</span>
           </button>
