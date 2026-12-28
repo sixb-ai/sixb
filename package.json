@@ -1,7 +1,7 @@
 {
   "name": "sixb-monorepo",
   "private": true,
-  "packageManager": "bun@1.4.4",
+  "packageManager": "bun@1.5.0",
   "workspaces": [
     "apps/*",
     "auth/*",
@@ -53,13 +53,13 @@
     "ui:add": "bun --filter @sixb/ui shadcn:add"
   },
   "overrides": {
-    "@types/bun": "1.4.4",
+    "@types/bun": "1.5.0",
     "tldts-core": "7.4.21"
   },
   "devDependencies": {
     "@biomejs/biome": "2.4.6",
     "@types/bun": "latest",
-    "bun": "1.4.4",
+    "bun": "1.5.0",
     "typescript": "^5.7.0"
   }
 }

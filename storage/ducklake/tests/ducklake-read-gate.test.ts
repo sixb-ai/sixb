@@ -82,7 +82,7 @@ describe("maintenance beside reads that stay open", () => {
   }
 
   async function advance(ms: number): Promise<void> {
-    jest.advanceTimersByTime(ms)
+    await jest.advanceTimersByTimeAsync(ms)
     await settle()
   }
 

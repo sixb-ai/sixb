@@ -1,7 +1,26 @@
-import { afterEach, beforeEach, expect, jest, spyOn, test } from "bun:test"
+import { afterEach, beforeEach, expect, jest, mock, spyOn, test } from "bun:test"
 import { SandboxNotRunningError, type SandboxRequestCredential } from "@sixb/core/sandboxes"
 import { type AzureSandboxClient, AzureSandboxRequestError } from "../src/azure-client"
 import { AzureSandbox } from "../src/azure-sandbox"
+
+// The lifecycle waits through node:timers/promises, which fake timers leave alone. Wait on the global
+// timer instead, so these tests drive every poll.
+mock.module("node:timers/promises", () => ({
+  setTimeout: (ms: number, value: unknown, options?: { signal?: AbortSignal }) =>
+    new Promise((resolve, reject) => {
+      const signal = options?.signal
+      const abort = () => {
+        clearTimeout(timer)
+        reject(signal?.reason)
+      }
+      const timer = setTimeout(() => {
+        signal?.removeEventListener("abort", abort)
+        resolve(value)
+      }, ms)
+      if (signal?.aborted) abort()
+      else signal?.addEventListener("abort", abort, { once: true })
+    }),
+}))
 
 // Azure stops a sandbox nothing used for a while and refuses its guest requests until it runs
 // again. These cases drive a fake Azure that can be stopped and resumed like the real one.
@@ -152,7 +171,7 @@ async function onFakeTime<T>(work: Promise<T>, stepMs: number): Promise<T> {
   })
   for (let step = 0; step < 10_000 && !done; step++) {
     await settle()
-    if (!done) jest.advanceTimersByTime(stepMs)
+    if (!done) await jest.advanceTimersByTimeAsync(stepMs)
   }
   return result
 }
@@ -509,10 +528,10 @@ test("a resume Azure accepted while the sandbox stays stopped is sent once a pol
   for (let step = 1; step <= 4; step++) {
     await settle()
     expect(fixture.count("resume")).toBe(step)
-    jest.advanceTimersByTime(20)
+    await jest.advanceTimersByTimeAsync(20)
   }
 
-  jest.advanceTimersByTime(100)
+  await jest.advanceTimersByTimeAsync(100)
   expect(String(await run)).toContain("Azure resume timed out after 100ms (last Stopped).")
 })
 

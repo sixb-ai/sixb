@@ -15,7 +15,7 @@ type HeartbeatWrite = Parameters<MaintenanceHeartbeat["write"]>[0]
 
 /** Advances the faked clock and lets what the timers started run its continuations. */
 async function advance(ms: number): Promise<void> {
-  jest.advanceTimersByTime(ms)
+  await jest.advanceTimersByTimeAsync(ms)
   await flush()
 }
 
@@ -110,7 +110,6 @@ describe("MaintenanceLoop", () => {
     expect(jest.getTimerCount()).toBe(1)
 
     await advance(10 * SECOND)
-    await advance(0)
 
     expect(jest.getTimerCount()).toBe(1)
     expect(quick.runs).toBeGreaterThan(slow.runs)

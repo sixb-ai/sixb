@@ -399,10 +399,10 @@ describe("bound Sixb object reads", () => {
     await sixb.objects(Invoice).upsert({ properties: { id: "i1" } })
     const scoped = bindPrincipal(host, contextFor(host, ["commercial"]))
 
-    expect(scoped.objects(Invoice).list()).rejects.toThrow(AuthorizationError)
-    expect(scoped.objects(Invoice).get("i1")).rejects.toThrow(AuthorizationError)
-    expect(scoped.objects(Invoice).byId("i1").get()).rejects.toThrow(AuthorizationError)
-    expect(scoped.objects(Invoice).query().list()).rejects.toThrow(AuthorizationError)
+    await expect(scoped.objects(Invoice).list()).rejects.toThrow(AuthorizationError)
+    await expect(scoped.objects(Invoice).get("i1")).rejects.toThrow(AuthorizationError)
+    await expect(scoped.objects(Invoice).byId("i1").get()).rejects.toThrow(AuthorizationError)
+    await expect(scoped.objects(Invoice).query().list()).rejects.toThrow(AuthorizationError)
   })
 
   test("queries require every touched type, not just the result type", async () => {
@@ -413,7 +413,7 @@ describe("bound Sixb object reads", () => {
     // Starts at Invoice and ends at viewable Contract — still requires can.view(Invoice).
     const query = scoped.objects(Invoice).query()
 
-    expect(query.list()).rejects.toThrow(AuthorizationError)
+    await expect(query.list()).rejects.toThrow(AuthorizationError)
   })
 
   test("typed and dynamic listLinks share endpoint filtering", async () => {
@@ -535,7 +535,9 @@ describe("bound Sixb cross-type list", () => {
     const { host } = await createSeededRuntime()
     const scoped = bindPrincipal(host, contextFor(host, ["commercial"]))
 
-    expect(scoped.objects.list({ objectTypeIds: ["invoice"] })).rejects.toThrow(AuthorizationError)
+    await expect(scoped.objects.list({ objectTypeIds: ["invoice"] })).rejects.toThrow(
+      AuthorizationError
+    )
     expect(
       (await scoped.objects.list({ objectTypeIds: ["contract"] })).objects.map(
         (row) => row.primaryId
@@ -572,7 +574,7 @@ describe("bound Sixb actions", () => {
       requestId: "request_denied_action",
       correlationId: "correlation_denied_action",
     })
-    expect(
+    await expect(
       viewerOnly.objects(Invoice).requestAction({
         id: "i1",
         actionId: "archive-invoice",
@@ -590,7 +592,7 @@ describe("bound Sixb actions", () => {
     const senderOnly = bindPrincipal(host, contextFor(host, ["ops"]))
     expect(senderOnly.actions.list()).toEqual([])
     expect(senderOnly.actions.getById("send-contract")).toBeNull()
-    expect(
+    await expect(
       senderOnly.objects(Contract).requestAction({ id: "c1", actionId: "send-contract" })
     ).rejects.toThrow(AuthorizationError)
   })
@@ -831,7 +833,7 @@ describe("bound Sixb operational access", () => {
 
     const operator = bindPrincipal(host, contextFor(host, ["commercial"]))
     await expect(operator.workflows.runs.listNodes(result.runId)).resolves.toBeNull()
-    expect(operator.workflows.requestById(input)).rejects.toThrow(AuthorizationError)
+    await expect(operator.workflows.requestById(input)).rejects.toThrow(AuthorizationError)
   })
 
   test("event visibility is derived from grants", async () => {
@@ -886,7 +888,7 @@ describe("bound Sixb operational access", () => {
     // to the agents used by its implementation.
     expect(workflowOnlyPrincipal.agent.get()).toBeNull()
     expect(workflowOnlyPrincipal.agent.get()).toBeNull()
-    expect(
+    await expect(
       workflowOnlyPrincipal.agent.runs.request({
         text: "Review this contract.",
       })
@@ -911,8 +913,10 @@ describe("bound Sixb operational access", () => {
     expect(pipeline.runId).toStartWith("run_")
 
     // An existing definition the principal may not run is forbidden, not missing.
-    expect(runner.syncs.request({ syncId: "sync-invoices" })).rejects.toThrow(AuthorizationError)
-    expect(runner.pipelines.request({ pipelineId: "invoice-pipeline" })).rejects.toThrow(
+    await expect(runner.syncs.request({ syncId: "sync-invoices" })).rejects.toThrow(
+      AuthorizationError
+    )
+    await expect(runner.pipelines.request({ pipelineId: "invoice-pipeline" })).rejects.toThrow(
       AuthorizationError
     )
   })
@@ -995,7 +999,7 @@ describe("bound Sixb operational access", () => {
     expect(stored).not.toHaveProperty("usage")
 
     const operator = bindPrincipal(host, contextFor(host, ["commercial"]))
-    expect(
+    await expect(
       operator.agent.runs.request({
         text: "Summarize this account.",
       })
@@ -1117,7 +1121,7 @@ describe("bound Sixb object writes", () => {
     await sixb.objects(Contract).upsert({ properties: { id: "c1" } })
 
     const viewer = bindPrincipal(host, contextFor(host, ["commercial"]))
-    expect(viewer.objects(Contract).byId("c1").delete()).rejects.toThrow(AuthorizationError)
+    await expect(viewer.objects(Contract).byId("c1").delete()).rejects.toThrow(AuthorizationError)
 
     const editor = bindPrincipal(host, contextFor(host, ["editors"]))
     await editor.objects(Contract).byId("c1").delete()
@@ -1156,7 +1160,7 @@ describe("bound Sixb link writes", () => {
     await sixb.objects(Invoice).upsert({ properties: { id: "i1" } })
     const scoped = bindPrincipal(host, contextFor(host, ["blind-linkers"]))
 
-    expect(
+    await expect(
       scoped.objects(Invoice).upsertLink({
         sourceId: "i1",
         linkId: "contract",
@@ -1173,7 +1177,7 @@ describe("bound Sixb link writes", () => {
     await sixb.objects(Invoice).upsert({ properties: { id: "i1" } })
     const scoped = bindPrincipal(host, contextFor(host, ["blind-linkers"]))
 
-    expect(
+    await expect(
       scoped.objects.upsertLinkBatch([
         {
           objectTypeId: "invoice",
@@ -1237,7 +1241,7 @@ describe("bound Sixb telemetry appends", () => {
       propertyId: "temperature",
     })
     expect(stored).toHaveLength(1)
-    expect(scoped.objects(Contract).byId("c1").get()).rejects.toThrow(AuthorizationError)
+    await expect(scoped.objects(Contract).byId("c1").get()).rejects.toThrow(AuthorizationError)
   })
 })
 

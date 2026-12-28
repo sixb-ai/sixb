@@ -50,15 +50,16 @@ function compilerIn(root: string, timeoutMs: number) {
   })
 }
 
+/** A CLI that hangs. The timer keeps it alive: Bun ends a process that awaits nothing pending. */
+const NEVER_FINISHES = "setInterval(() => {}, 60_000)\nawait new Promise(() => {})\n"
+
 describe("createTailwindCssCompiler bounds", () => {
   test("kills a build that never finishes and says so", async () => {
     // Unbounded, a wedged CLI held `sixb dev` open forever, and `stop()` awaited the same
     // build — so shutdown hung with it and the only way out was killing the terminal.
-    const root = await projectWithFakeTailwind("await new Promise(() => {})\n")
+    const root = await projectWithFakeTailwind(NEVER_FINISHES)
     const compiler = compilerIn(root, 25)
 
-    // Caught rather than `expect().rejects`: without the bound this build never settles, and the
-    // test should then fail at its own timeout instead of stalling the run.
     const error = await compiler.compile().catch((caught) => caught)
     expect(error).toBeInstanceOf(Error)
     expect(error.message).toContain(
@@ -69,7 +70,7 @@ describe("createTailwindCssCompiler bounds", () => {
   }, 10_000)
 
   test("stop() does not wait out the timeout for a build in flight", async () => {
-    const root = await projectWithFakeTailwind("await new Promise(() => {})\n")
+    const root = await projectWithFakeTailwind(NEVER_FINISHES)
     const compiler = compilerIn(root, 30_000)
 
     const build = compiler.compile()
