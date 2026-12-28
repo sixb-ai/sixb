@@ -48,7 +48,7 @@
     },
     "auth/oidc": {
       "name": "@sixb/auth-oidc",
-      "version": "0.2.3",
+      "version": "0.2.4",
       "dependencies": {
         "openid-client": "^6.8.4",
       },
@@ -63,7 +63,7 @@
     },
     "broker/nats": {
       "name": "@sixb/broker-nats",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "dependencies": {
         "@nats-io/jetstream": "^3.3.1",
         "@nats-io/nats-core": "^3.3.1",
@@ -80,7 +80,7 @@
     },
     "broker/redis": {
       "name": "@sixb/broker-redis",
-      "version": "0.2.5",
+      "version": "0.2.6",
       "devDependencies": {
         "@sixb/core": "workspace:*",
         "@types/bun": "latest",
@@ -92,7 +92,7 @@
     },
     "connectors/ace-iot": {
       "name": "@sixb/connector-ace-iot",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "dependencies": {
         "@sixb/connector-rest": "workspace:^",
       },
@@ -107,7 +107,7 @@
     },
     "connectors/canva": {
       "name": "@sixb/connector-canva",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "dependencies": {
         "@sixb/connector-rest": "workspace:^",
       },
@@ -122,7 +122,7 @@
     },
     "connectors/companycam": {
       "name": "@sixb/connector-companycam",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "dependencies": {
         "@sixb/connector-rest": "workspace:^",
       },
@@ -137,7 +137,7 @@
     },
     "connectors/ctm": {
       "name": "@sixb/connector-ctm",
-      "version": "0.2.5",
+      "version": "0.2.6",
       "dependencies": {
         "@sixb/connector-rest": "workspace:^",
       },
@@ -152,7 +152,7 @@
     },
     "connectors/exa": {
       "name": "@sixb/connector-exa",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "dependencies": {
         "@sixb/connector-rest": "workspace:^",
       },
@@ -167,7 +167,7 @@
     },
     "connectors/fleetio": {
       "name": "@sixb/connector-fleetio",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "dependencies": {
         "@sixb/connector-rest": "workspace:^",
       },
@@ -182,7 +182,7 @@
     },
     "connectors/fullenrich": {
       "name": "@sixb/connector-fullenrich",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "dependencies": {
         "@sixb/connector-rest": "workspace:^",
       },
@@ -197,7 +197,7 @@
     },
     "connectors/github": {
       "name": "@sixb/connector-github",
-      "version": "0.2.5",
+      "version": "0.2.6",
       "dependencies": {
         "@octokit/webhooks-types": "^7.6.1",
         "@sixb/connector-rest": "workspace:^",
@@ -213,7 +213,7 @@
     },
     "connectors/google": {
       "name": "@sixb/connector-google",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "dependencies": {
         "@sixb/connector-rest": "workspace:^",
         "google-auth-library": "^10.9.1",
@@ -229,7 +229,7 @@
     },
     "connectors/imap": {
       "name": "@sixb/connector-imap",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "dependencies": {
         "imapflow": "^1.4.7",
       },
@@ -244,7 +244,7 @@
     },
     "connectors/linkedin": {
       "name": "@sixb/connector-linkedin",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "dependencies": {
         "@sixb/connector-rest": "workspace:^",
       },
@@ -259,7 +259,7 @@
     },
     "connectors/mercury": {
       "name": "@sixb/connector-mercury",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "dependencies": {
         "@sixb/connector-rest": "workspace:^",
       },
@@ -274,7 +274,7 @@
     },
     "connectors/meta": {
       "name": "@sixb/connector-meta",
-      "version": "0.2.8",
+      "version": "0.2.9",
       "dependencies": {
         "@sixb/connector-rest": "workspace:^",
       },
@@ -289,7 +289,7 @@
     },
     "connectors/microsoft": {
       "name": "@sixb/connector-microsoft",
-      "version": "0.2.11",
+      "version": "0.2.12",
       "dependencies": {
         "@azure/msal-node": "^6.0.0",
         "@sixb/connector-rest": "workspace:^",
@@ -305,7 +305,7 @@
     },
     "connectors/monday": {
       "name": "@sixb/connector-monday",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "dependencies": {
         "@sixb/connector-rest": "workspace:^",
       },
@@ -320,7 +320,7 @@
     },
     "connectors/notion": {
       "name": "@sixb/connector-notion",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "dependencies": {
         "@notionhq/client": "5.26.0",
         "@sixb/connector-rest": "workspace:^",
@@ -336,7 +336,7 @@
     },
     "connectors/pandadoc": {
       "name": "@sixb/connector-pandadoc",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "dependencies": {
         "@sixb/connector-rest": "workspace:^",
       },
@@ -351,7 +351,7 @@
     },
     "connectors/pennylane": {
       "name": "@sixb/connector-pennylane",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "dependencies": {
         "@sixb/connector-rest": "workspace:^",
       },
@@ -366,7 +366,7 @@
     },
     "connectors/pipedrive": {
       "name": "@sixb/connector-pipedrive",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "dependencies": {
         "@sixb/connector-rest": "workspace:^",
       },
@@ -381,7 +381,7 @@
     },
     "connectors/plaud": {
       "name": "@sixb/connector-plaud",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "dependencies": {
         "@sixb/connector-rest": "workspace:^",
       },
@@ -396,7 +396,7 @@
     },
     "connectors/projectmark": {
       "name": "@sixb/connector-projectmark",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "dependencies": {
         "@sixb/connector-rest": "workspace:^",
       },
@@ -411,7 +411,7 @@
     },
     "connectors/quickbooks": {
       "name": "@sixb/connector-quickbooks",
-      "version": "0.2.3",
+      "version": "0.2.4",
       "dependencies": {
         "@sixb/connector-rest": "workspace:^",
       },
@@ -426,7 +426,7 @@
     },
     "connectors/rest": {
       "name": "@sixb/connector-rest",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "devDependencies": {
         "@sixb/core": "workspace:*",
         "@types/bun": "latest",
@@ -438,7 +438,7 @@
     },
     "connectors/samsara": {
       "name": "@sixb/connector-samsara",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "dependencies": {
         "@sixb/connector-rest": "workspace:^",
       },
@@ -453,7 +453,7 @@
     },
     "connectors/sftp": {
       "name": "@sixb/connector-sftp",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "dependencies": {
         "ssh2": "^1.17.0",
       },
@@ -469,7 +469,7 @@
     },
     "connectors/sql": {
       "name": "@sixb/connector-sql",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "devDependencies": {
         "@sixb/core": "workspace:*",
         "@types/bun": "latest",
@@ -481,7 +481,7 @@
     },
     "connectors/stripe": {
       "name": "@sixb/connector-stripe",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "dependencies": {
         "stripe": "^22.5.0",
       },
@@ -496,7 +496,7 @@
     },
     "connectors/teamleader": {
       "name": "@sixb/connector-teamleader",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "devDependencies": {
         "@sixb/core": "workspace:*",
         "@types/bun": "latest",
@@ -508,7 +508,7 @@
     },
     "connectors/tiktok": {
       "name": "@sixb/connector-tiktok",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "dependencies": {
         "@sixb/connector-rest": "workspace:^",
       },
@@ -523,7 +523,7 @@
     },
     "connectors/unipile": {
       "name": "@sixb/connector-unipile",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "dependencies": {
         "@sixb/connector-rest": "workspace:^",
       },
@@ -538,7 +538,7 @@
     },
     "deploy/ssh": {
       "name": "@sixb/deploy-ssh",
-      "version": "0.2.14",
+      "version": "0.2.15",
       "bin": {
         "sixb-deploy-ssh": "./src/server/cli.ts",
       },
@@ -697,7 +697,7 @@
     },
     "models/anthropic": {
       "name": "@sixb/anthropic",
-      "version": "0.2.8",
+      "version": "0.2.9",
       "dependencies": {
         "@sixb/core": "workspace:^",
         "@sixb/model-protocols": "workspace:*",
@@ -709,7 +709,7 @@
     },
     "models/azure-ai-foundry": {
       "name": "@sixb/azure-ai-foundry",
-      "version": "0.2.8",
+      "version": "0.2.9",
       "dependencies": {
         "@sixb/core": "workspace:^",
         "@sixb/model-protocols": "workspace:*",
@@ -721,7 +721,7 @@
     },
     "models/protocols": {
       "name": "@sixb/model-protocols",
-      "version": "0.2.8",
+      "version": "0.2.9",
       "dependencies": {
         "@sixb/core": "workspace:^",
       },
@@ -732,7 +732,7 @@
     },
     "models/typesafe": {
       "name": "@sixb/typesafe",
-      "version": "0.2.8",
+      "version": "0.2.9",
       "dependencies": {
         "@sixb/core": "workspace:^",
         "@sixb/model-protocols": "workspace:*",
@@ -744,7 +744,7 @@
     },
     "models/vercel-ai-gateway": {
       "name": "@sixb/vercel-ai-gateway",
-      "version": "0.2.8",
+      "version": "0.2.9",
       "dependencies": {
         "@sixb/core": "workspace:^",
         "@sixb/model-protocols": "workspace:*",
@@ -756,7 +756,7 @@
     },
     "packages/agent": {
       "name": "@sixb/agent",
-      "version": "0.2.15",
+      "version": "0.2.16",
       "dependencies": {
         "@sixb/cli": "workspace:^",
         "hast-util-from-parse5": "^8.0.4",
@@ -781,7 +781,7 @@
     },
     "packages/agent-worker": {
       "name": "@sixb/agent-worker",
-      "version": "0.2.15",
+      "version": "0.2.16",
       "dependencies": {
         "@sixb/agent": "workspace:*",
       },
@@ -798,7 +798,7 @@
     },
     "packages/app": {
       "name": "@sixb/app",
-      "version": "0.2.15",
+      "version": "0.2.16",
       "dependencies": {
         "@sixb/client": "workspace:^",
         "@sixb/core": "workspace:^",
@@ -831,7 +831,7 @@
     },
     "packages/branch-worker": {
       "name": "@sixb/branch-worker",
-      "version": "0.2.15",
+      "version": "0.2.16",
       "devDependencies": {
         "@sixb/core": "workspace:*",
         "@types/bun": "latest",
@@ -843,7 +843,7 @@
     },
     "packages/cli": {
       "name": "@sixb/cli",
-      "version": "0.2.14",
+      "version": "0.2.15",
       "bin": {
         "sixb": "./src/bin/sixb",
       },
@@ -854,7 +854,7 @@
     },
     "packages/client": {
       "name": "@sixb/client",
-      "version": "0.2.14",
+      "version": "0.2.15",
       "dependencies": {
         "@sixb/core": "workspace:^",
       },
@@ -881,7 +881,7 @@
     },
     "packages/core": {
       "name": "@sixb/core",
-      "version": "0.2.15",
+      "version": "0.2.16",
       "dependencies": {
         "mdast-util-from-markdown": "2.0.3",
         "mdast-util-gfm": "3.1.0",
@@ -904,7 +904,7 @@
     },
     "packages/create-sixb": {
       "name": "create-sixb",
-      "version": "0.2.14",
+      "version": "0.2.15",
       "bin": {
         "create-sixb": "./dist/index.js",
       },
@@ -933,7 +933,7 @@
     },
     "packages/lake-worker": {
       "name": "@sixb/lake-worker",
-      "version": "0.2.15",
+      "version": "0.2.16",
       "devDependencies": {
         "@sixb/core": "workspace:*",
         "@types/bun": "latest",
@@ -945,7 +945,7 @@
     },
     "packages/orchestrator": {
       "name": "@sixb/orchestrator",
-      "version": "0.2.15",
+      "version": "0.2.16",
       "devDependencies": {
         "@sixb/core": "workspace:*",
         "@types/bun": "latest",
@@ -957,7 +957,7 @@
     },
     "packages/pipeline-worker": {
       "name": "@sixb/pipeline-worker",
-      "version": "0.2.15",
+      "version": "0.2.16",
       "devDependencies": {
         "@sixb/core": "workspace:*",
         "@types/bun": "latest",
@@ -969,7 +969,7 @@
     },
     "packages/projection-worker": {
       "name": "@sixb/projection-worker",
-      "version": "0.2.15",
+      "version": "0.2.16",
       "devDependencies": {
         "@sixb/core": "workspace:*",
         "@types/bun": "latest",
@@ -981,7 +981,7 @@
     },
     "packages/render-worker": {
       "name": "@sixb/render-worker",
-      "version": "0.2.15",
+      "version": "0.2.16",
       "devDependencies": {
         "@sixb/core": "workspace:*",
         "@sixb/sandboxes-local": "workspace:*",
@@ -994,7 +994,7 @@
     },
     "packages/server": {
       "name": "@sixb/server",
-      "version": "0.2.15",
+      "version": "0.2.16",
       "dependencies": {
         "@elysiajs/cors": "^1.2.0",
         "@elysiajs/openapi": "^1.4.16",
@@ -1021,7 +1021,7 @@
     },
     "packages/sixb": {
       "name": "@sixb/sixb",
-      "version": "0.2.15",
+      "version": "0.2.16",
       "bin": {
         "sixb": "./src/index.ts",
       },
@@ -1056,7 +1056,7 @@
     },
     "packages/sync-worker": {
       "name": "@sixb/sync-worker",
-      "version": "0.2.15",
+      "version": "0.2.16",
       "devDependencies": {
         "@sixb/core": "workspace:*",
         "@types/bun": "latest",
@@ -1115,7 +1115,7 @@
     },
     "packages/workflow-worker": {
       "name": "@sixb/workflow-worker",
-      "version": "0.2.15",
+      "version": "0.2.16",
       "devDependencies": {
         "@sixb/core": "workspace:*",
         "@types/bun": "latest",
@@ -1170,7 +1170,7 @@
     },
     "sandboxes/local": {
       "name": "@sixb/sandboxes-local",
-      "version": "0.2.12",
+      "version": "0.2.13",
       "devDependencies": {
         "@sixb/core": "workspace:*",
         "@types/bun": "latest",
@@ -1182,7 +1182,7 @@
     },
     "sandboxes/smolvm": {
       "name": "@sixb/sandboxes-smolvm",
-      "version": "0.2.13",
+      "version": "0.2.14",
       "devDependencies": {
         "@sixb/core": "workspace:*",
         "@types/bun": "latest",
@@ -1194,7 +1194,7 @@
     },
     "sandboxes/vercel": {
       "name": "@sixb/sandboxes-vercel",
-      "version": "0.2.13",
+      "version": "0.2.14",
       "dependencies": {
         "@vercel/sandbox": "^2.3.0",
       },
@@ -1256,7 +1256,7 @@
     },
     "storage/ducklake": {
       "name": "@sixb/ducklake",
-      "version": "0.2.14",
+      "version": "0.2.15",
       "dependencies": {
         "@duckdb/node-api": "2.0.1-r.1",
       },
@@ -1284,7 +1284,7 @@
     },
     "storage/pg": {
       "name": "@sixb/pg",
-      "version": "0.2.15",
+      "version": "0.2.16",
       "dependencies": {
         "postgres": "^4.3.0",
       },
@@ -1299,7 +1299,7 @@
     },
     "storage/sqlite": {
       "name": "@sixb/sqlite",
-      "version": "0.2.15",
+      "version": "0.2.16",
       "dependencies": {
         "sqlite-vec": "0.1.9",
       },

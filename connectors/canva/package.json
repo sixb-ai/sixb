@@ -1,6 +1,6 @@
 {
   "name": "@sixb/connector-canva",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Canva designs, exports, comments, assets, folders and brand templates connector for Sixb",
   "keywords": [
     "sixb",

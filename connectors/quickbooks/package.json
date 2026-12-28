@@ -1,6 +1,6 @@
 {
   "name": "@sixb/connector-quickbooks",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "QuickBooks Online Accounting API connector for Sixb",
   "keywords": [
     "sixb",

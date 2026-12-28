@@ -2,7 +2,47 @@
 
 Sixb packages are versioned independently. Each release entry names the packages that shipped.
 
-## Unreleased
+## 2026-12-27 — Sixb 0.2.18
+
+0.2.18 keeps events and logs in the project's storage, so a deployment no longer needs Redis or NATS.
+Projections apply a version in small commits beside your edits, and workers start queued work at once
+and run several at a time. Each run of a branch has its own copy of production's data,
+`sixb deploy --preview` deploys one beside production, and artifacts open in tabs beside the chat.
+
+### Breaking changes
+
+- Previews that run in a sandbox are gone, and `sixb deploy --preview` takes their place
+  ([Deploy previews](docs/deployment/servers.md#deploy-previews-of-git-branches)). Delete your
+  branches before you upgrade (`sixb branches delete <name>`): a sandbox your provider kept for one
+  is no longer deleted by Sixb.
+  - `sixb branches create`, `start`, `stop` and `refresh` are gone, with `sixb.branches.create`,
+    `start`, `stop`, `refresh`, and `POST /api/branches`, `/start`, `/stop` and `/refresh`.
+    `sixb preview` opens what is deployed.
+  - `source` takes `repository` alone: remove `path`, and set `previewDomain` as `previews.domain`
+    in `sixb.deploy.ts`. Its wildcard DNS record now points at the previews' server.
+  - `BranchWorker` takes `concurrency` alone.
+  - A sandbox provider no longer implements `ports`, `start`, `url`, `keepAlive`, `sharesHost`,
+    `runsBranches`, `servesOnLoopback`, `forwardsRequestCredentials` and `destroy`.
+- `sixb dev --branch --take-over` is gone: your copy is yours. `sixb preview` always opens the
+  deployed preview; add `--local` to open the branch `sixb dev --branch` runs on this computer.
+- `sixb.branches` lists each branch's `copies` instead of its state, `data` and `attachment`, and
+  `POST /api/branches/attach` gives way to `/api/branches/copies`. A branch runs with the `sixb` of
+  its own code: deploy production first, then bring the branches still open up to date with it.
+- A provider that implements `Branches<T>` takes the copy's login in `create` and `open`, and the
+  storage's `create` may return one.
+- PostgreSQL 14 is the oldest version supported.
+- Remove `maxStreamingReads` from your `DuckLakeStorage` options: it is gone.
+  `maxConcurrentOperations` limits reads and writes together.
+- `sixb.events.emit` takes the events alone: drop its second argument, `{ source }`.
+- Remove `ontologyMaintenance.publishedOutboxRetentionMs` from `createSixb`: it is gone.
+- `GET /api/status` no longer has `maintenance.outbox`: point your alerts at `status`, or at
+  `events`, which says how far the orchestrator is behind and is null when events start nothing.
+- `onError` contexts lose a few fields. `event.delivery.failed` no longer has `attempts` and
+  `eventIds`: `eventTypes` names what was lost, and nothing tries again. `orchestrator.events.missed`
+  has `target`, such as `pipeline:daily-sales`, instead of `eventType`.
+- An Action's effects get at most 5,000 of the links that came or went with an object in
+  `commit.changes.links`. `commit.changes.omittedLinks` counts the others, whose events are there as
+  before.
 
 ### Highlights
 
@@ -65,6 +105,24 @@ Sixb packages are versioned independently. Each release entry names the packages
 - The agent keeps a sub-agent's question in the conversation, where it read it. Each request then
   starts with exactly what the one before sent, so the provider's prompt cache holds, instead of
   being lost from that point on.
+- Each artifact, file and sub-agent opens in a tab of its own beside the chat. A tab keeps its place
+  while another shows, asks before it closes on unsaved changes, and comes back on a reload. In the
+  chat, artifacts and attached files are compact rows with a small picture of the content.
+- A long message you sent folds in the chat, with a button to show it whole.
+- A designed document's pages take the background it gives its body, so a dark one can be read as
+  pages, and the space around them is one color.
+- `@sixb/anthropic` and `@sixb/azure-ai-foundry`: a chat with Claude 5.5 or later goes on after its
+  system prompt or tools change. Every later turn was refused with HTTP 400.
+- One AI call whose cost is unknown no longer blocks a cost or token limit until the month ends: it
+  counts as an estimate, and the limit says that it includes such calls. An answer someone stopped
+  counts as its input and what it wrote, and a call the provider refused as nothing.
+- `@sixb/azure-ai-foundry`: transcription and GPT Image generation run under a cost limit, which
+  refused them however much was left.
+- `sixb` commands that run at once share one sign-in refresh, instead of ending the sign-in or failing
+  halfway. `sixb connect` and the desktop app take turns with them.
+- `@sixb/ducklake`: reading a dataset takes memory for a page of it, not for the whole version, and
+  pages follow the width of the rows: several reads of large documents or emails at once no longer run
+  a small container out of memory. Processes that create a new Quack catalog at once all get it.
 
 ### Upgrade notes
 
@@ -74,6 +132,8 @@ Sixb packages are versioned independently. Each release entry names the packages
   few seconds after the last worker has exited. Then start web servers, workers and the
   orchestrator. `sixb deploy` follows this order; `systemctl stop` on the project's unit does not,
   it stops everything at once.
+- The migrations are PostgreSQL `147-run-claim-keys` to `160-branches-without-sandboxes`, and SQLite
+  `140-pipeline-runs-one-at-a-time` to `145-run-logs`.
 - What the previous orchestrator had not read in Redis or NATS when it stopped is not read. Changes
   to objects, links and telemetry are taken up from storage, the newest 2 GB of them, unless it was
   more than five minutes behind. A new dataset version starts its projections and pipelines, but
@@ -91,9 +151,6 @@ Sixb packages are versioned independently. Each release entry names the packages
   what it leaves, so a deployment's three services take 26, and 46 during a deploy. Set
   `SIXB_DB_CONNECTIONS` to give a process more; options that don't fit it stop the process at
   startup. See [Database connections](docs/deployment/overview.md#database-connections).
-- PostgreSQL 14 is the oldest version supported.
-- Remove `maxStreamingReads` from your `DuckLakeStorage` options: it is gone.
-  `maxConcurrentOperations` limits reads and writes together.
 - DuckDB takes less memory by default: 60% of what the process may use, which is a container's
   limit, or a third of the machine. Set `SIXB_HOST_PROCESSES` when another number of Sixb processes
   share the machine, as `sixb deploy` does, or set `memory_limit` yourself.
@@ -102,7 +159,6 @@ Sixb packages are versioned independently. Each release entry names the packages
   go to the system's temporary directory. Plan for as much as your largest dataset, or point
   `TMPDIR` to a directory that has it. `sixb deploy` points it to `/var/tmp`, since `/tmp` is memory
   on Debian 13.
-- `sixb.events.emit` takes the events alone: drop its second argument, `{ source }`.
 - Drop `streamRetention` entries for `__events` and `__logs`: they have no effect.
 - A pipeline run whose input dataset has no version yet ends `cancelled`, with the code
   `pipeline.inputs_not_ready`, instead of `failed`.
@@ -124,44 +180,40 @@ Sixb packages are versioned independently. Each release entry names the packages
   **Stop** takes up to two seconds, and people on different web servers see each other's edits to an
   artifact once they are saved.
 - The Console shows logs from the upgrade on.
-- `GET /api/status` no longer has `maintenance.outbox`: point your alerts at `status`, or at
-  `events`, which says how far the orchestrator is behind and is null when events start nothing.
-- `onError` contexts lose a few fields. `event.delivery.failed` no longer has `attempts` and
-  `eventIds`: `eventTypes` names what was lost, and nothing tries again. `orchestrator.events.missed`
-  has `target`, such as `pipeline:daily-sales`, instead of `eventType`.
 - What was written on a branch before the upgrade is lost: a copy now has a database login, made with
   it. The next `sixb dev --branch` makes your own copy, and `sixb deploy --preview` the preview's.
-- Previews that run in a sandbox are gone, and `sixb deploy --preview` takes their place
-  ([Deploy previews](docs/deployment/servers.md#deploy-previews-of-git-branches)). Delete your
-  branches before you upgrade (`sixb branches delete <name>`): a sandbox your provider kept for one
-  is no longer deleted by Sixb.
-  - `sixb branches create`, `start`, `stop` and `refresh` are gone, with `sixb.branches.create`,
-    `start`, `stop`, `refresh`, and `POST /api/branches`, `/start`, `/stop` and `/refresh`.
-    `sixb preview` opens what is deployed.
-  - `source` takes `repository` alone: remove `path`, and set `previewDomain` as `previews.domain`
-    in `sixb.deploy.ts`. Its wildcard DNS record now points at the previews' server.
-  - `BranchWorker` takes `concurrency` alone.
-  - A sandbox provider no longer implements `ports`, `start`, `url`, `keepAlive`, `sharesHost`,
-    `runsBranches`, `servesOnLoopback`, `forwardsRequestCredentials` and `destroy`.
 - `SIXB_DB_CONNECTIONS` and the `SIXB_…_CONCURRENCY` variables no longer apply on a branch, as they
   size production's processes: one takes 6 connections there, unless your `PostgresStorage` sets its
   own `max`.
 - A DuckLake catalog in PostgreSQL must be on the same server as the project's database to branch.
 - A database made before PostgreSQL 15 needs `REVOKE CREATE ON SCHEMA public FROM PUBLIC` once, to
   branch.
-- A provider that implements `Branches<T>` takes the copy's login in `create` and `open`, and the
-  storage's `create` may return one.
-- `sixb dev --branch --take-over` is gone: your copy is yours. `sixb preview` always opens the
-  deployed preview; add `--local` to open the branch `sixb dev --branch` runs on this computer.
-- `sixb.branches` lists each branch's `copies` instead of its state, `data` and `attachment`, and
-  `POST /api/branches/attach` gives way to `/api/branches/copies`. A branch runs with the `sixb` of
-  its own code: deploy production first, then bring the branches still open up to date with it.
-- Remove `ontologyMaintenance.publishedOutboxRetentionMs` from `createSixb`: it is gone.
 - Cursors kept from `sixb.events` or a socket have expired: read your state again and follow from
   the new cursor, as for any expired cursor.
-- An Action's effects get at most 5,000 of the links that came or went with an object in
-  `commit.changes.links`. `commit.changes.omittedLinks` counts the others, whose events are there as
-  before.
+
+### Package versions
+
+- `0.2.16`: `@sixb/core`, `@sixb/server`, `@sixb/app`, `@sixb/sixb`, `@sixb/agent`,
+  `@sixb/orchestrator`, `@sixb/pg`, `@sixb/sqlite`, `@sixb/agent-worker`, `@sixb/branch-worker`,
+  `@sixb/lake-worker`, `@sixb/pipeline-worker`, `@sixb/projection-worker`, `@sixb/render-worker`,
+  `@sixb/sync-worker`, `@sixb/workflow-worker`.
+- `0.2.15`: `@sixb/client`, `@sixb/cli`, `@sixb/ducklake`, `@sixb/deploy-ssh`, `create-sixb`.
+- `0.2.14`: `@sixb/sandboxes-smolvm`, `@sixb/sandboxes-vercel`.
+- `0.2.13`: `@sixb/sandboxes-local`.
+- `0.2.12`: `@sixb/connector-microsoft`.
+- `0.2.9`: `@sixb/anthropic`, `@sixb/azure-ai-foundry`, `@sixb/connector-meta`,
+  `@sixb/model-protocols`, `@sixb/typesafe`, `@sixb/vercel-ai-gateway`.
+- `0.2.6`: `@sixb/broker-redis`, `@sixb/connector-ctm`, `@sixb/connector-github`.
+- `0.2.4`: `@sixb/auth-oidc`, `@sixb/connector-quickbooks`.
+- `0.2.2`: `@sixb/broker-nats`, `@sixb/connector-exa`, `@sixb/connector-pipedrive`.
+- `0.2.1`: `@sixb/connector-ace-iot`, `@sixb/connector-companycam`, `@sixb/connector-fleetio`,
+  `@sixb/connector-fullenrich`, `@sixb/connector-google`, `@sixb/connector-imap`,
+  `@sixb/connector-linkedin`, `@sixb/connector-mercury`, `@sixb/connector-monday`,
+  `@sixb/connector-notion`, `@sixb/connector-pandadoc`, `@sixb/connector-pennylane`,
+  `@sixb/connector-plaud`, `@sixb/connector-rest`, `@sixb/connector-sftp`, `@sixb/connector-sql`,
+  `@sixb/connector-stripe`, `@sixb/connector-teamleader`, `@sixb/connector-tiktok`,
+  `@sixb/connector-unipile`.
+- `0.1.1`: `@sixb/connector-canva`, `@sixb/connector-projectmark`, `@sixb/connector-samsara`.
 
 ## 2026-12-19 — Sixb 0.2.17
 

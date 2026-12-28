@@ -1,6 +1,6 @@
 {
   "name": "@sixb/server",
-  "version": "0.2.15",
+  "version": "0.2.16",
   "description": "HTTP and WebSocket API server for Sixb",
   "keywords": [
     "sixb",
