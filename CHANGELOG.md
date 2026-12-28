@@ -16,6 +16,8 @@ Sixb packages are versioned independently. Each release entry names the packages
   least half of the server for the workers together. `services.workers.process.maxMemory` sets another
   limit. A worker that reaches it now stops at once, where one past `maxMemory` used to finish its
   runs first; another attempt takes them up. See [Services](docs/deployment/servers.md#services).
+- If your project sets `SIXB_HOST_PROCESSES` and uses `sixb deploy`, remove it from the workers'
+  environment. A worker would divide its own limit by it, and plan for less memory than it has.
 
 ## 2026-12-28 — Sixb 0.2.19
 
