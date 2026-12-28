@@ -145,8 +145,8 @@ async function measure(
   while (!exited) {
     const open = await openConnections()
     peak = Math.max(peak, open.length)
-    for (const { name, user } of open) {
-      names.add(name)
+    for (const { name, user, started } of open) {
+      if (started) names.add(name)
       users.add(user)
     }
     await Bun.sleep(5)
@@ -161,10 +161,18 @@ async function newDatabase(name: string): Promise<string> {
   return `postgres://budget_process:budget@127.0.0.1:${port}/${name}`
 }
 
-/** Each connection the process has open: the name it gives itself, and its login. */
-async function openConnections(): Promise<{ name: string; user: string }[]> {
-  return admin<{ name: string; user: string }[]>`
-    SELECT application_name AS name, usename AS user FROM pg_stat_activity
+interface OpenConnection {
+  /** The name it gives itself: empty for a moment while it starts, whatever the name is. */
+  readonly name: string
+  readonly user: string
+  readonly started: boolean
+}
+
+/** Each connection the process has open. */
+async function openConnections(): Promise<OpenConnection[]> {
+  return admin<OpenConnection[]>`
+    SELECT application_name AS name, usename AS user, state IS NOT NULL AS started
+    FROM pg_stat_activity
     WHERE usename <> 'postgres'
   `
 }
