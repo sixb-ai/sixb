@@ -1,4 +1,5 @@
 import type { DatasetDefinition } from "../datasets/types"
+import { formulaReads } from "../ontology/formulas/evaluate"
 import type { OntologyDefinitionCatalog } from "../ontology/registry"
 import type { ObjectType, Property } from "../ontology/types"
 import type { PipelineDefinition } from "../pipelines/types"
@@ -64,6 +65,7 @@ function validateProperty(
   property: Property,
   markingIds: ReadonlySet<string>
 ): void {
+  assertComputedKeepsMarkings(objectType, property)
   if (property.markings === undefined) return
   const path = `${objectType.id}.${property.id}`
   assertMarkingList(property.markings, `Property '${path}'`, markingIds)
@@ -79,6 +81,26 @@ function validateProperty(
   if (property.mode === "telemetry") {
     throw new SecurityValidationError(
       `[Sixb] Telemetry property '${path}' cannot carry markings yet.`
+    )
+  }
+}
+
+/**
+ * A computed value tells of every property its formula reads, so it carries their markings. They
+ * are declared rather than added, as on a projected property: the definition says who reads it.
+ */
+function assertComputedKeepsMarkings(objectType: ObjectType, property: Property): void {
+  if (!property.computed) return
+
+  for (const propertyId of formulaReads(property.computed)) {
+    const read = objectType.properties.find((candidate) => candidate.id === propertyId)
+    const missing = missingMarkings(read?.markings ?? [], property.markings)
+    if (missing.length === 0) continue
+
+    const list = missing.map((markingId) => `'${markingId}'`).join(", ")
+    throw new SecurityValidationError(
+      `[Sixb] Computed property '${objectType.id}.${property.id}' reads '${propertyId}', which ` +
+        `carries ${list}. Add markings: [${missing.join(", ")}] to the computed property.`
     )
   }
 }

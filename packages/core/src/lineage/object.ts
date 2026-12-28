@@ -7,6 +7,7 @@ import {
   type PropertyAuthority,
   storedObjectEditedAt,
 } from "../materializer/effective/resolve"
+import { describeFormula } from "../ontology/formulas/format"
 import type { SixbRuntimeContext } from "../runtime/types"
 import type { StoredObjectOverride } from "../storage/ontology"
 import type { LineageDependencies } from "./projections"
@@ -45,6 +46,7 @@ export async function explainObject(
     override: state.override?.value ?? null,
     editedAt: storedObjectEditedAt(state.override),
     latestTelemetry: state.latestTelemetry,
+    computed: runtime.ontology.listComputedProperties(ref.objectTypeId),
   })
   if (!explained) return null
 
@@ -115,6 +117,12 @@ function propertyLineage(input: {
   switch (authority.kind) {
     case "identity":
       return { source: sources.citeIdentity() }
+
+    case "computed":
+      return {
+        source: sources.citeComputed(),
+        ...describeFormula(authority.formula),
+      }
 
     case "telemetry":
       return {

@@ -16,6 +16,7 @@ import type { ArtifactRef } from "../artifact-ref"
 import type { DecimalValue } from "../decimal"
 import type { GroupRef } from "../group-ref"
 import type { RegisteredValueTypes } from "../registered"
+import type { ComputedPropertyDefinition } from "../types"
 import type { QuantitativeTypeId, UnitsOf } from "../units"
 import type { UserRef } from "../user-ref"
 
@@ -214,6 +215,31 @@ export type InferObjectProperties<
             : TProp["id"]]?: InferPropertyValue<TProp, TValueTypes>
         }
       >
+
+/** The ids of an object type's computed properties; `never` for a type without any. */
+type ComputedPropertyIds<TProperty extends Property> = Extract<
+  TProperty,
+  ComputedPropertyDefinition
+>["id"]
+
+/** `TProperties`, refusing the computed ones by name: a spread object still carries them. */
+export type WithoutComputed<TProperties, TProperty extends Property> = [
+  ComputedPropertyIds<TProperty>,
+] extends [never]
+  ? TProperties
+  : TProperties & { readonly [Id in ComputedPropertyIds<TProperty>]?: never }
+
+/** Property values as a write gives them: a computed property is its formula's. */
+export type InferObjectWriteProperties<
+  TObjectType extends { properties: readonly Property[] },
+  TValueTypes extends readonly ValueType[] = RegisteredValueTypes,
+> = WithoutComputed<
+  InferObjectProperties<
+    { properties: Exclude<TObjectType["properties"][number], ComputedPropertyDefinition>[] },
+    TValueTypes
+  >,
+  TObjectType["properties"][number]
+>
 
 /**
  * Property values as a principal reads them. A marked property may be redacted, so it is optional

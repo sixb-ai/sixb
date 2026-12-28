@@ -102,7 +102,8 @@ export function namedItems(value: unknown): Array<{ name: string; meta?: string 
     const target = stringField(item, "targetObjectTypeId")
     const semanticType = stringField(item, "semanticType")
     const mode = item.mode === "telemetry" ? "telemetry" : undefined
-    return { name, meta: target ?? semanticType ?? mode }
+    const computed = isRecord(item.computed) ? "computed" : undefined
+    return { name, meta: target ?? semanticType ?? mode ?? computed }
   })
 }
 

@@ -9,16 +9,29 @@ export type NarrowedChange = Exclude<
 /**
  * A change that may leave stored data out, so a deploy reads the data before recording it. A
  * property made unique is read by unique preparation's dry run instead, which names two objects
- * that share a value before anything is written.
+ * that share a value before anything is written. The deploy itself applies a formula's change.
  */
-export type ProbedChange = Exclude<NarrowedChange, { readonly kind: "property-unique" }>
+export type ProbedChange = Exclude<
+  NarrowedChange,
+  { readonly kind: "property-unique" | ComputedChange["kind"] }
+>
+
+/** A change of a formula: the deploy computes the values again, and no migration is missing. */
+export type ComputedChange = Extract<
+  TypeShapeChange,
+  { readonly kind: "property-computed" | "property-not-computed" }
+>
+
+export function changesFormula(change: TypeShapeChange): change is ComputedChange {
+  return change.kind === "property-computed" || change.kind === "property-not-computed"
+}
 
 export function narrows(change: TypeShapeChange): change is NarrowedChange {
   return change.effect !== "compatible"
 }
 
 export function needsData(change: TypeShapeChange): change is ProbedChange {
-  return narrows(change) && change.kind !== "property-unique"
+  return narrows(change) && change.kind !== "property-unique" && !changesFormula(change)
 }
 
 /** A change the stored data doesn't fit, or that a role can't decide without reading it. */
@@ -36,7 +49,7 @@ export interface TypeShapeFinding {
 /** `remedy`, when the project's migrations say something, replaces the change's own. */
 export function finding(
   objectTypeId: string,
-  change: ProbedChange,
+  change: ProbedChange | ComputedChange,
   count: number,
   remedy?: readonly string[]
 ): TypeShapeFinding {
@@ -80,6 +93,26 @@ export function duplicateFinding(
       `${objectTypeId}: '${propertyId}' is now unique, and objects ` +
       `'${objects.holderPrimaryId}' and '${objects.claimantPrimaryId}' share a value.`,
     remedy: ["Fix the data, then start again."],
+  }
+}
+
+/**
+ * Values a formula replaces, which a declared rename was to keep and can't: letting them go would
+ * lose what the migration says to move.
+ */
+export function unkeptFinding(
+  objectTypeId: string,
+  change: ComputedChange,
+  count: number,
+  reason: string
+): TypeShapeFinding {
+  const objects = count === 1 ? "1 object holds" : `${count.toLocaleString("en-US")} objects hold`
+  return {
+    objectTypeId,
+    change,
+    count,
+    message: `${objectTypeId}: '${change.propertyId}' is now computed, and ${objects} values written in it.`,
+    remedy: [reason, "Fix the rename, or delete it to let the formula replace them."],
   }
 }
 
@@ -193,6 +226,22 @@ function describe(type: string, change: NarrowedChange): DescribedChange {
         what: `${type}: '${change.propertyId}' is now unique`,
         data: (objects, one) => `${objects} ${one ? "shares" : "share"} a value`,
         remedy: [],
+      }
+    case "property-computed":
+      return {
+        what: {
+          absent: `${type}: '${change.propertyId}' was added as computed`,
+          computed: `${type}: the formula of '${change.propertyId}' changed`,
+          written: `${type}: '${change.propertyId}' is now computed`,
+        }[change.was],
+        data: (objects, one) => `${objects} ${one ? "needs its" : "need their"} value computed`,
+        remedy: ["This storage provider can't compute stored values again."],
+      }
+    case "property-not-computed":
+      return {
+        what: `${type}: '${change.propertyId}' is no longer computed`,
+        data: (objects, one) => `${objects} still ${one ? "holds" : "hold"} a computed value`,
+        remedy: ["This storage provider can't remove stored values."],
       }
     case "link-added":
       // Only a link an earlier definition left links behind for needs data to decide.

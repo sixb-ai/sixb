@@ -2,6 +2,7 @@
 
 export { ARTIFACT_RESTORE_POINTS } from "../artifacts/limits"
 export { inertMigrations } from "../migrations/validation"
+export { sameShape } from "../ontology/type-shapes"
 export { normalizeRecordActionRunInput, resolveActionRunEffects } from "./action-runs/record"
 export type { ActivitySourceState, StoredActivityEvent } from "./activity/policy"
 export {
@@ -93,7 +94,7 @@ export {
   parseMaintenanceHeartbeatRow,
   serializeMaintenancePasses,
 } from "./maintenance-heartbeats/record"
-export { applyTypeShapes } from "./migrations/migrate-storage"
+export { applyTypeShapes, describeRewrites } from "./migrations/migrate-storage"
 export {
   checkTypeShapes,
   formatTypeShapeFindings,

@@ -12502,6 +12502,19 @@ export type ListObjectTypesResponses = {
         weight?: number
       }
       /**
+       * Set when a formula gives the property its value: no Action or write may.
+       */
+      computed?: {
+        /**
+         * The formula as text: `round(quantity × unitPrice, 2)`. Absent for a marked property: an object's lineage gives it to a caller cleared for it.
+         */
+        formula?: string
+        /**
+         * The properties the formula reads.
+         */
+        reads: Array<string>
+      }
+      /**
        * What object queries accept for this property, resolved from its schema and query metadata.
        */
       capabilities: {
@@ -12631,6 +12644,19 @@ export type GetObjectTypeResponses = {
         exact?: boolean
         facet?: boolean
         weight?: number
+      }
+      /**
+       * Set when a formula gives the property its value: no Action or write may.
+       */
+      computed?: {
+        /**
+         * The formula as text: `round(quantity × unitPrice, 2)`. Absent for a marked property: an object's lineage gives it to a caller cleared for it.
+         */
+        formula?: string
+        /**
+         * The properties the formula reads.
+         */
+        reads: Array<string>
       }
       /**
        * What object queries accept for this property, resolved from its schema and query metadata.
@@ -13230,7 +13256,7 @@ export type GetObjectLineageResponses = {
       source: string
     }
     /**
-     * Keyed `projection:<id>`, `commit:<id>`, `commit@<instant>` when the commit is unknown, `telemetry:<commitId>` and `identity`.
+     * Keyed `projection:<id>`, `commit:<id>`, `commit@<instant>` when the commit is unknown, `telemetry:<commitId>`, `computed` and `identity`.
      */
     sources: {
       [key: string]:
@@ -13388,6 +13414,9 @@ export type GetObjectLineageResponses = {
                 }
           }
         | {
+            kind: "computed"
+          }
+        | {
             kind: "identity"
           }
     }
@@ -13403,6 +13432,14 @@ export type GetObjectLineageResponses = {
           column: string
         }>
         removed?: true
+        /**
+         * What computed the value, as text.
+         */
+        formula?: string
+        /**
+         * The properties the formula reads.
+         */
+        reads?: Array<string>
         at?: string
         replaced?: {
           source: string
@@ -30655,7 +30692,7 @@ export type GetObjectLinkLineageResponses = {
       }>
     }
     /**
-     * Keyed `projection:<id>`, `commit:<id>`, `commit@<instant>` when the commit is unknown, `telemetry:<commitId>` and `identity`.
+     * Keyed `projection:<id>`, `commit:<id>`, `commit@<instant>` when the commit is unknown, `telemetry:<commitId>`, `computed` and `identity`.
      */
     sources: {
       [key: string]:
@@ -30811,6 +30848,9 @@ export type GetObjectLinkLineageResponses = {
                   runId: string
                   path: string
                 }
+          }
+        | {
+            kind: "computed"
           }
         | {
             kind: "identity"

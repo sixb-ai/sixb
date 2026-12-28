@@ -11,6 +11,7 @@ export type {
   TypeShapeCheck,
   TypeShapeFinding,
   TypeShapeMode,
+  TypeShapeRecompute,
   TypeShapeTypeCheck,
 } from "./type-shapes"
 export type {

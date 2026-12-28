@@ -43,6 +43,7 @@ function input(
   return {
     ref,
     primaryPropertyId: "id",
+    computed: [],
     source: null,
     override: null,
     editedAt: {},

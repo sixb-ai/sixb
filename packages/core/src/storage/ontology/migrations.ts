@@ -37,6 +37,14 @@ export type OntologyMigrationStoreStep =
        */
       readonly unique?: "update" | "rebuild"
     }
+  | {
+      /**
+       * The property's formula changed, or a value it reads does in this run. Its values were
+       * computed and staged like a fill's, for the objects alone: no edit holds one.
+       */
+      readonly kind: "computeProperty"
+      readonly propertyId: string
+    }
 
 /**
  * A vector profile whose source names a renamed property: its stored vectors keep their
@@ -57,8 +65,8 @@ export interface OntologyMigrationRunType {
   readonly fromShape: TypeShape
   /** What they fit once it is applied: the code's shape, recorded when the run finishes. */
   readonly toShape: TypeShape
-  /** In the order they apply. */
-  readonly steps: readonly (OntologyMigrationStoreStep & { readonly migrationId: string })[]
+  /** In the order they apply. One no migration declares comes from a formula that changed. */
+  readonly steps: readonly (OntologyMigrationStoreStep & { readonly migrationId?: string })[]
   /**
    * The migrations settled for the type when the run finishes: those with a step that concerns it,
    * except one whose fill is for a later version of the code (`concerningMigrations`).
@@ -187,7 +195,7 @@ export interface StagedObjectValues {
   readonly editedAt: Readonly<Record<string, string>>
   /** Ids a fill gives a value a `patch` had cleared: they leave its `unset`. */
   readonly restored: readonly string[]
-  /** The effective values that change. */
+  /** The effective values that change, computed ones included. */
   readonly effective: Readonly<Record<string, JsonValue>>
   /** Per unique property, the key the object holds before the run, and after it. */
   readonly unique: Readonly<Record<string, StagedUniqueKeys>>
@@ -453,6 +461,9 @@ export function compileMigrationSteps(type: OntologyMigrationRunType): CompiledM
       case "convertProperty":
         valuePropertyIds.add(step.propertyId)
         if (step.unique === "update") uniqueUpdates.add(step.propertyId)
+        break
+      case "computeProperty":
+        valuePropertyIds.add(step.propertyId)
         break
       default:
         unknownStep(step)

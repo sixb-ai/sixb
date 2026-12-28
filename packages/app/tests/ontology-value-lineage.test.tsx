@@ -325,6 +325,29 @@ describe("a property's source", () => {
     expect(panel.queryByText(/you can’t see/)).toBeNull()
   })
 
+  // Removal proof: pass `onExplain` a no-op in PropertiesPanel, and the amount stays unexplained.
+  test("a computed value shows its formula, and leads to where what it reads comes from", async () => {
+    const view = renderProperties({
+      ...lineage,
+      sources: { ...lineage.sources, computed: { kind: "computed" } },
+      properties: {
+        ...lineage.properties,
+        severity: {
+          source: "computed",
+          formula: 'if status = "new" then 1 else 2',
+          reads: ["status"],
+        },
+      },
+    })
+    const panel = await explain(view, /^Severity.*Computed from other properties/)
+    expect(panel.getByText('if status = "new" then 1 else 2')).toBeDefined()
+    expect(panel.queryByText(/you can’t see/)).toBeNull()
+
+    await act(async () => fireEvent.click(panel.getByRole("button", { name: "Status" })))
+    expect(panel.getByText("Status of SC-1042")).toBeDefined()
+    expect(panel.getByText("Acknowledge the case")).toBeDefined()
+  })
+
   // Removal proof: label an edit without an executor "Direct edit" again and this one claims a
   // request wrote it.
   test("an edit whose commit cannot be told apart says only that it is an edit", async () => {

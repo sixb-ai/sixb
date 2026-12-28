@@ -69,10 +69,14 @@ async function listValueTargets(
     WHERE project_id = ${projectId} AND object_type_id = ${objectTypeId} ${after}
     ORDER BY primary_id LIMIT ${limit}
   `
+  // A formula reads every object and no edit: matching none would scan them all at each page.
+  const readsEdits = input.creates || input.holding.length > 0 || input.clearing.length > 0
+  const targets =
+    readsEdits || !input.everyObject
+      ? sql`(${edits}) ${input.everyObject ? sql`UNION (${objects})` : sql``}`
+      : sql`(${objects})`
   const rows = await sql<{ readonly primary_id: string }[]>`
-    SELECT primary_id FROM (
-      (${edits}) ${input.everyObject ? sql`UNION (${objects})` : sql``}
-    ) AS targets
+    SELECT primary_id FROM (${targets}) AS targets
     ORDER BY primary_id LIMIT ${limit}
   `
 

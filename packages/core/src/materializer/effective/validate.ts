@@ -10,6 +10,7 @@ import type { OntologyRegistry } from "../../ontology"
 import type { OntologyDefinitionCatalog } from "../../ontology/registry"
 import {
   assertKnownProperties,
+  assertNoComputedProperties,
   normalizeLinkProperties,
   normalizeObjectProperties,
   normalizeSchemaValue,
@@ -57,6 +58,7 @@ export function validateObjectAuthorityProperties(
       }
       delete result[primaryId]
     }
+    assertNoComputedProperties(objectType, Object.keys(result))
     for (const propertyId of Object.keys(result)) {
       const property = objectType.properties.find((candidate) => candidate.id === propertyId)!
       if (property.mode === "telemetry") {
@@ -80,6 +82,7 @@ export function validateObjectPatchPropertyIds(
   materializationValidation(() => {
     const objectType = ontology.resolveObjectType(ref.objectTypeId)
     const primaryId = ontology.getPrimaryPropertyId(ref.objectTypeId)
+    assertNoComputedProperties(objectType, propertyIds)
     for (const propertyId of propertyIds) {
       const property = objectType.properties.find((candidate) => candidate.id === propertyId)
       if (!property) {

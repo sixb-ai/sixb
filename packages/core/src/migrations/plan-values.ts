@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import type { JsonValue } from "../json"
+import { MaterializationValidationError } from "../materialization/errors"
 import type { ObjectOverride } from "../materialization/model"
 import { resolveEffectiveObject, storedObjectEditedAt } from "../materializer/effective/resolve"
 import {
@@ -44,17 +45,20 @@ const LISTED_FAILURES = 100
 /** A planned type, with its steps as the code declares them: the functions of its value steps. */
 export interface ValuePlanType {
   readonly type: OntologyMigrationRunType
-  /** `type.steps`' definitions, in the same order. */
-  readonly definitions: readonly OntologyMigrationStep[]
+  /** `type.steps`' definitions, in the same order; `null` for a step no migration declares. */
+  readonly definitions: readonly (OntologyMigrationStep | null)[]
   /**
    * The properties the code's projections feed on the type. An object a source row stands for
    * gets no fill of one: its next run gives it the projection's value, which an edit would mask.
    */
   readonly projected: ReadonlySet<string>
+  /** A formula changed, so every object is read, edited or not. */
+  readonly everyObject: boolean
 }
 
 interface Failure {
-  readonly migrationId: string
+  /** Absent when a formula fails, not a migration's function. */
+  readonly migrationId?: string
   readonly line: string
   /** How many failed objects the line names: one, or each staged object of a collision. */
   readonly objects?: number
@@ -71,9 +75,10 @@ interface ObjectState {
 
 /**
  * The plan of a run's value steps, before its point of no return: each type's edits are read in
- * pages, each object goes through the type's steps in order (key steps as moves, then each value
- * step's function over the object as the earlier steps leave it), and what changes is checked as a
- * commit checks it, then staged under `runId`. Unique keys the staged values would share are found
+ * pages, or every object when a formula changed; each object goes through the type's steps in
+ * order (key steps as moves, then each value step's function over the object as the earlier steps
+ * leave it), then its formulas, and what changes is checked as a commit checks it, then staged
+ * under `runId`. Unique keys the staged values would share are found
  * in storage last.
  *
  * Throws, naming every object that fails, when a function throws or returns `undefined`, a value
@@ -103,8 +108,6 @@ export async function planValueSteps(input: {
 
   const held: MigrationHeldUniqueProperty[] = []
   for (const planned of input.types) {
-    if (!planned.definitions.some(isValueStep)) continue
-
     const planner = typePlanner(input, planned, fail, () => failed === 0)
     await planner.run()
     held.push(...planner.held)
@@ -135,7 +138,8 @@ function typePlanner(
   staging: () => boolean
 ) {
   const { storage, values, projectId, ontology, startedAt } = input
-  const { type, definitions } = planned
+  const { type } = planned
+  const definitions = planned.definitions.flatMap((step) => step ?? [])
   const { objectTypeId } = type
   const objectType = ontology.resolveObjectType(objectTypeId)
   const primaryPropertyId = ontology.getPrimaryPropertyId(objectTypeId)
@@ -179,10 +183,15 @@ function typePlanner(
       step.kind === "fillProperty" ? [storedKey(step.propertyId)] : []
     ),
     // A key whose kind changes is rebuilt after the run: every object's is staged, to check them.
-    everyObject: [...unique.values()].some((property) => !property.update),
+    everyObject: planned.everyObject || [...unique.values()].some((property) => !property.update),
   }
 
-  const resolve = (state: MaterializationObjectState, moved: ObjectState) =>
+  const formulas = ontology.listComputedProperties(objectTypeId)
+  const resolve = (
+    state: MaterializationObjectState,
+    moved: ObjectState,
+    options: { readonly compute: boolean }
+  ) =>
     resolveEffectiveObject({
       ref: state.ref,
       primaryPropertyId,
@@ -190,7 +199,19 @@ function typePlanner(
       override: moved.override,
       editedAt: moved.editedAt,
       latestTelemetry: state.latestTelemetry,
+      computed: options.compute ? formulas : [],
     })?.properties
+
+  /** A formula whose value doesn't fit fails its object, as it fails a commit. */
+  function planOrFail(state: MaterializationObjectState): StagedObjectValues | null {
+    try {
+      return planObject(state)
+    } catch (error) {
+      if (!(error instanceof MaterializationValidationError)) throw error
+      fail({ line: objectLine(objectTypeId, state.ref.primaryId, messageOf(error)) })
+      return null
+    }
+  }
 
   /** One object through the type's steps: what it stages, or `null` when nothing changes. */
   function planObject(state: MaterializationObjectState): StagedObjectValues | null {
@@ -206,7 +227,7 @@ function typePlanner(
     const edits: Record<string, JsonValue> = {}
     const editedAt: Record<string, string> = {}
     const restored: string[] = []
-    let lastMigrationId = type.steps[0]!.migrationId
+    let lastMigrationId = type.steps.find((step) => step.migrationId)?.migrationId
 
     for (const [index, step] of type.steps.entries()) {
       const move = moves[index]
@@ -216,16 +237,14 @@ function typePlanner(
         continue
       }
 
-      const definition = definitions[index]!
-      if (!isValueStep(definition)) continue
+      const definition = planned.definitions[index]
+      if (!definition || !isValueStep(definition)) continue
 
       const given = giveValue(state, current, definition)
       if (given === null) continue
       if ("reason" in given) {
-        fail({
-          migrationId: step.migrationId,
-          line: objectLine(objectTypeId, primaryId, given.reason),
-        })
+        const line = objectLine(objectTypeId, primaryId, given.reason)
+        fail({ ...(step.migrationId ? { migrationId: step.migrationId } : {}), line })
         return null
       }
 
@@ -241,8 +260,9 @@ function typePlanner(
       if (definition.kind === "fillProperty") editedAt[definition.propertyId] = startedAt
     }
 
-    const before = resolve(state, keyed)
-    const after = resolve(state, current)
+    const changed = Object.keys(edits).length > 0
+    const after = resolve(state, current, { compute: true })
+    const before = previousValues(state, resolve(state, keyed, { compute: false }))
     const effective: Record<string, JsonValue> = {}
     for (const propertyId of compiled.valuePropertyIds) {
       const value = after?.[propertyId]
@@ -258,8 +278,8 @@ function typePlanner(
       if (update ? from !== to : to !== null) keys[propertyId] = { from: update ? from : null, to }
     }
 
-    const changed = Object.keys(edits).length > 0
-    if (!changed && Object.keys(keys).length === 0) return null
+    const recomputed = Object.keys(effective).length > 0
+    if (!changed && !recomputed && Object.keys(keys).length === 0) return null
 
     // Checked as a commit checks it: an object its edits created, whole; a projected one, by the
     // edit values the steps gave it, already normalized: its source values are the projection's.
@@ -287,6 +307,31 @@ function typePlanner(
     return { objectTypeId, primaryId, edits, editedAt, restored, effective, unique: keys, vectors }
   }
 
+  /** `facts` with the computed values the batch finds in the object's row, before it writes them. */
+  function previousValues(
+    state: MaterializationObjectState,
+    facts: Readonly<Record<string, JsonValue>> | undefined
+  ): Readonly<Record<string, JsonValue>> | undefined {
+    if (!facts || formulas.length === 0) return facts
+
+    const held = moveKeys(state.effective?.properties ?? {}, compiled)
+    const values = formulas.flatMap(({ propertyId }) =>
+      Object.hasOwn(held, propertyId) ? [[propertyId, held[propertyId]!] as const] : []
+    )
+    return { ...facts, ...Object.fromEntries(values) }
+  }
+
+  /** The object a function receives: its facts, and what the last release's formulas gave. */
+  function storedObject(
+    state: MaterializationObjectState,
+    facts: Readonly<Record<string, JsonValue>>
+  ): Record<string, JsonValue> {
+    const stored = Object.entries(state.effective?.properties ?? {}).filter(
+      ([propertyId]) => type.fromShape.properties[propertyId]?.computed
+    )
+    return structuredClone({ ...Object.fromEntries(stored), ...facts })
+  }
+
   /** Indexing for each profile over a value step's property whose source text changed. */
   function vectorRequests(
     before: Readonly<Record<string, JsonValue>> | undefined,
@@ -294,7 +339,9 @@ function typePlanner(
   ): StagedObjectValues["vectors"] {
     return profiles.flatMap(([profile, definition]) => {
       const next = vectorSources(definition.source, after).sourceFingerprint
-      if (before && fingerprintOf(definition.source, before) === next) return []
+      // A vector goes with a key its source names, whatever it was computed from.
+      const dropped = definition.source.some((id) => compiled.removedPropertyIds.includes(id))
+      if (before && !dropped && fingerprintOf(definition.source, before) === next) return []
 
       const configuration = vectorConfiguration(definition)
       return [{ id: randomUUID(), profile, configuration, sourceFingerprint: next }]
@@ -324,7 +371,10 @@ function typePlanner(
     if (!override || override.kind === "delete") return null
 
     const values = override.kind === "create" ? override.properties : override.set
-    const object = resolve(state, current) ?? { ...values, [primaryPropertyId]: primaryId }
+    const object = resolve(state, current, { compute: false }) ?? {
+      ...values,
+      [primaryPropertyId]: primaryId,
+    }
     const call = `${step.kind}('${propertyId}')`
     let returned: unknown
 
@@ -351,7 +401,7 @@ function typePlanner(
       if (fed) return null
 
       try {
-        returned = step.fill({ primaryId, object: structuredClone(object) })
+        returned = step.fill({ primaryId, object: storedObject(state, object) })
       } catch (error) {
         return { reason: `${call} failed: ${messageOf(error)}` }
       }
@@ -363,7 +413,7 @@ function typePlanner(
 
       try {
         const value = structuredClone(values[propertyId]!)
-        returned = step.convert({ primaryId, value, object: structuredClone(object) })
+        returned = step.convert({ primaryId, value, object: storedObject(state, object) })
       } catch (error) {
         return { reason: `${call} failed: ${messageOf(error)}` }
       }
@@ -474,7 +524,7 @@ function typePlanner(
         reading.catch(() => undefined)
 
         for (const object of page.objects) {
-          const row = planObject(object)
+          const row = planOrFail(object)
           if (row) pending.push(row)
         }
         if (pending.length >= STAGE_ROWS) await flush()
@@ -570,18 +620,19 @@ function objectLine(objectTypeId: string, primaryId: string, reason: string): st
 }
 
 function planFailure(failures: readonly Failure[], failed: number): Error {
-  const ids = [...new Set(failures.map((failure) => failure.migrationId))].sort()
+  const ids = [...new Set(failures.flatMap((failure) => failure.migrationId ?? []))].sort()
   const names = ids.map((id) => `'${id}'`).join(", ")
+  const migrations = `${ids.length === 1 ? "Migration" : "Migrations"} ${names} cannot apply`
   const objects = failed === 1 ? "1 object fails" : `${failed.toLocaleString("en-US")} objects fail`
   const named = failures.reduce((sum, failure) => sum + (failure.objects ?? 1), 0)
   const more = failed - named
 
   return new Error(
     [
-      `[Sixb] ${ids.length === 1 ? "Migration" : "Migrations"} ${names} cannot apply: ${objects}.`,
+      `[Sixb] ${ids.length > 0 ? migrations : "Computed properties cannot be computed"}: ${objects}.`,
       ...failures.map((failure) => `  ${failure.line}`),
       ...(more > 0 ? [`  … and ${more.toLocaleString("en-US")} more.`] : []),
-      "Nothing was written. Fix the functions or the data, then deploy again.",
+      `Nothing was written. Fix ${ids.length > 0 ? "the functions" : "the formulas"} or the data, then deploy again.`,
     ].join("\n")
   )
 }

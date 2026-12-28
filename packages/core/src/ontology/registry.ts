@@ -11,6 +11,7 @@ import {
   OntologyNotFoundError,
   OntologyValidationError,
 } from "./errors"
+import { type ComputedPropertyEvaluator, compileComputedProperties } from "./formulas/evaluate"
 import type { ObjectTypeWithPropertyTokens } from "./tokens"
 import { createLinkTokenMap, createPropertyTokenMap } from "./tokens"
 import type { ObjectType, Property, Schema, ValueType } from "./types"
@@ -49,6 +50,8 @@ export interface OntologyDefinitionCatalog {
   getObjectTypeById(objectTypeId: string): ObjectTypeWithPropertyTokens | null
   resolveObjectType(objectTypeId: string): ObjectTypeWithPropertyTokens
   getPrimaryPropertyId(objectTypeId: string): string
+  /** The computed properties of a type, ready to evaluate. Empty for an unknown type. */
+  listComputedProperties(objectTypeId: string): readonly ComputedPropertyEvaluator[]
   listSubTypes(objectTypeId: string): string[]
   listAncestorChain(objectType: ObjectType): readonly ObjectTypeWithPropertyTokens[]
   isValidLinkTarget(expected: string | string[], actual: string): boolean
@@ -183,6 +186,7 @@ export class OntologyRegistry implements OntologyDefinitionCatalog {
   private readonly primaryByTypeId: Map<string, string>
   private readonly uniqueByTypeId = new Map<string, readonly UniquePropertyDefinition[]>()
   private readonly artifactRefsByTypeId = new Map<string, readonly Property[]>()
+  private readonly computedByTypeId = new Map<string, readonly ComputedPropertyEvaluator[]>()
 
   constructor(options: OntologyRegistryOptions) {
     const { objectTypes, valueTypes } = collectOntology(options.sources)
@@ -215,6 +219,7 @@ export class OntologyRegistry implements OntologyDefinitionCatalog {
     this.primaryByTypeId = validatePrimaryProperties(this.objectTypesById)
     this.indexUniqueProperties()
     this.indexArtifactRefProperties()
+    this.compileComputedProperties()
   }
 
   // ── Public read API ──────────────────────────────────────
@@ -261,6 +266,11 @@ export class OntologyRegistry implements OntologyDefinitionCatalog {
    */
   listArtifactRefProperties(objectTypeId: string): readonly Property[] {
     return this.artifactRefsByTypeId.get(objectTypeId) ?? []
+  }
+
+  /** The computed properties of a type, its inherited ones included. Empty for an unknown type. */
+  listComputedProperties(objectTypeId: string): readonly ComputedPropertyEvaluator[] {
+    return this.computedByTypeId.get(objectTypeId) ?? []
   }
 
   /** Collect all transitive sub-types of the given object type id. */
@@ -352,6 +362,14 @@ export class OntologyRegistry implements OntologyDefinitionCatalog {
         )
       )
       if (properties.length > 0) this.artifactRefsByTypeId.set(typeId, properties)
+    }
+  }
+
+  /** Every object write evaluates its type's formulas: compile them once. */
+  private compileComputedProperties(): void {
+    for (const [typeId, objectType] of this.objectTypesById) {
+      const computed = compileComputedProperties(objectType)
+      if (computed.length > 0) this.computedByTypeId.set(typeId, computed)
     }
   }
 

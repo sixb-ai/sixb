@@ -704,6 +704,7 @@ export type {
   TypeShapeCheck,
   TypeShapeFinding,
   TypeShapeMode,
+  TypeShapeRecompute,
   TypeShapeTypeCheck,
 } from "./migrations"
 export {

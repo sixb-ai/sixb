@@ -1,3 +1,4 @@
+import type { TypeShape } from "../../ontology/type-shapes"
 import type { OntologyMigrationStep } from "../types"
 import {
   hasProperty,
@@ -8,6 +9,15 @@ import {
   withoutProperty,
   withProperty,
 } from "./kind"
+
+/**
+ * Whether the type still declares the property as one with values of its own. A formula that takes
+ * over the id leaves the values written before to a rename, or to go.
+ */
+function keepsDeclaring(type: TypeShape, propertyId: string): boolean {
+  const property = type.properties[propertyId]
+  return property !== undefined && !property.computed
+}
 
 type RenameProperty = Extract<OntologyMigrationStep, { kind: "renameProperty" }>
 
@@ -22,7 +32,7 @@ export const renameProperty: StepKind<RenameProperty> = {
   },
 
   inert(step, type, typeName) {
-    if (hasProperty(type, step.from)) {
+    if (keepsDeclaring(type, step.from)) {
       return `renames '${step.from}', which ${typeName} declares again`
     }
     if (!hasProperty(type, step.to)) {
@@ -32,7 +42,7 @@ export const renameProperty: StepKind<RenameProperty> = {
   },
 
   appliesTo: (step, concrete, declaring) =>
-    !hasProperty(concrete, step.from) && sameProperty(concrete, declaring, step.to),
+    !keepsDeclaring(concrete, step.from) && sameProperty(concrete, declaring, step.to),
 
   subjects: (step) => [
     { role: "property", id: step.from },
@@ -41,7 +51,8 @@ export const renameProperty: StepKind<RenameProperty> = {
 
   pending(step, stored) {
     const from = stored.properties[step.from]
-    return from !== undefined && from.mode !== "telemetry" && !hasProperty(stored, step.to)
+    if (from === undefined || from.mode === "telemetry" || from.computed) return false
+    return !hasProperty(stored, step.to)
   },
 
   apply(step, stored) {
@@ -50,6 +61,9 @@ export const renameProperty: StepKind<RenameProperty> = {
   },
 
   blocked(step, stored, typeName) {
+    if (stored.properties[step.from]?.computed) {
+      return `the stored '${step.from}' is computed: nobody wrote a value to move.`
+    }
     if (!hasProperty(stored, step.from) || !hasProperty(stored, step.to)) return null
     return `the stored ${typeName} already has '${step.to}'.`
   },

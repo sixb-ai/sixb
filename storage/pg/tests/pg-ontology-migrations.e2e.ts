@@ -1,14 +1,17 @@
 import { expect, test } from "bun:test"
 import {
+  decimal,
   defineMigration,
   defineObjectType,
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
+  type MigrationDefinition,
   migrateStorage,
   OntologyRegistry,
   prop,
   SixbHost,
+  stringEnum,
 } from "@sixb/core"
 import type { OntologyMigrationStoreStep } from "@sixb/core/storage"
 import { createTestSixb, runOntologyMigrationContractSuite } from "@sixb/core/testing"
@@ -371,6 +374,57 @@ test("PostgreSQL storage migrates a type without locking another type's partitio
     crew.release()
     await other.end()
     await generic.close()
+    await disposeTestStorage(created.storage)
+  }
+}, 30_000)
+
+// Removal proof: leave `convertProperty` out of `recastProperties`, and the index that casts `rate`
+// to a numeric refuses `high`: every batch fails, past the run's point of no return.
+test("PostgreSQL storage converts a sorted property to a schema its index can't cast", async () => {
+  const created = await createTestStorage()
+  const query = { searchable: true, filterable: true, sortable: true } as const
+  const job = (rated: boolean) =>
+    defineObjectType({
+      id: "Job",
+      name: "Job",
+      properties: [
+        prop("id", "string", { primary: true, required: true }),
+        prop("rate", rated ? stringEnum(["low", "high"]) : "decimal", { query }),
+      ],
+    })
+  const deploy = (code: ReturnType<typeof job>, migrations: MigrationDefinition[] = []) =>
+    migrateStorage(created.storage, {
+      projectId: PROJECT,
+      ontology: new OntologyRegistry({ sources: [code] }),
+      migrations,
+      ontologyShapes: "deploy",
+    })
+
+  const [priced, rated] = [job(false), job(true)]
+  const host = new SixbHost({
+    id: PROJECT,
+    ontology: [priced],
+    storage: created.storage,
+    broker: new InMemoryBroker(),
+    blobStorage: new InMemoryBlobStorage(),
+    lakeStorage: new InMemoryLakeStorage(),
+    auth: { id: "test", kind: "dev" },
+  })
+  try {
+    await deploy(priced)
+    await createTestSixb(host)
+      .objects(priced)
+      .upsert({ properties: { id: "j-1", rate: decimal("120") } })
+
+    await deploy(rated, [
+      defineMigration("job-rate", rated).convertProperty("rate", ({ value }) =>
+        Number(value) > 100 ? "high" : "low"
+      ),
+    ])
+    const jobs = await created.storage.objects.list({ projectId: PROJECT, objectTypeId: "Job" })
+    expect(jobs.objects[0]?.properties).toEqual({ id: "j-1", rate: "high" })
+  } finally {
+    await host.closeBroker()
     await disposeTestStorage(created.storage)
   }
 }, 30_000)

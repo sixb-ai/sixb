@@ -3,6 +3,7 @@ import {
   OntologyNotFoundError,
   OntologyValidationError,
 } from "../ontology/errors"
+import { formulaReads } from "../ontology/formulas/evaluate"
 import type { OntologyDefinitionCatalog } from "../ontology/registry"
 import type { ObjectTypeWithPropertyTokens } from "../ontology/tokens"
 import { createLinkTokenMap, createPropertyTokenMap } from "../ontology/tokens"
@@ -257,7 +258,15 @@ function projectObjectType(input: {
 }): ObjectTypeWithPropertyTokens {
   const properties = input.objectType.properties
     .filter((property) => input.propertyIds.has(property.id))
-    .map(snapshotProperty)
+    .map((property) => {
+      const snapshot = snapshotProperty(property)
+      const { computed } = property
+      // A formula names what it reads: it shows only beside every property it names.
+      if (!computed || !formulaReads(computed).every((id) => input.propertyIds.has(id))) {
+        return snapshot
+      }
+      return { ...snapshot, computed: structuredClone(computed) }
+    })
   const visiblePropertyIds = new Set(properties.map((property) => property.id))
   const links = input.objectType.links.flatMap((link): ObjectLink[] => {
     const selected = input.links.get(link.id)

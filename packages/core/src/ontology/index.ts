@@ -85,9 +85,15 @@ export { OntologyRegistry } from "./registry"
 
 export { OntologyNotFoundError, OntologyValidationError } from "./errors"
 
+// ── Computed properties ─────────────────────────────────────
+
+export type { ComputedProperty } from "./formulas/builders"
+export { computed } from "./formulas/builders"
+export type { Formula, FormulaContext, FormulaNode } from "./formulas/types"
+
 // ── Helpers ─────────────────────────────────────────────────
 
-export type { DirectLinkResult, DirectLinkTarget } from "./builders"
+export type { DirectLinkResult, DirectLinkTarget, PropertyResult } from "./builders"
 export {
   defineInterface,
   defineObjectType,

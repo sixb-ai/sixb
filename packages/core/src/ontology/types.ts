@@ -10,6 +10,7 @@
  */
 
 import type { EmbeddingModelRef } from "../models/embedding-model"
+import type { FormulaNode } from "./formulas/types"
 import type { QuantitativeTypeId } from "./units"
 
 /**
@@ -302,7 +303,15 @@ export interface Property {
    * otherwise the value is omitted and listed in the object's `redactions`.
    */
   markings?: readonly string[]
+  /**
+   * The formula that gives this property's value, set by `computed(...)`. Its value is computed and
+   * stored each time the object is written, and nothing else writes it.
+   */
+  computed?: FormulaNode
 }
+
+/** What tells a computed property from the others, in types. */
+export type ComputedPropertyDefinition = { readonly computed: FormulaNode }
 
 /**
  * How a property's value behaves at runtime.

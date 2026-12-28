@@ -3,6 +3,7 @@ import { OntologyValidationError } from "../ontology/errors"
 import type { ObjectTypeWithPropertyTokens } from "../ontology/tokens"
 import {
   assertKnownProperties,
+  assertNoComputedProperties,
   assertValidFileRefs,
   normalizeObjectProperties,
   validateObjectProperties,
@@ -20,6 +21,7 @@ export function normalizeObjectEditProperties(params: {
   const { objectType, properties, valueTypesById, path } = params
   assertKnownProperties(objectType, properties)
   assertNoTelemetryProperties(objectType.properties, properties, path)
+  assertNoComputedProperties(objectType, Object.keys(properties))
   validateObjectProperties(objectType, properties, valueTypesById)
   assertValidFileRefs(properties, objectType.id)
   return normalizeObjectProperties(objectType.properties, properties, valueTypesById, path)
@@ -94,7 +96,7 @@ export function assertPrimaryPropertyNotUpdated(
   }
 }
 
-/** Validates `unset`/`reset` targets: known, non-primary, and not telemetry-backed. */
+/** Validates `unset`/`reset` targets: known, non-primary, and neither telemetry-backed nor computed. */
 export function normalizeEditablePropertyIds(params: {
   readonly objectType: ObjectTypeWithPropertyTokens
   readonly propertyIds: readonly unknown[]
@@ -125,6 +127,11 @@ export function normalizeEditablePropertyIds(params: {
     if (property.mode === "telemetry") {
       throw new EditBatchError(
         `[Sixb] EditBatch cannot ${operation} telemetry property '${objectType.id}.${propertyId}'.`
+      )
+    }
+    if (property.computed) {
+      throw new EditBatchError(
+        `[Sixb] EditBatch cannot ${operation} computed property '${objectType.id}.${propertyId}'.`
       )
     }
     if (seen.has(propertyId)) continue

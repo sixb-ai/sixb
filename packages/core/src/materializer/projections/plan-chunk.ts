@@ -222,6 +222,7 @@ function resolveRootObject(
     override,
     editedAt: storedObjectEditedAt(state.override),
     latestTelemetry: state.latestTelemetry,
+    computed: context.ontology.listComputedProperties(state.ref.objectTypeId),
   })
 }
 

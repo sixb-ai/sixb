@@ -15,7 +15,7 @@ export type DatasetLineage = GetDatasetVersionLineageResponse
 export type DatasetLineageNode = DatasetLineage["nodes"][number]
 
 /** The sources a person can be shown; the identity, which holds the primary key, explains nothing. */
-export type ExplainedSourceKind = "projection" | "edit" | "telemetry"
+export type ExplainedSourceKind = "projection" | "edit" | "telemetry" | "computed"
 
 /** A property with the source that decided its value. */
 export interface ExplainedProperty {
@@ -152,6 +152,9 @@ export function upstreamSteps(
  */
 export function hiddenSteps(explained: ExplainedProperty, upstream?: DatasetLineage): number {
   const { source } = explained
+  // Whoever reads a computed value may read every property its formula does.
+  if (source.kind === "computed") return 0
+
   const hidden =
     source.kind === "projection"
       ? Number(!source.projectionRunId) + Number(!source.datasetVersion)

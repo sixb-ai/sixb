@@ -28,6 +28,7 @@ the same kind of recorder.
 | Projection source row | `projection:<id>`: the active materialization's run and dataset version   |
 | Action or direct edit | `commit:<id>` (or `commit@<instant>` when it cannot be told apart)        |
 | Latest telemetry      | `telemetry:<commitId>`: the commit that appended the point                |
+| Formula               | `computed`; the property carries the formula as text and what it reads    |
 | Primary key           | `identity`                                                                |
 
 A projection source cites the projection's **active** materialization, even when a delta kept the
@@ -66,6 +67,7 @@ cannot view is left out without its identity and counted once in `restricted`.
 | ---------------------------- | ------------------------------------------------------------------- |
 | The object                   | the `AuthorizedObjectReader` reads it: view conditions, markings    |
 | A property                   | the reader has its clearance; otherwise it is not explained at all  |
+| A formula                    | its property is: it carries the markings of every property it reads |
 | A link                       | both objects are readable and the link's markings allow it          |
 | Requester                    | the object is readable, as in the object's events                   |
 | Executor and `action`        | the reader may view the run the executor names (below)              |

@@ -129,6 +129,10 @@ export class LineageSources {
     return this.#cite("identity", () => ({ kind: "identity" }))
   }
 
+  citeComputed(): string {
+    return this.#cite("computed", () => ({ kind: "computed" }))
+  }
+
   #citeEditCommit(commit: OntologyCommitRecord): string {
     return this.#cite(`commit:${commit.id}`, () =>
       editSource(commit, this.attributions.get(commit.id)!)

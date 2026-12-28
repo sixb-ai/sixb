@@ -1,5 +1,8 @@
 import type { JsonValue } from "../../json"
-import { MaterializationConflictError } from "../../materialization/errors"
+import {
+  MaterializationConflictError,
+  MaterializationValidationError,
+} from "../../materialization/errors"
 import type {
   LinkOverride,
   LinkSlotOverride,
@@ -9,6 +12,9 @@ import type {
   OntologyObjectRef,
 } from "../../materialization/model"
 import { linkRefKey } from "../../materialization/refs"
+import { OntologyValidationError } from "../../ontology/errors"
+import type { ComputedPropertyEvaluator } from "../../ontology/formulas/evaluate"
+import type { FormulaNode } from "../../ontology/formulas/types"
 import type {
   StoredLinkSlotOverride,
   StoredObjectOverride,
@@ -53,6 +59,8 @@ export interface EffectiveObjectInput {
   readonly override: ObjectOverride | null
   readonly editedAt: Readonly<Record<string, string>>
   readonly latestTelemetry: readonly StoredTelemetryPoint[]
+  /** The type's computed properties: `listComputedProperties` of its ontology. */
+  readonly computed: readonly ComputedPropertyEvaluator[]
 }
 
 /** What makes an object exist: a projection's source row, or an edit that created it. */
@@ -89,6 +97,7 @@ export type PropertyAuthority =
     }
   | { readonly kind: "identity" }
   | { readonly kind: "telemetry"; readonly point: StoredTelemetryPoint }
+  | { readonly kind: "computed"; readonly formula: FormulaNode }
 
 /** An effective object with what decided its existence and each of its properties. */
 export interface ExplainedObjectValue {
@@ -137,6 +146,7 @@ function resolveObject(
   record?.(input.primaryPropertyId, { kind: "identity" })
 
   applyLatestTelemetry(properties, input.latestTelemetry, record)
+  applyComputedProperties(properties, input.computed, record)
   return { value: { ref: input.ref, properties }, existence }
 }
 
@@ -280,6 +290,27 @@ function applyLatestTelemetry(
   for (const point of latestTelemetry) {
     properties[point.series.propertyId] = point.value
     record?.(point.series.propertyId, { kind: "telemetry", point })
+  }
+}
+
+/**
+ * Last, over the facts every authority left: a computed value always follows from the values
+ * committed with it. It replaces one an edit or a source row still holds from before the property
+ * was computed.
+ */
+function applyComputedProperties(
+  properties: Record<string, JsonValue>,
+  computed: readonly ComputedPropertyEvaluator[],
+  record: PropertyAuthorityRecorder | undefined
+): void {
+  for (const { propertyId, formula, evaluate } of computed) {
+    try {
+      properties[propertyId] = evaluate(properties)
+    } catch (error) {
+      if (!(error instanceof OntologyValidationError)) throw error
+      throw new MaterializationValidationError(error.message, { cause: error })
+    }
+    record?.(propertyId, { kind: "computed", formula })
   }
 }
 

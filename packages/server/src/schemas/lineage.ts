@@ -50,13 +50,14 @@ const LineageSourceSchema = z.discriminatedUnion("kind", [
     requestedBy: RequestedBySchema.optional(),
     executor: EventExecutorSchema.optional(),
   }),
+  z.object({ kind: z.literal("computed") }),
   z.object({ kind: z.literal("identity") }),
 ])
 
 const LineageSourcesSchema = z
   .record(LineageSourceSchema)
   .describe(
-    "Keyed `projection:<id>`, `commit:<id>`, `commit@<instant>` when the commit is unknown, `telemetry:<commitId>` and `identity`."
+    "Keyed `projection:<id>`, `commit:<id>`, `commit@<instant>` when the commit is unknown, `telemetry:<commitId>`, `computed` and `identity`."
   )
 
 const RestrictedSchema = z
@@ -70,6 +71,8 @@ const PropertyLineageSchema = z.object({
   column: z.string().optional(),
   origins: z.array(DatasetColumnRefSchema).optional(),
   removed: z.literal(true).optional(),
+  formula: z.string().optional().describe("What computed the value, as text."),
+  reads: z.array(z.string()).optional().describe("The properties the formula reads."),
   at: z.string().optional(),
   replaced: z
     .object({

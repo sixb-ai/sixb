@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test"
-import { defineObjectType, link, MaterializationConflictError, prop, SixbHost } from "../src"
+import {
+  computed,
+  defineObjectType,
+  link,
+  MaterializationConflictError,
+  prop,
+  SixbHost,
+} from "../src"
 import { commitActionEdits } from "../src/actions/commit-edits"
 import { ActionReadRecorder, createActionReadFacade } from "../src/actions/read-facade"
 import type { EditBatch } from "../src/edits"
@@ -42,6 +49,16 @@ const Invoice = defineObjectType({
     link("customer", Customer, { cardinality: "one" }),
     link("reviewers", Customer, { cardinality: "many" }),
   ],
+})
+
+const Shift = defineObjectType({
+  id: "Shift",
+  name: "Shift",
+  properties: [
+    prop("id", "string", { required: true, primary: true }),
+    prop("minutes", "integer", { required: true }),
+  ],
+  computed: ({ p }) => [computed("hours", p.minutes.dividedBy(60))],
 })
 
 /** Inherits `Invoice`'s links, which only the Ontology registry resolves. */
@@ -183,6 +200,13 @@ describe("EditBatch authoring contract", () => {
     expect(primaryId(first)).not.toBe(primaryId(otherRun))
   })
 
+  test("creates an object without the computed properties its type requires", async () => {
+    const batch = await recordEdits({ runId: "act_1" }, ({ objects }) => {
+      objects(Shift).create({ minutes: 90 })
+    })
+    expect(batch.operations).toMatchObject([{ kind: "object.create", properties: { minutes: 90 } }])
+  })
+
   test.each<[string, Parameters<typeof recordEdits>[1], string]>([
     [
       "an update of the primary property",
@@ -219,6 +243,24 @@ describe("EditBatch authoring contract", () => {
           .update({ temperature: 20 } as never)
       },
       "cannot edit telemetry property",
+    ],
+    [
+      "an update of a computed property",
+      ({ objects }) => {
+        objects(Shift)
+          .byId("s_1")
+          .update({ hours: 2 } as never)
+      },
+      "Property 'Shift.hours' is computed: its formula gives its value, so it can't be written.",
+    ],
+    [
+      "an unset of a computed property",
+      ({ objects }) => {
+        objects(Shift)
+          .byId("s_1")
+          .unset("hours" as never)
+      },
+      "cannot unset computed property 'Shift.hours'",
     ],
     [
       "an unknown property",

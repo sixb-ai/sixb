@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import {
+  computed,
   defineMigration,
   defineObjectType,
   link,
@@ -88,6 +89,33 @@ describe("a step is pending while the stored shape needs it", () => {
     expect(pending.storedKey("hours")).toBe("hours")
 
     expect(order(plan(v2.shape, v2, [migration]))).toEqual([])
+  })
+
+  // Removal proof: rename from a computed property, and its values become a property nobody wrote.
+  test("a computed property's values are never moved, nor removed by a migration", () => {
+    const Computed = defineObjectType({
+      id: "Job",
+      name: "Job",
+      properties: [
+        prop("ref", "string", { primary: true, required: true }),
+        prop("minutes", "integer"),
+      ],
+      computed: ({ p }) => [computed("hours", p.minutes.dividedBy(60))],
+    })
+    const ontology = new OntologyRegistry({ sources: [Computed] })
+    const stored = typeShape(Computed, ontology)
+    const v2 = release([prop("minutes", "integer"), prop("duration", "double")])
+
+    const renamed = plan(stored, v2, [
+      defineMigration("job-hours", v2.Job).renameProperty("hours", "duration"),
+    ])
+    expect(order(renamed)).toEqual([])
+    expect(renamed.blocked.map((step) => step.reason)).toEqual([
+      "the stored 'hours' is computed: nobody wrote a value to move.",
+    ])
+    expect(
+      order(plan(stored, v2, [defineMigration("job-hours", v2.Job).removeProperty("hours")]))
+    ).toEqual([])
   })
 
   test("fillProperty: while the code requires the property and the stored shape doesn't", () => {

@@ -1,7 +1,8 @@
 # Lineage
 
 Lineage answers "where does this value come from?" for an object as it is now: the dataset row a
-projection imported, the action or write that edited it, or the telemetry point that set it.
+projection imported, the action or write that edited it, the formula that computed it, or the
+telemetry point that set it.
 Nothing extra is stored; Sixb assembles it when you ask.
 
 ## Explain an object
@@ -56,6 +57,7 @@ It returns `null` when the caller cannot read the object. Each source is describ
 | `projection` | a projection's source row | the projection, its run, the dataset version applied, and the columns that decide its rows |
 | `edit` | an action or a direct write | the commit, when and for whom it ran, and the action run |
 | `telemetry` | the latest telemetry point | the commit that appended it |
+| `computed` | a [formula](../ontology/computed-properties.md) | nothing more: the property gives its `formula` and the properties it `reads` |
 | `identity` | the primary key | nothing more |
 
 A property also gives the value it won over (`replaced`), the times compared under

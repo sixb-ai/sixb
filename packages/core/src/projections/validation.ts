@@ -402,6 +402,11 @@ export function validateProjectionsAtStartup(
           `[Sixb] ${prefix}: source mappings cannot own telemetry property "${projection.objectTypeId}.${propId}"`
         )
       }
+      if (property.computed) {
+        throw new ProjectionValidationError(
+          `[Sixb] ${prefix}: property "${propId}" on type "${projection.objectTypeId}" is computed, so no column can fill it. Remove it from the mapping.`
+        )
+      }
       const userKey = projection.users?.[propId]
       if (userKey !== undefined) {
         validateUserMapping(prefix, projection.objectTypeId, property, userKey, dataset, columnName)

@@ -5,11 +5,15 @@ export type {
   ArtifactRef,
   ComplexSchema,
   CurrentGroupsRef,
+  ComputedProperty,
   CurrentUserRef,
   DirectLinkResult,
   DirectLinkTarget,
   EnumSchema,
   GroupRef,
+  Formula,
+  FormulaContext,
+  FormulaNode,
   InferSchemaOrRef,
   Interface,
   LinkCardinality,
@@ -57,6 +61,7 @@ export type {
 export {
   artifactRef,
   currentGroups,
+  computed,
   currentUser,
   defineInterface,
   defineObjectType,
@@ -591,6 +596,7 @@ export type {
   TypeShapeEffect,
   TypeShapeFinding,
   TypeShapeMode,
+  TypeShapeRecompute,
   TypeShapeTypeCheck,
 } from "./storage"
 export {

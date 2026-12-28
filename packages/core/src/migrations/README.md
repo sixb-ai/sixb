@@ -216,6 +216,39 @@ started); `finishRun` drops the run's. A deploy still planning when another run 
 staging that way, and stops at its start: that run moved a stored shape, and the start compares
 every type's.
 
+## Formulas
+
+A computed property (`ontology/formulas/README.md`) needs no declared migration: its formula is
+part of the type's shape, so the gate sees it change (`formulaChanges` in
+`storage/migrations/type-shapes.ts`) and the run gives its values as a value step would.
+
+| Change | Steps the run adds |
+| --- | --- |
+| Formula added or changed | `computeProperty` |
+| A plain property becomes computed | `removeProperty`, then `computeProperty`: what edits and source rows hold goes, unless a declared rename moves it |
+| A computed property removed, or declared plain | `removeProperty`: nobody wrote its values |
+
+- Formulas run after the migrations' steps, over what every step leaves; a fill or a convert
+  receives the stored values, a former formula's included. Written values a formula replaces go
+  after those steps, so a fill can read them; a gone formula's go before, so a fill can give the
+  property values of its own. None of these steps has a `migrationId`.
+- A declared rename of written values a formula replaces keeps them: it runs, or stops the deploy
+  when it can't (`renameOf` in `coverage.ts`). Without one, they go.
+- An object whose vector named a property the run removes and computes is queued for indexing again:
+  its vector went with the key.
+- A changed formula reads every object of the type (`everyObject`). A formula that didn't change
+  runs again only on the objects a fill or a convert changes a property it reads of
+  (`computedAfter`).
+- The plan compares what the formula gives with the object's stored row, and stages the
+  difference in `effective`. No edit holds a computed value, so `edits` stays empty. An object
+  whose value stays is not rewritten.
+- A property computed or converted under another schema loses its query structures as a removed one
+  does: an index that casts the old values would refuse the new ones, past the point of no return.
+- As for a fill, nothing may write between the plan and the end of the run: the batches apply what
+  was staged. The deploy stops the services for it.
+- A formula whose value doesn't fit (an integer or a double that overflows) fails its object, and
+  the deploy, before the point of no return.
+
 ## Settled migrations
 
 A migration's value steps run at most once per database, per type: a fill or a convert computes

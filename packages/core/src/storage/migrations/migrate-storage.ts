@@ -1,4 +1,5 @@
 import {
+  appliesRun,
   applyOntologyMigrations,
   resumeOntologyMigration,
   runRenames,
@@ -204,7 +205,31 @@ function recordedUnique(
   return recorded?.properties[property.propertyId]?.unique === true
 }
 
-/** Whether the check found migration steps to run for a type: the query indexes wait for them. */
+/**
+ * What a deploy does to the stored objects, one line per type and kind of change, for whoever
+ * decides to run it: `Line: 'amount' is computed again on every object`.
+ */
+export function describeRewrites(shapes: Pick<TypeShapeCheck, "types">): string[] {
+  const list = (ids: readonly string[]) => ids.map((id) => `'${id}'`).join(", ")
+
+  return shapes.types.flatMap(({ objectTypeId, run, recompute }) => {
+    const migrations = [...new Set(run.map((step) => step.migrationId))]
+    const replaced = recompute.drop.filter((id) => recompute.compute.includes(id))
+    const removed = recompute.drop.filter((id) => !recompute.compute.includes(id))
+    const again = recompute.compute.filter((id) => !replaced.includes(id))
+
+    return [
+      ...(migrations.length > 0 ? [`migrations ${list(migrations)} apply`] : []),
+      ...(again.length > 0 ? [`${list(again)} computed on every object`] : []),
+      ...(replaced.length > 0
+        ? [`${list(replaced)} computed on every object, over the values written until now`]
+        : []),
+      ...(removed.length > 0 ? [`the values computed for ${list(removed)} removed`] : []),
+    ].map((line) => `${objectTypeId}: ${line}`)
+  })
+}
+
+/** Whether the check found migration steps to run, or formulas, for a type: the query indexes wait for them. */
 function plansRun(shapes: TypeShapeCheck): boolean {
-  return shapes.types.some((type) => type.run.length > 0)
+  return shapes.types.some(appliesRun)
 }

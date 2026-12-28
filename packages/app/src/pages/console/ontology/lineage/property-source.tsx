@@ -1,5 +1,5 @@
 import { Tooltip, TooltipContent, TooltipTrigger } from "@sixb/ui/components"
-import { Activity, Layers, PencilLine } from "lucide-react"
+import { Activity, Calculator, Layers, PencilLine } from "lucide-react"
 import type { ComponentType, MouseEvent } from "react"
 import { humanize, useFormat } from "../../../section-ui"
 import { useLineageMessages } from "./messages"
@@ -10,11 +10,12 @@ const marks: Record<ExplainedSourceKind, ComponentType<{ readonly className?: st
   projection: Layers,
   edit: PencilLine,
   telemetry: Activity,
+  computed: Calculator,
 }
 
 /**
- * A property's name with a quiet mark of where its value comes from: imported, edited or set by
- * telemetry. Hovering names the source; pressing it opens the whole trail.
+ * A property's name with a quiet mark of where its value comes from: imported, edited, computed or
+ * set by telemetry. Hovering names the source; pressing it opens the whole trail.
  */
 export function PropertySourceLabel({
   label,
@@ -56,5 +57,6 @@ function useSourceDescription({ source }: ExplainedProperty): string {
 
   if (source.kind === "projection") return messages.projection(humanize(source.projectionId))
   if (source.kind === "edit") return messages.edit(format.relative(source.committedAt))
+  if (source.kind === "computed") return messages.computed
   return messages.telemetry
 }

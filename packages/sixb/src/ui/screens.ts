@@ -365,10 +365,11 @@ export function dbMigrateCheckView({
     )
   }
 
-  if (shapes?.migrating?.length) {
+  if (shapes?.rewrites?.length) {
     return screen(
-      headline("warn", "Ontology migrations will run", projectId),
-      `  ${tone.muted(`On ${shapes.migrating.join(", ")}: the services stop, and once the migrations apply the deploy only goes forward.`)}`
+      headline("warn", "The deploy rewrites stored objects", projectId),
+      shapes.rewrites.map((line) => `  ${line}`).join("\n"),
+      `  ${tone.muted("The services stop, and once it starts the deploy only goes forward.")}`
     )
   }
 
@@ -400,8 +401,8 @@ export interface TypeShapeSummary {
   readonly narrows: boolean
   /** Types a migration run is past its point of no return on. */
   readonly applying?: readonly string[]
-  /** Types the deploy will run migrations on. */
-  readonly migrating?: readonly string[]
+  /** What the deploy does to the stored objects: `describeRewrites`, one line each. */
+  readonly rewrites?: readonly string[]
 }
 
 /** One `✗` line per change the data doesn't fit, then what to do about it. */

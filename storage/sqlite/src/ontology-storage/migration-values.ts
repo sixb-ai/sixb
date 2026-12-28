@@ -93,10 +93,15 @@ function listValueTargets(
     ...(input.clearing.length > 0 ? [clears] : []),
   ]
 
-  // Each part stops at its own page, so the union never reads past it.
+  // Each part stops at its own page, so the union never reads past it. A formula reads every
+  // object and no edit: matching none would scan them all at each page.
   const parts = [
-    `SELECT primary_id FROM ontology_object_overrides
-     WHERE project_id = ? AND object_type_id = ? ${after} AND (${edited.join(" OR ") || "false"})`,
+    ...(edited.length > 0 || !input.everyObject
+      ? [
+          `SELECT primary_id FROM ontology_object_overrides
+           WHERE project_id = ? AND object_type_id = ? ${after} AND (${edited.join(" OR ") || "false"})`,
+        ]
+      : []),
     ...(input.everyObject
       ? [`SELECT primary_id FROM objects WHERE project_id = ? AND object_type_id = ? ${after}`]
       : []),

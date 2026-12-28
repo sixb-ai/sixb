@@ -30,6 +30,12 @@ code's.
 | `unique` added, or its values compared another way (schema changed) | Two objects share a value: they are named before anything is written |
 | Mode changed (static ↔ telemetry), telemetry property removed or narrowed, link retargeted (a type it accepted no longer is, such as a subtype that left the hierarchy; a removed type's own row decides for it) or cardinality changed, primary property changed, type removed | Any data holds it: these aren't supported yet |
 
+A [computed property](../ontology/computed-properties.md#change-a-formula) that is added, or whose
+formula changes, needs no migration: the deploy computes the stored values again. One you remove, or
+declare as a plain property, loses the values its formula gave. The deploy stops only for a value
+too large for its type, which `--check` doesn't look for, and for a telemetry property that became
+computed.
+
 Widening needs nothing: new enum values, `integer` to `double`, `nullable` added, `required`
 dropped. Values a projection writes aren't checked: the projection rebuilds them under the new
 definition.
@@ -47,7 +53,7 @@ shape, which the old code may not fit.
 | `sixb db migrate --check` | Means | The SSH target |
 |---|---|---|
 | `0` | Nothing to change, or only widenings | Keeps the live release serving |
-| `3` | A storage migration, a narrowing that a migration covers or that every stored object fits, or a first shape | Stops the live release, then migrates |
+| `3` | A storage migration, a narrowing that a migration covers or that every stored object fits, a formula to run again, or a first shape | Stops the live release, then migrates |
 | `4` | A migration run is under way, past its point of no return | Keeps the live release stopped and finishes it |
 | `1` | Stored objects don't fit the code, two of them sharing a value it makes unique included | Fails before stopping anything |
 

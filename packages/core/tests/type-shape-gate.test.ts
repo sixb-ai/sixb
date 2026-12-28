@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import {
+  computed,
   defineMigration,
   defineObjectType,
   InMemoryStorage,
@@ -43,6 +44,20 @@ function jobOntology(
     links: [...links],
   })
   return new OntologyRegistry({ sources: [Job, Technician] })
+}
+
+/** `Job` with its `hours` computed from its minutes. */
+function computedJob(minutesPerHour: number): OntologyRegistry {
+  const Job = defineObjectType({
+    id: "Job",
+    name: "Job",
+    properties: [
+      prop("ref", "string", { primary: true, required: true }),
+      prop("minutes", "integer", { required: true }),
+    ],
+    computed: ({ p }) => [computed("hours", p.minutes.dividedBy(minutesPerHour))],
+  })
+  return new OntologyRegistry({ sources: [Job] })
 }
 
 const withGate = jobOntology(
@@ -305,6 +320,65 @@ describe("a deploy", () => {
     expect(await messageOf(deploy(storage, retyped))).toContain(
       "✗ Job: 'hours' changed from string to double, and 2 objects hold edits it no longer accepts."
     )
+  })
+
+  test("computes a changed formula again, unless the storage can't", async () => {
+    const storage = new InMemoryStorage()
+    await deploy(storage, computedJob(60))
+    await commit(storage, computedJob(60), [create("J-1", { minutes: 90 })])
+    const check = (over: Storage) =>
+      checkTypeShapes({
+        storage: over,
+        projectId: PROJECT,
+        ontology: computedJob(30),
+        mode: "check",
+      })
+
+    // The deploy does it, and stops the services meanwhile.
+    expect(await check(storage)).toMatchObject({
+      blocked: false,
+      narrows: true,
+      types: [{ findings: [], recompute: { compute: ["hours"], drop: [] } }],
+    })
+
+    // A role never reads the objects, so it leaves them to the deploy.
+    const role = checkTypeShapes({
+      storage,
+      projectId: PROJECT,
+      ontology: computedJob(30),
+      mode: "role",
+    })
+    expect((await role).types[0]?.findings[0]?.message).toBe(
+      "Job: the formula of 'hours' changed since its shape was recorded."
+    )
+
+    const { migrations: _migrations, ...ontology } = storage.ontology
+    const withoutMigrations = Object.create(storage, { ontology: { value: ontology } }) as Storage
+    const [job] = (await check(withoutMigrations)).types
+    expect(job?.recompute).toEqual({ compute: [], drop: [] })
+    expect(job?.findings).toMatchObject([
+      {
+        message: "Job: the formula of 'hours' changed, and 1 object needs its value computed.",
+        remedy: ["This storage provider can't compute stored values again."],
+      },
+    ])
+  })
+
+  // Removal proof: in `baselineShape`, trust the code's shape for a computed property held.
+  test("computes again what was stored before any shape was recorded", async () => {
+    const storage = new InMemoryStorage()
+    const written = jobOntology([prop("minutes", "integer"), prop("hours", "double")])
+    await commit(storage, written, [create("J-1", { minutes: 90, hours: 7 })])
+
+    await deploy(storage, computedJob(60))
+    const [job] = (
+      await storage.objects.listByPrimaryIdPage({
+        projectId: PROJECT,
+        objectTypeId: "Job",
+        limit: 1,
+      })
+    ).objects
+    expect(job?.properties).toEqual({ ref: "J-1", minutes: 90, hours: 1.5 })
   })
 
   test("refuses a removed link links hold", async () => {

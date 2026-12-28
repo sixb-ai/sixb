@@ -10,6 +10,7 @@ import type {
   ProjectionSourceRef,
 } from "../../materialization/model"
 import { projectionEntityKey } from "../../materialization/refs"
+import { isFactProperty } from "../../ontology/validation"
 import type { ProjectionRegistry } from "../../projections/registry"
 import { sourceEntityFromKey } from "../../storage/ontology/provider"
 import type { MaterializerContext } from "../context"
@@ -283,8 +284,7 @@ function requiredPropertyCheck(
     const ids = ontology
       .resolveObjectType(objectTypeId)
       .properties.filter(
-        (property) =>
-          property.required && property.mode !== "telemetry" && property.id !== primaryId
+        (property) => property.required && isFactProperty(property) && property.id !== primaryId
       )
       .map((property) => property.id)
     required.set(objectTypeId, ids)

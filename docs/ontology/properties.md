@@ -14,6 +14,9 @@ prop("number", "string", { required: true })
 prop("status", stringEnum(["draft", "sent", "paid"]))
 ```
 
+To give a property a value that follows from the others, such as a line's total, declare a
+[computed property](computed-properties.md).
+
 IDs must be unique within the type. Use `name` for a separate display label and `description`
 for additional context. Without a name, Sixb uses the ID.
 

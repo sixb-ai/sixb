@@ -6,9 +6,10 @@ import { sha256Canonical } from "../materialization/identity"
 import { createRuntimeIdempotencyKey } from "../materializer/shared/identity"
 import { vectorConfiguration } from "../objects/vectors/profile"
 import type { GroupCatalog } from "../ontology/group-ref"
+import { formulaReads } from "../ontology/formulas/evaluate"
 import type { OntologyDefinitionCatalog } from "../ontology/registry"
 import { sameShape } from "../ontology/type-shapes"
-import type { ObjectVectorSearchProfile } from "../ontology/types"
+import type { ObjectType, ObjectVectorSearchProfile } from "../ontology/types"
 import { uniquePropertiesOf } from "../ontology/unique-values"
 import { computeProjectionOwnership } from "../projections/ownership"
 import type { ProjectionDefinitionCatalog } from "../projections/registry"
@@ -17,7 +18,7 @@ import {
   type PendingUniqueRename,
   uniqueValuesMove,
 } from "../storage/migrations/prepare-unique-properties"
-import type { TypeShapeCheck } from "../storage/migrations/type-shapes"
+import type { TypeShapeCheck, TypeShapeTypeCheck } from "../storage/migrations/type-shapes"
 import type { OntologyCommitRecord } from "../storage/ontology/commits"
 import {
   migrationRunTotals,
@@ -31,7 +32,7 @@ import type { PreparedUniqueProperty } from "../storage/ontology/unique-values"
 import type { Storage } from "../storage/types"
 import { planValueSteps, type ValuePlanType } from "./plan-values"
 import { stepKindOf } from "./steps"
-import type { MigrationDefinition } from "./types"
+import type { MigrationDefinition, OntologyMigrationStep } from "./types"
 
 /**
  * Objects and edits, or source roots, per batch: each batch is one transaction. Measured on
@@ -122,8 +123,10 @@ export async function applyOntologyMigrations(input: {
   })
   const run = await starting.catch(discard)
 
+  const applying =
+    plan.migrations.length > 0 ? "Applying migrations to" : "Rewriting computed properties of"
   console.info(
-    `[Sixb] Applying migrations to ${plan.types.map((type) => type.objectTypeId).join(", ")} ` +
+    `[Sixb] ${applying} ${plan.types.map((type) => type.objectTypeId).join(", ")} ` +
       `(run ${runId}). ${resumeHint(hostBranch()).started}`
   )
   await input.onStarted?.(run.id)
@@ -240,20 +243,25 @@ export function resumeHint(branch: SixbBranch | null): {
   }
 }
 
-/** The properties `check` runs a fill or a convert of, per type. */
+/**
+ * The properties `check` runs a fill or a convert of, and those whose computed values it drops, per
+ * type: their unique values aren't the ones the stored objects hold.
+ */
 export function runValueProperties(
   check: Pick<TypeShapeCheck, "types">,
   migrations: readonly MigrationDefinition[]
 ): { readonly objectTypeId: string; readonly propertyId: string }[] {
   const byId = new Map(migrations.map((migration) => [migration.id, migration]))
 
-  return check.types.flatMap((type) =>
-    type.run.flatMap(({ migrationId, index }) => {
+  return check.types.flatMap((type) => {
+    const { objectTypeId } = type
+    const given = type.run.flatMap(({ migrationId, index }) => {
       const step = byId.get(migrationId)?.steps[index]
       if (step?.kind !== "fillProperty" && step?.kind !== "convertProperty") return []
-      return [{ objectTypeId: type.objectTypeId, propertyId: step.propertyId }]
+      return [step.propertyId]
     })
-  )
+    return [...given, ...type.recompute.drop].map((propertyId) => ({ objectTypeId, propertyId }))
+  })
 }
 
 /** The renames `check` runs, per type: their unique values are the run's to move or drop. */
@@ -277,7 +285,7 @@ export function runRenames(
 
 /**
  * What the run applies: the types `check` found steps to run for, and nothing else it found; and
- * the types with value steps, whose functions the plan calls before the run starts.
+ * the types with value steps or formulas, whose values the plan computes before the run starts.
  */
 function runPlan(input: {
   readonly ontology: OntologyDefinitionCatalog
@@ -293,7 +301,7 @@ function runPlan(input: {
   const values: ValuePlanType[] = []
 
   const types = check.types.flatMap((type) => {
-    if (type.run.length === 0 || type.findings.length > 0 || type.next.kind !== "write") return []
+    if (!appliesRun(type) || type.findings.length > 0 || type.next.kind !== "write") return []
 
     const fromShape = type.stored?.shape ?? type.baseline
     if (!fromShape) return []
@@ -337,10 +345,28 @@ function runPlan(input: {
       if (!step) throw new Error(`[Sixb] Migration '${migrationId}' has no step ${index}.`)
       return step
     })
-    const steps = definitions.map((step, position) => ({
+    const declared = definitions.map((step, position) => ({
       ...stepKindOf(step).storeStep(step, { uniqueMoves, valueUnique }),
       migrationId: type.run[position]!.migrationId,
     }))
+
+    // Written values a formula replaces go after the declared steps: a fill may read them, and a
+    // rename keeps them. Those of a formula that is gone go first: a fill may give the property
+    // values of its own. The formulas then run over what every step leaves.
+    const renamed = new Set(
+      renames.filter((rename) => rename.objectTypeId === objectTypeId).map((rename) => rename.from)
+    )
+    const { compute, drop } = type.recompute
+    const remove = (propertyId: string) => ({ kind: "removeProperty" as const, propertyId })
+    const outdated = drop.filter((id) => !compute.includes(id)).map(remove)
+    const replaced = drop.filter((id) => compute.includes(id) && !renamed.has(id)).map(remove)
+    const computed = computedAfter(objectType, compute, definitions)
+    const steps = [
+      ...outdated,
+      ...declared,
+      ...replaced,
+      ...computed.map((propertyId) => ({ kind: "computeProperty" as const, propertyId })),
+    ]
 
     const vectors = vectorMoves(
       objectType.search?.vectors ?? {},
@@ -354,15 +380,24 @@ function runPlan(input: {
       settles: type.settles,
       ...(vectors.length > 0 ? { vectors } : {}),
     }
-    if (definitions.some((step) => stepKindOf(step).stagesValues)) {
-      const projected = new Set(projectedProperties(input, objectTypeId).keys())
-      values.push({ type: planned, definitions, projected })
+    if (computed.length > 0 || definitions.some((step) => stepKindOf(step).stagesValues)) {
+      values.push({
+        type: planned,
+        // By position, since a step no migration declares has no definition.
+        definitions: [
+          ...outdated.map(() => null),
+          ...definitions,
+          ...[...replaced, ...computed].map(() => null),
+        ],
+        projected: new Set(projectedProperties(input, objectTypeId).keys()),
+        everyObject: compute.length > 0,
+      })
     }
     return [planned]
   })
   if (types.length === 0) return null
 
-  const ids = [...new Set(types.flatMap((type) => type.steps.map((step) => step.migrationId)))]
+  const ids = [...new Set(check.types.flatMap((type) => type.run.map((step) => step.migrationId)))]
 
   return {
     plan: {
@@ -372,6 +407,34 @@ function runPlan(input: {
     },
     values,
   }
+}
+
+/** Whether a deploy rewrites the type's objects: migration steps to run, or formulas. */
+export function appliesRun(type: Pick<TypeShapeTypeCheck, "run" | "recompute">): boolean {
+  const { compute, drop } = type.recompute
+  return type.run.length > 0 || compute.length > 0 || drop.length > 0
+}
+
+/**
+ * The computed properties whose values a run gives: those whose formula changed, and those that
+ * read a property one of its steps fills or converts.
+ */
+function computedAfter(
+  objectType: Pick<ObjectType, "properties">,
+  changed: readonly string[],
+  steps: readonly OntologyMigrationStep[]
+): string[] {
+  const given = new Set(
+    steps.flatMap((step) =>
+      step.kind === "fillProperty" || step.kind === "convertProperty" ? [step.propertyId] : []
+    )
+  )
+
+  return objectType.properties.flatMap((property) => {
+    if (!property.computed) return []
+    const reads = formulaReads(property.computed)
+    return changed.includes(property.id) || reads.some((id) => given.has(id)) ? [property.id] : []
+  })
 }
 
 /**

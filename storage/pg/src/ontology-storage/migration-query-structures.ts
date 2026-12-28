@@ -1,14 +1,15 @@
-import { compileMigrationSteps, migrationRunType } from "@sixb/core/internal/storage"
-import type { OntologyMigrationRunPlan } from "@sixb/core/storage"
+import { compileMigrationSteps, migrationRunType, sameShape } from "@sixb/core/internal/storage"
+import type { OntologyMigrationRunPlan, OntologyMigrationRunType } from "@sixb/core/storage"
 import { objectPartitionName } from "../objects/partitions"
 import { identifier } from "../objects/sql-text"
 import type { SQLClient } from "../pg-client"
 
 /**
  * Drops, in the run's first transaction, every query structure built on a key the run removes or
- * renames: indexes and extended statistics on the type's partition, and the text and filter
+ * renames, or gives another schema: indexes and extended statistics on the type's partition, and the text and filter
  * columns `objects` stores for it. Writes would otherwise keep maintaining them through every
- * batch, for keys the code no longer declares. Query preparation builds what the code needs once
+ * batch, for keys the code no longer declares, and one that casts the old schema's values would
+ * refuse the new ones: `large` is no numeric. Query preparation builds what the code needs once
  * the run is applied, so its record of the last preparation goes too.
  *
  * Only sort and text count indexes say what they were built for, so a structure is found by what
@@ -22,7 +23,8 @@ export async function dropMigratedQueryStructures(
   let dropped = false
 
   for (const { objectTypeId } of plan.types) {
-    const keys = compileMigrationSteps(migrationRunType(plan, objectTypeId)).keys
+    const type = migrationRunType(plan, objectTypeId)
+    const keys = [...compileMigrationSteps(type).keys, ...recastProperties(type)]
     if (keys.length === 0) continue
 
     const partition = objectPartitionName(objectTypeId)
@@ -87,4 +89,18 @@ export async function dropMigratedQueryStructures(
   }
 
   if (dropped) await sql`DELETE FROM object_query_preparation`
+}
+
+/**
+ * The properties the run gives values of another schema than the recorded one, an unrecorded one
+ * included: a structure may be left from an earlier definition no object held a value of.
+ */
+function recastProperties(type: OntologyMigrationRunType): string[] {
+  return type.steps.flatMap((step) => {
+    if (step.kind !== "computeProperty" && step.kind !== "convertProperty") return []
+
+    const from = type.fromShape.properties[step.propertyId]
+    const to = type.toShape.properties[step.propertyId]
+    return from && to && sameShape(from.schema, to.schema) ? [] : [step.propertyId]
+  })
 }

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import {
   col,
+  computed,
   defineDataset,
   defineObjectType,
   defineProjection,
@@ -550,6 +551,24 @@ describe("projection registry", () => {
         })
     ).toThrow("source mappings cannot own telemetry property")
 
+    const Computed = defineObjectType({
+      id: "Room",
+      name: "Room",
+      properties: [
+        prop("id", "string", { required: true, primary: true }),
+        prop("floor", "integer"),
+      ],
+      computed: ({ p }) => [computed("temperature", p.floor.times(2))],
+    })
+    expect(
+      () =>
+        new ProjectionRegistry({
+          projections: [invalidSourceProjection],
+          ontology: new OntologyRegistry({ sources: [Computed] }),
+          datasetsById: datasets(rooms),
+        })
+    ).toThrow('property "temperature" on type "Room" is computed, so no column can fill it')
+
     const RequiredTelemetry = defineObjectType({
       id: "RequiredTelemetry",
       name: "Required telemetry",
@@ -721,6 +740,24 @@ describe("projection ontology revisions", () => {
     }
   })
 
+  // Removal proof: leave the formula out of `normalizeProperty`, and a projection planned before it
+  // changed commits values the old one gives.
+  test("changes with a formula of the written type", () => {
+    const withRate = (rate: number) =>
+      revisions([
+        defineObjectType({
+          id: "Pump",
+          name: "Pump",
+          extends: "Equipment",
+          properties: [...Pump.properties, prop("hours", "double")],
+          links: Pump.links,
+          computed: ({ p }) => [computed("cost", p.hours.times(rate))],
+        }),
+      ])
+    expect(withRate(2).pumps).not.toBe(withRate(3).pumps)
+    expect(withRate(2)).toEqual(withRate(2))
+  })
+
   test("changes with the supertypes of a link target", () => {
     const changes = [
       revisions([{ ...Tank, parents: [...(Tank.parents ?? []), "Storage"] }]),
@@ -815,6 +852,19 @@ describe("projection assertion revisions", () => {
   test("ignores what no assertion reads: a property nothing maps, or its schema", () => {
     expect(revisions([withProperty(prop("note", "string"))])).toEqual(before)
     expect(revisions([withProperty(prop("comment", "integer"))])).toEqual(before)
+  })
+
+  // Removal proof: list every required property in the revision, and each formula added or removed
+  // makes the projection read its whole dataset again.
+  test("ignores a computed property, which no row gives", () => {
+    const Measured = defineObjectType({
+      id: "Pump",
+      name: "Pump",
+      properties: Pump.properties,
+      links: Pump.links,
+      computed: ({ p }) => [computed("isLabelled", p.label.isPresent())],
+    })
+    expect(revisions([Measured])).toEqual(before)
   })
 
   test("changes with a mapped property", () => {

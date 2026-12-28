@@ -1,4 +1,8 @@
-import type { InferObjectProperties, InferObjectReadProperties } from "./inference"
+import type {
+  InferObjectProperties,
+  InferObjectReadProperties,
+  InferObjectWriteProperties,
+} from "./inference"
 import {
   createLinkPathSelection,
   type LinkPathSelectionBuilder,
@@ -78,6 +82,7 @@ export type ObjectPropertiesMetadata<TObjectType extends ObjectType> = {
     ? {
         readonly properties: Record<string, unknown>
         readonly readProperties: Record<string, unknown>
+        readonly writeProperties: Record<string, unknown>
       }
     : ObjectPropertiesCarrier<TObjectType>
 }
@@ -95,6 +100,7 @@ export type ObjectPropertiesMetadata<TObjectType extends ObjectType> = {
 interface ObjectPropertiesCarrier<in out TObjectType extends ObjectType> {
   readonly properties: InferObjectProperties<TObjectType>
   readonly readProperties: InferObjectReadProperties<TObjectType>
+  readonly writeProperties: InferObjectWriteProperties<TObjectType>
 }
 
 /**
@@ -113,6 +119,10 @@ export type ObjectTypeProperties<TObjectType extends ObjectTypeWithPropertyToken
  */
 export type ObjectTypeReadProperties<TObjectType extends ObjectTypeWithPropertyTokens> =
   NonNullable<TObjectType[typeof objectPropertiesBrand]>["readProperties"]
+
+/** The property values a write of an object type takes: every one but the computed ones. */
+export type ObjectTypeWriteProperties<TObjectType extends ObjectTypeWithPropertyTokens> =
+  NonNullable<TObjectType[typeof objectPropertiesBrand]>["writeProperties"]
 
 /**
  * Object type with property tokens (`p.*`) and link tokens (`l.*`).
