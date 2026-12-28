@@ -53,7 +53,6 @@ import type {
   DeleteArtifactAccessInput,
   DeleteArtifactInput,
   DeleteExpiredArtifactFrameGrantsInput,
-  EditArtifactCommentInput,
   FindArtifactFrameGrantInput,
   FreezeArtifactVersionInput,
   GetArtifactInput,
@@ -77,6 +76,7 @@ import type {
   SetArtifactStateInput,
   UndoArtifactTurnInput,
   UndoneArtifactTurn,
+  UpdateArtifactCommentInput,
 } from "@sixb/core/storage"
 import { READER_CONVERSATIONS } from "./agents/readers"
 import { runImmediateTransaction, type SqliteStoreConnection } from "./transactions"
@@ -1014,7 +1014,7 @@ export class SqliteArtifactStorage implements ArtifactStorage {
     return rows.map(parseArtifactCommentRow)
   }
 
-  async editComment(input: EditArtifactCommentInput): Promise<ArtifactCommentRecord | null> {
+  async updateComment(input: UpdateArtifactCommentInput): Promise<ArtifactCommentRecord | null> {
     const row = this.db
       .query(
         `UPDATE artifact_comments SET body = ?, edited_at = ?

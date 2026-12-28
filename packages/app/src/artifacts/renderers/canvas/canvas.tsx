@@ -548,22 +548,16 @@ function Board({
       </div>
       {commenting.enabled && commenting.panel ? (
         <CommentsPanel
+          comments={commenting.comments}
           threads={commenting.threads}
-          loading={commenting.loading}
-          failed={commenting.failed}
           filter={commenting.filter}
           active={commenting.active}
           where={(thread) => <ThreadWhere place={commenting.placeOf(thread)} />}
           emptyHint={<CanvasCommentsHint />}
           nameOf={commenting.nameOf}
-          canManage={commenting.canManage}
-          canEdit={commenting.canEdit}
           onFilter={commenting.setFilter}
           onActivate={showThread}
-          onReply={commenting.reply}
-          onEdit={commenting.edit}
-          onResolve={commenting.resolve}
-          onDelete={commenting.remove}
+          onLeave={commenting.leave}
           onSend={commenting.send}
           onClose={stopComments}
         />

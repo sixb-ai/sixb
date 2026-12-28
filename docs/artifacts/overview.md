@@ -316,22 +316,27 @@ edits its words. Replies go one level deep. A copy of the artifact, such as a fo
 conversation's, keeps no comments.
 
 ```ts
-const comment = await sixb.artifacts.addComment(artifact.id, {
+const { comments } = sixb.artifacts
+
+const comment = await comments.create(artifact.id, {
   body: "Make the title warmer.",
   anchor: { board: "welcome", element: "body>main:0>h1:0", label: "Welcome back" },
 })
-await sixb.artifacts.addComment(artifact.id, { body: "Done.", parentId: comment.id })
-await sixb.artifacts.editComment(artifact.id, comment.id, "Make the title warmer, and shorter.")
-await sixb.artifacts.resolveComment(artifact.id, comment.id)
+await comments.create(artifact.id, { body: "Done.", parentId: comment.id })
+
+await comments.update(artifact.id, comment.id, { body: "Make the title warmer, and shorter." })
+await comments.resolve(artifact.id, comment.id)
 ```
 
-| To | HTTP |
-| --- | --- |
-| List | `GET /api/artifacts/{id}/comments` |
-| Add, or reply | `POST /api/artifacts/{id}/comments` |
-| Edit its words | `PATCH /api/artifacts/{id}/comments/{commentId}` |
-| Resolve, or open again | `POST /api/artifacts/{id}/comments/{commentId}/resolve` |
-| Delete, with its replies | `DELETE /api/artifacts/{id}/comments/{commentId}` |
+| To | `sixb.artifacts.comments` | HTTP |
+| --- | --- | --- |
+| List | `list(id)` | `GET /api/artifacts/{id}/comments` |
+| Read one | `getById(id, commentId)` | |
+| Add, or reply | `create(id, input)` | `POST /api/artifacts/{id}/comments` |
+| Edit its words | `update(id, commentId, { body })` | `PATCH /api/artifacts/{id}/comments/{commentId}` |
+| Resolve | `resolve(id, commentId)` | `POST /api/artifacts/{id}/comments/{commentId}/resolve` |
+| Open again | `reopen(id, commentId)` | The same, with `{ "resolved": false }` |
+| Delete, with its replies | `delete(id, commentId)` | `DELETE /api/artifacts/{id}/comments/{commentId}` |
 
 - An anchor records the revision its author saw, and the element's first words. These still name
   the element once it is gone. Its `point` places the comment's pin on the board, as fractions of

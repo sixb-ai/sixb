@@ -120,9 +120,9 @@ describe("an artifact's events", () => {
     const state = async () => [
       await marie.artifacts.getVersion(artifactId, "latest"),
       await marie.artifacts.listRestorePoints(artifactId),
-      await marie.artifacts.listComments(artifactId),
+      await marie.artifacts.comments.list(artifactId),
     ]
-    const comment = async () => (await marie.artifacts.listComments(artifactId))?.[0]?.id ?? ""
+    const comment = async () => (await marie.artifacts.comments.list(artifactId))?.[0]?.id ?? ""
 
     const changes: readonly (readonly [type: string, change: () => Promise<unknown>])[] = [
       [
@@ -136,14 +136,14 @@ describe("an artifact's events", () => {
       ],
       ["artifact.updated", () => marie.artifacts.restore(artifactId, 2)],
       ["artifact.updated", () => marie.artifacts.freeze(artifactId)],
-      ["artifact.commented", () => marie.artifacts.addComment(artifactId, { body: "Warmer" })],
+      ["artifact.commented", () => marie.artifacts.comments.create(artifactId, { body: "Warmer" })],
       [
         "artifact.commented",
-        async () => marie.artifacts.resolveComment(artifactId, await comment()),
+        async () => marie.artifacts.comments.resolve(artifactId, await comment()),
       ],
       [
         "artifact.commented",
-        async () => marie.artifacts.deleteComment(artifactId, await comment()),
+        async () => marie.artifacts.comments.delete(artifactId, await comment()),
       ],
     ]
 
@@ -169,7 +169,7 @@ describe("comments on an artifact", () => {
   test("are read and added by whoever reads it, a reply about what it replies to", async () => {
     const { artifactId, marie, olivia, paul } = await setup()
 
-    const comment = await olivia.artifacts.addComment(artifactId, {
+    const comment = await olivia.artifacts.comments.create(artifactId, {
       body: "  Make this warmer  ",
       anchor: {
         board: "welcome",
@@ -192,98 +192,111 @@ describe("comments on an artifact", () => {
       author: { type: "user", id: "olivia" },
     })
 
-    const reply = await marie.artifacts.addComment(artifactId, {
+    const reply = await marie.artifacts.comments.create(artifactId, {
       body: "On it",
       parentId: comment.id,
       anchor: { board: "elsewhere" },
     })
     expect(reply).toMatchObject({ parentId: comment.id, anchor: comment.anchor })
-    expect((await marie.artifacts.listComments(artifactId))?.map(({ id }) => id)).toEqual([
+    expect((await marie.artifacts.comments.list(artifactId))?.map(({ id }) => id)).toEqual([
       comment.id,
       reply.id,
     ])
 
+    // One is read by its id, a reply too.
+    expect(await marie.artifacts.comments.getById(artifactId, reply.id)).toEqual(reply)
+    expect(await marie.artifacts.comments.getById(artifactId, "cmt_missing")).toBeNull()
+
     // Someone who cannot read it reads nothing, and adds nothing.
-    expect(await paul.artifacts.listComments(artifactId)).toBeNull()
-    expect(await refusal(paul.artifacts.addComment(artifactId, { body: "Hi" }))).toBe("not_shared")
+    expect(await paul.artifacts.comments.list(artifactId)).toBeNull()
+    expect(await paul.artifacts.comments.getById(artifactId, comment.id)).toBeNull()
+    expect(await refusal(paul.artifacts.comments.create(artifactId, { body: "Hi" }))).toBe(
+      "not_shared"
+    )
   })
 
   // Guard proof: let `managed` in comments.ts pass whoever reads the artifact; Olivia then
   // resolves Bob's comment.
   test("are resolved and deleted by their author or whoever may change it, nobody else", async () => {
     const { artifactId, bob, marie, olivia } = await setup()
-    const bobs = await bob.artifacts.addComment(artifactId, { body: "Tighten the copy" })
-    const olivias = await olivia.artifacts.addComment(artifactId, { body: "Nice" })
-    await bob.artifacts.addComment(artifactId, { body: "Thanks", parentId: olivias.id })
+    const bobs = await bob.artifacts.comments.create(artifactId, { body: "Tighten the copy" })
+    const olivias = await olivia.artifacts.comments.create(artifactId, { body: "Nice" })
+    await bob.artifacts.comments.create(artifactId, { body: "Thanks", parentId: olivias.id })
 
-    expect(await refusal(olivia.artifacts.resolveComment(artifactId, bobs.id))).toBe("not_allowed")
-    expect(await refusal(olivia.artifacts.deleteComment(artifactId, bobs.id))).toBe("not_allowed")
+    expect(await refusal(olivia.artifacts.comments.resolve(artifactId, bobs.id))).toBe(
+      "not_allowed"
+    )
+    expect(await refusal(olivia.artifacts.comments.delete(artifactId, bobs.id))).toBe("not_allowed")
 
     // Bob may change the canvas: he resolves anyone's; Olivia deletes her own, replies and all.
-    const resolved = await bob.artifacts.resolveComment(artifactId, olivias.id)
+    const resolved = await bob.artifacts.comments.resolve(artifactId, olivias.id)
     expect(resolved).toMatchObject({ resolvedBy: { type: "user", id: "bob" } })
-    expect(await bob.artifacts.resolveComment(artifactId, olivias.id, false)).not.toHaveProperty(
+    expect(await bob.artifacts.comments.reopen(artifactId, olivias.id)).not.toHaveProperty(
       "resolvedAt"
     )
-    await olivia.artifacts.deleteComment(artifactId, olivias.id)
-    await marie.artifacts.deleteComment(artifactId, bobs.id)
-    expect(await marie.artifacts.listComments(artifactId)).toEqual([])
-    expect(await refusal(marie.artifacts.deleteComment(artifactId, bobs.id))).toBe(
+    await olivia.artifacts.comments.delete(artifactId, olivias.id)
+    await marie.artifacts.comments.delete(artifactId, bobs.id)
+    expect(await marie.artifacts.comments.list(artifactId)).toEqual([])
+    expect(await refusal(marie.artifacts.comments.delete(artifactId, bobs.id))).toBe(
       "comment_not_found"
     )
   })
 
-  // Guard proof: let editComment in comments.ts take whoever `managed` does; Marie, who owns the
+  // Guard proof: let `update` in comments.ts take whoever `managed` does; Marie, who owns the
   // canvas, then rewrites Olivia's words.
   test("are edited by who wrote them, never by whoever may change the artifact", async () => {
     const { artifactId, bob, marie, olivia } = await setup()
-    const comment = await olivia.artifacts.addComment(artifactId, { body: "Warmer tite" })
-    const reply = await bob.artifacts.addComment(artifactId, {
+    const comment = await olivia.artifacts.comments.create(artifactId, { body: "Warmer tite" })
+    const reply = await bob.artifacts.comments.create(artifactId, {
       body: "On it",
       parentId: comment.id,
     })
-    const agents = await olivia.artifacts.addComment(artifactId, {
+    const agents = await olivia.artifacts.comments.create(artifactId, {
       body: "Done",
       parentId: comment.id,
       origin: { threadId: "thr_1", runId: "run_1" },
     })
 
     for (const other of [marie, bob]) {
-      expect(await refusal(other.artifacts.editComment(artifactId, comment.id, "Mine"))).toBe(
-        "not_allowed"
-      )
+      expect(
+        await refusal(other.artifacts.comments.update(artifactId, comment.id, { body: "Mine" }))
+      ).toBe("not_allowed")
     }
     // What the Agent wrote for her stays as it wrote it.
-    expect(await refusal(olivia.artifacts.editComment(artifactId, agents.id, "Mine"))).toBe(
-      "not_allowed"
-    )
+    expect(
+      await refusal(olivia.artifacts.comments.update(artifactId, agents.id, { body: "Mine" }))
+    ).toBe("not_allowed")
 
-    const edited = await olivia.artifacts.editComment(artifactId, comment.id, " Warmer title\n")
+    const edited = await olivia.artifacts.comments.update(artifactId, comment.id, {
+      body: " Warmer title\n",
+    })
     expect(edited).toEqual({ ...comment, body: "Warmer title", editedAt: expect.any(Date) })
-    expect(await bob.artifacts.editComment(artifactId, reply.id, "Done")).toMatchObject({
+    expect(
+      await bob.artifacts.comments.update(artifactId, reply.id, { body: "Done" })
+    ).toMatchObject({
       body: "Done",
       parentId: comment.id,
     })
 
     // The same words change nothing: it is not marked edited again.
-    expect(await olivia.artifacts.editComment(artifactId, comment.id, "Warmer title ")).toEqual(
-      edited
-    )
+    expect(
+      await olivia.artifacts.comments.update(artifactId, comment.id, { body: "Warmer title " })
+    ).toEqual(edited)
 
     for (const body of ["  ", "x".repeat(4_001)]) {
-      expect(await refusal(olivia.artifacts.editComment(artifactId, comment.id, body))).toBe(
-        "invalid_comment"
-      )
+      expect(
+        await refusal(olivia.artifacts.comments.update(artifactId, comment.id, { body }))
+      ).toBe("invalid_comment")
     }
-    expect(await refusal(olivia.artifacts.editComment(artifactId, "cmt_missing", "Hm"))).toBe(
-      "comment_not_found"
-    )
+    expect(
+      await refusal(olivia.artifacts.comments.update(artifactId, "cmt_missing", { body: "Hm" }))
+    ).toBe("comment_not_found")
   })
 
   test("refuse words or an anchor that will not do", async () => {
     const { artifactId, marie } = await setup()
-    const add = (input: Parameters<typeof marie.artifacts.addComment>[1]) =>
-      refusal(marie.artifacts.addComment(artifactId, input))
+    const add = (input: Parameters<typeof marie.artifacts.comments.create>[1]) =>
+      refusal(marie.artifacts.comments.create(artifactId, input))
 
     expect(await add({ body: "   " })).toBe("invalid_comment")
     expect(await add({ body: "x".repeat(4_001) })).toBe("invalid_comment")
@@ -314,11 +327,11 @@ describe("comments on an artifact", () => {
 
   test("are announced to whoever reads the artifact, and nobody else", async () => {
     const { artifactId, marie, olivia, paul } = await setup()
-    const comment = await olivia.artifacts.addComment(artifactId, { body: "Hm" })
-    await olivia.artifacts.editComment(artifactId, comment.id, "Warmer")
-    await olivia.artifacts.editComment(artifactId, comment.id, "Warmer")
-    await marie.artifacts.resolveComment(artifactId, comment.id)
-    await marie.artifacts.deleteComment(artifactId, comment.id)
+    const comment = await olivia.artifacts.comments.create(artifactId, { body: "Hm" })
+    await olivia.artifacts.comments.update(artifactId, comment.id, { body: "Warmer" })
+    await olivia.artifacts.comments.update(artifactId, comment.id, { body: "Warmer" })
+    await marie.artifacts.comments.resolve(artifactId, comment.id)
+    await marie.artifacts.comments.delete(artifactId, comment.id)
 
     const announced = async (sixb: typeof marie) =>
       (await sixb.events.read({ types: ["artifact.commented"] })).map((event) => event.payload)

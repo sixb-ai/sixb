@@ -726,7 +726,7 @@ export interface ArtifactCommentKey {
   readonly id: string
 }
 
-export interface EditArtifactCommentInput extends ArtifactCommentKey {
+export interface UpdateArtifactCommentInput extends ArtifactCommentKey {
   readonly body: string
   readonly editedAt: Date
 }
@@ -876,7 +876,7 @@ export interface ArtifactStorage {
   /** Every comment and reply of the artifact, oldest first. */
   listComments(input: GetArtifactInput): Promise<ArtifactCommentRecord[]>
   /** Replaces a comment's words. Null when there is no such comment. */
-  editComment(input: EditArtifactCommentInput): Promise<ArtifactCommentRecord | null>
+  updateComment(input: UpdateArtifactCommentInput): Promise<ArtifactCommentRecord | null>
   /** Marks a comment resolved, or opens it again. Null when there is no such comment. */
   resolveComment(input: ResolveArtifactCommentInput): Promise<ArtifactCommentRecord | null>
   /** Deletes a comment and its replies. `false` when there is no such comment. */

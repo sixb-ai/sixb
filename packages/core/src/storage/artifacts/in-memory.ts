@@ -42,7 +42,6 @@ import type {
   DeleteArtifactAccessInput,
   DeleteArtifactInput,
   DeleteExpiredArtifactFrameGrantsInput,
-  EditArtifactCommentInput,
   FindArtifactFrameGrantInput,
   FreezeArtifactVersionInput,
   GetArtifactInput,
@@ -66,6 +65,7 @@ import type {
   SetArtifactStateInput,
   UndoArtifactTurnInput,
   UndoneArtifactTurn,
+  UpdateArtifactCommentInput,
 } from "./types"
 
 interface StoredArtifact {
@@ -688,7 +688,7 @@ export class InMemoryArtifactStorage implements ArtifactStorage {
     return structuredClone(ordered)
   }
 
-  async editComment(input: EditArtifactCommentInput): Promise<ArtifactCommentRecord | null> {
+  async updateComment(input: UpdateArtifactCommentInput): Promise<ArtifactCommentRecord | null> {
     const key = artifactKey(input.projectId, input.artifactId)
     const stored = this.artifacts.get(key)
     const comment = stored?.comments.find((each) => each.id === input.id)

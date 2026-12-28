@@ -584,7 +584,7 @@ describe("a shared link's guest", () => {
       author: { type: "guest", id: guest.guestId },
       authorName: "Ava Martin",
     })
-    await marie.artifacts.addComment(canvasId, { body: "Sure", parentId: comment.id })
+    await marie.artifacts.comments.create(canvasId, { body: "Sure", parentId: comment.id })
 
     const authors = async (response: Response) =>
       ((await response.json()) as { comments: { authorName: string | null }[] }).comments.map(
@@ -594,8 +594,8 @@ describe("a shared link's guest", () => {
     expect(await authors(await asMarie("GET", path))).toEqual(["Ava Martin", "marie@example.com"])
   })
 
-  // Guard proofs: return every comment to a guest in core's `listComments`, and Ava reads the
-  // team's thread; drop the `reads(parent)` check in its `addComment`, and Owen replies in hers.
+  // Guard proofs: return every comment to a guest in core's `comments.list`, and Ava reads the
+  // team's thread; drop the `reads(parent)` check in its `create`, and Owen replies in hers.
   test("reads the threads its link's guests started with the team's replies, not the team's own", async () => {
     const { visit, marie, asMarie, canvasId } = await setup()
     const path = `/api/artifacts/${canvasId}/comments`
@@ -613,7 +613,8 @@ describe("a shared link's guest", () => {
     await ava.name("Ava Martin")
     const question = await post(ava.request("POST", path, { body: "Can we start at 9?" }))
     const say = async (body: string, parentId?: string) =>
-      (await marie.artifacts.addComment(canvasId, { body, ...(parentId ? { parentId } : {}) })).id
+      (await marie.artifacts.comments.create(canvasId, { body, ...(parentId ? { parentId } : {}) }))
+        .id
     const answer = await say("Yes.", question)
     const internal = await say("Their budget is tight.")
     const internalReply = await say("Hm.", internal)
@@ -759,8 +760,8 @@ describe("a shared link's guest", () => {
 
       // The other meeting's comment and the team's own thread come first: the first event
       // delivered proves both filters.
-      await marie.artifacts.addComment(otherId, { body: "Not for guests" })
-      await marie.artifacts.addComment(canvasId, { body: "Internal: keep it short" })
+      await marie.artifacts.comments.create(otherId, { body: "Not for guests" })
+      await marie.artifacts.comments.create(canvasId, { body: "Internal: keep it short" })
       const added = await guest.request("POST", `/api/artifacts/${canvasId}/comments`, {
         body: "Can we start at 9?",
       })
@@ -774,7 +775,7 @@ describe("a shared link's guest", () => {
       })
 
       // The team's reply in the guest's thread reaches them.
-      const reply = await marie.artifacts.addComment(canvasId, {
+      const reply = await marie.artifacts.comments.create(canvasId, {
         body: "Welcome aboard",
         parentId: question.id,
       })
@@ -970,13 +971,13 @@ describe("a link to an artifact", () => {
       secret: link.url.slice(link.url.lastIndexOf("/") + 1),
     } as Parameters<typeof visit>[0])
     const path = `/api/artifacts/${otherId}/comments`
-    await marie.artifacts.addComment(otherId, { body: "Team only" })
+    await marie.artifacts.comments.create(otherId, { body: "Team only" })
 
     expect((await guest.name("Ava Martin")).status).toBe(200)
     const added = await guest.request("POST", path, { body: "Is this final?" })
     expect(added.status).toBe(201)
     const comment = (await added.json()) as { id: string }
-    await marie.artifacts.addComment(otherId, { body: "Yes", parentId: comment.id })
+    await marie.artifacts.comments.create(otherId, { body: "Yes", parentId: comment.id })
 
     const bodies = async (response: Response) =>
       ((await response.json()) as { comments: { body: string }[] }).comments.map(

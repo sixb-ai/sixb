@@ -52,7 +52,6 @@ import type {
   DeleteArtifactAccessInput,
   DeleteArtifactInput,
   DeleteExpiredArtifactFrameGrantsInput,
-  EditArtifactCommentInput,
   FindArtifactFrameGrantInput,
   FreezeArtifactVersionInput,
   GetArtifactInput,
@@ -76,6 +75,7 @@ import type {
   SetArtifactStateInput,
   UndoArtifactTurnInput,
   UndoneArtifactTurn,
+  UpdateArtifactCommentInput,
 } from "@sixb/core/storage"
 import { readerConversations } from "./agents/readers"
 import type { SQLClient, SqlParameter } from "./pg-client"
@@ -988,7 +988,7 @@ export class PgArtifactStorage implements ArtifactStorage {
     return rows.map(parseArtifactCommentRow)
   }
 
-  async editComment(input: EditArtifactCommentInput): Promise<ArtifactCommentRecord | null> {
+  async updateComment(input: UpdateArtifactCommentInput): Promise<ArtifactCommentRecord | null> {
     const [row] = await this.sql<PgRow[]>`
       UPDATE artifact_comments
       SET body = ${input.body}, edited_at = ${input.editedAt}

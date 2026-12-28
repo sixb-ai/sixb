@@ -592,9 +592,8 @@ export function VideoPlayer({
       />
     ) : commenting.enabled && commenting.panel ? (
       <CommentsPanel
+        comments={commenting.comments}
         threads={commenting.threads}
-        loading={commenting.loading}
-        failed={commenting.failed}
         filter={commenting.filter}
         active={commenting.active}
         where={(thread) => (
@@ -602,17 +601,12 @@ export function VideoPlayer({
         )}
         emptyHint={messages.commentsEmptyHint}
         nameOf={commenting.nameOf}
-        canManage={commenting.canManage}
-        canEdit={commenting.canEdit}
         onFilter={commenting.setFilter}
         onActivate={(id) => {
           const thread = commenting.threads.find((each) => each.comment.id === id)
           if (thread) openThread(thread)
         }}
-        onReply={commenting.reply}
-        onEdit={commenting.edit}
-        onResolve={commenting.resolve}
-        onDelete={commenting.remove}
+        onLeave={commenting.leave}
         onSend={commenting.send}
         onClose={() => setCommentsPanel(false)}
         inline={compact}

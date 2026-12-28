@@ -1036,7 +1036,7 @@ describe("comments on a video", () => {
     const { sixb, publish } = setup()
     const { artifact, version } = await publish(LAUNCH)
 
-    const comment = await sixb.artifacts.addComment(artifact.id, {
+    const comment = await sixb.artifacts.comments.create(artifact.id, {
       body: "Hold the logo longer",
       anchor: { at: 6200, scene: "outro", point: { x: 0.5, y: 0.4 } },
     })
@@ -1052,13 +1052,13 @@ describe("comments on a video", () => {
     ).toBe("[0:06 · outro · revision 1] Hold the logo longer")
 
     // An instant that names no scene is kept in the one playing then.
-    const unnamed = await sixb.artifacts.addComment(artifact.id, {
+    const unnamed = await sixb.artifacts.comments.create(artifact.id, {
       body: "Slower",
       anchor: { at: 3000 },
     })
     expect(unnamed.anchor).toEqual({ scene: "demo", offset: 1000, revision: 1 })
 
-    const scene = await sixb.artifacts.addComment(artifact.id, {
+    const scene = await sixb.artifacts.comments.create(artifact.id, {
       body: "Too fast",
       anchor: { scene: "demo" },
     })
@@ -1073,7 +1073,10 @@ describe("comments on a video", () => {
     const { artifact, version } = await publish(LAUNCH)
 
     // The demo ends at 5 s, and the outro starts half a second later.
-    const gap = await sixb.artifacts.addComment(artifact.id, { body: "Hold", anchor: { at: 5200 } })
+    const gap = await sixb.artifacts.comments.create(artifact.id, {
+      body: "Hold",
+      anchor: { at: 5200 },
+    })
     expect(gap.anchor).toEqual({ at: 5200, revision: 1 })
     expect(quoteArtifactComment({ ...quoted(gap), outline: version.outline as VideoOutline })).toBe(
       "[0:05 · revision 1] Hold"
@@ -1093,7 +1096,7 @@ describe("comments on a video", () => {
       ]),
     })
     const { artifact } = await publish(film(18))
-    const comment = await sixb.artifacts.addComment(artifact.id, {
+    const comment = await sixb.artifacts.comments.create(artifact.id, {
       body: "Hold the logo longer",
       anchor: { at: 30_500, scene: "outro" },
     })
@@ -1105,7 +1108,7 @@ describe("comments on a video", () => {
       })
       return version.outline as VideoOutline
     }
-    const [kept] = (await sixb.artifacts.listComments(artifact.id)) ?? []
+    const [kept] = (await sixb.artifacts.comments.list(artifact.id)) ?? []
     expect(kept?.anchor).toEqual(comment.anchor)
 
     // Three seconds cut from the demo: the outro starts at 17.5 s, and the comment 10 s into it.
@@ -1147,8 +1150,8 @@ describe("comments on a video", () => {
   ])("refuses an anchor %o", async (anchor, message) => {
     const { sixb, publish } = setup()
     const { artifact } = await publish(LAUNCH)
-    const error = await sixb.artifacts
-      .addComment(artifact.id, { body: "Hm", anchor })
+    const error = await sixb.artifacts.comments
+      .create(artifact.id, { body: "Hm", anchor })
       .catch((caught: unknown) => caught)
     expect(error).toMatchObject({
       code: "invalid_comment",
@@ -1159,8 +1162,8 @@ describe("comments on a video", () => {
   test("are not about an instant on another kind", async () => {
     const { sixb, publish } = setup()
     const { artifact } = await publish({ "document.md": "# Plan\n" }, "document")
-    const error = await sixb.artifacts
-      .addComment(artifact.id, { body: "Hm", anchor: { at: 1000 } })
+    const error = await sixb.artifacts.comments
+      .create(artifact.id, { body: "Hm", anchor: { at: 1000 } })
       .catch((caught: unknown) => caught)
     expect(error).toMatchObject({
       code: "invalid_comment",

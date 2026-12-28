@@ -119,9 +119,6 @@ import type {
   EditAgentThreadMessageData,
   EditAgentThreadMessageErrors,
   EditAgentThreadMessageResponses,
-  EditArtifactCommentData,
-  EditArtifactCommentErrors,
-  EditArtifactCommentResponses,
   ExchangeDeviceAuthorizationData,
   ExchangeDeviceAuthorizationResponses,
   ExchangeSharedAccessData,
@@ -735,6 +732,9 @@ import type {
   UpdateAiLimitPolicyData,
   UpdateAiLimitPolicyErrors,
   UpdateAiLimitPolicyResponses,
+  UpdateArtifactCommentData,
+  UpdateArtifactCommentErrors,
+  UpdateArtifactCommentResponses,
   UpdateArtifactData,
   UpdateArtifactErrors,
   UpdateArtifactResponses,
@@ -4798,16 +4798,16 @@ export const deleteArtifactComment = <ThrowOnError extends boolean = false>(
   })
 
 /**
- * Edit an artifact's comment
+ * Update an artifact's comment
  *
  * Replaces the comment's words. Only the member who wrote it may: anyone else, whoever may update the artifact included, is refused with 403 not_allowed, as is every guest. A comment the Agent wrote is not edited.
  */
-export const editArtifactComment = <ThrowOnError extends boolean = false>(
-  options: Options<EditArtifactCommentData, ThrowOnError>
+export const updateArtifactComment = <ThrowOnError extends boolean = false>(
+  options: Options<UpdateArtifactCommentData, ThrowOnError>
 ) =>
   (options.client ?? client).patch<
-    EditArtifactCommentResponses,
-    EditArtifactCommentErrors,
+    UpdateArtifactCommentResponses,
+    UpdateArtifactCommentErrors,
     ThrowOnError
   >({
     security: [

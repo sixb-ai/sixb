@@ -206,38 +206,43 @@ describe("a shared link's guest", () => {
     await meetings.upsert({ properties: { id: "m1", kickoffDoc: artifactRef(kickoff) } })
     const { sixb: guest, session } = await guestOf("m1")
 
-    expect(await refusal(guest.artifacts.addComment(kickoff, { body: "Hello" }))).toBe(
+    expect(await refusal(guest.artifacts.comments.create(kickoff, { body: "Hello" }))).toBe(
       "name_required"
     )
 
     await protocol.setGuestName(session, "Ava Martin")
-    const comment = await guest.artifacts.addComment(kickoff, { body: "Can we start at 9?" })
+    const comment = await guest.artifacts.comments.create(kickoff, { body: "Can we start at 9?" })
     expect(comment.author).toEqual({
       type: "guest",
       id: session.sessionId,
       name: "Ava Martin",
       grantId: session.grantId,
     })
-    expect(await guest.artifacts.listComments(kickoff)).toHaveLength(1)
+    expect(await guest.artifacts.comments.list(kickoff)).toHaveLength(1)
 
     // Not even their own: editing, resolving and deleting are for members who may change the artifact.
-    const reply = await alice.artifacts.addComment(kickoff, { body: "Noted", parentId: comment.id })
+    const reply = await alice.artifacts.comments.create(kickoff, {
+      body: "Noted",
+      parentId: comment.id,
+    })
     for (const id of [comment.id, reply.id]) {
-      expect(await refusal(guest.artifacts.editComment(kickoff, id, "Hm"))).toBe("not_allowed")
-      expect(await refusal(guest.artifacts.resolveComment(kickoff, id))).toBe("not_allowed")
-      expect(await refusal(guest.artifacts.deleteComment(kickoff, id))).toBe("not_allowed")
+      expect(await refusal(guest.artifacts.comments.update(kickoff, id, { body: "Hm" }))).toBe(
+        "not_allowed"
+      )
+      expect(await refusal(guest.artifacts.comments.resolve(kickoff, id))).toBe("not_allowed")
+      expect(await refusal(guest.artifacts.comments.delete(kickoff, id))).toBe("not_allowed")
     }
 
     // Bob only reads the meeting: a guest's comment is not his to resolve either.
-    expect(await refusal(bob.artifacts.resolveComment(kickoff, comment.id))).toBe("not_allowed")
-    expect((await alice.artifacts.resolveComment(kickoff, comment.id)).resolvedBy).toEqual({
+    expect(await refusal(bob.artifacts.comments.resolve(kickoff, comment.id))).toBe("not_allowed")
+    expect((await alice.artifacts.comments.resolve(kickoff, comment.id)).resolvedBy).toEqual({
       type: "user",
       id: "alice",
     })
 
     // The link revoked, the comment stays with the name it was written under.
     await protocol.revoke(session)
-    expect((await alice.artifacts.listComments(kickoff))?.[0]?.author).toEqual(comment.author)
+    expect((await alice.artifacts.comments.list(kickoff))?.[0]?.author).toEqual(comment.author)
   })
 
   // Guard proof: answer `[]` for delegated authority in `visible` (events/execution.ts), as
@@ -251,8 +256,8 @@ describe("a shared link's guest", () => {
     await protocol.setGuestName(session, "Ava Martin")
     const cursor = await host.events.latestCursor()
 
-    const question = await guest.artifacts.addComment(kickoff, { body: "On the plan" })
-    await alice.artifacts.addComment(kickoff, { body: "Sure", parentId: question.id })
+    const question = await guest.artifacts.comments.create(kickoff, { body: "On the plan" })
+    await alice.artifacts.comments.create(kickoff, { body: "Sure", parentId: question.id })
     await alice.artifacts.freeze(other)
     await meetings.upsert({
       properties: { id: "m1", title: "Kick-off", kickoffDoc: artifactRef(kickoff) },
@@ -281,13 +286,17 @@ describe("a shared link's guest, in the comments", () => {
 
     const ava = await guestOf("m1")
     await protocol.setGuestName(ava.session, "Ava Martin")
-    const question = await ava.sixb.artifacts.addComment(kickoff, { body: "Can we start at 9?" })
-    const answer = await alice.artifacts.addComment(kickoff, {
+    const question = await ava.sixb.artifacts.comments.create(kickoff, {
+      body: "Can we start at 9?",
+    })
+    const answer = await alice.artifacts.comments.create(kickoff, {
       body: "Yes, 9 works.",
       parentId: question.id,
     })
-    const internal = await alice.artifacts.addComment(kickoff, { body: "Their budget is tight." })
-    const internalReply = await alice.artifacts.addComment(kickoff, {
+    const internal = await alice.artifacts.comments.create(kickoff, {
+      body: "Their budget is tight.",
+    })
+    const internalReply = await alice.artifacts.comments.create(kickoff, {
       body: "Keep it to the plan.",
       parentId: internal.id,
     })
@@ -298,14 +307,14 @@ describe("a shared link's guest, in the comments", () => {
   const ids = (comments: readonly { readonly id: string }[] | null) =>
     comments?.map((comment) => comment.id)
 
-  // Guard proof: return every comment to a guest in `listComments` (artifacts/comments.ts); Ava
+  // Guard proof: return every comment to a guest in `list` (artifacts/comments.ts); Ava
   // then reads the team's thread.
   test("reads the threads its link's guests started, with the team's replies, and nothing else", async () => {
     const { alice, guestOf, kickoff, ava, question, answer, internal, internalReply } =
       await discussed()
 
-    expect(ids(await ava.sixb.artifacts.listComments(kickoff))).toEqual([question.id, answer.id])
-    expect(ids(await alice.artifacts.listComments(kickoff))).toEqual([
+    expect(ids(await ava.sixb.artifacts.comments.list(kickoff))).toEqual([question.id, answer.id])
+    expect(ids(await alice.artifacts.comments.list(kickoff))).toEqual([
       question.id,
       answer.id,
       internal.id,
@@ -314,42 +323,48 @@ describe("a shared link's guest, in the comments", () => {
 
     // Her colleague opens the same link, as Ava does again on her phone: the thread is theirs too.
     const colleague = await guestOf("m1", ava.link)
-    expect(ids(await colleague.sixb.artifacts.listComments(kickoff))).toEqual([
+    expect(ids(await colleague.sixb.artifacts.comments.list(kickoff))).toEqual([
       question.id,
       answer.id,
     ])
 
     // Another link to the same meeting is another conversation.
     const other = await guestOf("m1")
-    expect(await other.sixb.artifacts.listComments(kickoff)).toEqual([])
+    expect(await other.sixb.artifacts.comments.list(kickoff)).toEqual([])
   })
 
-  // Guard proof: drop the `reads(parent)` check in `addComment` (artifacts/comments.ts); Ava then
+  // Guard proof: drop the `reads(parent)` check in `create` (artifacts/comments.ts); Ava then
   // replies in the team's thread.
   test("replies only in a thread it reads, and finds no other", async () => {
     const { protocol, guestOf, kickoff, ava, question, answer, internal, internalReply } =
       await discussed()
 
     for (const parentId of [internal.id, internalReply.id]) {
-      expect(await refusal(ava.sixb.artifacts.addComment(kickoff, { body: "Hm", parentId }))).toBe(
-        "comment_not_found"
-      )
+      expect(
+        await refusal(ava.sixb.artifacts.comments.create(kickoff, { body: "Hm", parentId }))
+      ).toBe("comment_not_found")
     }
+    // Guard proof: return any comment from `find` (artifacts/comments.ts); Ava then reads the team's
+    // by its id.
+    expect(await ava.sixb.artifacts.comments.getById(kickoff, answer.id)).toEqual(answer)
     for (const id of [internal.id, internalReply.id]) {
-      expect(await refusal(ava.sixb.artifacts.resolveComment(kickoff, id))).toBe(
+      expect(await ava.sixb.artifacts.comments.getById(kickoff, id)).toBeNull()
+      expect(await refusal(ava.sixb.artifacts.comments.resolve(kickoff, id))).toBe(
         "comment_not_found"
       )
-      expect(await refusal(ava.sixb.artifacts.deleteComment(kickoff, id))).toBe("comment_not_found")
+      expect(await refusal(ava.sixb.artifacts.comments.delete(kickoff, id))).toBe(
+        "comment_not_found"
+      )
     }
 
     // In a later session of her link, she still replies in her thread.
     const later = await guestOf("m1", ava.link)
     await protocol.setGuestName(later.session, "Ava Martin")
-    const followUp = await later.sixb.artifacts.addComment(kickoff, {
+    const followUp = await later.sixb.artifacts.comments.create(kickoff, {
       body: "Great, see you then.",
       parentId: question.id,
     })
-    expect(ids(await ava.sixb.artifacts.listComments(kickoff))).toEqual([
+    expect(ids(await ava.sixb.artifacts.comments.list(kickoff))).toEqual([
       question.id,
       answer.id,
       followUp.id,
@@ -360,10 +375,10 @@ describe("a shared link's guest, in the comments", () => {
     await protocol.setGuestName(other.session, "Owen Reed")
     expect(
       await refusal(
-        other.sixb.artifacts.addComment(kickoff, { body: "Me too", parentId: question.id })
+        other.sixb.artifacts.comments.create(kickoff, { body: "Me too", parentId: question.id })
       )
     ).toBe("comment_not_found")
-    expect(await refusal(other.sixb.artifacts.resolveComment(kickoff, answer.id))).toBe(
+    expect(await refusal(other.sixb.artifacts.comments.resolve(kickoff, answer.id))).toBe(
       "comment_not_found"
     )
   })
@@ -377,11 +392,14 @@ describe("a shared link's guest, in the comments", () => {
     const cursor = await host.events.latestCursor()
 
     // The team's thread changes first: the first event Ava hears of proves the filter.
-    const internal = await alice.artifacts.addComment(kickoff, { body: "Price is final." })
-    await alice.artifacts.resolveComment(kickoff, internal.id)
-    const reply = await alice.artifacts.addComment(kickoff, { body: "Done", parentId: question.id })
-    await alice.artifacts.resolveComment(kickoff, question.id)
-    const owens = await other.sixb.artifacts.addComment(kickoff, { body: "Agenda?" })
+    const internal = await alice.artifacts.comments.create(kickoff, { body: "Price is final." })
+    await alice.artifacts.comments.resolve(kickoff, internal.id)
+    const reply = await alice.artifacts.comments.create(kickoff, {
+      body: "Done",
+      parentId: question.id,
+    })
+    await alice.artifacts.comments.resolve(kickoff, question.id)
+    const owens = await other.sixb.artifacts.comments.create(kickoff, { body: "Agenda?" })
 
     const events = await written(host, cursor)
     const heard = async (sixb: typeof ava.sixb) =>

@@ -244,7 +244,7 @@ export interface ArtifactSharingConversation {
  * conversation it reads, and those held by an object it reads, as {@link ArtifactAccess} says.
  * System code reaches every artifact in the project, and an access token no conversation's.
  */
-export interface ArtifactsRuntime extends ArtifactCommentsRuntime {
+export interface ArtifactsRuntime {
   /** Creates an artifact owned by the caller, with its first version. */
   create(input: ArtifactContentInput): Promise<PublishedArtifact>
   /**
@@ -306,6 +306,8 @@ export interface ArtifactsRuntime extends ArtifactCommentsRuntime {
   unshare(artifactId: string, principal: ArtifactAccessPrincipal): Promise<boolean>
   /** The links that let anyone holding one read an artifact. */
   readonly links: ArtifactLinksRuntime
+  /** What its readers say of an artifact, and reply. */
+  readonly comments: ArtifactCommentsRuntime
   /**
    * The objects that hold the artifact in a property, among those the caller reads with that
    * property: the first {@link ARTIFACT_HOLDERS_LIMIT}, in a stable order. `null` when the caller
@@ -1099,7 +1101,7 @@ export function createArtifactsRuntime(
   }
 
   const artifacts: ArtifactsRuntime = {
-    ...createArtifactCommentsRuntime({
+    comments: createArtifactCommentsRuntime({
       projectId: runtime.projectId,
       storage: requireStorage,
       transactions: runtime.storage,

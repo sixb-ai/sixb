@@ -52,7 +52,6 @@ export type {
   DeleteArtifactAccessInput,
   DeleteArtifactInput,
   DeleteExpiredArtifactFrameGrantsInput,
-  EditArtifactCommentInput,
   FindArtifactFrameGrantInput,
   FreezeArtifactVersionInput,
   GetArtifactInput,
@@ -76,4 +75,5 @@ export type {
   SetArtifactStateInput,
   UndoArtifactTurnInput,
   UndoneArtifactTurn,
+  UpdateArtifactCommentInput,
 } from "./types"

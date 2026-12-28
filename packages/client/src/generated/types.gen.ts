@@ -26976,7 +26976,7 @@ export type DeleteArtifactCommentResponses = {
 export type DeleteArtifactCommentResponse =
   DeleteArtifactCommentResponses[keyof DeleteArtifactCommentResponses]
 
-export type EditArtifactCommentData = {
+export type UpdateArtifactCommentData = {
   body: {
     /**
      * Plain text
@@ -26991,7 +26991,7 @@ export type EditArtifactCommentData = {
   url: "/api/artifacts/{artifactId}/comments/{commentId}"
 }
 
-export type EditArtifactCommentErrors = {
+export type UpdateArtifactCommentErrors = {
   /**
    * Response for status 400
    */
@@ -27094,9 +27094,10 @@ export type EditArtifactCommentErrors = {
   }
 }
 
-export type EditArtifactCommentError = EditArtifactCommentErrors[keyof EditArtifactCommentErrors]
+export type UpdateArtifactCommentError =
+  UpdateArtifactCommentErrors[keyof UpdateArtifactCommentErrors]
 
-export type EditArtifactCommentResponses = {
+export type UpdateArtifactCommentResponses = {
   /**
    * Response for status 200
    */
@@ -27185,8 +27186,8 @@ export type EditArtifactCommentResponses = {
   }
 }
 
-export type EditArtifactCommentResponse =
-  EditArtifactCommentResponses[keyof EditArtifactCommentResponses]
+export type UpdateArtifactCommentResponse =
+  UpdateArtifactCommentResponses[keyof UpdateArtifactCommentResponses]
 
 export type ResolveArtifactCommentData = {
   body: {

@@ -435,8 +435,7 @@ describe("comments on a canvas", () => {
     }
   })
 
-  // Guard proof: return true from canManageComment for anyone; Alice's thread then offers Bob
-  // Resolve.
+  // Guard proof: return true from `can.manage` for anyone; Alice's thread then offers Bob Resolve.
   test("are resolved and deleted by their author, the reader's others left alone", async () => {
     const api = serveComments([
       comment("cmt_1", bob, "Tighten the title"),
@@ -478,7 +477,7 @@ describe("comments on a canvas", () => {
     ui.unmount()
   })
 
-  // Guard proof: return canManageComment from canEditComment; Bob, who edits the canvas, is then
+  // Guard proof: let `can.edit` take whoever `can.manage` does; Bob, who edits the canvas, is then
   // offered to edit Alice's words.
   test("are edited where they read, by who wrote them", async () => {
     const parent = comment("cmt_1", alice, "Warmer colors")
