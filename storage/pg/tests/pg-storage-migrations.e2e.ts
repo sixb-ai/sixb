@@ -391,16 +391,12 @@ describe("Postgres storage migrations", () => {
       const after =
         await sql`SELECT usage_record_id, details FROM ai_model_call_valuations ORDER BY usage_record_id`
       expect([...after]).toEqual([...before])
-      // Bun 1.3.14's rejects matcher hangs on postgres.js's lazy PendingQuery thenable.
-      // Regression proof: remove Promise.resolve here and this test times out instead of finishing.
       await expect(
-        Promise.resolve(
-          sql.unsafe(
-            "UPDATE ai_model_call_valuations SET reason = 'missingCatalogEntry' WHERE usage_record_id = 'usage'"
-          )
+        sql.unsafe(
+          "UPDATE ai_model_call_valuations SET reason = 'missingCatalogEntry' WHERE usage_record_id = 'usage'"
         )
       ).rejects.toThrow()
-      await expect(Promise.resolve(sql.unsafe("DELETE FROM ai_model_call_usage"))).rejects.toThrow()
+      await expect(sql.unsafe("DELETE FROM ai_model_call_usage")).rejects.toThrow()
       const [reasoning] =
         await sql`SELECT COUNT(*)::int AS count FROM ai_model_call_usage WHERE requested_reasoning IS NULL`
       expect(reasoning?.count).toBe(4)
@@ -509,11 +505,8 @@ describe("Postgres storage migrations", () => {
 
       // Regression proof: without the explicit NOT NULL term PostgreSQL treats the delegated
       // shape CHECK as unknown, which satisfies a CHECK and lets this malformed row through.
-      // postgres.js queries are lazy Promise subclasses. Bun 1.3.14's rejects matcher does not
-      // assimilate them, so normalize the query to a native Promise to ensure it is dispatched.
       await expect(
-        Promise.resolve(
-          sql.unsafe(`
+        sql.unsafe(`
             INSERT INTO executions (
               project_id, id, executor_kind, executor_id, source_kind, source_id, correlation_id,
               authority_kind, authority_delegation_kind, authority_delegation_id,
@@ -524,7 +517,6 @@ describe("Postgres storage migrations", () => {
               '2026-08-20T12:01:00.000Z'
             )
           `)
-        )
       ).rejects.toMatchObject({ code: "23514" })
     })
   })

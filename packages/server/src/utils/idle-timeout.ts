@@ -9,9 +9,9 @@ import { receivedRequest } from "./request-body"
  * - Bun finds a request's socket only by the request it received, and ignores any other without a
  *   word. The app holds the capped copy `limitRequestBody` makes: `serverForApp` hands Bun the
  *   request it received.
- * - Bun keeps that timeout on the socket once the response ends, so a kept-alive connection would
- *   carry it to its next requests and could then stay idle for good: `closeAfterOwnTimeout` closes
- *   the connection after the response.
+ * - Bun keeps that timeout on the socket once the response ends, until the next request sets the
+ *   normal one again. A kept-alive connection whose client sends nothing more could stay idle for
+ *   good: `closeAfterOwnTimeout` closes the connection after the response.
  *
  * A route sets its timeout before it answers: the server decides how the connection ends when it
  * gets the response, not once its body has streamed.
