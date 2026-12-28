@@ -208,6 +208,9 @@ describe("WorkflowRunDispatcher.dispatchMany on PostgreSQL", () => {
         now(), now(), 0, 'thread-' || n
       FROM generate_series(1, ${BACKLOG}) AS n;
     `)
+    // A session holds what it read for up to a second: without the flush, the rows this one's
+    // foreign keys read can be counted after the reset.
+    await sql`SELECT pg_stat_force_next_flush()`
     await sql`SELECT pg_stat_reset()`
 
     const settled = await batch("last")
