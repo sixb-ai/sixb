@@ -37,7 +37,7 @@ Everything runs locally, with no database to set up and no API keys. Your app op
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/brand/how-it-works-dark.png">
-  <img src="docs/brand/how-it-works-light.png" alt="Four layers, one above the other. Connect: systems such as Pipedrive, PandaDoc, QuickBooks, Outlook, Excel and Google Drive. Prepare: a raw table filtered and transformed into a clean one. Model: an organization, contact, quote, project, site and invoice, linked together. Build: an app, an agent and a workflow working on the approved quote, which writes back to PandaDoc." width="100%">
+  <img src="docs/brand/how-it-works-light.png" alt="Every system knows a piece of the job. None knows all of it. Four layers, from the bottom up. 01 Connect: PandaDoc, Pipedrive, CompanyCam and Google Drive. 02 Prepare: a pipeline turns a messy dataset into a clean one. 03 Model: a site, a customer, a quote and a contract, linked together. 04 Build: an app, an agent and a workflow working on the same quote. One line runs through all of them, and an action writes the approved quote back to PandaDoc." width="100%">
 </picture>
 
 Each step maps to folders in your project, which Sixb discovers by convention.

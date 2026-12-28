@@ -1,17 +1,19 @@
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { ImageResponse } from "next/og"
+import { layerTop, SHADOW, type StackLayer, VIEW } from "../src/components/stack/layout"
 
 export const alt = "Sixb Docs — Model your domain. Put it to work. Connect, Prepare, Model, Build."
 export const size = { width: 1200, height: 630 }
 export const contentType = "image/png"
 
-const layers = [
-  { name: "Build", detail: "Apps, agents, workflows", y: 42 },
-  { name: "Model", detail: "Objects, relationships, actions", y: 151 },
-  { name: "Prepare", detail: "Data, ready to use", y: 245 },
-  { name: "Connect", detail: "Your existing systems", y: 334 },
+const layers: { id: StackLayer; name: string; detail: string }[] = [
+  { id: "build", name: "Build", detail: "Apps, agents, workflows" },
+  { id: "model", name: "Model", detail: "Objects, relationships, actions" },
+  { id: "prepare", name: "Prepare", detail: "Data, ready to use" },
+  { id: "connect", name: "Connect", detail: "Your existing systems" },
 ]
+const picture = { width: 298, height: Math.round((298 / VIEW.w) * VIEW.h) }
 
 export default async function OpenGraphImage() {
   const artwork = await readFile(join(process.cwd(), "assets/social-stack.svg"))
@@ -38,8 +40,8 @@ export default async function OpenGraphImage() {
         <span style={{ color: "#667384", fontSize: 26 }}>Docs</span>
       </div>
 
-      <div style={{ alignItems: "center", display: "flex", flex: 1, gap: 30 }}>
-        <div style={{ display: "flex", flexDirection: "column", width: 590 }}>
+      <div style={{ alignItems: "center", display: "flex", flex: 1 }}>
+        <div style={{ display: "flex", flexDirection: "column" }}>
           <div
             style={{
               display: "flex",
@@ -67,27 +69,36 @@ export default async function OpenGraphImage() {
             <span style={{ color: "#151719" }}>ontology-powered apps and AI.</span>
           </div>
         </div>
+      </div>
 
-        <div style={{ display: "flex", height: 430, position: "relative", width: 460 }}>
-          {/* biome-ignore lint/performance/noImgElement: ImageResponse requires a native image. */}
-          <img
-            alt=""
-            src={stackImage}
-            width={282}
-            height={446}
-            style={{ left: 0, position: "absolute", top: -8 }}
-          />
+      <div
+        style={{
+          display: "flex",
+          height: picture.height,
+          position: "absolute",
+          right: 60,
+          top: 46,
+        }}
+      >
+        {/* biome-ignore lint/performance/noImgElement: ImageResponse requires a native image. */}
+        <img
+          alt=""
+          src={stackImage}
+          width={picture.width}
+          height={Math.round((picture.width / VIEW.w) * (VIEW.h + SHADOW))}
+        />
+        <div style={{ display: "flex", height: "100%", marginLeft: 16, width: 168 }}>
           {layers.map((layer) => (
             <div
-              key={layer.name}
+              key={layer.id}
               style={{
                 display: "flex",
                 flexDirection: "column",
-                gap: 7,
-                left: 287,
+                gap: 6,
+                left: 0,
                 position: "absolute",
-                top: layer.y,
-                width: 173,
+                top: layerTop(layer.id),
+                width: 168,
               }}
             >
               <span style={{ fontSize: 23, fontWeight: 700 }}>{layer.name}</span>

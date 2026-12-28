@@ -3,41 +3,38 @@ import { resolve } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { FrameworkStack } from "../components/FrameworkStack"
+import { SHADOW, VIEW } from "../components/stack/layout"
 
 // Run from the repo root: bun --filter @sixb/docs generate:social
 const root = resolve(import.meta.dir, "..")
-const css = await readFile(resolve(root, "components/homeWalkthrough.css"), "utf8")
-const theme = css.match(/\.framework-home \{([\s\S]*?)\}/)?.[1]
-const styles = css.match(/\.framework-stack \{[\s\S]*?(?=\.stack-stage \{)/)?.[0]
-if (!theme || !styles) throw new Error("[Sixb] Missing landing illustration styles")
+const css = await readFile(resolve(root, "components/frameworkStack.css"), "utf8")
+const theme = css.match(/^\.framework-home \{([\s\S]*?)\}/m)?.[1]
+if (!theme) throw new Error("[Sixb] Missing landing illustration colors")
 const colors: Record<string, string> = {
   ...Object.fromEntries(
     [...theme.matchAll(/(--stack-[\w-]+):\s*([^;]+);/g)].map((match) => [match[1], match[2].trim()])
   ),
-  "--docs-accent": "#006be6",
-  "--foreground": "#151719",
-  "--muted-foreground": "#667384",
+  "--background": "#ffffff",
 }
+// The light picture at rest: image renderers know neither the other theme's rules nor motion.
+const styles = [...css.matchAll(/^\.(?:framework-stack|stack-)[^{}]*\{[^{}]*\}/gm)]
+  .map(([rule]) => rule)
+  .filter((rule) => !/animation|:(?:is|not|has)\(/.test(rule))
+if (styles.length === 0) throw new Error("[Sixb] Missing landing illustration styles")
+
+// The page lets the lowest shadow run past the picture's box. An image has to hold it.
+const height = VIEW.h + SHADOW
 
 let artwork = renderToStaticMarkup(
   createElement(FrameworkStack, { activeLayer: null, phase: "ready" })
 )
   .replace(
-    'viewBox="0 0 700 830"',
-    'xmlns="http://www.w3.org/2000/svg" viewBox="0 0 525 830" width="525" height="830"'
+    `viewBox="${VIEW.x} ${VIEW.y} ${VIEW.w} ${VIEW.h}"`,
+    `xmlns="http://www.w3.org/2000/svg" viewBox="${VIEW.x} ${VIEW.y} ${VIEW.w} ${height}" width="${VIEW.w}" height="${height}"`
   )
   // Copy is supplied at a readable size by the social card. Keep the artwork's silhouettes.
   .replace(/<text\b[^>]*>[\s\S]*?<\/text>/g, "")
-  .replace(
-    "<defs>",
-    `<defs><style>${styles}
-.framework-stack{stroke-width:1.2}
-.stack-fine-line,.stack-window{stroke-width:1}
-.stack-dataset-shadow{fill:#0f172a;fill-opacity:.06;stroke:none}
-.stack-data-row{fill:var(--stack-blue-soft)}
-.stack-action-link,.stack-projection{display:none}
-</style>`
-  )
+  .replace("<defs>", `<defs><style>${styles.join("\n")}</style>`)
   .replace(/var\((--[\w-]+)\)/g, (_, key: string) => {
     if (!colors[key]) throw new Error(`[Sixb] Missing social illustration color ${key}`)
     return colors[key]
@@ -51,6 +48,7 @@ for (const filename of ["pandadoc.png", "pipedrive.png", "companycam.png", "goog
     `data:${mime};base64,${buffer.toString("base64")}`
   )
 }
+if (!artwork.includes(`height="${height}"`)) throw new Error("[Sixb] Missing social artwork size")
 if (/var\(|href="\//.test(artwork)) throw new Error("[Sixb] Unresolved social artwork asset")
 await writeFile(
   resolve(root, "../assets/social-stack.svg"),

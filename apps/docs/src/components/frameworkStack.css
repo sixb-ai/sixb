@@ -1,0 +1,190 @@
+/* The stack on the docs home. Geometry is in ./stack; this is only light, colour and motion. */
+.framework-home {
+  --stack-face: #ffffff;
+  --stack-edge: #1c2f521f;
+  --stack-paper-near: #e9eef6;
+  --stack-paper-glint: #fdfeff;
+  --stack-paper-far: #d3dbe7;
+  --stack-tile-face: #ffffff;
+  --stack-tile-near: #f3f6fb;
+  --stack-tile-glint: #ffffff;
+  --stack-tile-far: #cfd8e5;
+  --stack-screen-face: #ffffff;
+  --stack-screen-near: #eef2f8;
+  --stack-screen-glint: #ffffff;
+  --stack-screen-far: #cbd5e3;
+  --stack-plaster-face: #ffffff;
+  --stack-plaster-near: #e8f0fd;
+  --stack-plaster-glint: #ffffff;
+  --stack-plaster-far: #b9cff0;
+  --stack-blue-near: #0a66dd;
+  --stack-blue-glint: #4f9eff;
+  --stack-blue-far: #0a4fae;
+  --stack-grid: #1c2f520a;
+  --stack-seam: #0a58c4;
+  --stack-cell: #1a80ff;
+  --stack-cell-light: #3f98ff;
+  --stack-cell-violet: #2a78f7;
+  --stack-cell-deep: #0f72f0;
+  --stack-cell-wave: #9accff;
+  --stack-shade: #1c2f52;
+  --stack-text: #17181c;
+  --stack-quiet: #6b7482;
+  --stack-label: #465064;
+  --stack-accent: #007aff;
+  --stack-accent-text: #006be6;
+  --stack-bar: #d3dae5;
+  --stack-head: #a3aebd;
+  --stack-wash: #eaf3ff;
+  --stack-person-near: #4b505b;
+  --stack-person-glint: #5b616d;
+  --stack-person-far: #121317;
+}
+.dark .framework-home {
+  --stack-face: #1b1f27;
+  --stack-edge: #ffffff14;
+  --stack-paper-near: #12151b;
+  --stack-paper-glint: #3a424f;
+  --stack-paper-far: #0c0e12;
+  --stack-screen-face: #222732;
+  --stack-screen-near: #3a4250;
+  --stack-screen-glint: #566174;
+  --stack-screen-far: #12151b;
+  --stack-tile-face: #e9edf3;
+  --stack-tile-near: #ffffff;
+  --stack-tile-glint: #ffffff;
+  --stack-tile-far: #8d97a6;
+  --stack-shade: #000000;
+  --stack-grid: #ffffff09;
+  --stack-text: #eceef2;
+  --stack-quiet: #9aa0aa;
+  --stack-label: #aab2bf;
+  --stack-accent: #1a86ff;
+  --stack-accent-text: #6db1ff;
+  --stack-bar: #38404d;
+  --stack-head: #5d6878;
+  --stack-wash: #17304f;
+}
+.framework-stack { display: block; width: 100%; height: auto; overflow: visible; user-select: none; }
+.framework-stack text { font-family: inherit; fill: var(--stack-text); }
+
+.stack-paper > .stack-face { fill: var(--stack-face); stroke: var(--stack-edge); stroke-width: .7; }
+.stack-screen > .stack-face { fill: var(--stack-screen-face); stroke: var(--stack-edge); stroke-width: .6; }
+.stack-tile > .stack-face { fill: var(--stack-tile-face); stroke: var(--stack-edge); stroke-width: .5; }
+.stack-plaster > .stack-face { fill: var(--stack-plaster-face); }
+.stack-blue > .stack-face { fill: var(--stack-seam); }
+.stack-rim { fill: none; stroke: #fff; stroke-width: 1; }
+.stack-blue > .stack-rim { stroke: #9bcbff; stroke-width: .9; }
+.stack-grid { fill: none; stroke: var(--stack-grid); stroke-width: .8; }
+.dark .stack-paper > .stack-rim, .dark .stack-screen > .stack-rim { stroke: #ffffff2e; stroke-width: .8; }
+
+.stack-float { fill: var(--stack-shade); opacity: .15; }
+.stack-float-blue { fill: #0a53c4; opacity: .24; }
+.stack-cast { fill: var(--stack-shade); opacity: .16; }
+.stack-contact { fill: var(--stack-shade); opacity: .28; }
+.stack-on-blue .stack-cast { fill: #00296b; opacity: .5; }
+.stack-on-blue .stack-contact { fill: #00296b; opacity: .5; }
+.dark .stack-cast, .dark .stack-contact { opacity: .6; }
+.dark .stack-float { opacity: .7; }
+.dark .stack-float-blue { fill: #0a6cff; opacity: .34; }
+
+.stack-label { font-size: 12.2px; font-weight: 500; letter-spacing: -.008em; }
+.framework-stack .stack-label { fill: var(--stack-label); }
+.framework-stack .stack-on-blue .stack-label { fill: #fff; }
+.stack-title { font-size: 14px; font-weight: 600; letter-spacing: -.015em; }
+.stack-copy { font-size: 13px; font-weight: 450; letter-spacing: -.01em; }
+.stack-small { font-size: 11px; font-weight: 500; }
+.framework-stack .stack-quiet-text { fill: var(--stack-quiet); }
+.framework-stack .stack-blue-text { fill: var(--stack-accent-text); }
+.framework-stack .stack-white-text { fill: #fff; }
+.stack-on-blue { --stack-text: #17181c; --stack-accent-text: #006be6; --stack-bar: #d3dae5; --stack-edge: #1c2f521f; }
+
+.stack-thread, .stack-link { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.stack-thread { stroke: var(--stack-accent); stroke-width: 2; }
+.stack-link { stroke: #fff; stroke-width: 2.4; }
+.stack-port { fill: var(--stack-accent); stroke: var(--stack-face); stroke-width: 1.6; }
+.stack-step-name { font-size: 11px; font-weight: 500; }
+.framework-stack .stack-step-name { fill: var(--stack-accent-text); }
+.framework-stack .stack-step-name-on-thread { stroke: var(--background); stroke-width: 9px; paint-order: stroke; stroke-linejoin: round; }
+
+.stack-accent { fill: var(--stack-accent); }
+.stack-ink { fill: var(--stack-text); }
+.stack-bar { fill: var(--stack-bar); }
+.stack-head { fill: var(--stack-head); }
+.stack-hairline { fill: none; stroke: var(--stack-edge); stroke-width: .9; }
+.stack-wash { fill: var(--stack-wash); }
+.stack-row { fill: var(--stack-wash); opacity: 0; transition: opacity 320ms; }
+.stack-row[data-on="true"] { opacity: 1; }
+.stack-value { fill: var(--stack-bar); transition: fill 320ms; }
+.stack-value[data-on="true"] { fill: var(--stack-accent); }
+.stack-field { fill: none; stroke: var(--stack-bar); }
+.stack-send { fill: none; stroke: var(--stack-face); stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+.stack-tick { fill: none; stroke: #fff; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.stack-badge { fill: var(--stack-face); }
+.stack-braces { fill: none; stroke: var(--stack-accent); stroke-width: 2.1; stroke-linecap: round; }
+.stack-signature { fill: none; stroke: var(--stack-accent); stroke-width: 1.8; stroke-linecap: round; }
+.stack-roof-wall { fill: #aec7ec; }
+.stack-roof { fill: #dbe8fb; }
+.stack-window { fill: #b3cbee; }
+.stack-window-far { fill: #8fb0dd; }
+.stack-person-neck { fill: #000; opacity: .28; }
+
+.stack-cell-plain { fill: var(--stack-cell); }
+.stack-cell-light { fill: var(--stack-cell-light); }
+.stack-cell-violet { fill: var(--stack-cell-violet); }
+.stack-cell-deep { fill: var(--stack-cell-deep); }
+
+.stack-approve rect { fill: var(--stack-accent); transition: fill 240ms; }
+.framework-stack .stack-approve text { fill: #fff; }
+.framework-picture:has(.framework-approve:hover:enabled) .stack-approve rect { fill: var(--stack-accent-text); }
+.stack-approve[data-state="off"] rect { fill: var(--stack-bar); opacity: .55; }
+.framework-stack .stack-approve[data-state="off"] text { fill: var(--stack-quiet); }
+.stack-approve[data-state="done"] rect { fill: var(--stack-wash); }
+.framework-stack .stack-approve[data-state="done"] text { fill: var(--stack-accent-text); }
+.stack-step { fill: none; stroke: var(--stack-bar); stroke-width: 1.7; transition: stroke 240ms; }
+.stack-step[data-on="true"] { stroke: var(--stack-accent); }
+.stack-step-line { stroke: var(--stack-bar); stroke-width: 1.7; stroke-linecap: round; transition: stroke 240ms; }
+.stack-step-line[data-on="true"] { stroke: var(--stack-accent); }
+.stack-appear { opacity: 0; transition: opacity 240ms; }
+.stack-appear[data-on="true"] { opacity: 1; }
+
+/* Pointing at a layer steps the others back. */
+.stack-stage, .stack-return { transition: opacity 260ms ease; }
+.framework-stack[data-active="build"] .stack-stage:not([data-layer="build"]),
+.framework-stack[data-active="model"] .stack-stage:not([data-layer="model"]),
+.framework-stack[data-active="prepare"] .stack-stage:not([data-layer="prepare"]),
+.framework-stack[data-active="connect"] .stack-stage:not([data-layer="connect"]),
+.framework-stack:not([data-active="none"]) .stack-return { opacity: .32; }
+
+/* Work on its way along the thread. */
+.stack-carrier { offset-rotate: 0deg; opacity: 0; }
+.stack-carrier-top { fill: #7dbaff; }
+.stack-carrier-near { fill: #0a72ee; }
+.stack-carrier-far { fill: #0a52b4; }
+@supports (offset-path: path("M0 0L1 1")) {
+  .stack-carrier { animation: stack-carry cubic-bezier(.5, .05, .3, 1) both; }
+}
+@keyframes stack-carry {
+  from { offset-distance: 0%; opacity: 0; }
+  8%, 92% { opacity: 1; }
+  to { offset-distance: 100%; opacity: 0; }
+}
+
+/* A row arrives on the model: the quote it becomes is set down, and the cells around it feel it. */
+.framework-stack[data-phase="model"] .stack-cell { animation: stack-ripple 480ms ease-out; }
+.framework-stack[data-phase="model"] .stack-quote { animation: stack-set-down 720ms 560ms cubic-bezier(.3, 0, .2, 1); }
+@keyframes stack-ripple { 35% { fill: var(--stack-cell-wave); } }
+@keyframes stack-set-down {
+  38% { transform: translateY(-7px); }
+  78% { transform: translateY(1px); }
+}
+
+/* The layers settle into place, lowest first, once. */
+.stack-stage { animation: stack-settle 900ms cubic-bezier(.2, .7, .2, 1) backwards; }
+.stack-stage[data-layer="prepare"] { animation-delay: 90ms; }
+.stack-stage[data-layer="model"] { animation-delay: 180ms; }
+.stack-stage[data-layer="build"] { animation-delay: 270ms; }
+.stack-thread, .stack-step-name, .stack-port { animation: stack-appear 600ms 760ms ease-out backwards; }
+@keyframes stack-settle { from { opacity: 0; transform: translateY(18px); } }
+@keyframes stack-appear { from { opacity: 0; } }
+.framework-visual[data-playing="false"] :is(.stack-carrier, .stack-cell, .stack-quote) { animation-play-state: paused; }
