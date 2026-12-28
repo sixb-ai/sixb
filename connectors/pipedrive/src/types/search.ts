@@ -12,8 +12,9 @@ export interface PipedriveSearchResult extends PipedriveJsonObject {
   readonly title?: string
 }
 
-export interface PipedriveSearchItems<TItem extends PipedriveJsonObject = PipedriveSearchResult>
-  extends PipedriveJsonObject {
+export interface PipedriveSearchItems<
+  TItem extends PipedriveJsonObject = PipedriveSearchResult,
+> extends PipedriveJsonObject {
   readonly items?: readonly TItem[]
 }
 

@@ -11,12 +11,7 @@ import { type AgentSandboxHandle, contextPath } from "./sandbox-handle"
 
 /** Why a sandbox file could not be listed or read. The message is safe to show to the Agent. */
 export type SandboxFileErrorReason =
-  | "invalid_path"
-  | "outside_root"
-  | "not_found"
-  | "too_large"
-  | "changed"
-  | "failed"
+  "invalid_path" | "outside_root" | "not_found" | "too_large" | "changed" | "failed"
 
 /** What a read that failed for each reason says, as {@link sandboxFileReadError} words it. */
 const READ_ERRORS = {

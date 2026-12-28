@@ -3,9 +3,9 @@ import {
   type OntologyObjectRef,
 } from "@sixb/core/internal/materialization"
 import {
+  prepareMaterializationWork,
   ProviderMaterializationSessionState,
   type ProviderMaterializationTransactionLifecycle,
-  prepareMaterializationWork,
 } from "@sixb/core/internal/ontology-storage-provider"
 import type {
   MaterializationPlanHeader,

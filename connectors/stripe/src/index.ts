@@ -104,9 +104,5 @@ export type {
   StripeSearchPage,
   StripeSearchPromise,
 } from "./types"
-export type {
-  StripeEventContext,
-  StripeEventHandler,
-  StripeEventsWebhookOptions,
-} from "./webhooks"
+export type { StripeEventContext, StripeEventHandler, StripeEventsWebhookOptions } from "./webhooks"
 export { stripeEventsWebhook } from "./webhooks"

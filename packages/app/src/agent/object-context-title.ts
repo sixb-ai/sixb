@@ -1,4 +1,4 @@
-import { type GetObjectResponse, type GetObjectTypeResponse, getObject } from "@sixb/client"
+import { getObject, type GetObjectResponse, type GetObjectTypeResponse } from "@sixb/client"
 import { getArtifactOptions, getObjectTypeOptions } from "@sixb/client/hooks"
 import type { AgentContextInput } from "@sixb/core/agents/context"
 import type { ObjectRef } from "@sixb/core/ontology"

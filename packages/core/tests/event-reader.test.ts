@@ -237,16 +237,14 @@ describe("readAs", () => {
   test("lanes that go on from one place share the reads that catch them up", async () => {
     const { events, log, read, reads } = fixture()
     const handled: string[] = []
-    const lanes = ["a", "b", "c", "d"].map(
-      (name): EventLane => ({
-        name,
-        types: ["pipeline.run.finished"],
-        handle: (batch) => {
-          for (const _ of batch) handled.push(name)
-          return finished()
-        },
-      })
-    )
+    const lanes = ["a", "b", "c", "d"].map((name): EventLane => ({
+      name,
+      types: ["pipeline.run.finished"],
+      handle: (batch) => {
+        for (const _ of batch) handled.push(name)
+        return finished()
+      },
+    }))
 
     const before = await read(...lanes)
     await before.stop()

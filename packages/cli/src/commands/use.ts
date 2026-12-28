@@ -1,7 +1,7 @@
 import { parseCommandArgs, requestsHelp } from "../arguments"
 import {
-  type BranchUseDependencies,
   branchInUse,
+  type BranchUseDependencies,
   selectBranch,
   selectProduction,
   type UseResult,

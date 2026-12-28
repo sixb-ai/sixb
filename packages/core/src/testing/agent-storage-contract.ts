@@ -3095,8 +3095,7 @@ export function runAgentStorageContractSuite<TStorage extends AgentStorageContra
         const run = await createAndStartRun(storage, fixture, runInput({ id: "run_1" }))
 
         const mutableExecution = run.execution as
-          | { token: string; leaseExpiresAt: Date }
-          | undefined
+          { token: string; leaseExpiresAt: Date } | undefined
         if (mutableExecution) {
           mutableExecution.token = "mutated"
           mutableExecution.leaseExpiresAt.setTime(0)

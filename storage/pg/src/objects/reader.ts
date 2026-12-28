@@ -31,8 +31,8 @@ import {
   compilePgObjectStatement,
   DEFAULT_OBJECT_QUERY_SOURCE,
   type PgObjectQuerySource,
-  type PgVectorSearchMethod,
   pgObjectsOfType,
+  type PgVectorSearchMethod,
 } from "./query-compiler"
 import { findPgSortIndexRead, type PgSortIndexCatalog } from "./query-indexes"
 import type { PgSelectedObjectReadSource } from "./read-scope"

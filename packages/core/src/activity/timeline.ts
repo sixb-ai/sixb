@@ -299,23 +299,19 @@ export async function composeActivityTimeline(
 
   // Recorded entries come first at an equal instant, in their sequence: the sort is stable.
   const recorded = [
-    ...page.pageViews.map(
-      (pageView): ActivityPageEntry => ({
-        kind: "page",
-        at: new Date(pageView.receivedAt),
-        sequence: pageView.sequence,
-        route: pageView.route,
-      })
-    ),
-    ...page.interactions.map(
-      (interaction): ActivityInteractionEntry => ({
-        kind: "interaction",
-        at: new Date(interaction.receivedAt),
-        sequence: interaction.sequence,
-        name: interaction.name,
-        route: interaction.route,
-      })
-    ),
+    ...page.pageViews.map((pageView): ActivityPageEntry => ({
+      kind: "page",
+      at: new Date(pageView.receivedAt),
+      sequence: pageView.sequence,
+      route: pageView.route,
+    })),
+    ...page.interactions.map((interaction): ActivityInteractionEntry => ({
+      kind: "interaction",
+      at: new Date(interaction.receivedAt),
+      sequence: interaction.sequence,
+      name: interaction.name,
+      route: interaction.route,
+    })),
   ].sort((left, right) => left.sequence - right.sequence)
 
   // Past the last page view, interaction or root kept, a source left rows out: the timeline stops

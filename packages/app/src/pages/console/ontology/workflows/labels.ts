@@ -47,9 +47,9 @@ export function isModelFailure(failure: Failure | undefined): boolean {
   const details = failure?.details
   return Boolean(
     details &&
-      typeof details === "object" &&
-      !Array.isArray(details) &&
-      "modelFailure" in (details as Record<string, unknown>)
+    typeof details === "object" &&
+    !Array.isArray(details) &&
+    "modelFailure" in (details as Record<string, unknown>)
   )
 }
 

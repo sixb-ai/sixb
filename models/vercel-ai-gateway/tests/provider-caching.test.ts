@@ -107,9 +107,12 @@ test.each([
   ["its own TTL", undefined, { cache_ttl: "5m" }, { caching: "auto", cache_anchor_items: 1 }],
   ["its caching request field", undefined, { caching: "auto" }, {}],
   ["its Gateway caching option", { gateway: { caching: "off" } }, {}, {}],
-] as const)("leaves the cache lifetime to a project that sets %s", (_name, providerOptions, request, body) => {
-  expect(caching({ caching: { lifetime: "long" }, providerOptions, request }).body).toEqual(body)
-})
+] as const)(
+  "leaves the cache lifetime to a project that sets %s",
+  (_name, providerOptions, request, body) => {
+    expect(caching({ caching: { lifetime: "long" }, providerOptions, request }).body).toEqual(body)
+  }
+)
 
 test("names the conversation in the session affinity header, unless the project does", () => {
   // Regression proof: return no headers from gatewayPromptCaching; a conversation's steps spread

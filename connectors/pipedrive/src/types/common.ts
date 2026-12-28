@@ -31,12 +31,7 @@ export interface PipedriveConnectorOptions {
 }
 
 export type PipedriveJsonValue =
-  | string
-  | number
-  | boolean
-  | null
-  | PipedriveJsonObject
-  | readonly PipedriveJsonValue[]
+  string | number | boolean | null | PipedriveJsonObject | readonly PipedriveJsonValue[]
 
 export interface PipedriveJsonObject {
   readonly [key: string]: PipedriveJsonValue | undefined

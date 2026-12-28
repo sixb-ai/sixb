@@ -29,9 +29,10 @@ export async function listParts(api: ApiClient, args: readonly string[]): Promis
 
   const read = asRecord(await api.get(`/api/artifacts/${idSegment(id)}/versions/${version}`))
   const address = `artifact:${id}${version === "latest" ? "" : `@${version}`}`
-  const parts = partsOf(asRecord(read.outline)).map(
-    ({ part, name }): Part => ({ address: `${address}#${escapePart(part)}`, name })
-  )
+  const parts = partsOf(asRecord(read.outline)).map(({ part, name }): Part => ({
+    address: `${address}#${escapePart(part)}`,
+    name,
+  }))
   return writeJson({ id, version: read.version, title: read.title, address, parts })
 }
 

@@ -46,10 +46,7 @@ type RuntimeWorkflowValueInput = Record<string, unknown>
 type RuntimeWorkflowMapper = (...args: never[]) => unknown
 type RuntimeWorkflowScheduleMapper = WorkflowScheduleMapper<unknown, RuntimeWorkflowValueInput>
 type RuntimeWorkflowThenDefinition =
-  | StepDefinition
-  | ActionDefinition
-  | AgentStepDefinition
-  | WorkflowDefinition
+  StepDefinition | ActionDefinition | AgentStepDefinition | WorkflowDefinition
 type RuntimeWorkflowThen = (
   nodeDefinition: RuntimeWorkflowThenDefinition,
   mapper?: RuntimeWorkflowMapper

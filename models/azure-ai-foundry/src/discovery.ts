@@ -9,7 +9,7 @@ import { RequestDiagnostics } from "./diagnostics"
 import type { AzureAIFoundryModelMetadata } from "./provider"
 import type { FoundryProtocol } from "./transport"
 import { abortable, type FoundryTransport, requestId } from "./transport"
-import { object, PREFIX, positiveInteger } from "./util"
+import { object, positiveInteger, PREFIX } from "./util"
 
 export interface AzureAIFoundryDiscoveryOptions {
   readonly ttlMs?: number

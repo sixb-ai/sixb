@@ -1,5 +1,5 @@
 import type { ConnectorContext } from "@sixb/core"
-import { type MicrosoftConnectorOptions, microsoft } from "../src"
+import { microsoft, type MicrosoftConnectorOptions } from "../src"
 
 export const CONTEXT: ConnectorContext = {
   projectId: "test",

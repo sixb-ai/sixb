@@ -17,8 +17,8 @@ export type ConnectorConnectionStorageContractStorage = Storage & {
 }
 
 export interface ConnectorConnectionStorageContractSuiteOptions<
-  TStorage extends
-    ConnectorConnectionStorageContractStorage = ConnectorConnectionStorageContractStorage,
+  TStorage extends ConnectorConnectionStorageContractStorage =
+    ConnectorConnectionStorageContractStorage,
 > {
   /** Factory that produces one isolated complete storage provider for each test case. */
   readonly createStorage: () => TStorage | Promise<TStorage>

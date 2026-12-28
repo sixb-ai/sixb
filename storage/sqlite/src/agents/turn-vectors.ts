@@ -80,7 +80,8 @@ export class SqliteAgentTurnVectorStore implements AgentTurnVectorStore {
     input: GetAgentThreadIndexProgressInput
   ): Promise<AgentThreadIndexProgress | null> {
     const row = this.db
-      .query(`
+      .query(
+        `
         SELECT
           thread.message_revision AS revision,
           COALESCE(
@@ -109,7 +110,8 @@ export class SqliteAgentTurnVectorStore implements AgentTurnVectorStore {
         LEFT JOIN agent_thread_index_state AS state
           ON state.project_id = thread.project_id AND state.thread_id = thread.id
         WHERE thread.project_id = ?1 AND thread.id = ?2
-      `)
+      `
+      )
       .get(
         input.projectId,
         input.threadId,
@@ -143,10 +145,12 @@ export class SqliteAgentTurnVectorStore implements AgentTurnVectorStore {
         if (!thread || thread.message_revision !== input.revision) return false
 
         this.db
-          .query(`
+          .query(
+            `
             DELETE FROM agent_turn_vectors
             WHERE project_id = ? AND thread_id = ? AND (first_seq >= ? OR configuration <> ?)
-          `)
+          `
+          )
           .run(input.projectId, input.threadId, input.fromSeq, input.configuration)
 
         const indexedAt = (input.indexedAt ?? new Date()).toISOString()
@@ -178,7 +182,8 @@ export class SqliteAgentTurnVectorStore implements AgentTurnVectorStore {
 
         // A deletion before `fromSeq` still waits for its turn; one at or after it is rewritten now.
         this.db
-          .query(`
+          .query(
+            `
             INSERT INTO agent_thread_index_state (
               project_id, thread_id, configuration, stale_from_seq, deferred_until, failures,
               indexed_at
@@ -194,7 +199,8 @@ export class SqliteAgentTurnVectorStore implements AgentTurnVectorStore {
               failures = 0,
               halted_revision = NULL,
               indexed_at = excluded.indexed_at
-          `)
+          `
+          )
           .run(input.projectId, input.threadId, input.configuration, indexedAt, input.fromSeq)
 
         return true
@@ -204,7 +210,8 @@ export class SqliteAgentTurnVectorStore implements AgentTurnVectorStore {
 
   async defer(input: DeferAgentThreadIndexingInput): Promise<void> {
     const row = this.db
-      .query(`
+      .query(
+        `
         INSERT INTO agent_thread_index_state (
           project_id, thread_id, configuration, deferred_until, failures
         )
@@ -213,7 +220,8 @@ export class SqliteAgentTurnVectorStore implements AgentTurnVectorStore {
           deferred_until = excluded.deferred_until,
           failures = agent_thread_index_state.failures + excluded.failures
         RETURNING thread_id
-      `)
+      `
+      )
       .get(
         input.projectId,
         input.threadId,
@@ -242,7 +250,8 @@ export class SqliteAgentTurnVectorStore implements AgentTurnVectorStore {
           .query("UPDATE agent_threads SET indexed_revision = NULL WHERE project_id = ? AND id = ?")
           .run(input.projectId, input.threadId)
         this.db
-          .query(`
+          .query(
+            `
             INSERT INTO agent_thread_index_state (
               project_id, thread_id, configuration, halted_revision
             ) VALUES (?1, ?2, ?3, ?4)
@@ -255,7 +264,8 @@ export class SqliteAgentTurnVectorStore implements AgentTurnVectorStore {
               deferred_until = NULL,
               failures = 0,
               halted_revision = excluded.halted_revision
-          `)
+          `
+          )
           .run(input.projectId, input.threadId, input.configuration, input.revision)
 
         return true
@@ -265,11 +275,13 @@ export class SqliteAgentTurnVectorStore implements AgentTurnVectorStore {
 
   async list(input: ListAgentTurnVectorsInput): Promise<readonly AgentTurnVectorRecord[]> {
     const rows = this.db
-      .query(`
+      .query(
+        `
         SELECT * FROM agent_turn_vectors
         WHERE project_id = ? AND thread_id = ? AND first_seq >= ?
         ORDER BY first_seq, chunk
-      `)
+      `
+      )
       .all(input.projectId, input.threadId, input.fromSeq ?? 1) as AgentTurnVectorRow[]
     return rows.map(rowToTurnVector)
   }
@@ -303,7 +315,8 @@ export class SqliteAgentTurnVectorStore implements AgentTurnVectorStore {
     // exists says whether the window is cut, and where. Only the candidates' embeddings are read,
     // by primary key, and scored exactly. ISO timestamps order as times.
     const rows = this.db
-      .query(`
+      .query(
+        `
         WITH theirs AS (${theirs}),
         eligible AS (
           SELECT theirs.id FROM theirs WHERE (?4 IS NULL OR theirs.id <> ?4) ${shared}
@@ -370,7 +383,8 @@ export class SqliteAgentTurnVectorStore implements AgentTurnVectorStore {
           ON vector.project_id = ?1
             AND vector.message_id = best.message_id AND vector.chunk = best.chunk
         ORDER BY best.score DESC, best.turn_at DESC, best.thread_id, best.message_id
-      `)
+      `
+      )
       .all(
         projectId,
         principal?.type ?? null,
@@ -416,7 +430,8 @@ export class SqliteAgentTurnVectorStore implements AgentTurnVectorStore {
     // deletion moves the revision too, so a stale index is behind by it. ISO timestamps sort as
     // times.
     const rows = this.db
-      .query(`
+      .query(
+        `
         WITH candidates AS (
           SELECT id AS thread_id FROM agent_threads
           WHERE project_id = ?1
@@ -441,7 +456,8 @@ export class SqliteAgentTurnVectorStore implements AgentTurnVectorStore {
           )
         ORDER BY COALESCE(thread.last_message_at, thread.created_at) DESC, thread.id ASC
         LIMIT ?4
-      `)
+      `
+      )
       .all(
         input.projectId,
         input.configuration,

@@ -16,9 +16,7 @@ import {
   upsertServiceAccountGroupMembershipRecord,
 } from "./shared"
 
-export class InMemoryAuthServiceAccountGroupMembershipStore
-  implements AuthServiceAccountGroupMembershipStore
-{
+export class InMemoryAuthServiceAccountGroupMembershipStore implements AuthServiceAccountGroupMembershipStore {
   constructor(private readonly state: AuthStorageState) {}
 
   async upsert(

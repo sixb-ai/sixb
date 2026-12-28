@@ -2,9 +2,7 @@ import { MaterializationConflictError } from "./errors"
 import type { PinnedDatasetVersion } from "./model"
 
 export type PinnedDatasetWatermarkConflict =
-  | "version-metadata-mismatch"
-  | "older-version"
-  | "ambiguous-version"
+  "version-metadata-mismatch" | "older-version" | "ambiguous-version"
 
 /**
  * Orders versions of one dataset. A projection rebound to a different dataset starts a new

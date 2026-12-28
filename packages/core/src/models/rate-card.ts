@@ -8,8 +8,7 @@ export interface ModelPricingTier {
 }
 
 export type ModelTokenPrice =
-  | ModelUnitPrice
-  | { readonly default: ModelUnitPrice; readonly tiers: readonly ModelPricingTier[] }
+  ModelUnitPrice | { readonly default: ModelUnitPrice; readonly tiers: readonly ModelPricingTier[] }
 
 /** Request facts a price can depend on, such as an image's size or a voice's tier. */
 export interface ModelPricingDimensions {

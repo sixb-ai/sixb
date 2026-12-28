@@ -1,9 +1,9 @@
 import {
   parseRetryAfter,
+  readResponseBody,
   type RestClient,
   type RestRequestInit,
   type RestRequestOptions,
-  readResponseBody,
 } from "@sixb/connector-rest"
 import type {
   InsightsQuery,

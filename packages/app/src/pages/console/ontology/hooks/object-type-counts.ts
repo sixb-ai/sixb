@@ -1,5 +1,5 @@
 import { objectCountOptions } from "@sixb/client/hooks"
-import { type UseQueryResult, useQueries } from "@tanstack/react-query"
+import { useQueries, type UseQueryResult } from "@tanstack/react-query"
 import { useCallback } from "react"
 
 /** How many objects each type holds, by type id; a type whose count is not in yet is absent. */

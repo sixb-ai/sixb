@@ -23,7 +23,7 @@ import { assertDeploymentKind } from "./kinds"
 import type { AzureAIFoundryModelMetadata } from "./provider"
 import { azurePublisher } from "./publisher"
 import { abortable, type FoundryTransport, requestId } from "./transport"
-import { counter, object, PREFIX, positiveInteger } from "./util"
+import { counter, object, positiveInteger, PREFIX } from "./util"
 
 export interface AzureAIFoundrySpeechOptions {
   /** The voice used when a request names none. Default: `alloy`. */

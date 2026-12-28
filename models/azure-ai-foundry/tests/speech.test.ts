@@ -193,7 +193,9 @@ describe("foundry.speech()", () => {
       body = JSON.parse(String(init?.body))
       return stream(mp3)
     })
-    const result = await (await provider.speech("tts").resolve()).speak({
+    const result = await (
+      await provider.speech("tts").resolve()
+    ).speak({
       text: "Bonjour",
       language: "fr",
     })

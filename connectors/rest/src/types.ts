@@ -13,8 +13,7 @@ export interface RestRequestContext {
 }
 
 export type RestHeadersResolver =
-  | HeadersInit
-  | ((context: RestRequestContext) => HeadersInit | Promise<HeadersInit>)
+  HeadersInit | ((context: RestRequestContext) => HeadersInit | Promise<HeadersInit>)
 
 export interface RestRetryContext extends RestRequestContext {
   readonly attempt: number

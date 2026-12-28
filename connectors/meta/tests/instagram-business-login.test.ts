@@ -4,7 +4,7 @@ import {
   ConnectorOAuthError,
   type ConnectorTokenSource,
 } from "@sixb/core"
-import { type MetaInstagramOAuthConnectorOptions, meta } from "../src"
+import { meta, type MetaInstagramOAuthConnectorOptions } from "../src"
 
 const originalFetch = globalThis.fetch
 const context = {

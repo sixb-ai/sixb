@@ -99,13 +99,7 @@ export interface ProcorePermissionTemplate {
 }
 
 export type ProcoreCompanyUserSortField =
-  | "name"
-  | "vendor_name"
-  | "permission_template"
-  | "full_name"
-  | "projects"
-  | "email"
-  | "job_title"
+  "name" | "vendor_name" | "permission_template" | "full_name" | "projects" | "email" | "job_title"
 
 /** List Company Users. Only active users are listed. */
 export interface ProcoreListCompanyUsersOptions extends ProcorePageOptions {
@@ -175,8 +169,9 @@ export interface ProcoreCreateCompanyUserInput {
 }
 
 /** Update Company User. A user without Directory Admin permissions can still update themselves. */
-export interface ProcoreUpdateCompanyUserInput
-  extends Partial<Omit<ProcoreCreateCompanyUserInput, "bid_contact">> {
+export interface ProcoreUpdateCompanyUserInput extends Partial<
+  Omit<ProcoreCreateCompanyUserInput, "bid_contact">
+> {
   /** Directory Admin. */
   add_to_new_projects?: boolean
   /** Directory Admin. */
@@ -188,8 +183,9 @@ export interface ProcoreUpdateCompanyUserInput
  * created otherwise. Requires Directory Admin permissions. An avatar, which Procore takes only as
  * a file in a form, goes with `create` or `update`.
  */
-export interface ProcoreSyncCompanyUserInput
-  extends Partial<Omit<ProcoreCreateCompanyUserInput, "avatar" | "bid_contact">> {
+export interface ProcoreSyncCompanyUserInput extends Partial<
+  Omit<ProcoreCreateCompanyUserInput, "avatar" | "bid_contact">
+> {
   id?: number
 }
 

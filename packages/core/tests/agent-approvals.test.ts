@@ -1,7 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test"
 import {
-  type AgentApprovalCall,
   agent,
+  type AgentApprovalCall,
   can,
   defineAction,
   defineGroup,

@@ -209,13 +209,7 @@ export {
 
 // ── Quantitative Types (units) ──────────────────────────────
 
-export type {
-  QuantitativeType,
-  QuantitativeTypeId,
-  Unit,
-  UnitId,
-  UnitsOf,
-} from "./ontology/units"
+export type { QuantitativeType, QuantitativeTypeId, Unit, UnitId, UnitsOf } from "./ontology/units"
 export {
   getUnit,
   getUnitSymbol,
@@ -352,10 +346,7 @@ export type {
   WorkflowRunRetriedEvent,
   WorkflowRunStartedEvent,
 } from "./events"
-export {
-  events,
-  isDomainEventType,
-} from "./events"
+export { events, isDomainEventType } from "./events"
 
 // ── Ontology materialization ────────────────────────────────
 
@@ -436,11 +427,7 @@ export type { UserIdentityRecord } from "./storage/auth"
 // ── Authorization ──────────────────────────────────────────
 
 export type { AuthorizationContext, GrantIndex, GrantKind } from "./authorization"
-export {
-  AuthorizationError,
-  isAllowed,
-  resolveAuthorizationContext,
-} from "./authorization"
+export { AuthorizationError, isAllowed, resolveAuthorizationContext } from "./authorization"
 
 // ── AI usage ───────────────────────────────────────────────
 
@@ -825,11 +812,7 @@ export type {
   ScheduleReference,
   ScheduleTriggerDefinition,
 } from "./schedules"
-export {
-  defineSchedule,
-  isScheduleDefinition,
-  ScheduleValidationError,
-} from "./schedules"
+export { defineSchedule, isScheduleDefinition, ScheduleValidationError } from "./schedules"
 
 // ── Pipelines ───────────────────────────────────────────────
 
@@ -960,11 +943,7 @@ export type {
   ActivityUserConnection,
 } from "./activity/connection"
 export type { ActivityDevice } from "./activity/device"
-export type {
-  ActivityRuntime,
-  ActivityUsersResult,
-  ActivityVisitList,
-} from "./activity/execution"
+export type { ActivityRuntime, ActivityUsersResult, ActivityVisitList } from "./activity/execution"
 export type {
   ActivityCalendar,
   ActivityCalendarQuery,
@@ -1091,11 +1070,7 @@ export type {
   BranchCopyRuntimeView,
   BranchCopyView,
 } from "./branches/copy-execution"
-export type {
-  BranchCliSignIn,
-  BranchesRuntime,
-  BranchView,
-} from "./branches/execution"
+export type { BranchCliSignIn, BranchesRuntime, BranchView } from "./branches/execution"
 export type { ProjectSource } from "./branches/source"
 export type { ConnectorRuntime } from "./connectors/execution"
 export type {
@@ -1159,12 +1134,7 @@ export type {
   SixbReadiness,
 } from "./maintenance"
 export type { LakeMaintenanceOptions } from "./maintenance/lake-retention"
-export type {
-  LanguageModel,
-  LanguageModelDefinition,
-  ModelRateCard,
-  ProviderData,
-} from "./models"
+export type { LanguageModel, LanguageModelDefinition, ModelRateCard, ProviderData } from "./models"
 export type {
   ExecutionObjectByIdHandle,
   ExecutionObjectSet,
@@ -1173,15 +1143,9 @@ export type {
   ObjectsRuntime,
 } from "./objects/execution"
 export type { RetryFailedVectorsInput } from "./objects/vectors/retry"
-export type {
-  ObjectVectorHandle,
-  VectorProfileName,
-} from "./objects/vectors/types"
+export type { ObjectVectorHandle, VectorProfileName } from "./objects/vectors/types"
 export type { PipelineRunsRuntime, PipelinesRuntime } from "./pipelines/execution"
-export type {
-  ProjectionRunsRuntime,
-  ProjectionsRuntime,
-} from "./projections/execution"
+export type { ProjectionRunsRuntime, ProjectionsRuntime } from "./projections/execution"
 export type {
   BatchItemResult,
   CreateSixbOptions,

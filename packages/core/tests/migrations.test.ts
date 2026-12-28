@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test"
 import {
   checkStorageSchema,
   InMemoryStorage,
-  type MigrationState,
   migrateStorage,
+  type MigrationState,
   OntologyRegistry,
   type StorageMigrator,
 } from "../src"

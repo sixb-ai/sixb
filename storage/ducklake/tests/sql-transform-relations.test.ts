@@ -95,25 +95,25 @@ describe("DuckLake SQL transform relations", () => {
   })
 
   // A source name reaches neither the SQL nor an object prototype.
-  test.each([
-    "customers; drop table target",
-    "__proto__",
-  ])("renders source %p only as its relation", (sourceName) => {
-    const sql = renderOnLake({
-      sources: {
-        [sourceName]: {
-          datasetId: "raw.crm.customers",
-          versionId: "ducklake:8",
+  test.each(["customers; drop table target", "__proto__"])(
+    "renders source %p only as its relation",
+    (sourceName) => {
+      const sql = renderOnLake({
+        sources: {
+          [sourceName]: {
+            datasetId: "raw.crm.customers",
+            versionId: "ducklake:8",
+          },
         },
-      },
-      sql: (relations) => `select * from ${relations[sourceName]}`,
-    })
+        sql: (relations) => `select * from ${relations[sourceName]}`,
+      })
 
-    expect(sql).toBe(
-      'select * from (SELECT * FROM "sixb_lake".main."sixb__ds__raw__crm__customers" AT (VERSION => 8))'
-    )
-    expect(sql).not.toContain(sourceName)
-  })
+      expect(sql).toBe(
+        'select * from (SELECT * FROM "sixb_lake".main."sixb__ds__raw__crm__customers" AT (VERSION => 8))'
+      )
+      expect(sql).not.toContain(sourceName)
+    }
+  )
 
   test("rejects fake relation placeholders", () => {
     expect(() =>

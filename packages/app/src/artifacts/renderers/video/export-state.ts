@@ -1,4 +1,4 @@
-import { type ExportArtifactVideoResponse, exportArtifactVideo, isSixbApiError } from "@sixb/client"
+import { exportArtifactVideo, type ExportArtifactVideoResponse, isSixbApiError } from "@sixb/client"
 import type { ArtifactVersionRef } from "@sixb/core/artifacts"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useCallback, useState } from "react"

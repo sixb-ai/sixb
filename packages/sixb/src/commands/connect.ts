@@ -3,7 +3,7 @@ import { homedir } from "node:os"
 import { resolve } from "node:path"
 import { createInterface } from "node:readline/promises"
 import { CliError, selectInstance, writeJson } from "@sixb/cli"
-import { type Connection, connect } from "../lib/connection"
+import { connect, type Connection } from "../lib/connection"
 import { forgetFolderAt, readAllowedFolders, setFoldersAllowed } from "../runner/allowed-folders"
 import { thisComputer } from "../runner/computer"
 import {

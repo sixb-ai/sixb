@@ -12,9 +12,7 @@ const MAX_SCOPED_ACTION_IDENTIFIER_CHARACTERS = 1_000_000
 
 /** One capability paired with the exact resources it authorizes. */
 export type ShareScopedGrant =
-  | ShareScopedViewGrant
-  | ShareScopedActionGrant
-  | ShareScopedArtifactGrant
+  ShareScopedViewGrant | ShareScopedActionGrant | ShareScopedArtifactGrant
 
 export interface ShareScopedViewGrant {
   readonly kind: "object.view"

@@ -10,7 +10,7 @@ export async function* walkPages<TRecord>(
 ): AsyncIterable<TRecord> {
   const seen = new Set<string>()
 
-  for (let cursor = after; ; ) {
+  for (let cursor = after; ;) {
     const page = await read(cursor)
 
     yield* page.data

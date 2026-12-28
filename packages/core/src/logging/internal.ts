@@ -4,10 +4,7 @@ export {
   noopLogger,
   noopLoggerProvider,
 } from "./console-logger"
-export {
-  DEFAULT_LOGS_MAX_BYTES,
-  DEFAULT_LOGS_RETENTION,
-} from "./limits"
+export { DEFAULT_LOGS_MAX_BYTES, DEFAULT_LOGS_RETENTION } from "./limits"
 export {
   LoggingService,
   type LoggingServiceOptions,

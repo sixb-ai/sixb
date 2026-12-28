@@ -2,8 +2,8 @@ import { createSixbError } from "@sixb/core/internal/errors"
 import {
   type DatasetTrigger,
   type MaintenancePass,
-  type RecoveryPassesInput,
   recoveryPasses,
+  type RecoveryPassesInput,
 } from "@sixb/core/internal/maintenance"
 import type { ProjectionDispatchDescriptor } from "@sixb/core/internal/projections"
 import type { Storage } from "@sixb/core/storage"

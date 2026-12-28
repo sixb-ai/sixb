@@ -269,8 +269,7 @@ describe("OpenAPI docs", () => {
       const operations = spec.paths?.[path]
       for (const method of ["get", "head"] as const) {
         const responses = operations?.[method]?.responses as
-          | Record<string, { content?: Record<string, { schema?: unknown }> }>
-          | undefined
+          Record<string, { content?: Record<string, { schema?: unknown }> }> | undefined
         expect(responses, `${method.toUpperCase()} ${path}`).toBeDefined()
         for (const status of ["200", "206", "304", "400", "404", "416"]) {
           expect(responses, `${method.toUpperCase()} ${path}`).toHaveProperty(status)

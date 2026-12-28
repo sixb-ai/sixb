@@ -107,136 +107,152 @@ describe("ci-guard", () => {
     expect(result.stderr).toContain("err")
   })
 
-  test.concurrent("kills a silent command and names the test file it was still running", async () => {
-    // Mirrors the real failure: output flows, a test file reports, then the process goes quiet
-    // past the guard's bound. Under `--parallel` the file that reported last had finished; bun
-    // names the stuck one when SIGTERM interrupts it, as this fixture does. The fixture itself is
-    // capped so an infrastructure failure cannot leak it.
-    const result = await runGuard([
-      "--stall",
-      "0.5",
-      "--",
-      process.execPath,
-      "-e",
-      [
-        'process.stderr.write("(pass) something\\n")',
-        'process.stderr.write("::group::packages/app/tests/manifest.test.ts:\\n")',
-        'process.on("SIGTERM", () => { process.stderr.write("Interrupted while still running:\\n  packages/cli/tests/lake.test.ts (61s)\\n"); process.exit(143) })',
-        // A timer creates the required silence without making a leaked Bun fixture busy-spin.
-        boundedFixture(),
-      ].join("; "),
-    ])
-
-    expect(result.exitCode).toBe(124)
-    expect(result.stderr).toMatch(
-      /::error title=CI guard: stalled::no output for [^\n]* — still running: packages\/cli\/tests\/lake\.test\.ts\n/
-    )
-    expect(result.stderr).toContain("last test file:  packages/app/tests/manifest.test.ts")
-    // The tail is what turns "it hung" into "it hung here".
-    expect(result.stderr).toContain("(pass) something")
-    expect(result.stderr).toContain("-- process tree ---")
-    // Killing the tree deliberately waits out a SIGTERM grace period, so every stall case needs
-    // more than bun's 5s default per-test bound.
-  }, 30_000)
-
-  test.concurrent("bounds a command that keeps printing past the maximum", async () => {
-    // A stall bound alone cannot catch a loop that stays chatty, so `--max` covers wall clock.
-    // The fixture has its own generous cap so a broken guard still cannot leave it behind.
-    const result = await runGuard([
-      "--stall",
-      "30",
-      "--max",
-      "1",
-      "--",
-      process.execPath,
-      "-e",
-      boundedFixture('process.stdout.write("still here\\n")'),
-    ])
-
-    expect(result.exitCode).toBe(124)
-    expect(result.stderr).toContain("ran for")
-  }, 30_000)
-
-  test.concurrent("kills the whole process group when process listing is unavailable", async () => {
-    // The orphaned `bun` processes the runner had to reap came from exactly this gap: a
-    // restricted process sandbox denied `ps -A`, so the old implementation discovered an empty
-    // tree and signaled nothing. Reverting the process-group cleanup leaves the grandchild
-    // running, and this test fails.
-    const scriptDir = await mkdtemp(join(tmpdir(), "sixb-ci-guard-"))
-    const pidPath = join(scriptDir, "grandchild-pid")
-    const childPath = join(scriptDir, "child.ts")
-    const parentPath = join(scriptDir, "parent.ts")
-    let grandchildPid: number | null = null
-
-    try {
-      // A link, not a script: macOS vets a freshly written executable on its first run.
-      await symlink(Bun.which("false") ?? "/usr/bin/false", join(scriptDir, "ps"))
-      await writeFile(
-        childPath,
-        `await Bun.write(${JSON.stringify(pidPath)}, String(process.pid))\n${boundedFixture("", { watchTestProcess: true })}\n`
-      )
-      await writeFile(
-        parentPath,
+  test.concurrent(
+    "kills a silent command and names the test file it was still running",
+    async () => {
+      // Mirrors the real failure: output flows, a test file reports, then the process goes quiet
+      // past the guard's bound. Under `--parallel` the file that reported last had finished; bun
+      // names the stuck one when SIGTERM interrupts it, as this fixture does. The fixture itself is
+      // capped so an infrastructure failure cannot leak it.
+      const result = await runGuard([
+        "--stall",
+        "0.5",
+        "--",
+        process.execPath,
+        "-e",
         [
-          `Bun.spawn([process.execPath, ${JSON.stringify(childPath)}], { stdout: "ignore", stderr: "ignore" })`,
-          `for (let i = 0; i < 500 && !(await Bun.file(${JSON.stringify(pidPath)}).exists()); i++) await Bun.sleep(10)`,
-          'process.stdout.write("spawned\\n")',
+          'process.stderr.write("(pass) something\\n")',
+          'process.stderr.write("::group::packages/app/tests/manifest.test.ts:\\n")',
+          'process.on("SIGTERM", () => { process.stderr.write("Interrupted while still running:\\n  packages/cli/tests/lake.test.ts (61s)\\n"); process.exit(143) })',
+          // A timer creates the required silence without making a leaked Bun fixture busy-spin.
           boundedFixture(),
-        ].join("\n")
-      )
+        ].join("; "),
+      ])
 
-      const result = await runGuard(["--stall", "0.5", "--", process.execPath, parentPath], {
-        ...process.env,
-        PATH: scriptDir,
-      })
       expect(result.exitCode).toBe(124)
-
-      grandchildPid = await readPid(pidPath)
-      expect(await waitForExit(grandchildPid, 2_000)).toBeTrue()
-    } finally {
-      killQuietly(grandchildPid)
-      await rm(scriptDir, { recursive: true, force: true })
-    }
-  }, 30_000)
-
-  test.concurrent("stops the guarded process before relaying a termination signal", async () => {
-    // Local coding harnesses terminate their direct command on cancellation. The guard has to
-    // reap its own child before it accepts that signal or the fixture is reparented to PID 1.
-    const scriptDir = await mkdtemp(join(tmpdir(), "sixb-ci-guard-signal-"))
-    const pidPath = join(scriptDir, "child-pid")
-    const childPath = join(scriptDir, "child.ts")
-    let childPid: number | null = null
-    let guard: Bun.Subprocess<"ignore", "ignore", "ignore"> | null = null
-
-    try {
-      await writeFile(
-        childPath,
-        `await Bun.write(${JSON.stringify(pidPath)}, String(process.pid))\n${boundedFixture("", { watchTestProcess: true })}\n`
+      expect(result.stderr).toMatch(
+        /::error title=CI guard: stalled::no output for [^\n]* — still running: packages\/cli\/tests\/lake\.test\.ts\n/
       )
-      // A stuck diagnostic must not delay the process-group signal until after the caller's
-      // grace: this `ps` holds the guard's process listing until its 2s bound.
-      await writeFile(join(scriptDir, "ps"), "#!/bin/sh\nexec /bin/sleep 60\n", { mode: 0o755 })
-      guard = Bun.spawn(
-        [process.execPath, guardPath, "--stall", "30", "--", process.execPath, childPath],
-        {
-          stdout: "ignore",
-          stderr: "ignore",
-          env: { ...process.env, PATH: scriptDir },
-        }
-      )
-      childPid = await readPid(pidPath)
+      expect(result.stderr).toContain("last test file:  packages/app/tests/manifest.test.ts")
+      // The tail is what turns "it hung" into "it hung here".
+      expect(result.stderr).toContain("(pass) something")
+      expect(result.stderr).toContain("-- process tree ---")
+      // Killing the tree deliberately waits out a SIGTERM grace period, so every stall case needs
+      // more than bun's 5s default per-test bound.
+    },
+    30_000
+  )
 
-      guard.kill("SIGTERM")
-      // Well inside the listing's 2s bound, so the child cannot have waited for it.
-      expect(await waitForExit(childPid, 1_000)).toBeTrue()
-      await guard.exited
-      expect(guard.signalCode).toBe("SIGTERM")
-    } finally {
-      killQuietly(guard?.pid)
-      killQuietly(childPid)
-      await rm(scriptDir, { recursive: true, force: true })
-    }
-  }, 30_000)
+  test.concurrent(
+    "bounds a command that keeps printing past the maximum",
+    async () => {
+      // A stall bound alone cannot catch a loop that stays chatty, so `--max` covers wall clock.
+      // The fixture has its own generous cap so a broken guard still cannot leave it behind.
+      const result = await runGuard([
+        "--stall",
+        "30",
+        "--max",
+        "1",
+        "--",
+        process.execPath,
+        "-e",
+        boundedFixture('process.stdout.write("still here\\n")'),
+      ])
+
+      expect(result.exitCode).toBe(124)
+      expect(result.stderr).toContain("ran for")
+    },
+    30_000
+  )
+
+  test.concurrent(
+    "kills the whole process group when process listing is unavailable",
+    async () => {
+      // The orphaned `bun` processes the runner had to reap came from exactly this gap: a
+      // restricted process sandbox denied `ps -A`, so the old implementation discovered an empty
+      // tree and signaled nothing. Reverting the process-group cleanup leaves the grandchild
+      // running, and this test fails.
+      const scriptDir = await mkdtemp(join(tmpdir(), "sixb-ci-guard-"))
+      const pidPath = join(scriptDir, "grandchild-pid")
+      const childPath = join(scriptDir, "child.ts")
+      const parentPath = join(scriptDir, "parent.ts")
+      let grandchildPid: number | null = null
+
+      try {
+        // A link, not a script: macOS vets a freshly written executable on its first run.
+        await symlink(Bun.which("false") ?? "/usr/bin/false", join(scriptDir, "ps"))
+        await writeFile(
+          childPath,
+          `await Bun.write(${JSON.stringify(pidPath)}, String(process.pid))\n${boundedFixture("", { watchTestProcess: true })}\n`
+        )
+        await writeFile(
+          parentPath,
+          [
+            `Bun.spawn([process.execPath, ${JSON.stringify(childPath)}], { stdout: "ignore", stderr: "ignore" })`,
+            `for (let i = 0; i < 500 && !(await Bun.file(${JSON.stringify(pidPath)}).exists()); i++) await Bun.sleep(10)`,
+            'process.stdout.write("spawned\\n")',
+            boundedFixture(),
+          ].join("\n")
+        )
+
+        const result = await runGuard(["--stall", "0.5", "--", process.execPath, parentPath], {
+          ...process.env,
+          PATH: scriptDir,
+        })
+        expect(result.exitCode).toBe(124)
+
+        grandchildPid = await readPid(pidPath)
+        expect(await waitForExit(grandchildPid, 2_000)).toBeTrue()
+      } finally {
+        killQuietly(grandchildPid)
+        await rm(scriptDir, { recursive: true, force: true })
+      }
+    },
+    30_000
+  )
+
+  test.concurrent(
+    "stops the guarded process before relaying a termination signal",
+    async () => {
+      // Local coding harnesses terminate their direct command on cancellation. The guard has to
+      // reap its own child before it accepts that signal or the fixture is reparented to PID 1.
+      const scriptDir = await mkdtemp(join(tmpdir(), "sixb-ci-guard-signal-"))
+      const pidPath = join(scriptDir, "child-pid")
+      const childPath = join(scriptDir, "child.ts")
+      let childPid: number | null = null
+      let guard: Bun.Subprocess<"ignore", "ignore", "ignore"> | null = null
+
+      try {
+        await writeFile(
+          childPath,
+          `await Bun.write(${JSON.stringify(pidPath)}, String(process.pid))\n${boundedFixture("", { watchTestProcess: true })}\n`
+        )
+        // A stuck diagnostic must not delay the process-group signal until after the caller's
+        // grace: this `ps` holds the guard's process listing until its 2s bound.
+        await writeFile(join(scriptDir, "ps"), "#!/bin/sh\nexec /bin/sleep 60\n", { mode: 0o755 })
+        guard = Bun.spawn(
+          [process.execPath, guardPath, "--stall", "30", "--", process.execPath, childPath],
+          {
+            stdout: "ignore",
+            stderr: "ignore",
+            env: { ...process.env, PATH: scriptDir },
+          }
+        )
+        childPid = await readPid(pidPath)
+
+        guard.kill("SIGTERM")
+        // Well inside the listing's 2s bound, so the child cannot have waited for it.
+        expect(await waitForExit(childPid, 1_000)).toBeTrue()
+        await guard.exited
+        expect(guard.signalCode).toBe("SIGTERM")
+      } finally {
+        killQuietly(guard?.pid)
+        killQuietly(childPid)
+        await rm(scriptDir, { recursive: true, force: true })
+      }
+    },
+    30_000
+  )
 
   test.concurrent("refuses arguments it cannot act on rather than guessing", async () => {
     const noStall = await runGuard(["--", process.execPath, "-e", ""])

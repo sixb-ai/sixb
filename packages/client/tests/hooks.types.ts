@@ -1,8 +1,8 @@
 import { defineObjectType, prop } from "@sixb/core"
 import {
   type BulkTelemetryHistory,
-  type BulkTelemetryHistorySeries,
   bulkTelemetryHistoryQueryOptions,
+  type BulkTelemetryHistorySeries,
   type TelemetryHistoryPoint,
   type TelemetryHistoryPoints,
   telemetryHistoryQueryOptions,

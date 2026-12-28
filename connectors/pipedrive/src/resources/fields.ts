@@ -26,8 +26,10 @@ export interface FieldsResource<TField extends PipedriveField = PipedriveField> 
 }
 
 /** The field calls Pipedrive offers on persons, organizations, deals and products. */
-export interface EditableFieldsResource<TField extends PipedriveField, TUpdate>
-  extends FieldsResource<TField> {
+export interface EditableFieldsResource<
+  TField extends PipedriveField,
+  TUpdate,
+> extends FieldsResource<TField> {
   /** `POST /{entity}Fields` */
   create(input: PipedriveFieldCreateInput<TUpdate>): Promise<PipedriveResponse<TField, null>>
   /** `PATCH /{entity}Fields/{field_code}` */

@@ -1,4 +1,4 @@
-import { type RestQueryParams, readResponseBody, rest, withQuery } from "@sixb/connector-rest"
+import { readResponseBody, rest, type RestQueryParams, withQuery } from "@sixb/connector-rest"
 import type { ConnectorContext } from "@sixb/core"
 import { SamsaraApiError } from "./errors"
 import type { ResolvedSamsaraOptions } from "./options"

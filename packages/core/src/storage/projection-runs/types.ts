@@ -29,12 +29,7 @@ export { PROJECTION_RUN_FAILURE_CODES } from "../../projections/types"
  * readings rather than replace a source, so none is ever superseded.
  */
 export type ProjectionRunStatus =
-  | "queued"
-  | "running"
-  | "succeeded"
-  | "failed"
-  | "cancelled"
-  | "superseded"
+  "queued" | "running" | "succeeded" | "failed" | "cancelled" | "superseded"
 
 export interface ProjectionRunProgress {
   /** Physical immutable-version rows consumed, before normalization or semantic materialization. */
@@ -152,9 +147,7 @@ export type TelemetryProjectionRunRecord = ProjectionRunRecordBase & {
 
 /** Durable projection lifecycle state. The execution token is deliberately returned separately. */
 export type ProjectionRunRecord =
-  | ObjectProjectionRunRecord
-  | LinkProjectionRunRecord
-  | TelemetryProjectionRunRecord
+  ObjectProjectionRunRecord | LinkProjectionRunRecord | TelemetryProjectionRunRecord
 
 export function projectionRunObjectTypesVisible(
   run: ProjectionRunRecord,
@@ -229,8 +222,7 @@ export type FinishProjectionRunInput = ProjectionRunTerminalDecision &
     readonly progress?: Partial<ProjectionRunProgress>
   }
 
-export interface AdvanceProjectionTelemetryCheckpointInput
-  extends LockProjectionRunForMaterializationInput {
+export interface AdvanceProjectionTelemetryCheckpointInput extends LockProjectionRunForMaterializationInput {
   /** Must equal the run's current nextBatchOrdinal. */
   readonly batchOrdinal: number
   /**
@@ -246,13 +238,11 @@ export interface AdvanceProjectionTelemetryCheckpointInput
   readonly inputExhausted: boolean
 }
 
-export interface RecordProjectionMissingTargetInput
-  extends LockProjectionRunForMaterializationInput {
+export interface RecordProjectionMissingTargetInput extends LockProjectionRunForMaterializationInput {
   readonly missingTarget: ProjectionMissingTarget
 }
 
-export interface RecordProjectionAttemptFailureInput
-  extends LockProjectionRunForMaterializationInput {
+export interface RecordProjectionAttemptFailureInput extends LockProjectionRunForMaterializationInput {
   readonly error: SixbFailure<ProjectionRunFailureCode>
 }
 

@@ -314,7 +314,8 @@ export class SqliteAgentThreadStore implements AgentThreadStore {
     copies: readonly { readonly sourceId: string; readonly id: string }[]
   ): void {
     this.db
-      .query(`
+      .query(
+        `
         INSERT INTO agent_turn_vectors (
           project_id, thread_id, message_id, chunk, first_seq, last_seq, turn_at, text,
           configuration, embedding, indexed_at
@@ -325,7 +326,8 @@ export class SqliteAgentThreadStore implements AgentThreadStore {
         FROM json_each(?2) AS copy
         JOIN agent_turn_vectors AS vector
           ON vector.project_id = ?3 AND vector.message_id = json_extract(copy.value, '$[0]')
-      `)
+      `
+      )
       .run(
         input.id,
         JSON.stringify(copies.map((copy) => [copy.sourceId, copy.id])),
@@ -333,18 +335,21 @@ export class SqliteAgentThreadStore implements AgentThreadStore {
       )
 
     this.db
-      .query(`
+      .query(
+        `
         INSERT INTO agent_thread_index_state (
           project_id, thread_id, configuration, stale_from_seq, indexed_at
         )
         SELECT project_id, ?1, configuration, stale_from_seq, indexed_at
         FROM agent_thread_index_state
         WHERE project_id = ?2 AND thread_id = ?3
-      `)
+      `
+      )
       .run(input.id, input.projectId, input.sourceThreadId)
 
     this.db
-      .query(`
+      .query(
+        `
         UPDATE agent_threads
         SET indexed_revision = message_revision
         WHERE project_id = ?1 AND id = ?2
@@ -356,7 +361,8 @@ export class SqliteAgentThreadStore implements AgentThreadStore {
               AND source.indexed_revision = source.message_revision
               AND state.stale_from_seq IS NULL
           )
-      `)
+      `
+      )
       .run(input.projectId, input.id, input.sourceThreadId)
   }
 
@@ -545,17 +551,21 @@ export class SqliteAgentThreadStore implements AgentThreadStore {
     return this.db
       .transaction(() => {
         const result = this.db
-          .query(`
+          .query(
+            `
             DELETE FROM agent_thread_participants
             WHERE project_id = ? AND thread_id = ? AND principal_type = ? AND principal_id = ?
-          `)
+          `
+          )
           .run(input.projectId, input.threadId, input.principal.type, input.principal.id)
 
         this.db
-          .query(`
+          .query(
+            `
             DELETE FROM agent_thread_reads
             WHERE project_id = ? AND thread_id = ? AND principal_type = ? AND principal_id = ?
-          `)
+          `
+          )
           .run(input.projectId, input.threadId, input.principal.type, input.principal.id)
 
         return result.changes > 0
@@ -581,25 +591,29 @@ export class SqliteAgentThreadStore implements AgentThreadStore {
         }
         if (thread.runsOn !== "computer") {
           this.db
-            .query(`
+            .query(
+              `
               UPDATE agent_threads
               SET sandbox_state = json_set(sandbox_state, '$.status', 'unavailable')
               WHERE project_id = ?
                 AND parent_thread_id = ?
                 AND json_extract(sandbox_state, '$.status') IN ('new', 'ready')
-            `)
+            `
+            )
             .run(input.projectId, input.id)
         }
         const movedAt = movesComputerPlace(thread, input.computer)
           ? (input.movedAt ?? new Date()).toISOString()
           : null
         this.db
-          .query(`
+          .query(
+            `
             UPDATE agent_threads
             SET runs_on = 'computer', computer_id = ?, computer_name = ?, computer_folder = ?,
               moved_at = COALESCE(?, moved_at)
             WHERE project_id = ? AND id = ?
-          `)
+          `
+          )
           .run(
             input.computer.id,
             input.computer.name,
@@ -630,12 +644,14 @@ export class SqliteAgentThreadStore implements AgentThreadStore {
             .run(JSON.stringify(queued.spec), input.projectId, queued.id)
         }
         this.db
-          .query(`
+          .query(
+            `
             UPDATE agent_threads
             SET runs_on = NULL, computer_id = NULL, computer_name = NULL, computer_folder = NULL,
               moved_at = ?
             WHERE project_id = ? AND id = ?
-          `)
+          `
+          )
           .run((input.movedAt ?? new Date()).toISOString(), input.projectId, input.id)
         const moved = this.requireThread(input.projectId, input.id)
         return { thread: moved, ...(queued ? { queued } : {}) }
@@ -658,13 +674,15 @@ export class SqliteAgentThreadStore implements AgentThreadStore {
     }
 
     const rows = this.db
-      .query(`
+      .query(
+        `
         SELECT *
         FROM agent_thread_participants
         WHERE project_id = ?
           AND thread_id IN (SELECT value FROM json_each(?))
         ORDER BY added_at, principal_id, thread_id
-      `)
+      `
+      )
       .all(projectId, JSON.stringify(threadIds)) as AgentThreadParticipantRow[]
 
     return rows.map(rowToParticipantRecord)

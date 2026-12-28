@@ -104,8 +104,10 @@ async function cancelOnce(
 /** Children one call ends at once: queued ones in one write, those in progress one by one. */
 const CHILDREN_BATCH = 500
 
-export interface CancelWorkflowChildrenInput
-  extends Omit<CancelWorkflowRunWithWaitsInput, "runId"> {
+export interface CancelWorkflowChildrenInput extends Omit<
+  CancelWorkflowRunWithWaitsInput,
+  "runId"
+> {
   /** A run that ended: it starts no child from here on. */
   readonly parentRunId: string
   /** About how many runs one call ends: the rest is for the next call, `more` says so. */

@@ -10,7 +10,7 @@ import { versionAddress } from "./file-source"
 import { useLiveHub } from "./live/hooks"
 import { useArtifactMessages } from "./messages"
 import { movedTo } from "./publish-edit"
-import { type ArtifactDetail, type ArtifactVersion, artifactChanged, holdsQueries } from "./queries"
+import { artifactChanged, type ArtifactDetail, type ArtifactVersion, holdsQueries } from "./queries"
 import { useWhen } from "./use-when"
 import { useVersionName } from "./version-history"
 

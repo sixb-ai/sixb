@@ -1,6 +1,6 @@
+import type { ObjectFieldSchema, Schema, ValueType, ValueTypeRefSchema } from ".."
 import { isFileRef, isValidFileRef } from "../../blob-storage/validation"
 import { withFailureMessage } from "../../errors/failure-message"
-import type { ObjectFieldSchema, Schema, ValueType, ValueTypeRefSchema } from ".."
 import { isArtifactRef } from "../artifact-ref"
 import { isDecimalString } from "../decimal"
 import { OntologyValidationError } from "../errors"

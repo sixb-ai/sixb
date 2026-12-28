@@ -18,7 +18,7 @@ import {
   packageName,
   topologicalPublishOrder,
 } from "./publishable-packages"
-import { type PlannedPackageRelease, packageReleaseId } from "./release-plan"
+import { packageReleaseId, type PlannedPackageRelease } from "./release-plan"
 
 const root = process.cwd()
 const options = parsePromoteOptions(process.argv.slice(2))

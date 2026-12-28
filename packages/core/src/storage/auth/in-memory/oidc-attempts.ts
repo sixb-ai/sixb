@@ -14,9 +14,7 @@ import {
   oidcAttemptKey,
 } from "./shared"
 
-export class InMemoryAuthOidcAuthorizationAttemptStore
-  implements AuthOidcAuthorizationAttemptStore
-{
+export class InMemoryAuthOidcAuthorizationAttemptStore implements AuthOidcAuthorizationAttemptStore {
   constructor(private readonly state: AuthStorageState) {}
 
   async create(

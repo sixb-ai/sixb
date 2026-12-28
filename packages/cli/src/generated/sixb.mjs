@@ -2275,7 +2275,10 @@ async function listParts(api, args) {
   const version = versionOption(options["--version"], "artifacts parts");
   const read = asRecord5(await api.get(`/api/artifacts/${idSegment(id)}/versions/${version}`));
   const address = `artifact:${id}${version === "latest" ? "" : `@${version}`}`;
-  const parts = partsOf(asRecord5(read.outline)).map(({ part, name }) => ({ address: `${address}#${escapePart(part)}`, name }));
+  const parts = partsOf(asRecord5(read.outline)).map(({ part, name }) => ({
+    address: `${address}#${escapePart(part)}`,
+    name
+  }));
   return writeJson({ id, version: read.version, title: read.title, address, parts });
 }
 function partsOf(outline) {
@@ -2789,10 +2792,13 @@ function run(command, args, ms) {
     child.stdout.on("data", (chunk) => (stdout += chunk))
     child.stderr.on("data", (chunk) => (stderr += chunk))
 
-    const timer = setTimeout(() => {
-      timedOut = true
-      stopCommand()
-    }, Math.max(1_000, ms))
+    const timer = setTimeout(
+      () => {
+        timedOut = true
+        stopCommand()
+      },
+      Math.max(1_000, ms)
+    )
     child.on("error", (error) => {
       clearTimeout(timer)
       resolve({ code: -1, stdout, stderr: String(error.message), timedOut })
@@ -2824,7 +2830,8 @@ function json(stdout) {
  * this script, for this check alone.
  */
 function hyperframesCache() {
-  const cache = process.env.HYPERFRAMES_CACHE_DIR || path.join(os.homedir(), ".cache", "hyperframes")
+  const cache =
+    process.env.HYPERFRAMES_CACHE_DIR || path.join(os.homedir(), ".cache", "hyperframes")
   // A sandbox may deny what the file's mode allows: only a write says.
   const written = path.join(cache, \`.sixb-\${process.pid}\`)
   try {
@@ -3614,8 +3621,8 @@ const findings = () => ({
   ...found,
   errors: [...new Set(found.errors)].slice(0, 10),
   problems: [...found.problems].sort(byBoard),
-  screenshots: [...found.screenshots].sort(
-    (left, right) => byBoard({ board: shotBoard(left) }, { board: shotBoard(right) })
+  screenshots: [...found.screenshots].sort((left, right) =>
+    byBoard({ board: shotBoard(left) }, { board: shotBoard(right) })
   ),
 })
 const shotBoard = (file) => path.basename(file, ".png")
@@ -3674,15 +3681,21 @@ function openTab(page, stepOf) {
     await within(
       stepOf(),
       page.addStyleTag({
-        content: "*, *::before, *::after { transition-duration: 0s !important; transition-delay: 0s !important; }",
+        content:
+          "*, *::before, *::after { transition-duration: 0s !important; transition-delay: 0s !important; }",
       })
     ).catch(() => {})
-    await within(\`\${NOUN}'s fonts\`, page.evaluate(() => document.fonts?.ready)).catch(() => {})
+    await within(
+      \`\${NOUN}'s fonts\`,
+      page.evaluate(() => document.fonts?.ready)
+    ).catch(() => {})
   }
   const settle = () =>
     within(
       stepOf(),
-      page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+      page.evaluate(
+        () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+      )
     )
   const send = (method, params) =>
     within(
@@ -3751,7 +3764,10 @@ async function checkCanvas(browser) {
         stalled = true
         found.stalls.push({
           board: board.id,
-          message: error instanceof Stalled ? error.message : \`board '\${board.id}' did not respond in time\`,
+          message:
+            error instanceof Stalled
+              ? error.message
+              : \`board '\${board.id}' did not respond in time\`,
         })
         // Its page may be frozen and keep its context from closing: exiting kills both.
         void within("the browser", tab.context.close(), 5_000).catch(() => {})
@@ -3804,10 +3820,7 @@ async function main() {
       stalled = await checkCanvas(browser)
       return findings()
     }
-    const { page, load, settle, send } = openTab(
-      await browser.newPage(PAGE_OPTIONS),
-      () => step
-    )
+    const { page, load, settle, send } = openTab(await browser.newPage(PAGE_OPTIONS), () => step)
     const { problems, screenshots } = found
     if (layout === "document") {
       await checkDocument({ page, load, settle, send }, (next) => (step = next))
@@ -3857,7 +3870,8 @@ async function main() {
         step = \`slide \${slide} in \${name} mode\`
         await send("goto", { slide })
         await page.waitForFunction(
-          (slide) => document.querySelectorAll("section.slide")[slide - 1]?.hasAttribute("data-current"),
+          (slide) =>
+            document.querySelectorAll("section.slide")[slide - 1]?.hasAttribute("data-current"),
           slide,
           { timeout: 5_000 }
         )
@@ -3916,7 +3930,10 @@ async function checkDocument({ page, load, settle, send }, at) {
   await page.setViewportSize({ width, height: 900 })
   await send("theme", themes[theme])
   await settle()
-  const height = await within(NOUN, page.evaluate(() => document.documentElement.scrollHeight))
+  const height = await within(
+    NOUN,
+    page.evaluate(() => document.documentElement.scrollHeight)
+  )
   await page.setViewportSize({ width, height: Math.max(900, Math.min(DOCUMENT_HEIGHT, height)) })
   await settle()
   for (const problem of await within(NOUN, page.evaluate(\`(\${probe})("page")\`))) {
@@ -3933,7 +3950,10 @@ async function checkDocument({ page, load, settle, send }, at) {
   at(\`\${NOUN} on a phone\`)
   await page.setViewportSize({ width: PHONE.width, height: PHONE.height })
   await settle()
-  const tall = await within(NOUN, page.evaluate(() => document.documentElement.scrollHeight))
+  const tall = await within(
+    NOUN,
+    page.evaluate(() => document.documentElement.scrollHeight)
+  )
   await page.setViewportSize({
     width: PHONE.width,
     height: Math.max(PHONE.height, Math.min(PAGE_HEIGHT, tall)),
@@ -4042,16 +4062,27 @@ async function readPhotoContrast(page, slide, step) {
         if (rect.width < 1 || rect.height < 1) continue
         const style = getComputedStyle(element)
         if (style.visibility === "hidden" || Number(style.opacity) === 0) continue
-        const stack = document.elementsFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+        const stack = document.elementsFromPoint(
+          rect.left + rect.width / 2,
+          rect.top + rect.height / 2
+        )
         const under = stack.slice(Math.max(0, stack.indexOf(element)))
         let photo = false
         for (const node of under) {
-          if (/^(img|picture|video|canvas)$/i.test(node.tagName)) { photo = true; break }
+          if (/^(img|picture|video|canvas)$/i.test(node.tagName)) {
+            photo = true
+            break
+          }
           if (node === element) continue
           // A solid box between the text and the photo, such as a panel, is the probe's to judge.
           const color = getComputedStyle(node).backgroundColor
-          const alpha = color.startsWith("rgba") ? Number(color.split(",")[3]?.replace(")", "")) : color === "transparent" ? 0 : 1
-          if (alpha >= 0.99 && !node.contains(root.querySelector("img, picture, video, canvas"))) break
+          const alpha = color.startsWith("rgba")
+            ? Number(color.split(",")[3]?.replace(")", ""))
+            : color === "transparent"
+              ? 0
+              : 1
+          if (alpha >= 0.99 && !node.contains(root.querySelector("img, picture, video, canvas")))
+            break
         }
         if (!photo) continue
         const size = Number.parseFloat(style.fontSize)
@@ -4063,7 +4094,10 @@ async function readPhotoContrast(page, slide, step) {
           color: style.color,
           large: size >= 24 || (bold && size >= 18.66),
           text: (element.textContent ?? "").replace(/\\s+/g, " ").trim().slice(0, 60),
-          selector: [element.tagName.toLowerCase(), ...Array.from(element.classList).slice(0, 2)].join("."),
+          selector: [
+            element.tagName.toLowerCase(),
+            ...Array.from(element.classList).slice(0, 2),
+          ].join("."),
         })
       }
       return found
@@ -4071,16 +4105,20 @@ async function readPhotoContrast(page, slide, step) {
   )
   if (!Array.isArray(candidates) || candidates.length === 0) return []
   const hide = await page.addStyleTag({
-    content: "[data-sixb-photo-text] { color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; }",
+    content:
+      "[data-sixb-photo-text] { color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; }",
   })
   let shot
   try {
     shot = await within(step, page.screenshot({ type: "png", timeout: STEP_MS }))
   } finally {
     await hide.evaluate((node) => node.remove()).catch(() => {})
-    await page.evaluate(() => {
-      for (const node of document.querySelectorAll("[data-sixb-photo-text]")) node.removeAttribute("data-sixb-photo-text")
-    }).catch(() => {})
+    await page
+      .evaluate(() => {
+        for (const node of document.querySelectorAll("[data-sixb-photo-text]"))
+          node.removeAttribute("data-sixb-photo-text")
+      })
+      .catch(() => {})
   }
   return within(
     step,
@@ -4104,9 +4142,14 @@ async function readPhotoContrast(page, slide, step) {
           const c = value / 255
           return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
         }
-        const luminance = ([r, g, b]) => 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+        const luminance = ([r, g, b]) =>
+          0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
         const ratio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
-        const hex = (rgb) => \`#\${rgb.slice(0, 3).map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}\`
+        const hex = (rgb) =>
+          \`#\${rgb
+            .slice(0, 3)
+            .map((v) => Math.round(v).toString(16).padStart(2, "0"))
+            .join("")}\`
         const box = document.querySelectorAll("section.slide")[slide - 1].getBoundingClientRect()
         const problems = []
         for (const candidate of candidates) {

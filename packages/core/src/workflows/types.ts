@@ -272,8 +272,7 @@ export type WorkflowScheduleMapper<
 
 export type WorkflowScheduleTriggerDefinition<
   TMapper extends ((...args: never[]) => unknown) | undefined =
-    | ((...args: never[]) => unknown)
-    | undefined,
+    ((...args: never[]) => unknown) | undefined,
 > = {
   readonly type: "schedule"
   readonly scheduleId: string

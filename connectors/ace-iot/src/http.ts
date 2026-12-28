@@ -1,4 +1,4 @@
-import { type RestClient, readResponseBody, withQuery } from "@sixb/connector-rest"
+import { readResponseBody, type RestClient, withQuery } from "@sixb/connector-rest"
 import { AceIotApiError } from "./errors"
 import type { AceIotRequestMethod, QueryParams } from "./types"
 

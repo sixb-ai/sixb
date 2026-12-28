@@ -3,8 +3,8 @@ import { dirname } from "node:path"
 import {
   checkStorageSchema,
   isMigrationCapableStorage,
-  type MigrationStatus,
   migrateStorage,
+  type MigrationStatus,
   type Storage,
 } from "@sixb/core"
 import { moveOutboxBeforeStart } from "@sixb/core/internal/events"

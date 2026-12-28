@@ -1,12 +1,12 @@
 import {
-  type AddArtifactCommentData,
   addArtifactComment,
+  type AddArtifactCommentData,
   deleteArtifactComment,
   isSixbApiError,
   type ListArtifactCommentsResponse,
   resolveArtifactComment,
-  type UpdateArtifactCommentData,
   updateArtifactComment,
+  type UpdateArtifactCommentData,
 } from "@sixb/client"
 import {
   getAuthSessionOptions,

@@ -1,6 +1,6 @@
 import { isSixbApiError } from "@sixb/client"
 import { listLogsOptions, useSixbLogs } from "@sixb/client/hooks"
-import { type LogLevel, type LogsBuilder, logs, type SixbLogLine } from "@sixb/client/logs"
+import { type LogLevel, logs, type LogsBuilder, type SixbLogLine } from "@sixb/client/logs"
 import {
   Button,
   InputGroup,

@@ -17,9 +17,7 @@ export function hasEmptyStatuses(input: { readonly statuses?: readonly unknown[]
 }
 
 type StartedAtExpression =
-  | "started_at"
-  | "COALESCE(started_at, created_at)"
-  | "COALESCE(started_at, queued_at)"
+  "started_at" | "COALESCE(started_at, created_at)" | "COALESCE(started_at, queued_at)"
 
 export function appendRunListFilters(
   whereClauses: string[],

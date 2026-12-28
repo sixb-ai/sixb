@@ -5,11 +5,7 @@ export type TeamleaderCustomFieldObjectValue = TeamleaderTypeAndId<
 >
 
 export type TeamleaderCustomFieldValue =
-  | string
-  | number
-  | readonly string[]
-  | boolean
-  | TeamleaderCustomFieldObjectValue
+  string | number | readonly string[] | boolean | TeamleaderCustomFieldObjectValue
 
 export interface TeamleaderCustomField {
   readonly definition: TeamleaderTypeAndId<"customFieldDefinition">

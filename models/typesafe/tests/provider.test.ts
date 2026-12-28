@@ -102,24 +102,27 @@ describe("TypeSafe provider", () => {
     [401, false, "provider_rejection"],
     [422, false, "invalid_request"],
     [529, true, "provider_rejection"],
-  ] as const)("surfaces HTTP %i without hidden retries or upstream content", async (status, retryable, code) => {
-    let calls = 0
-    const model = createTypesafe({
-      apiKey: "secret",
-      fetch: async () => {
-        calls++
-        return new Response("sensitive input and credentials", {
-          status,
-          headers: { "retry-after": "2" },
-        })
-      },
-    })("jev-1.13.0")
-    const error = await model.evaluate({ input: "", questions }).catch((e: unknown) => e)
-    expect(error).toBeInstanceOf(ModelProviderError)
-    expect(error).toMatchObject({ status, retryable, code, retryAfterMs: 2000 })
-    expect(String(error)).not.toContain("sensitive")
-    expect(calls).toBe(1)
-  })
+  ] as const)(
+    "surfaces HTTP %i without hidden retries or upstream content",
+    async (status, retryable, code) => {
+      let calls = 0
+      const model = createTypesafe({
+        apiKey: "secret",
+        fetch: async () => {
+          calls++
+          return new Response("sensitive input and credentials", {
+            status,
+            headers: { "retry-after": "2" },
+          })
+        },
+      })("jev-1.13.0")
+      const error = await model.evaluate({ input: "", questions }).catch((e: unknown) => e)
+      expect(error).toBeInstanceOf(ModelProviderError)
+      expect(error).toMatchObject({ status, retryable, code, retryAfterMs: 2000 })
+      expect(String(error)).not.toContain("sensitive")
+      expect(calls).toBe(1)
+    }
+  )
 
   test("cancellation reaches transport and missing keys fail without a request", async () => {
     const controller = new AbortController()

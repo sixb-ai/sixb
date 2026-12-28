@@ -10,8 +10,8 @@ import {
 import {
   type Job,
   type JobHandler,
-  JobWorker,
   jobHandlers,
+  JobWorker,
   RetryLater,
 } from "@sixb/core/internal/workers"
 import { renderBoardPreviews } from "./board-previews"

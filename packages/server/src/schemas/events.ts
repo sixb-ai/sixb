@@ -1,8 +1,8 @@
 import type { DomainEvent, TrustedPrimitiveKind } from "@sixb/core"
 import {
+  EVENT_DEFINITIONS,
   EVENT_TOPICS as CORE_EVENT_TOPICS,
   EVENT_TYPES as CORE_EVENT_TYPES,
-  EVENT_DEFINITIONS,
   isOntologyFactType,
 } from "@sixb/core/internal/events"
 import { z } from "zod"

@@ -1,9 +1,5 @@
 export type AnalyticsMetricAggregation =
-  | "METRIC_AGGREGATION_UNSPECIFIED"
-  | "TOTAL"
-  | "MINIMUM"
-  | "MAXIMUM"
-  | "COUNT"
+  "METRIC_AGGREGATION_UNSPECIFIED" | "TOTAL" | "MINIMUM" | "MAXIMUM" | "COUNT"
 
 export type AnalyticsCompatibility = "COMPATIBILITY_UNSPECIFIED" | "COMPATIBLE" | "INCOMPATIBLE"
 
@@ -133,10 +129,7 @@ export interface AnalyticsDataMetricOrderBy {
 export interface AnalyticsDataDimensionOrderBy {
   readonly dimensionName?: string
   readonly orderType?:
-    | "ORDER_TYPE_UNSPECIFIED"
-    | "ALPHANUMERIC"
-    | "CASE_INSENSITIVE_ALPHANUMERIC"
-    | "NUMERIC"
+    "ORDER_TYPE_UNSPECIFIED" | "ALPHANUMERIC" | "CASE_INSENSITIVE_ALPHANUMERIC" | "NUMERIC"
 }
 
 export interface AnalyticsDataPivotOrderBy {
@@ -274,9 +267,7 @@ export interface AnalyticsDataSchemaRestrictionResponse {
 export interface AnalyticsDataActiveMetricRestriction {
   readonly metricName?: string
   readonly restrictedMetricTypes?: readonly (
-    | "RESTRICTED_METRIC_TYPE_UNSPECIFIED"
-    | "COST_DATA"
-    | "REVENUE_DATA"
+    "RESTRICTED_METRIC_TYPE_UNSPECIFIED" | "COST_DATA" | "REVENUE_DATA"
   )[]
 }
 
@@ -375,9 +366,7 @@ export interface AnalyticsMetricMetadata extends AnalyticsDimensionMetadata {
   readonly expression?: string
   readonly type?: AnalyticsMetricType
   readonly blockedReasons?: readonly (
-    | "BLOCKED_REASON_UNSPECIFIED"
-    | "NO_REVENUE_METRICS"
-    | "NO_COST_METRICS"
+    "BLOCKED_REASON_UNSPECIFIED" | "NO_REVENUE_METRICS" | "NO_COST_METRICS"
   )[]
 }
 

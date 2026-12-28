@@ -807,31 +807,30 @@ describe("authorized catalogs and run requests", () => {
       ids: ["renew-contract"],
       all: ["renew-contract"],
     },
-  ])("the $catalog catalog narrows to what the principal may use and hides the rest as 404", async ({
-    catalog,
-    granted,
-    denied,
-    ids,
-    all,
-  }) => {
-    const { app, storage } = await createApp()
-    const allowed = await seedSession(storage, [granted], "usr_allowed")
-    const outsider = await seedSession(storage, [denied], "usr_outsider")
-    const admin = await seedSession(storage, ["admins"], "usr_admin")
-    const list = async (headers: HeadersInit) => {
-      const response = await app.fetch(new Request(`http://localhost/api/${catalog}`, { headers }))
-      return ((await response.json()) as { id: string }[]).map((entry) => entry.id)
-    }
+  ])(
+    "the $catalog catalog narrows to what the principal may use and hides the rest as 404",
+    async ({ catalog, granted, denied, ids, all }) => {
+      const { app, storage } = await createApp()
+      const allowed = await seedSession(storage, [granted], "usr_allowed")
+      const outsider = await seedSession(storage, [denied], "usr_outsider")
+      const admin = await seedSession(storage, ["admins"], "usr_admin")
+      const list = async (headers: HeadersInit) => {
+        const response = await app.fetch(
+          new Request(`http://localhost/api/${catalog}`, { headers })
+        )
+        return ((await response.json()) as { id: string }[]).map((entry) => entry.id)
+      }
 
-    expect(await list(allowed.headers)).toEqual([...ids])
-    expect(await list(outsider.headers)).toEqual([])
-    // Existence-hiding, never 403.
-    const hidden = await app.fetch(
-      new Request(`http://localhost/api/${catalog}/${ids[0]}`, { headers: outsider.headers })
-    )
-    expect(hidden.status).toBe(404)
-    expect(await list(admin.headers)).toEqual([...all])
-  })
+      expect(await list(allowed.headers)).toEqual([...ids])
+      expect(await list(outsider.headers)).toEqual([])
+      // Existence-hiding, never 403.
+      const hidden = await app.fetch(
+        new Request(`http://localhost/api/${catalog}/${ids[0]}`, { headers: outsider.headers })
+      )
+      expect(hidden.status).toBe(404)
+      expect(await list(admin.headers)).toEqual([...all])
+    }
+  )
 
   test.each([
     {

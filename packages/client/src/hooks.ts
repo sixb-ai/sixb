@@ -385,8 +385,10 @@ export const getObjectOptions = (options: GetObjectOptions) => {
   })
 }
 
-export interface GetTelemetryHistoryOptions
-  extends Omit<Options<GetTelemetryHistoryData>, "path" | "query"> {
+export interface GetTelemetryHistoryOptions extends Omit<
+  Options<GetTelemetryHistoryData>,
+  "path" | "query"
+> {
   path: {
     projectName?: string
     objectId: string

@@ -215,25 +215,25 @@ describe.each(["pipeline", "sync"] as const)("automatic %s dispatch", (kind) => 
   const firstRunId = automaticRunId(kind, "event-1")
   const secondRunId = automaticRunId(kind, "event-2")
 
-  test.each([
-    "event",
-    "schedule",
-  ] as const)("joins the run that has not started for a burst of %s triggers", async (sourceType) => {
-    const target = createAutomaticTarget(kind)
+  test.each(["event", "schedule"] as const)(
+    "joins the run that has not started for a burst of %s triggers",
+    async (sourceType) => {
+      const target = createAutomaticTarget(kind)
 
-    const results: DispatchResult[] = []
-    for (const eventId of ["event-1", "event-2", "event-3"]) {
-      results.push(await target.dispatch(eventId, sourceType))
+      const results: DispatchResult[] = []
+      for (const eventId of ["event-1", "event-2", "event-3"]) {
+        results.push(await target.dispatch(eventId, sourceType))
+      }
+
+      // Joining does not compare provenance: the run keeps the first trigger's execution.
+      expect(results).toMatchObject([
+        { runId: firstRunId, created: true },
+        { runId: firstRunId, created: false },
+        { runId: firstRunId, created: false },
+      ])
+      expect(await target.runIds("queued")).toEqual([firstRunId])
     }
-
-    // Joining does not compare provenance: the run keeps the first trigger's execution.
-    expect(results).toMatchObject([
-      { runId: firstRunId, created: true },
-      { runId: firstRunId, created: false },
-      { runId: firstRunId, created: false },
-    ])
-    expect(await target.runIds("queued")).toEqual([firstRunId])
-  })
+  )
 
   test("queues one more run for triggers that arrive while a run is running", async () => {
     const target = createAutomaticTarget(kind)

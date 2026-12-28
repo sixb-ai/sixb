@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, jest, spyOn, test } from "bun:test"
 import { noopLogger, type WebhookDefinition } from "@sixb/core"
-import { ProcoreApiError, type ProcoreClient, type ProcoreEventContext, procore } from "../src"
-import { CREDENTIALS, connectServiceAccount, json, recordFetch, rejection } from "./helpers"
+import { procore, ProcoreApiError, type ProcoreClient, type ProcoreEventContext } from "../src"
+import { connectServiceAccount, CREDENTIALS, json, recordFetch, rejection } from "./helpers"
 
 const originalFetch = globalThis.fetch
 afterEach(() => {

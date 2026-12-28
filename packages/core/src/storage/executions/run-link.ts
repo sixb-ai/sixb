@@ -13,11 +13,7 @@ export async function findPrimitiveRunExecution(input: {
   readonly executionId: string
   readonly primitive: TrustedPrimitiveRef
   readonly sourceTypes: readonly (
-    | "datasetVersion"
-    | "event"
-    | "execution"
-    | "schedule"
-    | "webhook"
+    "datasetVersion" | "event" | "execution" | "schedule" | "webhook"
   )[]
 }): Promise<ExecutionRecord | null> {
   const execution = await input.executions.getById({
@@ -77,8 +73,7 @@ export async function findAgentRunExecution(input: {
   readonly executionId: string
   readonly runId: string
   readonly authority:
-    | { readonly type: "managed"; readonly serviceAccountId: string }
-    | { readonly type: "inherited" }
+    { readonly type: "managed"; readonly serviceAccountId: string } | { readonly type: "inherited" }
 }): Promise<ExecutionRecord | null> {
   const execution = await input.executions.getById({
     projectId: input.projectId,

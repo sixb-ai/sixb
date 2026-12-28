@@ -33,8 +33,4 @@ export {
   validateSchemaValue,
 } from "./schema"
 
-export {
-  assertTelemetryProperty,
-  resolveSemanticType,
-  validateTelemetryUnit,
-} from "./telemetry"
+export { assertTelemetryProperty, resolveSemanticType, validateTelemetryUnit } from "./telemetry"

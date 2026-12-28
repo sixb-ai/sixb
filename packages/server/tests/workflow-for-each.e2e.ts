@@ -293,7 +293,7 @@ describe("a mailbox's history, one classification per thread", () => {
 
     await request(host, classifyHistoryWide.id, "wide", { count: 500 })
     await waitForRun(storage, "wide", (run) => run?.status === "waiting")
-    for (let running = 0; running < 50; ) {
+    for (let running = 0; running < 50;) {
       running = (await childrenRecord(schemaName, "wide")).byStatus.running ?? 0
       await Bun.sleep(25)
     }
@@ -307,7 +307,7 @@ describe("a mailbox's history, one classification per thread", () => {
 
     // The request ends a first batch of the children itself; the runs pass ends the rest, a batch
     // at a time, and none of the queued ones starts meanwhile.
-    for (let pass = 0; (await childrenRecord(schemaName, "wide")).byStatus.cancelled !== 500; ) {
+    for (let pass = 0; (await childrenRecord(schemaName, "wide")).byStatus.cancelled !== 500;) {
       if (++pass > 10) throw new Error("[Test] The children are still not cancelled.")
       await runRunsPass(host)
     }

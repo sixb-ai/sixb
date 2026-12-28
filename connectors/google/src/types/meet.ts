@@ -13,9 +13,7 @@ export type MeetModeration = "MODERATION_UNSPECIFIED" | "OFF" | "ON"
 export type MeetRestrictionType = "RESTRICTION_TYPE_UNSPECIFIED" | "HOSTS_ONLY" | "NO_RESTRICTION"
 export type MeetDefaultJoinAsViewerType = "DEFAULT_JOIN_AS_VIEWER_TYPE_UNSPECIFIED" | "ON" | "OFF"
 export type MeetAttendanceReportGenerationType =
-  | "ATTENDANCE_REPORT_GENERATION_TYPE_UNSPECIFIED"
-  | "GENERATE_REPORT"
-  | "DO_NOT_GENERATE"
+  "ATTENDANCE_REPORT_GENERATION_TYPE_UNSPECIFIED" | "GENERATE_REPORT" | "DO_NOT_GENERATE"
 export type MeetAutoGenerationType = "AUTO_GENERATION_TYPE_UNSPECIFIED" | "ON" | "OFF"
 export type MeetArtifactState = "STATE_UNSPECIFIED" | "STARTED" | "ENDED" | "FILE_GENERATED"
 

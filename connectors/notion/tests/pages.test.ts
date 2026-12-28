@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import {
+  notion,
   NotionApiError,
   type NotionConnectorOptions,
   type NotionCreatePageParameters,
@@ -7,7 +8,6 @@ import {
   type NotionPageResponse,
   type NotionPropertyResponse,
   type NotionUpdateMarkdownParameters,
-  notion,
 } from "../src"
 
 const PAGE_ID = "b55c9c91-384d-452b-81db-d1ef79372b75"
@@ -197,33 +197,34 @@ describe("Notion pages", () => {
     }
   })
 
-  test.each([
-    401, 404,
-  ])("preserves structured API errors without retrying HTTP %i", async (status) => {
-    const body = {
-      object: "error",
-      code: "restricted_resource",
-      message: "Access denied",
-      request_id: "req-1",
-      additional_data: { detail: "retained" },
+  test.each([401, 404])(
+    "preserves structured API errors without retrying HTTP %i",
+    async (status) => {
+      const body = {
+        object: "error",
+        code: "restricted_resource",
+        message: "Access denied",
+        request_id: "req-1",
+        additional_data: { detail: "retained" },
+      }
+      mockFetch(() => respond(body, status, { "retry-after": "2" }))
+      const api = await client()
+      try {
+        await api.pages.retrieve({ page_id: PAGE_ID })
+        throw new Error("Expected request to fail")
+      } catch (error) {
+        expect(error).toBeInstanceOf(NotionApiError)
+        if (!(error instanceof NotionApiError)) throw error
+        expect(error.status).toBe(status)
+        expect(error.code).toBe("restricted_resource")
+        expect(error.requestId).toBe("req-1")
+        expect(error.retryAfterMs).toBe(2000)
+        expect(error.responseBody).toEqual(body)
+        expect(error.message).toContain("[SixbNotion]")
+      }
+      expect(calls).toHaveLength(1)
     }
-    mockFetch(() => respond(body, status, { "retry-after": "2" }))
-    const api = await client()
-    try {
-      await api.pages.retrieve({ page_id: PAGE_ID })
-      throw new Error("Expected request to fail")
-    } catch (error) {
-      expect(error).toBeInstanceOf(NotionApiError)
-      if (!(error instanceof NotionApiError)) throw error
-      expect(error.status).toBe(status)
-      expect(error.code).toBe("restricted_resource")
-      expect(error.requestId).toBe("req-1")
-      expect(error.retryAfterMs).toBe(2000)
-      expect(error.responseBody).toEqual(body)
-      expect(error.message).toContain("[SixbNotion]")
-    }
-    expect(calls).toHaveLength(1)
-  })
+  )
 
   test("preserves non-JSON provider failures", async () => {
     mockFetch(() => new Response("upstream failure", { status: 502 }))
@@ -234,18 +235,17 @@ describe("Notion pages", () => {
     })
   })
 
-  test.each([
-    {},
-    { object: "async_task", id: "task" },
-    { ...MARKDOWN, truncated: undefined },
-  ])("rejects malformed or unexpected successful responses", async (body) => {
-    mockFetch(() => respond(body))
-    const api = await client()
-    await expect(api.pages.retrieveMarkdown({ page_id: PAGE_ID })).rejects.toThrow(
-      "Invalid page_markdown response"
-    )
-    expect(calls).toHaveLength(1)
-  })
+  test.each([{}, { object: "async_task", id: "task" }, { ...MARKDOWN, truncated: undefined }])(
+    "rejects malformed or unexpected successful responses",
+    async (body) => {
+      mockFetch(() => respond(body))
+      const api = await client()
+      await expect(api.pages.retrieveMarkdown({ page_id: PAGE_ID })).rejects.toThrow(
+        "Invalid page_markdown response"
+      )
+      expect(calls).toHaveLength(1)
+    }
+  )
 })
 
 describe("Notion request safety", () => {
@@ -329,17 +329,15 @@ describe("Notion request safety", () => {
     expect(calls).toHaveLength(1)
   })
 
-  test.each([
-    "",
-    "../users",
-    "https://evil.example",
-    "%2e%2e",
-  ])("rejects invalid page ID %s before sending credentials", async (page_id) => {
-    mockFetch()
-    const api = await client()
-    expect(() => api.pages.retrieve({ page_id })).toThrow("page_id")
-    expect(calls).toHaveLength(0)
-  })
+  test.each(["", "../users", "https://evil.example", "%2e%2e"])(
+    "rejects invalid page ID %s before sending credentials",
+    async (page_id) => {
+      mockFetch()
+      const api = await client()
+      expect(() => api.pages.retrieve({ page_id })).toThrow("page_id")
+      expect(calls).toHaveLength(0)
+    }
+  )
 
   test("rejects invalid pagination, dot properties, async writes and legacy archived", async () => {
     mockFetch()

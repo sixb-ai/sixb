@@ -16,9 +16,9 @@ import type { SandboxNetworkPolicy } from "@sixb/core/sandboxes"
 import { WebFetchCache, type WebPageKind } from "../src/tools/web-fetch/cache"
 import {
   createWebFetchTool,
+  webFetchModelOutput,
   type WebFetchToolInput,
   type WebFetchToolOutput,
-  webFetchModelOutput,
 } from "../src/tools/web-fetch/tool"
 import { WorkerTestModel } from "./worker-model-fixture"
 

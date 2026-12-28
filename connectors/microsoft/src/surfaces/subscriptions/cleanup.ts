@@ -1,5 +1,5 @@
-import { MicrosoftApiError } from "../../errors"
 import type { MicrosoftSubscriptionsResource } from "."
+import { MicrosoftApiError } from "../../errors"
 
 /**
  * Deletes the subscriptions one person made that deliver to `route`, and returns how many of them

@@ -1,4 +1,4 @@
-import { type SamsaraConnectorOptions, samsara } from "../src"
+import { samsara, type SamsaraConnectorOptions } from "../src"
 
 export const BASE_URL = "https://api.samsara.com/"
 

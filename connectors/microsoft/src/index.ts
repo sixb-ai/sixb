@@ -25,10 +25,7 @@ export type { CalendarEventsResource } from "./surfaces/calendar/events"
 export type { CalendarViewResource } from "./surfaces/calendar/view"
 export type { ContactsSurface } from "./surfaces/contacts"
 export { MicrosoftContactMutationError } from "./surfaces/contacts/common"
-export type {
-  ContactDeltaResource,
-  ContactFolderDeltaResource,
-} from "./surfaces/contacts/delta"
+export type { ContactDeltaResource, ContactFolderDeltaResource } from "./surfaces/contacts/delta"
 export type { ContactExtensionsResource } from "./surfaces/contacts/extensions"
 export type { ContactFoldersResource } from "./surfaces/contacts/folders"
 export type { ContactItemsResource } from "./surfaces/contacts/items"

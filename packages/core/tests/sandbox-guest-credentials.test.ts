@@ -4,9 +4,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import {
   GUEST_FORWARDER_NOT_RUNNING,
   type GuestCommand,
+  guestCredentialedUrl,
   type GuestCredentialPaths,
   type GuestCredentialsCommands,
-  guestCredentialedUrl,
   guestCredentialsCommands,
   type SandboxRequestCredential,
 } from "../src/sandboxes"

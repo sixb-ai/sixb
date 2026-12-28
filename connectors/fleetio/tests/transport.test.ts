@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { FleetioApiError, FleetioConfigurationError, fleetio } from "../src"
+import { fleetio, FleetioApiError, FleetioConfigurationError } from "../src"
 import { CONTEXT, createTestClient, empty, json, mockFetch, page, recorder, route } from "./helpers"
 
 const originalFetch = globalThis.fetch

@@ -2,9 +2,9 @@ import { integer, type QuickBooksReadHttp } from "../query"
 import {
   REPORT_PARAMETERS,
   REPORT_RANGES,
-  REPORTS,
   type ReportEntry,
   type ReportOption,
+  REPORTS,
 } from "../report-catalog"
 import type {
   QuickBooksReport,

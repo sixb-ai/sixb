@@ -1,7 +1,7 @@
 import { type ReactNode, useId } from "react"
 import { extrude, planes, project } from "./stack/camera"
 import { Build, Carrier, Connect, Model, Prepare } from "./stack/layers"
-import { LEVELS, SLAB, STEP, type StackLayer, stepNames, threads, VIEW } from "./stack/layout"
+import { LEVELS, SLAB, type StackLayer, STEP, stepNames, threads, VIEW } from "./stack/layout"
 import { FILTERS, TOP } from "./stack/solids"
 import type { ScenarioPhase } from "./useStackScenario"
 import "./frameworkStack.css"

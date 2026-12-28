@@ -55,21 +55,24 @@ describe("sixb serve agents and sixb serve worker", () => {
   test.each([
     ["worker", "render requires --public-origin", runWorker],
     ["agents", "Agents call the API from their sandboxes", runAgents],
-  ])("refuse without migrating, so a bad %s command leaves no schema behind", async (_role, message, run) => {
-    const logPath = await tempLogPath()
+  ])(
+    "refuse without migrating, so a bad %s command leaves no schema behind",
+    async (_role, message, run) => {
+      const logPath = await tempLogPath()
 
-    const result = await runInProcess(() => {
-      process.env.SIXB_CLI_TEST_LOG = logPath
-      delete process.env.SIXB_PUBLIC_ORIGIN
-      return run({ entry: fixtureEntry("background-work") })
-    })
+      const result = await runInProcess(() => {
+        process.env.SIXB_CLI_TEST_LOG = logPath
+        delete process.env.SIXB_PUBLIC_ORIGIN
+        return run({ entry: fixtureEntry("background-work") })
+      })
 
-    expect(result.exitCode).toBe(1)
-    // One line: the panel wraps at the terminal width and draws a border.
-    expect(result.output.replace(/[\u2500-\u257f\s]+/g, " ")).toContain(message)
-    const logEntries = await readLogEntries(logPath)
-    expect(logEntries.some((entry) => entry.type === "storage:migrate")).toBe(false)
-  })
+      expect(result.exitCode).toBe(1)
+      // One line: the panel wraps at the terminal width and draws a border.
+      expect(result.output.replace(/[\u2500-\u257f\s]+/g, " ")).toContain(message)
+      const logEntries = await readLogEntries(logPath)
+      expect(logEntries.some((entry) => entry.type === "storage:migrate")).toBe(false)
+    }
+  )
 
   // The process boundary: a startup failure has to end the process with a non-zero code after
   // closing what it opened, not leave it running.

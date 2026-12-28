@@ -11,7 +11,7 @@ import {
 } from "@sixb/client/hooks"
 import { useQueryClient } from "@tanstack/react-query"
 import { useEffect, useReducer, useRef, useState } from "react"
-import { createLiveRunState, type LiveRunState, liveRunReducer } from "../live-run"
+import { createLiveRunState, liveRunReducer, type LiveRunState } from "../live-run"
 
 export interface UseThreadStreamOptions {
   readonly threadId: string | null

@@ -10,7 +10,7 @@
  */
 
 import type { SixbRuntimeContext } from "../../runtime/types"
-import { type ObjectRow, objectBatchKey } from "../../storage"
+import { objectBatchKey, type ObjectRow } from "../../storage"
 import { ObjectNotFoundError } from "../../storage/errors"
 
 export interface LinkEndpointItem {

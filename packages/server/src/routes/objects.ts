@@ -11,7 +11,7 @@ import { createSixbError } from "@sixb/core/internal/errors"
 import { serializeExpandedObject, serializeObject } from "@sixb/core/internal/objects"
 import type { ObjectRow } from "@sixb/core/storage"
 import type { Elysia } from "elysia"
-import { ZodError, z } from "zod"
+import { z, ZodError } from "zod"
 import { accessTokenSecurityRequirement } from "../auth/access-token-boundary"
 import { requireRequestSixb } from "../auth/scope"
 import {

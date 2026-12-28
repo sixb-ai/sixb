@@ -199,8 +199,7 @@ export interface LiveSourceRoot {
  * null version stands for those the source no longer names: nothing says what they held.
  */
 export type ActiveOntologySource = { readonly source: ProjectionSourceRef } & (
-  | SourceVersion
-  | { readonly datasetVersion: null }
+  SourceVersion | { readonly datasetVersion: null }
 )
 
 export interface PurgeRetiredSourceRootsInput {

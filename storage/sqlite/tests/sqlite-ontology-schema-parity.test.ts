@@ -1,22 +1,12 @@
 import { expect, test } from "bun:test"
 import postgresSchema from "../../pg/src/migrations/001-initial-schema.sql" with { type: "text" }
-import postgresSplitOverrides from "../../pg/src/migrations/007-split-overrides.sql" with {
-  type: "text",
-}
-import postgresSourceRoots from "../../pg/src/migrations/039-projection-source-roots.sql" with {
-  type: "text",
-}
-import postgresCompactSources from "../../pg/src/migrations/052-compact-source-storage.sql" with {
-  type: "text",
-}
+import postgresSplitOverrides from "../../pg/src/migrations/007-split-overrides.sql" with { type: "text" }
+import postgresSourceRoots from "../../pg/src/migrations/039-projection-source-roots.sql" with { type: "text" }
+import postgresCompactSources from "../../pg/src/migrations/052-compact-source-storage.sql" with { type: "text" }
 import sqliteSchema from "../src/migrations/001-initial-schema.sql" with { type: "text" }
 import sqliteSplitOverrides from "../src/migrations/007-split-overrides.sql" with { type: "text" }
-import sqliteSourceRoots from "../src/migrations/038-projection-source-roots.sql" with {
-  type: "text",
-}
-import sqliteCompactSources from "../src/migrations/052-compact-source-storage.sql" with {
-  type: "text",
-}
+import sqliteSourceRoots from "../src/migrations/038-projection-source-roots.sql" with { type: "text" }
+import sqliteCompactSources from "../src/migrations/052-compact-source-storage.sql" with { type: "text" }
 
 const ontologyTables = [
   "ontology_commits",

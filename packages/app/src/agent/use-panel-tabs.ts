@@ -18,8 +18,7 @@ export interface PanelTabsInput {
   /** The artifact the page's address asks for. */
   readonly routeTarget: ArtifactTarget | null
   readonly onRouteTargetChange?:
-    | ((target: ArtifactTarget | null, options?: { readonly replace?: boolean }) => void)
-    | undefined
+    ((target: ArtifactTarget | null, options?: { readonly replace?: boolean }) => void) | undefined
   /** Whether the panel may show itself as the reader left it; a dialog would block the page. */
   readonly restoresShown: boolean
 }

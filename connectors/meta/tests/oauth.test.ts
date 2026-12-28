@@ -5,7 +5,7 @@ import {
   ConnectorOAuthError,
   type ConnectorTokenSource,
 } from "@sixb/core"
-import { MetaApiError, type MetaOAuthConnectorOptions, meta } from "../src"
+import { meta, MetaApiError, type MetaOAuthConnectorOptions } from "../src"
 
 const originalFetch = globalThis.fetch
 const context = { projectId: "test", connectorId: "meta", signal: new AbortController().signal }

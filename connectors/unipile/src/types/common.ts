@@ -41,13 +41,7 @@ export type UnipileTimestamp = string
 export type UnipileBoolean = boolean | 0 | 1
 
 export type UnipileMessagingProvider =
-  | "LINKEDIN"
-  | "WHATSAPP"
-  | "INSTAGRAM"
-  | "MESSENGER"
-  | "TELEGRAM"
-  | "TWITTER"
-  | (string & {})
+  "LINKEDIN" | "WHATSAPP" | "INSTAGRAM" | "MESSENGER" | "TELEGRAM" | "TWITTER" | (string & {})
 
 export interface UnipileCursorOptions {
   /** Results per page. Most v1 collections accept 1 to 250. */

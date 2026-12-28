@@ -48,8 +48,8 @@ import { renderHandedFiles, sentSettings } from "./agent-prompt"
 import { CHILD_FILES_DIRECTORY, formatBytes, SANDBOX_ATTACHMENT_LIMITS } from "./attachments"
 import {
   handedFileRefs,
-  type InstalledChildFile,
   installChildOutputs,
+  type InstalledChildFile,
   listHandedSources,
   storeHandedFiles,
 } from "./child-files"
@@ -60,8 +60,8 @@ import { renderModelLine } from "./model-lines"
 import type { TurnChildren } from "./run-agent-turn"
 import { SANDBOX_CONTEXT_DIRECTORY } from "./run-sandbox"
 import {
-  type ContinuationWorkspace,
   continuationTrigger,
+  type ContinuationWorkspace,
   continuesInParentWorkspace,
 } from "./subagent-continuation"
 import type { WaitableChildren } from "./tools/background"

@@ -1,5 +1,5 @@
 import type { INetworkModule, NetworkRequestOptions, NetworkResponse } from "@azure/msal-node"
-import { type RestClient, readResponseBody } from "@sixb/connector-rest"
+import { readResponseBody, type RestClient } from "@sixb/connector-rest"
 import { MicrosoftProtocolError } from "../errors"
 import { httpsUrl } from "../validation"
 

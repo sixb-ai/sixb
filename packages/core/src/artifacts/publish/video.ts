@@ -4,10 +4,10 @@ import { isArtifactAddress } from "../address"
 import {
   VIDEO_ENTRY,
   type VideoComposition,
-  type VideoScene,
-  type VideoSourceSpan,
   videoFilePath,
   videoPageMedia,
+  type VideoScene,
+  type VideoSourceSpan,
 } from "../video/composition"
 import type { VideoMediaFile } from "../video/export"
 import { scenesOnScreen, videoSegmentFrames } from "../video/project"

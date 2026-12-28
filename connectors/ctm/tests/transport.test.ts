@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { CtmApiError, CtmConfigurationError, ctm } from "../src"
+import { ctm, CtmApiError, CtmConfigurationError } from "../src"
 import {
   ACCOUNT_ID,
-  CONTEXT,
   callPage,
+  CONTEXT,
   createTestClient,
   empty,
   json,

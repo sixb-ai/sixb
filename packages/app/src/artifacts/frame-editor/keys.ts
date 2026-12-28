@@ -4,8 +4,8 @@ import type { Node as ProseMirrorNode } from "../editor/core/model"
 import { NodeSelection, Selection, TextSelection } from "../editor/core/state"
 import {
   duplicate,
-  LIST_TAGS,
   liftOut,
+  LIST_TAGS,
   move,
   SINGLE_BLOCK_TAGS,
   tagOf,

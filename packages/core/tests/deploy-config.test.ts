@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { type DeployConfig, type DeployTarget, defineDeploy } from "@sixb/core/deploy"
+import { defineDeploy, type DeployConfig, type DeployTarget } from "@sixb/core/deploy"
 import { validateDeployConfig } from "@sixb/core/internal/deploy"
 
 const target: DeployTarget = {

@@ -5,9 +5,9 @@ import type {
 import {
   type CompiledObjectQuery,
   compilePredicate,
+  sqliteJsonEachValue,
   type SqliteObjectQuerySource,
   type SqliteValue,
-  sqliteJsonEachValue,
 } from "./query-compiler"
 
 export interface SqliteSelectedObjectReadSource extends SqliteObjectQuerySource {

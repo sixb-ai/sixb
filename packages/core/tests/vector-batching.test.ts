@@ -207,17 +207,19 @@ describe("durable projection embedding batches", () => {
     expect(f.embed.mock.calls.map(([input]) => input.texts.length)).toEqual([1, 1, 1])
   })
 
-  test.each([
-    "unknown",
-    "oversized",
-  ] as const)("falls back to individual calls for %s bounds", async (kind) => {
-    const f = fixture({ batching: kind !== "unknown" })
-    await f.project(kind === "oversized" ? ["a".repeat(9000), "b".repeat(9000)] : ["Alpha", "Beta"])
-    const id = (await f.due())[0]!.batchId!
-    await f.process(id)
-    expect(f.embed.mock.calls.map(([input]) => input.texts.length)).toEqual([1, 1])
-    expect(await f.usage(id)).toMatchObject({ modelCallCount: 2 })
-  })
+  test.each(["unknown", "oversized"] as const)(
+    "falls back to individual calls for %s bounds",
+    async (kind) => {
+      const f = fixture({ batching: kind !== "unknown" })
+      await f.project(
+        kind === "oversized" ? ["a".repeat(9000), "b".repeat(9000)] : ["Alpha", "Beta"]
+      )
+      const id = (await f.due())[0]!.batchId!
+      await f.process(id)
+      expect(f.embed.mock.calls.map(([input]) => input.texts.length)).toEqual([1, 1])
+      expect(await f.usage(id)).toMatchObject({ modelCallCount: 2 })
+    }
+  )
 
   test("source changes during a call discard only the superseded result", async () => {
     const f = fixture()
@@ -805,39 +807,39 @@ async function readyBatch(f: ReturnType<typeof fixture>) {
   return { work, batchId, scope }
 }
 
-test.each([
-  false,
-  true,
-])("publication rechecks changed objects without inference (source=%s)", async (sourceChanged) => {
-  const f = fixture()
-  await f.project(["Alpha", "Beta"])
-  const { batchId, scope } = await readyBatch(f)
-  const commit = f.writer.edits.commit.bind(f.writer.edits)
-  let changed = false
-  const intercepted = spyOn(f.writer.edits, "commit").mockImplementation(async (command) => {
-    if (!changed) {
-      changed = true
-      await f.objects.upsert({
-        properties: sourceChanged
-          ? { id: "0", name: "Changed" }
-          : { id: "0", name: "Alpha", note: "Unrelated" },
-      })
+test.each([false, true])(
+  "publication rechecks changed objects without inference (source=%s)",
+  async (sourceChanged) => {
+    const f = fixture()
+    await f.project(["Alpha", "Beta"])
+    const { batchId, scope } = await readyBatch(f)
+    const commit = f.writer.edits.commit.bind(f.writer.edits)
+    let changed = false
+    const intercepted = spyOn(f.writer.edits, "commit").mockImplementation(async (command) => {
+      if (!changed) {
+        changed = true
+        await f.objects.upsert({
+          properties: sourceChanged
+            ? { id: "0", name: "Changed" }
+            : { id: "0", name: "Alpha", note: "Unrelated" },
+        })
+      }
+      return commit(command)
+    })
+    try {
+      await storeVectorBatch(f.runtime, f.writer, batchId, scope, new AbortController().signal)
+      expect(f.embed).not.toHaveBeenCalled()
+      expect(await f.vectors("0")).toHaveLength(sourceChanged ? 0 : 1)
+      expect(await f.vectors("1")).toHaveLength(1)
+      expect(await f.indexing.getBatch({ projectId: f.host.id, batchId })).toEqual([])
+      if (sourceChanged) {
+        expect(await f.due()).toMatchObject([{ ref: { primaryId: "0" }, status: "pending" }])
+      }
+    } finally {
+      intercepted.mockRestore()
     }
-    return commit(command)
-  })
-  try {
-    await storeVectorBatch(f.runtime, f.writer, batchId, scope, new AbortController().signal)
-    expect(f.embed).not.toHaveBeenCalled()
-    expect(await f.vectors("0")).toHaveLength(sourceChanged ? 0 : 1)
-    expect(await f.vectors("1")).toHaveLength(1)
-    expect(await f.indexing.getBatch({ projectId: f.host.id, batchId })).toEqual([])
-    if (sourceChanged) {
-      expect(await f.due()).toMatchObject([{ ref: { primaryId: "0" }, status: "pending" }])
-    }
-  } finally {
-    intercepted.mockRestore()
   }
-})
+)
 
 test("a group whose publish loses a serializable commit publishes on the next try", async () => {
   // Removal proof: drop isStorageSerializationFailure from storeVectorBatch's retry; the failure

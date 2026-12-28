@@ -18,20 +18,21 @@ const options = {
 // Regression proof: restore src/errors/internal.ts from HEAD; HTTP, network and
 // persistence-redaction assertions fail. Restore the implementation after the check.
 describe("durable failure diagnostics", () => {
-  test.each([
-    401, 403, 429, 503,
-  ])("captures HTTP %i without connector instrumentation", (status) => {
-    const provider = Object.assign(new Error("provider-secret"), { status })
-    const failure = captureSixbFailure(provider, options)
-    expect(failure).toMatchObject({
-      code: "sync.execution_failed",
-      message: `Sync execution failed. Upstream request returned HTTP ${status}.`,
-      httpStatus: status,
-      retryable: false,
-    })
-    expect(parseSixbFailure(serializeSixbFailure(failure))).toEqual(failure)
-    expect(JSON.stringify(failure)).not.toContain("provider-secret")
-  })
+  test.each([401, 403, 429, 503])(
+    "captures HTTP %i without connector instrumentation",
+    (status) => {
+      const provider = Object.assign(new Error("provider-secret"), { status })
+      const failure = captureSixbFailure(provider, options)
+      expect(failure).toMatchObject({
+        code: "sync.execution_failed",
+        message: `Sync execution failed. Upstream request returned HTTP ${status}.`,
+        httpStatus: status,
+        retryable: false,
+      })
+      expect(parseSixbFailure(serializeSixbFailure(failure))).toEqual(failure)
+      expect(JSON.stringify(failure)).not.toContain("provider-secret")
+    }
+  )
 
   test("keeps a specific Sixb cause without adding a second code/message pair", () => {
     const failure = captureSixbFailure(

@@ -166,9 +166,7 @@ export type ProcoreProjectCreationSource =
   | "internal_other"
 
 export type ProcoreProjectWorkScope =
-  | "new_construction"
-  | "renovation_alteration"
-  | "maintenance_service"
+  "new_construction" | "renovation_alteration" | "maintenance_service"
 
 export type ProcoreProjectDeliveryMethod =
   | "construction_management_at_risk_cmar"

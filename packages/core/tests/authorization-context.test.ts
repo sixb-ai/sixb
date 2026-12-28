@@ -17,9 +17,9 @@ import {
   type ObjectQueryPredicate,
   project,
   prop,
-  type RoleDefinition,
   ref,
   resolveAuthorizationContext,
+  type RoleDefinition,
   SixbHost,
 } from "../src"
 import { createSessionCredential } from "../src/auth"
@@ -294,11 +294,14 @@ describe("resolveAuthorizationContext", () => {
       "run:pipeline",
       ["pipeline-contracts"],
     ],
-  ] as const)("except() on %s carves out the named entries and keeps the rest of the universe", (_case, grant, key, expected) => {
-    const role = defineRole("most.of.everything", { grantedTo: [admins], grants: [grant] })
+  ] as const)(
+    "except() on %s carves out the named entries and keeps the rest of the universe",
+    (_case, grant, key, expected) => {
+      const role = defineRole("most.of.everything", { grantedTo: [admins], grants: [grant] })
 
-    expect(resolve(["admins"], [role]).grants[key]).toEqual(new Set(expected))
-  })
+      expect(resolve(["admins"], [role]).grants[key]).toEqual(new Set(expected))
+    }
+  )
 
   test("except is per-grant: another role can re-grant an excluded type", () => {
     const allButInvoice = defineRole("all.but.invoice", {

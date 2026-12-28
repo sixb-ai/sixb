@@ -13,11 +13,11 @@ import type {
   SearchObject,
 } from "imapflow"
 import {
+  imap,
   ImapAbortedError,
   ImapConnectorError,
   ImapDownloadTooLargeError,
   ImapPartUnavailableError,
-  imap,
 } from "../src"
 import { createImapClient, type ImapTransport } from "../src/client"
 import type { ImapConnection, ImapListMessagesInput, ImapMailboxSession } from "../src/types"

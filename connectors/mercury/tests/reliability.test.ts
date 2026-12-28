@@ -1,5 +1,5 @@
 import { afterEach, expect, jest, test } from "bun:test"
-import { MercuryApiError, mercury } from "../src"
+import { mercury, MercuryApiError } from "../src"
 import { CONTEXT, createTestClient, json, mockFetch, TOKEN } from "./helpers"
 
 const originalFetch = globalThis.fetch
@@ -50,15 +50,18 @@ test.each([
       retryAfterMs: null,
     },
   ],
-])("%s throws MercuryApiError carrying status, body, and request detail", async (_name, response, expected) => {
-  mockFetch(async () => response())
-  const mc = await createTestClient({ retry: { maxRetries: 0 } })
+])(
+  "%s throws MercuryApiError carrying status, body, and request detail",
+  async (_name, response, expected) => {
+    mockFetch(async () => response())
+    const mc = await createTestClient({ retry: { maxRetries: 0 } })
 
-  const error = await mc.accounts.list().catch((caught: unknown) => caught)
+    const error = await mc.accounts.list().catch((caught: unknown) => caught)
 
-  expect(error).toBeInstanceOf(MercuryApiError)
-  expect(error).toMatchObject(expected)
-})
+    expect(error).toBeInstanceOf(MercuryApiError)
+    expect(error).toMatchObject(expected)
+  }
+)
 
 test("the access token, static or resolved per attempt, is sent exactly as Bearer auth", async () => {
   const seen: (string | null)[] = []

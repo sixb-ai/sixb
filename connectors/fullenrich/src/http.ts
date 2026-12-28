@@ -1,7 +1,7 @@
 import {
+  readResponseBody,
   type RestClient,
   type RestQueryParams,
-  readResponseBody,
   withQuery,
 } from "@sixb/connector-rest"
 import { FullEnrichApiError } from "./errors"

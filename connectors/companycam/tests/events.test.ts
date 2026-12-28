@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { createHmac } from "node:crypto"
 import { noopLogger } from "@sixb/core"
 import type { CompanyCamEventContext } from "../src"
-import { companyCamEventsWebhook, companycam } from "../src"
+import { companycam, companyCamEventsWebhook } from "../src"
 
 type VerifyCtx = Parameters<NonNullable<ReturnType<typeof companyCamEventsWebhook>["verify"]>>[0]
 type HandleCtx = Parameters<ReturnType<typeof companyCamEventsWebhook>["handle"]>[0]

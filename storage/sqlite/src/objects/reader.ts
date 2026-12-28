@@ -25,8 +25,8 @@ import {
   type CompiledObjectQuery,
   compileObjectQuery,
   type SqliteObjectQuerySource,
-  type SqliteValue,
   sqliteObjectsOfType,
+  type SqliteValue,
 } from "./query-compiler"
 import type { SqliteSelectedObjectReadSource } from "./read-scope"
 import {

@@ -316,7 +316,7 @@ function lockComputed(
   })
   if (computed.length === 0) return
 
-  for (let changed = true; changed; ) {
+  for (let changed = true; changed;) {
     changed = false
 
     const anywhere = new Set<number>()

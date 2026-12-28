@@ -403,7 +403,7 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
         const taken = await storage.claimNext({ projectId })
         expect(taken?.run.id).toBe("first-run")
         const ids = []
-        for (let claim = await storage.claimNext({ projectId }); claim; ) {
+        for (let claim = await storage.claimNext({ projectId }); claim;) {
           ids.push(claim.run.id)
           claim = await storage.claimNext({ projectId })
         }

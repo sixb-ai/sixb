@@ -1,11 +1,11 @@
 import { afterEach, expect, test } from "bun:test"
 import {
+  quickbooks,
   type QuickBooksDepositUpdate,
   type QuickBooksTimeActivityCreate,
   type QuickBooksTimeActivityListOptions,
   type QuickBooksTransferUpdate,
   QuickBooksWriteError,
-  quickbooks,
 } from "../src"
 
 const originalFetch = globalThis.fetch

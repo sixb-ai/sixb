@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { type QuickBooksInvoiceListOptions, quickbooks } from "../src"
+import { quickbooks, type QuickBooksInvoiceListOptions } from "../src"
 import { invoice } from "./fixtures/transactions"
 
 const originalFetch = globalThis.fetch

@@ -306,8 +306,9 @@ export function validateTelemetryProjectionFieldMapping(
  * 4. Point mapping fields exist in the referenced dataset.
  * 5. Unit mappings match each property's semantic type requirements.
  */
-export interface ValidatedProjectionRecord<TDefinition extends ProjectionDefinition>
-  extends ProjectionOwnershipRecord<TDefinition> {
+export interface ValidatedProjectionRecord<
+  TDefinition extends ProjectionDefinition,
+> extends ProjectionOwnershipRecord<TDefinition> {
   readonly dataset: DatasetDefinition
 }
 

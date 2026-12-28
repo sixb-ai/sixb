@@ -202,11 +202,7 @@ export interface QuickBooksDeleteResult {
 }
 
 type ReceiptFields =
-  | SalesFormField
-  | "CustomerRef"
-  | "DepositToAccountRef"
-  | "PaymentMethodRef"
-  | "PaymentRefNum"
+  SalesFormField | "CustomerRef" | "DepositToAccountRef" | "PaymentMethodRef" | "PaymentRefNum"
 
 /** CustomerRef is optional: a sales receipt can record an anonymous sale. */
 export type QuickBooksSalesReceiptCreate = Pick<

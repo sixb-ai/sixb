@@ -57,11 +57,11 @@ import {
 } from "../../section-ui"
 import {
   formatLimitQuantity,
+  limitAmountInput,
   type LimitMeter,
   type LimitQuantity,
-  type LimitSubjectType,
-  limitAmountInput,
   limitSubjectChoices,
+  type LimitSubjectType,
   limitUsedPercent,
   parseLimitAmount,
   quantityIsPositive,

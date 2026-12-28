@@ -66,8 +66,7 @@ export interface UserConnectorConnectionOwner {
 }
 
 export type ConnectorConnectionOwner =
-  | ProjectConnectorConnectionOwner
-  | UserConnectorConnectionOwner
+  ProjectConnectorConnectionOwner | UserConnectorConnectionOwner
 
 export function sameConnectorConnectionOwner(
   left: ConnectorConnectionOwner,

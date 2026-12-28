@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { type QuickBooksEntity, type QuickBooksInvoiceListOptions, quickbooks } from "../src"
+import { quickbooks, type QuickBooksEntity, type QuickBooksInvoiceListOptions } from "../src"
 import {
   bill,
   billPayment,

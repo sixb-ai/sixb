@@ -13,7 +13,7 @@ import {
   READ_ONLY_TURN,
 } from "../src/agent/conversation"
 import { delegationTurnEntry, readThreadDelegation } from "../src/agent/delegation/interpret"
-import { createLiveRunState, type LiveRunState, liveRunReducer } from "../src/agent/live-run"
+import { createLiveRunState, liveRunReducer, type LiveRunState } from "../src/agent/live-run"
 import type { AgentMessage, AgentRun } from "../src/agent/types"
 
 const AT = "2026-11-14T15:00:00.000Z"

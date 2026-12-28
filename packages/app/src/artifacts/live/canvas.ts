@@ -1,4 +1,4 @@
-import { CANVAS_FILE, type Canvas, type CanvasItem } from "@sixb/core/artifacts"
+import { type Canvas, CANVAS_FILE, type CanvasItem } from "@sixb/core/artifacts"
 import {
   applyBoardEditToText,
   type BoardEdit,

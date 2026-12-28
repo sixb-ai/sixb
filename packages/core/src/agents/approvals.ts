@@ -209,7 +209,7 @@ export async function listChildApprovalsAwaiting(
 ): Promise<ReadonlyMap<string, readonly AgentChildApprovalAwaiting[]>> {
   const children = new Set(input.childRunIds)
   const byChild = new Map<string, AgentChildApprovalAwaiting[]>()
-  for (let offset = 0; ; ) {
+  for (let offset = 0; ;) {
     const page = await agents.approvals.list({
       projectId: input.projectId,
       runId: input.parentRunId,

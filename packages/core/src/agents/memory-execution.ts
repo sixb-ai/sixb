@@ -11,8 +11,8 @@ import type {
 import { AgentMemoryError } from "./errors"
 import {
   type AgentMemoryLinkWarning,
-  type AgentMemoryRepoName,
   agentMemoryRepoId,
+  type AgentMemoryRepoName,
   applyAgentMemoryChanges,
   findBrokenAgentMemoryLinks,
 } from "./memory"

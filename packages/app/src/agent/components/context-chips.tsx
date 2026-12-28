@@ -1,7 +1,7 @@
 import {
   type AgentContextEntryInput,
-  type AgentContextInput,
   agentContextIdentity,
+  type AgentContextInput,
 } from "@sixb/core/agents/context"
 import { Popover, PopoverContent, PopoverTrigger } from "@sixb/ui/components"
 import { cn } from "@sixb/ui/lib/utils"

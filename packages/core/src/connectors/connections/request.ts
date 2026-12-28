@@ -74,8 +74,7 @@ export interface CompleteNewConnectorAuthorizationInput {
   readonly onAuthorizationPersisted?: (authorization: ConnectorAuthorizationRecord) => Promise<void>
 }
 
-export interface CompleteConnectorReauthorizationInput
-  extends CompleteNewConnectorAuthorizationInput {
+export interface CompleteConnectorReauthorizationInput extends CompleteNewConnectorAuthorizationInput {
   readonly authorizationId: string
   readonly expectedRevision: number
   readonly expectedConnectionIds: readonly string[]

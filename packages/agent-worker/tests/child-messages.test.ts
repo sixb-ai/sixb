@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, jest, test } from "bun:test"
 import {
+  agent,
   type AgentApprovalCall,
   type AgentMessage,
-  agent,
-  type CommandResult,
   can,
+  type CommandResult,
   defineAction,
   defineGroup,
   defineObjectType,
@@ -30,7 +30,7 @@ import { commandScript } from "../../agent/tests/command-script"
 import { testStream, WorkerTestModel } from "../../agent/tests/worker-model-fixture"
 import { AgentWorker } from "../src"
 import { settleUnderFakeTime, underFakeTime } from "./fake-time"
-import { STATUS_SCRIPT, sandboxStatus } from "./sandbox-status"
+import { sandboxStatus, STATUS_SCRIPT } from "./sandbox-status"
 
 // The parent steers a child at work with message_agent: the child reads the message before its
 // next step, or in one more step when it arrives as the child answers, and both keep it.

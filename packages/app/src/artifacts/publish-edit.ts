@@ -1,8 +1,8 @@
 import {
   isSixbApiError,
   type SixbClient,
-  type UpdateArtifactResponse,
   updateArtifact,
+  type UpdateArtifactResponse,
   uploadFile,
 } from "@sixb/client"
 import type { ArtifactVersion } from "./queries"

@@ -485,21 +485,24 @@ describe("object lineage", () => {
       },
       { name: [], serial: [] },
     ],
-  ] as const)("describes the columns that decide which rows exist once, for %s", async (_, recorded, origins) => {
-    const plant = await deploy()
-    await seed(plant, T0, recorded)
+  ] as const)(
+    "describes the columns that decide which rows exist once, for %s",
+    async (_, recorded, origins) => {
+      const plant = await deploy()
+      await seed(plant, T0, recorded)
 
-    const lineage = await plant.trusted.objects(Device).lineage("d1")
+      const lineage = await plant.trusted.objects(Device).lineage("d1")
 
-    expect(lineage?.sources["projection:devices"]).toMatchObject({ rowOrigins: recorded.rows })
-    expect(lineage?.properties.name?.origins).toEqual(origins.name)
-    expect(lineage?.properties.serial?.origins).toEqual(origins.serial)
+      expect(lineage?.sources["projection:devices"]).toMatchObject({ rowOrigins: recorded.rows })
+      expect(lineage?.properties.name?.origins).toEqual(origins.name)
+      expect(lineage?.properties.serial?.origins).toEqual(origins.serial)
 
-    // Analysts may not view the raw export: its columns are left out, and counted.
-    const analyst = await plant.readerIn([analysts.id]).objects(Device).lineage("d1")
-    expect(analyst?.sources["projection:devices"]).toMatchObject({ rowOrigins: [] })
-    expect(analyst?.restricted).toBe(1)
-  })
+      // Analysts may not view the raw export: its columns are left out, and counted.
+      const analyst = await plant.readerIn([analysts.id]).objects(Device).lineage("d1")
+      expect(analyst?.sources["projection:devices"]).toMatchObject({ rowOrigins: [] })
+      expect(analyst?.restricted).toBe(1)
+    }
+  )
 
   test("names the Action, its requester and the source value an edit replaced", async () => {
     const plant = await deploy()
@@ -981,18 +984,21 @@ describe("lineage authorization", () => {
     ["a telemetry projection", "projection", watchers, false],
     ["an Action's writeback", "writeback", operators, true],
     ["an Action's writeback", "writeback", analysts, false],
-  ] as const)("names %s as the executor only to a reader who may view its run (%#)", async (_, writer, group, shown) => {
-    const plant = await deploy()
-    await seed(plant)
-    const executor = await appendTemperature(plant, writer)
+  ] as const)(
+    "names %s as the executor only to a reader who may view its run (%#)",
+    async (_, writer, group, shown) => {
+      const plant = await deploy()
+      await seed(plant)
+      const executor = await appendTemperature(plant, writer)
 
-    const lineage = await plant.readerIn([group.id]).objects(Device).lineage("d1")
-    const telemetry = lineage?.sources[lineage.properties.temperature?.source ?? ""]
+      const lineage = await plant.readerIn([group.id]).objects(Device).lineage("d1")
+      const telemetry = lineage?.sources[lineage.properties.temperature?.source ?? ""]
 
-    expect(telemetry).toMatchObject({ kind: "telemetry" })
-    if (shown) expect(telemetry).toHaveProperty("executor", executor)
-    else expect(JSON.stringify(lineage)).not.toContain(executor.runId)
-  })
+      expect(telemetry).toMatchObject({ kind: "telemetry" })
+      if (shown) expect(telemetry).toHaveProperty("executor", executor)
+      else expect(JSON.stringify(lineage)).not.toContain(executor.runId)
+    }
+  )
 
   /** Append d1's temperature at T1, through the telemetry projection or an Action's writeback. */
   async function appendTemperature(

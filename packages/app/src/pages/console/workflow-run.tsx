@@ -49,8 +49,8 @@ import {
   fieldRecordSchema,
   useValueTypes,
   ValuePanel,
-  type ValueTypeSchemas,
   valueSchema,
+  type ValueTypeSchemas,
   workflowRunFileLinks,
   workflowStepFileLinks,
 } from "../values"
@@ -81,7 +81,7 @@ import {
   workflowSchemas,
 } from "./ontology/workflows/utils"
 import { PillSkeleton, StatsSkeleton } from "./skeletons"
-import { ChildRunCounts, ChildRuns, childrenEnded, childrenExpected } from "./workflow-run-children"
+import { childrenEnded, childrenExpected, ChildRunCounts, ChildRuns } from "./workflow-run-children"
 
 type RunDetail = GetWorkflowRunResponse
 type Run = RunDetail["run"]

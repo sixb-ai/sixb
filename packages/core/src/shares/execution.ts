@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import type { Principal } from "../auth"
-import { AuthorizationError, assertAuthorized, isRuntimeAllowed } from "../authorization"
+import { assertAuthorized, AuthorizationError, isRuntimeAllowed } from "../authorization"
 import { branchRefusals } from "../branch-mode/refusals"
 import type { AuthorizablePrincipal, ExecutionContext } from "../execution"
 import { resolveExecutionScopeAuthorization } from "../execution/authorization"
@@ -17,11 +17,7 @@ import type { ShareDefinition } from "./types"
 const MAX_CREATE_ATTEMPTS = 5
 
 export type ShareErrorReason =
-  | "invalid_input"
-  | "not_found"
-  | "unauthenticated"
-  | "storage_unavailable"
-  | "storage_failure"
+  "invalid_input" | "not_found" | "unauthenticated" | "storage_unavailable" | "storage_failure"
 
 export class ShareError extends Error {
   readonly name = "ShareError"

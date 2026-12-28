@@ -23,8 +23,8 @@ import {
   bindPersistentSandbox,
   persistentSandboxError,
   type VercelPersistenceOperations,
-  type VercelPersistentClient,
   vercelPersistenceOperations,
+  type VercelPersistentClient,
 } from "./vercel-persistence"
 import {
   type VercelCommandFinishedClient,
@@ -49,8 +49,9 @@ export interface VercelSnapshotRetentionPolicy {
   readonly deleteEvicted?: boolean
 }
 
-export interface VercelSandboxFactoryOptions<in out TParams extends ParamsConfig = ParamsConfig>
-  extends SandboxConfig<TParams> {
+export interface VercelSandboxFactoryOptions<
+  in out TParams extends ParamsConfig = ParamsConfig,
+> extends SandboxConfig<TParams> {
   /** Stock Vercel runtime. Ignored with `image`/`snapshotId`. Sixb explicitly defaults to node24. */
   readonly runtime?: VercelSandboxRuntime | (string & {})
   /** VCR image reference; agent images need the worker's CLI runtime and shell utilities. */
@@ -89,9 +90,9 @@ const DEFAULT_NAME_PREFIX = "sixb-"
 const DEFAULT_SETUP_TIMEOUT_MS = 30_000
 
 /** Pluggable factory for Vercel Sandbox-backed Sixb sandboxes. */
-export class VercelSandboxFactory<const TParams extends ParamsConfig = Record<never, never>>
-  implements SandboxFactory<TParams>
-{
+export class VercelSandboxFactory<
+  const TParams extends ParamsConfig = Record<never, never>,
+> implements SandboxFactory<TParams> {
   readonly configuration: SandboxConfig<TParams>
   readonly supportsRequestCredentials = true
   constructor(

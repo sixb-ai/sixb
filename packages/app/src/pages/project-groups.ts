@@ -1,4 +1,4 @@
-import { type ListGroupsResponse, listGroups } from "@sixb/client"
+import { listGroups, type ListGroupsResponse } from "@sixb/client"
 import { queryOptions, useQuery } from "@tanstack/react-query"
 import { useMemo } from "react"
 

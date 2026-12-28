@@ -14,8 +14,8 @@ import {
   SixbHost,
 } from "@sixb/core"
 import {
-  type AgentRunSessionHost,
   afterAgentRunFinished,
+  type AgentRunSessionHost,
   claimNextAgentRun,
   SILENT_STREAM_SINK,
 } from "@sixb/core/internal/agents"
@@ -23,9 +23,9 @@ import { isSixbError } from "@sixb/core/internal/errors"
 import { PipelineRunDispatcher } from "@sixb/core/internal/pipelines"
 import type { LanguageModel, LanguageModelStreamEvent } from "@sixb/core/models"
 import {
+  compileSelectedObjectReadScope,
   type ConversationAgentRunRecord,
   type CreateArtifactInput,
-  compileSelectedObjectReadScope,
   type ObjectReadStorage,
 } from "@sixb/core/storage"
 import { createTestSixb } from "@sixb/core/testing"

@@ -13,8 +13,8 @@ import {
   createProjectionRunRecord,
   immutableDatasetVersionConflict,
   mergeProjectionRunProgress,
-  type PersistedProjectionRunRecord,
   parseProjectionAttemptFailure,
+  type PersistedProjectionRunRecord,
   planProjectionRunFinish,
   projectionRunExecution,
   projectionRunNotFound,
@@ -23,9 +23,9 @@ import {
   replacementProjectionOf,
   requireTelemetryProjectionRun,
   restoreProjectionRun,
+  staleProjectionRunExecution,
   type StoredProjectionRunRecord,
   SUPERSEDING_PROJECTION_RUN_STATUSES,
-  staleProjectionRunExecution,
 } from "@sixb/core/internal/projection-run-storage-provider"
 import type {
   AdvanceProjectionTelemetryCheckpointInput,

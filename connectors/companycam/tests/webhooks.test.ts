@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
-import { CompanyCamApiError, companycam } from "../src"
+import { companycam, CompanyCamApiError } from "../src"
 
 const CONTEXT = {
   projectId: "demo",

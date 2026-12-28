@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, jest, test } from "bun:test"
 import {
+  monday,
   MondayApiError,
   type MondayColumnWrites,
   type MondayConnectorOptions,
-  monday,
 } from "../src"
 
 interface Call {

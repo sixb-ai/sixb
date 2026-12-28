@@ -7,7 +7,7 @@ import {
 } from "@sixb/core"
 import type { GoogleOAuthOptions } from "../src/auth"
 import { GoogleAuthError } from "../src/errors"
-import { type GoogleConnector, type GoogleOAuthConnector, google } from "../src/google"
+import { google, type GoogleConnector, type GoogleOAuthConnector } from "../src/google"
 import { CONTEXT, json, mockFetch, restoreFetch } from "./helpers"
 
 afterEach(restoreFetch)

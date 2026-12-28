@@ -634,7 +634,7 @@ async function withMediaType(
       : await blobStorage.open(fileRef.blobId)
     const reader = body.getReader()
     try {
-      for (let read = 0; read < SNIFF_BYTES; ) {
+      for (let read = 0; read < SNIFF_BYTES;) {
         const { done, value } = await reader.read()
         if (done) break
         leading.push(value)

@@ -7,12 +7,7 @@ import type {
 
 /** Where a run stands. */
 export type GitHubWorkflowRunStatus =
-  | "requested"
-  | "queued"
-  | "pending"
-  | "waiting"
-  | "in_progress"
-  | "completed"
+  "requested" | "queued" | "pending" | "waiting" | "in_progress" | "completed"
 
 /** How a completed run or job ended. */
 export type GitHubWorkflowConclusion =
@@ -34,11 +29,7 @@ export interface GitHubWorkflow {
   /** Such as `.github/workflows/ci.yml`. */
   readonly path: string
   readonly state:
-    | "active"
-    | "deleted"
-    | "disabled_fork"
-    | "disabled_inactivity"
-    | "disabled_manually"
+    "active" | "deleted" | "disabled_fork" | "disabled_inactivity" | "disabled_manually"
   readonly created_at: string
   readonly updated_at: string
   readonly html_url: string
@@ -191,8 +182,7 @@ export interface ListWorkflowJobsOptions extends GitHubPaginationOptions, GitHub
 }
 
 export interface ListWorkflowArtifactsOptions
-  extends GitHubPaginationOptions,
-    GitHubRequestOptions {
+  extends GitHubPaginationOptions, GitHubRequestOptions {
   readonly name?: string
 }
 

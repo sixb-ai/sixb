@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { ProjectMarkApiError, projectmark } from "../src"
+import { projectmark, ProjectMarkApiError } from "../src"
 import { connect, json, recordFetch, rejection } from "./helpers"
 
 const OPPORTUNITY = "497f6eca-6276-4993-bfeb-53cbbbba6f08"

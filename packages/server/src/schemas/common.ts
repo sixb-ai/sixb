@@ -34,12 +34,7 @@ export const PrincipalSchema = z.object({
 })
 
 export type JsonValue =
-  | string
-  | number
-  | boolean
-  | null
-  | JsonValue[]
-  | { [key: string]: JsonValue }
+  string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
 
 // Zod calls a lazy schema's getter at every value it checks: built there, the union and its array
 // and record would be built again at each node of every JSON value, which cost a thread's messages

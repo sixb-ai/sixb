@@ -10,14 +10,14 @@ import {
   spyOn,
   test,
 } from "bun:test"
-import { promises as dns, type LookupAddress } from "node:dns"
+import { type LookupAddress, promises as dns } from "node:dns"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
+  guardedFetch,
   type GuardedFetchInput,
   type GuardedPage,
-  guardedFetch,
   WebFetchError,
   type WebFetchNetwork,
 } from "../src/tools/web-fetch/network"

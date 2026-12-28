@@ -111,9 +111,7 @@ export interface QuickBooksMarkupInfo {
 }
 
 export type QuickBooksExpenseLine =
-  | QuickBooksAccountExpenseLine
-  | QuickBooksItemExpenseLine
-  | QuickBooksDescriptionLine
+  QuickBooksAccountExpenseLine | QuickBooksItemExpenseLine | QuickBooksDescriptionLine
 
 export interface QuickBooksTaxDetail {
   readonly TxnTaxCodeRef?: QuickBooksReference

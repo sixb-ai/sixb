@@ -1,6 +1,6 @@
 import type Stripe from "stripe"
 import { type ChargesResource, createChargesResource } from "./resources/charges"
-import { type CustomersResource, createCustomersResource } from "./resources/customers"
+import { createCustomersResource, type CustomersResource } from "./resources/customers"
 import { createEventsResource, type EventsResource } from "./resources/events"
 import {
   createInvoicePaymentsResource,

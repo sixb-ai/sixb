@@ -1,7 +1,7 @@
 import {
   parseRetryAfter,
-  type RestRetryContext,
   rest,
+  type RestRetryContext,
   shouldRetryRestRequest,
 } from "@sixb/connector-rest"
 import { requireInProduction } from "@sixb/core"

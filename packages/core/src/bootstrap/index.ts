@@ -5,11 +5,7 @@ export type {
   DiscoveryModuleKind,
   ProjectModule,
 } from "./discovery"
-export {
-  discoverProjectDefinitions,
-  listProjectModules,
-  withProjectModules,
-} from "./discovery"
+export { discoverProjectDefinitions, listProjectModules, withProjectModules } from "./discovery"
 export type {
   GenerateOntologyTypeManifestOptions,
   GenerateOntologyTypeManifestResult,

@@ -3,9 +3,9 @@ import {
   appendDictationText,
   createWebSpeechRecognizer,
   type SpeechErrorCode,
+  speechErrorMessage,
   type SpeechRecognitionConstructor,
   type SpeechResult,
-  speechErrorMessage,
   toSpeechErrorCode,
 } from "@sixb/ui/lib/speech"
 

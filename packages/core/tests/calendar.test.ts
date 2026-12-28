@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import {
   addCalendarPeriods,
-  calendarPeriodStart,
   calendarPeriods,
+  calendarPeriodStart,
   canonicalTimeZone,
   wallClockAt,
   wallClockInstant,

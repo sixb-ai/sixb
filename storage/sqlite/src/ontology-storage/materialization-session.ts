@@ -2,9 +2,9 @@ import type { Database } from "bun:sqlite"
 import { MaterializationConflictError } from "@sixb/core/internal/materialization"
 import {
   duplicateMaterializationWork as duplicateWork,
+  prepareMaterializationWork,
   ProviderMaterializationSessionState,
   type ProviderMaterializationTransactionLifecycle,
-  prepareMaterializationWork,
 } from "@sixb/core/internal/ontology-storage-provider"
 import type {
   MaterializationEventWorkRecord,

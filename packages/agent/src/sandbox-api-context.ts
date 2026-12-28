@@ -3,8 +3,8 @@ import {
   AGENT_MEMORY_ENTRY,
   AGENT_MEMORY_MANIFEST,
   AGENT_MEMORY_STARTER,
-  type AgentMemoryManifest,
   agentMemoryFileHash,
+  type AgentMemoryManifest,
 } from "@sixb/cli"
 import { cliAssets } from "@sixb/cli/assets"
 import type {

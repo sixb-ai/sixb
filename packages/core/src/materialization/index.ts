@@ -5,10 +5,7 @@
  * adapters may depend on this module without depending on that application layer.
  */
 
-export {
-  assertPinnedDatasetWatermark,
-  comparePinnedDatasetWatermarks,
-} from "./dataset-watermark"
+export { assertPinnedDatasetWatermark, comparePinnedDatasetWatermarks } from "./dataset-watermark"
 export type { MaterializationConflictKind } from "./errors"
 export {
   isMaterializationConflictError,

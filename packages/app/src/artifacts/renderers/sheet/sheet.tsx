@@ -32,8 +32,8 @@ import { ViewerNotice } from "../notice"
 import { CHART_ICONS } from "./chart-icon"
 import { ColumnDialog, refusalText } from "./column-format"
 import {
-  type ColumnRefusal,
   cellEdited,
+  type ColumnRefusal,
   deleteColumn,
   deleteRows,
   draftChanged,
@@ -64,7 +64,7 @@ import { cellInputText, parseCellInput } from "./input"
 import { hiddenProperties } from "./locked"
 import type { SheetModel } from "./model"
 import { rangeLabel } from "./selection"
-import { INITIAL_SHEET_VIEW, type SheetView, setAutoFilter, useSheetViews } from "./view"
+import { INITIAL_SHEET_VIEW, setAutoFilter, type SheetView, useSheetViews } from "./view"
 import { liveSheetErrorText, useSheetModel, useWorkbook } from "./workbook"
 
 const SheetChart = lazy(() => import("./chart"))

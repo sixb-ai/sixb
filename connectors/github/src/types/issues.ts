@@ -11,20 +11,13 @@ import type { RepositoryIssueDependenciesApi, RepositorySubIssuesApi } from "./s
 import type { GitHubTimelineEvent, ListIssueTimelineOptions } from "./timeline"
 
 export type GitHubIssueFilter =
-  | "assigned"
-  | "created"
-  | "mentioned"
-  | "subscribed"
-  | "repos"
-  | "all"
+  "assigned" | "created" | "mentioned" | "subscribed" | "repos" | "all"
 export type GitHubIssueState = "open" | "closed" | "all"
 export type GitHubIssueSort = "created" | "updated" | "comments"
 export type GitHubIssueStateReason = "completed" | "not_planned" | "duplicate" | "reopened" | null
 
 interface ListAssignedIssuesOptions
-  extends GitHubPaginationOptions,
-    GitHubRequestOptions,
-    GitHubBodyFormatOptions {
+  extends GitHubPaginationOptions, GitHubRequestOptions, GitHubBodyFormatOptions {
   readonly filter?: GitHubIssueFilter
   readonly state?: GitHubIssueState
   readonly labels?: readonly string[]
@@ -46,9 +39,7 @@ export interface ListOrganizationIssuesOptions extends ListAssignedIssuesOptions
 }
 
 export interface ListRepositoryIssuesOptions
-  extends GitHubPaginationOptions,
-    GitHubRequestOptions,
-    GitHubBodyFormatOptions {
+  extends GitHubPaginationOptions, GitHubRequestOptions, GitHubBodyFormatOptions {
   readonly milestone?: string | number
   readonly state?: GitHubIssueState
   readonly assignee?: string

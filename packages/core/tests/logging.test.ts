@@ -8,8 +8,8 @@ import {
   type LogEntry,
   type LoggerProvider,
   type LogLevel,
-  type LogRecord,
   logLevelsAtOrAbove,
+  type LogRecord,
   SIXB_RUN_KINDS,
 } from "../src/logging"
 import { ConsoleLogger, noopLoggerProvider } from "../src/logging/console-logger"

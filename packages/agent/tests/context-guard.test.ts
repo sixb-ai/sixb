@@ -10,8 +10,8 @@ import {
 } from "@sixb/core/models"
 import { estimateAgentRequestTokens, prepareAgentModel } from "../src/context-budget"
 import {
-  type CompactConversationBeforeTurn,
   clearedToolResultText,
+  type CompactConversationBeforeTurn,
   createAgentContextGuard,
 } from "../src/context-guard"
 import { testStream, WorkerTestModel } from "./worker-model-fixture"

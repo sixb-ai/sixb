@@ -87,13 +87,7 @@ export interface ObjectQueryDiscovery {
 export type ObjectQueryAdmissionState = object
 
 export type ObjectQueryPropertyUse =
-  | "filter"
-  | "text"
-  | "vector"
-  | "sort"
-  | "project"
-  | "expand.orderBy"
-  | "facet"
+  "filter" | "text" | "vector" | "sort" | "project" | "expand.orderBy" | "facet"
 
 export type ObjectQueryEdgeUse = "traverse" | "expand" | "queryLinks"
 

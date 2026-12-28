@@ -1,5 +1,5 @@
 import type { EventCursor } from "../storage/events/types"
-import { type StorageFollower, startStorageSubscription } from "../storage/subscription"
+import { startStorageSubscription, type StorageFollower } from "../storage/subscription"
 import type { EventFeedPage } from "./feed"
 import type { EventsTrim } from "./service"
 import type { DomainEvent, StoredDomainEvent } from "./types"

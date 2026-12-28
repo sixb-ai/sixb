@@ -1,8 +1,8 @@
 import {
+  rest,
   type RestClient,
   type RestConnectorOptions,
   type RestRequestContext,
-  rest,
 } from "@sixb/connector-rest"
 import type {
   ConnectorAccessToken,

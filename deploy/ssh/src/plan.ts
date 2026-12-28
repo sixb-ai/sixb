@@ -13,8 +13,7 @@ export interface ReleasePlan {
 export const EVENT_PREFIX = "\u001e"
 
 export type ReleaseEvent =
-  | { readonly step: string; readonly status: "running" | "done" }
-  | { readonly exit: number }
+  { readonly step: string; readonly status: "running" | "done" } | { readonly exit: number }
 
 export function event(value: ReleaseEvent): string {
   return `${EVENT_PREFIX}${JSON.stringify(value)}`

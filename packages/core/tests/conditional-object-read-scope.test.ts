@@ -2,9 +2,9 @@ import { describe, expect, test } from "bun:test"
 import type { ObjectQueryPredicate } from "../src/objects/query"
 import { currentUser } from "../src/ontology/user-ref"
 import {
+  compileConditionalObjectReadScope,
   type CompiledConditionalObjectReadScope,
   type ConditionalObjectReadScope,
-  compileConditionalObjectReadScope,
   type ObjectReadCondition,
 } from "../src/storage"
 

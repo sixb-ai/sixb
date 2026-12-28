@@ -269,15 +269,13 @@ describe("SixbHost pipeline registration", () => {
       ],
       "Pipeline 'orders' references unknown schedule 'missing'",
     ],
-  ] satisfies [
-    string,
-    DatasetDefinition[],
-    PipelineDefinition[],
-    string,
-  ][])("rejects %s", (_case, datasets, pipelines, message) => {
-    const start = () =>
-      createTestSixb({ ontology: [], datasets, pipelines, ...createTestRuntimeDeps() })
-    expect(start).toThrow(RuntimeError)
-    expect(start).toThrow(message)
-  })
+  ] satisfies [string, DatasetDefinition[], PipelineDefinition[], string][])(
+    "rejects %s",
+    (_case, datasets, pipelines, message) => {
+      const start = () =>
+        createTestSixb({ ontology: [], datasets, pipelines, ...createTestRuntimeDeps() })
+      expect(start).toThrow(RuntimeError)
+      expect(start).toThrow(message)
+    }
+  )
 })

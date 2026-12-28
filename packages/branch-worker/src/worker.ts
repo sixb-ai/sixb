@@ -7,7 +7,7 @@ import {
   requestBranchCopyWork,
   runtimeOnCopy,
 } from "@sixb/core/internal/branches"
-import { Worker, waitUnlessAborted } from "@sixb/core/internal/workers"
+import { waitUnlessAborted, Worker } from "@sixb/core/internal/workers"
 import type {
   HostedBranchCopyRecord,
   HostedBranchRecord,

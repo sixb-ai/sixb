@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test"
-import { MetaApiError, meta } from "../src"
+import { meta, MetaApiError } from "../src"
 
 const CONTEXT = {
   projectId: "demo",

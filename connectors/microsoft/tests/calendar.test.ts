@@ -8,9 +8,9 @@ import {
 } from "../src"
 import {
   apiError,
-  CONTEXT,
   collect,
   connect,
+  CONTEXT,
   GRAPH,
   json,
   mockFetch,

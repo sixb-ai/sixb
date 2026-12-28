@@ -52,8 +52,7 @@ function assertChangeOptions(options: PennylaneChangeListOptions | undefined, la
   assertCursorOptions(options, 1000)
 
   const unsafeOptions = options as
-    | { readonly cursor?: string; readonly start_date?: string }
-    | undefined
+    { readonly cursor?: string; readonly start_date?: string } | undefined
   if (unsafeOptions?.cursor !== undefined && unsafeOptions.start_date !== undefined) {
     throw new Error(`[SixbPennylane] ${label} cursor and start_date are mutually exclusive.`)
   }

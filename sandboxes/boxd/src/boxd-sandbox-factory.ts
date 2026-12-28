@@ -7,14 +7,14 @@ import {
   type ResumeSandboxOptions,
   type Sandbox,
   type SandboxConfig,
+  sandboxConfig,
+  sandboxCreationEnvironment,
   SandboxError,
   type SandboxFactory,
   type SandboxNetworkPolicy,
   type SandboxSessionOptions,
   SandboxStateUnavailableError,
   SandboxStillRunningError,
-  sandboxConfig,
-  sandboxCreationEnvironment,
 } from "@sixb/core/sandboxes"
 import {
   type BoxdClient,
@@ -36,8 +36,9 @@ import { assertCredentialsAllowed, toBoxdEgress } from "./network"
 /** A boxd machine size, `<vCPU>x<GiB of memory>`. */
 export type BoxdMachineSize = "1x4" | "2x8" | "4x16" | "8x32"
 
-export interface BoxdSandboxFactoryOptions<in out TParams extends ParamsConfig = ParamsConfig>
-  extends SandboxConfig<TParams> {
+export interface BoxdSandboxFactoryOptions<
+  in out TParams extends ParamsConfig = ParamsConfig,
+> extends SandboxConfig<TParams> {
   /** boxd API key. Defaults to the `BOXD_API_KEY` environment variable. */
   readonly apiKey?: string
   /** The organization the machines belong to. An organization's API key implies its own. */
@@ -81,9 +82,9 @@ const SIZES: readonly string[] = ["1x4", "2x8", "4x16", "8x32"]
  * Pluggable factory for boxd-backed Sixb sandboxes. Every machine is isolated: it has no peers on
  * its organization's network and no boxd credentials inside it.
  */
-export class BoxdSandboxFactory<const TParams extends ParamsConfig = Record<never, never>>
-  implements SandboxFactory<TParams>
-{
+export class BoxdSandboxFactory<
+  const TParams extends ParamsConfig = Record<never, never>,
+> implements SandboxFactory<TParams> {
   /** A root forwarder in the guest adds them; commands run as an unprivileged user. */
   readonly supportsRequestCredentials = true
   readonly configuration: SandboxConfig<TParams>

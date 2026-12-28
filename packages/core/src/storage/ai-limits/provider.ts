@@ -75,8 +75,7 @@ export interface AiLimitAccountingEntry {
     | { readonly type: "user"; readonly id: string }
     | { readonly type: "serviceAccount"; readonly id: string }
   readonly valuation?:
-    | { readonly status: "rated"; readonly money: AiMoney }
-    | { readonly status: "unavailable" }
+    { readonly status: "rated"; readonly money: AiMoney } | { readonly status: "unavailable" }
 }
 
 export interface ResolvedAiLimitActual {

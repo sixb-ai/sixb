@@ -1,8 +1,8 @@
 import { realpath, stat } from "node:fs/promises"
 import { normalizeApiUrl } from "@sixb/cli"
 import {
-  type Connection,
   connect,
+  type Connection,
   profilesSignedInTo,
   type SignedOut,
   startSignInBeside,

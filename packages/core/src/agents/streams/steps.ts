@@ -3,8 +3,8 @@ import type { ModelUiChunk } from "../../models/events"
 import {
   type AgentRunStepsEvent,
   type AgentRunStepsRead,
-  type AgentRunStreamEvent,
   agentRunStepsStreamId,
+  type AgentRunStreamEvent,
   isAgentRunStreamEvent,
 } from "./protocol"
 

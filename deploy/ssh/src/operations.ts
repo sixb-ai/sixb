@@ -15,7 +15,7 @@ import type {
 } from "@sixb/core/deploy"
 import bootstrap from "./bootstrap.sh" with { type: "text" }
 import destroy from "./destroy.sh" with { type: "text" }
-import { type DeploymentRef, deploymentFolder, deploymentName } from "./layout"
+import { deploymentFolder, deploymentName, type DeploymentRef } from "./layout"
 import { deriveReleaseId, parseEvent, type ReleasePlan, releaseStepLabels } from "./plan"
 import { previewLimits } from "./render"
 import { stripTerminalControl } from "./server/logs"

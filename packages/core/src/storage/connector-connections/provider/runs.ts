@@ -22,8 +22,8 @@ import { CONNECTOR_CONNECTION_RUN_FAILURE_CODES } from "../types"
 import {
   assertPositiveDuration,
   authorizationConflict,
-  ConnectorConnectionOperations,
   connectionRunBase,
+  ConnectorConnectionOperations,
   currentConnectionRun,
   invalidAttempt,
   markPendingAuthorizationForCleanup,

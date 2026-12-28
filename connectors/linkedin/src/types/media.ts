@@ -8,10 +8,7 @@ import type {
 } from "./common"
 
 export type LinkedinMediaStatus =
-  | "WAITING_UPLOAD"
-  | "PROCESSING"
-  | "PROCESSING_FAILED"
-  | "AVAILABLE"
+  "WAITING_UPLOAD" | "PROCESSING" | "PROCESSING_FAILED" | "AVAILABLE"
 
 export interface LinkedinMediaLibraryMetadata {
   readonly associatedAccount: LinkedinSponsoredAccountUrn

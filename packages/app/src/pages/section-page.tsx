@@ -1,6 +1,6 @@
 import { isSixbApiError } from "@sixb/client"
 import { getProjectInfoOptions } from "@sixb/client/hooks"
-import { Button, Toaster, toast } from "@sixb/ui/components"
+import { Button, toast, Toaster } from "@sixb/ui/components"
 import { cn } from "@sixb/ui/lib/utils"
 import { useQuery } from "@tanstack/react-query"
 import { ChevronLeft } from "lucide-react"

@@ -1,7 +1,7 @@
 import { createElement } from "react"
 import { Navigate, useParams } from "react-router-dom"
 import { AgentChatPage, type AgentChatPageProps, AgentThreadsPage } from "./react-router"
-import { THREADS_PATH, threadPath } from "./thread-navigation"
+import { threadPath, THREADS_PATH } from "./thread-navigation"
 
 /** The framework's `/threads/:threadId` route: one thread, full page. */
 export function ThreadPage(props: Omit<AgentChatPageProps, "routeBase">) {

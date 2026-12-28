@@ -12,8 +12,8 @@ import {
   assertTimestamp,
   commitKey,
   commitOriginKey,
-  type InMemoryOntologyState,
   idempotencyKey,
+  type InMemoryOntologyState,
 } from "./shared-state"
 
 export class InMemoryOntologyCommitStorage implements OntologyCommitStorage {

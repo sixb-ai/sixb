@@ -17,8 +17,8 @@ import {
   planWorkflowRunRetry,
   readWorkflowRunRetryState,
   signalAgentNodes,
-  type WorkflowNodeDefinition,
   workflowConditionShape,
+  type WorkflowNodeDefinition,
   workflowShape,
 } from "@sixb/core/internal/workflows"
 import type { WorkflowRunStorage, WorkflowShape } from "@sixb/core/storage"

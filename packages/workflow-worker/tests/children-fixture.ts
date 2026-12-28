@@ -1,9 +1,9 @@
 import { afterEach } from "bun:test"
 import {
-  type DomainEvent,
   defineObjectType,
   defineWorkflow,
   defineWorkflowStep,
+  type DomainEvent,
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,

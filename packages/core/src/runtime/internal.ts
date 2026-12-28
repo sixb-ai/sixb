@@ -23,10 +23,7 @@ export type {
   StartConnectorAuthorizationResult,
 } from "../connectors/connections/contracts"
 export type { ConnectorConnectionsRuntime } from "../connectors/connections/execution"
-export type {
-  DatasetIngestFlushOutcome,
-  DatasetIngestRuntime,
-} from "../datasets/ingest-flush"
+export type { DatasetIngestFlushOutcome, DatasetIngestRuntime } from "../datasets/ingest-flush"
 export {
   DatasetIngestFlushError,
   findDatasetIngestRuntime,

@@ -1,13 +1,7 @@
 import type { UnipileCursorOptions, UnipileCursorPage, UnipileTimestamp } from "./common"
 
 export type UnipileAccountStatus =
-  | "OK"
-  | "STOPPED"
-  | "ERROR"
-  | "CREDENTIALS"
-  | "PERMISSIONS"
-  | "CONNECTING"
-  | (string & {})
+  "OK" | "STOPPED" | "ERROR" | "CREDENTIALS" | "PERMISSIONS" | "CONNECTING" | (string & {})
 
 export interface UnipileAccountSource {
   readonly id: string
@@ -59,9 +53,7 @@ export type UnipileHostedAuthProvider =
   | (string & {})
 
 export type UnipileHostedAuthDisabledFeature =
-  | "linkedin_recruiter"
-  | "linkedin_sales_navigator"
-  | "linkedin_organizations_mailboxes"
+  "linkedin_recruiter" | "linkedin_sales_navigator" | "linkedin_organizations_mailboxes"
 
 export interface UnipileMessagingSyncLimit {
   readonly chats?: number | UnipileTimestamp
@@ -93,8 +85,7 @@ export interface UnipileReconnectHostedAuthLinkInput extends UnipileHostedAuthBa
 }
 
 export type UnipileHostedAuthLinkInput =
-  | UnipileCreateHostedAuthLinkInput
-  | UnipileReconnectHostedAuthLinkInput
+  UnipileCreateHostedAuthLinkInput | UnipileReconnectHostedAuthLinkInput
 
 export interface UnipileHostedAuthLink {
   /** Both spellings have appeared in Unipile's v1 documentation and SDK. */

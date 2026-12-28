@@ -1,8 +1,8 @@
 import {
   ARTIFACT_LIMITS,
   type ArtifactTone,
-  CANVAS_FILE,
   type Canvas,
+  CANVAS_FILE,
   type CanvasArrow,
   type CanvasItem,
   type CanvasShape,

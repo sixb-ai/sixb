@@ -4,3 +4,27 @@ auto = true
 
 [install.lockfile]
 save = true
+
+# `bun fmt`
+[fmt]
+printWidth = 100
+semi = false
+trailingComma = "es5"
+ignorePatterns = [
+  # Bundles keep the bytes Bun.build writes: CI builds them again and compares.
+  "**/generated/*.mjs",
+  "packages/client/openapi.json",
+  "**/*.d.ts",
+  "**/*.md",
+  "**/*.mdx",
+  "**/*.css",
+  "**/*.html",
+  "**/*.yml",
+  "**/*.yaml",
+  "**/*.toml",
+  "**/*.hbs",
+]
+
+[fmt.sortImports]
+newlinesBetween = false
+partitionByNewline = true

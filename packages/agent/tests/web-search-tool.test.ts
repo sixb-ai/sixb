@@ -5,8 +5,8 @@ import type { WebSearchHit, WebSearchModelRequest } from "@sixb/core/models"
 import {
   createWebSearchTool,
   WEB_SEARCH_TOOL_SPEC,
-  type WebSearchToolOutput,
   webSearchModelOutput,
+  type WebSearchToolOutput,
 } from "../src/tools/web-search"
 
 const context = { signal: new AbortController().signal, callId: "call", toolCallId: "tool-call" }

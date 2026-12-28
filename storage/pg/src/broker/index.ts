@@ -213,7 +213,7 @@ export class PostgresBroker implements Broker {
   private async trim(): Promise<void> {
     this.trimAt = Date.now() + TRIM_INTERVAL_MS
     try {
-      for (let deleted = TRIM_STREAMS; deleted === TRIM_STREAMS && !this.closed; ) {
+      for (let deleted = TRIM_STREAMS; deleted === TRIM_STREAMS && !this.closed;) {
         const { count } = await this.sql`
           WITH idle AS MATERIALIZED (
             SELECT project_id, stream_id, id FROM broker_streams
@@ -252,7 +252,7 @@ export class PostgresBroker implements Broker {
     // A filter may leave out most of what is read, so `limit` says nothing of how much to read.
     const filtered = Boolean(names?.length || keys?.length)
     const pageSize = filtered ? READ_RECORDS : Math.min(READ_RECORDS, limit + 1)
-    for (let cursor = start; ; ) {
+    for (let cursor = start; ;) {
       const page = await this.readPage(name, range(cursor, pageSize))
       for (const record of page.records) {
         if (!matches(record)) continue

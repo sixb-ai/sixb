@@ -247,9 +247,9 @@ function isShellPlumbing(command: string): boolean {
   const executable = directCommandExecutable(command)
   return Boolean(
     executable &&
-      ["cd", "export", "set", "unset", "source", ".", "env", "jq", "true", "false"].includes(
-        executable
-      )
+    ["cd", "export", "set", "unset", "source", ".", "env", "jq", "true", "false"].includes(
+      executable
+    )
   )
 }
 

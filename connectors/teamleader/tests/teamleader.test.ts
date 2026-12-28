@@ -3,8 +3,8 @@ import {
   customFieldsByDefinitionId,
   customFieldsByLabel,
   defineTeamleaderWebhook,
-  TeamleaderApiError,
   teamleader,
+  TeamleaderApiError,
 } from "../src"
 import { createTeamleaderClient } from "../src/client"
 import type {

@@ -67,10 +67,7 @@ export {
   telemetryPointSortKey,
   telemetrySeriesKey,
 } from "../materialization/refs"
-export {
-  computeProjectionOwnership,
-  validateProjectionOwnership,
-} from "../projections/ownership"
+export { computeProjectionOwnership, validateProjectionOwnership } from "../projections/ownership"
 export { ProjectionRegistry } from "../projections/registry"
 export {
   computeOntologyRevision,

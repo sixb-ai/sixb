@@ -7,8 +7,8 @@ import {
   type PrimitiveExecutionHost,
 } from "@sixb/core/internal/primitive-execution"
 import {
-  type BackoffPolicy,
   backoffDelay,
+  type BackoffPolicy,
   type HeldRun,
   RunClaimWorker,
 } from "@sixb/core/internal/workers"

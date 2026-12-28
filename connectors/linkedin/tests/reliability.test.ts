@@ -37,25 +37,26 @@ describe("linkedin reliability", () => {
   })
 
   // 503 hits the LinkedIn retry layer's method gate; 401 hits the REST layer's refresh gate.
-  test.each([
-    503, 401,
-  ])("never replays or invalidates a write rejected with HTTP %i", async (status) => {
-    const calls = recorder([json({ message: "rejected" }, { status })])
-    let invalidations = 0
-    const client = await createTestClient(
-      { retry: { maxRetries: 2, delayMs: () => 0 } },
-      testTokenSource(
-        () => "token",
-        () => invalidations++
+  test.each([503, 401])(
+    "never replays or invalidates a write rejected with HTTP %i",
+    async (status) => {
+      const calls = recorder([json({ message: "rejected" }, { status })])
+      let invalidations = 0
+      const client = await createTestClient(
+        { retry: { maxRetries: 2, delayMs: () => 0 } },
+        testTokenSource(
+          () => "token",
+          () => invalidations++
+        )
       )
-    )
 
-    await expect(
-      client.adAccounts.create({ name: "Acme", type: "BUSINESS" })
-    ).rejects.toBeInstanceOf(LinkedinApiError)
-    expect(calls).toHaveLength(1)
-    expect(invalidations).toBe(0)
-  })
+      await expect(
+        client.adAccounts.create({ name: "Acme", type: "BUSINESS" })
+      ).rejects.toBeInstanceOf(LinkedinApiError)
+      expect(calls).toHaveLength(1)
+      expect(invalidations).toBe(0)
+    }
+  )
 
   test("invalidates and refreshes the exact token rejected by a read", async () => {
     const authorizations: (string | null)[] = []

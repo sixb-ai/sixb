@@ -34,9 +34,8 @@ export function SectionNav({ fallback = null, backHref = "/" }: SectionNavProps)
 
   const counted = (item: NavItem): NavItem =>
     counts[item.href] === undefined ? item : { ...item, badge: counts[item.href] }
-  const pages = section.pages.map(
-    (entry): NavEntry =>
-      "group" in entry ? { ...entry, items: entry.items.map(counted) } : counted(entry)
+  const pages = section.pages.map((entry): NavEntry =>
+    "group" in entry ? { ...entry, items: entry.items.map(counted) } : counted(entry)
   )
 
   return (

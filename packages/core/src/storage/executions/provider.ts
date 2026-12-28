@@ -46,12 +46,7 @@ export interface ExecutionStorageRow {
   /** SQL-only projection of an execution source, used to enforce the parent foreign key. */
   readonly parentExecutionId: string | null
   readonly authorityKind:
-    | "delegated"
-    | "disabled"
-    | "kernel"
-    | "principal"
-    | "script"
-    | "trustedPrimitive"
+    "delegated" | "disabled" | "kernel" | "principal" | "script" | "trustedPrimitive"
   readonly authorityUserId: string | null
   readonly authorityServiceAccountId: string | null
   readonly authoritySessionId: string | null

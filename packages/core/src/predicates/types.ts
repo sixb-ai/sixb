@@ -2,12 +2,7 @@ import type { DecimalValue } from "../ontology/decimal"
 import type { PrimitiveSchema, Property, Schema } from "../ontology/types"
 
 export type Predicate =
-  | AllPredicate
-  | AnyPredicate
-  | NotPredicate
-  | PropertyPredicate
-  | FieldPredicate
-  | LinkPredicate
+  AllPredicate | AnyPredicate | NotPredicate | PropertyPredicate | FieldPredicate | LinkPredicate
 
 export interface AllPredicate {
   readonly kind: "all"
@@ -25,14 +20,7 @@ export interface NotPredicate {
 }
 
 export type PropertyPredicateOperator =
-  | "eq"
-  | "notEq"
-  | "gt"
-  | "gte"
-  | "lt"
-  | "lte"
-  | "isPresent"
-  | "isMissing"
+  "eq" | "notEq" | "gt" | "gte" | "lt" | "lte" | "isPresent" | "isMissing"
 
 export interface PropertyPredicate {
   readonly kind: "property"

@@ -19,9 +19,7 @@ export class ObjectStorageError extends Error {
 }
 
 export type StorageTransactionErrorCode =
-  | "nested_transaction"
-  | "serialization_failure"
-  | "transaction_inactive"
+  "nested_transaction" | "serialization_failure" | "transaction_inactive"
 
 export interface StorageTransactionErrorOptions {
   readonly cause?: unknown

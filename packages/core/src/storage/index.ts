@@ -596,10 +596,7 @@ export type {
   TakeDatasetIngestBatchInput,
 } from "./dataset-ingest"
 export { DatasetIngestLeaseLostError, InMemoryDatasetIngestStorage } from "./dataset-ingest"
-export type {
-  StorageTransactionErrorCode,
-  StorageTransactionErrorOptions,
-} from "./errors"
+export type { StorageTransactionErrorCode, StorageTransactionErrorOptions } from "./errors"
 export {
   isStorageSerializationFailure,
   ObjectNotFoundError,
@@ -1003,12 +1000,7 @@ export type {
   RunExecution,
   TakenRun,
 } from "./run-claim"
-export type {
-  RecordRunJoinInput,
-  RequestedRun,
-  RunJoinRecord,
-  RunJoinStorage,
-} from "./run-joins"
+export type { RecordRunJoinInput, RequestedRun, RunJoinRecord, RunJoinStorage } from "./run-joins"
 export type {
   AppendLogsInput,
   LogCursor,

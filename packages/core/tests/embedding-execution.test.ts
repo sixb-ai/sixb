@@ -15,14 +15,12 @@ import { createTestRuntimeDeps } from "./test-runtime-deps"
 function setup() {
   const deps = createTestRuntimeDeps()
   const controller = new AbortController()
-  const embed = mock(
-    async (_input: EmbeddingModelRequest): Promise<EmbeddingModelResult> => ({
-      vectors: [[1, 0]],
-      usage: { inputTokens: 12 },
-      providerIds: { requestId: "provider-request" },
-      reportedCost: { money: { currency: "USD", amountNanos: "120" } },
-    })
-  )
+  const embed = mock(async (_input: EmbeddingModelRequest): Promise<EmbeddingModelResult> => ({
+    vectors: [[1, 0]],
+    usage: { inputTokens: 12 },
+    providerIds: { requestId: "provider-request" },
+    reportedCost: { money: { currency: "USD", amountNanos: "120" } },
+  }))
   const model: EmbeddingModel = {
     providerId: "test",
     modelId: "embedding",

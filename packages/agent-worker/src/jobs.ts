@@ -3,8 +3,8 @@ import { runScheduledVideoCheck } from "@sixb/core/internal/model-execution"
 import {
   type Job,
   type JobHandlers,
-  type JobWorkerConfig,
   jobHandlers,
+  type JobWorkerConfig,
   putJobAgain,
 } from "@sixb/core/internal/workers"
 import { MAX_VIDEO_CHECK_ATTEMPTS } from "./delivery-policy"

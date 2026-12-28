@@ -32,5 +32,4 @@ export interface ConnectorConnectionDisconnectedEvent extends EventEnvelope {
 }
 
 export type ConnectorEvent =
-  | ConnectorConnectionConnectedEvent
-  | ConnectorConnectionDisconnectedEvent
+  ConnectorConnectionConnectedEvent | ConnectorConnectionDisconnectedEvent

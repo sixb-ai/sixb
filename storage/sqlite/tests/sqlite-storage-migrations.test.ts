@@ -485,8 +485,10 @@ describe("SQLite storage migrations", () => {
       migration("038-projection-source-roots").up(db)
       expect(
         db
-          .query(`SELECT materialization_id, active, retired_at IS NOT NULL AS retired
-        FROM ontology_source_roots ORDER BY materialization_id`)
+          .query(
+            `SELECT materialization_id, active, retired_at IS NOT NULL AS retired
+        FROM ontology_source_roots ORDER BY materialization_id`
+          )
           .all()
       ).toEqual([
         { materialization_id: "abandoned", active: 0, retired: 1 },
@@ -497,9 +499,11 @@ describe("SQLite storage migrations", () => {
       ])
       expect(
         db
-          .query(`SELECT count(*) AS count FROM ontology_source_rows AS rows
+          .query(
+            `SELECT count(*) AS count FROM ontology_source_rows AS rows
         JOIN ontology_source_roots AS roots USING (project_id,source_id,materialization_id,root_sort_key)
-        WHERE roots.active = 1`)
+        WHERE roots.active = 1`
+          )
           .get()
       ).toEqual({ count: 2 })
       expect(db.query("PRAGMA foreign_key_check").all()).toEqual([])
@@ -544,13 +548,15 @@ describe("SQLite storage migrations", () => {
         const key = '["object","Device","a"]'
         expect(
           db
-            .query(`SELECT versions.materialization_id, roots.root_key,
+            .query(
+              `SELECT versions.materialization_id, roots.root_key,
               roots.retired_at IS NOT NULL AS retired,
               roots.retired_at IS NULL AND roots.deleted = 0
                 AND versions.status IN ('active', 'superseded') AS live
             FROM ontology_source_roots AS roots
             JOIN ontology_sources AS versions USING (version_id)
-            ORDER BY versions.materialization_id`)
+            ORDER BY versions.materialization_id`
+            )
             .all()
         ).toEqual([
           { materialization_id: "abandoned", root_key: key, retired: 1, live: 0 },
@@ -2327,11 +2333,13 @@ describe("SQLite storage migrations", () => {
   test("adds empty per-property edit times to legacy object overrides", () => {
     const db = replayedDatabase("028-object-override-edit-times")
     try {
-      db.query(`
+      db.query(
+        `
         INSERT INTO ontology_object_overrides (
           project_id, object_type_id, primary_id, value, last_commit_id, updated_at
         ) VALUES (?, ?, ?, json(?), ?, ?)
-      `).run(
+      `
+      ).run(
         "project",
         "Issue",
         "issue-1",
@@ -2355,12 +2363,14 @@ describe("SQLite storage migrations", () => {
   test("migrates legacy failed run records from the version 10 schema", () => {
     const db = replayedDatabase("011-sync-failure-record")
     try {
-      db.query(`
+      db.query(
+        `
         INSERT INTO sync_runs (
           project_id, id, sync_id, dataset_id, mode, status, started_at, finished_at,
           error_name, error_message
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(
+      `
+      ).run(
         "project-a",
         "sync-legacy",
         "sync.orders",
@@ -2373,11 +2383,13 @@ describe("SQLite storage migrations", () => {
         "secret sync diagnostic"
       )
 
-      db.query(`
+      db.query(
+        `
         INSERT INTO pipeline_runs (
           project_id, id, pipeline_id, status, started_at, finished_at, error_name, error_message
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(
+      `
+      ).run(
         "project-a",
         "pipeline-legacy",
         "orders",
@@ -2388,12 +2400,14 @@ describe("SQLite storage migrations", () => {
         "secret pipeline diagnostic"
       )
 
-      db.query(`
+      db.query(
+        `
         INSERT INTO pipeline_step_runs (
           project_id, id, pipeline_run_id, pipeline_id, step_id, dataset_id, mode, status,
           started_at, finished_at, inputs, error_name, error_message
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(
+      `
+      ).run(
         "project-a",
         "step-legacy",
         "pipeline-legacy",
@@ -2710,11 +2724,13 @@ describe("SQLite storage migrations", () => {
     try {
       sqliteStorageMigrations.steps[0]?.up(db)
       sqliteStorageMigrations.steps[1]?.up(db)
-      db.query(`
+      db.query(
+        `
         INSERT INTO sync_runs (
           project_id, id, sync_id, dataset_id, mode, status, started_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?)
-      `).run(
+      `
+      ).run(
         "project-a",
         "run-append",
         "sync-orders",
@@ -2726,11 +2742,13 @@ describe("SQLite storage migrations", () => {
 
       expect(() =>
         db
-          .query(`
+          .query(
+            `
           INSERT INTO sync_runs (
             project_id, id, sync_id, dataset_id, mode, status, started_at
           ) VALUES (?, ?, ?, ?, 'merge', 'running', ?)
-        `)
+        `
+          )
           .run(
             "project-a",
             "run-before-migration",
@@ -2749,11 +2767,13 @@ describe("SQLite storage migrations", () => {
       ).toEqual({ mode: "append" })
       expect(() =>
         db
-          .query(`
+          .query(
+            `
           INSERT INTO sync_runs (
             project_id, id, sync_id, dataset_id, mode, status, started_at
           ) VALUES (?, ?, ?, ?, 'merge', 'running', ?)
-        `)
+        `
+          )
           .run(
             "project-a",
             "run-merge",
@@ -2955,12 +2975,14 @@ describe("SQLite storage migrations", () => {
     const db = replayedDatabase("018-ontology-outbox-failure-record")
     try {
       const failureMigration = migration("018-ontology-outbox-failure-record")
-      db.query(`
+      db.query(
+        `
         INSERT INTO ontology_outbox (
           project_id, id, commit_id, commit_ordinal, envelope, available_at,
           attempts, published_at, last_error, created_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
-      `).run(
+      `
+      ).run(
         "project-a",
         "event-failed",
         "commit-failed",
@@ -2971,12 +2993,14 @@ describe("SQLite storage migrations", () => {
         "Error: broker unavailable",
         "2026-08-10T12:00:00.000Z"
       )
-      db.query(`
+      db.query(
+        `
         INSERT INTO ontology_outbox (
           project_id, id, commit_id, commit_ordinal, envelope, available_at,
           attempts, published_at, last_error, created_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
-      `).run(
+      `
+      ).run(
         "project-a",
         "event-stopped",
         "commit-stopped",
@@ -3019,12 +3043,14 @@ describe("SQLite storage migrations", () => {
     const db = replayedDatabase("019-webhook-delivery-failure-record")
     try {
       const failureMigration = migration("019-webhook-delivery-failure-record")
-      db.query(`
+      db.query(
+        `
         INSERT INTO webhook_deliveries (
           project_id, connector_id, webhook_id, idempotency_key, status,
           received_at, completed_at, failed_at, error
         ) VALUES (?, ?, ?, ?, 'failed', ?, NULL, ?, ?)
-      `).run(
+      `
+      ).run(
         "project-a",
         "github",
         "events",
@@ -3033,12 +3059,14 @@ describe("SQLite storage migrations", () => {
         "2026-08-10T12:01:00.000Z",
         "Error: handler unavailable"
       )
-      db.query(`
+      db.query(
+        `
         INSERT INTO webhook_deliveries (
           project_id, connector_id, webhook_id, idempotency_key, status,
           received_at, completed_at, failed_at, error
         ) VALUES (?, ?, ?, ?, 'failed', ?, NULL, NULL, ?)
-      `).run(
+      `
+      ).run(
         "project-a",
         "stripe",
         "payments",
@@ -3298,11 +3326,13 @@ describe("SQLite storage migrations", () => {
   test("requires explicit project handling for legacy workflow runs", () => {
     const db = replayedDatabase("005-workflow-executions")
     try {
-      db.query(`
+      db.query(
+        `
         INSERT INTO workflow_runs (
           project_id, id, workflow_id, status, input, started_at
         ) VALUES (?, ?, ?, 'queued', '{}', ?)
-      `).run("project-a", "legacy-run", "legacy-workflow", "2026-01-01T00:00:00.000Z")
+      `
+      ).run("project-a", "legacy-run", "legacy-workflow", "2026-01-01T00:00:00.000Z")
 
       expect(() => migration("005-workflow-executions").up(db)).toThrow()
       expect(readMemoryTableColumns(db, "workflow_runs")).not.toContain("execution_id")
@@ -3314,12 +3344,14 @@ describe("SQLite storage migrations", () => {
   test("rejects legacy Action runs instead of inventing their execution authority", () => {
     const db = replayedDatabase("008-action-executions")
     try {
-      db.query(`
+      db.query(
+        `
         INSERT INTO action_runs (
           project_id, id, action_id, subject_kind, status, phase, queued_at, params,
           idempotency_key
         ) VALUES (?, ?, ?, 'none', 'queued', 'request', ?, '{}', ?)
-      `).run(
+      `
+      ).run(
         "project-a",
         "legacy-action-run",
         "legacy-action",
@@ -3338,11 +3370,13 @@ describe("SQLite storage migrations", () => {
     const db = replayedDatabase("009-agent-executions")
     try {
       const agentExecutionsMigration = migration("009-agent-executions")
-      db.query(`
+      db.query(
+        `
         INSERT INTO agent_runs (
           project_id, id, thread_id, agent_id, trigger_message_id, status, created_at
         ) VALUES (?, ?, ?, ?, ?, 'queued', ?)
-      `).run(
+      `
+      ).run(
         "project-a",
         "legacy-agent-run",
         "legacy-thread",
@@ -3462,11 +3496,13 @@ describe("SQLite storage migrations", () => {
       try {
         const executionMigration = migration("021-sync-pipeline-executions")
         if (kind === "sync") {
-          db.query(`
+          db.query(
+            `
             INSERT INTO sync_runs (
               project_id, id, sync_id, dataset_id, mode, status, started_at
             ) VALUES (?, ?, ?, ?, 'snapshot', 'running', ?)
-          `).run(
+          `
+          ).run(
             "project-a",
             "legacy-sync-run",
             "sync-orders",
@@ -3474,11 +3510,13 @@ describe("SQLite storage migrations", () => {
             "2026-01-01T00:00:00.000Z"
           )
         } else {
-          db.query(`
+          db.query(
+            `
             INSERT INTO pipeline_runs (
               project_id, id, pipeline_id, status, started_at
             ) VALUES (?, ?, ?, 'running', ?)
-          `).run("project-a", "legacy-pipeline-run", "pipeline-orders", "2026-01-01T00:00:00.000Z")
+          `
+          ).run("project-a", "legacy-pipeline-run", "pipeline-orders", "2026-01-01T00:00:00.000Z")
         }
 
         expect(() => db.transaction(() => executionMigration.up(db))()).toThrow()
@@ -3494,7 +3532,8 @@ describe("SQLite storage migrations", () => {
     const db = replayedDatabase("022-projection-executions")
     try {
       const executionMigration = migration("022-projection-executions")
-      db.query(`
+      db.query(
+        `
         INSERT INTO projection_runs (
           project_id, id, projection_id, projection_kind, materialization_protocol,
           dataset_id, dataset_version_id, dataset_version_created_at, ontology_revision,
@@ -3503,7 +3542,8 @@ describe("SQLite storage migrations", () => {
         ) VALUES (
           ?, ?, ?, 'object', 'replacement', ?, ?, ?, ?, ?, ?, ?, 'running', ?, 1, ?
         )
-      `).run(
+      `
+      ).run(
         "project-a",
         "legacy-projection-run",
         "project-devices",
@@ -3532,11 +3572,13 @@ describe("SQLite storage migrations", () => {
         const executionMigration = migration("023-webhook-executions")
 
         if (legacyRecord === "run") {
-          db.query(`
+          db.query(
+            `
             INSERT INTO webhook_runs (
               project_id, id, connector_id, webhook_id, status, method, route, started_at
             ) VALUES (?, ?, ?, ?, 'running', 'POST', ?, ?)
-          `).run(
+          `
+          ).run(
             "project-a",
             "legacy-webhook-run",
             "github",
@@ -3545,11 +3587,13 @@ describe("SQLite storage migrations", () => {
             "2026-01-01T00:00:00.000Z"
           )
         } else {
-          db.query(`
+          db.query(
+            `
             INSERT INTO webhook_deliveries (
               project_id, connector_id, webhook_id, idempotency_key, status, received_at
             ) VALUES (?, ?, ?, ?, 'in_progress', ?)
-          `).run("project-a", "github", "events", "delivery-1", "2026-01-01T00:00:00.000Z")
+          `
+          ).run("project-a", "github", "events", "delivery-1", "2026-01-01T00:00:00.000Z")
         }
 
         expect(() => db.transaction(() => executionMigration.up(db))()).toThrow()
@@ -3565,12 +3609,14 @@ describe("SQLite storage migrations", () => {
     const db = replayedDatabase("024-ontology-commit-executions")
     try {
       const step = migration("024-ontology-commit-executions")
-      db.query(`
+      db.query(
+        `
         INSERT INTO ontology_commits (
           project_id, id, idempotency_key, request_hash, origin_kind, origin,
           ontology_revision, intent, result, committed_at
         ) VALUES (?, ?, ?, ?, 'runtime', json(?), ?, json(?), json(?), ?)
-      `).run(
+      `
+      ).run(
         "project-a",
         "legacy-commit",
         "runtime:legacy-commit",
@@ -4210,34 +4256,37 @@ describe("SQLite storage migrations", () => {
         unique: [["project_id", "execution_id", "attempt", "call_id", "response_id"]],
         restricts: true,
       },
-    ])("$table rows each name one durable execution", ({
-      table,
-      required = [],
-      optional = [],
-      unique = [["project_id", "execution_id"]],
-      restricts = false,
-    }) => {
-      const db = replayedDatabase()
-      try {
-        for (const column of ["execution_id", ...required]) {
-          expect(readMemoryColumn(db, table, column)?.notnull, column).toBe(1)
+    ])(
+      "$table rows each name one durable execution",
+      ({
+        table,
+        required = [],
+        optional = [],
+        unique = [["project_id", "execution_id"]],
+        restricts = false,
+      }) => {
+        const db = replayedDatabase()
+        try {
+          for (const column of ["execution_id", ...required]) {
+            expect(readMemoryColumn(db, table, column)?.notnull, column).toBe(1)
+          }
+          for (const column of optional) {
+            expect(readMemoryColumn(db, table, column)?.notnull, column).toBe(0)
+          }
+          expect(readMemoryUniqueIndexes(db, table)).toEqual(expect.arrayContaining(unique))
+          if (restricts) {
+            expect(readMemoryForeignKeys(db, table)).toContainEqual({
+              from: "execution_id",
+              onDelete: "RESTRICT",
+              table: "executions",
+              to: "id",
+            })
+          }
+        } finally {
+          db.close()
         }
-        for (const column of optional) {
-          expect(readMemoryColumn(db, table, column)?.notnull, column).toBe(0)
-        }
-        expect(readMemoryUniqueIndexes(db, table)).toEqual(expect.arrayContaining(unique))
-        if (restricts) {
-          expect(readMemoryForeignKeys(db, table)).toContainEqual({
-            from: "execution_id",
-            onDelete: "RESTRICT",
-            table: "executions",
-            to: "id",
-          })
-        }
-      } finally {
-        db.close()
       }
-    })
+    )
 
     test("keeps each execution's parent reference through every rebuild", () => {
       const db = replayedDatabase()
@@ -4345,11 +4394,13 @@ function readMigrationRows(path: string): Array<{
 
   try {
     return db
-      .query(`
+      .query(
+        `
         SELECT adapter_id, version, id, status, length(checksum) AS checksum_length
         FROM sixb_migrations
         ORDER BY adapter_id, version
-      `)
+      `
+      )
       .all() as Array<{
       adapter_id: string
       checksum_length: number
@@ -4367,12 +4418,14 @@ function readTableNames(path: string): readonly string[] {
 
   try {
     const rows = db
-      .query(`
+      .query(
+        `
         SELECT name
         FROM sqlite_master
         WHERE type = 'table'
         ORDER BY name
-      `)
+      `
+      )
       .all() as Array<{ readonly name: string }>
 
     return rows.map((row) => row.name)
@@ -4464,11 +4517,13 @@ function writeStartedMigration(path: string): void {
       );
     `)
 
-    db.query(`
+    db.query(
+      `
       INSERT INTO sixb_migrations (
         adapter_id, version, id, checksum, status, started_at, finished_at
       ) VALUES (?, 1, '001-initial-schema', NULL, 'started', ?, NULL)
-    `).run(SQLITE_STORAGE_ADAPTER_ID, "2026-04-19T00:00:00.000Z")
+    `
+    ).run(SQLITE_STORAGE_ADAPTER_ID, "2026-04-19T00:00:00.000Z")
   } finally {
     db.close()
   }

@@ -1,7 +1,7 @@
 import type {
+  ActionParam as ObjectActionParam,
   ListActionsResponse,
   ObjectAction,
-  ActionParam as ObjectActionParam,
 } from "@sixb/client"
 import { isFileRef } from "@sixb/core/blob-storage"
 import { normalizeDecimalValue } from "@sixb/core/ontology"

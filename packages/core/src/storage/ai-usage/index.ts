@@ -1,9 +1,6 @@
 export type { AiUsageStorageErrorCode } from "./errors"
 export { AiUsageStorageError } from "./errors"
-export type {
-  InMemoryAiUsageGroupRow,
-  InMemoryAiUsageStorageSnapshot,
-} from "./in-memory"
+export type { InMemoryAiUsageGroupRow, InMemoryAiUsageStorageSnapshot } from "./in-memory"
 export { InMemoryAiUsageStorage } from "./in-memory"
 export {
   assertAiUsageExecutionId,

@@ -6,8 +6,8 @@ import type {
 import {
   addCalendarPeriods,
   type CalendarPeriod,
-  calendarPeriodStart,
   calendarPeriods,
+  calendarPeriodStart,
   canonicalTimeZone,
   wallClockAt,
   wallClockInstant,

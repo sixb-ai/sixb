@@ -18,8 +18,7 @@ import { ARTIFACT_SHARING_LIMIT } from "./limits"
  * project.
  */
 export type ArtifactSharePrincipal =
-  | ArtifactAccessPrincipal
-  | { readonly type: "user"; readonly email: string }
+  ArtifactAccessPrincipal | { readonly type: "user"; readonly email: string }
 
 /** One principal to share an artifact with, and as what. */
 export interface ArtifactShareEntry {

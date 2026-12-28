@@ -239,8 +239,10 @@ export interface ProjectMarkContactLinksResource {
 }
 
 /** The contacts of a project, where a contact can be added without a role. */
-export interface ProjectMarkProjectContactLinksResource
-  extends Omit<ProjectMarkContactLinksResource, "add"> {
+export interface ProjectMarkProjectContactLinksResource extends Omit<
+  ProjectMarkContactLinksResource,
+  "add"
+> {
   /** `POST …/contacts/{contactId}` */
   add(
     recordId: ProjectMarkId,

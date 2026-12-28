@@ -104,82 +104,84 @@ describe("Azure SAS uploads", () => {
     }
   })
 
-  test.each([
-    false,
-    true,
-  ])("multipart validates receipts and completes concurrently (retry: %s)", async (retry) => {
-    const options = config({ multipartThresholdBytes: 1 })
-    const storage = new AzureBlobStorage(options)
-    const bytes = new Uint8Array(128 * 1024 + 7).map((_, index) => index % 251)
-    const upload = await storage.createUpload({
-      uploadId: randomUUID(),
-      expectedDigest: computeBlobDigest(bytes),
-      sizeBytes: bytes.length,
-      expiresAt: new Date(Date.now() + 60_000),
-    })
-    if (upload.strategy !== "multipart") throw new Error("Expected multipart")
-    expect(upload.partReceipt).toBe("none")
-    const parts: Array<{ partNumber: number }> = []
-    for (let offset = 0; offset < bytes.length; offset += upload.partSizeBytes) {
-      const partNumber = parts.length + 1
-      const signed = await storage.signUploadPart({ ...upload, partNumber })
-      expect(signed).not.toHaveProperty("blockId")
-      const response = await fetch(signed.url, {
-        method: "PUT",
-        headers: signed.headers,
-        body: bytes.slice(offset, offset + upload.partSizeBytes),
+  test.each([false, true])(
+    "multipart validates receipts and completes concurrently (retry: %s)",
+    async (retry) => {
+      const options = config({ multipartThresholdBytes: 1 })
+      const storage = new AzureBlobStorage(options)
+      const bytes = new Uint8Array(128 * 1024 + 7).map((_, index) => index % 251)
+      const upload = await storage.createUpload({
+        uploadId: randomUUID(),
+        expectedDigest: computeBlobDigest(bytes),
+        sizeBytes: bytes.length,
+        expiresAt: new Date(Date.now() + 60_000),
       })
-      expect(response.status).toBe(201)
-      expect(response.headers.get("etag")).toBeNull()
-      parts.push({ partNumber })
-    }
-    const completion = {
-      ...upload,
-      expectedDigest: computeBlobDigest(bytes),
-      expectedSizeBytes: bytes.length,
-      parts,
-    }
-    // Regression: removing validateParts must let at least one invalid list through.
-    for (const invalid of [
-      parts.slice(1),
-      [...parts].reverse(),
-      [parts[0]!, parts[0]!, parts[2]!],
-      parts.map((p) => ({ ...p, etag: "unexpected" })),
-    ]) {
-      await expect(storage.completeUpload({ ...completion, parts: invalid })).rejects.toThrow(
-        "receipts"
+      if (upload.strategy !== "multipart") throw new Error("Expected multipart")
+      expect(upload.partReceipt).toBe("none")
+      const parts: Array<{ partNumber: number }> = []
+      for (let offset = 0; offset < bytes.length; offset += upload.partSizeBytes) {
+        const partNumber = parts.length + 1
+        const signed = await storage.signUploadPart({ ...upload, partNumber })
+        expect(signed).not.toHaveProperty("blockId")
+        const response = await fetch(signed.url, {
+          method: "PUT",
+          headers: signed.headers,
+          body: bytes.slice(offset, offset + upload.partSizeBytes),
+        })
+        expect(response.status).toBe(201)
+        expect(response.headers.get("etag")).toBeNull()
+        parts.push({ partNumber })
+      }
+      const completion = {
+        ...upload,
+        expectedDigest: computeBlobDigest(bytes),
+        expectedSizeBytes: bytes.length,
+        parts,
+      }
+      // Regression: removing validateParts must let at least one invalid list through.
+      for (const invalid of [
+        parts.slice(1),
+        [...parts].reverse(),
+        [parts[0]!, parts[0]!, parts[2]!],
+        parts.map((p) => ({ ...p, etag: "unexpected" })),
+      ]) {
+        await expect(storage.completeUpload({ ...completion, parts: invalid })).rejects.toThrow(
+          "receipts"
+        )
+      }
+      await expect(storage.signUploadPart({ ...upload, partNumber: 4 })).rejects.toThrow(
+        "part number"
+      )
+      if (retry) {
+        const commit = BlockBlobClient.prototype.commitBlockList
+        const failPublication = spyOn(
+          BlockBlobClient.prototype,
+          "commitBlockList"
+        ).mockImplementation(function (this: BlockBlobClient, ...args) {
+          if (this.name.includes("/blobs/sha256/"))
+            return Promise.reject(new Error("publication unavailable"))
+          return commit.apply(this, args)
+        })
+        try {
+          await expect(storage.completeUpload(completion)).rejects.toThrow(
+            "publication unavailable"
+          )
+        } finally {
+          failPublication.mockRestore()
+        }
+      }
+      const refs = await Promise.all([
+        storage.completeUpload(completion),
+        new AzureBlobStorage(options).completeUpload(completion),
+      ])
+      expect(refs[0]).toEqual(refs[1])
+      expect(await new Response(await storage.open(refs[0]!.blobId)).bytes()).toEqual(bytes)
+      expect(await new AzureBlobStorage(options).completeUpload(completion)).toEqual(refs[0])
+      await expect(storage.signUploadPart({ ...upload, partNumber: 1 })).rejects.toThrow(
+        "active multipart"
       )
     }
-    await expect(storage.signUploadPart({ ...upload, partNumber: 4 })).rejects.toThrow(
-      "part number"
-    )
-    if (retry) {
-      const commit = BlockBlobClient.prototype.commitBlockList
-      const failPublication = spyOn(
-        BlockBlobClient.prototype,
-        "commitBlockList"
-      ).mockImplementation(function (this: BlockBlobClient, ...args) {
-        if (this.name.includes("/blobs/sha256/"))
-          return Promise.reject(new Error("publication unavailable"))
-        return commit.apply(this, args)
-      })
-      try {
-        await expect(storage.completeUpload(completion)).rejects.toThrow("publication unavailable")
-      } finally {
-        failPublication.mockRestore()
-      }
-    }
-    const refs = await Promise.all([
-      storage.completeUpload(completion),
-      new AzureBlobStorage(options).completeUpload(completion),
-    ])
-    expect(refs[0]).toEqual(refs[1])
-    expect(await new Response(await storage.open(refs[0]!.blobId)).bytes()).toEqual(bytes)
-    expect(await new AzureBlobStorage(options).completeUpload(completion)).toEqual(refs[0])
-    await expect(storage.signUploadPart({ ...upload, partNumber: 1 })).rejects.toThrow(
-      "active multipart"
-    )
-  })
+  )
 
   test("multipart signs sessions above the single-PUT limit and enforces 50,000 blocks", async () => {
     const blockSizeBytes = 8 * 1024 * 1024
@@ -288,58 +290,59 @@ describe("Azure SAS uploads", () => {
     }
   })
 
-  test.each([
-    1,
-    32 * 1024 * 1024,
-  ])("the standard client uploads 26 MiB with multipart threshold %i", async (multipartThresholdBytes) => {
-    const storage = new AzureBlobStorage(
-      config({ blockSizeBytes: 8 * 1024 * 1024, multipartThresholdBytes })
-    )
-    const host = new SixbHost({
-      id: "azure-files-test",
-      ontology: [],
-      broker: new InMemoryBroker(),
-      storage: new InMemoryStorage(),
-      lakeStorage: new InMemoryLakeStorage(),
-      blobStorage: storage,
-    })
-    const server = new SixbServer({
-      host,
-      port: 29011,
-      hostname: "127.0.0.1",
-      quiet: true,
-      browser: {
-        publicOrigin: "http://127.0.0.1:29011",
-        allowedOrigins: ["http://app.localhost"],
-      },
-    })
-    await server.start()
-    const paths: string[] = []
-    const tracedFetch: typeof fetch = Object.assign(
-      (...args: Parameters<typeof fetch>) => {
-        paths.push(new URL(args[0] instanceof Request ? args[0].url : String(args[0])).pathname)
-        return fetch(...args)
-      },
-      { preconnect: fetch.preconnect }
-    )
-    try {
-      const client = createSixbClient({ baseUrl: "http://127.0.0.1:29011", fetch: tracedFetch })
-      const bytes = new Uint8Array(26 * 1024 * 1024).fill(19)
-      const ref = await uploadFile(
-        new File([bytes], "large.bin", { type: "application/octet-stream" }),
-        { client, fetch: tracedFetch }
+  test.each([1, 32 * 1024 * 1024])(
+    "the standard client uploads 26 MiB with multipart threshold %i",
+    async (multipartThresholdBytes) => {
+      const storage = new AzureBlobStorage(
+        config({ blockSizeBytes: 8 * 1024 * 1024, multipartThresholdBytes })
       )
-      expect(ref.digest).toBe(computeBlobDigest(bytes))
-      expect(ref.sizeBytes).toBe(bytes.length)
-      expect(ref.fileName).toBe("large.bin")
-      expect(paths).toHaveLength(multipartThresholdBytes === 1 ? 10 : 3)
-      expect(paths[0]).toBe("/api/files/uploads")
-      expect(paths.at(-1)).toMatch(/^\/api\/files\/uploads\/upload_[a-f0-9]+\/complete$/)
-      expect(await new Response(await storage.open(ref.blobId)).bytes()).toEqual(bytes)
-    } finally {
-      await server.stop()
-    }
-  }, 30_000)
+      const host = new SixbHost({
+        id: "azure-files-test",
+        ontology: [],
+        broker: new InMemoryBroker(),
+        storage: new InMemoryStorage(),
+        lakeStorage: new InMemoryLakeStorage(),
+        blobStorage: storage,
+      })
+      const server = new SixbServer({
+        host,
+        port: 29011,
+        hostname: "127.0.0.1",
+        quiet: true,
+        browser: {
+          publicOrigin: "http://127.0.0.1:29011",
+          allowedOrigins: ["http://app.localhost"],
+        },
+      })
+      await server.start()
+      const paths: string[] = []
+      const tracedFetch: typeof fetch = Object.assign(
+        (...args: Parameters<typeof fetch>) => {
+          paths.push(new URL(args[0] instanceof Request ? args[0].url : String(args[0])).pathname)
+          return fetch(...args)
+        },
+        { preconnect: fetch.preconnect }
+      )
+      try {
+        const client = createSixbClient({ baseUrl: "http://127.0.0.1:29011", fetch: tracedFetch })
+        const bytes = new Uint8Array(26 * 1024 * 1024).fill(19)
+        const ref = await uploadFile(
+          new File([bytes], "large.bin", { type: "application/octet-stream" }),
+          { client, fetch: tracedFetch }
+        )
+        expect(ref.digest).toBe(computeBlobDigest(bytes))
+        expect(ref.sizeBytes).toBe(bytes.length)
+        expect(ref.fileName).toBe("large.bin")
+        expect(paths).toHaveLength(multipartThresholdBytes === 1 ? 10 : 3)
+        expect(paths[0]).toBe("/api/files/uploads")
+        expect(paths.at(-1)).toMatch(/^\/api\/files\/uploads\/upload_[a-f0-9]+\/complete$/)
+        expect(await new Response(await storage.open(ref.blobId)).bytes()).toEqual(bytes)
+      } finally {
+        await server.stop()
+      }
+    },
+    30_000
+  )
 
   test("bounds active completions and releases capacity after success", async () => {
     const storage = new AzureBlobStorage(config({ completionConcurrency: 1 }))

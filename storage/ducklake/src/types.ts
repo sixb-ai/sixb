@@ -150,10 +150,7 @@ export interface AzureSecretOptions extends BaseSecretOptions {
 }
 
 export type DuckDbSecretOptions =
-  | S3SecretOptions
-  | R2SecretOptions
-  | GcsSecretOptions
-  | AzureSecretOptions
+  S3SecretOptions | R2SecretOptions | GcsSecretOptions | AzureSecretOptions
 
 /**
  * Public provider configuration for `new DuckLakeStorage(...)`.

@@ -1744,65 +1744,66 @@ describe("OrchestratorWorker", () => {
         ],
       }),
     },
-  ])("an event read again starts nothing when the workflow it started $name", async ({
-    deployed,
-  }) => {
-    const storage = new InMemoryStorage()
-    const eventRuntime = createEvents(PROJECT_ID, storage)
-    const errors: SixbErrorContext[] = []
-    const reporter = {}
-    attachSixbErrorReporter(reporter, (_error, context) => void errors.push(context), null)
+  ])(
+    "an event read again starts nothing when the workflow it started $name",
+    async ({ deployed }) => {
+      const storage = new InMemoryStorage()
+      const eventRuntime = createEvents(PROJECT_ID, storage)
+      const errors: SixbErrorContext[] = []
+      const reporter = {}
+      attachSixbErrorReporter(reporter, (_error, context) => void errors.push(context), null)
 
-    const runsOf = async () => (await storage.workflowRuns.list({ projectId: PROJECT_ID })).runs
-    const read = async (
-      definitions: {
-        readonly schedules: Parameters<typeof compileRoutes>[0]["schedules"]
-        readonly workflows: Parameters<typeof compileRoutes>[0]["workflows"]
-      },
-      isRead: () => Promise<boolean>
-    ) => {
-      const host = new SixbHost({
-        id: PROJECT_ID,
-        ontology: [Invoice],
-        ...definitions,
-        broker: new InMemoryBroker(),
-        storage,
-        lakeStorage: new InMemoryLakeStorage(),
-        blobStorage: new InMemoryBlobStorage(),
+      const runsOf = async () => (await storage.workflowRuns.list({ projectId: PROJECT_ID })).runs
+      const read = async (
+        definitions: {
+          readonly schedules: Parameters<typeof compileRoutes>[0]["schedules"]
+          readonly workflows: Parameters<typeof compileRoutes>[0]["workflows"]
+        },
+        isRead: () => Promise<boolean>
+      ) => {
+        const host = new SixbHost({
+          id: PROJECT_ID,
+          ontology: [Invoice],
+          ...definitions,
+          broker: new InMemoryBroker(),
+          storage,
+          lakeStorage: new InMemoryLakeStorage(),
+          blobStorage: new InMemoryBlobStorage(),
+        })
+        const worker = new OrchestratorWorker({
+          projectId: PROJECT_ID,
+          events: eventRuntime,
+          routes: compileRoutes({ syncs: [], pipelines: [], ...definitions }),
+          dispatchers: { workflows: new WorkflowRunDispatcher(host) },
+          reporter,
+        })
+        workers.push(worker)
+        await worker.start()
+        await waitFor(isRead)
+        await worker.stop()
+        await flushSixbErrors(reporter)
+      }
+
+      // The first orchestrator dies before its place is kept.
+      await eventRuntime.keepPlace(eventWorkflowRoutes())
+      const { readers } = storage.events
+      const { advance } = readers
+      readers.advance = async () => {}
+      await eventRuntime.publish([makeInvoiceUpdatedEvent(400, 700)])
+      const trigger = { schedules: [highValueInvoice], workflows: [highValueInvoiceWorkflow] }
+      await read(trigger, async () => (await runsOf()).length === 1)
+      const [started] = await runsOf()
+
+      readers.advance = advance
+      await read(deployed(), async () => {
+        const lag = await readers.lag({ projectId: PROJECT_ID, reader: ORCHESTRATOR_READER })
+        return lag?.events === 0
       })
-      const worker = new OrchestratorWorker({
-        projectId: PROJECT_ID,
-        events: eventRuntime,
-        routes: compileRoutes({ syncs: [], pipelines: [], ...definitions }),
-        dispatchers: { workflows: new WorkflowRunDispatcher(host) },
-        reporter,
-      })
-      workers.push(worker)
-      await worker.start()
-      await waitFor(isRead)
-      await worker.stop()
-      await flushSixbErrors(reporter)
+
+      expect(await runsOf()).toEqual([started!])
+      expect(errors).toEqual([])
     }
-
-    // The first orchestrator dies before its place is kept.
-    await eventRuntime.keepPlace(eventWorkflowRoutes())
-    const { readers } = storage.events
-    const { advance } = readers
-    readers.advance = async () => {}
-    await eventRuntime.publish([makeInvoiceUpdatedEvent(400, 700)])
-    const trigger = { schedules: [highValueInvoice], workflows: [highValueInvoiceWorkflow] }
-    await read(trigger, async () => (await runsOf()).length === 1)
-    const [started] = await runsOf()
-
-    readers.advance = advance
-    await read(deployed(), async () => {
-      const lag = await readers.lag({ projectId: PROJECT_ID, reader: ORCHESTRATOR_READER })
-      return lag?.events === 0
-    })
-
-    expect(await runsOf()).toEqual([started!])
-    expect(errors).toEqual([])
-  })
+  )
 
   test("stop drains pending direct dispatches", async () => {
     const daily = defineSchedule("daily-stop").cron("0 2 * * *")

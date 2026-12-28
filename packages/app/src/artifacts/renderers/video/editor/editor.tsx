@@ -23,13 +23,13 @@ import {
   VIDEO_ENTRY,
   type VideoAnimationJoined,
   type VideoAnimationLeft,
+  videoChapters,
   type VideoClip,
   type VideoClipTarget,
   type VideoEditResult,
   type VideoPlaceResult,
   type VideoScene,
   type VideoSources,
-  videoChapters,
   videoTarget,
 } from "@sixb/core/artifacts/live"
 import {

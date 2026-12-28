@@ -14,9 +14,9 @@ import type {
 import {
   assertConnectionCanMove,
   authorizationConflict,
+  connectionRunBase,
   ConnectorConnectionOperations,
   type ConnectorConnectionPersistence,
-  connectionRunBase,
   currentConnectionRun,
   disconnectConnectionRecord,
   invalidRun,

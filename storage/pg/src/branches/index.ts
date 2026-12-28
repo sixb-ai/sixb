@@ -8,8 +8,8 @@ import { runPgTransactionOn, undoOnFailure, withReservedPgConnection } from "../
 import { copyIntoBranch } from "./copy"
 import {
   assertBranchName,
-  type BranchSchemaComment,
   branchRoleName,
+  type BranchSchemaComment,
   branchSchemaComment,
   branchSchemaName,
   branchSchemaPrefix,
@@ -114,9 +114,9 @@ interface ServerFacts {
   readonly version: number
 }
 
-export class PgStorageBranches<TStorage extends { close(): Promise<void> }>
-  implements Branches<TStorage>
-{
+export class PgStorageBranches<
+  TStorage extends { close(): Promise<void> },
+> implements Branches<TStorage> {
   readonly #host: PgBranchesHost<TStorage>
   readonly #opened = new Map<string, Set<TStorage>>()
   #server: Promise<ServerFacts> | undefined

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 import Stripe from "stripe"
 import type { StripeClient } from "../src"
 import { stripe } from "../src"
-import { API_KEY, CONTEXT, collect, createTestClient, json, recorder } from "./helpers"
+import { API_KEY, collect, CONTEXT, createTestClient, json, recorder } from "./helpers"
 
 const originalFetch = globalThis.fetch
 
@@ -399,27 +399,28 @@ const resourceCalls: readonly ResourceCall[] = [
 ]
 
 describe("resources", () => {
-  test.each(
-    resourceCalls
-  )("%s forwards its parameters and request options to the documented endpoint", async (_name, run, method, path, param) => {
-    // One body serves objects and single-page lists: iterators stop at `has_more: false`.
-    const calls = recorder(() =>
-      json({ id: "obj_1", object: "list", data: [], has_more: false, url: path })
-    )
-    const client = await createTestClient()
+  test.each(resourceCalls)(
+    "%s forwards its parameters and request options to the documented endpoint",
+    async (_name, run, method, path, param) => {
+      // One body serves objects and single-page lists: iterators stop at `has_more: false`.
+      const calls = recorder(() =>
+        json({ id: "obj_1", object: "list", data: [], has_more: false, url: path })
+      )
+      const client = await createTestClient()
 
-    await run(client)
+      await run(client)
 
-    expect(calls).toHaveLength(1)
-    const call = calls[0]!
-    const url = new URL(call.url)
-    expect([call.method, url.pathname]).toEqual([method, path])
-    expect(call.headers.get("stripe-account")).toBe("acct_1")
-    if (param) {
-      const sent = method === "POST" ? new URLSearchParams(call.body) : url.searchParams
-      expect(sent.get(param[0])).toBe(param[1])
+      expect(calls).toHaveLength(1)
+      const call = calls[0]!
+      const url = new URL(call.url)
+      expect([call.method, url.pathname]).toEqual([method, path])
+      expect(call.headers.get("stripe-account")).toBe("acct_1")
+      if (param) {
+        const sent = method === "POST" ? new URLSearchParams(call.body) : url.searchParams
+        expect(sent.get(param[0])).toBe(param[1])
+      }
     }
-  })
+  )
 
   for (const search of [false, true]) {
     test(

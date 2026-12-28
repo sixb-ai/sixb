@@ -5,12 +5,7 @@ export type AuthorizablePrincipal = Extract<Principal, { readonly type: "user" |
 
 /** Registered primitive kinds that may receive internal trusted authority. */
 export type TrustedPrimitiveKind =
-  | "action"
-  | "pipeline"
-  | "projection"
-  | "sync"
-  | "webhook"
-  | "workflow"
+  "action" | "pipeline" | "projection" | "sync" | "webhook" | "workflow"
 
 export interface TrustedPrimitiveRef {
   readonly kind: TrustedPrimitiveKind

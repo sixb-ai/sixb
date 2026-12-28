@@ -41,7 +41,7 @@ import { type ArtifactCommentsRuntime, createArtifactCommentsRuntime } from "./c
 import { documentMarks, fillDocumentHtml, frozenDocumentHtml } from "./document-fill"
 import { ArtifactRequestError } from "./errors"
 import { artifactUpdatedEvents } from "./events"
-import { type DocumentQueryResult, documentData } from "./frames/document-data"
+import { documentData, type DocumentQueryResult } from "./frames/document-data"
 import { type ArtifactHolding, readableHoldings } from "./holders"
 import { type ArtifactKind, keepsDocument } from "./kinds"
 import { ARTIFACT_HOLDERS_LIMIT, ARTIFACT_LIMITS, ARTIFACT_STATE_LIMITS } from "./limits"
@@ -73,18 +73,18 @@ import {
 import {
   artifactRequestError,
   artifactVersionWarnings,
-  type PreparedArtifactVersion,
-  type PublishedArtifact,
   prepareArtifactVersion,
+  type PreparedArtifactVersion,
   publishArtifact,
+  type PublishedArtifact,
   storeArtifactVersion,
 } from "./publish/publish"
 import { type ArtifactQueryChecker, createArtifactQueryChecker } from "./publish/queries"
 import { DOCUMENT_HTML_ENTRY } from "./publish/validate/document-html"
 import {
   ARTIFACT_QUERY_KINDS,
-  type ArtifactQueryResult,
   artifactQueryPath,
+  type ArtifactQueryResult,
   DOCUMENT_HOLDER_QUERY,
   isArtifactQueryName,
   parseArtifactQuery,
@@ -102,9 +102,9 @@ import { type ArtifactVersionRef, artifactVersionRef, readArtifactVersion } from
 import {
   requestVideoExport,
   resolveVideoMedia,
-  type VideoExportProgress,
   videoExportKeys,
   videoExportPlan,
+  type VideoExportProgress,
   videoExportProgress,
   videoExportStatus,
 } from "./video/export"

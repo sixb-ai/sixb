@@ -1,11 +1,11 @@
 import {
   type ArtifactLiveUser,
   VIDEO_ENTRY,
+  videoChapters,
   type VideoComposition,
   type VideoScene,
-  type VideoTrack,
-  videoChapters,
   videoTarget,
+  type VideoTrack,
 } from "@sixb/core/artifacts/live"
 import {
   DropdownMenu,
@@ -29,8 +29,8 @@ import {
 import {
   Fragment,
   memo,
-  type ReactNode,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
   type Ref,
   useEffect,
   useMemo,
@@ -44,8 +44,8 @@ import { commandKey } from "../keys"
 import { useSize } from "../player"
 import { type MediaTarget, useMediaParts } from "./media"
 import {
-  type ClipBox,
   chainKey,
+  type ClipBox,
   clipKey,
   coveredEdges,
   fitZoom,
@@ -53,10 +53,10 @@ import {
   inRectangle,
   type LaidClip,
   rulerSteps,
-  SNAP_PX,
   sceneAt,
   sceneFor,
   sceneSpans,
+  SNAP_PX,
   snapMove,
   snapTo,
   trackRows,

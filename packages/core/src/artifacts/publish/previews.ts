@@ -16,7 +16,7 @@ import { FRAME_ASSETS } from "../frames/assets"
 import type { FrameLayout } from "../frames/entries"
 import { FRAME_DEFAULT_THEMES } from "../frames/kit"
 import type { ArtifactOutline, CanvasOutline, CanvasOutlineItem } from "../outline"
-import { type ArtifactQueryResult, artifactQueryName } from "../queries"
+import { artifactQueryName, type ArtifactQueryResult } from "../queries"
 import type { ArtifactThemeMode } from "../theme"
 import { answerArtifactQueries } from "./query-answers"
 

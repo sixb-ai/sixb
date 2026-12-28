@@ -35,9 +35,7 @@ type DatasetVersionCommittedRouteKey =
 type EventScheduleRouteKey = `event-schedule:${DomainEvent["type"]}:${string}`
 
 export type OrchestratorRouteKey =
-  | ScheduleTriggeredRouteKey
-  | DatasetVersionCommittedRouteKey
-  | EventScheduleRouteKey
+  ScheduleTriggeredRouteKey | DatasetVersionCommittedRouteKey | EventScheduleRouteKey
 
 export interface ProjectionDispatchRequest {
   readonly type: "projection.dispatch"

@@ -198,43 +198,43 @@ describe("branch routes", () => {
   // `sixb branches` and `sixb preview` sign in with `sixb login`'s personal access token, and the
   // Console with a session. Guard check: take a route out of `ACCESS_TOKEN_ROUTES`
   // (`http/api-routes.ts`), with its session security back: it refuses the token, 403.
-  test.each([
-    "session",
-    "access token",
-  ])("list and delete a branch, with a person's %s", async (credential) => {
-    const { app, storage } = await createApp()
-    const session = await signIn(storage, "usr_dev", "developers")
-    const headers =
-      credential === "session"
-        ? session
-        : await tokenHeaders(storage, { type: "user", id: "usr_dev" })
-    const name = "feature/invoices"
-    const opened = await openedCopy({ app, storage }, headers, name)
+  test.each(["session", "access token"])(
+    "list and delete a branch, with a person's %s",
+    async (credential) => {
+      const { app, storage } = await createApp()
+      const session = await signIn(storage, "usr_dev", "developers")
+      const headers =
+        credential === "session"
+          ? session
+          : await tokenHeaders(storage, { type: "user", id: "usr_dev" })
+      const name = "feature/invoices"
+      const opened = await openedCopy({ app, storage }, headers, name)
 
-    const listed = await (await call(app, "/api/branches", "GET", headers)).json()
-    expect(listed).toEqual({
-      branches: [
-        {
-          name,
-          createdBy: { type: "user", id: "usr_dev" },
-          remoteCommit: null,
-          deployment: null,
-          previewUrl: null,
-          copies: [expect.objectContaining({ name: opened.copy, branch: name })],
-        },
-      ],
-      unavailable: null,
-      now: expect.any(String),
-    })
+      const listed = await (await call(app, "/api/branches", "GET", headers)).json()
+      expect(listed).toEqual({
+        branches: [
+          {
+            name,
+            createdBy: { type: "user", id: "usr_dev" },
+            remoteCommit: null,
+            deployment: null,
+            previewUrl: null,
+            copies: [expect.objectContaining({ name: opened.copy, branch: name })],
+          },
+        ],
+        unavailable: null,
+        now: expect.any(String),
+      })
 
-    const path = `/api/branches?name=${encodeURIComponent(name)}`
-    const deleted = await call(app, path, "DELETE", headers)
-    expect(deleted.status).toBe(202)
-    expect(await deleted.json()).toEqual({ deleted: true })
-    expect((await listedCopies(app, headers)).map((copy) => copy.data)).toEqual([
-      { state: "deleting", error: null },
-    ])
-  })
+      const path = `/api/branches?name=${encodeURIComponent(name)}`
+      const deleted = await call(app, path, "DELETE", headers)
+      expect(deleted.status).toBe(202)
+      expect(await deleted.json()).toEqual({ deleted: true })
+      expect((await listedCopies(app, headers)).map((copy) => copy.data)).toEqual([
+        { state: "deleting", error: null },
+      ])
+    }
+  )
 
   // A service account deploys previews, and nothing else: guard checks: drop the `branchPerson`
   // check from `list` or `delete` (`branches/execution.ts`): it lists or deletes. Throw a plain

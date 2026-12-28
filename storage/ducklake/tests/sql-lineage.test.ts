@@ -17,7 +17,7 @@ import {
   type SqlLineageAnalysis,
 } from "../src/internal/sql-lineage/analysis"
 import { isJsonObject } from "../src/internal/sql-lineage/plan-json"
-import { type PlanSourceTables, planLineage } from "../src/internal/sql-lineage/plan-walker"
+import { planLineage, type PlanSourceTables } from "../src/internal/sql-lineage/plan-walker"
 import { SqlLineageRejected } from "../src/internal/sql-lineage/rejection"
 import { createDuckLakeSqlTransformTemplate } from "../src/internal/sql-transform-relations"
 

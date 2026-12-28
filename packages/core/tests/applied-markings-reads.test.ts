@@ -15,8 +15,8 @@ import {
 import { createTestSixb } from "../src/testing"
 import {
   archiveInvoice,
-  Customer,
   createAppliedProject,
+  Customer,
   Invoice,
   type InvoiceProjection,
   projectId,

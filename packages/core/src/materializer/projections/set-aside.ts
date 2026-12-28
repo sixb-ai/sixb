@@ -181,7 +181,7 @@ export class SetAsideEntries {
   private async *readGroups(
     groups: readonly (readonly WaitingRoot[])[]
   ): AsyncGenerator<SourceEntry[]> {
-    for (let next = 0; next < groups.length; ) {
+    for (let next = 0; next < groups.length;) {
       const first = next
       for (let rows = 0, bytes = 0; next < groups.length; next++) {
         const group = groups[next]!

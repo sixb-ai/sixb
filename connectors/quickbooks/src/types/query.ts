@@ -27,8 +27,9 @@ export interface QuickBooksPaginationOptions {
 export type QuickBooksSortDirection = "ASC" | "DESC"
 
 /** IDs, a modification bound and sorting: the predicates shared by every paged list. */
-export interface QuickBooksBaseListOptions<TSort extends string = "Id">
-  extends QuickBooksPaginationOptions {
+export interface QuickBooksBaseListOptions<
+  TSort extends string = "Id",
+> extends QuickBooksPaginationOptions {
   readonly ids?: readonly string[]
   /** `MetaData.LastUpdatedTime >=` bound; rows at exactly the bound second can be omitted. */
   readonly updatedSince?: Date
@@ -38,8 +39,9 @@ export interface QuickBooksBaseListOptions<TSort extends string = "Id">
   }
 }
 
-export interface QuickBooksListOptions<TName extends string = "Name">
-  extends QuickBooksBaseListOptions<TName> {
+export interface QuickBooksListOptions<
+  TName extends string = "Name",
+> extends QuickBooksBaseListOptions<TName> {
   /** Defaults to active records. `all` explicitly includes inactive records. */
   readonly active?: boolean | "all"
   /** Exact provider Name or DisplayName match. */
@@ -97,8 +99,10 @@ export type QuickBooksEstimateListOptions = QuickBooksCustomerTransactionListOpt
 export type QuickBooksSalesReceiptListOptions = QuickBooksCustomerTransactionListOptions
 export type QuickBooksRefundReceiptListOptions = QuickBooksCustomerTransactionListOptions
 /** Payments do not store DocNumber; their reference number is PaymentRefNum. */
-export interface QuickBooksPaymentListOptions
-  extends Omit<QuickBooksCustomerTransactionListOptions, "docNumber"> {
+export interface QuickBooksPaymentListOptions extends Omit<
+  QuickBooksCustomerTransactionListOptions,
+  "docNumber"
+> {
   /** Exact `PaymentRefNum`, e.g. a check number. */
   readonly paymentRefNum?: string
 }
@@ -131,8 +135,7 @@ export interface QuickBooksReimburseChargeListOptions extends QuickBooksBaseList
 }
 
 /** Recurring templates are filtered by template ID, template type and modification time. */
-export interface QuickBooksRecurringTransactionListOptions
-  extends QuickBooksBaseListOptions<never> {
+export interface QuickBooksRecurringTransactionListOptions extends QuickBooksBaseListOptions<never> {
   /** Template entity type, e.g. `Bill` or `Invoice`. */
   readonly type?: QuickBooksRecurringTemplateType
 }

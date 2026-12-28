@@ -1,3 +1,4 @@
+import { MicrosoftSubscriptionMutationError, type MicrosoftSubscriptionsResource } from "."
 import { MicrosoftApiError, MicrosoftConfigurationError } from "../../errors"
 import type {
   MicrosoftSubscription,
@@ -5,7 +6,6 @@ import type {
   SubscriptionEnsureOptions,
   SubscriptionEnsureResult,
 } from "../../types/subscriptions"
-import { MicrosoftSubscriptionMutationError, type MicrosoftSubscriptionsResource } from "."
 
 const DAY_MS = 86_400_000
 

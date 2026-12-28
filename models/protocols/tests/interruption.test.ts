@@ -79,30 +79,35 @@ test.each(
       (code) => [protocol.name, code, protocol] as const
     )
   )
-)("%s: an error event saying the provider failed (%s) interrupts the response", async (_, code, protocol) => {
-  const error = await failure(protocol.read([protocol.started, protocol.failed(code)]))
+)(
+  "%s: an error event saying the provider failed (%s) interrupts the response",
+  async (_, code, protocol) => {
+    const error = await failure(protocol.read([protocol.started, protocol.failed(code)]))
 
-  expect(error).toMatchObject({ name: "ModelProviderError", code, reason: "interrupted" })
-})
+    expect(error).toMatchObject({ name: "ModelProviderError", code, reason: "interrupted" })
+  }
+)
 
 // Reproduce: map every coded error event to `interrupted`; a rejected request is then made again.
-test.each(
-  protocols.map((protocol) => [protocol.name, protocol] as const)
-)("%s: an error event rejecting the request does not", async (_, protocol) => {
-  const error = await failure(
-    protocol.read([protocol.started, protocol.failed("invalid_request_error")])
-  )
+test.each(protocols.map((protocol) => [protocol.name, protocol] as const))(
+  "%s: an error event rejecting the request does not",
+  async (_, protocol) => {
+    const error = await failure(
+      protocol.read([protocol.started, protocol.failed("invalid_request_error")])
+    )
 
-  expect(error).toMatchObject({ name: "ModelProviderError", code: "invalid_request_error" })
-  expect((error as { reason?: unknown }).reason).toBeUndefined()
-})
+    expect(error).toMatchObject({ name: "ModelProviderError", code: "invalid_request_error" })
+    expect((error as { reason?: unknown }).reason).toBeUndefined()
+  }
+)
 
 // Reproduce: drop STREAM_CLOSED_EARLY from the protocol's end-of-stream check; a stream cut before
 // its terminal event then fails the run.
-test.each(
-  protocols.map((protocol) => [protocol.name, protocol] as const)
-)("%s: a stream that closes before its terminal event is interrupted", async (_, protocol) => {
-  const error = await failure(protocol.read([protocol.started]))
+test.each(protocols.map((protocol) => [protocol.name, protocol] as const))(
+  "%s: a stream that closes before its terminal event is interrupted",
+  async (_, protocol) => {
+    const error = await failure(protocol.read([protocol.started]))
 
-  expect(error).toMatchObject({ name: "ModelProviderError", reason: "interrupted" })
-})
+    expect(error).toMatchObject({ name: "ModelProviderError", reason: "interrupted" })
+  }
+)

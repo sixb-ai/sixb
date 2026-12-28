@@ -6,8 +6,8 @@ import {
   type LanguageModelRequest,
   type ModelAssistantPart,
   type ModelMessage,
-  type ModelToolSpecification,
   modelReasoningSupportIssue,
+  type ModelToolSpecification,
   type ProviderData,
   UnsupportedModelFeatureError,
 } from "@sixb/core/models"
@@ -15,7 +15,7 @@ import { requiredNullableSchema, responsesInput } from "@sixb/model-protocols/re
 import { promptCaching } from "./caching"
 import type { AzureAIFoundryDeployment } from "./discovery"
 import { foundryOutputSchema } from "./structured-output"
-import { object, PREFIX, positiveInteger } from "./util"
+import { object, positiveInteger, PREFIX } from "./util"
 
 export interface RequestOptions {
   readonly maxOutputTokens?: number

@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, jest, spyOn, test } from "bun:test"
 import {
-  type AgentApprovalCall,
   agent,
-  type CommandResult,
+  type AgentApprovalCall,
   can,
+  type CommandResult,
   defineAction,
   defineGroup,
   defineObjectType,
@@ -33,7 +33,7 @@ import { waitFor as pollFor } from "../../agent/tests/helpers"
 import { testStream, WorkerTestModel } from "../../agent/tests/worker-model-fixture"
 import { AgentWorker } from "../src"
 import { expectReplayedPrefix, withJsonbKeyOrder } from "./replay-bytes"
-import { STATUS_SCRIPT, sandboxStatus } from "./sandbox-status"
+import { sandboxStatus, STATUS_SCRIPT } from "./sandbox-status"
 
 const projectId = "agent-approval-pause"
 const alice = { type: "user", id: "usr_alice" } as const
@@ -653,7 +653,9 @@ async function pauseATurn(host: SixbHost, agents: AgentStorage) {
   const worker = startWorker(host)
   await worker.start()
   try {
-    const { run } = await (await signedIn(host)).agent.runs.request({
+    const { run } = await (
+      await signedIn(host)
+    ).agent.runs.request({
       text: "Mark INV-2041 paid",
       approvalMode: "manual",
     })

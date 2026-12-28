@@ -3,9 +3,7 @@ import { commitExactObject, type OntologyContractStorage } from "./ontology-cont
 
 /** Stable logical failure points exercised by the provider-independent exact-plan fixture. */
 export type MaterializationFailureBoundary =
-  | "effective.object.upsert"
-  | "events.append"
-  | "finalize"
+  "effective.object.upsert" | "events.append" | "finalize"
 
 export interface MaterializationFailureContractSuiteOptions<
   TStorage extends OntologyContractStorage = OntologyContractStorage,

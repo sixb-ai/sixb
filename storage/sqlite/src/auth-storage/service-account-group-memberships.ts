@@ -13,9 +13,7 @@ import type {
 import { rowToServiceAccountGroupMembershipRecord } from "./rows"
 import { assertNonEmpty, dateOrNow, normalizeGroupIds, toIso } from "./shared"
 
-export class SqliteAuthServiceAccountGroupMembershipStore
-  implements AuthServiceAccountGroupMembershipStore
-{
+export class SqliteAuthServiceAccountGroupMembershipStore implements AuthServiceAccountGroupMembershipStore {
   constructor(private readonly db: Database) {}
 
   async upsert(

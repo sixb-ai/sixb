@@ -39,8 +39,7 @@ export interface GitHubOrganizationMembership {
   readonly user: GitHubUser | null
 }
 
-export interface ListAuthenticatedUserOrganizationMembershipsOptions
-  extends GitHubPaginationOptions {
+export interface ListAuthenticatedUserOrganizationMembershipsOptions extends GitHubPaginationOptions {
   readonly state?: GitHubOrganizationMembershipState
 }
 
@@ -76,10 +75,7 @@ export interface OrganizationOutsideCollaboratorsApi {
 }
 
 export type GitHubOrganizationInvitationRole =
-  | "direct_member"
-  | "admin"
-  | "billing_manager"
-  | "hiring_manager"
+  "direct_member" | "admin" | "billing_manager" | "hiring_manager"
 export type GitHubOrganizationInvitationSource = "member" | "scim"
 
 export interface ListOrganizationInvitationsOptions extends GitHubPaginationOptions {

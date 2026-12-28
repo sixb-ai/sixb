@@ -1,4 +1,1 @@
-export {
-  SmolvmSandboxFactory,
-  type SmolvmSandboxFactoryOptions,
-} from "./smolvm-sandbox-factory"
+export { SmolvmSandboxFactory, type SmolvmSandboxFactoryOptions } from "./smolvm-sandbox-factory"

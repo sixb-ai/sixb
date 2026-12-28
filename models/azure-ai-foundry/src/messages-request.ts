@@ -14,7 +14,7 @@ import {
 } from "@sixb/model-protocols/messages"
 import { messagesOutputSchema } from "./messages-schema"
 import { prepareRequest } from "./request"
-import { object, PREFIX, positiveInteger } from "./util"
+import { object, positiveInteger, PREFIX } from "./util"
 
 export interface MessagesRequestOptions {
   readonly maxOutputTokens?: number

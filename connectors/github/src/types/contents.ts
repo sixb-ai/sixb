@@ -32,15 +32,19 @@ export interface GitHubContentFile {
  * A symlink whose target is outside the repository. One pointing at a file in the same repository
  * is answered with that file's content instead.
  */
-export interface GitHubContentSymlink
-  extends Omit<GitHubContentFile, "type" | "encoding" | "content"> {
+export interface GitHubContentSymlink extends Omit<
+  GitHubContentFile,
+  "type" | "encoding" | "content"
+> {
   readonly type: "symlink"
   readonly target: string
 }
 
 /** A submodule, which stands where a file would be. */
-export interface GitHubContentSubmodule
-  extends Omit<GitHubContentFile, "type" | "encoding" | "content"> {
+export interface GitHubContentSubmodule extends Omit<
+  GitHubContentFile,
+  "type" | "encoding" | "content"
+> {
   readonly type: "submodule"
   /** Where the submodule's own repository lives. */
   readonly submodule_git_url: string
@@ -61,10 +65,7 @@ export interface GitHubContentEntry {
 
 /** What a path holds: a file, a symlink, a submodule, or a directory's entries. */
 export type GitHubContent =
-  | GitHubContentFile
-  | GitHubContentSymlink
-  | GitHubContentSubmodule
-  | readonly GitHubContentEntry[]
+  GitHubContentFile | GitHubContentSymlink | GitHubContentSubmodule | readonly GitHubContentEntry[]
 
 export interface RepositoryContentsApi {
   /**

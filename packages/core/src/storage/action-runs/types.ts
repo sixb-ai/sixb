@@ -36,8 +36,10 @@ export interface ActionRunFailureDetails<TPhase extends ActionRunPhase = ActionR
 }
 
 /** Portable failure record with Action's required correlation details. */
-export interface ActionRunFailure<TPhase extends ActionRunPhase = ActionRunPhase>
-  extends Omit<SixbFailure<ActionRunFailureCode>, "details"> {
+export interface ActionRunFailure<TPhase extends ActionRunPhase = ActionRunPhase> extends Omit<
+  SixbFailure<ActionRunFailureCode>,
+  "details"
+> {
   readonly details: ActionRunFailureDetails<TPhase>
 }
 

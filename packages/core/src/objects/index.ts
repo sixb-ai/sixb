@@ -9,11 +9,7 @@
 // Leaf functions
 export { requestAction } from "./action"
 // Context types + factories
-export type {
-  ResolvedLinkBatchItem,
-  ResolvedLinkContext,
-  ResolvedObjectContext,
-} from "./context"
+export type { ResolvedLinkBatchItem, ResolvedLinkContext, ResolvedObjectContext } from "./context"
 export { requireLinkDefinition, resolveLinkContext, resolveObjectContext } from "./context"
 export { ObjectError } from "./errors"
 export { removeLink, upsertLink, upsertLinkBatch } from "./link"

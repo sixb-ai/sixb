@@ -1,10 +1,10 @@
 import { afterEach, expect, test } from "bun:test"
 import {
+  quickbooks,
   type QuickBooksCompanyCurrencyListOptions,
   type QuickBooksExchangeRateKey,
   type QuickBooksTaxAgencyListOptions,
   type QuickBooksTaxClassificationListOptions,
-  quickbooks,
 } from "../src"
 
 const originalFetch = globalThis.fetch

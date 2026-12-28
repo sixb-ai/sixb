@@ -26,14 +26,14 @@ import {
   createApiBrowserAuthRedirectContextResolver,
   isAllowedApiBrowserOrigin,
   type RequestAuthContext,
-  type ResolveAuthRedirectContext,
-  type ResolvedSixbApiBrowserPolicy,
-  type ResolveRequestAuthContext,
   resolveApiBrowserInvitationRedirectContext,
   resolveApiBrowserPolicy,
   resolveApiBrowserPublicOrigin,
-  type SixbApiBrowserPolicy,
+  type ResolveAuthRedirectContext,
+  type ResolvedSixbApiBrowserPolicy,
+  type ResolveRequestAuthContext,
   shareOriginOf,
+  type SixbApiBrowserPolicy,
 } from "./auth/browser-origin"
 import {
   type ClientAddressResolver,
@@ -44,7 +44,7 @@ import { CSRF_TOKEN_RESPONSE_HEADER_NAME } from "./auth/csrf"
 import type { SixbAuthExperienceOptions } from "./auth/experience"
 import { ServerAuthGuard } from "./auth/guard"
 import { jsonForbiddenResponse } from "./auth/responses"
-import { type RunTokenDecision, requestRunToken, resolveRunTokenRequest } from "./auth/run-token"
+import { requestRunToken, resolveRunTokenRequest, type RunTokenDecision } from "./auth/run-token"
 import { SESSION_ACTIVITY_HEADER_NAME } from "./auth/session-activity"
 import { createSessionRenewalCookieHeaders } from "./auth/session-cookies"
 import {

@@ -44,8 +44,8 @@ import {
   type PanelTarget,
   panelTargetKey,
   retargetTab,
-  type SlotTarget,
   showTab,
+  type SlotTarget,
   tabOf,
 } from "./artifact-tabs-state"
 import { ArtifactWorkspace } from "./artifact-workspace"

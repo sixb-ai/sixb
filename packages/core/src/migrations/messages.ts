@@ -1,5 +1,5 @@
 import type { OntologyDefinitionCatalog } from "../ontology/registry"
-import { type TypeShape, type TypeShapeChange, typeShape } from "../ontology/type-shapes"
+import { type TypeShape, typeShape, type TypeShapeChange } from "../ontology/type-shapes"
 import { stepKinds } from "./steps"
 import { hasLink, hasProperty, quoted, sameProperty } from "./steps/kind"
 

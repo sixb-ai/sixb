@@ -39,8 +39,8 @@ import {
   publicProjectionRunRecord,
   replacementProjectionOf,
   requireTelemetryProjectionRun,
-  type StoredProjectionRunRecord,
   selectTelemetryWriters,
+  type StoredProjectionRunRecord,
 } from "./provider"
 import {
   type AdvanceProjectionTelemetryCheckpointInput,
@@ -53,9 +53,9 @@ import {
   type ListProjectionRunsResult,
   type ListTelemetryWritersInput,
   type LockProjectionRunForMaterializationInput,
+  projectionRunObjectTypesVisible,
   type ProjectionRunRecord,
   type ProjectionRunStorage,
-  projectionRunObjectTypesVisible,
   type QueueProjectionRunInput,
   type RecordProjectionAttemptFailureInput,
   type RecordProjectionMissingTargetInput,

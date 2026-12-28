@@ -756,14 +756,7 @@ export function Snippet({ value }: { readonly value: string }) {
 }
 
 export type RunStatus =
-  | "queued"
-  | "running"
-  | "waiting"
-  | "succeeded"
-  | "failed"
-  | "cancelled"
-  | "superseded"
-  | "skipped"
+  "queued" | "running" | "waiting" | "succeeded" | "failed" | "cancelled" | "superseded" | "skipped"
 
 const statusTones: Record<RunStatus, Tone> = {
   queued: "muted",

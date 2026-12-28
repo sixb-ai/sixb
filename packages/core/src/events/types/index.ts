@@ -37,12 +37,7 @@ export type {
   ConnectorEvent,
 } from "./connectors"
 export type { DatasetEvent, DatasetVersionCommittedEvent } from "./datasets"
-export type {
-  LinkCreatedEvent,
-  LinkDeletedEvent,
-  LinkEvent,
-  LinkUpdatedEvent,
-} from "./links"
+export type { LinkCreatedEvent, LinkDeletedEvent, LinkEvent, LinkUpdatedEvent } from "./links"
 export type {
   ObjectCreatedEvent,
   ObjectDeletedEvent,

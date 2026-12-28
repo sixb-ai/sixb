@@ -31,12 +31,14 @@ export class SqliteAuthDeviceAuthorizationStore implements AuthDeviceAuthorizati
       }
       try {
         this.db
-          .query(`
+          .query(
+            `
           INSERT INTO auth_device_authorizations (
             project_id, id, device_code_hash, user_code, client_name, status, created_at,
             expires_at
           ) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)
-        `)
+        `
+          )
           .run(
             assertNonEmpty(input.projectId, "Project id"),
             assertNonEmpty(input.id, "Device authorization id"),
@@ -77,7 +79,8 @@ export class SqliteAuthDeviceAuthorizationStore implements AuthDeviceAuthorizati
   }) {
     return runImmediateTransaction(this.db, () => {
       const result = this.db
-        .query(`
+        .query(
+          `
         UPDATE auth_device_authorizations
         SET status = 'approved', approved_user_id = ?, approved_session_id = ?, approved_at = ?
         WHERE project_id = ? AND id = ? AND status = 'pending' AND expires_at > ?
@@ -87,7 +90,8 @@ export class SqliteAuthDeviceAuthorizationStore implements AuthDeviceAuthorizati
               AND revoked_at IS NULL AND expires_at > ?
               AND (absolute_expires_at IS NULL OR absolute_expires_at > ?)
           )
-      `)
+      `
+        )
         .run(
           params.userId,
           params.sessionId,
@@ -109,11 +113,13 @@ export class SqliteAuthDeviceAuthorizationStore implements AuthDeviceAuthorizati
   async deny(params: { readonly projectId: string; readonly id: string; readonly deniedAt: Date }) {
     return runImmediateTransaction(this.db, () => {
       const result = this.db
-        .query(`
+        .query(
+          `
         UPDATE auth_device_authorizations
         SET status = 'denied', denied_at = ?
         WHERE project_id = ? AND id = ? AND status = 'pending' AND expires_at > ?
-      `)
+      `
+        )
         .run(toIso(params.deniedAt), params.projectId, params.id, toIso(params.deniedAt))
       if (result.changes !== 1) throw invalidTransition(params.id, params.projectId)
       return requireById(this.db, params.projectId, params.id)

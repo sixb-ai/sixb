@@ -15,9 +15,9 @@ import {
   toObjectSummary,
 } from "@sixb/client"
 import {
-  type GetTelemetryHistoryOptions,
   getObjectOptions,
   getProjectInfoOptions,
+  type GetTelemetryHistoryOptions,
   getTelemetryHistoryOptions,
   listObjectTypesOptions,
   listRelationshipsOptions,

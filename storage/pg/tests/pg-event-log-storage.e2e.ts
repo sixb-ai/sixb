@@ -407,7 +407,7 @@ describe("PostgresStorage event log, with several transactions at once", () => {
     let writing = true
     const read = async () => {
       const received: string[] = []
-      for (let cursor = start; ; ) {
+      for (let cursor = start; ;) {
         const last = !writing
         const page = await follow(cursor)
         received.push(...page.types)

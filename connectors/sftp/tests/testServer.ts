@@ -15,7 +15,7 @@ import {
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
-import type { Attributes, FileEntry, SFTPWrapper, Server as SshServer } from "ssh2"
+import type { Attributes, FileEntry, Server as SshServer, SFTPWrapper } from "ssh2"
 import { Server, utils } from "ssh2"
 
 const USERNAME = "demo"

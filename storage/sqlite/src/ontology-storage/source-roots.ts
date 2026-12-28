@@ -70,13 +70,15 @@ export function activeSourceRows(
     return rootKeys.map((rootKey) => ({ ...entity, rootKey }))
   })
   return db
-    .query(`WITH requested AS (
+    .query(
+      `WITH requested AS (
     SELECT DISTINCT json_extract(value, '$.rootKey') AS root_key, ${REQUESTED_ENTITY}
     FROM json_each(?)
   ) SELECT ${SOURCE_ASSERTION_COLUMNS} FROM requested
     CROSS JOIN ontology_source_roots AS roots ON roots.project_id = ?
       AND roots.root_key = requested.root_key
     CROSS JOIN ontology_sources AS sources ON sources.version_id = roots.version_id
-    CROSS JOIN ontology_source_rows AS rows ON rows.root_id = roots.id AND ${ENTITY_MATCH}`)
+    CROSS JOIN ontology_source_rows AS rows ON rows.root_id = roots.id AND ${ENTITY_MATCH}`
+    )
     .all(canonicalJson(requested), projectId) as SqliteOntologySourceAssertionRow[]
 }

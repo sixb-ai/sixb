@@ -2,9 +2,7 @@ import { Database } from "bun:sqlite"
 import { expect, test } from "bun:test"
 import connectorSchema from "../src/migrations/025-connector-connections.sql" with { type: "text" }
 import optionalPkce from "../src/migrations/039-connector-optional-pkce.sql" with { type: "text" }
-import connectionOwners from "../src/migrations/098-connector-connection-owners.sql" with {
-  type: "text",
-}
+import connectionOwners from "../src/migrations/098-connector-connection-owners.sql" with { type: "text" }
 
 test("connection owners migration keeps existing rows as the project's", () => {
   // Removal proof: omit db.run(connectionOwners); the owner columns are missing.

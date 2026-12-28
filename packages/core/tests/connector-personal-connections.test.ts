@@ -481,9 +481,10 @@ describe("personal connections in actions and workflows", () => {
     const listed = async (sixb: Sixb) =>
       (
         await Promise.all(
-          (
-            await sixb.connector.connections(connector).list()
-          ).map(async (handle) => [handle.connection.owner, (await handle.client()).accountId])
+          (await sixb.connector.connections(connector).list()).map(async (handle) => [
+            handle.connection.owner,
+            (await handle.client()).accountId,
+          ])
         )
       ).sort((left, right) => String(left[1]).localeCompare(String(right[1])))
 
@@ -496,7 +497,9 @@ describe("personal connections in actions and workflows", () => {
     ])
     expect(await listed(await action({ type: "serviceAccount", id: "service-a" }))).toEqual([])
 
-    const byAccount = await (await eventWorkflow()).connector
+    const byAccount = await (
+      await eventWorkflow()
+    ).connector
       .connections(connector)
       .forAccount("account-b")
     expect(byAccount.map(({ connection }) => connection.owner)).toEqual([userOwner("user-b")])

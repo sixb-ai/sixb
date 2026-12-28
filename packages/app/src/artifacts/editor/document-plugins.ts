@@ -1,6 +1,6 @@
 import {
-  type Command,
   clearNodes,
+  type Command,
   exitCode,
   exitMark,
   findCutAfter,
@@ -38,7 +38,7 @@ import {
 import { markPasteRule, type PasteFound, pasteRules } from "./core/pasterules"
 import { type InputRule, InputRules } from "./core/plugins"
 import { NodeSelection, Selection, TextSelection, type Transaction } from "./core/state"
-import { keepCellsOnContextMenu, TableMap, tableDeleteKeys, tableEditing } from "./core/tables"
+import { keepCellsOnContextMenu, tableDeleteKeys, tableEditing, TableMap } from "./core/tables"
 import {
   canJoin,
   findWrapping,
@@ -49,7 +49,7 @@ import {
 } from "./core/transform"
 import type { EditorView, InlineDecoration } from "./core/view"
 import { findLinks, wordLink } from "./links"
-import { isAllowedUri, documentSchema as schema } from "./schema"
+import { documentSchema as schema, isAllowedUri } from "./schema"
 
 // The keys and input rules a Markdown document's editor has, in the order that decides which
 // takes a key first: lists before the core keys, code before lists, a table before them all.

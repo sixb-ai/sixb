@@ -25,7 +25,7 @@ import { useArtifactMessages } from "./messages"
 import { type ArtifactAuthor, useArtifactPeople } from "./people"
 import { PersonAvatar } from "./person-avatar"
 import { movedTo } from "./publish-edit"
-import { type ArtifactDetail, type ArtifactVersion, artifactChanged } from "./queries"
+import { artifactChanged, type ArtifactDetail, type ArtifactVersion } from "./queries"
 import { useWhen } from "./use-when"
 
 // An artifact's history: the current content, what it held before each turn, restore and stretch

@@ -1,4 +1,4 @@
-import { type DefaultTreeAdapterTypes, defaultTreeAdapter, parse, parseFragment } from "parse5"
+import { defaultTreeAdapter, type DefaultTreeAdapterTypes, parse, parseFragment } from "parse5"
 import * as Y from "yjs"
 import {
   type BlockMark,

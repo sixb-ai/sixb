@@ -13,11 +13,11 @@ import {
 import { MAX_FILE_UPLOAD_BYTES } from "@sixb/core/blob-storage"
 import {
   type AbortBlobUploadInput,
-  type BlobUploadSession,
   blobIdFromDigest,
+  type BlobUploadSession,
   type CompleteBlobUploadInput,
-  type CreateBlobUploadInput,
   computeBlobDigest,
+  type CreateBlobUploadInput,
   type DirectUploadBlobStorage,
   type SignBlobUploadPartInput,
   type SignedBlobUploadPart,
@@ -35,36 +35,36 @@ test("multipart parts allow an optional nonempty ETag", () => {
 })
 
 // "none" passes through; an unset policy defaults to "etag".
-test.each([
-  "none",
-  undefined,
-] as const)("multipart session exposes receipt policy %s", async (partReceipt) => {
-  class MultipartStorage extends TestDirectBlobStorage {
-    override async createUpload(input: CreateBlobUploadInput): Promise<BlobUploadSession> {
-      return {
-        strategy: "multipart",
-        uploadId: input.uploadId,
-        stagingKey: `staging/${input.uploadId}`,
-        providerUploadId: input.uploadId,
-        partSizeBytes: 8,
-        expiresAt: input.expiresAt,
-        ...(partReceipt === undefined ? {} : { partReceipt }),
+test.each(["none", undefined] as const)(
+  "multipart session exposes receipt policy %s",
+  async (partReceipt) => {
+    class MultipartStorage extends TestDirectBlobStorage {
+      override async createUpload(input: CreateBlobUploadInput): Promise<BlobUploadSession> {
+        return {
+          strategy: "multipart",
+          uploadId: input.uploadId,
+          stagingKey: `staging/${input.uploadId}`,
+          providerUploadId: input.uploadId,
+          partSizeBytes: 8,
+          expiresAt: input.expiresAt,
+          ...(partReceipt === undefined ? {} : { partReceipt }),
+        }
       }
     }
-  }
-  const { app } = createFilesApi(new MultipartStorage())
-  const response = await app.fetch(
-    jsonRequest("/api/files/uploads", {
-      sizeBytes: 3,
-      digest: computeBlobDigest(new TextEncoder().encode("abc")),
+    const { app } = createFilesApi(new MultipartStorage())
+    const response = await app.fetch(
+      jsonRequest("/api/files/uploads", {
+        sizeBytes: 3,
+        digest: computeBlobDigest(new TextEncoder().encode("abc")),
+      })
+    )
+    expect(response.status).toBe(201)
+    expect(await response.json()).toMatchObject({
+      strategy: "multipart",
+      partReceipt: partReceipt ?? "etag",
     })
-  )
-  expect(response.status).toBe(201)
-  expect(await response.json()).toMatchObject({
-    strategy: "multipart",
-    partReceipt: partReceipt ?? "etag",
-  })
-})
+  }
+)
 
 const Document = defineObjectType({
   id: "document",

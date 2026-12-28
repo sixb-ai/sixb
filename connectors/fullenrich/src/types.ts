@@ -168,9 +168,7 @@ export interface FullEnrichPerson {
 // ── Contact enrichment ──────────────────────────────────────
 
 export type FullEnrichEnrichField =
-  | "contact.work_emails"
-  | "contact.personal_emails"
-  | "contact.phones"
+  "contact.work_emails" | "contact.personal_emails" | "contact.phones"
 
 /**
  * One contact to enrich. Provide `linkedin_url`, or `first_name` + `last_name` with `domain` or
@@ -203,11 +201,7 @@ export interface FullEnrichGetEnrichmentOptions extends FullEnrichRequestOptions
 }
 
 export type FullEnrichEmailStatus =
-  | "DELIVERABLE"
-  | "HIGH_PROBABILITY"
-  | "CATCH_ALL"
-  | "INVALID"
-  | "INVALID_DOMAIN"
+  "DELIVERABLE" | "HIGH_PROBABILITY" | "CATCH_ALL" | "INVALID" | "INVALID_DOMAIN"
 
 export interface FullEnrichEmail {
   readonly email?: string

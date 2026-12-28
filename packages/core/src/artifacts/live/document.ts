@@ -180,7 +180,7 @@ export function readChange(doc: Y.Doc, change: () => void): void {
     }
     // The file the change is in, the fragment of blocks it holds, and the block it is in.
     const path: Y.AbstractType<unknown>[] = []
-    for (let type: Y.AbstractType<unknown> | null = target; type && type !== files; ) {
+    for (let type: Y.AbstractType<unknown> | null = target; type && type !== files;) {
       path.unshift(type)
       type = type.parent as Y.AbstractType<unknown> | null
     }

@@ -51,8 +51,7 @@ export type CreateExecutionInput = Omit<ExecutionRecord, "createdAt" | "requeste
  * its authority credential, or a shared link's session, held by its delegation.
  */
 export type ExecutionSessionRef =
-  | { readonly type: "user"; readonly id: string }
-  | { readonly type: "share"; readonly id: string }
+  { readonly type: "user"; readonly id: string } | { readonly type: "share"; readonly id: string }
 
 export interface ListSessionExecutionsInput {
   readonly projectId: string

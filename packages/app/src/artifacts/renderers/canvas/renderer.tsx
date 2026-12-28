@@ -1,4 +1,4 @@
-import { CANVAS_FILE, type Canvas, parseCanvas } from "@sixb/core/artifacts"
+import { type Canvas, CANVAS_FILE, parseCanvas } from "@sixb/core/artifacts"
 import { useOptionalTheme } from "@sixb/ui/hooks"
 import { lazy, Suspense, useEffect, useMemo, useState, useSyncExternalStore } from "react"
 import { useArtifactEditing, useReportDraft } from "../../edit-session"

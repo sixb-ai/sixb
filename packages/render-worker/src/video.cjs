@@ -64,8 +64,7 @@ report(async () => {
 async function segment(left) {
   const [project, out, , , fps, crf, keyframe, workers, from, to] = args
   const raw = `${out}.raw.mp4`
-  const range =
-    Number(from) > 0 ? ["--start", seconds(from, fps), "--end", seconds(to, fps)] : []
+  const range = Number(from) > 0 ? ["--start", seconds(from, fps), "--end", seconds(to, fps)] : []
 
   const rendered = await execute(
     "hyperframes",
@@ -140,9 +139,18 @@ async function sound(left) {
     }
     const audio = manifest.artifacts.find((artifact) => artifact.path === "audio.m4a")
     if (audio) {
-      const stored = path.join(planDir, "artifacts", "sha256", String(audio.sha256).slice(0, 2), String(audio.sha256))
+      const stored = path.join(
+        planDir,
+        "artifacts",
+        "sha256",
+        String(audio.sha256).slice(0, 2),
+        String(audio.sha256)
+      )
       if (!fs.existsSync(stored)) {
-        return { skipped: "no_producer", detail: "planV2's audio.m4a is not where its manifest says" }
+        return {
+          skipped: "no_producer",
+          detail: "planV2's audio.m4a is not where its manifest says",
+        }
       }
       fs.copyFileSync(stored, out)
       return ready(out, "audio/mp4", {})
@@ -167,7 +175,10 @@ async function sound(left) {
 async function assemble(left) {
   const [out, soundtrack, , frames, fps, ...segments] = args
   const list = `${out}.txt`
-  fs.writeFileSync(list, segments.map((segment) => `file '${segment.replaceAll("'", "'\\''")}'\n`).join(""))
+  fs.writeFileSync(
+    list,
+    segments.map((segment) => `file '${segment.replaceAll("'", "'\\''")}'\n`).join("")
+  )
 
   const joined = await execute(
     "ffmpeg",
@@ -244,7 +255,7 @@ const PRODUCER = ["planV2", "resolveConfig", "createRenderRequest", "distributed
  * one HyperFrames every key names; else why not, naming what is missing.
  */
 async function hyperframesProducer() {
-  const cli = await execute("bash", ["-c", "readlink -f \"$(command -v hyperframes)\""], {
+  const cli = await execute("bash", ["-c", 'readlink -f "$(command -v hyperframes)"'], {
     timeoutMs: 10_000,
     stdout: true,
   })
@@ -271,11 +282,15 @@ async function hyperframesProducer() {
  * only. Then it writes in the sandbox's working directory instead, its browser found where it is.
  */
 async function hyperframesCache() {
-  const cache = process.env.HYPERFRAMES_CACHE_DIR || path.join(os.homedir(), ".cache", "hyperframes")
+  const cache =
+    process.env.HYPERFRAMES_CACHE_DIR || path.join(os.homedir(), ".cache", "hyperframes")
   if (writable(cache)) return
 
   if (!ENV.HYPERFRAMES_BROWSER_PATH) {
-    const browser = await execute("hyperframes", ["browser", "path"], { timeoutMs: 30_000, stdout: true })
+    const browser = await execute("hyperframes", ["browser", "path"], {
+      timeoutMs: 30_000,
+      stdout: true,
+    })
     const found = browser.failed ? "" : browser.stdout.toString("utf8").trim().split("\n").at(-1)
     if (found && fs.existsSync(found)) ENV.HYPERFRAMES_BROWSER_PATH = found
   }
@@ -329,7 +344,10 @@ async function countFrames(file, left) {
 async function videoDuration(file, left) {
   const run = await execute(
     "ffprobe",
-    [...["-v", "error", "-select_streams", "v:0"], ...["-show_entries", "stream=duration", "-of", "csv=p=0", file]],
+    [
+      ...["-v", "error", "-select_streams", "v:0"],
+      ...["-show_entries", "stream=duration", "-of", "csv=p=0", file],
+    ],
     { timeoutMs: left(), stdout: true }
   )
   return run.failed ? Number.NaN : Number(run.stdout.toString("utf8").trim())
@@ -358,7 +376,10 @@ function within(promise, ms) {
   return Promise.race([
     promise,
     new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`it took more than ${Math.round(ms / 1000)} seconds`)), ms)
+      timer = setTimeout(
+        () => reject(new Error(`it took more than ${Math.round(ms / 1000)} seconds`)),
+        ms
+      )
     }),
   ]).finally(() => clearTimeout(timer))
 }

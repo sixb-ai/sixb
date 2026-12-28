@@ -1,7 +1,7 @@
 import {
   GRANT_KINDS,
-  type GrantUniverseKey,
   grantKindOf,
+  type GrantUniverseKey,
   isSingletonGrantKind,
 } from "../authorization/grant-kinds"
 import { SecurityValidationError } from "./errors"

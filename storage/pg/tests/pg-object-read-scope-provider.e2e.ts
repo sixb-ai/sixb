@@ -2,9 +2,9 @@ import { describe, expect, test } from "bun:test"
 import {
   compileSelectedObjectReadScope,
   linkBatchKey,
+  objectBatchKey,
   type ObjectReadExecutionLimits,
   type ObjectReadStorage,
-  objectBatchKey,
   type SelectedObjectReadScope,
 } from "@sixb/core/storage"
 import type { PostgresStorage } from "../src"

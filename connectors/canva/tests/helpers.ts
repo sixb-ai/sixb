@@ -1,5 +1,5 @@
 import type { ConnectorTokenSource } from "@sixb/core"
-import { type CanvaConnectorOptions, canva } from "../src"
+import { canva, type CanvaConnectorOptions } from "../src"
 
 export const OPTIONS = {
   clientId: "client-id",

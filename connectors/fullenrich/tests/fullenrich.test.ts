@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { AgentToolPublicError } from "@sixb/core"
-import { FullEnrichApiError, fullenrich } from "../src"
+import { fullenrich, FullEnrichApiError } from "../src"
 import {
   API_KEY,
   apiError,
-  COMPANY,
   calls,
+  COMPANY,
   connect,
   ENRICHMENT,
   mockFetch,

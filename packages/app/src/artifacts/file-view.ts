@@ -3,15 +3,7 @@ import { isSixbApiError } from "@sixb/client"
 import type { ViewerFileRef } from "./file-source"
 
 export type FileView =
-  | "image"
-  | "video"
-  | "audio"
-  | "pdf"
-  | "markdown"
-  | "csv"
-  | "tsv"
-  | "text"
-  | "download"
+  "image" | "video" | "audio" | "pdf" | "markdown" | "csv" | "tsv" | "text" | "download"
 
 /** Text files are read whole; larger ones offer the download instead. */
 export const MAX_TEXT_PREVIEW_BYTES = 5 * 1024 * 1024

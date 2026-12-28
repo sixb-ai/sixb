@@ -179,18 +179,21 @@ describe("evaluate", () => {
       { agent: true },
       "manage:agentMemory",
     ],
-  ] as const)("%s requires its grant and reports the requirement", (_kind, request, held, other, requirement) => {
-    expect(evaluate(context(held), request)).toEqual({
-      allowed: true,
-      requirements: [requirement],
-      missing: [],
-    })
-    expect(evaluate(context(other), request)).toEqual({
-      allowed: false,
-      requirements: [requirement],
-      missing: [requirement],
-    })
-  })
+  ] as const)(
+    "%s requires its grant and reports the requirement",
+    (_kind, request, held, other, requirement) => {
+      expect(evaluate(context(held), request)).toEqual({
+        allowed: true,
+        requirements: [requirement],
+        missing: [],
+      })
+      expect(evaluate(context(other), request)).toEqual({
+        allowed: false,
+        requirements: [requirement],
+        missing: [requirement],
+      })
+    }
+  )
 
   test("object.query requires every touched type and lists only the unviewable ones", () => {
     const decision = evaluate(context({ view: ["quote"] }), {

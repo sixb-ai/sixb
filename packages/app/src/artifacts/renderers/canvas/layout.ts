@@ -4,8 +4,7 @@ import type { Edge, Node } from "@xyflow/react"
 
 /** What a node on the board draws: one of the canvas's items, or an arrow's end at a point. */
 export type CanvasNodeData =
-  | { readonly item: Exclude<CanvasItem, CanvasArrow> }
-  | { readonly item: null }
+  { readonly item: Exclude<CanvasItem, CanvasArrow> } | { readonly item: null }
 
 /** What an arrow draws besides its ends. */
 export interface CanvasEdgeData extends Record<string, unknown> {

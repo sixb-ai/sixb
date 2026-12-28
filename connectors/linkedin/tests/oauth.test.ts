@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { ConnectorOAuthError } from "@sixb/core"
 import {
+  linkedin,
   LINKEDIN_ACCESS_TOKEN_URL,
   LINKEDIN_AUTHORIZATION_URL,
   LINKEDIN_PERMITTED_SERVICES_URL,
-  linkedin,
 } from "../src"
 import { CONTEXT, DEFAULT_OPTIONS, json, mockFetch, type RecordedCall } from "./helpers"
 

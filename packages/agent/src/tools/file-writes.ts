@@ -78,8 +78,7 @@ export class SeenFiles {
 }
 
 type Seen =
-  | { readonly kind: "write"; readonly fingerprint: string; readonly whole: boolean }
-  | SeenPage
+  { readonly kind: "write"; readonly fingerprint: string; readonly whole: boolean } | SeenPage
 
 /** A page `read` showed: lines `from` to `to`, the file's last line among them if `end`. */
 interface SeenPage {

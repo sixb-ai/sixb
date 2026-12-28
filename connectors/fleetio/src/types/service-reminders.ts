@@ -9,15 +9,7 @@ import type {
 } from "./shared"
 
 export type FleetioFrequency =
-  | "day"
-  | "week"
-  | "month"
-  | "year"
-  | "days"
-  | "weeks"
-  | "months"
-  | "years"
-  | null
+  "day" | "week" | "month" | "year" | "days" | "weeks" | "months" | "years" | null
 
 export interface FleetioServiceProgramLineItemServiceTaskDefaultVmrsSystemGroup {
   readonly id?: number

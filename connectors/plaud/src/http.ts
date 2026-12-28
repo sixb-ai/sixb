@@ -1,4 +1,4 @@
-import { type RestRequestContext, rest } from "@sixb/connector-rest"
+import { rest, type RestRequestContext } from "@sixb/connector-rest"
 import type { ConnectorAccessToken, ConnectorContext, ConnectorTokenSource } from "@sixb/core"
 import { PlaudApiError } from "./errors"
 import type { PlaudConnectorOptions } from "./types"

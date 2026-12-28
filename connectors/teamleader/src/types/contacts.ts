@@ -9,11 +9,7 @@ import type { TeamleaderCustomField, TeamleaderCustomFieldInput } from "./custom
 export type TeamleaderContactStatus = "active" | "deactivated"
 
 export type TeamleaderContactGender =
-  | "female"
-  | "male"
-  | "non_binary"
-  | "prefers_not_to_say"
-  | "unknown"
+  "female" | "male" | "non_binary" | "prefers_not_to_say" | "unknown"
 
 export type TeamleaderContactTelephoneType = "phone" | "mobile" | "fax"
 

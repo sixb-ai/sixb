@@ -67,9 +67,9 @@ const DEFAULT_BIN = "container"
  * Pluggable factory for Apple Container-backed Sixb sandboxes. Host availability is probed once,
  * lazily, on first create.
  */
-export class AppleContainerSandboxFactory<const TParams extends ParamsConfig = Record<never, never>>
-  implements SandboxFactory<TParams>
-{
+export class AppleContainerSandboxFactory<
+  const TParams extends ParamsConfig = Record<never, never>,
+> implements SandboxFactory<TParams> {
   /** A root forwarder in the guest adds them; commands run unprivileged. Needs Bun or Node. */
   readonly supportsRequestCredentials = true
   readonly configuration: SandboxConfig<TParams>

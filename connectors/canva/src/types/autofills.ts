@@ -2,12 +2,7 @@ import type { CanvaJob, CanvaJobFailure, CanvaTrialInformation } from "./common"
 import type { CanvaDesignSummary } from "./designs"
 
 export type CanvaDataTableImageMimeType =
-  | "image/jpeg"
-  | "image/heic"
-  | "image/png"
-  | "image/svg+xml"
-  | "image/webp"
-  | "image/tiff"
+  "image/jpeg" | "image/heic" | "image/png" | "image/svg+xml" | "image/webp" | "image/tiff"
 
 export type CanvaDataTableVideoMimeType =
   | "video/avi"

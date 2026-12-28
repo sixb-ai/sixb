@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test"
 import type { ConnectorTokenSource } from "@sixb/core"
-import { QuickBooksApiError, quickbooks } from "../src"
+import { quickbooks, QuickBooksApiError } from "../src"
 
 const originalFetch = globalThis.fetch
 afterEach(() => {

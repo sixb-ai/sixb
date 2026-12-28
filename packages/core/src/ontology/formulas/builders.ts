@@ -28,8 +28,8 @@ import {
   propertyMayBeMissing,
   readSchema,
   roundType,
-  type TypedNode,
   toDecimalType,
+  type TypedNode,
   valueTypeOf,
 } from "./typing"
 

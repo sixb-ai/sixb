@@ -16,8 +16,7 @@ export interface AceIotVolttronAgentPackageListOptions extends AceIotPageOptions
 }
 
 export interface AceIotVolttronAgentPackageListAllOptions
-  extends AceIotVolttronAgentPackageListOptions,
-    AceIotListAllOptions {}
+  extends AceIotVolttronAgentPackageListOptions, AceIotListAllOptions {}
 
 export interface AceIotUploadVolttronAgentPackageInput {
   readonly file: Blob | File
@@ -54,8 +53,7 @@ export interface AceIotVolttronAgentListOptions extends AceIotPageOptions {
 }
 
 export interface AceIotVolttronAgentListAllOptions
-  extends AceIotVolttronAgentListOptions,
-    AceIotListAllOptions {}
+  extends AceIotVolttronAgentListOptions, AceIotListAllOptions {}
 
 /** A config blob attached to an agent identity. */
 export interface AceIotAgentConfig {
@@ -87,8 +85,7 @@ export interface AceIotAgentConfigListOptions extends AceIotPageOptions {
 }
 
 export interface AceIotAgentConfigListAllOptions
-  extends AceIotAgentConfigListOptions,
-    AceIotListAllOptions {}
+  extends AceIotAgentConfigListOptions, AceIotListAllOptions {}
 
 export interface AceIotAgentConfigWriteOptions {
   /** Exchange hashes as base64 rather than ASCII hex. Defaults to false. */

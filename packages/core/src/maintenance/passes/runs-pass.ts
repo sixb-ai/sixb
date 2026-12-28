@@ -1,4 +1,4 @@
-import { type EndLostRunsInput, endLostRuns } from "../../workers/lost-runs"
+import { endLostRuns, type EndLostRunsInput } from "../../workers/lost-runs"
 import type { MaintenancePass } from "../loop"
 import { recoveryPass } from "./recovery-pass"
 

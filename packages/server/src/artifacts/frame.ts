@@ -3,8 +3,8 @@ import {
   FRAME_CDN_ALLOWLIST,
 } from "@sixb/core/internal/artifacts/frames"
 import {
-  type ResolvedSixbApiBrowserPolicy,
   resolveApiBrowserPublicOrigin,
+  type ResolvedSixbApiBrowserPolicy,
   shareOriginOf,
 } from "../auth/browser-origin"
 

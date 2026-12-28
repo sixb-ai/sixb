@@ -1,15 +1,15 @@
 import { describe, expect, test } from "bun:test"
 import {
   computed,
-  type DecimalValue,
   decimal,
+  type DecimalValue,
   defineObjectType,
   defineValueType,
   integerEnum,
   link,
   OntologyRegistry,
-  type Property,
   prop,
+  type Property,
   ref,
   stringEnum,
   valueTypeRef,

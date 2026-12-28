@@ -139,9 +139,7 @@ export interface TelemetryProjectionDefinition {
 
 /** Union of all projection definition types. */
 export type ProjectionDefinition =
-  | ObjectProjectionDefinition
-  | LinkProjectionDefinition
-  | TelemetryProjectionDefinition
+  ObjectProjectionDefinition | LinkProjectionDefinition | TelemetryProjectionDefinition
 
 export interface ProjectionOwnership {
   readonly objects: readonly {

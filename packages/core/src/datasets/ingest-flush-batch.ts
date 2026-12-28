@@ -5,8 +5,8 @@ import type { DomainEventLog } from "../events/service"
 import { LakeConcurrencyError, LakeValueRefusedError } from "../lake-storage/errors"
 import { getDatasetPrimaryKeyColumns } from "../lake-storage/merge-validation"
 import {
-  DatasetSequenceConflictError,
   datasetSequenceChange,
+  DatasetSequenceConflictError,
 } from "../lake-storage/source-ordering"
 import type { DatasetProducer, DatasetVersion, LakeStorage } from "../lake-storage/types"
 import type {

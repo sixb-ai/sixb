@@ -9,8 +9,8 @@ import {
   BrowserWindow,
   dialog,
   type Event,
-  type IpcMainInvokeEvent,
   ipcMain,
+  type IpcMainInvokeEvent,
   type MessageBoxOptions,
   nativeTheme,
   session,
@@ -20,8 +20,8 @@ import { COMPUTER_CHANNELS } from "./bridge"
 import { createNavigationState, isWebUrl, nextNavigationStep, type ShellConfig } from "./navigation"
 import { DesktopRunner, RUNNER_BINARY, runnerEnvironment, startRunnerProcess } from "./runner"
 import {
-  HIDDEN_TITLE_BAR_CSS,
   hasHiddenTitleBar,
+  HIDDEN_TITLE_BAR_CSS,
   isApiPage,
   isAppUrl,
   mayNavigate,

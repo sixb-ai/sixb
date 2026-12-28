@@ -277,22 +277,20 @@ describe("managed connector Sync safety", () => {
     let iteratorClosed = false
     const sync = defineSync("sync-cancel-iterator", { mode: "append" })
       .from(social)
-      .read(
-        (): AsyncIterable<unknown> => ({
-          [Symbol.asyncIterator]() {
-            return {
-              next() {
-                nextStarted = true
-                return new Promise(() => {})
-              },
-              return() {
-                iteratorClosed = true
-                return Promise.resolve({ done: true, value: undefined })
-              },
-            }
-          },
-        })
-      )
+      .read((): AsyncIterable<unknown> => ({
+        [Symbol.asyncIterator]() {
+          return {
+            next() {
+              nextStarted = true
+              return new Promise(() => {})
+            },
+            return() {
+              iteratorClosed = true
+              return Promise.resolve({ done: true, value: undefined })
+            },
+          }
+        },
+      }))
       .intoDataset(socialRows)
     const fixture = createFixture(sync, () => [source("connection-a", "account-a", "brand-a")])
     const controller = new AbortController()

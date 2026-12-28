@@ -19,11 +19,11 @@ import {
   ADDED,
   isMemoryNote,
   type MemoryDiffLine,
-  type MemoryRepo,
-  type MemoryRepoView,
   memoryLineDiff,
   memoryLinkName,
   memoryLinkPath,
+  type MemoryRepo,
+  type MemoryRepoView,
   noteTitle,
   refreshMemory,
 } from "./memory-files"

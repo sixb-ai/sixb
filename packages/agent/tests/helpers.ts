@@ -16,7 +16,7 @@ import {
   type StreamSink,
 } from "@sixb/core/internal/agents"
 import { createModelCatalog } from "@sixb/core/models"
-import { type RunAgentTurnInput, runAgentTurn } from "../src/run-agent-turn"
+import { runAgentTurn, type RunAgentTurnInput } from "../src/run-agent-turn"
 import { agentThreadModelContext } from "../src/thread-context"
 import { commandScript } from "./command-script"
 

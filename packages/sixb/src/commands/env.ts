@@ -26,11 +26,11 @@ import { promptHidden } from "../lib/hidden-prompt"
 import { renderStatic } from "../ui"
 import {
   type EnvInitConfig,
-  type EnvStatusCell,
   envInitView,
   envKeptView,
   envPulledView,
   envSetView,
+  type EnvStatusCell,
   envStatusView,
 } from "../ui/env-screens"
 

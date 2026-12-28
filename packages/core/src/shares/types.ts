@@ -19,8 +19,9 @@ export interface ShareViewGrant<TObjectTypeId extends string = string> {
   readonly links: LinkPathSelectionMode
 }
 
-export interface ShareViewGrantBuilder<TObjectTypeId extends string = string>
-  extends ShareViewGrant<TObjectTypeId> {
+export interface ShareViewGrantBuilder<
+  TObjectTypeId extends string = string,
+> extends ShareViewGrant<TObjectTypeId> {
   /** Include every direct link present when a grant is issued. Nested links remain excluded. */
   withLinks(): ShareViewGrant<TObjectTypeId>
   /** Include only these link paths. Use a bare link token when it has no nested links. */

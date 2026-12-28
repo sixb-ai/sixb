@@ -1,4 +1,4 @@
-import { type RestClient, rest } from "@sixb/connector-rest"
+import { rest, type RestClient } from "@sixb/connector-rest"
 import type { ConnectorContext, ConnectorTokenSource } from "@sixb/core"
 import { assertNonEmpty, assertNonNegativeInteger, TiktokApiError } from "../http"
 import type { TiktokResponseMetadata } from "../types/common"

@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, jest, spyOn, test } from "bun:test"
 import { join } from "node:path"
 import {
-  type AgentApprovalCall,
   agent,
+  type AgentApprovalCall,
+  can,
   type CommandResult,
   type CreateSandboxOptions,
-  can,
   defineAction,
   defineGroup,
   defineObjectType,
@@ -39,7 +39,7 @@ import { commandScript } from "../../agent/tests/command-script"
 import { testStream, WorkerTestModel } from "../../agent/tests/worker-model-fixture"
 import { AgentWorker } from "../src"
 import { settleUnderFakeTime, underFakeTime } from "./fake-time"
-import { STATUS_SCRIPT, sandboxStatus } from "./sandbox-status"
+import { sandboxStatus, STATUS_SCRIPT } from "./sandbox-status"
 
 // A child's held call pauses the child durably; once its requester decides, the turn that resumes
 // continues it as the next run of its thread, and its siblings never stop for it.

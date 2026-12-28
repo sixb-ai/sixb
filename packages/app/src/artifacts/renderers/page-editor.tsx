@@ -4,8 +4,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger, toast } from "@
 import { cn } from "@sixb/ui/lib/utils"
 import { GripVertical, Plus, SeparatorHorizontal } from "lucide-react"
 import {
-  type ReactNode,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
   type RefObject,
   useCallback,
   useEffect,

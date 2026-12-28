@@ -1,5 +1,5 @@
-import { assertEmbeddingModelRef } from "../../models/embedding-model"
 import type { ObjectType, Property, Schema, ValueType } from ".."
+import { assertEmbeddingModelRef } from "../../models/embedding-model"
 import { OntologyValidationError } from "../errors"
 import {
   isExactSearchSchema,

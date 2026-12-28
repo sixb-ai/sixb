@@ -27,15 +27,19 @@ export interface MicrosoftLifecycleEvent extends MicrosoftNotificationBase {
 
 export type MicrosoftWebhookEvent = MicrosoftChangeEvent | MicrosoftLifecycleEvent
 
-export interface MicrosoftEventContext
-  extends Pick<WebhookHandlerContext<unknown, MicrosoftClient>, "sixb" | "logger" | "client"> {
+export interface MicrosoftEventContext extends Pick<
+  WebhookHandlerContext<unknown, MicrosoftClient>,
+  "sixb" | "logger" | "client"
+> {
   readonly event: MicrosoftWebhookEvent
 }
 
 export type MicrosoftEventHandler = (context: MicrosoftEventContext) => void | Promise<void>
 
-export interface MicrosoftOAuthEventContext
-  extends Pick<WebhookHandlerContext<unknown, MicrosoftClient>, "sixb" | "logger"> {
+export interface MicrosoftOAuthEventContext extends Pick<
+  WebhookHandlerContext<unknown, MicrosoftClient>,
+  "sixb" | "logger"
+> {
   readonly event: MicrosoftWebhookEvent
   /** Entra object id of the person whose subscription sent the notification. */
   readonly accountId: string

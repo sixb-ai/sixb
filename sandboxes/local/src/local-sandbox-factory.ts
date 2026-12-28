@@ -15,8 +15,9 @@ import {
 import type { LocalIsolation } from "./isolation/detect"
 import { LocalSandbox } from "./local-sandbox"
 
-export interface LocalSandboxFactoryOptions<in out TParams extends ParamsConfig = ParamsConfig>
-  extends SandboxConfig<TParams> {
+export interface LocalSandboxFactoryOptions<
+  in out TParams extends ParamsConfig = ParamsConfig,
+> extends SandboxConfig<TParams> {
   readonly isolation?: LocalIsolation
   readonly readOnlyPaths?: readonly string[]
   readonly readWritePaths?: readonly string[]
@@ -37,9 +38,9 @@ export interface LocalSandboxFactoryOptions<in out TParams extends ParamsConfig 
  * Pluggable factory for LocalSandbox. Wire once into createSixb({ sandboxes })
  * and call create(options) for each run.
  */
-export class LocalSandboxFactory<const TParams extends ParamsConfig = Record<never, never>>
-  implements SandboxFactory<TParams>
-{
+export class LocalSandboxFactory<
+  const TParams extends ParamsConfig = Record<never, never>,
+> implements SandboxFactory<TParams> {
   /** Credentials are added by a forwarder in this process; commands never hold them. */
   readonly supportsRequestCredentials = true
   readonly configuration: SandboxConfig<TParams>

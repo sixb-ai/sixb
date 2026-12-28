@@ -1,10 +1,7 @@
 import type { TiktokExtensible } from "./common"
 
 export type TiktokPostPrivacy =
-  | "PUBLIC_TO_EVERYONE"
-  | "MUTUAL_FOLLOW_FRIENDS"
-  | "FOLLOWER_OF_CREATOR"
-  | "SELF_ONLY"
+  "PUBLIC_TO_EVERYONE" | "MUTUAL_FOLLOW_FRIENDS" | "FOLLOWER_OF_CREATOR" | "SELF_ONLY"
 
 export interface TiktokPublishingSettings {
   readonly privacy_level_options: readonly TiktokPostPrivacy[]

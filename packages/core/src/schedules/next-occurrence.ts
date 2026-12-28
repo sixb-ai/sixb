@@ -1,4 +1,4 @@
-import { type CronFieldMatcher, createCronFieldMatcher } from "./cron"
+import { createCronFieldMatcher, type CronFieldMatcher } from "./cron"
 import { CronValidationError } from "./errors"
 
 const MAX_SEARCH_MS = 4 * 365.25 * 24 * 60 * 60 * 1000 // ~4 years

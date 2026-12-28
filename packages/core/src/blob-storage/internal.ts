@@ -5,12 +5,7 @@ export {
   resolveFileDownload,
   revokeFileDownloadUrl,
 } from "./download-urls"
-export {
-  jsonPointerSegment,
-  openFileRef,
-  resolveFileRefAtPath,
-  statFileRef,
-} from "./file-content"
+export { jsonPointerSegment, openFileRef, resolveFileRefAtPath, statFileRef } from "./file-content"
 export {
   canonicalMediaType,
   inferFileMediaType,

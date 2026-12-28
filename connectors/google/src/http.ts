@@ -21,13 +21,7 @@ import {
  * line in `client.ts` — the auth and HTTP core below never change.
  */
 export type GoogleSurface =
-  | "drive"
-  | "calendar"
-  | "gmail"
-  | "sheets"
-  | "meet"
-  | "analyticsAdmin"
-  | "analyticsData"
+  "drive" | "calendar" | "gmail" | "sheets" | "meet" | "analyticsAdmin" | "analyticsData"
 
 export interface GoogleHttpClients {
   /** JSON API clients, keyed by surface. */

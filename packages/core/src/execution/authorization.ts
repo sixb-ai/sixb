@@ -807,8 +807,7 @@ function snapshotCredential(
 function assertCredentialMatchesContext(
   context: PrincipalAuthorizationContext,
   credential:
-    | NonNullable<Extract<AuthorizationRef, { readonly type: "principal" }>["credential"]>
-    | undefined
+    NonNullable<Extract<AuthorizationRef, { readonly type: "principal" }>["credential"]> | undefined
 ): void {
   if (credential?.type === "session") {
     if (context.sessionId !== credential.id) {

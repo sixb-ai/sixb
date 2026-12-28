@@ -13,7 +13,7 @@ import { useAgentMessages } from "../i18n"
 import { AgentAvatar, ModelChip, NEEDS_READER_TEXT, statusLabel, WorkedFor } from "./child-parts"
 import { ChildWork } from "./child-work"
 import { useDelegationCards } from "./context"
-import { type AgentChild, activeRun, childTitle } from "./interpret"
+import { activeRun, type AgentChild, childTitle } from "./interpret"
 import type { ChildModel } from "./model"
 import { type ChildrenSource, refreshChildren } from "./use-children"
 

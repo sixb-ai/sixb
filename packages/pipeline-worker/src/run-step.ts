@@ -6,8 +6,8 @@ import {
 } from "@sixb/core/internal/datasets"
 import { captureSixbFailure } from "@sixb/core/internal/errors"
 import {
-  type PipelineStepPosition,
   pipelineStepFinishedEvent,
+  type PipelineStepPosition,
   pipelineStepStartedEvent,
 } from "@sixb/core/internal/pipelines"
 import type { DatasetVersion } from "@sixb/core/lake-storage"

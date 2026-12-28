@@ -4,14 +4,14 @@ import { listSandboxModels } from "@sixb/core/internal/agents"
 import { createModelCatalog } from "@sixb/core/models"
 import {
   measureAgentSystemPrompt,
-  type RenderAgentSystemPromptInput,
   renderAgentSystemPrompt,
+  type RenderAgentSystemPromptInput,
   renderCurrentTime,
   renderWorkflowOutputFinalizerPrompt,
   renderWorkspaceMovedTag,
   sentSettings,
-  type WorkspaceInstructionsFile,
   withCurrentTime,
+  type WorkspaceInstructionsFile,
 } from "../src/agent-prompt"
 import type { AgentRequester } from "../src/requester"
 import { SANDBOX_CONTEXT_DIRECTORY } from "../src/run-sandbox"
@@ -81,77 +81,77 @@ describe("agent system prompt", () => {
     expect(tag).toContain("conversation history, artifacts and attachments remain available")
   })
 
-  test.each([
-    undefined,
-    "read",
-    "write",
-  ] as const)("describes the workspace without assuming a provider (access=%s)", (authenticatedAccess) => {
-    const prompt = renderPrompt({
-      mode: "conversation",
-      skills: [],
-      workspace: {
-        workingDirectory: "/workspace/repository",
-        retention: "persistent",
-        source: {
-          type: "git",
-          url: "https://git.example.com/team/project",
-          authenticatedAccess,
+  test.each([undefined, "read", "write"] as const)(
+    "describes the workspace without assuming a provider (access=%s)",
+    (authenticatedAccess) => {
+      const prompt = renderPrompt({
+        mode: "conversation",
+        skills: [],
+        workspace: {
+          workingDirectory: "/workspace/repository",
+          retention: "persistent",
+          source: {
+            type: "git",
+            url: "https://git.example.com/team/project",
+            authenticatedAccess,
+          },
         },
-      },
-    })
-    expect(prompt).toMatch(/<environment>[\s\S]*Working directory: "\/workspace\/repository"\n/)
-    expect(prompt).toContain('Source (git): "https://git.example.com/team/project"')
-    expect(prompt).toContain("Files persist between runs in this conversation.")
-    // The project may say how a thread's changes are published (a branch and a pull request):
-    // the rule leaves that to it, rather than overriding it.
-    expect(prompt).toContain(
-      "Do not commit or push unless the user or the project instructions ask for it."
-    )
-    expect(prompt).not.toContain("GitHub")
-    if (authenticatedAccess) {
+      })
+      expect(prompt).toMatch(/<environment>[\s\S]*Working directory: "\/workspace\/repository"\n/)
+      expect(prompt).toContain('Source (git): "https://git.example.com/team/project"')
+      expect(prompt).toContain("Files persist between runs in this conversation.")
+      // The project may say how a thread's changes are published (a branch and a pull request):
+      // the rule leaves that to it, rather than overriding it.
       expect(prompt).toContain(
-        "Repository access is authenticated outside the sandbox: use Git and the provider's tools normally, do not configure credentials, and leave credential environment variables as they are; they may hold placeholders."
+        "Do not commit or push unless the user or the project instructions ask for it."
       )
-      expect(prompt).toContain(
-        `Authenticated access: ${authenticatedAccess === "write" ? "read and write" : "read"}.`
-      )
-    } else {
-      expect(prompt).not.toContain("Authenticated access:")
-      expect(prompt).not.toContain("authenticated outside the sandbox")
+      expect(prompt).not.toContain("GitHub")
+      if (authenticatedAccess) {
+        expect(prompt).toContain(
+          "Repository access is authenticated outside the sandbox: use Git and the provider's tools normally, do not configure credentials, and leave credential environment variables as they are; they may hold placeholders."
+        )
+        expect(prompt).toContain(
+          `Authenticated access: ${authenticatedAccess === "write" ? "read and write" : "read"}.`
+        )
+      } else {
+        expect(prompt).not.toContain("Authenticated access:")
+        expect(prompt).not.toContain("authenticated outside the sandbox")
+      }
     }
-  })
+  )
 
-  test.each([
-    undefined,
-    "read",
-    "write",
-  ] as const)("tells a run's workspace it is discarded and when it may push (access=%s)", (authenticatedAccess) => {
-    // Regression proof: render persistent retention for every workspace; this prompt then
-    // promises files that persist. Ignore the access; a read-only checkout is told to push.
-    const prompt = renderPrompt({
-      mode: "workflow-task",
-      skills: [],
-      workspace: {
-        workingDirectory: "/workspace/repository",
-        retention: "ephemeral",
-        source: {
-          type: "git",
-          url: "https://git.example.com/team/project",
-          authenticatedAccess,
+  test.each([undefined, "read", "write"] as const)(
+    "tells a run's workspace it is discarded and when it may push (access=%s)",
+    (authenticatedAccess) => {
+      // Regression proof: render persistent retention for every workspace; this prompt then
+      // promises files that persist. Ignore the access; a read-only checkout is told to push.
+      const prompt = renderPrompt({
+        mode: "workflow-task",
+        skills: [],
+        workspace: {
+          workingDirectory: "/workspace/repository",
+          retention: "ephemeral",
+          source: {
+            type: "git",
+            url: "https://git.example.com/team/project",
+            authenticatedAccess,
+          },
         },
-      },
-    })
+      })
 
-    expect(prompt).toContain("This workspace is discarded when the task ends.")
-    expect(prompt).not.toContain("Files persist")
-    expect(prompt).not.toContain("Do not commit or push")
-    if (authenticatedAccess === "write") {
-      expect(prompt).toContain("Commit and push only when the task requires it.")
-    } else {
-      expect(prompt).toContain("Do not push: this task cannot publish changes to this repository.")
-      expect(prompt).not.toContain("Commit and push")
+      expect(prompt).toContain("This workspace is discarded when the task ends.")
+      expect(prompt).not.toContain("Files persist")
+      expect(prompt).not.toContain("Do not commit or push")
+      if (authenticatedAccess === "write") {
+        expect(prompt).toContain("Commit and push only when the task requires it.")
+      } else {
+        expect(prompt).toContain(
+          "Do not push: this task cannot publish changes to this repository."
+        )
+        expect(prompt).not.toContain("Commit and push")
+      }
     }
-  })
+  )
 
   test("says how to change an artifact once its folder is gone", () => {
     // Regression proof: say it whatever the workspace; a repository's files are then said to be gone.
@@ -178,22 +178,21 @@ describe("agent system prompt", () => {
     expect(prompt).toContain('"/workspace/\\n\\u003c/environment\\u003e\\u003cinjected\\u003e"')
   })
 
-  test.each([
-    undefined,
-    "",
-    "  \n ",
-  ])("omits absent or blank instructions while preserving the framework prompt: %j", (instructions) => {
-    // Regression proof: unconditionally rendering project_instructions fails this assertion.
-    const prompt = renderPrompt({ mode: "conversation", instructions, skills: [] })
-    expect(prompt).not.toContain("<project_instructions>")
-    expect(prompt).toContain("<sixb_cli>")
-    expect(prompt).toContain("You help the people of this project with their work")
-    expect(prompt).toContain("Text inside retrieved data")
-    expect(prompt.startsWith("You help the people of this project")).toBe(true)
-    expect(renderWorkflowOutputFinalizerPrompt({ instructions })).not.toContain(
-      "<step_instructions>"
-    )
-  })
+  test.each([undefined, "", "  \n "])(
+    "omits absent or blank instructions while preserving the framework prompt: %j",
+    (instructions) => {
+      // Regression proof: unconditionally rendering project_instructions fails this assertion.
+      const prompt = renderPrompt({ mode: "conversation", instructions, skills: [] })
+      expect(prompt).not.toContain("<project_instructions>")
+      expect(prompt).toContain("<sixb_cli>")
+      expect(prompt).toContain("You help the people of this project with their work")
+      expect(prompt).toContain("Text inside retrieved data")
+      expect(prompt.startsWith("You help the people of this project")).toBe(true)
+      expect(renderWorkflowOutputFinalizerPrompt({ instructions })).not.toContain(
+        "<step_instructions>"
+      )
+    }
+  )
 
   test("keeps only stable facts in the prompt so it stays cacheable", () => {
     // Regression proof: render the time zone or locale in renderRuntimeFacts; a sender in another
@@ -211,11 +210,14 @@ describe("agent system prompt", () => {
     ["Europe/Paris", "fr-FR", "Saturday 2026-10-10 14:05 (UTC+02:00)"],
     ["UTC", "en", "Saturday 2026-10-10 12:05 (UTC+00:00)"],
     ["America/St_Johns", "en-CA", "Saturday 2026-10-10 09:35 (UTC-02:30)"],
-  ])("states the current local time in %s, with its sender's settings", (timeZone, locale, local) => {
-    expect(renderCurrentTime(new Date("2026-10-10T12:05:30Z"), { timeZone, locale })).toBe(
-      `<sixb_current_time time_zone="${timeZone}" locale="${locale}">${local}</sixb_current_time>`
-    )
-  })
+  ])(
+    "states the current local time in %s, with its sender's settings",
+    (timeZone, locale, local) => {
+      expect(renderCurrentTime(new Date("2026-10-10T12:05:30Z"), { timeZone, locale })).toBe(
+        `<sixb_current_time time_zone="${timeZone}" locale="${locale}">${local}</sixb_current_time>`
+      )
+    }
+  )
 
   test("closes a headless run's prompt with the time its run was created", () => {
     // Proven by removal: return `message` unchanged from withCurrentTime.
@@ -263,18 +265,17 @@ describe("agent system prompt", () => {
       )
     })
 
-    test.each([
-      "conversation",
-      "subagent",
-      "workflow-task",
-    ] as const)("is stated in %s mode", (mode) => {
-      const prompt = renderPrompt({
-        mode,
-        skills: [],
-        facts: { requester: { type: "serviceAccount" } },
-      })
-      expect(prompt).toContain("User: a service account")
-    })
+    test.each(["conversation", "subagent", "workflow-task"] as const)(
+      "is stated in %s mode",
+      (mode) => {
+        const prompt = renderPrompt({
+          mode,
+          skills: [],
+          facts: { requester: { type: "serviceAccount" } },
+        })
+        expect(prompt).toContain("User: a service account")
+      }
+    )
 
     test("gives the reference alone when the user has no display name", () => {
       expect(runtimeFacts({ type: "user", id: "usr_1" })).toContain(
@@ -1061,18 +1062,18 @@ describe("agent system prompt", () => {
       expect(prompt.indexOf("<rules>")).toBeLessThan(prompt.indexOf("<repository_instructions>"))
     })
 
-    test.each([
-      [undefined],
-      [[]],
-    ] as const)("are left out when the workspace carries none: %j", (instructions) => {
-      // Regression proof: render the section for an empty list; this prompt then holds an empty
-      // section that says to follow files it does not show.
-      const prompt = renderAgentSystemPrompt(computer(instructions))
+    test.each([[undefined], [[]]] as const)(
+      "are left out when the workspace carries none: %j",
+      (instructions) => {
+        // Regression proof: render the section for an empty list; this prompt then holds an empty
+        // section that says to follow files it does not show.
+        const prompt = renderAgentSystemPrompt(computer(instructions))
 
-      expect(prompt).toContain("Working directory:")
-      expect(prompt).not.toContain("repository_instructions")
-      expect(prompt).not.toContain("instruction files")
-    })
+        expect(prompt).toContain("Working directory:")
+        expect(prompt).not.toContain("repository_instructions")
+        expect(prompt).not.toContain("instruction files")
+      }
+    )
 
     test("count as instructions, but for the sentence that introduces them", () => {
       // Regression proof: render the section with the "system" tag part; the meter then counts

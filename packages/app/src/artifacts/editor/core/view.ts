@@ -14,8 +14,8 @@
 import { parseSlice, serializeSlice } from "./clipboard"
 import {
   caretFromPoint,
-  type DOMSpec,
   domIndex,
+  type DOMSpec,
   flattenH,
   flattenV,
   inRect,
@@ -1220,7 +1220,7 @@ export class EditorView {
     coords: { left: number; top: number }
   ): number {
     let outside = -1
-    for (let current: globalThis.Node = node, sawBlock = false; ; ) {
+    for (let current: globalThis.Node = node, sawBlock = false; ;) {
       if (current === this.dom) break
       const desc = this.nearestDesc(current, true)
       if (!desc || desc === this.docDesc) break
@@ -2290,7 +2290,7 @@ function mapOffset(changes: readonly TextChange[], offset: number): number {
 }
 
 function isOnEdge(node: globalThis.Node, offset: number, parent: globalThis.Node): boolean {
-  for (let atStart = offset === 0, atEnd = offset === nodeSize(node); atStart || atEnd; ) {
+  for (let atStart = offset === 0, atEnd = offset === nodeSize(node); atStart || atEnd;) {
     if (node === parent) return true
     const index = domIndex(node)
     const up = node.parentNode
@@ -2316,7 +2316,7 @@ function elementAtPoint(
         Math.floor((length * (coords.top - box.top)) / (box.bottom - box.top)) - 2
       )
     )
-    for (let index = start; ; ) {
+    for (let index = start; ;) {
       const child = element.childNodes[index]
       if (isElement(child)) {
         for (const rect of Array.from(child.getClientRects())) {

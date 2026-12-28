@@ -4,9 +4,9 @@ import {
   validateWorkflowInput,
   validateWorkflowOutput,
   type WorkflowChildNodeDefinition,
+  workflowChildRunId,
   type WorkflowForEachNodeDefinition,
   type WorkflowIOSnapshot,
-  workflowChildRunId,
 } from "@sixb/core/internal/workflows"
 import type { WorkflowNodeRunRecord, WorkflowRunRecord } from "@sixb/core/storage"
 import { childFailed, runChildren } from "../execution/children"

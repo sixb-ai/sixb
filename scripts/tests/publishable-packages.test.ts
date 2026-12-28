@@ -3,8 +3,8 @@ import { resolve } from "node:path"
 import {
   discoverPublishablePackages,
   internalDependencies,
-  type PublishablePackage,
   packageName,
+  type PublishablePackage,
   topologicalPublishOrder,
 } from "../publishable-packages"
 

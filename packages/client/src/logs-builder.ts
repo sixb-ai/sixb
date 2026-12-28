@@ -1,7 +1,7 @@
 import {
   type LogLevel,
-  type LogRunRef,
   logLevelsAtOrAbove,
+  type LogRunRef,
   type SixbRunKind,
   type StoredLogLine,
 } from "@sixb/core/logging"

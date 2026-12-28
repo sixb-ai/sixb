@@ -1,4 +1,4 @@
-import { AuthorizationError, assertProviderAccess } from "../authorization"
+import { assertProviderAccess, AuthorizationError } from "../authorization"
 import type { AuthorizablePrincipal, ExecutionContext } from "../execution"
 import { resolveExecutionScopeAuthorization } from "../execution/authorization"
 import type { SixbRuntimeContext } from "../runtime/types"
@@ -10,8 +10,8 @@ import type {
   ConnectorAdapter,
   ConnectorClient,
   ConnectorConnectionMetadata,
-  ConnectorConnectionSelector,
   ConnectorConnections,
+  ConnectorConnectionSelector,
   ConnectorDefinition,
   OAuthConnectorAdapter,
 } from "./types"

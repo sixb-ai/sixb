@@ -240,23 +240,26 @@ describe("Agent sandbox binding", () => {
     { create: forbidden },
     { create: forbidden, persistence: { create: forbidden, resume: forbidden } },
     { create: forbidden, resume: true },
-  ])("requires a callable resume capability before creating a bound thread: %j", async (provider) => {
-    // Regression proof: remove the admission guard in createAgentRuntime (or check only truthiness).
-    // Missing, legacy and malformed capabilities must not admit a persistent thread.
-    const host = new SixbHost({
-      ontology: [],
-      ...createTestRuntimeDeps(),
-      models: { language: [testLanguageModel()] },
-      sandboxes: {
-        ...provider,
-        supportsRequestCredentials: true,
-        configuration: recipe(),
-      } as unknown as SandboxFactory,
-    })
-    await expect(
-      createTestSixb(host).agent.threads.create({ sandbox: { clientId: "acme" } })
-    ).rejects.toThrow("require a provider with persistence support")
-  })
+  ])(
+    "requires a callable resume capability before creating a bound thread: %j",
+    async (provider) => {
+      // Regression proof: remove the admission guard in createAgentRuntime (or check only truthiness).
+      // Missing, legacy and malformed capabilities must not admit a persistent thread.
+      const host = new SixbHost({
+        ontology: [],
+        ...createTestRuntimeDeps(),
+        models: { language: [testLanguageModel()] },
+        sandboxes: {
+          ...provider,
+          supportsRequestCredentials: true,
+          configuration: recipe(),
+        } as unknown as SandboxFactory,
+      })
+      await expect(
+        createTestSixb(host).agent.threads.create({ sandbox: { clientId: "acme" } })
+      ).rejects.toThrow("require a provider with persistence support")
+    }
+  )
 
   test("rejects malformed schemas before serving requests", () => {
     for (const params of [

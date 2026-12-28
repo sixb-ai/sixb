@@ -21,8 +21,8 @@ import {
 } from "./merge-validation"
 import {
   assertUnsequencedDatasetWrite,
-  type DatasetSequenceState,
   datasetSequenceChange,
+  type DatasetSequenceState,
   isSequenceOnlyChange,
   reconcileDatasetSequences,
 } from "./source-ordering"

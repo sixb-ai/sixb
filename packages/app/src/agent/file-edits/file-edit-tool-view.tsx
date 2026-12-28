@@ -4,7 +4,7 @@ import { ChevronRight, FilePen, FilePlus } from "lucide-react"
 import { ActivityStatusText } from "../components/activity-status"
 import { useAgentMessages } from "../i18n"
 import type { NormalizedTool } from "../parts"
-import { type DiffLine, describeEdit, describeWrite, type FileEditDescription } from "./interpret"
+import { describeEdit, describeWrite, type DiffLine, type FileEditDescription } from "./interpret"
 
 /** A change the agent made to part of a file: its name and `+3 −1`, opening to the diff. */
 export function EditToolView({ tool }: { tool: NormalizedTool }) {

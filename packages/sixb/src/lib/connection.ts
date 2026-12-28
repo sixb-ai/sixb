@@ -1,10 +1,10 @@
 import {
   CliError,
   normalizeApiUrl,
-  ProfileUnansweredError,
   profileSessionStore,
-  type ResolvedProfile,
+  ProfileUnansweredError,
   readConfig,
+  type ResolvedProfile,
   resolveProfile,
   type SixbConfigFile,
   updateConfig,

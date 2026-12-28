@@ -20,18 +20,18 @@ import type {
 import {
   buildEventSelectorPredicate,
   type DatasetEventSelectorBuilder as CoreDatasetEventSelectorBuilder,
+  type DatasetEventToken,
   type EventPropertySelector as CoreEventPropertySelector,
+  events as selectEvents,
+  type EventSelectorSpec,
+  eventSelectorSpec,
   type LinkEventSelectorBuilder as CoreLinkEventSelectorBuilder,
   type ObjectEventSelectorBuilder as CoreObjectEventSelectorBuilder,
   type PipelineEventSelectorBuilder as CorePipelineEventSelectorBuilder,
-  type SyncEventSelectorBuilder as CoreSyncEventSelectorBuilder,
-  type UserEventSelectorBuilder as CoreUserEventSelectorBuilder,
-  type DatasetEventToken,
-  type EventSelectorSpec,
-  eventSelectorSpec,
   type PipelineEventToken,
+  type SyncEventSelectorBuilder as CoreSyncEventSelectorBuilder,
   type SyncEventToken,
-  events as selectEvents,
+  type UserEventSelectorBuilder as CoreUserEventSelectorBuilder,
 } from "@sixb/core/events/selectors"
 import type { LinkToken, ObjectTypeWithTokens, Property, PropertyToken } from "@sixb/core/ontology"
 import { hasClientSharedAuthority, SHARED_ACCESS_REALTIME_UNAVAILABLE } from "./client-authority"
@@ -125,8 +125,7 @@ type ObjectUpdatedEventOf<TObjectType extends ObjectTypeWithTokens> = ObjectEven
 >
 
 type ObjectMutationEventOf<TObjectType extends ObjectTypeWithTokens> =
-  | ObjectCreatedEventOf<TObjectType>
-  | ObjectUpdatedEventOf<TObjectType>
+  ObjectCreatedEventOf<TObjectType> | ObjectUpdatedEventOf<TObjectType>
 
 type EventPropertySelectorMap<TTokens, TObjectType extends ObjectTypeWithTokens> = {
   readonly [K in keyof TTokens]: TTokens[K] extends PropertyToken
@@ -147,9 +146,7 @@ type LinkPropertyTokens<TLink extends LinkToken> =
 
 /** Default event union for an object-scoped builder before a channel narrows it. */
 type ObjectScopedEvent =
-  | SixbEventOfTopic<"objects">
-  | SixbEventOfTopic<"telemetry">
-  | SixbEventOfTopic<"links">
+  SixbEventOfTopic<"objects"> | SixbEventOfTopic<"telemetry"> | SixbEventOfTopic<"links">
 
 // ── Builder surfaces ──────────────────────────────────────────────────────────
 
@@ -243,13 +240,17 @@ export interface EventsRunBuilder<TEvent extends SixbEvent> extends Subscribable
   run(runId: string): EventsRunBuilder<TEvent>
 }
 
-export interface EventsDatasetBuilder<TDataset extends DatasetDefinition, TEvent extends SixbEvent>
-  extends SubscribableEvents<TEvent> {
+export interface EventsDatasetBuilder<
+  TDataset extends DatasetDefinition,
+  TEvent extends SixbEvent,
+> extends SubscribableEvents<TEvent> {
   updated(): EventsDatasetBuilder<TDataset, DatasetUpdatedEventOf<TDataset>>
 }
 
-export interface EventsSyncBuilder<TSync extends SyncDefinition, TEvent extends SixbEvent>
-  extends SubscribableEvents<TEvent> {
+export interface EventsSyncBuilder<
+  TSync extends SyncDefinition,
+  TEvent extends SixbEvent,
+> extends SubscribableEvents<TEvent> {
   succeeded(): EventsSyncBuilder<TSync, SyncFinishedEventOf<TSync, "succeeded">>
   failed(): EventsSyncBuilder<TSync, SyncFinishedEventOf<TSync, "failed">>
   cancelled(): EventsSyncBuilder<TSync, SyncFinishedEventOf<TSync, "cancelled">>

@@ -46,7 +46,7 @@ import {
   selectionEdges,
   TotalCell,
 } from "./cells"
-import { CONTEXT_PARTS, type ColumnActions, ColumnMenu, ColumnMenuItems } from "./column-menu"
+import { type ColumnActions, ColumnMenu, ColumnMenuItems, CONTEXT_PARTS } from "./column-menu"
 import type { CellEdit } from "./draft"
 import { filteredOrder } from "./filter"
 import { FilterPanel } from "./filter-panel"
@@ -64,11 +64,11 @@ import {
   cellRange,
   columnLetter,
   inRange,
-  type MoveKey,
   moveFocus,
+  type MoveKey,
   parseTsv,
-  type RangeStats,
   rangeHtml,
+  type RangeStats,
   rangeStats,
   rangeTsv,
   type SortDirection,
@@ -78,10 +78,10 @@ import { columnTotals } from "./totals"
 import {
   hideColumn,
   INITIAL_SHEET_VIEW,
-  type SheetView,
-  type SheetViewUpdate,
   setAutoFilter,
   setColumnFilter,
+  type SheetView,
+  type SheetViewUpdate,
   visibleColumn,
 } from "./view"
 import { prefixOffsets, visibleRowSpan, visibleSpan } from "./virtual"

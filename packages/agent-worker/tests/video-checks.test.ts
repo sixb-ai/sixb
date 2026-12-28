@@ -11,7 +11,7 @@ import { JobWorker } from "@sixb/core/internal/workers"
 import type { VideoModel } from "@sixb/core/models"
 import type { ClaimedJob, PutJobInput, Storage } from "@sixb/core/storage"
 import { MAX_VIDEO_CHECK_ATTEMPTS } from "../src/delivery-policy"
-import { type AgentJobHost, agentJobHandlers } from "../src/jobs"
+import { agentJobHandlers, type AgentJobHost } from "../src/jobs"
 import { underFakeTime } from "./fake-time"
 
 const PROJECT_ID = "video-checks"

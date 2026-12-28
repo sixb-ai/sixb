@@ -1,7 +1,7 @@
 import {
+  rest,
   type RestRetryContext,
   type RestRetryPolicy,
-  rest,
   shouldRetryRestRequest,
 } from "@sixb/connector-rest"
 import {
@@ -23,7 +23,7 @@ import type {
   CtmRetryPolicy,
 } from "./types"
 import { pathId } from "./validation"
-import { CTM_CONNECTOR_WEBHOOK, createCtmEventsWebhook } from "./webhooks"
+import { createCtmEventsWebhook, CTM_CONNECTOR_WEBHOOK } from "./webhooks"
 
 const DEFAULT_BASE_URL = "https://api.calltrackingmetrics.com/api/v1/"
 const DEFAULT_MAX_RETRIES = 2

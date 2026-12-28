@@ -1,4 +1,4 @@
-import { type BackoffPolicy, backoffDelay } from "@sixb/core/internal/workers"
+import { backoffDelay, type BackoffPolicy } from "@sixb/core/internal/workers"
 
 /** A projection's run keeps its progress, so it can wait longer than a run that starts over. */
 const RETRY_BACKOFF: BackoffPolicy = { initialMs: 1_000, maxMs: 5 * 60_000 }

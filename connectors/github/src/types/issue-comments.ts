@@ -8,17 +8,13 @@ import type {
 import type { GitHubSortDirection } from "./repos"
 
 export interface ListIssueCommentsOptions
-  extends GitHubPaginationOptions,
-    GitHubRequestOptions,
-    GitHubBodyFormatOptions {
+  extends GitHubPaginationOptions, GitHubRequestOptions, GitHubBodyFormatOptions {
   /** Only show comments updated at or after this ISO 8601 timestamp. */
   readonly since?: string
 }
 
 export interface ListRepositoryIssueCommentsOptions
-  extends GitHubPaginationOptions,
-    GitHubRequestOptions,
-    GitHubBodyFormatOptions {
+  extends GitHubPaginationOptions, GitHubRequestOptions, GitHubBodyFormatOptions {
   /** Only comments updated at or after this ISO 8601 timestamp. */
   readonly since?: string
   /** Defaults to `created`. */

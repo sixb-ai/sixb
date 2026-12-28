@@ -102,11 +102,7 @@ export interface EventAttendee {
 }
 
 export type CalendarConferenceSolutionType =
-  | "eventHangout"
-  | "eventNamedHangout"
-  | "hangoutsMeet"
-  | "addOn"
-  | (string & {})
+  "eventHangout" | "eventNamedHangout" | "hangoutsMeet" | "addOn" | (string & {})
 
 export type CalendarConferenceRequestStatusCode = "pending" | "success" | "failure" | (string & {})
 

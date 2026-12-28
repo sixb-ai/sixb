@@ -11,7 +11,7 @@ import {
 import { ConnectorCredentialCodec } from "../../../packages/core/src/connectors/connections/credential-codec"
 import { createConnectorCredentialProtectorFromKey } from "../../../packages/core/src/connectors/credentials"
 import { createSixbApi, SixbServer } from "../../../packages/server/src/server"
-import { type MicrosoftOAuthEventContext, type MicrosoftOAuthEventHandler, microsoft } from "../src"
+import { microsoft, type MicrosoftOAuthEventContext, type MicrosoftOAuthEventHandler } from "../src"
 import { CLIENT_ID, CONTEXT, json, mockFetch, restoreFetch, TENANT } from "./helpers"
 
 afterEach(restoreFetch)

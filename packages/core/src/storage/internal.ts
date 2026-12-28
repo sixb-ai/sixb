@@ -74,11 +74,7 @@ export {
 } from "./branches/record"
 export { CursorFormat, comparePlaces } from "./cursor"
 export { EVENT_CURSORS } from "./events/cursor"
-export {
-  type EventLogRow,
-  eventLogRow,
-  parseEventLogRow,
-} from "./events/rows"
+export { type EventLogRow, eventLogRow, parseEventLogRow } from "./events/rows"
 export { parseFileDownloadGrantRow } from "./file-download-grants/record"
 export { createFileUploadId, createUploadExpiresAt } from "./file-upload-sessions/utils"
 export {

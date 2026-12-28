@@ -2,8 +2,8 @@ import type { SixbDefinitions, Storage } from "@sixb/core"
 import { getVectorIndexingRuntime, VectorIndexingDeferred } from "@sixb/core/internal/runtime"
 import {
   type Job,
-  type JobWorkerConfig,
   jobHandlers,
+  type JobWorkerConfig,
   putJobAgain,
 } from "@sixb/core/internal/workers"
 

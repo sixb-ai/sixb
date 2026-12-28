@@ -3,9 +3,9 @@ import {
   createSixbClient,
   getAuthSession,
   getSixbSessionAccessToken,
+  signOutSixbSession,
   type SixbSessionStore,
   type SixbSessionTokens,
-  signOutSixbSession,
   startSixbDeviceLogin,
 } from "../src"
 import { createAgentActivitySocket, createAgentRunSocket } from "../src/agent-streams"

@@ -1,6 +1,6 @@
 import { isArtifactAddress } from "@sixb/core/artifacts"
 import { isPageEntry, LIVE_FILES, PAGE_BODY } from "@sixb/core/artifacts/live"
-import { Awareness, applyAwarenessUpdate } from "y-protocols/awareness"
+import { applyAwarenessUpdate, Awareness } from "y-protocols/awareness"
 import * as Y from "yjs"
 import {
   extendMarkRange,
@@ -253,16 +253,14 @@ export function startFrameEditor({
       })
     },
     decorations: () =>
-      breaks.map(
-        ({ pos, key }): Decoration => ({
-          kind: "widget",
-          pos,
-          side: -1,
-          key,
-          ignoreSelection: true,
-          toDOM: () => pageBreak(pageBreakLabel),
-        })
-      ),
+      breaks.map(({ pos, key }): Decoration => ({
+        kind: "widget",
+        pos,
+        side: -1,
+        key,
+        ignoreSelection: true,
+        toDOM: () => pageBreak(pageBreakLabel),
+      })),
     view: (current) => {
       let timer: ReturnType<typeof setTimeout> | undefined
       let shown = ""

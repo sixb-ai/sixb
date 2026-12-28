@@ -11,9 +11,9 @@ import {
   parseVideoScene,
   VIDEO_ENTRY,
   type VideoComposition,
+  videoFilePath,
   type VideoMediaReference,
   type VideoSceneFile,
-  videoFilePath,
 } from "../../video/composition"
 import { type ArtifactBlobStorage, invalidArtifact, readArtifactText } from "../files"
 import type { FoundReference } from "../references"

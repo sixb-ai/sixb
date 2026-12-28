@@ -1,4 +1,4 @@
-import { type RestClient, type RestRequestInit, readResponseBody } from "@sixb/connector-rest"
+import { readResponseBody, type RestClient, type RestRequestInit } from "@sixb/connector-rest"
 import { MicrosoftApiError, MicrosoftProtocolError } from "./errors"
 import { graphUrl, httpsUrl } from "./validation"
 

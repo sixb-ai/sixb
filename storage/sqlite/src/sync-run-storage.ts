@@ -35,8 +35,8 @@ import {
   requireHeldSqliteRun,
   requireSqliteRun,
   type SqliteRunExecutionColumns,
-  type SqliteRunTable,
   sqliteRunExecutionFields,
+  type SqliteRunTable,
 } from "./run-claim-sql"
 import { SqliteRunJoinStorage } from "./run-joins-sql"
 import {

@@ -19,8 +19,4 @@ export type AgentRuntimeProfileCheck =
   | "gateway-connectivity"
 
 export type AgentRuntimeFailureReason =
-  | "command-error"
-  | "timed-out"
-  | "nonzero-exit"
-  | "invalid-output"
-  | "unsupported-version"
+  "command-error" | "timed-out" | "nonzero-exit" | "invalid-output" | "unsupported-version"

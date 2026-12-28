@@ -5,8 +5,8 @@ import {
   isDueRun,
   planRunClaim,
   type RunExecution,
-  STALE_RUN_AFTER_MS,
   selectLostRuns,
+  STALE_RUN_AFTER_MS,
   type TakeRunPlan,
 } from "../run-claim"
 import { WorkflowRunError } from "./errors"
@@ -30,8 +30,7 @@ export interface WorkflowRunClaimInput extends ClaimNextWorkflowRunInput {
 
 /** Whether a claim takes a workflow run, and the shape it records when it starts the run. */
 export type WorkflowRunClaimPlan =
-  | (TakeRunPlan & { readonly definitionHash?: string })
-  | { readonly take: false }
+  (TakeRunPlan & { readonly definitionHash?: string }) | { readonly take: false }
 
 /**
  * The limit a claim holds a run to: only a queued run requested under a key, of a workflow that

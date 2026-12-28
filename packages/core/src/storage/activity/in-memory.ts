@@ -1,10 +1,10 @@
 import {
   ACTIVITY_MAX_VISIT_MS,
-  type ActivitySourceState,
   activityCalendarDays,
   activityDay,
-  type PlannedActivityPageView,
+  type ActivitySourceState,
   planActivityAppend,
+  type PlannedActivityPageView,
   validateActivityAppend,
 } from "./policy"
 import type {

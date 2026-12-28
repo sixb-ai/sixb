@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test"
 import { AgentRequestError } from "../src/agents/errors"
 import {
-  type AgentRunConversationStorage,
   agentRunConversation,
   agentRunConversationShared,
+  type AgentRunConversationStorage,
 } from "../src/agents/participants"
 import type { AgentRunRecord, AgentThreadRecord } from "../src/storage/agents"
 

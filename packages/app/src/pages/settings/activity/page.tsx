@@ -1,11 +1,11 @@
 import {
-  type GetActivitySummaryResponse,
-  type GetActivityVisitTimelineResponse,
   getActivitySummary,
+  type GetActivitySummaryResponse,
   getActivityVisitTimeline,
+  type GetActivityVisitTimelineResponse,
   isSixbApiError,
-  type ListActivityVisitsResponse,
   listActivityVisits,
+  type ListActivityVisitsResponse,
 } from "@sixb/client"
 import { Button } from "@sixb/ui/components"
 import { useLocale } from "@sixb/ui/lib/i18n"
@@ -28,19 +28,19 @@ import {
 } from "../../section-ui"
 import { ActivityCalendar } from "./calendar"
 import { UserConnections } from "./connections"
-import { type UtcFormat, useUtcFormat } from "./format"
+import { useUtcFormat, type UtcFormat } from "./format"
 import { useActivityMessages } from "./messages"
 import { MetaItems } from "./meta-items"
 import {
-  type ActivityRange,
   activityPeriod,
   activityQueryKey,
+  type ActivityRange,
   activityRanges,
   parseActivityDay,
   parseActivityRange,
 } from "./period"
 import { ConnectionLine, sharedLinkName, VisitEntries, VisitEntriesSkeleton } from "./timeline"
-import { UserFilter, useActivityUsers } from "./users"
+import { useActivityUsers, UserFilter } from "./users"
 
 type Visit = ListActivityVisitsResponse["visits"][number]
 type Period = { readonly from: string; readonly to: string; readonly userId?: string }

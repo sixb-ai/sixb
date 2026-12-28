@@ -8,25 +8,26 @@ afterEach(() => {
 })
 
 describe("Samsara endpoints", () => {
-  test.each(
-    ENDPOINTS.map((endpoint) => [endpoint.name, endpoint] as const)
-  )("%s sends the documented request and returns Samsara's result", async (_name, endpoint) => {
-    const calls = recordFetch(() => json(endpoint.response))
+  test.each(ENDPOINTS.map((endpoint) => [endpoint.name, endpoint] as const))(
+    "%s sends the documented request and returns Samsara's result",
+    async (_name, endpoint) => {
+      const calls = recordFetch(() => json(endpoint.response))
 
-    const result = await endpoint.call(await connect())
+      const result = await endpoint.call(await connect())
 
-    expect(calls).toHaveLength(1)
-    const [call] = calls
+      expect(calls).toHaveLength(1)
+      const [call] = calls
 
-    expect(call?.method).toBe("GET")
-    expect(call?.url.origin + call?.url.pathname).toBe(BASE_URL + endpoint.path)
-    expect(Object.fromEntries(call?.url.searchParams ?? [])).toEqual(endpoint.query ?? {})
-    expect(call?.headers.get("authorization")).toBe("Bearer token")
-    expect(call?.headers.get("accept")).toBe("application/json")
-    expect(call?.body).toBeUndefined()
+      expect(call?.method).toBe("GET")
+      expect(call?.url.origin + call?.url.pathname).toBe(BASE_URL + endpoint.path)
+      expect(Object.fromEntries(call?.url.searchParams ?? [])).toEqual(endpoint.query ?? {})
+      expect(call?.headers.get("authorization")).toBe("Bearer token")
+      expect(call?.headers.get("accept")).toBe("application/json")
+      expect(call?.body).toBeUndefined()
 
-    expect(result).toEqual(endpoint.result)
-  })
+      expect(result).toEqual(endpoint.result)
+    }
+  )
 
   test("every route the client offers is covered", () => {
     const covered = new Set(ENDPOINTS.map((endpoint) => endpoint.name.split(" ")[0]))

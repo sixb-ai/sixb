@@ -30,14 +30,17 @@ describe("bulk jobs", () => {
     ["inventory_journal_entry", "create", 501, "1 to 500"],
     ["group", "update", 1001, "1 to 1000"],
     ["vehicle", "create", 0, "1 to 100"],
-  ])("rejects a %s job of the wrong size before any request", async (resource, operation, count, message) => {
-    const calls = recorder([])
-    const fl = await createTestClient()
-    const input = { resource, operation, records: Array.from({ length: count }, () => ({})) }
+  ])(
+    "rejects a %s job of the wrong size before any request",
+    async (resource, operation, count, message) => {
+      const calls = recorder([])
+      const fl = await createTestClient()
+      const input = { resource, operation, records: Array.from({ length: count }, () => ({})) }
 
-    expect(() => fl.bulkJobs.create(input as never)).toThrow(message)
-    expect(calls).toHaveLength(0)
-  })
+      expect(() => fl.bulkJobs.create(input as never)).toThrow(message)
+      expect(calls).toHaveLength(0)
+    }
+  )
 
   test("accepts the largest job a resource allows", async () => {
     const calls = recorder([json({ id: 1, state: "pending" }, { status: 201 })])

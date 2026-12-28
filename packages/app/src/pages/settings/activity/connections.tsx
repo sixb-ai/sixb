@@ -7,7 +7,7 @@ import { MetaDot, PageSection, Panel, PanelEmpty, SkeletonText, useNumbers } fro
 import { useUtcFormat } from "./format"
 import { useActivityMessages } from "./messages"
 import { activityQueryKey } from "./period"
-import { ConnectionStatus, connectionDevice } from "./timeline"
+import { connectionDevice, ConnectionStatus } from "./timeline"
 
 const pageSize = 10
 

@@ -339,92 +339,91 @@ describe("Vercel AI Gateway provider", () => {
   })
 
   // Regression proof: remove refusal event normalization and its content-filter finish reason.
-  test.each([
-    "deltas",
-    "done",
-    "item",
-  ] as const)("preserves refusal text and usage from %s events", async (delivery) => {
-    const refusal = "I cannot help with that request."
-    const location = { item_id: "message-refusal", output_index: 0, content_index: 0 }
-    const provider = createVercelGateway({
-      fetch: async () =>
-        sseResponse([
-          {
-            type: "response.created",
-            response: { id: "resp-refusal", model: "openai/test", status: "in_progress" },
-          },
-          {
-            type: "response.output_item.added",
-            output_index: 0,
-            item: { type: "message", id: location.item_id, role: "assistant", content: [] },
-          },
-          ...(delivery === "item"
-            ? []
-            : [
-                {
-                  type: "response.content_part.added",
-                  ...location,
-                  part: { type: "refusal", refusal: "" },
-                },
-                ...(delivery === "deltas"
-                  ? [
-                      { type: "response.refusal.delta", ...location, delta: "I cannot " },
-                      {
-                        type: "response.refusal.delta",
-                        ...location,
-                        delta: "help with that request.",
-                      },
-                    ]
-                  : []),
-                { type: "response.refusal.done", ...location, refusal },
-              ]),
-          {
-            type: "response.output_item.done",
-            output_index: 0,
-            item: {
-              type: "message",
-              id: location.item_id,
-              role: "assistant",
-              status: "completed",
-              content: [{ type: "refusal", refusal }],
+  test.each(["deltas", "done", "item"] as const)(
+    "preserves refusal text and usage from %s events",
+    async (delivery) => {
+      const refusal = "I cannot help with that request."
+      const location = { item_id: "message-refusal", output_index: 0, content_index: 0 }
+      const provider = createVercelGateway({
+        fetch: async () =>
+          sseResponse([
+            {
+              type: "response.created",
+              response: { id: "resp-refusal", model: "openai/test", status: "in_progress" },
             },
-          },
-          {
-            type: "response.completed",
-            response: {
-              id: "resp-refusal",
-              status: "completed",
-              usage: { input_tokens: 10, output_tokens: 8 },
+            {
+              type: "response.output_item.added",
+              output_index: 0,
+              item: { type: "message", id: location.item_id, role: "assistant", content: [] },
             },
-          },
-        ]),
-    })
-    const chunks: string[] = []
-    const calls: ModelCallEndEvent[] = []
-    const result = await runModelLoop({
-      model: reportModelCalls(provider("openai/test"), (event) => {
-        calls.push(event)
-      }),
-      messages: request().messages,
-      maxSteps: 1,
-      signal: new AbortController().signal,
-      onEvent: (event) => {
-        if (event.type === "text-delta") chunks.push(event.delta)
-      },
-    })
-    expect(result).toMatchObject({
-      status: "completed",
-      output: refusal,
-      finishReason: "content-filter",
-      steps: [{ content: [{ type: "text", text: refusal }], finishReason: "content-filter" }],
-    })
-    expect(chunks.join("")).toBe(refusal)
-    expect(calls).toHaveLength(1)
-    expect(calls[0]).toMatchObject({
-      responseId: "resp-refusal",
-      usage: { inputTokens: 10, outputTokens: 8 },
-    })
-  })
+            ...(delivery === "item"
+              ? []
+              : [
+                  {
+                    type: "response.content_part.added",
+                    ...location,
+                    part: { type: "refusal", refusal: "" },
+                  },
+                  ...(delivery === "deltas"
+                    ? [
+                        { type: "response.refusal.delta", ...location, delta: "I cannot " },
+                        {
+                          type: "response.refusal.delta",
+                          ...location,
+                          delta: "help with that request.",
+                        },
+                      ]
+                    : []),
+                  { type: "response.refusal.done", ...location, refusal },
+                ]),
+            {
+              type: "response.output_item.done",
+              output_index: 0,
+              item: {
+                type: "message",
+                id: location.item_id,
+                role: "assistant",
+                status: "completed",
+                content: [{ type: "refusal", refusal }],
+              },
+            },
+            {
+              type: "response.completed",
+              response: {
+                id: "resp-refusal",
+                status: "completed",
+                usage: { input_tokens: 10, output_tokens: 8 },
+              },
+            },
+          ]),
+      })
+      const chunks: string[] = []
+      const calls: ModelCallEndEvent[] = []
+      const result = await runModelLoop({
+        model: reportModelCalls(provider("openai/test"), (event) => {
+          calls.push(event)
+        }),
+        messages: request().messages,
+        maxSteps: 1,
+        signal: new AbortController().signal,
+        onEvent: (event) => {
+          if (event.type === "text-delta") chunks.push(event.delta)
+        },
+      })
+      expect(result).toMatchObject({
+        status: "completed",
+        output: refusal,
+        finishReason: "content-filter",
+        steps: [{ content: [{ type: "text", text: refusal }], finishReason: "content-filter" }],
+      })
+      expect(chunks.join("")).toBe(refusal)
+      expect(calls).toHaveLength(1)
+      expect(calls[0]).toMatchObject({
+        responseId: "resp-refusal",
+        usage: { inputTokens: 10, outputTokens: 8 },
+      })
+    }
+  )
 
   test("captures native generation and request IDs from the streaming response", async () => {
     // Removal proof: omit gatewayProviderIds from response metadata.
@@ -886,33 +885,32 @@ describe("Vercel AI Gateway provider", () => {
   })
 
   // Regression proof: disable reasoningEvents or restore summary-only handling.
-  test.each([
-    "response.reasoning",
-    "response.reasoning_text",
-    "response.reasoning_summary_text",
-  ])("normalizes %s deltas and completion-only text without duplicates", async (prefix) => {
-    const summary = prefix.includes("summary")
-    const address = { item_id: "rs-1", output_index: 0, content_index: 2, summary_index: 2 }
-    const id = `rs-1:${summary ? "reasoning" : "reasoning-text"}:2`
-    for (const streamed of [true, false]) {
-      const model = createVercelGateway({
-        fetch: async () =>
-          sseResponse([
-            ...(streamed ? [{ type: `${prefix}.delta`, ...address, delta: "Think" }] : []),
-            { type: `${prefix}.done`, ...address, text: "Thinking" },
-            { type: `${prefix}.done`, ...address, text: "Thinking" },
-            { type: "response.completed", response: { status: "completed" } },
-          ]),
-      })("test/model")
-      const events = await collect((await model.stream(request())).events)
-      expect(events.filter((event) => event.type.startsWith("reasoning-"))).toEqual([
-        { type: "reasoning-start", id },
-        ...(streamed ? [{ type: "reasoning-delta" as const, id, delta: "Think" }] : []),
-        { type: "reasoning-delta", id, delta: streamed ? "ing" : "Thinking" },
-        { type: "reasoning-end", id },
-      ])
+  test.each(["response.reasoning", "response.reasoning_text", "response.reasoning_summary_text"])(
+    "normalizes %s deltas and completion-only text without duplicates",
+    async (prefix) => {
+      const summary = prefix.includes("summary")
+      const address = { item_id: "rs-1", output_index: 0, content_index: 2, summary_index: 2 }
+      const id = `rs-1:${summary ? "reasoning" : "reasoning-text"}:2`
+      for (const streamed of [true, false]) {
+        const model = createVercelGateway({
+          fetch: async () =>
+            sseResponse([
+              ...(streamed ? [{ type: `${prefix}.delta`, ...address, delta: "Think" }] : []),
+              { type: `${prefix}.done`, ...address, text: "Thinking" },
+              { type: `${prefix}.done`, ...address, text: "Thinking" },
+              { type: "response.completed", response: { status: "completed" } },
+            ]),
+        })("test/model")
+        const events = await collect((await model.stream(request())).events)
+        expect(events.filter((event) => event.type.startsWith("reasoning-"))).toEqual([
+          { type: "reasoning-start", id },
+          ...(streamed ? [{ type: "reasoning-delta" as const, id, delta: "Think" }] : []),
+          { type: "reasoning-delta", id, delta: streamed ? "ing" : "Thinking" },
+          { type: "reasoning-end", id },
+        ])
+      }
     }
-  })
+  )
 
   // Regression proof: restore the old reasoningStarted handler; part.done is lost and indexes collide.
   test("keeps reasoning content and summary parts distinct and closes each only once", async () => {
@@ -1293,35 +1291,35 @@ describe("Vercel AI Gateway provider", () => {
   })
 
   // Regression proof: restore the JSON-tool fallback in prepareRequest.
-  test.each([
-    false,
-    true,
-  ])("rejects unsupported structured output before inference (native: %s)", async (nativeStructuredOutput) => {
-    let requests = 0
-    const model = createVercelGateway({
-      fetch: async () => {
-        requests += 1
-        return sseResponse([])
-      },
-    })("creator/model", { capabilities: { nativeStructuredOutput } })
-    await expect(
-      model.stream(
-        request({
-          responseFormat: {
-            type: "json",
-            name: "answer",
-            schema: nativeStructuredOutput
-              ? { ...answerOutput().schema, additionalProperties: true }
-              : answerOutput().schema,
-          },
-        })
-      )
-    ).rejects.toMatchObject({
-      name: "UnsupportedModelFeatureError",
-      reason: nativeStructuredOutput ? "unsupported-schema" : "unsupported-model",
-    })
-    expect(requests).toBe(0)
-  })
+  test.each([false, true])(
+    "rejects unsupported structured output before inference (native: %s)",
+    async (nativeStructuredOutput) => {
+      let requests = 0
+      const model = createVercelGateway({
+        fetch: async () => {
+          requests += 1
+          return sseResponse([])
+        },
+      })("creator/model", { capabilities: { nativeStructuredOutput } })
+      await expect(
+        model.stream(
+          request({
+            responseFormat: {
+              type: "json",
+              name: "answer",
+              schema: nativeStructuredOutput
+                ? { ...answerOutput().schema, additionalProperties: true }
+                : answerOutput().schema,
+            },
+          })
+        )
+      ).rejects.toMatchObject({
+        name: "UnsupportedModelFeatureError",
+        reason: nativeStructuredOutput ? "unsupported-schema" : "unsupported-model",
+      })
+      expect(requests).toBe(0)
+    }
+  )
 
   test.each<JsonObject>([
     { ...answerOutput().schema, type: "string" },

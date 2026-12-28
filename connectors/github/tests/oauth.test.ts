@@ -18,7 +18,7 @@ import {
   seedConnectorActors,
 } from "../../../packages/core/tests/connector-connections.fixture"
 import { createAppInstallationTokenSource } from "../src/app-auth"
-import { type GitHubConnector, type GitHubOAuthConnector, github } from "../src/github"
+import { github, type GitHubConnector, type GitHubOAuthConnector } from "../src/github"
 import { githubOAuth } from "../src/sandbox"
 import type { GitHubOAuthOptions } from "../src/types/options"
 

@@ -42,14 +42,8 @@ export type {
   ExecutionObjectSet,
   ObjectsRuntime,
 } from "../objects/execution"
-export type {
-  PipelineRunsRuntime,
-  PipelinesRuntime,
-} from "../pipelines/execution"
-export type {
-  ProjectionRunsRuntime,
-  ProjectionsRuntime,
-} from "../projections/execution"
+export type { PipelineRunsRuntime, PipelinesRuntime } from "../pipelines/execution"
+export type { ProjectionRunsRuntime, ProjectionsRuntime } from "../projections/execution"
 export type { Sixb } from "../runtime/sixb"
 export type { AgentThreadRecord, ListAgentThreadsResult } from "../storage/agents"
 export type { SyncRunsRuntime, SyncsRuntime } from "../syncs/execution"

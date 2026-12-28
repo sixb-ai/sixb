@@ -16,11 +16,7 @@ import type {
 } from "./common"
 
 export type LinkedinAdAccountStatus =
-  | "ACTIVE"
-  | "CANCELED"
-  | "DRAFT"
-  | "PENDING_DELETION"
-  | "REMOVED"
+  "ACTIVE" | "CANCELED" | "DRAFT" | "PENDING_DELETION" | "REMOVED"
 
 export type LinkedinAdAccountType = "BUSINESS" | "ENTERPRISE"
 
@@ -84,11 +80,7 @@ export interface LinkedinAdAccountSearchOptions {
 }
 
 export type LinkedinAdAccountUserRole =
-  | "VIEWER"
-  | "CREATIVE_MANAGER"
-  | "CAMPAIGN_MANAGER"
-  | "ACCOUNT_MANAGER"
-  | "ACCOUNT_BILLING_ADMIN"
+  "VIEWER" | "CREATIVE_MANAGER" | "CAMPAIGN_MANAGER" | "ACCOUNT_MANAGER" | "ACCOUNT_BILLING_ADMIN"
 
 export interface LinkedinAdAccountUser {
   readonly account: LinkedinSponsoredAccountUrn
@@ -119,13 +111,7 @@ export type LinkedinCampaignObjectiveType = LinkedinExtensibleString<
 >
 
 export type LinkedinCampaignGroupStatus =
-  | "ACTIVE"
-  | "ARCHIVED"
-  | "CANCELED"
-  | "DRAFT"
-  | "PAUSED"
-  | "PENDING_DELETION"
-  | "REMOVED"
+  "ACTIVE" | "ARCHIVED" | "CANCELED" | "DRAFT" | "PAUSED" | "PENDING_DELETION" | "REMOVED"
 
 export interface LinkedinBudgetOptimization {
   readonly bidStrategy?: "MAXIMUM_DELIVERY" | "MANUAL" | "COST_CAP"
@@ -344,13 +330,7 @@ export interface LinkedinCampaignSearchOptions {
 }
 
 export type LinkedinCreativeStatus =
-  | "ACTIVE"
-  | "PAUSED"
-  | "DRAFT"
-  | "ARCHIVED"
-  | "CANCELED"
-  | "PENDING_DELETION"
-  | "REMOVED"
+  "ACTIVE" | "PAUSED" | "DRAFT" | "ARCHIVED" | "CANCELED" | "PENDING_DELETION" | "REMOVED"
 
 export interface LinkedinEventAdContent {
   readonly post: LinkedinUrn

@@ -32,8 +32,7 @@ export interface AceIotGatewayListOptions extends AceIotPageOptions {
 }
 
 export interface AceIotGatewayListAllOptions
-  extends AceIotGatewayListOptions,
-    AceIotListAllOptions {}
+  extends AceIotGatewayListOptions, AceIotListAllOptions {}
 
 /** Writable gateway fields. `hw_type` and `software_type` are read-only upstream. */
 export interface AceIotGatewayInput {

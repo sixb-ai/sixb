@@ -243,11 +243,7 @@ export interface ConsumeConnectorAuthorizationAttemptInput {
 }
 
 export type ConnectorAuthorizationStatus =
-  | "pending_selection"
-  | "active"
-  | "needs_reauthorization"
-  | "revocation_pending"
-  | "revoked"
+  "pending_selection" | "active" | "needs_reauthorization" | "revocation_pending" | "revoked"
 
 export type ConnectorCredentialMutationKind = "refresh" | "reauthorization" | "revocation"
 export type ConnectorCredentialMutationPhase = "prepared" | "executing" | "result_staged"
@@ -337,8 +333,7 @@ export interface ConnectorCredentialMutationFence {
   readonly mutationId: string
 }
 
-export interface MarkConnectorCredentialMutationExecutingInput
-  extends ConnectorCredentialMutationFence {
+export interface MarkConnectorCredentialMutationExecutingInput extends ConnectorCredentialMutationFence {
   readonly holderId: string
 }
 
@@ -347,16 +342,14 @@ export interface RenewConnectorCredentialMutationInput extends ConnectorCredenti
   readonly leaseDurationMs: number
 }
 
-export interface StageConnectorCredentialMutationCredentialsInput
-  extends ConnectorCredentialMutationFence {
+export interface StageConnectorCredentialMutationCredentialsInput extends ConnectorCredentialMutationFence {
   readonly holderId: string
   readonly credentials: SealedConnectorCredential
   readonly credentialExpiresAt?: Date
   readonly scopes: readonly string[]
 }
 
-export interface StageConnectorCredentialMutationRevocationInput
-  extends ConnectorCredentialMutationFence {
+export interface StageConnectorCredentialMutationRevocationInput extends ConnectorCredentialMutationFence {
   readonly holderId: string
 }
 
@@ -370,8 +363,7 @@ export interface RecoverExpiredConnectorCredentialMutationInput {
   readonly authorizationId: string
 }
 
-export interface MarkConnectorAuthorizationNeedsReauthorizationInput
-  extends ConnectorCredentialMutationFence {}
+export interface MarkConnectorAuthorizationNeedsReauthorizationInput extends ConnectorCredentialMutationFence {}
 
 export interface FinalizeConnectorReauthorizationInput extends ConnectorCredentialMutationFence {
   readonly accounts: readonly ConnectorAccountCandidate[]

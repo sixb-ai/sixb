@@ -1,6 +1,6 @@
 import type { FileUploadProgress } from "@sixb/client"
 import { useUploadFile } from "@sixb/client/hooks"
-import { type FileRef, fileNameFor, isFileRef } from "@sixb/core/blob-storage"
+import { fileNameFor, type FileRef, isFileRef } from "@sixb/core/blob-storage"
 import { Button } from "@sixb/ui/components"
 import { cn } from "@sixb/ui/lib/utils"
 import { CheckCircle2, FileIcon, FileUp, Loader2, X } from "lucide-react"

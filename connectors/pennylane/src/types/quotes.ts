@@ -140,11 +140,10 @@ export interface PennylaneCreateQuoteProductLineInput extends PennylaneCreateQuo
   readonly product_id: number
 }
 
-export interface PennylaneCreateQuoteCustomLineInput
-  extends Omit<
-    PennylaneCreateQuoteLineBase,
-    "label" | "raw_currency_unit_price" | "unit" | "vat_rate"
-  > {
+export interface PennylaneCreateQuoteCustomLineInput extends Omit<
+  PennylaneCreateQuoteLineBase,
+  "label" | "raw_currency_unit_price" | "unit" | "vat_rate"
+> {
   readonly product_id?: never
   readonly label: string
   readonly raw_currency_unit_price: string
@@ -153,8 +152,7 @@ export interface PennylaneCreateQuoteCustomLineInput
 }
 
 export type PennylaneCreateQuoteLineInput =
-  | PennylaneCreateQuoteProductLineInput
-  | PennylaneCreateQuoteCustomLineInput
+  PennylaneCreateQuoteProductLineInput | PennylaneCreateQuoteCustomLineInput
 
 export interface PennylaneCreateQuoteInput {
   readonly date: string

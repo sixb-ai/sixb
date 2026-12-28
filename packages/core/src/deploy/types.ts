@@ -75,19 +75,10 @@ export type DeployHttpServiceName = "web"
 export type DeploySingletonServiceName = "orchestrator"
 
 export type DeployServiceName =
-  | DeployHttpServiceName
-  | DeploySingletonServiceName
-  | "agents"
-  | "workers"
+  DeployHttpServiceName | DeploySingletonServiceName | "agents" | "workers"
 
 export type DeployWorkerType =
-  | "sync"
-  | "pipeline"
-  | "projection"
-  | "workflow"
-  | "lake"
-  | "render"
-  | "branches"
+  "sync" | "pipeline" | "projection" | "workflow" | "lake" | "render" | "branches"
 
 export interface DeployServicesConfig {
   readonly web?: boolean | DeployHttpServiceConfig

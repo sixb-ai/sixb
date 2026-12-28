@@ -2,12 +2,7 @@ import type { ProjectMarkTimestamp } from "./common"
 
 /** `company` is a CRM company and `workforce` a team of an opportunity or a project. */
 export type ProjectMarkWebhookResourceType =
-  | "contact"
-  | "opportunity"
-  | "companyProject"
-  | "company"
-  | "workforce"
-  | "professional"
+  "contact" | "opportunity" | "companyProject" | "company" | "workforce" | "professional"
 
 export type ProjectMarkWebhookEvent = "create" | "update" | "delete"
 

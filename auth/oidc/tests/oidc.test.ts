@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { defineGroup, type GroupDefinition } from "@sixb/core"
 import type { CompleteAuthSessionInput } from "@sixb/core/storage"
 import { InMemoryAuthStorage } from "@sixb/core/storage"
-import { type OidcClientAdapter, type OidcOptions, type OidcTokenResponse, oidc } from "../src"
+import { oidc, type OidcClientAdapter, type OidcOptions, type OidcTokenResponse } from "../src"
 
 const projectId = "project-a"
 

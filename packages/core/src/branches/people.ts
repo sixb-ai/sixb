@@ -1,5 +1,5 @@
 import { agentRunConversation } from "../agents/participants"
-import { AuthorizationError, assertAuthorized } from "../authorization"
+import { assertAuthorized, AuthorizationError } from "../authorization"
 import type { ExecutionContext } from "../execution"
 import { resolveRuntimeAuthorization } from "../execution/authorization"
 import type { AuthorizablePrincipal } from "../execution/types"

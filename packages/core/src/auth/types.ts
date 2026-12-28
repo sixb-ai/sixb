@@ -104,11 +104,7 @@ export interface InvitationRecipientInput {
 }
 
 export type InvitationRecipientStatus =
-  | "allowed"
-  | "invalid_email"
-  | "disallowed_domain"
-  | "suspended_user"
-  | "rate_limited"
+  "allowed" | "invalid_email" | "disallowed_domain" | "suspended_user" | "rate_limited"
 
 export interface InvitationRecipientResult {
   readonly status: InvitationRecipientStatus
@@ -650,12 +646,10 @@ export interface AuthenticatedServiceAccountAccessTokenSession {
 export type AuthSessionResult = UnauthenticatedAuthSession | AuthenticatedAuthSession
 
 export type AuthenticatedUserRequestSession =
-  | AuthenticatedAuthSession
-  | AuthenticatedUserAccessTokenSession
+  AuthenticatedAuthSession | AuthenticatedUserAccessTokenSession
 
 export type AuthenticatedRequestAuthSession =
-  | AuthenticatedUserRequestSession
-  | AuthenticatedServiceAccountAccessTokenSession
+  AuthenticatedUserRequestSession | AuthenticatedServiceAccountAccessTokenSession
 
 export type AuthRequestResult = UnauthenticatedAuthSession | AuthenticatedRequestAuthSession
 

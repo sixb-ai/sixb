@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import {
   type CreateInstagramContainerInput,
+  meta,
   MetaApiError,
   type MetaClient,
   type MetaConnectorOptions,
-  meta,
 } from "../src"
 
 const originalFetch = globalThis.fetch

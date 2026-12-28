@@ -38,7 +38,8 @@ export class SqliteAgentThreadReadStore implements AgentThreadReadStore {
           // Never backwards: another device that read further keeps its place. Looking always
           // counts, so `read_at` moves even when the place does not. ISO strings sort as times.
           this.db
-            .query(`
+            .query(
+              `
               INSERT INTO agent_thread_reads (
                 project_id,
                 thread_id,
@@ -50,7 +51,8 @@ export class SqliteAgentThreadReadStore implements AgentThreadReadStore {
               ON CONFLICT (project_id, thread_id, principal_type, principal_id) DO UPDATE SET
                 through_seq = MAX(agent_thread_reads.through_seq, excluded.through_seq),
                 read_at = MAX(agent_thread_reads.read_at, excluded.read_at)
-            `)
+            `
+            )
             .run(
               input.projectId,
               input.threadId,
@@ -103,7 +105,8 @@ export class SqliteAgentThreadReadStore implements AgentThreadReadStore {
     threadIds: readonly string[]
   ): AgentThreadReadState[] {
     const rows = this.db
-      .query(`
+      .query(
+        `
         SELECT
           place.thread_id,
           place.head_seq,
@@ -139,7 +142,8 @@ export class SqliteAgentThreadReadStore implements AgentThreadReadStore {
           WHERE thread.project_id = ?2
             AND thread.id IN (SELECT value FROM json_each(?3))
         ) AS place
-      `)
+      `
+      )
       .all(principalId, projectId, JSON.stringify(threadIds)) as AgentThreadReadStateRow[]
 
     return rows.map((row) => ({

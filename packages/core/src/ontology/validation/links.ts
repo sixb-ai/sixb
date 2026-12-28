@@ -1,5 +1,5 @@
-import type { JsonValue } from "../../json"
 import type { ObjectLink, ValueType } from ".."
+import type { JsonValue } from "../../json"
 import { OntologyValidationError } from "../errors"
 import type { ObjectTypeWithPropertyTokens } from "../tokens"
 import { normalizeObjectProperties } from "./normalize"

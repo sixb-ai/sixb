@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { type AdmitWebhookRunInput, admitWebhookRun } from "@sixb/core/internal/webhooks"
+import { admitWebhookRun, type AdmitWebhookRunInput } from "@sixb/core/internal/webhooks"
 import type { PostgresStorage } from "../src"
 import { createTestStorage, disposeTestStorage } from "./helpers"
 

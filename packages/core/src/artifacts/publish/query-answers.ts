@@ -3,8 +3,8 @@ import { ObjectQueryExecutionError } from "../../objects/query/errors"
 import type { ArtifactVersionRecord } from "../../storage/artifacts/types"
 import { ArtifactRequestError } from "../errors"
 import {
-  type ArtifactQueryResult,
   artifactQueryName,
+  type ArtifactQueryResult,
   DOCUMENT_HOLDER_QUERY,
   isArtifactQueryName,
 } from "../queries"

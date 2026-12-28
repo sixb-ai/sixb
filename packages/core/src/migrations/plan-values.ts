@@ -16,7 +16,7 @@ import {
   namedGroupIds,
 } from "../ontology/group-ref"
 import type { OntologyDefinitionCatalog } from "../ontology/registry"
-import { type UniqueValueKind, uniquePropertiesOf, uniqueValueKey } from "../ontology/unique-values"
+import { uniquePropertiesOf, uniqueValueKey, type UniqueValueKind } from "../ontology/unique-values"
 import type { MaterializationObjectState, StoredSourceObjectAssertion } from "../storage/ontology"
 import {
   type CompiledMigrationSteps,

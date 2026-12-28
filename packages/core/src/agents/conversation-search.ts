@@ -15,7 +15,7 @@ import type {
   SearchAgentTurnVectorsResult,
 } from "../storage/agents"
 import { AgentRequestError } from "./errors"
-import { type AgentRunConversationStorage, agentRunConversation } from "./participants"
+import { agentRunConversation, type AgentRunConversationStorage } from "./participants"
 import type { AgentThreadAccessRule, AgentThreadView } from "./thread-access"
 import { agentTurnVectorConfiguration } from "./turn-vectors/configuration"
 import { TURN_CHUNK_MAX_CHARS } from "./turn-vectors/turns"

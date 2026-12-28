@@ -11,7 +11,7 @@
 import { client, objectFileContentUrl } from "@sixb/client"
 import { listObjectTypesOptions, useUser } from "@sixb/client/hooks"
 import type { UserRef } from "@sixb/core"
-import { type FileRef, fileNameFor, isFileRef } from "@sixb/core/blob-storage"
+import { fileNameFor, type FileRef, isFileRef } from "@sixb/core/blob-storage"
 import { Avatar, AvatarFallback, AvatarImage } from "@sixb/ui/components"
 import {
   defineMessages,

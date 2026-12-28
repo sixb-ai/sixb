@@ -55,9 +55,7 @@ import type {
 } from "./types"
 
 type GrantInput<TDefinition, TTarget extends BreadthTarget> =
-  | TDefinition
-  | readonly TDefinition[]
-  | BreadthSelector<TTarget>
+  TDefinition | readonly TDefinition[] | BreadthSelector<TTarget>
 
 const VIEW_TARGETS = ["object", "dataset"] as const
 const RUN_TARGETS = ["workflow", "sync", "pipeline"] as const

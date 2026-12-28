@@ -5,8 +5,8 @@ import {
   defineObjectType,
   link,
   OntologyRegistry,
-  type Property,
   prop,
+  type Property,
 } from "../src"
 import { planPendingSteps } from "../src/migrations/pending"
 import type { MigrationDefinition } from "../src/migrations/types"

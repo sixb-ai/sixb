@@ -14,7 +14,7 @@ import {
 } from "@sixb/client/hooks"
 import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react"
-import { createLiveRunState, type LiveRunState, liveRunReducer } from "../live-run"
+import { createLiveRunState, liveRunReducer, type LiveRunState } from "../live-run"
 import type { AgentChild } from "./interpret"
 
 /** How often a list is read again while one of its children waits on its turn to continue. */

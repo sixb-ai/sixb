@@ -4,9 +4,9 @@ import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import {
-  type CreateSixbOptions,
   col,
   createSixb,
+  type CreateSixbOptions,
   defineAction,
   defineConnector,
   defineDataset,
@@ -347,14 +347,14 @@ describe("createSixb", () => {
     kind: string
     options: Partial<CreateSixbOptions>
     message: string
-  }[])("rejects an explicit $kind whose id a discovered one already uses", async ({
-    options,
-    message,
-  }) => {
-    await expect(
-      createSixb({ projectRoot: project, ...options, ...createTestRuntimeDeps() })
-    ).rejects.toThrow(message)
-  })
+  }[])(
+    "rejects an explicit $kind whose id a discovered one already uses",
+    async ({ options, message }) => {
+      await expect(
+        createSixb({ projectRoot: project, ...options, ...createTestRuntimeDeps() })
+      ).rejects.toThrow(message)
+    }
+  )
 
   test("merges explicit ontologies with discovered ones", async () => {
     const projectRoot = await mkdtemp(join(tmpdir(), "sixb-core-create-sixb-ontology-"))

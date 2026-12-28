@@ -1,9 +1,9 @@
 import { listObjectTypesOptions, searchObjectsOptions, useUploadFile } from "@sixb/client/hooks"
 import {
   type AgentContextEntryInput,
-  type AgentContextInput,
   agentContextFingerprint,
   agentContextIdentity,
+  type AgentContextInput,
   MAX_AGENT_CONTEXT_ENTRIES,
   MAX_AGENT_CONTEXT_LABEL_LENGTH,
 } from "@sixb/core/agents/context"
@@ -69,9 +69,9 @@ import { readRecentContext, rememberContext } from "../utils/recent-context"
 import { ComposerAddMenu } from "./composer-add-menu"
 import {
   builtInCommands,
+  commandQuery,
   type ComposerCommand,
   ComposerCommandList,
-  commandQuery,
   matchCommands,
 } from "./composer-commands"
 import { ComposerPlace } from "./composer-place"
@@ -423,14 +423,12 @@ export const Composer = memo(function Composer({
     })
     const recent = recentContext
       .filter((entry) => offered(entry.context))
-      .map(
-        (entry): ContextPickerResult => ({
-          ...entry,
-          label: agentContextLabel(entry.context, unnamedContext),
-          kind: kindOf(entry.context),
-          section: "recent",
-        })
-      )
+      .map((entry): ContextPickerResult => ({
+        ...entry,
+        label: agentContextLabel(entry.context, unnamedContext),
+        kind: kindOf(entry.context),
+        section: "recent",
+      }))
     // A picked result keeps the label it was listed with, so its chip and its history entry show
     // what the user chose.
     const found = searching

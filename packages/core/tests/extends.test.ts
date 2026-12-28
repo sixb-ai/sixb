@@ -298,18 +298,18 @@ describe("link target validation", () => {
     ).toBeUndefined()
   })
 
-  test.each([
-    "upsertLink",
-    "removeLink",
-  ] as const)("%s rejects a target type outside the declared target", async (method) => {
-    const sixb = await runtime()
-    const error = await sixb.objects[method]("HVACEquipment", "hvac-1", "feeds", {
-      targetTypeId: "Location",
-      targetId: "loc-1",
-    }).catch((caught: unknown) => caught)
-    expect(error).toBeInstanceOf(OntologyValidationError)
-    expect(String(error)).toContain("must target 'Equipment'")
-  })
+  test.each(["upsertLink", "removeLink"] as const)(
+    "%s rejects a target type outside the declared target",
+    async (method) => {
+      const sixb = await runtime()
+      const error = await sixb.objects[method]("HVACEquipment", "hvac-1", "feeds", {
+        targetTypeId: "Location",
+        targetId: "loc-1",
+      }).catch((caught: unknown) => caught)
+      expect(error).toBeInstanceOf(OntologyValidationError)
+      expect(String(error)).toContain("must target 'Equipment'")
+    }
+  )
 })
 
 describe("upsert with inherited properties", () => {

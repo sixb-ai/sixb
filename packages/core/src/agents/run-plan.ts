@@ -354,17 +354,13 @@ export function readAgentRunDelegation(
   maxSteps = UNATTENDED_AGENT_MAX_STEPS
 ): AgentRunDelegation {
   return {
-    models: language.list().map(
-      ({ provider, modelId, tier, model }): AgentRunDelegationModel => ({
-        provider,
-        modelId,
-        ...(tier === undefined ? {} : { tier }),
-        definition: model.definition,
-        ...(model.defaultReasoning === undefined
-          ? {}
-          : { defaultReasoning: model.defaultReasoning }),
-      })
-    ),
+    models: language.list().map(({ provider, modelId, tier, model }): AgentRunDelegationModel => ({
+      provider,
+      modelId,
+      ...(tier === undefined ? {} : { tier }),
+      definition: model.definition,
+      ...(model.defaultReasoning === undefined ? {} : { defaultReasoning: model.defaultReasoning }),
+    })),
     defaultModel: { provider: language.default.provider, modelId: language.default.modelId },
     tiers: language.tiers,
     maxSteps,

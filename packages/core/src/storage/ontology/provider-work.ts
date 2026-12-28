@@ -30,12 +30,12 @@ import {
   type ExactTimeseriesPointWrite,
   type ExactUniqueValueClaim,
   type ExactUniqueValueWrite,
+  materializationApplyPhase,
   type MaterializationEventWorkRecord,
   type MaterializationPlanHeader,
   type MaterializationPlanWorkItem,
   type MaterializationPlanWorkRecord,
   type MaterializationWorkRecord,
-  materializationApplyPhase,
   type UniqueValueRef,
 } from "./materializations"
 import { assertTimestamp, invalidCorrelation } from "./provider-validation"

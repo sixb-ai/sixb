@@ -140,7 +140,9 @@ export function runBlobBranchesContractSuite<TStorage extends BlobStorage>(
     test("drop deletes what the branch wrote, and dropping twice does nothing", async () => {
       await withStorage(async (_main, branches) => {
         await branches.create("feature/drop")
-        const written = await (await branches.open("feature/drop")).put({
+        const written = await (
+          await branches.open("feature/drop")
+        ).put({
           body: encoder.encode("dropped with the branch"),
         })
 

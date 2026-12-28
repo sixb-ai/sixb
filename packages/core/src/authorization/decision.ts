@@ -64,8 +64,7 @@ interface AuthorizedRuntime {
 // the two can never drift. `kind` is the resolved-index key, so enforcement is
 // a direct lookup with no per-target dispatch.
 type Atom =
-  | { readonly kind: SingletonGrantKind }
-  | { readonly kind: TargetedGrantKind; readonly id: string }
+  { readonly kind: SingletonGrantKind } | { readonly kind: TargetedGrantKind; readonly id: string }
 
 function atomsFor(request: AuthzRequest): readonly Atom[] {
   switch (request.kind) {

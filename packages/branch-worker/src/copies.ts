@@ -17,8 +17,8 @@ import { reportBranchFailure } from "@sixb/core/internal/error-reporting"
 import { captureSixbFailure } from "@sixb/core/internal/errors"
 import {
   type Job,
-  JobWorker,
   jobHandlers,
+  JobWorker,
   putJobAgain,
   RetryLater,
 } from "@sixb/core/internal/workers"

@@ -1,4 +1,4 @@
-import { type BoardFramePatch, boardElement } from "@sixb/core/artifacts/live"
+import { boardElement, type BoardFramePatch } from "@sixb/core/artifacts/live"
 
 // What an element of a board's page holds in its start tag, read from the page's source as the
 // live document has it: its inline style, an image's picture and description. The properties

@@ -737,16 +737,14 @@ function activityEntries(visits: readonly VisitRow[], notes: readonly NoteRow[])
           ]
         : []),
     ]),
-    ...notes.map(
-      (note): TimelineEntry => ({
-        id: note.primaryId,
-        at: note.properties.recordedAt,
-        icon: FileText,
-        title: `${humanize(note.properties.noteType)} note`,
-        detail: note.properties.body,
-        source: note.links.visit?.properties.number,
-      })
-    ),
+    ...notes.map((note): TimelineEntry => ({
+      id: note.primaryId,
+      at: note.properties.recordedAt,
+      icon: FileText,
+      title: `${humanize(note.properties.noteType)} note`,
+      detail: note.properties.body,
+      source: note.links.visit?.properties.number,
+    })),
   ]
 }
 

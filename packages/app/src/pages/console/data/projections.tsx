@@ -10,7 +10,7 @@ import { useQuery } from "@tanstack/react-query"
 import { Activity, ArrowRight, Box, ChevronRight, Layers, Link2 } from "lucide-react"
 import { type ComponentType, type ReactNode, useMemo, useState } from "react"
 import { Link, useParams } from "react-router-dom"
-import { FolderContents, folderBack, noItems, useFolderBrowser } from "../../folders"
+import { folderBack, FolderContents, noItems, useFolderBrowser } from "../../folders"
 import { DetailFallback, SectionPage } from "../../section-page"
 import {
   apiErrorMessage,

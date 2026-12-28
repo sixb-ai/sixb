@@ -18,63 +18,63 @@ const deployment = {
 // Regression proof: expose options.definition on an unresolved Foundry binding again.
 // Sixb's resolver mistakes either explicit context limit for an offline-ready model,
 // and both generation resolution and worker admission fail before discovery runs.
-test.each([
-  "contextWindow",
-  "maxInputTokens",
-] as const)("Sixb resolves a cold Foundry binding with an explicit %s before worker admission", async (limit) => {
-  for (const worker of [false, true]) {
-    const calls: string[] = []
-    const foundry = createAzureAIFoundry({
-      endpoint,
-      apiKey: "key",
-      fetch: async (url) => {
-        calls.push(String(url))
-        return Response.json({ value: [deployment] })
-      },
-      catalog: {
-        fetch: async () => {
-          calls.push("catalog")
-          return Response.json({
-            azure: {
-              models: {
-                "future-model": {
-                  id: "future-model",
-                  modalities: { output: ["text"] },
-                  limit: { context: 100000, output: 1000 },
-                  tool_call: true,
-                  cost: { input: 1, output: 2 },
+test.each(["contextWindow", "maxInputTokens"] as const)(
+  "Sixb resolves a cold Foundry binding with an explicit %s before worker admission",
+  async (limit) => {
+    for (const worker of [false, true]) {
+      const calls: string[] = []
+      const foundry = createAzureAIFoundry({
+        endpoint,
+        apiKey: "key",
+        fetch: async (url) => {
+          calls.push(String(url))
+          return Response.json({ value: [deployment] })
+        },
+        catalog: {
+          fetch: async () => {
+            calls.push("catalog")
+            return Response.json({
+              azure: {
+                models: {
+                  "future-model": {
+                    id: "future-model",
+                    modalities: { output: ["text"] },
+                    limit: { context: 100000, output: 1000 },
+                    tool_call: true,
+                    cost: { input: 1, output: 2 },
+                  },
                 },
               },
-            },
-          })
+            })
+          },
         },
-      },
-    })
-    const binding = foundry("production", { definition: { [limit]: 64000, capabilities: {} } })
-    expect(calls).toEqual([])
-    // A worker gets the model its session pinned, then budgets it.
-    const prepared = worker
-      ? prepareAgentModel({ model: await resolveLanguageModel(binding) })
-      : undefined
-    const model = prepared?.model ?? (await resolveLanguageModel(binding))
-    expect(model.definition).toMatchObject({
-      modelId: "production",
-      [limit]: 64000,
-      maxOutputTokens: 1000,
-      capabilities: { localTools: true },
-    })
-    if (prepared)
-      expect(prepared.budget).toMatchObject(
-        limit === "contextWindow" ? { windowTokens: 64000 } : { inputBudgetTokens: 64000 }
-      )
-    expect(
-      model.costEstimator?.estimate({ usage: { inputTokens: 10, outputTokens: 2 } })
-    ).toMatchObject({ status: "rated" })
-    expect(calls).toEqual([`${endpoint}/deployments?api-version=v1`, "catalog"])
-    expect(binding.definition.contextWindow).toBeUndefined()
-    expect(binding.definition.maxInputTokens).toBeUndefined()
+      })
+      const binding = foundry("production", { definition: { [limit]: 64000, capabilities: {} } })
+      expect(calls).toEqual([])
+      // A worker gets the model its session pinned, then budgets it.
+      const prepared = worker
+        ? prepareAgentModel({ model: await resolveLanguageModel(binding) })
+        : undefined
+      const model = prepared?.model ?? (await resolveLanguageModel(binding))
+      expect(model.definition).toMatchObject({
+        modelId: "production",
+        [limit]: 64000,
+        maxOutputTokens: 1000,
+        capabilities: { localTools: true },
+      })
+      if (prepared)
+        expect(prepared.budget).toMatchObject(
+          limit === "contextWindow" ? { windowTokens: 64000 } : { inputBudgetTokens: 64000 }
+        )
+      expect(
+        model.costEstimator?.estimate({ usage: { inputTokens: 10, outputTokens: 2 } })
+      ).toMatchObject({ status: "rated" })
+      expect(calls).toEqual([`${endpoint}/deployments?api-version=v1`, "catalog"])
+      expect(binding.definition.contextWindow).toBeUndefined()
+      expect(binding.definition.maxInputTokens).toBeUndefined()
+    }
   }
-})
+)
 
 // Regression proof: run this file with the pre-refactor src files. The API-key
 // provider skips discovery and cannot resolve the alias, capabilities or prices.
@@ -361,15 +361,14 @@ test("takes apiKey or credential, not both", () => {
   expect(() => createAzureAIFoundry({ endpoint, credential: {} })).toThrow("getToken")
 })
 
-test.each([
-  "",
-  "/openai/v1",
-  "/api/projects/test/openai/v1",
-])("requires a project URL rather than a resource/inference URL (%s)", (path) => {
-  expect(() =>
-    createAzureAIFoundry({
-      endpoint: `https://resource.services.ai.azure.com${path}`,
-      apiKey: "key",
-    })
-  ).toThrow("project URL")
-})
+test.each(["", "/openai/v1", "/api/projects/test/openai/v1"])(
+  "requires a project URL rather than a resource/inference URL (%s)",
+  (path) => {
+    expect(() =>
+      createAzureAIFoundry({
+        endpoint: `https://resource.services.ai.azure.com${path}`,
+        apiKey: "key",
+      })
+    ).toThrow("project URL")
+  }
+)

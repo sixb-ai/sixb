@@ -775,8 +775,8 @@ function assignFocusLanes(
       })
     if (group.length === 0) continue
 
-    const otherRects = group.map(
-      (edge) => nodes.get(edge.source === focusId ? edge.target : edge.source)!
+    const otherRects = group.map((edge) =>
+      nodes.get(edge.source === focusId ? edge.target : edge.source)!
     )
     const left =
       side === 0

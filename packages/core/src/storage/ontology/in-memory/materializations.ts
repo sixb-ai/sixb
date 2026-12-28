@@ -68,9 +68,9 @@ import {
   beginMaterializationVectorChanges,
   duplicateMaterializationWork,
   endMaterializationApply,
-  type ProviderMaterializationTransactionLifecycle,
   prepareMaterializationStateRead,
   prepareMaterializationWork,
+  type ProviderMaterializationTransactionLifecycle,
   uniqueSorted,
 } from "../provider"
 import { assertFinalizationCorrelations } from "./materializations-finalization"
@@ -80,19 +80,19 @@ import {
   assertPageRows,
   compareEventWork,
   comparePlanWork,
-  type MaterializationPlanChunk,
   materializationChunkRows,
   materializationEventEntry,
+  type MaterializationPlanChunk,
   materializationPlanChunk,
   workUniquenessKey,
 } from "./materializations-work"
 import {
   commitKey,
   commitOriginKey,
+  idempotencyKey,
   type InMemoryExecutionReader,
   type InMemoryOntologyState,
   type InMemoryOntologyStorageTestHooks,
-  idempotencyKey,
   ontologyCommitOriginSelector,
   projectEntityKey,
 } from "./shared-state"
@@ -385,7 +385,7 @@ export class InMemoryOntologyMaterializationStorage implements OntologyMateriali
   async apply(input: ApplyMaterializationInput): Promise<AppliedMaterialization> {
     const session = this.requireSession(input.session)
     this.sealWork(session, (state) => beginMaterializationApply(state, input))
-    for (let start = 0; start < session.applyWork.length; ) {
+    for (let start = 0; start < session.applyWork.length;) {
       const phase = session.applyWork[start]!.applyPhase
       let end = start
       while (session.applyWork[end]?.applyPhase === phase) end += 1

@@ -2,15 +2,7 @@
 // reference's sidebar (`x-tagGroups`), and the order here is the sidebar's order.
 
 type OpenApiTagGroup =
-  | "Project"
-  | "Access"
-  | "Ontology"
-  | "Data"
-  | "Automation"
-  | "Agent"
-  | "Content"
-  | "AI"
-  | "Streams"
+  "Project" | "Access" | "Ontology" | "Data" | "Automation" | "Agent" | "Content" | "AI" | "Streams"
 
 interface OpenApiTag {
   readonly name: string

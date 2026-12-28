@@ -1,4 +1,4 @@
-import { type RestClient, readResponseBody, withQuery } from "@sixb/connector-rest"
+import { readResponseBody, type RestClient, withQuery } from "@sixb/connector-rest"
 import { UnipileApiError } from "./errors"
 import type { QueryParams, UnipileRequestMethod } from "./types"
 

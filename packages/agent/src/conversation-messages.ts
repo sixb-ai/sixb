@@ -6,7 +6,7 @@ import {
   type PreparedAgentAttachmentContext,
   toolResultAttachmentKey,
 } from "./attachments"
-import { type ConversationReaders, conversationAuthors } from "./message-authors"
+import { conversationAuthors, type ConversationReaders } from "./message-authors"
 import { userMessageTimes } from "./message-times"
 import { conversationPromptCaching } from "./prompt-cache"
 import type { LoadedAgentThreadModelContext } from "./thread-context"

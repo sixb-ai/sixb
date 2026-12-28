@@ -824,8 +824,7 @@ async function withAgentWsServer(
 ): Promise<void>
 async function withAgentWsServer(
   optionsOrRun:
-    | AgentWsServerOptions
-    | ((context: { baseUrl: string; sixb: SixbHost }) => Promise<void>),
+    AgentWsServerOptions | ((context: { baseUrl: string; sixb: SixbHost }) => Promise<void>),
   maybeRun?: (context: { baseUrl: string; sixb: SixbHost }) => Promise<void>
 ): Promise<void> {
   const options = typeof optionsOrRun === "function" ? {} : optionsOrRun

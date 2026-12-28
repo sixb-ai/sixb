@@ -35,14 +35,7 @@ export interface SixbApiRoute {
  * conversation's own copy of production, which nothing else reads.
  */
 export type AgentApiEffect =
-  | "read"
-  | "action"
-  | "workflow"
-  | "memory"
-  | "file"
-  | "model"
-  | "artifact"
-  | "branch"
+  "read" | "action" | "workflow" | "memory" | "file" | "model" | "artifact" | "branch"
 
 export const SIXB_API_ROUTES: readonly SixbApiRoute[] = [
   {

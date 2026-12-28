@@ -5,9 +5,9 @@ import {
   QuickBooksApiError,
   type QuickBooksCdcEntity,
   type QuickBooksClient,
+  quickbooksEventsWebhook,
   type QuickBooksRecurringTemplateType,
   type QuickBooksRevision,
-  quickbooksEventsWebhook,
 } from "../src"
 import { connect, required } from "./live"
 

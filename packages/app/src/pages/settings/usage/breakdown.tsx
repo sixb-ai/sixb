@@ -9,8 +9,8 @@ import type { Overview } from "./format"
 import { useAiUsageMessages } from "./messages"
 import { Segmented } from "./segmented"
 import {
-  type Aggregate,
   activeRange,
+  type Aggregate,
   apiFilters,
   cachedShare,
   colorOf,
@@ -22,10 +22,10 @@ import {
   otherModelColor,
   percent,
   priorRange,
-  type SpendFilters,
-  type SpendRange,
   sharePercent,
   signedMoney,
+  type SpendFilters,
+  type SpendRange,
 } from "./spend-model"
 
 type Lens = "model" | "source" | "person" | "kind"

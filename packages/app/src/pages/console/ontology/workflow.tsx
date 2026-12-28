@@ -12,6 +12,7 @@ import {
   Background,
   BackgroundVariant,
   Controls,
+  type Edge as XYEdge,
   type FitViewOptions,
   Handle,
   MiniMap,
@@ -26,7 +27,6 @@ import {
   useReactFlow,
   useStore,
   useStoreApi,
-  type Edge as XYEdge,
 } from "@xyflow/react"
 import {
   ArrowDownToLine,
@@ -70,9 +70,9 @@ import {
   fieldRecordSchema,
   useValueTypes,
   type ValueSchema,
+  valueSchema,
   ValueTree,
   type ValueTypeSchemas,
-  valueSchema,
   workflowRunFileLinks,
   workflowStepFileLinks,
 } from "../../values"
@@ -96,11 +96,11 @@ import {
   isActiveRunStatus,
   type WorkflowDetail,
   type WorkflowNode,
+  workflowNodeIoSchemas,
   type WorkflowNodeStatus,
   type WorkflowRunDetail,
   type WorkflowRunNode,
   type WorkflowRunStatus,
-  workflowNodeIoSchemas,
   workflowSchemas,
 } from "./workflows/utils"
 

@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from "bun:test"
 import {
-  type AgentApprovalCall,
   agent,
-  type CommandResult,
+  type AgentApprovalCall,
   can,
+  type CommandResult,
   defineAction,
   defineGroup,
   defineObjectType,
@@ -36,7 +36,7 @@ import { testStream, WorkerTestModel } from "../../agent/tests/worker-model-fixt
 import { AgentWorker } from "../src"
 import { startAgentRepairs } from "./agent-repairs"
 import { settleUnderFakeTime, underFakeTime } from "./fake-time"
-import { STATUS_SCRIPT, sandboxStatus } from "./sandbox-status"
+import { sandboxStatus, STATUS_SCRIPT } from "./sandbox-status"
 
 // A child asks its parent with ask: the parent's wait returns the question at once,
 // and message_agent answers it while the child waits. When the parent's turn ends first, the child

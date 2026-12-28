@@ -12,13 +12,13 @@ import {
   marked,
   pad,
   plural,
-  type Row,
   remedy,
+  type Row,
   rows,
-  type Status,
   screen,
   section,
   stack,
+  type Status,
   table,
   warnings as warningLines,
 } from "./layout"
@@ -274,14 +274,12 @@ export function deployChecksView({
   return screen(
     header("deploy check", location),
     rows(
-      checks.map(
-        (check): Row => ({
-          label: check.label,
-          value: check.detail,
-          status: CHECK_STATUS[check.status],
-          ...(check.remedy ? { remedy: check.remedy } : {}),
-        })
-      )
+      checks.map((check): Row => ({
+        label: check.label,
+        value: check.detail,
+        status: CHECK_STATUS[check.status],
+        ...(check.remedy ? { remedy: check.remedy } : {}),
+      }))
     ),
     blocking.length > 0
       ? headline("warn", `${name} · ${blocking.length} to fix before deploying`)

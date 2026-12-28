@@ -32,12 +32,14 @@ export class SqliteOntologyVectorStorage implements OntologyVectorStorage {
   ): Promise<readonly ObjectVectorState[]> {
     return this.runRootOperation(() => {
       const rows = this.db
-        .query<VectorMetadataRow, [string, string, string]>(`
+        .query<VectorMetadataRow, [string, string, string]>(
+          `
         SELECT profile, configuration, source, source_fingerprint, last_commit_id
         FROM object_vectors
         WHERE project_id = ? AND object_type_id = ? AND primary_id = ?
         ORDER BY profile
-      `)
+      `
+        )
         .all(input.projectId, input.ref.objectTypeId, input.ref.primaryId)
       return rows.map((row) => ({
         ref: { ...input.ref },
@@ -60,7 +62,8 @@ export class SqliteOntologyVectorStorage implements OntologyVectorStorage {
         .query<
           VectorMetadataRow & { object_type_id: string; primary_id: string },
           [string, string]
-        >(`
+        >(
+          `
         WITH requested AS (
           SELECT DISTINCT json_extract(value, '$.objectTypeId') AS object_type_id,
             json_extract(value, '$.primaryId') AS primary_id FROM json_each(?)
@@ -71,7 +74,8 @@ export class SqliteOntologyVectorStorage implements OntologyVectorStorage {
         WHERE stored.project_id = ? AND stored.object_type_id = requested.object_type_id
           AND stored.primary_id = requested.primary_id
         ORDER BY stored.object_type_id, stored.primary_id, stored.profile
-      `)
+      `
+        )
         .all(JSON.stringify(input.refs), input.projectId)
       return rows.map((row) => ({
         ref: { objectTypeId: row.object_type_id, primaryId: row.primary_id },
@@ -88,7 +92,8 @@ export class SqliteOntologyVectorStorage implements OntologyVectorStorage {
     this.assertSession(input.session, input.projectId)
     if (!input.entries.length) return
     const { changes } = this.db
-      .query(`
+      .query(
+        `
       DELETE FROM object_vectors WHERE rowid IN (
         SELECT stored.rowid FROM json_each(?) AS requested CROSS JOIN object_vectors AS stored
         WHERE stored.project_id = ? AND stored.object_type_id = json_extract(requested.value, '$.ref.objectTypeId')
@@ -96,7 +101,8 @@ export class SqliteOntologyVectorStorage implements OntologyVectorStorage {
           AND stored.profile = json_extract(requested.value, '$.profile')
           AND stored.last_commit_id = json_extract(requested.value, '$.expectedCommitId')
       )
-    `)
+    `
+      )
       .run(JSON.stringify(input.entries), input.projectId)
     if (changes !== input.entries.length) throw vectorConflict()
   }
@@ -109,13 +115,15 @@ export class SqliteOntologyVectorStorage implements OntologyVectorStorage {
     const changes =
       input.expectedCommitId === null
         ? this.db
-            .query(`
+            .query(
+              `
           INSERT INTO object_vectors (
             project_id, object_type_id, primary_id, profile,
             configuration, source, source_fingerprint, embedding, last_commit_id
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT (project_id, object_type_id, primary_id, profile) DO NOTHING
-        `)
+        `
+            )
             .run(
               input.projectId,
               value.ref.objectTypeId,
@@ -128,12 +136,14 @@ export class SqliteOntologyVectorStorage implements OntologyVectorStorage {
               value.lastCommitId
             ).changes
         : this.db
-            .query(`
+            .query(
+              `
           UPDATE object_vectors
           SET configuration = ?, source = ?, source_fingerprint = ?, embedding = ?, last_commit_id = ?
           WHERE project_id = ? AND object_type_id = ? AND primary_id = ?
             AND profile = ? AND last_commit_id = ?
-        `)
+        `
+            )
             .run(
               value.configuration,
               JSON.stringify(value.source),
@@ -158,11 +168,13 @@ export class SqliteOntologyVectorStorage implements OntologyVectorStorage {
   async remove(input: Parameters<OntologyVectorStorage["remove"]>[0]): Promise<void> {
     this.assertSession(input.session, input.projectId)
     const { changes } = this.db
-      .query(`
+      .query(
+        `
       DELETE FROM object_vectors
       WHERE project_id = ? AND object_type_id = ? AND primary_id = ?
         AND profile = ? AND last_commit_id = ?
-    `)
+    `
+      )
       .run(
         input.projectId,
         input.ref.objectTypeId,

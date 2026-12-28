@@ -3,9 +3,7 @@ import type { GitHubPage, GitHubPaginationOptions, GitHubRequestOptions } from "
 import type { GitHubIssue } from "./issues"
 
 export interface ListRelatedIssuesOptions
-  extends GitHubPaginationOptions,
-    GitHubRequestOptions,
-    GitHubBodyFormatOptions {}
+  extends GitHubPaginationOptions, GitHubRequestOptions, GitHubBodyFormatOptions {}
 
 export interface RepositorySubIssuesApi {
   /** List one page of an issue's sub-issues, in the order set on GitHub. */

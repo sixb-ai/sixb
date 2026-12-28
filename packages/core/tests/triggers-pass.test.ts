@@ -20,8 +20,8 @@ import { queueTestPipelineRun, startTestPipelineRun, startTestRun } from "@sixb/
 import { LakeChangeFeed } from "../src/maintenance/passes/lake-change-feed"
 import {
   type DatasetTrigger,
-  type TriggersPassInput,
   triggersPass,
+  type TriggersPassInput,
 } from "../src/maintenance/passes/triggers-pass"
 
 const INTERVAL_MS = 30_000

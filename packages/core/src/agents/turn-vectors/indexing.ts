@@ -379,7 +379,9 @@ export function createAgentTurnIndexing(runtime: SixbHostContext): AgentTurnInde
 
       let result: Awaited<ReturnType<EmbeddingModel["embed"]>>
       try {
-        result = await (await model).embed({
+        result = await (
+          await model
+        ).embed({
           texts,
           purpose: "document",
           signal: AbortSignal.any([job.signal, AbortSignal.timeout(INDEXING_EMBEDDING_TIMEOUT_MS)]),

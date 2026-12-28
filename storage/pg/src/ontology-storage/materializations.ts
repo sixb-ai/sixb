@@ -52,8 +52,8 @@ import { pipelined, runPgRepeatableReadTransaction } from "../transactions"
 import { listPgIncidentLinks } from "./incident-links"
 import { PgCommitLocks } from "./locks"
 import {
-  type PgMaterializationSessionState,
   PgMaterializationSessions,
+  type PgMaterializationSessionState,
   type PgOntologyTransactionContext,
 } from "./materialization-session"
 import { PgMaterializationStateReader } from "./materialization-state"

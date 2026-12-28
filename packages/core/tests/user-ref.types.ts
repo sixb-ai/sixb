@@ -1,7 +1,7 @@
 import {
-  type CurrentUserRef,
   col,
   currentUser,
+  type CurrentUserRef,
   defineAction,
   defineDataset,
   defineObjectType,

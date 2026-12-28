@@ -17,8 +17,8 @@ import {
   type AgentRunFinishReason,
   type AgentRunRecord,
   type AppendAgentMessageInput,
-  type ConversationAgentRunRecord,
   coerceAgentRunFinishReason,
+  type ConversationAgentRunRecord,
 } from "@sixb/core/storage"
 import { stepAskedUser } from "./ask-tool"
 import { createAgentContextGuard } from "./context-guard"

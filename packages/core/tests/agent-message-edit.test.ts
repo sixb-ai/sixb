@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { AgentRequestError, agent, can, defineGroup, defineRole, SixbHost } from "../src"
+import { agent, AgentRequestError, can, defineGroup, defineRole, SixbHost } from "../src"
 import { createAgentRunExecutionToken } from "../src/agents/ids"
 import { readAgentTurnHistory } from "../src/agents/run-turn"
 import { projectAgentThreadModelContext } from "../src/agents/thread-context-projection"

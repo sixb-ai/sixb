@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { constants, generateKeyPairSync, verify } from "node:crypto"
-import { MicrosoftAuthError, MicrosoftConfigurationError, microsoft } from "../src"
+import { microsoft, MicrosoftAuthError, MicrosoftConfigurationError } from "../src"
 import {
   apiError,
   CLIENT_ID,
-  CONTEXT,
   connect,
+  CONTEXT,
   discovery,
   json,
   mockFetch,

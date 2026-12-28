@@ -15,9 +15,7 @@ export type GitHubPullRequestState = "open" | "closed" | "all"
 export type GitHubPullRequestSort = "created" | "updated" | "popularity" | "long-running"
 
 export interface ListPullRequestsOptions
-  extends GitHubPaginationOptions,
-    GitHubRequestOptions,
-    GitHubBodyFormatOptions {
+  extends GitHubPaginationOptions, GitHubRequestOptions, GitHubBodyFormatOptions {
   /** Defaults to `open`. */
   readonly state?: GitHubPullRequestState
   /** Only pull requests from this branch, as `user:ref-name` or `organization:ref-name`. */
@@ -60,13 +58,7 @@ export interface GitHubPullRequestRequestedTeam {
  * and `unknown` while GitHub computes it.
  */
 export type GitHubPullRequestMergeableState =
-  | "clean"
-  | "dirty"
-  | "blocked"
-  | "behind"
-  | "unstable"
-  | "draft"
-  | "unknown"
+  "clean" | "dirty" | "blocked" | "behind" | "unstable" | "draft" | "unknown"
 
 export interface GitHubPullRequest {
   readonly id: number
@@ -124,11 +116,7 @@ export interface GitHubPullRequestDetail extends GitHubPullRequest {
 }
 
 export type GitHubPullRequestReviewState =
-  | "APPROVED"
-  | "CHANGES_REQUESTED"
-  | "COMMENTED"
-  | "DISMISSED"
-  | "PENDING"
+  "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED" | "DISMISSED" | "PENDING"
 
 export interface GitHubPullRequestReview {
   readonly id: number
@@ -146,8 +134,7 @@ export interface GitHubPullRequestReview {
 }
 
 export interface ListPullRequestReviewsOptions
-  extends GitHubPaginationOptions,
-    GitHubRequestOptions {}
+  extends GitHubPaginationOptions, GitHubRequestOptions {}
 
 /** How a review is submitted. */
 export type GitHubPullRequestReviewEvent = "APPROVE" | "REQUEST_CHANGES" | "COMMENT"
@@ -227,17 +214,13 @@ export interface GitHubPullRequestComment {
 }
 
 export interface ListPullRequestFilesOptions
-  extends GitHubPaginationOptions,
-    GitHubRequestOptions {}
+  extends GitHubPaginationOptions, GitHubRequestOptions {}
 
 export interface ListPullRequestCommitsOptions
-  extends GitHubPaginationOptions,
-    GitHubRequestOptions {}
+  extends GitHubPaginationOptions, GitHubRequestOptions {}
 
 export interface ListPullRequestCommentsOptions
-  extends GitHubPaginationOptions,
-    GitHubRequestOptions,
-    GitHubBodyFormatOptions {
+  extends GitHubPaginationOptions, GitHubRequestOptions, GitHubBodyFormatOptions {
   readonly sort?: "created" | "updated"
   readonly direction?: GitHubSortDirection
   /** Only comments updated after this time, so a sync reads just what changed. */

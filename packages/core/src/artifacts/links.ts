@@ -138,7 +138,7 @@ async function listLinkGrants(
   if (!storage) return []
 
   const grants: ShareGrantRecord[] = []
-  for (let offset = 0; ; ) {
+  for (let offset = 0; ;) {
     const page = await storage.list({
       projectId,
       definitionId: ARTIFACT_LINK_DEFINITION_ID,

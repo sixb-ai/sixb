@@ -1,6 +1,6 @@
 import {
-  type DecimalValue,
   decimal,
+  type DecimalValue,
   defineObjectType,
   defineValueType,
   type FileRef,

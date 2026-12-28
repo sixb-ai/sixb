@@ -22,8 +22,10 @@ import {
  * `GET /numbers` and `/numbers/{id}` — the numbers CTM gives out to track where calls come from.
  * A call's `tracking_number_id` points here.
  */
-export interface TrackingNumbersResource
-  extends CtmReadMethods<CtmRecord, CtmTrackingNumberListOptions> {
+export interface TrackingNumbersResource extends CtmReadMethods<
+  CtmRecord,
+  CtmTrackingNumberListOptions
+> {
   /** `GET /numbers/{id}/dial_routes` — where the number sends its calls. */
   dialRoutes(trackingNumberId: CtmId): Promise<CtmObject>
 }

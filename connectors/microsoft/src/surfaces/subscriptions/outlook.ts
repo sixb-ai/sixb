@@ -1,3 +1,4 @@
+import { subscriptionsResource } from "."
 import type { ClientStateSource } from "../../client-state"
 import { MicrosoftConfigurationError } from "../../errors"
 import type { MicrosoftHttp } from "../../http"
@@ -8,7 +9,6 @@ import type {
   SubscriptionEnsureInput,
   SubscriptionEnsureResult,
 } from "../../types/subscriptions"
-import { subscriptionsResource } from "."
 
 // Outlook messages, events and contacts share this limit; generic renewals leave it to Graph.
 const OUTLOOK_MAX_LIFETIME_MS = 10_080 * 60_000

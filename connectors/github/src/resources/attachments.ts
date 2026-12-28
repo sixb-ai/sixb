@@ -2,8 +2,8 @@ import type { GitHubHttpContext } from "../http"
 import { githubWebHost, readContent } from "../http"
 import type {
   GitHubAttachment,
-  GitHubAttachmentSource,
   GitHubAttachmentsApi,
+  GitHubAttachmentSource,
 } from "../types/attachments"
 import type { GitHubRequestOptions } from "../types/common"
 

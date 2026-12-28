@@ -224,12 +224,7 @@ export type FleetioCommentableType =
   | "WorkOrder"
 
 export type FleetioDocumentableType =
-  | "ServiceEntry"
-  | "FuelEntry"
-  | "Issue"
-  | "WorkOrder"
-  | "ExpenseEntry"
-  | "Vehicle"
+  "ServiceEntry" | "FuelEntry" | "Issue" | "WorkOrder" | "ExpenseEntry" | "Vehicle"
 
 /** A Document */
 export interface FleetioDocument {

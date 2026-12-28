@@ -8,6 +8,7 @@ import {
   BackgroundVariant,
   BaseEdge,
   Controls,
+  type Edge as XYEdge,
   EdgeLabelRenderer,
   type EdgeProps,
   type EdgeTypes,
@@ -24,7 +25,6 @@ import {
   useEdgesState,
   useNodesState,
   useReactFlow,
-  type Edge as XYEdge,
 } from "@xyflow/react"
 import { Maximize2, Network, Search, X } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"

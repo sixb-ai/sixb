@@ -3,8 +3,7 @@ import { type FileHandle, open } from "node:fs/promises"
 import { SEARCH_LIMITS } from "./request"
 
 export type FileText =
-  | { readonly text: string }
-  | { readonly skipped: "binary" | "too_large" | "unreadable" }
+  { readonly text: string } | { readonly skipped: "binary" | "too_large" | "unreadable" }
 
 /** A read that knows what it will hold before it holds it. */
 export interface PendingRead<R> {

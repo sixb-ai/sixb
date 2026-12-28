@@ -22,8 +22,8 @@ import {
 } from "@sixb/core/lake-storage"
 import type { DuckLakeStorageOptions } from "../types"
 import {
-  type ApplyDatasetRowsResult,
   applyDatasetRowsFromRelation,
+  type ApplyDatasetRowsResult,
   assertDatasetWriteMode,
 } from "./dataset-row-commit"
 import { findDatasetColumnTypeForDuckDbSql } from "./duckdb-column-types"

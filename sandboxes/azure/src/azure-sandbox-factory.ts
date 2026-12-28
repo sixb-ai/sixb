@@ -6,11 +6,11 @@ import {
   type ParamsConfig,
   type Sandbox,
   type SandboxConfig,
+  sandboxConfig,
+  sandboxCreationEnvironment,
   SandboxError,
   type SandboxFactory,
   type SandboxSessionOptions,
-  sandboxConfig,
-  sandboxCreationEnvironment,
 } from "@sixb/core/sandboxes"
 import {
   type AzureCreateRequest,
@@ -39,9 +39,9 @@ const AUTO_SUSPEND_SECONDS = 300
 const AUTO_DELETE_SECONDS = 24 * 60 * 60
 
 /** Ephemeral Azure provider with validated creation-time egress and supervised workloads. */
-export class AzureSandboxFactory<const TParams extends ParamsConfig = Record<never, never>>
-  implements SandboxFactory<TParams>
-{
+export class AzureSandboxFactory<
+  const TParams extends ParamsConfig = Record<never, never>,
+> implements SandboxFactory<TParams> {
   /** A root forwarder in the guest adds them; the supervisor runs commands as uid 65534. */
   readonly supportsRequestCredentials = true
   readonly configuration: SandboxConfig<TParams>

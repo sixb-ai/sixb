@@ -269,14 +269,14 @@ describe("toVercelNetworkPolicy", () => {
   })
 
   // Remove the wildcard check in toVercelNetworkPolicy to watch this test fail.
-  test.each([
-    "https://*",
-    "https://*.npmjs.org",
-  ])("rejects a wildcard target, which Vercel would read as every matching domain: %p", (origin) => {
-    expect(() =>
-      toVercelNetworkPolicy({ mode: "restricted", allow: [{ name: "any", origin }] })
-    ).toThrow("uses a wildcard host")
-  })
+  test.each(["https://*", "https://*.npmjs.org"])(
+    "rejects a wildcard target, which Vercel would read as every matching domain: %p",
+    (origin) => {
+      expect(() =>
+        toVercelNetworkPolicy({ mode: "restricted", allow: [{ name: "any", origin }] })
+      ).toThrow("uses a wildcard host")
+    }
+  )
 
   test("rejects plain HTTP hostname targets because Vercel domain filtering is TLS-only", () => {
     expect(() =>

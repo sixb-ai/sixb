@@ -123,8 +123,10 @@ test("SQLite storage removes a link's source rows in batches that each start aft
     }
 
     const left = db
-      .query(`SELECT source_primary_id AS id, link_id AS link FROM ontology_source_rows
-        ORDER BY source_primary_id, link_id`)
+      .query(
+        `SELECT source_primary_id AS id, link_id AS link FROM ontology_source_rows
+        ORDER BY source_primary_id, link_id`
+      )
       .all()
     expect(left).toEqual(["s-1", "s-2", "s-3", "s-4", "s-5"].map((id) => ({ id, link: "depot" })))
     expect(lane.counts.sources).toBe(7)

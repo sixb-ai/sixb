@@ -3,8 +3,8 @@ import type { OntologyDefinitionCatalog } from "../../ontology/registry"
 import type { TypeShapeChange } from "../../ontology/type-shapes"
 import {
   UNIQUE_VALUE_KEY_VERSION,
-  type UniquePropertyDefinition,
   uniquePropertiesOf,
+  type UniquePropertyDefinition,
   uniqueValueKey,
 } from "../../ontology/unique-values"
 import type {

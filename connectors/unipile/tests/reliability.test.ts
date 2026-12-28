@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, jest, setSystemTime, test } from "bun:test"
 import type { UnipileClient, UnipileConnectorOptions } from "../src"
-import { UnipileApiError, unipile } from "../src"
+import { unipile, UnipileApiError } from "../src"
 import {
   CONTEXT,
   createTestClient,

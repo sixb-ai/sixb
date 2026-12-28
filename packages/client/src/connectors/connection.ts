@@ -56,12 +56,7 @@ export type ConnectorConnectionStatus =
   | "error"
 
 export type ConnectorConnectionOperation =
-  | "load"
-  | "resume"
-  | "connect"
-  | "select_account"
-  | "disconnect"
-  | "revoke"
+  "load" | "resume" | "connect" | "select_account" | "disconnect" | "revoke"
 
 export interface ConnectorConnectionFailure {
   readonly operation: ConnectorConnectionOperation

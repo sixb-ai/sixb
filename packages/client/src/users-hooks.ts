@@ -1,5 +1,5 @@
 import type { GroupRef, GroupReference, UserRef } from "@sixb/core"
-import { queryOptions, type UseQueryResult, useQuery } from "@tanstack/react-query"
+import { queryOptions, useQuery, type UseQueryResult } from "@tanstack/react-query"
 import { useSixbProviderClient } from "./client-provider"
 import { listUsersQueryKey } from "./generated/@tanstack/react-query.gen"
 import type { Client } from "./generated/client"

@@ -179,7 +179,8 @@ export function runLogStorageContractSuite<TStorage extends LogStorageContractSt
         expect(messagesOf(await read(storage))).toEqual(["new-1", "new-2"])
         expect(messagesOf(await tail(storage, { limit: 2 }))).toEqual(["new-1", "new-2"])
         expect(await storage.logs.trim({ projectId, ...NO_LIMIT, ...limit })).toBe(0)
-      }))
+      })
+    )
 
     // Reproduce: read from the oldest line left when a cursor is older; the gap goes unsaid.
     test("a cursor whose next lines were trimmed has expired, either way", () =>
@@ -209,23 +210,19 @@ export function runLogStorageContractSuite<TStorage extends LogStorageContractSt
         expect(messagesOf(await read(storage, { after: end }))).toEqual(["3"])
       }))
 
-    test.each([
-      "1234-0",
-      "e1.1",
-      "l1.1.1",
-      "l1.x",
-      "l1.999999",
-      "",
-    ])("a cursor it did not give has expired: %p", (cursor) =>
-      withStorage(async (storage) => {
-        await append(storage, [logged("1")])
-        expect(await failure(read(storage, { after: cursor }))).toBeInstanceOf(
-          StorageCursorExpiredError
-        )
-        expect(await failure(tail(storage, { before: cursor }))).toBeInstanceOf(
-          StorageCursorExpiredError
-        )
-      }))
+    test.each(["1234-0", "e1.1", "l1.1.1", "l1.x", "l1.999999", ""])(
+      "a cursor it did not give has expired: %p",
+      (cursor) =>
+        withStorage(async (storage) => {
+          await append(storage, [logged("1")])
+          expect(await failure(read(storage, { after: cursor }))).toBeInstanceOf(
+            StorageCursorExpiredError
+          )
+          expect(await failure(tail(storage, { before: cursor }))).toBeInstanceOf(
+            StorageCursorExpiredError
+          )
+        })
+    )
 
     // Reproduce: write lines in the transaction under way; the failure takes its explanation away.
     test("lines logged during a transaction stay when it rolls back", () =>

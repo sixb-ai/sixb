@@ -20,10 +20,7 @@ export class AuthRuntimeError extends Error {
 
 /** Why a strategy refused someone who authenticated. Each is something a person can act on. */
 export type SignInRefusalReason =
-  | "not_invited"
-  | "suspended"
-  | "domain_not_allowed"
-  | "no_trusted_address"
+  "not_invited" | "suspended" | "domain_not_allowed" | "no_trusted_address"
 
 /**
  * Thrown by a strategy that refuses a sign-in for a known reason. The sign-in page tells the

@@ -144,9 +144,7 @@ export interface UnipileNewRelationWebhookEvent {
 }
 
 export type UnipileWebhookEvent =
-  | UnipileMessageWebhookEvent
-  | UnipileAccountStatusWebhookEvent
-  | UnipileNewRelationWebhookEvent
+  UnipileMessageWebhookEvent | UnipileAccountStatusWebhookEvent | UnipileNewRelationWebhookEvent
 
 export interface UnipileEventContext {
   readonly event: UnipileWebhookEvent

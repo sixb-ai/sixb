@@ -15,9 +15,9 @@
 import type { ConnectorContext } from "@sixb/core"
 import {
   GOOGLE_ADS_SCOPE,
+  googleAds,
   type GoogleAdsManagedCustomer,
   type GoogleAuthOptions,
-  googleAds,
 } from "../src"
 
 const developerToken = process.env.GOOGLE_ADS_DEVELOPER_TOKEN

@@ -11,8 +11,8 @@ import type {
 import type { ConnectorCredentialCodec } from "./credential-codec"
 import {
   assertCredentialMutationOperationActive,
-  type ConnectorCredentialMutationCoordinator,
   connectorAuthorizationStatusError,
+  type ConnectorCredentialMutationCoordinator,
 } from "./credential-mutations"
 import { withConnectorStorageBoundary } from "./storage-boundary"
 import {

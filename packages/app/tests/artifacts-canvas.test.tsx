@@ -19,8 +19,8 @@ import { frameLinkKey } from "../src/artifacts/frame"
 import {
   ItemTile,
   LiveBoard,
-  LiveBoardsProvider,
   liveBoards,
+  LiveBoardsProvider,
   MAX_LIVE_BOARDS,
 } from "../src/artifacts/renderers/canvas/board"
 import { BoardFocus, followedArrow } from "../src/artifacts/renderers/canvas/focus"

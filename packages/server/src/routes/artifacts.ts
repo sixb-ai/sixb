@@ -27,16 +27,16 @@ import {
 import {
   artifactHasLink,
   boardPreview,
-  boardPreviewStatuses,
   boardPreviews,
+  boardPreviewStatuses,
   boardsReadLiveData,
   checkArtifactFiles,
   documentPdfKey,
   playTogether,
   prepareArtifactCheck,
-  type VideoStill,
   videoPoster,
   videoSceneStills,
+  type VideoStill,
 } from "@sixb/core/internal/artifacts/publish"
 import type {
   ArtifactAccessEntry,

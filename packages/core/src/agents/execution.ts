@@ -1,6 +1,6 @@
 import { getCallerArtifacts } from "../artifacts/caller"
 import { principalsEqual, type UserPrincipal } from "../auth"
-import { AuthorizationError, assertAuthorized, isRuntimeAllowed } from "../authorization"
+import { assertAuthorized, AuthorizationError, isRuntimeAllowed } from "../authorization"
 import type { BlobStorage } from "../blob-storage/types"
 import { isSixbError } from "../errors/internal"
 import type { AuthorizablePrincipal, ExecutionContext } from "../execution"
@@ -44,8 +44,8 @@ import {
   isAwaitingApprovalRun,
   leastApprovalModeAllowing,
   listTurnApprovals,
-  type ResolvedAgentApprovalMode,
   resolveAgentApprovalMode,
+  type ResolvedAgentApprovalMode,
   resumedApprovalMode,
   stopAgentTurn,
   threadHoldsPausedTurn,
@@ -59,8 +59,8 @@ import {
 } from "./children"
 import {
   type AgentThreadSearchResult,
-  type SearchAgentThreadsInput,
   searchAgentThreads,
+  type SearchAgentThreadsInput,
 } from "./conversation-search"
 import { AgentRequestError } from "./errors"
 import { forkAgentThread } from "./fork"
@@ -68,25 +68,25 @@ import { createAgentThreadId, createAgentThreadSandboxName } from "./ids"
 import { type AgentMemoryRuntime, createAgentMemoryRuntime } from "./memory-execution"
 import { createTurnModelRouter } from "./model-routing"
 import {
-  type AgentThreadParticipantInput,
   addAgentThreadParticipants,
+  type AgentThreadParticipantInput,
   removeAgentThreadParticipant,
 } from "./participants"
 import { registerAgentQueuedTurn } from "./queued-turn"
 import {
   type AgentQueuedTurnStart,
   assertComputerPlaceRequest,
-  type EditAgentMessageInput,
   editAgentMessage,
-  type PromoteAgentInboxItemInput,
+  type EditAgentMessageInput,
   promoteAgentInboxItem,
+  type PromoteAgentInboxItemInput,
+  requestAgentRun,
   type RequestAgentRunInput,
   type RequestAgentRunResult,
-  requestAgentRun,
   resumeAgentTurn,
   retryAgentRun,
-  type SendAgentMessageInput,
   sendAgentMessage,
+  type SendAgentMessageInput,
   startQueuedAgentTurnFromInbox,
   withdrawAgentInboxItem,
 } from "./request"
@@ -95,10 +95,10 @@ import { normalizeSandboxBinding } from "./sandbox"
 import { publishAgentThreadMoved } from "./streams/protocol"
 import { listSubagentThreadRuns } from "./subagent-runs"
 import {
+  agentRunEndedShort,
   type AgentThreadLastRunView,
   type AgentThreadReadView,
   type AgentThreadView,
-  agentRunEndedShort,
   agentThreadViews,
   assertConversationThread,
   createAgentThreadAccessRule,

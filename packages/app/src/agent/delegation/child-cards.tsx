@@ -5,7 +5,7 @@ import type { LiveRunState } from "../live-run"
 import { useObservedThread } from "../observed-thread"
 import { ChildGroup } from "./child-group"
 import { useDelegationCards } from "./context"
-import { type AgentChild, activeRun, type SpawnedChild, type ThreadDelegation } from "./interpret"
+import { activeRun, type AgentChild, type SpawnedChild, type ThreadDelegation } from "./interpret"
 import { type ChildModel, childModel } from "./model"
 import {
   type ChildrenSource,

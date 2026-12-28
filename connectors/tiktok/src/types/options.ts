@@ -40,6 +40,4 @@ export interface TiktokAdsConnectorOptions extends TiktokConnectorOptionsBase {
 }
 
 export type TiktokConnectorOptions =
-  | TiktokDisplayConnectorOptions
-  | TiktokOrganicConnectorOptions
-  | TiktokAdsConnectorOptions
+  TiktokDisplayConnectorOptions | TiktokOrganicConnectorOptions | TiktokAdsConnectorOptions

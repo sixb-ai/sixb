@@ -43,7 +43,7 @@ import { createObjectSet } from "./sdk"
 import type { ListObjectsParams } from "./service"
 import * as objectService from "./service"
 import { getLatestTelemetryPoint, getTelemetryHistoryBatch } from "./telemetry"
-import { type RetryFailedVectorsInput, retryFailedVectors } from "./vectors/retry"
+import { retryFailedVectors, type RetryFailedVectorsInput } from "./vectors/retry"
 
 export interface ExecutionObjectOperations {
   listTypes(): readonly ObjectTypeWithPropertyTokens[]
@@ -88,8 +88,9 @@ export interface ExecutionObjectOperations {
   ): Promise<void>
 }
 
-export interface ExecutionObjectByIdHandle<TObjectType extends ObjectTypeWithPropertyTokens>
-  extends ObjectReadByIdHandle<TObjectType> {
+export interface ExecutionObjectByIdHandle<
+  TObjectType extends ObjectTypeWithPropertyTokens,
+> extends ObjectReadByIdHandle<TObjectType> {
   vector: ObjectByIdHandle<TObjectType>["vector"]
   requestAction: ObjectByIdHandle<TObjectType>["requestAction"]
   link: ObjectByIdHandle<TObjectType>["link"]
@@ -99,8 +100,9 @@ export interface ExecutionObjectByIdHandle<TObjectType extends ObjectTypeWithPro
   telemetry: ObjectByIdHandle<TObjectType>["telemetry"]
 }
 
-export interface ExecutionObjectSet<TObjectType extends ObjectTypeWithPropertyTokens>
-  extends ObjectReadSet<TObjectType> {
+export interface ExecutionObjectSet<
+  TObjectType extends ObjectTypeWithPropertyTokens,
+> extends ObjectReadSet<TObjectType> {
   requestAction: ObjectSet<TObjectType>["requestAction"]
   upsert: ObjectSet<TObjectType>["upsert"]
   upsertLink: ObjectSet<TObjectType>["upsertLink"]

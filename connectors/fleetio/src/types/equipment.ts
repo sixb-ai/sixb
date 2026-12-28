@@ -22,12 +22,7 @@ import type {
 } from "./shared"
 
 export type FleetioVehicleOwnershipResponse =
-  | "Owned"
-  | "Leased"
-  | "Rented"
-  | "Customer"
-  | "Financed"
-  | "Rent To Own"
+  "Owned" | "Leased" | "Rented" | "Customer" | "Financed" | "Rent To Own"
 
 /** A Vehicle */
 export interface FleetioEmbeddedVehicle {

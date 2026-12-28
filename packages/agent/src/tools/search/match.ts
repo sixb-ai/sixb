@@ -223,7 +223,7 @@ function isLineBreakOrControl(code: number): boolean {
 function hasLineOver(text: string, length: number): boolean {
   if (text.length <= length) return false
 
-  for (let start = 0; start <= text.length; ) {
+  for (let start = 0; start <= text.length;) {
     const newline = text.indexOf("\n", start)
     const end = newline < 0 ? text.length : newline
     if (end - start > length) return true

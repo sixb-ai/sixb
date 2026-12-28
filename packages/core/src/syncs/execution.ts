@@ -11,7 +11,7 @@ import type {
 import { createSyncAccountsRuntime, type SyncAccountsRuntime } from "./accounts"
 import { type SyncConnections, visibleSyncConnectionIds } from "./connections"
 import { SyncValidationError } from "./errors"
-import { type RequestSyncRunInput, requestSyncRun, type SyncRunRequestResults } from "./request"
+import { requestSyncRun, type RequestSyncRunInput, type SyncRunRequestResults } from "./request"
 import type { SyncDefinition } from "./types"
 
 /**

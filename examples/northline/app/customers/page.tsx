@@ -140,8 +140,9 @@ export default function CustomersPage() {
             {totalAtRisk > 0 ? (
               <>
                 {" "}
-                <span className="font-medium text-foreground tabular-nums">{totalAtRisk}</span> open{" "}
-                {totalAtRisk === 1 ? "case is" : "cases are"} at risk.
+                <span className="font-medium text-foreground tabular-nums">
+                  {totalAtRisk}
+                </span> open {totalAtRisk === 1 ? "case is" : "cases are"} at risk.
               </>
             ) : null}
           </>

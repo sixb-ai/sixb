@@ -15,12 +15,12 @@ import {
   explainProperty,
   hiddenSteps,
   type ObjectLineage,
+  projectionOpens,
   type ProjectionSource,
   type PropertyLineage,
-  projectionOpens,
   resolutionOf,
-  type TelemetrySource,
   telemetryProjection,
+  type TelemetrySource,
 } from "./model"
 import { RequesterLine, useRequesterName } from "./requester"
 import { TrailStep } from "./trail-step"

@@ -134,8 +134,7 @@ function videoSource(input: { readonly video_url?: string; readonly upload_type?
 
 function validateTags(
   tags:
-    | readonly { readonly username: string; readonly x?: number; readonly y?: number }[]
-    | undefined,
+    readonly { readonly username: string; readonly x?: number; readonly y?: number }[] | undefined,
   image: boolean
 ): void {
   if (tags === undefined) return

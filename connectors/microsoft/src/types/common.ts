@@ -20,8 +20,10 @@ export interface MicrosoftConnectorOptions {
 }
 
 /** Connections people make with their own accounts. */
-export interface MicrosoftOAuthConnectorOptions
-  extends Omit<MicrosoftConnectorOptions, "auth" | "onEvent"> {
+export interface MicrosoftOAuthConnectorOptions extends Omit<
+  MicrosoftConnectorOptions,
+  "auth" | "onEvent"
+> {
   readonly auth: { readonly oauth: MicrosoftOAuthOptions }
   /**
    * Runs inside Sixb's webhook execution with the connections of the person whose subscription

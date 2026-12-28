@@ -42,32 +42,32 @@ describe("an in-process run session", () => {
   })
 
   // Reproduce: schedule no look in `watchAgentRunCancel`. The run goes on until its lease is renewed.
-  test.each([
-    "run-1",
-    "parent-run",
-  ])("is cancelled within two seconds by another process no broker is shared with, through %s", async (cancelledId) => {
-    const { host, storage, run } = await seedAgentRun("run-1")
-    const parent = await seedAgentRun("parent-run", storage)
-    await claimAgentRun(parent.host, { run: parent.run, leaseExpiresAt: LEASE })
+  test.each(["run-1", "parent-run"])(
+    "is cancelled within two seconds by another process no broker is shared with, through %s",
+    async (cancelledId) => {
+      const { host, storage, run } = await seedAgentRun("run-1")
+      const parent = await seedAgentRun("parent-run", storage)
+      await claimAgentRun(parent.host, { run: parent.run, leaseExpiresAt: LEASE })
 
-    jest.useFakeTimers()
-    const session = await claimAgentRun(host, {
-      run,
-      leaseExpiresAt: LEASE,
-      cancelWith: ["parent-run"],
-    })
-    if (!session) throw new Error("Expected the run to be claimed.")
-    const elsewhere = { ...host, broker: new InMemoryBroker(), storage: storage.agents }
-    await requestAgentRunCancel(elsewhere, cancelledId)
-    expect(session.cancelled.aborted).toBe(false)
+      jest.useFakeTimers()
+      const session = await claimAgentRun(host, {
+        run,
+        leaseExpiresAt: LEASE,
+        cancelWith: ["parent-run"],
+      })
+      if (!session) throw new Error("Expected the run to be claimed.")
+      const elsewhere = { ...host, broker: new InMemoryBroker(), storage: storage.agents }
+      await requestAgentRunCancel(elsewhere, cancelledId)
+      expect(session.cancelled.aborted).toBe(false)
 
-    const cancelled = new Promise<void>((resolve) =>
-      session.cancelled.addEventListener("abort", () => resolve(), { once: true })
-    )
-    jest.advanceTimersByTime(2_000)
-    await cancelled
-    await session.close()
-  })
+      const cancelled = new Promise<void>((resolve) =>
+        session.cancelled.addEventListener("abort", () => resolve(), { once: true })
+      )
+      jest.advanceTimersByTime(2_000)
+      await cancelled
+      await session.close()
+    }
+  )
 
   test("retries a transient storage failure, and gives up after 850ms", async () => {
     const { host, storage, run } = await seedAgentRun()

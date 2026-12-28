@@ -7,13 +7,7 @@ import { PREFIX } from "./util"
  * or rerank deployment lists no capabilities, or `chat_completion`, like a language model.
  */
 export type FoundryKind =
-  | "language"
-  | "embedding"
-  | "decision"
-  | "transcription"
-  | "reranking"
-  | "speech"
-  | "image"
+  "language" | "embedding" | "decision" | "transcription" | "reranking" | "speech" | "image"
 
 export const KIND_BINDINGS: Readonly<Record<FoundryKind, string>> = {
   language: "foundry() or foundry.chat()",

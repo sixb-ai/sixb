@@ -32,8 +32,8 @@ export class SqliteVectorIndexingStorage implements OntologyVectorIndexingStorag
           `DELETE FROM object_vector_indexing WHERE project_id = ? AND object_type_id = ? AND primary_id = ?`
         )
         .run(input.projectId, ref.objectTypeId, ref.primaryId)
-    const insert =
-      this.db.query(`INSERT INTO object_vector_indexing (project_id, id, object_type_id, primary_id, profile, batch_id, request, status, available_at, dispatch_at)
+    const insert = this.db
+      .query(`INSERT INTO object_vector_indexing (project_id, id, object_type_id, primary_id, profile, batch_id, request, status, available_at, dispatch_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
       ON CONFLICT (project_id, object_type_id, primary_id, profile) DO UPDATE SET id = excluded.id, batch_id = excluded.batch_id, request = excluded.request, status = 'pending', available_at = excluded.available_at, dispatch_at = excluded.dispatch_at, values_json = NULL, error = NULL`)
     for (const { batchId, ...request } of input.requests)
@@ -87,9 +87,11 @@ export class SqliteVectorIndexingStorage implements OntologyVectorIndexingStorag
   async getBatch(input: Parameters<OntologyVectorIndexingStorage["getBatch"]>[0]) {
     return this.run(() =>
       this.db
-        .query<WorkRow, [string, string]>(`
+        .query<WorkRow, [string, string]>(
+          `
       SELECT batch_id, request, status, available_at, values_json, error FROM object_vector_indexing
-      WHERE project_id = ? AND batch_id = ? ORDER BY id`)
+      WHERE project_id = ? AND batch_id = ? ORDER BY id`
+        )
         .all(input.projectId, input.batchId)
         .map(decode)
     )
@@ -98,10 +100,12 @@ export class SqliteVectorIndexingStorage implements OntologyVectorIndexingStorag
   async getBatchMember(input: Parameters<OntologyVectorIndexingStorage["getBatchMember"]>[0]) {
     return this.run(() => {
       const row = this.db
-        .query<WorkRow, [string, string, string, string, string]>(`
+        .query<WorkRow, [string, string, string, string, string]>(
+          `
         SELECT batch_id, request, status, available_at, values_json, error
         FROM object_vector_indexing WHERE project_id = ? AND object_type_id = ?
-        AND primary_id = ? AND profile = ? AND batch_id = ?`)
+        AND primary_id = ? AND profile = ? AND batch_id = ?`
+        )
         .get(
           input.projectId,
           input.ref.objectTypeId,

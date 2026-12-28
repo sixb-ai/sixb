@@ -33,11 +33,11 @@ import {
   type Principal,
 } from "@sixb/core/storage"
 import type { Elysia } from "elysia"
-import { ZodError, z } from "zod"
+import { z, ZodError } from "zod"
 import { accessTokenSecurityRequirement } from "../auth/access-token-boundary"
 import {
-  type RequestAuthState,
   requestActor,
+  type RequestAuthState,
   requestAuthState,
   requireRequestSixb,
 } from "../auth/scope"

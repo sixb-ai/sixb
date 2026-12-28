@@ -2,7 +2,7 @@ import { type ConnectorConnectionMetadata, isOAuthConnectorDefinition } from "..
 import type { ExecutionContext } from "../execution"
 import type { SixbRuntimeContext } from "../runtime/types"
 import type { SyncRunRecord } from "../storage/sync-runs"
-import { mayRunConnection, type SyncConnections, seesConnection } from "./connections"
+import { mayRunConnection, seesConnection, type SyncConnections } from "./connections"
 import type { SyncDefinition } from "./types"
 
 /** One connected account of an OAuth connector, and how each of its syncs last ran. */

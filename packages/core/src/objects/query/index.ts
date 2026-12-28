@@ -18,12 +18,7 @@ export type {
   QueryExecutorOptions,
   ReadableObjectTypes,
 } from "./executor"
-export {
-  countObjects,
-  executeObjectQuery,
-  existsObjects,
-  facetObjects,
-} from "./executor"
+export { countObjects, executeObjectQuery, existsObjects, facetObjects } from "./executor"
 export type {
   ObjectQueryExplainNode,
   ObjectQueryExplainOptions,
@@ -63,10 +58,7 @@ export type {
   QueryScalarKind,
 } from "./ir"
 export { linkEndpointObjectTypeIds } from "./link-endpoints"
-export type {
-  ExecuteObjectQueryLinksInput,
-  ExecuteObjectQueryLinksResult,
-} from "./links"
+export type { ExecuteObjectQueryLinksInput, ExecuteObjectQueryLinksResult } from "./links"
 export { executeObjectQueryLinks } from "./links"
 export { normalizeObjectQuery, normalizeObjectQueryPredicate } from "./normalize"
 export type {

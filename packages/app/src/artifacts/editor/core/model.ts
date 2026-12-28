@@ -434,7 +434,7 @@ function findDiffEnd(
 ): { a: number; b: number } | null {
   let posA = startA
   let posB = startB
-  for (let indexA = a.childCount, indexB = b.childCount; ; ) {
+  for (let indexA = a.childCount, indexB = b.childCount; ;) {
     if (indexA === 0 || indexB === 0) return indexA === indexB ? null : { a: posA, b: posB }
     indexA -= 1
     indexB -= 1
@@ -1120,7 +1120,7 @@ export class ResolvedPos {
     const path: (Node | number)[] = []
     let start = 0
     let parentOffset = pos
-    for (let node = doc; ; ) {
+    for (let node = doc; ;) {
       const { index, offset } = node.content.findIndex(parentOffset)
       const rest = parentOffset - offset
       path.push(node, index, start + offset)

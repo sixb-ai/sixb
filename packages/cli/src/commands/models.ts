@@ -10,8 +10,7 @@ export const MODEL_KINDS = ["language", "image", "video", "speech", "transcripti
 export type ModelKind = (typeof MODEL_KINDS)[number]
 
 type TokenPrice =
-  | string
-  | { readonly default: string; readonly tiers: readonly { readonly price: string }[] }
+  string | { readonly default: string; readonly tiers: readonly { readonly price: string }[] }
 type VariantPrice =
   | string
   | {

@@ -31,8 +31,7 @@ export interface AceIotHawkeConfigListOptions extends AceIotPageOptions {
 }
 
 export interface AceIotHawkeConfigListAllOptions
-  extends AceIotHawkeConfigListOptions,
-    AceIotListAllOptions {}
+  extends AceIotHawkeConfigListOptions, AceIotListAllOptions {}
 
 export interface AceIotHawkeConfigOptions {
   readonly hash?: string

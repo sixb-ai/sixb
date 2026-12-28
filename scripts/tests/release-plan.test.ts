@@ -3,8 +3,8 @@ import type { PublishablePackage } from "../publishable-packages"
 import {
   createPackageReleasePlan,
   type PackageRegistryState,
-  type PublishedPackageManifest,
   packageReleaseId,
+  type PublishedPackageManifest,
 } from "../release-plan"
 
 function stub(

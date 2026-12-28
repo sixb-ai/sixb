@@ -16,8 +16,7 @@ export interface AgentRunScopeHost {
 
 /** A conversation turn or a child inherits its requester's authority; a workflow node is managed. */
 export type AgentRunScopeAuthority =
-  | { readonly type: "inherited" }
-  | { readonly type: "managed"; readonly actorId: string }
+  { readonly type: "inherited" } | { readonly type: "managed"; readonly actorId: string }
 
 /** What an Agent run's work is bound to: its own execution, with its current grants. */
 export interface AgentRunExecutionScope {

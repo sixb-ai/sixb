@@ -26,8 +26,8 @@ import {
   canonicalJson,
   linkRefFromColumns,
   objectRefFromColumns,
-  type SqliteOntologySourceRow,
   sourceRecord,
+  type SqliteOntologySourceRow,
 } from "./shared"
 
 interface SourceOwner {

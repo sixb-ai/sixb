@@ -23,9 +23,9 @@ import {
 } from "@sixb/core/internal/agents"
 import {
   SandboxNotRunningError,
+  sandboxProjectDirectory,
   SandboxRequestRefusedError,
   SandboxStateUnavailableError,
-  sandboxProjectDirectory,
 } from "@sixb/core/sandboxes"
 import type {
   AgentThreadRecord,

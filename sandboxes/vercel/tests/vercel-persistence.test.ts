@@ -34,17 +34,17 @@ describe("Vercel named persistence", () => {
     }
   })
 
-  test.each([
-    "setup",
-    "session configuration",
-  ])("a failed %s stops the obtained session without deleting saved state", async (phase) => {
-    const f = fixture(phase === "setup" ? ["prepare-once"] : undefined)
-    // The transport rejects commands, exercising setup failure through the real SDK.
-    if (phase !== "setup") f.failNetwork()
-    await expect(f.factory.create({ persistence: { name: "workspace-1" } })).rejects.toThrow()
-    expect(f.requests.some((request) => request.path.includes("session-1/stop"))).toBe(true)
-    expect(f.requests.some((request) => request.method === "DELETE")).toBe(false)
-  })
+  test.each(["setup", "session configuration"])(
+    "a failed %s stops the obtained session without deleting saved state",
+    async (phase) => {
+      const f = fixture(phase === "setup" ? ["prepare-once"] : undefined)
+      // The transport rejects commands, exercising setup failure through the real SDK.
+      if (phase !== "setup") f.failNetwork()
+      await expect(f.factory.create({ persistence: { name: "workspace-1" } })).rejects.toThrow()
+      expect(f.requests.some((request) => request.path.includes("session-1/stop"))).toBe(true)
+      expect(f.requests.some((request) => request.method === "DELETE")).toBe(false)
+    }
+  )
 
   test("applies initial credentials before clone without persisting them in creation defaults", async () => {
     // Regression proof: omit requestCredentials in bindPersistentSandbox's initial update.
@@ -94,22 +94,17 @@ describe("Vercel named persistence", () => {
     expect(f.requests).toHaveLength(0)
   })
 
-  test.each([
-    null,
-    false,
-    true,
-    {},
-    { name: "" },
-    { name: 42 },
-    { name: "x", expiration: 100 },
-  ])("rejects malformed persistence before provisioning: %j", async (persistence) => {
-    const f = fixture()
-    // Exercise JavaScript callers; removing validation must fail without making a real request.
-    await expect(
-      f.factory.create({ persistence } as unknown as CreateSandboxOptions)
-    ).rejects.toThrow()
-    expect(f.requests).toHaveLength(0)
-  })
+  test.each([null, false, true, {}, { name: "" }, { name: 42 }, { name: "x", expiration: 100 }])(
+    "rejects malformed persistence before provisioning: %j",
+    async (persistence) => {
+      const f = fixture()
+      // Exercise JavaScript callers; removing validation must fail without making a real request.
+      await expect(
+        f.factory.create({ persistence } as unknown as CreateSandboxOptions)
+      ).rejects.toThrow()
+      expect(f.requests).toHaveLength(0)
+    }
+  )
 
   test("resume rejects creation options, including a typed create-options variable", async () => {
     const f = fixture()
@@ -210,15 +205,18 @@ describe("Vercel named persistence", () => {
   test.each([
     [404, "not_found"],
     [410, "snapshot_not_found"],
-  ] as const)("missing state (%s/%s) never creates or deletes a replacement", async (status, code) => {
-    const f = fixture()
-    f.setError(status, code)
-    await expect(f.factory.resume("workspace-1")).rejects.toBeInstanceOf(
-      SandboxStateUnavailableError
-    )
-    expect(f.requests).toHaveLength(1)
-    expect(f.requests[0].method).toBe("GET")
-  })
+  ] as const)(
+    "missing state (%s/%s) never creates or deletes a replacement",
+    async (status, code) => {
+      const f = fixture()
+      f.setError(status, code)
+      await expect(f.factory.resume("workspace-1")).rejects.toBeInstanceOf(
+        SandboxStateUnavailableError
+      )
+      expect(f.requests).toHaveLength(1)
+      expect(f.requests[0].method).toBe("GET")
+    }
+  )
 
   test.each([
     [403, "forbidden"],

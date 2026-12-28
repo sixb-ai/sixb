@@ -3,8 +3,7 @@ import type { ActionDefinition, ActionParamsConfig } from "./types"
 type DeepReadonly<T> = T extends object ? { readonly [TKey in keyof T]: DeepReadonly<T[TKey]> } : T
 
 export type ActionDescriptorBinding =
-  | { readonly kind: "global" }
-  | { readonly kind: "object"; readonly objectTypeId: string }
+  { readonly kind: "global" } | { readonly kind: "object"; readonly objectTypeId: string }
 
 export type ActionParamDescriptor = DeepReadonly<ActionParamsConfig[string]>
 

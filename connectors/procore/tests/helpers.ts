@@ -1,6 +1,6 @@
 import { jest } from "bun:test"
 import type { ConnectorTokenSource } from "@sixb/core"
-import { type ProcoreConnectorOptions, procore } from "../src"
+import { procore, type ProcoreConnectorOptions } from "../src"
 
 export const CREDENTIALS = { clientId: "client-id", clientSecret: "client-secret" }
 

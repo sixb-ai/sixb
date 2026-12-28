@@ -371,18 +371,16 @@ export function blocksToMarkdown(doc: BlockNode): string {
               ordered: node.type === "orderedList",
               ...(node.type === "orderedList" ? { start: Number(node.attrs?.start ?? 1) } : {}),
               spread: false,
-              children: (node.content ?? []).map(
-                (item): ListItem => ({
-                  type: "listItem",
-                  // Markdown kept as written, a definition or a footnote, needs a blank line
-                  // before it, or it reads as the words before it.
-                  spread: (item.content ?? []).some(
-                    (child, index) => index > 0 && child.type === "markdown"
-                  ),
-                  checked: node.type === "taskList" ? item.attrs?.checked === true : null,
-                  children: flow(item.content) as ListItem["children"],
-                })
-              ),
+              children: (node.content ?? []).map((item): ListItem => ({
+                type: "listItem",
+                // Markdown kept as written, a definition or a footnote, needs a blank line
+                // before it, or it reads as the words before it.
+                spread: (item.content ?? []).some(
+                  (child, index) => index > 0 && child.type === "markdown"
+                ),
+                checked: node.type === "taskList" ? item.attrs?.checked === true : null,
+                children: flow(item.content) as ListItem["children"],
+              })),
             },
           ]
         case "codeBlock":
@@ -720,7 +718,7 @@ function patchWords(element: Y.XmlElement, next: BlockNode): void {
   if (removed > 0) existing.delete(from, removed)
   let at = from
   const inserted = after.slice(start, after.length - end)
-  for (let index = 0; index < inserted.length; ) {
+  for (let index = 0; index < inserted.length;) {
     const marks = inserted[index]?.marks
     let run = ""
     let node = inserted[index]?.node as BlockNode

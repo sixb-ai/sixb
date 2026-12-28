@@ -159,9 +159,9 @@ export const SQLITE_BRANCH_EMPTIED_TABLES = [
 
 const MARKER = "branch.json"
 
-export class SqliteStorageBranches<TStorage extends { close(): void }>
-  implements Branches<TStorage>
-{
+export class SqliteStorageBranches<
+  TStorage extends { close(): void },
+> implements Branches<TStorage> {
   readonly #host: SqliteBranchHost<TStorage>
   /** Without a path, the only place branches live; with one, the storages `open` gave. */
   readonly #inMemory = new Map<string, TStorage>()

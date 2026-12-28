@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto"
+import type { InMemoryStorage, InMemoryStorageSnapshot } from "."
 import { assertBranchName, type Branches } from "../../provider-branches"
 import type { CreateExecutionInput } from "../executions/types"
 import { compareStartedAt } from "../run-listing"
 import type { SyncRunRecord } from "../sync-runs"
-import type { InMemoryStorage, InMemoryStorageSnapshot } from "."
 
 /**
  * Branches of an in-memory storage: each one a storage of its own, holding a copy of what
