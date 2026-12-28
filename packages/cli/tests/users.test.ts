@@ -59,6 +59,18 @@ describe("sixb users", () => {
     expect(requests).toEqual(["/api/users?status=all&limit=5&search=Ava+M"])
   })
 
+  test("keeps the members of one group", async () => {
+    const { requests } = await run(["list", "--group", "support"])
+
+    expect(requests).toEqual(["/api/users?status=active&limit=20&group=support"])
+  })
+
+  test("lists the project's groups", async () => {
+    const { requests } = await run(["groups"])
+
+    expect(requests).toEqual(["/api/groups"])
+  })
+
   test("gets one member by id", async () => {
     const { requests } = await run(["get", "usr/1"])
 

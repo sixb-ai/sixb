@@ -205,6 +205,7 @@ export type ArtifactQueryProperty = {
     | "uuid"
     | "fileRef"
     | "userRef"
+    | "groupRef"
     | "artifactRef"
     | "enum"
     | "array"
@@ -31995,6 +31996,7 @@ export type ListUsersData = {
   query?: {
     status?: "active" | "suspended" | "all"
     search?: string
+    group?: string
     limit?: number
     offset?: number
     email?: string
@@ -32084,6 +32086,39 @@ export type GetUserResponses = {
 }
 
 export type GetUserResponse = GetUserResponses[keyof GetUserResponses]
+
+export type ListGroupsData = {
+  body?: never
+  path?: never
+  query?: never
+  url: "/api/groups"
+}
+
+export type ListGroupsErrors = {
+  /**
+   * Response for status 403
+   */
+  403: {
+    error: string
+  }
+}
+
+export type ListGroupsError = ListGroupsErrors[keyof ListGroupsErrors]
+
+export type ListGroupsResponses = {
+  /**
+   * Response for status 200
+   */
+  200: {
+    groups: Array<{
+      id: string
+      label?: string
+      description?: string
+    }>
+  }
+}
+
+export type ListGroupsResponse = ListGroupsResponses[keyof ListGroupsResponses]
 
 export type ListProjectionsData = {
   body?: never

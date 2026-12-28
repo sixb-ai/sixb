@@ -38,6 +38,7 @@ const CLI_API_ROUTES = [
   "GET /api/objects/search",
   "GET /api/users",
   "GET /api/users/:userId",
+  "GET /api/groups",
   "GET /api/models",
   "POST /api/models/language/generations",
   "POST /api/models/image/generations",

@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { UserProfileSchema } from "./auth"
+import { AuthGroupOptionSchema, UserProfileSchema } from "./auth"
 
 export const MAX_USERS_PAGE_LIMIT = 200
 export const MAX_USERS_SEARCH_LENGTH = 200
@@ -10,6 +10,8 @@ export const ListUsersQuerySchema = z.object({
   status: z.enum(["active", "suspended", "all"]).optional(),
   /** Part of a display name or email, matched ignoring case. */
   search: z.string().max(MAX_USERS_SEARCH_LENGTH).optional(),
+  /** The id of a group the project defines: only its members. */
+  group: z.string().min(1).optional(),
   limit: z.coerce.number().int().min(1).max(MAX_USERS_PAGE_LIMIT).optional(),
   offset: z.coerce.number().int().min(0).optional(),
   /**
@@ -23,6 +25,10 @@ export const ListUsersResponseSchema = z.object({
   users: z.array(UserProfileSchema),
   hasMore: z.boolean(),
   total: z.number(),
+})
+
+export const ListGroupsResponseSchema = z.object({
+  groups: z.array(AuthGroupOptionSchema),
 })
 
 export const UserParamsSchema = z.object({

@@ -170,6 +170,7 @@ import {
   listDatasets,
   listDatasetVersions,
   listEvents,
+  listGroups,
   listLogs,
   listModels,
   listObjects,
@@ -727,6 +728,9 @@ import type {
   ListEventsData,
   ListEventsError,
   ListEventsResponse,
+  ListGroupsData,
+  ListGroupsError,
+  ListGroupsResponse,
   ListLogsData,
   ListLogsError,
   ListLogsResponse,
@@ -8318,6 +8322,31 @@ export const getUserOptions = (options: Options<GetUserData>) =>
       return data
     },
     queryKey: getUserQueryKey(options),
+  })
+
+export const listGroupsQueryKey = (options?: Options<ListGroupsData>) =>
+  createQueryKey("listGroups", options)
+
+/**
+ * List the groups the project defines
+ */
+export const listGroupsOptions = (options?: Options<ListGroupsData>) =>
+  queryOptions<
+    ListGroupsResponse,
+    ListGroupsError,
+    ListGroupsResponse,
+    ReturnType<typeof listGroupsQueryKey>
+  >({
+    queryFn: async ({ queryKey, signal }) => {
+      const { data } = await listGroups({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      })
+      return data
+    },
+    queryKey: listGroupsQueryKey(options),
   })
 
 export const listProjectionsQueryKey = (options?: Options<ListProjectionsData>) =>

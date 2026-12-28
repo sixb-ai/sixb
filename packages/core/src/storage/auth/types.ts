@@ -229,6 +229,8 @@ export interface ListAuthUsersInput {
    * case for ASCII letters only.
    */
   readonly search?: string
+  /** Keep the members of this group. */
+  readonly groupId?: string
   readonly limit?: number
   readonly offset?: number
   readonly order?: "asc" | "desc"

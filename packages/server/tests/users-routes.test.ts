@@ -29,6 +29,7 @@ async function createHost(): Promise<SixbHost> {
   const host = new SixbHost({
     id: PROJECT_ID,
     ontology: [],
+    groups: [defineGroup("support", { label: "Support" }), defineGroup("field")],
     storage,
     broker: new InMemoryBroker(),
     blobStorage: new InMemoryBlobStorage(),
@@ -47,6 +48,13 @@ async function createHost(): Promise<SixbHost> {
       createdAt: new Date(`2026-05-14T10:0${index}:00.000Z`),
     })
   }
+
+  await storage.auth.groupMemberships.upsert({
+    projectId: PROJECT_ID,
+    userId: "usr_ben",
+    groupId: "support",
+    source: "manual",
+  })
 
   return host
 }
@@ -169,6 +177,32 @@ describe("GET /api/users?email=", () => {
     const app = routes(await createHost(), member())
 
     expect((await get(app, "/api/users?email=dan%40acme.com")).status).toBe(403)
+  })
+})
+
+describe("groups", () => {
+  test("GET /api/users?group= lists a group's members, and refuses an unknown group", async () => {
+    const app = routes(await createHost(), member({ users: true }))
+
+    expect((await get(app, "/api/users?group=support")).body).toMatchObject({
+      users: [{ id: "usr_ben" }],
+      total: 1,
+    })
+    expect((await get(app, "/api/users?group=field")).body).toMatchObject({ users: [], total: 0 })
+
+    const unknown = await get(app, "/api/users?group=suport")
+    expect(unknown.status).toBe(400)
+    expect(unknown.body.error).toContain("references group 'suport'")
+  })
+
+  test("GET /api/groups lists the project's groups to whoever reads the directory", async () => {
+    const host = await createHost()
+
+    expect(await get(routes(host, member({ users: true })), "/api/groups")).toEqual({
+      status: 200,
+      body: { groups: [{ id: "field" }, { id: "support", label: "Support" }] },
+    })
+    expect((await get(routes(host, member()), "/api/groups")).status).toBe(403)
   })
 })
 

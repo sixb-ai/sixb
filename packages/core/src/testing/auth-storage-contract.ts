@@ -324,6 +324,54 @@ export function runAuthStorageContractSuite<TStorage extends AuthStorage>(
       })
     })
 
+    test("lists the members of a group, with the other filters and their counts", async () => {
+      await withStorage(async (storage) => {
+        const people = [
+          { id: "usr_ava", email: "ava@acme.com" },
+          { id: "usr_ben", email: "ben@acme.com", status: "suspended" as const },
+          { id: "usr_cleo", email: "cleo@acme.com" },
+          { id: "usr_dan", email: "dan@acme.com" },
+        ]
+        for (const [index, person] of people.entries()) {
+          await storage.users.create({
+            ...person,
+            projectId,
+            createdAt: at(`2026-05-14T10:0${index}:00.000Z`),
+          })
+        }
+        // The same ids in another project, where Dan is in the group.
+        await createUser(storage, {
+          id: "usr_dan",
+          email: "dan@acme.com",
+          projectId: otherProjectId,
+        })
+
+        const join = (userId: string, groupId: string, project = projectId) =>
+          storage.groupMemberships.upsert({ projectId: project, userId, groupId, source: "manual" })
+        await join("usr_ava", "support")
+        await join("usr_ava", "field")
+        await join("usr_ben", "support")
+        await join("usr_cleo", "support")
+        await join("usr_dan", "field")
+        await join("usr_dan", "support", otherProjectId)
+
+        const list = async (input: Omit<ListAuthUsersInput, "projectId">) => {
+          const page = await storage.users.list({ projectId, order: "asc", ...input })
+          return { ids: page.users.map((row) => row.id), total: page.total, hasMore: page.hasMore }
+        }
+
+        expect(await list({ groupId: "support" })).toEqual({
+          ids: ["usr_ava", "usr_ben", "usr_cleo"],
+          total: 3,
+          hasMore: false,
+        })
+        expect(
+          await list({ groupId: "support", statuses: ["active"], search: "acme", limit: 1 })
+        ).toEqual({ ids: ["usr_ava"], total: 2, hasMore: true })
+        expect(await list({ groupId: "nobody" })).toEqual({ ids: [], total: 0, hasMore: false })
+      })
+    })
+
     test("upserts identities without mutating canonical user email", async () => {
       await withStorage(async (storage) => {
         await createUser(storage, { id: "usr_oidc", email: "ava@acme.com" })

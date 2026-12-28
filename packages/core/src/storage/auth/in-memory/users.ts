@@ -18,6 +18,7 @@ import {
   compareByCreatedAt,
   dateOrNow,
   getUserByEmail,
+  groupMembershipKey,
   normalizeEmail,
   userKey,
   withUserStatus,
@@ -147,6 +148,13 @@ export class InMemoryAuthUserStore implements AuthUserStore {
       .filter((user) => user.projectId === input.projectId)
       .filter((user) => (statuses ? statuses.has(user.status) : true))
       .filter((user) => (search === undefined ? true : userMatches(user, search)))
+      .filter((user) =>
+        input.groupId === undefined
+          ? true
+          : this.state.groupMemberships.has(
+              groupMembershipKey(user.projectId, user.id, input.groupId)
+            )
+      )
       .sort((a, b) => compareByCreatedAt(a, b, order))
 
     const page = paginate(rows, input)

@@ -31,13 +31,24 @@ describe("usersQueryOptions", () => {
   test("reads one page of the directory with the given filters", async () => {
     const { client, requests } = createUsersTestClient()
 
-    const options = usersQueryOptions({ client, search: "ava", status: "all", limit: 20 })
+    const options = usersQueryOptions({
+      client,
+      search: "ava",
+      status: "all",
+      group: { type: "group", id: "support" },
+      limit: 20,
+    })
     const queryFn = options.queryFn as unknown as (context: {
       signal?: AbortSignal
     }) => Promise<ListUsersResponse>
 
     expect(await queryFn({})).toEqual(page)
-    expect(requests).toEqual(["/api/users?status=all&search=ava&limit=20"])
+    expect(requests).toEqual(["/api/users?status=all&search=ava&group=support&limit=20"])
+  })
+
+  test("asks for every group while none is chosen", () => {
+    const options = usersQueryOptions({ group: "", enabled: false })
+    expect<unknown>(options.queryKey).toEqual(usersQueryOptions().queryKey)
   })
 
   test("keys the cache on the filters and passes query options through", () => {
