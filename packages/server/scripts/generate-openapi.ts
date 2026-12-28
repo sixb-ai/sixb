@@ -124,4 +124,4 @@ function isPrimitiveJson(serialized: string): boolean {
   }
 }
 
-main()
+await main()

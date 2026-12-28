@@ -205,12 +205,13 @@ async function forward(
     for (;;) {
       const { done, value } = await reader.read()
       if (done) break
-      writer.write(value)
-      writer.flush()
+      // Not awaited: a slow reader of the log must not look like a silent test run.
+      void writer.write(value)
+      void writer.flush()
       observe(decoder.decode(value, { stream: true }))
     }
   } finally {
-    writer.flush()
+    void writer.flush()
     reader.releaseLock()
   }
 }

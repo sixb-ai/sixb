@@ -39,7 +39,7 @@
     "sixb": "bun packages/sixb/src/index.ts",
     "create-sixb": "bun packages/create-sixb/src/index.ts",
     "check": "bun fmt --check && bun lint",
-    "check:fix": "bun lint --fix && bun fmt",
+    "check:fix": "bun fmt && bun lint --fix && bun fmt",
     "generate:client": "bun --filter @sixb/server generate:openapi && bun --filter @sixb/client generate && bun check:fix",
     "generate:cli": "bun --filter @sixb/cli generate:cli",
     "generate:search-script": "bun --filter @sixb/agent generate:search-script",
