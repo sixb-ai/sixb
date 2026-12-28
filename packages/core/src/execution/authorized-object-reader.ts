@@ -113,6 +113,7 @@ class AuthorizedObjectReaderImpl {
   readonly #models: ObjectReaderModels
   readonly #storage: ObjectReadStorage
   readonly #users: AuthUserStore | undefined
+  readonly #apiPublicOrigin: (() => string | undefined) | undefined
 
   constructor(
     key: typeof readerConstructionKey,
@@ -122,6 +123,7 @@ class AuthorizedObjectReaderImpl {
       readonly models: ObjectReaderModels
       readonly storage: ObjectReadStorage
       readonly users?: AuthUserStore
+      readonly apiPublicOrigin?: () => string | undefined
     }
   ) {
     if (key !== readerConstructionKey) {
@@ -132,6 +134,7 @@ class AuthorizedObjectReaderImpl {
     this.#models = input.models
     this.#storage = input.storage
     this.#users = input.users
+    this.#apiPublicOrigin = input.apiPublicOrigin
   }
 
   static assertBound(reader: AuthorizedObjectReaderImpl, scope: ExecutionScope): void {
@@ -158,6 +161,9 @@ class AuthorizedObjectReaderImpl {
         models: reader.#models,
         storage: objectStorageForAuthority(security, objects),
         ...(reader.#users === undefined ? {} : { users: reader.#users }),
+        ...(reader.#apiPublicOrigin === undefined
+          ? {}
+          : { apiPublicOrigin: reader.#apiPublicOrigin }),
       })
 
       Object.freeze(rebound)
@@ -744,6 +750,7 @@ class AuthorizedObjectReaderImpl {
       projectId: this.#security.runtime.projectId,
       canViewUsers: isRuntimeAllowed(this.#security.runtime, { kind: "users.view" }),
       users: this.#users,
+      apiPublicOrigin: this.#apiPublicOrigin?.(),
     })
   }
 
@@ -849,6 +856,8 @@ export function createAuthorizedObjectReader(input: {
   readonly appliedMarkings?: AppliedMarkings
   /** The member directory expanded user properties resolve against. */
   readonly users?: AuthUserStore
+  /** Where the URLs of the pictures those members uploaded start. */
+  readonly apiPublicOrigin?: () => string | undefined
   /** What `currentGroups()` resolves against. */
   readonly groups?: ReaderGroups
 }): AuthorizedObjectReader {
@@ -874,6 +883,7 @@ export function createAuthorizedObjectReader(input: {
     }),
     storage,
     ...(input.users === undefined ? {} : { users: input.users }),
+    ...(input.apiPublicOrigin === undefined ? {} : { apiPublicOrigin: input.apiPublicOrigin }),
   })
   Object.freeze(reader)
   return reader

@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { type AuthorizationContext, resolveAuthorizationContext } from "../authorization"
+import type { BlobStorage, FileRef } from "../blob-storage"
+import { blobDigestHex, blobIdFromDigest } from "../blob-storage/derive"
 import type { SixbBranch } from "../branch-mode"
 import { branchRefusals } from "../branch-mode/refusals"
 import { BRANCH_HANDOVER_STRATEGY_ID } from "../branches/handover"
@@ -30,6 +32,12 @@ import {
   type UserRecord,
 } from "../storage/auth"
 import { paginate } from "../storage/pagination"
+import {
+  AVATAR_ROUTE_PREFIX,
+  avatarFileDigestHex,
+  avatarUrlOf,
+  uploadedAvatarPath,
+} from "../users/avatar"
 import { toUserProfile } from "../users/execution"
 import {
   createAccessTokenCredential,
@@ -37,6 +45,7 @@ import {
   hashAccessTokenSecret,
   parseAccessTokenValue,
 } from "./access-tokens"
+import { normalizeAvatarPicture } from "./avatar-picture"
 import { getRequestClientAddress } from "./client-address"
 import { getCookie, type ResolvedAuthCookieOptions } from "./cookies"
 import { type DirectorySchedule, directorySchedule, planDirectoryPass } from "./directory"
@@ -145,6 +154,7 @@ const BEARER_ACCESS_TOKEN_TTL_MS = 15 * 60_000
 // response was lost can retry. Later, it means a copy is in use and the session is revoked.
 const REFRESH_REUSE_GRACE_MS = 60_000
 
+const AVATAR_MEDIA_TYPE = "image/webp"
 const PROFILE_FIELDS: readonly ProfileField[] = ["displayName", "avatarUrl"]
 
 export interface AuthRuntimeOptions {
@@ -154,6 +164,10 @@ export interface AuthRuntimeOptions {
   readonly config?: SixbAuthConfig
   /** Where member events go: joined, suspended, reactivated, invited, profile updated. */
   readonly events: DomainEventLog
+  /** Where uploaded pictures are kept. */
+  readonly blobStorage: BlobStorage
+  /** Where the URLs of uploaded pictures start; undefined until the server or CLI records it. */
+  readonly apiPublicOrigin: () => string | undefined
   /**
    * Runs after any suspension, by an administrator, server code or the directory, to end what the
    * person still holds outside auth: the host revokes their own connector connections. A failure
@@ -171,6 +185,8 @@ export class AuthRuntime {
   private readonly config: ResolvedAuthConfig
   private readonly sessionCache: SessionCache | null
   private readonly events: DomainEventLog
+  private readonly blobStorage: BlobStorage
+  private readonly apiPublicOrigin: () => string | undefined
   private readonly onUserSuspended?: (userId: string) => Promise<void>
   private readonly directorySchedule?: DirectorySchedule
   private readonly branch: SixbBranch | null
@@ -183,6 +199,8 @@ export class AuthRuntime {
     this.storage = options.storage
     this.security = options.security
     this.events = options.events
+    this.blobStorage = options.blobStorage
+    this.apiPublicOrigin = options.apiPublicOrigin
     this.onUserSuspended = options.onUserSuspended
     this.config = resolveAuthConfig(options.config)
     this.strategy =
@@ -1446,7 +1464,7 @@ export class AuthRuntime {
     caller?: AuthenticatedUserRequestSession
   ): Promise<UserRecord> {
     const { previousUser, user } = await this.writeMember(change, (changed) =>
-      statusChangedEvents(changed.previousUser, changed.user, caller)
+      statusChangedEvents(changed.previousUser, changed.user, this.apiPublicOrigin(), caller)
     )
 
     this.sessionCache?.invalidateUser(user.id)
@@ -1494,7 +1512,7 @@ export class AuthRuntime {
     }
 
     return {
-      profile: toUserProfile(user),
+      profile: toUserProfile(user, this.apiPublicOrigin()),
       managedFields: await this.managedProfileFields(storage, user.id),
     }
   }
@@ -1507,11 +1525,81 @@ export class AuthRuntime {
     caller: AuthenticatedUserRequestSession,
     input: UpdateOwnProfileInput
   ): Promise<OwnProfile> {
-    const changes = normalizeProfileChanges(input)
-    const storage = this.requireAuthStorage()
-    const managedFields = await this.managedProfileFields(storage, caller.user.id)
+    const changes = await this.withoutShownAvatar(caller, normalizeProfileChanges(input))
+    const managedFields = await this.requireOwnFields(
+      caller,
+      PROFILE_FIELDS.filter((field) => changes[field] !== undefined)
+    )
 
-    const managedChanges = managedFields.filter((field) => changes[field] !== undefined)
+    return this.writeProfile(caller, changes, managedFields)
+  }
+
+  /**
+   * Make an uploaded picture the caller's own, in place of the one they had. The bytes may be any
+   * picture Bun reads: what is stored is that picture drawn again, small and without its metadata.
+   */
+  async uploadAvatar(
+    caller: AuthenticatedUserRequestSession,
+    picture: Uint8Array
+  ): Promise<OwnProfile> {
+    // Refused before the picture is read: one the identity provider manages is never stored.
+    const managedFields = await this.requireOwnFields(caller, ["avatarUrl"])
+
+    const { digest } = await this.blobStorage.put({
+      body: await normalizeAvatarPicture(picture),
+      mediaType: AVATAR_MEDIA_TYPE,
+    })
+
+    const avatarUrl = uploadedAvatarPath(caller.user.id, blobDigestHex(digest))
+    return this.writeProfile(caller, { avatarUrl }, managedFields)
+  }
+
+  /** The URL that shows a member's picture, uploaded or not. */
+  avatarUrlOf(user: Pick<UserRecord, "avatarUrl">): string | undefined {
+    return avatarUrlOf(user, this.apiPublicOrigin())
+  }
+
+  /**
+   * The uploaded picture a `/api/avatars/<user>/<file>` URL names, or `null` once the member
+   * replaced or removed it: only the picture they show now is served.
+   */
+  async getUploadedAvatar(userId: string, fileName: string): Promise<FileRef | null> {
+    const digestHex = avatarFileDigestHex(fileName)
+    if (digestHex === null || !this.storage.auth) return null
+
+    const user = await this.storage.auth.users.getById({ projectId: this.projectId, id: userId })
+    if (user?.avatarUrl !== uploadedAvatarPath(userId, digestHex)) return null
+
+    const stored = await this.blobStorage.stat(blobIdFromDigest(`sha256:${digestHex}`))
+    return stored && { ...stored, fileName: "picture.webp", mediaType: AVATAR_MEDIA_TYPE }
+  }
+
+  /**
+   * `changes` without an uploaded picture sent back under the URL this profile shows it at, as a
+   * form that saves every field does. Stored, that URL would replace the picture it names.
+   */
+  private async withoutShownAvatar(
+    caller: AuthenticatedUserRequestSession,
+    changes: UpdateOwnProfileInput
+  ): Promise<UpdateOwnProfileInput> {
+    const { avatarUrl, ...others } = changes
+    if (!avatarUrl?.includes(AVATAR_ROUTE_PREFIX)) return changes
+
+    const { profile } = await this.getProfile(caller)
+    return avatarUrl === profile.avatarUrl ? others : changes
+  }
+
+  /**
+   * The fields the caller's identity provider manages, once none of `fields`, which the caller
+   * changes, is one: the next sign-in would overwrite it.
+   */
+  private async requireOwnFields(
+    caller: AuthenticatedUserRequestSession,
+    fields: readonly ProfileField[]
+  ): Promise<readonly ProfileField[]> {
+    const managedFields = await this.managedProfileFields(this.requireAuthStorage(), caller.user.id)
+
+    const managedChanges = managedFields.filter((field) => fields.includes(field))
     if (managedChanges.length > 0) {
       throw new AuthRuntimeError(
         "authorization_denied",
@@ -1520,6 +1608,14 @@ export class AuthRuntime {
       )
     }
 
+    return managedFields
+  }
+
+  private async writeProfile(
+    caller: AuthenticatedUserRequestSession,
+    changes: UpdateOwnProfileInput,
+    managedFields: readonly ProfileField[]
+  ): Promise<OwnProfile> {
     const { user, previousUser } = await this.writeMember(
       (auth) =>
         auth.users.updateProfile({
@@ -1528,7 +1624,8 @@ export class AuthRuntime {
           ...changes,
           updatedAt: new Date(),
         }),
-      (updated) => profileUpdatedEvents(caller, updated.previousUser, updated.user)
+      (updated) =>
+        profileUpdatedEvents(caller, updated.previousUser, updated.user, this.apiPublicOrigin())
     )
 
     // Every session of this person caches their profile; drop them so all show the change.
@@ -1538,7 +1635,7 @@ export class AuthRuntime {
       this.sessionCache?.invalidateUser(user.id)
     }
 
-    return { profile: toUserProfile(user), managedFields }
+    return { profile: toUserProfile(user, this.apiPublicOrigin()), managedFields }
   }
 
   // The fields the active strategy's provider sets at sign-in, through any of the person's
@@ -1811,8 +1908,8 @@ export class AuthRuntime {
   }
 
   private signInStorage(): AuthStorage {
-    const { projectId, storage } = this
-    return signInAuthStorage({ projectId, storage }, this.requireAuthStorage())
+    const { projectId, storage, apiPublicOrigin } = this
+    return signInAuthStorage({ projectId, storage, apiPublicOrigin }, this.requireAuthStorage())
   }
 
   private requireAuthStorage() {

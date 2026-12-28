@@ -1,6 +1,6 @@
 import type { EventDraft, PropertyChange, UserProfileUpdatedEvent } from "../events/types"
 import type { CompleteSignInResult, InvitationRecord, UserRecord } from "../storage/auth"
-import { toUserProfile } from "../users/execution"
+import { toUserProfile, type UserProfile } from "../users/execution"
 import type { AuthenticatedUserRequestSession } from "./types"
 
 type ProfileChanges = UserProfileUpdatedEvent["payload"]["changes"]
@@ -9,8 +9,11 @@ type ProfileChanges = UserProfileUpdatedEvent["payload"]["changes"]
  * What a completed sign-in tells the project: a new member, or the profile their identity provider
  * changed. A sign-in that changed nothing tells nothing.
  */
-export function signInEvents(result: CompleteSignInResult): readonly EventDraft[] {
-  const user = toUserProfile(result.user)
+export function signInEvents(
+  result: CompleteSignInResult,
+  apiPublicOrigin: string | undefined
+): readonly EventDraft[] {
+  const user = toUserProfile(result.user, apiPublicOrigin)
 
   if (result.previousUser === null) {
     return [
@@ -25,7 +28,7 @@ export function signInEvents(result: CompleteSignInResult): readonly EventDraft[
     ]
   }
 
-  const changes = profileChanges(result.previousUser, result.user)
+  const changes = profileChanges(toUserProfile(result.previousUser, apiPublicOrigin), user)
   if (!hasChanges(changes)) return []
 
   return [{ type: "user.profile.updated", payload: { user, changes } }]
@@ -35,15 +38,17 @@ export function signInEvents(result: CompleteSignInResult): readonly EventDraft[
 export function profileUpdatedEvents(
   caller: AuthenticatedUserRequestSession,
   previousUser: UserRecord,
-  user: UserRecord
+  updatedUser: UserRecord,
+  apiPublicOrigin: string | undefined
 ): readonly EventDraft[] {
-  const changes = profileChanges(previousUser, user)
+  const user = toUserProfile(updatedUser, apiPublicOrigin)
+  const changes = profileChanges(toUserProfile(previousUser, apiPublicOrigin), user)
   if (!hasChanges(changes)) return []
 
   return [
     {
       type: "user.profile.updated",
-      payload: { user: toUserProfile(user), changes, requestedBy: requester(caller) },
+      payload: { user, changes, requestedBy: requester(caller) },
     },
   ]
 }
@@ -55,6 +60,7 @@ export function profileUpdatedEvents(
 export function statusChangedEvents(
   previousUser: UserRecord,
   user: UserRecord,
+  apiPublicOrigin: string | undefined,
   caller?: AuthenticatedUserRequestSession
 ): readonly EventDraft[] {
   if (previousUser.status === user.status) return []
@@ -63,7 +69,7 @@ export function statusChangedEvents(
     {
       type: user.status === "suspended" ? "user.suspended" : "user.reactivated",
       payload: {
-        user: toUserProfile(user),
+        user: toUserProfile(user, apiPublicOrigin),
         ...(caller === undefined ? {} : { requestedBy: requester(caller) }),
       },
     },
@@ -87,7 +93,7 @@ export function invitedEvents(
   ]
 }
 
-function profileChanges(before: UserRecord, after: UserRecord): ProfileChanges {
+function profileChanges(before: UserProfile, after: UserProfile): ProfileChanges {
   const displayName = fieldChange(before.displayName, after.displayName)
   const avatarUrl = fieldChange(before.avatarUrl, after.avatarUrl)
 

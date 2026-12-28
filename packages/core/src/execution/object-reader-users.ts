@@ -36,6 +36,8 @@ export async function attachUserProfiles(input: {
   readonly projectId: string
   readonly canViewUsers: boolean
   readonly users: AuthUserStore | undefined
+  /** Where the URLs of uploaded pictures start. */
+  readonly apiPublicOrigin: string | undefined
 }): Promise<void> {
   const slots: UserSlot[] = []
   collectSlots(input.rows, input.plan, input.ontology, slots)
@@ -45,16 +47,20 @@ export async function attachUserProfiles(input: {
   const records = await readUsers(input, slots)
 
   for (const slot of slots) {
-    slot.users[slot.propertyId] = expandedValue(slot, records)
+    slot.users[slot.propertyId] = expandedValue(slot, records, input.apiPublicOrigin)
   }
 }
 
 // An array keeps its members in order and skips ids no member has; a single reference to no
 // member, or an empty one, is `null`.
-function expandedValue(slot: UserSlot, records: ReadonlyMap<string, UserRecord>) {
+function expandedValue(
+  slot: UserSlot,
+  records: ReadonlyMap<string, UserRecord>,
+  apiPublicOrigin: string | undefined
+) {
   const profiles = slot.ids.flatMap((id) => {
     const record = records.get(id)
-    return record ? [toUserProfile(record)] : []
+    return record ? [toUserProfile(record, apiPublicOrigin)] : []
   })
 
   return slot.many ? profiles : (profiles[0] ?? null)

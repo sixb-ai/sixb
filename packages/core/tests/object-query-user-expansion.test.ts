@@ -24,8 +24,10 @@ import {
   normalizeObjectQuery,
 } from "../src/objects/query"
 import { withoutUserExpansions } from "../src/objects/query/user-expansions"
+import { setApiPublicOrigin } from "../src/runtime/public-origin"
 import type { QueryObjectsInput } from "../src/storage"
 import { createTestSixb } from "../src/testing"
+import { uploadedAvatarPath } from "../src/users/avatar"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
 
 const projectId = "object-query-user-expansion"
@@ -71,10 +73,15 @@ const directoryReader = defineRole("directory-reader", {
 })
 const hrClearance = defineRole("hr-clearance", { grantedTo: [hrTeam], clearances: [hr] })
 
+const origin = "https://api.acme.com"
+// Ava uploaded her picture: stored as a path, and read as a URL.
+const avaAvatarPath = uploadedAvatarPath("usr_ava", "a".repeat(64))
+
 const ava: UserProfile = {
   id: "usr_ava",
   email: "ava@acme.com",
   displayName: "Ava Martin",
+  avatarUrl: `${origin}${avaAvatarPath}`,
   status: "active",
 }
 const ben: UserProfile = { id: "usr_ben", email: "ben@acme.com", status: "suspended" }
@@ -98,11 +105,12 @@ async function createFixture(): Promise<Fixture> {
     roles: [taskReader, directoryReader, hrClearance],
     ...createTestRuntimeDeps(),
   })
+  setApiPublicOrigin(host, origin)
   const users = host.storage.auth?.users
   if (!users) throw new Error("The in-memory storage has no auth store.")
 
   const people = [
-    { id: ava.id, email: ava.email, displayName: ava.displayName },
+    { id: ava.id, email: ava.email, displayName: ava.displayName, avatarUrl: avaAvatarPath },
     { id: ben.id, email: ben.email },
     { id: "usr_gone", email: "gone@acme.com" },
   ]

@@ -1,5 +1,5 @@
 import { ARTIFACT_FRAME_ROUTE_PREFIX } from "@sixb/core/internal/artifacts/frames"
-import { isCsrfExemptMethod } from "@sixb/core/internal/auth"
+import { AVATAR_ROUTE_PREFIX, isCsrfExemptMethod } from "@sixb/core/internal/auth"
 import { FILE_DOWNLOAD_ROUTE_PREFIX } from "@sixb/core/internal/blob-storage"
 import {
   BRANCH_HANDOVER_PREPARE_PATH,
@@ -66,6 +66,15 @@ export function isPublicRoute(pathname: string, method: string): boolean {
   // fetching media to publish. The signed token in the path is the credential.
   if (
     pathname.startsWith(FILE_DOWNLOAD_ROUTE_PREFIX) &&
+    (normalizedMethod === "GET" || normalizedMethod === "HEAD")
+  ) {
+    return true
+  }
+
+  // An uploaded profile picture, which an `<img>` loads without a token. Its URL is the credential:
+  // it names the picture by its SHA-256.
+  if (
+    pathname.startsWith(AVATAR_ROUTE_PREFIX) &&
     (normalizedMethod === "GET" || normalizedMethod === "HEAD")
   ) {
     return true

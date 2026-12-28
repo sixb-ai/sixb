@@ -1,3 +1,4 @@
+export { AVATAR_ROUTE_PREFIX } from "../users/avatar"
 export type { AccessTokenCredential, AccessTokenKind, AccessTokenParts } from "./access-tokens"
 export {
   createAccessTokenCredential,
@@ -9,6 +10,7 @@ export {
   parseAccessTokenValue,
   SERVICE_ACCOUNT_ACCESS_TOKEN_PREFIX,
 } from "./access-tokens"
+export { MAX_AVATAR_UPLOAD_BYTES } from "./avatar-picture"
 export { getRequestClientAddress, setRequestClientAddress } from "./client-address"
 export {
   clearCsrfCookieHeader,

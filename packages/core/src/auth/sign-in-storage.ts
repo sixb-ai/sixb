@@ -20,7 +20,11 @@ const REFUSALS: ReadonlySet<AuthStorageErrorCode> = new Set([
  * in the transaction that completes it, and a strategy need not know.
  */
 export function signInAuthStorage(
-  host: { readonly projectId: string; readonly storage: Pick<Storage, "transaction"> },
+  host: {
+    readonly projectId: string
+    readonly storage: Pick<Storage, "transaction">
+    readonly apiPublicOrigin: () => string | undefined
+  },
   auth: AuthStorage
 ): AuthStorage {
   const complete = async (
@@ -33,7 +37,8 @@ export function signInAuthStorage(
         // A refusal is not a failure: thrown here, it would give back what it used up.
         return signIn(tx.auth).catch(refusal)
       },
-      (completed) => (completed instanceof AuthStorageError ? [] : signInEvents(completed))
+      (completed) =>
+        completed instanceof AuthStorageError ? [] : signInEvents(completed, host.apiPublicOrigin())
     )
 
     if (result instanceof AuthStorageError) throw result

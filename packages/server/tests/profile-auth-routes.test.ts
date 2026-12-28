@@ -93,6 +93,35 @@ function patchProfile(
   )
 }
 
+function putPicture(
+  app: ReturnType<typeof createRuntime>["app"],
+  headers: Record<string, string>,
+  body: Uint8Array
+) {
+  return app.fetch(
+    new Request("http://localhost/api/auth/profile/avatar", {
+      method: "PUT",
+      headers: {
+        "content-type": "application/octet-stream",
+        "content-length": String(body.byteLength),
+        "x-sixb-csrf": "csrf_ava",
+        ...headers,
+      },
+      body: new Uint8Array(body),
+    })
+  )
+}
+
+// One gray pixel, as a PNG.
+function picture(): Promise<Uint8Array> {
+  const bitmap = Buffer.from(
+    "424d3a0000000000000036000000280000000100000001000000010018" +
+      "0000000000040000000000000000000000000000000000000080808000",
+    "hex"
+  )
+  return new Bun.Image(bitmap).png().bytes()
+}
+
 describe("profile auth routes", () => {
   // To see the session check fail, drop the cache invalidation from AuthRuntime.updateProfile.
   test("reads and changes your own name and picture", async () => {
@@ -212,8 +241,14 @@ describe("profile auth routes", () => {
       { authorization: `Bearer ${credential.tokenValue}` },
       { displayName: "Ava Lovelace" }
     )
+    const pictureWithToken = await putPicture(
+      app,
+      { authorization: `Bearer ${credential.tokenValue}` },
+      await picture()
+    )
 
     expect(withToken.status).toBe(403)
+    expect(pictureWithToken.status).toBe(403)
     await expect(storage.auth.users.getById({ projectId, id: "usr_ava" })).resolves.toMatchObject({
       displayName: "Ava",
     })
@@ -237,5 +272,49 @@ describe("profile auth routes", () => {
 
     expect(response.status).toBe(200)
     expect(await response.json()).toMatchObject({ profile: { displayName: "Ava Lovelace" } })
+  })
+
+  // The core's `avatar-upload.test.ts` owns what is kept of a picture and when it is served.
+  test("uploads your picture, which any page then loads from its URL", async () => {
+    const { app, storage } = magicLinkRuntime()
+    const { cookie } = await seedAva(storage)
+
+    const uploaded = await putPicture(app, { cookie }, await picture())
+    expect(uploaded.status).toBe(200)
+    const { profile } = (await uploaded.json()) as { profile: { avatarUrl: string } }
+    expect(profile.avatarUrl).toMatch(/^https?:\/\/.+\/api\/avatars\/usr_ava\/[0-9a-f]{64}\.webp$/)
+
+    const session = await app.fetch(
+      new Request("http://localhost/api/auth/session", { headers: { cookie } })
+    )
+    expect(await session.json()).toMatchObject({ user: { avatarUrl: profile.avatarUrl } })
+
+    // No cookie and no token: an `<img>` on another site sends neither.
+    const shown = await app.fetch(new Request(profile.avatarUrl))
+    expect(shown.status).toBe(200)
+    expect(shown.headers.get("content-type")).toBe("image/webp")
+    expect(shown.headers.get("cache-control")).toBe("private, max-age=86400, immutable")
+    expect((await shown.arrayBuffer()).byteLength).toBeGreaterThan(0)
+
+    await patchProfile(app, { cookie }, { avatarUrl: null })
+    const removed = await app.fetch(new Request(profile.avatarUrl))
+    expect(removed.status).toBe(404)
+  })
+
+  // To see this fail, read the body in the route without `readRequestBodyWithLimit`.
+  test("takes a photo of a few megabytes, and refuses a larger one", async () => {
+    const { app, storage } = magicLinkRuntime()
+    const { cookie } = await seedAva(storage)
+
+    // PNG readers stop at the end marker, so what follows only weighs.
+    const heavy = new Uint8Array(2 * 1024 * 1024)
+    heavy.set(await picture())
+    expect((await putPicture(app, { cookie }, heavy)).status).toBe(200)
+
+    const tooHeavy = await putPicture(app, { cookie }, new Uint8Array(5 * 1024 * 1024 + 1))
+    expect(tooHeavy.status).toBe(413)
+    expect(await tooHeavy.json()).toEqual({
+      error: "[SixbServer] A picture can be at most 5 MB.",
+    })
   })
 })

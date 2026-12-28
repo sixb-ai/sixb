@@ -345,6 +345,8 @@ describe("directory check", () => {
       security: project.host.definitions.security,
       config: project.strategy,
       events: project.host.events,
+      blobStorage: project.host.blobStorage,
+      apiPublicOrigin: () => undefined,
       onUserSuspended: async (userId) => {
         ended.push(userId)
         if (userId === "usr_ben") throw new Error("provider unreachable")

@@ -35,6 +35,8 @@ const LARGER_BODY_ROUTES: readonly { readonly method: string; readonly path: str
   // A file in one request, and a staged upload's content.
   { method: "POST", path: "/api/files" },
   { method: "PUT", path: "/api/files/uploads/:uploadId/content" },
+  // A photo, as someone's profile picture.
+  { method: "PUT", path: "/api/auth/profile/avatar" },
   // Minutes of base64 dictation.
   { method: "POST", path: "/api/models/audio/transcriptions" },
   // A webhook's body, within the limit its definition sets, whatever its method.
