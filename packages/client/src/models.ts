@@ -25,10 +25,19 @@ export interface RelationshipEdge {
 
 export interface ActionParam {
   /**
-   * `userRef` params take a user reference `{ type: "user", id }`, and `artifactRef` params an
-   * artifact reference `{ type: "artifact", id }`.
+   * `userRef` params take a user reference `{ type: "user", id }`, `groupRef` params a group
+   * reference `{ type: "group", id }`, `groupRefs` params a list of those, and `artifactRef` params
+   * an artifact reference `{ type: "artifact", id }`.
    */
-  type: "string" | "number" | "boolean" | "fileRef" | "userRef" | "artifactRef"
+  type:
+    | "string"
+    | "number"
+    | "boolean"
+    | "fileRef"
+    | "userRef"
+    | "groupRef"
+    | "groupRefs"
+    | "artifactRef"
   required?: boolean
   nullable?: boolean
   description?: string
@@ -162,6 +171,7 @@ function inferPrimitiveType(schema: unknown): ActionParam["type"] {
     if (schema === "boolean") return "boolean"
     if (schema === "fileRef") return "fileRef"
     if (schema === "userRef") return "userRef"
+    if (schema === "groupRef") return "groupRef"
     if (schema === "artifactRef") return "artifactRef"
     return "string"
   }
@@ -171,6 +181,7 @@ function inferPrimitiveType(schema: unknown): ActionParam["type"] {
   if (type === "number" || type === "integer") return "number"
   if (type === "boolean") return "boolean"
   if (type === "fileRef") return "fileRef"
+  if (type === "array" && (schema as { items?: unknown }).items === "groupRef") return "groupRefs"
   return "string"
 }
 

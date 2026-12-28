@@ -20,6 +20,7 @@ import { isObjectRefSchema } from "../ontology/refs"
 import type { ObjectTypeWithPropertyTokens } from "../ontology/tokens"
 import type { SixbRuntimeContext } from "../runtime/types"
 import { assertParamArtifactsUpdatable } from "../shared/params/artifact-refs"
+import { assertParamGroupsDefined } from "../shared/params/group-refs"
 import { assertParamUsersActive } from "../shared/params/user-refs"
 import {
   type ActionRunRecord,
@@ -134,6 +135,15 @@ export async function requestAction(
         await assertParamUsersActive({
           auth: runtime.storage.auth,
           projectId,
+          schemas: paramSchemas,
+          values: actionParams,
+          valueTypesById: runtime.ontology.getValueTypesById(),
+          describe: describeParam,
+          invalid: (message) => new OntologyValidationError(message),
+        })
+
+        assertParamGroupsDefined({
+          groups: runtime.groups,
           schemas: paramSchemas,
           values: actionParams,
           valueTypesById: runtime.ontology.getValueTypesById(),

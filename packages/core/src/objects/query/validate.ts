@@ -8,6 +8,7 @@ import type {
 } from "../../ontology"
 import { normalizeDecimalValue } from "../../ontology"
 import { formatUnknownObjectTypeMessage } from "../../ontology/errors"
+import { isCurrentGroups } from "../../ontology/group-ref"
 import { linkTargetObjectTypeIds } from "../../ontology/link-targets"
 import {
   isContainsSchema,
@@ -922,8 +923,9 @@ function validatePredicateValue(
   path: string,
   ctx: QueryValidationContext
 ): void {
-  if (isCurrentUser(value)) {
-    validateCurrentUserPredicate(propertyId, op, shape, path, ctx)
+  const placeholder = readerPlaceholderOf(value)
+  if (placeholder) {
+    validateReaderPlaceholder(placeholder, propertyId, op, shape, path, ctx)
     return
   }
 
@@ -952,8 +954,9 @@ function validateContainsValue(
   path: string,
   ctx: QueryValidationContext
 ): void {
-  if (isCurrentUser(value)) {
-    validateCurrentUserPredicate(propertyId, "contains", shape, path, ctx)
+  const placeholder = readerPlaceholderOf(value)
+  if (placeholder) {
+    validateReaderPlaceholder(placeholder, propertyId, "contains", shape, path, ctx)
     return
   }
 
@@ -1009,24 +1012,64 @@ function validateContainsValue(
   }
 }
 
+/** Where a value standing for the reader may be compared, and how its issues name it. */
+interface ReaderPlaceholder {
+  readonly name: string
+  readonly references: "userRef" | "groupRef"
+  readonly builder: string
+  readonly operators: readonly ObjectQueryPredicate["op"][]
+  /** `operators`, as an issue lists them. */
+  readonly operatorList: string
+  readonly operatorIssue: string
+  readonly propertyIssue: string
+}
+
+const CURRENT_USER_PLACEHOLDER: ReaderPlaceholder = {
+  name: "currentUser()",
+  references: "userRef",
+  builder: "ref.user()",
+  operators: ["eq", "neq", "in", "contains"],
+  operatorList: "eq, neq, in, or contains",
+  operatorIssue: "current_user_operator_not_supported",
+  propertyIssue: "current_user_requires_user_reference",
+}
+
+// A reader may belong to several groups, so `eq` and `neq` with all of them would mean nothing.
+const CURRENT_GROUPS_PLACEHOLDER: ReaderPlaceholder = {
+  name: "currentGroups()",
+  references: "groupRef",
+  builder: "ref.group()",
+  operators: ["in", "contains"],
+  operatorList: "in, or contains on a list",
+  operatorIssue: "current_groups_operator_not_supported",
+  propertyIssue: "current_groups_requires_group_reference",
+}
+
+function readerPlaceholderOf(value: unknown): ReaderPlaceholder | undefined {
+  if (isCurrentUser(value)) return CURRENT_USER_PLACEHOLDER
+  return isCurrentGroups(value) ? CURRENT_GROUPS_PLACEHOLDER : undefined
+}
+
 /**
- * `currentUser()` stands for a user reference: the executor replaces it with the reader's after
- * validation, so it compares only where a user reference does. `eq`, `neq` and `in` take it on a
- * `ref.user()` property, `contains` on a list of them.
+ * `currentUser()` and `currentGroups()` stand for references: the executor replaces them with the
+ * reader's after validation, so they compare only where such a reference does. `contains` takes
+ * them on a list of references, the other operators on a single one.
  */
-function validateCurrentUserPredicate(
+function validateReaderPlaceholder(
+  placeholder: ReaderPlaceholder,
   propertyId: string,
   op: ObjectQueryPredicate["op"],
   shape: ObjectQueryResultShape,
   path: string,
   ctx: QueryValidationContext
 ): void {
-  if (op !== "eq" && op !== "neq" && op !== "in" && op !== "contains") {
+  const { name, builder } = placeholder
+  if (!placeholder.operators.includes(op)) {
     addIssue(
       ctx,
       path,
-      "current_user_operator_not_supported",
-      `Predicate '${op}' cannot compare currentUser(); use eq, neq, in, or contains.`
+      placeholder.operatorIssue,
+      `Predicate '${op}' cannot compare ${name}; use ${placeholder.operatorList}.`
     )
     return
   }
@@ -1034,26 +1077,31 @@ function validateCurrentUserPredicate(
   for (const { objectType, property } of getPropertiesForResult(propertyId, shape, path, ctx, {
     reportMissing: false,
   })) {
-    if (holdsUserReferences(property.schema, op === "contains", ctx)) continue
+    if (holdsReferences(property.schema, placeholder.references, op === "contains", ctx)) continue
 
     addIssue(
       ctx,
       path,
-      "current_user_requires_user_reference",
+      placeholder.propertyIssue,
       op === "contains"
-        ? `currentUser() can only be found in a list of ref.user() values; '${objectType.id}.${property.id}' is not one.`
-        : `currentUser() can only be compared with a ref.user() property; '${objectType.id}.${property.id}' is not one.`
+        ? `${name} can only be found in a list of ${builder} values; '${objectType.id}.${property.id}' is not one.`
+        : `${name} can only be compared with a ${builder} property; '${objectType.id}.${property.id}' is not one.`
     )
   }
 }
 
-/** Whether the schema is a user reference or, for `contains`, a list of them. */
-function holdsUserReferences(schema: Schema, list: boolean, ctx: QueryValidationContext): boolean {
+/** Whether the schema is such a reference or, for `contains`, a list of them. */
+function holdsReferences(
+  schema: Schema,
+  references: ReaderPlaceholder["references"],
+  list: boolean,
+  ctx: QueryValidationContext
+): boolean {
   const resolved = resolveValueTypeRefs(schema, ctx.valueTypesById)
-  if (!list) return resolved === "userRef"
+  if (!list) return resolved === references
 
   if (typeof resolved !== "object" || resolved.type !== "array") return false
-  return resolveValueTypeRefs(resolved.items, ctx.valueTypesById) === "userRef"
+  return resolveValueTypeRefs(resolved.items, ctx.valueTypesById) === references
 }
 
 function validateTextQuery(

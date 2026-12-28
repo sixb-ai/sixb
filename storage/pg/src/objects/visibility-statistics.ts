@@ -1,6 +1,6 @@
 import type { ObjectReadCondition } from "@sixb/core/storage"
 import type { SQLClient } from "../pg-client"
-import { MAX_KEYED_ID_LENGTH, pgVisibilityReaderKeys } from "./visibility"
+import { pgVisibilityReaderKeys } from "./visibility"
 import { visibilityStatisticsName } from "./visibility-indexes"
 
 // How long a read of the statistics serves queries before they are read again.
@@ -61,13 +61,11 @@ export function readsFewObjects(
 ): boolean {
   const visibility = condition.visibility
   if (!visibility || visibility.remainder) return false
-  if ((visibility.user?.id.length ?? 0) > MAX_KEYED_ID_LENGTH) return false
-
-  const readerKeys = pgVisibilityReaderKeys(visibility.user)
 
   for (const keys of visibility.keys) {
+    const readerKeys = pgVisibilityReaderKeys(keys, visibility)
     const listed = common.get(visibilityStatisticsName(condition.objectTypeId, keys))
-    if (!listed || readerKeys.some((key) => listed.has(key))) return false
+    if (!readerKeys || !listed || readerKeys.some((key) => listed.has(key))) return false
   }
   return true
 }

@@ -5,6 +5,7 @@ import { createKernelScope } from "../execution/scopes"
 import { sha256Canonical } from "../materialization/identity"
 import { createRuntimeIdempotencyKey } from "../materializer/shared/identity"
 import { vectorConfiguration } from "../objects/vectors/profile"
+import type { GroupCatalog } from "../ontology/group-ref"
 import type { OntologyDefinitionCatalog } from "../ontology/registry"
 import { sameShape } from "../ontology/type-shapes"
 import type { ObjectVectorSearchProfile } from "../ontology/types"
@@ -52,6 +53,8 @@ export async function applyOntologyMigrations(input: {
   readonly ontology: OntologyDefinitionCatalog
   readonly migrations: readonly MigrationDefinition[]
   readonly check: TypeShapeCheck
+  /** The groups the project defines, the only ones a value step may name. None when absent. */
+  readonly groups?: Partial<Pick<GroupCatalog, "getGroupById">>
   /** The project's projections: the run names those feeding a property it converted. */
   readonly projections?: Pick<ProjectionDefinitionCatalog, "listObjects">
   readonly batchRows?: number
@@ -82,6 +85,7 @@ export async function applyOntologyMigrations(input: {
       runId,
       startedAt,
       ontology: input.ontology,
+      ...(input.groups === undefined ? {} : { groups: input.groups }),
       types: values,
     }).catch(discard)
   }

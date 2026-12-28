@@ -45,6 +45,20 @@ const objectType: ObjectTypeDefinition = {
           nullable: false,
         },
         {
+          id: "team",
+          name: "team",
+          schema: "groupRef",
+          required: false,
+          nullable: false,
+        },
+        {
+          id: "sharedWith",
+          name: "sharedWith",
+          schema: { type: "array", items: "groupRef" },
+          required: false,
+          nullable: false,
+        },
+        {
           id: "kickoffDoc",
           name: "kickoffDoc",
           schema: "artifactRef",
@@ -62,8 +76,10 @@ describe("client object models", () => {
 
     expect(params?.category).toMatchObject({ required: false, nullable: true })
     expect(params?.amount).toMatchObject({ type: "string", required: true })
-    // User and artifact references stay distinct from strings.
+    // User, group and artifact references stay distinct from strings.
     expect(params?.owner?.type).toBe("userRef")
+    expect(params?.team?.type).toBe("groupRef")
+    expect(params?.sharedWith?.type).toBe("groupRefs")
     expect(params?.kickoffDoc?.type).toBe("artifactRef")
   })
 

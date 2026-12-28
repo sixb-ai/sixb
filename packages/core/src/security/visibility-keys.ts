@@ -1,16 +1,21 @@
-import { bindCurrentUserPredicate } from "../objects/query/current-user"
 import type { ObjectQueryPredicate } from "../objects/query/ir"
-import { isCurrentUser, type UserRef } from "../ontology/user-ref"
+import {
+  bindReaderPredicate,
+  isReaderPlaceholder,
+  type QueryReader,
+} from "../objects/query/reader-binding"
+import { isCurrentGroups } from "../ontology/group-ref"
 import type { ObjectReadCondition, ObjectVisibilityKeys } from "../storage/objects/types"
 
 /**
  * The keys of a view condition, or undefined when it has none.
  *
- * A part that never reads `currentUser()` shows an object to everyone holding the condition while
- * it matches. `eq` and `contains` with `currentUser()` show it to the users the property names, and
- * `in` to those and to everyone when another value matches. Two kinds of conditions keep their
- * predicate: negating a comparison with `currentUser()` shows an object to every user but some,
- * and requiring two of them at once, to the users two properties share.
+ * A part that reads neither `currentUser()` nor `currentGroups()` shows an object to everyone
+ * holding the condition while it matches. `eq` and `contains` with `currentUser()` show it to the
+ * users the property names, `in` and `contains` with `currentGroups()` to the groups it names, and
+ * `in` also to everyone when another value matches. Two kinds of conditions keep their predicate:
+ * negating such a comparison shows an object to every reader but some, and requiring two of them at
+ * once, to the readers two properties share.
  */
 export function viewConditionKeys(
   predicate: ObjectQueryPredicate
@@ -23,12 +28,12 @@ export function viewConditionKeys(
 
 /**
  * What a reader holding these conditions on one concrete type reads it through: their predicates
- * bound to its user, and, for the conditions that have keys, the same condition as keys.
+ * bound to its user and groups, and, for the conditions that have keys, the same condition as keys.
  */
 export function viewConditionReadCondition(
   objectTypeId: string,
   predicates: readonly ObjectQueryPredicate[],
-  user: UserRef | undefined
+  reader: QueryReader
 ): ObjectReadCondition {
   const keys: ObjectVisibilityKeys[] = []
   const remainder: ObjectQueryPredicate[] = []
@@ -36,10 +41,10 @@ export function viewConditionReadCondition(
   for (const predicate of predicates) {
     const conditionKeys = viewConditionKeys(predicate)
     if (conditionKeys) keys.push(conditionKeys)
-    else remainder.push(bindCurrentUserPredicate(predicate, user))
+    else remainder.push(bindReaderPredicate(predicate, reader))
   }
 
-  const bound = bindCurrentUserPredicate(anyOf(predicates), user)
+  const bound = bindReaderPredicate(anyOf(predicates), reader)
   if (keys.length === 0) return { objectTypeId, predicate: bound }
 
   return {
@@ -47,19 +52,20 @@ export function viewConditionReadCondition(
     predicate: bound,
     visibility: {
       keys,
-      ...(user ? { user } : {}),
+      ...(reader.user ? { user: reader.user } : {}),
+      ...(reader.groups?.length ? { groups: reader.groups } : {}),
       ...(remainder.length > 0 ? { remainder: anyOf(remainder) } : {}),
     },
   }
 }
 
-/** A part that reads no `currentUser()`: it shows an object to everyone while it matches. */
+/** A part that reads no placeholder for the reader: it shows an object to everyone while it matches. */
 const EVERYONE = "everyone"
 
 function keyedPart(
   predicate: ObjectQueryPredicate
 ): typeof EVERYONE | ObjectVisibilityKeys | undefined {
-  if (!readsCurrentUser(predicate)) return EVERYONE
+  if (!readsReader(predicate)) return EVERYONE
 
   switch (predicate.op) {
     case "and": {
@@ -69,7 +75,7 @@ function keyedPart(
       const everyone = predicate.items.filter((_, index) => parts[index] === EVERYONE)
       const keyed = parts.filter(isKeys)
 
-      // Each keyed part names its own users: only the users they share would hold all of them.
+      // Each keyed part names its own readers: only those they share would hold all of them.
       if (keyed.length !== 1) return undefined
 
       return everyone.length === 0
@@ -93,39 +99,45 @@ function keyedPart(
       return { kind: "user", propertyId: predicate.propertyId }
 
     case "contains":
-      return { kind: "users", propertyId: predicate.propertyId }
+      return {
+        kind: isCurrentGroups(predicate.value) ? "groups" : "users",
+        propertyId: predicate.propertyId,
+      }
 
     case "in": {
-      const values = predicate.values.filter((value) => !isCurrentUser(value))
-      const user: ObjectVisibilityKeys = { kind: "user", propertyId: predicate.propertyId }
-      if (values.length === 0) return user
+      const values = predicate.values.filter((value) => !isReaderPlaceholder(value))
+      const reader: ObjectVisibilityKeys = {
+        kind: predicate.values.some(isCurrentGroups) ? "group" : "user",
+        propertyId: predicate.propertyId,
+      }
+      if (values.length === 0) return reader
 
       return {
         kind: "union",
-        items: [{ kind: "everyone", when: { ...predicate, values } }, user],
+        items: [{ kind: "everyone", when: { ...predicate, values } }, reader],
       }
     }
 
     default:
-      // `not` and `neq` around `currentUser()`.
+      // `not` and `neq` around a placeholder.
       return undefined
   }
 }
 
-function readsCurrentUser(predicate: ObjectQueryPredicate): boolean {
+function readsReader(predicate: ObjectQueryPredicate): boolean {
   switch (predicate.op) {
     case "and":
     case "or":
-      return predicate.items.some(readsCurrentUser)
+      return predicate.items.some(readsReader)
     case "not":
-      return readsCurrentUser(predicate.item)
+      return readsReader(predicate.item)
     case "in":
-      return predicate.values.some(isCurrentUser)
+      return predicate.values.some(isReaderPlaceholder)
     case "exists":
     case "constant":
       return false
     default:
-      return isCurrentUser(predicate.value)
+      return isReaderPlaceholder(predicate.value)
   }
 }
 

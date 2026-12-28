@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test"
 import { defineObjectType, prop, ref } from "../src"
-import { bindCurrentUserPredicate } from "../src/objects/query/current-user"
 import type { ObjectQueryPredicate } from "../src/objects/query/ir"
 import { matchesPredicate } from "../src/objects/query/matches-predicate"
+import { bindReaderPredicate, type QueryReader } from "../src/objects/query/reader-binding"
 import { validateObjectQuery } from "../src/objects/query/validate"
 import { OntologyRegistry } from "../src/ontology"
+import { groupRef } from "../src/ontology/group-ref"
 import type { UserRef } from "../src/ontology/user-ref"
 import { viewConditionKeys, viewConditionReadCondition } from "../src/security/visibility-keys"
 import type { ObjectVisibilityKeys } from "../src/storage"
@@ -22,6 +23,8 @@ const Doc = defineObjectType({
     prop("owner", ref.user(), filterable),
     prop("reviewer", ref.user(), filterable),
     prop("members", { type: "array", items: ref.user() }, filterable),
+    prop("team", ref.group(), filterable),
+    prop("sharedWith", { type: "array", items: ref.group() }, filterable),
   ],
 })
 
@@ -29,6 +32,9 @@ const ontology = new OntologyRegistry({ sources: [Doc] })
 
 const me = { type: "currentUser" } as const
 const boss = { type: "user", id: "boss" } as const
+const myGroups = { type: "currentGroups" } as const
+const support = groupRef("support")
+const field = groupRef("field")
 
 const eq = (propertyId: string, value: unknown): ObjectQueryPredicate => ({
   op: "eq",
@@ -82,11 +88,25 @@ const conditions: readonly [string, ObjectQueryPredicate, string | undefined][] 
     ),
     "everyone | when(users(members))",
   ],
-  // Without keys: every user but some, or the users two properties share.
+  ["my teams'", { op: "in", propertyId: "team", values: [myGroups] }, "group(team)"],
+  ["shared with my teams", contains("sharedWith", myGroups), "groups(sharedWith)"],
+  [
+    "my teams' or the field's",
+    { op: "in", propertyId: "team", values: [myGroups, field] },
+    "everyone | group(team)",
+  ],
+  [
+    "mine or my teams'",
+    or(eq("owner", me), { op: "in", propertyId: "team", values: [myGroups] }),
+    "user(owner) | group(team)",
+  ],
+  // Without keys: every reader but some, or the readers two properties share.
   ["not mine", neq("owner", me), undefined],
   ["not mine, through not", not(eq("owner", me)), undefined],
   ["mine or not reviewed by me", or(eq("owner", me), neq("reviewer", me)), undefined],
   ["mine and a member", and(eq("owner", me), contains("members", me)), undefined],
+  ["not shared with my teams", not(contains("sharedWith", myGroups)), undefined],
+  ["mine and shared", and(eq("owner", me), contains("sharedWith", myGroups)), undefined],
 ]
 
 describe("view condition keys", () => {
@@ -99,11 +119,12 @@ describe("view condition keys", () => {
   // and some document below is shown to a reader its predicate hides, or the reverse.
   test("show a reader exactly the objects its bound condition matches", () => {
     const documents = sampleDocuments()
-    const readers: (UserRef | undefined)[] = [
-      undefined,
-      { type: "user", id: "usr_1" },
-      { type: "user", id: "usr_2" },
-      { type: "user", id: "boss" },
+    const readers: QueryReader[] = [
+      {},
+      { user: { type: "user", id: "usr_1" }, groups: [support] },
+      { user: { type: "user", id: "usr_2" }, groups: [support, field] },
+      { user: { type: "user", id: "boss" }, groups: [] },
+      { groups: [field] },
     ]
 
     let compared = 0
@@ -112,13 +133,13 @@ describe("view condition keys", () => {
       const predicate = validated(condition)
       const keys = viewConditionKeys(predicate)!
 
-      for (const user of readers) {
-        const bound = bindCurrentUserPredicate(predicate, user)
+      for (const reader of readers) {
+        const bound = bindReaderPredicate(predicate, reader)
         for (const properties of documents) {
           const row = { properties }
-          expect({ properties, user, shown: shows(keys, row, user) }).toEqual({
+          expect({ properties, reader, shown: shows(keys, row, reader) }).toEqual({
             properties,
-            user,
+            reader,
             shown: matchesPredicate(row, bound),
           })
           compared += 1
@@ -134,7 +155,7 @@ describe("view condition keys", () => {
     const condition = viewConditionReadCondition(
       Doc.id,
       [validated(eq("owner", me)), validated(neq("reviewer", me))],
-      user
+      { user }
     )
 
     const notReviewed: ObjectQueryPredicate = {
@@ -155,13 +176,13 @@ describe("view condition keys", () => {
   })
 
   test("a reader whose conditions have no keys reads their predicate alone", () => {
-    const condition = viewConditionReadCondition(Doc.id, [validated(neq("owner", me))], undefined)
+    const condition = viewConditionReadCondition(Doc.id, [validated(neq("owner", me))], {})
 
     expect(condition).toEqual({ objectTypeId: Doc.id, predicate: { op: "constant", value: true } })
   })
 })
 
-/** The condition as a grant's validation returns it: `scalarKind` resolved, `currentUser()` kept. */
+/** The condition as a grant's validation returns it: `scalarKind` resolved, placeholders kept. */
 function validated(predicate: ObjectQueryPredicate): ObjectQueryPredicate {
   const { query } = validateObjectQuery(
     { kind: "filter", input: { kind: "start", objectTypeId: Doc.id }, predicate },
@@ -171,12 +192,13 @@ function validated(predicate: ObjectQueryPredicate): ObjectQueryPredicate {
   return query.predicate
 }
 
-/** Whether keys show a row to a reader: everyone's do, and the users' when one is the reader. */
+/** Whether keys show a row to a reader: everyone's do, and those naming it or one of its groups. */
 function shows(
   keys: ObjectVisibilityKeys,
   row: { readonly properties: Record<string, unknown> },
-  user: UserRef | undefined
+  reader: QueryReader
 ): boolean {
+  const { user, groups = [] } = reader
   switch (keys.kind) {
     case "everyone":
       return matchesPredicate(row, keys.when)
@@ -184,10 +206,16 @@ function shows(
       return user !== undefined && matchesPredicate(row, validated(eq(keys.propertyId, user)))
     case "users":
       return user !== undefined && matchesPredicate(row, validated(contains(keys.propertyId, user)))
+    case "group":
+      return groups.some((group) => matchesPredicate(row, validated(eq(keys.propertyId, group))))
+    case "groups":
+      return groups.some((group) =>
+        matchesPredicate(row, validated(contains(keys.propertyId, group)))
+      )
     case "union":
-      return keys.items.some((item) => shows(item, row, user))
+      return keys.items.some((item) => shows(item, row, reader))
     case "when":
-      return matchesPredicate(row, keys.when) && shows(keys.keys, row, user)
+      return matchesPredicate(row, keys.when) && shows(keys.keys, row, reader)
   }
 }
 
@@ -197,6 +225,8 @@ function describeKeys(keys: ObjectVisibilityKeys): string {
       return "everyone"
     case "user":
     case "users":
+    case "group":
+    case "groups":
       return `${keys.kind}(${keys.propertyId})`
     case "union":
       return keys.items.map(describeKeys).join(" | ")
@@ -222,6 +252,13 @@ function sampleDocuments(): Record<string, unknown>[] {
     [{ type: "user", id: "usr_2" }, { type: "user" }, "usr_1"],
   ]
 
+  const teams = [
+    undefined,
+    { team: support, sharedWith: [field] },
+    { team: null, sharedWith: [support, { type: "user", id: "field" }] },
+    { team: { type: "user", id: "support" }, sharedWith: [] },
+  ]
+
   const documents: Record<string, unknown>[] = []
   for (const status of [undefined, "open", "draft"])
     for (const visibility of ["team", "private", null])
@@ -229,11 +266,11 @@ function sampleDocuments(): Record<string, unknown>[] {
         for (const owner of users)
           for (const reviewer of users.slice(0, 3))
             for (const members of lists) {
+              const named = teams[documents.length % teams.length]
+              const values = { status, visibility, amount, owner, reviewer, members, ...named }
               documents.push(
                 Object.fromEntries(
-                  Object.entries({ status, visibility, amount, owner, reviewer, members }).filter(
-                    ([, value]) => value !== undefined
-                  )
+                  Object.entries(values).filter(([, value]) => value !== undefined)
                 )
               )
             }

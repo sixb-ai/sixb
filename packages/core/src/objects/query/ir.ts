@@ -24,6 +24,8 @@ export type QueryScalarKind =
   | "timestamp"
   /** A `{ type: "user", id }` value, equal when both fields are. */
   | "userRef"
+  /** A `{ type: "group", id }` value, equal when both fields are. */
+  | "groupRef"
   /** A `{ type: "artifact", id }` value, equal when both fields are. */
   | "artifactRef"
 

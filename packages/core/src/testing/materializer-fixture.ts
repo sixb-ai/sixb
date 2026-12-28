@@ -14,6 +14,7 @@ import {
   type OntologyMaterializerDependencies,
 } from "../materializer/materializer"
 import type { OntologyRegistry } from "../ontology"
+import type { GroupCatalog } from "../ontology/group-ref"
 import { ProjectionRegistry } from "../projections/registry"
 import type { Storage } from "../storage"
 
@@ -49,6 +50,8 @@ export function createMaterializerTestFixture(input: {
   readonly ontology: OntologyRegistry
   readonly storage: Storage
   readonly dependencies?: OntologyMaterializerDependencies
+  /** The groups the project defines, which objects may reference. None by default. */
+  readonly groups?: GroupCatalog
   /** Tells its commits apart from those of another fixture on the same project. */
   readonly name?: string
 }): MaterializerTestFixture {
@@ -62,6 +65,7 @@ export function createMaterializerTestFixture(input: {
     ontology: input.ontology,
     projections,
     storage: input.storage,
+    groups: input.groups,
     dependencies: input.dependencies,
   }).withScope(
     createTestingScope({

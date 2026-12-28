@@ -88,6 +88,20 @@ const PRIMITIVE_TRAITS = {
     shareableParam: false,
     unique: "userRef",
   },
+  // Group references match by identity, like user references, and stay out of the same places: who a
+  // group is means nothing outside the project.
+  groupRef: {
+    queryScalarKind: "groupRef",
+    exact: true,
+    exactSearch: false,
+    sortable: false,
+    text: false,
+    contains: false,
+    facet: true,
+    telemetry: false,
+    shareableParam: false,
+    unique: "groupRef",
+  },
   // Artifact references match by identity alone. An artifact is reached through the object that
   // holds it, so a reference stays out of telemetry, shared sessions, facets and unique values.
   artifactRef: {

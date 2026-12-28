@@ -171,6 +171,7 @@ export async function applyTypeShapes(
     ontology: options.ontology,
     migrations,
     check: shapes,
+    ...(options.security ? { groups: options.security } : {}),
     ...(options.projections ? { projections: options.projections } : {}),
     ...(options.onMigrationRunStarted ? { onStarted: options.onMigrationRunStarted } : {}),
   })

@@ -294,7 +294,7 @@ describe("Share definitions", () => {
         ...runtimeFor(undefined, [nestedFileAction]),
       })
     ).toThrow(
-      "Shared Action parameters cannot contain objectRef, fileRef, userRef, or artifactRef in V1"
+      "Shared Action parameters cannot contain objectRef, fileRef, userRef, groupRef, or artifactRef in V1"
     )
 
     const nestedObjectRefShare = defineShare("share-nested-object-ref", {
@@ -308,7 +308,7 @@ describe("Share definitions", () => {
         ...runtimeFor(undefined, [nestedObjectRefAction]),
       })
     ).toThrow(
-      "Shared Action parameters cannot contain objectRef, fileRef, userRef, or artifactRef in V1"
+      "Shared Action parameters cannot contain objectRef, fileRef, userRef, groupRef, or artifactRef in V1"
     )
   })
 
@@ -329,7 +329,7 @@ describe("Share definitions", () => {
         ...runtimeFor(undefined, [assignAction]),
       })
     ).toThrow(
-      "parameter 'reviewers[]' uses userRef. Shared Action parameters cannot contain objectRef, fileRef, userRef, or artifactRef in V1."
+      "parameter 'reviewers[]' uses userRef. Shared Action parameters cannot contain objectRef, fileRef, userRef, groupRef, or artifactRef in V1."
     )
   })
 
@@ -424,7 +424,7 @@ describe("Share definitions", () => {
         ...runtimeFor(undefined, [action]),
       })
     ).toThrow(
-      "Shared Action parameters cannot contain objectRef, fileRef, userRef, or artifactRef in V1"
+      "Shared Action parameters cannot contain objectRef, fileRef, userRef, groupRef, or artifactRef in V1"
     )
   })
 

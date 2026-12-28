@@ -64,6 +64,7 @@ import {
   resolveExecutionScopeAuthorization,
 } from "../execution/authorization"
 import { createAuthorizedObjectReader } from "../execution/authorized-object-reader"
+import { ReaderGroups } from "../execution/reader-groups"
 import type { ExecutionScope } from "../execution/types"
 import type { LakeStorage } from "../lake-storage"
 import type { LoggerProvider } from "../logging"
@@ -371,6 +372,7 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
       ontology: definitions.ontology,
       projections: definitions.projections,
       storage: this.storage,
+      groups: definitions.security,
       ruleProperties: rules,
     })
 
@@ -407,6 +409,7 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
       branch: this.branch,
       broker: this.broker,
       ontology: definitions.ontology,
+      groups: definitions.security,
       actionRegistry: definitions.actions,
       events: this.eventService,
       storage: this.storage,
@@ -485,6 +488,11 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
       rerankingModels,
       appliedMarkings: this.appliedMarkings,
       users: this.storage.auth?.users,
+      groups: new ReaderGroups({
+        projectId: this.projectId,
+        groups: this.hostContext.groups,
+        auth: this.storage.auth,
+      }),
     })
 
     const runtime: SixbRuntimeContext = {

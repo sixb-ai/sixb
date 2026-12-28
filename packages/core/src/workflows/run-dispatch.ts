@@ -5,8 +5,10 @@ import { eventLogInput } from "../events/log-entries"
 import type { RunDispatcher } from "../execution/dispatch"
 import { createPrimitiveExecutionRecord } from "../execution/durable"
 import type { SchemaOrRef, ValueType } from "../ontology"
+import type { GroupCatalog } from "../ontology/group-ref"
 import type { SixbDefinitions } from "../runtime/definitions"
 import { assertParamArtifactsUpdatable } from "../shared/params/artifact-refs"
+import { assertParamGroupsDefined } from "../shared/params/group-refs"
 import { assertParamUsersActive } from "../shared/params/user-refs"
 import type {
   CreateExecutionInput,
@@ -47,7 +49,7 @@ export type WorkflowRunDispatchPort = RunDispatcher<
 
 export interface WorkflowRunDispatcherDependencies {
   readonly id: string
-  readonly definitions: Pick<SixbDefinitions, "ontology" | "workflows">
+  readonly definitions: Pick<SixbDefinitions, "ontology" | "security" | "workflows">
   readonly storage: Storage
 }
 
@@ -56,6 +58,8 @@ interface DispatchWorkflowRunInput {
   readonly workflow: WorkflowDefinition
   readonly valueTypesById: ReadonlyMap<string, ValueType>
   readonly storage: Storage
+  /** The groups the run's input may reference. */
+  readonly groups: GroupCatalog
   readonly runId?: string
   readonly input?: Readonly<Record<string, unknown>>
   /** What the request decided for its steps' writebacks, admitted against the workflow. */
@@ -248,6 +252,7 @@ export class WorkflowRunDispatcher implements WorkflowRunDispatchPort {
       workflow,
       valueTypesById: this.dependencies.definitions.ontology.getValueTypesById(),
       storage: this.dependencies.storage,
+      groups: this.dependencies.definitions.security,
       runId: input.runId,
       input: input.input,
       source: {
@@ -429,7 +434,10 @@ async function persistWorkflowRun(
   }
 }
 
-/** The users and artifacts a new run's input names: active, and the requester's to change. */
+/**
+ * The users, groups and artifacts a new run's input names: active, defined, and the requester's to
+ * change.
+ */
 async function assertNewWorkflowRunInput(
   input: DispatchWorkflowRunInput,
   request: PreparedWorkflowRun
@@ -437,6 +445,15 @@ async function assertNewWorkflowRunInput(
   await assertParamUsersActive({
     auth: input.storage.auth,
     projectId: input.projectId,
+    schemas: input.workflow.input as Readonly<Record<string, SchemaOrRef>>,
+    values: request.snapshot,
+    valueTypesById: input.valueTypesById,
+    describe: (fieldId) => `Workflow "${input.workflow.id}" input '${fieldId}'`,
+    invalid: (message) => new WorkflowValidationError(message),
+  })
+
+  assertParamGroupsDefined({
+    groups: input.groups,
     schemas: input.workflow.input as Readonly<Record<string, SchemaOrRef>>,
     values: request.snapshot,
     valueTypesById: input.valueTypesById,

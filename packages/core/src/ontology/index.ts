@@ -21,6 +21,8 @@ export {
   isDecimalValue,
   normalizeDecimalValue,
 } from "./decimal"
+export type { CurrentGroupsRef, GroupRef } from "./group-ref"
+export { currentGroups, groupRef } from "./group-ref"
 export type {
   LinkPathSelection,
   LinkPathSelectionBuilder,

@@ -76,6 +76,7 @@ function fixture(
     projectId: host.id,
     branch: null,
     ontology: f.ontology,
+    groups: host.definitions.security,
     embeddingModels: host.definitions.models?.embedding,
     actionRegistry: host.definitions.actions,
     broker: host.broker,

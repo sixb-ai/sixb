@@ -60,6 +60,7 @@ export async function requestWorkflowRun(
     workflow,
     valueTypesById: runtime.ontology.getValueTypesById(),
     storage: runtime.storage,
+    groups: runtime.groups,
     runId: options.runId,
     input: options.input,
     ...(simulate === undefined ? {} : { simulate }),

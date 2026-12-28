@@ -16,6 +16,7 @@ import {
 import type { TimedCommitIdentity } from "../shared/identity"
 import { applyLinkEdit, applyObjectEdit } from "./apply"
 import { assertIntroducedArtifactsReachable, type ReferencedArtifacts } from "./artifact-refs"
+import { assertIntroducedGroupsDefined } from "./group-refs"
 import { linkCardinality } from "./read-set"
 import { assertIntroducedUsersActive, type ReferencedUsers } from "./user-refs"
 import {
@@ -128,6 +129,13 @@ function applyObjectOperation(
             currentEffective?.properties,
             resolved.properties,
             references.artifacts
+          )
+          assertIntroducedGroupsDefined(
+            context.ontology,
+            operation.ref.objectTypeId,
+            currentEffective?.properties,
+            resolved.properties,
+            context.groups
           )
         }
 

@@ -36,6 +36,7 @@ import type {
 } from "../objects/query"
 import type { ObjectVectorHandle, VectorProfileName } from "../objects/vectors/types"
 import type { ObjectLinkTargetType, ObjectRef, Property } from "../ontology"
+import type { CurrentGroupsRef, GroupCatalog, GroupRef } from "../ontology/group-ref"
 import type {
   InferPropertyUnit,
   InferPropertyValue,
@@ -76,6 +77,8 @@ export interface SixbHostContext {
   readonly branch: SixbBranch | null
   readonly broker: Broker
   readonly ontology: OntologyRegistry
+  /** The groups the project defines, which group references may name. */
+  readonly groups: GroupCatalog
   readonly actionRegistry: ActionDefinitionCatalog
   readonly events: DomainEventLog & ObjectEventHistory
   readonly storage: Storage
@@ -189,11 +192,22 @@ type WithCurrentUser<TValue> = [Extract<NonNullable<TValue>, UserRef>] extends [
   ? TValue
   : TValue | CurrentUserRef
 
+/** A list a predicate matches group references against may hold `currentGroups()` too. */
+type WithCurrentGroups<TValue> = [Extract<NonNullable<TValue>, GroupRef>] extends [never]
+  ? TValue
+  : TValue | CurrentGroupsRef
+
 /** The value `eq`, `neq` and `in` compare: the property's, or the reading user's. */
 type PropertyWhereEqualityValue<
   TObjectType extends ObjectTypeWithPropertyTokens,
   TPropertyId extends TObjectType["properties"][number]["id"],
 > = WithCurrentUser<PropertyWhereValue<TObjectType, TPropertyId>>
+
+/** One value of an `in` list: the property's, the reading user's, or any of the reader's groups. */
+type PropertyWhereInValue<
+  TObjectType extends ObjectTypeWithPropertyTokens,
+  TPropertyId extends TObjectType["properties"][number]["id"],
+> = WithCurrentGroups<PropertyWhereEqualityValue<TObjectType, TPropertyId>>
 
 type PropertyWhereContainsValue<
   TObjectType extends ObjectTypeWithPropertyTokens,
@@ -202,7 +216,7 @@ type PropertyWhereContainsValue<
   NonNullable<PropertyWhereValue<TObjectType, TPropertyId>> extends string
     ? string
     : NonNullable<PropertyWhereValue<TObjectType, TPropertyId>> extends readonly (infer TItem)[]
-      ? WithCurrentUser<TItem>
+      ? WithCurrentGroups<WithCurrentUser<TItem>>
       : NonNullable<PropertyWhereValue<TObjectType, TPropertyId>> extends Record<string, unknown>
         ? string
         : never
@@ -230,7 +244,7 @@ type PropertyWhereInClause<
   TPropertyId extends TObjectType["properties"][number]["id"],
 > = Omit<ObjectQueryPredicateIn, "propertyId" | "values"> & {
   propertyId: TPropertyId
-  values: readonly PropertyWhereEqualityValue<TObjectType, TPropertyId>[]
+  values: readonly PropertyWhereInValue<TObjectType, TPropertyId>[]
 }
 
 type PropertyWhereExistsClause<
@@ -272,7 +286,9 @@ type PropertyPredicate<
     value: PropertyWhereValue<TObjectType, TPropertyId>
   ): PropertyWhereComparisonClause<TObjectType, TPropertyId> & { op: "gte" }
   in(
-    values: readonly PropertyWhereEqualityValue<TObjectType, TPropertyId>[]
+    values:
+      | readonly PropertyWhereInValue<TObjectType, TPropertyId>[]
+      | Extract<PropertyWhereInValue<TObjectType, TPropertyId>, CurrentGroupsRef>
   ): PropertyWhereInClause<TObjectType, TPropertyId>
   exists(value?: boolean): PropertyWhereExistsClause<TObjectType, TPropertyId>
   contains(
@@ -310,7 +326,7 @@ type UntypedPropertyPredicate = {
   lte(value: unknown): ObjectQueryPredicateComparison & { op: "lte" }
   gt(value: unknown): ObjectQueryPredicateComparison & { op: "gt" }
   gte(value: unknown): ObjectQueryPredicateComparison & { op: "gte" }
-  in(values: readonly unknown[]): ObjectQueryPredicateIn
+  in(values: readonly unknown[] | CurrentGroupsRef): ObjectQueryPredicateIn
   exists(value?: boolean): ObjectQueryPredicateExists
   contains(value: unknown): ObjectQueryPredicateContains
 }

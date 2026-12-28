@@ -38,8 +38,8 @@ import type {
 import { rememberObjectQueryReads } from "./object-query-reads"
 
 export type { ObjectQueryIssue }
-export type { CurrentUserRef } from "@sixb/core/ontology"
-export { currentUser } from "@sixb/core/ontology"
+export type { CurrentGroupsRef, CurrentUserRef } from "@sixb/core/ontology"
+export { currentGroups, currentUser } from "@sixb/core/ontology"
 
 export class SixbQueryError extends Error {
   readonly issues: readonly ObjectQueryIssue[]

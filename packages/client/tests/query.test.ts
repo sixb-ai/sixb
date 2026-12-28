@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { defineObjectType, link, prop, ref, stringEnum } from "@sixb/core"
 import { createClient, createConfig } from "../src/generated/client"
-import { currentUser, objects, SixbQueryError } from "../src/query"
+import { currentGroups, currentUser, objects, SixbQueryError } from "../src/query"
 
 const Customer = defineObjectType({
   id: "Customer",
@@ -157,6 +157,40 @@ describe("objects().query()", () => {
         kind: "filter",
         predicate: { op: "eq", propertyId: "assignee", value: { type: "currentUser" } },
         input: { kind: "start", objectTypeId: "Task" },
+      },
+    })
+  })
+
+  test("sends currentGroups() among the values of in, and as the value of contains", async () => {
+    const filterable = { query: { searchable: true, filterable: true } } as const
+    const Ticket = defineObjectType({
+      id: "Ticket",
+      name: "Ticket",
+      properties: [
+        prop("id", "string", { required: true, primary: true }),
+        prop("team", ref.group(), filterable),
+        prop("sharedWith", { type: "array", items: ref.group() }, filterable),
+      ],
+    })
+    const { client, calls } = createTestClient(() => Response.json({ count: 0, plan: emptyPlan }))
+
+    await objects(Ticket, { client })
+      .query()
+      .where((ticket) =>
+        ticket.or(ticket.p.team.in(currentGroups()), ticket.p.sharedWith.contains(currentGroups()))
+      )
+      .count()
+
+    const mine = { type: "currentGroups" }
+    expect(calls[0]?.body).toMatchObject({
+      query: {
+        predicate: {
+          op: "or",
+          items: [
+            { op: "in", propertyId: "team", values: [mine] },
+            { op: "contains", propertyId: "sharedWith", value: mine },
+          ],
+        },
       },
     })
   })

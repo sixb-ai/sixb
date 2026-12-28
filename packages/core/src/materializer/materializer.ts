@@ -11,6 +11,7 @@ import type {
   TelemetryCommitResult,
 } from "../materialization/model"
 import type { OntologyRegistry } from "../ontology"
+import type { GroupCatalog } from "../ontology/group-ref"
 import type { ProjectionRegistry } from "../projections/registry"
 import type { ProjectionRunRecord } from "../storage"
 import type { OntologySourceRecord } from "../storage/ontology"
@@ -114,6 +115,8 @@ export function createOntologyMaterializer(input: {
   readonly ontology: OntologyRegistry
   readonly projections: ProjectionRegistry
   readonly storage: MaterializerStorage
+  /** The groups the project defines, the only ones an edit may make an object reference. */
+  readonly groups?: GroupCatalog
   /** What the project's rules read, which object and link events store. None by default. */
   readonly ruleProperties?: RuleProperties
   readonly dependencies?: OntologyMaterializerDependencies

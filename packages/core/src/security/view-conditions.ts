@@ -1,10 +1,13 @@
 import { ObjectQueryValidationError } from "../objects/query/errors"
 import type { ObjectQueryPredicate } from "../objects/query/ir"
+import type { QueryReader } from "../objects/query/reader-binding"
 import {
   type ObjectQuerySemanticAdmission,
   validateObjectQueryWithAdmission,
 } from "../objects/query/validate"
 import type { OntologyRegistry } from "../ontology"
+import { groupRef } from "../ontology/group-ref"
+import { userRef } from "../ontology/user-ref"
 import { compileConditionalObjectReadScope } from "../storage/objects/read-scope"
 import type { ObjectReadScopeFactory } from "../storage/objects/types"
 import { SecurityValidationError } from "./errors"
@@ -18,7 +21,8 @@ export interface ViewCondition {
   readonly objectTypeId: string
   /**
    * The condition as the validator returns it, `scalarKind` resolved, and deeply frozen. It may
-   * still hold `currentUser()`, which each reader binds to its own user.
+   * still hold `currentUser()` and `currentGroups()`, which each reader binds to its own user and
+   * groups.
    */
   readonly predicate: ObjectQueryPredicate
 }
@@ -94,8 +98,8 @@ export function resolveViewCondition(
  * Compile each condition once against the object storage, at startup. A condition the storage
  * cannot read would otherwise fail every read of its type, for every reader it applies to.
  *
- * Each reader binds `currentUser()` to its own user; the check binds it to a placeholder, so the
- * storage compiles the comparison a user's reads run.
+ * Each reader binds `currentUser()` and `currentGroups()` to its own user and groups; the check binds
+ * them to placeholders, so the storage compiles the comparisons a member's reads run.
  */
 export function assertViewConditionsReadable(input: {
   readonly projectId: string
@@ -112,7 +116,7 @@ export function assertViewConditionsReadable(input: {
         scope: compileConditionalObjectReadScope({
           kind: "conditional",
           conditions: objectTypeIds.map((objectTypeId) =>
-            viewConditionReadCondition(objectTypeId, [condition.predicate], STARTUP_CHECK_USER)
+            viewConditionReadCondition(objectTypeId, [condition.predicate], STARTUP_CHECK_READER)
           ),
         }),
       })
@@ -126,7 +130,10 @@ export function assertViewConditionsReadable(input: {
   }
 }
 
-const STARTUP_CHECK_USER = Object.freeze({ type: "user", id: "usr_sixb_startup_check" } as const)
+const STARTUP_CHECK_READER: QueryReader = Object.freeze({
+  user: userRef("usr_sixb_startup_check"),
+  groups: [groupRef("sixb-startup-check")],
+})
 
 function viewConditionSubject(condition: Pick<ViewCondition, "roleId" | "objectTypeId">): string {
   return `Role '${condition.roleId}': can.view(${condition.objectTypeId}).where(...)`

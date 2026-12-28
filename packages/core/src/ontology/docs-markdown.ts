@@ -7,6 +7,7 @@ import type { ActionDescriptor, ActionParamDescriptor } from "../actions/descrip
 import type { AgentProjectFile } from "../agents/skills"
 import { isArtifactRefPropertySchema } from "./artifact-ref"
 import type { OntologyDoc, OntologyDocsCatalog } from "./docs"
+import { isGroupRefPropertySchema } from "./group-ref"
 import {
   type PropertyQueryOperator,
   resolvePropertyQueryCapabilities,
@@ -133,6 +134,9 @@ function renderProperties(
   const userPropertyIds = objectType.properties
     .filter((property) => !restricted.has(property.id) && isUserRefPropertySchema(property.schema))
     .map((property) => code(property.id))
+  const groupPropertyIds = objectType.properties
+    .filter((property) => !restricted.has(property.id) && isGroupRefPropertySchema(property.schema))
+    .map((property) => code(property.id))
   const artifactPropertyIds = objectType.properties
     .filter(
       (property) => !restricted.has(property.id) && isArtifactRefPropertySchema(property.schema)
@@ -161,6 +165,7 @@ function renderProperties(
       ])
     ),
     ...(userPropertyIds.length === 0 ? [] : ["", renderUserProperties(userPropertyIds)]),
+    ...(groupPropertyIds.length === 0 ? [] : ["", renderGroupProperties(groupPropertyIds)]),
     ...(artifactPropertyIds.length === 0
       ? []
       : ["", renderArtifactProperties(artifactPropertyIds)]),
@@ -173,6 +178,15 @@ function renderUserProperties(propertyIds: readonly string[]): string {
     `User properties (${propertyIds.join(", ")}) hold \`{"type":"user","id":"<user-id>"}\`.`,
     "Find a member's id with `sixb users search <name>` or `sixb users get <email>`.",
     'In a query, `{"type":"currentUser"}` matches the requesting user.',
+  ].join(" ")
+}
+
+/** How to fill and match the properties that name groups. */
+function renderGroupProperties(propertyIds: readonly string[]): string {
+  return [
+    `Group properties (${propertyIds.join(", ")}) hold \`{"type":"group","id":"<group-id>"}\`.`,
+    "List the project's groups with `sixb users groups`.",
+    'In a query, `{"type":"currentGroups"}` matches the requesting user\'s groups: among the `values` of `in`, or as the `value` of `contains` on a list.',
   ].join(" ")
 }
 

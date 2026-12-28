@@ -23,6 +23,7 @@ import type { QuantitativeTypeId } from "./units"
  * - `"timestamp"` for `lastObservedAt`.
  * - `"fileRef"` for blob-backed documents, images, and attachments.
  * - `"userRef"` for a Sixb user, such as a task's assignee (author it with `ref.user()`).
+ * - `"groupRef"` for a group of the project, such as the team a ticket belongs to (`ref.group()`).
  * - `"artifactRef"` for an artifact, such as a meeting's kick-off canvas (`ref.artifact()`).
  * - `"double"` for telemetry such as temperature or humidity.
  */
@@ -37,6 +38,7 @@ export type PrimitiveSchema =
   | "uuid"
   | "fileRef"
   | "userRef"
+  | "groupRef"
   | "artifactRef"
 
 export interface ValueTypeRefSchema {

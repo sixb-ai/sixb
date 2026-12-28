@@ -130,7 +130,7 @@ test("preparation hands storage each type's condition keys, and warns about cond
     ["Incident", owner],
   ])
   expect(result.warnings).toEqual([
-    "Role 'others': can.view(Ticket).where(...) negates currentUser() or needs it twice at once, so members' reads check every object.",
+    "Role 'others': can.view(Ticket).where(...) negates currentUser() or currentGroups(), or needs two of them at once, so members' reads check every object.",
   ])
 
   // Without the conditions, storage is told nothing about them.

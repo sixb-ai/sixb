@@ -81,6 +81,7 @@ interface PrimitivePredicateValues {
   fileRef: { equality: never; ordered: never }
   // Rule predicates compare scalar values; a reference supports presence checks only.
   userRef: { equality: never; ordered: never }
+  groupRef: { equality: never; ordered: never }
   artifactRef: { equality: never; ordered: never }
 }
 

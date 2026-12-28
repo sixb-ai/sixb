@@ -6,9 +6,11 @@ import {
   type ObjectQueryPredicate,
   validateObjectQuery,
 } from "../objects/query"
-import { bindCurrentUserPredicate } from "../objects/query/current-user"
+import { bindReaderPredicate, type QueryReader } from "../objects/query/reader-binding"
 import { defineObjectType, link, OntologyRegistry, prop, ref } from "../ontology"
+import { groupRef } from "../ontology/group-ref"
 import type { UserRef } from "../ontology/user-ref"
+import { defineGroup, SecurityRegistry } from "../security"
 import { viewConditionReadCondition } from "../security/visibility-keys"
 import { migrateStorage } from "../storage/migrations"
 import {
@@ -64,7 +66,10 @@ const Customer = defineObjectType({
   links: [link("invoices", Invoice), link("primaryInvoice", Invoice, { cardinality: "one" })],
 })
 
-/** Who sees a ticket depends on its reader: the conditions compare `currentUser()`. */
+/**
+ * Who sees a ticket depends on its reader: the conditions compare `currentUser()` and
+ * `currentGroups()`.
+ */
 const Ticket = defineObjectType({
   id: "ConditionTicket",
   name: "Condition Ticket",
@@ -81,10 +86,23 @@ const Ticket = defineObjectType({
       { type: "array", items: ref.user() },
       { nullable: true, query: { searchable: true, filterable: true } }
     ),
+    prop("team", ref.group(), { nullable: true, query: { searchable: true, filterable: true } }),
+    prop(
+      "sharedWith",
+      { type: "array", items: ref.group() },
+      { nullable: true, query: { searchable: true, filterable: true } }
+    ),
   ],
 })
 
 const ontology = new OntologyRegistry({ sources: [Invoice, CreditNote, Customer, Ticket] })
+
+const support = groupRef("support")
+const field = groupRef("field")
+const oddGroup = groupRef('a", "b')
+const groups = new SecurityRegistry({
+  groups: [support, field, oddGroup].map((group) => defineGroup(group.id)),
+})
 
 /**
  * Portable conditional-read contract shared by every storage provider.
@@ -110,6 +128,7 @@ export function runConditionalObjectReadScopeContractSuite<TStorage extends Stor
         projectId,
         ontology,
         storage: harness.storage,
+        groups,
       })
       await seed(fixture)
       await body({ harness, fixture })
@@ -662,8 +681,8 @@ export function runConditionalObjectReadScopeContractSuite<TStorage extends Stor
         for (const [index, condition] of conditions.entries()) {
           const predicates = [ticketCondition(condition), ticketCondition(conditions[0]!)]
           for (const user of [undefined, ...users]) {
-            const keyed = viewConditionReadCondition(Ticket.id, predicates, user)
-            const bound = bindCurrentUserPredicate({ op: "or", items: predicates }, user)
+            const keyed = viewConditionReadCondition(Ticket.id, predicates, { user })
+            const bound = bindReaderPredicate({ op: "or", items: predicates }, { user })
 
             expect({ index, user, ids: await visible(keyed) }).toEqual({
               index,
@@ -671,6 +690,85 @@ export function runConditionalObjectReadScopeContractSuite<TStorage extends Stor
               ids: await visible({ objectTypeId: Ticket.id, predicate: bound }),
             })
           }
+        }
+      })
+    })
+
+    // The same guarantee for `currentGroups()`: a reader in several groups sees what any of them is
+    // named on, and one in none sees nothing. A user and a group with the same id stay apart.
+    test("shows a reader through its groups' keys exactly what the predicate shows", async () => {
+      await withHarness(async ({ harness, fixture }) => {
+        const auth = harness.storage.auth
+        if (!auth) throw new Error("The conditional read contract requires auth storage.")
+        await auth.users.create({ projectId, id: "support", email: "support@example.com" })
+
+        const user: UserRef = { type: "user", id: "support" }
+        const ticket = (id: string, properties: Record<string, JsonValue>) =>
+          object(Ticket.id, id, { id, status: "open", ...properties })
+        await fixture.seed({
+          objects: [
+            ticket("t-support", { team: support }),
+            ticket("t-field", { team: field, sharedWith: [support, oddGroup] }),
+            ticket("t-odd", { team: oddGroup, sharedWith: [field] }),
+            ticket("t-none", { team: null, sharedWith: [] }),
+            ticket("t-owned", { owner: user }),
+          ],
+          links: [],
+        })
+
+        const mine = { type: "currentGroups" }
+        const inTeam: ObjectQueryPredicate = { op: "in", propertyId: "team", values: [mine] }
+        const shared: ObjectQueryPredicate = {
+          op: "contains",
+          propertyId: "sharedWith",
+          value: mine,
+        }
+        const visible = async (condition: ObjectReadCondition) => {
+          const reader = createReader(harness.objectReadScopeFactory, [condition])
+          const rows = await queryRows(reader, {
+            kind: "limit",
+            limit: 100,
+            input: sorted({ kind: "start", objectTypeId: Ticket.id }, "id"),
+          })
+          return rows.map((row) => row.primaryId)
+        }
+
+        const cases: readonly [ObjectQueryPredicate, QueryReader, readonly string[]][] = [
+          [inTeam, { groups: [support] }, ["t-support"]],
+          [inTeam, { groups: [support, field] }, ["t-field", "t-support"]],
+          [inTeam, { groups: [oddGroup] }, ["t-odd"]],
+          [inTeam, { user, groups: [] }, []],
+          [shared, { groups: [support] }, ["t-field"]],
+          [shared, { groups: [support, field, oddGroup] }, ["t-field", "t-odd"]],
+          [shared, { user }, []],
+          [
+            { op: "in", propertyId: "team", values: [mine, field] },
+            { groups: [support] },
+            ["t-field", "t-support"],
+          ],
+          [
+            {
+              op: "or",
+              items: [inTeam, { op: "eq", propertyId: "owner", value: { type: "currentUser" } }],
+            },
+            { user, groups: [field] },
+            ["t-field", "t-owned"],
+          ],
+          // No keys: read through its predicate.
+          [
+            { op: "not", item: shared },
+            { groups: [support] },
+            ["t-none", "t-odd", "t-owned", "t-support"],
+          ],
+        ]
+
+        for (const [index, [condition, reader, ids]] of cases.entries()) {
+          const predicate = ticketCondition(condition)
+          const keyed = viewConditionReadCondition(Ticket.id, [predicate], reader)
+          const bound = { objectTypeId: Ticket.id, predicate: keyed.predicate }
+
+          expect({ index, ids: await visible(keyed) }).toEqual({ index, ids: [...ids] })
+          expect({ index, ids: await visible(bound) }).toEqual({ index, ids: [...ids] })
         }
       })
     })
@@ -797,10 +895,10 @@ function noDrafts(objectTypeId: string): ObjectReadCondition {
   )
   if (query.kind !== "filter") throw new Error("expected a validated filter")
 
-  return viewConditionReadCondition(objectTypeId, [query.predicate], undefined)
+  return viewConditionReadCondition(objectTypeId, [query.predicate], {})
 }
 
-/** A ticket condition as a grant's validation returns it, `currentUser()` left unbound. */
+/** A ticket condition as a grant's validation returns it, its placeholders left unbound. */
 function ticketCondition(predicate: ObjectQueryPredicate): ObjectQueryPredicate {
   const { query } = validateObjectQuery(
     { kind: "filter", input: { kind: "start", objectTypeId: Ticket.id }, predicate },

@@ -123,7 +123,7 @@ export async function prepareObjectQueries(input: {
     .filter((condition) => !viewConditionKeys(condition.predicate))
     .map(
       (condition) =>
-        `Role '${condition.roleId}': can.view(${condition.objectTypeId}).where(...) negates currentUser() or needs it twice at once, so members' reads check every object.`
+        `Role '${condition.roleId}': can.view(${condition.objectTypeId}).where(...) negates currentUser() or currentGroups(), or needs two of them at once, so members' reads check every object.`
     )
   return unindexed.length > 0 ? { ...result, warnings: [...result.warnings, ...unindexed] } : result
 }

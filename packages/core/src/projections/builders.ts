@@ -117,11 +117,11 @@ type ProjectionSchemaByDatasetColumnType = {
 }
 
 /**
- * A dataset column cannot hold user or artifact references, even nested ones: only
- * `userRef.fromEmail` fills a `ref.user()` property, and nothing fills a `ref.artifact()` one.
- * Registration rejects the rest too.
+ * A dataset column cannot hold user, group or artifact references, even nested ones: only
+ * `userRef.fromEmail` fills a `ref.user()` property, and nothing fills a `ref.group()` or a
+ * `ref.artifact()` one. Registration rejects the rest too.
  */
-type SchemaContainsRef<TSchema> = TSchema extends "userRef" | "artifactRef"
+type SchemaContainsRef<TSchema> = TSchema extends "userRef" | "groupRef" | "artifactRef"
   ? true
   : TSchema extends { type: "array"; items: infer TItems }
     ? SchemaContainsRef<TItems>
