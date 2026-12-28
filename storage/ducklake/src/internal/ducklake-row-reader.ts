@@ -325,7 +325,8 @@ export class DuckLakeRowReader {
 
 /**
  * The version's rows by block of row ids and by the file that holds them, in row id order. It reads
- * no column of the dataset: only DuckLake's row ids, and DuckDB's file names and positions.
+ * no column of the dataset: only DuckLake's row ids, and DuckDB's file names and positions. It
+ * groups by position: DuckDB takes a name in GROUP BY for the dataset's own column before the alias.
  */
 async function countSegments(
   runtime: DuckDbQueryRuntime,
@@ -340,8 +341,8 @@ async function countSegments(
         min(source.file_row_number) AS first_file_row,
         max(source.file_row_number) AS last_file_row
       FROM ${relation}
-      GROUP BY block, file
-      ORDER BY block, first_row_id`
+      GROUP BY 1, 2
+      ORDER BY 1, 4`
   )
 
   return segments.map((segment) => ({
