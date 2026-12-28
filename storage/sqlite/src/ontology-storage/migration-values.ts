@@ -403,13 +403,14 @@ export function applyStagedUnique(
 /**
  * The JSON object `column` with every key `from` holds set to its value there, in one flat
  * expression whatever their number: `json_patch` would drop the keys set to `null`, and merge
- * an object value into the old one.
+ * an object value into the old one. Parsed by `json` again: SQLite 3.54 forgets that what a subquery
+ * returns is JSON, and `json_set` would store it as a string.
  */
 function merge(column: string, from: string): string {
-  return `(SELECT json_group_object(item.key, CASE WHEN json_type(${from}, item.fullkey) IS NULL
+  return `json((SELECT json_group_object(item.key, CASE WHEN json_type(${from}, item.fullkey) IS NULL
       THEN ${column} -> item.fullkey ELSE ${from} -> item.fullkey END)
     FROM (SELECT key, fullkey FROM json_each(${column})
-      UNION SELECT key, fullkey FROM json_each(${from})) AS item)`
+      UNION SELECT key, fullkey FROM json_each(${from})) AS item))`
 }
 
 /** A SQL string literal: property ids are definition data, never input, and few. */
