@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto"
-import { existsSync } from "node:fs"
 import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { basename, dirname, join, resolve } from "node:path"
 import { promisify } from "node:util"
@@ -105,9 +104,8 @@ export async function buildApp(options: BuildAppOptions): Promise<BuildAppResult
   // The worker is compressed with the bundles, so the server can send it as it sends them.
   const outputs = [...result.outputs, { path: serviceWorkerPath, type: "text/javascript" }]
   if (options.sharedEntryPath && options.sharedScriptEntryPath) {
-    // Keep these builds sequential. Bun can mis-resolve package-relative imports when two large
-    // browser entry graphs are built together, while content hashes safely deduplicate their
-    // shared chunks in one output directory.
+    // A build of its own, so each shell loads one script and one stylesheet and the app's startup is
+    // not split into more chunks to share them. Content hashes deduplicate the chunks both use.
     const sharedResult = await buildBrowserEntry(options.sharedScriptEntryPath, outdir, "shared")
     if (!sharedResult.success) {
       return {
@@ -133,8 +131,8 @@ export async function buildApp(options: BuildAppOptions): Promise<BuildAppResult
 
 /**
  * Builds the shared shell like production for development, without Bun's HTML/HMR transform.
- * Bun 1.3 injects a script before an inline loader, which would execute application code while the
- * share secret is still in the document URL. The ordinary app keeps HTML-bundle HMR.
+ * Bun's dev server loads the page's bundle ahead of an inline module loader, which would execute
+ * application code while the share secret is still in the document URL. The ordinary app keeps HTML-bundle HMR.
  */
 export async function buildSharedAppDev(options: {
   readonly entryPath: string
@@ -172,10 +170,8 @@ async function buildBrowserEntry(
   development = false
 ): Promise<Bun.BuildOutput> {
   return await Bun.build({
-    // Build the script entry directly rather than Bun's HTML entry. Bun cannot currently preserve
-    // a large dynamic-import graph reliably when splitting an HTML entry: one of the lazy chunks
-    // can be written into the shell's script tag. Building TypeScript directly also lets Shiki's
-    // hundreds of grammars remain off the initial custom-app path.
+    // The script, not the HTML shell: the shared shell imports its script itself, once the link's
+    // secret is out of the address bar, so both shells are written here around the built names.
     entrypoints: [entrypoint],
     outdir,
     target: "browser",
@@ -188,14 +184,11 @@ async function buildBrowserEntry(
       chunk: "chunk-[name]-[hash].[ext]",
       asset: "asset-[name]-[hash].[ext]",
     },
-    plugins: [extensionlessSourceImportPlugin, publicRootUrlPlugin],
+    plugins: [publicRootUrlPlugin],
     // Report a failed build through `result.logs` instead of throwing Bun's bare "Bundle failed".
     throw: false,
-    // React is bundled into this browser output, so without pinning NODE_ENV the production build
-    // of a user's app ships React's development build: dev-only checks on every render, and the
-    // warnings that go with them. This is also the only knob that selects the production JSX
-    // runtime — an ambient NODE_ENV does not.
-    define: { "process.env.NODE_ENV": development ? '"development"' : '"production"' },
+    // Picks React's build and JSX runtime, both bundled here. An ambient NODE_ENV does not.
+    development,
     sourcemap: development ? "inline" : "external",
   })
 }
@@ -287,9 +280,8 @@ export async function buildAuthExperience(
       chunk: "chunk-[name]-[hash].[ext]",
       asset: "asset-[name]-[hash].[ext]",
     },
-    plugins: [extensionlessSourceImportPlugin, publicRootUrlPlugin],
+    plugins: [publicRootUrlPlugin],
     throw: false,
-    define: { "process.env.NODE_ENV": '"production"' },
     sourcemap: "external",
   })
 
@@ -334,8 +326,8 @@ export async function buildAuthExperience(
   return { success: true, outdir }
 }
 
-// Bun's HTML bundler currently tries to resolve root-relative link assets from
-// the filesystem root. A temporary external origin keeps these stable URLs out
+// Bun's HTML bundler tries to resolve root-relative link assets from the
+// filesystem root. A temporary external origin keeps these stable URLs out
 // of the asset graph; dev responses and production output restore the originals.
 export async function prepareAppHtmlBundleEntry(entryPath: string): Promise<string> {
   const html = await readFile(entryPath, "utf-8")
@@ -448,40 +440,9 @@ export async function startupChunks(outdir: string, entry: string): Promise<stri
 const publicRootUrlPlugin: Bun.BunPlugin = {
   name: "sixb-public-root-urls",
   setup(build) {
-    // Bun reports a CSS `url()` as kind "internal", so the importer is what says it came from CSS.
     build.onResolve({ filter: /^\/(?!\/)/ }, (args) =>
-      args.importer.endsWith(".css") ? { path: args.path, external: true } : undefined
+      args.kind === "url-token" ? { path: args.path, external: true } : undefined
     )
-  },
-}
-
-const extensionlessSourceImportPlugin: Bun.BunPlugin = {
-  name: "sixb-extensionless-source-imports",
-  setup(build) {
-    // A direct TypeScript entry with splitting exposes a Bun 1.3 resolver edge in linked workspace
-    // packages: extensionless relative imports such as `../json` can fail even though `json.ts`
-    // exists. HTML entries masked it, but HTML splitting can point at the wrong dynamic chunk.
-    // Let Bun resolve already-explicit imports without entering this hook. On affected Bun
-    // releases (including 1.3.14 and 1.4.0), merely intercepting a package's explicit `.js`
-    // imports and returning `undefined` can corrupt DCE: subclass wrappers remain in the bundle
-    // while their imported superclass is removed.
-    build.onResolve({ filter: /^\.\.?\/(?:.*\/)?[^/.]+$/ }, (args) => {
-      const base = resolve(dirname(args.importer), args.path)
-      for (const candidate of [
-        `${base}.ts`,
-        `${base}.tsx`,
-        `${base}.js`,
-        `${base}.jsx`,
-        join(base, "index.ts"),
-        join(base, "index.tsx"),
-        join(base, "index.js"),
-        join(base, "index.jsx"),
-      ]) {
-        if (existsSync(candidate)) return { path: candidate }
-      }
-
-      return undefined
-    })
   },
 }
 

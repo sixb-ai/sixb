@@ -77,7 +77,6 @@ export function ArtifactWorkspace({
           // opaque, so it looks the same beside a dark page as beside a light one.
           "z-20 bg-transparent transition-opacity focus-visible:ring-0 focus-visible:ring-offset-0",
           "before:pointer-events-none before:absolute before:inset-y-0 before:left-1/2 before:w-px before:-translate-x-1/2 before:bg-(--line) before:transition-[width,background-color] before:duration-150",
-          // Mixed here and not on the line: Bun's dev server drops a mixed colour of a `::before`.
           "[--line:color-mix(in_oklab,var(--border)_70%,var(--background))]",
           "hover:[--line:color-mix(in_oklab,var(--foreground)_25%,var(--background))] hover:before:w-0.5",
           "focus-visible:[--line:var(--ring)] focus-visible:before:w-0.5",

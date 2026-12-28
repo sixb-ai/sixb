@@ -590,7 +590,7 @@ describe("azureKeyVault", () => {
       )
     })
 
-    // Reproduce: drop `proxy: false` from askMetadataService. Bun 1.4.4 then sends both requests
+    // Reproduce: drop `proxy: false` from askMetadataService. Bun then sends both requests
     // to HTTP_PROXY when it's set, and the proxy answers in the service's place.
     test("both questions go straight to the metadata service, never through a proxy", async () => {
       const sent = fakeAzure(metadataService(vault("shop-prod", {}), identityNotFound))

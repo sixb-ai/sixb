@@ -81,14 +81,9 @@ if (entrypoints.length > 0) {
     // React stays external here, so a development JSX runtime would ship a bare
     // `react/jsx-dev-runtime` import. In any consumer that bundles for
     // production React resolves that to a stub whose `jsxDEV` is `undefined`,
-    // and every component throws `jsxDEV is not a function`. This is also the
-    // only knob that switches the runtime: neither an ambient NODE_ENV nor
-    // `bun build --define` does it.
-    //
-    // Bun folds `process.env.NODE_ENV` into `dist` whether or not we define it,
-    // so this pins the value rather than introducing the fold — and
-    // `"production"` is the honest value for a published artifact.
-    define: { "process.env.NODE_ENV": '"production"' },
+    // and every component throws `jsxDEV is not a function`. An ambient
+    // NODE_ENV does not change this.
+    development: false,
   })
 
   if (!result.success) {

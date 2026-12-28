@@ -219,9 +219,7 @@ describe("Monday transport", () => {
     const result = (await client()).items.get("123", {}, { signal: abort.signal })
     await settle()
     abort.abort()
-    // Await with catch: Bun 1.4.2 hangs the process on `expect(...).rejects` of a promise that
-    // never settles, while a plain await lets the test timeout report a regression.
-    expect(await result.catch((error: unknown) => error)).toMatchObject({ name: "AbortError" })
+    await expect(result).rejects.toMatchObject({ name: "AbortError" })
     expect(calls).toHaveLength(1)
   })
 

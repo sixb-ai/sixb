@@ -292,8 +292,7 @@ export const sqliteStorageMigrations = defineStorageMigrations({
     sqliteStep(
       "078-subagent-threads",
       (db) => {
-        // Bun runs a script past a statement that fails and reports only the last one's error, so
-        // a refused copy would go unnoticed and the rebuild would drop the rows: count around it.
+        // The rebuild drops the old tables, so count around it: a row the copy missed is lost.
         const before = subagentThreadCounts(db)
         db.run(subagentThreadsSql)
         const after = subagentThreadCounts(db)

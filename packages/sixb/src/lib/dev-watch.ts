@@ -177,7 +177,7 @@ export function watchDevSource(
   function scheduleFallback() {
     if (closed) return
     fallback = setTimeout(() => {
-      // Bun 1.3.14/macOS can omit recursive events. Keep recovery, but never queue
+      // macOS can omit recursive events. Keep recovery, but never queue
       // overlapping scans or block the event loop with synchronous filesystem IO.
       void enqueue(() => reconcile())
         .catch(() => {})
