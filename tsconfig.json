@@ -51,6 +51,7 @@
       "@sixb/connector-pipedrive": ["./connectors/pipedrive/src/index.ts"],
       "@sixb/connector-plaud": ["./connectors/plaud/src/index.ts"],
       "@sixb/connector-plaud/auth": ["./connectors/plaud/src/auth.ts"],
+      "@sixb/connector-procore": ["./connectors/procore/src/index.ts"],
       "@sixb/connector-projectmark": ["./connectors/projectmark/src/index.ts"],
       "@sixb/connector-quickbooks": ["./connectors/quickbooks/src/index.ts"],
       "@sixb/connector-rest": ["./connectors/rest/src/index.ts"],
