@@ -43,7 +43,7 @@ export class SessionCache {
 
   constructor(
     private readonly ttlMs: number,
-    private readonly maxEntries: number = 4096
+    private readonly maxEntries = 4096
   ) {}
 
   get(input: SessionCacheGetInput): AuthenticatedAuthSession | undefined {

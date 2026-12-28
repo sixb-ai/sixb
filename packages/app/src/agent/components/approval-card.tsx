@@ -800,7 +800,6 @@ function useCallDefinition(call: CardCall): CallDefinition {
   const callId = call.kind === "action" ? call.actionId : call.workflowId
 
   // Keyed on the call's id, not the call: the card rebuilds the call on every render.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the id stands for the call
   return useMemo((): CallDefinition => {
     if (call.kind === "workflow") {
       return {
@@ -822,6 +821,7 @@ function useCallDefinition(call: CardCall): CallDefinition {
       writeback: action.phases.writeback,
       effects: action.phases.effects,
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the id stands for the call
   }, [call.kind, callId, action, workflow])
 }
 

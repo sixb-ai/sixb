@@ -34,7 +34,7 @@ export function ArtifactWorkspace({
   const contentRef = useRef<HTMLDivElement>(null)
   const sizedRef = useRef(false)
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each new reveal key reruns this.
+  // Each new reveal key reruns this.
   useEffect(() => {
     const panel = panelRef.current
     const content = contentRef.current

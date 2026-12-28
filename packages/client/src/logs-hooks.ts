@@ -51,7 +51,7 @@ export function useSixbLogs(builder: LogsBuilder, options?: UseSixbLogsOptions):
 
   // Rebuild only when the serialized filter IR (or a load option) changes; the
   // builder and error handler are read through refs.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: irKey is the reactive proxy for builder.ir, read via builderRef
+  // irKey is the reactive proxy for builder.ir, read via builderRef.
   useEffect(() => {
     if (!enabled) {
       setLines([])

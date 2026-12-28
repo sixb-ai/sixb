@@ -730,7 +730,7 @@ const clearRoom = defineAction("clearRoom")
     type _reply = Expect<Equal<typeof writeback, null>>
   })
 // A reply typed `any` is a reply: any JSON, which the edits read only once `.simulate()` answers.
-// biome-ignore lint/suspicious/noExplicitAny: what an untyped `response.json()` returns
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- what an untyped `response.json()` returns
 const untypedReply = (): Promise<any> => Promise.resolve({ id: "ext_1" })
 defineAction("syncRoom")
   .params({})

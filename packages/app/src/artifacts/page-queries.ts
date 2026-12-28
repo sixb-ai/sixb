@@ -24,7 +24,7 @@ export async function answerQueryCall(
   try {
     return await fetchArtifactQuery(queries, version, call.params.name)
   } catch (error) {
-    throw new Error(reason(error))
+    throw new Error(reason(error), { cause: error })
   }
 }
 

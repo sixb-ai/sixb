@@ -29,13 +29,15 @@ export interface LocaleProviderProps {
   readonly children?: ReactNode
 }
 
+const NO_LANGUAGES: readonly string[] = []
+
 /**
  * Selects the language and formats of framework components below it. Nested providers keep the
  * locale of their parent unless they set `locale`.
  */
 export function LocaleProvider({ locale, fallbackLocale, children }: LocaleProviderProps) {
   const parent = useContext(LocaleContext)
-  const browserLanguages = typeof navigator === "undefined" ? [] : navigator.languages
+  const browserLanguages = typeof navigator === "undefined" ? NO_LANGUAGES : navigator.languages
   const resolved = useMemo(
     () =>
       locale === undefined && parent !== undefined

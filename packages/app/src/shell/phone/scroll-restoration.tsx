@@ -30,7 +30,6 @@ export function ScrollRestoration() {
     return () => scroller.removeEventListener("scroll", save)
   }, [location.key, location.pathname, location.search])
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once per navigation, keyed by it.
   useLayoutEffect(() => {
     const scroller = appScroller()
     const samePath = previousPath.current === location.pathname
@@ -64,6 +63,7 @@ export function ScrollRestoration() {
       scroller.removeEventListener("touchstart", interrupt)
       scroller.removeEventListener("wheel", interrupt)
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per navigation, keyed by it.
   }, [location.key])
 
   return null

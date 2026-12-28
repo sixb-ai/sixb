@@ -53,7 +53,7 @@ export function useThreadSharing({ thread, onForked, onLeft, toasterId }: UseThr
   const { reset: resetLeave } = leaveThread
   const { reset: resetFork } = forkThread
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new thread is the reason to reset.
+  // A new thread is the reason to reset.
   useEffect(() => {
     resetAdd()
     resetRemove()

@@ -384,7 +384,8 @@ export async function runRelease(
     // stopping and pruning what came before failed, and undoing would take down what serves.
     if (committed) {
       throw new Error(
-        `${errorMessage(error)}\nThe new release is serving; cleaning up after the previous one failed.`
+        `${errorMessage(error)}\nThe new release is serving; cleaning up after the previous one failed.`,
+        { cause: error }
       )
     }
     for (const back of undo.reverse()) {
@@ -394,7 +395,8 @@ export async function runRelease(
     const servingUrl = serving?.manifest.heldBack ? readyUrl(serving.manifest) : null
     const readiness = servingUrl ? await host.readiness(servingUrl) : restarted
     throw new Error(
-      `${errorMessage(error)}${afterRollback({ live, serving, forwardOnly: rolledForward, readiness })}`
+      `${errorMessage(error)}${afterRollback({ live, serving, forwardOnly: rolledForward, readiness })}`,
+      { cause: error }
     )
   }
 }

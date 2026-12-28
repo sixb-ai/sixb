@@ -11,7 +11,7 @@ export const COMPUTER_CHANNELS = {
 } as const
 
 // Typed by `SixbDesktop` in `@sixb/client`, which the page reads: an `any` that a test holds to it.
-// biome-ignore lint/suspicious/noExplicitAny: each channel answers its own type.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- each channel answers its own type.
 type Invoke = (channel: string, ...args: unknown[]) => Promise<any>
 
 /**

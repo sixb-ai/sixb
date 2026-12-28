@@ -46,7 +46,7 @@ interface Subject {
   readonly settings: Readonly<Record<string, string>>
   /** What a project may leave out, but not pass blank. */
   readonly optional?: Readonly<Record<string, string>>
-  // biome-ignore lint/suspicious/noExplicitAny: an unset variable reads `undefined` where the options say string.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- an unset variable reads `undefined` where the options say string.
   readonly load: (settings: Readonly<Record<string, any>>) => unknown
 }
 

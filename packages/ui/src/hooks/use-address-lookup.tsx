@@ -124,7 +124,7 @@ export function useAddressLookup(options: UseAddressLookupOptions): UseAddressLo
     return sessionRef.current
   }, [provider])
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: searchOptionsKey re-runs the search when the option objects change by value, not because the body reads it
+  // searchOptionsKey runs the search again when the option objects change by value.
   useEffect(() => {
     if (!active) {
       setSuggestions([])

@@ -80,13 +80,15 @@ export function ObservedConversation({
   // A turn that starts has its question saved already; one that ends saved its answer after the
   // last poll. Either way, read once more.
   const wasAnswering = useRef(answering)
+  const { refetch: refetchMessages } = messagesQuery
+  const { refetch: refetchRuns } = runsQuery
   useEffect(() => {
     if (wasAnswering.current !== answering) {
-      void messagesQuery.refetch()
-      void runsQuery.refetch()
+      void refetchMessages()
+      void refetchRuns()
     }
     wasAnswering.current = answering
-  }, [answering, messagesQuery.refetch, runsQuery.refetch])
+  }, [answering, refetchMessages, refetchRuns])
 
   const messages = useMemo(() => messagesQuery.data?.messages ?? [], [messagesQuery.data])
   const runs = useMemo(() => runsQuery.data?.runs ?? [], [runsQuery.data])

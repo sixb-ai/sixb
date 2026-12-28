@@ -80,7 +80,6 @@ export default async function OpenGraphImage() {
           top: 46,
         }}
       >
-        {/* biome-ignore lint/performance/noImgElement: ImageResponse requires a native image. */}
         <img
           alt=""
           src={stackImage}

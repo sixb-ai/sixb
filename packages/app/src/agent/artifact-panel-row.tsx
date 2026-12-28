@@ -114,7 +114,7 @@ export function PanelTabStrip({
   const { ref, fade, measure, reveal } = useTabScroll(state.shown)
   const alone = state.tabs.length === 1
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a tab added or closed moves it.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- a tab added or closed moves it.
   useLayoutEffect(reveal, [state.shown, state.tabs, narrow])
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
@@ -214,7 +214,7 @@ function useTabScroll(shown: string | null) {
 
   // The actions of the tab on show sit beside the row, and take room from it once they are known,
   // as its title does in the row.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: another tab on show is another element.
+  // Another tab on show is another element.
   useLayoutEffect(() => {
     const row = ref.current
     if (!row || typeof ResizeObserver === "undefined") return

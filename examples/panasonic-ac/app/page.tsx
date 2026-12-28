@@ -53,7 +53,7 @@ export default function DevicePicker() {
       },
     })
   )
-  const objects = objectsQuery.data ?? []
+  const objects = useMemo(() => objectsQuery.data ?? [], [objectsQuery.data])
 
   const { byObject: liveState, connected } = useLatestByObject(events.telemetry())
 

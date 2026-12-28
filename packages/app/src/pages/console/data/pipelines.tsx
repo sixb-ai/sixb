@@ -725,7 +725,10 @@ function DatasetPreview({
   })
   const dataset = datasetQuery.data
   const page = rowsQuery.data
-  const schemaColumns = page?.version.schema.columns ?? dataset?.schema.columns ?? []
+  const schemaColumns = useMemo(
+    () => page?.version.schema.columns ?? dataset?.schema.columns ?? [],
+    [page, dataset]
+  )
   const types = useMemo(
     () => new Map(schemaColumns.map((column) => [column.name, column.type])),
     [schemaColumns]

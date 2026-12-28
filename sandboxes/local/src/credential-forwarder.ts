@@ -71,7 +71,7 @@ export class CredentialForwarder implements ForwarderPaths {
   }
 
   async stop(): Promise<void> {
-    for (const { server } of this.targets.values()) server.stop(true)
+    await Promise.all([...this.targets.values()].map(({ server }) => server.stop(true)))
     this.targets.clear()
     this.credentials = []
     await rm(this.directory, { recursive: true, force: true })

@@ -119,7 +119,7 @@ export function usePageZoom({
 
   // Another board, or a fit, starts at the page's top.
   const fitted = "fit" in zoom ? zoom.fit : null
-  // biome-ignore lint/correctness/useExhaustiveDependencies: another board is one more start.
+  // Another board is one more start.
   useLayoutEffect(() => {
     if (fitted === null || !stage) return
     stage.scrollTop = 0

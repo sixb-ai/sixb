@@ -89,7 +89,7 @@ export interface WebhookResponse {
   readonly body?: unknown
 }
 
-// biome-ignore lint/suspicious/noConfusingVoidType: webhook handlers intentionally support no-return callbacks.
+// Webhook handlers intentionally support no-return callbacks.
 export type WebhookHandlerResult = WebhookResponse | void
 
 export interface RegisteredWebhook<

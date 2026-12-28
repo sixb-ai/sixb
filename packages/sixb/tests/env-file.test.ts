@@ -21,7 +21,7 @@ describe("writeEnvFile", () => {
   // even in single quotes, and `\\` and `\"` aren't escapes in double quotes.
   test("every value survives Bun's own parser", async () => {
     const values = {
-      // biome-ignore lint/suspicious/noTemplateCurlyInString: the literal text is the point.
+      // eslint-disable-next-line no-template-curly-in-string -- the literal text is the point.
       PASSWORD: "pa$$word$HOME${HOME}",
       WINDOWS_PATH: "C:\\temp\\new",
       LITERAL_BACKSLASH_N: "a\\nb",

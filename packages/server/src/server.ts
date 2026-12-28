@@ -332,7 +332,12 @@ export class SixbServer {
       this.maintenance = null
       await maintenance?.stop()
       const message = error instanceof Error ? error.message : String(error)
-      throw new Error(`[SixbServer] Failed to listen on ${this.hostname}:${this.port}: ${message}`)
+      throw new Error(
+        `[SixbServer] Failed to listen on ${this.hostname}:${this.port}: ${message}`,
+        {
+          cause: error,
+        }
+      )
     }
 
     if (!this.quiet) {

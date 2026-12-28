@@ -473,7 +473,7 @@ export interface ObjectType {
  * client query builder — resolves string link targets like `"Customer"` through
  * it, without changing the runtime ontology shape.
  */
-// biome-ignore lint/suspicious/noEmptyInterface: App code augments this interface.
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type -- App code augments this interface.
 export interface SixbObjectTypeMap {}
 
 /**
@@ -482,7 +482,7 @@ export interface SixbObjectTypeMap {}
  * It types properties declared with a string-only `valueTypeRef("id")`, whose
  * schema is not carried by the reference itself.
  */
-// biome-ignore lint/suspicious/noEmptyInterface: App code augments this interface.
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type -- App code augments this interface.
 export interface SixbValueTypeMap {}
 
 /**

@@ -56,7 +56,7 @@ export default function ContractsPage() {
   const [view, setView] = useState<View>("all")
   const [sort, setSort] = useState<Sort>("renewal")
   const [search, setSearch] = useState("")
-  const allRows = contracts.data?.objects ?? []
+  const allRows = useMemo(() => contracts.data?.objects ?? [], [contracts.data])
   const renewalRisks = allRows.filter(needsRenewalAttention).length
   const counts = useMemo(
     () =>

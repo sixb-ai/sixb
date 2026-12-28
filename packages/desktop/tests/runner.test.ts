@@ -291,7 +291,7 @@ describe("the runner's environment", () => {
         () => false
       )
     const limit = Bun.nanoseconds() + 4e9
-    while (!(await written()) && Bun.nanoseconds() < limit) {}
+    while (!(await written()) && Bun.nanoseconds() < limit) await Promise.resolve()
     for (let turn = 0; turn < 200; turn += 1) await written()
     jest.advanceTimersByTime(3_000)
 

@@ -17,7 +17,7 @@ export class AtomicJsonStore<T> {
       return this.schema.parse(JSON.parse(source))
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      throw new Error(`[NorthlineSource] Cannot read '${this.path}': ${message}`)
+      throw new Error(`[NorthlineSource] Cannot read '${this.path}': ${message}`, { cause: error })
     }
   }
 

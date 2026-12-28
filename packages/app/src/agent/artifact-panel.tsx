@@ -157,7 +157,7 @@ export function ArtifactPanelRoot({
   /** Whether the reader last used the panel by key, which then goes on from the row of tabs. */
   const byKeyRef = useRef(false)
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: another conversation starts these over.
+  // Another conversation starts these over.
   useLayoutEffect(() => {
     openerRef.current = null
     putWriting(NONE)

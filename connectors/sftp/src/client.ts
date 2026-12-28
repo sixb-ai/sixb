@@ -183,7 +183,8 @@ async function ensureSftpDirectory(
 
       if (stats) {
         throw new Error(
-          `[SixbSftp] Cannot ensure directory ${directoryPath} because it exists and is not a directory.`
+          `[SixbSftp] Cannot ensure directory ${directoryPath} because it exists and is not a directory.`,
+          { cause: error }
         )
       }
 

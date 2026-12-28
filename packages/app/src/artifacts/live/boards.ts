@@ -129,7 +129,7 @@ export function useLiveStoredFiles(live: LiveArtifact | null): ReadonlyMap<strin
   const key = useSyncExternalStore(subscribe, snapshot, () => "")
 
   // The key stands for the files: the map is read again only when it changes.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: read again as the key changes.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- read again as the key changes.
   return useMemo(() => (live ? liveStoredFiles(live.doc) : new Map()), [live, key])
 }
 

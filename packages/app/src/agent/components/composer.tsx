@@ -582,7 +582,6 @@ export const Composer = memo(function Composer({
 
   // Reconcile page context by canonical identity. A removed ambient chip stays removed for the
   // current draft, while explicit @ selections survive unrelated page-context updates.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: ambientKey is the semantic dependency
   useEffect(() => {
     const ambientIdentities = new Set(ambientContext.map(agentContextIdentity))
     dismissedAmbientRef.current = new Set(
@@ -599,12 +598,12 @@ export const Composer = memo(function Composer({
         .map((context) => ({ context, origin: "ambient" as const }))
       return [...ambient, ...explicit]
     })
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- ambientKey is the semantic dependency
   }, [ambientKey])
 
   // Reseed the input on demand (a failed send hands the text and already-uploaded attachments back).
   // Keyed on the nonce so restoring the same draft twice still fires; ignored on mount (nonce 0) so
   // it never clobbers a fresh draft. One for another conversation goes to that one's stored draft.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reseed only when the nonce changes
   useEffect(() => {
     if (!draftNonce) return
 
@@ -637,11 +636,11 @@ export const Composer = memo(function Composer({
     )
     setMention(null)
     textareaRef.current?.focus()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reseed only when the nonce changes
   }, [draftNonce])
 
   // What an artifact hands the input: its context as a chip, its words after the reader's, the
   // caret after what the input holds.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: added only when the nonce changes
   useEffect(() => {
     if (!insertion?.nonce) return
     const { context, text } = insertion
@@ -660,11 +659,12 @@ export const Composer = memo(function Composer({
       input.focus()
       input.setSelectionRange(input.value.length, input.value.length)
     })
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- added only when the nonce changes
   }, [insertion?.nonce])
 
   // A dictation belongs to the conversation it started in: opening another one ends it, before
   // its transcript can replace that conversation's draft.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: ends only when the conversation changes
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- ends only when the conversation changes
   useLayoutEffect(() => () => voice.abort(), [draftKey])
 
   // However a dictation ends, the focus returns to the input, the caret after any transcript.
@@ -769,7 +769,7 @@ export const Composer = memo(function Composer({
 
   // Measured before paint whenever the text changes, or the models land and the settings chip
   // names one, so the box never shows the wrong shape for a frame.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure whenever the text changes
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- re-measure whenever the text changes
   useLayoutEffect(measure, [
     value,
     placeholderText,
@@ -782,7 +782,7 @@ export const Composer = memo(function Composer({
 
   // The room changes without the text changing: a run starts or stops, a model is picked, or the
   // window resizes.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the spacer is drawn anew once dictation ends
+  // The spacer is drawn anew once dictation ends.
   useEffect(() => {
     const el = textareaRef.current
     if (!el) return

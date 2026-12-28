@@ -27,19 +27,11 @@ async function renderFiles(files: ReadonlyArray<readonly [string, string]>) {
         : join(import.meta.dir, "../../../../packages/create-sixb/template")
       const code = await Bun.file(join(base, path)).text()
       const lang = path.endsWith(".tsx") ? "tsx" : "ts"
-      const formatter = Bun.spawn(
-        [
-          "bun",
-          "x",
-          "--no-install",
-          "biome",
-          "format",
-          "--stdin-file-path",
-          path,
-          "--line-width=64",
-        ],
-        { stdin: new Blob([code]), stdout: "pipe", stderr: "pipe" }
-      )
+      const formatter = Bun.spawn(["bun", "fmt", `--stdin-filepath=${path}`, "--print-width=64"], {
+        stdin: new Blob([code]),
+        stdout: "pipe",
+        stderr: "pipe",
+      })
       const [displayCode, error, exitCode] = await Promise.all([
         new Response(formatter.stdout).text(),
         new Response(formatter.stderr).text(),

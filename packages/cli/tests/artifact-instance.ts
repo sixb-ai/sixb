@@ -21,7 +21,7 @@ import { createInstanceApiClient } from "../src/run"
 const PROJECT_ID = "cli-artifact-tests"
 
 /** What a command prints, read loosely: a test says what it expects of it. */
-// biome-ignore lint/suspicious/noExplicitAny: each test names the fields it reads.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- each test names the fields it reads.
 type PrintedJson = Record<string, any>
 
 export interface ArtifactInstance {

@@ -108,7 +108,7 @@ interface PageHeading {
 function usePageHeading(path: string): PageHeading | null {
   const [heading, setHeading] = useState<PageHeading | null>(null)
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each screen brings its own heading.
+  // Each screen brings its own heading.
   useEffect(() => {
     const scroller = appScroller()
     const bar = document.querySelector<HTMLElement>(".phone-top-bar")
@@ -169,7 +169,7 @@ function usePageHeading(path: string): PageHeading | null {
 function useScrolled(path: string): boolean {
   const [scrolled, setScrolled] = useState(false)
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each screen starts at its own offset.
+  // Each screen starts at its own offset.
   useEffect(() => {
     const scroller = appScroller()
     if (!scroller) return

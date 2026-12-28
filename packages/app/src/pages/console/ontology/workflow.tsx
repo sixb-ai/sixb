@@ -1006,15 +1006,15 @@ export function WorkflowCanvas({
   // Keyed on the graph's shape, not on the workflow: each run that starts or ends brings a new
   // workflow, its latest run, and re-fitting then would pull the view from under someone panning.
   const shape = [...built.nodes, ...built.edges].map((item) => item.id).join("\n")
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the shape stands for the graph.
   const fitted = useMemo(
     () => built.nodes.slice(0, isNarrow() ? FIT_NODES_NARROW : FIT_NODES),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the shape stands for the graph.
     [shape]
   )
   useEffect(() => {
     const timer = setTimeout(() => {
       const { height } = store.getState()
-      fitView({
+      void fitView({
         duration: 320,
         ...fitOptions({ nodes: fitted, header: header.current, height, panelOpen }),
       })

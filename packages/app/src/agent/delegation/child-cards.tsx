@@ -47,9 +47,9 @@ export function ChildCards({ spawned }: { readonly spawned: readonly SpawnedChil
   // again when a turn starts or ends.
   const liveRunId = cards?.liveRunId ?? null
   const paused = [...views.values()].some((view) => view.awaiting !== undefined)
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new turn is the trigger
   useEffect(() => {
     if (paused) void refreshChildren(queryClient, source)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new turn is the trigger
   }, [liveRunId])
 
   const models = useChildModels(

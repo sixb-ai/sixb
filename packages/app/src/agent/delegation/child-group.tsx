@@ -67,9 +67,9 @@ export function ChildGroup({
   }
 
   // A list in the panel keeps its count as children join it.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the title follows the count
   useEffect(() => {
     if (!shown) panel?.retarget(target(null))
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the title follows the count
   }, [models.length])
 
   const clauses = lineClauses(models, messages)

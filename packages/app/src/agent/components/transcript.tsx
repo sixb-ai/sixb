@@ -162,7 +162,7 @@ export function Transcript(props: TranscriptProps) {
     const bgSig = messageBackgroundSignature(message)
     if (bgSig) backgroundSignature += `${bgSig}|`
   }
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the signature stands for the turns
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the signature stands for the turns
   const delegation = useMemo(() => readThreadDelegation(turns), [signature])
   const liveRunId = turn.kind === "responding" ? turn.runId : null
   const children = useMemo(
@@ -170,7 +170,7 @@ export function Transcript(props: TranscriptProps) {
     [threadId, delegation, liveRunId, actions]
   )
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the signature stands for the calls
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the signature stands for the calls
   const thread = useMemo(() => readThreadBackground(messages), [backgroundSignature])
   const { background = UNKNOWN_BACKGROUND } = props
   const backgroundCards = useMemo(
@@ -209,7 +209,7 @@ function TranscriptView({
   onAnswer,
 }: TranscriptProps & { readonly threadDelegation: ThreadDelegation }) {
   const [uncontrolledEdit, setUncontrolledEdit] = useState<AgentMessageEditDraft | null>(null)
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset uncontrolled inline edit when switching threads
+  // Reset uncontrolled inline edit when switching threads.
   useEffect(() => {
     setUncontrolledEdit(null)
   }, [threadId])

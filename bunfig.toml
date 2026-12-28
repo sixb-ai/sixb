@@ -28,3 +28,71 @@ ignorePatterns = [
 [fmt.sortImports]
 newlinesBetween = false
 partitionByNewline = true
+
+# `bun lint`. Bun's defaults, plus what they leave out. Warnings fail too, so there are none.
+[lint]
+ignorePatterns = ["**/generated/**", "**/*.d.ts"]
+
+[lint.rules]
+# Defaults that report ordinary code here.
+"no-control-regex" = "off"
+"no-unexpected-multiline" = "off" # `bun fmt` writes the lines it reports.
+"no-useless-assignment" = "off"
+"@typescript-eslint/no-this-alias" = "off"
+"@typescript-eslint/triple-slash-reference" = "off"
+"no-empty" = ["error", { allowEmptyCatch = true }]
+"no-fallthrough" = ["error", { allowEmptyCase = true }]
+"prefer-const" = ["error", { destructuring = "all", ignoreReadBeforeAssign = true }]
+"@typescript-eslint/no-empty-object-type" = ["error", { allowInterfaces = "with-single-extends" }]
+
+# Types
+"@typescript-eslint/consistent-type-imports" = ["error", { disallowTypeAnnotations = false }]
+"@typescript-eslint/consistent-type-exports" = "error"
+"@typescript-eslint/no-inferrable-types" = "error"
+
+# Mistakes
+"array-callback-return" = "error"
+"eqeqeq" = ["error", "always", { null = "ignore" }]
+"no-eval" = "error"
+"no-self-compare" = "error"
+"no-sequences" = "error"
+"no-template-curly-in-string" = "error"
+"unicorn/no-document-cookie" = "error"
+"unicorn/no-static-only-class" = "error"
+"unicorn/no-thenable" = "error"
+
+# React
+"react/jsx-no-comment-textnodes" = "error"
+"react/jsx-no-duplicate-props" = "error"
+"react/jsx-no-target-blank" = "error"
+"react/no-children-prop" = "error"
+"react/no-danger" = "error"
+"react/no-danger-with-children" = "error"
+"react/void-dom-elements-no-children" = "error"
+
+# Style
+"no-undef-init" = "error"
+"no-unneeded-ternary" = "error"
+"no-useless-computed-key" = "error"
+"no-useless-constructor" = "error"
+"no-useless-rename" = "error"
+"no-var" = "error"
+"prefer-arrow-callback" = ["error", { allowNamedFunctions = true }]
+"prefer-exponentiation-operator" = "error"
+"prefer-regex-literals" = "error"
+"react/jsx-no-useless-fragment" = ["error", { allowExpressions = true }]
+"unicorn/no-useless-switch-case" = "error"
+"unicorn/prefer-array-index-of" = "error"
+"unicorn/prefer-date-now" = "error"
+"unicorn/prefer-node-protocol" = "error"
+"unicorn/prefer-number-properties" = ["error", { checkNaN = false }]
+
+# These files assert types: their expressions and values are never used.
+[[lint.overrides]]
+files = ["**/*.types.ts", "**/type-programs/**"]
+rules = { "@typescript-eslint/no-unused-expressions" = "off", "@typescript-eslint/no-unused-vars" = "off" }
+
+# Code that ships. A promise nothing waits for loses its error; `void` one that reports its own.
+[[lint.overrides]]
+files = ["**/src/**", "examples/**"]
+rules = { "@typescript-eslint/no-floating-promises" = ["error", { allowForKnownSafeCalls = [{ from = "package", name = "NavigateFunction", package = "react-router" }] }], "@typescript-eslint/no-misused-promises" = ["error", { checksVoidReturn = false }] }

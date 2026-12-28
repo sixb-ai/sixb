@@ -89,7 +89,7 @@ export function ConsoleLogsPage() {
   // Clearing hides what is here; lines that arrive later still show.
   const [clearedThrough, setClearedThrough] = useState<ReadonlySet<string>>(() => new Set())
   const filterKey = JSON.stringify(builder.ir)
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new filter starts with nothing hidden
+  // A new filter starts with nothing hidden.
   useEffect(() => setClearedThrough(new Set()), [filterKey])
 
   const kept = useMemo(

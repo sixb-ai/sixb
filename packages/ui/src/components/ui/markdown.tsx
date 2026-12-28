@@ -310,7 +310,7 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
       )}
       {html ? (
         // Shiki output: the code text is escaped by Shiki, so this is safe to inject.
-        // biome-ignore lint/security/noDangerouslySetInnerHtml: trusted Shiki-generated markup
+        // eslint-disable-next-line react/no-danger -- trusted Shiki-generated markup
         <div dangerouslySetInnerHTML={{ __html: html }} />
       ) : (
         <pre className="shiki">

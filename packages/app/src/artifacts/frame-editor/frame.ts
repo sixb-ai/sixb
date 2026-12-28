@@ -277,7 +277,7 @@ export function startFrameEditor({
         timer = setTimeout(measure, 120)
       }
       later()
-      document.fonts?.ready.then(later)
+      void document.fonts?.ready.then(later)
       // Where the page breaks moves with its blocks and its width, never with the caret.
       window.addEventListener("resize", later)
       return {

@@ -329,7 +329,7 @@ export function frameRuntime(data?: () => DocumentData): void {
     recutting = true
     requestAnimationFrame(() => {
       recutting = false
-      if (uncut) cutAgain(uncut)
+      if (uncut) void cutAgain(uncut)
     })
   }
 
@@ -684,7 +684,7 @@ export function frameRuntime(data?: () => DocumentData): void {
       if (image.complete) continue
       image.addEventListener("load", () => image.isConnected && recut(), { once: true })
     }
-    if (document.fonts?.status === "loading") document.fonts.ready.then(recut)
+    if (document.fonts?.status === "loading") void document.fonts.ready.then(recut)
   }
 
   /**
@@ -1694,7 +1694,7 @@ export function frameRuntime(data?: () => DocumentData): void {
       const name = (event as CustomEvent<{ name?: unknown }>).detail?.name
       const shows = name === "holder" ? reads?.holder : reads?.queries.includes(String(name))
       if (!shows) return
-      showData().then(async (shown) => {
+      void showData().then(async (shown) => {
         if (!shown) return
         if (paged) {
           // Not yet cut, it is cut once it first settles; cut, it is cut anew once this has.
@@ -1710,7 +1710,7 @@ export function frameRuntime(data?: () => DocumentData): void {
 
   const ready = () => {
     if (paged) {
-      showData()
+      void showData()
         .then(settled)
         .then(() => {
           paginate()
@@ -1719,9 +1719,9 @@ export function frameRuntime(data?: () => DocumentData): void {
           reportEmbeds()
         })
     } else if (designed) {
-      showData().then(() => {
+      void showData().then(() => {
         markBreaks()
-        settled().then(openSection)
+        void settled().then(openSection)
       })
     }
     if (!deck) {
@@ -1754,7 +1754,7 @@ export function frameRuntime(data?: () => DocumentData): void {
       resized.observe(element)
     }
     window.addEventListener("load", reportEmbeds)
-    document.fonts?.ready.then(reportEmbeds)
+    void document.fonts?.ready.then(reportEmbeds)
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", ready)
   else ready()

@@ -75,7 +75,8 @@ async function fetchFromApp(url: URL): Promise<Response> {
   } catch (error) {
     throw new Error(
       `[SixbDesktop] Could not reach ${url} (${error instanceof Error ? error.message : error}). ` +
-        "The desktop app takes its name and icon from the app, so the app must be running there."
+        "The desktop app takes its name and icon from the app, so the app must be running there.",
+      { cause: error }
     )
   }
   if (!response.ok) throw new Error(`[SixbDesktop] ${url} answered ${response.status}.`)

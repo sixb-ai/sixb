@@ -17,6 +17,7 @@ import { Skeleton } from "./skeleton"
 // Lets a column carry presentational hints (right-align numerics, a type
 // caption under the header) without leaking into the row data.
 declare module "@tanstack/react-table" {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- merging needs the library's names.
   interface ColumnMeta<TData extends RowData, TValue> {
     align?: "left" | "right"
     typeLabel?: React.ReactNode

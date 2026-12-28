@@ -194,7 +194,7 @@ export default function VideoEditor({
   }, [notice])
 
   const composition = state.composition
-  const scenes = composition?.scenes ?? []
+  const scenes = useMemo(() => composition?.scenes ?? [], [composition])
   // A scene laid over the others, as captions over the whole video, is no chapter to open or drop
   // into: under the playhead, the chapter there is.
   const chapters = useMemo(() => videoChapters(scenes), [scenes])

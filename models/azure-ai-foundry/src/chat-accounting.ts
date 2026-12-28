@@ -1,4 +1,4 @@
-import type { JsonObject, ModelCostEstimator, ModelRateCard, ModelUsage } from "@sixb/core/models"
+import type { JsonObject, ModelRateCard, ModelUsage } from "@sixb/core/models"
 import { defaultLifetimeWrites, type PricedEstimator, tokenEstimator } from "./accounting"
 import { counter, object } from "./util"
 

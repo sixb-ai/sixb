@@ -420,8 +420,7 @@ export class DuckLakeConnectionManager {
     // An attach that fails keeps the runtime when it can (see `keepRuntimeAfterFailedAttach`):
     // the runtime stays this manager's, unattached, and this reset still fails.
     let failedButKept: { readonly error: unknown } | undefined
-    let refreshedPromise: Promise<DuckDbRuntime>
-    refreshedPromise = runtimePromise
+    const refreshedPromise: Promise<DuckDbRuntime> = runtimePromise
       .then(async (runtime) => {
         try {
           await this.refreshAttachedRuntime(runtime)
@@ -461,8 +460,7 @@ export class DuckLakeConnectionManager {
     }
 
     if (this.refreshPromise === undefined) {
-      let refreshPromise: Promise<void>
-      refreshPromise = this.withAttachmentLock(() =>
+      const refreshPromise: Promise<void> = this.withAttachmentLock(() =>
         this.refreshForExternalChangesUnlocked()
       ).finally(() => {
         if (this.refreshPromise === refreshPromise) {
@@ -546,8 +544,7 @@ export class DuckLakeConnectionManager {
 
     if (this.attachPromise === undefined) {
       const runtimePromise = this.runtimePromise
-      let attachPromise: Promise<void>
-      attachPromise = this.attachRuntime(runtime)
+      const attachPromise: Promise<void> = this.attachRuntime(runtime)
         .then(() => {
           this.attached = true
         })

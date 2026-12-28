@@ -147,10 +147,11 @@ export default function HomePage() {
     missingVersion ||
     timedOut
 
+  const { refetch } = query
   useEffect(() => {
     if (!projection?.id || projection.status !== "succeeded") return
-    void query.refetch()
-  }, [projection?.id, projection?.status, query.refetch])
+    void refetch()
+  }, [projection?.id, projection?.status, refetch])
 
   const line1 = satellite?.properties.tleLine1
   const line2 = satellite?.properties.tleLine2

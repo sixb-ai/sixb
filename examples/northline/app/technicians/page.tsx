@@ -54,7 +54,7 @@ export default function TechniciansPage() {
   const [view, setView] = useState<View>("all")
   const [sort, setSort] = useState<Sort>("availability")
   const [search, setSearch] = useState("")
-  const allTechnicians = technicians.data?.objects ?? []
+  const allTechnicians = useMemo(() => technicians.data?.objects ?? [], [technicians.data])
   // Each technician's current job, worked out once rather than per row.
   const assignments = useMemo(() => {
     const work = new Map<string, WorkOrderRow[]>()

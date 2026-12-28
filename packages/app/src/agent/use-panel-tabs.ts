@@ -101,11 +101,11 @@ export function usePanelTabs({
     }
   }, [scopeKey, routeTarget, restoresShown, update])
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a restored artifact goes in the address once, on mount.
   useEffect(() => {
     if (!routeTarget && target?.type === "artifact") {
       routeRef.current.onRouteTargetChange?.(target, { replace: true })
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a restored artifact goes in the address once, on mount.
   }, [])
 
   return { state: view, target, current, update, go }

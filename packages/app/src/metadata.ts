@@ -162,7 +162,8 @@ async function loadConfiguredMetadata(layoutPath: string): Promise<AppMetadata> 
     throw new Error(
       `[SixbCustomApp] Could not load metadata from ${layoutPath}: ${detail}. ` +
         "App metadata is build-time configuration, so app/layout.tsx must be import-safe in Bun " +
-        "and must not access window or document at module scope."
+        "and must not access window or document at module scope.",
+      { cause: error }
     )
   }
 }

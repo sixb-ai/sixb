@@ -167,7 +167,7 @@ async function pump(source: ReadableStream<Uint8Array>, sink: Bun.FileSink): Pro
   const reader = source.getReader()
   try {
     for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
-      sink.write(chunk.value)
+      await sink.write(chunk.value)
       await sink.flush()
     }
   } finally {

@@ -37,7 +37,7 @@ export function QuestionComposer({
   const picked = answers[step] ?? []
 
   // Each question starts on its first choice, ready for the keyboard.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new step moves the focus
+  // A new step moves the focus.
   useEffect(() => {
     rows.current?.querySelector<HTMLButtonElement>("[data-choice]")?.focus({ preventScroll: true })
   }, [step])

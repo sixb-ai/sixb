@@ -92,7 +92,7 @@ async function claimPath(
     await writeFile(file, record(), { flag: "wx" })
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
-    throw new Error(`[SshTarget] ${path} is already running on the deployment.`)
+    throw new Error(`[SshTarget] ${path} is already running on the deployment.`, { cause: error })
   }
   return {
     wrote: (written) =>

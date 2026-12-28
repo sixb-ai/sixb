@@ -79,7 +79,7 @@ export function useRestore(
 
   // Leaving the past, or opening another part of it, starts over. A restore leaves it itself, a
   // moment after it is done, and keeps its undo.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a refusal is of what was shown.
+  // A refusal is of what was shown.
   useEffect(() => setRefused(null), [shown])
   useEffect(() => {
     if (past) setRestored(null)

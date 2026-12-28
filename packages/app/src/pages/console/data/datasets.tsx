@@ -196,7 +196,10 @@ function DatasetDetail({ datasetId }: { readonly datasetId: string }) {
 
   const dataset = datasetQuery.data
   const page = rowsQuery.data
-  const schemaColumns = page?.version.schema.columns ?? dataset?.schema.columns ?? []
+  const schemaColumns = useMemo(
+    () => page?.version.schema.columns ?? dataset?.schema.columns ?? [],
+    [page, dataset]
+  )
   const columnTypes = useMemo(
     () => new Map(schemaColumns.map((column) => [column.name, column.type])),
     [schemaColumns]
@@ -214,7 +217,7 @@ function DatasetDetail({ datasetId }: { readonly datasetId: string }) {
     [visibleColumns, columnTypes, redactions, hiddenLabel]
   )
 
-  const allRows = page?.rows ?? []
+  const allRows = useMemo(() => page?.rows ?? [], [page])
   // A row keeps its number in the version while the filter hides the rows around it.
   const rowNumbers = useMemo(
     () => new Map(allRows.map((row, index) => [row, offset + index + 1])),

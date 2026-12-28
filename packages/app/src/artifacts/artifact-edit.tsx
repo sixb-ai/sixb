@@ -13,7 +13,7 @@ import {
 } from "@sixb/ui/components"
 import { useQueryClient } from "@tanstack/react-query"
 import { Check, TriangleAlert } from "lucide-react"
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { useCurrentUser } from "../session"
 import { type ArtifactDraft, saveDraft } from "./edit-session"
 import { versionAddress } from "./file-source"
@@ -100,22 +100,25 @@ export function useArtifactEdit(
     edited && artifact && artifact.revision > edited.revision
       ? detail?.versions.find((entry) => entry.version === artifact.latestVersion)
       : undefined
-  const saving: SaveState =
-    arrived &&
-    artifact &&
-    (state.state === "idle" ||
-      state.state === "failed" ||
-      (state.state === "moved" && state.latest.revision < artifact.revision))
-      ? {
-          state: "moved",
-          latest: {
-            version: arrived.version,
-            revision: artifact.revision,
-            author: arrived.author,
-            ...(arrived.frozenBy ? { frozenBy: arrived.frozenBy } : {}),
-          },
-        }
-      : state
+  const saving = useMemo(
+    (): SaveState =>
+      arrived &&
+      artifact &&
+      (state.state === "idle" ||
+        state.state === "failed" ||
+        (state.state === "moved" && state.latest.revision < artifact.revision))
+        ? {
+            state: "moved",
+            latest: {
+              version: arrived.version,
+              revision: artifact.revision,
+              author: arrived.author,
+              ...(arrived.frozenBy ? { frozenBy: arrived.frozenBy } : {}),
+            },
+          }
+        : state,
+    [arrived, artifact, state]
+  )
 
   const stop = useCallback(() => {
     setEdited(null)

@@ -463,9 +463,10 @@ export function useAgentConversation({
   })
   viewingRef.current.threadId = threadId
   useEffect(() => {
-    viewingRef.current.mounted = true
+    const viewing = viewingRef.current
+    viewing.mounted = true
     return () => {
-      viewingRef.current.mounted = false
+      viewing.mounted = false
     }
   }, [])
   const [editingMessage, setEditingMessage] = useState<AgentMessageEditDraft | null>(null)
@@ -1280,7 +1281,6 @@ export function useAgentConversation({
 
   // Resuming the sandbox picks the cut-short turn up again, once the thread reads ready: it goes
   // on where it stopped, or runs again when it had not got anywhere.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Continue and Retry check their own state
   useEffect(() => {
     if (resumedThreadId === null) return
     if (resumedThreadId !== threadId) {
@@ -1292,6 +1292,7 @@ export function useAgentConversation({
     setResumedThreadId(null)
     if (canContinue) void continueTurn()
     else if (canRetry) retry()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Continue and Retry check their own state
   }, [resumedThreadId, threadId, sandboxRecovery, canContinue, canRetry])
 
   const reader = user
@@ -1600,7 +1601,6 @@ export function useAgentConversation({
   const computer = thread?.computer
   const backgroundCommands = thread?.backgroundCommands
   const runsOnComputer = thread?.runsOn === "computer"
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the mutation and the refresh are the conversation's
   const transcriptBackground = useMemo((): TranscriptBackground => {
     const live = backgroundCommands ?? (computer ? [] : null)
     return {
@@ -1617,6 +1617,7 @@ export function useAgentConversation({
           }
         : {}),
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the mutation and the refresh are the conversation's
   }, [computer, backgroundCommands, runsOnComputer, threadId])
 
   // The Agent's open question takes the composer's place until it is answered or set aside, to

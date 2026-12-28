@@ -418,7 +418,7 @@ function createWorkflowDraftBuilder(draft: RuntimeWorkflowDraft): RuntimeWorkflo
 
       return createWorkflowDraftBuilder({ ...draft, output: shape as RuntimeWorkflowInput })
     },
-    // biome-ignore lint/suspicious/noThenProperty: Workflows intentionally expose a chainable .then(...) DSL.
+    // eslint-disable-next-line unicorn/no-thenable -- Workflows intentionally expose a chainable .then(...) DSL.
     then: (nodeDefinition, mapper, ...extraArgs: unknown[]) =>
       appendWorkflowNode(chain, [nodeDefinition, mapper, ...extraArgs]),
     sleep: (wake, ...extraArgs) => appendSleepNode(chain, [wake, ...extraArgs]),
@@ -485,7 +485,7 @@ function conditionalBuilder(chain: RuntimeWorkflowChain, args: readonly unknown[
   }
 
   return {
-    // biome-ignore lint/suspicious/noThenProperty: Workflows intentionally expose a chainable .then(...) DSL.
+    // eslint-disable-next-line unicorn/no-thenable -- Workflows intentionally expose a chainable .then(...) DSL.
     then: (...thenArgs: unknown[]) => appendWorkflowNode(chain, thenArgs, condition),
     sleep: (...sleepArgs: unknown[]) => appendSleepNode(chain, sleepArgs, condition),
     forEach: (...forEachArgs: unknown[]) => appendForEachNode(chain, forEachArgs, condition),
@@ -676,7 +676,7 @@ function createWorkflowDefinition(chain: RuntimeWorkflowChain): WorkflowChainDef
     triggers: chain.triggers,
     ...(chain.concurrency === undefined ? {} : { concurrency: chain.concurrency }),
     nodes: chain.nodes,
-    // biome-ignore lint/suspicious/noThenProperty: Workflows intentionally expose a chainable .then(...) DSL.
+    // eslint-disable-next-line unicorn/no-thenable -- Workflows intentionally expose a chainable .then(...) DSL.
     then: (...args: unknown[]) => appendWorkflowNode(chain, args),
     sleep: (...args: unknown[]) => appendSleepNode(chain, args),
     if: (...args: unknown[]) => conditionalBuilder(chain, args),

@@ -138,6 +138,7 @@ test("redaction follows refreshed credentials and isolates concurrent streams", 
             signal: AbortSignal.timeout(1000),
           })
         ).events) {
+          // Read to its end.
         }
       } catch (error) {
         caught = error

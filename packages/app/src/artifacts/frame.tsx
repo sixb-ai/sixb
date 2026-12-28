@@ -176,13 +176,13 @@ export function ArtifactFrame({
 
   // A page shown as it was keeps what it writes to itself, until it loads again.
   const past = useArtifactView()?.past ?? false
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each new source is a new page.
   const answerState = useMemo(
     () =>
       past
         ? pastStateAnswers(queries, version.artifactId)
         : (call: Parameters<typeof answerStateCall>[2]) =>
             answerStateCall(queries, version.artifactId, call),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- each new source is a new page.
     [past, queries, version.artifactId, source]
   )
 
@@ -204,7 +204,7 @@ export function ArtifactFrame({
   )
 
   // A frame that loads again, or goes, answers nothing it was asked before.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each new source is a new frame.
+  // Each new source is a new frame.
   useEffect(() => {
     const requests = pending.current
     return () => {
@@ -290,7 +290,7 @@ export function ArtifactFrame({
         if (event.event === "ready") {
           const loaded = sourceRef.current ?? null
           setReady(loaded)
-          sendTheme().then(() => setShown(loaded))
+          void sendTheme().then(() => setShown(loaded))
         }
         onEventRef.current?.(event)
       }),
@@ -329,7 +329,7 @@ export function ArtifactFrame({
   useEffect(() => {
     if (!isReady) return
     return onAppThemeChange(() => {
-      sendTheme()
+      void sendTheme()
     })
   }, [isReady, sendTheme])
   const artifactTheme = useArtifactTheme(version)
@@ -337,7 +337,7 @@ export function ArtifactFrame({
   useEffect(() => {
     if (themed.current === artifactTheme) return
     themed.current = artifactTheme
-    if (isReady) sendTheme()
+    if (isReady) void sendTheme()
   }, [artifactTheme, isReady, sendTheme])
 
   // A picture of the deck takes no focus, and neither does what it holds: `tabIndex` alone would

@@ -289,6 +289,7 @@ export async function readAgentRunMemory(
           sixb.agent.memory.get(repo),
           sixb.agent.memory.get(repo, { asOf: input.asOf }),
         ])
+        // eslint-disable-next-line unicorn/no-thenable -- the notes as they were then; nothing awaits it.
         return [{ latest, then }]
       } catch (error) {
         if (error instanceof AgentMemoryError && error.code === "not_allowed") return []

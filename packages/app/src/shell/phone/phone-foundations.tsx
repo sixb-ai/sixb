@@ -37,7 +37,7 @@ function ScreenMotion() {
   // here first, while the screen being left is still on the page.
   useLayoutEffect(() => watchScreenChanges(), [])
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once per navigation, keyed by it.
+  // Runs once per navigation, keyed by it.
   useLayoutEffect(() => {
     runScreenMotion()
   }, [location.key])

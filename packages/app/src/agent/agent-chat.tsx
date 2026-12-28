@@ -12,10 +12,7 @@ import { SandboxRecovery } from "./components/sandbox-recovery"
 import { SharedThreadNotice } from "./components/shared-thread-notice"
 import { ThreadArtifactsMenu } from "./components/thread-artifacts-menu"
 import { ThreadPeople } from "./components/thread-people"
-import {
-  useAgentConversation,
-  type UseAgentConversationInput,
-} from "./hooks/use-agent-conversation"
+import { useAgentConversation } from "./hooks/use-agent-conversation"
 import { useThreadSharing } from "./hooks/use-thread-sharing"
 import { useAgentMessages } from "./i18n"
 import { knownName, MessageAuthorsContext, useConversationAuthors } from "./message-authors"

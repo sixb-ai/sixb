@@ -57,7 +57,7 @@ export function SettingsActivityThreadPage() {
   // the state that leads back to the visit.
   const [searchParams, setSearchParams] = useSearchParams()
   const searchKey = searchParams.toString()
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the key stands for the parameters.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the key stands for the parameters.
   const artifactTarget = useMemo(() => artifactTargetFromSearch(searchParams), [searchKey])
   const onArtifactTargetChange = useCallback(
     (target: ArtifactTarget | null) => {

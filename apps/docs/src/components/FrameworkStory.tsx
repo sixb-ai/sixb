@@ -50,7 +50,7 @@ function StoryCode({ chapter }: { chapter: Chapter }) {
         tabIndex={0}
         role="region"
         aria-label={`${chapter.label} code example`}
-        // biome-ignore lint/security/noDangerouslySetInnerHtml: repository-authored code highlighted at build time
+        // eslint-disable-next-line react/no-danger -- repository-authored code highlighted at build time
         dangerouslySetInnerHTML={{ __html: file.html }}
       />
       <div className="story-code-footnote">

@@ -121,10 +121,10 @@ async function writeStdin(
     return
   }
   try {
-    proc.stdin.write(stdin)
-    proc.stdin.end()
+    await proc.stdin.write(stdin)
+    await proc.stdin.end()
   } catch {
-    proc.kill("SIGKILL")
+    // The command closed its input before reading all of it. Its exit code says whether it failed.
   }
 }
 

@@ -164,7 +164,7 @@ If an AI author is working inside the repository, it should also follow [AGENTS.
 
 ## Repository expectations
 
-Sixb uses Bun, strict TypeScript, and Biome. Follow the repo guidance in [AGENTS.md](./AGENTS.md) and the nearest package.
+Sixb uses Bun and strict TypeScript, and formats and lints with `bun fmt` and `bun lint`. Follow the repo guidance in [AGENTS.md](./AGENTS.md) and the nearest package.
 
 Before marking a PR ready for review, run the checks that match your change. Common commands are:
 
