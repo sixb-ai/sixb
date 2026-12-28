@@ -2,6 +2,13 @@
 
 Sixb packages are versioned independently. Each release entry names the packages that shipped.
 
+## Unreleased
+
+- On PostgreSQL, a large load of links through the SDK no longer slows down with each batch, as it did
+  in 0.2.18 until the database had analyzed the table. The migration that fixes it rebuilds two
+  indexes and holds the table of link edits while it runs.
+- An edit or an Action takes two fewer round trips to PostgreSQL.
+
 ## 2026-12-27 — Sixb 0.2.18
 
 0.2.18 keeps events and logs in the project's storage, so a deployment no longer needs Redis or NATS.
