@@ -150,4 +150,4 @@ A link that is invalid, expired, or revoked shows a generic, translated screen. 
 
 ## Limitations
 
-Revoke outstanding grants before permanently removing or reusing a Share definition's ID. Shared sessions currently do not support uploads, direct object writes, or action parameters containing object, file, user, or artifact references. Live updates cover the artifacts the link reaches; other WebSocket streams, such as object events, logs, and agent output, are not available. A frame opened for a deck or page keeps working until it expires, within an hour, even once the link is revoked.
+Revoke outstanding grants before permanently removing or reusing a Share definition's ID. Shared sessions currently do not support uploads, direct object writes, or action parameters containing object, file, user, group, or artifact references. Live updates cover the artifacts the link reaches; other WebSocket streams, such as object events, logs, and agent output, are not available. A frame opened for a deck or page keeps working until it expires, within an hour, even once the link is revoked.

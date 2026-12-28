@@ -49,7 +49,8 @@ const myTasks = objects(Task)
   .where((task) => task.p.assignee.eq(currentUser()))
 ```
 
-See [Match the reading user](../objects/querying.md#match-the-reading-user) for where it applies.
+`currentGroups()` does the same for the groups they belong to. See
+[Match the reading user](../objects/querying.md#match-the-reading-user) for where each applies.
 
 ### Browser-safe ontology imports
 
@@ -59,7 +60,8 @@ Define ontology types imported by frontend code through `@sixb/core/ontology`. T
 import { defineObjectType, prop } from "@sixb/core/ontology"
 ```
 
-Build query values there too: `userRef(id)` and `currentUser()` come from `@sixb/core/ontology`.
+Build query values there too: `userRef(id)`, `groupRef(group)`, `currentUser()` and `currentGroups()`
+come from `@sixb/core/ontology`.
 
 Queries are typed exactly as they are on the server. For precise linked-object types, run `bun sixb typegen` before a standalone TypeScript check. `dev`, `build`, and `check` generate these types automatically.
 

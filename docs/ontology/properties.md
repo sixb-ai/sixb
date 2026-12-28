@@ -28,13 +28,14 @@ for additional context. Without a name, Sixb uses the ID.
 | `"date"`, `"timestamp"` | A calendar date or timestamp. Writes accept `Date` values or ISO strings. |
 | `ref.file()` | A reference to an uploaded file. The string `"fileRef"` is equivalent. |
 | `ref.user()` | A [reference to a Sixb user](#reference-a-user), such as an assignee. |
+| `ref.group()` | A [reference to a group](#reference-a-group), such as the team a ticket belongs to. |
 | `ref.artifact()` | A [reference to an artifact](#reference-an-artifact), such as a meeting's kick-off canvas. |
 | `stringEnum([...])`, `integerEnum([...])` | A fixed set of string or integer values. |
 | `array`, `object`, `map` | Structured values, shown below. |
 | `valueTypeRef(ValueType)` | A [reusable schema](value-types.md). |
 
 Scalar schemas are strings. Schemas that point somewhere else are built with `ref`: `ref.file()`,
-`ref.user()`, `ref.artifact()`, and `ref(ObjectType)` for
+`ref.user()`, `ref.group()`, `ref.artifact()`, and `ref(ObjectType)` for
 [action parameters](../actions/overview.md#parameters). To
 point from one object to another, use a [link](links.md) instead; `ref(ObjectType)` on a property is
 rejected.
@@ -85,7 +86,8 @@ code, an action, or a projection. To find the object that holds a value, use
 const ada = await sixb.objects(Person).getBy(Person.p.email, "ada@example.com")
 ```
 
-- Strings, UUIDs, integers, dates, enums, user references, and value types of those can be unique.
+- Strings, UUIDs, integers, dates, enums, user and group references, and value types of those can
+  be unique.
 - Values compare exactly: `Ada@example.com` and `ada@example.com` are different values. Normalize
   values before writing them if they should match.
 - `null` and missing values never conflict.
@@ -179,6 +181,55 @@ properties, and action parameters of a [share](../auth/shared-access.md) cannot 
 person who is part of your domain rather than a project member, such as a customer contact, define
 an object type.
 
+## Reference a group
+
+Use `ref.group()` when a property names one of your project's
+[groups](../auth/authorization.md#define-a-group), such as the team a ticket belongs to. Use an array
+for several:
+
+```ts
+import { prop, ref } from "@sixb/core/ontology"
+
+prop("team", ref.group(), {
+  nullable: true,
+  query: { searchable: true, filterable: true, facet: true },
+})
+prop("sharedWith", {
+  type: "array",
+  items: ref.group(),
+}, { query: { searchable: true, filterable: true } })
+```
+
+The value is `{ type: "group", id }`. Build it with `groupRef`, from the group's definition or its
+ID:
+
+```ts
+import { groupRef } from "@sixb/core"
+import { field } from "./security/groups/field"
+import { support } from "./security/groups/support"
+
+await sixb.objects(Ticket).upsert({
+  properties: { id: "t-1", team: groupRef(support), sharedWith: [groupRef(field)] },
+})
+```
+
+Queries match a group with `eq`, `neq`, `in`, and `exists`, find one in an array with `contains`,
+and count objects per group with `facet`. To match the reader's own groups, use
+[`currentGroups()`](../objects/querying.md#match-the-readers-groups).
+
+The reference grants no access by itself. To show each team its own objects, compare it with
+`currentGroups()` in a [role's condition](../auth/authorization.md#show-each-team-its-own-objects).
+
+- A write can only name a group your project defines. Set it from your code, an action, or a
+  workflow: a projection cannot.
+- A group's ID is what objects store. Changing its label is free. When you remove a group or change
+  its ID, objects keep the old one and stay writable, but match no one's groups: `sixb check` counts
+  them, so you can name another group.
+- Like user references, group references cannot be used in telemetry properties, link properties, or
+  action parameters of a [share](../auth/shared-access.md).
+- For a team with data of its own, such as a budget or a lead, or one that people create in your app,
+  define an object type.
+
 ## Reference an artifact
 
 Use `ref.artifact()` when a property holds an [artifact](../artifacts/overview.md), such as the
@@ -248,7 +299,7 @@ prop("dueDate", "date", {
 | `sortable` | Ordering results by this property. |
 | `text` | Keyword search on a string or string enum. |
 | `exact` | Using this property in the type's exact-match search profile. |
-| `facet` | Grouped counts for scalar, enum, or user reference values, excluding file references. |
+| `facet` | Grouped counts for scalar, enum, user, or group reference values, excluding file references. |
 | `weight` | Positive text-ranking weight; also requires `text: true` and provider support. |
 
 Without query options, a property can still be stored and read. Comparing the primary ID with
@@ -324,7 +375,7 @@ prop("progress", "integer", { mode: "telemetry" })
 prop("online", "boolean", { mode: "telemetry" })
 ```
 
-Telemetry supports scalar and structured values, but cannot contain file or user references. Values
+Telemetry supports scalar and structured values, but cannot contain file, user, or group references. Values
 with a physical `semanticType` also require a valid [unit](units-and-semantics.md).
 
 See [Telemetry](../objects/telemetry.md) for appending readings and querying their history.
