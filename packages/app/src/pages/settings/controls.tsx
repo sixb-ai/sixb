@@ -155,6 +155,13 @@ export function maskId(id: string, prefix: string): string {
   return `${prefix}${body.slice(0, 4)}…${body.slice(-4)}`
 }
 
+const AVATAR_SIZES = {
+  sm: "size-6 text-[0.625rem]",
+  md: "size-9 text-[0.8125rem]",
+  lg: "size-12 text-base",
+  xl: "size-16 text-xl",
+} as const
+
 /** A person's picture, or their initials on a soft disc. */
 export function PersonAvatar({
   name,
@@ -165,14 +172,9 @@ export function PersonAvatar({
   readonly name?: string
   readonly email: string
   readonly avatarUrl?: string
-  readonly size?: "sm" | "md" | "lg"
+  readonly size?: keyof typeof AVATAR_SIZES
 }) {
-  const className =
-    size === "lg"
-      ? "size-12 text-base"
-      : size === "sm"
-        ? "size-6 text-[0.625rem]"
-        : "size-9 text-[0.8125rem]"
+  const className = AVATAR_SIZES[size]
   // A picture that does not load, such as one the app's content policy blocks, shows the initials.
   const [brokenUrl, setBrokenUrl] = useState<string | null>(null)
 

@@ -4,8 +4,6 @@ import {
   getAgentPreferencesQueryKey,
   getAuthAccessManagementOptionsOptions,
   getAuthProfileOptions,
-  getAuthProfileQueryKey,
-  getAuthSessionQueryKey,
   updateAgentPreferencesMutation,
   updateAuthProfileMutation,
 } from "@sixb/client/hooks"
@@ -29,12 +27,14 @@ import { moveRadioFocus } from "../../agent/utils/radio-group"
 import { useCurrentUser, useSignOut } from "../../session"
 import { notify, SectionPage } from "../section-page"
 import { apiErrorMessage, PageSection, Panel } from "../section-ui"
-import { type AuthGroupOption, GroupChips, PersonAvatar } from "./controls"
+import { type AuthGroupOption, GroupChips } from "./controls"
 import { useSettingsMessages } from "./messages"
+import { useShowOwnProfile } from "./own-profile"
+import { ProfileRow } from "./profile-picture/profile-row"
 import { SessionsSection } from "./sessions"
 
 /**
- * Settings › Personal: who you are in this project, your groups, how the app looks, the sound the
+ * Settings › Personal: your name and picture in this project, your groups, how the app looks, the sound the
  * agent's turns end with, what it may change without asking, and where you're signed in.
  */
 export function SettingsPersonalPage() {
@@ -53,10 +53,13 @@ export function SettingsPersonalPage() {
     () => new Map<string, AuthGroupOption>((options.data?.groups ?? []).map((g) => [g.id, g])),
     [options.data]
   )
-  // Your name stays read-only until the profile says the identity provider does not set it.
+  // Your name and picture stay read-only until the profile says which the identity provider sets.
   const profile = useQuery({ ...getAuthProfileOptions(), enabled: user !== null, retry: false })
-  const nameManaged = profile.data?.managedFields.includes("displayName") ?? false
+  const managedFields = profile.data?.managedFields ?? []
+  const nameManaged = managedFields.includes("displayName")
+  const pictureManaged = managedFields.includes("avatarUrl")
   const nameEditable = profile.data !== undefined && !nameManaged
+  const pictureEditable = profile.data !== undefined && !pictureManaged
 
   // Leaving the form gives focus back to the button that opened it.
   useEffect(() => {
@@ -88,14 +91,8 @@ export function SettingsPersonalPage() {
     >
       {user ? (
         <PageSection>
-          <Panel footer={nameManaged ? messages.noteManagedName : messages.note}>
-            <div className="flex items-center gap-4 px-5 py-5">
-              <PersonAvatar
-                name={user.displayName}
-                email={user.email}
-                avatarUrl={user.avatarUrl}
-                size="lg"
-              />
+          <Panel footer={messages.note({ name: nameManaged, picture: pictureManaged })}>
+            <ProfileRow user={user} editable={pictureEditable}>
               {editingName ? (
                 <NameForm displayName={user.displayName} onDone={stopEditingName} />
               ) : (
@@ -133,11 +130,14 @@ export function SettingsPersonalPage() {
                     onClick={handleSignOut}
                   >
                     {signingOut ? <Loader2 className="animate-spin" /> : <LogOut />}
-                    {signingOut ? messages.signingOut : messages.signOut}
+                    {/* The icon alone on a phone, where the words would leave your name no room. */}
+                    <span className="max-sm:sr-only">
+                      {signingOut ? messages.signingOut : messages.signOut}
+                    </span>
                   </Button>
                 </>
               )}
-            </div>
+            </ProfileRow>
             <div className="flex flex-col gap-2 px-5 py-4 sm:flex-row sm:items-center sm:gap-6">
               <span className="w-28 shrink-0 text-[0.8125rem] text-muted-foreground">
                 {messages.groups}
@@ -172,14 +172,12 @@ function NameForm({
   readonly onDone: () => void
 }) {
   const messages = useSettingsMessages()
-  const queryClient = useQueryClient()
+  const showOwnProfile = useShowOwnProfile()
 
   const save = useMutation({
     ...updateAuthProfileMutation(),
     onSuccess: async (updated) => {
-      queryClient.setQueryData(getAuthProfileQueryKey(), updated)
-      // The header reads the session, which carries the name.
-      await queryClient.invalidateQueries({ queryKey: getAuthSessionQueryKey() })
+      await showOwnProfile(updated)
       onDone()
       notify.success(messages.personal.nameSaved)
     },
