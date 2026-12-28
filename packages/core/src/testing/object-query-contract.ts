@@ -13,6 +13,8 @@ import {
   validateObjectQuery,
 } from "../objects/query"
 import { defineObjectType, link, OntologyRegistry, prop, ref, stringEnum } from "../ontology"
+import { type GroupRef, groupRef } from "../ontology/group-ref"
+import { defineGroup, SecurityRegistry } from "../security"
 import type { ObjectStorage, QueryObjectsResult } from "../storage/objects"
 import type { Storage } from "../storage/types"
 import {
@@ -151,6 +153,15 @@ const Task = defineObjectType({
       { type: "array", items: ref.user() },
       { query: { searchable: true, filterable: true } }
     ),
+    prop("team", ref.group(), {
+      nullable: true,
+      query: { searchable: true, filterable: true, facet: true },
+    }),
+    prop(
+      "sharedWith",
+      { type: "array", items: ref.group() },
+      { query: { searchable: true, filterable: true } }
+    ),
   ],
 })
 
@@ -251,6 +262,9 @@ export function runObjectQueryProviderContractSuite<TStorage extends Storage>(
           projectId,
           ontology: objectQueryContractOntology,
           storage,
+          groups: new SecurityRegistry({
+            groups: ["support", "field"].map((id) => defineGroup(id)),
+          }),
         }),
       })
     } finally {
@@ -1100,7 +1114,7 @@ export function runObjectQueryProviderContractSuite<TStorage extends Storage>(
       })
     })
 
-    // Guard: the `bindCurrentUser` call in the executor's `validateExecutableQuery`. Without it,
+    // Guard: the `bindReader` call in the executor's `validateExecutableQuery`. Without it,
     // the provider receives the placeholder and these assertions fail.
     test("binds currentUser() to the reading user before the provider sees the query", async () => {
       await withStorage(async ({ storage: complete, objects: storage, fixture }) => {
@@ -1178,6 +1192,100 @@ export function runObjectQueryProviderContractSuite<TStorage extends Storage>(
 
         expect(received.length).toBeGreaterThan(0)
         expect(received.filter((call) => call.includes('"currentUser"'))).toEqual([])
+      })
+    })
+
+    // Guard: `requestingGroups` in the executor's `validateExecutableQuery`. Without it, every
+    // reader is in no group and these assertions fail.
+    test("matches group references, and binds currentGroups() to the reader's groups", async () => {
+      await withStorage(async ({ objects: storage, fixture }) => {
+        const support = groupRef("support")
+        const field = groupRef("field")
+        await fixture.seed({
+          objects: [
+            objectSeed(Task.id, "t1", { team: support, sharedWith: [field] }),
+            objectSeed(Task.id, "t2", { team: field, sharedWith: [support, field] }),
+            objectSeed(Task.id, "t3", { team: null, sharedWith: [] }),
+            objectSeed(Task.id, "t4", { team: support }),
+          ],
+        })
+
+        const received: string[] = []
+        const options = {
+          ontology: objectQueryContractOntology,
+          storage: recordingCalls(storage, received),
+        }
+        const ids = async (
+          predicate: ObjectQueryPredicate,
+          requestingGroups?: () => Promise<readonly GroupRef[]>
+        ) => {
+          const result = await executeObjectQuery(
+            {
+              projectId,
+              query: {
+                kind: "sort",
+                fields: [{ kind: "property", propertyId: "id" }],
+                input: {
+                  kind: "filter",
+                  predicate,
+                  input: { kind: "start", objectTypeId: Task.id },
+                },
+              },
+            },
+            { ...options, requestingGroups }
+          )
+          expect(result.plan.mode).toBe("pushdown")
+          return result.objects.map((object) => object.primaryId)
+        }
+
+        const team = { propertyId: "team" }
+        const sharedWith = { propertyId: "sharedWith" }
+        expect(await ids({ op: "eq", ...team, value: support })).toEqual(["t1", "t4"])
+        expect(await ids({ op: "neq", ...team, value: support })).toEqual(["t2", "t3"])
+        expect(await ids({ op: "in", ...team, values: [field, null] })).toEqual(["t2", "t3"])
+        expect(await ids({ op: "contains", ...sharedWith, value: support })).toEqual(["t2"])
+
+        const facets = await facetObjects(
+          {
+            projectId,
+            query: { kind: "start", objectTypeId: Task.id },
+            facets: [{ ...team, limit: 10 }],
+          },
+          options
+        )
+        const buckets = facets.facets[0]?.buckets ?? []
+        expect(buckets).toHaveLength(3)
+        expect(buckets[0]).toEqual({ value: support, count: 2 })
+        expect(buckets).toContainEqual({ value: field, count: 1 })
+
+        const mine = { type: "currentGroups" }
+        const inMine: ObjectQueryPredicate = { op: "in", ...team, values: [mine] }
+        const sharedWithMine: ObjectQueryPredicate = { op: "contains", ...sharedWith, value: mine }
+        const inSupport = async () => [support]
+        const inBoth = async () => [support, field]
+        const inNone = async () => []
+
+        expect(await ids(inMine, inSupport)).toEqual(["t1", "t4"])
+        expect(await ids(inMine, inBoth)).toEqual(["t1", "t2", "t4"])
+        expect(await ids({ op: "in", ...team, values: [mine, field] }, inSupport)).toEqual([
+          "t1",
+          "t2",
+          "t4",
+        ])
+        expect(await ids({ op: "not", item: inMine }, inSupport)).toEqual(["t2", "t3"])
+        expect(await ids(sharedWithMine, inSupport)).toEqual(["t2"])
+        expect(await ids(sharedWithMine, inBoth)).toEqual(["t1", "t2"])
+        expect(await ids({ op: "not", item: sharedWithMine }, inBoth)).toEqual(["t3", "t4"])
+
+        // A reader in no group, or whom the project does not know, matches nothing.
+        for (const groups of [inNone, undefined]) {
+          expect(await ids(inMine, groups)).toEqual([])
+          expect(await ids(sharedWithMine, groups)).toEqual([])
+          expect(await ids({ op: "not", item: inMine }, groups)).toEqual(["t1", "t2", "t3", "t4"])
+        }
+
+        expect(received.length).toBeGreaterThan(0)
+        expect(received.filter((call) => call.includes('"currentGroups"'))).toEqual([])
       })
     })
 

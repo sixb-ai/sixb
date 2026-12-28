@@ -4,6 +4,7 @@ import {
   defineGroup,
   defineObjectType,
   defineRole,
+  groupRef,
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
@@ -35,6 +36,13 @@ const Task = defineObjectType({
       nullable: true,
       query: { searchable: true, filterable: true },
     }),
+    prop(
+      "sharedWith",
+      { type: "array", items: ref.group() },
+      {
+        query: { searchable: true, filterable: true },
+      }
+    ),
     prop("status", "string", {
       nullable: true,
       query: { searchable: true, filterable: true, facet: true },
@@ -43,6 +51,7 @@ const Task = defineObjectType({
 })
 
 const members = defineGroup("members")
+const support = defineGroup("support")
 const taskReader = defineRole("task.reader", { grantedTo: [members], grants: [can.view(Task)] })
 
 async function createApp() {
@@ -54,7 +63,7 @@ async function createApp() {
     storage,
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    groups: [members],
+    groups: [members, support],
     roles: [taskReader],
     auth: { id: "test", kind: "dev" },
   })
@@ -91,13 +100,16 @@ async function createApp() {
   await tasks.upsert({ properties: { id: "t1", assignee: userRef("usr_alice") } })
   await tasks.upsert({ properties: { id: "t2", assignee: userRef("usr_bob") } })
   await tasks.upsert({ properties: { id: "t3", assignee: null } })
+  await tasks.upsert({ properties: { id: "t2", sharedWith: [groupRef(support)] } })
+  await tasks.upsert({ properties: { id: "t3", sharedWith: [groupRef(members)] } })
 
   return { app, storage }
 }
 
 async function seedToken(
   storage: InMemoryStorage,
-  subject: { readonly type: "user" | "serviceAccount"; readonly id: string }
+  subject: { readonly type: "user" | "serviceAccount"; readonly id: string },
+  groupIds?: readonly string[]
 ): Promise<string> {
   const kind = subject.type === "user" ? "personal" : "serviceAccount"
   const credential = createAccessTokenCredential(kind)
@@ -108,6 +120,7 @@ async function seedToken(
     kind,
     subject,
     tokenHash: credential.tokenHash,
+    ...(groupIds === undefined ? {} : { groupIds }),
     createdAt: NOW,
     expiresAt: new Date("2099-10-20T10:00:00.000Z"),
   })
@@ -148,6 +161,49 @@ describe("POST /api/objects/query with currentUser()", () => {
     const reports = await seedToken(storage, { type: "serviceAccount", id: "svc_reports" })
     expect(await ids(await query(reports, "eq"))).toEqual([])
     expect(await ids(await query(reports, "neq"))).toEqual(["t1", "t2", "t3"])
+  })
+
+  test("binds { type: 'currentGroups' } to the groups the caller's token carries", async () => {
+    const { app, storage } = await createApp()
+    await storage.auth.groupMemberships.upsert({
+      projectId,
+      userId: "usr_alice",
+      groupId: support.id,
+      source: "manual",
+    })
+    const shared = async (token: string) => {
+      const response = await app.fetch(
+        new Request("http://localhost/api/objects/query", {
+          method: "POST",
+          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          body: JSON.stringify({
+            query: {
+              kind: "sort",
+              fields: [{ kind: "property", propertyId: "id" }],
+              input: {
+                kind: "filter",
+                predicate: {
+                  op: "contains",
+                  propertyId: "sharedWith",
+                  value: { type: "currentGroups" },
+                },
+                input: { kind: "start", objectTypeId: Task.id },
+              },
+            },
+          }),
+        })
+      )
+      expect(response.status).toBe(200)
+      const body = (await response.json()) as { objects: { primaryId: string }[] }
+      return body.objects.map((object) => object.primaryId)
+    }
+
+    const alice = { type: "user", id: "usr_alice" } as const
+    expect(await shared(await seedToken(storage, alice))).toEqual(["t2", "t3"])
+    expect(await shared(await seedToken(storage, alice, [members.id]))).toEqual(["t3"])
+    expect(
+      await shared(await seedToken(storage, { type: "serviceAccount", id: "svc_reports" }))
+    ).toEqual(["t3"])
   })
 
   test("every query route names the types it reads", async () => {

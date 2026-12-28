@@ -1,6 +1,8 @@
 import { compareStrings, getInvalidJsonValueReason } from "../../json"
 import type { ObjectQueryPredicate, QueryScalarKind } from "../../objects/query"
-import { isCurrentUser, type UserRef } from "../../ontology/user-ref"
+import { isReaderPlaceholder } from "../../objects/query/reader-binding"
+import { type GroupRef, isGroupRef } from "../../ontology/group-ref"
+import type { UserRef } from "../../ontology/user-ref"
 import type {
   CompiledConditionalObjectReadScope,
   CompiledObjectReadObjectSelection,
@@ -522,14 +524,15 @@ const SCALAR_KINDS: ReadonlySet<string> = new Set<QueryScalarKind>([
   "date",
   "timestamp",
   "userRef",
+  "groupRef",
   "artifactRef",
 ])
 
 /**
  * Validate, detach and freeze a conditional scope exactly once.
  *
- * Core validated each predicate as a filter over its type and bound `currentUser()` to the reader,
- * so this checks only the shape providers compile: an IR predicate made of JSON values, one per
+ * Core validated each predicate as a filter over its type and bound `currentUser()` and
+ * `currentGroups()` to the reader, so this checks only the shape providers compile: an IR predicate made of JSON values, one per
  * concrete type. A placeholder left unbound would otherwise reach SQL as an ordinary value.
  */
 export function compileConditionalObjectReadScope(
@@ -580,7 +583,7 @@ export function compileConditionalObjectReadScope(
   }) as CompiledConditionalObjectReadScope
 }
 
-/** The reader's keys, user and remainder: shaped as providers read them, every predicate bound. */
+/** The reader's keys, user, groups and remainder: shaped as providers read them, every predicate bound. */
 function captureVisibility(
   value: unknown,
   path: string,
@@ -608,6 +611,9 @@ function captureVisibility(
     user = Object.freeze({ type: "user", id: ref.id })
   }
 
+  const groups =
+    value.groups === undefined ? undefined : captureGroups(value.groups, `${path}.groups`)
+
   const remainder =
     value.remainder === undefined
       ? undefined
@@ -616,8 +622,22 @@ function captureVisibility(
   return Object.freeze({
     keys: Object.freeze(keys),
     ...(user ? { user } : {}),
+    ...(groups ? { groups } : {}),
     ...(remainder ? { remainder } : {}),
   })
+}
+
+function captureGroups(value: unknown, path: string): readonly GroupRef[] {
+  const source = captureArray(value, path)
+
+  const groups: GroupRef[] = []
+  for (let index = 0; index < source.length; index += 1) {
+    const group = source.value[index]
+    if (!isGroupRef(group)) throw invalidScope(`${path}[${index}] must be a group reference`)
+
+    groups.push(Object.freeze({ type: "group", id: group.id }))
+  }
+  return Object.freeze(groups)
 }
 
 function captureKeys(
@@ -650,6 +670,8 @@ function captureKeys(
 
     case "user":
     case "users":
+    case "group":
+    case "groups":
       return Object.freeze({
         kind: value.kind,
         propertyId: nonEmptyString(value.propertyId, `${path}.propertyId`),
@@ -765,8 +787,10 @@ function capturePredicateValue(value: unknown, path: string): unknown {
   if (reason) throw invalidScope(`${path} must be a JSON value; ${reason}`)
 
   const detached = JSON.parse(JSON.stringify(value)) as unknown
-  if (containsCurrentUser(detached)) {
-    throw invalidScope(`${path} holds currentUser(); bind the condition to its reader first`)
+  if (containsReaderPlaceholder(detached)) {
+    throw invalidScope(
+      `${path} holds currentUser() or currentGroups(); bind the condition to its reader first`
+    )
   }
   return deepFreeze(detached)
 }
@@ -784,10 +808,10 @@ function captureScalarKind(value: unknown, path: string): { scalarKind?: QuerySc
   return { scalarKind: value as QueryScalarKind }
 }
 
-function containsCurrentUser(value: unknown): boolean {
-  if (isCurrentUser(value)) return true
-  if (Array.isArray(value)) return value.some(containsCurrentUser)
-  return isRecord(value) && Object.values(value).some(containsCurrentUser)
+function containsReaderPlaceholder(value: unknown): boolean {
+  if (isReaderPlaceholder(value)) return true
+  if (Array.isArray(value)) return value.some(containsReaderPlaceholder)
+  return isRecord(value) && Object.values(value).some(containsReaderPlaceholder)
 }
 
 function deepFreeze<T>(value: T): T {

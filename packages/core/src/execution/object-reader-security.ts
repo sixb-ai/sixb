@@ -1,13 +1,16 @@
+import { principalsEqual } from "../auth/types"
 import { assertAuthorized, assertRuntimeAuthorizationBound, isAllowed } from "../authorization"
 import { AuthorizationError } from "../authorization/errors"
 import type { AuthorizationContext } from "../authorization/types"
 import { type Unreadable, unreadableError } from "../objects/property-clearance"
 import type { ObjectQueryPredicate } from "../objects/query/ir"
+import type { QueryReader } from "../objects/query/reader-binding"
 import {
   createSelectedObjectQueryAdmission,
   type SelectedObjectQueryAdmission,
 } from "../objects/query/selected-read-admission"
 import type { OntologyRegistry } from "../ontology"
+import type { GroupRef } from "../ontology/group-ref"
 import type { UserRef } from "../ontology/user-ref"
 import type { AppliedMarkings } from "../security/applied-markings"
 import { viewConditionReadCondition } from "../security/visibility-keys"
@@ -19,6 +22,7 @@ import type {
 import { compileConditionalObjectReadScope } from "../storage/objects/read-scope"
 import type { resolveExecutionScopeAuthorization } from "./authorization"
 import { type Clearance, ObjectReaderClearance } from "./object-reader-clearance"
+import type { ReaderGroups } from "./reader-groups"
 import type { AuthorizablePrincipal, RuntimeAuthorization } from "./types"
 
 export type ResolvedExecutionAuthority = ReturnType<typeof resolveExecutionScopeAuthorization>
@@ -60,6 +64,8 @@ export class ObjectReaderSecurity {
   readonly conditionalScope?: CompiledConditionalObjectReadScope
   /** The properties each conditioned type's condition reads, which its clearance must show. */
   readonly #conditionProperties: ReadonlyMap<string, readonly string[]>
+  readonly #requestedBy: AuthorizablePrincipal | undefined
+  readonly #groups: ReaderGroups | undefined
 
   constructor(
     input: {
@@ -67,6 +73,8 @@ export class ObjectReaderSecurity {
       readonly authority: ResolvedExecutionAuthority
       readonly projectId: string
       readonly requestedBy: AuthorizablePrincipal | undefined
+      /** What `currentGroups()` resolves against; it matches no one without. */
+      readonly groups?: ReaderGroups
     } & (
       | { readonly ontology: OntologyRegistry; readonly appliedMarkings?: AppliedMarkings }
       /** A clearance resolved already, as {@link withClearance} passes it. */
@@ -76,6 +84,8 @@ export class ObjectReaderSecurity {
     const authority = input.authority
     this.authorization = input.authorization
     this.authority = authority
+    this.#requestedBy = input.requestedBy
+    this.#groups = input.groups
     if (input.requestedBy?.type === "user") {
       this.requestingUser = Object.freeze({ type: "user", id: input.requestedBy.id })
     }
@@ -106,9 +116,13 @@ export class ObjectReaderSecurity {
       // A reader sees an object any of its conditions matches. In a condition, `currentUser()` is
       // the principal the grant was resolved for, when it is a user: never the user who requested
       // the execution, which an agent's service account runs for. Otherwise it is no one.
-      const principal = authority.context.principal
-      const grantee: UserRef | undefined =
-        principal.type === "user" ? { type: "user", id: principal.id } : undefined
+      // `currentGroups()` is that principal's groups too, a service account's included: those its
+      // grants were resolved from, which an access token may limit.
+      const { principal, groupIds } = authority.context
+      const grantee: QueryReader = {
+        ...(principal.type === "user" ? { user: { type: "user", id: principal.id } } : {}),
+        groups: input.groups?.defined(groupIds) ?? [],
+      }
 
       this.conditionalScope = compileConditionalObjectReadScope({
         kind: "conditional",
@@ -138,9 +152,28 @@ export class ObjectReaderSecurity {
       authorization: this.authorization,
       authority: this.authority,
       projectId: this.runtime.projectId,
-      requestedBy: this.requestingUser,
+      requestedBy: this.#requestedBy,
+      ...(this.#groups === undefined ? {} : { groups: this.#groups }),
       clearance,
     })
+  }
+
+  /**
+   * The groups `currentGroups()` stands for in this reader's queries: those of whoever requested
+   * the execution, a user or a service account. A requester who reads as themselves has the groups
+   * of their credential. Behind an action, a workflow or an agent's own account, their memberships
+   * are read from storage as they are now.
+   */
+  async requestingGroups(): Promise<readonly GroupRef[]> {
+    const requester = this.#requestedBy
+    if (!requester || !this.#groups) return []
+
+    const context = this.authority.type === "principal" ? this.authority.context : undefined
+    if (context && principalsEqual(context.principal, requester)) {
+      return this.#groups.defined(context.groupIds)
+    }
+
+    return this.#groups.of(requester)
   }
 
   assertObjectTypesViewable(objectTypeIds: readonly string[], clearance: Clearance): void {

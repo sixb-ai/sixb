@@ -172,6 +172,7 @@ export function createObjectsRuntime(
     branch: runtime.branch,
     broker: runtime.broker,
     ontology: runtime.ontology,
+    groups: runtime.groups,
     embeddingModels: runtime.embeddingModels,
     actionRegistry: runtime.actionRegistry,
     events: runtime.events,

@@ -38,6 +38,11 @@ interface RefBuilder {
   ): ObjectRefSchema<TObjectType["id"]>
   /** Reference to a Sixb user, valued `{ type: "user", id }`. Serialized as `"userRef"`. */
   user(): "userRef"
+  /**
+   * Reference to a group the project defines, valued `{ type: "group", id }`. Serialized as
+   * `"groupRef"`.
+   */
+  group(): "groupRef"
   /** Reference to a stored file, valued as a `FileRef`. Serialized as `"fileRef"`. */
   file(): "fileRef"
   /**
@@ -51,7 +56,8 @@ interface RefBuilder {
  * Schemas that point outside the value itself.
  *
  * Scalars are plain strings (`"string"`, `"timestamp"`); anything that points elsewhere or takes
- * parameters is a builder: `ref(Customer)`, `ref.user()`, `ref.file()`, `ref.artifact()`.
+ * parameters is a builder: `ref(Customer)`, `ref.user()`, `ref.group()`, `ref.file()`,
+ * `ref.artifact()`.
  */
 export const ref: RefBuilder = Object.assign(
   <const TObjectType extends ObjectType>(
@@ -62,6 +68,7 @@ export const ref: RefBuilder = Object.assign(
   }),
   {
     user: (): "userRef" => "userRef",
+    group: (): "groupRef" => "groupRef",
     file: (): "fileRef" => "fileRef",
     artifact: (): "artifactRef" => "artifactRef",
   }

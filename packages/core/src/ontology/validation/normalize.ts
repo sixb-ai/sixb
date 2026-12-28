@@ -3,6 +3,7 @@ import type { ObjectFieldSchema, Property, Schema, ValueType } from ".."
 import { isArtifactRef } from "../artifact-ref"
 import { normalizeDecimalValue } from "../decimal"
 import { OntologyValidationError } from "../errors"
+import { isGroupRef } from "../group-ref"
 import { isUserRef } from "../user-ref"
 import { isRecord, resolveValueTypeSchema } from "./schema"
 
@@ -56,6 +57,8 @@ export function normalizeSchemaValue(
         return cloneJsonValue(value)
       case "userRef":
         return normalizeUserRef(value, path)
+      case "groupRef":
+        return normalizeGroupRef(value, path)
       case "artifactRef":
         return normalizeArtifactRef(value, path)
       default:
@@ -165,6 +168,15 @@ function normalizeUserRef(value: unknown, path: string): JsonValue {
   return { type: "user", id: value.id }
 }
 
+function normalizeGroupRef(value: unknown, path: string): JsonValue {
+  if (!isGroupRef(value)) {
+    throw new OntologyValidationError(
+      `[Sixb] Property ${path} must be a group reference { type: "group", id }`
+    )
+  }
+  return { type: "group", id: value.id }
+}
+
 function normalizeArtifactRef(value: unknown, path: string): JsonValue {
   if (!isArtifactRef(value)) {
     throw new OntologyValidationError(
@@ -211,6 +223,7 @@ export function coerceSchemaValueToTyped(
       case "boolean":
       case "fileRef":
       case "userRef":
+      case "groupRef":
       case "artifactRef":
         return value
       default:

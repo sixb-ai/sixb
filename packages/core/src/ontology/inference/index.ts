@@ -14,6 +14,7 @@ import type {
 } from ".."
 import type { ArtifactRef } from "../artifact-ref"
 import type { DecimalValue } from "../decimal"
+import type { GroupRef } from "../group-ref"
 import type { RegisteredValueTypes } from "../registered"
 import type { QuantitativeTypeId, UnitsOf } from "../units"
 import type { UserRef } from "../user-ref"
@@ -77,6 +78,7 @@ type InferObjectFields<
 interface PrimitiveSchemaValueMap {
   fileRef: FileRef
   userRef: UserRef
+  groupRef: GroupRef
   artifactRef: ArtifactRef
   string: string
   uuid: string

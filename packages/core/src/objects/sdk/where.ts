@@ -6,6 +6,7 @@
  * on demand through a Proxy, so no runtime ontology access is required —
  * property names are constrained at compile time and validated server-side.
  */
+import { type CurrentGroupsRef, isCurrentGroups } from "../../ontology/group-ref"
 import type { ObjectTypeWithPropertyTokens } from "../../ontology/tokens"
 import type { ObjectWhereBuilder, ObjectWhereClause } from "../../runtime/types"
 import type { ObjectQueryPredicate } from "../query"
@@ -26,10 +27,10 @@ function createPropertyPredicate(propertyId: string) {
     lte: comparison("lte"),
     gt: comparison("gt"),
     gte: comparison("gte"),
-    in: (values: readonly unknown[]) => ({
+    in: (values: readonly unknown[] | CurrentGroupsRef) => ({
       propertyId,
       op: "in",
-      values,
+      values: isCurrentGroups(values) ? [values] : values,
     }),
     exists: (value = true) => ({
       propertyId,

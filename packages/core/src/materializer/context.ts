@@ -1,6 +1,7 @@
 import { NO_RULE_PROPERTIES, type RuleProperties } from "../events/rule-properties"
 import { MaterializationValidationError } from "../materialization/errors"
 import type { OntologyRegistry } from "../ontology"
+import type { GroupCatalog } from "../ontology/group-ref"
 import type { ProjectionRegistry } from "../projections/registry"
 import { computeOntologyRevision } from "../projections/revision"
 import type { Storage, StorageTransaction } from "../storage"
@@ -21,6 +22,8 @@ export interface OntologyMaterializerDependencies {
 export interface MaterializerContext {
   readonly projectId: string
   readonly ontology: OntologyRegistry
+  /** The groups an edit may make an object reference. None when absent. */
+  readonly groups?: GroupCatalog
   readonly ruleProperties: RuleProperties
   readonly projectionRegistry: ProjectionRegistry
   readonly storage: MaterializerStorage
@@ -36,6 +39,7 @@ export function createMaterializerContext(input: {
   readonly ontology: OntologyRegistry
   readonly projections: ProjectionRegistry
   readonly storage: MaterializerStorage
+  readonly groups?: GroupCatalog
   readonly ruleProperties?: RuleProperties
   readonly dependencies?: OntologyMaterializerDependencies
 }): MaterializerContext {
@@ -70,6 +74,7 @@ export function createMaterializerContext(input: {
   return {
     projectId: input.projectId,
     ontology: input.ontology,
+    ...(input.groups === undefined ? {} : { groups: input.groups }),
     ruleProperties: input.ruleProperties ?? NO_RULE_PROPERTIES,
     projectionRegistry: input.projections,
     storage: input.storage,

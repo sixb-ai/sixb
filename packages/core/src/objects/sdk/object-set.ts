@@ -82,6 +82,7 @@ export function createObjectSet<TObjectType extends ObjectTypeWithPropertyTokens
     branch: params.branch,
     broker,
     ontology,
+    groups: params.groups,
     actionRegistry,
     events,
     storage,

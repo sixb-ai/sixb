@@ -420,6 +420,19 @@ export function validateProjectionsAtStartup(
           `[Sixb] ${prefix}: property "${projection.objectTypeId}.${propId}" holds user references (ref.user()), which a dataset column cannot hold. Map a ref.user() property from a column of member emails with userRef.fromEmail(column) or of member ids with userRef.fromId(column), or set it from an Action or a runtime edit.`
         )
       }
+      // Nor can it prove that the project defines the group it names, and the code that removes a
+      // group does not run the projection again.
+      if (
+        findPrimitiveSchema(
+          property.schema,
+          ontology.getValueTypesById(),
+          (schema) => schema === "groupRef"
+        )
+      ) {
+        throw new ProjectionValidationError(
+          `[Sixb] ${prefix}: property "${projection.objectTypeId}.${propId}" holds group references (ref.group()), which a dataset column cannot hold. Set it from an Action or a runtime edit.`
+        )
+      }
       // Nor can it prove that the artifact it names exists, or that anyone may read it.
       if (
         findPrimitiveSchema(

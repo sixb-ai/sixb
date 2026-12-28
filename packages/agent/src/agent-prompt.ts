@@ -459,7 +459,7 @@ function renderCli(input: RenderAgentSystemPromptInput): string[] {
     }),
     "",
     "With exact object references, keep each objectTypeId and primaryId byte for byte, and start with `sixb objects get`. Use `objects inspect` only when you need related objects, and skip broad listings when you know the ids.",
-    'Before you request an action, read its inputSchema with `sixb actions get <id>`. Send its params as one JSON object on stdin. An object reference is {"objectTypeId":"Type","primaryId":"opaque:id"} and a user is {"type":"user","id":"<user-id>"}, found with `sixb users search <name>`, never a bare id.',
+    'Before you request an action, read its inputSchema with `sixb actions get <id>`. Send its params as one JSON object on stdin. An object reference is {"objectTypeId":"Type","primaryId":"opaque:id"} and a user is {"type":"user","id":"<user-id>"}, found with `sixb users search <name>`; a group is {"type":"group","id":"<group-id>"}, found with `sixb users groups`. Never send a bare id.',
     "Find object and user ids with `sixb`, never from environment variables.",
     ...(input.branch === undefined ? [] : [renderBranchRule(input.branch)]),
     ...renderModelCommands(input.sandboxModels ?? [], input.runningModel, contextDirectory),

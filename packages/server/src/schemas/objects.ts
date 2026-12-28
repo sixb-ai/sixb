@@ -755,6 +755,7 @@ export const ObjectQueryOpenApiSchemas: OpenApiSchemas = {
           "uuid",
           "fileRef",
           "userRef",
+          "groupRef",
           "artifactRef",
           "enum",
           "array",

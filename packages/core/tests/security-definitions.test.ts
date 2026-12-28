@@ -1073,12 +1073,13 @@ describe("view grant conditions", () => {
 
     // Its keys too, which a provider compiles into the filter it reads members through.
     const user = { type: "user" as const, id: expect.any(String) }
+    const groups = [{ type: "group" as const, id: expect.any(String) }]
     expect(scopes).toHaveLength(1)
     expect(scopes[0]?.conditions).toEqual([
       {
         objectTypeId: "note",
         predicate: { propertyId: "owner", op: "eq", value: user, scalarKind: "userRef" },
-        visibility: { keys: [{ kind: "user", propertyId: "owner" }], user },
+        visibility: { keys: [{ kind: "user", propertyId: "owner" }], user, groups },
       },
     ])
   })

@@ -4,15 +4,16 @@
  * A property declared `unique: true` holds each value on at most one object of its exact type.
  * Storage compares the values through the keys computed here, so every provider matches them the
  * same way: strings exactly (case-sensitive, no trimming or Unicode normalization), integers by
- * their decimal form and user references by user id. `null` and absent values have no key: any
+ * their decimal form, and user and group references by id. `null` and absent values have no key: any
  * number of objects may hold them.
  */
+import { isGroupRef } from "./group-ref"
 import { primitiveTraits } from "./primitives"
 import type { ObjectType, Schema, ValueType } from "./types"
 import { isUserRef } from "./user-ref"
 
 /** How the values of a unique property compare. */
-export type UniqueValueKind = "string" | "integer" | "userRef"
+export type UniqueValueKind = "string" | "integer" | "userRef" | "groupRef"
 
 /**
  * The version of the keys below. Storage records the version each property was prepared with:
@@ -28,7 +29,7 @@ export interface UniquePropertyDefinition {
 
 /**
  * The kind of a schema that can be unique, through value types: strings, uuids, dates, integers,
- * string and integer enums, and user references. `undefined` for every other schema.
+ * string and integer enums, and user and group references. `undefined` for every other schema.
  */
 export function uniqueValueKind(
   schema: Schema,
@@ -80,5 +81,7 @@ export function uniqueValueKey(kind: UniqueValueKind, value: unknown): string | 
       return Number.isInteger(value) ? String(value) : null
     case "userRef":
       return isUserRef(value) ? value.id : null
+    case "groupRef":
+      return isGroupRef(value) ? value.id : null
   }
 }

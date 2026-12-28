@@ -34,6 +34,7 @@ export function compareQueryScalarValues(
     case "timestamp":
       return compareTemporalValues(left, right)
     case "userRef":
+    case "groupRef":
     case "artifactRef":
       // Identity only: references have no order.
       return Number.NaN
@@ -56,7 +57,9 @@ export function queryScalarValuesEqual(
     return !Number.isNaN(comparison) && comparison === 0
   }
 
-  if (scalarKind === "userRef" || scalarKind === "artifactRef") return refsEqual(left, right)
+  if (scalarKind === "userRef" || scalarKind === "groupRef" || scalarKind === "artifactRef") {
+    return refsEqual(left, right)
+  }
   if (scalarKind !== undefined) return Object.is(left, right)
   return runtimeValuesEqual(left, right)
 }

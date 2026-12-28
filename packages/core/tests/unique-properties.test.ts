@@ -38,6 +38,7 @@ describe("unique property definitions", () => {
       "integer",
       "date",
       "userRef",
+      "groupRef",
       stringEnum(["a", "b"]),
       { type: "enum", valueType: "integer", values: [1, 2] },
       valueTypeRef(Email),
@@ -114,8 +115,10 @@ describe("unique value keys", () => {
     expect(uniqueValueKey("integer", 1.5)).toBeNull()
   })
 
-  test("key user references by id and strings exactly", () => {
+  test("key user and group references by id, and strings exactly", () => {
     expect(uniqueValueKey("userRef", { type: "user", id: "usr_1" })).toBe("usr_1")
+    expect(uniqueValueKey("groupRef", { type: "group", id: "support" })).toBe("support")
+    expect(uniqueValueKey("groupRef", { type: "user", id: "support" })).toBeNull()
     expect(uniqueValueKey("string", "Ada")).toBe("Ada")
     expect(uniqueValueKey("string", null)).toBeNull()
   })

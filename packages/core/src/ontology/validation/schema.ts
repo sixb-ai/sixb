@@ -4,6 +4,7 @@ import type { ObjectFieldSchema, Schema, ValueType, ValueTypeRefSchema } from ".
 import { isArtifactRef } from "../artifact-ref"
 import { isDecimalString } from "../decimal"
 import { OntologyValidationError } from "../errors"
+import { currentGroupsNotStorableMessage, isCurrentGroups, isGroupRef } from "../group-ref"
 import { currentUserNotStorableMessage, isCurrentUser, isUserRef } from "../user-ref"
 
 /** Recursive schema validator used by both object and link property validation. */
@@ -96,6 +97,25 @@ export function validateSchemaValue(
               `[Sixb] Property ${path} must be a user reference { type: "user", id }`
             ),
             `Property ${diagnosticPath} must be a user reference.`
+          )
+        }
+        return
+      }
+      case "groupRef": {
+        if (isCurrentGroups(value)) {
+          throw withFailureMessage(
+            new OntologyValidationError(
+              `[Sixb] ${currentGroupsNotStorableMessage(`Property ${path}`)}`
+            ),
+            currentGroupsNotStorableMessage(`Property ${diagnosticPath}`)
+          )
+        }
+        if (!isGroupRef(value)) {
+          throw withFailureMessage(
+            new OntologyValidationError(
+              `[Sixb] Property ${path} must be a group reference { type: "group", id }`
+            ),
+            `Property ${diagnosticPath} must be a group reference.`
           )
         }
         return

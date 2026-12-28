@@ -21,7 +21,7 @@ import {
 import { createAuthorizedObjectReader } from "../src/execution/authorized-object-reader"
 import { createDelegatedRequestScope } from "../src/execution/scopes"
 import { collectObjectQueryValidationIssues } from "../src/objects/query"
-import { bindCurrentUser } from "../src/objects/query/current-user"
+import { bindReader } from "../src/objects/query/reader-binding"
 import { InMemoryStorage } from "../src/storage/in-memory"
 import { createMaterializerTestFixture, createTestSixb } from "../src/testing"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
@@ -114,11 +114,11 @@ describe("currentUser() validation", () => {
   })
 })
 
-describe("bindCurrentUser", () => {
+describe("bindReader with a user", () => {
   const alice = userRef("usr_alice")
   const bob = userRef("usr_bob")
   const bind = (predicate: ObjectQueryPredicate, user?: typeof alice) => {
-    const bound = bindCurrentUser(filtered(predicate), user)
+    const bound = bindReader(filtered(predicate), { user })
     return bound.kind === "filter" ? bound.predicate : undefined
   }
   const none: ObjectQueryPredicate = { op: "constant", value: false }
@@ -163,9 +163,9 @@ describe("bindCurrentUser", () => {
       { op: "contains", propertyId: "reviewers", value: me },
     ] as const) {
       for (const user of [alice, undefined]) {
-        const bound = bindCurrentUser(filtered(predicate), user)
+        const bound = bindReader(filtered(predicate), { user })
         expect(collectObjectQueryValidationIssues(bound, { ontology })).toEqual([])
-        expect(bindCurrentUser(bound, user)).toEqual(bound)
+        expect(bindReader(bound, { user })).toEqual(bound)
       }
     }
   })

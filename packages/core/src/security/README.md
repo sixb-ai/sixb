@@ -29,8 +29,11 @@ default: a surface that does not know about conditions shows nothing, never ever
 
 `ObjectReaderSecurity` (`execution/object-reader-security.ts`) turns the context's conditions into
 one compiled conditional scope, `or` across roles. `currentUser()` binds to the context's principal
-when it is a user, and to no one otherwise: never to `execution.requestedBy`, the user an agent's
-service account may run for. Queries keep binding it to the requester.
+when it is a user, and to no one otherwise. `currentGroups()` binds to the groups its grants were
+resolved from, a service account's included, less those the code no longer defines (`ReaderGroups`).
+Neither binds to `execution.requestedBy`, the user an agent's service account may run for. Queries
+keep binding both to that requester, whose groups are read from storage when the execution runs
+under another authority.
 
 `AuthorizedObjectReader` reads through `createConditionalReadScope` for that scope, so get, list,
 query, count, facets, search, links and traversals see only matching objects, before `LIMIT` and

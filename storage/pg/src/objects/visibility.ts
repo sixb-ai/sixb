@@ -1,14 +1,17 @@
-import type { UserRef } from "@sixb/core"
-import type { ObjectReadCondition, ObjectVisibilityKeys } from "@sixb/core/storage"
+import type {
+  ObjectReadCondition,
+  ObjectReadVisibility,
+  ObjectVisibilityKeys,
+} from "@sixb/core/storage"
 import { compilePredicate } from "./query-compiler"
 import { literal } from "./sql-text"
 
 /**
  * Visibility keys as SQL: one expression over `properties` returning who the condition shows the
- * row to, `*` for everyone holding it and `u:<id>` for a user.
+ * row to: `*` for everyone holding it, `u:<id>` for a user and `g:<id>` for the members of a group.
  *
  * The expression is IMMUTABLE and holds its values inline, so PostgreSQL can index it and match a
- * read that repeats it, whatever the reader. A user's id is written as jsonb prints it between its
+ * read that repeats it, whatever the reader. An id is written as jsonb prints it between its
  * quotes: that is how a list's ids come out of `jsonb_path_query_array` with no subquery, which an
  * index expression cannot hold. An escaped quote holds a `"`, so `\\` and `\"` are first written as
  * control characters jsonb never prints raw: `", "` then only separates two ids, and `\x1f` never
@@ -27,27 +30,31 @@ export function compilePgVisibilityKeys(keys: ObjectVisibilityKeys): string {
     case "everyone":
       return `CASE WHEN ${predicateSql(keys.when)} THEN ARRAY[${text(EVERYONE)}]::text[] ELSE ${NO_KEYS} END`
 
-    case "user": {
+    case "user":
+    case "group": {
       // `eq` compares the whole reference, so the property holds exactly a type and a string id.
       const ref = propertySql(keys.propertyId)
-      return `CASE WHEN jsonb_typeof(${ref}) = 'object' AND (${ref} - 'type' - 'id') = '{}'::jsonb AND ${ref} -> 'type' = '"user"'::jsonb AND jsonb_typeof(${ref} -> 'id') = 'string' AND char_length(${ref} ->> 'id') <= ${MAX_KEYED_ID_LENGTH} THEN ARRAY[${text(USER_PREFIX)} || ${withoutEscapes(`left(substr((${ref} -> 'id')::text, 2), -1)`)}] ELSE ${NO_KEYS} END`
+      const { type, prefix } = REFERENCES[keys.kind]
+      return `CASE WHEN jsonb_typeof(${ref}) = 'object' AND (${ref} - 'type' - 'id') = '{}'::jsonb AND ${ref} -> 'type' = '"${type}"'::jsonb AND jsonb_typeof(${ref} -> 'id') = 'string' AND char_length(${ref} ->> 'id') <= ${MAX_KEYED_ID_LENGTH} THEN ARRAY[${text(prefix)} || ${withoutEscapes(`left(substr((${ref} -> 'id')::text, 2), -1)`)}] ELSE ${NO_KEYS} END`
     }
 
-    case "users": {
-      // Strict mode keeps the elements `@>` matches: objects whose type is "user" and id a string.
-      const users = `@.type == "user" && @.id.type() == "string"`
+    case "users":
+    case "groups": {
+      const { type, prefix } = REFERENCES[keys.kind]
+      // Strict mode keeps the elements `@>` matches: objects of this type whose id is a string.
+      const refs = `@.type == "${type}" && @.id.type() == "string"`
       const keysOf = (filter: string) => {
         const path = text(`strict $[*] ? (${filter}).id`)
         const ids = withoutEscapes(
           `jsonb_path_query_array(${propertySql(keys.propertyId)}, ${path}, '{}', true)::text`
         )
         const separator = `E'\\x1f'`
-        return `coalesce(string_to_array(${text(USER_PREFIX)} || replace(NULLIF(left(substr(${ids}, 3), -2), ''), '", "', ${separator} || ${text(USER_PREFIX)}), ${separator}), ${NO_KEYS})`
+        return `coalesce(string_to_array(${text(prefix)} || replace(NULLIF(left(substr(${ids}, 3), -2), ''), '", "', ${separator} || ${text(prefix)}), ${separator}), ${NO_KEYS})`
       }
 
       // No id of a short list is too long for an entry: only a longer one pays for the regex.
-      const bounded = `${users} && @.id like_regex "^.{0,${MAX_KEYED_ID_LENGTH}}$" flag "s"`
-      return `CASE WHEN octet_length(${propertySql(keys.propertyId)}::text) <= ${SHORT_LIST_BYTES} THEN ${keysOf(users)} ELSE ${keysOf(bounded)} END`
+      const bounded = `${refs} && @.id like_regex "^.{0,${MAX_KEYED_ID_LENGTH}}$" flag "s"`
+      return `CASE WHEN octet_length(${propertySql(keys.propertyId)}::text) <= ${SHORT_LIST_BYTES} THEN ${keysOf(refs)} ELSE ${keysOf(bounded)} END`
     }
 
     case "union":
@@ -58,35 +65,69 @@ export function compilePgVisibilityKeys(keys: ObjectVisibilityKeys): string {
   }
 }
 
-/** The keys a reader holds: everyone's, and its user's. */
-export function pgVisibilityReaderKeys(user: UserRef | undefined): string[] {
-  if (!user) return [EVERYONE]
+/**
+ * What a reader holds of a condition's keys: everyone's, its user's, and one per group when the
+ * condition names groups. PostgreSQL adds up an estimate per key, so groups no object of the
+ * condition can name would make it expect rows that never come.
+ *
+ * Undefined when one of its ids is too long to have a key, so the reader reads the condition's
+ * predicate instead.
+ */
+export function pgVisibilityReaderKeys(
+  keys: ObjectVisibilityKeys,
+  reader: Pick<ObjectReadVisibility, "user" | "groups">
+): string[] | undefined {
+  const user = reader.user ? [reader.user] : []
+  const groups = namesGroups(keys) ? (reader.groups ?? []) : []
+  const refs = [...user, ...groups]
+  // UTF-16 code units, never fewer than the characters PostgreSQL counts.
+  if (refs.some((ref) => ref.id.length > MAX_KEYED_ID_LENGTH)) return undefined
 
-  // As `withoutEscapes` writes the ids the keys hold.
-  const id = JSON.stringify(user.id)
+  return [EVERYONE, ...refs.map((ref) => `${REFERENCES[ref.type].prefix}${printedId(ref.id)}`)]
+}
+
+function namesGroups(keys: ObjectVisibilityKeys): boolean {
+  switch (keys.kind) {
+    case "group":
+    case "groups":
+      return true
+    case "union":
+      return keys.items.some(namesGroups)
+    case "when":
+      return namesGroups(keys.keys)
+    default:
+      return false
+  }
+}
+
+/** An id as `withoutEscapes` writes the ids the keys hold. */
+function printedId(id: string): string {
+  return JSON.stringify(id)
     .slice(1, -1)
     .replaceAll("\\\\", ESCAPED_BACKSLASH)
     .replaceAll('\\"', ESCAPED_QUOTE)
-  return [EVERYONE, `${USER_PREFIX}${id}`]
 }
 
 /**
  * A conditioned type's filter: each condition's keys meet the reader's, or the remainder matches.
- * Without keys, or for a user whose id is too long to have one, the condition's predicate.
+ * Without keys, or for a reader with an id too long to have one, the condition's predicate.
  */
 export function compilePgConditionFilter(condition: ObjectReadCondition): {
   readonly sql: string
   readonly args: readonly unknown[]
 } {
   const visibility = condition.visibility
-  // UTF-16 code units, never fewer than the characters PostgreSQL counts.
-  if (!visibility || (visibility.user?.id.length ?? 0) > MAX_KEYED_ID_LENGTH) {
-    return compilePredicate(condition.predicate)
-  }
+  if (!visibility) return compilePredicate(condition.predicate)
 
-  const readerKeys = pgVisibilityReaderKeys(visibility.user)
-  const clauses = visibility.keys.map((keys) => `((${compilePgVisibilityKeys(keys)}) && ?::text[])`)
-  const args: unknown[] = visibility.keys.map(() => readerKeys)
+  const clauses: string[] = []
+  const args: unknown[] = []
+  for (const keys of visibility.keys) {
+    const readerKeys = pgVisibilityReaderKeys(keys, visibility)
+    if (!readerKeys) return compilePredicate(condition.predicate)
+
+    clauses.push(`((${compilePgVisibilityKeys(keys)}) && ?::text[])`)
+    args.push(readerKeys)
+  }
 
   if (visibility.remainder) {
     const remainder = compilePredicate(visibility.remainder)
@@ -97,13 +138,16 @@ export function compilePgConditionFilter(condition: ObjectReadCondition): {
   return { sql: `(${clauses.join(" OR ")})`, args }
 }
 
-export const MAX_KEYED_ID_LENGTH = 200
+const MAX_KEYED_ID_LENGTH = 200
 const ESCAPED_BACKSLASH = "\x1e"
 const ESCAPED_QUOTE = "\x1d"
 // A list whose JSON is this short holds no id whose key would overflow an entry.
 const SHORT_LIST_BYTES = 2000
 const EVERYONE = "*"
-const USER_PREFIX = "u:"
+// The `type` a reference holds, and the prefix of its keys: a user and a group may share an id.
+const USER = { type: "user", prefix: "u:" } as const
+const GROUP = { type: "group", prefix: "g:" } as const
+const REFERENCES = { user: USER, users: USER, group: GROUP, groups: GROUP } as const
 const NO_KEYS = "'{}'::text[]"
 
 function propertySql(propertyId: string): string {

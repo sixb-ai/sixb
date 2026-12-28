@@ -585,6 +585,7 @@ describe("authorized ontology view", () => {
       branch: null,
       broker: host.broker,
       ontology,
+      groups: host.definitions.security,
       actionRegistry: host.definitions.actions,
       events: createDomainEventService({ projectId: host.id, storage: host.storage }),
       storage: host.storage,

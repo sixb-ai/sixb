@@ -203,6 +203,15 @@ export function validatePropertyDefinitions(
           )
         }
 
+        // Nor that the project defines the groups they reference.
+        if (
+          findPrimitiveSchema(property.schema, valueTypesById, (schema) => schema === "groupRef")
+        ) {
+          throw new OntologyValidationError(
+            `[Sixb] ${path} cannot use ref.group(). Group references are supported on object properties only.`
+          )
+        }
+
         // Nor that referenced artifacts exist, and no index records the links that hold one.
         if (
           findPrimitiveSchema(property.schema, valueTypesById, (schema) => schema === "artifactRef")

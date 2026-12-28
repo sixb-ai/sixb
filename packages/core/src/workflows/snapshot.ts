@@ -194,6 +194,7 @@ function snapshotSchemaValue(params: {
       case "boolean":
       case "fileRef":
       case "userRef":
+      case "groupRef":
       case "artifactRef":
         return snapshotJsonValue(value, path)
       default:

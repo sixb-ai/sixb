@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import {
   defineObjectType,
+  type GroupRef,
+  groupRef,
   migrateStorage,
   type ObjectQueryPredicate,
   OntologyRegistry,
@@ -10,7 +12,11 @@ import {
   type ViewCondition,
 } from "@sixb/core"
 import { validateObjectQuery } from "@sixb/core/internal/query"
-import { compileConditionalObjectReadScope, type ObjectVisibilityKeys } from "@sixb/core/storage"
+import {
+  type CompiledConditionalObjectReadScope,
+  compileConditionalObjectReadScope,
+  type ObjectVisibilityKeys,
+} from "@sixb/core/storage"
 import type { PostgresStorage } from "../src"
 import { objectPartitionName } from "../src/objects/partitions"
 import {
@@ -45,6 +51,8 @@ const Doc = defineObjectType({
     prop("reviewer", ref.user(), filterable),
     prop("members", { type: "array", items: ref.user() }, filterable),
     prop("tags", { type: "array", items: "string" }, filterable),
+    prop("team", ref.group(), filterable),
+    prop("sharedWith", { type: "array", items: ref.group() }, filterable),
   ],
 })
 
@@ -52,6 +60,7 @@ const ontology = new OntologyRegistry({ sources: [Doc] })
 const projectId = "pg-visibility-keys"
 
 const me = { type: "currentUser" } as const
+const myGroups = { type: "currentGroups" } as const
 
 const eq = (propertyId: string, value: unknown): ObjectQueryPredicate => ({
   op: "eq",
@@ -99,7 +108,7 @@ const longIds = [
 
 /**
  * Each condition's keys, as core derives them, and its predicate bound to a reader: a user's
- * reference where it held `currentUser()`, or the constant `bindCurrentUser` leaves without one.
+ * reference where it held `currentUser()`, or the constant `bindReader` leaves without one.
  */
 const conditions: Record<
   string,
@@ -237,6 +246,109 @@ describe("visibility keys", () => {
     expect(shown).toBeGreaterThan(1_000)
   })
 
+  // Reproduce a leak: give groups the users' prefix in REFERENCES, and a user sees what a group
+  // with their id is named on.
+  test("show each reader exactly the rows that name one of its groups", async () => {
+    const team: ObjectVisibilityKeys = { kind: "group", propertyId: "team" }
+    const sharedWith: ObjectVisibilityKeys = { kind: "groups", propertyId: "sharedWith" }
+    const mine: ObjectVisibilityKeys = { kind: "user", propertyId: "owner" }
+
+    const inTeam = (groups: readonly GroupRef[]): ObjectQueryPredicate =>
+      groups.length === 0
+        ? NO_ROW
+        : { op: "in", propertyId: "team", values: groups, scalarKind: "groupRef" }
+    const shared = (groups: readonly GroupRef[]): ObjectQueryPredicate =>
+      groups.length === 0
+        ? NO_ROW
+        : or(...groups.map((value) => ({ ...contains("sharedWith", value), scalarKind }) as const))
+    const scalarKind = "groupRef" as const
+
+    const named: readonly {
+      readonly keys: ObjectVisibilityKeys
+      readonly bound: (groups: readonly GroupRef[], user?: UserRef) => ObjectQueryPredicate
+    }[] = [
+      { keys: team, bound: inTeam },
+      { keys: sharedWith, bound: shared },
+      {
+        keys: { kind: "union", items: [mine, sharedWith] },
+        bound: (groups, user) => or(user ? userEq("owner", user) : NO_ROW, shared(groups)),
+      },
+    ]
+
+    const groups = [...oddIds, ...longIds].map((id) => groupRef(id))
+    const user: UserRef = { type: "user", id: "usr_1" }
+    const readers: { readonly groups: readonly GroupRef[]; readonly user?: UserRef }[] = [
+      { groups: [] },
+      { groups: [], user },
+      { groups: groups.slice(0, 3), user },
+      ...groups.map((group) => ({ groups: [group] })),
+    ]
+
+    let shown = 0
+    for (const [index, { keys, bound }] of named.entries()) {
+      for (const reader of readers) {
+        const predicate = bound(reader.groups, reader.user)
+        const byKeys = await idsWhere(
+          compilePgConditionFilter({
+            objectTypeId: Doc.id,
+            predicate,
+            visibility: { keys: [keys], ...reader },
+          })
+        )
+
+        expect({ index, reader, ids: byKeys }).toEqual({
+          index,
+          reader,
+          ids: await idsWhere(compilePredicate(predicate)),
+        })
+        shown += byKeys.length
+      }
+    }
+    expect(shown).toBeGreaterThan(500)
+  })
+
+  test("a read through groups matches its condition's index", async () => {
+    const condition = viewCondition(
+      or(
+        { op: "in", propertyId: "team", values: [myGroups] },
+        contains("sharedWith", myGroups),
+        eq("owner", me)
+      )
+    )
+    const prepared = await migrateStorage(storage, {
+      projectId,
+      ontology,
+      security: { listViewConditions: () => [condition] },
+    })
+    expect(prepared.queries?.warnings.filter((warning) => warning.includes("Role"))).toEqual([])
+
+    const [index] = await visibilityIndexes()
+    const scope = compileConditionalObjectReadScope({
+      kind: "conditional",
+      conditions: [
+        {
+          objectTypeId: Doc.id,
+          predicate: NO_ROW,
+          visibility: {
+            keys: [
+              {
+                kind: "union",
+                items: [
+                  { kind: "group", propertyId: "team" },
+                  { kind: "groups", propertyId: "sharedWith" },
+                  { kind: "user", propertyId: "owner" },
+                ],
+              },
+            ],
+            user: { type: "user", id: "usr_1" },
+            groups: [groupRef("a"), groupRef("b")],
+          },
+        },
+      ],
+    })
+    expect(await planWithoutScans(scope)).toContain(index!)
+  })
+
   test("preparation indexes each condition's keys, and a member's read matches its index", async () => {
     const team = viewCondition(or(eq("visibility", "team"), eq("owner", me)))
     const members = viewCondition(contains("members", me))
@@ -251,49 +363,34 @@ describe("visibility keys", () => {
     expect(await visibilityStatistics()).toHaveLength(2)
 
     const user: UserRef = { type: "user", id: 'a", "b' }
-    const source = compilePgConditionalObjectReadSource(
-      projectId,
-      compileConditionalObjectReadScope({
-        kind: "conditional",
-        conditions: [
-          {
-            objectTypeId: Doc.id,
-            predicate: or(
-              eq("visibility", "team"),
-              userEq("owner", user),
-              userContains("members", user)
-            ),
-            visibility: {
-              keys: [
-                {
-                  kind: "union",
-                  items: [
-                    { kind: "everyone", when: validated(eq("visibility", "team")) },
-                    { kind: "user", propertyId: "owner" },
-                  ],
-                },
-                { kind: "users", propertyId: "members" },
-              ],
-              user,
-            },
+    const scope = compileConditionalObjectReadScope({
+      kind: "conditional",
+      conditions: [
+        {
+          objectTypeId: Doc.id,
+          predicate: or(
+            eq("visibility", "team"),
+            userEq("owner", user),
+            userContains("members", user)
+          ),
+          visibility: {
+            keys: [
+              {
+                kind: "union",
+                items: [
+                  { kind: "everyone", when: validated(eq("visibility", "team")) },
+                  { kind: "user", propertyId: "owner" },
+                ],
+              },
+              { kind: "users", propertyId: "members" },
+            ],
+            user,
           },
-        ],
-      })
-    )
-    const read = compilePgObjectQuery(
-      projectId,
-      { kind: "limit", limit: 20, input: { kind: "start", objectTypeId: Doc.id } },
-      { includeTotal: false, source }
-    )
-
-    // With no sequential or ordered scan to fall back to, only an index on the read's own key
-    // expressions can serve the filter: their text must match the indexed one exactly.
-    const plan = await sql.begin(async (tx) => {
-      await tx`SET LOCAL enable_seqscan = off`
-      await tx`SET LOCAL enable_indexscan = off`
-      const rows = await tx.unsafe(`EXPLAIN (FORMAT JSON) ${read.sql}`, read.args as SqlParameter[])
-      return JSON.stringify(rows[0]?.["QUERY PLAN"])
+        },
+      ],
     })
+
+    const plan = await planWithoutScans(scope)
     for (const index of await visibilityIndexes()) expect(plan).toContain(index)
   })
 
@@ -407,6 +504,26 @@ async function idsWhere(filter: {
   return rows.map((row) => row.primary_id)
 }
 
+/**
+ * The plan of a member's page with no sequential or ordered scan to fall back to: only an index on
+ * the read's own key expressions can serve the filter, so their text must match the indexed one
+ * exactly.
+ */
+async function planWithoutScans(scope: CompiledConditionalObjectReadScope): Promise<string> {
+  const read = compilePgObjectQuery(
+    projectId,
+    { kind: "limit", limit: 20, input: { kind: "start", objectTypeId: Doc.id } },
+    { includeTotal: false, source: compilePgConditionalObjectReadSource(projectId, scope) }
+  )
+
+  return sql.begin(async (tx) => {
+    await tx`SET LOCAL enable_seqscan = off`
+    await tx`SET LOCAL enable_indexscan = off`
+    const rows = await tx.unsafe(`EXPLAIN (FORMAT JSON) ${read.sql}`, read.args as SqlParameter[])
+    return JSON.stringify(rows[0]?.["QUERY PLAN"])
+  })
+}
+
 async function visibilityIndexes(): Promise<string[]> {
   const rows = await sql<{ name: string }[]>`
     SELECT indexname AS name FROM pg_indexes
@@ -420,6 +537,13 @@ async function visibilityStatistics(): Promise<string[]> {
     SELECT stxname AS name FROM pg_statistic_ext WHERE stxname LIKE 'sixb_visibility_stats_%'
     ORDER BY stxname`
   return rows.map((row) => row.name)
+}
+
+/** The same references, naming groups where they named users. */
+function asGroups(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(asGroups)
+  if (typeof value !== "object" || value === null) return value
+  return "type" in value && value.type === "user" ? { ...value, type: "group" } : value
 }
 
 /** Every combination of a few values per property, references malformed in the ways stores hold. */
@@ -457,6 +581,8 @@ function sampleDocuments(): Record<string, unknown>[] {
                 reviewer: users[(index + 3) % users.length],
                 members,
                 tags: index % 2 === 0 ? ["urgent"] : [],
+                team: asGroups(owner),
+                sharedWith: asGroups(members),
               }).filter(([, value]) => value !== undefined)
             )
           )

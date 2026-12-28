@@ -1085,6 +1085,7 @@ export function compilePredicate(predicate: ObjectQueryPredicate): CompiledPredi
 /** The `type` a reference of this scalar kind carries, such as `"user"`; none for other kinds. */
 function referenceTypeOf(scalarKind: QueryScalarKind | undefined): string | undefined {
   if (scalarKind === "userRef") return "user"
+  if (scalarKind === "groupRef") return "group"
   if (scalarKind === "artifactRef") return "artifact"
   return undefined
 }

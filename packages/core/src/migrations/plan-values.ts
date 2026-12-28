@@ -8,6 +8,12 @@ import {
 } from "../materializer/effective/validate"
 import { vectorConfiguration, vectorSources } from "../objects/vectors/profile"
 import { collectArtifactRefIds } from "../ontology/artifact-ref"
+import {
+  collectGroupRefIds,
+  type GroupCatalog,
+  groupReferenceProblem,
+  namedGroupIds,
+} from "../ontology/group-ref"
 import type { OntologyDefinitionCatalog } from "../ontology/registry"
 import { type UniqueValueKind, uniquePropertiesOf, uniqueValueKey } from "../ontology/unique-values"
 import type { MaterializationObjectState, StoredSourceObjectAssertion } from "../storage/ontology"
@@ -84,6 +90,8 @@ export async function planValueSteps(input: {
   /** The run's start: a filled value's edit time. */
   readonly startedAt: string
   readonly ontology: OntologyDefinitionCatalog
+  /** The groups the project defines, the only ones a step may name. None when absent. */
+  readonly groups?: Partial<Pick<GroupCatalog, "getGroupById">>
   readonly types: readonly ValuePlanType[]
 }): Promise<void> {
   const failures: Failure[] = []
@@ -377,6 +385,12 @@ function typePlanner(
     const property = objectType.properties.find((candidate) => candidate.id === propertyId)!
     if (collectArtifactRefIds(property.schema, value, valueTypes, new Set()).size > 0) {
       return { reason: `${call} returned a file reference: a migration can't attach files.` }
+    }
+    // As an edit's check does, a group the object already named stays, defined or not.
+    const held = namedGroupIds(values[propertyId])
+    for (const id of collectGroupRefIds(property.schema, value, valueTypes, new Set())) {
+      if (held.has(id) || input.groups?.getGroupById?.(id)) continue
+      return { reason: groupReferenceProblem(call, id) }
     }
     if (Object.hasOwn(values, propertyId) && sameJson(values[propertyId], value)) return null
 

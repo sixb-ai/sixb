@@ -137,9 +137,11 @@ export interface StorageMigrationOptions {
   readonly ontology: OntologyDefinitionCatalog
   /**
    * The roles' view conditions, whose keys member reads filter on. Without them, what was prepared
-   * for them is left as it is.
+   * for them is left as it is. With the groups the project defines, the only ones a fill or a
+   * convert may name.
    */
-  readonly security?: Pick<SecurityDefinitionCatalog, "listViewConditions">
+  readonly security?: Pick<SecurityDefinitionCatalog, "listViewConditions"> &
+    Partial<Pick<SecurityDefinitionCatalog, "getGroupById">>
   /**
    * What the ontology step may do with the shapes the stored objects fit: compare, probe, record
    * or refuse. Without it, the step does not run. See {@link TypeShapeMode}.

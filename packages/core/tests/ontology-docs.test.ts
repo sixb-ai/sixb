@@ -340,6 +340,32 @@ test("tells the reader how to fill and match the user properties it can query", 
   expect(doc("Customer")).not.toContain("User properties")
 })
 
+// Red proof: drop `renderGroupProperties` from `renderProperties`; the note line disappears.
+test("tells the reader how to fill and match the group properties it can read", () => {
+  const Ticket = defineObjectType({
+    id: "Ticket",
+    name: "Ticket",
+    properties: [
+      prop("id", "string", { required: true, primary: true }),
+      prop("team", ref.group(), { query: { searchable: true, filterable: true } }),
+      prop("sharedWith", { type: "array", items: ref.group() }),
+    ],
+  })
+  const host = new SixbHost({ ontology: [Ticket], ...createTestRuntimeDeps() })
+
+  const rendered = renderOntologyDocs({
+    catalog: host.definitions.agent.ontologyDocs,
+    objectTypes: [Ticket],
+    valueTypesById: new Map(),
+    actionsFor: () => [],
+    restrictedPropertyIds: () => undefined,
+  })
+
+  expect(rendered.files.map((file) => file.contents).join("\n")).toContain(
+    'Group properties (`team`, `sharedWith`) hold `{"type":"group","id":"<group-id>"}`. List the project\'s groups with `sixb users groups`. In a query, `{"type":"currentGroups"}` matches the requesting user\'s groups: among the `values` of `in`, or as the `value` of `contains` on a list.'
+  )
+})
+
 // Red proof: drop `renderArtifactProperties` from `renderProperties`; the note line disappears.
 test("tells the reader how to fill the artifact properties it can read", () => {
   const Meeting = defineObjectType({

@@ -2,6 +2,7 @@ import { type AuthorizationContext, assertAuthorized } from "../../authorization
 import type { RuntimeAuthorization } from "../../execution/types"
 import type { EmbeddingModelCatalog, RerankingModelCatalog } from "../../models/catalog"
 import type { OntologyRegistry } from "../../ontology"
+import type { GroupRef } from "../../ontology/group-ref"
 import type { UserRef } from "../../ontology/user-ref"
 import type {
   CountObjectsResult,
@@ -20,7 +21,6 @@ import type {
 } from "../../storage"
 import { linkBatchKey, MAX_OBJECT_READ_FACETS, objectBatchKey } from "../../storage"
 import { resolveVectorSearchText } from "../vectors/resolve-query"
-import { bindCurrentUser } from "./current-user"
 import {
   ObjectQueryExecutionError,
   ObjectQueryPlanningError,
@@ -37,6 +37,7 @@ import { matchesPredicate } from "./matches-predicate"
 import { normalizeObjectQuery } from "./normalize"
 import { type ObjectQueryPlan, type ObjectQueryPlanningOptions, planObjectQuery } from "./planner"
 import { usePrimaryIdLookups } from "./primary-id"
+import { bindReader, readsCurrentGroups } from "./reader-binding"
 import { rerankObjectCandidates } from "./reranking-executor"
 import { findQueryReranking } from "./reranking-query"
 import { compareQueryScalarValues } from "./scalar-values"
@@ -93,6 +94,11 @@ export interface QueryExecutorOptions
   discovery?: ObjectQueryDiscovery
   /** The user `currentUser()` stands for; absent when the reader is not a user. */
   requestingUser?: UserRef
+  /**
+   * The groups `currentGroups()` stands for: read only for a query that names it. Absent when no
+   * one the project knows is reading.
+   */
+  requestingGroups?: () => Promise<readonly GroupRef[]>
 }
 
 export interface ReadableObjectTypes {
@@ -164,7 +170,7 @@ export async function executeObjectQuery(
   input: ExecuteObjectQueryInput,
   options: QueryExecutorOptions
 ): Promise<ExecuteObjectQueryResult> {
-  const validated = validateExecutableQuery(input, options)
+  const validated = await validateExecutableQuery(input, options)
   const capabilities = options.storage.queryCapabilities()
   const hasQueryObjects = typeof options.storage.queryObjects === "function"
   const hasCountObjects = typeof options.storage.countObjects === "function"
@@ -260,7 +266,7 @@ export async function countObjects(
   input: ExecuteObjectCountInput,
   options: QueryExecutorOptions
 ): Promise<ExecuteObjectCountResult> {
-  const validated = validateExecutableQuery(input, options)
+  const validated = await validateExecutableQuery(input, options)
   const capabilities = options.storage.queryCapabilities()
   const hasQueryObjects = typeof options.storage.queryObjects === "function"
   const hasCountObjects = typeof options.storage.countObjects === "function"
@@ -313,7 +319,7 @@ export async function existsObjects(
   input: ExecuteObjectExistsInput,
   options: QueryExecutorOptions
 ): Promise<ExecuteObjectExistsResult> {
-  const validated = validateExecutableQuery(input, options)
+  const validated = await validateExecutableQuery(input, options)
   const capabilities = options.storage.queryCapabilities()
   const hasQueryObjects = typeof options.storage.queryObjects === "function"
   const hasCountObjects = typeof options.storage.countObjects === "function"
@@ -366,7 +372,7 @@ export async function facetObjects(
   input: ExecuteObjectFacetsInput,
   options: QueryExecutorOptions
 ): Promise<ExecuteObjectFacetsResult> {
-  const validated = validateExecutableQuery(input, options)
+  const validated = await validateExecutableQuery(input, options)
   const facets = validateObjectFacetRequests(input.facets, validated.result.objectTypeIds, options)
   facets.forEach((facet, index) => {
     const denial = options.admission?.property({
@@ -435,17 +441,17 @@ export async function facetObjects(
 
 /**
  * Validate, authorize the touched types, admit the query for the reader, then bind
- * `currentUser()` to the reader's user.
+ * `currentUser()` and `currentGroups()` to the reader's user and groups.
  *
  * Grants are checked first so a denial never describes properties of a type the caller cannot
  * view. The admitted query is the one executed: an admission may narrow it, as markings narrow
  * default text fields. Its user expansions are removed: storage never resolves profiles. Binding
  * comes last, so storage and the fallback never see the placeholder.
  */
-function validateExecutableQuery(
+async function validateExecutableQuery(
   input: { readonly projectId: string; readonly query: ObjectQuery },
   options: QueryExecutorOptions
-): AdmittedObjectQuery {
+): Promise<AdmittedObjectQuery> {
   const validationOptions = {
     ontology: options.ontology,
     maxLimit: options.maxLimit,
@@ -464,7 +470,8 @@ function validateExecutableQuery(
     : { ...validated, admissionState: {} }
 
   const executable = withoutUserExpansions(admitted.query)
-  return { ...admitted, query: bindCurrentUser(executable, options.requestingUser) }
+  const groups = readsCurrentGroups(executable) ? await options.requestingGroups?.() : undefined
+  return { ...admitted, query: bindReader(executable, { user: options.requestingUser, groups }) }
 }
 
 // Authorization happens at planning time: a scoped query must hold a view

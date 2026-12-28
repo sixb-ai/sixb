@@ -68,6 +68,7 @@ import type { Clearance } from "./object-reader-clearance"
 import { ObjectReaderOntology } from "./object-reader-ontology"
 import { ObjectReaderSecurity } from "./object-reader-security"
 import { attachUserProfiles } from "./object-reader-users"
+import type { ReaderGroups } from "./reader-groups"
 import type { ExecutionScope } from "./types"
 import { uniqueLookupKey } from "./unique-lookup"
 
@@ -679,6 +680,7 @@ class AuthorizedObjectReaderImpl {
         rerankingModels: this.#models.reranking,
         ...(admission === undefined ? {} : { admission }),
         requestingUser: this.#security.requestingUser,
+        requestingGroups: () => this.#security.requestingGroups(),
       }
     }
     return {
@@ -690,6 +692,7 @@ class AuthorizedObjectReaderImpl {
       ...this.#queryAuthorization(clearance),
       ...(admission === undefined ? {} : { admission }),
       requestingUser: this.#security.requestingUser,
+      requestingGroups: () => this.#security.requestingGroups(),
     }
   }
 
@@ -846,6 +849,8 @@ export function createAuthorizedObjectReader(input: {
   readonly appliedMarkings?: AppliedMarkings
   /** The member directory expanded user properties resolve against. */
   readonly users?: AuthUserStore
+  /** What `currentGroups()` resolves against. */
+  readonly groups?: ReaderGroups
 }): AuthorizedObjectReader {
   const scope = captureExecutionScope(input.scope)
   const projectId = scope.execution.projectId
@@ -857,6 +862,7 @@ export function createAuthorizedObjectReader(input: {
     ontology: input.ontology,
     ...(input.appliedMarkings === undefined ? {} : { appliedMarkings: input.appliedMarkings }),
     requestedBy: scope.execution.requestedBy,
+    ...(input.groups === undefined ? {} : { groups: input.groups }),
   })
   const storage = objectStorageForAuthority(security, input.objectStorage)
   const reader = new AuthorizedObjectReaderImpl(readerConstructionKey, {
@@ -914,7 +920,7 @@ export function readerClearance(reader: AuthorizedObjectReader): Promise<Clearan
 
 /** A condition a reader views an object type through, for a surface that decides per object. */
 export interface ReaderViewCondition {
-  /** The condition, `currentUser()` bound, as the reader's storage reads it. */
+  /** The condition, `currentUser()` and `currentGroups()` bound, as the reader's storage reads it. */
   readonly predicate: ObjectQueryPredicate
   /**
    * Whether a clearance hides the type, or a property the condition reads: which objects match

@@ -5,6 +5,7 @@ import type { Schema, ValueType } from "./types"
 
 // A user reference carries no name, so whoever reads the schema is told how one is written.
 const USER_REF_DESCRIPTION = 'A Sixb user, written {"type":"user","id":"<user-id>"}.'
+const GROUP_REF_DESCRIPTION = 'A group of this project, written {"type":"group","id":"<group-id>"}.'
 const ARTIFACT_REF_DESCRIPTION =
   'A Sixb artifact, written {"type":"artifact","id":"<artifact-id>"}, such as "art_k3m9q2x7tp".'
 
@@ -112,6 +113,17 @@ function schemaJsonSchema(
           description: USER_REF_DESCRIPTION,
           properties: {
             type: { type: "string", enum: ["user"] },
+            id: { type: "string", minLength: 1 },
+          },
+          required: ["type", "id"],
+          additionalProperties: false,
+        }
+      case "groupRef":
+        return {
+          type: "object",
+          description: GROUP_REF_DESCRIPTION,
+          properties: {
+            type: { type: "string", enum: ["group"] },
             id: { type: "string", minLength: 1 },
           },
           required: ["type", "id"],
