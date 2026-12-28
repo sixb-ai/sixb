@@ -692,6 +692,33 @@ describe("DuckLake reader lifecycle", () => {
     })
   })
 
+  test("reads a dataset that has columns named like the aliases of the reader's own query", async () => {
+    // Red check: group countSegments by `block, file`. DuckDB then groups by the dataset's columns,
+    // and refuses the query: "rowid" must appear in the GROUP BY clause.
+    await withLake({}, async (lake) => {
+      const named = defineDataset("reader.aliases", {
+        schema: [
+          col("block", "string"),
+          col("file", "string"),
+          col("row_count", "string"),
+          col("first_row_id", "string"),
+        ],
+      })
+      await lake.createDataset(named)
+      const rows = Array.from({ length: rowCount }, (_, id) => ({
+        block: `block ${id % 5}`,
+        file: `file ${id % 3}`,
+        row_count: `count ${id}`,
+        first_row_id: `own ${rowCount - id}`,
+      }))
+      const write = await lake.beginWrite({ dataset: named, mode: "snapshot" })
+      await write.writeRows(rows)
+      await write.commit()
+
+      expect(await collectRows(lake.readRows({ datasetId: named.id }))).toEqual(rows)
+    })
+  })
+
   test("holds back file deletion for the page it left behind", async () => {
     // Red check: release the read before awaiting `ahead` in readRows; it ends before its query.
     const pageRows = spyOn(RowBytes.prototype, "rowsWithin")
