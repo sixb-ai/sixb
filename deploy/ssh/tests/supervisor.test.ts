@@ -382,6 +382,49 @@ describe("supervisor", () => {
     expect(unknown.stderr).toContain("No service named 'sentinel'")
   })
 
+  // Reproduce: stop the services one after another in handleRequest(). `workers` then starts again
+  // while `web` takes its time to stop.
+  test("stops a service that keeps crashing while another is stopping", async () => {
+    const { manifest, manifestPath } = await startSlot({
+      services: [
+        {
+          ...runs("web", "http"),
+          args: ["-e", 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1_000)'],
+        },
+        { ...runs("workers", "workers"), args: ["-e", "process.exit(1)"] },
+      ],
+    })
+    await until(
+      () => readFile(join(manifest.logDir, "northline-workers-0.log"), "utf8"),
+      (text) => text.includes("exit code=1")
+    )
+
+    expect((await ctl(manifestPath, "stop")).stdout).toContain("stopped web, workers")
+
+    const { processes } = await status(manifestPath)
+    expect(processes.map((process) => process.status)).toEqual(["stopped", "stopped"])
+  })
+
+  // Reproduce: let startInstance() launch without looking at `starting`, which starts it twice in
+  // about half the runs; or answer a request without looking at `answering`, which runs it twice and
+  // can fail its answer.
+  test("starts a service once when two requests ask for it at the same time", async () => {
+    const { manifest, manifestPath } = await startSlot({ services: [runs("workers", "workers")] })
+    await until(
+      () => status(manifestPath),
+      (value) => value.processes[0]?.status === "running"
+    )
+    await ctl(manifestPath, "stop", "workers")
+
+    await Promise.all([
+      sendSupervisorCommand(manifest, "start"),
+      sendSupervisorCommand(manifest, "start"),
+    ])
+
+    const log = await readFile(join(manifest.logDir, "northline-workers-0.log"), "utf8")
+    expect(log.match(/ start northline-workers#0 /g)).toHaveLength(2)
+  })
+
   // Reproduce: remove the `managed.exited` check inside stopManaged()'s promise. The stop then
   // waits for an `exit` that already fired, until its give-up timer: killTimeoutMs plus 2s.
   test("finishes a stop at once when the process exits while it begins", async () => {

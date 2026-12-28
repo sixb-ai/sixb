@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { totalmem } from "node:os"
 import { join } from "node:path"
 import { isWorker, type ProcessServiceManifest } from "./manifest"
+import { isMissing } from "./state"
 
 /**
  * Keeps a worker's memory and CPU use away from the web server and the orchestrator beside it.
@@ -22,8 +23,18 @@ import { isWorker, type ProcessServiceManifest } from "./manifest"
 export interface WorkerCgroups {
   /** The memory every service shares: the unit's own limit, as a preview's has, or the server's. */
   readonly memoryBytes: number
-  /** Makes an instance's cgroup with this limit, or updates it. Returns its directory. */
-  readonly limit: (name: string, memoryBytes: number) => Promise<string>
+  /**
+   * Makes an instance's cgroup ready for a new process, with this limit and nothing left of the
+   * process before it. Returns its directory.
+   */
+  readonly prepare: (name: string, memoryBytes: number) => Promise<string>
+}
+
+/** How often the kernel has killed a process of a cgroup for want of memory. */
+export interface MemoryKills {
+  readonly count: number
+  /** Times the cgroup reached its own limit, rather than the server or the unit reaching theirs. */
+  readonly atOwnLimit: number
 }
 
 const MIB = 1024 * 1024
@@ -72,18 +83,33 @@ export async function openWorkerCgroups(
 
   return {
     memoryBytes: Number.isNaN(unitLimit) ? host.memoryBytes : Math.min(host.memoryBytes, unitLimit),
-    async limit(name, memoryBytes) {
+    async prepare(name, memoryBytes) {
       const directory = join(unit, name)
       await mkdir(directory, { recursive: true })
+      // The kernel kills one process at the limit. What that one started, such as a shell
+      // command, runs on, and its memory would count against the next worker.
+      await setIfSupported(join(directory, "cgroup.kill"), "1")
       await writeFile(join(directory, "memory.max"), String(memoryBytes))
+      // With swap, a worker past its limit would slow down the whole server instead of stopping.
+      await setIfSupported(join(directory, "memory.swap.max"), "0")
       return directory
     },
   }
 }
 
+/** Writes a cgroup setting, unless this kernel lacks it: `cgroup.kill` came with Linux 5.14. */
+async function setIfSupported(path: string, value: string): Promise<void> {
+  try {
+    await writeFile(path, value, { flag: "r+" })
+  } catch (error) {
+    if (!isMissing(error)) throw error
+  }
+}
+
 /**
  * A worker instance's memory: what the other processes leave, and at least half of what they all
- * share for the workers together. `maxMemory` replaces it.
+ * share for the workers together. `maxMemory` replaces it, up to all of what they share: a preview
+ * takes production's, and can have less memory than that.
  */
 export function workerMemoryBytes(
   service: ProcessServiceManifest,
@@ -91,7 +117,7 @@ export function workerMemoryBytes(
   sharedBytes: number
 ): number {
   const stated = service.maxMemory ? parseMemoryLimit(service.maxMemory) : null
-  if (stated) return stated
+  if (stated) return Math.min(stated, sharedBytes)
 
   const others = countInstances(services.filter((other) => !isWorker(other)))
   const together = Math.max(sharedBytes / 2, sharedBytes - others * OTHER_PROCESS_MEMORY)
@@ -125,14 +151,12 @@ export function containedCommand(
   }
 }
 
-/** How many times the kernel has killed a process of this cgroup for want of memory. */
-export async function outOfMemoryKills(cgroup: string): Promise<number> {
-  try {
-    const events = await readFile(join(cgroup, "memory.events"), "utf8")
-    return Number(events.match(/^oom_kill (\d+)$/m)?.[1] ?? 0)
-  } catch {
-    return 0
-  }
+export async function readMemoryKills(cgroup: string): Promise<MemoryKills> {
+  const events = await readFile(join(cgroup, "memory.events"), "utf8").catch(() => "")
+  const count = (event: string) =>
+    Number(events.match(new RegExp(`^${event} (\\d+)$`, "m"))?.[1] ?? 0)
+
+  return { count: count("oom_kill"), atOwnLimit: count("oom") }
 }
 
 export function parseMemoryLimit(value: string): number | null {

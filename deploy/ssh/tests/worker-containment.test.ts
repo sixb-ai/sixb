@@ -7,7 +7,7 @@ import {
   containedCommand,
   countSixbProcesses,
   openWorkerCgroups,
-  outOfMemoryKills,
+  readMemoryKills,
   workerMemoryBytes,
 } from "../src/server/worker-containment"
 
@@ -76,6 +76,12 @@ describe("a worker's memory limit", () => {
     expect(workerMemoryBytes(stated, [web, orchestrator, stated], 8 * GIB)).toBe(1.5 * GIB)
   })
 
+  // A preview takes production's `maxMemory`, and has less memory than production.
+  test("is never more than what there is to share", () => {
+    const stated = service("workers", "workers", { maxMemory: "6G" })
+    expect(workerMemoryBytes(stated, [web, orchestrator, stated], 2 * GIB)).toBe(2 * GIB)
+  })
+
   test("counts the processes that share the server, without the project's scripts", () => {
     const pair = service("workers", "workers", { instances: 2 })
     expect(countSixbProcesses([web, orchestrator, pair, service("watcher", "script")])).toBe(4)
@@ -87,7 +93,7 @@ describe("worker cgroups", () => {
     const { unit, host } = await fakeCgroup("cpu memory pids")
 
     const cgroups = await openWorkerCgroups(host)
-    const directory = await cgroups.limit("workers-0", GIB)
+    const directory = await cgroups.prepare("workers-0", GIB)
 
     expect(await readFile(join(unit, "main", "cgroup.procs"), "utf8")).toBe("4242")
     expect(await readFile(join(unit, "cgroup.subtree_control"), "utf8")).toBe("+memory")
@@ -113,12 +119,27 @@ describe("worker cgroups", () => {
     expect(await Bun.file(join(unit, "main", "cgroup.procs")).exists()).toBe(false)
   })
 
-  test("count the processes the kernel killed", async () => {
+  // Linux keeps these files in every cgroup; here they have to exist before they are written.
+  test("clear what the last worker left, and keep the next one out of swap", async () => {
+    const { unit, host } = await fakeCgroup("memory")
+    const cgroups = await openWorkerCgroups(host)
+    const directory = join(unit, "workers-0")
+    await mkdir(directory)
+    await writeFile(join(directory, "cgroup.kill"), "")
+    await writeFile(join(directory, "memory.swap.max"), "max")
+
+    await cgroups.prepare("workers-0", GIB)
+
+    expect(await readFile(join(directory, "cgroup.kill"), "utf8")).toStartWith("1")
+    expect(await readFile(join(directory, "memory.swap.max"), "utf8")).toStartWith("0")
+  })
+
+  test("count the kernel's kills, and those at the cgroup's own limit", async () => {
     const { unit } = await fakeCgroup("memory")
-    expect(await outOfMemoryKills(unit)).toBe(0)
+    expect(await readMemoryKills(unit)).toEqual({ count: 0, atOwnLimit: 0 })
 
     await writeFile(join(unit, "memory.events"), "low 0\nmax 12\noom 3\noom_kill 2\n")
-    expect(await outOfMemoryKills(unit)).toBe(2)
+    expect(await readMemoryKills(unit)).toEqual({ count: 2, atOwnLimit: 3 })
   })
 })
 

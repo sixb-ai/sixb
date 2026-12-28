@@ -53,11 +53,13 @@ the host requirements (`src/check/`) and ships releases.
   supervisor gives each worker instance its own cgroup with a memory limit: `maxMemory`, or what is
   left after 750 MB for every other process, and at least half of the server for the workers
   together. It reads the server's memory when it starts, so a resized server needs a reboot and no
-  deploy; a preview's unit has a limit, which counts as the server's memory. The kernel stops a
-  worker at its limit, and the supervisor restarts it. Workers also run at `nice 10`, and are the
-  first to go when the whole server runs out. This needs cgroup v2 and the unit's `Delegate=yes`;
-  without them workers run unlimited, and the unit's journal says why. Swap still counts for a
-  worker: with a swap file, it slows down at its limit before it stops.
+  deploy; a preview's unit has a limit, which counts as the server's memory, and `maxMemory` never
+  gives a worker more than that. The kernel stops a worker at its limit, and the supervisor restarts
+  it, once it has cleared what the worker had started, such as a shell command: that would count
+  against the next one. A worker gets no swap, which would slow the server down at its limit instead.
+  Workers also run at `nice 10`, and are the first to go when the whole server runs out. This needs
+  cgroup v2 and the unit's `Delegate=yes`; without them workers run unlimited, and the unit's journal
+  says why.
 - **Routes.** Each deployment writes `/etc/caddy/sixb.d/<account>/<name>.caddy`, which the root
   Caddyfile imports. A deploy validates the whole configuration before
   `sudo systemctl reload caddy`, and puts the previous routes back when Caddy rejects the new ones.

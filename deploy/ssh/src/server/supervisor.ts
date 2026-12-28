@@ -29,9 +29,10 @@ import {
 import {
   containedCommand,
   countSixbProcesses,
+  type MemoryKills,
   openWorkerCgroups,
-  outOfMemoryKills,
   parseMemoryLimit,
+  readMemoryKills,
   type WorkerCgroups,
   workerMemoryBytes,
 } from "./worker-containment"
@@ -96,7 +97,7 @@ interface WorkerMemory {
   readonly cgroup: string
   readonly limitBytes: number
   /** The kills its cgroup had counted when this process started. */
-  readonly killsBefore: number
+  readonly killsBefore: MemoryKills
 }
 
 interface CpuSample {
@@ -150,6 +151,10 @@ export async function sendSupervisorCommand(
 
 class Supervisor {
   private readonly managed = new Map<string, ManagedInstance>()
+  /** Instances on their way into `managed`. */
+  private readonly starting = new Map<string, Promise<void>>()
+  /** The control requests being answered. */
+  private readonly answering = new Set<string>()
   private readonly restartCounts = new Map<string, number>()
   private shuttingDown = false
   private sampleTimer: ReturnType<typeof setInterval> | null = null
@@ -208,8 +213,8 @@ class Supervisor {
     const { memoryBytes } = this.workerCgroups
     const limitBytes = workerMemoryBytes(service, this.allServices(), memoryBytes)
     try {
-      const cgroup = await this.workerCgroups.limit(`${service.name}-${instance}`, limitBytes)
-      return { cgroup, limitBytes, killsBefore: await outOfMemoryKills(cgroup) }
+      const cgroup = await this.workerCgroups.prepare(`${service.name}-${instance}`, limitBytes)
+      return { cgroup, limitBytes, killsBefore: await readMemoryKills(cgroup) }
     } catch (error) {
       console.warn(
         `[SshTarget] ${service.name}#${instance} runs without a memory limit: ${errorMessage(error)}`
@@ -218,8 +223,24 @@ class Supervisor {
     }
   }
 
-  private async startInstance(service: ProcessServiceManifest, instance: number): Promise<void> {
+  /** Starts an instance unless it runs or is starting: a crash and a request can both ask for it. */
+  private startInstance(service: ProcessServiceManifest, instance: number): Promise<void> {
     const key = instanceKey(service.processName, instance)
+    if (this.managed.has(key)) return Promise.resolve()
+
+    const underWay = this.starting.get(key)
+    if (underWay) return underWay
+
+    const start = this.launch(key, service, instance).finally(() => this.starting.delete(key))
+    this.starting.set(key, start)
+    return start
+  }
+
+  private async launch(
+    key: string,
+    service: ProcessServiceManifest,
+    instance: number
+  ): Promise<void> {
     const logPath = processLogPath(this.manifest, service.processName, instance)
     const log = await openProcessLog(logPath)
     const memory = await this.limitWorkerMemory(service, instance)
@@ -314,9 +335,14 @@ class Supervisor {
   private async explainMemoryKill(managed: ManagedInstance): Promise<void> {
     const { memory } = managed
     if (!memory || managed.lastSignal !== "SIGKILL") return
-    if ((await outOfMemoryKills(memory.cgroup)) === memory.killsBefore) return
+    const kills = await readMemoryKills(memory.cgroup)
+    if (kills.count === memory.killsBefore.count) return
 
-    managed.lastError = `ran out of memory: its limit is ${formatBytes(memory.limitBytes)}`
+    const limit = formatBytes(memory.limitBytes)
+    managed.lastError =
+      kills.atOwnLimit > memory.killsBefore.atOwnLimit
+        ? `ran out of memory: its limit is ${limit}`
+        : `stopped because the whole deployment or server ran out of memory, below its own limit of ${limit}`
     managed.log.write(`[${new Date().toISOString()}] ${managed.lastError}\n`)
   }
 
@@ -383,6 +409,9 @@ class Supervisor {
     }
 
     for (const entry of entries.filter((name) => name.endsWith(".json"))) {
+      // Two signals can both find a request: only one of them answers it.
+      if (this.answering.has(entry)) continue
+      this.answering.add(entry)
       const path = resolve(controlDir(this.manifest), entry)
 
       // The id is read first: a request this supervisor cannot run, such as a command newer than
@@ -398,6 +427,8 @@ class Supervisor {
       } catch (error) {
         await rm(path, { force: true })
         if (id) await this.writeResponse(id, false, errorMessage(error))
+      } finally {
+        this.answering.delete(entry)
       }
     }
   }
@@ -419,10 +450,13 @@ class Supervisor {
       )
     }
     const names = new Set(services.map((service) => service.name))
+    // One that is just starting has to be stopped too.
+    await Promise.allSettled(this.starting.values())
     const running = [...this.managed.values()].filter((managed) => names.has(managed.service.name))
 
     if (request.type !== "start") {
-      for (const managed of running) await this.stopManaged(managed)
+      // Together: one that crashed would otherwise start again while another is still stopping.
+      await Promise.all(running.map((managed) => this.stopManaged(managed)))
     }
     if (request.type !== "stop") {
       for (const desired of desiredInstances(this.manifest)) {
