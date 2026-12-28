@@ -74,7 +74,8 @@ Callers pass `{ type: "user", id: "usr_1" }`. Sixb rejects the request when the 
 or is suspended. Store the value in a [user reference property](../ontology/properties.md#reference-a-user)
 or compare it with one. In the app, the action form lets you pick the member by name when you can
 read the [member directory](../auth/members.md#read-the-member-directory), and asks for the user ID
-otherwise.
+otherwise. `ref.group()` does the same for a [group](../ontology/properties.md#reference-a-group), and
+`{ type: "array", items: ref.group() }` for several.
 
 Use `ref.artifact()` for an input that names an artifact. Callers pass
 `{ type: "artifact", id: "art_k3m9q2x7tp" }`, and Sixb rejects the request when the caller cannot

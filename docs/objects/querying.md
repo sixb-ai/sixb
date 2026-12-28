@@ -91,6 +91,31 @@ exists in queries: a write cannot store it.
 A [role's condition](../auth/authorization.md#grant-only-some-objects) can use it too, to decide
 which objects each user can read at all.
 
+### Match the reader's groups
+
+`currentGroups()` stands for the [groups](../auth/authorization.md#define-a-group) of whoever runs
+the query. Match a [`ref.group()`](../ontology/properties.md#reference-a-group) property with `in`,
+and a list of groups with `contains`, which finds any of them:
+
+```ts
+import { currentGroups } from "@sixb/core"
+
+const { objects: ourTickets } = await sixb
+  .objects(Ticket)
+  .query()
+  .where((ticket) =>
+    ticket.or(ticket.p.team.in(currentGroups()), ticket.p.sharedWith.contains(currentGroups()))
+  )
+  .list()
+```
+
+It follows the same caller as `currentUser()`, with one difference: a service account has groups, so
+its requests match them. A request made with an access token matches the groups the token carries.
+Someone in no group matches nothing.
+
+Over HTTP and in `sixb objects query`, write it `{ "type": "currentGroups" }`: among the `values` of
+`in`, or as the `value` of `contains`. A write cannot store it.
+
 ## Search text
 
 `search()` searches the object's `search.defaultText` fields. Each field needs

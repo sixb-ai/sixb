@@ -137,9 +137,35 @@ On PostgreSQL, `sixb db migrate` indexes each condition, so a member's reads fin
 see instead of checking every one. Three shapes are still checked object by object, and
 preparation warns about each:
 
-- a negated `currentUser()`: `neq(currentUser())`, or `not` around it;
-- `currentUser()` required twice at once: `owner` is me *and* `watchers` contains me;
+- a negated `currentUser()` or `currentGroups()`: `neq(currentUser())`, or `not` around either;
+- two of them required at once: `owner` is me *and* `watchers` contains me;
 - `contains` on a fixed value: `tags` contains `"vip"`.
+
+### Show each team its own objects
+
+When an object names its team in a [`ref.group()`](../ontology/properties.md#reference-a-group)
+property, one role serves every team. `currentGroups()` is the groups of the member the role applies
+to:
+
+```ts
+// security/roles/ticket-access.ts
+import { can, currentGroups, defineRole } from "@sixb/core"
+import { Ticket } from "../../ontology/ticket"
+import { staff } from "../groups/staff"
+
+export const ticketAccess = defineRole("ticket-access", {
+  grantedTo: [staff],
+  grants: [
+    can.view(Ticket).where((ticket) =>
+      ticket.or(ticket.p.team.in(currentGroups()), ticket.p.sharedWith.contains(currentGroups()))
+    ),
+  ],
+})
+```
+
+Someone who joins the support group sees its tickets, with nothing to rewrite. Service accounts have
+groups too, so `currentGroups()` matches theirs. Changing an object's team changes who sees it: let
+people do it through an action rather than with `can.edit`.
 
 ## Choose who sees the app's sections
 

@@ -161,7 +161,7 @@ Use `inline` for images, video, and audio. Opened directly, an `inline` URL disp
 
 ## List members
 
-In React, `useUsers` reads one page of the [member directory](../auth/members.md#read-the-member-directory). It takes `status`, `search`, `limit`, and `offset`, plus the usual query options such as `enabled` and `staleTime`:
+In React, `useUsers` reads one page of the [member directory](../auth/members.md#read-the-member-directory). It takes `status`, `search`, `group`, `limit`, and `offset`, plus the usual query options such as `enabled` and `staleTime`:
 
 ```tsx
 import { useUsers } from "@sixb/client/hooks"
