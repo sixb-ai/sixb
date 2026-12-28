@@ -24,6 +24,7 @@ import { pandadoc } from "@sixb/connector-pandadoc"
 import { pennylane } from "@sixb/connector-pennylane"
 import { pipedrive } from "@sixb/connector-pipedrive"
 import { plaud } from "@sixb/connector-plaud"
+import { procore } from "@sixb/connector-procore"
 import { projectmark } from "@sixb/connector-projectmark"
 import { quickbooks } from "@sixb/connector-quickbooks"
 import { rest } from "@sixb/connector-rest"
@@ -245,6 +246,17 @@ const CONNECTORS: Readonly<Record<string, readonly Subject[]>> = {
   ],
   pipedrive: [{ settings: { apiToken: "token" }, load: ({ apiToken }) => pipedrive({ apiToken }) }],
   plaud: [{ settings: { clientId: "client-id" }, load: ({ clientId }) => plaud({ clientId }) }],
+  procore: [
+    {
+      settings: client,
+      load: ({ clientId, clientSecret }) => procore({ auth: { clientId, clientSecret } }),
+    },
+    {
+      settings: client,
+      load: ({ clientId, clientSecret }) =>
+        procore({ auth: { oauth: { clientId, clientSecret } } }),
+    },
+  ],
   projectmark: [{ settings: { token: "token" }, load: ({ token }) => projectmark({ token }) }],
   quickbooks: [
     {
