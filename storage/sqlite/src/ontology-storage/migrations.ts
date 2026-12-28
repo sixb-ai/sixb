@@ -4,6 +4,7 @@ import {
   afterUniqueValues,
   type CompiledMigrationSteps,
   compileMigrationSteps,
+  type MigrationKeyMoves,
   migrationBatchConflict,
   migrationLanes,
   migrationRunAlreadyOpen,
@@ -369,7 +370,7 @@ export class SqliteOntologyMigrationStorage implements OntologyMigrationStorage 
     const objects = this.db
       .query(
         `UPDATE objects
-         SET properties = ${moved("objects.properties", compiled)}, version = version + 1,
+         SET properties = ${moved("objects.properties", compiled.rows)}, version = version + 1,
            last_commit_id = ?
          WHERE ${batch.sql} AND ${holdsKey("objects.properties", keys)}`
       )
@@ -952,7 +953,7 @@ function quote(value: string): string {
  * one stays absent, and a `to` the object holds beside its `from` gives way to it. `column` must
  * be qualified: inside `json_each`, a bare `value` or `key` is json_each's own.
  */
-function moved(column: string, compiled: CompiledMigrationSteps): string {
+function moved(column: string, compiled: MigrationKeyMoves): string {
   const { renames } = compiled
   if (renames.length === 0) return removeKeys(column, compiled.keys)
 

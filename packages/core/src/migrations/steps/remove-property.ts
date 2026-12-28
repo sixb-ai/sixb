@@ -1,5 +1,5 @@
 import type { OntologyMigrationStep } from "../types"
-import { hasProperty, quoted, type StepKind, withoutProperty } from "./kind"
+import { holdsWrites, leavesValues, quoted, type StepKind, withoutProperty } from "./kind"
 
 type RemoveProperty = Extract<OntologyMigrationStep, { kind: "removeProperty" }>
 
@@ -11,11 +11,11 @@ export const removeProperty: StepKind<RemoveProperty> = {
   refused: () => null,
 
   inert(step, type, typeName) {
-    if (!hasProperty(type, step.propertyId)) return null
+    if (!holdsWrites(type, step.propertyId)) return null
     return `removes '${step.propertyId}', which ${typeName} declares again`
   },
 
-  appliesTo: (step, concrete) => !hasProperty(concrete, step.propertyId),
+  appliesTo: (step, concrete) => !holdsWrites(concrete, step.propertyId),
 
   subjects: (step) => [{ role: "property", id: step.propertyId }],
 
@@ -31,7 +31,7 @@ export const removeProperty: StepKind<RemoveProperty> = {
   blocked: () => null,
 
   suggest(change) {
-    if (change.kind !== "property-removed" || change.effect !== "narrowing") return null
+    if (!leavesValues(change)) return null
     return { verb: "remove", call: `removeProperty(${quoted(change.propertyId)})` }
   },
 

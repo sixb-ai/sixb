@@ -1,23 +1,16 @@
-import type { TypeShape } from "../../ontology/type-shapes"
 import type { OntologyMigrationStep } from "../types"
 import {
   hasProperty,
+  holdsWrites,
+  leavesValues,
   quoted,
   type StepKind,
-  sameProperty,
+  sameValueTarget,
+  valueTargetGone,
   valueTargetRefused,
   withoutProperty,
   withProperty,
 } from "./kind"
-
-/**
- * Whether the type still declares the property as one with values of its own. A formula that takes
- * over the id leaves the values written before to a rename, or to go.
- */
-function keepsDeclaring(type: TypeShape, propertyId: string): boolean {
-  const property = type.properties[propertyId]
-  return property !== undefined && !property.computed
-}
 
 type RenameProperty = Extract<OntologyMigrationStep, { kind: "renameProperty" }>
 
@@ -32,17 +25,14 @@ export const renameProperty: StepKind<RenameProperty> = {
   },
 
   inert(step, type, typeName) {
-    if (keepsDeclaring(type, step.from)) {
+    if (holdsWrites(type, step.from)) {
       return `renames '${step.from}', which ${typeName} declares again`
     }
-    if (!hasProperty(type, step.to)) {
-      return `renames '${step.from}' to '${step.to}', which ${typeName} no longer declares`
-    }
-    return null
+    return valueTargetGone(`renames '${step.from}' to`, step.to, type, typeName)
   },
 
   appliesTo: (step, concrete, declaring) =>
-    !keepsDeclaring(concrete, step.from) && sameProperty(concrete, declaring, step.to),
+    !holdsWrites(concrete, step.from) && sameValueTarget(concrete, declaring, step.to),
 
   subjects: (step) => [
     { role: "property", id: step.from },
@@ -71,7 +61,7 @@ export const renameProperty: StepKind<RenameProperty> = {
   storedKey: (step, propertyId) => (propertyId === step.to ? step.from : undefined),
 
   suggest(change) {
-    if (change.kind !== "property-removed" || change.effect !== "narrowing") return null
+    if (!leavesValues(change)) return null
     return { verb: "rename", call: `renameProperty(${quoted(change.propertyId)}, "<new id>")` }
   },
 
@@ -80,5 +70,6 @@ export const renameProperty: StepKind<RenameProperty> = {
     from: step.from,
     to: step.to,
     unique: context.uniqueMoves.has(step.from) ? "move" : "drop",
+    ...(context.computed.has(step.from) ? { staged: true as const } : {}),
   }),
 }

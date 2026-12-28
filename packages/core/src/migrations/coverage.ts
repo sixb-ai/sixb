@@ -1,6 +1,5 @@
 import type { OntologyDefinitionCatalog } from "../ontology/registry"
 import { diffTypeShapes, type TypeShape, type TypeShapeChange } from "../ontology/type-shapes"
-import type { NarrowedChange } from "../storage/migrations/type-shape-messages"
 import { missingMigrationLines, pendingMigrationLine } from "./messages"
 import { type PendingSteps, type PlannedStep, planPendingSteps } from "./pending"
 import { stepKindOf } from "./steps"
@@ -12,10 +11,7 @@ export interface MigrationCoverage<TChange extends TypeShapeChange> {
    * Pending steps that can't both run, each with a change of the subject they share: the type is
    * refused for them, data or not.
    */
-  readonly conflicts: readonly {
-    readonly change: NarrowedChange
-    readonly message: string
-  }[]
+  readonly conflicts: readonly { readonly change: TChange; readonly message: string }[]
   /** Changes still not compatible once the pending steps have run. */
   readonly missing: readonly TypeShapeChange[]
   /** Changes the pending steps resolve. */
@@ -32,11 +28,6 @@ export interface MigrationCoverage<TChange extends TypeShapeChange> {
   stepsFor(change: TypeShapeChange): readonly PlannedStep[]
   /** The key the stored objects hold a property of the code by, through pending renames. */
   storedKey(propertyId: string): string
-  /**
-   * The rename a migration declares of a property the code now computes, which keeps the values
-   * written until then: the step, when it runs, or why it can't.
-   */
-  renameOf(propertyId: string): { readonly step: PlannedStep } | { readonly reason: string } | null
   /** What to do about a change data holds: the missing line, or the migrations that cover it. */
   remedy(change: TypeShapeChange): string[]
 }
@@ -95,10 +86,7 @@ export function coverChanges<TChange extends TypeShapeChange>(input: {
 
   // A conflict is found on the shape the renames leave: two converts of a renamed property resolve
   // a change of `keyed` only.
-  // Or a formula's, which `decides` leaves out: two renames of the values it replaces.
-  const conflicting = [...diffTypeShapes(stored, code), ...keyedChanges].filter(
-    (change): change is NarrowedChange => change.effect !== "compatible"
-  )
+  const conflicting = [...changes, ...keyedChanges.filter(input.decides)]
 
   return {
     conflicts: plan.conflicts.map((conflict) => ({
@@ -111,7 +99,6 @@ export function coverChanges<TChange extends TypeShapeChange>(input: {
     steps: plan.steps,
     stepsFor: (change) => coveringSteps(plan, change),
     storedKey: plan.storedKey,
-    renameOf: (propertyId) => declaredRename({ ...input, plan, propertyId }),
     remedy(change) {
       if (covered.some((held) => held === change) || valueChanges.includes(change)) {
         const migrationIds = coveringSteps(plan, change).map((planned) => planned.migrationId)
@@ -148,7 +135,10 @@ function concernOf(change: TypeShapeChange): string {
  * from the code's at its subject in a way the data decides: a key to move or remove, a value to
  * fill or convert. The error is a bug in a step kind's `pending`.
  */
-function changeOf(changes: readonly NarrowedChange[], step: OntologyMigrationStep): NarrowedChange {
+function changeOf<TChange extends TypeShapeChange>(
+  changes: readonly TChange[],
+  step: OntologyMigrationStep
+): TChange {
   const change = changes.find((candidate) => mentions(step, candidate))
   if (!change) throw new Error(`[Sixb] A pending migration step resolves no change of its type.`)
   return change
@@ -162,42 +152,6 @@ function coveringSteps(plan: PendingSteps, change: TypeShapeChange): readonly Pl
   const touching = plan.steps.filter((planned) => mentions(planned.step, change))
   const resolving = touching.filter((planned) => stepKindOf(planned.step).suggest(change))
   return resolving.length > 0 ? resolving : touching
-}
-
-/** See {@link MigrationCoverage.renameOf}. A settled migration already moved what it had to. */
-function declaredRename(input: {
-  readonly objectTypeId: string
-  readonly propertyId: string
-  readonly plan: PendingSteps
-  readonly ontology: OntologyDefinitionCatalog
-  readonly migrations: readonly MigrationDefinition[]
-  readonly settled?: ReadonlySet<string>
-}): ReturnType<MigrationCoverage<never>["renameOf"]> {
-  const { objectTypeId, propertyId, plan, ontology, migrations, settled } = input
-  const moves = ({ step }: Pick<PlannedStep, "step">) =>
-    step.kind === "renameProperty" && step.from === propertyId
-
-  const running = plan.steps.find(moves)
-  if (running) return { step: running }
-
-  const chain = ontology.listAncestorChain(ontology.resolveObjectType(objectTypeId))
-  const types = new Set(chain.map((type) => type.id))
-  const migration = migrations.find(
-    (candidate) =>
-      types.has(candidate.objectTypeId) &&
-      !settled?.has(candidate.id) &&
-      candidate.steps.some((step) => moves({ step }))
-  )
-  if (!migration) return null
-
-  const blocked = plan.blocked.find(moves)
-  const step = migration.steps.find((candidate) => moves({ step: candidate }))!
-  const reason = blocked?.reason ?? `${objectTypeId} doesn't declare where it moves them.`
-  return {
-    reason:
-      `Migration '${blocked?.migrationId ?? migration.id}' ` +
-      `${stepKindOf(step).describe(step)}, which can't run: ${reason}`,
-  }
 }
 
 /** Why a step that would resolve the change can't run on the stored shape. */

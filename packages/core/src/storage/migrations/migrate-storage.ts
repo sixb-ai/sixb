@@ -214,9 +214,8 @@ export function describeRewrites(shapes: Pick<TypeShapeCheck, "types">): string[
 
   return shapes.types.flatMap(({ objectTypeId, run, recompute }) => {
     const migrations = [...new Set(run.map((step) => step.migrationId))]
-    const replaced = recompute.drop.filter((id) => recompute.compute.includes(id))
-    const removed = recompute.drop.filter((id) => !recompute.compute.includes(id))
-    const again = recompute.compute.filter((id) => !replaced.includes(id))
+    const { compute } = recompute
+    const removed = recompute.drop.filter((id) => !compute.includes(id))
 
     return [
       ...(migrations.length > 0
@@ -226,10 +225,7 @@ export function describeRewrites(shapes: Pick<TypeShapeCheck, "types">): string[
               : `migrations ${list(migrations)} apply`,
           ]
         : []),
-      ...(again.length > 0 ? [`${list(again)} computed on every object`] : []),
-      ...(replaced.length > 0
-        ? [`${list(replaced)} computed on every object, over the values written until now`]
-        : []),
+      ...(compute.length > 0 ? [`${list(compute)} computed on every object`] : []),
       ...(removed.length > 0 ? [`the values computed for ${list(removed)} removed`] : []),
     ].map((line) => `${objectTypeId}: ${line}`)
   })

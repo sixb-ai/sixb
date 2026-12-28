@@ -553,6 +553,44 @@ describe("markings at startup", () => {
     expect(start({ ontology: [declare({ markings: [financial] })] })).not.toThrow()
   })
 
+  // Removal proof: drop `assertKeepsMarkings`, and `bonus` gives away the rate `margin` protects.
+  test("a formula built on a marked property's declares its markings", () => {
+    const line = (options: { readonly markings?: readonly [typeof financial] }) =>
+      defineObjectType({
+        id: "line",
+        name: "Line",
+        properties: [
+          prop("id", "string", { required: true, primary: true }),
+          prop("price", "double", { required: true }),
+        ],
+        computed: ({ p }) => {
+          const margin = p.price.times(0.35)
+          return [
+            computed("margin", margin, { markings: [financial] }),
+            computed("bonus", margin.times(0.1), options),
+            // Another reading of the price says nothing of the margin.
+            computed("doubled", p.price.times(2)),
+          ]
+        },
+      })
+    const message = "uses the formula of 'margin', which carries 'financial'. Add markings:"
+    expect(() => line({})).toThrow(`[Sixb] Computed properties of 'line': 'bonus' ${message}`)
+
+    const Line = line({ markings: [financial] })
+    const special = (options: { readonly markings?: readonly [typeof financial] }) =>
+      defineObjectType({
+        id: "special",
+        name: "Special line",
+        extends: Line,
+        properties: [],
+        computed: ({ p }) => [computed("gift", p.margin.times(0.2), options)],
+      })
+    expect(() => special({})).toThrow(
+      `[Sixb] Computed properties of 'special': 'gift' ${message} [financial] to 'gift'.`
+    )
+    expect(start({ ontology: [Line, special({ markings: [financial] })] })).not.toThrow()
+  })
+
   test("roles may only clear registered markings", () => {
     const team = defineGroup("team")
     const role = defineRole("auditor", { grantedTo: [team], clearances: [pii] })

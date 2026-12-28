@@ -129,6 +129,10 @@ A rename moves what already exists instead of rebuilding it:
 
 - **Edit times** move with their values, so lineage still finds the edit. It finds it by its
   instant: when other edit commits share it and none names the new id, lineage names the instant.
+- **A `from` a formula takes over** (`staged`). `sixb dev`, or a role on a type with no recorded
+  shape, may have run the new code before this migration was there, and written the formula's value
+  over the row's. So an object's row drops `from`, and the plan stages what its edits and sources
+  give `to`.
 - **Unique values.** Nothing is prepared before the run. The plan says per rename whether
   `from`'s values move (`unique: "move"`: they were prepared with the key kind and version `to`
   compares by) or go (`drop`). Either way the derived lane first deletes whatever `to` held, its
@@ -218,22 +222,22 @@ every type's.
 
 ## Formulas
 
-A computed property (`ontology/formulas/README.md`) needs no declared migration: its formula is
-part of the type's shape, so the gate sees it change (`formulaChanges` in
-`storage/migrations/type-shapes.ts`) and the run gives its values as a value step would.
+A formula is part of the type's shape (`ontology/formulas/README.md`), so the gate sees it change
+(`formulaChanges` in `storage/migrations/type-shapes.ts`) and the run gives its values as a value
+step would, without a declared migration. Only values actions wrote under a property that becomes
+computed (`property-replaced`) need one, as for a removed property: `removeProperty` or
+`renameProperty`.
 
 | Change | Steps the run adds |
 | --- | --- |
 | Formula added or changed | `computeProperty` |
-| A plain property becomes computed | `removeProperty`, then `computeProperty`: what edits and source rows hold goes, unless a declared rename moves it |
+| A plain property becomes computed | `computeProperty`, after a `removeProperty` of what source rows hold when no declared step moved or removed it |
 | A computed property removed, or declared plain | `removeProperty`: nobody wrote its values |
 
 - Formulas run after the migrations' steps, over what every step leaves; a fill or a convert
-  receives the stored values, a former formula's included. Written values a formula replaces go
-  after those steps, so a fill can read them; a gone formula's go before, so a fill can give the
-  property values of its own. None of these steps has a `migrationId`.
-- A declared rename of written values a formula replaces keeps them: it runs, or stops the deploy
-  when it can't (`renameOf` in `coverage.ts`). Without one, they go.
+  receives the stored values, a former formula's included. What source rows hold under a property
+  now computed goes after those steps, so a fill can read it; a gone formula's values go before, so
+  a fill can give the property values of its own. None of these steps has a `migrationId`.
 - An object whose vector named a property the run removes and computes is queued for indexing again:
   its vector went with the key.
 - A changed formula reads every object of the type (`everyObject`). A formula that didn't change

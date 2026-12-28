@@ -24,17 +24,16 @@ code's.
 |---|---|
 | New optional property, new type, new link, link widened (a target added, a supertype, `link.any`), name or description | Never |
 | Property removed | An object, an edit or a projection's row still holds it |
+| Property that becomes [computed](../ontology/computed-properties.md#change-a-formula) | An edit gives it a value |
 | New required property, or optional made required | An object created by an action lacks it, or an edit cleared it |
 | Schema narrowed (other type, enum value removed, `nullable` removed) | An edit holds a value the new schema refuses |
 | Link removed | A link or a link edit of that kind exists |
 | `unique` added, or its values compared another way (schema changed) | Two objects share a value: they are named before anything is written |
 | Mode changed (static ↔ telemetry), telemetry property removed or narrowed, link retargeted (a type it accepted no longer is, such as a subtype that left the hierarchy; a removed type's own row decides for it) or cardinality changed, primary property changed, type removed | Any data holds it: these aren't supported yet |
 
-A [computed property](../ontology/computed-properties.md#change-a-formula) that is added, or whose
-formula changes, needs no migration: the deploy computes the stored values again. One you remove, or
-declare as a plain property, loses the values its formula gave. The deploy stops only for a value
-too large for its type, which `--check` doesn't look for, and for a telemetry property that became
-computed.
+A computed property that is added, or whose formula changes, needs no migration: the deploy computes
+the stored values again. One you remove, or declare as a plain property, loses the values its
+formula gave. A value too large for its type stops the deploy; `--check` doesn't look for it.
 
 Widening needs nothing: new enum values, `integer` to `double`, `nullable` added, `required`
 dropped. Values a projection writes aren't checked: the projection rebuilds them under the new

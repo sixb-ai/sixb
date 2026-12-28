@@ -16,7 +16,10 @@ export type ProbedChange = Exclude<
   { readonly kind: "property-unique" | ComputedChange["kind"] }
 >
 
-/** A change of a formula: the deploy computes the values again, and no migration is missing. */
+/**
+ * A change of a formula: the deploy computes the values again, and no migration is missing. One
+ * that replaces written values isn't here: the data decides it, as for a removed property.
+ */
 export type ComputedChange = Extract<
   TypeShapeChange,
   { readonly kind: "property-computed" | "property-not-computed" }
@@ -93,26 +96,6 @@ export function duplicateFinding(
       `${objectTypeId}: '${propertyId}' is now unique, and objects ` +
       `'${objects.holderPrimaryId}' and '${objects.claimantPrimaryId}' share a value.`,
     remedy: ["Fix the data, then start again."],
-  }
-}
-
-/**
- * Values a formula replaces, which a declared rename was to keep and can't: letting them go would
- * lose what the migration says to move.
- */
-export function unkeptFinding(
-  objectTypeId: string,
-  change: ComputedChange,
-  count: number,
-  reason: string
-): TypeShapeFinding {
-  const objects = count === 1 ? "1 object holds" : `${count.toLocaleString("en-US")} objects hold`
-  return {
-    objectTypeId,
-    change,
-    count,
-    message: `${objectTypeId}: '${change.propertyId}' is now computed, and ${objects} values written in it.`,
-    remedy: [reason, "Fix the rename, or delete it to let the formula replace them."],
   }
 }
 
@@ -232,10 +215,15 @@ function describe(type: string, change: NarrowedChange): DescribedChange {
         what: {
           absent: `${type}: '${change.propertyId}' was added as computed`,
           computed: `${type}: the formula of '${change.propertyId}' changed`,
-          written: `${type}: '${change.propertyId}' is now computed`,
         }[change.was],
         data: (objects, one) => `${objects} ${one ? "needs its" : "need their"} value computed`,
         remedy: ["This storage provider can't compute stored values again."],
+      }
+    case "property-replaced":
+      return {
+        what: `${type}: '${change.propertyId}' is now computed`,
+        data: (objects, one) => `${objects} ${one ? "holds" : "hold"} a value written in it`,
+        remedy: [],
       }
     case "property-not-computed":
       return {

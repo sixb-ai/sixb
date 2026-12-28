@@ -4,6 +4,7 @@ import type { PropertyResult } from "../builders"
 import { OntologyValidationError } from "../errors"
 import type { Property, PropertyQueryMetadata, ValueType } from "../types"
 import type { QuantitativeTypeId } from "../units"
+import { assertNoBranch } from "./branches"
 import { formulaChildren } from "./evaluate"
 import type {
   AnyFormula,
@@ -138,9 +139,11 @@ export function buildComputedProperties(input: {
 
   let declared: readonly Property[]
   try {
+    assertNoBranch(build)
     declared = build(formulaContext(properties, parts))
     assertDeclared(declared, parts)
     assertNewIds(declared, input.ownPropertyIds)
+    assertKeepsMarkings(declared, properties, parts)
   } catch (error) {
     if (!(error instanceof FormulaError)) throw error
     throw new OntologyValidationError(
@@ -166,7 +169,7 @@ function assertDeclared(declared: readonly Property[], parts: FormulaParts): voi
     )
   }
 
-  // `a && b` is `b` alone, and `a ? x : y` is always `x`: what they leave out is used nowhere.
+  // A branch in a function this one calls: `a && b` is `b` alone, so `a` is used nowhere.
   const used = new Set<FormulaNode>()
   const visit = (node: FormulaNode): void => {
     used.add(node)
@@ -193,6 +196,45 @@ function assertNewIds(declared: readonly Property[], ownPropertyIds: readonly st
   for (const { id } of declared) {
     if (taken.has(id)) throw new FormulaError(`'${id}' is already a property of the type.`)
     taken.add(id)
+  }
+}
+
+/**
+ * A formula built on the one of a marked property tells of its value, though it may read no marked
+ * property itself: it is inlined, here or through a `const`, and only its node says whose it was.
+ * The markings of the properties a formula reads are checked at startup (`security/markings.ts`).
+ */
+function assertKeepsMarkings(
+  declared: readonly Property[],
+  properties: readonly Property[],
+  parts: FormulaParts
+): void {
+  const byId = new Map(properties.map((property) => [property.id, property]))
+  const marked = new Map<FormulaNode, Property[]>()
+  const mark = (node: FormulaNode, property: Property | undefined) => {
+    // A property read as it is carries its own markings, which startup checks.
+    if (!property?.markings?.length || node.kind === "property") return
+    marked.set(node, [...(marked.get(node) ?? []), property])
+  }
+  for (const [node, propertyId] of parts.reads) mark(node, byId.get(propertyId))
+  for (const property of declared) mark(property.computed!, property)
+  if (marked.size === 0) return
+
+  for (const property of declared) {
+    const visit = (node: FormulaNode): void => {
+      for (const source of marked.get(node) ?? []) {
+        const missing = source.markings!.filter((id) => !property.markings?.includes(id))
+        if (missing.length === 0) continue
+
+        const list = missing.map((markingId) => `'${markingId}'`).join(", ")
+        throw new FormulaError(
+          `'${property.id}' uses the formula of '${source.id}', which carries ${list}. ` +
+            `Add markings: [${missing.join(", ")}] to '${property.id}'.`
+        )
+      }
+      for (const child of formulaChildren(node)) visit(child)
+    }
+    visit(property.computed!)
   }
 }
 

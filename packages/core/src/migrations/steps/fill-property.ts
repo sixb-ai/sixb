@@ -1,9 +1,9 @@
 import type { OntologyMigrationStep } from "../types"
 import {
-  hasProperty,
   quoted,
   type StepKind,
-  sameProperty,
+  sameValueTarget,
+  valueTargetGone,
   valueTargetRefused,
   withProperty,
 } from "./kind"
@@ -18,12 +18,9 @@ export const fillProperty: StepKind<FillProperty> = {
 
   refused: (step, type, typeName) => valueTargetRefused("fills", step.propertyId, type, typeName),
 
-  inert: (step, type, typeName) =>
-    hasProperty(type, step.propertyId)
-      ? null
-      : `fills '${step.propertyId}', which ${typeName} no longer declares`,
+  inert: (step, type, typeName) => valueTargetGone("fills", step.propertyId, type, typeName),
 
-  appliesTo: (step, concrete, declaring) => sameProperty(concrete, declaring, step.propertyId),
+  appliesTo: (step, concrete, declaring) => sameValueTarget(concrete, declaring, step.propertyId),
 
   subjects: (step) => [{ role: "fill", id: step.propertyId }],
 

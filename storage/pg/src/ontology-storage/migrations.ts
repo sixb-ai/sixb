@@ -3,6 +3,7 @@ import {
   afterUniqueValues,
   type CompiledMigrationSteps,
   compileMigrationSteps,
+  type MigrationKeyMoves,
   migrationBatchConflict,
   migrationLanes,
   migrationRunAlreadyOpen,
@@ -521,7 +522,7 @@ async function rewriteObjects(
   >`
     WITH objects_changed AS (
       UPDATE objects
-      SET properties = ${moved(sql, sql`properties`, compiled)}, version = version + 1,
+      SET properties = ${moved(sql, sql`properties`, compiled.rows)}, version = version + 1,
         last_commit_id = ${input.commit.id}
       WHERE ${range} AND properties ?| ${keys}
       RETURNING 1
@@ -1190,7 +1191,7 @@ function runRecord(
  * A JSON object with the compiled keys dropped and each renamed value under its new id: only a
  * value the object holds moves, so an absent one doesn't become `null`.
  */
-function moved(sql: SQLClient, column: Fragment, compiled: CompiledMigrationSteps): Fragment {
+function moved(sql: SQLClient, column: Fragment, compiled: MigrationKeyMoves): Fragment {
   let expression = sql`(${column} - ${compiled.keys}::text[])`
   for (const { from, to } of compiled.renames) {
     expression = sql`${expression} || CASE WHEN ${column} ? ${from}

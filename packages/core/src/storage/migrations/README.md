@@ -80,12 +80,12 @@ alone.
   pending rename leaves. A missing one data holds gets the `defineMigration(...)` lines that would
   cover it; a runnable one goes to the type's `run` steps, on a probe alone, since the run counts
   what it rewrites; a blocked one names the migrations.
-
 - **Formulas.** `property-computed` and `property-not-computed` are narrowings no migration is
   missing: `formulaChanges` turns those data holds into the type's `recompute`, which the run
   applies (`migrations/README.md`). They are findings on a storage provider that applies no
-  migration, and when a declared rename of the values a formula replaces can't run. A first shape never trusts a computed value already stored: no formula is known to
-  have given it.
+  migration. A property written until now, then computed, is `property-replaced`: a migration is
+  missing when an edit gives it a value, and what only source rows hold goes with the run. A first
+  shape never trusts a computed value already stored: no formula is known to have given it.
 
 `next` says what recording writes: the code's shape, the baseline (`dev` only, when data doesn't
 fit), the row's removal (a type gone from code that holds nothing), or nothing, when the stored

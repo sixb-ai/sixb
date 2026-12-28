@@ -17,6 +17,7 @@ defineObjectType          the function runs once; each call checks its types and
 | `typing.ts` | What each operation accepts and gives. Builders and registration share these rules |
 | `builders.ts` | `computed()`, the context, and the value every operation returns |
 | `evaluate.ts` | `compileComputedProperties`: one closure per property |
+| `branches.ts` | The JavaScript a `computed` function can't use: `&&`, `||`, `??`, `?:`, `if`, `switch` |
 | `format.ts` | A formula as text, for the Console, the API, lineage and the agent's docs |
 
 ## Why it is written, not read
@@ -36,8 +37,13 @@ every provider: SQLite has no exact decimals.
   property is `required`, and `nullable` when its formula may be missing a value. A migration can
   then set every value, and never has one to remove.
 - **Nothing else writes it.** `assertNoComputedProperties` refuses it in an Action's edits and in
-  every value a commit takes (`validateObjectAuthorityProperties`); types leave it out of each. A value an edit or a source row still holds from
-  before the property was computed is overwritten at resolution, and removed by the deploy.
+  every value a commit takes (`validateObjectAuthorityProperties`); types leave it out of each. A
+  value written before the property was computed is overwritten at resolution. The deploy removes
+  what a source row holds, and stops for what an edit does until a migration moves or removes it.
+- **A formula carries the markings of what it tells.** Those of the properties it reads are checked
+  at startup (`security/markings.ts`). Those of a marked computed property it builds on, inherited
+  or through a `const`, are checked as it is declared (`assertKeepsMarkings`): once inlined, only
+  the shared node says whose formula it was.
 - **`isFactProperty`** tells the properties a projection's row must supply when they are required:
   neither telemetry nor computed ones.
 
@@ -54,6 +60,9 @@ every provider: SQLite has no exact decimals.
 - A date in a formula is text with its offset, never a `Date`: `new Date()` would be another formula
   each time the code loads, and no process could agree with the recorded shape.
 
-`&&`, `||`, `if` and `?:` on formulas are legal JavaScript and lose what they leave out: every
-property read and every condition built must be in a returned formula, or the definition is refused,
-as workflow conditions are.
+## Branches
+
+The function runs once, over no object, so `p.late ? a : b` is always `a`: legal JavaScript, and a
+wrong value for every object. `assertNoBranch` reads the function's source and refuses it. A
+function it calls escapes that, so every property read and every condition built must also be in a
+returned formula (`assertDeclared`), as for workflow conditions.

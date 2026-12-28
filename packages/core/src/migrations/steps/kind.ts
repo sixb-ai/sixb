@@ -71,6 +71,8 @@ export interface StoreStepContext {
   readonly uniqueMoves: ReadonlySet<string>
   /** The unique properties value steps give values to, and how their stored values follow. */
   readonly valueUnique: ReadonlyMap<string, "update" | "rebuild">
+  /** The properties of the type whose formula the run computes. */
+  readonly computed: ReadonlySet<string>
 }
 
 /**
@@ -103,6 +105,43 @@ export function hasProperty(shape: TypeShape, id: string): boolean {
   return Object.hasOwn(shape.properties, id)
 }
 
+/**
+ * Whether the type declares the property as one with values of its own. A formula that takes over
+ * the id leaves those written before it to a migration, as a removed property does.
+ */
+export function holdsWrites(shape: TypeShape, id: string): boolean {
+  return hasProperty(shape, id) && !shape.properties[id]!.computed
+}
+
+/** Why a step that gives the property values has nothing left to do, or `null`. */
+export function valueTargetGone(
+  verb: string,
+  id: string,
+  type: TypeShape,
+  typeName: string
+): string | null {
+  if (!hasProperty(type, id)) return `${verb} '${id}', which ${typeName} no longer declares`
+  return holdsWrites(type, id) ? null : `${verb} '${id}', which ${typeName} now computes`
+}
+
+/** The same property in both shapes, one a step can give values to. */
+export function sameValueTarget(concrete: TypeShape, declaring: TypeShape, id: string): boolean {
+  return holdsWrites(concrete, id) && sameProperty(concrete, declaring, id)
+}
+
+/** Whether values written under the property are left behind: it is gone, or computed now. */
+export function leavesValues(change: TypeShapeChange): change is LeavingChange {
+  return (
+    change.kind === "property-replaced" ||
+    (change.kind === "property-removed" && change.effect === "narrowing")
+  )
+}
+
+type LeavingChange = Extract<
+  TypeShapeChange,
+  { readonly kind: "property-removed" | "property-replaced" }
+>
+
 export function hasLink(shape: TypeShape, id: string): boolean {
   return Object.hasOwn(shape.links, id)
 }
@@ -113,7 +152,10 @@ export function sameProperty(left: TypeShape, right: TypeShape, id: string): boo
   return property !== undefined && sameJson(property, right.properties[id])
 }
 
-/** A property no value can be given to: the primary property, a computed one, or a telemetry series. */
+/**
+ * A property no value can ever be given to: the primary property, or a telemetry series. One a
+ * formula now computes isn't here: a step written before the formula did its work, and is inert.
+ */
 export function valueTargetRefused(
   verb: string,
   id: string,
@@ -122,9 +164,6 @@ export function valueTargetRefused(
 ): string | null {
   const property = type.properties[id]
   if (!property) return null
-  if (property.computed) {
-    return `${verb} '${id}', a computed property of ${typeName}: its formula gives its value.`
-  }
   if (property.primary) {
     return `${verb} '${id}', the primary property of ${typeName}: changing it isn't supported yet.`
   }

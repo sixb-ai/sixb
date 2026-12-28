@@ -106,6 +106,7 @@ export {
   afterUniqueValues,
   type CompiledMigrationSteps,
   compileMigrationSteps,
+  type MigrationKeyMoves,
   migrationBatchConflict,
   migrationLanes,
   migrationRunAlreadyOpen,

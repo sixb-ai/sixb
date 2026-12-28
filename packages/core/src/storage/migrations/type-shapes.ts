@@ -35,7 +35,6 @@ import {
   needsData,
   type ProbedChange,
   type TypeShapeFinding,
-  unkeptFinding,
   unprobedFinding,
 } from "./type-shape-messages"
 
@@ -90,12 +89,12 @@ export interface TypeShapeTypeCheck {
 
 /**
  * The property ids a deploy rewrites for formulas, among those data holds, without a migration:
- * nothing anyone declared is lost but what the formula replaces.
+ * nothing an action wrote is lost.
  */
 export interface TypeShapeRecompute {
   /** Computed again on every object. */
   readonly compute: readonly string[]
-  /** Removed: the values of a formula that is gone, or those written before there was one. */
+  /** Removed first: the values of a formula that is gone, or what sources hold under a new one. */
   readonly drop: readonly string[]
 }
 
@@ -589,8 +588,14 @@ async function migrationFindings(
   // Every change is read under the key the data holds it by, through pending renames.
   const { coverage } = classes
   const storedKey = coverage.storedKey
-  const findings = (await probeChanges({ ...input, pending: classes.missing, storedKey })).map(
-    ({ change, count }) => finding(objectTypeId, change, count, coverage.remedy(change))
+  const missing = await probeChanges({
+    ...input,
+    pending: classes.missing,
+    storedKey,
+    writtenOnly: true,
+  })
+  const findings = missing.map(({ change, count }) =>
+    finding(objectTypeId, change, count, coverage.remedy(change))
   )
 
   // A change that runs only needs to know data holds it: the run counts what it rewrites.
@@ -608,19 +613,6 @@ async function migrationFindings(
   const blocked = await probeChanges({ ...input, pending: classes.blocked, storedKey })
   for (const { change, count } of blocked) {
     findings.push(finding(objectTypeId, change, count, coverage.remedy(change)))
-  }
-
-  // Values a formula replaces go without a migration, unless one declares a rename that keeps them.
-  for (const change of input.changes.filter(changesFormula)) {
-    if (change.kind !== "property-computed" || change.was !== "written") continue
-    const rename = coverage.renameOf(change.propertyId)
-    if (!rename || !input.storage.ontology.migrations) continue
-
-    const probe = { kind: "property", propertyId: change.propertyId } as const
-    const held = await countHolders(input.storage, { ...input, probe }, "reason" in rename)
-    if (held === 0) continue
-    if ("step" in rename) runs.add(rename.step)
-    else findings.push(unkeptFinding(objectTypeId, change, held, rename.reason))
   }
 
   const run = coverage.steps.filter((planned) => runs.has(planned))
@@ -644,18 +636,24 @@ async function formulaChanges(
   const drop: string[] = []
   const findings: TypeShapeFinding[] = []
 
-  for (const change of input.changes.filter(changesFormula)) {
+  for (const change of input.changes) {
+    const replaced = change.kind === "property-replaced"
+    if (!replaced && !changesFormula(change)) continue
+
     const { propertyId } = change
-    const replaced = change.kind === "property-not-computed" || change.was === "written"
+    const drops = change.kind !== "property-computed"
+    const computes = change.kind !== "property-not-computed"
     const held = { projectId, objectTypeId, probe: { kind: "property", propertyId } } as const
     const any = { projectId, objectTypeId, probe: { kind: "type" } } as const
 
-    if (replaced && (await shapes.holds(held))) drop.push(propertyId)
-    if (change.kind === "property-computed" && (await shapes.holds(any))) compute.push(propertyId)
+    if (drops && (await shapes.holds(held))) drop.push(propertyId)
+    if (computes && (await shapes.holds(any))) compute.push(propertyId)
 
     if (storage.ontology.migrations) continue
     if (compute.includes(propertyId)) {
-      findings.push(finding(objectTypeId, change, await shapes.count(any)))
+      const { effect } = change
+      const computed = { kind: "property-computed", propertyId, was: "absent", effect } as const
+      findings.push(finding(objectTypeId, replaced ? computed : change, await shapes.count(any)))
     } else if (drop.includes(propertyId)) {
       findings.push(finding(objectTypeId, change, await shapes.count(held)))
     }
@@ -725,6 +723,8 @@ function classifyTypeChanges(input: {
 /** What decides whether the data fits a change: a probe, or a pass over the edits' values. */
 type ShapeRead =
   | TypeShapeProbe
+  /** The edits that give the property a value, not what sources hold under it. */
+  | { readonly kind: "written"; readonly propertyId: string }
   | {
       readonly kind: "values"
       /** The key the stored values are under. */
@@ -745,23 +745,39 @@ async function probeChanges(
     readonly storedKey?: (propertyId: string) => string
     /** `false` stops at the first holder, and counts it as one. */
     readonly count?: boolean
+    /**
+     * Whether a formula needs a migration to replace only what edits wrote: what sources hold is
+     * still in their datasets, and goes without one.
+     */
+    readonly writtenOnly?: boolean
   }
 ): Promise<{ readonly change: ProbedChange; readonly count: number }[]> {
   const { storage, projectId, objectType, objectTypeId, ontology, pending } = input
   const storedKey = input.storedKey ?? ((propertyId: string) => propertyId)
+  const countFor = async (read: ShapeRead): Promise<number> => {
+    switch (read.kind) {
+      case "values":
+        return countUnfitEdits(storage, projectId, objectType!, read, ontology)
+      case "written":
+        return countEditsOf(storage, projectId, objectTypeId, read.propertyId)
+      default:
+        return countHolders(storage, { projectId, objectTypeId, probe: read }, input.count)
+    }
+  }
+
   const done = new Set<string>()
   const held: { readonly change: ProbedChange; readonly count: number }[] = []
 
   for (const change of pending) {
-    const read = readFor(change, storedKey)
+    const read: ShapeRead =
+      input.writtenOnly && change.kind === "property-replaced"
+        ? { kind: "written", propertyId: storedKey(change.propertyId) }
+        : readFor(change, storedKey)
     const key = JSON.stringify(read)
     if (done.has(key)) continue
     done.add(key)
 
-    const count =
-      read.kind === "values"
-        ? await countUnfitEdits(storage, projectId, objectType!, read, ontology)
-        : await countHolders(storage, { projectId, objectTypeId, probe: read }, input.count)
+    const count = await countFor(read)
     if (count > 0) held.push({ change, count })
   }
 
@@ -784,6 +800,7 @@ function readFor(change: ProbedChange, storedKey: (propertyId: string) => string
       return { kind: "values", propertyId, codePropertyId: change.propertyId }
     }
     case "property-removed":
+    case "property-replaced":
     case "property-mode":
       return { kind: "property", propertyId: storedKey(change.propertyId) }
     case "link-added":
@@ -803,6 +820,20 @@ async function countHolders(
   const shapes = storage.ontology.typeShapes
   if (!(await shapes.holds(probe))) return 0
   return count ? shapes.count(probe) : 1
+}
+
+/** How many edits give the property a value. */
+async function countEditsOf(
+  storage: Storage,
+  projectId: string,
+  objectTypeId: string,
+  propertyId: string
+): Promise<number> {
+  let edits = 0
+  await forEachEdit(storage, projectId, objectTypeId, propertyId, () => {
+    edits += 1
+  })
+  return edits
 }
 
 /**

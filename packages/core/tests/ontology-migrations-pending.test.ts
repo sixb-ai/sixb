@@ -92,7 +92,7 @@ describe("a step is pending while the stored shape needs it", () => {
   })
 
   // Removal proof: rename from a computed property, and its values become a property nobody wrote.
-  test("a computed property's values are never moved, nor removed by a migration", () => {
+  test("a computed property's values are never moved, converted, nor removed by a migration", () => {
     const Computed = defineObjectType({
       id: "Job",
       name: "Job",
@@ -116,6 +116,49 @@ describe("a step is pending while the stored shape needs it", () => {
     expect(
       order(plan(stored, v2, [defineMigration("job-hours", v2.Job).removeProperty("hours")]))
     ).toEqual([])
+
+    // A convert rewrites edits, and none holds a formula's value: two of them can't conflict.
+    const plain = release([prop("minutes", "integer"), prop("hours", "string")])
+    const converts = ["job-hours", "job-text"].map((id) =>
+      defineMigration(id, plain.Job).convertProperty("hours", ({ value }) => String(value))
+    )
+    expect(plan(stored, plain, converts)).toMatchObject({ steps: [], conflicts: [] })
+  })
+
+  // Removal proof: apply a removal only to a type that no longer declares the property at all.
+  test("a property the code now computes is renamed or removed as a removed one", () => {
+    const Computed = defineObjectType({
+      id: "Job",
+      name: "Job",
+      properties: [
+        prop("ref", "string", { primary: true, required: true }),
+        prop("minutes", "integer"),
+        prop("entered", "double"),
+      ],
+      computed: ({ p }) => [computed("hours", p.minutes.dividedBy(60))],
+    })
+    const ontology = new OntologyRegistry({ sources: [Computed] })
+    const code = { Job: Computed, ontology, shape: typeShape(Computed, ontology) }
+    const removes = defineMigration("job-hours", Computed).removeProperty("hours")
+    const renames = defineMigration("job-hours", Computed).renameProperty("hours", "entered")
+
+    expect(order(plan(v1.shape, code, [removes]))).toEqual(["job-hours:0 removeProperty"])
+    expect(order(plan(v1.shape, code, [renames]))).toEqual(["job-hours:0 renameProperty"])
+    // A step that gave the property values before it had a formula never runs again.
+    const convert = defineMigration("job-hours", Computed).convertProperty(
+      "hours" as "minutes",
+      () => 0
+    )
+    const rename = defineMigration("job-hours", Computed).renameProperty(
+      "gate",
+      "hours" as "minutes"
+    )
+    expect(order(plan(v1.shape, code, [convert]))).toEqual([])
+    expect(order(plan(release([prop("gate", "string")]).shape, code, [rename]))).toEqual([])
+
+    // Once the formula gives the values, neither has anything left to do.
+    expect(order(plan(code.shape, code, [removes]))).toEqual([])
+    expect(order(plan(code.shape, code, [renames]))).toEqual([])
   })
 
   test("fillProperty: while the code requires the property and the stored shape doesn't", () => {

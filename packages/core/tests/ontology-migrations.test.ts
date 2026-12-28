@@ -129,11 +129,6 @@ describe("refused at load: a migration that can never be right", () => {
       "[Sixb] Migration 'job' converts 'temperature', a telemetry property: migrating telemetry isn't supported yet.",
     ],
     [
-      "a fill of a computed property",
-      () => defineMigration("job", Job).fillProperty("days" as "hours", () => 0),
-      "[Sixb] Migration 'job' fills 'days', a computed property of Job: its formula gives its value.",
-    ],
-    [
       "two converts of one property",
       () =>
         defineMigration("job", Job)
@@ -197,6 +192,25 @@ describe("a migration the code has moved past", () => {
       "Migration 'job-gate-back' renames 'gateCode', which Job declares again: it does nothing now, and can be deleted once every database has applied it.",
       "Migration 'job-note-filled' fills 'note', which Job no longer declares: it does nothing now, and can be deleted once every database has applied it.",
       "Migration 'other-gone' is for 'Other', no longer defined: it does nothing now, and can be deleted once every database has applied it.",
+    ])
+  })
+
+  // Removal proof: refuse a computed target in `valueTargetRefused`, and a step that did its work
+  // before the property had a formula stops every role from starting.
+  test("one that gave values to a property the code now computes", () => {
+    const stale = [
+      defineMigration("job-days-filled", Job).fillProperty("days" as "hours", () => 0),
+      defineMigration("job-days-converted", Job).convertProperty("days" as "hours", () => 0),
+      defineMigration("job-days-renamed", Job).renameProperty("length", "days" as "hours"),
+    ]
+
+    validate(...stale)
+    expect(
+      inertMigrations({ migrations: stale, ontology }).map((line) => line.split(":")[0])
+    ).toEqual([
+      "Migration 'job-days-filled' fills 'days', which Job now computes",
+      "Migration 'job-days-converted' converts 'days', which Job now computes",
+      "Migration 'job-days-renamed' renames 'length' to 'days', which Job now computes",
     ])
   })
 

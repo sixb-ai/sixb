@@ -286,7 +286,7 @@ export class InMemoryOntologyMigrationStorage implements OntologyMigrationStorag
       adapter.applyExactObject(
         {
           ref,
-          properties: moveKeys(row.properties as Record<string, JsonValue>, compiled),
+          properties: moveKeys(row.properties as Record<string, JsonValue>, compiled.rows),
           version: row.version + 1,
           createdAt: row.createdAt.toISOString(),
           updatedAt: row.updatedAt.toISOString(),

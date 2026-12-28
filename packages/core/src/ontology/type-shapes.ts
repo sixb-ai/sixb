@@ -89,11 +89,13 @@ type PropertyChange = { readonly propertyId: string; readonly effect: TypeShapeE
   | { readonly kind: "property-retyped"; readonly from: SchemaShape; readonly to: SchemaShape }
   | { readonly kind: "property-mode"; readonly to: "static" | "telemetry" }
   | { readonly kind: "property-unique"; readonly unique: boolean }
+  /** Computed by a formula the stored objects don't have a value of yet, or by another one. */
+  | { readonly kind: "property-computed"; readonly was: "absent" | "computed" }
   /**
-   * Computed by a formula the stored values don't come from: the property is new, another formula
-   * gave them, or writes did (`written`), and those go.
+   * Computed where writes gave the values until now. A migration moves or removes those an edit
+   * holds; once it has, the property is one to compute (`property-computed`).
    */
-  | { readonly kind: "property-computed"; readonly was: "absent" | "computed" | "written" }
+  | { readonly kind: "property-replaced" }
   /** No longer computed: the stored values have no formula left, and nobody wrote them. */
   | { readonly kind: "property-not-computed" }
 )
@@ -331,7 +333,7 @@ function diffProperty(
 
 /**
  * A computed property changes with its formula alone: the rest of its shape follows from it. The
- * type holds every value it needs, so no migration is missing; the deploy computes them again.
+ * deploy computes the values again, without a migration, unless they replace written ones.
  */
 function diffComputed(
   propertyId: string,
@@ -343,15 +345,20 @@ function diffComputed(
     return [{ kind: "property-computed", propertyId, was: "computed", effect: "narrowing" }]
   }
 
-  const was = stored ? "written" : "absent"
-  const changes: TypeShapeChange[] = [
-    { kind: "property-computed", propertyId, was, effect: "narrowing" },
-  ]
+  const added = {
+    kind: "property-computed",
+    propertyId,
+    was: "absent",
+    effect: "narrowing",
+  } as const
+  if (!stored) return [added]
+
   // Its series would stay behind: V1 never rewrites telemetry.
-  if (stored?.mode === "telemetry") {
-    changes.unshift({ kind: "property-mode", propertyId, to: "static", effect: "refused" })
+  if (stored.mode === "telemetry") {
+    return [{ kind: "property-mode", propertyId, to: "static", effect: "refused" }, added]
   }
-  return changes
+
+  return [{ kind: "property-replaced", propertyId, effect: "narrowing" }]
 }
 
 function diffLink(

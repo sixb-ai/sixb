@@ -39,6 +39,7 @@ const facts = [
   prop("startedAt", "timestamp"),
   prop("tags", { type: "array", items: "string" }),
   prop("owner", ref.user()),
+  prop("team", ref.group()),
 ] as const
 
 type Facts = FormulaContext<typeof facts>
@@ -278,6 +279,9 @@ type Untyped = {
 }
 const untyped = computed as unknown as (id: string, formula: unknown) => Property
 
+/** A branch outside the function's own source, where only what it leaves out shows. */
+const both = (left: unknown, right: unknown) => left && right
+
 describe("a formula that can't work", () => {
   const declare = (build: (context: Untyped) => unknown) => () =>
     defineObjectType({
@@ -330,20 +334,57 @@ describe("a formula that can't work", () => {
       'computed("x", …) takes a formula with a value',
     ],
     [
-      "&& between conditions",
-      ({ p }: Untyped) => [untyped("x", p.active.eq(true) && p.count.gt(1))],
+      "a reference",
+      ({ p }: Untyped) => [untyped("x", p.team)],
+      'computed("x", …) takes a formula with a value',
+    ],
+    [
+      "&&",
+      ({ p }: Untyped) => [untyped("x", p.active && p.urgent)],
+      "the function uses &&, which JavaScript settles once, before any object. Use all(...)",
+    ],
+    [
+      "||",
+      ({ p }: Untyped) => [untyped("x", p.active || p.urgent)],
+      "the function uses ||, which JavaScript settles once, before any object. Use any(...)",
+    ],
+    [
+      "??",
+      ({ p }: Untyped) => [untyped("x", p.minutes ?? 0)],
+      "the function uses ??, which JavaScript settles once, before any object. Use .or(...)",
+    ],
+    [
+      "if, on a value used elsewhere",
+      ({ p }: Untyped) => {
+        const active = p.active
+        if (active) return [untyped("x", active), untyped("y", p.price)]
+        return [untyped("x", active), untyped("y", p.discount)]
+      },
+      "the function uses if, which JavaScript settles once, before any object. Use when(...)",
+    ],
+    [
+      "switch",
+      ({ p }: Untyped) => {
+        const status = p.status
+        switch (status as unknown) {
+          case "won":
+            return [untyped("x", status), untyped("y", p.price)]
+          default:
+            return [untyped("x", status), untyped("y", p.discount)]
+        }
+      },
+      "the function uses switch, which JavaScript settles once, before any object. Use when(...)",
+    ],
+    [
+      "a property a function it calls leaves out",
+      ({ p }: Untyped) => [untyped("x", both(p.active, p.urgent))],
       "p.active is read and never used. Combine conditions with all(...) or any(...)",
     ],
     [
-      "&& between boolean properties",
-      ({ p }: Untyped) => [untyped("x", p.active && p.urgent)],
-      "p.active is read and never used.",
-    ],
-    [
-      "&& on one value read once",
+      "a condition a function it calls leaves out",
       ({ p }: Untyped) => {
         const count = p.count
-        return [untyped("x", count.gt(1) && count.lt(9))]
+        return [untyped("x", both(count.gt(1), count.lt(9)))]
       },
       "a condition is written and never used.",
     ],
@@ -368,13 +409,27 @@ describe("a formula that can't work", () => {
       "it reads p.constructor, which isn't a property of the type.",
     ],
     [
-      "a ternary",
-      ({ p }: Untyped) => [untyped("x", p.count.gt(1) ? p.price : p.discount)],
-      "choose between two values with when(...)",
+      "a ternary, on a value used elsewhere",
+      ({ p }: Untyped) => {
+        const active = p.active
+        return [untyped("x", active), untyped("y", active ? p.price : p.discount)]
+      },
+      "the function uses a ternary, which JavaScript settles once, before any object. Use when(...)",
     ],
     ["no list", ({ p }: Untyped) => untyped("x", p.count.plus(1)), "the function returns the list"],
   ])("%s", (_case, build, message) => {
     expect(declare(build)).toThrow(message)
+  })
+
+  // Removal proof: match `BRANCHES` in the source as it is, text included.
+  test("nothing for what looks like a branch in text, a comment or a name", () => {
+    const named = declare(({ p }: Untyped) => {
+      // Late || lost ?? unknown: if (none) && all?
+      const label = p.label?.or('it\'s "A || B"')
+      /* a ? b : c */
+      return [untyped("x", label), untyped("y", p.status.eq("won")), untyped("z", p.label.or(`a?`))]
+    })
+    expect(named).not.toThrow()
   })
 
   test("a telemetry property", () => {

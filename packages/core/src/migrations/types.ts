@@ -58,13 +58,13 @@ type ValueOf<
  */
 export interface MigrationBuilder<TId extends string, T extends ObjectTypeWithPropertyTokens>
   extends MigrationDefinition<TId, T["id"]> {
-  /** Deletes a property the type no longer declares: its values, edits and derived rows. */
+  /** Deletes a property the type no longer declares, or now computes: what was written under it. */
   removeProperty(propertyId: string): MigrationBuilder<TId, T>
 
   /** Deletes a link the type no longer declares: its links and link edits. */
   removeLink(linkId: string): MigrationBuilder<TId, T>
 
-  /** Moves a property the type no longer declares to one it does, with its edit times. */
+  /** Moves what was written under a property the type no longer declares, or now computes, to one it does. */
   renameProperty(from: string, to: PropertyIdOf<T>): MigrationBuilder<TId, T>
 
   /** Gives a value to the objects created by actions that lack one. */

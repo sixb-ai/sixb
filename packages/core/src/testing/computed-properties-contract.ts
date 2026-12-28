@@ -324,7 +324,7 @@ export function runComputedPropertyCases<TStorage extends Storage>(
   )
 
   test(
-    `${name} computes the values actions and projections wrote until then`,
+    `${name} computes the values actions and projections wrote, once a migration removes the actions'`,
     async () => {
       await withRelease(written, async (storage) => {
         const line = client(storage, written).objects(Written)
@@ -352,7 +352,25 @@ export function runComputedPropertyCases<TStorage extends Storage>(
         await edits(storage, written, 2).commit([patch("p-1", { amount: "333" })])
         const end = await storage.events.end({ projectId: PROJECT })
 
-        expect(await deploy(storage, gross)).toMatchObject({
+        // `p-2` holds its projection's value only, which no migration has to let go.
+        const refused = await deploy(storage, gross).catch((error: Error) => error)
+        expect(String(refused)).toContain(
+          [
+            "✗ ComputedLine: 'amount' is now computed, and 3 objects hold a value written in it.",
+            "    Rename or remove it in a migration:",
+            '      defineMigration("computed-line-amount", ComputedLine).renameProperty("amount", "<new id>")',
+            '      defineMigration("computed-line-amount", ComputedLine).removeProperty("amount")',
+          ].join("\n")
+        )
+        expect(await amounts(storage)).toEqual({
+          "l-1": "999",
+          "l-2": "5",
+          "p-1": "333",
+          "p-2": "222",
+        })
+
+        const removes = defineMigration("line-amount", Gross).removeProperty("amount")
+        expect(await deploy(storage, gross, [removes])).toMatchObject({
           compute: ["amount", "discounted"],
           drop: ["amount"],
         })
@@ -376,11 +394,51 @@ export function runComputedPropertyCases<TStorage extends Storage>(
         }
         expect(await storage.events.end({ projectId: PROJECT })).toEqual(end)
 
-        // The next deploy finds the values current.
+        // The next deploy finds the values current, with the migration still there or not.
+        expect(await deploy(storage, gross, [removes])).toEqual({ compute: [], drop: [] })
         expect(await deploy(storage, gross)).toEqual({ compute: [], drop: [] })
         await edits(storage, gross, 3).commit([patch("p-1", { quantity: "3" })])
         expect((await amounts(storage))["p-1"]).toBe("21")
       })
+    },
+    TIMEOUT_MS
+  )
+
+  test(
+    `${name} replaces what only projections wrote without a migration, or moves it with one`,
+    async () => {
+      const kept = release(
+        defineObjectType({
+          id: "ComputedLine",
+          name: "Line",
+          properties: [
+            id,
+            quantity,
+            price,
+            discount,
+            temperature,
+            prop("written", "decimal", { nullable: true }),
+          ],
+          computed: ({ p }) => [computed("amount", p.quantity.times(p.price), { query: sorted })],
+        })
+      )
+      const moves = defineMigration("line-written", kept.Line)
+
+      for (const [migrations, moved] of [
+        [[], undefined],
+        [[moves.renameProperty("amount", "written" as never)], "111"],
+      ] as const) {
+        await withRelease(written, async (storage) => {
+          await publish(storage, written, 1, [row("p-1", "2", "7", "111")])
+          // An edit of another property holds none of it.
+          await edits(storage, written, 2).commit([patch("p-1", { discount: "1" })])
+
+          await deploy(storage, kept, migrations)
+          const properties = (await read(storage)).get("p-1")?.properties
+          expect(properties).toMatchObject({ amount: "14", discount: "1" })
+          expect(properties?.written).toBe(moved)
+        })
+      }
     },
     TIMEOUT_MS
   )
@@ -516,10 +574,9 @@ export function runComputedPropertyCases<TStorage extends Storage>(
         ],
         [
           filled,
-          defineMigration("line-written", filled.Line).fillProperty(
-            "written" as never,
-            ({ object }) => object.amount as never
-          ),
+          defineMigration("line-written", filled.Line)
+            .fillProperty("written" as never, ({ object }) => object.amount as never)
+            .removeProperty("amount"),
         ],
       ] as const
 
@@ -566,9 +623,11 @@ export function runComputedPropertyCases<TStorage extends Storage>(
   )
 
   test(
-    `${name} stops rather than lose values a declared rename can't keep`,
+    `${name} moves what was written, not what a formula wrote over it before the migration`,
     async () => {
-      const line = (computes: boolean) =>
+      // Removal proof: leave `staged` out of `renameProperty`'s store step, and `entered` takes the
+      // formula's values. `sixb dev` runs the code before its migration is written.
+      const kept = release(
         defineObjectType({
           id: "ComputedLine",
           name: "Line",
@@ -576,14 +635,68 @@ export function runComputedPropertyCases<TStorage extends Storage>(
             id,
             quantity,
             price,
-            prop("entered", "decimal", { nullable: true }),
-            ...(computes
-              ? [prop("noted", "decimal"), prop("typed", "decimal")]
-              : [prop("amount", "decimal", { nullable: true })]),
+            discount,
+            temperature,
+            prop("entered", "decimal", { nullable: true, query: sorted }),
           ],
-          computed: ({ p }) => (computes ? [computed("amount", p.quantity.times(p.price))] : []),
+          computed: ({ p }) => [computed("amount", p.quantity.times(p.price), { query: sorted })],
         })
-      const [both, computes] = [line(false), line(true)]
+      )
+      const line = { quantity: decimal("2"), price: decimal("10") }
+
+      await withRelease(written, async (storage) => {
+        const before = client(storage, written).objects(Written)
+        await before.upsert({ properties: { ...line, id: "l-1", amount: decimal("999") } })
+        await before.upsert({ properties: { ...line, id: "l-2" } })
+        await publish(storage, written, 1, [row("p-1", "2", "7", "111")])
+
+        const warn = spyOn(console, "warn").mockImplementation(() => {})
+        try {
+          await deploy(storage, kept, [], "dev")
+          expect(String(warn.mock.calls)).toContain("'amount' is now computed")
+        } finally {
+          warn.mockRestore()
+        }
+        await edits(storage, kept, 2).commit(
+          ["l-1", "l-2", "p-1"].map((lineId) => patch(lineId, { discount: "1" }))
+        )
+        expect(await amounts(storage)).toEqual({ "l-1": "20", "l-2": "20", "p-1": "14" })
+
+        await deploy(storage, kept, [
+          defineMigration("line-entered", kept.Line).renameProperty("amount", "entered" as never),
+        ])
+        const after = await read(storage)
+        expect(after.get("l-1")?.properties).toMatchObject({ amount: "20", entered: "999" })
+        expect(after.get("p-1")?.properties).toMatchObject({ amount: "14", entered: "111" })
+        // Nobody entered one: the formula's value isn't taken for it.
+        expect(after.get("l-2")?.properties).not.toHaveProperty("entered")
+      })
+    },
+    TIMEOUT_MS
+  )
+
+  test(
+    `${name} stops rather than lose written values no migration removes`,
+    async () => {
+      const entered = prop("entered", "decimal", { nullable: true })
+      const both = defineObjectType({
+        id: "ComputedLine",
+        name: "Line",
+        properties: [id, quantity, price, entered, prop("amount", "decimal", { nullable: true })],
+      })
+      const computes = defineObjectType({
+        id: "ComputedLine",
+        name: "Line",
+        properties: [
+          id,
+          quantity,
+          price,
+          entered,
+          prop("noted", "decimal"),
+          prop("typed", "decimal"),
+        ],
+        computed: ({ p }) => [computed("amount", p.quantity.times(p.price))],
+      })
       const lineRelease = (code: ObjectTypeWithPropertyTokens, migrations: MigrationDefinition[]) =>
         migrateStorage(storage, {
           projectId: PROJECT,
@@ -607,6 +720,7 @@ export function runComputedPropertyCases<TStorage extends Storage>(
 
         const move = defineMigration("line-entered", computes)
         for (const [migrations, message] of [
+          [[], "'amount' is now computed, and 1 object holds a value written in it."],
           [
             [move.renameProperty("amount", "entered")],
             "Migration 'line-entered' renames 'amount' to 'entered', which can't run: the stored ComputedLine already has 'entered'.",
@@ -626,8 +740,7 @@ export function runComputedPropertyCases<TStorage extends Storage>(
           expect((await read(storage)).get("l-1")?.properties.amount).toBe("999")
         }
 
-        // Without the rename, the formula replaces them.
-        await lineRelease(computes, [])
+        await lineRelease(computes, [move.removeProperty("amount")])
         expect((await read(storage)).get("l-1")?.properties.amount).toBe("30")
       } finally {
         await closeHosts(storage)
@@ -679,26 +792,33 @@ export function runComputedPropertyCases<TStorage extends Storage>(
   test(
     `${name} indexes again every object whose vector named a property now computed`,
     async () => {
-      const labelled = (computes: boolean) =>
-        defineObjectType({
-          id: "ComputedLine",
-          name: "Line",
-          properties: [
-            id,
-            prop("name", "string"),
-            prop("nick", "string"),
-            ...(computes ? [] : [prop("label", "string")]),
-          ],
-          computed: ({ p }) => (computes ? [computed("label", p.nick)] : []),
-          search: { vectors: { names: { source: ["name", "label"], model: embedding } } },
-        })
+      const names = [id, prop("name", "string"), prop("nick", "string")] as const
+      const search = {
+        vectors: { names: { source: ["name", "label"], model: embedding } },
+      } as const
+      const first = defineObjectType({
+        id: "ComputedLine",
+        name: "Line",
+        properties: [...names, prop("label", "string")],
+        search,
+      })
+      const second = defineObjectType({
+        id: "ComputedLine",
+        name: "Line",
+        properties: names,
+        computed: ({ p }) => [computed("label", p.nick)],
+        search,
+      })
       const storage = await provider.createStorage()
       try {
-        const [first, second] = [labelled(false), labelled(true)]
-        const migrate = (code: ObjectTypeWithPropertyTokens) =>
+        const migrate = (
+          code: ObjectTypeWithPropertyTokens,
+          migrations: MigrationDefinition[] = []
+        ) =>
           migrateStorage(storage, {
             projectId: PROJECT,
             ontology: ontologyOf(code),
+            migrations,
             ontologyShapes: "deploy",
           })
         await migrate(first)
@@ -708,7 +828,7 @@ export function runComputedPropertyCases<TStorage extends Storage>(
         await lines.upsert({ properties: { id: "l-2", name: "Bob" } })
         for (const lineId of ["l-1", "l-2"]) await lines.byId(lineId).vector("names").index()
 
-        await migrate(second)
+        await migrate(second, [defineMigration("line-label", second).removeProperty("label")])
         const due = await storage.ontology.vectorIndexing!.listDue({
           projectId: PROJECT,
           now: "2100-01-01T00:00:00.000Z",
@@ -734,9 +854,9 @@ export function runComputedPropertyCases<TStorage extends Storage>(
             id,
             prop("count", cubed ? integerEnum([2, 3]) : "integer", { required: true }),
           ],
-          computed: ({ p }) => [
-            computed("code", cubed ? p.count.times(p.count).times(p.count) : p.count.times(0)),
-          ],
+          computed: cubed
+            ? ({ p }) => [computed("code", p.count.times(p.count).times(p.count))]
+            : ({ p }) => [computed("code", p.count.times(0))],
         })
       const Coded = defineObjectType({
         id: "ComputedLine",
@@ -816,9 +936,9 @@ export function runComputedPropertyCases<TStorage extends Storage>(
           id: "ComputedLine",
           name: "Line",
           properties: [id, prop("count", "integer", { required: true })],
-          computed: ({ p }) => [
-            computed("total", squared ? p.count.times(p.count) : p.count.plus(1)),
-          ],
+          computed: squared
+            ? ({ p }) => [computed("total", p.count.times(p.count))]
+            : ({ p }) => [computed("total", p.count.plus(1))],
         })
       const [counted, squares] = [Count(false), Count(true)]
       const small = ontologyOf(counted)
@@ -866,14 +986,15 @@ function ontologyOf(type: ObjectTypeWithPropertyTokens): OntologyRegistry {
 async function deploy(
   storage: Storage,
   code: Release,
-  migrations: readonly MigrationDefinition[] = []
+  migrations: readonly MigrationDefinition[] = [],
+  mode: "deploy" | "dev" = "deploy"
 ) {
   const { shapes } = await migrateStorage(storage, {
     projectId: PROJECT,
     ontology: code.ontology,
     projections: code.projections,
     migrations,
-    ontologyShapes: "deploy",
+    ontologyShapes: mode,
   })
   return shapes?.types.find((type) => type.objectTypeId === LINE)?.recompute
 }
