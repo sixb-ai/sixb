@@ -1,6 +1,7 @@
 import { dirname, resolve } from "node:path"
 import { migrateStorage, type TypeShapeCheck } from "@sixb/core"
 import { getLakeRetentionRuntime, ingestStalledSince } from "@sixb/core/internal/runtime"
+import { undefinedGroupWarnings } from "@sixb/core/internal/security"
 import { applyTypeShapes, checkTypeShapes, inertMigrations } from "@sixb/core/internal/storage"
 import { countLostRuns } from "@sixb/core/internal/workers"
 import { workflowConcurrencyLimits } from "@sixb/core/internal/workflows"
@@ -130,6 +131,7 @@ async function probe(
           migrations: sixb.definitions.migrations.list(),
           ontology: sixb.definitions.ontology,
         }),
+        ...(await groupWarnings(sixb, health.storage.ok)),
         ...(await lakeWorkerWarnings(sixb, health.storage.ok)),
         ...(await lostRunWarnings(sixb, health.storage.ok)),
       ],
@@ -238,6 +240,18 @@ async function migrate(sixb: LoadedSixbHost): Promise<TypeShapeCheck | undefined
     })
   )
   return result.shapes
+}
+
+/** The groups objects still name and the code no longer defines, which no failure tells of. */
+async function groupWarnings(sixb: LoadedSixbHost, storageOk: boolean): Promise<readonly string[]> {
+  if (!storageOk) return []
+
+  return undefinedGroupWarnings({
+    projectId: sixb.id,
+    ontology: sixb.definitions.ontology,
+    groups: sixb.definitions.security,
+    storage: sixb.storage,
+  }).catch((error) => [`Could not read which groups objects name: ${errorMessage(error)}`])
 }
 
 /**

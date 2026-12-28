@@ -67,6 +67,13 @@ export interface ListObjectEditsInput {
   readonly limit: number
 }
 
+/** How many objects of a type name one group at one property, however deeply in its value. */
+export interface HeldGroup {
+  readonly propertyId: string
+  readonly groupId: string
+  readonly count: number
+}
+
 export interface OntologyTypeShapeStorage {
   /**
    * The first call of a recording transaction: waits while another one runs, so roles starting
@@ -94,6 +101,16 @@ export interface OntologyTypeShapeStorage {
     readonly linkIds: readonly string[]
     readonly seriesPropertyIds: readonly string[]
   }>
+
+  /**
+   * The groups the type's objects name at these `ref.group()` properties, by property then group
+   * id, whether the code still defines them or not. Reads every object of the type.
+   */
+  listHeldGroups(input: {
+    readonly projectId: string
+    readonly objectTypeId: string
+    readonly propertyIds: readonly string[]
+  }): Promise<readonly HeldGroup[]>
 
   /** A keyset page of the type's `create` and `patch` edits, by primary id. Deletes hold no values. */
   listEdits(input: ListObjectEditsInput): Promise<{

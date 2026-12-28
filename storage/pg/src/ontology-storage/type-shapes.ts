@@ -1,4 +1,5 @@
 import type {
+  HeldGroup,
   ListObjectEditsInput,
   OntologyTypeShapeStorage,
   StoredObjectEdit,
@@ -153,6 +154,43 @@ export class PgOntologyTypeShapeStorage implements OntologyTypeShapeStorage {
         linkIds: links.map((row) => row.link_id),
         seriesPropertyIds: series.map((row) => row.property_id),
       }
+    })
+  }
+
+  async listHeldGroups(input: {
+    readonly projectId: string
+    readonly objectTypeId: string
+    readonly propertyIds: readonly string[]
+  }): Promise<readonly HeldGroup[]> {
+    return this.runRootOperation(async (sql) => {
+      // Strict mode visits each value of the property once, where lax mode opens arrays twice.
+      const rows = await sql<
+        {
+          readonly property_id: string
+          readonly group_id: string
+          readonly count: string | number
+        }[]
+      >`
+        SELECT held.property_id COLLATE "C" AS property_id,
+          (part.ref ->> 'id') COLLATE "C" AS group_id,
+          count(DISTINCT objects.primary_id) AS count
+        FROM objects
+        CROSS JOIN jsonb_array_elements_text(${jsonParameter(sql, input.propertyIds)}) AS held(property_id)
+        CROSS JOIN LATERAL jsonb_path_query(
+          objects.properties -> held.property_id,
+          'strict $.** ? (@.type() == "object" && @.type == "group" && @.id.type() == "string")'
+        ) AS part(ref)
+        WHERE objects.project_id = ${input.projectId}
+          AND objects.object_type_id = ${input.objectTypeId}
+        GROUP BY 1, 2
+        ORDER BY 1, 2
+      `
+
+      return rows.map((row) => ({
+        propertyId: row.property_id,
+        groupId: row.group_id,
+        count: Number(row.count),
+      }))
     })
   }
 

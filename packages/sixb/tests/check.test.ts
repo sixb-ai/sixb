@@ -87,6 +87,20 @@ describe("sixb check", () => {
     expect(result.exitCode).toBe(0)
   })
 
+  // Renaming a group leaves the objects that name it behind, and no failure says so. Reproduce: drop
+  // `groupWarnings` from commands/check.ts.
+  test("names the objects left with a group the code no longer defines", async () => {
+    const result = await check("removed-group-project")
+    const output = result.output.replace(/[\s│]+/g, " ")
+
+    expect(output).toContain(
+      "Ticket.team: 2 objects name group 'field', which the project no longer defines."
+    )
+    expect(output).toContain("Ticket.sharedWith: 1 object names group 'field'")
+    expect(output).not.toContain("group 'support'")
+    expect(result.exitCode).toBe(0)
+  })
+
   // What an upgrade picks up. Reproduce: drop `lostRunWarnings` from commands/check.ts.
   test("counts the runs the orchestrator will end", async () => {
     lakeFixture.lostRuns = true

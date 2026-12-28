@@ -138,6 +138,7 @@ export type {
   WriteSourceChunkInput,
 } from "./sources"
 export type {
+  HeldGroup,
   ListObjectEditsInput,
   OntologyTypeShapeStorage,
   StoredObjectEdit,

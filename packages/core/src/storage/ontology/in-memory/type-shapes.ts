@@ -1,4 +1,5 @@
 import { projectionEntityKey } from "../../../materialization/refs"
+import { namedGroupIds } from "../../../ontology/group-ref"
 import {
   getInMemoryObjectMaterializerAdapter,
   type InMemoryObjectStorage,
@@ -8,6 +9,7 @@ import {
   type InMemoryTimeseriesStorage,
 } from "../../timeseries/store"
 import type {
+  HeldGroup,
   ListObjectEditsInput,
   OntologyTypeShapeStorage,
   StoredObjectEdit,
@@ -92,6 +94,32 @@ export class InMemoryOntologyTypeShapeStorage implements OntologyTypeShapeStorag
         linkIds: [...linkIds].sort(compare),
         seriesPropertyIds: [...seriesPropertyIds].sort(compare),
       }
+    })
+  }
+
+  async listHeldGroups(input: {
+    readonly projectId: string
+    readonly objectTypeId: string
+    readonly propertyIds: readonly string[]
+  }): Promise<readonly HeldGroup[]> {
+    return this.runRootOperation(() => {
+      const held: HeldGroup[] = []
+      for (const propertyId of [...new Set(input.propertyIds)].sort(compare)) {
+        const counts = new Map<string, number>()
+        getInMemoryObjectMaterializerAdapter(this.objects).visitExactObjects(
+          input.projectId,
+          input.objectTypeId,
+          (row) => {
+            for (const groupId of namedGroupIds(row.properties[propertyId])) {
+              counts.set(groupId, (counts.get(groupId) ?? 0) + 1)
+            }
+          }
+        )
+
+        const groups = [...counts].sort(([left], [right]) => compare(left, right))
+        held.push(...groups.map(([groupId, count]) => ({ propertyId, groupId, count })))
+      }
+      return held
     })
   }
 

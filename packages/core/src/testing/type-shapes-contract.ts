@@ -8,6 +8,7 @@ import {
   link,
   OntologyRegistry,
   prop,
+  ref,
   type Storage,
 } from ".."
 import { restoreTrustedPrimitiveExecutionScope } from "../execution/durable"
@@ -20,6 +21,7 @@ import {
   type ProjectionSourceEntry,
 } from "../materializer"
 import type { TypeShape } from "../ontology/type-shapes"
+import { defineGroup, SecurityRegistry } from "../security"
 import type { TypeShapeProbe } from "../storage/ontology"
 import { endTestProjectionRun, startTestProjectionRun } from "./projection-execution"
 
@@ -59,6 +61,11 @@ const Job = defineObjectType({
     prop("note", "string"),
     prop("crewLead", "string"),
     prop("temperature", "double", { mode: "telemetry" }),
+    prop("team", ref.group(), { nullable: true }),
+    prop("routing", {
+      type: "object",
+      properties: { watchers: { schema: { type: "array", items: ref.group() } } },
+    }),
   ],
   links: [
     link("crew", Technician, { cardinality: "many" }),
@@ -405,6 +412,38 @@ export function runTypeShapesContractSuite<TStorage extends Storage>(
     })
   })
 
+  test(`${name} counts the objects that name each group, at any depth`, async () => {
+    await withStorage(async (storage) => {
+      const group = (id: string) => ({ type: "group", id })
+      const held = (propertyIds: readonly string[], objectTypeId: string = Job.id) =>
+        storage.ontology.typeShapes.listHeldGroups({
+          projectId: PROJECT,
+          objectTypeId,
+          propertyIds,
+        })
+      expect(await held(["team", "routing"])).toEqual([])
+
+      await edits(storage).commit([
+        create("j1", {
+          team: group("support"),
+          // Named twice by one object, which counts once.
+          routing: { watchers: [group("field"), group("support"), group("field")] },
+        }),
+        create("j2", { team: group("support"), note: "group" }),
+        create("j3", { team: null, routing: { watchers: [] } }),
+      ])
+
+      expect(await held(["team", "routing"])).toEqual([
+        { propertyId: "routing", groupId: "field", count: 1 },
+        { propertyId: "routing", groupId: "support", count: 1 },
+        { propertyId: "team", groupId: "support", count: 2 },
+      ])
+      expect(await held(["team"])).toHaveLength(1)
+      expect(await held(["note"])).toEqual([])
+      expect(await held(["team"], Inspection.id)).toEqual([])
+    })
+  })
+
   test(`${name} finds a link in a link edit`, async () => {
     await withStorage(async (storage) => {
       await edits(storage).commit([create("j1", {}), technician("t1"), crew("j1", "t1")])
@@ -558,6 +597,7 @@ function createMaterializer(storage: Storage, at: string) {
     ontology,
     projections,
     storage,
+    groups: new SecurityRegistry({ groups: ["field", "support"].map((id) => defineGroup(id)) }),
     dependencies: {
       batching: { statePageRows: 1, planChunkRows: 1 },
       clock: () => new Date(at),
