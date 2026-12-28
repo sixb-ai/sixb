@@ -346,7 +346,8 @@ describe("migrations", () => {
         SIXB_SHAPES_MIGRATION: "removeGate",
       })
       expect(check.exitCode).toBe(STOP_FIRST)
-      expect(check.stdout).toContain("Ontology migrations will run")
+      expect(check.stdout).toContain("The deploy rewrites stored objects")
+      expect(check.stdout).toContain("Job: migration 'job-gate' applies")
 
       // Removal proof: drop `onMigrationRunStarted` from `migrationOptions` in `check.ts`; no
       // marker is written, and the SSH target would start the previous release again.
