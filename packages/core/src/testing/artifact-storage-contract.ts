@@ -1736,7 +1736,7 @@ export function runArtifactStorageContractSuite<TStorage extends ArtifactStorage
         expect(first).not.toHaveProperty("origin")
 
         // Its words replaced: the rest of it stays, resolved or not.
-        const edited = await artifacts.editComment({
+        const edited = await artifacts.updateComment({
           projectId,
           artifactId: "art_report",
           id: "cmt_b",
@@ -1748,7 +1748,7 @@ export function runArtifactStorageContractSuite<TStorage extends ArtifactStorage
           await artifacts.getComment({ projectId, artifactId: "art_report", id: "cmt_b" })
         ).toEqual(edited)
         expect(
-          await artifacts.editComment({
+          await artifacts.updateComment({
             projectId,
             artifactId: "art_report",
             id: "cmt_missing",

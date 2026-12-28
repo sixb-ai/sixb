@@ -881,7 +881,7 @@ export const AddArtifactCommentBodySchema = z.object({
   parentId: z.string().min(1).max(64).optional().describe("The comment it replies to"),
 })
 
-export const EditArtifactCommentBodySchema = AddArtifactCommentBodySchema.pick({ body: true })
+export const UpdateArtifactCommentBodySchema = AddArtifactCommentBodySchema.pick({ body: true })
 
 export const ResolveArtifactCommentBodySchema = z.object({
   resolved: z.boolean().default(true).describe("False opens it again"),

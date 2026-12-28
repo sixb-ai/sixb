@@ -91,7 +91,6 @@ import {
   DeleteArtifactCommentResponseSchema,
   DeleteArtifactResponseSchema,
   DeleteArtifactStateResponseSchema,
-  EditArtifactCommentBodySchema,
   FreezeArtifactBodySchema,
   PublishArtifactBodySchema,
   PublishedArtifactResponseSchema,
@@ -104,6 +103,7 @@ import {
   UnshareArtifactQuerySchema,
   UnshareArtifactResponseSchema,
   UpdateArtifactBodySchema,
+  UpdateArtifactCommentBodySchema,
 } from "../schemas/artifacts"
 import { FileContentQuerySchema, ShareGrantQuerySchema } from "../schemas/files"
 import { handleRouteError, parseOptionalInt, toIsoString } from "../utils/http"
@@ -1547,7 +1547,7 @@ export function registerArtifactRoutes(
       async (context) => {
         try {
           const { artifactId } = context.params
-          const comments = await requireRequestSixb(context).artifacts.listComments(artifactId)
+          const comments = await requireRequestSixb(context).artifacts.comments.list(artifactId)
           if (!comments) return await refusal(context, artifactId, context.set)
 
           const nameOf = commentAuthors(host, context)
@@ -1582,7 +1582,7 @@ export function registerArtifactRoutes(
         try {
           const body = AddArtifactCommentBodySchema.parse(context.body)
           const origin = await runTokenOrigin(host, context)
-          const comment = await requireRequestSixb(context).artifacts.addComment(
+          const comment = await requireRequestSixb(context).artifacts.comments.create(
             context.params.artifactId,
             {
               body: body.body,
@@ -1624,8 +1624,8 @@ export function registerArtifactRoutes(
       "/api/artifacts/:artifactId/comments/:commentId",
       async (context) => {
         try {
-          const { body } = EditArtifactCommentBodySchema.parse(context.body)
-          const comment = await requireRequestSixb(context).artifacts.editComment(
+          const body = UpdateArtifactCommentBodySchema.parse(context.body)
+          const comment = await requireRequestSixb(context).artifacts.comments.update(
             context.params.artifactId,
             context.params.commentId,
             body
@@ -1639,7 +1639,7 @@ export function registerArtifactRoutes(
       },
       {
         params: ArtifactCommentParamsSchema,
-        body: EditArtifactCommentBodySchema,
+        body: UpdateArtifactCommentBodySchema,
         response: {
           200: ArtifactCommentSchema,
           400: ArtifactErrorResponseSchema,
@@ -1648,12 +1648,12 @@ export function registerArtifactRoutes(
           501: ArtifactErrorResponseSchema,
         },
         detail: {
-          summary: "Edit an artifact's comment",
+          summary: "Update an artifact's comment",
           description:
             "Replaces the comment's words. Only the member who wrote it may: anyone else, whoever may update the artifact included, is refused with 403 not_allowed, as is every guest. A comment the Agent wrote is not edited.",
           tags: [OPENAPI_TAGS.artifactComments.name],
-          operationId: "editArtifactComment",
-          security: accessTokenSecurityRequirement("editArtifactComment"),
+          operationId: "updateArtifactComment",
+          security: accessTokenSecurityRequirement("updateArtifactComment"),
         },
       }
     )
@@ -1662,11 +1662,11 @@ export function registerArtifactRoutes(
       async (context) => {
         try {
           const body = ResolveArtifactCommentBodySchema.parse(context.body ?? {})
-          const comment = await requireRequestSixb(context).artifacts.resolveComment(
-            context.params.artifactId,
-            context.params.commentId,
-            body.resolved
-          )
+          const { artifactId, commentId } = context.params
+          const { comments } = requireRequestSixb(context).artifacts
+          const comment = body.resolved
+            ? await comments.resolve(artifactId, commentId)
+            : await comments.reopen(artifactId, commentId)
           return ArtifactCommentSchema.parse(
             await commentBody(comment, commentAuthors(host, context))
           )
@@ -1698,7 +1698,7 @@ export function registerArtifactRoutes(
       "/api/artifacts/:artifactId/comments/:commentId",
       async (context) => {
         try {
-          await requireRequestSixb(context).artifacts.deleteComment(
+          await requireRequestSixb(context).artifacts.comments.delete(
             context.params.artifactId,
             context.params.commentId
           )

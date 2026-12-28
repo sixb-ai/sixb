@@ -753,7 +753,7 @@ export const SIXB_API_ROUTES: readonly SixbApiRoute[] = [
     sharedSession: true,
   },
   {
-    operationId: "editArtifactComment",
+    operationId: "updateArtifactComment",
     method: "PATCH",
     path: "/api/artifacts/:artifactId/comments/:commentId",
     accessToken: true,

@@ -51,39 +51,43 @@ export interface ArtifactCommentInput {
  */
 export type ArtifactCommentPlaceInput = Partial<Omit<ArtifactCommentAnchor, "offset">>
 
-/** The comment methods of the artifacts runtime. */
+/** The comments on the artifacts the caller reaches. */
 export interface ArtifactCommentsRuntime {
   /**
    * Every comment and reply the caller reads, oldest first: a shared link's guest, only its link's
    * threads. `null` when the caller cannot read the artifact.
    */
-  listComments(artifactId: string): Promise<ArtifactCommentRecord[] | null>
+  list(artifactId: string): Promise<ArtifactCommentRecord[] | null>
+  /** One comment, or reply, among those `list` returns; `null` for any other. */
+  getById(artifactId: string, commentId: string): Promise<ArtifactCommentRecord | null>
   /**
    * Adds a comment, or a reply, authored by the caller, who must read the artifact. A shared link's
    * guest writes it under the name they gave, and is refused with `name_required` until they give
    * one. Throws `invalid_comment` for words or an anchor that will not do, `comment_not_found` for
    * a reply to no comment the caller reads, and `comments_full`.
    */
-  addComment(artifactId: string, input: ArtifactCommentInput): Promise<ArtifactCommentRecord>
+  create(artifactId: string, input: ArtifactCommentInput): Promise<ArtifactCommentRecord>
   /**
    * Replaces a comment's words, by whoever wrote them: anyone else, whoever may change the artifact
    * included, is refused with `not_allowed`, as is every guest, and the author of a comment the
    * Agent wrote for them. The same words change nothing. Throws `invalid_comment` for words that
    * will not do, and `comment_not_found`.
    */
-  editComment(artifactId: string, commentId: string, body: string): Promise<ArtifactCommentRecord>
-  /**
-   * Marks a comment resolved, or opens it again. Its author or whoever may change the artifact
-   * may: anyone else, and every guest, is refused with `not_allowed`, or `comment_not_found` for a
-   * guest's comment they do not read.
-   */
-  resolveComment(
+  update(
     artifactId: string,
     commentId: string,
-    resolved?: boolean
+    input: Pick<ArtifactCommentInput, "body">
   ): Promise<ArtifactCommentRecord>
-  /** Deletes a comment and its replies, as `resolveComment` allows. */
-  deleteComment(artifactId: string, commentId: string): Promise<void>
+  /**
+   * Marks a comment resolved. Its author or whoever may change the artifact may: anyone else, and
+   * every guest, is refused with `not_allowed`, or `comment_not_found` for a comment they do not
+   * read.
+   */
+  resolve(artifactId: string, commentId: string): Promise<ArtifactCommentRecord>
+  /** Opens a resolved comment again, as `resolve` allows. */
+  reopen(artifactId: string, commentId: string): Promise<ArtifactCommentRecord>
+  /** Deletes a comment and its replies, as `resolve` allows. */
+  delete(artifactId: string, commentId: string): Promise<void>
 }
 
 /** An element's address, as `boardElements` writes it, and the longest one a comment keeps. */
@@ -153,16 +157,23 @@ export function createArtifactCommentsRuntime(input: {
     return reached
   }
 
-  /**
-   * A comment the caller reads, with its thread, and whether they wrote it. One in a thread they do
-   * not read is missing; a caller who manages none, as a guest, is refused.
-   */
-  const found = async (artifactId: string, commentId: string) => {
-    const { access } = await readable(artifactId)
+  /** A comment with its thread; null when there is none, or in a thread the caller does not read. */
+  const find = async (artifactId: string, commentId: string) => {
     const comment = await input.storage().getComment({ projectId, artifactId, id: commentId })
     const thread = comment ? await threadOf(comment) : null
-    if (!comment || !reads(thread)) throw commentNotFound(artifactId, commentId)
+    return comment && reads(thread) ? { comment, thread } : null
+  }
 
+  /**
+   * A comment the caller is about to change, with its thread, and whether they wrote it. One they
+   * do not read is missing; a caller who manages none, as a guest, is refused.
+   */
+  const changeable = async (artifactId: string, commentId: string) => {
+    const { access } = await readable(artifactId)
+    const found = await find(artifactId, commentId)
+    if (!found) throw commentNotFound(artifactId, commentId)
+
+    const { comment, thread } = found
     const manager = input.manager()
     const authored = comment.author.type !== "guest" && principalsEqual(comment.author, manager)
     return { access, comment, thread, authored }
@@ -170,7 +181,7 @@ export function createArtifactCommentsRuntime(input: {
 
   /** A comment the caller may resolve or delete: theirs, or one on an artifact they may change. */
   const managed = async (artifactId: string, commentId: string) => {
-    const { access, comment, thread, authored } = await found(artifactId, commentId)
+    const { access, comment, thread, authored } = await changeable(artifactId, commentId)
 
     // A guest's comment is managed by those who may change the artifact, never by a guest.
     const changes = access === "owner" || access === "update"
@@ -183,8 +194,27 @@ export function createArtifactCommentsRuntime(input: {
     return { comment, thread }
   }
 
+  /** Marks a comment resolved now, by the caller, or opens it again. */
+  const mark = async (artifactId: string, commentId: string, action: "resolved" | "reopened") => {
+    const { thread } = await managed(artifactId, commentId)
+    const by = input.manager()
+    const marked = await write(
+      (comments) =>
+        comments.resolveComment({
+          projectId,
+          artifactId,
+          id: commentId,
+          resolved: action === "resolved" ? { at: new Date(), by } : null,
+        }),
+      (comment) => comment && artifactCommentedEvent(comment, threadLink(thread), action)
+    )
+    if (!marked) throw commentNotFound(artifactId, commentId)
+
+    return marked
+  }
+
   return {
-    async listComments(artifactId) {
+    async list(artifactId) {
       const reached = await input.reach(artifactId)
       if (!reached || reached.access === "none") return null
 
@@ -199,7 +229,14 @@ export function createArtifactCommentsRuntime(input: {
       return comments.filter((comment) => threads.has(comment.parentId ?? comment.id))
     },
 
-    async addComment(artifactId, comment) {
+    async getById(artifactId, commentId) {
+      const reached = await input.reach(artifactId)
+      if (!reached || reached.access === "none") return null
+
+      return (await find(artifactId, commentId))?.comment ?? null
+    },
+
+    async create(artifactId, comment) {
       const { artifact } = await readable(artifactId)
       const author = await input.author()
       const storage = input.storage()
@@ -238,18 +275,18 @@ export function createArtifactCommentsRuntime(input: {
       }
     },
 
-    async editComment(artifactId, commentId, words) {
-      const { comment, thread, authored } = await found(artifactId, commentId)
+    async update(artifactId, commentId, change) {
+      const { comment, thread, authored } = await changeable(artifactId, commentId)
       if (!authored || comment.origin) {
         throw new ArtifactRequestError("not_allowed", "[Sixb] Only who wrote a comment edits it.")
       }
 
-      const body = checkBody(words)
+      const body = checkBody(change.body)
       if (body === comment.body) return comment
 
       const edited = await write(
         (comments) =>
-          comments.editComment({
+          comments.updateComment({
             projectId,
             artifactId,
             id: commentId,
@@ -263,27 +300,11 @@ export function createArtifactCommentsRuntime(input: {
       return edited
     },
 
-    async resolveComment(artifactId, commentId, resolved = true) {
-      const { thread } = await managed(artifactId, commentId)
-      const manager = input.manager()
-      const changed = await write(
-        (comments) =>
-          comments.resolveComment({
-            projectId,
-            artifactId,
-            id: commentId,
-            resolved: resolved ? { at: new Date(), by: manager } : null,
-          }),
-        (comment) =>
-          comment &&
-          artifactCommentedEvent(comment, threadLink(thread), resolved ? "resolved" : "reopened")
-      )
-      if (!changed) throw commentNotFound(artifactId, commentId)
+    resolve: (artifactId, commentId) => mark(artifactId, commentId, "resolved"),
 
-      return changed
-    },
+    reopen: (artifactId, commentId) => mark(artifactId, commentId, "reopened"),
 
-    async deleteComment(artifactId, commentId) {
+    async delete(artifactId, commentId) {
       const { comment, thread } = await managed(artifactId, commentId)
       const deleted = await write(
         (comments) => comments.deleteComment({ projectId, artifactId, id: commentId }),

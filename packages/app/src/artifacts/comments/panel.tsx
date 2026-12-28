@@ -35,6 +35,7 @@ import { IconButton, SidePanel } from "../side-panel"
 import { useWhen } from "../use-when"
 import {
   type ArtifactComment,
+  type ArtifactComments,
   CommentActionError,
   type CommentAuthor,
   type CommentThread,
@@ -55,29 +56,24 @@ import { CommentComposer } from "./composer"
 export type CommentFilter = "open" | "resolved"
 
 export function CommentsPanel({
+  comments,
   threads,
-  loading,
-  failed,
   filter,
   active,
   where,
   emptyHint,
   nameOf,
-  canManage,
-  canEdit,
   onFilter,
   onActivate,
-  onReply,
-  onEdit,
-  onResolve,
-  onDelete,
+  onLeave,
   onSend,
   onClose,
   inline = false,
 }: {
+  /** What each action in the panel changes. */
+  readonly comments: ArtifactComments
+  /** The threads, in the order the artifact's kind lists them. */
   readonly threads: readonly CommentThread[]
-  readonly loading: boolean
-  readonly failed: boolean
   readonly filter: CommentFilter
   readonly active: string | null
   /** Where a thread is, as its artifact's kind says it. */
@@ -85,14 +81,10 @@ export function CommentsPanel({
   /** How to leave the first comment, under the empty list. */
   readonly emptyHint: ReactNode
   readonly nameOf: (comment: ArtifactComment) => CommentAuthor | null
-  readonly canManage: (comment: ArtifactComment) => boolean
-  readonly canEdit: (comment: ArtifactComment) => boolean
   readonly onFilter: (filter: CommentFilter) => void
   readonly onActivate: (id: string) => void
-  readonly onReply: (thread: CommentThread, body: string) => Promise<void>
-  readonly onEdit: (comment: ArtifactComment, body: string) => Promise<void>
-  readonly onResolve: (thread: CommentThread, resolved: boolean) => Promise<void>
-  readonly onDelete: (thread: CommentThread) => Promise<void>
+  /** A thread left those listed: resolved, or deleted. */
+  readonly onLeave: (thread: CommentThread) => void
   /** Puts these threads in the message to the Agent; none where there is no conversation. */
   readonly onSend: ((threads: readonly CommentThread[]) => void) | null
   readonly onClose: () => void
@@ -107,6 +99,7 @@ export function CommentsPanel({
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set())
   const [sent, setSent] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
+  const { loading, failed } = comments
 
   // Guests reach the artifact once one has commented: the team's own threads then say so. A guest
   // is listed no thread of the team's.
@@ -127,13 +120,23 @@ export function CommentsPanel({
     return () => window.clearTimeout(timer)
   }, [sent])
 
-  const act = async (action: () => Promise<void>) => {
+  const act = async (action: () => Promise<unknown>) => {
     setFailure(null)
     try {
       await action()
     } catch (error) {
       setFailure(messages.failures[error instanceof CommentActionError ? error.failure : "failed"])
     }
+  }
+
+  const resolve = async (thread: CommentThread) => {
+    await comments.resolve(thread.comment.id)
+    onLeave(thread)
+  }
+
+  const remove = async (thread: CommentThread) => {
+    await comments.delete(thread.comment.id)
+    onLeave(thread)
   }
 
   const send = () => {
@@ -242,8 +245,7 @@ export function CommentsPanel({
                     : null
                 }
                 internal={guestsHere && thread.comment.author.type !== "guest"}
-                manages={canManage(thread.comment)}
-                canEdit={canEdit}
+                comments={comments}
                 onChoose={(next) =>
                   setChosen((current) => {
                     const updated = new Set(current)
@@ -253,10 +255,9 @@ export function CommentsPanel({
                   })
                 }
                 onActivate={() => onActivate(thread.comment.id)}
-                onReply={(body) => onReply(thread, body)}
-                onEdit={onEdit}
-                onResolve={(next) => act(() => onResolve(thread, next))}
-                onDelete={() => act(() => onDelete(thread))}
+                onResolve={() => act(() => resolve(thread))}
+                onReopen={() => act(() => comments.reopen(thread.comment.id))}
+                onDelete={() => act(() => remove(thread))}
               />
             ))}
           </ul>
@@ -307,13 +308,11 @@ function ThreadCard({
   nameOf,
   guest,
   internal,
-  manages,
-  canEdit,
+  comments,
   onChoose,
   onActivate,
-  onReply,
-  onEdit,
   onResolve,
+  onReopen,
   onDelete,
 }: {
   readonly thread: CommentThread
@@ -326,13 +325,11 @@ function ThreadCard({
   readonly guest: string | null
   /** The team's own thread, on an artifact guests comment on. */
   readonly internal: boolean
-  readonly manages: boolean
-  readonly canEdit: (comment: ArtifactComment) => boolean
+  readonly comments: ArtifactComments
   readonly onChoose: (chosen: boolean) => void
   readonly onActivate: () => void
-  readonly onReply: (body: string) => Promise<void>
-  readonly onEdit: (comment: ArtifactComment, body: string) => Promise<void>
-  readonly onResolve: (resolved: boolean) => Promise<void>
+  readonly onResolve: () => Promise<void>
+  readonly onReopen: () => Promise<void>
   readonly onDelete: () => Promise<void>
 }) {
   const messages = useArtifactMessages().comments
@@ -355,7 +352,7 @@ function ThreadCard({
     nameOf,
     editing: editing === each.id,
     onSave: async (body: string) => {
-      await onEdit(each, body)
+      await comments.update(each.id, { body })
       setEditing(null)
     },
     onCancel: () => setEditing(null),
@@ -407,17 +404,17 @@ function ThreadCard({
             >
               {where}
             </button>
-            {manages ? (
+            {comments.can.manage(comment) ? (
               <div className="-mt-1 -mr-1 flex shrink-0 items-center opacity-100 transition-opacity @3xl:opacity-0 @3xl:group-focus-within:opacity-100 @3xl:group-hover:opacity-100 @3xl:group-data-[active]:opacity-100">
                 <IconButton
                   label={resolved ? messages.reopen : messages.resolve}
-                  onClick={() => void onResolve(!resolved)}
+                  onClick={() => void (resolved ? onReopen() : onResolve())}
                 >
                   {resolved ? <RotateCcw /> : <Check />}
                 </IconButton>
                 <CommentMenu
                   editing={editing === comment.id}
-                  onEdit={canEdit(comment) ? () => setEditing(comment.id) : null}
+                  onEdit={comments.can.edit(comment) ? () => setEditing(comment.id) : null}
                   onDelete={() => setConfirming(true)}
                 />
               </div>
@@ -429,7 +426,7 @@ function ThreadCard({
             <div key={reply.id} className="mt-2.5 border-l-2 border-border/70 pl-2.5">
               <Message
                 {...message(reply)}
-                {...(canEdit(reply)
+                {...(comments.can.edit(reply)
                   ? {
                       actions: (
                         <CommentMenu
@@ -463,7 +460,7 @@ function ThreadCard({
                   ) : undefined
                 }
                 onSubmit={async (body) => {
-                  await onReply(body)
+                  await comments.create({ body, parentId: comment.id })
                   setReplying(false)
                 }}
                 onCancel={() => setReplying(false)}

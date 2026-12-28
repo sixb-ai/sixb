@@ -78099,10 +78099,10 @@
     },
     "/api/artifacts/{artifactId}/comments/{commentId}": {
       "patch": {
-        "summary": "Edit an artifact's comment",
+        "summary": "Update an artifact's comment",
         "description": "Replaces the comment's words. Only the member who wrote it may: anyone else, whoever may update the artifact included, is refused with 403 not_allowed, as is every guest. A comment the Agent wrote is not edited.",
         "tags": ["Artifact Comments"],
-        "operationId": "editArtifactComment",
+        "operationId": "updateArtifactComment",
         "security": [
           {
             "sixbCsrf": []

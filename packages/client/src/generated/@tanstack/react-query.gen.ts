@@ -47,7 +47,6 @@ import {
   disableAuthServiceAccount,
   disconnectConnectorConnection,
   editAgentThreadMessage,
-  editArtifactComment,
   exchangeDeviceAuthorization,
   exchangeSharedAccess,
   existsObjects,
@@ -250,6 +249,7 @@ import {
   updateAgentThreadInboxItem,
   updateAiLimitPolicy,
   updateArtifact,
+  updateArtifactComment,
   updateAuthMemberGroups,
   updateAuthProfile,
   uploadFileContent,
@@ -368,9 +368,6 @@ import type {
   EditAgentThreadMessageData,
   EditAgentThreadMessageError,
   EditAgentThreadMessageResponse,
-  EditArtifactCommentData,
-  EditArtifactCommentError,
-  EditArtifactCommentResponse,
   ExchangeDeviceAuthorizationData,
   ExchangeDeviceAuthorizationResponse,
   ExchangeSharedAccessData,
@@ -955,6 +952,9 @@ import type {
   UpdateAiLimitPolicyData,
   UpdateAiLimitPolicyError,
   UpdateAiLimitPolicyResponse,
+  UpdateArtifactCommentData,
+  UpdateArtifactCommentError,
+  UpdateArtifactCommentResponse,
   UpdateArtifactData,
   UpdateArtifactError,
   UpdateArtifactResponse,
@@ -7308,24 +7308,24 @@ export const deleteArtifactCommentMutation = (
 }
 
 /**
- * Edit an artifact's comment
+ * Update an artifact's comment
  *
  * Replaces the comment's words. Only the member who wrote it may: anyone else, whoever may update the artifact included, is refused with 403 not_allowed, as is every guest. A comment the Agent wrote is not edited.
  */
-export const editArtifactCommentMutation = (
-  options?: Partial<Options<EditArtifactCommentData>>
+export const updateArtifactCommentMutation = (
+  options?: Partial<Options<UpdateArtifactCommentData>>
 ): UseMutationOptions<
-  EditArtifactCommentResponse,
-  EditArtifactCommentError,
-  Options<EditArtifactCommentData>
+  UpdateArtifactCommentResponse,
+  UpdateArtifactCommentError,
+  Options<UpdateArtifactCommentData>
 > => {
   const mutationOptions: UseMutationOptions<
-    EditArtifactCommentResponse,
-    EditArtifactCommentError,
-    Options<EditArtifactCommentData>
+    UpdateArtifactCommentResponse,
+    UpdateArtifactCommentError,
+    Options<UpdateArtifactCommentData>
   > = {
     mutationFn: async (fnOptions) => {
-      const { data } = await editArtifactComment({
+      const { data } = await updateArtifactComment({
         ...options,
         ...fnOptions,
         throwOnError: true,
