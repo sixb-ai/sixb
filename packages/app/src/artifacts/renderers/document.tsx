@@ -188,7 +188,7 @@ function SectionAnchor({
       title={label}
       data-copied={copied ? "" : undefined}
       onClick={() => {
-        copy(
+        void copy(
           artifactLink(
             {
               type: "artifact",

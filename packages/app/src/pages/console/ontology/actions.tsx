@@ -157,7 +157,7 @@ function ActionDefinitionsTab() {
     ...listActionRunsOptions({ query: { limit: "50", order: "desc" } }),
     refetchInterval: RUN_HISTORY_REFETCH_MS,
   })
-  const actions = actionsQuery.data ?? []
+  const actions = useMemo(() => actionsQuery.data ?? [], [actionsQuery.data])
   const [searchParams, setSearchParams] = useSearchParams()
   const query = searchParams.get("q") ?? ""
   const scope =

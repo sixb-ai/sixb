@@ -59,7 +59,7 @@ export function MemoryHistory({
     placeholderData: keepPreviousData,
     retry: false,
   })
-  const revisions = historyQuery.data?.revisions ?? []
+  const revisions = useMemo(() => historyQuery.data?.revisions ?? [], [historyQuery.data])
   const open = revisions.find((revision) => revision.revision === chosen) ?? revisions[0] ?? null
   const days = useMemo(() => {
     const groups: { label: string; revisions: Revision[] }[] = []

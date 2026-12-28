@@ -112,12 +112,13 @@ export function VideoPlayer({
   // Once the runtime has built its timeline, the video goes where it opens. Opened at its start,
   // it shows its poster instead of a first frame its opening has not come into yet.
   const started = useRef<number | null>(null)
+  const { phase, seek, cue } = playback
   useEffect(() => {
-    if (playback.phase !== "ready" || started.current === attempt) return
+    if (phase !== "ready" || started.current === attempt) return
     started.current = attempt
-    if (resumeAt.current > 0) playback.seek(resumeAt.current)
-    else if (!begun) playback.cue(videoPosterMs(outline) / 1000)
-  }, [playback.phase, playback.seek, playback.cue, attempt, begun, outline])
+    if (resumeAt.current > 0) seek(resumeAt.current)
+    else if (!begun) cue(videoPosterMs(outline) / 1000)
+  }, [phase, seek, cue, attempt, begun, outline])
 
   // A frame that loaded, but whose runtime never built the timeline, failed to start.
   useEffect(() => {
@@ -315,7 +316,7 @@ export function VideoPlayer({
       ? null
       : () => {
           const seconds = Math.round(playback.time * 10) / 10
-          copy(
+          void copy(
             artifactLink(
               {
                 type: "artifact",

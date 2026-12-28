@@ -49,8 +49,9 @@ export function usePreview(version: ArtifactVersion, outline: VideoOutline, star
   if (playback.phase !== "ready") reloading.current = true
   else if (!reloading.current) resumeAt.current = playback.time
   const resumed = useRef<number | null>(null)
+  const { phase, seek: seekTo, cue, duration } = playback
   useEffect(() => {
-    if (playback.phase !== "ready" || resumed.current === version.revision) return
+    if (phase !== "ready" || resumed.current === version.revision) return
     // Until the new frame has loaded, "ready" is the last frame's.
     if (!reloading.current) return
     reloading.current = false
@@ -58,18 +59,18 @@ export function usePreview(version: ArtifactVersion, outline: VideoOutline, star
     resumed.current = version.revision
     // The first load shows the video's poster, as the player opens on it, unless the playhead is
     // somewhere already: the picture then shows the instant it says.
-    if (first && resumeAt.current === 0) playback.cue(videoPosterMs(outline) / 1000)
-    else playback.seek(Math.min(resumeAt.current, playback.duration))
-  }, [playback.phase, playback.seek, playback.cue, playback.duration, version.revision, outline])
+    if (first && resumeAt.current === 0) cue(videoPosterMs(outline) / 1000)
+    else seekTo(Math.min(resumeAt.current, duration))
+  }, [phase, seekTo, cue, duration, version.revision, outline])
 
   // While a frame loads, the playhead stays where the reader is: the frame's first reports are its
   // own start, and a seek it was not listening for yet is made once it is.
   const seek = useCallback(
-    (seconds: number, mode?: Parameters<typeof playback.seek>[1]) => {
+    (seconds: number, mode?: Parameters<typeof seekTo>[1]) => {
       if (reloading.current) resumeAt.current = Math.max(0, seconds)
-      playback.seek(seconds, mode)
+      seekTo(seconds, mode)
     },
-    [playback.seek]
+    [seekTo]
   )
   const shownPlayback: Playback = {
     ...playback,

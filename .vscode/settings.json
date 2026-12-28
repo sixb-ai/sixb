@@ -1,26 +1,6 @@
 {
-  "editor.defaultFormatter": "biomejs.biome",
-  "editor.formatOnSave": true,
-  "editor.codeActionsOnSave": {
-    "source.organizeImports.biome": "explicit",
-    "source.fixAll.biome": "explicit"
-  },
-  "biome.enabled": true,
-  "[typescript]": {
-    "editor.defaultFormatter": "biomejs.biome"
-  },
-  "[typescriptreact]": {
-    "editor.defaultFormatter": "biomejs.biome"
-  },
-  "[javascript]": {
-    "editor.defaultFormatter": "biomejs.biome"
-  },
-  "[json]": {
-    "editor.defaultFormatter": "biomejs.biome"
-  },
-  "[css]": {
-    "editor.defaultFormatter": "vscode.css-language-features"
-  },
+  // `bun fmt` and `bun lint` have no editor extension. Run `bun run check:fix` before you commit.
+  "editor.formatOnSave": false,
   "typescript.preferences.importModuleSpecifierEnding": "js",
   "js/ts.tsdk.path": "node_modules/typescript/lib"
 }

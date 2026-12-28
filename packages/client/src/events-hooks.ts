@@ -58,7 +58,7 @@ export function useEvents<TEvent extends SixbEvent>(
   // Re-subscribe only when the serialized filter spec (or a transport option)
   // changes; the builder and handler are read through refs, so identity churn
   // on every render never tears the socket down.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: irKey is the reactive proxy for builder.ir, read via builderRef
+  // irKey is the reactive proxy for builder.ir, read via builderRef.
   useEffect(() => {
     if (!enabled) {
       setState(DISCONNECTED)
@@ -116,7 +116,7 @@ export function useLatest(
 
   // Drop the accumulator when the scope changes or the hook is disabled, so a
   // re-scoped builder never shows stale "live" values from the previous scope.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: irKey is the reactive proxy for builder.ir
+  // irKey is the reactive proxy for builder.ir.
   useEffect(() => {
     setValues({})
   }, [irKey, enabled])
@@ -144,7 +144,7 @@ export function useLatestByObject(
 
   // Drop the accumulator when the scope changes or the hook is disabled; without
   // this `byObject` grows unbounded across navigation and keeps stale objects.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: irKey is the reactive proxy for builder.ir
+  // irKey is the reactive proxy for builder.ir.
   useEffect(() => {
     setByObject({})
   }, [irKey, enabled])

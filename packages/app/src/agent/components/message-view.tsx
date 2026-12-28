@@ -166,7 +166,7 @@ function CollapsibleUserBubble({
   }, [])
 
   // Measure before paint whenever the text changes so long messages never flash full-height.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: text changes alter wrapped scrollHeight
+  // Text changes alter wrapped scrollHeight.
   useLayoutEffect(measure, [text, measure])
 
   useEffect(() => {
@@ -281,9 +281,9 @@ function UserMessage({
 
   // A message the turn just read comes from the tray into its place; its saved copy, which keeps
   // the row, stays put.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only as it first appears
   useLayoutEffect(() => {
     if (message.status === "streaming" && ref.current) riseFromTray(ref.current, message.key)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only as it first appears
   }, [])
 
   const [copied, setCopied] = useState(false)
@@ -478,7 +478,7 @@ function UserMessageEditor({
     return () => cancelAnimationFrame(frame)
   }, [])
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure height whenever the text changes
+  // Re-measure height whenever the text changes.
   useLayoutEffect(() => {
     const el = textareaRef.current
     if (!el) return

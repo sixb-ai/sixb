@@ -418,7 +418,7 @@ export function createGate() {
   const released = new Promise<void>((resolve) => (release = resolve))
   const entered = new Promise<void>((resolve) => (enter = resolve))
   const wait: PromiseLike<void> = {
-    // biome-ignore lint/suspicious/noThenProperty: awaiting the gate is how a call reports entry.
+    // eslint-disable-next-line unicorn/no-thenable -- awaiting the gate is how a call reports entry.
     then(onFulfilled, onRejected) {
       enter()
       return released.then(onFulfilled, onRejected)

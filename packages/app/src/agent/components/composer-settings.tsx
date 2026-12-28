@@ -215,13 +215,13 @@ function ModelSection({
   const listId = `${groupId}-list`
 
   // A long list opens on the chosen model, with its thinking in view.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: once, when the menu opens
   useEffect(() => {
     document
       .getElementById(listId)
       ?.querySelector("[aria-checked=true]")
       ?.closest("[data-model-choice]")
       ?.scrollIntoView({ block: "nearest" })
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the menu opens
   }, [])
 
   const entries = useMemo((): ModelEntry[] => {

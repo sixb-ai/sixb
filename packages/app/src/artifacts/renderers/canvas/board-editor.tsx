@@ -423,6 +423,8 @@ function ElementTools({
   // push the toolbar past it.
   const toolbar = useRef<HTMLDivElement | null>(null)
   const [width, setWidth] = useState(0)
+  // Measured after every render: what the toolbar shows changes with the element selected.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {
     setWidth(toolbar.current?.offsetWidth ?? 0)
   })

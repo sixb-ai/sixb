@@ -13,7 +13,7 @@ import {
 } from "@sixb/ui/components"
 import { cn } from "@sixb/ui/lib/utils"
 import { Check, Plus } from "lucide-react"
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { useProjectGroups } from "../../../project-groups"
 import { formatCount, formatValue } from "../lib/format-value"
 import {
@@ -53,7 +53,10 @@ export function ObjectFilterPopover({
   const { groups } = useProjectGroups(properties.some(namesGroups))
   const [propertyId, setPropertyId] = useState(properties[0]?.id ?? "")
   const selectedProperty = properties.find((property) => property.id === propertyId)
-  const operatorOptions = selectedProperty ? getOperatorsForProperty(selectedProperty) : []
+  const operatorOptions = useMemo(
+    () => (selectedProperty ? getOperatorsForProperty(selectedProperty) : []),
+    [selectedProperty]
+  )
   const [operator, setOperator] = useState<QueryFilterOperator>(operatorOptions[0] ?? "eq")
   const [rawValue, setRawValue] = useState("")
 

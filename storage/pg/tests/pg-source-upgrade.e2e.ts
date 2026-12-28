@@ -166,7 +166,9 @@ test("the candidates an old worker left after the migration go too", async () =>
       SELECT id, 'object', 'Device', 'late', '{"properties":{}}' FROM root`
   }
 
-  while ((await storage.ontology.sources.purgeRetired({ projectId: "p", limit: 100 })) > 0) {}
+  while ((await storage.ontology.sources.purgeRetired({ projectId: "p", limit: 100 })) > 0) {
+    // Purges a batch at a time.
+  }
 
   const versions = await sql`SELECT dataset_version_id AS version FROM ontology_sources ORDER BY 1`
   expect(versions.map((row) => row.version)).toEqual(["v2", "v3"])

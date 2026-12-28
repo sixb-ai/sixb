@@ -47,7 +47,7 @@ export function AgentChatPage({
   const normalizedRouteBase = normalizeRouteBase(routeBase)
   // The open artifact lives in `?artifact=&v=&part=`, so a reload or a shared link lands on it.
   const searchKey = searchParams.toString()
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the key stands for the parameters.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the key stands for the parameters.
   const artifactTarget = useMemo(() => artifactTargetFromSearch(searchParams), [searchKey])
   const onArtifactTargetChange = useCallback(
     (target: ArtifactTarget | null, options?: { readonly replace?: boolean }) => {

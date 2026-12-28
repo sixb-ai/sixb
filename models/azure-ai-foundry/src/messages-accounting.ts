@@ -1,4 +1,4 @@
-import type { JsonObject, ModelCostEstimator, ModelRateCard, ModelUsage } from "@sixb/core/models"
+import type { JsonObject, ModelRateCard, ModelUsage } from "@sixb/core/models"
 import { type PricedEstimator, tokenEstimator } from "./accounting"
 import { counter, object } from "./util"
 
@@ -93,13 +93,14 @@ function tokenMeters(raw: JsonObject | undefined): boolean {
         )
       )
         return false
-    } else if (
+    } else if (!(
       (key === "service_tier" && value === "standard") ||
       (key === "speed" && value === "standard") ||
       // Claude on Azure reports "global"; US-only inference costs 1.1 times as much.
       (key === "inference_geo" && value === "global")
-    ) {
-    } else return false
+    )) {
+      return false
+    }
   }
   return true
 }

@@ -20,5 +20,5 @@ const served = await connection.runAndReadAll(
 const [server] = served.getRowObjectsJson()
 console.log(JSON.stringify({ port: Number(String(server?.listen_uri).split(":").at(-1)) }))
 
-// Serve until killed.
-setInterval(() => {}, 1 << 30)
+// Serve until killed. The timer holds the connection: the server stops when it is collected.
+setInterval(() => connection, 1 << 30)

@@ -2730,7 +2730,7 @@ describe("a clip that goes on in later scenes", () => {
         try {
           heardOnce(files, as(step))
         } catch (error) {
-          throw new Error(`${step}: ${(error as Error).message}`)
+          throw new Error(`${step}: ${(error as Error).message}`, { cause: error })
         }
       }
     }

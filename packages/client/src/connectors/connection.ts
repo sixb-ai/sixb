@@ -192,12 +192,13 @@ export function useConnectorConnection({
     connectionId: connection?.id ?? "",
   })
 
+  const { refetch: refetchConnections } = connectionsQuery
   const refreshConnectionsAndConsumeCallback = useCallback(
     async (
       expectedCallback?: ConnectorConnectionCallback,
       canConsume: () => boolean = () => true
     ): Promise<void> => {
-      const result = await connectionsQuery.refetch()
+      const result = await refetchConnections()
       if (result.error || !expectedCallback || !canConsume()) return
       if (!result.data?.some(fillsSlot)) return
 
@@ -214,7 +215,7 @@ export function useConnectorConnection({
         sameConnectorConnectionCallback(current, expectedCallback) ? null : current
       )
     },
-    [connectionsQuery.refetch, fillsSlot, queryClient, connectorId, providerClient]
+    [refetchConnections, fillsSlot, queryClient, connectorId, providerClient]
   )
 
   const completedRunId = resumedRun?.status === "succeeded" ? resumedRun.id : null

@@ -73,7 +73,7 @@ export function usePlayback({
   )
 
   // A new frame starts loading again, with the reader's sound and speed.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each frame loaded starts over.
+  // Each frame loaded starts over.
   useEffect(() => {
     cued.current = false
     setState((current) => ({ ...initialPlayback(current.duration), time: current.time }))

@@ -491,7 +491,7 @@ function WorkStepsScroll({
   }, [inProgress, pinToBottom, syncEdges])
 
   // Follow newly streamed reasoning deltas and tool rows until the reader scrolls upward.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: children drives synchronous follow on stream updates
+  // Children drives synchronous follow on stream updates.
   useLayoutEffect(() => {
     const box = scrollRef.current
     if (!box) return

@@ -163,7 +163,7 @@ function BackgroundCommandCard({ start }: { readonly start: BackgroundStart }) {
 function OutputTail({ lines }: { readonly lines: readonly string[] }) {
   const ref = useRef<HTMLPreElement>(null)
   const text = lines.join("\n")
-  // biome-ignore lint/correctness/useExhaustiveDependencies: new output scrolls it again
+  // New output scrolls it again.
   useEffect(() => {
     const pre = ref.current
     if (pre) pre.scrollTop = pre.scrollHeight

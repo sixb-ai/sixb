@@ -66,9 +66,8 @@ export function runSandboxCredentialsContractSuite(
       expect(factory.supportsRequestCredentials).toBe(true)
     })
 
-    afterAll(() => {
-      server.stop(true)
-      otherServer.stop(true)
+    afterAll(async () => {
+      await Promise.all([server.stop(true), otherServer.stop(true)])
     })
 
     const credential = (

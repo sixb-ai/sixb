@@ -67,7 +67,7 @@ export function answerStateCall(
   )
   const settled = next.catch(() => {})
   queues.set(artifactId, settled)
-  settled.then(() => {
+  void settled.then(() => {
     if (queues.get(artifactId) === settled) queues.delete(artifactId)
   })
   return next
@@ -89,7 +89,7 @@ export function pastStateAnswers(
       return answerInTab(await values, call, () => {})
     } catch (error) {
       values = undefined
-      throw new Error(reason(error))
+      throw new Error(reason(error), { cause: error })
     }
   }
 }
@@ -192,7 +192,7 @@ async function runCall(
       }
     }
   } catch (error) {
-    throw new Error(reason(error))
+    throw new Error(reason(error), { cause: error })
   }
 }
 

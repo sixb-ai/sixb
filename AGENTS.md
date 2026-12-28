@@ -27,7 +27,7 @@ Repo-wide agent instructions for `sixb`.
 
 - Bun only for package management, scripts, and runtime. Do not use `npm`, `pnpm`, `yarn`, or Vite CLI commands.
 - TypeScript is `strict`, targets ES2022, uses ESNext modules, and `moduleResolution: "bundler"`.
-- Formatting and linting are enforced with Biome.
+- `bun fmt` formats and `bun lint` lints. `bunfig.toml` configures both.
 - Prefer `rg` and `rg --files` for search.
 
 ## Core Commands
@@ -83,9 +83,14 @@ restricted failure.
 `typecheck` runs `bun check`, Bun's built-in TypeScript 7 checker, over source: the build graph
 (`-b -p tsconfig.build.json`, every package's `src` once), the test files (`tsconfig.tests.json`),
 the template and the docs app. The root `paths` map resolves `@sixb/*` to source, so nothing has to
-be built first. Every call passes `--no-script`: the root `check` script is Biome, and `bun check`
-runs a package's `check` script instead of the checker when one exists. It emits nothing, so
-declaration-emit errors surface in `build:types` (`tsc -b`, TypeScript 5.9) in the build job.
+be built first. Every call passes `--no-script`: the root `check` script formats and lints, and
+`bun check` runs a package's `check` script instead of the checker when one exists. It emits
+nothing, so declaration-emit errors surface in `build:types` (`tsc -b`, TypeScript 5.9) in the build
+job.
+
+`bun lint` uses types, so a promise nothing waits for is an error in code that ships: `await` it, or
+`void` it when it reports its own failure. Silence one line with
+`// eslint-disable-next-line <rule> -- <reason>`.
 
 `typecheck:consumers` checks the examples and the client's ontology-registry type program the way an
 app is checked: with `tsc`, the version apps install, against the emitted `.d.ts`. It needs a prior
@@ -128,7 +133,7 @@ source.
 
 ## Code Style
 
-- Biome uses 2 spaces, LF endings, 100 column width, double quotes, ES5 trailing commas, and no semicolons unless required.
+- `bun fmt` uses 2 spaces, LF endings, 100 column width, double quotes, ES5 trailing commas, and no semicolons unless required.
 - Use `import type` and `export type` for type-only imports and re-exports.
 - Prefer explicit public types, but preserve inference where Sixb's typed APIs are designed to carry it.
 - Avoid `any`; narrow `unknown` instead of unchecked casts.

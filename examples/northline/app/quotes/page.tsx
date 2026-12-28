@@ -103,7 +103,7 @@ export default function QuotesPage() {
   const serviceCases = useObjectsQuery(linkedServiceCases)
   const reviewCases = useObjectsQuery(quoteReviewCases)
 
-  const allRows = quotes.data?.objects ?? []
+  const allRows = useMemo(() => quotes.data?.objects ?? [], [quotes.data])
   const caseRows = serviceCases.data?.objects ?? []
   const blockedValue = allRows
     .filter((quote) => isQuoteOpen(quote.properties.status))

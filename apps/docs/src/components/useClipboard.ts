@@ -13,7 +13,7 @@ export function useClipboard(text: string) {
     setStatus("idle")
   }, [cancel])
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Changing snippets invalidates pending copies and their feedback.
+  // Changing snippets invalidates pending copies and their feedback.
   useEffect(() => {
     reset()
     return cancel

@@ -39,7 +39,7 @@ export default function ServiceCasesPage() {
   const setView = (next: CaseView) =>
     setParams(next === "open" ? {} : { view: next }, { replace: true })
   const [search, setSearch] = useState("")
-  const allRows = query.data?.objects ?? []
+  const allRows = useMemo(() => query.data?.objects ?? [], [query.data])
   const counts = useMemo(
     () =>
       Object.fromEntries(

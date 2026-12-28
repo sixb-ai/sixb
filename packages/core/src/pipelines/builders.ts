@@ -62,7 +62,7 @@ function createPipelineBuilder<TId extends string>(
         triggers: [...definition.triggers, scheduleReference(schedule)],
       })
     },
-    // biome-ignore lint/suspicious/noThenProperty: Pipeline composition intentionally uses `.then(step)`.
+    // eslint-disable-next-line unicorn/no-thenable -- Pipeline composition intentionally uses `.then(step)`.
     then(step: PipelineStepDefinition): PipelineBuilder<TId> {
       const graph: PipelineGraph = {
         kind: "sequence",

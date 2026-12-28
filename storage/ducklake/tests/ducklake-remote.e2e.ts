@@ -2226,7 +2226,8 @@ async function runBudgetStep<T>(step: string, run: () => Promise<T>): Promise<T>
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     throw new Error(
-      `[SixbDuckLake] Constrained connection budget test failed during ${step}: ${message}`
+      `[SixbDuckLake] Constrained connection budget test failed during ${step}: ${message}`,
+      { cause: error }
     )
   }
 }

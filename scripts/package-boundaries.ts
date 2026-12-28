@@ -296,7 +296,9 @@ function importedSpecifiers(contents: string, file: string): string[] {
       .scanImports(contents)
       .map(({ path }) => path)
   } catch (error) {
-    throw new Error(`[SixbPublish] Could not parse ${file}: ${(error as Error).message}`)
+    throw new Error(`[SixbPublish] Could not parse ${file}: ${(error as Error).message}`, {
+      cause: error,
+    })
   }
 }
 

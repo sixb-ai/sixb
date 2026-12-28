@@ -38,7 +38,7 @@ export default function EquipmentPage() {
   const cases = useObjectsQuery(casesQuery)
   const [view, setView] = useState<View>("all")
   const [search, setSearch] = useState("")
-  const allAssets = equipment.data?.objects ?? []
+  const allAssets = useMemo(() => equipment.data?.objects ?? [], [equipment.data])
   const openCaseByEquipment = useMemo(() => {
     const map = new Map<string, string>()
     for (const serviceCase of cases.data?.objects ?? []) {

@@ -240,7 +240,7 @@ function RawHtml({
   className?: string
   onClick?: (event: MouseEvent<HTMLDivElement>) => void
 }) {
-  // biome-ignore lint/security/noDangerouslySetInnerHtml: Rendered from trusted in-repo markdown and snippets.
+  // eslint-disable-next-line react/no-danger -- Rendered from trusted in-repo markdown and snippets.
   return <div className={className} onClick={onClick} dangerouslySetInnerHTML={{ __html: html }} />
 }
 
@@ -669,7 +669,7 @@ function DocPage({ doc, navigate }: { doc: Doc; navigate: Navigate }) {
       const copy = target.closest<HTMLButtonElement>("[data-copy]")
       if (copy) {
         const code = copy.closest(".code-block")?.querySelector("pre")?.textContent ?? ""
-        navigator.clipboard.writeText(code)
+        void navigator.clipboard.writeText(code)
         copy.classList.add("is-copied")
         window.setTimeout(() => copy.classList.remove("is-copied"), 1500)
         return
