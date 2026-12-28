@@ -1,3 +1,5 @@
+import type { ProcoreEventHandler } from "./webhooks"
+
 /**
  * Where the connector signs in and sends requests. An On-Demand Sandbox runs on `production`.
  *
@@ -36,6 +38,21 @@ interface ProcoreConnectorBaseOptions {
  */
 export interface ProcoreConnectorOptions extends ProcoreConnectorBaseOptions {
   auth: ProcoreAppCredentials
+  /**
+   * Handles webhook deliveries. Providing it registers the connector's `events` route,
+   * `/api/webhooks/<connector id>/events`; omit it and the connector exposes no inbound route.
+   */
+  onEvent?: ProcoreEventHandler
+  /**
+   * A secret of your choosing. Procore signs nothing: it sends back the `Authorization` header the
+   * hook was created with, and the route accepts only `Bearer <webhookSecret>`.
+   */
+  webhookSecret?: string
+  /**
+   * Registers the route without `webhookSecret`. It then accepts requests from anyone who can
+   * reach it, so the connector refuses to build it unless this says otherwise.
+   */
+  webhookAllowUnverified?: boolean
 }
 
 /**

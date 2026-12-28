@@ -249,7 +249,9 @@ const CONNECTORS: Readonly<Record<string, readonly Subject[]>> = {
   procore: [
     {
       settings: client,
-      load: ({ clientId, clientSecret }) => procore({ auth: { clientId, clientSecret } }),
+      optional: { webhookSecret: "secret" },
+      load: ({ clientId, clientSecret, webhookSecret }) =>
+        procore({ auth: { clientId, clientSecret }, webhookSecret }),
     },
     {
       settings: client,
