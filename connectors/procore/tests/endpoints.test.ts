@@ -49,11 +49,19 @@ describe("Procore endpoints", () => {
       ...(["projects", "projectStages", "projectRoles", "users"] as const).flatMap((resource) =>
         Object.keys(company[resource]).map((name) => `${resource}.${name}`)
       ),
+      ...Object.entries(company.webhooks).flatMap(([name, member]) =>
+        typeof member === "function"
+          ? [`webhooks.${name}`]
+          : Object.keys(member).map((method) => `webhooks.${name}.${method}`)
+      ),
     ]
 
-    // A listAll walks the pages of its list; the pagination tests cover it.
+    // A listAll walks the pages of its list, and ensureHook chains several endpoints: their own
+    // tests cover them.
     const covered = new Set(ENDPOINTS.map((endpoint) => endpoint.name.split(" ")[0]))
-    const missing = methods.filter((name) => !name.endsWith(".listAll") && !covered.has(name))
+    const missing = methods.filter(
+      (name) => !name.endsWith(".listAll") && name !== "webhooks.ensureHook" && !covered.has(name)
+    )
 
     expect(missing).toEqual([])
   })

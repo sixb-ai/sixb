@@ -1,16 +1,24 @@
-import type { ConnectorContext, ConnectorTokenSource } from "@sixb/core"
+import {
+  type ConnectorContext,
+  type ConnectorTokenSource,
+  requireInProduction,
+  resolveWebhookVerification,
+  type WebhookDefinition,
+} from "@sixb/core"
 import { createProcoreOAuth } from "./auth/oauth"
 import { serviceAccountTokens } from "./auth/service-account"
 import { createProcoreClient } from "./client"
 import { createProcoreHttp } from "./http"
 import { type ResolvedProcoreOptions, resolveProcoreOptions } from "./options"
 import type {
+  ProcoreClient,
   ProcoreConnector,
   ProcoreConnectorOptions,
   ProcoreOAuthConnector,
   ProcoreOAuthConnectorOptions,
 } from "./types"
 import { isRecord } from "./validation"
+import { createProcoreEventsWebhook, PROCORE_WEBHOOK } from "./webhooks"
 
 /**
  * Procore as each user who connects their own account, with the authorization code grant.
@@ -59,6 +67,8 @@ function serviceAccountConnector(input: Input): ProcoreConnector {
   return {
     type: "procore",
 
+    webhooks: eventsWebhook(input),
+
     async connect(context) {
       context.signal.throwIfAborted()
 
@@ -71,7 +81,38 @@ function serviceAccountConnector(input: Input): ProcoreConnector {
   }
 }
 
+/** The `events` route, when the project handles events. */
+function eventsWebhook(input: Input): ProcoreConnector["webhooks"] {
+  const { onEvent, webhookSecret, webhookAllowUnverified } = input
+
+  if (webhookSecret !== undefined && typeof webhookSecret !== "string")
+    throw new Error("[SixbProcore] webhookSecret must be a string.")
+  requireInProduction("SixbProcore", {}, { webhookSecret })
+
+  if (onEvent === undefined) return undefined
+  if (typeof onEvent !== "function") throw new Error("[SixbProcore] onEvent must be a function.")
+
+  // The secret usually comes from the environment, so the decision is made here rather than by
+  // the type: a secret, an explicit opt-in, or no route.
+  const verification = resolveWebhookVerification(PROCORE_WEBHOOK, {
+    credential: webhookSecret,
+    allowUnverified: webhookAllowUnverified,
+  })
+
+  return [
+    createProcoreEventsWebhook({ onEvent, ...verification }) as WebhookDefinition<
+      unknown,
+      ProcoreClient
+    >,
+  ]
+}
+
 function oauthConnector(input: Input): ProcoreOAuthConnector {
+  // An event names its company, not the connection that should read it.
+  const { onEvent, webhookSecret, webhookAllowUnverified } = input
+  if (onEvent !== undefined || webhookSecret !== undefined || webhookAllowUnverified !== undefined)
+    throw new Error("[SixbProcore] Webhooks need the service account: drop auth.oauth to use them.")
+
   const options = resolveProcoreOptions(input)
 
   return {

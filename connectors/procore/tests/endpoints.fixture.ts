@@ -31,6 +31,19 @@ const stage = { id: 3, name: "Course of Construction", category: "course_of_cons
 const role = { id: 21, role: "Project Manager", user_id: 42, name: "Ada Lovelace" }
 const user = { id: 42, name: "Ada Lovelace", email_address: "ada@example.com" }
 const job = { status: "queued", batch_id: "b-1" }
+const hook = { id: "h1", namespace: "acme-sync", payload_version: "v4.0", status: "active" }
+const trigger = {
+  id: "t1",
+  webhook_hook_id: "h1",
+  resource_name: "Company Users",
+  event_type: "update",
+}
+const webhookResource = {
+  name: "Company Users",
+  actions: ["create", "update", "delete"],
+  scope: "company",
+}
+const webhooks = "rest/v2.0/companies/7/webhooks"
 
 const company = (procore: ProcoreClient) => procore.company(7)
 
@@ -446,5 +459,187 @@ export const ENDPOINTS: Endpoint[] = [
     path: "rest/v2.0/companies/7/users/bulk/status/b-1",
     response: { data: { status: { bid: "b-1", is_complete: true, total: 3, pending: 0 } } },
     result: { bid: "b-1", is_complete: true, total: 3, pending: 0 },
+  },
+
+  {
+    name: "webhooks.resources",
+    call: (procore) =>
+      company(procore).webhooks.resources({
+        payload_version: "v4.0",
+        include_project_resources: true,
+        all: true,
+      }),
+    method: "GET",
+    path: `${webhooks}/resources`,
+    query: [
+      ["payload_version", "v4.0"],
+      ["include_project_resources", "true"],
+      ["all", "true"],
+    ],
+    response: { data: [webhookResource] },
+    result: { items: [webhookResource] },
+  },
+  {
+    name: "webhooks.hooks.list",
+    call: (procore) =>
+      company(procore).webhooks.hooks.list({ namespace: "acme-sync", include_trigger_count: true }),
+    method: "GET",
+    path: `${webhooks}/hooks`,
+    query: [
+      ["namespace", "acme-sync"],
+      ["include_trigger_count", "true"],
+    ],
+    response: { data: [hook] },
+    result: { items: [hook] },
+  },
+  {
+    name: "webhooks.hooks.get",
+    call: (procore) => company(procore).webhooks.hooks.get("h1"),
+    method: "GET",
+    path: `${webhooks}/hooks/h1`,
+    response: { data: hook },
+    result: hook,
+  },
+  {
+    name: "webhooks.hooks.create",
+    call: (procore) =>
+      company(procore).webhooks.hooks.create({
+        payload_version: "v4.0",
+        namespace: "acme-sync",
+        destination_url: "https://app.test/api/webhooks/procore/events",
+        destination_headers: { Authorization: "Bearer secret" },
+      }),
+    method: "POST",
+    path: `${webhooks}/hooks`,
+    body: {
+      payload_version: "v4.0",
+      namespace: "acme-sync",
+      destination_url: "https://app.test/api/webhooks/procore/events",
+      destination_headers: { Authorization: "Bearer secret" },
+    },
+    status: 201,
+    response: { data: hook },
+    result: hook,
+  },
+  {
+    name: "webhooks.hooks.update",
+    call: (procore) => company(procore).webhooks.hooks.update("h1", { status: "disabled" }),
+    method: "PATCH",
+    path: `${webhooks}/hooks/h1`,
+    body: { status: "disabled" },
+    response: { data: { ...hook, status: "disabled" } },
+    result: { ...hook, status: "disabled" },
+  },
+  {
+    name: "webhooks.hooks.delete",
+    call: (procore) => company(procore).webhooks.hooks.delete("h1"),
+    method: "DELETE",
+    path: `${webhooks}/hooks/h1`,
+    status: 204,
+    result: undefined,
+  },
+  {
+    name: "webhooks.triggers.list",
+    call: (procore) => company(procore).webhooks.triggers.list("h1", { per_page: 100 }),
+    method: "GET",
+    path: `${webhooks}/hooks/h1/triggers`,
+    query: [["per_page", "100"]],
+    response: { data: [trigger] },
+    result: { items: [trigger] },
+  },
+  {
+    name: "webhooks.triggers.create",
+    call: (procore) =>
+      company(procore).webhooks.triggers.create("h1", {
+        resource_name: "Company Users",
+        event_type: "update",
+      }),
+    method: "POST",
+    path: `${webhooks}/hooks/h1/triggers`,
+    body: { resource_name: "Company Users", event_type: "update" },
+    status: 201,
+    response: { data: trigger },
+    result: trigger,
+  },
+  {
+    name: "webhooks.triggers.createMany",
+    call: (procore) =>
+      company(procore).webhooks.triggers.createMany("h1", [
+        { resource_name: "Company Users", event_type: "update" },
+        { resource_name: "Nothing", event_type: "update" },
+      ]),
+    method: "POST",
+    path: `${webhooks}/hooks/h1/triggers/bulk`,
+    body: [
+      { resource_name: "Company Users", event_type: "update" },
+      { resource_name: "Nothing", event_type: "update" },
+    ],
+    status: 207,
+    response: {
+      data: [
+        trigger,
+        { resource_name: "Nothing", event_type: "update", error: { code: "invalid" } },
+      ],
+    },
+    result: [
+      trigger,
+      { resource_name: "Nothing", event_type: "update", error: { code: "invalid" } },
+    ],
+  },
+  {
+    name: "webhooks.triggers.delete",
+    call: (procore) => company(procore).webhooks.triggers.delete("h1", "t1"),
+    method: "DELETE",
+    path: `${webhooks}/hooks/h1/triggers/t1`,
+    status: 204,
+    result: undefined,
+  },
+  {
+    name: "webhooks.triggers.deleteMany",
+    call: (procore) => company(procore).webhooks.triggers.deleteMany("h1", ["t1", "t2"]),
+    method: "DELETE",
+    path: `${webhooks}/hooks/h1/triggers/bulk`,
+    body: ["t1", "t2"],
+    response: { data: { succeeded: ["t1", "t2"] } },
+    result: { succeeded: ["t1", "t2"] },
+  },
+  {
+    name: "webhooks.deliveries.list",
+    call: (procore) =>
+      company(procore).webhooks.deliveries.list("h1", {
+        filter: { status: "discarded", start: "2026-12-01", end: "2026-12-28" },
+      }),
+    method: "GET",
+    path: `${webhooks}/hooks/h1/deliveries`,
+    query: [
+      ["filter[status]", "discarded"],
+      ["filter[start]", "2026-12-01"],
+      ["filter[end]", "2026-12-28"],
+    ],
+    response: { data: [{ id: "d1", status: "discarded" }] },
+    result: { items: [{ id: "d1", status: "discarded" }] },
+  },
+  {
+    name: "projectWebhooks.hooks.list",
+    call: (procore) => company(procore).projectWebhooks(11).hooks.list({ namespace: "acme-sync" }),
+    method: "GET",
+    path: "rest/v2.0/companies/7/projects/11/webhooks/hooks",
+    query: [["namespace", "acme-sync"]],
+    response: { data: [hook] },
+    result: { items: [hook] },
+  },
+  {
+    name: "projectWebhooks.triggers.create",
+    call: (procore) =>
+      company(procore).projectWebhooks(11).triggers.create("h1", {
+        resource_name: "RFIs",
+        event_type: "create",
+      }),
+    method: "POST",
+    path: "rest/v2.0/companies/7/projects/11/webhooks/hooks/h1/triggers",
+    body: { resource_name: "RFIs", event_type: "create" },
+    status: 201,
+    response: { data: trigger },
+    result: trigger,
   },
 ]

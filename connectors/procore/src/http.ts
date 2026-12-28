@@ -29,8 +29,11 @@ export interface ProcoreHttp {
   object<T = JsonObject>(method: ProcoreMethod, path: string, request?: ProcoreRequest): Promise<T>
   /** A request whose answer is a JSON array. */
   array<T>(method: ProcoreMethod, path: string, request?: ProcoreRequest): Promise<T[]>
-  /** A list, with the paging Procore describes in its headers. */
-  page<T>(path: string, request?: ProcoreRequest): Promise<ProcorePage<T>>
+  /**
+   * A list, with the paging Procore describes in its headers. The v2.0 webhooks routes wrap the
+   * list in `data`.
+   */
+  page<T>(path: string, request?: ProcoreRequest, wrapped?: "data"): Promise<ProcorePage<T>>
   /** A request whose answer, if any, says nothing more than its status. */
   empty(method: ProcoreMethod, path: string, request?: ProcoreRequest): Promise<void>
 }
@@ -143,9 +146,15 @@ export async function createProcoreHttp(
       return body as T[]
     },
 
-    async page<T>(path: string, request?: ProcoreRequest) {
-      const { body, headers } = await send("GET", path, request)
-      if (!Array.isArray(body)) throw invalidResponse(`GET ${path}`, "expected a JSON array")
+    async page<T>(path: string, request?: ProcoreRequest, wrapped?: "data") {
+      const { body: answer, headers } = await send("GET", path, request)
+
+      const body = wrapped && isRecord(answer) ? answer[wrapped] : answer
+      if (!Array.isArray(body))
+        throw invalidResponse(
+          `GET ${path}`,
+          wrapped ? `expected a JSON array in ${wrapped}` : "expected a JSON array"
+        )
 
       const total = count(headers.get("total"))
       const perPage = count(headers.get("per-page"))

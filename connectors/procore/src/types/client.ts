@@ -1,5 +1,10 @@
 import type { ConnectorAdapter, OAuthConnectorAdapter } from "@sixb/core"
-import type { ProcorePage, ProcoreRequestOptions, ProcoreSyncResult } from "./common"
+import type {
+  ProcorePage,
+  ProcorePageOptions,
+  ProcoreRequestOptions,
+  ProcoreSyncResult,
+} from "./common"
 import type { ProcoreCompany, ProcoreListCompaniesOptions } from "./companies"
 import type {
   ProcoreCreateProjectRoleInput,
@@ -41,6 +46,22 @@ import type {
   ProcoreUpdateCompanyUserInput,
   ProcoreWriteCompanyUserOptions,
 } from "./users"
+import type {
+  ProcoreCreateWebhookHookInput,
+  ProcoreDeleteWebhookTriggersResult,
+  ProcoreEnsureWebhookHookInput,
+  ProcoreEnsureWebhookHookResult,
+  ProcoreListWebhookDeliveriesOptions,
+  ProcoreListWebhookHooksOptions,
+  ProcoreListWebhookResourcesOptions,
+  ProcoreUpdateWebhookHookInput,
+  ProcoreWebhookDelivery,
+  ProcoreWebhookHook,
+  ProcoreWebhookResource,
+  ProcoreWebhookTrigger,
+  ProcoreWebhookTriggerFailure,
+  ProcoreWebhookTriggerInput,
+} from "./webhooks"
 
 /**
  * The Procore REST API. Every resource but the list of companies belongs to a company: open it
@@ -64,6 +85,10 @@ export interface ProcoreCompanyClient {
   projectRoles: ProcoreProjectRolesResource
   /** The company directory: its users. */
   users: ProcoreCompanyUsersResource
+  /** Company webhooks: company events, and project events of every project. */
+  webhooks: ProcoreWebhooksResource
+  /** Project webhooks: the events of one project. */
+  projectWebhooks(projectId: number): ProcoreWebhooksResource
 }
 
 /** Projects of the company. Methods take a project id where Procore's routes do. */
@@ -202,6 +227,78 @@ export interface ProcoreCompanyUsersResource {
   ): Promise<ProcoreBulkUsersResponse<ProcoreBulkUsersResult>>
   /** Beta. The state of a batch a bulk endpoint queued, by its `batch_id`. */
   bulkStatus(batchId: string, options?: ProcoreRequestOptions): Promise<ProcoreBulkUsersStatus>
+}
+
+/**
+ * Procore's Webhooks API (v2.0), at the scope it was opened on. Hook, trigger and delivery ids are
+ * strings. The app needs the Webhooks API permission at Standard.
+ */
+export interface ProcoreWebhooksResource {
+  /** What a hook can deliver here, with the `event_type` values of each resource. */
+  resources(
+    options: ProcoreListWebhookResourcesOptions
+  ): Promise<ProcorePage<ProcoreWebhookResource>>
+
+  hooks: {
+    list(options?: ProcoreListWebhookHooksOptions): Promise<ProcorePage<ProcoreWebhookHook>>
+    listAll(options?: ProcoreListWebhookHooksOptions): AsyncIterable<ProcoreWebhookHook>
+    get(hookId: string, options?: ProcoreRequestOptions): Promise<ProcoreWebhookHook>
+    create(
+      input: ProcoreCreateWebhookHookInput,
+      options?: ProcoreRequestOptions
+    ): Promise<ProcoreWebhookHook>
+    update(
+      hookId: string,
+      input: ProcoreUpdateWebhookHookInput,
+      options?: ProcoreRequestOptions
+    ): Promise<ProcoreWebhookHook>
+    /** Deletes the hook and its triggers. */
+    delete(hookId: string, options?: ProcoreRequestOptions): Promise<void>
+  }
+
+  triggers: {
+    list(hookId: string, options?: ProcorePageOptions): Promise<ProcorePage<ProcoreWebhookTrigger>>
+    listAll(hookId: string, options?: ProcorePageOptions): AsyncIterable<ProcoreWebhookTrigger>
+    create(
+      hookId: string,
+      input: ProcoreWebhookTriggerInput,
+      options?: ProcoreRequestOptions
+    ): Promise<ProcoreWebhookTrigger>
+    /** Bulk Create: with HTTP 207, the triggers Procore refused are among the others. */
+    createMany(
+      hookId: string,
+      inputs: ProcoreWebhookTriggerInput[],
+      options?: ProcoreRequestOptions
+    ): Promise<(ProcoreWebhookTrigger | ProcoreWebhookTriggerFailure)[]>
+    delete(hookId: string, triggerId: string, options?: ProcoreRequestOptions): Promise<void>
+    /** Bulk Delete. */
+    deleteMany(
+      hookId: string,
+      triggerIds: string[],
+      options?: ProcoreRequestOptions
+    ): Promise<ProcoreDeleteWebhookTriggersResult>
+  }
+
+  deliveries: {
+    list(
+      hookId: string,
+      options?: ProcoreListWebhookDeliveriesOptions
+    ): Promise<ProcorePage<ProcoreWebhookDelivery>>
+    listAll(
+      hookId: string,
+      options?: ProcoreListWebhookDeliveriesOptions
+    ): AsyncIterable<ProcoreWebhookDelivery>
+  }
+
+  /**
+   * Makes the namespace's hook for `destination_url` deliver v4.0 events with the secret, and its
+   * triggers exactly `triggers`: creates what is missing, deletes the rest, and a second hook or
+   * trigger left by two runs at once. Safe to repeat, such as on each deploy.
+   */
+  ensureHook(
+    input: ProcoreEnsureWebhookHookInput,
+    options?: ProcoreRequestOptions
+  ): Promise<ProcoreEnsureWebhookHookResult>
 }
 
 /** Acts as the app's service account. */
