@@ -1,6 +1,9 @@
 import { assertAuthorized, assertPrivileged } from "../authorization"
+import { compareStrings } from "../json"
+import { type GroupRef, groupRef, groupReferenceProblem } from "../ontology/group-ref"
 import { isUserRef, type UserRef } from "../ontology/user-ref"
 import type { SixbRuntimeContext } from "../runtime/types"
+import type { GroupReference } from "../security/types"
 import type { UserRecord, UserStatus } from "../storage"
 
 const DEFAULT_LIMIT = 50
@@ -25,6 +28,8 @@ export interface ListUsersInput {
    * characters.
    */
   readonly search?: string
+  /** Keep the members of one group: its definition, its id, or the value of a `ref.group()`. */
+  readonly group?: GroupReference | GroupRef
   /** From 1 to 200. Defaults to 50. */
   readonly limit?: number
   readonly offset?: number
@@ -32,6 +37,13 @@ export interface ListUsersInput {
 
 /** The member `users.get` reads: by user reference, or by email, matched exactly but ignoring case. */
 export type UserLookup = UserRef | { readonly email: string }
+
+/** A group the project defines, as a picker or a property that names it shows it. */
+export interface UserGroup {
+  readonly id: string
+  readonly label?: string
+  readonly description?: string
+}
 
 /** One page of members, oldest first. */
 export interface UsersPage {
@@ -46,6 +58,8 @@ export interface UsersRuntime {
   /** The member's profile, suspended or not, or `null` when no member has this id or email. */
   get(user: UserLookup): Promise<UserProfile | null>
   list(input?: ListUsersInput): Promise<UsersPage>
+  /** Every group the project defines in `security/groups/`, in the order of their ids. */
+  listGroups(): Promise<readonly UserGroup[]>
   /**
    * Suspends a member: they can no longer sign in, their sessions end, and the connector
    * connections they made with their own accounts are revoked. A member the identity provider's
@@ -109,6 +123,10 @@ export function createUsersRuntime(
       const limit = listLimit(input.limit)
       const offset = listOffset(input.offset)
       const search = listSearch(input.search)
+      const groupId = input.group === undefined ? undefined : groupRef(input.group).id
+      if (groupId !== undefined && !runtime.groups.getGroupById(groupId)) {
+        throw new Error(groupReferenceProblem("users.list group", groupId))
+      }
 
       const users = runtime.storage.auth?.users
       if (!users) return { users: [], hasMore: false, total: 0 }
@@ -117,6 +135,7 @@ export function createUsersRuntime(
         projectId: runtime.projectId,
         ...statusFilter(input.status),
         ...(search === undefined ? {} : { search }),
+        ...(groupId === undefined ? {} : { groupId }),
         limit,
         offset,
         order: "asc",
@@ -127,6 +146,19 @@ export function createUsersRuntime(
         hasMore: page.hasMore,
         total: page.total,
       }
+    },
+
+    listGroups: async () => {
+      assertReadable()
+
+      return runtime.groups
+        .listGroups()
+        .map(({ id, label, description }) => ({
+          id,
+          ...(label === undefined ? {} : { label }),
+          ...(description === undefined ? {} : { description }),
+        }))
+        .sort((left, right) => compareStrings(left.id, right.id))
     },
 
     suspend: async (user) => {

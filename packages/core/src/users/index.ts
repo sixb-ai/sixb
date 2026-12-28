@@ -1,6 +1,7 @@
 export type {
   ListUsersInput,
   MemberStatusRuntime,
+  UserGroup,
   UserLookup,
   UserProfile,
   UsersPage,

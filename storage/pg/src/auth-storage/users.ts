@@ -221,6 +221,13 @@ export class PgAuthUserStore implements AuthUserStore {
       params.push(input.search)
     }
 
+    if (input.groupId !== undefined) {
+      whereClauses.push(
+        `id IN (SELECT user_id FROM auth_group_memberships WHERE project_id = $1 AND group_id = $${nextIndex++})`
+      )
+      params.push(input.groupId)
+    }
+
     const where = `WHERE ${whereClauses.join(" AND ")}`
     const order = input.order === "asc" ? "ASC" : "DESC"
     const [totalRow] = await this.sql.unsafe<{ readonly count: string | number }[]>(

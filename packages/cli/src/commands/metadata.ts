@@ -60,7 +60,7 @@ Files:
 
 Members and access:
   sixb users search <text>            Find members by name or email
-  sixb users list|get ...
+  sixb users list|get|groups ...
   sixb tokens list|create|revoke ...
   sixb service-accounts list|create|disable|tokens ...
   sixb shares list|create|revoke ...
@@ -85,7 +85,8 @@ Observability:
   sixb connectors accounts <connector-id>`
 
 const USER_REFERENCE_NOTE = `A user parameter or property is {"type":"user","id":"<user-id>"}. Find the id with
-\`sixb users search <name>\`.`
+\`sixb users search <name>\`. A group one is {"type":"group","id":"<group-id>"}: find the id with
+\`sixb users groups\`.`
 
 const HELP_FOOTER = `Run \`sixb <group> --help\` or \`sixb <group> <command> --help\` for exact arguments.
 For query IR, run \`sixb objects query --help\` and \`sixb objects query --example list\`.`
@@ -303,6 +304,8 @@ Predicates use op, not kind:
   {"op":"exists","propertyId":"dueDate","value":true}
   {"op":"contains","propertyId":"tags","value":"urgent"}
   {"op":"eq","propertyId":"assignee","value":{"type":"currentUser"}}  the caller, on a user reference: neq, in, contains too
+  {"op":"in","propertyId":"team","values":[{"type":"currentGroups"}]}  the caller's groups, on a group reference
+  {"op":"contains","propertyId":"sharedWith","value":{"type":"currentGroups"}}  the same, on a list of them
 
 Every field shown is required except includeSubtypes, fields, pageToken, properties, a sort
 direction, an expansion's limit, and users. Sort by relevance after text or vector with
@@ -425,16 +428,20 @@ several steps; name a child workflow's step through its own, such as \`remind.se
   sixb users list [options]
   sixb users search <text> [options]
   sixb users get <user-id|email>
+  sixb users groups
 
 Options:
   --status active|suspended|all       Defaults to active
+  --group <group-id>                  Only the members of this group
   --limit <1-${CLI_LIMITS.users.maximum}>                     Defaults to ${CLI_LIMITS.users.default}
   --offset <n>                        Non-negative; defaults to 0
 
 \`users search\` matches part of a display name or email, ignoring case; \`users get\` takes an
 exact email, ignoring case, and finds suspended members too. Each member is
 {"id","email","displayName","avatarUrl","status"}; a user parameter takes
-{"type":"user","id":"<id>"}. Reading members requires can.view(project.users).`,
+{"type":"user","id":"<id>"}. \`users groups\` lists the groups the project defines, as
+{"id","label","description"}; a group parameter takes {"type":"group","id":"<id>"}. Reading members
+and groups requires can.view(project.users).`,
   artifacts: `Usage:
   sixb artifacts list [--limit <n>] [--offset <n>]
   sixb artifacts get <artifact-id>

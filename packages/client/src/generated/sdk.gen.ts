@@ -507,6 +507,9 @@ import type {
   ListEventsData,
   ListEventsErrors,
   ListEventsResponses,
+  ListGroupsData,
+  ListGroupsErrors,
+  ListGroupsResponses,
   ListLogsData,
   ListLogsErrors,
   ListLogsResponses,
@@ -5524,6 +5527,21 @@ export const getUser = <ThrowOnError extends boolean = false>(
       { scheme: "bearer", type: "http" },
     ],
     url: "/api/users/{userId}",
+    ...options,
+  })
+
+/**
+ * List the groups the project defines
+ */
+export const listGroups = <ThrowOnError extends boolean = false>(
+  options?: Options<ListGroupsData, ThrowOnError>
+) =>
+  (options?.client ?? client).get<ListGroupsResponses, ListGroupsErrors, ThrowOnError>({
+    security: [
+      { scheme: "bearer", type: "http" },
+      { scheme: "bearer", type: "http" },
+    ],
+    url: "/api/groups",
     ...options,
   })
 

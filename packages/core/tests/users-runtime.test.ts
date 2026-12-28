@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test"
-import { type AuthorizationContext, AuthorizationError, SixbHost, userRef } from "../src"
+import {
+  type AuthorizationContext,
+  AuthorizationError,
+  defineGroup,
+  groupRef,
+  SixbHost,
+  userRef,
+} from "../src"
 import { emptyGrantIndex } from "../src/authorization"
 import { createDelegatedRequestScope } from "../src/execution/scopes"
 import type { Sixb } from "../src/runtime/sixb"
@@ -7,6 +14,8 @@ import { createTestSixb } from "../src/testing"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
 
 const PROJECT_ID = "users-runtime"
+const support = defineGroup("support", { label: "Support", description: "Answers customers." })
+const field = defineGroup("field")
 
 function memberContext(grants: { readonly users?: boolean } = {}): AuthorizationContext {
   return {
@@ -18,9 +27,14 @@ function memberContext(grants: { readonly users?: boolean } = {}): Authorization
 }
 
 async function createHost(): Promise<SixbHost> {
-  const host = new SixbHost({ id: PROJECT_ID, ontology: [], ...createTestRuntimeDeps() })
-  const users = host.storage.auth?.users
-  if (!users) throw new Error("The in-memory storage has no auth store.")
+  const host = new SixbHost({
+    id: PROJECT_ID,
+    ontology: [],
+    groups: [support, field],
+    ...createTestRuntimeDeps(),
+  })
+  const auth = host.storage.auth
+  if (!auth) throw new Error("The in-memory storage has no auth store.")
 
   const people = [
     { id: "usr_ava", email: "ava@acme.com", displayName: "Ava Martin", avatarUrl: "https://a/ava" },
@@ -28,7 +42,7 @@ async function createHost(): Promise<SixbHost> {
     { id: "usr_cleo", email: "cleo@acme.com", status: "suspended" as const },
   ]
   for (const [index, person] of people.entries()) {
-    await users.create({
+    await auth.users.create({
       ...person,
       projectId: PROJECT_ID,
       createdAt: new Date(`2026-05-14T10:0${index}:00.000Z`),
@@ -79,6 +93,46 @@ describe("sixb.users", () => {
     const page = await sixb.users.list({ status: "all", limit: 2, offset: 1 })
     expect(ids(page)).toEqual(["usr_ben", "usr_cleo"])
     expect(page).toMatchObject({ hasMore: false, total: 3 })
+  })
+
+  test("lists the members of a group, by definition, id or reference", async () => {
+    const host = await createHost()
+    const join = (userId: string, groupId: string) =>
+      host.storage.auth?.groupMemberships.upsert({
+        projectId: PROJECT_ID,
+        userId,
+        groupId,
+        source: "manual",
+      })
+    await join("usr_ben", "support")
+    await join("usr_cleo", "support")
+    await join("usr_ava", "field")
+    const sixb = createTestSixb(host)
+
+    for (const group of [support, "support", groupRef(support)]) {
+      expect(ids(await sixb.users.list({ group }))).toEqual(["usr_ben"])
+    }
+    expect(await sixb.users.list({ group: support, status: "all", limit: 1 })).toMatchObject({
+      users: [{ id: "usr_ben" }],
+      hasMore: true,
+      total: 2,
+    })
+    expect(ids(await sixb.users.list({ group: field, search: "okafor" }))).toEqual([])
+
+    // An empty page would read as a group with no members.
+    const unknown = await sixb.users.list({ group: "suport" }).catch((error: unknown) => error)
+    expect(String(unknown)).toContain(
+      "[Sixb] users.list group references group 'suport', which this project does not define."
+    )
+  })
+
+  test("lists the groups the project defines", async () => {
+    const sixb = createTestSixb(await createHost())
+
+    expect(await sixb.users.listGroups()).toEqual([
+      { id: "field" },
+      { id: "support", label: "Support", description: "Answers customers." },
+    ])
   })
 
   test("gets a member by reference, suspended or not", async () => {

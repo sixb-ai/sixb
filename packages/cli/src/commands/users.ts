@@ -17,6 +17,7 @@ const USER_STATUSES = ["active", "suspended", "all"] as const
 
 const LIST_FLAGS = {
   "--status": "string",
+  "--group": "string",
   "--limit": "string",
   "--offset": "string",
 } as const
@@ -58,11 +59,17 @@ export async function users(api: ApiClient, args: readonly string[]): Promise<vo
     return writeJson(await api.get("/api/users", { ...listQuery(options), search }))
   }
 
+  if (sub === "groups") {
+    parseCommandArgs(rest, {}, "users groups")
+    return writeJson(await api.get("/api/groups"))
+  }
+
   fail(`Unknown users command '${sub}'.`)
 }
 
 function listQuery(options: {
   readonly "--status"?: string
+  readonly "--group"?: string
   readonly "--limit"?: string
   readonly "--offset"?: string
 }): QueryOptions {
@@ -76,6 +83,7 @@ function listQuery(options: {
   return {
     status: enumValue("--status", options["--status"] ?? "active", USER_STATUSES),
     limit: String(limit),
+    ...(options["--group"] === undefined ? {} : { group: options["--group"] }),
     ...(options["--offset"] === undefined
       ? {}
       : { offset: String(nonNegativeInteger("--offset", options["--offset"])) }),

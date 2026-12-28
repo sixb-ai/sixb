@@ -1,4 +1,4 @@
-import type { UserRef } from "@sixb/core"
+import type { GroupRef, GroupReference, UserRef } from "@sixb/core"
 import { queryOptions, type UseQueryResult, useQuery } from "@tanstack/react-query"
 import { useSixbProviderClient } from "./client-provider"
 import { listUsersQueryKey } from "./generated/@tanstack/react-query.gen"
@@ -7,8 +7,10 @@ import { getUser, listUsers } from "./generated/sdk.gen"
 import type { GetUserResponse, ListUsersData, ListUsersResponse } from "./generated/types.gen"
 import type { QueryHookExtras } from "./query-hooks"
 
-export type UseUsersOptions = NonNullable<ListUsersData["query"]> &
+export type UseUsersOptions = Omit<NonNullable<ListUsersData["query"]>, "group"> &
   QueryHookExtras & {
+    /** Only the members of this group: its definition, its id, or a `ref.group()` value. */
+    readonly group?: GroupReference | GroupRef
     /** hey-api client override. Defaults to the nearest SixbProvider client, then the global client. */
     readonly client?: Client
   }
@@ -20,8 +22,16 @@ export type UseUserOptions = QueryHookExtras & {
 
 /** Query options for one page of the member directory, for prefetching or `useQuery`. */
 export function usersQueryOptions(options: UseUsersOptions = {}) {
-  const { client, status, search, limit, offset, ...extras } = options
-  const query = { status, search, limit, offset }
+  const { client, status, search, group, limit, offset, ...extras } = options
+  // Read as given: options may be built before a group is chosen, for a query not enabled yet.
+  const groupId = typeof group === "string" ? group : group?.id
+  const query = {
+    status,
+    search,
+    ...(groupId ? { group: groupId } : {}),
+    limit,
+    offset,
+  }
 
   return queryOptions<ListUsersResponse, Error>({
     ...extras,

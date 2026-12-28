@@ -986,6 +986,13 @@ export const SIXB_API_ROUTES: readonly SixbApiRoute[] = [
     accessToken: true,
     agentApi: true,
   },
+  {
+    operationId: "listGroups",
+    method: "GET",
+    path: "/api/groups",
+    accessToken: true,
+    agentApi: true,
+  },
   // Data reads, for people and agents alike: datasets need dataset.view and redact marked columns;
   // syncs and pipelines list only what the caller may run. Running them stays session-only.
   {

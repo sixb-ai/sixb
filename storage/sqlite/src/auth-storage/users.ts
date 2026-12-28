@@ -248,6 +248,13 @@ export class SqliteAuthUserStore implements AuthUserStore {
       args.push(input.search, input.search)
     }
 
+    if (input.groupId !== undefined) {
+      whereClauses.push(
+        "id IN (SELECT user_id FROM auth_group_memberships WHERE project_id = ? AND group_id = ?)"
+      )
+      args.push(input.projectId, input.groupId)
+    }
+
     const where = `WHERE ${whereClauses.join(" AND ")}`
     const order = input.order === "asc" ? "ASC" : "DESC"
     const totalRow = this.db

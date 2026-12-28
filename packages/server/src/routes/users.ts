@@ -5,7 +5,12 @@ import { requireRequestSixb } from "../auth/scope"
 import { OPENAPI_TAGS } from "../openapi/tags"
 import { UserProfileSchema } from "../schemas/auth"
 import { ErrorResponseSchema } from "../schemas/common"
-import { ListUsersQuerySchema, ListUsersResponseSchema, UserParamsSchema } from "../schemas/users"
+import {
+  ListGroupsResponseSchema,
+  ListUsersQuerySchema,
+  ListUsersResponseSchema,
+  UserParamsSchema,
+} from "../schemas/users"
 import { handleRouteError } from "../utils/http"
 
 export function registerUserRoutes(app: Elysia, _host: SixbHostView) {
@@ -80,6 +85,31 @@ export function registerUserRoutes(app: Elysia, _host: SixbHostView) {
           tags: [OPENAPI_TAGS.users.name],
           operationId: "getUser",
           security: accessTokenSecurityRequirement("getUser"),
+        },
+      }
+    )
+    .get(
+      "/api/groups",
+      async (context) => {
+        const { set } = context
+        const sixb = requireRequestSixb(context)
+
+        try {
+          return { groups: [...(await sixb.users.listGroups())] }
+        } catch (error) {
+          return handleRouteError(error, set)
+        }
+      },
+      {
+        response: {
+          200: ListGroupsResponseSchema,
+          403: ErrorResponseSchema,
+        },
+        detail: {
+          summary: "List the groups the project defines",
+          tags: [OPENAPI_TAGS.users.name],
+          operationId: "listGroups",
+          security: accessTokenSecurityRequirement("listGroups"),
         },
       }
     )

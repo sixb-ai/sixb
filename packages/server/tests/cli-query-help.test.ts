@@ -95,6 +95,12 @@ describe("sixb objects query help", () => {
       propertyId: "assignee",
       value: { type: "currentUser" },
     })
+    for (const shape of [
+      { op: "in", propertyId: "team", values: [{ type: "currentGroups" }] },
+      { op: "contains", propertyId: "sharedWith", value: { type: "currentGroups" } },
+    ]) {
+      expect(shapes).toContainEqual(shape)
+    }
   })
 
   test("ships examples the API accepts, including each composite predicate", async () => {
