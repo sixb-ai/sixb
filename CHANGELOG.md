@@ -4,6 +4,11 @@ Sixb packages are versioned independently. Each release entry names the packages
 
 ## Unreleased
 
+### Breaking changes
+
+- Sixb needs Bun 1.5.0 or later. Run `bun upgrade`, and set `"packageManager": "bun@1.5.0"` in your
+  project's `package.json`: a server you deploy to runs the version it names.
+
 ### Highlights
 
 - Agents run in a process of their own, `sixb serve agents`, so a heavy pipeline or sync no longer slows
@@ -18,6 +23,9 @@ Sixb packages are versioned independently. Each release entry names the packages
   in the gallery shows it: `<ArtifactPreview artifactId={plan.id} />`. It takes every kind of artifact
   and fills the box you put it in
   ([Show its preview](docs/apps/overview.md#show-its-preview)).
+- A project's app loads less JavaScript and CSS before its first page.
+- `RedisBroker` sends commands as they come instead of one after another, so many callers publish
+  several times faster, most of all when Redis is on another machine.
 
 ### Upgrade notes
 
