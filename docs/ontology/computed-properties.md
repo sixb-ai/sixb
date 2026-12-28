@@ -55,8 +55,19 @@ computed: ({ p, all, when }) => [
 - **A missing value** makes the result `null`, and so does dividing by zero. Give a fallback with
   `or`. Comparisons with a missing value are `false`, except `notEq`.
 - Write a date as `"2026-01-31"` and a timestamp with its offset, `"2026-01-31T09:00:00Z"`.
-- A formula isn't JavaScript run on each object: use `all`, `any` and `when`, not `&&`, `||` or
-  `if`. Sixb refuses the definition otherwise.
+
+Sixb calls the function once, to note the formula, and never on an object. JavaScript that picks a
+value would pick the same one for every object, so Sixb refuses the definition and names the call
+to use:
+
+| Instead of | Write |
+| --- | --- |
+| `p.isLate ? p.fee : p.base`, `if` | `when(p.isLate, p.fee, p.base)` |
+| `a && b` | `all(a, b)` |
+| `a \|\| b` | `any(a, b)` |
+| `p.discount ?? decimal("0")` | `p.discount.or(decimal("0"))` |
+
+Keep them out of your own functions a formula calls too: Sixb can't always see them there.
 
 ## What a formula can read
 
@@ -73,19 +84,29 @@ When a dataset already holds the inputs, computing the column in a
 
 - Actions, projections and `upsert` can't write a computed property. TypeScript and Sixb both
   refuse it.
-- A formula that reads a [marked](../auth/markings.md) property has to declare its markings:
-  `computed("margin", …, { markings: [financial] })`. Startup fails without them.
+- A formula that reads a [marked](../auth/markings.md) property, or builds on the formula of one,
+  has to declare its markings: `computed("margin", …, { markings: [financial] })`. Startup fails
+  without them.
 
 ## Change a formula
 
 Deploy it. When a formula is added or changes, the deploy computes the value of every stored object
-again before the new code serves. No migration is needed, and no `object.updated` event fires.
+again before the new code serves. No `object.updated` event fires. It needs a
+[migration](migrations.md) in one case: when the property holds values your actions wrote.
+
+```ts
+defineMigration("line-amount", QuoteLine).removeProperty("amount")
+// or keep them under another property
+defineMigration("line-amount", QuoteLine).renameProperty("amount", "enteredAmount")
+```
+
+Without one, the deploy stops and writes these lines for you. Values a projection wrote need none.
 
 - The services stop meanwhile, as for a [migration](migrations.md#running-one): about 20 seconds for
   a million objects. Running `sixb db migrate` yourself, stop them first: a write in between can
   leave its object with the old formula's value.
-- Turning a property your actions wrote into a computed one replaces the values they stored. To keep
-  them, rename them in a migration: `.renameProperty("amount", "enteredAmount")`.
-- Turning one back into a plain property drops what its formula gave. A fill can keep it:
+- Turning a computed property back into a plain one drops what its formula gave. If the property is
+  now `required`, a fill can keep the values of the objects your actions created:
   `.fillProperty("amount", ({ object }) => decimal(String(object.amount)))`.
+- To roll back to a release with another formula, run `sixb db migrate` from it before it starts.
 - A value too large for its type fails the deploy, which writes nothing and names the objects.

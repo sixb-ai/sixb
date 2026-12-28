@@ -24,6 +24,12 @@ export type OntologyMigrationStoreStep =
        * preparation included.
        */
       readonly unique: "move" | "drop"
+      /**
+       * A formula takes over `from`, and may have written the objects' rows already: `sixb dev`
+       * keeps running until the project has this migration. So a row drops `from`, and takes the
+       * value its edits and sources give `to`, staged like a fill's.
+       */
+      readonly staged?: true
     }
   | { readonly kind: "removeLink"; readonly linkId: string }
   | {
@@ -420,17 +426,28 @@ export function rangeBoundaries(sorted: readonly string[], parts: number): strin
   return boundaries
 }
 
+/** The keys a JSON object drops, and those it holds under another id. */
+export type MigrationKeyMoves = Pick<
+  CompiledMigrationSteps,
+  "keys" | "removedPropertyIds" | "renames"
+>
+
 /** What a type's steps do, compiled into what each store drops and moves in one statement. */
 export interface CompiledMigrationSteps {
   /** Every key a row is rewritten for: the removed ones and each rename's `from`. */
   readonly keys: readonly string[]
   readonly removedPropertyIds: readonly string[]
-  /** Disjoint from the removed ids: a `from` is undeclared, a `to` declared. */
+  /** Disjoint from the removed ids: a `from` is undeclared or computed, a `to` declared. */
   readonly renames: readonly { readonly from: string; readonly to: string }[]
+  /** The same moves over an object's own row, where a staged rename's `from` only goes. */
+  readonly rows: MigrationKeyMoves
   /** Renames whose unique values move, by `from`. */
   readonly uniqueMoves: readonly { readonly from: string; readonly to: string }[]
   readonly removedLinkIds: readonly string[]
-  /** The properties value steps give values to: the batches apply what the run staged for them. */
+  /**
+   * The properties value steps and staged renames give values to: the batches apply what the run
+   * staged for them.
+   */
   readonly valuePropertyIds: readonly string[]
   /** Those whose unique values the derived lane updates from the staged keys. */
   readonly uniqueUpdates: readonly string[]
@@ -440,6 +457,7 @@ export interface CompiledMigrationSteps {
 export function compileMigrationSteps(type: OntologyMigrationRunType): CompiledMigrationSteps {
   const removedPropertyIds: string[] = []
   const renames: { readonly from: string; readonly to: string }[] = []
+  const stagedRenames = new Set<string>()
   const uniqueMoves: { readonly from: string; readonly to: string }[] = []
   const removedLinkIds: string[] = []
   const valuePropertyIds = new Set<string>()
@@ -453,6 +471,10 @@ export function compileMigrationSteps(type: OntologyMigrationRunType): CompiledM
       case "renameProperty":
         renames.push({ from: step.from, to: step.to })
         if (step.unique === "move") uniqueMoves.push({ from: step.from, to: step.to })
+        if (step.staged) {
+          stagedRenames.add(step.from)
+          valuePropertyIds.add(step.to)
+        }
         break
       case "removeLink":
         removedLinkIds.push(step.linkId)
@@ -475,6 +497,11 @@ export function compileMigrationSteps(type: OntologyMigrationRunType): CompiledM
     keys,
     removedPropertyIds,
     renames,
+    rows: {
+      keys,
+      removedPropertyIds: [...removedPropertyIds, ...stagedRenames],
+      renames: renames.filter((rename) => !stagedRenames.has(rename.from)),
+    },
     uniqueMoves,
     removedLinkIds,
     valuePropertyIds: [...valuePropertyIds],
@@ -485,7 +512,7 @@ export function compileMigrationSteps(type: OntologyMigrationRunType): CompiledM
 /** `values` with the compiled keys dropped and each renamed value under its `to`. */
 export function moveKeys<T>(
   values: Readonly<Record<string, T>>,
-  compiled: CompiledMigrationSteps
+  compiled: MigrationKeyMoves
 ): Record<string, T> {
   const moved: Record<string, T> = {}
   for (const [key, value] of Object.entries(values)) {

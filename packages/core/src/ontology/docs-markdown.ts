@@ -7,8 +7,8 @@ import type { ActionDescriptor, ActionParamDescriptor } from "../actions/descrip
 import type { AgentProjectFile } from "../agents/skills"
 import { isArtifactRefPropertySchema } from "./artifact-ref"
 import type { OntologyDoc, OntologyDocsCatalog } from "./docs"
-import { isGroupRefPropertySchema } from "./group-ref"
 import { formatFormula } from "./formulas/format"
+import { isGroupRefPropertySchema } from "./group-ref"
 import {
   type PropertyQueryOperator,
   resolvePropertyQueryCapabilities,

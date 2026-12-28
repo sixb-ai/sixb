@@ -5,8 +5,8 @@ import { createKernelScope } from "../execution/scopes"
 import { sha256Canonical } from "../materialization/identity"
 import { createRuntimeIdempotencyKey } from "../materializer/shared/identity"
 import { vectorConfiguration } from "../objects/vectors/profile"
-import type { GroupCatalog } from "../ontology/group-ref"
 import { formulaReads } from "../ontology/formulas/evaluate"
+import type { GroupCatalog } from "../ontology/group-ref"
 import type { OntologyDefinitionCatalog } from "../ontology/registry"
 import { sameShape } from "../ontology/type-shapes"
 import type { ObjectType, ObjectVectorSearchProfile } from "../ontology/types"
@@ -340,26 +340,34 @@ function runPlan(input: {
       valueUnique.set(to, uniqueValuesMove(prepared, current, kind) ? "update" : "rebuild")
     }
 
+    const { compute, drop } = type.recompute
     const definitions = type.run.map(({ migrationId, index }) => {
       const step = byId.get(migrationId)?.steps[index]
       if (!step) throw new Error(`[Sixb] Migration '${migrationId}' has no step ${index}.`)
       return step
     })
     const declared = definitions.map((step, position) => ({
-      ...stepKindOf(step).storeStep(step, { uniqueMoves, valueUnique }),
+      ...stepKindOf(step).storeStep(step, {
+        uniqueMoves,
+        valueUnique,
+        computed: new Set(compute),
+      }),
       migrationId: type.run[position]!.migrationId,
     }))
 
-    // Written values a formula replaces go after the declared steps: a fill may read them, and a
-    // rename keeps them. Those of a formula that is gone go first: a fill may give the property
-    // values of its own. The formulas then run over what every step leaves.
-    const renamed = new Set(
-      renames.filter((rename) => rename.objectTypeId === objectTypeId).map((rename) => rename.from)
+    // What is left under a property a formula takes over goes after the declared steps, which may
+    // read it, unless one of them moved or removed it. The values of a formula that is gone go
+    // first: a fill may give the property values of its own. The formulas then run over what every
+    // step leaves.
+    const gone = new Set(
+      declared.flatMap((step) => {
+        if (step.kind === "renameProperty") return [step.from]
+        return step.kind === "removeProperty" ? [step.propertyId] : []
+      })
     )
-    const { compute, drop } = type.recompute
     const remove = (propertyId: string) => ({ kind: "removeProperty" as const, propertyId })
     const outdated = drop.filter((id) => !compute.includes(id)).map(remove)
-    const replaced = drop.filter((id) => compute.includes(id) && !renamed.has(id)).map(remove)
+    const replaced = drop.filter((id) => compute.includes(id) && !gone.has(id)).map(remove)
     const computed = computedAfter(objectType, compute, definitions)
     const steps = [
       ...outdated,

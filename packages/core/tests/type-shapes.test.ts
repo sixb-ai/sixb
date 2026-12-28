@@ -326,7 +326,7 @@ describe("diffTypeShapes", () => {
 
     // Written until now, then computed; computed until now, then written.
     expect(diffTypeShapes(lines(null), lines(1.5))).toEqual([
-      { kind: "property-computed", propertyId: "cost", was: "written", effect: "narrowing" },
+      { kind: "property-replaced", propertyId: "cost", effect: "narrowing" },
     ])
     expect(changes(lines(1.5), lines(null))).toEqual([
       "property-not-computed(cost):narrowing",

@@ -152,6 +152,9 @@ function typePlanner(
       ? compileMigrationSteps({ ...type, steps: [step] })
       : null
   )
+  const stagedRenames = new Set(
+    type.steps.flatMap((step) => (step.kind === "renameProperty" && step.staged ? [step.to] : []))
+  )
   const storedKey = (id: string) => compiled.renames.find((rename) => rename.to === id)?.from ?? id
 
   const kinds = new Map(
@@ -266,8 +269,11 @@ function typePlanner(
     const effective: Record<string, JsonValue> = {}
     for (const propertyId of compiled.valuePropertyIds) {
       const value = after?.[propertyId]
-      if (value !== undefined && !sameJson(value, before?.[propertyId]))
+      if (value === undefined) continue
+      // The row holds none of a staged rename's value, whatever it held under `from`.
+      if (stagedRenames.has(propertyId) || !sameJson(value, before?.[propertyId])) {
         effective[propertyId] = value
+      }
     }
 
     const keys: Record<string, { readonly from: string | null; readonly to: string | null }> = {}
@@ -307,7 +313,10 @@ function typePlanner(
     return { objectTypeId, primaryId, edits, editedAt, restored, effective, unique: keys, vectors }
   }
 
-  /** `facts` with the computed values the batch finds in the object's row, before it writes them. */
+  /**
+   * `facts` with what the object's row holds, before the batch, of the values a formula gives or
+   * gave there: the computed ones, and those of a staged rename.
+   */
   function previousValues(
     state: MaterializationObjectState,
     facts: Readonly<Record<string, JsonValue>> | undefined
@@ -315,10 +324,12 @@ function typePlanner(
     if (!facts || formulas.length === 0) return facts
 
     const held = moveKeys(state.effective?.properties ?? {}, compiled)
-    const values = formulas.flatMap(({ propertyId }) =>
-      Object.hasOwn(held, propertyId) ? [[propertyId, held[propertyId]!] as const] : []
-    )
-    return { ...facts, ...Object.fromEntries(values) }
+    const values: Record<string, JsonValue> = { ...facts }
+    for (const id of [...formulas.map(({ propertyId }) => propertyId), ...stagedRenames]) {
+      if (Object.hasOwn(held, id)) values[id] = held[id]!
+      else delete values[id]
+    }
+    return values
   }
 
   /** The object a function receives: its facts, and what the last release's formulas gave. */

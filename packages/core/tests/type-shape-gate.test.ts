@@ -364,13 +364,56 @@ describe("a deploy", () => {
     ])
   })
 
+  // `sixb dev` warns, and leaves what was entered until a migration says what to do with it.
+  // Removal proof: count `property-replaced` as a change of a formula in `changesFormula`.
+  test("leaves written values a formula would replace in dev, and says how to go on", async () => {
+    const storage = new InMemoryStorage()
+    const written = jobOntology([
+      prop("minutes", "integer", { required: true }),
+      prop("hours", "double"),
+    ])
+    await deploy(storage, written)
+    await commit(storage, written, [create("J-1", { minutes: 90, hours: 7 })])
+
+    const check = await checkTypeShapes({
+      storage,
+      projectId: PROJECT,
+      ontology: computedJob(60),
+      mode: "dev",
+    })
+    expect(check.types[0]).toMatchObject({
+      next: { kind: "keep" },
+      recompute: { compute: [], drop: [] },
+      findings: [
+        {
+          message: "Job: 'hours' is now computed, and 1 object holds a value written in it.",
+          remedy: [
+            "Rename or remove it in a migration:",
+            '  defineMigration("job-hours", Job).renameProperty("hours", "<new id>")',
+            '  defineMigration("job-hours", Job).removeProperty("hours")',
+          ],
+        },
+      ],
+    })
+  })
+
   // Removal proof: in `baselineShape`, trust the code's shape for a computed property held.
   test("computes again what was stored before any shape was recorded", async () => {
     const storage = new InMemoryStorage()
     const written = jobOntology([prop("minutes", "integer"), prop("hours", "double")])
     await commit(storage, written, [create("J-1", { minutes: 90, hours: 7 })])
 
-    await deploy(storage, computedJob(60))
+    const computes = computedJob(60)
+    await migrateStorage(storage, {
+      projectId: PROJECT,
+      ontology: computes,
+      migrations: [
+        defineMigration("job-hours", computes.getObjectTypeById("Job") as never).removeProperty(
+          "hours"
+        ),
+      ],
+      ontologyShapes: "deploy",
+    })
     const [job] = (
       await storage.objects.listByPrimaryIdPage({
         projectId: PROJECT,

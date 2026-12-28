@@ -35,6 +35,7 @@ export function readSchema(
     switch (schema) {
       case "fileRef":
       case "userRef":
+      case "groupRef":
       case "artifactRef":
         return null
       default:

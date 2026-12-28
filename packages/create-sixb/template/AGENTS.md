@@ -66,8 +66,10 @@ definitions.
 - **Ontology** — `defineObjectType({ id, name, properties, links })` with `prop(id, schema, opts)`
   and `link(id, Target, opts)`. Exactly one property must be `{ primary: true }`. A value that
   follows from the object's other properties (a total, a flag) is a computed property:
-  `computed: ({ p }) => [computed("amount", p.quantity.times(p.price))]`, never written by hand. Code imported by
-  the browser/`app/` must import builders from `@sixb/core/ontology`, not `@sixb/core`.
+  `computed: ({ p }) => [computed("amount", p.quantity.times(p.price))]`, never written by hand. In
+  it, use `.or()` and the `when`, `all` and `any` that come with `p`, never `?:`, `if`, `&&`, `||`
+  or `??`. Code imported by the browser/`app/` must import builders from `@sixb/core/ontology`, not
+  `@sixb/core`.
 - **Objects (runtime)** — `sixb.objects(Type)`: `.upsert({ properties })`, `.get(id)`,
   `.query().where((c) => c.p.field.eq(...)).list()`, `.byId(id).telemetry(...).append(...)`,
   `.byId(id).requestAction(...)`.

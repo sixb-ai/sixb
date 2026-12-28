@@ -1,10 +1,10 @@
 import { schemaWidens } from "../../ontology/type-shapes"
 import type { OntologyMigrationStep } from "../types"
 import {
-  hasProperty,
   quoted,
   type StepKind,
-  sameProperty,
+  sameValueTarget,
+  valueTargetGone,
   valueTargetRefused,
   withProperty,
 } from "./kind"
@@ -20,12 +20,9 @@ export const convertProperty: StepKind<ConvertProperty> = {
   refused: (step, type, typeName) =>
     valueTargetRefused("converts", step.propertyId, type, typeName),
 
-  inert: (step, type, typeName) =>
-    hasProperty(type, step.propertyId)
-      ? null
-      : `converts '${step.propertyId}', which ${typeName} no longer declares`,
+  inert: (step, type, typeName) => valueTargetGone("converts", step.propertyId, type, typeName),
 
-  appliesTo: (step, concrete, declaring) => sameProperty(concrete, declaring, step.propertyId),
+  appliesTo: (step, concrete, declaring) => sameValueTarget(concrete, declaring, step.propertyId),
 
   subjects: (step) => [{ role: "convert", id: step.propertyId }],
 
@@ -34,7 +31,8 @@ export const convertProperty: StepKind<ConvertProperty> = {
   pending(step, stored, code) {
     const from = stored.properties[step.propertyId]
     const to = code.properties[step.propertyId]
-    if (!from || !to) return false
+    // A formula's values are in no edit.
+    if (!from || !to || from.computed) return false
 
     return !schemaWidens(from.schema, to.schema) || (from.nullable === true && !to.nullable)
   },
