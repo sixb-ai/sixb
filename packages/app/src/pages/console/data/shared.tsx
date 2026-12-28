@@ -24,6 +24,7 @@ const connectorIconFiles: Readonly<Record<string, string>> = {
   pennylane: "pennylane.ico",
   pipedrive: "pipedrive.png",
   plaud: "plaud.png",
+  procore: "procore.ico",
   projectmark: "projectmark.png",
   quickbooks: "quickbooks.svg",
   samsara: "samsara.ico",

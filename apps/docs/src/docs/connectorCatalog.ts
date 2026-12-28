@@ -128,6 +128,14 @@ export const connectorCatalog: readonly ConnectorEntry[] = [
     icon: "projectmark.png",
   },
   {
+    id: "procore",
+    name: "Procore",
+    description: "Construction companies, projects, stages, project roles, and directory users",
+    category: "Business",
+    package: "procore",
+    icon: "procore.ico",
+  },
+  {
     id: "teamleader",
     name: "Teamleader",
     description: "CRM, invoicing, and quotations",
