@@ -225,6 +225,22 @@ describe("custom app metadata and manifest generation", () => {
     )
   })
 
+  // Regression proof: in metadata.ts, import the layout without the hash of its source and the second
+  // generation fails again on the error that was already fixed.
+  test("reads a layout again once the error it threw is fixed", async () => {
+    const fixture = await createFixture()
+    roots.push(fixture.root)
+    const layout = "export default function Layout() { return null }\n"
+
+    await writeFile(join(fixture.appDir, "layout.tsx"), `window.foo\n${layout}`)
+    await expect(generateAppEntry(fixture.root, fixture.generatedDir)).rejects.toThrow(
+      "must not access window or document at module scope"
+    )
+
+    await writeFile(join(fixture.appDir, "layout.tsx"), layout)
+    await generateAppEntry(fixture.root, fixture.generatedDir)
+  })
+
   // Regression proof: in metadata.ts, clear only the layout from the module cache and the second
   // generation fails again on the duplicate that was already fixed in its own file.
   test("reads a view again once it is fixed in its own file", async () => {

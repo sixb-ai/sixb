@@ -1,4 +1,5 @@
-import { stat } from "node:fs/promises"
+import { createHash } from "node:crypto"
+import { readFile, stat } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { dirname, extname, join, sep } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -125,13 +126,20 @@ async function loadConfiguredMetadata(layoutPath: string): Promise<AppMetadata> 
 
   try {
     // Read the layout and its own imports again each time: the tool views it lists live in their own
-    // files, and a view fixed after a failed check must be read again.
+    // files, and a list that failed the check below must be read again once it is fixed.
     const appDir = dirname(metadataRequire.resolve(layoutPath)) + sep
     for (const modulePath of Object.keys(metadataRequire.cache)) {
       if (modulePath.startsWith(appDir)) delete metadataRequire.cache[modulePath]
     }
 
-    const layoutModule = (await import(pathToFileURL(layoutPath).href)) as {
+    // A module that threw is not in that cache, and importing its URL throws the same error again.
+    // The hash gives an edited layout a URL of its own. A file it imports has none, so one that
+    // threw is read again only after a restart.
+    const url = pathToFileURL(layoutPath)
+    const source = await readFile(layoutPath)
+    url.searchParams.set("source", createHash("sha256").update(source).digest("hex"))
+
+    const layoutModule = (await import(url.href)) as {
       readonly metadata?: unknown
       readonly toolViews?: unknown
     }
