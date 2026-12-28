@@ -814,6 +814,7 @@ export type {
   GetOntologyCommitByIdempotencyKeyInput,
   GetOntologyCommitByIdInput,
   GetOntologyCommitByOriginInput,
+  HeldGroup,
   IncidentLinkKind,
   IncidentLinkPage,
   IncidentLinkPosition,

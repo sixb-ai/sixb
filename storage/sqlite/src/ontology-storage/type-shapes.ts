@@ -1,5 +1,6 @@
 import type { Database, SQLQueryBindings } from "bun:sqlite"
 import type {
+  HeldGroup,
   ListObjectEditsInput,
   OntologyTypeShapeStorage,
   StoredObjectEdit,
@@ -143,6 +144,39 @@ export class SqliteOntologyTypeShapeStorage implements OntologyTypeShapeStorage 
         linkIds: links.map((row) => row.link_id),
         seriesPropertyIds: series.map((row) => row.property_id),
       }
+    })
+  }
+
+  async listHeldGroups(input: {
+    readonly projectId: string
+    readonly objectTypeId: string
+    readonly propertyIds: readonly string[]
+  }): Promise<readonly HeldGroup[]> {
+    return this.runRootOperation(() => {
+      const rows = this.db
+        .query(
+          `SELECT held.key AS property_id, json_extract(part.value, '$.id') AS group_id,
+             count(DISTINCT objects.primary_id) AS count
+           FROM objects, json_each(objects.properties) AS held, json_tree(held.value) AS part
+           WHERE objects.project_id = ? AND objects.object_type_id = ?
+             AND held.key IN (SELECT value FROM json_each(?))
+             AND held.type IN ('object', 'array') AND part.type = 'object'
+             AND json_extract(part.value, '$.type') = 'group'
+             AND json_type(part.value, '$.id') = 'text'
+           GROUP BY 1, 2
+           ORDER BY 1, 2`
+        )
+        .all(input.projectId, input.objectTypeId, JSON.stringify(input.propertyIds)) as {
+        readonly property_id: string
+        readonly group_id: string
+        readonly count: number
+      }[]
+
+      return rows.map((row) => ({
+        propertyId: row.property_id,
+        groupId: row.group_id,
+        count: row.count,
+      }))
     })
   }
 
