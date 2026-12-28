@@ -72,9 +72,41 @@ export const en = {
     noGroups: "You're not in any group yet.",
     appearance: "Appearance",
     appearanceDescription: "Choose how the app looks in this browser.",
-    note: "Your groups are managed by admins.",
-    noteManagedName:
-      "Your name comes from your identity provider; change it there. Your groups are managed by admins.",
+    note: (managed: { readonly name: boolean; readonly picture: boolean }): string => {
+      const groups = "Your groups are managed by admins."
+      if (managed.name && managed.picture) {
+        return `Your name and picture come from your identity provider; change them there. ${groups}`
+      }
+      if (managed.name) {
+        return `Your name comes from your identity provider; change it there. ${groups}`
+      }
+      if (managed.picture) {
+        return `Your picture comes from your identity provider; change it there. ${groups}`
+      }
+      return groups
+    },
+    picture: {
+      add: "Add a picture",
+      change: "Change your picture",
+      upload: "Upload a new picture",
+      remove: "Remove picture",
+      drop: "Drop your new picture here",
+      file: "Picture file",
+      title: "Position your picture",
+      description: "Move and zoom the picture until the circle shows what you want.",
+      stage: "Your picture. The arrow keys move it, plus and minus zoom.",
+      zoom: "Zoom",
+      zoomIn: "Zoom in",
+      zoomOut: "Zoom out",
+      chooseAnother: "Choose another",
+      save: "Save",
+      saved: "Picture updated.",
+      saveFailed: "Could not save your picture. Try again.",
+      removed: "Picture removed.",
+      removeFailed: "Could not remove your picture.",
+      undo: "Undo",
+      unreadable: "This file can't be opened as a picture here. Try a JPEG or a PNG.",
+    },
     signOut: "Sign out",
     signingOut: "Signing out…",
     signOutFailed: "Could not sign out.",
@@ -486,9 +518,42 @@ export const fr: Translation<SettingsMessages> = {
     noGroups: "Vous n’appartenez encore à aucun groupe.",
     appearance: "Apparence",
     appearanceDescription: "Choisissez l’apparence de l’application dans ce navigateur.",
-    note: "Vos groupes sont gérés par les administrateurs.",
-    noteManagedName:
-      "Votre nom vient de votre fournisseur d’identité ; modifiez-le là-bas. Vos groupes sont gérés par les administrateurs.",
+    note: (managed) => {
+      const groups = "Vos groupes sont gérés par les administrateurs."
+      if (managed.name && managed.picture) {
+        return `Votre nom et votre photo viennent de votre fournisseur d’identité ; modifiez-les là-bas. ${groups}`
+      }
+      if (managed.name) {
+        return `Votre nom vient de votre fournisseur d’identité ; modifiez-le là-bas. ${groups}`
+      }
+      if (managed.picture) {
+        return `Votre photo vient de votre fournisseur d’identité ; modifiez-la là-bas. ${groups}`
+      }
+      return groups
+    },
+    picture: {
+      add: "Ajouter une photo",
+      change: "Changer votre photo",
+      upload: "Importer une nouvelle photo",
+      remove: "Supprimer la photo",
+      drop: "Déposez votre nouvelle photo ici",
+      file: "Fichier de la photo",
+      title: "Cadrez votre photo",
+      description:
+        "Déplacez et zoomez la photo jusqu’à ce que le cercle montre ce que vous voulez.",
+      stage: "Votre photo. Les flèches la déplacent, plus et moins zooment.",
+      zoom: "Zoom",
+      zoomIn: "Zoomer",
+      zoomOut: "Dézoomer",
+      chooseAnother: "Choisir une autre",
+      save: "Enregistrer",
+      saved: "Photo mise à jour.",
+      saveFailed: "Impossible d’enregistrer votre photo. Réessayez.",
+      removed: "Photo supprimée.",
+      removeFailed: "Impossible de supprimer votre photo.",
+      undo: "Annuler",
+      unreadable: "Ce fichier ne s’ouvre pas comme une photo ici. Essayez un JPEG ou un PNG.",
+    },
     signOut: "Se déconnecter",
     signingOut: "Déconnexion…",
     signOutFailed: "Impossible de se déconnecter.",
