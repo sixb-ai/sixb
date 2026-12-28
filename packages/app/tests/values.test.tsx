@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import type { ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { MemoryRouter } from "react-router-dom"
+import { projectGroupsQueryOptions } from "../src/pages/project-groups"
 import { fieldRecordSchema, runFileLinks, ValuePanel, valueSchema } from "../src/pages/values"
 
 const fileRef: FileRef = {
@@ -151,6 +152,34 @@ describe("a recorded value", () => {
     const unnamed = markup(<ValuePanel title="Value" value={value} schema={schema} />)
     expect(unnamed).toContain(">usr_1<")
     expect(unnamed).not.toContain("Ava Martin")
+  })
+
+  test("names a group from the project's definitions, alone or in a list", () => {
+    const schema = valueSchema(
+      fieldRecordSchema({ team: "groupRef", sharedWith: { type: "array", items: "groupRef" } })
+    )
+    const group = (id: string) => ({ type: "group", id })
+    const value = { team: group("support"), sharedWith: [group("field"), group("retired")] }
+
+    const loaded = new QueryClient()
+    loaded.setQueryData(projectGroupsQueryOptions.queryKey, [
+      { id: "support", label: "Customer support", description: "Answers customers." },
+      { id: "field" },
+    ])
+    const named = markup(<ValuePanel title="Value" value={value} schema={schema} />, loaded)
+    expect(named).toContain(">Customer support<")
+    expect(named).toContain('title="Answers customers."')
+    expect(named).toContain(">field<")
+    // The code removed it: the object still names it, and no one is in it.
+    expect(named).toContain(">retired<")
+    expect(named.match(/No longer defined/g)).toHaveLength(1)
+    // A list lines its groups up, without numbers.
+    expect(named).not.toContain("2 items")
+
+    // Not loaded or denied: the ids, without claiming any group is gone.
+    const unnamed = markup(<ValuePanel title="Value" value={value} schema={schema} />)
+    expect(unnamed).toContain(">support<")
+    expect(unnamed).not.toContain("No longer defined")
   })
 
   test("says it is empty in the panel's words when nothing was recorded", () => {

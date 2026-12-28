@@ -133,5 +133,9 @@ export function formatValue(value: unknown, messages: AgentMessages["bash"] = en
   if (typeof value === "string") return value
   if (typeof value === "number") return messages.number(value)
   if (typeof value === "boolean") return value ? messages.yes : messages.no
+  // A reference, such as a user or a group, reads as the id it holds.
+  if (isRecord(value) && typeof value.type === "string" && typeof value.id === "string") {
+    return value.id
+  }
   return String(value)
 }

@@ -22,7 +22,7 @@ import {
 } from "@sixb/ui/lib/i18n"
 import { cn } from "@sixb/ui/lib/utils"
 import { useQuery } from "@tanstack/react-query"
-import { Box, Download, Eye, FileIcon, UserRound } from "lucide-react"
+import { Box, Download, Eye, FileIcon, UserRound, UsersRound } from "lucide-react"
 import {
   createContext,
   type ReactNode,
@@ -34,6 +34,7 @@ import {
 } from "react"
 import { Link } from "react-router-dom"
 import { HeldArtifactCards, HeldArtifactChip } from "../artifacts/held-artifact"
+import { groupRefId, projectGroupLabel, useProjectGroups } from "./project-groups"
 import { objectHref } from "./routes"
 import { CopyButton } from "./section-ui"
 
@@ -47,6 +48,8 @@ export const en = {
   fields: (count: number) => plural("en", count, { one: "1 field", other: `${count} fields` }),
   user: "user",
   suspended: "Suspended",
+  group: "group",
+  undefinedGroup: "No longer defined",
   view: "View",
   download: "Download",
   showMore: "Show more",
@@ -64,6 +67,8 @@ export const fr: Translation<typeof en> = {
   fields: (count: number) => plural("fr", count, { one: "1 champ", other: `${count} champs` }),
   user: "utilisateur",
   suspended: "Compte suspendu",
+  group: "groupe",
+  undefinedGroup: "N’existe plus",
   view: "Voir",
   download: "Télécharger",
   showMore: "Voir plus",
@@ -83,7 +88,7 @@ export interface ValueSchema {
 }
 
 type ValueSchemaNode =
-  | { readonly kind: "unknown" | "fileRef" | "userRef" | "artifactRef" }
+  | { readonly kind: "unknown" | "fileRef" | "userRef" | "groupRef" | "artifactRef" }
   /** `type` is the declared one: `"timestamp"`, `"double"`, `"enum"`. */
   | { readonly kind: "primitive"; readonly type: string }
   | { readonly kind: "objectRef"; readonly objectTypeId: string }
@@ -181,7 +186,12 @@ function describe({ schema, valueTypes }: ValueSchema): ValueSchemaNode {
     seen.add(id)
     resolved = resolved._resolved !== undefined ? resolved._resolved : valueTypes.get(id)
   }
-  if (resolved === "fileRef" || resolved === "userRef" || resolved === "artifactRef") {
+  if (
+    resolved === "fileRef" ||
+    resolved === "userRef" ||
+    resolved === "groupRef" ||
+    resolved === "artifactRef"
+  ) {
     return { kind: resolved }
   }
   if (typeof resolved === "string") {
@@ -233,6 +243,8 @@ interface Position {
   readonly objectRef: ObjectRefValue | null
   readonly fileRef: FileRef | null
   readonly userRef: UserRef | null
+  /** The id of the group a `ref.group()` value names. */
+  readonly groupId: string | null
   /** The id of the artifact a `ref.artifact()` value holds. */
   readonly artifactRef: string | null
   /** The declared primitive type, which decides how a date or a number reads. */
@@ -241,14 +253,15 @@ interface Position {
   readonly child: (key: string) => ValueSchema | undefined
 }
 
-// With a schema only the schema decides; without one, the value's shape is all there is. A user
-// or an artifact is never guessed: `{ type: "user", id }` is too common a shape.
+// With a schema only the schema decides; without one, the value's shape is all there is. A user, a
+// group or an artifact is never guessed: `{ type: "user", id }` is too common a shape.
 function readPosition(value: unknown, schema: ValueSchema | undefined): Position {
   if (!schema) {
     return {
       objectRef: isObjectRefShape(value) ? value : null,
       fileRef: isFileRef(value) ? value : null,
       userRef: null,
+      groupId: null,
       artifactRef: null,
       primitive: null,
       child: () => undefined,
@@ -272,6 +285,7 @@ function readPosition(value: unknown, schema: ValueSchema | undefined): Position
       value.id.length > 0
         ? { type: "user", id: value.id }
         : null,
+    groupId: node.kind === "groupRef" ? groupRefId(value) : null,
     artifactRef: node.kind === "artifactRef" ? heldArtifactId(value) : null,
     primitive: node.kind === "primitive" ? node.type : null,
     child: (key) => childSchema(node, key),
@@ -527,6 +541,21 @@ function Field({
     )
   }
 
+  // Nor are the groups of a list numbered: their order means nothing, and they fit on a line.
+  const groupIds = heldGroupIds(value, schema)
+  if (groupIds) {
+    return (
+      <div className="grid gap-x-4 gap-y-1 py-2.5 first:pt-0 last:pb-0 sm:grid-cols-[minmax(7rem,12rem)_minmax(0,1fr)]">
+        <dt className="min-w-0 font-medium break-words">{label}</dt>
+        <dd className="flex min-w-0 flex-wrap gap-1.5">
+          {groupIds.map((groupId) => (
+            <GroupRefChip key={groupId} groupId={groupId} />
+          ))}
+        </dd>
+      </div>
+    )
+  }
+
   if (count !== null) {
     return (
       <div className="py-2.5 first:pt-0 last:pb-0">
@@ -615,6 +644,9 @@ function Leaf({
   }
   if (position.userRef) {
     return <UserRefChip user={position.userRef} />
+  }
+  if (position.groupId) {
+    return <GroupRefChip groupId={position.groupId} />
   }
   if (position.artifactRef) {
     return artifactCards ? (
@@ -735,6 +767,34 @@ function UserRefChip({ user }: { readonly user: UserRef }) {
   )
 }
 
+/**
+ * A group reference carries only an id, so the chip names the group from the project's definitions.
+ * Without `can.view(project.users)` it shows the id, and it says when the code removed the group:
+ * the object still names it, and no one is in it.
+ */
+function GroupRefChip({ groupId }: { readonly groupId: string }) {
+  const messages = useValueMessages()
+  const { byId, loaded } = useProjectGroups()
+  const definition = byId.get(groupId)
+  const icon = <UsersRound className="size-3 shrink-0 text-violet-600 dark:text-violet-400" />
+
+  if (!definition) {
+    return (
+      <Ref icon={icon} className={loaded ? "text-muted-foreground" : undefined}>
+        {messages.group}
+        <span className="font-mono text-muted-foreground">{groupId}</span>
+        {loaded ? <span className="font-normal">{messages.undefinedGroup}</span> : null}
+      </Ref>
+    )
+  }
+
+  return (
+    <Ref icon={icon} title={definition.description ?? definition.id}>
+      <span>{projectGroupLabel(definition)}</span>
+    </Ref>
+  )
+}
+
 function FileValue({ file, links }: { readonly file: FileRef; readonly links: FileLinks | null }) {
   const messages = useValueMessages()
   const locale = useLocale()
@@ -837,7 +897,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /** A position drawn as what it points to, rather than as the record it is stored as. */
 function isReference(position: Position): boolean {
-  return !!(position.objectRef || position.fileRef || position.userRef || position.artifactRef)
+  return !!(
+    position.objectRef ||
+    position.fileRef ||
+    position.userRef ||
+    position.groupId ||
+    position.artifactRef
+  )
 }
 
 /** The artifact `{ type: "artifact", id }` holds, or `null` for any other value. */
@@ -856,6 +922,17 @@ function heldArtifactList(value: unknown, schema: ValueSchema | undefined): stri
 
   const ids = value.map(heldArtifactId)
   return ids.every((id): id is string => id !== null) ? ids : null
+}
+
+/** The groups a declared list of them names, once each; `null` for any other value or none. */
+function heldGroupIds(value: unknown, schema: ValueSchema | undefined): string[] | null {
+  if (!schema || !Array.isArray(value) || value.length === 0) return null
+
+  const node = describe(schema)
+  if (node.kind !== "array" || describe(node.items).kind !== "groupRef") return null
+
+  const ids = value.map(groupRefId)
+  return ids.every((id): id is string => id !== null) ? [...new Set(ids)] : null
 }
 
 /** Nothing recorded: no value, or an empty record or list. */

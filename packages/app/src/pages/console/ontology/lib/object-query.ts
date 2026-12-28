@@ -11,6 +11,7 @@ import {
   toObjectSummary,
 } from "@sixb/client"
 import { normalizeDecimalValue } from "@sixb/core/ontology"
+import { groupRefId, type ProjectGroup, projectGroupLabel } from "../../../project-groups"
 import { formatValue } from "./format-value"
 import { humanizeIdentifier } from "./labels"
 
@@ -145,6 +146,15 @@ export function isBooleanSchema(schema: unknown): boolean {
   return schemaType(schema) === "boolean"
 }
 
+export function isGroupSchema(schema: unknown): boolean {
+  return schemaType(schema) === "groupRef"
+}
+
+/** Whether a property holds a group, or a list of them. */
+export function namesGroups(property: Pick<QueryProperty, "schema">): boolean {
+  return isGroupSchema(property.schema) || isGroupSchema(arrayItemSchema(property.schema))
+}
+
 export function isDateSchema(schema: unknown): boolean {
   const type = schemaType(schema)
   return type === "date" || type === "timestamp"
@@ -195,6 +205,8 @@ export function parseValueForSchema(
     if (Number.isFinite(parsed)) return { ok: true, value: parsed }
     return { ok: false, error: "Use a numeric value." }
   }
+
+  if (isGroupSchema(schema)) return { ok: true, value: { type: "group", id: trimmed } }
 
   if (isRecord(schema) && schema.type === "array") {
     return parseValueForSchema(arrayItemSchema(schema), rawValue)
@@ -309,23 +321,25 @@ export async function executeObjectFacets(
 
 export function describeFilter(
   filter: QueryFilter,
-  properties: ReadonlyMap<string, QueryProperty>
+  properties: ReadonlyMap<string, QueryProperty>,
+  valueLabel: (value: unknown) => string = formatValue
 ): string {
   const property = properties.get(filter.propertyId)
   const propertyLabel = property ? getPropertyLabel(property) : filter.propertyId
   const operatorLabel = operatorLabels[filter.operator]
   if (!operatorRequiresValue(filter.operator)) return `${propertyLabel} ${operatorLabel}`
-  return `${propertyLabel} ${operatorLabel} ${formatValue(filter.value)}`
+  return `${propertyLabel} ${operatorLabel} ${valueLabel(filter.value)}`
 }
 
 export function getQuickFilterValues(
   property: QueryProperty,
   schema: unknown,
-  facetResults: readonly ObjectQueryFacetResult[]
+  facetResults: readonly ObjectQueryFacetResult[],
+  groups: readonly ProjectGroup[] = []
 ): QuickFilterValue[] {
   const buckets = facetResults.find((facet) => facet.propertyId === property.id)?.buckets ?? []
   const countForValue = (value: unknown) =>
-    buckets.find((bucket) => Object.is(bucket.value, value))?.count
+    buckets.find((bucket) => sameValue(bucket.value, value))?.count
 
   const values = enumValues(schema)
   if (values) {
@@ -342,6 +356,20 @@ export function getQuickFilterValues(
       label: value ? "True" : "False",
       count: countForValue(value),
     }))
+  }
+
+  if (isGroupSchema(schema)) {
+    const defined = new Set(groups.map((group) => group.id))
+    // A group the code removed, which objects still name: this filter is how to find them.
+    const removed = buckets.flatMap((bucket) => {
+      const id = groupRefId(bucket.value)
+      return id === null || defined.has(id) ? [] : [{ id }]
+    })
+
+    return [...groups, ...removed].map((group) => {
+      const value = { type: "group", id: group.id }
+      return { value, label: projectGroupLabel(group), count: countForValue(value) }
+    })
   }
 
   return buckets
@@ -367,6 +395,18 @@ export function filterHasValue(
 ): boolean {
   return filters.some(
     (filter) =>
-      filter.propertyId === propertyId && filter.operator === "eq" && Object.is(filter.value, value)
+      filter.propertyId === propertyId && filter.operator === "eq" && sameValue(filter.value, value)
+  )
+}
+
+/** Whether two values are the same: a reference, by its fields, whose order a store may change. */
+function sameValue(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true
+  if (!isRecord(left) || !isRecord(right)) return false
+
+  const fields = Object.keys(left)
+  return (
+    fields.length === Object.keys(right).length &&
+    fields.every((field) => Object.is(left[field], right[field]))
   )
 }

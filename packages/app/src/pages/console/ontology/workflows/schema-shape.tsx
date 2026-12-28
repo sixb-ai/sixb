@@ -15,6 +15,7 @@ import {
   Tag,
   Type,
   UserRound,
+  UsersRound,
 } from "lucide-react"
 import type { ComponentType, ReactNode } from "react"
 
@@ -172,6 +173,8 @@ function describePrimitive(primitive: string): DescribedSchema {
       return { label: "file", icon: Paperclip }
     case "userRef":
       return { label: "user", icon: UserRound }
+    case "groupRef":
+      return { label: "group", icon: UsersRound }
     case "artifactRef":
       return { label: "artifact", icon: Layers }
     default:

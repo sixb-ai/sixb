@@ -39,6 +39,7 @@ import {
   parseFileRefFormValue,
   stringifyFileRefFormValue,
 } from "./file-ref-upload-field"
+import { GroupField } from "./group-picker"
 import { UserPicker } from "./user-picker"
 
 type ActionParams = Record<string, unknown>
@@ -210,6 +211,17 @@ function ActionParamsDialog({
                     id={`action-param-${key}`}
                     value={value}
                     onChange={(artifactId) => setParamValue(key, artifactId)}
+                    required={fieldRequired}
+                    disabled={fieldDisabled}
+                    aria-describedby={errors[key] ? `action-param-${key}-error` : undefined}
+                  />
+                ) : def.type === "groupRef" || def.type === "groupRefs" ? (
+                  <GroupField
+                    many={def.type === "groupRefs"}
+                    aria-label={key}
+                    id={`action-param-${key}`}
+                    value={value}
+                    onChange={(groups) => setParamValue(key, groups)}
                     required={fieldRequired}
                     disabled={fieldDisabled}
                     aria-describedby={errors[key] ? `action-param-${key}-error` : undefined}

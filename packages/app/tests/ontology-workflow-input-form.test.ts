@@ -46,6 +46,25 @@ describe("WorkflowRunInputForm", () => {
     })
   })
 
+  test("sends groups as references, and fills the form back with their ids", () => {
+    const input = {
+      team: { type: "group", id: "support" },
+      others: [
+        { type: "group", id: "field" },
+        { type: "group", id: "billing" },
+      ],
+    }
+    const schema = { team: "groupRef", others: { type: "array", items: "groupRef" } }
+    const values = { team: "support", others: '["field","billing"]' }
+
+    expect(createInitialWorkflowInputFormValues(schema, input)).toEqual(values)
+    expect(buildWorkflowInput(schema, values)).toEqual({ input, errors: {} })
+    expect(buildWorkflowInput(schema, { team: "", others: "" }).errors).toEqual({
+      team: "team is required.",
+      others: "others is required.",
+    })
+  })
+
   // Regression proof: drop the `artifactRef` branch from buildWorkflowInput and the id is sent as a
   // plain string, which the workflow's input refuses.
   test("sends an artifact id as an artifact reference, and fills the form back with the id", () => {

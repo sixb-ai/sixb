@@ -19,7 +19,9 @@ import {
   parseFileRefFormValue,
   stringifyFileRefFormValue,
 } from "../components/file-ref-upload-field"
+import { GroupField } from "../components/group-picker"
 import { UserPicker } from "../components/user-picker"
+import { groupIdsToFormValue, groupRefsFromFormValue } from "../lib/group-ids"
 import { SchemaChip } from "./schema-shape"
 
 export type WorkflowInputFormValues = Record<string, string>
@@ -259,6 +261,19 @@ function WorkflowInputControl({
         id={id}
         value={value}
         onChange={(userId) => onChange(path, userId)}
+        aria-describedby={errorId}
+      />
+    )
+  }
+
+  if (schema === "groupRef" || isGroupRefListSchema(schema)) {
+    return (
+      <GroupField
+        many={schema !== "groupRef"}
+        aria-label={fieldLabel(path)}
+        id={id}
+        value={value}
+        onChange={(groups) => onChange(path, groups)}
         aria-describedby={errorId}
       />
     )
@@ -614,6 +629,9 @@ function parseFieldValue({
     // The field holds a user id; the input carries the reference.
     if (schema === "userRef") return { present: true, value: { type: "user", id: trimmed } }
 
+    // As above, with a group id.
+    if (schema === "groupRef") return { present: true, value: { type: "group", id: trimmed } }
+
     // The field holds an artifact id, as the picker chose it; the input carries the reference.
     if (schema === "artifactRef") {
       return { present: true, value: { type: "artifact", id: trimmed } }
@@ -655,6 +673,11 @@ function parseFieldValue({
 
     if (present || spec.required) return { present: true, value: objectValue }
     return { present: false }
+  }
+
+  if (isGroupRefListSchema(schema)) {
+    if (!trimmed) return missingField(spec, path, errors)
+    return { present: true, value: groupRefsFromFormValue(trimmed) }
   }
 
   return parseJsonField({ spec, path, values, errors })
@@ -769,7 +792,14 @@ function initialFormValueForSchema(schema: unknown, value: unknown): string | nu
     return isFileRef(value) ? JSON.stringify(value) : null
   }
 
-  if (schema === "userRef" || schema === "artifactRef") {
+  if (isGroupRefListSchema(schema)) {
+    if (!Array.isArray(value)) return null
+    return groupIdsToFormValue(
+      value.flatMap((item) => (isRecord(item) && typeof item.id === "string" ? [item.id] : []))
+    )
+  }
+
+  if (schema === "userRef" || schema === "groupRef" || schema === "artifactRef") {
     return isRecord(value) && typeof value.id === "string" ? value.id : null
   }
 
@@ -846,6 +876,7 @@ type PrimitiveSchema =
   | "uuid"
   | "fileRef"
   | "userRef"
+  | "groupRef"
   | "artifactRef"
 
 type EnumSchema = {
@@ -892,12 +923,18 @@ function isPrimitiveSchema(value: unknown): value is PrimitiveSchema {
     value === "uuid" ||
     value === "fileRef" ||
     value === "userRef" ||
+    value === "groupRef" ||
     value === "artifactRef"
   )
 }
 
 function isObjectRefSchema(value: unknown): value is ObjectRefSchema {
   return isRecord(value) && value.type === "objectRef" && typeof value.objectTypeId === "string"
+}
+
+/** A list of `ref.group()` values: the only list with a field of its own rather than JSON. */
+function isGroupRefListSchema(value: unknown): value is ArraySchema {
+  return isArraySchema(value) && resolveRenderableSchema(value.items) === "groupRef"
 }
 
 function isEnumSchema(value: unknown): value is EnumSchema {
