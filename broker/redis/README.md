@@ -110,7 +110,7 @@ operation are not replayed. If reconnecting or the retry fails, the error reache
 Other connection errors and server errors are not automatically retried because a write may already
 have been applied.
 
-A command that passes the bound fails with a `RedisBrokerError`, and its client is discarded rather than reused, because the missing reply may still arrive and a late reply on a shared connection can be matched to the wrong command. A timeout is **indeterminate**: Redis may still apply a write after its caller has failed. Pass a stable `idempotencyKey` and retry while its deduplication key is still alive. Size `dedupeTtlMs` for the complete elapsed time from the original write through any later commands and retry backoff; `commandTimeoutMs` alone cannot guarantee that window. A Redis failover longer than the bound no longer completes transparently through Bun's reconnect and offline queue; it surfaces as a failed command.
+A command that passes the bound fails with a `RedisBrokerError`, and its client is discarded rather than reused, because the missing reply may still arrive and a late reply on a shared connection can be matched to the wrong command. Commands from other callers that were waiting on that connection fail with it. A timeout is **indeterminate**: Redis may still apply a write after its caller has failed. Pass a stable `idempotencyKey` and retry while its deduplication key is still alive. Size `dedupeTtlMs` for the complete elapsed time from the original write through any later commands and retry backoff; `commandTimeoutMs` alone cannot guarantee that window. A Redis failover longer than the bound no longer completes transparently through Bun's reconnect and offline queue; it surfaces as a failed command.
 
 ### Subscribe
 

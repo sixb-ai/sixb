@@ -47,7 +47,7 @@ export class RedisConnectionManager {
   private readonly commandTimeoutMs: number
   private connectPromise: Promise<RedisBrokerClient> | undefined
   private client: RedisBrokerClient | undefined
-  private commandQueue: Promise<void> = Promise.resolve()
+  private readonly operations = new Set<Promise<unknown>>()
   private closed = false
 
   constructor(
@@ -116,72 +116,59 @@ export class RedisConnectionManager {
   }
 
   /**
-   * Serializes commands sent through the shared main client.
-   *
-   * Subscription pumps use dedicated clients, but ordinary broker reads/appends share one
-   * Bun Redis client. Keeping one in-flight command at a time avoids response interleaving
-   * across mixed `send()` calls under concurrent API traffic.
+   * Runs an operation on the shared main client. Operations run at once: the client sends their
+   * commands in the order they are made, and matches each reply to its own.
    */
   async useCommandClient<T>(
     operation: (client: RedisBrokerCommandClient) => Promise<T>
   ): Promise<T> {
     this.assertOpen()
 
-    const previous = this.commandQueue
-    let release!: () => void
-    this.commandQueue = new Promise<void>((resolve) => {
-      release = resolve
-    })
-
-    await previous
+    const running = operation(this.sharedCommandClient())
+    this.operations.add(running)
     try {
-      this.assertOpen()
-      const client = await this.connect()
-      return await operation(this.boundedCommandClient(client))
+      return await running
     } finally {
-      release()
+      this.operations.delete(running)
     }
   }
 
-  /** Bounds each command and replaces clients that reject it before sending. */
+  /** Bounds each command on a client its caller owns, such as a subscription's. */
   boundedCommandClient(client: RedisBrokerClient): RedisBrokerCommandClient {
-    // Keep the replacement for subsequent commands in the same operation. Replaying the whole
-    // operation could duplicate earlier successful writes, even when this command was not sent.
-    let activeClient = client
-    const run = async <T>(
-      command: string,
-      execute: (current: RedisBrokerClient) => Promise<T>
-    ): Promise<T> => {
-      for (let attempt = 0; ; attempt++) {
-        try {
-          return await this.runWithCommandTimeout(activeClient, command, () =>
-            execute(activeClient)
-          )
-        } catch (error) {
-          // Subscription clients belong to their pump and must never borrow the shared client.
-          if (activeClient !== this.client || !isUnsentCommandOnFailedConnection(error)) {
-            throw error
-          }
-          this.discardClient(activeClient)
-          // One fresh connection attempt per command; a continuing outage must still surface.
-          if (attempt === 1) throw error
-          this.assertOpen()
-          activeClient = await this.connect()
-        }
-      }
-    }
-    return {
-      exists: (key) => run("EXISTS", (current) => current.exists(key)),
-      hmget: (key, fields) => run("HMGET", (current) => current.hmget(key, fields)),
-      send: (command, args) => run(command, (current) => current.send(command, args)),
-    }
+    return commandClient((command, execute) =>
+      this.runWithCommandTimeout(client, command, () => execute(client))
+    )
   }
 
   /**
-   * Bounds one command so a reply that never arrives cannot hold the shared queue forever.
+   * Bounds each command on the shared client, and replaces a client that rejects one before sending
+   * it. Each command takes the client of its moment, as another operation may have replaced it.
+   * Only the command is sent again: replaying the whole operation could duplicate earlier
+   * successful writes.
+   */
+  private sharedCommandClient(): RedisBrokerCommandClient {
+    return commandClient(async (command, execute) => {
+      for (let attempt = 0; ; attempt++) {
+        const client = await this.connect()
+        try {
+          return await this.runWithCommandTimeout(client, command, () => execute(client))
+        } catch (error) {
+          if (!isUnsentCommandOnFailedConnection(error)) throw error
+          if (this.client === client) this.discardClient(client)
+          // One fresh connection attempt per command; a continuing outage must still surface.
+          if (attempt === 1) throw error
+          this.assertOpen()
+        }
+      }
+    })
+  }
+
+  /**
+   * Bounds one command so a reply that never arrives cannot hold its caller forever.
    *
    * The timed-out client is discarded rather than reused: its missing reply may still arrive, and
-   * a late reply on a shared connection can be matched to the wrong command.
+   * a late reply on a shared connection can be matched to the wrong command. The other commands
+   * waiting on that connection fail with it.
    */
   private async runWithCommandTimeout<T>(
     client: RedisBrokerClient,
@@ -219,12 +206,12 @@ export class RedisConnectionManager {
 
   async close(): Promise<void> {
     if (this.closed) {
-      await this.commandQueue
+      await Promise.allSettled(this.operations)
       return
     }
     this.closed = true
     this.controller.abort()
-    await this.commandQueue
+    await Promise.allSettled(this.operations)
 
     const client = this.client
     this.client = undefined
@@ -294,12 +281,23 @@ export class RedisConnectionManager {
   }
 }
 
+/** The commands of a client, each made through `run`. */
+function commandClient(
+  run: <T>(command: string, execute: (client: RedisBrokerClient) => Promise<T>) => Promise<T>
+): RedisBrokerCommandClient {
+  return {
+    exists: (key) => run("EXISTS", (client) => client.exists(key)),
+    hmget: (key, fields) => run("HMGET", (client) => client.hmget(key, fields)),
+    send: (command, args) => run(command, (client) => client.send(command, args)),
+  }
+}
+
 /**
  * Bun rejects this command before enqueueing it when the native client has failed permanently.
  * The code alone is insufficient: other connection-closed errors can reject an in-flight write.
  * Keep this narrow; timeouts, disconnects, and Redis script errors must not replay writes.
- * Verified against Bun 1.4.4's send_rejection() and send(), unchanged since 1.4.2:
- * https://github.com/oven-sh/bun/blob/bun-v1.4.4/src/runtime/valkey_jsc/valkey.rs
+ * Verified against Bun 1.5.0's rejection():
+ * https://github.com/oven-sh/bun/blob/bun-v1.5.0/src/valkey/client.rs
  */
 function isUnsentCommandOnFailedConnection(error: unknown): boolean {
   return (

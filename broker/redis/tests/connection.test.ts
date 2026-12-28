@@ -106,12 +106,12 @@ function settle<T>(promise: Promise<T>): Promise<T | unknown> {
 }
 
 // The tests below guard the fix for #217. To prove they still guard it, drop the
-// `boundedCommandClient(client)` wrapper in `useCommandClient` and pass `client` directly. Both
+// `runWithCommandTimeout` call in `sharedCommandClient` and call `execute(client)` directly. Both
 // timeout tests then hang until bun's per-test timeout, because without a bound nothing ever
 // settles them.
 
-test("an unanswered command fails at the bound and its client is replaced for queued commands", async () => {
-  // #217: one unanswered append held the shared command queue and stopped all event publication.
+test("an unanswered command fails at the bound and its client is replaced for later commands", async () => {
+  // #217: one unanswered append held every later command and stopped all event publication.
   // A missing reply may still arrive, so the timed-out connection cannot be reused either.
   let clientCount = 0
   let closeCount = 0
@@ -130,13 +130,11 @@ test("an unanswered command fails at the bound and its client is replaced for qu
   )
 
   const wedged = settle(manager.useCommandClient((client) => client.send("EVAL", [])))
-  const next = manager.useCommandClient((client) => client.send("PING", []))
-
   const error = await wedged
   expect(error).toBeInstanceOf(RedisBrokerError)
   if (!(error instanceof Error)) throw new Error("Expected the command to fail")
   expect(error.message).toContain("command EVAL did not respond within 25ms")
-  expect(await next).toBe("PONG")
+  expect(await manager.useCommandClient((client) => client.send("PING", []))).toBe("PONG")
   expect(closeCount).toBe(1)
   expect(clientCount).toBe(2)
 
@@ -144,7 +142,7 @@ test("an unanswered command fails at the bound and its client is replaced for qu
 })
 
 test("closing completes while a command is still unanswered", async () => {
-  // `close()` awaits the same queue, so an unbounded command also blocked shutdown.
+  // `close()` waits for the operations it started, so an unbounded command also blocked shutdown.
   let markSent: () => void = () => undefined
   const sent = new Promise<void>((resolve) => {
     markSent = resolve
@@ -159,8 +157,8 @@ test("closing completes while a command is still unanswered", async () => {
   )
 
   const wedged = settle(manager.useCommandClient((client) => client.send("EVAL", [])))
-  // Close only once the command is genuinely in flight. Closing earlier aborts it through
-  // `assertOpen()` instead, which releases the queue on its own and guards nothing.
+  // Close only once the command is genuinely in flight. Closing earlier aborts its connection
+  // instead, which settles it on its own and guards nothing.
   await sent
   await manager.close()
 
@@ -275,8 +273,8 @@ function failedConnection(): Error {
   })
 }
 
-// Regression proof: restore connection.ts from 3a9a076c and run this file. Recovery cases
-// fail on Bun 1.4.2; connection-recovery.e2e.ts exercises the same failure with native clients.
+// Reproduce: throw every error in `sharedCommandClient`. connection-recovery.e2e.ts exercises the
+// same failure with native clients.
 // Each method must retry on the replacement; a synchronous throw takes the same path for all three.
 for (const [method, synchronous] of [
   ["exists", false],
@@ -309,18 +307,40 @@ for (const [method, synchronous] of [
         return client.send("PING", [])
       }
       const expected = method === "exists" ? true : method === "hmget" ? ["value"] : "PONG"
-      // Calls queued behind the failed command must share the replacement.
+      // Both calls fail on the terminal client and must share the replacement.
       expect(
         await Promise.all([manager.useCommandClient(call), manager.useCommandClient(call)])
       ).toEqual([expected, expected])
       expect(created).toBe(2)
       expect(closed).toBe(1)
-      expect(rejectedCalls).toBe(1)
+      expect(rejectedCalls).toBe(2)
     } finally {
       await manager.close()
     }
   })
 }
+
+// Reproduce: await the previous operation in `useCommandClient`; the second command is never sent.
+test("operations do not wait for one another", async () => {
+  const sent: string[] = []
+  const bothSent = Promise.withResolvers<void>()
+  const manager = new RedisConnectionManager({}, () =>
+    fakeClient({
+      send: async (command) => {
+        sent.push(command)
+        if (sent.length === 2) bothSent.resolve()
+        await bothSent.promise
+        return command
+      },
+    })
+  )
+  const first = manager.useCommandClient((client) => client.send("FIRST", []))
+  const second = manager.useCommandClient((client) => client.send("SECOND", []))
+
+  expect(await Promise.all([first, second])).toEqual(["FIRST", "SECOND"])
+  expect(sent).toEqual(["FIRST", "SECOND"])
+  await manager.close()
+})
 
 test("retries only the unsent command and keeps its replacement for the rest of the operation", async () => {
   const commands: string[] = []

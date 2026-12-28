@@ -5,10 +5,9 @@ import { RedisClient } from "bun"
 import { RedisBroker } from "../src"
 import { requireRedisUrl } from "./helpers"
 
-// Bun 1.4.2 retains a terminal client after exhausting reconnects while idle. Restore
-// connection.ts from 3a9a076c: the first post-outage append fails with "Connection has failed".
-// A short retry budget makes this deterministic without a minute-long outage in CI. The default
-// retry budget was also reproduced with a 60s outage against Valkey 8.1.9 over TLS on Bun 1.4.2.
+// Bun retains a terminal client after exhausting reconnects while idle. Throw every error in
+// `sharedCommandClient` to reproduce: the first post-outage append fails with "Connection has
+// failed". A short retry budget makes this deterministic without a minute-long outage in CI.
 test("an existing broker resumes event and log writes after exhausting idle reconnects", async () => {
   const upstream = new URL(requireRedisUrl())
   const sockets = new Set<net.Socket>()
