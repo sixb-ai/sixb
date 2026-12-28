@@ -88,7 +88,7 @@ be built first. Every call passes `--no-script`: the root `check` script formats
 nothing, so declaration-emit errors surface in `build:types` (`tsc -b`, TypeScript 5.9) in the build
 job.
 
-`bun lint` uses types, so a promise nothing waits for is an error in code that ships: `await` it, or
+`bun lint` uses types, so a promise nothing waits for is an error in code that ships and in scripts: `await` it, or
 `void` it when it reports its own failure. Silence one line with
 `// eslint-disable-next-line <rule> -- <reason>`.
 
