@@ -2,10 +2,6 @@
  * Pages the framework serves until a project adds its own at the same path, and the providers that
  * open their sections and carry the project's `toolViews` to every chat. Imported only by the
  * generated app; app code never imports them.
- *
- * Keep this module to re-exports. The build resolves relative imports through a plugin, and Bun
- * then keeps the whole graph of a module imported here for its own code: every app with a layout
- * would bundle every page.
  */
 export {
   AgentThreadRedirect,

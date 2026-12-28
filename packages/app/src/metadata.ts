@@ -1,5 +1,4 @@
-import { createHash } from "node:crypto"
-import { readFile, stat } from "node:fs/promises"
+import { stat } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { dirname, extname, join, sep } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -125,22 +124,14 @@ async function loadConfiguredMetadata(layoutPath: string): Promise<AppMetadata> 
   }
 
   try {
-    const sourceHash = createHash("sha256")
-      .update(await readFile(layoutPath))
-      .digest("hex")
-    const url = pathToFileURL(layoutPath)
-    // Bun currently canonicalizes file-URL query strings in its module cache.
-    // Explicit invalidation makes the source fingerprint a reliable dev cache
-    // buster while retaining a normal file URL and relative import behavior.
-    // The layout's own imports are cached too: the tool views it lists live in
-    // their own files, and a view fixed after a failed check must be read again.
+    // Read the layout and its own imports again each time: the tool views it lists live in their own
+    // files, and a view fixed after a failed check must be read again.
     const appDir = dirname(metadataRequire.resolve(layoutPath)) + sep
     for (const modulePath of Object.keys(metadataRequire.cache)) {
       if (modulePath.startsWith(appDir)) delete metadataRequire.cache[modulePath]
     }
 
-    url.searchParams.set("sixb-metadata", sourceHash)
-    const layoutModule = (await import(url.href)) as {
+    const layoutModule = (await import(pathToFileURL(layoutPath).href)) as {
       readonly metadata?: unknown
       readonly toolViews?: unknown
     }

@@ -294,7 +294,7 @@ describe("POST /api/actions/:actionId", () => {
     })
   })
 
-  // An Action may run for its whole 30-second deadline, past Bun's 10-second idle timeout. Bun 1.4.2
+  // An Action may run for its whole 30-second deadline, past Bun's 10-second idle timeout. Bun
   // applies that timeout only to requests without a body, which this route rejects, so no socket
   // reproduces the cut today; this pins the request that keeps it from depending on Bun.
   // Guard proof: remove `server?.timeout(request, 0)` from `routes/actions.ts`.

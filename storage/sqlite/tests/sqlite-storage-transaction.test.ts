@@ -74,8 +74,7 @@ describe("SqliteStorage.transaction", () => {
   })
 
   test("rejects root storage calls inside a transaction callback", async () => {
-    // A root call that waited for the transaction instead would never settle; plain awaits keep
-    // that a test timeout instead of a hung process (`expect(promise).rejects` hangs on Bun 1.4.2).
+    // A root call that waited for the transaction instead would never settle.
     const rejected = await storage
       .transaction(async () => {
         await storage.objects.getByPrimaryId({

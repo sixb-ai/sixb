@@ -38,10 +38,8 @@ test("Bun packs exact and compatible workspace protocols to registry ranges", as
     expect(compatible.dependencies).toEqual({ "@sixb-fixture/core": "^0.1.7" })
     expect(exact.peerDependencies).toEqual({ "@sixb-fixture/core": "0.1.7" })
 
-    // A frozen install accepts a version-only bump without refreshing bun.lock. Bun 1.3.14–1.4.2
-    // then packed the old lockfile version; 1.4.4 packs the manifest's. Remove the version
-    // comparison in assertWorkspaceLockfileVersions and the rejection below fails, proving the
-    // release gate catches the stale lockfile whichever Bun packs the release.
+    // A frozen install accepts a version-only bump without refreshing bun.lock. Remove the
+    // version comparison in assertWorkspaceLockfileVersions and the rejection below fails.
     const core = { name: "@sixb-fixture/core", version: "0.1.8" }
     await writePackage(root, "core", core)
     const packages = [{ dir: "packages/core", packageJson: core }]

@@ -25,7 +25,7 @@ export function assertBranchServing(input: {
 
 /** Codes a failed connection carries, from Node, Bun and the PostgreSQL drivers. */
 const UNREACHABLE =
-  /^(ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN|CONNECT_TIMEOUT|ConnectionRefused|ConnectionClosed|ERR_POSTGRES_CONNECTION_(CLOSED|TIMEOUT))$/
+  /^(ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN|CONNECT_TIMEOUT|ERR_POSTGRES_CONNECTION_(CLOSED|TIMEOUT))$/
 
 /**
  * What `sixb dev --branch` says of a connection to production's storage this computer could not

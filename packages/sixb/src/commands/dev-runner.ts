@@ -195,10 +195,7 @@ export async function runDevRuntime(options: DevOptions = {}) {
  * bundled from still gets its API, with the install command as a warning; `sixb build` refuses
  * instead.
  *
- * On a branch (`builtIn`), the app is built and served as production serves it. A branch runs
- * with production's `NODE_ENV`, which Bun's dev bundler would inline into a page it compiles for
- * development: React's production `jsxDEV` is undefined, and the page fails before it renders.
- * The supervisor restarts the runtime when the app's sources change, which builds it again.
+ * On a branch (`builtIn`), the app is built and served as production serves it. The supervisor restarts the runtime when the app's sources change, which builds it again.
  */
 export async function prepareDevApp(
   customApp: Pick<CustomAppInstance, "createDevMount" | "build" | "createHandler">,

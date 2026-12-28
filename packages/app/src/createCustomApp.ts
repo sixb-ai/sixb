@@ -399,10 +399,8 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
       ),
     })
 
-    // Bun 1.3's programmatic bundler shares native state with HTMLBundle imports. Starting a
-    // second browser build for every ordinary dev server can corrupt later builds in the same
-    // process (EISDIR/Unseekable reads). A shared page is uncommon, so build it only on its first
-    // request and deduplicate concurrent GET/HEAD requests. Watch rebuilds invalidate this cache;
+    // A shared page is uncommon, so build it only on its first request, and deduplicate concurrent
+    // GET/HEAD requests. Watch rebuilds invalidate this cache;
     // the next shared request gets the new graph while old hashed assets remain reachable.
     async function ensureSharedBuild(): Promise<BuildSharedAppDevResult> {
       if (stopping) {
