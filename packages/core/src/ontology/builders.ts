@@ -28,6 +28,8 @@
 
 import { markingIdsFrom } from "../security/builders"
 import type { MarkingDefinition } from "../security/types"
+import { buildComputedProperties, type ComputedPropertiesFunction } from "./formulas/builders"
+import type { FormulaContext } from "./formulas/types"
 import type { ObjectTypeWithPropertyTokens, ObjectTypeWithTokens } from "./tokens"
 import { createLinkTokenMap, createPropertyTokenMap } from "./tokens"
 import type {
@@ -176,6 +178,23 @@ type DefineObjectTypeResult<TInput extends DefineObjectTypeInput> = Omit<
           links: OwnLinks<TInput>
         })
 
+/** What the formulas of `computed` may read: the type's own properties and its parent's. */
+type ReadableProperties<TParent, TProperties extends readonly Property[]> = TParent extends {
+  readonly properties: infer TInherited extends readonly Property[]
+}
+  ? MergedCollection<TInherited, TProperties>
+  : TProperties
+
+/** The input with its computed properties declared among the others, after them. */
+type WithComputedProperties<
+  TInput extends DefineObjectTypeInput,
+  TComputed extends readonly Property[],
+> = [TComputed] extends [readonly []]
+  ? TInput
+  : Omit<TInput, "properties" | "computed"> & {
+      readonly properties: [...OwnCollection<TInput, "properties", Property>, ...TComputed]
+    }
+
 type DefineObjectTypeWithTokensResult<TInput extends DefineObjectTypeInput> = ObjectTypeWithTokens<
   DefineObjectTypeResult<TInput>
 >
@@ -185,14 +204,35 @@ type DefineObjectTypeWithTokensResult<TInput extends DefineObjectTypeInput> = Ob
  *
  * `properties` and `links` default to `[]` so you can define
  * a bare object type with just `id` and `name`.
+ *
+ * `computed` declares the properties whose values follow from the others:
+ *
+ * ```ts
+ * computed: ({ p }) => [computed("amount", p.quantity.times(p.unitPrice).round(2))]
+ * ```
  */
-export function defineObjectType<const TInput extends DefineObjectTypeInput>(
-  input: TInput
-): DefineObjectTypeWithTokensResult<TInput>
-export function defineObjectType(input: DefineObjectTypeInput): ObjectTypeWithTokens<ObjectType> {
+export function defineObjectType<
+  // Constrained on `properties` below alone: two constraints on one list would type a list that
+  // starts with a spread as an array, which the tuple inferred for it refuses.
+  const TInput extends Omit<DefineObjectTypeInput, "properties">,
+  const TProperties extends readonly Property[] | readonly [] = readonly [],
+  const TParent = undefined,
+  const TComputed extends readonly Property[] | readonly [] = readonly [],
+>(
+  input: TInput & {
+    readonly properties?: TProperties
+    readonly extends?: TParent
+    readonly computed?: (
+      context: FormulaContext<ReadableProperties<TParent, TProperties>>
+    ) => TComputed
+  }
+): DefineObjectTypeWithTokensResult<WithComputedProperties<TInput, TComputed>>
+export function defineObjectType(
+  input: DefineObjectTypeInput & { readonly computed?: ComputedPropertiesFunction }
+): ObjectTypeWithTokens<ObjectType> {
   const ext = input.extends
 
-  const ownProperties = input.properties ? [...input.properties] : []
+  const ownProperties = withComputedProperties(input)
   const ownLinks = input.links
     ? input.links.map((link) => normalizeSelfLinkTarget(input.id, link))
     : []
@@ -242,6 +282,23 @@ export function defineObjectType(input: DefineObjectTypeInput): ObjectTypeWithTo
     l: createLinkTokenMap(objectType),
     p: createPropertyTokenMap(objectType),
   }
+}
+
+/** The type's own properties, then the ones its `computed` function declares over them. */
+function withComputedProperties(
+  input: DefineObjectTypeInput & { readonly computed?: ComputedPropertiesFunction }
+): Property[] {
+  const properties = [...(input.properties ?? [])]
+  if (!input.computed) return properties
+
+  const inherited = typeof input.extends === "object" ? input.extends.properties : []
+  const declared = buildComputedProperties({
+    objectTypeId: input.id,
+    properties: mergeById(inherited, properties),
+    ownPropertyIds: properties.map((property) => property.id),
+    build: input.computed,
+  })
+  return [...properties, ...declared]
 }
 
 function normalizeSelfLinkTarget(objectTypeId: string, link: ObjectLink): ObjectLink {
@@ -368,7 +425,7 @@ type MarkingsFromOptions<TOptions> = TOptions extends {
   ? { markings: readonly string[] }
   : { markings?: readonly string[] }
 
-type PropertyResult<
+export type PropertyResult<
   TId extends string,
   TSchema extends Schema,
   TOptions extends PropertyOptions | undefined,

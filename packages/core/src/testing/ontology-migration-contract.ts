@@ -15,6 +15,7 @@ import {
 import type { OntologyMigrationStorage } from "../storage/ontology"
 import { migrationRunTotals } from "../storage/ontology/migrations"
 import { sourceEntityFromKey } from "../storage/ontology/provider"
+import { runComputedPropertyCases } from "./computed-properties-contract"
 import {
   ARTIFACT,
   at,
@@ -90,6 +91,7 @@ export function runOntologyMigrationContractSuite<TStorage extends Storage>(
   provider: OntologyMigrationContractProvider<TStorage>
 ): void {
   runOntologyMigrationValueCases(name, provider)
+  runComputedPropertyCases(name, provider)
 
   async function withSeeded(run: (storage: TStorage) => Promise<void>): Promise<void> {
     const storage = await provider.createStorage()

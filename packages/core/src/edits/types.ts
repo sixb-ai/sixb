@@ -1,7 +1,8 @@
 import type { JsonValue } from "../json"
 import type { ObjectRef, ObjectType, Property, ValueType } from "../ontology"
-import type { InferPropertyValue } from "../ontology/inference"
+import type { InferPropertyValue, WithoutComputed } from "../ontology/inference"
 import type { LinkToken, ObjectTypeWithPropertyTokens } from "../ontology/tokens"
+import type { ComputedPropertyDefinition } from "../ontology/types"
 
 export interface EditObjectRef<TObjectTypeId extends string = string>
   extends ObjectRef<TObjectTypeId> {}
@@ -93,20 +94,20 @@ type Simplify<T> = { [K in keyof T]: T[K] } & {}
 
 type NonTelemetryProperty<TProperty extends Property> = TProperty extends { mode: "telemetry" }
   ? never
-  : TProperty
+  : TProperty extends ComputedPropertyDefinition
+    ? never
+    : TProperty
 
 // Distributes over the property union directly: probing a derived type instead would collapse the
 // union and hand every id back, including primary and telemetry ones.
 type SettablePropertyId<TProperty extends Property> = TProperty extends { primary: true }
   ? never
-  : TProperty extends { mode: "telemetry" }
-    ? never
-    : TProperty["id"]
+  : NonTelemetryProperty<TProperty>["id"]
 
 type CreatablePropertyId<TProperty extends Property> =
   NonTelemetryProperty<TProperty> extends never ? never : TProperty["id"]
 
-/** Property ids an Action may set, unset, or reset — everything except primary and telemetry. */
+/** Property ids an Action may set, unset, or reset — everything except primary, telemetry and computed ones. */
 export type EditablePropertyId<TObjectType extends ObjectType> =
   string extends TObjectType["properties"][number]["id"]
     ? string
@@ -117,11 +118,14 @@ type StaticPropertyMap<
   TMode extends "create" | "update",
 > = string extends TProperties[number]["id"]
   ? Record<string, unknown>
-  : Simplify<{
-      [TProp in TProperties[number] as TMode extends "create"
-        ? CreatablePropertyId<TProp>
-        : SettablePropertyId<TProp>]?: InferPropertyValue<TProp>
-    }>
+  : WithoutComputed<
+      Simplify<{
+        [TProp in TProperties[number] as TMode extends "create"
+          ? CreatablePropertyId<TProp>
+          : SettablePropertyId<TProp>]?: InferPropertyValue<TProp>
+      }>,
+      TProperties[number]
+    >
 
 export type EditCreateProperties<TObjectType extends ObjectType> = StaticPropertyMap<
   TObjectType["properties"],

@@ -128,7 +128,8 @@ export function ConsoleObjectTypePage() {
     )
   }
 
-  const staticProps = objectType.properties.filter((p) => p.mode !== "telemetry")
+  const staticProps = objectType.properties.filter((p) => p.mode !== "telemetry" && !p.computed)
+  const computedProps = objectType.properties.filter((p) => p.computed)
   const telemetryProps = objectType.properties.filter((p) => p.mode === "telemetry")
   const vectorProfiles = Object.entries(objectType.search?.vectors ?? {})
   const displayTitle = humanizeIdentifier(objectType.name || objectType.id)
@@ -229,6 +230,9 @@ export function ConsoleObjectTypePage() {
         <TabsContent value="properties" className="space-y-6 pt-4">
           {staticProps.length > 0 ? (
             <PropertiesSection title="Static properties" properties={staticProps} />
+          ) : null}
+          {computedProps.length > 0 ? (
+            <PropertiesSection title="Computed properties" properties={computedProps} />
           ) : null}
           {telemetryProps.length > 0 ? (
             <PropertiesSection title="Telemetry properties" properties={telemetryProps} />
@@ -598,6 +602,7 @@ function PropertiesSection({
     nullable?: boolean
     primary?: boolean
     unique?: boolean
+    computed?: { formula?: string; reads: string[] }
     schema?: unknown
   }[]
 }) {
@@ -636,6 +641,13 @@ function PropertiesSection({
                       </Badge>
                     ) : null}
                   </div>
+                  {prop.computed ? (
+                    <p className="mt-1 max-w-prose whitespace-normal break-words font-mono text-xs leading-5 text-muted-foreground">
+                      {prop.computed.formula
+                        ? `= ${prop.computed.formula}`
+                        : `from ${prop.computed.reads.join(", ")}`}
+                    </p>
+                  ) : null}
                 </TableCell>
                 <TableCell className="align-top">
                   <SchemaType schema={prop.schema} />
@@ -647,7 +659,7 @@ function PropertiesSection({
                 ) : null}
                 <TableCell className="text-right align-top">
                   <div className="inline-flex gap-1">
-                    {prop.required ? (
+                    {prop.required && !prop.computed ? (
                       <Badge variant="outline" className="text-[9px]">
                         required
                       </Badge>

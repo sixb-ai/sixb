@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import {
+  computed,
   defineMigration,
   defineObjectType,
   InMemoryBlobStorage,
@@ -25,6 +26,7 @@ const Job = defineObjectType({
     prop("hours", "double", { required: true }),
     prop("temperature", "double", { mode: "telemetry" }),
   ],
+  computed: ({ p }) => [computed("days", p.hours.dividedBy(8))],
 })
 const Inspection = defineObjectType({
   id: "Inspection",
@@ -125,6 +127,11 @@ describe("refused at load: a migration that can never be right", () => {
       "a convert of a telemetry property",
       () => defineMigration("job", Job).convertProperty("temperature", () => 0),
       "[Sixb] Migration 'job' converts 'temperature', a telemetry property: migrating telemetry isn't supported yet.",
+    ],
+    [
+      "a fill of a computed property",
+      () => defineMigration("job", Job).fillProperty("days" as "hours", () => 0),
+      "[Sixb] Migration 'job' fills 'days', a computed property of Job: its formula gives its value.",
     ],
     [
       "two converts of one property",

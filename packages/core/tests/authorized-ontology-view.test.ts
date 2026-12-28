@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import {
   can,
+  computed,
   defineGroup,
   defineObjectType,
   defineOntology,
@@ -422,6 +423,29 @@ describe("authorized ontology view", () => {
     expect(view.getObjectTypeById(PremiumCustomer.id)).not.toBeNull()
     expect(view.isValidLinkTarget(Customer.id, PremiumCustomer.id)).toBe(false)
     expect(view.isValidLinkTarget([Customer.id, PremiumCustomer.id], PremiumCustomer.id)).toBe(true)
+  })
+
+  // Removal proof: snapshot a formula whatever it reads, and a share shows how a hidden cost is
+  // marked up.
+  test("shows a formula only beside every property it reads", () => {
+    const Item = defineObjectType({
+      id: "catalog:Item",
+      name: "Item",
+      properties: [
+        prop("id", "string", { required: true, primary: true }),
+        prop("cost", "integer", { required: true }),
+      ],
+      computed: ({ p }) => [computed("price", p.cost.times(2))],
+    })
+    const formulaFor = (propertyIds: string[]) =>
+      createSelectedView(new OntologyRegistry({ sources: [Item] }), [
+        { nodeId: 1, objectTypeId: Item.id, propertyIds },
+      ])
+        .resolveObjectType(Item.id)
+        .properties.find((property) => property.id === "price")?.computed
+
+    expect(formulaFor(["id", "cost", "price"])).toBeDefined()
+    expect(formulaFor(["id", "price"])).toBeUndefined()
   })
 
   test("unions repeated selected definitions in deterministic ontology order", () => {

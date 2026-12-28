@@ -3,6 +3,7 @@ import { compareStrings, type JsonValue } from "../json"
 import { sha256Canonical } from "../materialization/identity"
 import type { OntologyDefinitionCatalog } from "../ontology"
 import type { ObjectFieldSchema, ObjectType, Property, Schema } from "../ontology/types"
+import { isFactProperty } from "../ontology/validation"
 import type { OntologySourceRecord } from "../storage/ontology/sources"
 import type { ProjectionDefinition, ProjectionOwnership, ResolvedProjection } from "./types"
 
@@ -85,7 +86,7 @@ export function computeProjectionAssertionRevision(
     ownershipHash: revisions.ownershipHash,
     properties: properties.map(normalizeProperty),
     required: writtenType.properties
-      .filter((property) => property.required && property.mode !== "telemetry")
+      .filter((property) => property.required && isFactProperty(property))
       .map((property) => property.id)
       .sort(compareStrings),
     links: links.map(normalizeLink),
@@ -429,6 +430,8 @@ function normalizeProperty(property: Property): JsonValue {
     // A projection planned before a property became unique carries no claims for its values, so
     // it must not commit after. Written only when set: other ontologies keep their revision.
     ...(property.unique ? { unique: true } : {}),
+    // What a commit stores follows from the formula. Written only when set, as `unique` is.
+    ...(property.computed ? { computed: property.computed as unknown as JsonValue } : {}),
     mode: property.mode ?? "static",
     semanticType: property.semanticType ?? null,
   }

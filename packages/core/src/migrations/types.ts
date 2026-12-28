@@ -1,5 +1,6 @@
 import type { JsonValue } from "../json"
 import type { ObjectTypeProperties, ObjectTypeWithPropertyTokens } from "../ontology/tokens"
+import type { ComputedPropertyDefinition } from "../ontology/types"
 
 /** The object as stored after the run's earlier steps: its effective values, as plain JSON. */
 export type StoredObjectProperties = Readonly<Record<string, JsonValue>>
@@ -40,7 +41,11 @@ export interface MigrationDefinition<TId extends string = string, TTypeId extend
   readonly steps: readonly OntologyMigrationStep[]
 }
 
-type PropertyIdOf<T extends ObjectTypeWithPropertyTokens> = Extract<keyof T["p"], string>
+/** A computed property is never moved to, filled or converted: its formula gives its value. */
+type PropertyIdOf<T extends ObjectTypeWithPropertyTokens> = Exclude<
+  T["properties"][number],
+  ComputedPropertyDefinition
+>["id"]
 
 type ValueOf<
   T extends ObjectTypeWithPropertyTokens,

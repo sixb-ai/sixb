@@ -35,9 +35,11 @@ export const fillProperty: StepKind<FillProperty> = {
 
   apply(step, stored, code) {
     const property = stored.properties[step.propertyId]
-    const filled = property
-      ? { ...property, required: true as const }
-      : code.properties[step.propertyId]!
+    // A computed property has a formula, not values: the fill gives it the code's shape.
+    const filled =
+      property && !property.computed
+        ? { ...property, required: true as const }
+        : code.properties[step.propertyId]!
     return withProperty(stored, step.propertyId, filled)
   },
 

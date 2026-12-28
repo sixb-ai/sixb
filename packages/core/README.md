@@ -358,6 +358,7 @@ export const objectStorageMigrations = defineStorageMigrations({
 ```
 src/
   ontology/         -- type builders, schema, tokens, validation, units, inference
+    formulas/       -- computed properties: building, checking, evaluating and formatting formulas
   events/           -- domain event runtime, types, and helpers
   broker/           -- retained stream provider contract and in-memory implementation
   storage/          -- ObjectStorage and TimeseriesStorage interfaces

@@ -8,6 +8,7 @@ import type { AgentProjectFile } from "../agents/skills"
 import { isArtifactRefPropertySchema } from "./artifact-ref"
 import type { OntologyDoc, OntologyDocsCatalog } from "./docs"
 import { isGroupRefPropertySchema } from "./group-ref"
+import { formatFormula } from "./formulas/format"
 import {
   type PropertyQueryOperator,
   resolvePropertyQueryCapabilities,
@@ -142,6 +143,9 @@ function renderProperties(
       (property) => !restricted.has(property.id) && isArtifactRefPropertySchema(property.schema)
     )
     .map((property) => code(property.id))
+  const computed = objectType.properties.filter(
+    (property) => property.computed && !restricted.has(property.id)
+  )
   return [
     "## Properties",
     "",
@@ -155,7 +159,8 @@ function renderProperties(
         withFlags(schemaLabel(property.schema, valueTypesById), [
           ...(property.primary ? ["primary key"] : []),
           ...(property.unique ? ["unique"] : []),
-          ...(property.required && !property.primary ? ["required"] : []),
+          ...(property.computed ? ["computed"] : []),
+          ...(property.required && !property.primary && !property.computed ? ["required"] : []),
           ...(property.nullable ? ["nullable"] : []),
           ...(property.mode === "telemetry" ? ["telemetry"] : []),
           ...(restricted.has(property.id) ? ["restricted"] : []),
@@ -164,11 +169,23 @@ function renderProperties(
         property.description ?? "",
       ])
     ),
+    ...(computed.length === 0 ? [] : ["", renderComputedProperties(computed)]),
     ...(userPropertyIds.length === 0 ? [] : ["", renderUserProperties(userPropertyIds)]),
     ...(groupPropertyIds.length === 0 ? [] : ["", renderGroupProperties(groupPropertyIds)]),
     ...(artifactPropertyIds.length === 0
       ? []
       : ["", renderArtifactProperties(artifactPropertyIds)]),
+  ].join("\n")
+}
+
+/** What gives each computed property its value: nothing an Action or a query has to compute. */
+function renderComputedProperties(properties: readonly Property[]): string {
+  return [
+    "Computed properties hold what their formula gives, current in every read. They can't be written.",
+    "",
+    ...properties.map(
+      (property) => `- ${code(property.id)} = ${formatFormula(property.computed!)}`
+    ),
   ].join("\n")
 }
 

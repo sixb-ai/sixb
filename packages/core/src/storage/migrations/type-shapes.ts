@@ -26,6 +26,7 @@ import type {
 import type { Storage } from "../types"
 import { findUniqueDuplicates, madeUnique } from "./prepare-unique-properties"
 import {
+  changesFormula,
   duplicateFinding,
   finding,
   mismatchMessage,
@@ -34,6 +35,7 @@ import {
   needsData,
   type ProbedChange,
   type TypeShapeFinding,
+  unkeptFinding,
   unprobedFinding,
 } from "./type-shape-messages"
 
@@ -77,12 +79,27 @@ export interface TypeShapeTypeCheck {
    * can't apply them, a covered change data holds is a finding instead.
    */
   readonly run: readonly { readonly migrationId: string; readonly index: number }[]
+  /** What the formulas that changed ask of the stored objects. */
+  readonly recompute: TypeShapeRecompute
   /**
    * The migrations settled when the code's shape is recorded, or found already recorded: every one
    * that concerns the type and isn't settled yet.
    */
   readonly settles: readonly string[]
 }
+
+/**
+ * The property ids a deploy rewrites for formulas, among those data holds, without a migration:
+ * nothing anyone declared is lost but what the formula replaces.
+ */
+export interface TypeShapeRecompute {
+  /** Computed again on every object. */
+  readonly compute: readonly string[]
+  /** Removed: the values of a formula that is gone, or those written before there was one. */
+  readonly drop: readonly string[]
+}
+
+const NO_RECOMPUTE: TypeShapeRecompute = { compute: [], drop: [] }
 
 export interface TypeShapeCheck {
   readonly projectId: string
@@ -254,6 +271,7 @@ async function withUniqueDuplicates(
       findings: [...type.findings, ...findings],
       next: { kind: "keep" },
       run: [],
+      recompute: NO_RECOMPUTE,
       settles: [],
     }
   })
@@ -349,6 +367,7 @@ async function checkType(input: {
     findings: [],
     pausesWrites: false,
     run: [],
+    recompute: NO_RECOMPUTE,
     settles,
   }
 
@@ -379,14 +398,17 @@ async function checkType(input: {
   const pending = narrowed.filter(needsData)
 
   const probed = { storage, projectId, objectType, objectTypeId, ontology }
-  const { findings, run } = code
-    ? await migrationFindings({ ...probed, from, code, migrations, settled })
+  const migrated = code
+    ? await migrationFindings({ ...probed, from, code, changes, migrations, settled })
     : {
         findings: (await probeChanges({ ...probed, pending })).map(({ change, count }) =>
           finding(objectTypeId, change, count)
         ),
         run: [],
       }
+  const formulas = await formulaChanges({ ...probed, changes })
+  const findings = [...migrated.findings, ...formulas.findings]
+  const fits = findings.length === 0
 
   return {
     objectTypeId,
@@ -398,9 +420,10 @@ async function checkType(input: {
     // property made unique too: it may still write a value another object holds.
     pausesWrites: narrowed.length > 0 || baseline !== undefined,
     next: nextWrite({ mode, code, baseline, stored, findings }),
-    run: findings.length > 0 ? [] : run,
+    run: fits ? migrated.run : [],
+    recompute: fits ? formulas.recompute : NO_RECOMPUTE,
     // A shape that isn't the code's leaves its migrations to run later.
-    settles: findings.length > 0 ? [] : settles,
+    settles: fits ? settles : [],
   }
 }
 
@@ -430,7 +453,15 @@ function roleCheck(input: {
   const { objectTypeId, stored, code, settles } = input
   const recorded = withoutRemovedTargets(stored.shape, input.ontology)
   const changes = diffTypeShapes(recorded, code)
-  const kept = { objectTypeId, stored, changes, pausesWrites: false, run: [], settles } as const
+  const kept = {
+    objectTypeId,
+    stored,
+    changes,
+    pausesWrites: false,
+    run: [],
+    recompute: NO_RECOMPUTE,
+    settles,
+  } as const
   const keep = { ...kept, findings: [], next: { kind: "keep" } } as const
   if (!code) return keep
 
@@ -535,6 +566,7 @@ async function migrationFindings(
   input: ProbeInput & {
     readonly from: TypeShape
     readonly code: TypeShape
+    readonly changes: readonly TypeShapeChange[]
     readonly migrations: readonly MigrationDefinition[]
     readonly settled: ReadonlySet<string>
   }
@@ -578,9 +610,58 @@ async function migrationFindings(
     findings.push(finding(objectTypeId, change, count, coverage.remedy(change)))
   }
 
+  // Values a formula replaces go without a migration, unless one declares a rename that keeps them.
+  for (const change of input.changes.filter(changesFormula)) {
+    if (change.kind !== "property-computed" || change.was !== "written") continue
+    const rename = coverage.renameOf(change.propertyId)
+    if (!rename || !input.storage.ontology.migrations) continue
+
+    const probe = { kind: "property", propertyId: change.propertyId } as const
+    const held = await countHolders(input.storage, { ...input, probe }, "reason" in rename)
+    if (held === 0) continue
+    if ("step" in rename) runs.add(rename.step)
+    else findings.push(unkeptFinding(objectTypeId, change, held, rename.reason))
+  }
+
   const run = coverage.steps.filter((planned) => runs.has(planned))
 
   return { findings, run: run.map(({ migrationId, index }) => ({ migrationId, index })) }
+}
+
+/**
+ * What the formulas that changed ask of the stored objects: values to compute again, and values to
+ * drop first. A type that holds nothing needs neither.
+ */
+async function formulaChanges(
+  input: ProbeInput & { readonly changes: readonly TypeShapeChange[] }
+): Promise<{
+  readonly findings: readonly TypeShapeFinding[]
+  readonly recompute: TypeShapeRecompute
+}> {
+  const { storage, projectId, objectTypeId } = input
+  const shapes = storage.ontology.typeShapes
+  const compute: string[] = []
+  const drop: string[] = []
+  const findings: TypeShapeFinding[] = []
+
+  for (const change of input.changes.filter(changesFormula)) {
+    const { propertyId } = change
+    const replaced = change.kind === "property-not-computed" || change.was === "written"
+    const held = { projectId, objectTypeId, probe: { kind: "property", propertyId } } as const
+    const any = { projectId, objectTypeId, probe: { kind: "type" } } as const
+
+    if (replaced && (await shapes.holds(held))) drop.push(propertyId)
+    if (change.kind === "property-computed" && (await shapes.holds(any))) compute.push(propertyId)
+
+    if (storage.ontology.migrations) continue
+    if (compute.includes(propertyId)) {
+      findings.push(finding(objectTypeId, change, await shapes.count(any)))
+    } else if (drop.includes(propertyId)) {
+      findings.push(finding(objectTypeId, change, await shapes.count(held)))
+    }
+  }
+
+  return { findings, recompute: { compute, drop } }
 }
 
 /** The changes of one type, sorted by what decides them: {@link classifyTypeChanges}. */
@@ -814,7 +895,8 @@ async function baselineShape(
   const primaryId = ontology.getPrimaryPropertyId(objectType.id)
   for (const propertyId of new Set([primaryId, ...held, ...series])) {
     const property = code.properties[propertyId]
-    if (!property) {
+    // Values stored before any shape was recorded: no formula is known to have given them.
+    if (!property || property.computed) {
       properties[propertyId] = {
         // A series' latest point shows in its object too: the series says it is telemetry.
         ...(series.has(propertyId) ? { mode: "telemetry" as const } : {}),

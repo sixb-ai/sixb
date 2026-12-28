@@ -2,6 +2,7 @@ import { afterEach, describe, expect, setSystemTime, test } from "bun:test"
 import {
   can,
   col,
+  computed,
   type DatasetDefinition,
   type DatasetRow,
   type DatasetVersion,
@@ -607,6 +608,31 @@ describe("object lineage", () => {
       projectionId: readingsProjection.id,
       executor: { type: "primitive", kind: "projection", id: readingsProjection.id },
     })
+  })
+
+  test("names the formula of a computed property, and the properties it reads", async () => {
+    const Run = defineObjectType({
+      id: "Run",
+      name: "Run",
+      properties: [
+        prop("id", "string", { primary: true, required: true }),
+        prop("minutes", "integer", { required: true }),
+      ],
+      computed: ({ p }) => [computed("hours", p.minutes.dividedBy(60).round(1))],
+    })
+    const host = new SixbHost({ id: projectId, ontology: [Run], ...createTestRuntimeDeps() })
+    const runs = createTestSixb(host).objects(Run)
+    await runs.upsert({ properties: { id: "r1", minutes: 95 } })
+
+    const lineage = await runs.lineage("r1")
+
+    expect(lineage?.sources.computed).toEqual({ kind: "computed" })
+    expect(lineage?.properties.hours).toEqual({
+      source: "computed",
+      formula: "round(minutes ÷ 60, 1)",
+      reads: ["minutes"],
+    })
+    expect(lineage?.properties.minutes?.source).toStartWith("commit:")
   })
 
   // Guard proof: in `editCommitFor` (`lineage/commits.ts`), match any change of the object

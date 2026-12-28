@@ -8,6 +8,7 @@ export const en = {
     projection: (projection: string) => `Imported from ${projection}`,
     edit: (when: string) => `Edited ${when}`,
     telemetry: "Set by the latest telemetry point",
+    computed: "Computed from other properties",
   },
   summary: {
     importedFrom: "Imported from",
@@ -22,6 +23,7 @@ export const en = {
     dataset: "Dataset",
     upstream: "Upstream dataset",
     telemetry: "Telemetry",
+    computed: "Computed",
   },
   edit: {
     direct: "Direct edit",
@@ -54,6 +56,7 @@ export const en = {
   observed: (when: string) => `Observed ${when}`,
   telemetryFrom: "From",
   appendedDirectly: "Appended directly",
+  noValue: "No value",
 } satisfies MessageTree
 
 export const fr: Translation<typeof en> = {
@@ -63,6 +66,7 @@ export const fr: Translation<typeof en> = {
     projection: (projection: string) => `Importée depuis ${projection}`,
     edit: (when: string) => `Modifiée ${when}`,
     telemetry: "Fixée par le dernier point de télémétrie",
+    computed: "Calculée à partir d’autres propriétés",
   },
   summary: {
     importedFrom: "Importé depuis",
@@ -77,6 +81,7 @@ export const fr: Translation<typeof en> = {
     dataset: "Jeu de données",
     upstream: "Jeu de données en amont",
     telemetry: "Télémétrie",
+    computed: "Calculée",
   },
   edit: {
     direct: "Modification directe",
@@ -112,6 +117,7 @@ export const fr: Translation<typeof en> = {
   observed: (when: string) => `Observée ${when}`,
   telemetryFrom: "Depuis",
   appendedDirectly: "Ajoutée directement",
+  noValue: "Aucune valeur",
 }
 
 export const useLineageMessages = defineMessages<typeof en>({ en, fr }).useMessages

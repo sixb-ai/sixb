@@ -1,4 +1,4 @@
-import { Activity, ArrowRight, EyeOff, Layers, PencilLine } from "lucide-react"
+import { Activity, ArrowRight, Calculator, EyeOff, Layers, PencilLine } from "lucide-react"
 import { Link } from "react-router-dom"
 import { useSectionOpen } from "../../../../sections/sections"
 import { actionRunHref, projectionHref, workflowRunHref } from "../../../routes"
@@ -12,6 +12,7 @@ import {
   type DatasetLineage,
   type EditSource,
   type ExplainedProperty,
+  explainProperty,
   hiddenSteps,
   type ObjectLineage,
   type ProjectionSource,
@@ -30,6 +31,14 @@ export interface ValueDisplay {
   readonly fileLinks?: FileLinksAt
 }
 
+/** A property a formula reads, as the page shows it. */
+export interface ReadValue {
+  readonly propertyId: string
+  readonly label: string
+  readonly value: unknown
+  readonly schema?: ValueSchema
+}
+
 /**
  * Where one property's value comes from, nearest first: the source that decided it, then for an
  * imported value the dataset version the projection applied and the versions upstream of it. The
@@ -41,6 +50,8 @@ export function PropertyTrail({
   upstream,
   upstreamPending,
   display,
+  reads,
+  onExplain,
 }: {
   readonly lineage: ObjectLineage
   readonly explained: ExplainedProperty
@@ -48,6 +59,10 @@ export function PropertyTrail({
   readonly upstream: DatasetLineage | undefined
   readonly upstreamPending: boolean
   readonly display: ValueDisplay
+  /** What the formula of a computed value reads. */
+  readonly reads: readonly ReadValue[]
+  /** Shows where another property of the object comes from. */
+  readonly onExplain: (propertyId: string) => void
 }) {
   const messages = useLineageMessages()
   const { property, source } = explained
@@ -60,6 +75,15 @@ export function PropertyTrail({
       ) : null}
 
       {source.kind === "telemetry" ? <TelemetryStep property={property} source={source} /> : null}
+
+      {source.kind === "computed" ? (
+        <ComputedStep
+          lineage={lineage}
+          formula={property.formula ?? ""}
+          reads={reads}
+          onExplain={onExplain}
+        />
+      ) : null}
 
       {source.kind === "projection" ? (
         <>
@@ -256,6 +280,58 @@ function TelemetryStep({
           messages.appendedDirectly
         )}
       </p>
+    </TrailStep>
+  )
+}
+
+/**
+ * What computed the value: the formula, then each property it reads with the value it holds, which
+ * leads to where that one comes from.
+ */
+function ComputedStep({
+  lineage,
+  formula,
+  reads,
+  onExplain,
+}: {
+  readonly lineage: ObjectLineage
+  readonly formula: string
+  readonly reads: readonly ReadValue[]
+  readonly onExplain: (propertyId: string) => void
+}) {
+  const messages = useLineageMessages()
+
+  return (
+    <TrailStep icon={Calculator} emphasis label={messages.steps.computed}>
+      <p className="font-mono text-[0.8125rem] leading-6 break-words">{formula}</p>
+
+      <ul className="mt-3 divide-y divide-border rounded-lg border border-border">
+        {reads.map((read) => (
+          <li
+            key={read.propertyId}
+            className="flex items-baseline justify-between gap-4 px-3 py-2.5 text-[0.8125rem]"
+          >
+            {explainProperty(lineage, read.propertyId) ? (
+              <button
+                type="button"
+                onClick={() => onExplain(read.propertyId)}
+                className="min-w-0 rounded-sm text-left break-words text-muted-foreground underline-offset-4 transition-colors outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring/50"
+              >
+                {read.label}
+              </button>
+            ) : (
+              <span className="min-w-0 break-words text-muted-foreground">{read.label}</span>
+            )}
+            <span className="min-w-0 max-w-[60%] text-right font-medium break-words">
+              {read.value === undefined || read.value === null ? (
+                <span className="font-normal text-muted-foreground">{messages.noValue}</span>
+              ) : (
+                <ValueTree value={read.value} schema={read.schema} />
+              )}
+            </span>
+          </li>
+        ))}
+      </ul>
     </TrailStep>
   )
 }

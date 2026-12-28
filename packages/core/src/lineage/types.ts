@@ -14,7 +14,7 @@ export interface ObjectLineage {
   readonly existence: { readonly source: string }
   /**
    * Keyed `projection:<projectionId>`, `commit:<commitId>`, `commit@<instant>` for an edit whose
-   * commit cannot be told apart at its instant, `telemetry:<commitId>`, and `identity`.
+   * commit cannot be told apart at its instant, `telemetry:<commitId>`, `computed` and `identity`.
    */
   readonly sources: Readonly<Record<string, LineageSource>>
   /**
@@ -46,6 +46,7 @@ export type LineageSource =
   | EditLineageSource
   | TelemetryLineageSource
   | IdentityLineageSource
+  | ComputedLineageSource
 
 /**
  * A projection's source rows, as its active materialization applied them: every value of the
@@ -100,6 +101,11 @@ export interface IdentityLineageSource {
   readonly kind: "identity"
 }
 
+/** The object type's formulas, over the object's own properties. */
+export interface ComputedLineageSource {
+  readonly kind: "computed"
+}
+
 export interface PropertyLineage {
   /** The source that decided the value: a key of `sources`. */
   readonly source: string
@@ -114,6 +120,10 @@ export interface PropertyLineage {
   readonly origins?: readonly DatasetColumnRef[]
   /** The deciding source cleared the property, so it holds no value. */
   readonly removed?: true
+  /** What computed the value, as text: `round(quantity × unitPrice, 2)`. */
+  readonly formula?: string
+  /** The properties the formula reads, which this object's lineage explains too. */
+  readonly reads?: readonly string[]
   /** When the latest telemetry point was observed. */
   readonly at?: string
   /** What the deciding source won over: the source row an edit replaced, or the edit it outlived. */

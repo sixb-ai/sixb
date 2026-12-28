@@ -31,6 +31,8 @@ export const jobGateCode = defineMigration("job-gate-code", Job)
 - `fn` receives the object as stored, after the earlier steps, and returns plain values.
 - A migration of a type also applies to each subtype that inherits what it touches.
 - Values a projection writes are the projection's: it rebuilds them under the new definition.
+- A [computed property](computed-properties.md#change-a-formula) needs no migration, and no step
+  gives it a value. Formulas run again over what the steps leave.
 
 ## When a migration runs
 

@@ -156,6 +156,7 @@ export function resolveObject(
     override: working.override,
     editedAt: working.editedAt,
     latestTelemetry: working.latestTelemetry,
+    computed: ontology.listComputedProperties(working.ref.objectTypeId),
   })
 }
 

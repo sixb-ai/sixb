@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import {
   can,
+  computed,
   defineAction,
   defineGroup,
   defineMarking,
@@ -400,4 +401,30 @@ test("tells the reader how to fill the artifact properties it can read", () => {
     ].join("\n")
   )
   expect(doc("Customer")).not.toContain("Artifact properties")
+})
+
+test("says what gives a computed property its value, unless the reader may not read it", () => {
+  const Line = defineObjectType({
+    id: "Line",
+    name: "Line",
+    properties: [
+      prop("id", "string", { primary: true, required: true }),
+      prop("minutes", "integer", { required: true }),
+    ],
+    computed: ({ p }) => [computed("hours", p.minutes.dividedBy(60))],
+  })
+  const host = new SixbHost({ ontology: [Line], ...createTestRuntimeDeps() })
+  const catalog = host.definitions.agent.ontologyDocs
+  const contents = (restricted: readonly string[]) =>
+    renderOntologyDocs({
+      catalog,
+      objectTypes: [Line],
+      valueTypesById: new Map(),
+      actionsFor: () => [],
+      restrictedPropertyIds: () => new Set(restricted),
+    }).files.find((file) => file.path === catalog.docPathFor("Line"))?.contents ?? ""
+
+  expect(contents([])).toContain("| `hours` | double (computed) |")
+  expect(contents([])).toContain("- `hours` = minutes ÷ 60")
+  expect(contents(["hours"])).not.toContain("minutes ÷ 60")
 })

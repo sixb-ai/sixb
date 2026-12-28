@@ -1101,7 +1101,7 @@ function OntologyInspector({
                           <code className="min-w-0 truncate font-mono text-[11px] font-medium text-foreground">
                             {property.id}
                           </code>
-                          {property.required ? (
+                          {property.required && !property.computed ? (
                             <span
                               aria-label="Required"
                               title="Required"
@@ -1125,6 +1125,15 @@ function OntologyInspector({
                             className="h-4 shrink-0 rounded px-1 py-0 text-[8px]"
                           >
                             Telemetry
+                          </Badge>
+                        ) : null}
+                        {property.computed ? (
+                          <Badge
+                            variant="secondary"
+                            title={property.computed.formula}
+                            className="h-4 shrink-0 rounded px-1 py-0 text-[8px]"
+                          >
+                            Computed
                           </Badge>
                         ) : null}
                         {property.nullable ? (

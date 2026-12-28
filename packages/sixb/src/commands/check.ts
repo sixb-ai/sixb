@@ -2,7 +2,12 @@ import { dirname, resolve } from "node:path"
 import { migrateStorage, type TypeShapeCheck } from "@sixb/core"
 import { getLakeRetentionRuntime, ingestStalledSince } from "@sixb/core/internal/runtime"
 import { undefinedGroupWarnings } from "@sixb/core/internal/security"
-import { applyTypeShapes, checkTypeShapes, inertMigrations } from "@sixb/core/internal/storage"
+import {
+  applyTypeShapes,
+  checkTypeShapes,
+  describeRewrites,
+  inertMigrations,
+} from "@sixb/core/internal/storage"
 import { countLostRuns } from "@sixb/core/internal/workers"
 import { workflowConcurrencyLimits } from "@sixb/core/internal/workflows"
 import { assertDeclaredEnv } from "../lib/env-config"
@@ -54,9 +59,8 @@ export async function runCheck(options: CheckOptions = {}) {
     const passed = await probe(sixb, entry, options.lake === true, shapes)
 
     if (passed && shapes) {
-      const label = shapes.types.some((type) => type.run.length > 0)
-        ? "Applying ontology migrations"
-        : "Recording object shapes"
+      const label =
+        describeRewrites(shapes).length > 0 ? "Rewriting stored objects" : "Recording object shapes"
       await withTask("check", label, () =>
         applyTypeShapes(sixb.storage, migrationOptions(sixb), shapes)
       )
@@ -195,10 +199,10 @@ async function checkShapes(
       const count = findings.length === 1 ? "1 change" : `${findings.length} changes`
       return { ok: false, message: `${count} they don't fit`, findings, narrows: check.narrows }
     }
-    const runs = check.types.filter((type) => type.run.length > 0).map((type) => type.objectTypeId)
+    const rewrites = describeRewrites(check)
     const message =
-      runs.length > 0
-        ? `fit once migrations apply to ${runs.join(", ")} · the services stop meanwhile`
+      rewrites.length > 0
+        ? `fit once rewritten · the services stop meanwhile · ${rewrites.join(" · ")}`
         : check.narrows
           ? "fit · the services stop while their shapes change"
           : "fit"

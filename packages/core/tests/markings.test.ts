@@ -3,6 +3,7 @@ import {
   type AuthorizationContext,
   AuthorizationError,
   can,
+  computed,
   defineGroup,
   defineMarking,
   defineObjectType,
@@ -530,6 +531,26 @@ describe("markings at startup", () => {
     expect(start({ ontology: [Parent, Child] })).toThrow(
       "[Sixb] Property 'child.amount' must keep the markings of 'parent.amount': add 'financial'."
     )
+  })
+
+  // Removal proof: drop `assertComputedKeepsMarkings`, and `doubled` tells any reader the amount.
+  test("a computed property declares the markings of what its formula reads", () => {
+    const declare = (options: { readonly markings?: readonly [typeof financial] }) =>
+      defineObjectType({
+        id: "computed",
+        name: "Computed",
+        properties: [
+          prop("id", "string", { required: true, primary: true }),
+          prop("amount", "double", { markings: [financial] }),
+        ],
+        computed: ({ p }) => [computed("doubled", p.amount.times(2), options)],
+      })
+
+    expect(start({ ontology: [declare({})] })).toThrow(
+      "[Sixb] Computed property 'computed.doubled' reads 'amount', which carries 'financial'. " +
+        "Add markings: [financial] to the computed property."
+    )
+    expect(start({ ontology: [declare({ markings: [financial] })] })).not.toThrow()
   })
 
   test("roles may only clear registered markings", () => {

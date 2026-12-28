@@ -50,6 +50,7 @@ import type {
   ObjectTypeProperties,
   ObjectTypeReadProperties,
   ObjectTypeWithPropertyTokens,
+  ObjectTypeWriteProperties,
   PropertyToken,
 } from "../ontology/tokens"
 import type { CurrentUserRef, UserRef } from "../ontology/user-ref"
@@ -1024,7 +1025,9 @@ export interface ObjectByIdHandle<TObjectType extends ObjectTypeWithPropertyToke
 export interface ObjectSet<TObjectType extends ObjectTypeWithPropertyTokens>
   extends ObjectReadSet<TObjectType> {
   /** Upsert object state facts (latest projection). */
-  upsert(input: { properties: ObjectTypeProperties<TObjectType> }): Promise<TwinObject<TObjectType>>
+  upsert(input: {
+    properties: ObjectTypeWriteProperties<TObjectType>
+  }): Promise<TwinObject<TObjectType>>
 
   /** Bind operations to a specific object id. */
   byId(id: string): ObjectByIdHandle<TObjectType>

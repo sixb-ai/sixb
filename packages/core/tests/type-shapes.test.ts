@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import {
+  computed,
   defineObjectType,
   defineValueType,
   integerEnum,
@@ -11,6 +12,7 @@ import {
   stringEnum,
   valueTypeRef,
 } from "../src"
+import type { ObjectTypeWithPropertyTokens } from "../src/ontology/tokens"
 import {
   diffTypeShapes,
   schemaWidens,
@@ -60,6 +62,11 @@ function jobShape(
     ],
   })
   return typeShape(ontology.resolveObjectType(Job.id), ontology)
+}
+
+function shapeOf(type: ObjectTypeWithPropertyTokens): TypeShape {
+  const ontology = new OntologyRegistry({ sources: [type] })
+  return typeShape(ontology.resolveObjectType(type.id), ontology)
 }
 
 /** The changes from `before` to `after`, as `kind:effect` with the property or link id. */
@@ -290,6 +297,50 @@ describe("diffTypeShapes", () => {
     expect(changes(stored, jobShape([prop("gate", "string")]))).toEqual([
       "property-retyped(gate):narrowing",
     ])
+  })
+
+  test("a computed property changes with its formula alone", () => {
+    const lines = (rate: number | null, minutes: Property = prop("minutes", "integer")) =>
+      rate === null
+        ? jobShape([minutes, prop("cost", "double", { required: true })])
+        : shapeOf(
+            defineObjectType({
+              id: "ShapeJob",
+              name: "Job",
+              properties: [
+                prop("ref", "string", { primary: true, required: true }),
+                prop("minutes", "integer", minutes.required ? { required: true } : {}),
+              ],
+              computed: ({ p }) => [computed("cost", p.minutes.times(rate))],
+            })
+          )
+
+    expect(changes(jobShape([prop("minutes", "integer")]), lines(1.5))).toEqual([
+      "property-computed(cost):narrowing",
+    ])
+    expect(changes(lines(1.5), lines(1.6))).toEqual(["property-computed(cost):narrowing"])
+    // Whether it may be null follows from what it reads, whose own change says it all.
+    expect(changes(lines(1.5), lines(1.5, prop("minutes", "integer", { required: true })))).toEqual(
+      ["property-required(minutes):narrowing"]
+    )
+
+    // Written until now, then computed; computed until now, then written.
+    expect(diffTypeShapes(lines(null), lines(1.5))).toEqual([
+      { kind: "property-computed", propertyId: "cost", was: "written", effect: "narrowing" },
+    ])
+    expect(changes(lines(1.5), lines(null))).toEqual([
+      "property-not-computed(cost):narrowing",
+      "property-added(cost):narrowing",
+    ])
+    expect(changes(lines(1.5), jobShape([prop("minutes", "integer")]))).toEqual([
+      "property-not-computed(cost):narrowing",
+    ])
+    expect(
+      changes(
+        jobShape([prop("minutes", "integer"), prop("cost", "double", { mode: "telemetry" })]),
+        lines(1.5)
+      )
+    ).toEqual(["property-mode(cost):refused", "property-computed(cost):narrowing"])
   })
 
   test("a mode change is refused, both ways", () => {

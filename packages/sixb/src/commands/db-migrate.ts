@@ -1,5 +1,5 @@
 import { migrateStorage } from "@sixb/core"
-import { checkTypeShapes } from "@sixb/core/internal/storage"
+import { checkTypeShapes, describeRewrites } from "@sixb/core/internal/storage"
 import { loadSixbFromEntry } from "../lib/loadSixb"
 import { resolveRuntimeEntry } from "../lib/production"
 import { stopSixbProviders } from "../lib/runtime"
@@ -64,9 +64,7 @@ export async function runDbMigrate(options: DbMigrateOptions = {}) {
                   findings,
                   narrows: shapes.narrows,
                   applying: shapes.applying,
-                  migrating: shapes.types
-                    .filter((type) => type.run.length > 0)
-                    .map((type) => type.objectTypeId),
+                  rewrites: describeRewrites(shapes),
                 },
               }
             : {}),

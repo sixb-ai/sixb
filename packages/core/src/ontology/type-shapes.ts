@@ -1,4 +1,5 @@
 import { stableJsonStringify } from "../json"
+import type { FormulaNode } from "./formulas/types"
 import { linkTargetObjectTypeIds } from "./link-targets"
 import { primitiveTraits } from "./primitives"
 import type { OntologyDefinitionCatalog } from "./registry"
@@ -33,6 +34,11 @@ export interface PropertyShape extends FieldShape {
   readonly primary?: true
   /** A key the stored data holds that no definition declared when the shape was recorded. */
   readonly unknown?: true
+  /**
+   * The formula the stored values were computed with. Its `required` and `nullable` follow from
+   * it, so a computed property's shape leaves them out.
+   */
+  readonly computed?: FormulaNode
 }
 
 /** A link's targets and cardinality. Its properties are not part of the shape in V1. */
@@ -83,6 +89,13 @@ type PropertyChange = { readonly propertyId: string; readonly effect: TypeShapeE
   | { readonly kind: "property-retyped"; readonly from: SchemaShape; readonly to: SchemaShape }
   | { readonly kind: "property-mode"; readonly to: "static" | "telemetry" }
   | { readonly kind: "property-unique"; readonly unique: boolean }
+  /**
+   * Computed by a formula the stored values don't come from: the property is new, another formula
+   * gave them, or writes did (`written`), and those go.
+   */
+  | { readonly kind: "property-computed"; readonly was: "absent" | "computed" | "written" }
+  /** No longer computed: the stored values have no formula left, and nobody wrote them. */
+  | { readonly kind: "property-not-computed" }
 )
 
 type LinkChange = { readonly linkId: string; readonly effect: TypeShapeEffect } & (
@@ -242,6 +255,14 @@ function diffProperty(
   stored: PropertyShape | undefined,
   code: PropertyShape | undefined
 ): TypeShapeChange[] {
+  if (code?.computed) return diffComputed(propertyId, stored, code.computed)
+  if (stored?.computed) {
+    return [
+      { kind: "property-not-computed", propertyId, effect: "narrowing" },
+      ...(code ? diffProperty(propertyId, undefined, code) : []),
+    ]
+  }
+
   if (!stored) {
     // A telemetry property's latest point is never required of an object.
     const required = code!.required === true && code!.mode !== "telemetry"
@@ -308,6 +329,31 @@ function diffProperty(
   return changes
 }
 
+/**
+ * A computed property changes with its formula alone: the rest of its shape follows from it. The
+ * type holds every value it needs, so no migration is missing; the deploy computes them again.
+ */
+function diffComputed(
+  propertyId: string,
+  stored: PropertyShape | undefined,
+  formula: FormulaNode
+): TypeShapeChange[] {
+  if (stored?.computed) {
+    if (sameShape(stored.computed, formula)) return []
+    return [{ kind: "property-computed", propertyId, was: "computed", effect: "narrowing" }]
+  }
+
+  const was = stored ? "written" : "absent"
+  const changes: TypeShapeChange[] = [
+    { kind: "property-computed", propertyId, was, effect: "narrowing" },
+  ]
+  // Its series would stay behind: V1 never rewrites telemetry.
+  if (stored?.mode === "telemetry") {
+    changes.unshift({ kind: "property-mode", propertyId, to: "static", effect: "refused" })
+  }
+  return changes
+}
+
 function diffLink(
   linkId: string,
   stored: LinkShape | undefined,
@@ -344,6 +390,13 @@ function propertyShape(
   valueTypes: ReadonlyMap<string, ValueType>,
   primary: boolean
 ): PropertyShape {
+  if (property.computed) {
+    return {
+      computed: property.computed,
+      schema: schemaShape(property.schema, valueTypes, new Set()),
+    }
+  }
+
   return {
     ...(primary ? { primary: true as const } : {}),
     ...(property.mode === "telemetry" ? { mode: "telemetry" as const } : {}),

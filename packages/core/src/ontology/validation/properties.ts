@@ -1,6 +1,8 @@
 import { withFailureMessage } from "../../errors/failure-message"
+import { stableJsonStringify } from "../../json"
 import type { ObjectLink, ObjectType, PrimitiveSchema, Property, Schema, ValueType } from ".."
 import { OntologyValidationError } from "../errors"
+import { FormulaError, typeOfFormula } from "../formulas/typing"
 import { primitiveTraits } from "../primitives"
 import type { LinkToken, ObjectTypeWithPropertyTokens, PropertyToken } from "../tokens"
 import { uniqueValueKind } from "../unique-values"
@@ -89,12 +91,31 @@ export function assertKnownProperties(
   }
 }
 
+/** Whether writes give the property its value: neither telemetry nor a formula does. */
+export function isFactProperty(property: Property): boolean {
+  return property.mode !== "telemetry" && property.computed === undefined
+}
+
+/** A formula gives a computed property its value: a write that names one is refused. */
+export function assertNoComputedProperties(
+  objectType: Pick<ObjectType, "id" | "properties">,
+  propertyIds: readonly string[]
+): void {
+  for (const propertyId of propertyIds) {
+    const property = objectType.properties.find((candidate) => candidate.id === propertyId)
+    if (!property?.computed) continue
+
+    const message = `Property '${objectType.id}.${propertyId}' is computed: its formula gives its value, so it can't be written.`
+    throw withFailureMessage(new OntologyValidationError(`[Sixb] ${message}`), message)
+  }
+}
+
 export function assertRequiredProperties(
   objectType: ObjectTypeWithPropertyTokens,
   properties: Record<string, unknown>
 ): void {
   for (const property of objectType.properties) {
-    if (property.required && properties[property.id] === undefined) {
+    if (property.required && !property.computed && properties[property.id] === undefined) {
       throw withFailureMessage(
         new OntologyValidationError(
           `[Sixb] Missing required property '${property.id}' for object type '${objectType.id}'`
@@ -169,7 +190,9 @@ export function validatePropertyDefinitions(
   valueTypesById: ReadonlyMap<string, ValueType>
 ): void {
   for (const [typeId, objectType] of objectTypesById) {
+    const propertiesById = new Map(objectType.properties.map((property) => [property.id, property]))
     for (const property of objectType.properties) {
+      assertComputedPropertyDefinition(typeId, property, propertiesById, valueTypesById)
       assertNoObjectRefSchema(property, `Property '${typeId}.${property.id}'`, valueTypesById)
       assertUniquePropertyDefinition(typeId, property, valueTypesById)
       if (property.mode !== "telemetry") continue
@@ -189,6 +212,11 @@ export function validatePropertyDefinitions(
       for (const property of link.properties ?? []) {
         const path = `Link property '${typeId}.${link.id}.${property.id}'`
         assertNoObjectRefSchema(property, path, valueTypesById)
+        if (property.computed) {
+          throw new OntologyValidationError(
+            `[Sixb] ${path} cannot be computed. Computed properties are supported on object properties only.`
+          )
+        }
         if (property.unique) {
           throw new OntologyValidationError(
             `[Sixb] ${path} cannot be unique. Unique values are supported on object properties only.`
@@ -222,6 +250,38 @@ export function validatePropertyDefinitions(
         }
       }
     }
+  }
+}
+
+/**
+ * A formula was checked where it was declared. It is checked again over the type as registered: a
+ * subtype may redefine what an inherited formula reads.
+ */
+function assertComputedPropertyDefinition(
+  typeId: string,
+  property: Property,
+  propertiesById: ReadonlyMap<string, Property>,
+  valueTypesById: ReadonlyMap<string, ValueType>
+): void {
+  if (!property.computed) return
+  const path = `Computed property '${typeId}.${property.id}'`
+
+  if (property.primary || property.unique || property.mode === "telemetry") {
+    throw new OntologyValidationError(
+      `[Sixb] ${path} cannot be primary, unique or telemetry. Declare it with computed(...).`
+    )
+  }
+
+  try {
+    const type = typeOfFormula(property.computed, propertiesById, valueTypesById)
+    const sameSchema = stableJsonStringify(type.schema) === stableJsonStringify(property.schema)
+    if (sameSchema && (property.nullable === true || !type.missing)) return
+    throw new FormulaError(
+      `what it reads changed type. Declare '${property.id}' again on '${typeId}'.`
+    )
+  } catch (error) {
+    if (!(error instanceof FormulaError)) throw error
+    throw new OntologyValidationError(`[Sixb] ${path}: ${error.message}`, { cause: error })
   }
 }
 

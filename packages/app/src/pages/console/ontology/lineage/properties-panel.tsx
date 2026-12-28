@@ -39,7 +39,8 @@ export function PropertiesPanel({
   const opener = useRef<HTMLElement | null>(null)
 
   const explained = propertyId ? explainProperty(lineage, propertyId) : null
-  const label = propertyId ? (labels?.[propertyId] ?? propertyId) : ""
+  const labelOf = (id: string) => labels?.[id] ?? id
+  const label = propertyId ? labelOf(propertyId) : ""
 
   // A live refresh can leave the property with nothing to explain; the panel then closes for good
   // rather than open again by itself when it comes back.
@@ -91,9 +92,16 @@ export function PropertiesPanel({
                   value: properties[propertyId],
                   explained,
                   display: { schema: propertySchema(propertyId), fileLinks },
+                  reads: (explained.property.reads ?? []).map((id) => ({
+                    propertyId: id,
+                    label: labelOf(id),
+                    value: properties[id],
+                    schema: propertySchema(id),
+                  })),
                 }
               : null
           }
+          onExplain={setPropertyId}
           onClose={() => setOpen(false)}
           returnFocus={() => opener.current?.focus()}
         />

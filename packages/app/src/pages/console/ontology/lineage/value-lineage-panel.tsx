@@ -15,7 +15,7 @@ import type { ReactNode } from "react"
 import { ValueTree } from "../../../values"
 import { useLineageMessages } from "./messages"
 import type { ExplainedProperty, ObjectLineage } from "./model"
-import { PropertyTrail, type ValueDisplay } from "./trail"
+import { PropertyTrail, type ReadValue, type ValueDisplay } from "./trail"
 
 /** The property the panel explains, as the page shows it. */
 export interface ExplainedValue {
@@ -24,6 +24,7 @@ export interface ExplainedValue {
   readonly value: unknown
   readonly explained: ExplainedProperty
   readonly display: ValueDisplay
+  readonly reads: readonly ReadValue[]
 }
 
 /**
@@ -36,6 +37,7 @@ export function ValueLineagePanel({
   objectName,
   open,
   shown,
+  onExplain,
   onClose,
   returnFocus,
 }: {
@@ -44,6 +46,8 @@ export function ValueLineagePanel({
   readonly open: boolean
   /** The property explained, kept while the panel slides closed. */
   readonly shown: ExplainedValue | null
+  /** Explains another property of the object in the same panel. */
+  readonly onExplain: (propertyId: string) => void
   readonly onClose: () => void
   /** Focuses the control that opened the panel, once it has closed. */
   readonly returnFocus: () => void
@@ -65,7 +69,7 @@ export function ValueLineagePanel({
     },
   }
 
-  const body = shown ? <PanelBody lineage={lineage} shown={shown} /> : null
+  const body = shown ? <PanelBody lineage={lineage} shown={shown} onExplain={onExplain} /> : null
 
   if (mobile) {
     return (
@@ -99,9 +103,11 @@ export function ValueLineagePanel({
 function PanelBody({
   lineage,
   shown,
+  onExplain,
 }: {
   readonly lineage: ObjectLineage
   readonly shown: ExplainedValue
+  readonly onExplain: (propertyId: string) => void
 }) {
   const { source } = shown.explained
   const applied = source.kind === "projection" ? source.datasetVersion : undefined
@@ -132,6 +138,8 @@ function PanelBody({
         upstream={upstream.data}
         upstreamPending={applied !== undefined && upstream.isPending}
         display={shown.display}
+        reads={shown.reads}
+        onExplain={onExplain}
       />
     </div>
   )

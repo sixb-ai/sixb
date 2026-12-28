@@ -113,7 +113,7 @@ export function sameProperty(left: TypeShape, right: TypeShape, id: string): boo
   return property !== undefined && sameJson(property, right.properties[id])
 }
 
-/** A property no value can be given to: the primary property, or a telemetry series. */
+/** A property no value can be given to: the primary property, a computed one, or a telemetry series. */
 export function valueTargetRefused(
   verb: string,
   id: string,
@@ -122,6 +122,9 @@ export function valueTargetRefused(
 ): string | null {
   const property = type.properties[id]
   if (!property) return null
+  if (property.computed) {
+    return `${verb} '${id}', a computed property of ${typeName}: its formula gives its value.`
+  }
   if (property.primary) {
     return `${verb} '${id}', the primary property of ${typeName}: changing it isn't supported yet.`
   }

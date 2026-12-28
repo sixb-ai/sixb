@@ -12,7 +12,13 @@ import type {
   DatasetDefinition,
 } from "../datasets"
 import type { LinkToken, PropertyToken } from "../ontology/tokens"
-import type { ObjectLink, ObjectType, Property, Schema } from "../ontology/types"
+import type {
+  ComputedPropertyDefinition,
+  ObjectLink,
+  ObjectType,
+  Property,
+  Schema,
+} from "../ontology/types"
 import {
   isUserEmailColumn,
   isUserIdColumn,
@@ -63,6 +69,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /** Union of property ids from an ObjectType. */
 type PropertyIdOf<T extends ObjectType> = T["properties"][number]["id"]
+
+/** Property ids a column may fill: a computed property has its formula. */
+type MappablePropertyIdOf<T extends ObjectType> = Exclude<
+  T["properties"][number],
+  ComputedPropertyDefinition
+>["id"]
 
 /** Property definition by id from an ObjectType. */
 type PropertyById<T extends ObjectType, TPropertyId extends PropertyIdOf<T>> = Extract<
@@ -204,7 +216,7 @@ type TimestampDatasetColumnNameOf<TDataset extends DatasetDefinition> =
       }[DatasetColumnNameOf<TDataset>]
 
 type ProjectionMappingFor<TObjectType extends ObjectType, TDataset extends DatasetDefinition> = {
-  readonly [TPropertyId in PropertyIdOf<TObjectType>]?: ProjectionPropertySource<
+  readonly [TPropertyId in MappablePropertyIdOf<TObjectType>]?: ProjectionPropertySource<
     TDataset,
     PropertyById<TObjectType, TPropertyId>
   >
@@ -227,7 +239,7 @@ type ProjectionPropertySource<
   : DatasetColumnNameCompatibleWithSchema<TDataset, TProperty["schema"]>
 
 type ExactProjectionMapping<TObjectType extends ObjectType, TMapping> = TMapping & {
-  readonly [TKey in Exclude<keyof TMapping, PropertyIdOf<TObjectType>>]: never
+  readonly [TKey in Exclude<keyof TMapping, MappablePropertyIdOf<TObjectType>>]: never
 }
 
 type TelemetryPropertyToken<TObjectTypeId extends string = string> = PropertyToken<

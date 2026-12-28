@@ -1,5 +1,5 @@
 import type { Property, SixbHostView, ValueType } from "@sixb/core"
-import { resolvePropertyQueryCapabilities } from "@sixb/core/internal/ontology"
+import { describeFormula, resolvePropertyQueryCapabilities } from "@sixb/core/internal/ontology"
 import type { Sixb } from "@sixb/core/internal/request-execution"
 import type { Elysia } from "elysia"
 import { accessTokenSecurityRequirement } from "../auth/access-token-boundary"
@@ -34,13 +34,25 @@ function serializeProperty(
   }
 }
 
+/**
+ * Every caller who views the type gets its definition, cleared or not, and a formula may hold what
+ * a marking protects, such as a margin rate: a marked property names only what its formula reads.
+ */
+function serializeFormula(property: Property, marked: boolean) {
+  if (!property.computed) return undefined
+  const { formula, reads } = describeFormula(property.computed)
+  return { ...(marked ? {} : { formula }), reads: [...reads] }
+}
+
 function serializeObjectProperty(
   property: Property,
-  valueTypesById: ReadonlyMap<string, ValueType>
+  valueTypesById: ReadonlyMap<string, ValueType>,
+  markedPropertyIds: ReadonlySet<string>
 ) {
   const capabilities = resolvePropertyQueryCapabilities(property, valueTypesById)
   return {
     ...serializeProperty(property),
+    computed: serializeFormula(property, markedPropertyIds.has(property.id)),
     capabilities: { ...capabilities, operators: [...capabilities.operators] },
   }
 }
@@ -75,19 +87,27 @@ function serializeSearch(
 
 function serializeObjectType(
   execution: Sixb,
-  valueTypesById: ReadonlyMap<string, ValueType>,
-  objectType: ReturnType<SixbHostView["definitions"]["ontology"]["listObjectTypes"]>[number],
-  folder: string | undefined
+  definitions: SixbHostView["definitions"],
+  objectType: ReturnType<SixbHostView["definitions"]["ontology"]["listObjectTypes"]>[number]
 ) {
+  const { ontology, folders } = definitions
+  // The caller's view of the type leaves its markings out.
+  const markedPropertyIds = new Set(
+    ontology
+      .getObjectTypeById(objectType.id)
+      ?.properties.filter((property) => property.markings?.length)
+      .map((property) => property.id)
+  )
+
   return {
     id: objectType.id,
-    folder,
+    folder: folders.objectTypes?.get(objectType.id),
     name: objectType.name,
     description: objectType.description,
     extends: objectType.extends,
     implements: objectType.implements ? [...objectType.implements] : undefined,
     properties: objectType.properties.map((property) =>
-      serializeObjectProperty(property, valueTypesById)
+      serializeObjectProperty(property, ontology.getValueTypesById(), markedPropertyIds)
     ),
     search: serializeSearch(objectType.search),
     links: objectType.links.map((link) => ({
@@ -123,17 +143,9 @@ export function registerOntologyRoutes(app: Elysia, host: SixbHostView) {
       "/api/object-types",
       async (context) => {
         const sixb = requireRequestSixb(context)
-        const valueTypesById = host.definitions.ontology.getValueTypesById()
         return sixb.objects
           .listTypes()
-          .map((objectType) =>
-            serializeObjectType(
-              sixb,
-              valueTypesById,
-              objectType,
-              host.definitions.folders.objectTypes?.get(objectType.id)
-            )
-          )
+          .map((objectType) => serializeObjectType(sixb, host.definitions, objectType))
       },
       {
         response: { 200: ObjectTypeSchema.array() },
@@ -156,12 +168,7 @@ export function registerOntologyRoutes(app: Elysia, host: SixbHostView) {
           return { error: "Object type not found" }
         }
 
-        return serializeObjectType(
-          sixb,
-          host.definitions.ontology.getValueTypesById(),
-          objectType,
-          host.definitions.folders.objectTypes?.get(objectType.id)
-        )
+        return serializeObjectType(sixb, host.definitions, objectType)
       },
       {
         params: ObjectTypeParamsSchema,

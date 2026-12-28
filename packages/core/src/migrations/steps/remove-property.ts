@@ -19,10 +19,12 @@ export const removeProperty: StepKind<RemoveProperty> = {
 
   subjects: (step) => [{ role: "property", id: step.propertyId }],
 
-  // A series is never rewritten in V1: removing telemetry stays refused.
-  pending: (step, stored) =>
-    hasProperty(stored, step.propertyId) &&
-    stored.properties[step.propertyId]!.mode !== "telemetry",
+  // A series is never rewritten in V1: removing telemetry stays refused. A computed property's
+  // values go with its formula, without a migration.
+  pending(step, stored) {
+    const property = stored.properties[step.propertyId]
+    return property !== undefined && property.mode !== "telemetry" && !property.computed
+  },
 
   apply: (step, stored) => withoutProperty(stored, step.propertyId),
 

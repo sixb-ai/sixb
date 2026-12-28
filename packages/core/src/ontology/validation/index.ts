@@ -13,10 +13,12 @@ export {
 export {
   assertKnownProperties,
   assertLinkTokenBelongsToObjectType,
+  assertNoComputedProperties,
   assertObjectTypeRegistered,
   assertPropertyTokenBelongsToObjectType,
   assertRequiredProperties,
   findPrimitiveSchema,
+  isFactProperty,
   validateObjectProperties,
   validatePrimaryProperties,
   validatePropertyDefinitions,

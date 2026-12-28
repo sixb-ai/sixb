@@ -53,6 +53,18 @@ export const PropertyQueryCapabilitiesSchema = z
   )
 
 export const ObjectPropertyDefinitionSchema = PropertyDefinitionSchema.extend({
+  computed: z
+    .object({
+      formula: z
+        .string()
+        .optional()
+        .describe(
+          "The formula as text: `round(quantity × unitPrice, 2)`. Absent for a marked property: an object's lineage gives it to a caller cleared for it."
+        ),
+      reads: z.array(z.string()).describe("The properties the formula reads."),
+    })
+    .optional()
+    .describe("Set when a formula gives the property its value: no Action or write may."),
   capabilities: PropertyQueryCapabilitiesSchema,
 })
 
