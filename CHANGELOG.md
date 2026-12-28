@@ -23,7 +23,9 @@ Sixb packages are versioned independently. Each release entry names the packages
   in the gallery shows it: `<ArtifactPreview artifactId={plan.id} />`. It takes every kind of artifact
   and fills the box you put it in
   ([Show its preview](docs/apps/overview.md#show-its-preview)).
-- A project's app loads less JavaScript and CSS before its first page.
+- A project's app loads less JavaScript and CSS before its first page. Its CSS targets Chrome and Edge
+  111, Firefox 114 and Safari 16.4, no newer than Tailwind CSS 4 already needs.
+- `sixb dev` reads `app/layout.tsx` again once you fix an error it threw, without a restart.
 - `RedisBroker` sends commands as they come instead of one after another, so many callers publish
   several times faster, most of all when Redis is on another machine.
 
