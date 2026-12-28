@@ -1,3 +1,4 @@
+import { getApiPublicOrigin } from "../runtime/public-origin"
 import type { Storage, UserStatus } from "../storage"
 import { toUserProfile, type UserProfile } from "../users/execution"
 
@@ -33,7 +34,7 @@ export async function seedTestUsers(
       projectId: host.id,
       createdAt: new Date(seededAt + index),
     })
-    profiles.push(toUserProfile(record))
+    profiles.push(toUserProfile(record, getApiPublicOrigin(host)))
   }
   return profiles
 }

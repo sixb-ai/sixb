@@ -5,6 +5,7 @@ import { isUserRef, type UserRef } from "../ontology/user-ref"
 import type { SixbRuntimeContext } from "../runtime/types"
 import type { GroupReference } from "../security/types"
 import type { UserRecord, UserStatus } from "../storage"
+import { avatarUrlOf } from "./avatar"
 
 const DEFAULT_LIMIT = 50
 const MAX_LIMIT = 200
@@ -82,8 +83,10 @@ export interface MemberStatusRuntime {
 
 export function createUsersRuntime(
   runtime: SixbRuntimeContext,
-  members: MemberStatusRuntime
+  members: MemberStatusRuntime,
+  apiPublicOrigin: () => string | undefined
 ): UsersRuntime {
+  const profileOf = (record: UserRecord) => toUserProfile(record, apiPublicOrigin())
   const assertReadable = () => assertAuthorized(runtime, { kind: "users.view" })
 
   const requireMember = async (operation: string, user: UserLookup): Promise<UserRecord> => {
@@ -114,7 +117,7 @@ export function createUsersRuntime(
         "email" in lookup
           ? await users.getByEmail({ projectId: runtime.projectId, email: lookup.email })
           : await users.getById({ projectId: runtime.projectId, id: lookup.id })
-      return record ? toUserProfile(record) : null
+      return record ? profileOf(record) : null
     },
 
     list: async (input = {}) => {
@@ -142,7 +145,7 @@ export function createUsersRuntime(
       })
 
       return {
-        users: page.users.map(toUserProfile),
+        users: page.users.map(profileOf),
         hasMore: page.hasMore,
         total: page.total,
       }
@@ -163,24 +166,31 @@ export function createUsersRuntime(
 
     suspend: async (user) => {
       const member = await requireMember("suspend", user)
-      return toUserProfile(await members.suspendUser(member.id))
+      return profileOf(await members.suspendUser(member.id))
     },
 
     reactivate: async (user) => {
       const member = await requireMember("reactivate", user)
-      if (member.status === "active") return toUserProfile(member)
-      return toUserProfile(await members.reactivateUser(member.id))
+      if (member.status === "active") return profileOf(member)
+      return profileOf(await members.reactivateUser(member.id))
     },
   }
 }
 
-/** Only the fields the directory shows: no project id, no timestamps. */
-export function toUserProfile(record: UserRecord): UserProfile {
+/**
+ * Only the fields the directory shows: no project id, no timestamps. An uploaded picture's URL
+ * starts with `apiPublicOrigin`.
+ */
+export function toUserProfile(
+  record: UserRecord,
+  apiPublicOrigin: string | undefined
+): UserProfile {
+  const avatarUrl = avatarUrlOf(record, apiPublicOrigin)
   return {
     id: record.id,
     email: record.email,
     ...(record.displayName === undefined ? {} : { displayName: record.displayName }),
-    ...(record.avatarUrl === undefined ? {} : { avatarUrl: record.avatarUrl }),
+    ...(avatarUrl === undefined ? {} : { avatarUrl }),
     status: record.status,
   }
 }

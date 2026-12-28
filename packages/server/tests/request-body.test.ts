@@ -123,6 +123,7 @@ describe("declaredBodyTooLarge", () => {
     for (const [method, path] of [
       ["POST", "/api/files"],
       ["PUT", "/api/files/uploads/upl_1/content"],
+      ["PUT", "/api/auth/profile/avatar"],
       ["POST", "/api/models/audio/transcriptions"],
       ["PUT", "/api/webhooks/github/events"],
       ["POST", "/api/agent-runs/run_1/session/model/stream"],

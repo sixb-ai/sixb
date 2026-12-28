@@ -334,6 +334,8 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
       security: definitions.security,
       config: options.auth,
       events: this.eventService,
+      blobStorage: this.blobStorage,
+      apiPublicOrigin: () => getApiPublicOrigin(this),
       branch: this.branch,
       onUserSuspended: (userId) => this.connectorService.revokeUserConnections(userId),
     })
@@ -488,6 +490,7 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
       rerankingModels,
       appliedMarkings: this.appliedMarkings,
       users: this.storage.auth?.users,
+      apiPublicOrigin: () => getApiPublicOrigin(this),
       groups: new ReaderGroups({
         projectId: this.projectId,
         groups: this.hostContext.groups,

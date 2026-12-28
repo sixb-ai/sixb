@@ -15,6 +15,7 @@ import {
   type InviteDeliveryResult,
   isMagicLinkAuthStrategy,
   isOidcAuthStrategy,
+  MAX_AVATAR_UPLOAD_BYTES,
   type MagicLinkAuthStrategy,
   type MemberSummary,
   type OidcStartSignInResult,
@@ -109,6 +110,7 @@ import {
 } from "../schemas/auth"
 import { ErrorResponseSchema } from "../schemas/common"
 import { parseDate, parseOptionalInt, toIsoString } from "../utils/http"
+import { RequestBodyTooLargeError, readRequestBodyWithLimit } from "../utils/request-body"
 
 type ResolvedCookieOptions = Parameters<typeof createCsrfCookieHeader>[0]["options"]
 type AuthenticatedAuthSessionResponse = {
@@ -840,6 +842,59 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
         },
       }
     )
+    .put(
+      "/api/auth/profile/avatar",
+      async (context) => {
+        const session = requireSessionCaller(context)
+        if (session instanceof Response) {
+          return session
+        }
+
+        try {
+          const picture = await readRequestBodyWithLimit(
+            context.request,
+            MAX_AVATAR_UPLOAD_BYTES,
+            `[SixbServer] A picture can be at most ${MAX_AVATAR_UPLOAD_BYTES / 1024 / 1024} MB.`
+          )
+          return jsonResponse(
+            serializeOwnProfile(await host.auth.uploadAvatar(session, picture)),
+            200
+          )
+        } catch (error) {
+          return authRouteErrorResponse(error)
+        }
+      },
+      {
+        // The handler reads the picture itself, once it knows the caller.
+        parse: "none",
+        response: {
+          200: AuthProfileResponseSchema,
+          400: ErrorResponseSchema,
+          401: ErrorResponseSchema,
+          403: ErrorResponseSchema,
+          404: ErrorResponseSchema,
+          413: ErrorResponseSchema,
+        },
+        detail: {
+          summary: "Upload the current user's picture",
+          description:
+            "The body is the picture itself: JPEG, PNG or WebP, at most 5 MB. It is stored at " +
+            "most 512 pixels a side, without its metadata. Refused with 403 when `managedFields` " +
+            "lists `avatarUrl`. To remove it, set `avatarUrl` to `null` on the profile.",
+          tags: [OPENAPI_TAGS.profile.name],
+          operationId: "uploadAuthProfileAvatar",
+          security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
+          requestBody: {
+            required: true,
+            content: {
+              "application/octet-stream": {
+                schema: { type: "string", format: "binary" },
+              },
+            },
+          },
+        },
+      }
+    )
     .get(
       "/api/auth/access-management-options",
       async (context) => {
@@ -1429,7 +1484,7 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
 
           return jsonResponse(
             {
-              members: result.members.map(serializeMemberSummary),
+              members: result.members.map((member) => serializeMemberSummary(host.auth, member)),
               hasMore: result.hasMore,
               total: result.total,
             },
@@ -1466,7 +1521,7 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
             groupIds: parsed.groupIds,
           })
 
-          return jsonResponse({ member: serializeManagedMember(result) }, 200)
+          return jsonResponse({ member: serializeManagedMember(host.auth, result) }, 200)
         } catch (error) {
           return authRouteErrorResponse(error)
         }
@@ -1498,7 +1553,7 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
           const parsed = AuthMemberParamsSchema.parse(params)
           const result = await host.auth.suspendMember(caller, { userId: parsed.userId })
 
-          return jsonResponse({ member: serializeManagedMember(result) }, 200)
+          return jsonResponse({ member: serializeManagedMember(host.auth, result) }, 200)
         } catch (error) {
           return authRouteErrorResponse(error)
         }
@@ -1528,7 +1583,7 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
           const parsed = AuthMemberParamsSchema.parse(params)
           const result = await host.auth.reactivateMember(caller, { userId: parsed.userId })
 
-          return jsonResponse({ member: serializeManagedMember(result) }, 200)
+          return jsonResponse({ member: serializeManagedMember(host.auth, result) }, 200)
         } catch (error) {
           return authRouteErrorResponse(error)
         }
@@ -2348,7 +2403,7 @@ function authSessionBody(
       id: session.user.id,
       email: session.user.email,
       displayName: session.user.displayName,
-      avatarUrl: session.user.avatarUrl,
+      avatarUrl: host.auth.avatarUrlOf(session.user),
       groupIds: [...session.groupIds],
     },
     access: {
@@ -3191,17 +3246,20 @@ function serializeInvitationDelivery(delivery: InviteDeliveryResult) {
   }
 }
 
-function serializeMemberSummary(member: MemberSummary) {
+function serializeMemberSummary(auth: SixbHostView["auth"], member: MemberSummary) {
   return {
-    ...serializeManagedMember(member),
+    ...serializeManagedMember(auth, member),
     capabilities: member.capabilities,
     ...(member.lastActiveAt ? { lastActiveAt: toIsoString(member.lastActiveAt) } : {}),
   }
 }
 
-function serializeManagedMember(member: Omit<MemberSummary, "capabilities">) {
+function serializeManagedMember(
+  auth: SixbHostView["auth"],
+  member: Omit<MemberSummary, "capabilities">
+) {
   return {
-    user: serializeMemberUser(member.user),
+    user: serializeMemberUser(auth, member.user),
     groupIds: [...member.groupIds],
     managedGroupIds: [...member.managedGroupIds],
   }
@@ -3211,12 +3269,12 @@ function serializeOwnProfile(own: OwnProfile) {
   return { profile: own.profile, managedFields: [...own.managedFields] }
 }
 
-function serializeMemberUser(user: UserRecord) {
+function serializeMemberUser(auth: SixbHostView["auth"], user: UserRecord) {
   return {
     id: user.id,
     email: user.email,
     displayName: user.displayName,
-    avatarUrl: user.avatarUrl,
+    avatarUrl: auth.avatarUrlOf(user),
     status: user.status,
     createdAt: toIsoString(user.createdAt),
     updatedAt: toIsoString(user.updatedAt),
@@ -3266,6 +3324,10 @@ function authRouteErrorResponse(error: unknown): Response {
     }
 
     return jsonResponse({ error: error.message }, 400)
+  }
+
+  if (error instanceof RequestBodyTooLargeError) {
+    return jsonResponse({ error: error.message }, 413)
   }
 
   if (error instanceof Error) {

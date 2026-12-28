@@ -231,7 +231,7 @@ function createExecutionFacades<TParams extends Record<string, unknown>>(
     shares: createSharesRuntime(runtime, execution, dependencies.definitions.shares, {
       signsInThroughProduction: dependencies.signsInThroughProduction,
     }),
-    users: createUsersRuntime(runtime, dependencies.members),
+    users: createUsersRuntime(runtime, dependencies.members, dependencies.apiPublicOrigin),
     branches: createBranchesRuntime(runtime, execution, {
       previewDomain: dependencies.previewDomain,
       unavailable: dependencies.branchesUnavailable,

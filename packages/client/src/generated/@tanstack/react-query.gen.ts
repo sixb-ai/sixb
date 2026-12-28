@@ -252,6 +252,7 @@ import {
   updateArtifactComment,
   updateAuthMemberGroups,
   updateAuthProfile,
+  uploadAuthProfileAvatar,
   uploadFileContent,
   uploadFileRaw,
   withdrawAgentThreadInboxItem,
@@ -964,6 +965,9 @@ import type {
   UpdateAuthProfileData,
   UpdateAuthProfileError,
   UpdateAuthProfileResponse,
+  UploadAuthProfileAvatarData,
+  UploadAuthProfileAvatarError,
+  UploadAuthProfileAvatarResponse,
   UploadFileContentData,
   UploadFileContentError,
   UploadFileContentResponse,
@@ -1257,6 +1261,35 @@ export const updateAuthProfileMutation = (
   > = {
     mutationFn: async (fnOptions) => {
       const { data } = await updateAuthProfile({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      })
+      return data
+    },
+  }
+  return mutationOptions
+}
+
+/**
+ * Upload the current user's picture
+ *
+ * The body is the picture itself: JPEG, PNG or WebP, at most 5 MB. It is stored at most 512 pixels a side, without its metadata. Refused with 403 when `managedFields` lists `avatarUrl`. To remove it, set `avatarUrl` to `null` on the profile.
+ */
+export const uploadAuthProfileAvatarMutation = (
+  options?: Partial<Options<UploadAuthProfileAvatarData>>
+): UseMutationOptions<
+  UploadAuthProfileAvatarResponse,
+  UploadAuthProfileAvatarError,
+  Options<UploadAuthProfileAvatarData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    UploadAuthProfileAvatarResponse,
+    UploadAuthProfileAvatarError,
+    Options<UploadAuthProfileAvatarData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const { data } = await uploadAuthProfileAvatar({
         ...options,
         ...fnOptions,
         throwOnError: true,

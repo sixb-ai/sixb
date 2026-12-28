@@ -256,6 +256,7 @@ describe("server auth guard", () => {
       ["POST", "/api/auth/sessions/ses_1/revoke", undefined],
       ["POST", "/api/auth/sign-out-all", undefined],
       ["PATCH", "/api/auth/profile", { displayName: "Ava Lovelace" }],
+      ["PUT", "/api/auth/profile/avatar", undefined],
     ] as const
 
     const send = (

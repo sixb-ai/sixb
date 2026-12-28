@@ -744,6 +744,9 @@ import type {
   UpdateAuthProfileData,
   UpdateAuthProfileErrors,
   UpdateAuthProfileResponses,
+  UploadAuthProfileAvatarData,
+  UploadAuthProfileAvatarErrors,
+  UploadAuthProfileAvatarResponses,
   UploadFileContentData,
   UploadFileContentErrors,
   UploadFileContentResponses,
@@ -931,6 +934,32 @@ export const updateAuthProfile = <ThrowOnError extends boolean = false>(
     ...options,
     headers: {
       "Content-Type": "application/json",
+      ...options.headers,
+    },
+  })
+
+/**
+ * Upload the current user's picture
+ *
+ * The body is the picture itself: JPEG, PNG or WebP, at most 5 MB. It is stored at most 512 pixels a side, without its metadata. Refused with 403 when `managedFields` lists `avatarUrl`. To remove it, set `avatarUrl` to `null` on the profile.
+ */
+export const uploadAuthProfileAvatar = <ThrowOnError extends boolean = false>(
+  options: Options<UploadAuthProfileAvatarData, ThrowOnError>
+) =>
+  (options.client ?? client).put<
+    UploadAuthProfileAvatarResponses,
+    UploadAuthProfileAvatarErrors,
+    ThrowOnError
+  >({
+    bodySerializer: null,
+    security: [
+      { name: "x-sixb-csrf", type: "apiKey" },
+      { scheme: "bearer", type: "http" },
+    ],
+    url: "/api/auth/profile/avatar",
+    ...options,
+    headers: {
+      "Content-Type": "application/octet-stream",
       ...options.headers,
     },
   })

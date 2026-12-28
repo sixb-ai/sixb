@@ -15,6 +15,7 @@ import { registerAgentRoutes } from "./routes/agents"
 import { registerAiAccountingRoutes } from "./routes/ai-accounting"
 import { registerArtifactFrameRoutes } from "./routes/artifact-frames"
 import { registerArtifactRoutes } from "./routes/artifacts"
+import { registerAvatarRoutes } from "./routes/avatars"
 import {
   type ConnectorConnectionRouteOptions,
   registerConnectorConnectionRunRoutes,
@@ -97,6 +98,7 @@ export function registerHttpRoutes(app: Elysia, host: SixbHostView, options: Htt
   registerLogRoutes(app, host)
   registerActivityRoutes(app, host)
   registerUserRoutes(app, host)
+  registerAvatarRoutes(app, host)
   registerProjectionRoutes(app, host)
   registerWebhookRunRoutes(app, host)
 

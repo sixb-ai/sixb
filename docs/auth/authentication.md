@@ -95,7 +95,16 @@ Bootstrap groups are applied on every sign-in. Use invitations for subsequent us
 
 ## Names and pictures
 
-Each person has a name and a picture that the app shows wherever it shows them. People change their name in Settings › Personal. Both can also be changed with `PATCH /api/auth/profile`, which takes `displayName` and `avatarUrl`; `null` clears one.
+Each person has a name and a picture. People change both in Settings › Personal, where they upload a picture and position it.
+
+The API changes them too:
+
+| Request | Changes |
+| --- | --- |
+| `PATCH /api/auth/profile` | `displayName`, or `avatarUrl` with a picture hosted elsewhere. `null` clears one. |
+| `PUT /api/auth/profile/avatar` | The picture, uploaded as the request body: JPEG, PNG, or WebP, at most 5 MB. |
+
+An uploaded picture is kept in your [blob storage](../infrastructure/overview.md), at most 512 pixels a side and without its metadata, such as where a photo was taken. Its `avatarUrl` starts with the [public origin](../deployment/overview.md#configure-public-origin). Anyone who has that URL can load the picture, without signing in, until the person replaces or removes it.
 
 With OIDC, the identity provider owns the ones it sends: every sign-in updates them from the `name` and `picture` claims, and people cannot change them in Sixb. A field the provider does not send stays editable, such as the picture with Microsoft Entra. `GET /api/auth/profile` lists the fields the provider owns in `managedFields`.
 
