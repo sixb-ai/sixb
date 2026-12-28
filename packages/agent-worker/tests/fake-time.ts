@@ -21,8 +21,8 @@ export function realLoopTurn(): Promise<void> {
 
 /**
  * Drive fake timers until `check` holds. Each step takes real event-loop turns, then moves fake time
- * forward by `stepMs`. A step of 0 never moves the clock, to wait for a phase without letting a
- * deadline pass (Bun's `advanceTimersByTime(0)` moves it 1ms, so it is not called).
+ * forward by `stepMs`. A step of 0 moves no time and fires no timer, to wait for a phase without
+ * letting a deadline pass.
  *
  * The longer it takes, the more turns a step has: files and processes answer in real time, which a
  * busy machine stretches, and fake time must not run out before they do.

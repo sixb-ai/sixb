@@ -96,7 +96,7 @@
   },
   "scripts": {
     "dev": "NODE_ENV=development bun --hot ./dev/server.ts",
-    "build:preview": "NODE_ENV=production bun build ./dev/index.html --outdir ./dev/dist --minify",
+    "build:preview": "bun build ./dev/index.html --outdir ./dev/dist --minify",
     "shadcn:add": "bunx --bun shadcn@latest add",
     "typecheck": "tsc --noEmit",
     "build": "bun ../../scripts/build-package.ts",

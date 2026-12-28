@@ -186,14 +186,11 @@ test("decision validates construction and propagates cancellation and timeouts",
   ).rejects.toThrow("cancelled")
   expect(calls).toBe(1)
   jest.useFakeTimers()
-  const timedOut = model
-    .evaluate({ input: "x", questions: decisionQuestions })
-    .catch((error: unknown) => error)
+  const timedOut = model.evaluate({ input: "x", questions: decisionQuestions })
   for (let turn = 0; turn < 100 && calls < 2; turn++) await Promise.resolve()
   expect(calls).toBe(2)
   jest.advanceTimersByTime(20)
-  // Await a caught promise: Bun's `expect(pending).rejects` never reaches the test timeout.
-  expect(await timedOut).toMatchObject({ name: "TimeoutError" })
+  await expect(timedOut).rejects.toMatchObject({ name: "TimeoutError" })
 })
 
 test("pricing is pinned per resolved decision and evaluation entries stay out of the language catalog", async () => {

@@ -30,13 +30,7 @@ describe.skipIf(!(await supportsDirectTls()))(
         schemaName: "public",
       })
       try {
-        // Caught by hand: a porsager query runs only when its `then` is called, which Bun's
-        // `expect(...).rejects` never does, so the matcher would wait forever.
-        const error = await sql`SELECT 1`.then(
-          () => null,
-          (caught: unknown) => caught
-        )
-        expect(error).toMatchObject({ code: "DEPTH_ZERO_SELF_SIGNED_CERT" })
+        await expect(sql`SELECT 1`).rejects.toMatchObject({ code: "DEPTH_ZERO_SELF_SIGNED_CERT" })
       } finally {
         await sql.end({ timeout: 0 })
       }

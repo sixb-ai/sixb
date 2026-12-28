@@ -15,8 +15,7 @@ const providerFixture = (options: Parameters<typeof create>[0]) =>
   })
 const endpoint = "https://resource.services.ai.azure.com/api/projects/example"
 
-// A timed-out test skips its own cleanup; never leak fake timers into later tests. Deadline
-// tests await a caught promise: Bun's `expect(pending).rejects` never reaches the test timeout.
+// A timed-out test skips its own cleanup; never leak fake timers into later tests.
 afterEach(() => {
   jest.useRealTimers()
 })

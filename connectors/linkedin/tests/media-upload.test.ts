@@ -387,8 +387,7 @@ describe("linkedin media publishing", () => {
     for (let turn = 0; turn < 100 && jest.getTimerCount() < 2; turn++) await Promise.resolve()
     expect(jest.getTimerCount()).toBe(2)
     jest.advanceTimersByTime(10)
-    // A plain await: Bun's per-test timeout does not bound `await expect(pending).rejects`.
-    expect(String(await timedOut.catch((error: unknown) => error))).toContain("Timed out")
+    await expect(timedOut).rejects.toThrow("Timed out")
     jest.useRealTimers()
     const controller = new AbortController()
     const pending = client.images.waitUntilAvailable(image, {

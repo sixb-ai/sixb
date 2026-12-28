@@ -165,6 +165,35 @@ test("closing completes while a command is still unanswered", async () => {
   expect(await wedged).toBeInstanceOf(RedisBrokerError)
 })
 
+// To prove this guards the wait, drop the `Promise.allSettled` lines in `close()`; the client then
+// closes under the command, which is still waiting for its reply.
+test("closing lets a command that was sent get its reply first", async () => {
+  const order: string[] = []
+  const sent = Promise.withResolvers<void>()
+  const reply = Promise.withResolvers<string>()
+  const manager = new RedisConnectionManager({ url: "redis://unused" }, () =>
+    fakeClient({
+      send: () => {
+        sent.resolve()
+        return reply.promise
+      },
+      close: () => {
+        order.push("closed")
+      },
+    })
+  )
+
+  const command = manager
+    .useCommandClient((client) => client.send("PING", []))
+    .then((value) => order.push(String(value)))
+  await sent.promise
+  const closing = manager.close()
+  reply.resolve("PONG")
+  await Promise.all([command, closing])
+
+  expect(order).toEqual(["PONG", "closed"])
+})
+
 test("the command bound is ours and never reaches the Redis client", async () => {
   let receivedOptions: object | undefined
   const manager = new RedisConnectionManager(
