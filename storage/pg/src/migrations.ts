@@ -567,6 +567,7 @@ export const postgresStorageMigrations = defineStorageMigrations<PostgresMigrati
     pgSql("158-hosted-branch-copies", hostedBranchCopiesSql),
     pgSql("159-branch-copy-logins", branchCopyLoginsSql),
     pgSql("160-branches-without-sandboxes", branchesWithoutSandboxesSql),
+    pgSql("161-link-override-indexes", linkOverrideIndexesSql),
   ],
 })
 
@@ -775,5 +776,8 @@ import brokerSql from "./migrations/157-broker.sql" with { type: "text" }
 import hostedBranchCopiesSql from "./migrations/158-hosted-branch-copies.sql" with { type: "text" }
 import branchCopyLoginsSql from "./migrations/159-branch-copy-logins.sql" with { type: "text" }
 import branchesWithoutSandboxesSql from "./migrations/160-branches-without-sandboxes.sql" with {
+  type: "text",
+}
+import linkOverrideIndexesSql from "./migrations/161-link-override-indexes.sql" with {
   type: "text",
 }

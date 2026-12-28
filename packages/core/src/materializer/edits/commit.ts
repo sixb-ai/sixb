@@ -37,6 +37,7 @@ import {
   type TimedCommitIdentity,
 } from "../shared/identity"
 import { normalizeOntologyEditCommit } from "../shared/normalize"
+import { together } from "../shared/together"
 import { applyEditPlan } from "./apply-plan"
 import { loadReferencedArtifacts } from "./artifact-refs"
 import { compileEditExecutionUnits, type EditExecutionUnit } from "./execution-units"
@@ -197,22 +198,24 @@ async function executeEditTransaction(
   command: PreparedEditCommit,
   alone: boolean
 ): Promise<EditCommitResult> {
-  await ensureMaterializerExecution(storage.executions, command.execution)
-  await validateMutationExecution(storage, context.projectId, command.input, command.execution)
-
   const { input } = command
-  const header = editHeader(context, command)
-  await storage.ontology.materializations.lock({
-    header,
-    ...editLocks(context.ontology, input, header.expected, alone),
-  })
+  await validateMutationExecution(storage, context.projectId, input, command.execution)
 
-  const replay = await replayCommit<EditCommitResult>(
-    context,
-    command.identity,
-    command.execution.executionId,
-    storage
-  )
+  // Sent at once, and run in this order: the replay is read under the locks of its identity.
+  const header = editHeader(context, command)
+  const [, , replay] = await together([
+    ensureMaterializerExecution(storage.executions, command.execution),
+    storage.ontology.materializations.lock({
+      header,
+      ...editLocks(context.ontology, input, header.expected, alone),
+    }),
+    replayCommit<EditCommitResult>(
+      context,
+      command.identity,
+      command.execution.executionId,
+      storage
+    ),
+  ])
   if (replay) return replay
 
   await recordActionRun(storage, input)

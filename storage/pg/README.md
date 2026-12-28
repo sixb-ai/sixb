@@ -446,8 +446,8 @@ the whole table for each key.
 - **Lookups start from their keys.** The reads a commit makes for the roots of a source and for links
   probe an index from each requested key, in a `LATERAL` with `OFFSET 0` the planner cannot flatten: no join order
   can start from every row of the project, whatever the statistics say. The two indexes of link
-  rows, by source and by target, each name their own end in their predicate, so a lookup by one end
-  cannot read the other's index and filter every link row.
+  rows, by source and by target, each name their own end in their predicate, as do the two of link
+  edits, so a lookup by one end cannot read the other's index and filter every row.
 - **The links around an object come in pages.** Each table that names links has an index by source
   and one by target that go on to the other end, so a page starts where the last one stopped and
   reads what it returns (`src/ontology-storage/incident-links.ts`).
