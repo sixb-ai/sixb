@@ -1735,6 +1735,28 @@ export function runArtifactStorageContractSuite<TStorage extends ArtifactStorage
         ).toEqual({ threadId: "thr_1", runId: "run_1" })
         expect(first).not.toHaveProperty("origin")
 
+        // Its words replaced: the rest of it stays, resolved or not.
+        const edited = await artifacts.editComment({
+          projectId,
+          artifactId: "art_report",
+          id: "cmt_b",
+          body: "Say it shorter",
+          editedAt: at(3),
+        })
+        expect(edited).toEqual({ ...first, body: "Say it shorter", editedAt: at(3) })
+        expect(
+          await artifacts.getComment({ projectId, artifactId: "art_report", id: "cmt_b" })
+        ).toEqual(edited)
+        expect(
+          await artifacts.editComment({
+            projectId,
+            artifactId: "art_report",
+            id: "cmt_missing",
+            body: "Hm",
+            editedAt: at(3),
+          })
+        ).toBeNull()
+
         // Resolved, then opened again.
         const resolved = await artifacts.resolveComment({
           projectId,
@@ -1752,7 +1774,7 @@ export function runArtifactStorageContractSuite<TStorage extends ArtifactStorage
           id: "cmt_b",
           resolved: null,
         })
-        expect(reopened).toEqual(first)
+        expect(reopened).toEqual(edited)
         expect(
           await artifacts.resolveComment({
             projectId,

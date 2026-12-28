@@ -311,9 +311,9 @@ Whoever reads an artifact reads its comments and adds their own. A comment on a 
 a board, or an element of one; a comment on a video, about an instant (`at`, in milliseconds), its
 scene, and a `point` on the frame. Within a scene, the instant is kept as an `offset` into it, so
 the comment follows the scene when a later version moves it; `placeVideoComment` places it in a
-version. Its author, or anyone who may change the artifact, resolves or
-deletes it. Replies go one level deep. A copy of the artifact, such as a forked conversation's,
-keeps no comments.
+version. Its author, or anyone who may change the artifact, resolves or deletes it; only its author
+edits its words. Replies go one level deep. A copy of the artifact, such as a forked
+conversation's, keeps no comments.
 
 ```ts
 const comment = await sixb.artifacts.addComment(artifact.id, {
@@ -321,6 +321,7 @@ const comment = await sixb.artifacts.addComment(artifact.id, {
   anchor: { board: "welcome", element: "body>main:0>h1:0", label: "Welcome back" },
 })
 await sixb.artifacts.addComment(artifact.id, { body: "Done.", parentId: comment.id })
+await sixb.artifacts.editComment(artifact.id, comment.id, "Make the title warmer, and shorter.")
 await sixb.artifacts.resolveComment(artifact.id, comment.id)
 ```
 
@@ -328,6 +329,7 @@ await sixb.artifacts.resolveComment(artifact.id, comment.id)
 | --- | --- |
 | List | `GET /api/artifacts/{id}/comments` |
 | Add, or reply | `POST /api/artifacts/{id}/comments` |
+| Edit its words | `PATCH /api/artifacts/{id}/comments/{commentId}` |
 | Resolve, or open again | `POST /api/artifacts/{id}/comments/{commentId}/resolve` |
 | Delete, with its replies | `DELETE /api/artifacts/{id}/comments/{commentId}` |
 
@@ -336,11 +338,12 @@ await sixb.artifacts.resolveComment(artifact.id, comment.id)
   the board's width and height.
 - Each comment names its author in `authorName`, as their profile does, or `null` for someone the
   project no longer knows. One the Agent wrote for its author has `origin`, its run and
-  conversation.
+  conversation, and is not edited.
+- An edited comment has `editedAt`, when its words last changed.
 - A visitor of a [link to the artifact](#share-a-link), or of a
   [shared link](../auth/shared-access.md#share-an-objects-artifacts) to an object that holds it,
   comments as a guest: `author.type` is `guest` and `authorName` the name they gave. Only someone
-  who may change the artifact resolves or deletes a guest's comment.
+  who may change the artifact resolves or deletes a guest's comment, and nobody edits it.
 - A guest reads only the threads started by a guest of the same link, with every reply in them,
   yours included. Threads your team starts stay internal: to a guest, they do not exist.
 - Each change sends `artifact.commented` to whoever reads its thread. In a guest's thread, it

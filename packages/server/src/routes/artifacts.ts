@@ -91,6 +91,7 @@ import {
   DeleteArtifactCommentResponseSchema,
   DeleteArtifactResponseSchema,
   DeleteArtifactStateResponseSchema,
+  EditArtifactCommentBodySchema,
   FreezeArtifactBodySchema,
   PublishArtifactBodySchema,
   PublishedArtifactResponseSchema,
@@ -187,6 +188,7 @@ async function commentBody(
     body: comment.body,
     author: { type: comment.author.type, id: comment.author.id },
     createdAt: toIsoString(comment.createdAt),
+    ...(comment.editedAt ? { editedAt: toIsoString(comment.editedAt) } : {}),
     ...(comment.resolvedAt ? { resolvedAt: toIsoString(comment.resolvedAt) } : {}),
     ...(comment.resolvedBy ? { resolvedBy: comment.resolvedBy } : {}),
   }
@@ -1615,6 +1617,43 @@ export function registerArtifactRoutes(
           tags: [OPENAPI_TAGS.artifactComments.name],
           operationId: "addArtifactComment",
           security: accessTokenSecurityRequirement("addArtifactComment"),
+        },
+      }
+    )
+    .patch(
+      "/api/artifacts/:artifactId/comments/:commentId",
+      async (context) => {
+        try {
+          const { body } = EditArtifactCommentBodySchema.parse(context.body)
+          const comment = await requireRequestSixb(context).artifacts.editComment(
+            context.params.artifactId,
+            context.params.commentId,
+            body
+          )
+          return ArtifactCommentSchema.parse(
+            await commentBody(comment, commentAuthors(host, context))
+          )
+        } catch (error) {
+          return handleArtifactRouteError(error, context.set)
+        }
+      },
+      {
+        params: ArtifactCommentParamsSchema,
+        body: EditArtifactCommentBodySchema,
+        response: {
+          200: ArtifactCommentSchema,
+          400: ArtifactErrorResponseSchema,
+          403: ArtifactErrorResponseSchema,
+          404: ArtifactErrorResponseSchema,
+          501: ArtifactErrorResponseSchema,
+        },
+        detail: {
+          summary: "Edit an artifact's comment",
+          description:
+            "Replaces the comment's words. Only the member who wrote it may: anyone else, whoever may update the artifact included, is refused with 403 not_allowed, as is every guest. A comment the Agent wrote is not edited.",
+          tags: [OPENAPI_TAGS.artifactComments.name],
+          operationId: "editArtifactComment",
+          security: accessTokenSecurityRequirement("editArtifactComment"),
         },
       }
     )

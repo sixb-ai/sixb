@@ -263,6 +263,14 @@ function serveComments(initial: readonly ArtifactComment[]) {
           )
           return Response.json(state.comments.find((each) => each.id === id))
         }
+        if (input.method === "PATCH") {
+          const id = path.slice(1)
+          const { body } = (await input.json()) as { body: string }
+          state.comments = state.comments.map((each) =>
+            each.id === id ? { ...each, body, editedAt: at } : each
+          )
+          return Response.json(state.comments.find((each) => each.id === id))
+        }
         if (input.method === "DELETE") {
           const id = path.slice(1)
           state.comments = state.comments.filter((each) => each.id !== id)
@@ -467,6 +475,77 @@ describe("comments on a canvas", () => {
     })
     await until(() => panel.querySelector('[data-comment-thread="cmt_1"]') === null)
     expect(api.requests).toContain("DELETE /cmt_1")
+    ui.unmount()
+  })
+
+  // Guard proof: return canManageComment from canEditComment; Bob, who edits the canvas, is then
+  // offered to edit Alice's words.
+  test("are edited where they read, by who wrote them", async () => {
+    const parent = comment("cmt_1", alice, "Warmer colors")
+    const api = serveComments([
+      parent,
+      comment("cmt_2", bob, "Like the new brnad", { parentId: "cmt_1", anchor: parent.anchor }),
+      comment("cmt_3", bob, "Done", {
+        parentId: "cmt_1",
+        anchor: parent.anchor,
+        origin: { threadId: "thr_1", runId: "run_1" },
+      }),
+    ])
+    const { ui } = await open({ edits: true })
+    const panel = await openPanel(ui)
+    await waitFor(() => expect(thread(panel, "cmt_1")).toBeTruthy())
+    const card = within(thread(panel, "cmt_1"))
+
+    const choose = async (menu: HTMLElement | undefined) => {
+      if (!menu) throw new Error("Expected a comment's menu.")
+      await act(async () => {
+        fireEvent.pointerDown(menu, { button: 0, pointerType: "mouse" })
+      })
+      return waitFor(() => ui.getByRole("menu"))
+    }
+
+    // Alice's thread is Bob's to delete, not to reword; of the replies, only his own has a menu.
+    const menus = card.getAllByRole("button", { name: "More actions" })
+    expect(menus).toHaveLength(2)
+    const hers = await choose(menus[0])
+    expect(within(hers).queryByRole("menuitem", { name: "Edit" }) === null).toBe(true)
+    await act(async () => {
+      fireEvent.keyDown(hers, { key: "Escape" })
+    })
+    await waitFor(() => expect(ui.queryByRole("menu") === null).toBe(true))
+
+    const edit = async () => {
+      const menu = await choose(card.getAllByRole("button", { name: "More actions" })[1])
+      await act(async () => {
+        fireEvent.click(within(menu).getByRole("menuitem", { name: "Edit" }))
+      })
+      return card.getByRole<HTMLTextAreaElement>("textbox", { name: "Edit comment" })
+    }
+
+    // Given up, or saved unchanged, it stays as it was and nothing is sent.
+    const given = await edit()
+    expect(given.value).toBe("Like the new brnad")
+    type(given, "Never mind")
+    await act(async () => {
+      fireEvent.keyDown(given, { key: "Escape" })
+    })
+    expect(card.getByText("Like the new brnad")).toBeTruthy()
+
+    const same = await edit()
+    await act(async () => {
+      fireEvent.keyDown(same, { key: "Enter" })
+    })
+    expect(card.queryByRole("textbox", { name: "Edit comment" }) === null).toBe(true)
+
+    const field = await edit()
+    type(field, "Like the new brand")
+    await act(async () => {
+      fireEvent.click(card.getByRole("button", { name: "Save" }))
+    })
+    await until(() => card.queryByText("Like the new brand") !== null)
+    expect(card.getByText("· edited")).toBeTruthy()
+    expect(card.queryByRole("textbox", { name: "Edit comment" }) === null).toBe(true)
+    expect(api.requests.filter((each) => each.startsWith("PATCH"))).toEqual(["PATCH /cmt_2"])
     ui.unmount()
   })
 

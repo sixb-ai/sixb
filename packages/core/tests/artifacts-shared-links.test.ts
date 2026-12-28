@@ -220,9 +220,10 @@ describe("a shared link's guest", () => {
     })
     expect(await guest.artifacts.listComments(kickoff)).toHaveLength(1)
 
-    // Not even their own: resolving and deleting are for members who may change the artifact.
+    // Not even their own: editing, resolving and deleting are for members who may change the artifact.
     const reply = await alice.artifacts.addComment(kickoff, { body: "Noted", parentId: comment.id })
     for (const id of [comment.id, reply.id]) {
+      expect(await refusal(guest.artifacts.editComment(kickoff, id, "Hm"))).toBe("not_allowed")
       expect(await refusal(guest.artifacts.resolveComment(kickoff, id))).toBe("not_allowed")
       expect(await refusal(guest.artifacts.deleteComment(kickoff, id))).toBe("not_allowed")
     }

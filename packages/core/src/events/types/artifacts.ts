@@ -21,8 +21,8 @@ export interface ArtifactUpdatedEvent extends EventEnvelope {
 }
 
 /**
- * A comment on an artifact was added, resolved, opened again, or deleted. Whoever reads the
- * artifact receives it, and reads the comments again; a shared link's guest, only for a thread
+ * A comment on an artifact was added, edited, resolved, opened again, or deleted. Whoever reads
+ * the artifact receives it, and reads the comments again; a shared link's guest, only for a thread
  * started by a guest of the same link.
  */
 export interface ArtifactCommentedEvent extends EventEnvelope {
@@ -39,7 +39,7 @@ export interface ArtifactCommentedEvent extends EventEnvelope {
      * receive the event too. Without it, the thread is the team's, and no guest receives it.
      */
     shareGrantId?: string
-    action: "created" | "resolved" | "reopened" | "deleted"
+    action: "created" | "edited" | "resolved" | "reopened" | "deleted"
   }
 }
 

@@ -708,17 +708,27 @@ export interface ArtifactCommentRecord {
   /** The Agent's run that wrote it for its author, and that run's conversation. */
   readonly origin?: ArtifactOrigin
   readonly createdAt: Date
+  /** When its author last changed its words. */
+  readonly editedAt?: Date
   /** When someone marked it resolved, and who; a reply is resolved with what it replies to. */
   readonly resolvedAt?: Date
   readonly resolvedBy?: Principal
 }
 
-export type CreateArtifactCommentInput = Omit<ArtifactCommentRecord, "resolvedAt" | "resolvedBy">
+export type CreateArtifactCommentInput = Omit<
+  ArtifactCommentRecord,
+  "editedAt" | "resolvedAt" | "resolvedBy"
+>
 
 export interface ArtifactCommentKey {
   readonly projectId: string
   readonly artifactId: string
   readonly id: string
+}
+
+export interface EditArtifactCommentInput extends ArtifactCommentKey {
+  readonly body: string
+  readonly editedAt: Date
 }
 
 export interface ResolveArtifactCommentInput extends ArtifactCommentKey {
@@ -865,6 +875,8 @@ export interface ArtifactStorage {
   getComment(input: ArtifactCommentKey): Promise<ArtifactCommentRecord | null>
   /** Every comment and reply of the artifact, oldest first. */
   listComments(input: GetArtifactInput): Promise<ArtifactCommentRecord[]>
+  /** Replaces a comment's words. Null when there is no such comment. */
+  editComment(input: EditArtifactCommentInput): Promise<ArtifactCommentRecord | null>
   /** Marks a comment resolved, or opens it again. Null when there is no such comment. */
   resolveComment(input: ResolveArtifactCommentInput): Promise<ArtifactCommentRecord | null>
   /** Deletes a comment and its replies. `false` when there is no such comment. */

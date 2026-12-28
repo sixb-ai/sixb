@@ -603,12 +603,14 @@ export function VideoPlayer({
         emptyHint={messages.commentsEmptyHint}
         nameOf={commenting.nameOf}
         canManage={commenting.canManage}
+        canEdit={commenting.canEdit}
         onFilter={commenting.setFilter}
         onActivate={(id) => {
           const thread = commenting.threads.find((each) => each.comment.id === id)
           if (thread) openThread(thread)
         }}
         onReply={commenting.reply}
+        onEdit={commenting.edit}
         onResolve={commenting.resolve}
         onDelete={commenting.remove}
         onSend={commenting.send}

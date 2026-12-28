@@ -21,7 +21,8 @@ import type { ArtifactOutline } from "./outline"
 
 // Comments on an artifact: whoever reads it reads and adds them, a shared link's guest included;
 // their author, or whoever may change the artifact, resolves or deletes them, and only the latter a
-// guest's. Each change is announced to its readers.
+// guest's. Only the member who wrote one edits its words: nobody puts words in another's mouth.
+// Each change is announced to its readers.
 //
 // A thread is the team's unless a guest started it. A guest reads only the threads started by a
 // guest of the same link, themselves or whoever else opened it, with every reply, a member's
@@ -65,6 +66,13 @@ export interface ArtifactCommentsRuntime {
    */
   addComment(artifactId: string, input: ArtifactCommentInput): Promise<ArtifactCommentRecord>
   /**
+   * Replaces a comment's words, by whoever wrote them: anyone else, whoever may change the artifact
+   * included, is refused with `not_allowed`, as is every guest, and the author of a comment the
+   * Agent wrote for them. The same words change nothing. Throws `invalid_comment` for words that
+   * will not do, and `comment_not_found`.
+   */
+  editComment(artifactId: string, commentId: string, body: string): Promise<ArtifactCommentRecord>
+  /**
    * Marks a comment resolved, or opens it again. Its author or whoever may change the artifact
    * may: anyone else, and every guest, is refused with `not_allowed`, or `comment_not_found` for a
    * guest's comment they do not read.
@@ -89,7 +97,7 @@ export function createArtifactCommentsRuntime(input: {
   readonly transactions: Pick<Storage, "transaction">
   /** Who writes a comment the caller adds. */
   readonly author: () => Promise<ArtifactCommentAuthor>
-  /** Who resolves or deletes one; throws `not_allowed` for a caller who never may. */
+  /** Who edits, resolves or deletes one; throws `not_allowed` for a caller who never may. */
   readonly manager: () => Principal
   /**
    * For a shared link's guest, the link they came through, by its grant: they read only the
@@ -146,19 +154,26 @@ export function createArtifactCommentsRuntime(input: {
   }
 
   /**
-   * A comment the caller may resolve or delete, with its thread: theirs, or one on an artifact they
-   * may change. One in a thread they do not read is missing.
+   * A comment the caller reads, with its thread, and whether they wrote it. One in a thread they do
+   * not read is missing; a caller who manages none, as a guest, is refused.
    */
-  const managed = async (artifactId: string, commentId: string) => {
+  const found = async (artifactId: string, commentId: string) => {
     const { access } = await readable(artifactId)
     const comment = await input.storage().getComment({ projectId, artifactId, id: commentId })
     const thread = comment ? await threadOf(comment) : null
     if (!comment || !reads(thread)) throw commentNotFound(artifactId, commentId)
+
     const manager = input.manager()
+    const authored = comment.author.type !== "guest" && principalsEqual(comment.author, manager)
+    return { access, comment, thread, authored }
+  }
+
+  /** A comment the caller may resolve or delete: theirs, or one on an artifact they may change. */
+  const managed = async (artifactId: string, commentId: string) => {
+    const { access, comment, thread, authored } = await found(artifactId, commentId)
 
     // A guest's comment is managed by those who may change the artifact, never by a guest.
     const changes = access === "owner" || access === "update"
-    const authored = comment.author.type !== "guest" && principalsEqual(comment.author, manager)
     if (!changes && !authored) {
       throw new ArtifactRequestError(
         "not_allowed",
@@ -189,12 +204,7 @@ export function createArtifactCommentsRuntime(input: {
       const author = await input.author()
       const storage = input.storage()
 
-      const body = comment.body.trim()
-      if (body.length === 0 || body.length > ARTIFACT_COMMENT_LIMITS.maxBodyLength) {
-        throw invalid(
-          `A comment holds 1 to ${ARTIFACT_COMMENT_LIMITS.maxBodyLength} characters of text.`
-        )
-      }
+      const body = checkBody(comment.body)
 
       // A reply is about what it replies to, in a thread the caller reads.
       let anchor: ArtifactCommentAnchor
@@ -226,6 +236,31 @@ export function createArtifactCommentsRuntime(input: {
       } catch (error) {
         throw commentRequestError(error)
       }
+    },
+
+    async editComment(artifactId, commentId, words) {
+      const { comment, thread, authored } = await found(artifactId, commentId)
+      if (!authored || comment.origin) {
+        throw new ArtifactRequestError("not_allowed", "[Sixb] Only who wrote a comment edits it.")
+      }
+
+      const body = checkBody(words)
+      if (body === comment.body) return comment
+
+      const edited = await write(
+        (comments) =>
+          comments.editComment({
+            projectId,
+            artifactId,
+            id: commentId,
+            body,
+            editedAt: new Date(),
+          }),
+        (changed) => changed && artifactCommentedEvent(changed, threadLink(thread), "edited")
+      )
+      if (!edited) throw commentNotFound(artifactId, commentId)
+
+      return edited
     },
 
     async resolveComment(artifactId, commentId, resolved = true) {
@@ -265,6 +300,17 @@ export function createArtifactCommentsRuntime(input: {
  */
 function threadLink(thread: Pick<ArtifactCommentRecord, "author">): string | undefined {
   return thread.author.type === "guest" ? thread.author.grantId : undefined
+}
+
+/** A comment's words as they are kept: trimmed, some, and no more than it holds. */
+function checkBody(words: string): string {
+  const body = words.trim()
+  if (body.length === 0 || body.length > ARTIFACT_COMMENT_LIMITS.maxBodyLength) {
+    throw invalid(
+      `A comment holds 1 to ${ARTIFACT_COMMENT_LIMITS.maxBodyLength} characters of text.`
+    )
+  }
+  return body
 }
 
 /**

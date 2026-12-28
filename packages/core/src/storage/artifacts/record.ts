@@ -614,6 +614,7 @@ export function parseArtifactCommentRow(row: Row): ArtifactCommentRecord {
         }),
     author: commentAuthor(row, where),
     createdAt: date(row.createdAt, "createdAt", where),
+    ...(row.editedAt == null ? {} : { editedAt: date(row.editedAt, "editedAt", where) }),
     ...(row.resolvedAt == null
       ? {}
       : {

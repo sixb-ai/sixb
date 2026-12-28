@@ -259,6 +259,7 @@ const shippedMigrationIds = [
   "143-event-log",
   "144-event-log-upgrade",
   "145-run-logs",
+  "146-artifact-comment-edits",
 ]
 
 afterEach(async () => {

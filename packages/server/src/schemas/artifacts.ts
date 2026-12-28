@@ -857,6 +857,7 @@ export const ArtifactCommentSchema = z.object({
     .optional()
     .describe("The Agent's run that wrote it for its author, and that run's conversation"),
   createdAt: z.string(),
+  editedAt: z.string().optional().describe("When its author last changed its words"),
   resolvedAt: z.string().optional().describe("When someone marked it resolved"),
   resolvedBy: PrincipalSchema.optional().describe("Who marked it resolved"),
 })
@@ -879,6 +880,8 @@ export const AddArtifactCommentBodySchema = z.object({
     ),
   parentId: z.string().min(1).max(64).optional().describe("The comment it replies to"),
 })
+
+export const EditArtifactCommentBodySchema = AddArtifactCommentBodySchema.pick({ body: true })
 
 export const ResolveArtifactCommentBodySchema = z.object({
   resolved: z.boolean().default(true).describe("False opens it again"),

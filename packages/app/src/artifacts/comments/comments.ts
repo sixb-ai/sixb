@@ -2,19 +2,24 @@ import {
   type AddArtifactCommentData,
   addArtifactComment,
   deleteArtifactComment,
+  editArtifactComment,
   isSixbApiError,
   type ListArtifactCommentsResponse,
   resolveArtifactComment,
 } from "@sixb/client"
-import { listArtifactCommentsOptions, listArtifactCommentsQueryKey } from "@sixb/client/hooks"
+import {
+  getAuthSessionOptions,
+  listArtifactCommentsOptions,
+  listArtifactCommentsQueryKey,
+} from "@sixb/client/hooks"
 import { type QueryClient, useQuery } from "@tanstack/react-query"
 import { useMemo } from "react"
 import { useCurrentUser } from "../../session"
 import { useSharedGuest } from "../../shared-session"
 import { useArtifactMessages } from "../messages"
 
-// The comments on an artifact: read once, kept in step as anyone adds, resolves or deletes one by
-// the `artifact.commented` events the viewer follows, and changed in place by the reader's own
+// The comments on an artifact: read once, kept in step as anyone adds, edits, resolves or deletes one
+// by the `artifact.commented` events the viewer follows, and changed in place by the reader's own
 // actions, so the panel answers at once.
 
 export type ArtifactComment = ListArtifactCommentsResponse["comments"][number]
@@ -95,6 +100,13 @@ function updateCached(
   )
 }
 
+/** Shows a comment as the API answered it, once changed. */
+function replaceCached(queries: QueryClient, artifactId: string, changed: ArtifactComment): void {
+  updateCached(queries, artifactId, (comments) =>
+    comments.map((comment) => (comment.id === changed.id ? changed : comment))
+  )
+}
+
 /** Adds a comment, or a reply, as the reader; it shows in the panel as soon as it is taken. */
 export async function addComment(
   queries: QueryClient,
@@ -116,6 +128,25 @@ export async function addComment(
   }
 }
 
+/** Replaces the words of a comment the reader wrote. */
+export async function editComment(
+  queries: QueryClient,
+  artifactId: string,
+  commentId: string,
+  body: string
+): Promise<void> {
+  try {
+    const { data } = await editArtifactComment({
+      path: { artifactId, commentId },
+      body: { body },
+      throwOnError: true,
+    })
+    replaceCached(queries, artifactId, data)
+  } catch (error) {
+    throw commentError(error)
+  }
+}
+
 /** Marks a comment resolved, or opens it again. */
 export async function resolveComment(
   queries: QueryClient,
@@ -129,9 +160,7 @@ export async function resolveComment(
       body: { resolved },
       throwOnError: true,
     })
-    updateCached(queries, artifactId, (comments) =>
-      comments.map((comment) => (comment.id === data.id ? data : comment))
-    )
+    replaceCached(queries, artifactId, data)
   } catch (error) {
     throw commentError(error)
   }
@@ -184,6 +213,32 @@ export function canManageComment(
 ): boolean {
   if (access === "owner" || access === "update") return true
   return comment.author.type === "user" && comment.author.id === userId
+}
+
+/**
+ * Whom the API takes the reader's comments to be from: them, or, where nobody signs in, the
+ * project. Null for a shared link's guest, who changes no comment once it is posted.
+ */
+export function useCommentWriter(): Pick<ArtifactComment["author"], "type" | "id"> | null {
+  const { data } = useQuery({ ...getAuthSessionOptions(), staleTime: Number.POSITIVE_INFINITY })
+  const guest = useSharedGuest()
+
+  return useMemo(() => {
+    if (guest || !data) return null
+    if (data.authenticated) return { type: "user", id: data.user.id }
+    return data.authEnabled ? null : { type: "system", id: "system" }
+  }, [data, guest])
+}
+
+/**
+ * Whether the reader may edit a comment's words: only who wrote it, as the API decides. One the
+ * Agent wrote for them stays as it wrote it.
+ */
+export function canEditComment(
+  { author, origin }: Pick<ArtifactComment, "author" | "origin">,
+  writer: ReturnType<typeof useCommentWriter>
+): boolean {
+  return author.type === writer?.type && author.id === writer.id && !origin
 }
 
 /** Who wrote a comment, as the panel says it. */

@@ -25,7 +25,7 @@ export function artifactUpdatedEvents(
 export function artifactCommentedEvent(
   comment: Pick<ArtifactCommentRecord, "artifactId" | "id" | "parentId">,
   shareGrantId: string | undefined,
-  action: "created" | "resolved" | "reopened" | "deleted"
+  action: "created" | "edited" | "resolved" | "reopened" | "deleted"
 ): EventDraft {
   return {
     type: "artifact.commented",

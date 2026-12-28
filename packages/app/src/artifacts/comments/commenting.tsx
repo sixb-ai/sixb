@@ -8,14 +8,18 @@ import { commentsContext } from "../comments-context"
 import { useArtifactMessages } from "../messages"
 import { useAgentDraft, useArtifactView } from "../view-context"
 import {
+  type ArtifactComment,
   type ArtifactCommentAnchor,
   addComment,
   type CommentThread,
+  canEditComment,
   canManageComment,
   deleteComment,
+  editComment,
   resolveComment,
   useArtifactComments,
   useCommentAuthors,
+  useCommentWriter,
 } from "./comments"
 import type { CommentFilter } from "./panel"
 
@@ -48,6 +52,7 @@ export function useArtifactCommenting({
   const agentDraft = useAgentDraft()
   const { threads, loading, failed } = useArtifactComments(artifactId)
   const nameOf = useCommentAuthors()
+  const writer = useCommentWriter()
 
   const [commenting, setCommenting] = useState(false)
   const [panel, setPanel] = useState(false)
@@ -73,6 +78,14 @@ export function useArtifactCommenting({
     async (thread: CommentThread, body: string) => {
       if (!artifactId) return
       await addComment(queries, artifactId, { body, parentId: thread.comment.id })
+    },
+    [artifactId, queries]
+  )
+
+  const edit = useCallback(
+    async (comment: ArtifactComment, body: string) => {
+      if (!artifactId) return
+      await editComment(queries, artifactId, comment.id, body)
     },
     [artifactId, queries]
   )
@@ -124,6 +137,11 @@ export function useArtifactCommenting({
     [access, userId]
   )
 
+  const canEdit = useCallback(
+    (comment: ArtifactComment) => canEditComment(comment, writer),
+    [writer]
+  )
+
   /** A thread's pin, as the panel and the pins name it. */
   const pinLabel = useCallback(
     (thread: CommentThread) =>
@@ -140,6 +158,7 @@ export function useArtifactCommenting({
     nameOf,
     pinLabel,
     canManage,
+    canEdit,
     commenting,
     setCommenting,
     panel,
@@ -150,6 +169,7 @@ export function useArtifactCommenting({
     setActive,
     add,
     reply,
+    edit,
     resolve,
     remove,
     send,

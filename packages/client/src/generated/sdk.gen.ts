@@ -119,6 +119,9 @@ import type {
   EditAgentThreadMessageData,
   EditAgentThreadMessageErrors,
   EditAgentThreadMessageResponses,
+  EditArtifactCommentData,
+  EditArtifactCommentErrors,
+  EditArtifactCommentResponses,
   ExchangeDeviceAuthorizationData,
   ExchangeDeviceAuthorizationResponses,
   ExchangeSharedAccessData,
@@ -4773,6 +4776,54 @@ export const addArtifactComment = <ThrowOnError extends boolean = false>(
   })
 
 /**
+ * Delete an artifact's comment
+ *
+ * Deletes the comment and its replies. Its author, or whoever may update the artifact, may.
+ */
+export const deleteArtifactComment = <ThrowOnError extends boolean = false>(
+  options: Options<DeleteArtifactCommentData, ThrowOnError>
+) =>
+  (options.client ?? client).delete<
+    DeleteArtifactCommentResponses,
+    DeleteArtifactCommentErrors,
+    ThrowOnError
+  >({
+    security: [
+      { name: "x-sixb-csrf", type: "apiKey" },
+      { scheme: "bearer", type: "http" },
+      { scheme: "bearer", type: "http" },
+    ],
+    url: "/api/artifacts/{artifactId}/comments/{commentId}",
+    ...options,
+  })
+
+/**
+ * Edit an artifact's comment
+ *
+ * Replaces the comment's words. Only the member who wrote it may: anyone else, whoever may update the artifact included, is refused with 403 not_allowed, as is every guest. A comment the Agent wrote is not edited.
+ */
+export const editArtifactComment = <ThrowOnError extends boolean = false>(
+  options: Options<EditArtifactCommentData, ThrowOnError>
+) =>
+  (options.client ?? client).patch<
+    EditArtifactCommentResponses,
+    EditArtifactCommentErrors,
+    ThrowOnError
+  >({
+    security: [
+      { name: "x-sixb-csrf", type: "apiKey" },
+      { scheme: "bearer", type: "http" },
+      { scheme: "bearer", type: "http" },
+    ],
+    url: "/api/artifacts/{artifactId}/comments/{commentId}",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  })
+
+/**
  * Resolve an artifact's comment
  *
  * Marks the comment resolved, or, with resolved false, opens it again. Its author, or whoever may update the artifact, may; anyone else is refused with 403 not_allowed. A guest's comment is resolved only by whoever may update the artifact.
@@ -4796,28 +4847,6 @@ export const resolveArtifactComment = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  })
-
-/**
- * Delete an artifact's comment
- *
- * Deletes the comment and its replies. Its author, or whoever may update the artifact, may.
- */
-export const deleteArtifactComment = <ThrowOnError extends boolean = false>(
-  options: Options<DeleteArtifactCommentData, ThrowOnError>
-) =>
-  (options.client ?? client).delete<
-    DeleteArtifactCommentResponses,
-    DeleteArtifactCommentErrors,
-    ThrowOnError
-  >({
-    security: [
-      { name: "x-sixb-csrf", type: "apiKey" },
-      { scheme: "bearer", type: "http" },
-      { scheme: "bearer", type: "http" },
-    ],
-    url: "/api/artifacts/{artifactId}/comments/{commentId}",
-    ...options,
   })
 
 /**
