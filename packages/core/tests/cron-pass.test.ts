@@ -78,7 +78,7 @@ describe("cronPass", () => {
 
     await runtime.start()
     clock.advance(30 * MINUTE)
-    jest.advanceTimersByTime(30 * MINUTE)
+    await jest.advanceTimersByTimeAsync(30 * MINUTE)
 
     const [first] = (await eventsRuntime.read({
       types: ["schedule.triggered"],
@@ -91,7 +91,7 @@ describe("cronPass", () => {
     })
 
     clock.advance(60 * MINUTE)
-    jest.advanceTimersByTime(60 * MINUTE)
+    await jest.advanceTimersByTimeAsync(60 * MINUTE)
 
     expect(await firedOccurrences(eventsRuntime)).toEqual([
       "hourly@2026-01-01T11:00:00.000Z",
@@ -117,7 +117,7 @@ describe("cronPass", () => {
 
     await runtime.start()
     clock.advance(24 * HOUR)
-    jest.advanceTimersByTime(24 * HOUR)
+    await jest.advanceTimersByTimeAsync(24 * HOUR)
 
     expect((await firedOccurrences(eventsRuntime)).sort()).toEqual([
       "project-morning@2026-01-01T07:00:00.000Z",
@@ -142,7 +142,7 @@ describe("cronPass", () => {
     await runtime.start()
     for (let quarter = 0; quarter < 4; quarter += 1) {
       clock.advance(15 * MINUTE)
-      jest.advanceTimersByTime(15 * MINUTE)
+      await jest.advanceTimersByTimeAsync(15 * MINUTE)
     }
 
     expect(await firedOccurrences(eventsRuntime)).toEqual([
@@ -169,7 +169,7 @@ describe("cronPass", () => {
     await runtime.start()
 
     clock.advance(HOUR)
-    jest.advanceTimersByTime(HOUR)
+    await jest.advanceTimersByTimeAsync(HOUR)
 
     expect(await firedOccurrences(eventsRuntime)).toEqual(["s1@2026-01-01T11:00:00.000Z"])
 
@@ -189,7 +189,7 @@ describe("cronPass", () => {
     await runtime.stop()
 
     clock.advance(HOUR)
-    jest.advanceTimersByTime(HOUR)
+    await jest.advanceTimersByTimeAsync(HOUR)
 
     expect(await firedOccurrences(eventsRuntime)).toEqual([])
   })
@@ -217,7 +217,7 @@ describe("cronPass", () => {
 
     // The process slept through two occurrences: the timer fires once, after the clock moved on.
     clock.advance(150 * MINUTE)
-    jest.advanceTimersByTime(150 * MINUTE)
+    await jest.advanceTimersByTimeAsync(150 * MINUTE)
 
     expect(await firedOccurrences(eventsRuntime)).toEqual([
       "hourly@2026-01-01T11:00:00.000Z",
@@ -242,7 +242,7 @@ describe("cronPass", () => {
     await first.start()
     await second.start()
     clock.advance(30 * MINUTE)
-    jest.advanceTimersByTime(30 * MINUTE)
+    await jest.advanceTimersByTimeAsync(30 * MINUTE)
     await flushAsync()
 
     // The clock of the one that takes over is a little behind: the occurrence is due again.
@@ -251,7 +251,7 @@ describe("cronPass", () => {
     const restarted = orchestrator()
     await restarted.start()
     clock.advance(MINUTE)
-    jest.advanceTimersByTime(MINUTE)
+    await jest.advanceTimersByTimeAsync(MINUTE)
     await flushAsync()
 
     expect(await firedOccurrences(createEvents(storage))).toEqual([
@@ -282,7 +282,7 @@ describe("cronPass", () => {
 
     const pass = async (ms: number) => {
       clock.advance(ms)
-      jest.advanceTimersByTime(ms)
+      await jest.advanceTimersByTimeAsync(ms)
       await flushAsync()
     }
 
@@ -329,7 +329,7 @@ describe("cronPass", () => {
     await scheduler.start()
 
     clock.advance(30_000)
-    jest.advanceTimersByTime(30_000)
+    await jest.advanceTimersByTimeAsync(30_000)
     await flushAsync()
 
     expect(await firedOccurrences(events)).toEqual(["good@2026-01-01T00:01:00.000Z"])
@@ -362,7 +362,7 @@ describe("cronPass", () => {
 
     for (const elapsed of [30_000, 5_000, 10_000, 45_000]) {
       clock.advance(elapsed)
-      jest.advanceTimersByTime(elapsed)
+      await jest.advanceTimersByTimeAsync(elapsed)
       await flushAsync()
     }
 
@@ -400,7 +400,7 @@ describe("cronPass", () => {
 
       // A whole second of wall clock must not wake the scheduler even once.
       clock.advance(1_000)
-      jest.advanceTimersByTime(1_000)
+      await jest.advanceTimersByTimeAsync(1_000)
 
       expect(delays).toHaveLength(1)
       expect(delays[0]).toBe(2_147_483_647)
@@ -439,7 +439,7 @@ describe("cronPass", () => {
       await runtime.start()
 
       clock.advance(30 * MINUTE)
-      jest.advanceTimersByTime(30 * MINUTE)
+      await jest.advanceTimersByTimeAsync(30 * MINUTE)
 
       const events = await eventsRuntime.read({ types: ["schedule.triggered"] })
       expect(events).toHaveLength(1)

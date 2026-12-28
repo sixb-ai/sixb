@@ -173,9 +173,11 @@ source.
   `jest.useFakeTimers()`, or wait for the event the code emits; restore real timers in
   `afterEach`, because a fake-timer test that times out never reaches its own `finally`. A
   production option that exists only to shorten a test's wait is a test-only seam — don't add one.
-- Await a rejection that might never settle as `await promise.catch((error) => error)`, not
-  `expect(promise).rejects`: on Bun 1.4.4 the latter hangs the whole file past the per-test
-  timeout, so a regression shows up as a guard stall instead of a named failure.
+- Advance fake timers with `await jest.advanceTimersByTimeAsync(ms)` when a timer starts async work:
+  the synchronous functions run no promise callback between two timers. Fake timers leave
+  `node:timers` alone; `sandboxes/azure/tests/suspension.test.ts` shows how to drive code that waits
+  on `node:timers/promises`.
+- Always `await expect(promise).rejects`. Left unawaited it checks nothing.
 - Compare DOM nodes inside `waitFor` as booleans: `expect(node === null).toBe(true)`, not
   `expect(node).toBeNull()`. A failed try prints the whole document, seconds of work on a slow
   runner, and a retried check is expected to fail at first.

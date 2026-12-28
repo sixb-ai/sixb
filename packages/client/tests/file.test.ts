@@ -293,7 +293,7 @@ describe("uploadFile", () => {
     const digest = computeBlobDigest(encoder.encode("hello staged"))
     expect(await requests[0]?.json()).toEqual({
       fileName: "large.txt",
-      mediaType: "text/plain;charset=utf-8",
+      mediaType: "text/plain",
       sizeBytes: 12,
       digest,
       logicalPath: "reports/large.txt",
@@ -329,7 +329,7 @@ describe("uploadFile", () => {
     expect(await directRequests[0]?.text()).toBe("hello direct")
     expect(await requests[0]?.json()).toEqual({
       fileName: "large.txt",
-      mediaType: "text/plain;charset=utf-8",
+      mediaType: "text/plain",
       sizeBytes: 12,
       digest: computeBlobDigest(encoder.encode("hello direct")),
       logicalPath: "reports/large.txt",

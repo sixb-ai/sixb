@@ -42,7 +42,7 @@ docker run --rm --cpus=2 --memory=4g --memory-swap=4g \
   -v "$PWD:/work" -w /work \
   -e QUERY_BENCH_URL=postgresql://postgres:local-benchmark-only@host.docker.internal:55506/sixb_query_bench \
   -e QUERY_BENCH_REPEATS=10 \
-  oven/bun:1.4.2 bun storage/pg/benchmarks/measure-framework-query.ts
+  oven/bun:1.5.0 bun storage/pg/benchmarks/measure-framework-query.ts
 ```
 
 On Linux add `--add-host=host.docker.internal:host-gateway`. Results go to

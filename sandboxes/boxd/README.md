@@ -17,7 +17,7 @@ create → commands/files → destroy   create → run → stop (hibernate) → 
 
 ### 1. Install the provider
 
-From an existing Sixb project running Bun 1.4.2 or later:
+From an existing Sixb project running Bun 1.5.0 or later:
 
 ```sh
 bun add @sixb/sandboxes-boxd

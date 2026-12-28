@@ -120,7 +120,7 @@ describe("shared dataset writer", () => {
       const failure = new Error("invalid record from account A")
       const value = (row: object) => (mode === "merge" ? change.upsert(row) : row)
       await expect(
-        writeDataset({
+        writeDataset<{ value: unknown; account: string }>({
           lakeStorage,
           blobStorage: new InMemoryBlobStorage(),
           dataset: people,
