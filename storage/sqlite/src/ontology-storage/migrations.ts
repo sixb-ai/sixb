@@ -951,7 +951,9 @@ function quote(value: string): string {
  * from its members once: the expression grows by one `WHEN` per rename, where wrapping it once per
  * rename overflowed SQLite's parser at a dozen. Only a member the object holds moves, so an absent
  * one stays absent, and a `to` the object holds beside its `from` gives way to it. `column` must
- * be qualified: inside `json_each`, a bare `value` or `key` is json_each's own.
+ * be qualified: inside `json_each`, a bare `value` or `key` is json_each's own. Parsed by `json`
+ * again: SQLite 3.54 forgets that what a subquery returns is JSON, and `json_set` would store it as
+ * a string.
  */
 function moved(column: string, compiled: MigrationKeyMoves): string {
   const { renames } = compiled
@@ -966,11 +968,11 @@ function moved(column: string, compiled: MigrationKeyMoves): string {
     .map(({ from, to }) => `WHEN ${quote(to)} THEN ${quote(jsonPath(from))}`)
     .join(" ")} END`
 
-  return `(SELECT json_group_object(${key}, ${column} -> item.fullkey)
+  return `json((SELECT json_group_object(${key}, ${column} -> item.fullkey)
     FROM json_each(${column}) AS item
     WHERE item.key NOT IN (${compiled.removedPropertyIds.map(quote).join(", ")})
       AND NOT (item.key IN (${renames.map(({ to }) => quote(to)).join(", ")})
-        AND json_type(${column}, ${fromOf}) IS NOT NULL))`
+        AND json_type(${column}, ${fromOf}) IS NOT NULL)))`
 }
 
 /** A JSON array of property ids with the compiled keys dropped and renamed ones replaced. */

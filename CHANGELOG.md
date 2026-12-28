@@ -56,6 +56,12 @@ Sixb packages are versioned independently. Each release entry names the packages
 - If your project sets `SIXB_HOST_PROCESSES` and uses `sixb deploy`, remove it from the workers'
   environment. A worker would divide its own limit by it, and plan for less memory than it has.
 
+### Fixes
+
+- Ontology migrations on SQLite work with the SQLite 3.54 that Bun 1.5.0 has on Linux. Earlier
+  versions of Sixb store edited properties as text there: upgrade Sixb before Bun if you use
+  `SqliteStorage` and have a migration to run.
+
 ## 2026-12-28 — Sixb 0.2.19
 
 0.2.19 adds computed properties, which take their value from the others of their object, and
