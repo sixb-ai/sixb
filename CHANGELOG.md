@@ -2,12 +2,71 @@
 
 Sixb packages are versioned independently. Each release entry names the packages that shipped.
 
-## Unreleased
+## 2026-12-28 — Sixb 0.2.19
 
+0.2.19 adds computed properties, which take their value from the others of their object, and
+references to your project's groups, so one role can show each team its own objects. It adds a Procore
+connector, and fixes two problems of 0.2.18: large loads of links that slowed down on PostgreSQL, and
+datasets with a column named `block` or `file` that could not be read.
+
+### Highlights
+
+- Declare a value that follows from the object's other properties, such as a line's total, with
+  `computed` ([Computed properties](docs/ontology/computed-properties.md)). Sixb stores it at each
+  write, so you read, sort and filter by it like any other property:
+
+  ```ts
+  computed: ({ p, when }) => [
+    computed("amount", p.quantity.times(p.unitPrice).round(2)),
+    computed("size", when(p.quantity.gte(decimal("100")), "bulk", "retail")),
+  ]
+  ```
+
+  - Actions, projections and `upsert` can't write one. A formula that reads a marked property has to
+    declare its markings.
+  - When a formula is added or changes, the deploy computes the value of every stored object again.
+    It needs a migration only to replace values your actions wrote, and the deploy says which.
+  - The Console shows each formula on its object type, and in a value's lineage what it read.
+- Name a team on an object with `ref.group()`, and match the reader's own with `currentGroups()`, in
+  a query or in a role's condition. One role then serves every team
+  ([Show each team its own objects](docs/auth/authorization.md#show-each-team-its-own-objects)):
+
+  ```ts
+  can.view(Ticket).where((ticket) => ticket.p.team.in(currentGroups()))
+  ```
+
+  - `groupRef(support)` builds the value, and Actions and workflows take groups as parameters. The
+    Console picks, shows and filters them by name.
+  - `sixb.users.listGroups()`, `GET /api/groups` and `sixb users groups` list the project's groups.
+    `sixb.users.list({ group })`, `useUsers` and `sixb users list --group <id>` list a group's
+    members.
+  - `sixb check` counts the objects that still name a group your code removed.
+- Work with Procore through the new
+  [`@sixb/connector-procore`](connectors/procore/README.md): companies, projects, project stages,
+  project roles and the company directory. It signs in as the app's service account or as each user
+  who connects, keeps to Procore's rate limits, and receives webhook events.
 - On PostgreSQL, a large load of links through the SDK no longer slows down with each batch, as it did
-  in 0.2.18 until the database had analyzed the table. The migration that fixes it rebuilds two
-  indexes and holds the table of link edits while it runs.
+  in 0.2.18 until the database had analyzed the table.
 - An edit or an Action takes two fewer round trips to PostgreSQL.
+- `@sixb/ducklake`: a dataset that has a column named `block` or `file` can be read again. 0.2.18
+  refused it.
+- `sixb check` and `sixb db migrate --check` say what a deploy does to the stored objects: which
+  migrations apply to each type, and which properties it computes again.
+
+### Upgrade notes
+
+- On PostgreSQL, run `sixb db migrate`. The migration, `161-link-override-indexes`, rebuilds two
+  indexes and holds the table of link edits while it runs. SQLite has no new migration.
+- `can.view(project.users)` now also shows the project's groups and who is in each.
+
+### Package versions
+
+- `0.2.17`: `@sixb/core`, `@sixb/server`, `@sixb/app`, `@sixb/sixb`, `@sixb/agent`,
+  `@sixb/orchestrator`, `@sixb/pg`, `@sixb/sqlite`, `@sixb/agent-worker`, `@sixb/branch-worker`,
+  `@sixb/lake-worker`, `@sixb/pipeline-worker`, `@sixb/projection-worker`, `@sixb/render-worker`,
+  `@sixb/sync-worker`, `@sixb/workflow-worker`.
+- `0.2.16`: `@sixb/client`, `@sixb/cli`, `@sixb/ducklake`, `create-sixb`.
+- `0.1.0`: `@sixb/connector-procore`, new.
 
 ## 2026-12-27 — Sixb 0.2.18
 
