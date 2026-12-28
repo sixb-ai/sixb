@@ -557,9 +557,11 @@ function Board({
           emptyHint={<CanvasCommentsHint />}
           nameOf={commenting.nameOf}
           canManage={commenting.canManage}
+          canEdit={commenting.canEdit}
           onFilter={commenting.setFilter}
           onActivate={showThread}
           onReply={commenting.reply}
+          onEdit={commenting.edit}
           onResolve={commenting.resolve}
           onDelete={commenting.remove}
           onSend={commenting.send}

@@ -26576,6 +26576,10 @@ export type ListArtifactCommentsResponses = {
       }
       createdAt: string
       /**
+       * When its author last changed its words
+       */
+      editedAt?: string
+      /**
        * When someone marked it resolved
        */
       resolvedAt?: string
@@ -26849,6 +26853,10 @@ export type AddArtifactCommentResponses = {
     }
     createdAt: string
     /**
+     * When its author last changed its words
+     */
+    editedAt?: string
+    /**
      * When someone marked it resolved
      */
     resolvedAt?: string
@@ -26864,6 +26872,321 @@ export type AddArtifactCommentResponses = {
 
 export type AddArtifactCommentResponse =
   AddArtifactCommentResponses[keyof AddArtifactCommentResponses]
+
+export type DeleteArtifactCommentData = {
+  body?: never
+  path: {
+    artifactId: string
+    commentId: string
+  }
+  query?: never
+  url: "/api/artifacts/{artifactId}/comments/{commentId}"
+}
+
+export type DeleteArtifactCommentErrors = {
+  /**
+   * Response for status 403
+   */
+  403: {
+    error: string
+    /**
+     * Stable machine-readable failure code: artifact_not_found, artifact_kind_mismatch, artifact_moved, restore_point_not_found, comment_not_found, invalid_artifact, invalid_comment, invalid_share (a user or group it cannot be shared with), invalid_state, name_required (a shared link's guest gives their name before commenting), state_full, comments_full, not_allowed, not_shared (it exists but neither a conversation nor an object you read shares it), read_only (you only read it), link_not_found (no link to an artifact you own has that id), query_not_found, holder_not_found (no one object of the type a designed document names that you read holds it), query_invalid (the ontology no longer admits the query), preview_not_found (the board has no preview yet, or will have none), pdf_not_found (the document is not printed yet: ask for it first), pdf_unavailable (the project has no sandboxes to print in), video_not_found (the video is not rendered yet: ask for it first), video_unavailable (the project has no sandboxes to render in), still_not_found (the scene is not snapshotted yet, or will not be), media_not_found (the part of a media is not derived yet, or will not be), execution_lost (a run token's run ended or moved to another runner), or storage_unavailable.
+     */
+    code?: string
+    /**
+     * With artifact_moved: the artifact's latest version, its revision, who last wrote it, and who created it once it is frozen
+     */
+    latest?: {
+      version: number
+      revision: number
+      author: {
+        type: "user" | "serviceAccount" | "system"
+        id: string
+      }
+      frozenBy?: {
+        type: "user" | "serviceAccount" | "system"
+        id: string
+      }
+    }
+  }
+  /**
+   * Response for status 404
+   */
+  404: {
+    error: string
+    /**
+     * Stable machine-readable failure code: artifact_not_found, artifact_kind_mismatch, artifact_moved, restore_point_not_found, comment_not_found, invalid_artifact, invalid_comment, invalid_share (a user or group it cannot be shared with), invalid_state, name_required (a shared link's guest gives their name before commenting), state_full, comments_full, not_allowed, not_shared (it exists but neither a conversation nor an object you read shares it), read_only (you only read it), link_not_found (no link to an artifact you own has that id), query_not_found, holder_not_found (no one object of the type a designed document names that you read holds it), query_invalid (the ontology no longer admits the query), preview_not_found (the board has no preview yet, or will have none), pdf_not_found (the document is not printed yet: ask for it first), pdf_unavailable (the project has no sandboxes to print in), video_not_found (the video is not rendered yet: ask for it first), video_unavailable (the project has no sandboxes to render in), still_not_found (the scene is not snapshotted yet, or will not be), media_not_found (the part of a media is not derived yet, or will not be), execution_lost (a run token's run ended or moved to another runner), or storage_unavailable.
+     */
+    code?: string
+    /**
+     * With artifact_moved: the artifact's latest version, its revision, who last wrote it, and who created it once it is frozen
+     */
+    latest?: {
+      version: number
+      revision: number
+      author: {
+        type: "user" | "serviceAccount" | "system"
+        id: string
+      }
+      frozenBy?: {
+        type: "user" | "serviceAccount" | "system"
+        id: string
+      }
+    }
+  }
+  /**
+   * Response for status 501
+   */
+  501: {
+    error: string
+    /**
+     * Stable machine-readable failure code: artifact_not_found, artifact_kind_mismatch, artifact_moved, restore_point_not_found, comment_not_found, invalid_artifact, invalid_comment, invalid_share (a user or group it cannot be shared with), invalid_state, name_required (a shared link's guest gives their name before commenting), state_full, comments_full, not_allowed, not_shared (it exists but neither a conversation nor an object you read shares it), read_only (you only read it), link_not_found (no link to an artifact you own has that id), query_not_found, holder_not_found (no one object of the type a designed document names that you read holds it), query_invalid (the ontology no longer admits the query), preview_not_found (the board has no preview yet, or will have none), pdf_not_found (the document is not printed yet: ask for it first), pdf_unavailable (the project has no sandboxes to print in), video_not_found (the video is not rendered yet: ask for it first), video_unavailable (the project has no sandboxes to render in), still_not_found (the scene is not snapshotted yet, or will not be), media_not_found (the part of a media is not derived yet, or will not be), execution_lost (a run token's run ended or moved to another runner), or storage_unavailable.
+     */
+    code?: string
+    /**
+     * With artifact_moved: the artifact's latest version, its revision, who last wrote it, and who created it once it is frozen
+     */
+    latest?: {
+      version: number
+      revision: number
+      author: {
+        type: "user" | "serviceAccount" | "system"
+        id: string
+      }
+      frozenBy?: {
+        type: "user" | "serviceAccount" | "system"
+        id: string
+      }
+    }
+  }
+}
+
+export type DeleteArtifactCommentError =
+  DeleteArtifactCommentErrors[keyof DeleteArtifactCommentErrors]
+
+export type DeleteArtifactCommentResponses = {
+  /**
+   * Response for status 200
+   */
+  200: {
+    deleted: true
+  }
+}
+
+export type DeleteArtifactCommentResponse =
+  DeleteArtifactCommentResponses[keyof DeleteArtifactCommentResponses]
+
+export type EditArtifactCommentData = {
+  body: {
+    /**
+     * Plain text
+     */
+    body: string
+  }
+  path: {
+    artifactId: string
+    commentId: string
+  }
+  query?: never
+  url: "/api/artifacts/{artifactId}/comments/{commentId}"
+}
+
+export type EditArtifactCommentErrors = {
+  /**
+   * Response for status 400
+   */
+  400: {
+    error: string
+    /**
+     * Stable machine-readable failure code: artifact_not_found, artifact_kind_mismatch, artifact_moved, restore_point_not_found, comment_not_found, invalid_artifact, invalid_comment, invalid_share (a user or group it cannot be shared with), invalid_state, name_required (a shared link's guest gives their name before commenting), state_full, comments_full, not_allowed, not_shared (it exists but neither a conversation nor an object you read shares it), read_only (you only read it), link_not_found (no link to an artifact you own has that id), query_not_found, holder_not_found (no one object of the type a designed document names that you read holds it), query_invalid (the ontology no longer admits the query), preview_not_found (the board has no preview yet, or will have none), pdf_not_found (the document is not printed yet: ask for it first), pdf_unavailable (the project has no sandboxes to print in), video_not_found (the video is not rendered yet: ask for it first), video_unavailable (the project has no sandboxes to render in), still_not_found (the scene is not snapshotted yet, or will not be), media_not_found (the part of a media is not derived yet, or will not be), execution_lost (a run token's run ended or moved to another runner), or storage_unavailable.
+     */
+    code?: string
+    /**
+     * With artifact_moved: the artifact's latest version, its revision, who last wrote it, and who created it once it is frozen
+     */
+    latest?: {
+      version: number
+      revision: number
+      author: {
+        type: "user" | "serviceAccount" | "system"
+        id: string
+      }
+      frozenBy?: {
+        type: "user" | "serviceAccount" | "system"
+        id: string
+      }
+    }
+  }
+  /**
+   * Response for status 403
+   */
+  403: {
+    error: string
+    /**
+     * Stable machine-readable failure code: artifact_not_found, artifact_kind_mismatch, artifact_moved, restore_point_not_found, comment_not_found, invalid_artifact, invalid_comment, invalid_share (a user or group it cannot be shared with), invalid_state, name_required (a shared link's guest gives their name before commenting), state_full, comments_full, not_allowed, not_shared (it exists but neither a conversation nor an object you read shares it), read_only (you only read it), link_not_found (no link to an artifact you own has that id), query_not_found, holder_not_found (no one object of the type a designed document names that you read holds it), query_invalid (the ontology no longer admits the query), preview_not_found (the board has no preview yet, or will have none), pdf_not_found (the document is not printed yet: ask for it first), pdf_unavailable (the project has no sandboxes to print in), video_not_found (the video is not rendered yet: ask for it first), video_unavailable (the project has no sandboxes to render in), still_not_found (the scene is not snapshotted yet, or will not be), media_not_found (the part of a media is not derived yet, or will not be), execution_lost (a run token's run ended or moved to another runner), or storage_unavailable.
+     */
+    code?: string
+    /**
+     * With artifact_moved: the artifact's latest version, its revision, who last wrote it, and who created it once it is frozen
+     */
+    latest?: {
+      version: number
+      revision: number
+      author: {
+        type: "user" | "serviceAccount" | "system"
+        id: string
+      }
+      frozenBy?: {
+        type: "user" | "serviceAccount" | "system"
+        id: string
+      }
+    }
+  }
+  /**
+   * Response for status 404
+   */
+  404: {
+    error: string
+    /**
+     * Stable machine-readable failure code: artifact_not_found, artifact_kind_mismatch, artifact_moved, restore_point_not_found, comment_not_found, invalid_artifact, invalid_comment, invalid_share (a user or group it cannot be shared with), invalid_state, name_required (a shared link's guest gives their name before commenting), state_full, comments_full, not_allowed, not_shared (it exists but neither a conversation nor an object you read shares it), read_only (you only read it), link_not_found (no link to an artifact you own has that id), query_not_found, holder_not_found (no one object of the type a designed document names that you read holds it), query_invalid (the ontology no longer admits the query), preview_not_found (the board has no preview yet, or will have none), pdf_not_found (the document is not printed yet: ask for it first), pdf_unavailable (the project has no sandboxes to print in), video_not_found (the video is not rendered yet: ask for it first), video_unavailable (the project has no sandboxes to render in), still_not_found (the scene is not snapshotted yet, or will not be), media_not_found (the part of a media is not derived yet, or will not be), execution_lost (a run token's run ended or moved to another runner), or storage_unavailable.
+     */
+    code?: string
+    /**
+     * With artifact_moved: the artifact's latest version, its revision, who last wrote it, and who created it once it is frozen
+     */
+    latest?: {
+      version: number
+      revision: number
+      author: {
+        type: "user" | "serviceAccount" | "system"
+        id: string
+      }
+      frozenBy?: {
+        type: "user" | "serviceAccount" | "system"
+        id: string
+      }
+    }
+  }
+  /**
+   * Response for status 501
+   */
+  501: {
+    error: string
+    /**
+     * Stable machine-readable failure code: artifact_not_found, artifact_kind_mismatch, artifact_moved, restore_point_not_found, comment_not_found, invalid_artifact, invalid_comment, invalid_share (a user or group it cannot be shared with), invalid_state, name_required (a shared link's guest gives their name before commenting), state_full, comments_full, not_allowed, not_shared (it exists but neither a conversation nor an object you read shares it), read_only (you only read it), link_not_found (no link to an artifact you own has that id), query_not_found, holder_not_found (no one object of the type a designed document names that you read holds it), query_invalid (the ontology no longer admits the query), preview_not_found (the board has no preview yet, or will have none), pdf_not_found (the document is not printed yet: ask for it first), pdf_unavailable (the project has no sandboxes to print in), video_not_found (the video is not rendered yet: ask for it first), video_unavailable (the project has no sandboxes to render in), still_not_found (the scene is not snapshotted yet, or will not be), media_not_found (the part of a media is not derived yet, or will not be), execution_lost (a run token's run ended or moved to another runner), or storage_unavailable.
+     */
+    code?: string
+    /**
+     * With artifact_moved: the artifact's latest version, its revision, who last wrote it, and who created it once it is frozen
+     */
+    latest?: {
+      version: number
+      revision: number
+      author: {
+        type: "user" | "serviceAccount" | "system"
+        id: string
+      }
+      frozenBy?: {
+        type: "user" | "serviceAccount" | "system"
+        id: string
+      }
+    }
+  }
+}
+
+export type EditArtifactCommentError = EditArtifactCommentErrors[keyof EditArtifactCommentErrors]
+
+export type EditArtifactCommentResponses = {
+  /**
+   * Response for status 200
+   */
+  200: {
+    artifactId: string
+    id: string
+    /**
+     * The comment it replies to, for a reply
+     */
+    parentId?: string
+    anchor: {
+      /**
+       * The id of the canvas's board it is about
+       */
+      board?: string
+      /**
+       * The address of the board's element it is about, such as body>main:0>h1:0
+       */
+      element?: string
+      /**
+       * The element's first words, or the video scene's label: what names it once it is gone; kept to 120 characters
+       */
+      label?: string
+      /**
+       * The video's instant it is about, in milliseconds from its start. Kept only for an instant that plays no scene, between two or past the last: one within a scene is kept as `offset`
+       */
+      at?: number
+      /**
+       * The id of the video's scene it is about
+       */
+      scene?: string
+      /**
+       * How far into `scene` its instant is, in milliseconds: it follows the scene in later versions, and stops at its end once it is shorter
+       */
+      offset?: number
+      /**
+       * Where its pin is, as fractions of the width and height from the top left: on the board, or on the video's frame at its instant
+       */
+      point?: {
+        x: number
+        y: number
+      }
+      /**
+       * The artifact's revision its author saw
+       */
+      revision: number
+    }
+    /**
+     * Plain text
+     */
+    body: string
+    /**
+     * Who wrote it: a principal, or a guest, someone without an account who opened a shared link, whose id is their link's session
+     */
+    author: {
+      type: "user" | "serviceAccount" | "system" | "guest"
+      id: string
+    }
+    /**
+     * Its author's name: a member's profile name or email, the project's for its own code, or the name a guest gave; null for anyone the project cannot name. A guest reading it never gets a member's email
+     */
+    authorName: string | null
+    /**
+     * The Agent's run that wrote it for its author, and that run's conversation
+     */
+    origin?: {
+      threadId: string
+      runId: string
+    }
+    createdAt: string
+    /**
+     * When its author last changed its words
+     */
+    editedAt?: string
+    /**
+     * When someone marked it resolved
+     */
+    resolvedAt?: string
+    /**
+     * Who marked it resolved
+     */
+    resolvedBy?: {
+      type: "user" | "serviceAccount" | "system"
+      id: string
+    }
+  }
+}
+
+export type EditArtifactCommentResponse =
+  EditArtifactCommentResponses[keyof EditArtifactCommentResponses]
 
 export type ResolveArtifactCommentData = {
   body: {
@@ -27058,6 +27381,10 @@ export type ResolveArtifactCommentResponses = {
     }
     createdAt: string
     /**
+     * When its author last changed its words
+     */
+    editedAt?: string
+    /**
      * When someone marked it resolved
      */
     resolvedAt?: string
@@ -27073,109 +27400,6 @@ export type ResolveArtifactCommentResponses = {
 
 export type ResolveArtifactCommentResponse =
   ResolveArtifactCommentResponses[keyof ResolveArtifactCommentResponses]
-
-export type DeleteArtifactCommentData = {
-  body?: never
-  path: {
-    artifactId: string
-    commentId: string
-  }
-  query?: never
-  url: "/api/artifacts/{artifactId}/comments/{commentId}"
-}
-
-export type DeleteArtifactCommentErrors = {
-  /**
-   * Response for status 403
-   */
-  403: {
-    error: string
-    /**
-     * Stable machine-readable failure code: artifact_not_found, artifact_kind_mismatch, artifact_moved, restore_point_not_found, comment_not_found, invalid_artifact, invalid_comment, invalid_share (a user or group it cannot be shared with), invalid_state, name_required (a shared link's guest gives their name before commenting), state_full, comments_full, not_allowed, not_shared (it exists but neither a conversation nor an object you read shares it), read_only (you only read it), link_not_found (no link to an artifact you own has that id), query_not_found, holder_not_found (no one object of the type a designed document names that you read holds it), query_invalid (the ontology no longer admits the query), preview_not_found (the board has no preview yet, or will have none), pdf_not_found (the document is not printed yet: ask for it first), pdf_unavailable (the project has no sandboxes to print in), video_not_found (the video is not rendered yet: ask for it first), video_unavailable (the project has no sandboxes to render in), still_not_found (the scene is not snapshotted yet, or will not be), media_not_found (the part of a media is not derived yet, or will not be), execution_lost (a run token's run ended or moved to another runner), or storage_unavailable.
-     */
-    code?: string
-    /**
-     * With artifact_moved: the artifact's latest version, its revision, who last wrote it, and who created it once it is frozen
-     */
-    latest?: {
-      version: number
-      revision: number
-      author: {
-        type: "user" | "serviceAccount" | "system"
-        id: string
-      }
-      frozenBy?: {
-        type: "user" | "serviceAccount" | "system"
-        id: string
-      }
-    }
-  }
-  /**
-   * Response for status 404
-   */
-  404: {
-    error: string
-    /**
-     * Stable machine-readable failure code: artifact_not_found, artifact_kind_mismatch, artifact_moved, restore_point_not_found, comment_not_found, invalid_artifact, invalid_comment, invalid_share (a user or group it cannot be shared with), invalid_state, name_required (a shared link's guest gives their name before commenting), state_full, comments_full, not_allowed, not_shared (it exists but neither a conversation nor an object you read shares it), read_only (you only read it), link_not_found (no link to an artifact you own has that id), query_not_found, holder_not_found (no one object of the type a designed document names that you read holds it), query_invalid (the ontology no longer admits the query), preview_not_found (the board has no preview yet, or will have none), pdf_not_found (the document is not printed yet: ask for it first), pdf_unavailable (the project has no sandboxes to print in), video_not_found (the video is not rendered yet: ask for it first), video_unavailable (the project has no sandboxes to render in), still_not_found (the scene is not snapshotted yet, or will not be), media_not_found (the part of a media is not derived yet, or will not be), execution_lost (a run token's run ended or moved to another runner), or storage_unavailable.
-     */
-    code?: string
-    /**
-     * With artifact_moved: the artifact's latest version, its revision, who last wrote it, and who created it once it is frozen
-     */
-    latest?: {
-      version: number
-      revision: number
-      author: {
-        type: "user" | "serviceAccount" | "system"
-        id: string
-      }
-      frozenBy?: {
-        type: "user" | "serviceAccount" | "system"
-        id: string
-      }
-    }
-  }
-  /**
-   * Response for status 501
-   */
-  501: {
-    error: string
-    /**
-     * Stable machine-readable failure code: artifact_not_found, artifact_kind_mismatch, artifact_moved, restore_point_not_found, comment_not_found, invalid_artifact, invalid_comment, invalid_share (a user or group it cannot be shared with), invalid_state, name_required (a shared link's guest gives their name before commenting), state_full, comments_full, not_allowed, not_shared (it exists but neither a conversation nor an object you read shares it), read_only (you only read it), link_not_found (no link to an artifact you own has that id), query_not_found, holder_not_found (no one object of the type a designed document names that you read holds it), query_invalid (the ontology no longer admits the query), preview_not_found (the board has no preview yet, or will have none), pdf_not_found (the document is not printed yet: ask for it first), pdf_unavailable (the project has no sandboxes to print in), video_not_found (the video is not rendered yet: ask for it first), video_unavailable (the project has no sandboxes to render in), still_not_found (the scene is not snapshotted yet, or will not be), media_not_found (the part of a media is not derived yet, or will not be), execution_lost (a run token's run ended or moved to another runner), or storage_unavailable.
-     */
-    code?: string
-    /**
-     * With artifact_moved: the artifact's latest version, its revision, who last wrote it, and who created it once it is frozen
-     */
-    latest?: {
-      version: number
-      revision: number
-      author: {
-        type: "user" | "serviceAccount" | "system"
-        id: string
-      }
-      frozenBy?: {
-        type: "user" | "serviceAccount" | "system"
-        id: string
-      }
-    }
-  }
-}
-
-export type DeleteArtifactCommentError =
-  DeleteArtifactCommentErrors[keyof DeleteArtifactCommentErrors]
-
-export type DeleteArtifactCommentResponses = {
-  /**
-   * Response for status 200
-   */
-  200: {
-    deleted: true
-  }
-}
-
-export type DeleteArtifactCommentResponse =
-  DeleteArtifactCommentResponses[keyof DeleteArtifactCommentResponses]
 
 export type ListArtifactRestorePointsData = {
   body?: never

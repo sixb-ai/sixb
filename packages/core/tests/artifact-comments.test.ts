@@ -233,6 +233,53 @@ describe("comments on an artifact", () => {
     )
   })
 
+  // Guard proof: let editComment in comments.ts take whoever `managed` does; Marie, who owns the
+  // canvas, then rewrites Olivia's words.
+  test("are edited by who wrote them, never by whoever may change the artifact", async () => {
+    const { artifactId, bob, marie, olivia } = await setup()
+    const comment = await olivia.artifacts.addComment(artifactId, { body: "Warmer tite" })
+    const reply = await bob.artifacts.addComment(artifactId, {
+      body: "On it",
+      parentId: comment.id,
+    })
+    const agents = await olivia.artifacts.addComment(artifactId, {
+      body: "Done",
+      parentId: comment.id,
+      origin: { threadId: "thr_1", runId: "run_1" },
+    })
+
+    for (const other of [marie, bob]) {
+      expect(await refusal(other.artifacts.editComment(artifactId, comment.id, "Mine"))).toBe(
+        "not_allowed"
+      )
+    }
+    // What the Agent wrote for her stays as it wrote it.
+    expect(await refusal(olivia.artifacts.editComment(artifactId, agents.id, "Mine"))).toBe(
+      "not_allowed"
+    )
+
+    const edited = await olivia.artifacts.editComment(artifactId, comment.id, " Warmer title\n")
+    expect(edited).toEqual({ ...comment, body: "Warmer title", editedAt: expect.any(Date) })
+    expect(await bob.artifacts.editComment(artifactId, reply.id, "Done")).toMatchObject({
+      body: "Done",
+      parentId: comment.id,
+    })
+
+    // The same words change nothing: it is not marked edited again.
+    expect(await olivia.artifacts.editComment(artifactId, comment.id, "Warmer title ")).toEqual(
+      edited
+    )
+
+    for (const body of ["  ", "x".repeat(4_001)]) {
+      expect(await refusal(olivia.artifacts.editComment(artifactId, comment.id, body))).toBe(
+        "invalid_comment"
+      )
+    }
+    expect(await refusal(olivia.artifacts.editComment(artifactId, "cmt_missing", "Hm"))).toBe(
+      "comment_not_found"
+    )
+  })
+
   test("refuse words or an anchor that will not do", async () => {
     const { artifactId, marie } = await setup()
     const add = (input: Parameters<typeof marie.artifacts.addComment>[1]) =>
@@ -268,6 +315,8 @@ describe("comments on an artifact", () => {
   test("are announced to whoever reads the artifact, and nobody else", async () => {
     const { artifactId, marie, olivia, paul } = await setup()
     const comment = await olivia.artifacts.addComment(artifactId, { body: "Hm" })
+    await olivia.artifacts.editComment(artifactId, comment.id, "Warmer")
+    await olivia.artifacts.editComment(artifactId, comment.id, "Warmer")
     await marie.artifacts.resolveComment(artifactId, comment.id)
     await marie.artifacts.deleteComment(artifactId, comment.id)
 
@@ -275,6 +324,7 @@ describe("comments on an artifact", () => {
       (await sixb.events.read({ types: ["artifact.commented"] })).map((event) => event.payload)
     expect(await announced(olivia)).toEqual([
       { artifactId, commentId: comment.id, action: "created" },
+      { artifactId, commentId: comment.id, action: "edited" },
       { artifactId, commentId: comment.id, action: "resolved" },
       { artifactId, commentId: comment.id, action: "deleted" },
     ])

@@ -47,6 +47,7 @@ import {
   disableAuthServiceAccount,
   disconnectConnectorConnection,
   editAgentThreadMessage,
+  editArtifactComment,
   exchangeDeviceAuthorization,
   exchangeSharedAccess,
   existsObjects,
@@ -367,6 +368,9 @@ import type {
   EditAgentThreadMessageData,
   EditAgentThreadMessageError,
   EditAgentThreadMessageResponse,
+  EditArtifactCommentData,
+  EditArtifactCommentError,
+  EditArtifactCommentResponse,
   ExchangeDeviceAuthorizationData,
   ExchangeDeviceAuthorizationResponse,
   ExchangeSharedAccessData,
@@ -7275,35 +7279,6 @@ export const addArtifactCommentMutation = (
 }
 
 /**
- * Resolve an artifact's comment
- *
- * Marks the comment resolved, or, with resolved false, opens it again. Its author, or whoever may update the artifact, may; anyone else is refused with 403 not_allowed. A guest's comment is resolved only by whoever may update the artifact.
- */
-export const resolveArtifactCommentMutation = (
-  options?: Partial<Options<ResolveArtifactCommentData>>
-): UseMutationOptions<
-  ResolveArtifactCommentResponse,
-  ResolveArtifactCommentError,
-  Options<ResolveArtifactCommentData>
-> => {
-  const mutationOptions: UseMutationOptions<
-    ResolveArtifactCommentResponse,
-    ResolveArtifactCommentError,
-    Options<ResolveArtifactCommentData>
-  > = {
-    mutationFn: async (fnOptions) => {
-      const { data } = await resolveArtifactComment({
-        ...options,
-        ...fnOptions,
-        throwOnError: true,
-      })
-      return data
-    },
-  }
-  return mutationOptions
-}
-
-/**
  * Delete an artifact's comment
  *
  * Deletes the comment and its replies. Its author, or whoever may update the artifact, may.
@@ -7322,6 +7297,64 @@ export const deleteArtifactCommentMutation = (
   > = {
     mutationFn: async (fnOptions) => {
       const { data } = await deleteArtifactComment({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      })
+      return data
+    },
+  }
+  return mutationOptions
+}
+
+/**
+ * Edit an artifact's comment
+ *
+ * Replaces the comment's words. Only the member who wrote it may: anyone else, whoever may update the artifact included, is refused with 403 not_allowed, as is every guest. A comment the Agent wrote is not edited.
+ */
+export const editArtifactCommentMutation = (
+  options?: Partial<Options<EditArtifactCommentData>>
+): UseMutationOptions<
+  EditArtifactCommentResponse,
+  EditArtifactCommentError,
+  Options<EditArtifactCommentData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    EditArtifactCommentResponse,
+    EditArtifactCommentError,
+    Options<EditArtifactCommentData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const { data } = await editArtifactComment({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      })
+      return data
+    },
+  }
+  return mutationOptions
+}
+
+/**
+ * Resolve an artifact's comment
+ *
+ * Marks the comment resolved, or, with resolved false, opens it again. Its author, or whoever may update the artifact, may; anyone else is refused with 403 not_allowed. A guest's comment is resolved only by whoever may update the artifact.
+ */
+export const resolveArtifactCommentMutation = (
+  options?: Partial<Options<ResolveArtifactCommentData>>
+): UseMutationOptions<
+  ResolveArtifactCommentResponse,
+  ResolveArtifactCommentError,
+  Options<ResolveArtifactCommentData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    ResolveArtifactCommentResponse,
+    ResolveArtifactCommentError,
+    Options<ResolveArtifactCommentData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const { data } = await resolveArtifactComment({
         ...options,
         ...fnOptions,
         throwOnError: true,

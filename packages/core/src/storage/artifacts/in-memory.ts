@@ -42,6 +42,7 @@ import type {
   DeleteArtifactAccessInput,
   DeleteArtifactInput,
   DeleteExpiredArtifactFrameGrantsInput,
+  EditArtifactCommentInput,
   FindArtifactFrameGrantInput,
   FreezeArtifactVersionInput,
   GetArtifactInput,
@@ -685,6 +686,24 @@ export class InMemoryArtifactStorage implements ArtifactStorage {
       (left, right) => left.createdAt.getTime() - right.createdAt.getTime()
     )
     return structuredClone(ordered)
+  }
+
+  async editComment(input: EditArtifactCommentInput): Promise<ArtifactCommentRecord | null> {
+    const key = artifactKey(input.projectId, input.artifactId)
+    const stored = this.artifacts.get(key)
+    const comment = stored?.comments.find((each) => each.id === input.id)
+    if (!stored || !comment) return null
+
+    const next: ArtifactCommentRecord = {
+      ...comment,
+      body: input.body,
+      editedAt: new Date(input.editedAt),
+    }
+    this.artifacts.set(key, {
+      ...stored,
+      comments: stored.comments.map((each) => (each.id === input.id ? next : each)),
+    })
+    return structuredClone(next)
   }
 
   async resolveComment(input: ResolveArtifactCommentInput): Promise<ArtifactCommentRecord | null> {

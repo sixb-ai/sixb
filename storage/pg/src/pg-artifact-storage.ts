@@ -52,6 +52,7 @@ import type {
   DeleteArtifactAccessInput,
   DeleteArtifactInput,
   DeleteExpiredArtifactFrameGrantsInput,
+  EditArtifactCommentInput,
   FindArtifactFrameGrantInput,
   FreezeArtifactVersionInput,
   GetArtifactInput,
@@ -128,7 +129,7 @@ const COMMENT_COLUMNS = `
   project_id AS "projectId", artifact_id AS "artifactId", id, parent_id AS "parentId", anchor,
   body, author_principal_type AS "authorPrincipalType", author_principal_id AS "authorPrincipalId",
   author_name AS "authorName", author_grant_id AS "authorGrantId",
-  created_at AS "createdAt", resolved_at AS "resolvedAt",
+  created_at AS "createdAt", edited_at AS "editedAt", resolved_at AS "resolvedAt",
   resolved_by_principal_type AS "resolvedByPrincipalType",
   resolved_by_principal_id AS "resolvedByPrincipalId",
   origin_thread_id AS "originThreadId", origin_run_id AS "originRunId"
@@ -985,6 +986,17 @@ export class PgArtifactStorage implements ArtifactStorage {
       ORDER BY created_at, seq
     `
     return rows.map(parseArtifactCommentRow)
+  }
+
+  async editComment(input: EditArtifactCommentInput): Promise<ArtifactCommentRecord | null> {
+    const [row] = await this.sql<PgRow[]>`
+      UPDATE artifact_comments
+      SET body = ${input.body}, edited_at = ${input.editedAt}
+      WHERE project_id = ${input.projectId} AND artifact_id = ${input.artifactId}
+        AND id = ${input.id}
+      RETURNING ${this.sql.unsafe(COMMENT_COLUMNS)}
+    `
+    return row ? parseArtifactCommentRow(row) : null
   }
 
   async resolveComment(input: ResolveArtifactCommentInput): Promise<ArtifactCommentRecord | null> {

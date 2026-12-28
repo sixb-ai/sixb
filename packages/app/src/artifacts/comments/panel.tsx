@@ -21,6 +21,7 @@ import {
   Lock,
   MessageSquare,
   MoreHorizontal,
+  Pencil,
   RotateCcw,
   Sparkles,
   Trash2,
@@ -41,10 +42,11 @@ import {
 import { CommentComposer } from "./composer"
 
 // An artifact's comments, as threads: the open ones, or those resolved, each saying where it is,
-// who wrote it and its replies, resolved, reopened, replied to or deleted in place. The reader
-// picks some to send to the Agent, which puts them, quoted with where they are, in the message
-// they are writing. Beside the artifact while it is wide, a sheet over its foot on a phone. Where
-// a thread is, its kind says: a canvas's board and element, a video's instant and scene.
+// who wrote it and its replies, resolved, reopened, replied to or deleted in place, and each
+// comment edited where it reads, by who wrote it. The reader picks some to send to the Agent, which
+// puts them, quoted with where they are, in the message they are writing. Beside the artifact while
+// it is wide, a sheet over its foot on a phone. Where a thread is, its kind says: a canvas's board
+// and element, a video's instant and scene.
 //
 // A member is told who reads what: a reply in a guest's thread reaches the guest, and once guests
 // comment on the artifact, the team's own threads are marked internal. A guest reads only their
@@ -62,9 +64,11 @@ export function CommentsPanel({
   emptyHint,
   nameOf,
   canManage,
+  canEdit,
   onFilter,
   onActivate,
   onReply,
+  onEdit,
   onResolve,
   onDelete,
   onSend,
@@ -82,9 +86,11 @@ export function CommentsPanel({
   readonly emptyHint: ReactNode
   readonly nameOf: (comment: ArtifactComment) => CommentAuthor | null
   readonly canManage: (comment: ArtifactComment) => boolean
+  readonly canEdit: (comment: ArtifactComment) => boolean
   readonly onFilter: (filter: CommentFilter) => void
   readonly onActivate: (id: string) => void
   readonly onReply: (thread: CommentThread, body: string) => Promise<void>
+  readonly onEdit: (comment: ArtifactComment, body: string) => Promise<void>
   readonly onResolve: (thread: CommentThread, resolved: boolean) => Promise<void>
   readonly onDelete: (thread: CommentThread) => Promise<void>
   /** Puts these threads in the message to the Agent; none where there is no conversation. */
@@ -237,6 +243,7 @@ export function CommentsPanel({
                 }
                 internal={guestsHere && thread.comment.author.type !== "guest"}
                 manages={canManage(thread.comment)}
+                canEdit={canEdit}
                 onChoose={(next) =>
                   setChosen((current) => {
                     const updated = new Set(current)
@@ -247,6 +254,7 @@ export function CommentsPanel({
                 }
                 onActivate={() => onActivate(thread.comment.id)}
                 onReply={(body) => onReply(thread, body)}
+                onEdit={onEdit}
                 onResolve={(next) => act(() => onResolve(thread, next))}
                 onDelete={() => act(() => onDelete(thread))}
               />
@@ -300,9 +308,11 @@ function ThreadCard({
   guest,
   internal,
   manages,
+  canEdit,
   onChoose,
   onActivate,
   onReply,
+  onEdit,
   onResolve,
   onDelete,
 }: {
@@ -317,9 +327,11 @@ function ThreadCard({
   /** The team's own thread, on an artifact guests comment on. */
   readonly internal: boolean
   readonly manages: boolean
+  readonly canEdit: (comment: ArtifactComment) => boolean
   readonly onChoose: (chosen: boolean) => void
   readonly onActivate: () => void
   readonly onReply: (body: string) => Promise<void>
+  readonly onEdit: (comment: ArtifactComment, body: string) => Promise<void>
   readonly onResolve: (resolved: boolean) => Promise<void>
   readonly onDelete: () => Promise<void>
 }) {
@@ -328,12 +340,26 @@ function ThreadCard({
   const resolved = Boolean(comment.resolvedAt)
   const [replying, setReplying] = useState(false)
   const [confirming, setConfirming] = useState(false)
+  /** The comment being edited, the thread's or a reply's: one at a time. */
+  const [editing, setEditing] = useState<string | null>(null)
   const card = useRef<HTMLElement | null>(null)
 
   // The thread its pin opened comes into view.
   useEffect(() => {
     if (active) card.current?.scrollIntoView({ block: "nearest", behavior: "smooth" })
   }, [active])
+
+  /** How a comment of the thread is shown, and edited in its place. */
+  const message = (each: ArtifactComment) => ({
+    comment: each,
+    nameOf,
+    editing: editing === each.id,
+    onSave: async (body: string) => {
+      await onEdit(each, body)
+      setEditing(null)
+    },
+    onCancel: () => setEditing(null),
+  })
 
   return (
     <li>
@@ -389,67 +415,71 @@ function ThreadCard({
                 >
                   {resolved ? <RotateCcw /> : <Check />}
                 </IconButton>
-                <DropdownMenu modal={false}>
-                  <DropdownMenuTrigger asChild>
-                    <IconButton label={messages.more}>
-                      <MoreHorizontal />
-                    </IconButton>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem variant="destructive" onSelect={() => setConfirming(true)}>
-                      <Trash2 aria-hidden="true" />
-                      {messages.delete}
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                <CommentMenu
+                  editing={editing === comment.id}
+                  onEdit={canEdit(comment) ? () => setEditing(comment.id) : null}
+                  onDelete={() => setConfirming(true)}
+                />
               </div>
             ) : null}
           </div>
 
-          <Message
-            comment={comment}
-            nameOf={nameOf}
-            {...(internal ? { badge: <InternalBadge /> } : {})}
-          />
+          <Message {...message(comment)} {...(internal ? { badge: <InternalBadge /> } : {})} />
           {replies.map((reply) => (
             <div key={reply.id} className="mt-2.5 border-l-2 border-border/70 pl-2.5">
-              <Message comment={reply} nameOf={nameOf} />
+              <Message
+                {...message(reply)}
+                {...(canEdit(reply)
+                  ? {
+                      actions: (
+                        <CommentMenu
+                          editing={editing === reply.id}
+                          onEdit={() => setEditing(reply.id)}
+                          onDelete={null}
+                        />
+                      ),
+                    }
+                  : {})}
+              />
             </div>
           ))}
 
-          {resolved ? null : replying || active ? (
-            <CommentComposer
-              compact
-              autoFocus={replying}
-              placeholder={messages.replyPlaceholder}
-              notice={
-                guest ? (
-                  <p
-                    title={messages.guestSeesHint}
-                    className="m-0 flex items-center gap-1 text-[11px] leading-4 text-muted-foreground [&_svg]:size-3 [&_svg]:shrink-0"
-                  >
-                    <Eye aria-hidden="true" />
-                    <span className="min-w-0 truncate">{messages.guestSees(guest)}</span>
-                  </p>
-                ) : undefined
-              }
-              onSubmit={async (body) => {
-                await onReply(body)
-                setReplying(false)
-              }}
-              onCancel={() => setReplying(false)}
-              className="mt-2.5"
-            />
-          ) : (
-            <button
-              type="button"
-              onClick={() => setReplying(true)}
-              className="mt-1.5 flex items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-3"
-            >
-              <CornerDownRight aria-hidden="true" />
-              {replies.length > 0 ? messages.replies(replies.length) : messages.reply}
-            </button>
-          )}
+          {/* Kept while a comment is edited, for a reply being written, but out of its way. */}
+          <div hidden={editing !== null}>
+            {resolved ? null : replying || active ? (
+              <CommentComposer
+                compact
+                autoFocus={replying}
+                placeholder={messages.replyPlaceholder}
+                notice={
+                  guest ? (
+                    <p
+                      title={messages.guestSeesHint}
+                      className="m-0 flex items-center gap-1 text-[11px] leading-4 text-muted-foreground [&_svg]:size-3 [&_svg]:shrink-0"
+                    >
+                      <Eye aria-hidden="true" />
+                      <span className="min-w-0 truncate">{messages.guestSees(guest)}</span>
+                    </p>
+                  ) : undefined
+                }
+                onSubmit={async (body) => {
+                  await onReply(body)
+                  setReplying(false)
+                }}
+                onCancel={() => setReplying(false)}
+                className="mt-2.5"
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={() => setReplying(true)}
+                className="mt-1.5 flex items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-3"
+              >
+                <CornerDownRight aria-hidden="true" />
+                {replies.length > 0 ? messages.replies(replies.length) : messages.reply}
+              </button>
+            )}
+          </div>
         </div>
       </article>
 
@@ -471,6 +501,62 @@ function ThreadCard({
   )
 }
 
+/**
+ * What a comment's own menu offers: editing its words, for who wrote it, and deleting it. It takes
+ * the focus back once the words are saved or given up.
+ */
+function CommentMenu({
+  editing,
+  onEdit,
+  onDelete,
+}: {
+  /** Its words are being edited: the menu, closing, leaves the focus there. */
+  readonly editing: boolean
+  readonly onEdit: (() => void) | null
+  readonly onDelete: (() => void) | null
+}) {
+  const messages = useArtifactMessages().comments
+  const trigger = useRef<HTMLButtonElement | null>(null)
+  const edited = useRef(false)
+
+  useEffect(() => {
+    // Nothing else took the focus the words had.
+    if (edited.current && !editing && document.activeElement === document.body) {
+      trigger.current?.focus({ preventScroll: true })
+    }
+    edited.current = editing
+  }, [editing])
+
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <IconButton ref={trigger} label={messages.more}>
+          <MoreHorizontal />
+        </IconButton>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="end"
+        onCloseAutoFocus={(event) => {
+          if (editing) event.preventDefault()
+        }}
+      >
+        {onEdit ? (
+          <DropdownMenuItem onSelect={onEdit}>
+            <Pencil aria-hidden="true" />
+            {messages.edit}
+          </DropdownMenuItem>
+        ) : null}
+        {onDelete ? (
+          <DropdownMenuItem variant="destructive" onSelect={onDelete}>
+            <Trash2 aria-hidden="true" />
+            {messages.delete}
+          </DropdownMenuItem>
+        ) : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
 /** Beside a thread only the team reads, on an artifact guests comment on. */
 function InternalBadge() {
   const messages = useArtifactMessages().comments
@@ -489,18 +575,28 @@ function Message({
   comment,
   nameOf,
   badge,
+  actions,
+  editing,
+  onSave,
+  onCancel,
 }: {
   readonly comment: ArtifactComment
   readonly nameOf: (comment: ArtifactComment) => CommentAuthor | null
   /** At the end of its author's line: what the thread is, such as internal. */
   readonly badge?: ReactNode
+  /** Its own menu, a reply's: the thread's is beside where it is. */
+  readonly actions?: ReactNode
+  /** Its words are being edited, where they read. */
+  readonly editing: boolean
+  readonly onSave: (body: string) => Promise<void>
+  readonly onCancel: () => void
 }) {
   const messages = useArtifactMessages().comments
   const when = useWhen()
   const author = nameOf(comment)
   const name = author ? (author.you ? messages.you : author.name) : messages.someone
   return (
-    <div className="mt-1.5">
+    <div className="group/message mt-1.5">
       <div className="flex items-center gap-1.5 text-xs">
         {author?.agent ? (
           <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-[color-mix(in_oklab,var(--primary)_14%,var(--background))] text-primary">
@@ -514,11 +610,35 @@ function Message({
         <time dateTime={comment.createdAt} className="shrink-0 text-muted-foreground">
           {when(comment.createdAt)}
         </time>
+        {comment.editedAt ? (
+          <span
+            title={messages.editedAt(when(comment.editedAt))}
+            className="-ml-0.5 shrink-0 text-muted-foreground"
+          >
+            · {messages.edited}
+          </span>
+        ) : null}
         {badge ? <span className="ml-auto flex shrink-0 pl-1">{badge}</span> : null}
+        {actions ? (
+          // As the thread's own actions: there under a finger, and on a wide view's hover.
+          <span className="-my-1 -mr-1 ml-auto flex shrink-0 transition-opacity @3xl:pointer-fine:opacity-0 @3xl:group-focus-within/message:opacity-100 @3xl:group-hover/message:opacity-100 @3xl:has-[[data-state=open]]:opacity-100">
+            {actions}
+          </span>
+        ) : null}
       </div>
-      <p className="m-0 mt-1 text-sm leading-5 break-words whitespace-pre-wrap text-foreground">
-        {comment.body}
-      </p>
+      {editing ? (
+        <CommentComposer
+          initial={comment.body}
+          placeholder={messages.editLabel}
+          onSubmit={onSave}
+          onCancel={onCancel}
+          className="mt-1.5"
+        />
+      ) : (
+        <p className="m-0 mt-1 text-sm leading-5 break-words whitespace-pre-wrap text-foreground">
+          {comment.body}
+        </p>
+      )}
     </div>
   )
 }

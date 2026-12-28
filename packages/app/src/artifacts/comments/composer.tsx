@@ -1,6 +1,14 @@
 import { cn } from "@sixb/ui/lib/utils"
 import { ArrowUp, LoaderCircle, X } from "lucide-react"
-import { type CSSProperties, type KeyboardEvent, type ReactNode, useId, useState } from "react"
+import {
+  type CSSProperties,
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react"
 import { useGiveGuestName, useSharedGuest } from "../../shared-session"
 import { GuestBadge } from "../guest-badge"
 import { useArtifactMessages } from "../messages"
@@ -74,9 +82,13 @@ export function CommentPin({
  * Where a comment is written: its words, posted with ↩ or the arrow, a new line with ⇧↩, given
  * up with Esc. A failure says why, and keeps the words. A shared link's guest who gave no name yet
  * gives it here, once, above their first comment: their session keeps it for the next ones.
+ *
+ * With `initial`, it edits the words a comment already has: saved with ↩ or Save, given up with Esc
+ * or Cancel, and left as they were when nothing changed.
  */
 export function CommentComposer({
   placeholder,
+  initial,
   onSubmit,
   onCancel,
   autoFocus = true,
@@ -85,6 +97,8 @@ export function CommentComposer({
   className,
 }: {
   readonly placeholder: string
+  /** The words of the comment it edits. */
+  readonly initial?: string
   readonly onSubmit: (body: string) => Promise<void>
   readonly onCancel?: () => void
   readonly autoFocus?: boolean
@@ -97,7 +111,8 @@ export function CommentComposer({
   const messages = useArtifactMessages().comments
   const guest = useSharedGuest()
   const giveName = useGiveGuestName()
-  const [body, setBody] = useState("")
+  const editing = initial !== undefined
+  const [body, setBody] = useState(initial ?? "")
   const [name, setName] = useState("")
   const [sending, setSending] = useState(false)
   const [failure, setFailure] = useState<CommentFailure | null>(null)
@@ -106,8 +121,23 @@ export function CommentComposer({
   const naming = guest !== null && guest.name === undefined
   const ready = body.trim().length > 0 && (!naming || name.trim().length > 0) && !sending
 
+  // Edited from where the words end, with Save in view under them.
+  const box = useRef<HTMLDivElement | null>(null)
+  const field = useRef<HTMLTextAreaElement | null>(null)
+  useEffect(() => {
+    if (!editing || !field.current) return
+    const end = field.current.value.length
+    field.current.setSelectionRange(end, end)
+    field.current.scrollTop = field.current.scrollHeight
+    box.current?.scrollIntoView({ block: "nearest" })
+  }, [editing])
+
   const submit = async () => {
     if (!ready) return
+    if (body.trim() === initial) {
+      onCancel?.()
+      return
+    }
     setSending(true)
     setFailure(null)
     try {
@@ -117,7 +147,7 @@ export function CommentComposer({
         })
       }
       await onSubmit(body.trim())
-      setBody("")
+      if (!editing) setBody("")
     } catch (error) {
       setFailure(error instanceof CommentActionError ? error.failure : "failed")
     } finally {
@@ -141,7 +171,7 @@ export function CommentComposer({
   }
 
   return (
-    <div className={cn("flex flex-col gap-1.5", className)} data-board-tools="">
+    <div ref={box} className={cn("flex flex-col gap-1.5", className)} data-board-tools="">
       {naming ? (
         <GuestNameField
           value={name}
@@ -153,6 +183,7 @@ export function CommentComposer({
       ) : null}
       <div className="flex items-end gap-1.5 rounded-xl border border-border bg-background px-2.5 py-1.5 focus-within:ring-2 focus-within:ring-ring/40">
         <textarea
+          ref={field}
           autoFocus={autoFocus && !naming}
           value={body}
           rows={1}
@@ -164,20 +195,25 @@ export function CommentComposer({
           // One line that grows with the words, as a message's does.
           className="max-h-40 min-h-6 flex-1 resize-none bg-transparent py-0.5 text-sm leading-5 outline-none [field-sizing:content] placeholder:text-muted-foreground"
         />
-        <button
-          type="button"
-          aria-label={compact ? messages.reply : messages.post}
-          title={compact ? messages.reply : messages.post}
-          disabled={!ready}
-          onClick={() => void submit()}
-          className="mb-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-foreground text-background outline-none transition-colors hover:bg-foreground/85 focus-visible:ring-2 focus-visible:ring-ring disabled:bg-foreground/20 [&_svg]:size-3.5"
-        >
-          {sending ? (
-            <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
-          ) : (
-            <ArrowUp aria-hidden="true" />
-          )}
-        </button>
+        {editing ? null : (
+          <button
+            type="button"
+            aria-label={compact ? messages.reply : messages.post}
+            title={compact ? messages.reply : messages.post}
+            disabled={!ready}
+            onClick={() => void submit()}
+            className="mb-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-foreground text-background outline-none transition-colors hover:bg-foreground/85 focus-visible:ring-2 focus-visible:ring-ring disabled:bg-foreground/20 [&_svg]:size-3.5"
+          >
+            {sending ? (
+              <LoaderCircle
+                className="animate-spin motion-reduce:animate-none"
+                aria-hidden="true"
+              />
+            ) : (
+              <ArrowUp aria-hidden="true" />
+            )}
+          </button>
+        )}
       </div>
       {failure ? (
         <p role="alert" className="m-0 px-1 text-xs text-destructive">
@@ -185,6 +221,31 @@ export function CommentComposer({
         </p>
       ) : notice ? (
         <div className="px-1">{notice}</div>
+      ) : null}
+      {editing ? (
+        <div className="flex justify-end gap-1">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="h-7 rounded-lg px-2.5 text-xs font-medium text-muted-foreground outline-none transition-colors hover:bg-foreground/5 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {messages.cancel}
+          </button>
+          <button
+            type="button"
+            disabled={!ready}
+            onClick={() => void submit()}
+            className="flex h-7 items-center gap-1.5 rounded-lg bg-foreground px-2.5 text-xs font-medium text-background outline-none transition-colors hover:bg-foreground/85 focus-visible:ring-2 focus-visible:ring-ring disabled:bg-foreground/20 [&_svg]:size-3"
+          >
+            {sending ? (
+              <LoaderCircle
+                className="animate-spin motion-reduce:animate-none"
+                aria-hidden="true"
+              />
+            ) : null}
+            {messages.save}
+          </button>
+        </div>
       ) : null}
     </div>
   )

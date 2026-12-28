@@ -53,6 +53,7 @@ import type {
   DeleteArtifactAccessInput,
   DeleteArtifactInput,
   DeleteExpiredArtifactFrameGrantsInput,
+  EditArtifactCommentInput,
   FindArtifactFrameGrantInput,
   FreezeArtifactVersionInput,
   GetArtifactInput,
@@ -138,7 +139,7 @@ const COMMENT_COLUMNS = `
   project_id AS projectId, artifact_id AS artifactId, id, parent_id AS parentId, anchor, body,
   author_principal_type AS authorPrincipalType, author_principal_id AS authorPrincipalId,
   author_name AS authorName, author_grant_id AS authorGrantId, created_at AS createdAt,
-  resolved_at AS resolvedAt,
+  edited_at AS editedAt, resolved_at AS resolvedAt,
   resolved_by_principal_type AS resolvedByPrincipalType,
   resolved_by_principal_id AS resolvedByPrincipalId,
   origin_thread_id AS originThreadId, origin_run_id AS originRunId
@@ -1011,6 +1012,23 @@ export class SqliteArtifactStorage implements ArtifactStorage {
       )
       .all(input.projectId, input.id) as Row[]
     return rows.map(parseArtifactCommentRow)
+  }
+
+  async editComment(input: EditArtifactCommentInput): Promise<ArtifactCommentRecord | null> {
+    const row = this.db
+      .query(
+        `UPDATE artifact_comments SET body = ?, edited_at = ?
+         WHERE project_id = ? AND artifact_id = ? AND id = ?
+         RETURNING ${COMMENT_COLUMNS}`
+      )
+      .get(
+        input.body,
+        input.editedAt.toISOString(),
+        input.projectId,
+        input.artifactId,
+        input.id
+      ) as Row | null
+    return row ? parseArtifactCommentRow(row) : null
   }
 
   async resolveComment(input: ResolveArtifactCommentInput): Promise<ArtifactCommentRecord | null> {

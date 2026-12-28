@@ -63,7 +63,7 @@ async function session(storage: InMemoryStorage, userId: string) {
 }
 
 describe("an artifact's comments over HTTP", () => {
-  test("are added, replied to, listed, resolved and deleted by the artifact's owner", async () => {
+  test("are added, replied to, listed, edited, resolved and deleted by the artifact's owner", async () => {
     const { app, storage, put } = createApp()
     const alice = await session(storage, "alice")
     const created = await app.fetch(
@@ -125,6 +125,14 @@ describe("an artifact's comments over HTTP", () => {
 
     const listed = (await (await send(base, "GET")).json()) as { comments: { body: string }[] }
     expect(listed.comments.map(({ body }) => body)).toEqual(["Warmer, please", "Done"])
+
+    const edited = await send(`${base}/${comment.id}`, "PATCH", { body: "Much warmer, please" })
+    expect(await edited.json()).toEqual({
+      ...comment,
+      body: "Much warmer, please",
+      editedAt: expect.any(String),
+    })
+    expect((await send(`${base}/${comment.id}`, "PATCH", { body: "" })).status).toBe(422)
 
     const resolved = await send(`${base}/${comment.id}/resolve`, "POST", {})
     expect(await resolved.json()).toMatchObject({
