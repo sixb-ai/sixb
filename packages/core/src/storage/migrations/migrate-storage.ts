@@ -219,7 +219,13 @@ export function describeRewrites(shapes: Pick<TypeShapeCheck, "types">): string[
     const again = recompute.compute.filter((id) => !replaced.includes(id))
 
     return [
-      ...(migrations.length > 0 ? [`migrations ${list(migrations)} apply`] : []),
+      ...(migrations.length > 0
+        ? [
+            migrations.length === 1
+              ? `migration ${list(migrations)} applies`
+              : `migrations ${list(migrations)} apply`,
+          ]
+        : []),
       ...(again.length > 0 ? [`${list(again)} computed on every object`] : []),
       ...(replaced.length > 0
         ? [`${list(replaced)} computed on every object, over the values written until now`]
