@@ -265,6 +265,27 @@ describe("what a turn's commands published", () => {
       ])
     ).toEqual(["Q3 review"])
   })
+
+  // Guard proof: ignore `recorded` in unpublishedTitles; the row and "Couldn't publish" then show
+  // the same artifact.
+  test("trusts the record over a call that ended badly without saying why", () => {
+    const publish = "sixb artifacts publish work/review --title 'Q3 review' >/dev/null 2>&1"
+    const silent = ran(`${publish}; grep -q done log`, { exitCode: 1 })
+    expect(unpublishedTitles([silent])).toEqual(["Q3 review"])
+
+    const html = render(<AssistantBody parts={[silent]} artifacts={[recorded(review)]} />)
+    expect(html).toContain('aria-label="Open Q3 review"')
+    expect(html).not.toContain("Couldn&#x27;t publish")
+
+    // Another one is no proof of this one, nor is an earlier version of what was refused since.
+    const other = recorded({ id: "art_brief00001", title: "Board brief" })
+    expect(unpublishedTitles([silent], [other])).toEqual(["Q3 review"])
+    const refused = ran("sixb artifacts publish work/review --title 'Q3 review'", {
+      stderr: '{"error":{"message":"document.md is missing."}}\n',
+      exitCode: 1,
+    })
+    expect(unpublishedTitles([refused], [recorded(review)])).toEqual(["Q3 review"])
+  })
 })
 
 describe("what a turn could not publish", () => {
