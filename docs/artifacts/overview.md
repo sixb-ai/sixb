@@ -166,15 +166,35 @@ media?.parts.poster // { status: "ready", file, atMs: 1520 }, or "pending" while
   one. Creating it twice changes nothing.
 - Every change counts in the artifact's `revision`, which only grows. Content read at one revision
   stays that revision's.
-- Before an Agent turn's first change to an artifact, and before each restore, the artifact keeps a
-  **restore point** of what it held: its last 20. Restoring one writes it back as a change, which
-  can itself be restored.
+- The artifact keeps a **restore point** of what it held before something replaces it: its last 50.
+- Restoring a version or a restore point writes it back as a change, which can itself be undone.
+
+```text
+a restore point is kept before
+  an Agent turn's first change
+  a restore
+  the first edit by anyone else after the Agent's, or after 30 minutes without a change
+```
+
+A restore point is named by `r` and the revision it holds, next to the version numbers, and is read
+as a version is:
+
+```text
+/artifacts/{id}?v=2      version 2
+/artifacts/{id}?v=r12    what it held at revision 12
+```
 
 | To | SDK | HTTP |
 | --- | --- | --- |
 | Create a version | `sixb.artifacts.freeze(id)` | `POST /api/artifacts/{id}/freeze` |
 | List restore points | `sixb.artifacts.listRestorePoints(id)` | `GET /api/artifacts/{id}/restore-points` |
-| Restore one | `sixb.artifacts.restore(id, revision)` | `POST /api/artifacts/{id}/restore-points/{revision}/restore` |
+| Read one | `sixb.artifacts.getVersion(id, "r12")` | `GET /api/artifacts/{id}/versions/r12` |
+| Restore one | `sixb.artifacts.restore(id, "r12")` | `POST /api/artifacts/{id}/versions/r12/restore` |
+| Restore a version | `sixb.artifacts.restore(id, 2)` | `POST /api/artifacts/{id}/versions/2/restore` |
+
+Every route of a version takes a restore point too: its files, its queries, its PDF. A sheet or a
+page that reads live data shows today's, in the layout it had. A restore point no longer kept
+answers `404` with `restore_point_not_found`.
 
 Whoever may change an artifact may create its versions and restore it; the Agent does neither.
 Each change sends `artifact.updated` to whoever reads the artifact, over the

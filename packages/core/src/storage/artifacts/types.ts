@@ -141,6 +141,11 @@ export interface PublishArtifactVersionInput {
    * write keeps a restore point of what it replaces, and a retry of the turn undoes its writes.
    */
   readonly turnRunId?: string
+  /**
+   * `false` for a write that is no edit, as a freeze writes a document's values in first: outside
+   * a turn, it then keeps no restore point, whoever wrote last.
+   */
+  readonly restorePoint?: false
   /** The content as a Yjs document; without it, the artifact's stays behind. */
   readonly document?: FileRef
 }
@@ -157,7 +162,8 @@ export interface FreezeArtifactVersionInput {
 
 /**
  * What an artifact's latest version held before a change that can be undone: an Agent turn's
- * first write to it, or a restore. It is not a version, and is kept by the revision it holds.
+ * first write to it, a restore, or a stretch of edits by anyone else. It is not a version, and is
+ * kept by the revision it holds.
  */
 export interface ArtifactRestorePointRecord {
   readonly projectId: string
@@ -176,7 +182,7 @@ export interface ArtifactRestorePointRecord {
   readonly author: Principal
   readonly origin?: ArtifactOrigin
   readonly updatedAt: Date
-  /** What it was taken before: an Agent turn's first write, or a restore. */
+  /** What it was taken before: an Agent turn's first write, a restore, or edits. */
   readonly reason: ArtifactRestorePointReason
   /** With `turn`: the turn's run. */
   readonly turnRunId?: string
@@ -764,7 +770,8 @@ export interface ArtifactStorage {
   /**
    * Writes the latest version's content: in place while it is open, or as the next version, open,
    * when it is frozen. Either way the revision grows, and the artifact is shared in its origin's
-   * thread. A turn's first write keeps a restore point of the latest version first.
+   * thread. A turn's first write, and the first of a stretch of edits, keep a restore point of the
+   * latest version first, as `restorePointBeforeWrite` says.
    *
    * Throws `artifact_not_found`, `artifact_kind_mismatch`, or `artifact_moved` with the latest
    * version, the revision and who last wrote it when `baseRevision` is not the artifact's,

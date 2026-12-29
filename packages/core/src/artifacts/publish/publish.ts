@@ -84,6 +84,8 @@ export interface PublishArtifactInput {
    * retry of the turn undoes what it wrote.
    */
   readonly turnRunId?: string
+  /** `false` for a write that is no edit: it keeps no restore point of what it replaces. */
+  readonly restorePoint?: false
   /** The content as the artifact's Yjs document, stored with it, for a kind edited live. */
   readonly document?: FileRef
 }
@@ -117,6 +119,7 @@ export interface PreparedArtifactVersion {
   readonly artifactId?: string
   readonly baseRevision?: number
   readonly turnRunId?: string
+  readonly restorePoint?: false
   readonly document?: FileRef
   readonly kind: ArtifactKind
   /** Owns the artifact when this version creates it. */
@@ -197,6 +200,7 @@ export async function prepareArtifactVersion(
     ...(input.artifactId ? { artifactId: input.artifactId } : {}),
     ...(input.baseRevision === undefined ? {} : { baseRevision: input.baseRevision }),
     ...(input.turnRunId === undefined ? {} : { turnRunId: input.turnRunId }),
+    ...(input.restorePoint === false ? { restorePoint: false } : {}),
     ...(input.document ? { document: input.document } : {}),
     kind: input.kind,
     owner: input.owner ?? input.author,
@@ -358,6 +362,7 @@ async function publishVersion(
       version: withBoardRenderKeys(prepared.version, artifactId),
       ...(prepared.baseRevision === undefined ? {} : { baseRevision: prepared.baseRevision }),
       ...(prepared.turnRunId === undefined ? {} : { turnRunId: prepared.turnRunId }),
+      ...(prepared.restorePoint === false ? { restorePoint: false } : {}),
       ...(prepared.document ? { document: prepared.document } : {}),
     })
   } catch (error) {

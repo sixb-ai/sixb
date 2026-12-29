@@ -7,6 +7,7 @@ import {
   artifactStateBytes,
   artifactStorageErrors,
   checkArtifactStateWrite,
+  type KeptRestorePoint,
   othersCommented,
   parseArtifactAccessRow,
   parseArtifactBoardPreviewRow,
@@ -21,6 +22,7 @@ import {
   parseArtifactVersionRow,
   parseArtifactVideoExportAskRow,
   parseArtifactVideoRenderRow,
+  restorePointBeforeWrite,
   restorePointRevision,
   storedCommentAnchor,
   turnUndoable,
@@ -35,7 +37,6 @@ import type {
   ArtifactPdfKeyInput,
   ArtifactPdfRecord,
   ArtifactRecord,
-  ArtifactRestorePointReason,
   ArtifactRestorePointRecord,
   ArtifactStateEntry,
   ArtifactStateKeyInput,
@@ -235,15 +236,13 @@ export class SqliteArtifactStorage implements ArtifactStorage {
       const latest = this.latestVersion(artifact)
       assertBase(artifact, latest, input.baseRevision)
 
-      // A turn's first write keeps what it replaces, so the turn can be undone.
       const { turnRunId } = input
-      if (turnRunId && !this.turnWrote(artifact, turnRunId)) {
-        this.keepRestorePoint(latest, {
-          reason: "turn",
-          turnRunId,
-          createdAt: input.version.updatedAt,
-        })
-      }
+      const point = restorePointBeforeWrite(
+        latest,
+        input,
+        turnRunId !== undefined && this.turnWrote(artifact, turnRunId)
+      )
+      if (point) this.keepRestorePoint(latest, point)
 
       const written = this.writeLatest(current, latest, input.version, input.document)
       this.shareIn(input.projectId, input.artifactId, input.version, turnRunId)
@@ -1322,14 +1321,7 @@ export class SqliteArtifactStorage implements ArtifactStorage {
   }
 
   /** Keeps a restore point of the latest version, and forgets the oldest past those kept. */
-  private keepRestorePoint(
-    latest: ArtifactVersionRecord,
-    input: {
-      readonly reason: ArtifactRestorePointReason
-      readonly turnRunId?: string
-      readonly createdAt: Date
-    }
-  ): void {
+  private keepRestorePoint(latest: ArtifactVersionRecord, kept: KeptRestorePoint): void {
     const { projectId, artifactId } = latest
     this.db
       .query(
@@ -1344,9 +1336,9 @@ export class SqliteArtifactStorage implements ArtifactStorage {
         FROM artifact_versions WHERE project_id = ? AND artifact_id = ? AND version = ?`
       )
       .run(
-        input.reason,
-        input.turnRunId ?? null,
-        input.createdAt.toISOString(),
+        kept.reason,
+        kept.turnRunId ?? null,
+        kept.createdAt.toISOString(),
         projectId,
         artifactId,
         latest.version

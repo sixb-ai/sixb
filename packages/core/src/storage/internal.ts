@@ -45,6 +45,7 @@ export {
   artifactStateBytes,
   artifactStorageErrors,
   checkArtifactStateWrite,
+  type KeptRestorePoint,
   othersCommented,
   parseArtifactAccessRow,
   parseArtifactBoardPreviewRow,
@@ -60,6 +61,7 @@ export {
   parseArtifactVersionRow,
   parseArtifactVideoExportAskRow,
   parseArtifactVideoRenderRow,
+  restorePointBeforeWrite,
   storedCommentAnchor,
   turnUndoable,
 } from "./artifacts/record"

@@ -801,7 +801,7 @@ export function runArtifactStorageContractSuite<TStorage extends ArtifactStorage
           await artifacts.getRestorePoint({ projectId, artifactId: "art_report", revision: 2 })
         ).toBeNull()
 
-        // Writes outside a turn keep none; a created artifact has nothing to go back to.
+        // A created artifact has nothing to go back to.
         await artifacts.publish(publishInput({ updatedAt: at(4) }))
         await artifacts.create({ ...createInput({ id: "art_new" }), turnRunId: "run_2" })
         expect(await artifacts.listRestorePoints({ projectId, id: "art_new" })).toEqual([])
@@ -832,6 +832,50 @@ export function runArtifactStorageContractSuite<TStorage extends ArtifactStorage
         expect(
           await artifacts.listTurnWrites({ projectId: otherProjectId, turnRunId: "run_1" })
         ).toEqual([])
+      })
+    })
+
+    // Regression proof: return null for a write without a turn in `restorePointBeforeWrite`, or
+    // drop its `frozenAt` check; what a person typed over is then lost, or a created version listed
+    // twice.
+    test("keeps a restore point before a stretch of edits, and none within it", async () => {
+      await withStorage(async (artifacts) => {
+        const edit = (minutes: number, overrides: Partial<ArtifactVersionInput> = {}) =>
+          publishInput({ origin: undefined, updatedAt: at(minutes), ...overrides })
+        const kept = async () =>
+          (await artifacts.listRestorePoints({ projectId, id: "art_report" })).map((point) => [
+            point.revision,
+            point.reason,
+          ])
+
+        // The Agent wrote last: the first edit keeps what it wrote, the next ones nothing.
+        await artifacts.create(createInput())
+        await artifacts.publish(edit(1))
+        await artifacts.publish(edit(2))
+        await artifacts.publish(edit(31))
+        expect(await kept()).toEqual([[1, "edit"]])
+        const [point] = await artifacts.listRestorePoints({ projectId, id: "art_report" })
+        expect(point).toMatchObject({ title: "Q3 report", createdAt: at(1) })
+        expect(point).not.toHaveProperty("turnRunId")
+
+        // Half an hour without a write, and the next edit starts another stretch.
+        await artifacts.publish(edit(61))
+        expect(await kept()).toEqual([
+          [4, "edit"],
+          [1, "edit"],
+        ])
+
+        // A write that is no edit keeps none, whenever it lands.
+        await artifacts.publish({ ...edit(120), restorePoint: false })
+        // Nor does one past a frozen version, which stays as it is.
+        await artifacts.freeze({
+          projectId,
+          artifactId: "art_report",
+          frozenAt: at(121),
+          frozenBy: owner,
+        })
+        await artifacts.publish(edit(200))
+        expect(await kept()).toHaveLength(2)
       })
     })
 
@@ -1092,10 +1136,14 @@ export function runArtifactStorageContractSuite<TStorage extends ArtifactStorage
         // Undone to it, the turn's restore point is gone; one it was not undone to stays.
         expect(await artifacts.listRestorePoints({ projectId, id: "art_open" })).toEqual([])
         expect(
-          (await artifacts.listRestorePoints({ projectId, id: "art_edited" })).map(
-            (point) => point.turnRunId
-          )
-        ).toEqual(["run_turn"])
+          (await artifacts.listRestorePoints({ projectId, id: "art_edited" })).map((point) => [
+            point.reason,
+            point.turnRunId,
+          ])
+        ).toEqual([
+          ["edit", undefined],
+          ["turn", "run_turn"],
+        ])
         expect(await artifacts.listTurnWrites({ projectId, turnRunId: "run_turn" })).toEqual([])
         // A second retry finds nothing left to undo.
         expect(await artifacts.undoTurnWrites({ projectId, turnRunId: "run_turn" })).toEqual({
@@ -1165,9 +1213,12 @@ export function runArtifactStorageContractSuite<TStorage extends ArtifactStorage
         })
         expect(
           (await artifacts.listRestorePoints({ projectId, id: "art_saved_between" })).map(
-            (point) => point.turnRunId
+            (point) => [point.reason, point.turnRunId]
           )
-        ).toEqual(["run_turn"])
+        ).toEqual([
+          ["edit", undefined],
+          ["turn", "run_turn"],
+        ])
       })
     })
 

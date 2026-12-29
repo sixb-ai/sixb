@@ -8,7 +8,9 @@ import {
   artifactStateBytes,
   artifactStorageErrors,
   checkArtifactStateWrite,
+  type KeptRestorePoint,
   othersCommented,
+  restorePointBeforeWrite,
   storedCommentAnchor,
   turnUndoable,
 } from "./record"
@@ -186,16 +188,13 @@ export class InMemoryArtifactStorage implements ArtifactStorage {
     }
     assertBase(stored, input.baseRevision)
 
-    // A turn's first write keeps what it replaces, so the turn can be undone.
     const { turnRunId } = input
-    const firstOfTurn = turnRunId !== undefined && !stored.turnWrites.has(turnRunId)
-    const kept = firstOfTurn
-      ? withRestorePoint(stored, {
-          reason: "turn",
-          turnRunId,
-          createdAt: input.version.updatedAt,
-        })
-      : stored
+    const point = restorePointBeforeWrite(
+      latestOf(stored),
+      input,
+      turnRunId !== undefined && stored.turnWrites.has(turnRunId)
+    )
+    const kept = point ? withRestorePoint(stored, point) : stored
 
     const next = turnWrote(
       sharedIn(written(kept, input.version, input.document), input.version, turnRunId),
@@ -932,14 +931,7 @@ function written(
 }
 
 /** The artifact with a restore point of its latest version, past the oldest it keeps. */
-function withRestorePoint(
-  stored: StoredArtifact,
-  input: {
-    readonly reason: ArtifactRestorePointReason
-    readonly turnRunId?: string
-    readonly createdAt: Date
-  }
-): StoredArtifact {
+function withRestorePoint(stored: StoredArtifact, kept: KeptRestorePoint): StoredArtifact {
   const {
     projectId,
     artifactId,
@@ -957,9 +949,7 @@ function withRestorePoint(
     version,
     frozen: frozenAt !== undefined,
     ...content,
-    reason: input.reason,
-    ...(input.turnRunId === undefined ? {} : { turnRunId: input.turnRunId }),
-    createdAt: input.createdAt,
+    ...kept,
   })
 
   return {

@@ -297,6 +297,36 @@ describe("a designed document's live data", () => {
     expect(printed).not.toContain("data-sixb-")
   })
 
+  // Guard proof: drop `restorePoint: false` from ArtifactsRuntime.freeze; writing the values in then
+  // counts as alice's first edit after the Agent's, which she never made.
+  test("keeps no restore point for the values a freeze writes in", async () => {
+    const fixture = setup()
+    const artifact = await heldProposal(fixture)
+    const alice = fixture.as("alice")
+    const { version } = await alice.artifacts.freeze(artifact.id)
+    // The Agent opens the next version from it.
+    await fixture.storage.artifacts.publish({
+      projectId,
+      artifactId: artifact.id,
+      kind: "document",
+      version: {
+        title: version.title,
+        entry: version.entry,
+        files: version.files,
+        outline: version.outline,
+        references: version.references,
+        author: version.author,
+        origin: { threadId: "thr_1", runId: "run_1" },
+        updatedAt: new Date(),
+      },
+      turnRunId: "run_1",
+    })
+
+    await alice.artifacts.freeze(artifact.id)
+    const points = await alice.artifacts.listRestorePoints(artifact.id)
+    expect(points?.map((point) => point.reason)).toEqual(["turn"])
+  })
+
   // Reproduce by writing the values in plain in ArtifactsRuntime.freeze: the next version, opened
   // from the frozen one, holds no field, and still shows Harbor Co once it is renamed.
   test("opens the next version, as the Agent writes it, still showing live data", async () => {
