@@ -72,7 +72,7 @@ function RevisedArtifact({
       ? versionChanges(change.before, change.after, artifactMessages).slice(0, 2)
       : []
   const parts =
-    artifact.open === undefined
+    artifact.revision === undefined
       ? [artifactMessages.viewer.versionLabel(artifact.version), ...changes]
       : changes
   return (
@@ -133,7 +133,7 @@ function useTurnChange(
   runId: string | null
 ): { readonly before?: Outlined; readonly after?: Outlined } {
   const { artifactId } = artifact
-  const legacy = artifact.open === undefined
+  const legacy = artifact.revision === undefined
 
   const points = useQuery({
     ...listArtifactRestorePointsOptions({ path: { artifactId } }),

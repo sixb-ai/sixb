@@ -1,5 +1,6 @@
 import type {
   AgentInboxReadMessage,
+  AgentPublishedArtifact,
   AgentRunFailure,
   AgentRunStepsEvent,
   AgentRunStreamEvent,
@@ -33,6 +34,8 @@ export interface LiveRunState {
   readonly partKeys: readonly string[]
   /** What the turn read from its inbox as it answered, in order. */
   readonly inboxReads: readonly LiveInboxRead[]
+  /** What the turn published so far, in the order it first did, each as it last wrote it. */
+  readonly artifacts: readonly AgentPublishedArtifact[]
   /** Model step currently being streamed. Used to keep reused part ids ordered. */
   readonly stepIndex: number
   /** How many parts came before the current step: a step asked again drops the ones after. */
@@ -63,6 +66,7 @@ export function createLiveRunState(runId: string | null = null): LiveRunState {
     parts: [],
     partKeys: [],
     inboxReads: [],
+    artifacts: [],
     stepIndex: 0,
     stepStart: 0,
     finalizedMessageId: null,
@@ -119,6 +123,8 @@ function reduceEvent(state: LiveRunState, event: AgentRunStreamEvent): LiveRunSt
         ...state,
         inboxReads: [...state.inboxReads, { at: state.parts.length, messages: event.messages }],
       }
+    case "agent.artifact.published":
+      return { ...state, artifacts: withPublished(state.artifacts, event.artifact) }
     case "agent.ui.steps":
       return applySteps(state, event)
     case "agent.message.finalized":
@@ -151,6 +157,7 @@ function applySteps(state: LiveRunState, steps: AgentRunStepsEvent): LiveRunStat
     parts: [],
     partKeys: [],
     inboxReads: [],
+    artifacts: (steps.artifacts ?? []).reduce(withPublished, state.artifacts),
     stepIndex: 0,
     stepStart: 0,
   }
@@ -171,6 +178,18 @@ function applySteps(state: LiveRunState, steps: AgentRunStepsEvent): LiveRunStat
   addReads((at) => at >= steps.chunks.length)
 
   return { ...next, stepIndex: next.stepIndex + 1, stepStart: next.parts.length }
+}
+
+/** The artifacts with one more publish: an artifact keeps its place, at its latest revision. */
+function withPublished(
+  artifacts: readonly AgentPublishedArtifact[],
+  published: AgentPublishedArtifact
+): readonly AgentPublishedArtifact[] {
+  const known = artifacts.find(({ artifactId }) => artifactId === published.artifactId)
+  if (!known) return [...artifacts, published]
+  // Two sub-agents' publishes may arrive out of order, and a late reader hears of one twice.
+  if (known.revision >= published.revision) return artifacts
+  return artifacts.map((artifact) => (artifact === known ? published : artifact))
 }
 
 type TextChunk = Extract<ModelUiChunk, { readonly type: "text-start" | "text-delta" | "text-end" }>

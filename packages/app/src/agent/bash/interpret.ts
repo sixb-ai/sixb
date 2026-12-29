@@ -450,6 +450,8 @@ interface BashDescription {
   readonly runningTitle: string
   /** Optional secondary line derived from the result, e.g. "8 object types". */
   readonly detail?: string
+  /** What the result says the reader should know, under the headline: a refusal, or warnings. */
+  readonly notes?: readonly string[]
 }
 
 /** A past-tense and a progressive headline, as the catalogs pair them. */
@@ -852,21 +854,32 @@ function describeSixb(
   }
 }
 
-/** A publish by what it says it published: also one that timed out checking it. */
+/**
+ * A publish by what it says it published: also one that timed out checking it. One that says
+ * neither that it published nor that it was refused, its output kept elsewhere, only ran.
+ */
 function describePublish(
   args: readonly string[],
   parsed: ParsedBashOutput | null,
   m: AgentMessages["artifacts"]
 ): BashDescription {
-  const published = parsed ? printedPublishes(`${parsed.stdout}\n${parsed.stderr}`) : []
+  const output = parsed ? `${parsed.stdout}\n${parsed.stderr}` : ""
+  const { published, warnings, refusal } = printedPublishes(output)
   const titles = [...new Set(published.map(({ title }) => title))].join(", ")
   const named = titles || (optionValue(args, "--title") ?? "")
-  const failed = parsed?.ok === false && published.length === 0
-  const created = published.length === 0 || published.some((artifact) => artifact.created)
+  const running = m.publishing(named)
+  if (published.length > 0) {
+    const created = published.some((artifact) => artifact.created)
+    const title = (created ? m.published : m.updated)(named)
+    return { icon: "artifact", title, runningTitle: running, notes: warnings }
+  }
+
+  const failed = parsed?.ok === false || refusal !== undefined
   return {
     icon: "artifact",
-    title: (failed ? m.publishFailed : created ? m.published : m.updated)(named),
-    runningTitle: m.publishing(named),
+    title: (failed ? m.publishFailed : m.publishRan)(named),
+    runningTitle: running,
+    ...(refusal === undefined ? {} : { notes: [refusal] }),
   }
 }
 

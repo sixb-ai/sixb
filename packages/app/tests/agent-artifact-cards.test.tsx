@@ -13,7 +13,7 @@ import { MemoryRouter } from "react-router-dom"
 import { ArtifactPanelRoot } from "../src/agent/artifact-panel"
 import { AssistantBody } from "../src/agent/components/message-parts"
 import type { NormalizedPart, NormalizedTool } from "../src/agent/parts"
-import { turnArtifacts, unpublishedTitles } from "../src/agent/publish-artifact/interpret"
+import { toolArtifacts, unpublishedTitles } from "../src/agent/publish-artifact/interpret"
 import { PublishArtifactToolView } from "../src/agent/publish-artifact/publish-artifact-tool-view"
 import { builtInToolView } from "../src/agent/tool-views/built-in"
 import { documentOpening, previewColumns } from "../src/artifacts/card-content"
@@ -22,7 +22,7 @@ import { ArtifactCardFace } from "../src/artifacts/card-preview"
 import { en as artifactsEn, fr as artifactsFr } from "../src/artifacts/messages"
 import { fileSheetModel } from "../src/artifacts/renderers/sheet/model"
 import { artifactVersion, failFileText, seedVersion, textFiles } from "./helpers/artifacts"
-import { publishOutput, publishRan, ran } from "./helpers/published"
+import { publishOutput, publishRan, ran, recorded } from "./helpers/published"
 
 function publish(artifactId: string, version: number, title: string): NormalizedPart {
   return {
@@ -79,7 +79,7 @@ describe("what a turn published with a tool", () => {
   ]
 
   test("is one row per artifact, at the last version the turn published", () => {
-    expect(turnArtifacts(parts).map((artifact) => [artifact.artifactId, artifact.version])).toEqual(
+    expect(toolArtifacts(parts).map((artifact) => [artifact.artifactId, artifact.version])).toEqual(
       [
         ["art_review0001", 2],
         ["art_brief00001", 1],
@@ -91,7 +91,7 @@ describe("what a turn published with a tool", () => {
     expect(html.match(/aria-label="Open /g)).toHaveLength(2)
     expect(html).toContain('aria-label="Open Q3 review"')
     // The turn created both, so each row says what it is, not which version.
-    expect(turnArtifacts(parts).map((artifact) => artifact.created)).toEqual([true, true])
+    expect(toolArtifacts(parts).map((artifact) => artifact.created)).toEqual([true, true])
     expect(html).not.toContain("Q3 review draft")
     // The rows close the answer, after its text.
     expect(html.indexOf("Both are ready.")).toBeLessThan(html.indexOf("Published in this response"))
@@ -163,10 +163,10 @@ describe("what a turn wrote to the current version", () => {
       update("art_review0001", 5, "Q3 review draft"),
       update("art_review0001", 7, "Q3 review"),
     ]
-    expect(turnArtifacts(parts).map((artifact) => [artifact.title, artifact.revision])).toEqual([
+    expect(toolArtifacts(parts).map((artifact) => [artifact.title, artifact.revision])).toEqual([
       ["Q3 review", 7],
     ])
-    expect(turnArtifacts(parts)[0]?.created).toBe(false)
+    expect(toolArtifacts(parts)[0]?.created).toBe(false)
 
     const row = render(
       <PublishArtifactToolView tool={(parts[1] as { tool: NormalizedTool }).tool} />
@@ -183,11 +183,11 @@ describe("what a turn wrote to the current version", () => {
       ...(update("art_review0001", 3, "Q3 review") as { tool: NormalizedTool }).tool,
       toolName: "publish_artifact",
     }
-    expect(turnArtifacts([{ kind: "tool", tool }])[0]?.created).toBe(false)
+    expect(toolArtifacts([{ kind: "tool", tool }])[0]?.created).toBe(false)
     expect(render(<PublishArtifactToolView tool={tool} />)).toContain("Updated Q3 review")
     // "null" for no id is a new artifact.
     const created = { ...tool, input: { id: "null", path: "work/review", title: "Q3 review" } }
-    expect(turnArtifacts([{ kind: "tool", tool: created }])[0]?.created).toBe(true)
+    expect(toolArtifacts([{ kind: "tool", tool: created }])[0]?.created).toBe(true)
   })
 })
 
@@ -214,72 +214,26 @@ describe("an artifact's rows across turns", () => {
 describe("what a turn's commands published", () => {
   const review = { id: "art_review0001", title: "Q3 review" }
 
-  test("is one row per artifact, as the turn last wrote it", () => {
-    const parts = [
-      publishRan("review", { ...review, title: "Q3 review draft" }),
-      publishRan("review", { ...review, revision: 2, created: false }),
-      publishRan("brief", { id: "art_brief00001", title: "Board brief", created: false }),
-    ]
-    expect(
-      turnArtifacts(parts).map(({ title, revision, created }) => [title, revision, created])
-    ).toEqual([
-      ["Q3 review", 2, true],
-      ["Board brief", 1, false],
-    ])
-    const html = render(<AssistantBody parts={parts} />)
-    expect(html).toContain('aria-label="Open Q3 review"')
-    expect(html).toContain('aria-label="Open Board brief"')
-    expect(html).not.toContain("Q3 review draft")
-  })
-
-  // Reproduce: read stdout alone in publishedBy; the turn then shows nothing of what it published
-  // in each of these.
-  test("shows though the call kept none of its result", () => {
-    const { stdout, stderr } = publishOutput(review)
-    const command = "sixb artifacts publish review --kind document --title 'Q3 review'"
-    const shown = (part: NormalizedPart) => turnArtifacts([part]).map(({ title }) => title)
-
-    expect(shown(ran(`${command} > out.json`, { stderr }))).toEqual(["Q3 review"])
-    expect(shown(ran(`${command} | jq -r .id`, { stdout: "art_review0001\n", stderr }))).toEqual([
-      "Q3 review",
-    ])
-    // Cut off while its check ran.
-    const cutOff = ran(command, { stderr, exitCode: 137, timedOut: true })
-    expect(shown(cutOff)).toEqual(["Q3 review"])
-    expect(unpublishedTitles([cutOff])).toEqual([])
-    // Run in the background, and read by a later wait.
-    const waited: NormalizedPart = {
-      kind: "tool",
-      tool: {
-        toolName: "wait",
-        state: "output-available",
-        input: { ids: ["bg_1"] },
-        output: {
-          commands: [
-            {
-              id: "bg_1",
-              command,
-              startedAt: "2026-12-29T09:00:00.000Z",
-              status: "exited",
-              exitCode: 0,
-              output: `${stderr}${stdout}`,
-            },
-          ],
-        },
-      },
-    }
-    expect(shown(waited)).toEqual(["Q3 review"])
-  })
-
-  // Reproduce: drop the check of `created` from printedPublishes; the turn then claims an artifact
-  // it only read.
-  test("is not what they only read", () => {
+  // Reproduce: read the rows from what the calls printed in AssistantBody; the piped publish then
+  // shows nothing, and the pull shows a row.
+  test("is what Sixb recorded, whatever the commands printed", () => {
     const { created: _created, ...pulled } = JSON.parse(publishOutput(review).stdout)
     const parts = [
-      ran("sixb artifacts pull art_review0001 review", { stdout: `${JSON.stringify(pulled)}\n` }),
-      ran("sixb artifacts list", { stdout: '{"artifacts":[{"id":"art_review0001"}]}\n' }),
+      ran("sixb artifacts pull art_other00001 other", { stdout: `${JSON.stringify(pulled)}\n` }),
+      ran("sixb artifacts publish review 2>/dev/null | jq -r .id", { stdout: "art_review0001\n" }),
     ]
-    expect(turnArtifacts(parts)).toEqual([])
+    expect(render(<AssistantBody parts={parts} />)).not.toContain("Published in this response")
+
+    const artifacts = [
+      recorded(review),
+      recorded({ id: "art_brief00001", title: "Board brief", revision: 4, created: false }),
+    ]
+    const html = render(<AssistantBody parts={parts} artifacts={artifacts} />)
+    expect(html.match(/aria-label="Open /g)).toHaveLength(2)
+    expect(html).toContain('aria-label="Open Q3 review"')
+    expect(html).toContain('aria-label="Open Board brief"')
+    // A revision names no version: the open one changes until someone creates it.
+    expect(html).toContain(">Updated<")
   })
 
   test("names what they could not publish, until a later one does", () => {
@@ -292,6 +246,17 @@ describe("what a turn's commands published", () => {
     expect(unpublishedTitles([first, publishRan("work/review", review)])).toEqual([])
     // Made again from another folder.
     expect(unpublishedTitles([first, publishRan("again", review)])).toEqual([])
+    // Made again by a command that kept its result elsewhere.
+    expect(unpublishedTitles([first, ran("sixb artifacts publish work/review > out")])).toEqual([])
+    // A pipe ends as its last command does. Reproduce: read a failure by its exit code alone.
+    const piped = ran("sixb artifacts publish work/review --title 'Q3 review' 2>&1 | head -20", {
+      stdout: '{"error":{"message":"document.md is missing."}}\n',
+    })
+    expect(unpublishedTitles([piped])).toEqual(["Q3 review"])
+    // Cut off while its check ran: it had published.
+    const { stderr } = publishOutput(review)
+    const cutOff = ran("sixb artifacts publish review", { stderr, exitCode: 137, timedOut: true })
+    expect(unpublishedTitles([cutOff])).toEqual([])
     // A revision that failed after the first version still failed: its folder says which.
     expect(
       unpublishedTitles([
@@ -605,9 +570,9 @@ describe("an artifact a turn revised", () => {
       publish("art_review0001", 1, "Q3 review"),
       publish("art_review0001", 3, "Q3 review"),
     ]
-    expect(turnArtifacts(parts)[0]?.created).toBe(true)
+    expect(toolArtifacts(parts)[0]?.created).toBe(true)
     const revision = [publish("art_review0001", 3, "Q3 review")]
-    expect(turnArtifacts(revision)[0]?.created).toBe(false)
+    expect(toolArtifacts(revision)[0]?.created).toBe(false)
     const html = render(<AssistantBody parts={revision} />)
     expect(html).toContain(">Version 3<")
     expect(html).toContain('aria-label="Open Q3 review"')

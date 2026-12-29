@@ -963,6 +963,7 @@ export const fr: Translation<AgentMessages> = {
     all: "Tous les artefacts",
     publishing: (title) => (title ? `Publication de ${title}` : "Publication d’un artefact"),
     published: (title) => (title ? `${title} publié` : "Artefact publié"),
+    publishRan: (title) => (title ? `Publication lancée pour ${title}` : "Publication lancée"),
     publishFailed: (title) =>
       title ? `Impossible de publier ${title}` : "Impossible de publier l’artefact",
     updating: (title) => (title ? `Mise à jour de ${title}` : "Mise à jour d’un artefact"),

@@ -53,7 +53,8 @@ import {
   type NormalizedTool,
   toolResultValue,
 } from "../parts"
-import { turnArtifacts, unpublishedTitles } from "../publish-artifact/interpret"
+import { toolArtifacts, unpublishedTitles } from "../publish-artifact/interpret"
+import type { PublishedArtifact } from "../publish-artifact/printed"
 import { isAskTool } from "../questions/interpret"
 import { QuestionCards } from "../questions/question-card"
 import { builtInToolView } from "../tool-views/built-in"
@@ -82,11 +83,14 @@ function isDelegationRow(tool: NormalizedTool): boolean {
  */
 export function AssistantBody({
   parts,
+  artifacts: recorded = [],
   live = false,
   nested = false,
   runId,
 }: {
   parts: readonly NormalizedPart[]
+  /** What the turn published, as Sixb recorded it. A turn from before it did says so by its calls. */
+  artifacts?: readonly PublishedArtifact[]
   /** True while this body is driven by an in-flight run, so its headline shows live progress. */
   live?: boolean
   /**
@@ -185,7 +189,7 @@ export function AssistantBody({
   // The final work run is the only one that can still be receiving steps.
   flushWork(live)
   blocks.push(<AnswerToolViews key="answer-tools" parts={parts} />)
-  const artifacts = turnArtifacts(parts)
+  const artifacts = recorded.length > 0 ? recorded : toolArtifacts(parts)
   if (artifacts.length > 0) {
     blocks.push(<ArtifactCards key="artifacts" artifacts={artifacts} runId={runId ?? null} />)
   }

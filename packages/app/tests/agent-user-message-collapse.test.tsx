@@ -140,6 +140,7 @@ function userMessage(
     parts: [{ type: "text", text, streaming: false }],
     context,
     diagnostics: [],
+    artifacts: [],
   }
 }
 

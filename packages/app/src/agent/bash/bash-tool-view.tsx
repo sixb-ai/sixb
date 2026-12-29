@@ -140,6 +140,7 @@ export function BashToolView({ tool }: { tool: BashTool }) {
           ) : null}
           <ChevronRight className="size-3.5 shrink-0 opacity-0 transition-all group-hover:opacity-100 group-focus-visible:opacity-100 group-data-[state=open]:rotate-90 group-data-[state=open]:opacity-100" />
         </CollapsibleTrigger>
+        <StepNotes notes={description.notes} />
         <CollapsibleContent>
           <div className="mt-3 space-y-2 text-xs">
             {command ? <RawBlock label={messages.results.command} value={command} /> : null}
@@ -204,6 +205,7 @@ export function BashToolView({ tool }: { tool: BashTool }) {
         ) : null}
         <ChevronRight className="size-3.5 shrink-0 opacity-0 transition-all group-hover:opacity-100 group-focus-visible:opacity-100 group-data-[state=open]:rotate-90 group-data-[state=open]:opacity-100" />
       </CollapsibleTrigger>
+      {running ? null : <StepNotes notes={description.notes} />}
       <CollapsibleContent>
         <div className="mt-3 space-y-3 text-xs">
           <BashResult intent={intent} parsed={parsed} command={command} />
@@ -260,6 +262,20 @@ function ToolLine({
         <span className="min-w-0 shrink truncate text-muted-foreground/60">{detail}</span>
       ) : null}
     </div>
+  )
+}
+
+/** What a step's result says the reader should know, in view while the step stays closed. */
+function StepNotes({ notes = [] }: { notes?: readonly string[] }) {
+  if (notes.length === 0) return null
+  return (
+    <ul className="mt-1 space-y-0.5 pl-5 text-xs leading-relaxed text-muted-foreground/80">
+      {notes.map((note, index) => (
+        <li key={index} className="whitespace-pre-wrap">
+          {note}
+        </li>
+      ))}
+    </ul>
   )
 }
 

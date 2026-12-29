@@ -7,6 +7,7 @@ import {
 } from "../src/agent/conversation"
 import { createLiveRunState, type LiveRunState } from "../src/agent/live-run"
 import type { AgentMessage, AgentRun, AgentThread } from "../src/agent/types"
+import { recorded } from "./helpers/published"
 
 const at = "2026-10-27T09:00:00.000Z"
 const alice = { type: "user", id: "usr_alice" } as const
@@ -121,6 +122,31 @@ describe("the conversation's messages", () => {
       `message:${question.id}`,
       "run:run_1",
     ])
+  })
+
+  // Removal proof: leave `live.artifacts` out of liveMessages; the turn shows nothing of what it
+  // published until it ends. Put them on every reply, and each shows them again.
+  test("what a turn published is with its last reply, live and saved", () => {
+    const artifacts = [recorded({ id: "art_review0001", title: "Q3 review" })]
+    const steer = {
+      id: "msg_steer",
+      authorPrincipal: bob,
+      parts: [{ type: "text" as const, text: "Shorter" }],
+      createdAt: at,
+    }
+    const turn = live({ artifacts, inboxReads: [{ at: 1, messages: [steer] }] })
+    const published = (input: Partial<ConversationMessagesInput>) =>
+      merge(input).map((message) => message.artifacts.length)
+
+    // It just read the message: its first reply is still its last.
+    expect(published({ messages: [question], live: turn })).toEqual([0, 1, 0])
+    const parts = [...turn.parts, { kind: "text" as const, text: "Shorter now." }]
+    expect(published({ messages: [question], live: { ...turn, parts } })).toEqual([0, 0, 0, 1])
+
+    const saved = { ...answer, parts: [...answer.parts, { type: "artifacts" as const, artifacts }] }
+    const [, reply] = merge({ messages: [question, saved], live: turn })
+    expect(reply?.artifacts).toEqual(artifacts)
+    expect(reply?.parts).toHaveLength(1)
   })
 
   // Removal proof: return to one live reply after every message (drop the inbox reads from

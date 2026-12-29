@@ -13,6 +13,7 @@ const reply: AgentConversationMessage = {
   parts: [{ type: "text", text: "Reading the first chapters.", streaming: true }],
   context: [],
   diagnostics: [],
+  artifacts: [],
 }
 
 const responding = {
