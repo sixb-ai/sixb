@@ -30,8 +30,8 @@ const EXPECTED = new Set(["subcomposition_blanks_before_host"])
 /**
  * The passes of `hyperframes check` that judge style rather than what breaks: WCAG contrast, and
  * craft (type under a size, lines on screen too briefly, a first frame or a stretch with nothing
- * new, a film with no sound). Those choices are the person's and the project's; video.cjs skips
- * both, and a release that reports them anyway is not heard.
+ * new, a film with no sound). Those choices are the person's and the project's;
+ * hyperframes.cjs skips both, and a release that reports them anyway is not heard.
  */
 const STYLE_PASSES = new Set(["contrast", "craft"])
 
@@ -51,7 +51,7 @@ export interface VideoFrame {
   readonly scene: string
 }
 
-/** What `video.cjs` reports. */
+/** What `hyperframes.cjs` reports. */
 export interface VideoReport {
   readonly findings?: readonly VideoFinding[]
   readonly sheets?: readonly string[]
@@ -63,7 +63,7 @@ export interface VideoReport {
 
 /** One finding of `hyperframes check`, as its JSON writes it. */
 interface VideoFinding {
-  /** The pass of `hyperframes check` that found it, as video.cjs names it. */
+  /** The pass of `hyperframes check` that found it, as hyperframes.cjs names it. */
   readonly pass?: string
   readonly code: string
   readonly severity: "error" | "warning" | "info"

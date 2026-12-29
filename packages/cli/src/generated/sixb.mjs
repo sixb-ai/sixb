@@ -4048,12 +4048,12 @@ function oneLine(text) {
   return text.replace(/\s+/g, " ").trim();
 }
 
-// src/check/video.cjs
-var video_default = `// Looks at a video as its reader sees it: \`sixb artifacts check\` runs it. A video plays rather than
+// src/check/hyperframes.cjs
+var hyperframes_default = `// Looks at a video as its reader sees it: \`sixb artifacts check\` runs it. A video plays rather than
 // lays out, so HyperFrames checks it, on the files its export renders, which the command laid out
 // as a project.
 //
-//   node video.cjs <job.json>
+//   node hyperframes.cjs <job.json>
 //
 // The job holds the project's folder, where the video's frame is served, the seconds to picture with
 // the scenes playing at each, the seconds to look at the media, the same way, the probe that looks,
@@ -4409,7 +4409,7 @@ async function lookAtVideo(api, video, {
   const project = join6(work, "project");
   const missing = await layOutProject(api, video, project, recordings);
   const frames = videoInstants(video);
-  const report = await runScript(work, video_default, VIDEO_DEADLINE_MS, {
+  const report = await runScript(work, hyperframes_default, VIDEO_DEADLINE_MS, {
     url,
     project,
     instants: frames.map((frame) => playingAt(video, frame.atMs)),

@@ -9,7 +9,7 @@ import {
 } from "../src/check/video"
 
 // What a video's check snapshots and reports, from HyperFrames' findings. The check itself runs
-// HyperFrames in the agent image (video.cjs); these hold what the Agent is told of it.
+// HyperFrames in the agent image (hyperframes.cjs); these hold what the Agent is told of it.
 
 function outline(lengths: readonly number[]): VideoOutline {
   let startMs = 0

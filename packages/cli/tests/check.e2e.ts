@@ -504,8 +504,8 @@ article { max-width: 600px; padding: 2rem } div { position: static; padding: 12p
     { timeout: 120_000 }
   )
 
-  // Reproduce by returning undefined first in video.cjs's mediaSights: the first scene's footage
-  // then stays black on every frame, and the card of the third empty, and the check passes both.
+  // Reproduce by returning undefined first in hyperframes.cjs's mediaSights: the first scene's
+  // footage then stays black on every frame, and the card of the third empty, and the check passes both.
   // Seek nowhere (drop the seek in mediaSights) and the second scene's, which fades in, reads as
   // never shown too. Take no box in mediaProbe (`paints` always false) and the card goes unseen;
   // take the scene's own ground for one (drop `inset`) and its title, before its footage comes in,

@@ -73,7 +73,7 @@ Outside a project, the error says where the command runs.
 ```text
 POST /api/artifacts/:id/versions/:v/check    what to open: the version's frame, its parts, its theme
 frame-server.ts                              serves that frame on localhost; its queries go to the API
-pages.cjs | video.cjs                        run by Node: Playwright, or HyperFrames for a video
+pages.cjs | hyperframes.cjs                  run by Node: Playwright, or HyperFrames for a video
 layout.ts | video.ts                         turn what they saw into pictures and warnings
 ```
 
