@@ -248,6 +248,7 @@ describe("a run's artifacts", () => {
 
     // The turn's writes replace the open version, and open the next one after Alice creates it.
     const next = await artifacts.publish({
+      kind: "document",
       artifactId: shared.artifact.id,
       title: "Plan",
       files: await document("# Plan, revised\n"),
@@ -255,6 +256,7 @@ describe("a run's artifacts", () => {
     expect(next.version).toMatchObject({ version: 1, revision: 2 })
     await as(alice).artifacts.freeze(shared.artifact.id)
     const opened = await artifacts.publish({
+      kind: "document",
       artifactId: shared.artifact.id,
       title: "Plan",
       files: await document("# Plan, third\n"),
@@ -263,6 +265,7 @@ describe("a run's artifacts", () => {
 
     const refused = await artifacts
       .publish({
+        kind: "document",
         artifactId: elsewhere.artifact.id,
         title: "Notes",
         files: await document("# Notes, here\n"),
@@ -289,6 +292,7 @@ describe("a run's artifacts", () => {
     expect(await as(alice).artifacts.access(artifact.id)).toBe("none")
 
     const revised = await artifacts.publish({
+      kind: "document",
       artifactId: artifact.id,
       title: "Brief",
       files: await document("# Brief, revised\n"),
@@ -399,6 +403,7 @@ describe("a run's artifacts", () => {
     })
 
     await artifacts.publish({
+      kind: "document",
       artifactId: plan.artifact.id,
       title: "Plan",
       files: await document("# Plan, Bob\n"),
@@ -409,7 +414,12 @@ describe("a run's artifacts", () => {
       publishRunArtifact(
         { projectId, storage, broker: new InMemoryBroker() },
         { run: startedChild, executionToken: "exec_child", sdk: runSdk },
-        { artifactId: plan.artifact.id, title: "Plan", files: await document(markdown) }
+        {
+          kind: "document",
+          artifactId: plan.artifact.id,
+          title: "Plan",
+          files: await document(markdown),
+        }
       )
     const byChild = await publishAsChild("# Plan, Bob's child\n")
     expect(byChild.version.origin).toEqual({ threadId: "thr_alice", runId: "run_bob_child" })
@@ -463,6 +473,7 @@ describe("a run's artifacts", () => {
 
     const write = async () =>
       artifacts.publish({
+        kind: "document",
         artifactId: created.artifact.id,
         title: "Plan",
         files: await document("# Plan, revised\n"),
@@ -505,6 +516,7 @@ describe("a run's artifacts", () => {
       { projectId, storage, broker: host.broker },
       { run: child, executionToken: "exec_child", sdk: runSdk },
       {
+        kind: "document",
         artifactId: plan.artifact.id,
         title: "Plan, revised",
         files: await document("# Plan, revised\n"),
@@ -578,6 +590,7 @@ describe("a run's artifacts", () => {
     })
     // A new board is news, and so is one whose page the turn rewrites.
     await artifacts.publish({
+      kind: "canvas",
       artifactId: created.artifact.id,
       title: "Flow",
       files: await canvas({ "welcome.html": "<main><h1>Hello</h1></main>" }),

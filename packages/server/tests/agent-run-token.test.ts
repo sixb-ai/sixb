@@ -423,7 +423,7 @@ describe("run tokens", () => {
     const refused = [await staged(6), await small(6)]
     expect(refused.map((response) => response.status)).toEqual([413, 413])
     expect(await refused[1]?.json()).toEqual({
-      error: `This run may store ${limit} bytes in all, and this file would pass that.`,
+      error: `This run may upload ${limit} bytes in all, and this file would pass that.`,
     })
     expect((await small(5)).status).toBe(200)
   })

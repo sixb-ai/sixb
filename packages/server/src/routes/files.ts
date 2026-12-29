@@ -35,8 +35,8 @@ import { readRequestBodyWithLimit, streamRequestBodyWithLimit } from "../utils/r
 export const DEFAULT_SIMPLE_FILE_UPLOAD_BODY_BYTES = DEFAULT_SIMPLE_FILE_UPLOAD_BYTES + 1024 * 1024
 
 /**
- * The most an Agent run stores through its run token, whatever it sends the files for: a video at
- * its largest, 8 GiB, with room to change it.
+ * The most an Agent run uploads through its run token, whatever it sends the files for: a video at
+ * its largest, 8 GiB, with room to change it. An upload counts as it starts, finished or not.
  */
 const AGENT_RUN_MAX_UPLOAD_BYTES = 10 * 1024 ** 3
 
@@ -526,7 +526,7 @@ async function runUploadRefusal(
     maxBytes: AGENT_RUN_MAX_UPLOAD_BYTES,
   })
   return counted === false
-    ? `This run may store ${AGENT_RUN_MAX_UPLOAD_BYTES} bytes in all, and this file would pass that.`
+    ? `This run may upload ${AGENT_RUN_MAX_UPLOAD_BYTES} bytes in all, and this file would pass that.`
     : undefined
 }
 
