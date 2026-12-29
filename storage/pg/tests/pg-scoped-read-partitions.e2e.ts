@@ -8,7 +8,11 @@ import {
   prop,
 } from "@sixb/core"
 import { validateObjectQuery } from "@sixb/core/internal/query"
-import { compileConditionalObjectReadScope } from "@sixb/core/storage"
+import {
+  compileConditionalObjectReadScope,
+  compileSelectedObjectReadScope,
+  type ObjectReadNode,
+} from "@sixb/core/storage"
 import type { PostgresStorage } from "../src"
 import { objectPartitionName } from "../src/objects/partitions"
 import {
@@ -16,7 +20,11 @@ import {
   compilePgObjectQuery,
   compilePgObjectStatement,
 } from "../src/objects/query-compiler"
-import { compilePgConditionalObjectReadSource } from "../src/objects/read-scope"
+import {
+  compilePgConditionalObjectReadSource,
+  compilePgSelectedObjectReadSource,
+  type PgSelectedObjectReadSource,
+} from "../src/objects/read-scope"
 import { PgObjectReader } from "../src/objects/reader"
 import { createPgClient, type SQL, type SQLClient, type SqlParameter } from "../src/pg-client"
 import { createTestStorage, disposeTestStorage } from "./helpers"
@@ -31,6 +39,10 @@ import { createTestStorage, disposeTestStorage } from "./helpers"
 // types come from the link row, and their plans read every type's partition. For link lists and
 // batch lookups, match the endpoint check or the batch's join on the row's type instead of naming
 // each type.
+//
+// A shared link reads through the selected scope, whose types come from its document and from link
+// rows. Reproduce: in `compileSelectedReadScopeCte`, join `objects` on the key alone instead of
+// through `objectAtKey`. On 80 types each statement then locks 1,454 relations instead of 123.
 
 const Account = defineObjectType({
   id: "PartitionAccount",
@@ -71,7 +83,7 @@ const unrelated = Array.from({ length: 32 }, (_, index) =>
 )
 
 const ontology = new OntologyRegistry({ sources: [Account, Note, Task, ...unrelated] })
-const projectId = "pg-conditional-read-partitions"
+const projectId = "pg-scoped-read-partitions"
 
 const namedPartitions = [Account, Note, Task].map((type) => objectPartitionName(type.id)).sort()
 
@@ -248,4 +260,149 @@ test("a member's statement names only the scope relations it reads", async () =>
     const rows = await sql.unsafe(statement.sql, statement.args as SqlParameter[])
     expect(rows).toHaveLength(0)
   }
+})
+
+/** What a shared link to a task shows: the task, its account, and its notes. */
+function sharedTask(links: ObjectReadNode["links"]): PgSelectedObjectReadSource {
+  return compilePgSelectedObjectReadSource(
+    projectId,
+    compileSelectedObjectReadScope({
+      kind: "selected",
+      roots: [
+        {
+          anchor: { objectTypeId: Task.id, primaryId: "task-1" },
+          node: { objects: [{ objectTypeId: Task.id, propertyIds: ["id", "visibility"] }], links },
+        },
+      ],
+    }),
+    100
+  )
+}
+
+function linkFromTask(linkId: string, objectTypeId: string): ObjectReadNode["links"][number] {
+  return {
+    definitions: [
+      {
+        sourceObjectTypeId: Task.id,
+        linkId,
+        targetObjectTypeIds: [objectTypeId],
+        propertyIds: [],
+      },
+    ],
+    target: { objects: [{ objectTypeId, propertyIds: ["id"] }], links: [] },
+  }
+}
+
+/**
+ * The partitions of objects PostgreSQL locks to plan each statement of `run`. A plan can leave out
+ * a partition it opened, but it holds a lock on every one it planned.
+ */
+async function openedPartitions(
+  source: PgSelectedObjectReadSource,
+  run: (reader: PgObjectReader) => Promise<unknown>
+): Promise<string[][]> {
+  const opened: string[][] = []
+  const client = {
+    unsafe: async (text: string, args: readonly unknown[]) => {
+      await sql.begin(async (tx) => {
+        await tx.unsafe(`EXPLAIN ${text}`, args as SqlParameter[])
+        const locked = await tx.unsafe<{ name: string }[]>(`
+          SELECT relation.relname AS name
+          FROM pg_locks AS held
+          JOIN pg_class AS relation ON relation.oid = held.relation
+          WHERE held.pid = pg_backend_pid()
+            AND relation.relkind = 'r' AND relation.relname LIKE 'objects\\_%'
+        `)
+        opened.push(locked.map((row) => row.name).sort())
+      })
+      return []
+    },
+  } as unknown as SQLClient
+
+  await run(new PgObjectReader(client, source))
+  return opened
+}
+
+const start: ObjectQuery = { kind: "start", objectTypeId: Task.id }
+const task = { objectTypeId: Task.id, primaryId: "task-1" }
+const note = { objectTypeId: Note.id, primaryId: "note-1" }
+
+const query = (value: ObjectQuery) => (reader: PgObjectReader) =>
+  reader.queryObjects({ projectId, query: validated(value).query })
+
+const sharedReads: Record<string, (reader: PgObjectReader) => Promise<unknown>> = {
+  getByPrimaryId: (reader) => reader.getByPrimaryId({ projectId, ...task }),
+  getByPrimaryIdBatch: (reader) => reader.getByPrimaryIdBatch({ projectId, items: [task, note] }),
+  getByUniqueValue: (reader) =>
+    reader.getByUniqueValue({
+      projectId,
+      objectTypeId: Task.id,
+      propertyId: "visibility",
+      valueKey: "team",
+    }),
+  selectsObjectProperties: (reader) =>
+    reader.selectsObjectProperties({ projectId, items: [{ ...task, propertyId: "id" }] }),
+  "list of every type": (reader) => reader.list({ projectId }),
+  "list of two types": (reader) => reader.list({ projectId, objectTypeId: [Task.id, Note.id] }),
+  listLinks: (reader) =>
+    reader.listLinks({ projectId, objectTypeId: Task.id, objectId: "task-1", direction: "both" }),
+  listLinksBatch: (reader) =>
+    reader.listLinksBatch({
+      projectId,
+      items: [{ objectTypeId: Task.id, objectId: "task-1", linkId: "account" }],
+    }),
+  queryLinks: (reader) =>
+    reader.queryLinks({ projectId, objectRefs: [task], direction: "both", limit: 10 }),
+  "filtered page": query({
+    kind: "limit",
+    limit: 10,
+    input: {
+      kind: "filter",
+      input: start,
+      predicate: { op: "eq", propertyId: "visibility", value: "team" },
+    },
+  }),
+  "text search": (reader) =>
+    reader.queryObjects({
+      projectId,
+      query: { kind: "text", input: start, query: "team", fields: ["visibility"] },
+    }),
+  "refs of two types": query({ kind: "refs", refs: [task, note] }),
+  union: query({ kind: "set", op: "union", inputs: [start, { kind: "refs", refs: [task] }] }),
+  traversal: query({ kind: "traverse", direction: "outgoing", linkId: "sourceNote", input: start }),
+  expansion: query({
+    kind: "expand",
+    input: { kind: "limit", limit: 10, input: start },
+    expansions: [{ linkId: "account", direction: "outgoing" }],
+  }),
+  count: (reader) => reader.countObjects({ projectId, query: start }),
+  exists: (reader) => reader.existsObjects({ projectId, query: start }),
+  facets: (reader) =>
+    reader.facetObjects({
+      projectId,
+      query: start,
+      facets: [{ propertyId: "visibility", limit: 5 }],
+    }),
+}
+
+test("a shared link's reads plan only the partitions of the types it reaches", async () => {
+  const source = sharedTask([
+    linkFromTask("account", Account.id),
+    linkFromTask("sourceNote", Note.id),
+  ])
+
+  expect(await plannedPartitions(source.traversalProbe)).toEqual(namedPartitions)
+  for (const [name, read] of Object.entries(sharedReads)) {
+    const opened = await openedPartitions(source, read)
+    expect(opened.length, name).toBeGreaterThan(0)
+    for (const partitions of opened) expect(partitions, name).toEqual(namedPartitions)
+  }
+})
+
+test("a shared link without links plans only its own type's partition", async () => {
+  // Its scope has no link target. Joining an empty list of types would still open every partition.
+  const [opened] = await openedPartitions(sharedTask([]), (reader) =>
+    reader.listLinks({ projectId, objectTypeId: Task.id, objectId: "task-1" })
+  )
+  expect(opened).toEqual([objectPartitionName(Task.id)])
 })

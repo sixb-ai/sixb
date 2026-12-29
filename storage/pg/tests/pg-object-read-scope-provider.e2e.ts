@@ -141,6 +141,34 @@ describe("PgObjectStorage selected reader invariants", () => {
     }
   })
 
+  test("binds type ids, whatever characters they hold", async () => {
+    const { storage } = await createTestStorage()
+    try {
+      const sql = sqlOf(storage)
+      // `?` is what compiled statements mark a parameter with.
+      const oddType = `it's "odd"? $1 \\ OR true --`
+      await insertObject(sql, oddType, "odd-1", { id: "odd-1", hidden: "secret" })
+      await insertObject(sql, oddType, "odd-2", { id: "odd-2" })
+      await insertObject(sql, TargetType, "target-1", { id: "target-1" })
+
+      const reader = createReader(storage, {
+        kind: "selected",
+        roots: [
+          {
+            anchor: { objectTypeId: oddType, primaryId: "odd-1" },
+            node: { objects: [{ objectTypeId: oddType, propertyIds: ["id"] }], links: [] },
+          },
+        ],
+      })
+      const { objects } = await reader.list({ projectId })
+      expect(objects.map((row) => [row.objectTypeId, row.properties])).toEqual([
+        [oddType, { id: "odd-1" }],
+      ])
+    } finally {
+      await disposeTestStorage(storage)
+    }
+  })
+
   test("keeps 22k-item batches bounded and link cursors deterministic", async () => {
     const { storage } = await createTestStorage()
     try {
