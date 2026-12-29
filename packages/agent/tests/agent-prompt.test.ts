@@ -153,6 +153,15 @@ describe("agent system prompt", () => {
     }
   })
 
+  test("says how to change an artifact once its folder is gone", () => {
+    // Regression proof: say it whatever the workspace; a repository's files are then said to be gone.
+    const rule = "run `sixb artifacts pull <artifact-id> <folder>`"
+    const workspace = { workingDirectory: "/vercel/sandbox", retention: "persistent" as const }
+
+    expect(renderPrompt({ mode: "conversation", skills: [] })).toContain(rule)
+    expect(renderPrompt({ mode: "conversation", skills: [], workspace })).not.toContain(rule)
+  })
+
   test("omits absent workspaces and quotes dynamic metadata as data", () => {
     expect(renderPrompt({ mode: "conversation", skills: [] })).not.toContain("Working directory:")
     const prompt = renderPrompt({
