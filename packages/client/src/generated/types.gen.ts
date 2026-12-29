@@ -23813,6 +23813,10 @@ export type CreateArtifactResponses = {
       message: string
       part?: string
     }>
+    /**
+     * Set when the update was merged with what others wrote since its baseRevision: the version holds more than the files sent
+     */
+    merged?: true
   }
 }
 
@@ -25700,6 +25704,23 @@ export type UpdateArtifactData = {
      * The revision this was made from. When the artifact changed since, it is refused with 409 artifact_moved, naming the revision and who last wrote the latest version.
      */
     baseRevision?: number
+    /**
+     * The files of baseRevision, as that revision listed them. With them, an update to a document, a canvas or a video that changed since is merged rather than refused, even when Sixb no longer keeps that revision.
+     */
+    baseFiles?: Array<{
+      /**
+       * The file's path inside the artifact, such as figures/revenue.svg
+       */
+      path: string
+      file: {
+        blobId: string
+        digest: string
+        sizeBytes: number
+        fileName?: string
+        mediaType?: string
+        logicalPath?: string
+      }
+    }>
   }
   path: {
     artifactId: string
@@ -26080,6 +26101,10 @@ export type UpdateArtifactResponses = {
       message: string
       part?: string
     }>
+    /**
+     * Set when the update was merged with what others wrote since its baseRevision: the version holds more than the files sent
+     */
+    merged?: true
   }
 }
 

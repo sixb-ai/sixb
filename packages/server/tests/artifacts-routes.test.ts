@@ -329,6 +329,27 @@ describe("artifact routes", () => {
       latest: { version: 1, revision: 3, frozenBy: { type: "user", id: "alice" } },
     })
 
+    // The files of a base revision are checked as the update's own are: without the check, a merge
+    // that reads one that is not stored fails as a 500.
+    const missingBase = await update(artifact.id, {
+      kind: "document",
+      title: "Report",
+      files,
+      baseRevision: 2,
+      baseFiles: [
+        {
+          path: "document.md",
+          file: {
+            blobId: `blob_${"0".repeat(64)}`,
+            digest: `sha256:${"0".repeat(64)}`,
+            sizeBytes: 4,
+          },
+        },
+      ],
+    })
+    expect(missingBase.status).toBe(400)
+    expect((await missingBase.json()).code).toBe("invalid_artifact")
+
     const badReference = await post("/api/artifacts", {
       kind: "file",
       title: "Report",
